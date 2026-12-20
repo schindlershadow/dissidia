@@ -11,6 +11,7 @@ struct VsCard {
     int party_idx = -1;  // position in the party's order list (-1: not a member: a CPU fill)
     bool cpu = true;     // the AI plays it
     std::string who;     // "You", a player's name, "CPU"
+    int owner = -1;      // 20 Dec: online, the player's index in players_sorted (the same on every machine; two players may share a name), -1 = unknown / CPU
     int cpu_tag = 0;     // online free-for-all: a CPU team's planned tag-in character (0 = none known)
     int tag_job = -1;    // 10 Dec: the tag-in's job when known (offline free-for-all: the setup's pick), -1 = use the online CPU jobs
     bool job_known = false;   // 10 Dec: `job` is the fighter's real job also for a CPU (offline free-for-all)

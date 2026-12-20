@@ -20906,7 +20906,8 @@ int vs_team_impl(const VsCard& c) {
     if (!comms_battle()) return m.team_of(ffa_compact_player(c.seat));
     std::vector<NetPlayer> tmp; const std::vector<const NetPlayer*> ps = players_sorted(snap_or_live(tmp)); const int humans = static_cast<int>(ps.size());
     int seat = std::max(humans, c.seat);   // (a CPU fill fighter: after the humans)
-    if (!c.cpu) for (int k = 0; k < humans; k++) if (vs_owner_name(k) == c.who) { seat = k; break; }
+    if (!c.cpu && c.owner >= 0 && c.owner < humans && !std::getenv("PSPRECOMP_TAGTEAM_VSOWNER_OLD")) seat = c.owner;   // 20 Dec: by the owner index (two players may share a name)
+    else if (!c.cpu) for (int k = 0; k < humans; k++) if (vs_owner_name(k) == c.who) { seat = k; break; }
     return m.team_of(seat);
 }
 }  // namespace
@@ -20937,11 +20938,13 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             if (lv <= 1 && ok(base, 0x3000)) lv = g_ram[psp_off((tally_row(base, rec_of_team(0), 0) + 1u))];
             return lv > 100 ? 0 : lv;
         };
+        int wo = -1;   // 20 Dec: who_of's owner (the player's index in players_sorted: seat order, MAC last), the VS card matches a player's reserves by it, not by the name
         auto who_of = [&](int ch, int role, int drv, int pidx = -1) -> std::pair<bool, std::string> {
+            wo = -1;
             if (comms) {
-                if (drv >= 0) return {false, vs_owner_name(drv)};
-                if (pidx >= 0) for (int i = 0; i < nte; i++) if (te[i].row == pidx && te[i].charId == ch) return te[i].is_cpu || te[i].owner < 0 ? std::make_pair(true, std::string("CPU")) : std::make_pair(false, vs_owner_name(te[i].owner));   // 9 Dec: by the record index (two players with the same character)
-                for (int i = 0; i < nte; i++) if (te[i].charId == ch) return te[i].is_cpu || te[i].owner < 0 ? std::make_pair(true, std::string("CPU")) : std::make_pair(false, vs_owner_name(te[i].owner));
+                if (drv >= 0) { wo = drv; return {false, vs_owner_name(drv)}; }
+                if (pidx >= 0) for (int i = 0; i < nte; i++) if (te[i].row == pidx && te[i].charId == ch) { if (te[i].is_cpu || te[i].owner < 0) return {true, "CPU"}; wo = te[i].owner; return {false, vs_owner_name(te[i].owner)}; }   // 9 Dec: by the record index (two players with the same character)
+                for (int i = 0; i < nte; i++) if (te[i].charId == ch) { if (te[i].is_cpu || te[i].owner < 0) return {true, "CPU"}; wo = te[i].owner; return {false, vs_owner_name(te[i].owner)}; }
                 return {true, "CPU"};
             }
             if (t == 0 && role == 0) return {false, "You"};
@@ -20955,18 +20958,21 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             VsCard c; c.ch = pl.ids[i]; c.job = pl.jobs[i]; c.party_idx = i; c.level = level_of(c.ch, i);
             const auto pit = std::find(partners.begin(), partners.end(), c.ch);
             c.role = i == at ? 0 : pit != partners.end() ? 1 : (at >= 0 && i < at) ? 3 : 2;
-            const int drv = pit != partners.end() ? pdrv[static_cast<size_t>(pit - partners.begin())] : -1;
-            const auto w = who_of(c.ch, c.role, drv, i); c.cpu = w.first; c.who = w.second;
+            // 20 Dec (user, FFA all Kain + Terra: "why is it showing one person missing terra?"): the slot fighter took the driver of an on-field partner of the same
+            // character (another player's Kain), so its card and reserves went to that player. Only a partner row has a driver. PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD=1: old.
+            static const bool slotdrv_old = std::getenv("PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD") != nullptr;
+            const int drv = pit != partners.end() && (c.role == 1 || slotdrv_old) ? pdrv[static_cast<size_t>(pit - partners.begin())] : -1;
+            const auto w = who_of(c.ch, c.role, drv, i); c.cpu = w.first; c.who = w.second; c.owner = wo;
             L.party[t].push_back(c);
         }
         // the team: slot, partners (a CPU fill is no member), the reserve in order
         for (const VsCard& c : L.party[t]) if (c.role == 0) L.team[t].push_back(c);
         for (size_t k = 0; k < partners.size(); k++) {
             bool found = false; for (const VsCard& c : L.party[t]) if (c.role == 1 && c.ch == partners[k]) { L.team[t].push_back(c); found = true; break; }
-            if (!found) { VsCard c; c.ch = partners[k]; c.role = 1; c.level = level_of(c.ch, -1); const auto w = who_of(c.ch, 1, pdrv[k]); c.cpu = w.first; c.who = w.second; L.team[t].push_back(c); }
+            if (!found) { VsCard c; c.ch = partners[k]; c.role = 1; c.level = level_of(c.ch, -1); const auto w = who_of(c.ch, 1, pdrv[k]); c.cpu = w.first; c.who = w.second; c.owner = wo; L.team[t].push_back(c); }
         }
         for (const VsCard& c : L.party[t]) if (c.role == 2) L.team[t].push_back(c);
-        if (L.team[t].empty() && sc > 0) { VsCard c; c.ch = sc; c.role = 0; c.level = level_of(sc, -1); const auto w = who_of(sc, 0, -1); c.cpu = w.first; c.who = w.second; L.team[t].push_back(c); }
+        if (L.team[t].empty() && sc > 0) { VsCard c; c.ch = sc; c.role = 0; c.level = level_of(sc, -1); const auto w = who_of(sc, 0, -1); c.cpu = w.first; c.who = w.second; c.owner = wo; L.team[t].push_back(c); }
     }
     if (L.ffa) {   // every fighter for himself: the two slot fighters, then the extras
         for (int t = 0; t < 2; t++) {   // (3 Dec, lobby-rework: each card knows its seat in the team model, the page groups by team)
@@ -21031,7 +21037,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
     static uint32_t logged = 0xFFFFFFFFu;
     if (logged != g_battle_gen) { logged = g_battle_gen;   // (one write: a second thread's log line cannot cut it in two, which broke the regression's line-up parse)
         std::string ln = std::string("[TTVS] line-up:") + (L.ffa ? " (free-for-all)" : ""); char b[96];
-        for (int t = 0; t < 2; t++) { std::snprintf(b, sizeof b, " | team %d:", t); ln += b; for (const VsCard& c : L.team[t]) { std::snprintf(b, sizeof b, " %s%d/", c.role == 0 ? "S" : c.role == 1 ? "P" : "R", c.ch); ln += b; ln += c.who; std::snprintf(b, sizeof b, "/L%d/j%d/%s", c.level, c.job, c.cpu ? "cpu" : "pl"); ln += b; } }
+        for (int t = 0; t < 2; t++) { std::snprintf(b, sizeof b, " | team %d:", t); ln += b; for (const VsCard& c : L.team[t]) { std::snprintf(b, sizeof b, " %s%d/", c.role == 0 ? "S" : c.role == 1 ? "P" : "R", c.ch); ln += b; ln += c.who; if (c.owner >= 0) { std::snprintf(b, sizeof b, "#%d", c.owner); ln += b; } std::snprintf(b, sizeof b, "/L%d/j%d/%s", c.level, c.job, c.cpu ? "cpu" : "pl"); ln += b; } }
         ln += "\n"; std::fwrite(ln.data(), 1, ln.size(), stderr); }
     return L.valid;
 }

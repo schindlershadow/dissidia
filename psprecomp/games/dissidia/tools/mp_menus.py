@@ -72,6 +72,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--post-cross', type=float, default=0, help='free-for-all: after the battle starts press Cross on every copy every 3 s for this long (the fight ends by itself with PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), shoot every 10 s')
     ap.add_argument('--accept-delay', type=float, default=0, help='seconds the host waits after the entry request before accepting (the joiner must keep waiting in the room)')
     ap.add_argument('--idle-peers', type=int, default=0, help='extra copies that only sit in the relay room (an idle stranger on the public relay: they beacon but never join a room); MP_NETMODE=internet runs')
+    ap.add_argument('--host-late', type=float, default=0, help='20 Dec (device test: the start disconnected when the members pressed Cross on Opponent Info first): the host presses Cross this many seconds after the members (their ready barrier waits)')
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--newroom', action='store_true', help='free-for-all (21 Dec): after the first battle started, copy A (the host) is stopped and started fresh, the other copies (same processes) leave to the menus and join the room A makes, then picks / Enter Battle again (the own-session exchange of a new group)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
@@ -777,11 +778,16 @@ def ffa_flow(a, cs, S, out):
         S.wait(lambda: f.count(A, r'the Battle Lobby is done') > n_lob, 15, 'the lobby closed')
         done = threading.Event()
         oi_hold = threading.Event()   # --oppinfo: no Cross while the page is stepped through
+        first_x = []   # --host-late: when a member first pressed Cross
         def nexter():
             while not done.wait(3.0):
                 if oi_hold.is_set(): continue
                 for c in cs:
                     if f.count(c, r'\[POOLGEN\] match') > 0 and not started(c):
+                        if c is cs[0] and getattr(a, 'host_late', 0) and len(cs) > 1:   # --host-late: the host's Cross only that long after the members' first
+                            if not first_x: continue
+                            if time.time() - first_x[0] < a.host_late * m.SCALE: continue
+                        elif not first_x: first_x.append(time.time())
                         try: c.cmd('B %X 120' % m.BTN['cross'])
                         except OSError: pass
         threading.Thread(target=nexter, daemon=True).start()

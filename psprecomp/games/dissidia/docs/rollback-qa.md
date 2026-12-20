@@ -1551,6 +1551,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     linked them. With `PSPRECOMP_ROLLBACK_VRAM=1` 0 of 7 runs spun, without 3 of 10 (6 of 13 with seed 223 counted). VRAM texture heap undo is the default
     now; `PSPRECOMP_ROLLBACK_CHAINCHK=1` walks chains into VRAM too.
 
+  - **FFA VS card: a player without his tag-in (fixed 20 Dec, `PSPRECOMP_TAGTEAM_VSSLOTDRV_OLD` / `_VSOWNER_OLD`).** Device test (laptop host, Deck, RP6; all
+    Kain + Terra; Deck and RP6 both "Schindler" until the nick): the slot fighter took the driver of an on-field partner with its character, so its card was
+    named after that player; the reserves were matched by name. Now only a partner row has a driver and the cards match by `VsCard.owner` (players_sorted
+    index). `mp_ffa3_samechar` reproduces it (31+1 31+2 31+0 with the opt-outs). Open: the host roster still carries a stale 3rd pick (24+11+16 with
+    FIGHTERS 2), and the start disconnect at Cross on Opponent Info (guests got no RY / RA from anyone on CH_OWNBAR, then left the group).
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.

@@ -182,7 +182,8 @@ void ffa_screen(const VsLineup& L, float a) {
     // 6 Dec: the P number is the SEAT (host first, the others by MAC: the same as the players screen, the lobby and the result): the cards stand in seat order, CPUs after the humans
     std::vector<int> seatno(static_cast<size_t>(n), 0); { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); int cpu_n = 0;
         for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; int seat = -1;
-            if (!c.cpu) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
+            if (!c.cpu && c.owner >= 0 && c.owner < h && !std::getenv("PSPRECOMP_TAGTEAM_VSOWNER_OLD")) seat = c.owner;   // 20 Dec: by the owner index (the same seat order), not the name
+            if (!c.cpu && seat < 0) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
             if (!c.cpu && seat < 0) for (int k = 0; k < h && seat < 0; k++) for (int b = 0; b < 5; b++) if (((lr[k].own_mask >> b) & 1) && lr[k].regs[b] == c.ch) { seat = k; break; }   // (the name did not match: his character)
             seatno[size_t(i)] = seat >= 0 ? seat : (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD") ? 100 + (cpu_n++) : i); }
         if (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD")) { std::vector<int> o2 = ord; std::stable_sort(o2.begin(), o2.end(), [&](int a, int b) { return seatno[size_t(a)] < seatno[size_t(b)]; }); ord = o2; std::vector<int> rk(static_cast<size_t>(n), 0); for (int k = 0; k < n; k++) rk[size_t(ord[size_t(k)])] = k; seatno = rk; } else for (int i = 0; i < n; i++) seatno[size_t(i)] = i; }
@@ -199,7 +200,10 @@ void ffa_screen(const VsLineup& L, float a) {
     // 18 Dec (user, FFA: "why does P3 have 2 tag-ins"): a player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
     // skipped once. PSPRECOMP_TAGTEAM_VSMAINRES_OLD=1: old (shown again under TAG).
     static const bool mainres_old = std::getenv("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
-    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && res[k]->who == c.who) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
+    // 20 Dec (user: "if 2 ppl have the same save owner ID might be the same"): a reserve goes to the player by the owner index (seat order, MAC), the name only when
+    // unknown: two players may share a name. PSPRECOMP_TAGTEAM_VSOWNER_OLD=1: by the name (old).
+    static const bool owner_old = std::getenv("PSPRECOMP_TAGTEAM_VSOWNER_OLD") != nullptr;
+    for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && (!owner_old && c.owner >= 0 && res[k]->owner >= 0 ? res[k]->owner == c.owner : res[k]->who == c.who)) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
     { std::string sh; for (int i = 0; i < n; i++) sh += " " + std::to_string(L.ffa_list[size_t(i)].ch) + "+" + std::to_string((tag[size_t(i)] ? 1 : 0) + int(more[size_t(i)].size()));
       static std::string last; if (sh != last) { last = sh; std::fprintf(stderr, "[TTVS] ffa cards (main+reserves shown):%s\n", sh.c_str()); } }
     uint8_t cj[4] = {0, 0, 0, 0}; dissidia_tagteam_get_cpu_jobs(cj); int cpu_i = 0;
