@@ -1796,7 +1796,16 @@ void scene_filter_play(uint32_t from) {
         if (r32(t) != 0x08865278u) continue;
         const uint32_t so = r32(t + 4u);
         if (resim_trace()) { const uint32_t bs = r32(0x089D6A10u); std::fprintf(stderr, "[RSTRACE] scene_filter_play: node %08X obj %08X filter %X / %X bs+0x48..0x60: %X %X %X %X %X %X %X\n", t, so, r32(so + 0x28u), r32(so + 0x2Cu), r32(bs + 0x48), r32(bs + 0x4C), r32(bs + 0x50), r32(bs + 0x54), r32(bs + 0x58), r32(bs + 0x5C), r32(bs + 0x60)); const uint32_t po = r32(0x089D8364u); if (po >= 0x08800000u && po < 0x0A000000u) std::fprintf(stderr, "[RSTRACE]   pad obj %08X +4328 %X +5860 %X (b %02X) +4320..4340: %X %X %X %X %X %X %X %X\n", po, r32(po + 4328), r32(po + 5860), g_ram[psp_off((po + 5860))], r32(po + 4320), r32(po + 4324), r32(po + 4328), r32(po + 4332), r32(po + 4336), r32(po + 4340), r32(po + 4344), r32(po + 4348)); }
-        if (so >= 0x08800000u && so < 0x0A000000u && (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u)) {
+        // 19 Dec (xdev team3 host 60 + Deck 30 + RP6 60 fps, shared save: a summon cut-in split the copies): only the loading loop's wait value 0x10 / 0x10 is the network
+        // task's (live, never undone). A held fight (summon / EX cut-in) runs the scene with the game's own pause filter 2 / 2, which is simulation state: turned into 1 / 1
+        // the re-simulated passes of a rollback taken in the hold stepped the fighters, so that copy left the cut-in early (battle_clock ahead). PSPRECOMP_ROLLBACK_LOADRESIM_HOLD_OLD=1:
+        // any filter other than 1 / 1 is replaced, as before.
+        static const bool hold_old = std::getenv("PSPRECOMP_ROLLBACK_LOADRESIM_HOLD_OLD") != nullptr;
+        const bool waitval = hold_old ? (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u) : (r32(so + 0x28u) == 0x10u && r32(so + 0x2Cu) == 0x10u);
+        if (!hold_old && so >= 0x08800000u && so < 0x0A000000u && !waitval && (r32(so + 0x28u) != 1u || r32(so + 0x2Cu) != 1u)) {
+            static int nk = 0; if (nk++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter %X / %X is the game's own (a held fight): kept\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
+        }
+        if (so >= 0x08800000u && so < 0x0A000000u && waitval) {
             static int nlog = 0; if (nlog++ < 20) std::fprintf(stderr, "[ROLLBACK] re-simulation from frame %u: the scene's task filter was %X / %X (the game's wait state), run with 1 / 1\n", from, r32(so + 0x28u), r32(so + 0x2Cu));
             w32(so + 0x28u, 1u); w32(so + 0x2Cu, 1u);
         }

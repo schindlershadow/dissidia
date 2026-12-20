@@ -531,6 +531,19 @@ def scenarios():
     #  100 s was not enough in any run (every run in sync, no result yet). 200 s.)
     for lag, tag in (('0,0,0', '0'), ('100,20,1', '100')):
         L.append(S('ffa_rb_' + tag, 'modes', ['modes', 'all'] + (['gate'] if tag == '100' else []), 'online free-for-all, 2 humans (mp_diverge --mode ffa), rollback on, SIMLAG %s' % lag, kind='tag', mode='ffa', secs=200, simlag=lag, timeout=1500, repeats=10 if tag == '100' else 1))
+    # (19 Dec, user: bad links, worst case 600 ms ping spikes with 60% loss, play over the relay; saves shared or different). Only what the other tests leave out:
+    # tagteam_test mp_div_* already cover mixed rates (30/120, 120/90, 90/unlocked), the Deck save on B, 100 ms lag and the relay without loss; tag2_rb_* / ffa_rb_*
+    # cover the shared save with light lag. The test link starts with the fight (lag_battle_only). SIMSPIKE +300 ms one-way = 600 ms ping, 2 s of every 8 s.
+    # The saves alternate (deck: B on the Deck's save, other characters / levels / items; shared: both on the work save) so each mode gets both.
+    WORST = {'PSPRECOMP_NET_SIMSPIKE': '300,2000,8000'}
+    for mode, nm, secs, sv in (('team2', 'tag2', 150, ('deck', None, 'deck')), ('ffa', 'ffa', 240, (None, 'deck', None))):
+        say = lambda x: 'Deck save on B' if x == 'deck' else 'shared save'
+        L.append(S(nm + '_worst', 'modes', ['all', 'worst'], '%s, rollback on, worst case: 60%% loss, SIMLAG 60,40,60 + spikes to 600 ms ping, A 30 / B 60 fps, %s' % (mode, say(sv[0])),
+                   kind='tag', mode=mode, secs=secs + 120, simlag='60,40,60', env=dict(WORST), tag_fps=(30, 60), save_b=sv[0], min_frames=300, timeout=2700, lag_battle_only=True))
+        L.append(S(nm + '_relay_bad', 'modes', ['all', 'worst'], '%s through the relay only (no direct link), rollback on, SIMLAG 150,80,20 + spikes to 600 ms ping, A 30 / B 60 fps, %s' % (mode, say(sv[1])),
+                   kind='tag', mode=mode, net='internet', secs=secs + 60, simlag='150,80,20', env=dict(WORST), tag_fps=(30, 60), save_b=sv[1], min_frames=300, timeout=2700, lag_battle_only=True))
+        L.append(S(nm + '_relay_worst', 'modes', ['all', 'worst'], '%s through the relay only, rollback on, worst case: 60%% loss, SIMLAG 60,40,60 + spikes to 600 ms ping, A 30 / B 60 fps, %s' % (mode, say(sv[2])),
+                   kind='tag', mode=mode, net='internet', secs=secs + 120, simlag='60,40,60', env=dict(WORST), tag_fps=(30, 60), save_b=sv[2], min_frames=300, timeout=2700, lag_battle_only=True))
     L.append(S('ffa_rb0_100', 'modes', ['modes', 'all'], 'online free-for-all, 2 humans, ROLLBACK=0 baseline, SIMLAG 100,20,1', kind='tag', mode='ffa', secs=200, simlag='100,20,1', timeout=1500,
                env={'PSPRECOMP_ROLLBACK': '0'}, rollback=False, baseline=True))
     return L
@@ -895,6 +908,9 @@ def run_1v1(sc, out, slot):
             killgroup(c.proc.pid) if c.proc else None
 
 
+import mp_diverge   # (DECK_SAVE: the second save of the tag scenarios with save_b=deck)
+
+
 def run_tag(sc, out, slot):
     """Tag team through mp_diverge.py (its own walk, relay and compare), then the rollback checks on its logs."""
     env = dict(sc['env'])
@@ -906,8 +922,21 @@ def run_tag(sc, out, slot):
     for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs), as in run_1v1
         k, _, v = kv.partition('='); env[k.strip()] = v
     envs = ' '.join('%s=%s' % kv for kv in env.items())
-    cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', 'lan', '--slot', str(10 + slot), '--out', out,
-           '--secs', str(sc['secs']), '--save-b', SAVE, '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
+    gate = os.path.join(out, 'lag.on') if sc.get('lag_battle_only') else None
+    if gate:   # (19 Dec) the test link only from the fight on (the gate file is made once both copies log rollback tracking): the menu walk is not lossy
+        env['PSPRECOMP_NET_SIMLAG_GATE'] = gate
+        if os.path.exists(gate): os.remove(gate)
+    if sc.get('net') == 'internet':   # through the relay only (no direct link after the introduction); SIM_ALL: the lag / loss reaches relayed packets too
+        env.setdefault('PSPRECOMP_ADHOC_DIRECT', '0'); env.setdefault('PSPRECOMP_NET_SIM_ALL', '1')
+        envs = ' '.join('%s=%s' % kv for kv in env.items())
+    elif gate:
+        envs = ' '.join('%s=%s' % kv for kv in env.items())
+    cmd = [sys.executable, os.path.join(HERE, 'mp_diverge.py'), '--work', WORK, '--mode', sc.get('mode', 'team2'), '--net', sc.get('net', 'lan'), '--slot', str(10 + slot), '--out', out,
+           '--secs', str(sc['secs']), '--save-b', mp_diverge.DECK_SAVE if sc.get('save_b') == 'deck' else SAVE, '--env', envs + ' PSPRECOMP_NET_LINK_LOG=1']
+    if sc.get('tag_fps'):   # (19 Dec) the copies' rates; without it mp_diverge's own 30 / 120
+        cmd += ['--fps-a', str(sc['tag_fps'][0]), '--fps-b', str(sc['tag_fps'][1])]
+    if sc.get('min_frames'):
+        cmd += ['--min-frames', str(sc['min_frames'])]
     envb = ' '.join(kv.strip() for kv in filter(None, os.environ.get('RBQA_ENV_B', '').split(';')))   # copy B only (diagnostic runs), as in run_1v1
     if envb:
         cmd += ['--env-b', envb]
@@ -915,6 +944,17 @@ def run_tag(sc, out, slot):
     p = subprocess.Popen(cmd, stdout=open(os.path.join(out, 'mp_diverge.out'), 'w'), stderr=subprocess.STDOUT, start_new_session=True)
     res = {'walk': True, 'cmd': ' '.join(cmd)}
     open(os.path.join(out, 'pgids.txt'), 'w').write('%d\n' % p.pid)
+    if gate:
+        def open_gate():
+            logs = [os.path.join(out, 'run_%s.log' % c) for c in 'AB']
+            def started(f):
+                try: return '[ROLLBACK] on' in open(f, errors='replace').read()
+                except OSError: return False
+            while p.poll() is None:
+                if all(started(f) for f in logs):
+                    open(gate, 'w').close(); res['lag_gate_s'] = round(time.time() - t0, 1); return
+                time.sleep(2)
+        threading.Thread(target=open_gate, daemon=True).start()
     try:
         rc = p.wait(sc.get('timeout', 1200) - 60)
     except subprocess.TimeoutExpired:

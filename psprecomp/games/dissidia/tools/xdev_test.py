@@ -900,10 +900,14 @@ def run_all(a, names, out, work, slot, relay_port):
         if a.fps:   # --fps: one rate per copy (host, then the targets in order); 1000 = Unlocked; a shorter list repeats its last entry
             fl = a.fps.split(',')
             e['MP_FPS'] = fl[min(i, len(fl) - 1)]
+        sv = a.saves.split(',') if a.saves else None   # (19 Dec, user: everyone on a different save) one ms0 per copy, host first; a shorter list repeats its last entry
+        if sv:
+            e['MP_SAVE'] = os.path.abspath(os.path.expanduser(sv[min(i, len(sv) - 1)]))
         if i == 0:
             cs.append(m.Copy(side, work, out, {**e, 'MP_FILL': '1', **kv(a.env_a)}))
         else:
-            e['MP_SAVE'] = os.path.abspath(os.path.expanduser(a.save_b))
+            if not sv:
+                e['MP_SAVE'] = os.path.abspath(os.path.expanduser(a.save_b))
             if n == 'local':
                 cp = m.Copy(side, work, out, {**e, **kv(a.env_b)})
                 cp.name = 'local'
@@ -1009,6 +1013,7 @@ def main(argv):
     ap.add_argument('--secs', type=float, default=None, help='battle budget in seconds (default 110; 480 with --all: a full 10-character match plays several minutes at 60 Hz lock-step; the hard stop is 3x)')
     ap.add_argument('--min-frames', type=int, default=600)
     ap.add_argument('--save-b', default=d.DECK_SAVE)
+    ap.add_argument('--saves', default=None, help='with --all: one ms0 folder per copy, host first (comma list; a shorter list repeats its last), e.g. everyone on a different save. Default: host = the work save, every target = --save-b')
     ap.add_argument('--env', default='')
     ap.add_argument('--fps', default='', help='with --all: the frame rate setting of each copy, comma separated: host,target1,target2.. (1000 = Unlocked); default 30 for all (or MP_FPS in --env for all)')
     ap.add_argument('--env-a', default='')
@@ -1041,9 +1046,10 @@ def main(argv):
     if not ready:
         print('xdev: SKIP: no other device reachable and idle')
         return 0
-    if not os.path.isdir(os.path.join(os.path.expanduser(a.save_b), 'PSP')):
-        print('xdev: SKIP/ERROR: the test save %s is missing' % a.save_b)
-        return 2
+    for sp in ([a.save_b] + (a.saves.split(',') if a.saves else [])):
+        if not os.path.isdir(os.path.join(os.path.expanduser(sp), 'PSP')):
+            print('xdev: SKIP/ERROR: the test save %s is missing' % sp)
+            return 2
     xl = open('/tmp/xdev_run.lock', 'w')   # one xdev run at a time on this host: two runs share the devices' dirs / exe / relay ports and corrupt each other
     try:
         fcntl.flock(xl, fcntl.LOCK_EX | fcntl.LOCK_NB)

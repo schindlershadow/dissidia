@@ -1377,6 +1377,7 @@ void watch_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 }  // namespace
+void dissidia_comm_test_summon(uint32_t frame) { test_summon(frame); }   // (19 Dec) tagteam.cpp: the same aid in tag battles, by lock-step frame
 
 void dissidia_comm_finish_started() { g_link.finish_seen = true; }
 

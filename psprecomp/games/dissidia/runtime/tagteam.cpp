@@ -68,6 +68,7 @@ static inline void backtrace_symbols_fd(void* const*, int, int) {}
 #include <type_traits>
 bool dissidia_ttrb_mode();
 bool dissidia_fight_logic_frame();
+void dissidia_comm_test_summon(uint32_t frame);   // comm_battle.cpp: the summon test aid
 bool dissidia_rb_resim_active();   // (tagteam_net.cpp / framerate.cpp / rollback.cpp)
 #include <deque>
 #include <unordered_set>
@@ -6646,6 +6647,9 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
                     std::fprintf(stderr, "[TEST] t=%.2fs DMGLOCK %s %08X HP %d -> %d of %d\n", dissidia_battle_age() / 60.0f, role_of(T), T, mx - dm, mx - dm - 1500, mx); } }
         }
     }
+    // test aid (19 Dec): PSPRECOMP_NETLINK_TEST_SUMMON=<slot>:<frame>[:<stone>] in an online tag battle too (comm_battle.cpp test_summon), keyed on the lock-step frame, once per
+    // logic frame (live and re-simulated alike): tagteam_test mp_rb_summon_tt
+    if (g_bs && comms_battle() && dissidia_fight_logic_frame()) { static const bool ts = std::getenv("PSPRECOMP_NETLINK_TEST_SUMMON") != nullptr; if (ts) dissidia_comm_test_summon(dissidia_netplay_ls_frame()); }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_KOLIST")) {   // debug: "<who>:<s>,<who>:<s>,...": HP 0 (status +0xC = 0) on that fighter at each battle age; who = human, cpu, enemy2, partner (again in each battle)
         static std::vector<std::pair<std::string, float>> list; static std::vector<int> list_by; static size_t next = 0; static uint32_t bs_seen = 0; static float last_age = 1e9f;
         const float age_now = dissidia_battle_age(); const bool restarted = age_now < last_age; last_age = age_now;
