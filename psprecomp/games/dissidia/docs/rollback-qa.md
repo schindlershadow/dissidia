@@ -1417,6 +1417,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   build id without the flag (an older build) means lock step at once, only nothing for 60 s counts as not able (tagteam_net.cpp `g_peer_old`).
   `PSPRECOMP_TTRB_AGREE_WAIT_OLD=1`: 6 s as before. Test aid `PSPRECOMP_TTNET_TEST_TV_DELAY=<s>`; check `mp_rb_agree_slow` (B 10 s late: both run rollback; the
   opt-out fails it with lock step).
+- **1-on-1 with rollback on one copy and off on the other (20 Dec, plan Task 13).** The copies ran two netcodes and only warned. Rollback now runs only when both
+  fighters want it: while the link is still being set up (before frame 0), the copy with rollback on reads the other's flag in its PADS and runs lock step with its
+  own Network Delay (`[NETLINK] the other copy runs lock step (its rollback is off): this battle runs lock step too`, a toast for the player). The rule is the same
+  on both copies, so they cannot disagree; a copy started with rollback off may not have the engine installed, so the rule cannot be "follow player 0".
+  `PSPRECOMP_NETLINK_AGREE_OLD=1`: warning only. Suite `fault_rb_off_one` checks it (`mixed_runs_lock_step`; lock step's "N checks agreed" totals now count):
+  PASS, FAIL with the opt-out.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

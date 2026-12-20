@@ -219,7 +219,7 @@ the Deck and the RP6 (APK `~/dissidia/rbsolid/dissidia_rbsolid.apk`), and close 
 - [x] Soak harness: a hung or stalled copy fails the soak (`STUCK`, rc 3); the soak copies run with the rollback watchdog (20 Dec t10, seed 202: copy E hung at frame 1021 and the soak said CLEAN). Not reproduced in t10d (same seed: CLEAN, 8 tag-ins a copy); the desktop loops seeds 202-205 to catch it.
 - [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
 - [ ] Spectate camera jitter.
-- [ ] 1v1: both copies must agree on the rollback setting before the fight.
+- [x] 1v1: both copies agree on the netcode before the fight (rollback only when both want it; `fault_rb_off_one` PASS, FAIL with `PSPRECOMP_NETLINK_AGREE_OLD=1`, 20 Dec).
 - [ ] A guest's `ffao_tick` state left from the room before (agent finding with `--newroom`).
 - [ ] #230, #225: reproduce on this branch, fix or close.
 - [ ] Re-run `mp_pack3_corec` and the `mp_rb_agree` opt-out; read the f230 results; close #224, #228, #229, #182 if clean.

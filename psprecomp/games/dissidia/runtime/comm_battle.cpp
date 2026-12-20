@@ -488,6 +488,19 @@ bool drain() {
         const uint8_t* c = &b[13 + 6 * n];
         if (get32(c) != 0xFFFFFFFFu) g_link.their_checks[get32(c)] = get32(c + 4);
         g_link.their_watch_ok = (c[8] & 1) != 0;
+        // (20 Dec, plan Task 13: a 1-on-1 between a copy with rollback on and one with it off ran two netcodes and the suite's fault_rb_off_one could only check that
+        // the mix was reported.) Rollback only when both fighters want it: while the link is still being set up (before frame 0 runs), a copy whose rollback is on
+        // and whose opponent's is off runs lock step with its own Network Delay, as the other copy does. PSPRECOMP_NETLINK_AGREE_OLD=1: a warning only, as before.
+        static const bool agree_old = std::getenv("PSPRECOMP_NETLINK_AGREE_OLD") != nullptr;
+        if (!agree_old && g_link.rb && (c[8] & 2) == 0 && g_link.state == Link::ANNOUNCING) {
+            g_link.rb = false;
+            const uint32_t d = static_cast<uint32_t>(psp_netplay_pick_delay());
+            for (uint32_t f = 0; f < d; f++) if (!g_link.mine.count(f)) g_link.mine[f] = Pad{};
+            if (d > 0 && (g_link.newest_mine == 0xFFFFFFFFu || g_link.newest_mine < d - 1)) g_link.newest_mine = d - 1;   // (rollback with no delay: none filled yet)
+            g_delay = d;
+            std::fprintf(stderr, "[NETLINK] the other copy runs lock step (its rollback is off): this battle runs lock step too, input delay %u\n", g_delay);
+            psp_net_notice("rb_agree1v1", 6, "This battle uses lock-step netcode: the other player has rollback off");
+        }
         if (((c[8] & 2) != 0) != g_link.rb && !g_link.rb_warned) {
             g_link.rb_warned = true;
             std::fprintf(stderr, "[NETLINK] WARNING: rollback netcode is %s here but %s on the other copy; both players must use the same Rollback setting (Settings > Network), else the battle can desync or stall\n", g_link.rb ? "ON" : "OFF", g_link.rb ? "OFF" : "ON");

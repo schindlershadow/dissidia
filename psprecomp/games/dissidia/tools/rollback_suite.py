@@ -83,6 +83,7 @@ COUNT = {   # counters: name -> regex
     'cloud': re.compile(r'\[CLOUD\] Google Drive sync on'),
     'rb_on': re.compile(r'\[ROLLBACK\] rollback netcode on'),
     'rb_not_installed': re.compile(r'\[NETLINK\] (NOT installed|off:)'),
+    'rb_agree_ls': re.compile(r'\[NETLINK\] the other copy runs lock step \(its rollback is off\): this battle runs lock step too'),
     'no_stream_fallback': re.compile(r'in 5 s: the game\'s own exchange'),
     'no_answer': re.compile(r'no answer from the other fighter'),
     'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
@@ -387,12 +388,19 @@ def rb_off_one_verdict(sc, tails, M, C):
     cnt = M['counts']
     div = M['divergences']
     ended = bool(M['battle_end'])
+    for side in list(M['checks_agree']):   # (lock step logs only its totals: "[NETLINK] frame F: N checks agreed")
+        p_ = os.path.join(sc.get('_out', ''), 'run_%s.log' % side)
+        if os.path.exists(p_):
+            ns = [int(m.group(1)) for l in open(p_, errors='replace') for m in [re.search(r'\[NETLINK\] frame \d+: (\d+) checks agreed', l)] if m]
+            if ns: M['checks_agree'][side] = max(M['checks_agree'][side], ns[-1])
     detected = ended or cnt['oos_toast'] > 0 or cnt['no_stream_fallback'] > 0 or cnt['no_answer'] > 0 or cnt['rb_not_installed'] > 0
     M['mixed_mode'] = {'checks_agree': M['checks_agree'], 'divergences': div, 'unrepaired': M['unrepaired_at_end'], 'announced': detected, 'battle_ended': M['battle_end'][:2],
                        'rb_on_lines': cnt['rb_on']}
     ok = (div == 0 and M['unrepaired_at_end'] == 0 and all(v >= 3 for v in M['checks_agree'].values())) or (div > 0 and (detected or M['unrepaired_at_end'] == 0))
     C.append(ck('graceful_mixed_rollback', ok, M['mixed_mode'], 'agree and play on, or the mix is reported; never a silent desync'))
     C.append(ck('no_silent_desync', not (M['unrepaired_at_end'] and not detected), [M['unrepaired_at_end'], detected], 'an open divergence must be reported to the player'))
+    # (20 Dec: the copy with rollback on runs lock step too, before frame 0; comm_battle.cpp, PSPRECOMP_NETLINK_AGREE_OLD=1 fails this)
+    C.append(ck('mixed_runs_lock_step', cnt['rb_agree_ls'] > 0 and div == 0, [cnt['rb_agree_ls'], div], 'the copy with rollback on follows the other into lock step, no divergence'))
 
 
 # ----------------------------------------------------------------------------------------------------------------- scenarios
