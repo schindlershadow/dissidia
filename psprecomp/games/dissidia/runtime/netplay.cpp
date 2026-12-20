@@ -813,6 +813,32 @@ void dissidia_netplay_note_delay(int delay) {
 // the tag-in) and died on the others; its emitter was freed one frame later, so every later projectile took another pool slot (hit order, then fighter state, split).
 // Fix (online battles): a freed handle goes to the BOTTOM of the free stack, so it is reused only after every other free handle; no live owner holds it by then.
 // PSPRECOMP_FXPOOL_FIFO_OLD=1: LIFO (retail). PSPRECOMP_FXPOOL_LOG=1: one [FXPOOL] line per free (suite check sp_fxpool_fifo).
+bool dissidia_rb_resim_active();
+uint32_t dissidia_ttrb_frame();
+// (20 Dec, rollback-qa.md "Open: a copy's game thread spins") FUN_089AC3DC(array a0, count a1) releases an array of 36-byte refcounted entries (u16 +0 refcount;
+// at 0 FUN_089AC384 frees the entry's subtree, which calls 089AC3DC on its own children). The t207 hang sat in this walk: a garbage array or count. Logged when
+// the count is implausible or an entry's refcount is already 0 (a release after the last one), with the frame, whether a re-simulation runs, and the callers.
+// Always on (one compare per call, rare lines); PSPRECOMP_TREEFREE_LOG_OFF=1 removes the hook.
+namespace treefree {
+constexpr uint32_t FN = 0x089AC3DCu;
+FuncPtr g_orig = nullptr;
+bool mem(uint32_t a) { return a >= 0x08800000u && a < 0x08000000u + PSP_MEM_SIZE; }   // (the pools reach into the high RAM)
+uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
+void hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t arr = static_cast<uint32_t>(ctx->r[4]); const int32_t cnt = static_cast<int32_t>(ctx->r[5]);
+    if (arr && cnt > 0) {
+        static int nl = 0;
+        const bool bad_cnt = cnt > 4096, bad_arr = !mem(arr) || !mem(arr + 36u * static_cast<uint32_t>(std::min(cnt, 4096)) - 1u);
+        int zero = -1; if (!bad_cnt && !bad_arr) for (int i = 0; i < cnt; i++) if (r16(arr + 36u * i) == 0) { zero = i; break; }
+        if ((bad_cnt || bad_arr || zero >= 0) && nl++ < 40)
+            std::fprintf(stderr, "[TREEFREE] frame %u%s: release of %d entries at %08X%s%s (ra %08X, caller's ra %08X, s0 %08X)\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "",
+                         cnt, arr, bad_cnt ? ": count implausible" : bad_arr ? ": array not in RAM" : "", zero >= 0 ? ": an entry's refcount is already 0 (released after its last release)" : "",
+                         static_cast<uint32_t>(ctx->r[31]), mem(static_cast<uint32_t>(ctx->r[29]) + 4u) ? r32(static_cast<uint32_t>(ctx->r[29]) + 4u) : 0u, static_cast<uint32_t>(ctx->r[16]));
+    }
+    g_orig(rdram, ctx);
+}
+void install() { if (std::getenv("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_orig = psp_dispatch_probe_lookup(FN))) psp_dispatch_register(FN, hook); }
+}  // namespace treefree
 namespace fxpool {
 constexpr uint32_t FREE_FN = 0x088A7E48u, POOL_PTR = 0x09B4D434u, STACK = 0xA000u, COUNT = 0xA100u, N = 64;
 FuncPtr g_orig = nullptr;
@@ -901,6 +927,7 @@ void install() {
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
     fxpool::install();
+    treefree::install();
     magilog::install();
     if (const char* e = std::getenv("PSPRECOMP_NETSYNC_DUMP"); e && *e) {
         for (const char* p = e; *p;) {

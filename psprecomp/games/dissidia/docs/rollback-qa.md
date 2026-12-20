@@ -1430,6 +1430,10 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
   texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
   re-simulated write makes the cycle.
+- **Deck HUD (20 Dec, user: the portrait star frame, the assist bar and the EX bar frame broken on the Deck, fine on the RP6 in the same fight).** The Deck runs
+  pack `recomp-hd` + HDR (scene, boost 2, paper 543) + RT reflections at 1280x800; the RP6 `hd-gemini-test`, no HDR. Host, offline Quick Battle with the Deck's
+  settings (`~/dissidia/rbsolid/hud3/deck.png`, pack only / HDR only too): every frame and the assist bars draw. So neither the pack, HDR nor 16:10 alone; still
+  to reproduce: an online tag fight with those settings (or the Deck's own pacing).
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
