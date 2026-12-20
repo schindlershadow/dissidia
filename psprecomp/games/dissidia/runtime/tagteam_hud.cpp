@@ -58,6 +58,7 @@ float spread_dx(int side) {
 bool g_intro_running = false;
 TagHudLockInd g_lockind; std::map<uint32_t, double> g_lock_new; double g_lock_me_new = -10.0;   // actor -> wall-clock time it newly locked on
 std::string g_banner;
+struct NetBadge { int mode = 0, ping = -1, delay = 0; } g_netbadge;   // 20 Dec (user): online battle netcode badge at the top (0 = off, 1 = lock step, 2 = rollback)
 std::string g_spec_label;   // ffa-spectate: "Spectating NAME - L: next" (view only, this machine)
 struct Notice { std::string text; int kind; double until, start; };   // wall-clock seconds
 std::vector<Notice> g_notices;
@@ -519,6 +520,32 @@ void banner(const std::string& t, float em = 10.f, float y = 50.f) {
 
 // a notice. A fall ("NAME IS DOWN"): a dark plate with a red edge under the join banner. The job powers: the game's own result-screen bar ("Party
 // received strong powers of the Warrior." across the top: a navy bar, white text, the |marked| words in cyan), fading in and out.
+// The netcode badge (20 Dec, user: "a badge on the very top of the screen that says lock step or rollback netcode, make it look really nice"): a small dark
+// glass pill centred at the top: a status dot (mint = rollback, amber = lock step) with a soft halo that breathes, the mode in white caps, the ping and any
+// input delay in a muted tone after a hairline divider, and a thin accent line under it. View only. PSPRECOMP_NETBADGE_OFF=1 hides it.
+void netbadge(double t) {
+    if (g_netbadge.mode == 0 || ENV_ONCE("PSPRECOMP_NETBADGE_OFF")) return;
+    const bool rb = g_netbadge.mode == 2;
+    const LayerColor acc = rb ? LayerColor{96, 232, 184, 1.f} : LayerColor{255, 188, 92, 1.f};
+    const std::string t1 = rb ? "ROLLBACK NETCODE" : "LOCK-STEP NETCODE";
+    std::string t2; if (g_netbadge.ping >= 0) t2 = std::to_string(g_netbadge.ping / 5 * 5) + " ms"; if (g_netbadge.delay > 0) t2 += (t2.empty() ? "" : "  ") + std::string("+") + std::to_string(g_netbadge.delay) + "F DELAY";
+    const float em1 = 6.4f, em2 = 5.8f, w1 = text_w(t1, true, em1), w2 = t2.empty() ? 0.f : text_w(t2, true, em2);
+    const float dot = 7.f, gap = t2.empty() ? 0.f : 9.f, padl = 6.f, padr = 8.f, w = padl + dot + 4.f + w1 + gap + w2 + padr, x0 = 240.f - w / 2.f, x1 = 240.f + w / 2.f, y0 = 2.5f, y1 = 14.5f;
+    rrect(x0 - 0.6f, y0 - 0.6f, x1 + 0.6f, y1 + 0.6f, 6.6f, LayerColor{acc.r, acc.g, acc.b, 0.22f}, LayerColor{acc.r, acc.g, acc.b, 0.08f});   // rim
+    rrect(x0, y0, x1, y1, 6.f, LayerColor{34, 38, 62, 0.86f}, LayerColor{10, 11, 22, 0.86f});                                                   // glass
+    rrect(x0 + 3.f, y0 + 0.6f, x1 - 3.f, y0 + 4.2f, 3.f, LayerColor{255, 255, 255, 0.10f}, LayerColor{255, 255, 255, 0.f});                     // top sheen
+    const float br = 0.5f + 0.5f * static_cast<float>(std::sin(t * 2.4)), cx = x0 + padl + dot / 2.f, cy = (y0 + y1) / 2.f;
+    rrect(cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f, 4.2f, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br}, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br});   // halo
+    rrect(cx - 2.3f, cy - 2.3f, cx + 2.3f, cy + 2.3f, 2.3f, LayerColor{std::min(255.f, acc.r + 40.f), std::min(255.f, acc.g + 20.f), std::min(255.f, acc.b + 20.f), 1.f}, acc);
+    const float tx = x0 + padl + dot + 4.f;
+    shadow_text(t1, true, em1, tx, cy + 2.3f, LayerColor{248, 250, 255, 1.f});
+    if (!t2.empty()) {
+        const float dx = tx + w1 + gap / 2.f;
+        rrect(dx - 0.35f, y0 + 3.f, dx + 0.35f, y1 - 3.f, 0.3f, LayerColor{255, 255, 255, 0.28f}, LayerColor{255, 255, 255, 0.28f});
+        shadow_text(t2, true, em2, tx + w1 + gap, cy + 2.1f, LayerColor{170, 182, 210, 1.f});
+    }
+    rrect(240.f - w * 0.3f, y1 - 1.1f, 240.f + w * 0.3f, y1 - 0.4f, 0.35f, LayerColor{acc.r, acc.g, acc.b, 0.75f}, LayerColor{acc.r, acc.g, acc.b, 0.75f});   // accent line
+}
 void notice(const Notice& n, float y, double t) {
     const float fin = static_cast<float>(std::clamp((t - n.start) / 0.25, 0.0, 1.0)), fout = static_cast<float>(std::clamp((n.until - t) / 0.5, 0.0, 1.0)), a = std::min(fin, fout);
     if (n.kind == 0) {
@@ -812,6 +839,7 @@ void tagteam_hud_big_panels(uint32_t l, uint32_t r) { std::lock_guard<std::recur
 void tagteam_hud_clear() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hits.clear(); g_notices.clear(); g_banner.clear(); }
 
 void tagteam_hud_set_banner(const std::string& t) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_banner = t; }
+void tagteam_hud_netcode(int mode, int ping_ms, int delay) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_netbadge.mode = mode; g_netbadge.ping = ping_ms; g_netbadge.delay = delay; }
 void tagteam_hud_spectate(const std::string& t) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_spec_label = t; }
 void tagteam_hud_overhead(const std::vector<TagHudOverhead>& bars, int style, bool hide_panels) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_overhead = bars; g_overhead_style = style; g_hide_panels = hide_panels; }
 void tagteam_hud_set_ram(const uint8_t* rdram) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_hud_ram = rdram; }
@@ -1045,7 +1073,7 @@ void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vec
         if (now != last) { last = now; std::fprintf(stderr, "[RESHUD] %.2f s rows:%s\n", now_s(), now.empty() ? " (none)" : now.c_str()); } }
 }
 void tagteam_hud_hide() { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
-    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && !g_reserves.empty()) std::fprintf(stderr, "[RESHUD] %.2f s hide (the rows dropped)\n", now_s()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
+    if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") && !g_reserves.empty()) std::fprintf(stderr, "[RESHUD] %.2f s hide (the rows dropped)\n", now_s()); g_tagmenu = TagHudMenu(); g_bigcd[0] = g_bigcd[1] = -1.f; g_cd_was.clear(); g_cd_ready.clear(); g_hits.clear(); g_fighters.clear(); g_reserves.clear(); g_overhead.clear(); g_banner.clear(); g_spec_label.clear(); g_netbadge = NetBadge(); g_notices.clear(); g_lockind = TagHudLockInd(); g_lock_new.clear(); g_vig_t0 = -10.0; }
 
 bool tagteam_fx_draw(dissidia::MenuLayer& layer);   // tagteam_fx.cpp
 
@@ -1073,7 +1101,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     g_notices.erase(std::remove_if(g_notices.begin(), g_notices.end(), [&](const Notice& n) { return n.until <= tnow; }), g_notices.end());
     g_hits.erase(std::remove_if(g_hits.begin(), g_hits.end(), [&](const HitRec& r) { return tnow - r.t0 >= kFeedLife + 0.1; }), g_hits.end());
     int pm_sel = 0; const int pm = dissidia_ttnet_pause_menu(&pm_sel);
-    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
+    const bool any = pm != 0 || !g_fighters.empty() || !g_hits.empty() || !g_reserves.empty() || !g_overhead.empty() || !g_lockind.by.empty() || vig_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty() || tagmenu_active(tnow) || g_bigcd[0] > 0.f || g_bigcd[1] > 0.f || !g_cd_ready.empty();
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime centred the old 480 canvas),
     // so the lock-on pulse can reach the real screen corners (PSPRECOMP_TAGTEAM_VIG_WIDE_OLD=1: the 480 canvas)
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
@@ -1107,7 +1135,7 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             hit_floating(tnow);
             { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, top); }
         }
-        L.lap("hits"); if (!g_hide_panels && !g_intro_running) { cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); L.lap("banner");
+        L.lap("hits"); if (!g_hide_panels && !g_intro_running) { cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }

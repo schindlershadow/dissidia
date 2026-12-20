@@ -72,7 +72,8 @@ bool dissidia_tagteam_ffa_battle();            // tagteam.cpp: this battle is a 
 bool dissidia_tagteam_decided();               // tagteam.cpp: the battle is decided (a side has nobody left; made from lock-step state, the same frame on every machine)
 bool dissidia_tagteam_comms_battle();          // tagteam.cpp: a Communications Mode tag battle (every machine of the group agrees)
 bool dissidia_tagteam_slot_driver_mac(int side, uint8_t mac[6]);   // tagteam.cpp: the owner of side's stage row in the host's roster (plan step 1, 14 Dec)
-bool dissidia_tagteam_roster_host();           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
+bool dissidia_tagteam_roster_host();
+void tagteam_hud_netcode(int mode, int ping_ms, int delay);   // tagteam_hud.cpp: the netcode badge           // tagteam.cpp: this machine is the room's host (its roster decides the battle)
 bool dissidia_tagteam_roster_ready();          // tagteam.cpp: this machine has the battle's agreed roster
 int dissidia_tagteam_roster_pack(uint8_t* out, int max);
 bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n);
@@ -512,6 +513,26 @@ std::map<uint32_t, std::array<Word, MAX_STREAMS>> g_used;       // frame -> the 
 bool g_pads_changed = false;
 uint32_t g_F_real = 0; float g_age_real = 0.f;
 std::deque<std::pair<Mac, std::vector<uint8_t>>> g_rs_in;           // resync messages from the other players (payload after the 'R' 'B' 1 header)
+// 20 Dec (user, desktop + Deck + RP6 FFA: lag with no delay icon, then a desync at a tag switch): each copy took the tag rollback switch from its own
+// settings, so a room with "All modes" on one machine and "1-on-1" on the others ran rollback on one copy and lock-step on the rest (0 rollbacks: it waited
+// for every word anyway) and split at the first tag switch. The host now decides for the battle: rollback when it wants it AND every member can run it
+// (its rollback engine is on: the build id 'TV' carries 'R' + can + wants), else lock-step; it sends 'TM' + the choice, and no copy plays a frame before it
+// has it. PSPRECOMP_TTRB_AGREE_OLD=1: old (each copy its own).
+bool agree_old() { static const bool o = std::getenv("PSPRECOMP_TTRB_AGREE_OLD") != nullptr; return o; }
+bool rb_can_local() { const char* e = std::getenv("PSPRECOMP_ROLLBACK"); return !(e && e[0] == '0'); }
+std::map<Mac, std::pair<int, int>> g_peer_rb;   // build id trailer: (can, wants); a member without one runs an older build
+int g_agree = -1; uint32_t g_agree_gen = ~0u; bool g_agree_told = false;   // the battle's netcode as the host decided (-1: not yet); g_agree_gen: for which battle
+std::chrono::steady_clock::time_point g_agree_t0; bool g_agree_t0_set = false;
+bool host_wants_rb() { static const bool ffa_rb = std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; return g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
+void agree_apply() {
+    if (agree_old() || g_agree < 0 || g_agree_gen != dissidia_tagteam_battle_gen()) return;
+    g_rbt_cfg = g_agree != 0;
+    if (!g_agree_told) { g_agree_told = true;
+        std::fprintf(stderr, "[TTLOCK] netcode for this battle (the host's choice): %s (this copy's own setting: %s)\n", g_agree ? "rollback" : "lock step", host_wants_rb() ? "rollback" : "lock step");
+        if (g_agree && !host_wants_rb()) psp_net_notice("ttrb_agree", 6, "This battle uses rollback netcode (the host's setting)");
+        else if (!g_agree && host_wants_rb()) psp_net_notice("ttrb_agree", 6, "This battle uses lock-step netcode: a player has rollback off for this mode");
+    }
+}
 bool rb_battle() { return g_rbt_cfg && g_running && dissidia_tagteam_comms_battle(); }
 bool frame_real(uint32_t f) {   // every driver's word for f is a real one
     for (int s = 0; s < MAX_STREAMS; s++) { Mac m; if (!driver_at(s, f, &m)) continue; const Ring* r = ring_of(m); if (!r || !r->has(f)) return false; }
@@ -571,6 +592,7 @@ void reset(uint32_t obj) {
     // PSPRECOMP_TTROLLBACK=0; first differences at hit / KO frames, +0x380 / +0x3E4 hit-record bytes of a slot fighter, the deciding KO). A Free-for-all battle therefore runs in plain
     // lock-step until the rollback engine is exact for it. PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1: rollback in FFA as before. (10 Dec, user: the Rollback netcode setting sets it, so every mode runs rollback when that is on.)
     { static const bool ffa_rb = std::getenv("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; g_rbt_cfg = g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
+    agree_apply();   // (the host's choice, when it came during the VS page)
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
@@ -792,15 +814,17 @@ void roster_step() {
     static uint32_t tv_calls = 0;
     if ((tv_calls++ % 30) == 0) {   // every member tells every other member its build id ('TV' u16 netcode version u8 len commit; older builds ignore it)
         char c[40]; int pr = 0; dissidia_netbuild_local(c, sizeof c, &pr);
-        uint8_t tv[4 + 32]; const size_t cl = std::min<size_t>(std::strlen(c), 32);
+        uint8_t tv[4 + 32 + 3]; const size_t cl = std::min<size_t>(std::strlen(c), 32);
         tv[0] = 'T'; tv[1] = 'V'; tv[2] = static_cast<uint8_t>(pr & 0xFF); tv[3] = static_cast<uint8_t>(cl); std::memcpy(tv + 4, c, cl);
+        tv[4 + cl] = 'R'; tv[5 + cl] = rb_can_local() ? 1 : 0; tv[6 + cl] = host_wants_rb() ? 1 : 0;   // (the netcode agreement: older builds read only up to the commit)
         uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
-        for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tv, static_cast<int>(4 + cl));
+        for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tv, static_cast<int>(4 + cl + 3));
     }
     while ((n = psp_adhoc_side_recv(CH_ROSTER, src, rb, sizeof rb)) >= 0) {
         if (n >= 4 && rb[0] == 'T' && rb[1] == 'V' && n >= 4 + rb[3]) {   // a member's build id: log it, say so on screen when it is not this build
             char c[40]; std::memcpy(c, rb + 4, rb[3]); c[rb[3]] = 0;
             dissidia_netbuild_note(src, rb[2], c);
+            { Mac pm; std::memcpy(pm.data(), src, 6); if (n >= 4 + rb[3] + 3 && rb[4 + rb[3]] == 'R') g_peer_rb[pm] = {rb[5 + rb[3]], rb[6 + rb[3]]}; else g_peer_rb.erase(pm); }
             static std::map<Mac, std::string> told; Mac m; std::memcpy(m.data(), src, 6);
             const std::string t = dissidia_netbuild_text(src);
             if (told[m] != t) { told[m] = t; if (!t.empty()) { std::fprintf(stderr, "[BUILD] tag battle with %s: %s\n", mac_str(m).c_str(), t.c_str()); psp_net_notice("ttbuild", 20, "%s", t.c_str()); } }
@@ -815,11 +839,29 @@ void roster_step() {
             if (host && dissidia_tagteam_gear_ack_ok(rb, n) && std::find(g_gear_acked.begin(), g_gear_acked.end(), m) == g_gear_acked.end()) { g_gear_acked.push_back(m); std::fprintf(stderr, "[CPUGEAR] frame %u: %s has the host's gear snapshot\n", g_F, mac_str(m).c_str()); }
             continue; }
         if (n >= 2 && rb[0] == 'T' && rb[1] == 'A') { Mac m; std::memcpy(m.data(), src, 6); if (host && std::find(g_roster_acked.begin(), g_roster_acked.end(), m) == g_roster_acked.end()) { g_roster_acked.push_back(m); std::fprintf(stderr, "[TTLOCK] frame %u: %s has the roster\n", g_F, mac_str(m).c_str()); } continue; }
+        if (n >= 3 && rb[0] == 'T' && rb[1] == 'M' && !host && !agree_old()) {   // the host's netcode for this battle
+            if (g_agree_gen != dissidia_tagteam_battle_gen() || g_agree != (rb[2] ? 1 : 0)) { g_agree_gen = dissidia_tagteam_battle_gen(); g_agree = rb[2] ? 1 : 0; g_agree_told = false; agree_apply(); }
+            continue;
+        }
         if (n >= 5 && rb[0] == 'T' && rb[1] == 'R' && !host) {
             std::memcpy(g_roster_from.data(), src, 6); g_roster_from_set = true;   // (who the host is: a member asks only it for a resync)
             if (dissidia_tagteam_roster_adopt(rb, n)) std::fprintf(stderr, "[TTLOCK] frame %u: the host's roster is here\n", g_F);
             if (dissidia_tagteam_roster_ready()) { const uint8_t a[2] = {'T', 'A'}; psp_adhoc_side_send(src, CH_ROSTER, a, 2); }
         }
+    }
+    if (host && !agree_old()) {   // the host: decide once every member's build id said whether it can roll back (6 s without one: lock step), then tell everyone
+        const uint32_t gen = dissidia_tagteam_battle_gen();
+        if (g_agree_gen != gen) { g_agree_gen = gen; g_agree = -1; g_agree_told = false; g_agree_t0 = std::chrono::steady_clock::now(); }
+        uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
+        if (g_agree < 0) {
+            bool all = true, can = true;
+            for (int i = 0; i < k && i < 16; i++) { Mac m; std::memcpy(m.data(), macs[i], 6); auto it = g_peer_rb.find(m); if (it == g_peer_rb.end()) all = false; else can = can && it->second.first; }
+            const bool late = std::chrono::steady_clock::now() - g_agree_t0 > std::chrono::seconds(6);
+            if (all || late) { g_agree = (host_wants_rb() && can && all) ? 1 : 0;
+                std::fprintf(stderr, "[TTLOCK] host: %s for this battle (host wants %d, every member can %d%s)\n", g_agree ? "rollback" : "lock step", host_wants_rb() ? 1 : 0, can && all ? 1 : 0, all ? "" : ", a member sent no rollback flag in 6 s");
+                agree_apply(); }
+        }
+        if (g_agree >= 0) { const uint8_t tm[3] = {'T', 'M', static_cast<uint8_t>(g_agree)}; for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, 3); }
     }
     if (host && dissidia_tagteam_gear_pending()) {   // the CPU gear snapshot goes to every member first; the roster (with the mode) follows once all have it or the wait ran out
         uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);
@@ -1048,6 +1090,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         ctx->r[2] = 0; return;
     }
     const bool rbt = g_rbt_cfg && dissidia_rb_ready();   // rollback engine tracking (the warm-up lock-step is over): no input delay then; before it the lock-step's own lead
+    {   // the netcode badge (tagteam_hud.cpp netbadge): once the battle's netcode is settled (agreed, or this copy's own with the opt-out / an older host)
+        const bool settled = agree_old() || (g_agree >= 0 && g_agree_gen == dissidia_tagteam_battle_gen()) || !(dissidia_tagteam_roster_host() || (g_roster_from_set && g_peer_rb.count(g_roster_from)));
+        tagteam_hud_netcode(settled && dissidia_tagteam_comms_battle() ? (g_rbt_cfg ? 2 : 1) : 0, psp_adhoc_ping_ms(), g_rbt_cfg ? static_cast<int>(g_rbt_delay) : 0);
+    }
     if (rbt) rbt_delay_step();   // (10 Dec: the input delay follows how late this copy's words arrive, as in a 1-on-1; was the fixed g_rb_delay)
     if (rbt) rbt_event_delay_step();
     const int delay = rbt ? static_cast<int>(std::max(g_rbt_delay, g_ev_delay)) : (g_delivered == 0 ? g_start : g_floor);   // the lead the next frame needs: the battle starts at g_start, later the floor
@@ -1139,7 +1185,10 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     Mac missing{};
     const bool roster = dissidia_tagteam_roster_ready();   // a member waits for the host's roster before its first frame
     if (!roster) { ready = false; wreason = WR_ROSTER; if (!g_roster_wait_logged) { g_roster_wait_logged = true; std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's roster\n", g_F); } }
-    if (roster && g_F == 0 && !start_barrier_ok()) { ctx->r[2] = 1; return; }   // the start barrier (above): a plain wait, no net pause countdown
+    if (roster && g_F == 0 && !start_barrier_ok()) { ctx->r[2] = 1; return; }
+    if (roster && !agree_old() && (dissidia_tagteam_roster_host() || (g_roster_from_set && g_peer_rb.count(g_roster_from))) && (g_agree < 0 || g_agree_gen != dissidia_tagteam_battle_gen())) {   // the battle's netcode is not agreed yet: no frame
+        static uint32_t lg = ~0u; if (lg != dissidia_tagteam_battle_gen()) { lg = dissidia_tagteam_battle_gen(); std::fprintf(stderr, "[TTLOCK] frame %u: waiting for the host's netcode choice\n", g_F); }
+        ctx->r[2] = 1; return; }   // the start barrier (above): a plain wait, no net pause countdown
     auto drivers_here = [&]() {   // every driver's word for frame F is here (else: who is missing)
         for (int s = 0; s < MAX_STREAMS; s++) {
             Mac m; if (!driver_at(s, g_F, &m)) continue;

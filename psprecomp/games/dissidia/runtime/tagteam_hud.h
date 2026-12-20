@@ -83,6 +83,7 @@ void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vec
 
 // A line of text centred near the top of the screen ("NAME JOINS THE BATTLE"); empty string removes it. Shown with the next draw.
 void tagteam_hud_set_banner(const std::string& text);
+void tagteam_hud_netcode(int mode, int ping_ms, int delay);   // the netcode badge at the top: 0 off, 1 lock step, 2 rollback; ping (-1: unknown), input delay frames
 void tagteam_hud_spectate(const std::string& text);   // "Spectating NAME - L: next" label (empty = off)
 
 // Once per frame (tagteam.cpp's frame end): draws the HUD and the effects (tagteam_fx.cpp) on the game layer; in_battle = false clears it.
