@@ -844,7 +844,7 @@ void install() { if (std::getenv("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_o
 namespace fxrec {
 FuncPtr g_start = nullptr, g_free = nullptr, g_end = nullptr, g_stop = nullptr;
 void line(const char* what, uint32_t rec, uint32_t own, uint32_t ra) {
-    std::fprintf(stderr, "[FXREC] f%u%s %s rec %08X owner %08X ra %08X\n", dissidia_netplay_ls_frame(), dissidia_rb_resim_active() ? " RESIM" : "", what, rec, own, ra);
+    std::fprintf(stderr, "[FXREC] f%u%s %s rec %08X owner %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", what, rec, own, ra);
 }
 bool okr(uint32_t a) { return a >= 0x08800000u && a < 0x0A000000u; }
 void start(uint8_t* rdram, recomp_context* ctx) { const uint32_t own = static_cast<uint32_t>(ctx->r[7]), ra = static_cast<uint32_t>(ctx->r[31]); g_start(rdram, ctx); line("start", static_cast<uint32_t>(ctx->r[2]), own, ra); }

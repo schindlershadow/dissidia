@@ -1711,6 +1711,7 @@ void lowhp_apply(const LowHp& l, bool resim) {
 void dissidia_netplay_ls_set(uint32_t frame);   // netplay.cpp
 void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
     g_F = f;
+    { static const bool fxl = std::getenv("PSPRECOMP_FXREC_LOG") != nullptr; if (fxl) std::fprintf(stderr, "[FXREC] resim f%u\n", f); }   // (netplay.cpp fxrec: a replay drops the log from f on)
     g_mem_watch_tag = f | 0x80000000u;
     orb_digest(f, 'r');
     dissidia_netplay_ls_set(f);   // (the frame being simulated: what the delivery set; the KOLIST aid keys on it)
