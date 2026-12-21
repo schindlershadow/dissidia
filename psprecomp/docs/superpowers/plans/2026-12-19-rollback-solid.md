@@ -226,11 +226,21 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
   the Deck on 20 Dec, the RP6 now). The widgets' panel test FUN_08A22CF0 answered 0 for both sides once the extra was the local player. It now agrees with the
   layout test (`PSPRECOMP_TAGTEAM_HUDWIDGET_OLD`, check `mp_extra_hud`).
 - [x] The 6 Dec acos diagnostic was on by default and filled the RP6 log buffer, so the fight start was lost. Now off by default (`PSPRECOMP_TT_ACOSLOG_OLD`, `mp_extra_hud`).
-- [ ] Tag-in level: Terra tagged in at her lobby level 1 came in with L100 HP. The tag menu / Tag Duel / mate rebuilds took the record with no driver set, so
-  `owner_record()` returned the last block of that char (`RebuildAs`, `PSPRECOMP_TAGTEAM_TAGINBLK_OLD`). Written; needs a check (TTREC_TESTLEVEL + a tag-in) and the KO auto tag-in path.
-- [ ] Tag menu HP bar: the bench's max HP is read after the rebuild, so the bar shows the wrong fraction (`PSPRECOMP_TAGTEAM_BENCHMAX_OLD`). Written; needs the same check.
+- [x] Tag-in level: Terra tagged in at her lobby level 1 came in with L100 HP. The tag menu / Tag Duel / mate rebuilds and the KO call-in took the record with no driver set, so
+  `owner_record()` returned the side's last block of that char (another player's). `RebuildAs` names the driver on every rebuild path (`PSPRECOMP_TAGTEAM_TAGINBLK_OLD`);
+  checks `mp_ffa_tagin_level` (menu) and `mp_ffa_tagin_level_ko` (KO call-in): PASS, FAIL with the opt-out (level 100).
+- [x] Tag menu HP bar: the bench's max HP was read after the rebuild (the incoming fighter's), so the bar showed the wrong fraction (`PSPRECOMP_TAGTEAM_BENCHMAX_OLD`:
+  9844/1200 in `mp_ffa_tagin_level`).
 - [ ] Banters play after the "VS <player>" zoom in an online FFA (user: "we fixed this a long long time ago"; `sp_ffa_banter_order` covers the single-player
-  second battle only). Reproduce online, find the gate.
+  second battle only). Found on the Deck's logs: retail skipped the intro straight to the "vs" shot (camera 0x7EE first at 0.1 s, phase 3 at 2.5 s), so the
+  human's script never went 1100 -> 1110 and the banter hold never fired. Next: what makes retail skip (a held button at the start?), then hold before the vs shot.
+- [ ] Deck online drops under 30 fps when players MOVE with the analog stick, keyboard 8-way does not (user 20 Dec). The analog heading in the stream word
+  (tagteam_net.cpp sample_local) is quantised to ~2 degrees after the view turn, so a held stick changes the word nearly every frame: a misprediction and a
+  re-simulation (6.5 ms per re-simulated frame on the Deck) per change. Fix at the sender: hysteresis on the heading.
+- [ ] Deck capped at ~60 with the cap at 90 (user 20 Dec): not a cap; frames over 11.1 ms (list 13 ms at ~2.0 GHz online vs 9.5 ms at 2.4-3.1 GHz offline,
+  logic +2.2 ms) wait a whole extra vblank (FIFO). Follows from the item above and the game-thread cost.
+- [ ] RP6 extra HUD still wrong on 9be3deb9 (user 20 Dec): `[HUDAGREE] DISAGREE: panel test 0/1, widget test 1/1`, HUDLOCAL "drives extra 00000000": the widget
+  override did not run (hud_extra_side() found no local fighter). The harness copy C agrees, so the device's order of the extra's start differs.
 - [x] Deck online frame rate, render side: the live-list target walk ran on every list after the first rollback (+40-80 % render time). Only old lists and put-back target lines now (`PSPRECOMP_GE_LIVE_WALK_EVERY_OLD`, `mp_rb_gewalk`).
 - [ ] Deck online frame rate, game thread side (the rest of the item below).
 - [ ] Deck online frame rate: offline 90 fps (logic 2.5 ms, list 9.5 ms), online FFA ~42 fps (logic 7 ms, list 14 ms, drawsync 9 ms) with frames snapping to

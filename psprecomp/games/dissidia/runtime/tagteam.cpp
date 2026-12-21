@@ -5748,6 +5748,10 @@ void bh_orphans(const char* tag) {   // debug (PSPRECOMP_BH_REPORT=<rebuild coun
         std::fprintf(stderr, "[BHORPHAN]   %08X+%X ra %08X step %08X frame %u holder %08X\n", b.addr, b.size, it != info.end() ? it->second[2] : 0u, it != info.end() ? it->second[3] : 0u, it != info.end() ? it->second[4] : 0u, h != lr.holder.end() ? h->second : 0u); }
 }
 void park_cancel(uint32_t A, const char* why);
+// 20 Dec (user: every player Kain + Terra, the laptop's at Lv 1: its Terra tagged in with a Lv 100's HP): a tag-in's rebuild took the owner record by character only
+// (owner_record: the side's last block of that character, another player's), as only an extra's spawn named its driver (g_look_driver). The callers that hand the slot
+// to a player right after the rebuild name him for it. PSPRECOMP_TAGTEAM_TAGINBLK_OLD=1: by character (old).
+struct RebuildAs { int od; explicit RebuildAs(int d) : od(g_look_driver) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_TAGINBLK_OLD") != nullptr; if (!old) g_look_driver = d; } ~RebuildAs() { g_look_driver = od; } };
 bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     TtStep tt_step_("rebuild_begin");
     { static const char* e = std::getenv("PSPRECOMP_BH_REPORT"); if (e) { char t[16]; std::snprintf(t, sizeof t, ",%d,", g_rebuild_count); if (std::strstr((std::string(",") + e + ",").c_str(), t)) bh_orphans(t); } }
@@ -9795,6 +9799,7 @@ bool slot_take(const Late& l, uint32_t S, uint32_t foe, uint32_t cpu_side) {
     if (mate <= 0 || !ok(st, 0x40)) return no("mate char/stats", mate);
     const int hp = static_cast<int>(rd(st + 0xCu)); const uint32_t brv = rd(st + 0x14u);
     if (hp <= 0) return no("mate hp", hp);
+    RebuildAs as_(l.driver);
     if (!rebuild_begin(S, l.charId, static_cast<int>(rd(S + 0x10B0u)), static_cast<int>(((rd(S + 0x10ACu) & 0xFFFFu) << 16) | (rd(S + 0x10ACu) & 0xFFFFu)))) return no("rebuild_begin");
     g_rebuild.back().own_stats = true; g_rebuild.back().entr = char_label(l.charId, true);
     slot_handover(S, l.driver);
@@ -9935,6 +9940,7 @@ bool tagduel_swap(int sd, const char* how, const float* spot) {   // spot: where
     const int nc = l[pick].charId;
     BenchRec in; const bool known = bench_take(sd, nc, &in);
     const int b0 = static_cast<int>(rd(S + 0x10ACu) & 0xFFFFu);
+    RebuildAs as_((!l[pick].is_cpu && l[pick].owner >= 0) ? l[pick].owner : -1);
     if (!rebuild_begin(S, nc, known ? in.hp : static_cast<int>(rd(S + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { std::fprintf(stderr, "[TAGDUEL] t=%.1fs side %d: rebuild refused\n", age / 60.f, sd); if (known) g_bench[sd * 64 + nc] = in; return false; }
     g_rebuild.back().own_stats = !known;   // a member coming in for the first time: his own full HP / base BRV
     if (known) bench_give(g_rebuild.back(), in);
@@ -10195,9 +10201,14 @@ void teamtag_tick() {
         const bool cpu_in = !e.own && e.seat >= hum && !std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_LVL_OLD"); if (cpu_in) g_fill_keys.push_back(sd * 64 + e.ch);   // (a CPU seat: a CPU fill record of the host's strength and level, made by the rebuild; after it: Lv1)
         const float opos[3] = { rdf(A + 0x80u), rdf(A + 0x84u), rdf(A + 0x88u) }; static const bool pos_old = std::getenv("PSPRECOMP_TAGTEAM_TAGPOS_OLD") != nullptr;   // (16 Dec, device test: read after rebuild_begin the constructor had zeroed it: the tag-in stood at (0,0,0), not where the one going out stood)
         if (g_log) std::fprintf(stderr, "[TAGMENU] t=%.1fs %08X going out stands at %.1f,%.1f,%.1f (actor +0x30)\n", age / 60.f, A, rdf(A + 0x30u), rdf(A + 0x34u), rdf(A + 0x38u));   // (17 Dec: mp_tag_menu compares the tag-in's place with this)
+        // (20 Dec, user: the tag-in menu's HP bar low for a full-HP member) the bar's max for the member going out was read after rebuild_begin, which has already
+        // written the incoming character's max HP there. Read before it. PSPRECOMP_TAGTEAM_BENCHMAX_OLD=1: after (old).
+        const int out_max = static_cast<int>(rd(A + 0x10B0u)); static const bool benchmax_old = std::getenv("PSPRECOMP_TAGTEAM_BENCHMAX_OLD") != nullptr;
+        RebuildAs as_(e.seat < hum ? e.seat : -1);
         if (!rebuild_begin(A, e.ch, known ? in.hp : static_cast<int>(rd(A + 0x10B0u)), known ? in.brv : ((b0 << 16) | b0))) { if (known) g_bench[sd * 64 + e.ch] = in; if (cpu_in) g_fill_keys.pop_back(); std::fprintf(stderr, "[TAGMENU] t=%.1fs stream %d: rebuild refused\n", age / 60.f, s); continue; }
         { RebuildJob& j = g_rebuild.back(); j.own_stats = !known; if (known) bench_give(j, in); if (pos_old) { j.x = rdf(A + 0x80u); j.y = rdf(A + 0x84u); j.z = rdf(A + 0x88u); } else { j.x = opos[0]; j.y = opos[1]; j.z = opos[2]; } if (!std::getenv("PSPRECOMP_TAGTEAM_TAGMENU_BANTER_OLD")) j.entr = char_label(e.ch, true); }   // (16 Dec, user: "tag ins should play their banter like they currently do in old tag team modes": the call-in's entrance (call line, pose, intro line, JOINS banner). =1: none (a quick tag)
-        g_bench_max[sd * 64 + sc] = static_cast<int>(rd(A + 0x10B0u)); g_bench[sd * 64 + sc] = out;
+        g_bench_max[sd * 64 + sc] = benchmax_old ? static_cast<int>(rd(A + 0x10B0u)) : out_max; g_bench[sd * 64 + sc] = out;
+        if (g_log) std::fprintf(stderr, "[TAGMENU] t=%.1fs char %d goes to the bench: max HP %d, bench bar max %d\n", age / 60.f, sc, out_max, g_bench_max[sd * 64 + sc]);
         if (!free_tag && !(g_tmrule & 16u) && ok(st, 0x40)) wrf(st + 0x1Cu, asg - 5000.f);
         if (team >= 0 && team < kMaxPlayers) g_tmenu_last[team] = age;
         order_reset();
@@ -10975,6 +10986,10 @@ void ko_oneround() {
         g_defeat_hold.erase(c.S);
         side_entry_mark(side_of(c.S), age);
         const int cid = fts != g_ffa_slot_tag.end() ? fts->second : next_member_char(c.team);
+        int kdrv = -1;   // the incoming member's driver (players_sorted index), so its record is his own block, not the side's last block of that character
+        if (comms_battle()) { std::vector<NetPlayer> tmp; const int hum = static_cast<int>(players_sorted(snap_or_live(tmp)).size());
+            if (fts != g_ffa_slot_tag.end()) { const int st = ffa_seat_of(c.S); kdrv = st < hum ? st : -1; } else comms_next_char(static_cast<int>(side_of_team(c.team)), &kdrv, false); }
+        RebuildAs as_(kdrv);
         if (cid && rebuild_begin(c.S, cid, static_cast<int>(rd(c.S + 0x10B0u)), static_cast<int>(((rd(c.S + 0x10ACu) & 0xFFFFu) << 16) | (rd(c.S + 0x10ACu) & 0xFFFFu)))) {
             g_rebuild.back().own_stats = true;
             g_rebuild.back().entr = char_label(cid, true);

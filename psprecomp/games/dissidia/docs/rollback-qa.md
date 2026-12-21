@@ -1438,6 +1438,10 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
   texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
   re-simulated write makes the cycle.
+- **Tag-in level and the tag menu's HP bar (20 Dec, user: laptop at Lv 1 with Kain + Terra, everybody else the same two at Lv 100): FIXED.** The tag menu, Tag Duel,
+  mate rebuild and KO call-in rebuilt the fighter with no driver named (g_look_driver -1), so owner_record() took the side's last block of that character: another
+  player's Lv 100 Terra. `RebuildAs` names the driver on each path (`PSPRECOMP_TAGTEAM_TAGINBLK_OLD`). The bench bar's max HP was read after the rebuild had written the
+  incoming fighter's (`PSPRECOMP_TAGTEAM_BENCHMAX_OLD`). Checks `mp_ffa_tagin_level`, `mp_ffa_tagin_level_ko`.
 - **Deck online frame rate, render side (20 Dec, user: under 30 fps online and jerky when another player moves, a solid 90 offline): FIXED.** Since #236 part 2
   (14 Dec) the GE walked every CALL / JUMP target of every live list once a battle had rolled back (psp_ge.cpp ge_walk_targets). Host 3-copy rollback FFA with
   --fight: render list 4.2-6.5 ms, 2.6-3.7 ms with the walk off, lock-step 3.2 ms; the Deck online 14 ms against 9.5 ms offline (its 90 Hz frame is 11.1 ms).
