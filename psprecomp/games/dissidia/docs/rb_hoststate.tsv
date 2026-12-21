@@ -2411,3 +2411,47 @@ tick_hook:ss	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO step, pa
 tick_hook:st	tagteam.cpp:6749	CONST	Test aid PSPRECOMP_TTRB_TEST_SLOWMO time, parsed once from env.
 xas_frame:nh	tagteam.cpp:5196	DIAG	Log cap of the [XAS_HOLD] line; counts prints only.
 break_word_reconcile:n	tagteam.cpp:13984	DIAG	test aid PSPRECOMP_TAGTEAM_TEST_BRKDROP call counter (HUD reconcile, live passes only)
+entr_frame:warp_E	camera.cpp:228	VIEW	entrance camera warp-in ease: the eye/look-at to ease from (camera only, 21 Dec)
+entr_frame:warp_F	camera.cpp:228	VIEW	entrance camera warp-in ease: look-at to ease from
+entr_frame:warp_for	camera.cpp:228	VIEW	entrance camera warp-in ease: the actor latched
+entr_frame:warp_pose	camera.cpp:228	VIEW	entrance camera warp-in ease: the pose time latched
+entr_frame:warp_seen	camera.cpp:228	VIEW	entrance camera warp-in ease: a warp-in was seen
+entr_frame:warp_t0	camera.cpp:228	VIEW	entrance camera warp-in ease: warp start age
+frame_end_hook:f0	framerate.cpp:1386	VIEW	SLOW icon window: frame count at window start (icon only)
+frame_end_hook:said	framerate.cpp:1399	DIAG	SLOW blame name last logged
+frame_end_hook:slow	framerate.cpp:1386	VIEW	SLOW icon on/off
+frame_end_hook:t0	framerate.cpp:1386	VIEW	SLOW icon window start time
+g_head_pad	input.cpp:212	SESSION	pad -> heading slot map, reset per battle; the same pads take the same slots on a replay (g_sync_heading itself is SAVED)
+g_held_for	framerate.cpp:1366	VIEW	SLOW icon blame: held passes per peer in the window
+g_hud_ans	tagteam.cpp:13393	DIAG	last HUD-test answers, read only by the [HUDAGREE] log
+g_intro_own	tagteam.cpp:717	SESSION	the player's own Movie at Battle Start while the host's BANTER INTRO holds it (menus / session)
+g_modelmgr_block	hooks_models.cpp:377	CONST	the MODEL_MANAGER heap block (bump allocated once per process, reused)
+g_onstage_skip	tagteam.cpp:3663	TRANSIENT	set and cleared around one comms_next_char call
+g_oob_lines	tagteam.cpp:10452	DIAG	[OOBSTAT] counter
+g_oob_prefilt_unused_	tagteam.cpp:10453	DIAG	[OOBSTAT] counter
+g_oob_stale	tagteam.cpp:10452	DIAG	[OOBSTAT] counter
+g_orig_hudwidget	tagteam.cpp:13412	CONST	original function pointer of the hooked HUD widget test
+g_short_intro_gen	tagteam.cpp:716	SESSION	per-battle latch set at the intro's vs shot (before the fight); a replay sets the same battle number
+g_tm_hgen	tagteam_net.cpp:540	SESSION	host's battle number of the last netcode choice (lobby / battle start)
+g_tm_sent	tagteam_net.cpp:156	DIAG	netcode choice messages sent, logged
+g_tm_t0	tagteam_net.cpp:156	DIAG	time of the first netcode choice message, logged
+g_vs_shot_gen	tagteam.cpp:734	SESSION	per-battle latch: the intro's vs shot began (before the fight); idempotent on a replay
+ground_track:fm_gen	tagteam.cpp:2777	DIAG	test aid TEST_FLOORMOVE once-per-battle latch
+handler_hook:who	comm_battle.cpp:1128	VIEW	DELAY icon blame name
+heading_slot_add:gen	input.cpp:225	SESSION	battle number for the g_head_pad reset
+hud_agree_note:done	tagteam.cpp:13440	DIAG	once-per-battle [HUDAGREE] log latch
+hudwidget_hook:early_gen	tagteam.cpp:13421	SESSION	once-per-battle early HUD plan at the widget's creation (battle start)
+hudwidget_hook:nlog	tagteam.cpp:13435	DIAG	[HUDWIDGET] log count
+oob_tick:st_ln0	tagteam.cpp:10535	DIAG	OOB_STATS counter snapshot
+oob_tick:st_st0	tagteam.cpp:10535	DIAG	OOB_STATS counter snapshot
+roster_step:ig_mg	tagteam_net.cpp:876	SESSION	roster message leftover detection (lobby / delivery)
+roster_step:ig_t0	tagteam_net.cpp:876	SESSION	roster message leftover timer
+roster_step:tm_gen	tagteam_net.cpp:911	SESSION	netcode choice resend latch per battle
+roster_step:tm_last	tagteam_net.cpp:911	SESSION	netcode choice resend timer
+rot_peek:off_gen	tagteam.cpp:8114	DIAG	once-per-fighter log latch
+rot_peek:off_said	tagteam.cpp:8114	DIAG	once-per-fighter log set
+sample_local:lcg	tagteam_net.cpp:1042	DIAG	test aid TEST_WOBBLE random turn of the local stick
+sample_local:prev	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis of the local stick: sampled once per real frame, the word is what is sent (a re-simulation uses the sent words)
+sample_local:prev_f	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis frame
+sample_local:pux	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis x
+sample_local:puy	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis y
