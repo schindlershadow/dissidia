@@ -1706,6 +1706,13 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   partners' banters take 16 s (two take 11), so the hold ended with, or just after, the last banter while the "vs" display ran 2.4 s more. The hold (CPU brain and a player's pad) now ends when
   retail lets its own two fighters go: battle phase 3. `PSPRECOMP_TAGTEAM_VSHOLD_OLD=1` = old, check `sp_ffa_vshold`.
 
+- **After that desynced match: the "Rollback Netcode" badge stays over the menus, then a white screen (Deck) or a crash (RP6).** The resync at frame 1054 patched the host's memory
+  into a copy whose extra fighters sat at other addresses (the laptop's extras had no assists): fighters at (0,0,0) with HP -131, the tag clock stopped at 35.17 s, the fighter list
+  cut. When the host was gone the extras were never destroyed, so the fight's state was never dropped (badge), and unloading the models recursed on broken file objects
+  (FUN_08844520 / FUN_08846628). Now the requester looks at each of its fighters' info pointer (+0x2F8, a row of the object table) in the host's lines: no such pointer there = the
+  host's fighters live elsewhere, the resync is refused and no other is asked for in that battle. `PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD=1` = old, check `mp_rb_layout_split`. A fight whose teardown never
+  ran is also dropped on every menu frame, not only on the setup screens (`PSPRECOMP_TAGTEAM_STALEBS_SETUP_OLD=1` = old).
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.

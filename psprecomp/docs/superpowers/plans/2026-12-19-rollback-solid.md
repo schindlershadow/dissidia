@@ -301,7 +301,7 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] 21 Dec: seed 233: (a) jobs read before the host's roster, (b) freed graphics entries held back: both fixed; 10-copy soaks on the desktop pending.
 - [x] 21 Dec: ffa_worst split at frame 1502 (fixed, ffa_worst 4/4): a fallen player's last words that arrive after he left the stage are ignored (word_unused asks "out now", not "out then"); check mp_rb_out_lastwords.
 - [x] 21 Dec: an extra's first tag-in freed his own damage / gauge blocks while in use (memory corruption, [BADHDL]): fixed, check `sp_tagin_xcopies`.
-- [ ] 21 Dec: `emitters` split: ffa_rb_100 1/10 (frame 8151) and seed 233 v233/new3 (frame 3482), with garbage calls from an extra's damage handler state ([BADHDL]). Repeats with the tag-in fix pending.
+- [ ] 21 Dec: `emitters` split: ffa_rb_100 1/10 (frame 8151) and seed 233 v233/new3 (frame 3482), with garbage calls from an extra's damage handler state ([BADHDL]). Repeats with the tag-in fix pending. On bcca509b (with the tag-in fix, desktop `d229/rb100`): 2 of 10 split (r1 at 484, r9 at 2506), so the tag-in fix is not the cause. Next: snapshots of both copies around the split.
 - [x] 21 Dec: #225 suite memory growth: debug-socket client threads never released (check `debug_threads`).
 - [ ] #225: measure several rematches in one session on the RP6 before closing it.
 - [x] 21 Dec (user): the RT capture cost is tabled: issue #255 has the measurements and ideas.
@@ -309,8 +309,8 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] 21 Dec (user): desync in a full FFA (Deck / laptop / RP6): Windows read DLC files from byte 8 (check `win_pread`).
 - [x] 21 Dec (user): CPUs fight before the banters / intro are over in a full FFA: the partners' hold ran out at 12 s (check `sp_ffa_vshold`).
 - [ ] 21 Dec: the user plays a full FFA laptop + Deck + RP6 on the new build: no desync, nobody acts before the fight starts.
-- [ ] 21 Dec (user, the match that desynced): after leaving it because of a disconnect the "Rollback Netcode" HUD stays on the screen.
-- [ ] 21 Dec (user, same match): leaving the Group Battle menu after that gives a white screen (Deck and RP6); the RP6 then crashed to its home screen.
+- [x] 21 Dec (user, the match that desynced): after leaving it because of a disconnect the "Rollback Netcode" HUD stays on the screen. Fixed: a resync patched memory of another layout over this copy's objects, so the fighters were never destroyed and the tag state never dropped. Such a resync is refused now, and the menu drops a leftover state (`mp_rb_layout_split`).
+- [x] 21 Dec (user, same match): leaving the Group Battle menu after that gives a white screen (Deck and RP6); the RP6 then crashed to its home screen. Same cause, same fix; white screen itself not shown on the devices again yet.
 
 ### Task 13: The other open items
 

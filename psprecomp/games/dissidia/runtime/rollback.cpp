@@ -2422,6 +2422,7 @@ struct GuestSess {
     uint32_t skip_noise = 0; std::map<uint32_t, uint32_t> skip_pages;   // (diagnostic) differing lines left out as learned by-design differences
     bool nak = false;          // the host answered NAK / ABORT (it holds no session for this player)
 } g_guest;
+bool g_rs_layout_split = false;   // this battle's fighters are at other addresses on the host (rs_layout_split): no resync can repair it
 bool leave_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LEAVE_OLD") != nullptr; return v; }
 
 std::vector<uint8_t> rs_msg(uint8_t kind, uint32_t id) { std::vector<uint8_t> o{kind}; p32(o, id); return o; }
@@ -2611,6 +2612,7 @@ void guest_start(uint32_t id) {
     // Known before anything is asked: dropped at once. PSPRECOMP_ROLLBACK_RS_LATEDROP=1: found at the rewind, as before.
     static const bool late_drop = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LATEDROP") != nullptr;
     if (!late_drop && !(id & NOISE_FLAG)) if (const char* why = rs_over_load(id & ~NOISE_FLAG)) { std::fprintf(stderr, "[ROLLBACK] resync from the state after frame %u: %s (before asking)\n", id & ~NOISE_FLAG, why); P_rs_finish(0xFFFFFFFFu, true); return; }
+    if (g_rs_layout_split && !(id & NOISE_FLAG)) { P_rs_finish(0xFFFFFFFFu, false); return; }
     g_guest = GuestSess{};
     g_guest.on = true; g_guest.id = id; g_guest.f = id & ~NOISE_FLAG; g_guest.learn = (id & NOISE_FLAG) != 0;
     g_guest.t0 = g_guest.last_rx = now_ms(); g_guest.last_req = 0;
@@ -2841,7 +2843,33 @@ void rs_service() {
         guest_pump();
     }
 }
-void rs_reset() { g_host = HostSess{}; g_guest = GuestSess{}; }
+void rs_reset() { g_host = HostSess{}; g_guest = GuestSess{}; g_rs_layout_split = false; }
+// 21 Dec (user, laptop against Deck and RP6): the copies had their extra fighters at different addresses (one of them had no assists), and a resync patched the host's memory
+// over other objects: fighters at (0,0,0) with HP -131, the tag clock stopped, the fighter list cut. The fight could never be torn down again: the battle HUD stayed over the
+// menus, then a white screen (Deck) or a crash in the allocator (RP6). A fighter's word +0x2F8 points at his row of the object table (0x09AFEE60, 1170 rows of 0x44, the same
+// address on every copy). Where this copy has a fighter and the host's memory has no such pointer, the host's fighters live elsewhere: the resync is not taken, and no other
+// one is asked for in this battle. Returns the fighter, or 0. PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD=1: patched as before.
+uint32_t rs_layout_split() {
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
+    if (old || !P_tt()) return 0;
+    auto row = [](uint32_t v) { return v >= 0x09AFEE60u && v < 0x09AFEE60u + 1170u * 0x44u && (v - 0x09AFEE60u) % 0x44u == 0; };
+    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    for (int i = 0; i < n; i++) {
+        const uint32_t at = f[i] + 0x2F8u, line = (at - 0x08000000u) / LINE, in = (at - 0x08000000u) % LINE;
+        if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size()) continue;
+        uint32_t mine; std::memcpy(&mine, g_guest.snap.line(line) + in, 4);
+        if (!row(mine)) continue;   // (made after that frame)
+        for (auto& [k, bytes] : g_guest.need) {
+            if (k.first != line / 64 || !(k.second >> (line & 63) & 1)) continue;
+            const size_t o = static_cast<size_t>(__builtin_popcountll(k.second & ((1ull << (line & 63)) - 1))) * LINE + in;
+            uint32_t theirs; if (o + 4 > bytes.size()) break;
+            std::memcpy(&theirs, &bytes[o], 4);
+            if (!row(theirs)) return f[i];
+            break;
+        }
+    }
+    return 0;
+}
 
 // The patched copy goes back to the frame, takes the host's lines and plays forward again with the pads it has.
 void rs_apply(uint8_t* rdram, recomp_context* ctx) {
@@ -2850,6 +2878,11 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (j == recs.size()) { guest_end(false, "GAVE UP (the frame is out of the undo window by now)"); return; }
     for (size_t i = j + 1; i < recs.size(); i++) if (recs[i].frame != recs[i - 1].frame + 1) { guest_end(false, "dropped (the undo records skip a frame: a re-simulation would play frames twice)"); P_rs_finish(0xFFFFFFFFu, true); return; }
     if (const char* why = rs_over_load(g.f)) { guest_end(false, why); P_rs_finish(0xFFFFFFFFu, true); return; }
+    if (const uint32_t a = rs_layout_split()) {
+        g_rs_layout_split = true;
+        std::fprintf(stderr, "[ROLLBACK] resync refused: this copy's fighter %08X is no fighter in the host's memory (the fighters are at other addresses there): nothing is patched, no more resyncs this battle\n", a);
+        guest_end(false, "REFUSED (another memory layout on the host)"); return;
+    }
     const double t0 = now_ms();
     static LiveKeep keep; keep.capture();   // (as a rollback: the presentation and sound lines stay the live frame's)
     ge_quiesce();

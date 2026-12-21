@@ -2027,6 +2027,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x200u);   // scratch below the stack pointer, clear of the callees' frames
     const uint32_t buf = sp0 - 0x1C0u, lockargs = sp0 - 0x180u;
     { const int w0 = static_cast<int>(info_slot) >= 100 ? static_cast<int>(info_slot) - 100 : 0; if (w0) { load_character(w0); if (const uint32_t le = look_entry_for(w0, side, 0)) load_character(w0, le); } }
+    if (ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LAYOUT") && !g_nextra) call(ALLOC, 0x8C20);   // (test aid, see xas_build: the shift seen on the laptop, 21 Dec)
     uint32_t mem = call(ALLOC, 0x12D0);
     if (!ok(mem, 0x12D0)) { std::fprintf(stderr, "[TAGTEAM] alloc failed\n"); g_ctx->r[29] = static_cast<int32_t>(sp0); return 0; }
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;   // everything allocated from here on belongs to this fighter
@@ -5156,6 +5157,8 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
             }
         }
     }
+    // test aid PSPRECOMP_TAGTEAM_TEST_LAYOUT=1 (21 Dec, check mp_rb_layout_split): this copy's extras get no assist and (the allocation above their constructor) sit at other addresses than on the other copies
+    if (static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LAYOUT") != nullptr; none) { std::fprintf(stderr, "[XAS] extra %08X: no assist (test)\n", owner); return false; }
     if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id); return false; }
     if (!have) {   // the slot's retail assist character (its files are loaded by the loading screen)
         int32_t rid = -1;
@@ -17964,8 +17967,12 @@ void clock_stall_check() {
     std::fprintf(stderr, "\n");
     ml_state_now();
 }
+void dissidia_tagteam_menu_resident();   // below
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
     intro_hold(rdram);   // (every frame, menus too: the scene tick runs only in battle)
+    // 21 Dec (user: after a disconnect the netcode badge stayed over the menus): the drop of a battle that never ran its teardown was only made on the setup screens (QB_APP_FRAME /
+    // SP_TICK); it is made on every menu frame now. PSPRECOMP_TAGTEAM_STALEBS_SETUP_OLD=1: the setup screens only.
+    if (static const bool setup_only = ENV_HOT("PSPRECOMP_TAGTEAM_STALEBS_SETUP_OLD") != nullptr; !setup_only && g_bs && rdram) { g_ram = rdram; g_ctx = ctx; if (rd(0x089DD4C0u) == 2u) dissidia_tagteam_menu_resident(); }
     if (hitch_ms() > 0.0) {   // hitch aid: the game thread's wall time between two frame ends, with the tag team steps that ran in it
         static std::chrono::steady_clock::time_point last; static double lastc = 0; static bool have = false; const auto now = std::chrono::steady_clock::now(); const double cnow = thr_cpu_ms();
         const double ms = have ? std::chrono::duration<double, std::milli>(now - last).count() : 0.0, cms = cnow - lastc;
