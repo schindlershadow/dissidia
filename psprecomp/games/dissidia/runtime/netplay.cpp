@@ -82,7 +82,7 @@ constexpr int XPARTS = 4, PER_EXTRA = 1 + k_nxf + XPARTS + 2, NEXTRA = 4;   // (
 constexpr uint32_t ACT_BRAIN = 0x5C4u, BRAIN_LEN = 0x800u, ACT_LOCKBLK = 0x5ACu, LB_LEN = 0x600u;
 constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};   // rand() LCG, effect LCG (framerate.cpp)
 constexpr uint32_t CAMCTL_LEN = 0x310u;   // the fighter's camera controller *(actor + 0x5AC) (docs/battle-engine/camera-hud.md 1.1; ctor FUN_08B3C4C8)
-constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;   // (+1, 20 Dec: the projectile emitter pool, after extras)
+constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;   // (+1, 20 Dec: the projectile emitter pool, after extras)
 constexpr uint32_t EMIT_POOL_PTR = 0x089D4918u, EMIT_SIZE = 0x130u, EMIT_N = 32u, EMIT_LIST = 0x09AFB890u;   // MAGIC_2 emitters: *(0x089D4918) = 32 x 0x130, free stack +0x2600, count +0x2680; active list head / tail, next +0x120 (battle:0x08AD0780 / 0x08AD0978)   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
 bool wide_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_NETSYNC_WIDE"); return e && e[0] == '1'; }(); return on; }
 // PSPRECOMP_NETSYNC_RING=1 (11 Dec): the raw-word ring and its dump of the first mismatching frame ([NETDUMPX]) without WIDE's extra hashed values,
@@ -108,6 +108,7 @@ void build_names() {
     store[k++] = "tag_fighters";
     store[k++] = "extras";
     store[k++] = "emitters";
+    store[k++] = "vitals";
     store[k++] = "fighter0.camctl"; store[k++] = "fighter1.camctl";
     store[k++] = "rng"; store[k++] = "fighter0.brain"; store[k++] = "fighter1.brain"; store[k++] = "fighter0.lockblk"; store[k++] = "fighter1.lockblk"; store[k++] = "rng_fx";
     for (int x = 0; x < NEXTRA; x++) {
@@ -246,6 +247,17 @@ int collect(uint32_t* v) {
           const uint32_t n = r32(P + 0x2680u); mix(n);
           for (uint32_t i = 0; i < n && i < EMIT_N; i++) mix(slot(r32(P + 0x2600u + 4u * i)));
           uint32_t e = r32(EMIT_LIST); for (uint32_t i = 0; i < EMIT_N && ok(e); i++) { mix(0x100u | slot(e)); e = r32(e + 0x120u); } }
+      v[k++] = h; }
+    // 21 Dec (seed 233): the "hp" word +0x10B0 is the maximum. A host whose extra had another ATK split in HP and BRV at once and the check saw it 120 s later, at a break. Hashed now:
+    // every fighter's damage taken (status +8) and BRV (status +0x14), and the extras' damage-formula stats (+0x1094, ATK +0x109C, DEF +0x10A0; the slot fighters' are in block1000).
+    // PSPRECOMP_NETSYNC_VITALS_OLD=1 (all players): 0.
+    { static const bool vold = ENV_HOT("PSPRECOMP_NETSYNC_VITALS_OLD") != nullptr; uint32_t h = 0;
+      if (!vold && ok(battle)) {
+          h = 2166136261u; auto mix = [&](uint32_t w) { h = (h ^ w) * 16777619u; };
+          auto vit = [&](uint32_t a) { const uint32_t st = ok(a) ? r32(a + 0x52Cu) : 0u; mix(ok(st) ? r32(st + 0x8u) : 0u); mix(ok(st) ? r32(st + 0x14u) : 0u); };
+          vit(r32(battle + 56)); vit(r32(battle + 60));
+          uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 16);
+          for (int x = 0; x < nx; x++) { vit(xa[x]); if (ok(xa[x])) { mix(r32(xa[x] + 0x1094u)); mix(r32(xa[x] + 0x109Cu)); mix(r32(xa[x] + 0x10A0u)); } } }
       v[k++] = h; }
     // 11 Dec (fault_corrupt_learn / _300 / _20_load: resyncs that repaired every hashed value split again 1-100 frames later, on fighter0.pos first): a walk is
     // camera-relative (walker input FUN_08B38A0C rotates the step by the fighter's camera), and each fighter's camera controller *(actor + 0x5AC) (0x310 B:
@@ -519,7 +531,7 @@ bool field_range(int idx, int* rf, uint32_t* lo, uint32_t* hi) {
         if (i < k_nf + 2) return false;
         *lo = BLOCK_START + (i - k_nf - 2) * BLOCK; *hi = *lo + BLOCK; return true;
     }
-    const int e0 = 1 + 2 * PER_FIGHTER + 11;   // (tag_fighters, extras, emitters, 2 camctl, rng, 2 brains, 2 lock blocks, rng_fx: 20 Dec, was 7 since camctl / emitters came in)
+    const int e0 = 1 + 2 * PER_FIGHTER + 12;   // (tag_fighters, extras, emitters, 2 camctl, rng, 2 brains, 2 lock blocks, rng_fx: 20 Dec, was 7 since camctl / emitters came in)
     if (idx >= e0 && idx < e0 + NEXTRA * PER_EXTRA) {
         const int x = (idx - e0) / PER_EXTRA, i = (idx - e0) % PER_EXTRA;
         *rf = 2 + x;

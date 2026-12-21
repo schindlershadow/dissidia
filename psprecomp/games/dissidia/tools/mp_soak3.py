@@ -50,6 +50,21 @@ def copy_port(slot, k):   # mp_menus: copy k's first UDP port (SPAN 4: the next 
     return 49600 + 64 * slot + 8 * k if k < 8 else 56000 + 64 * slot + 8 * (k - 8)
 
 
+def job_map(ls):
+    """char -> the jobs its fighter was set up with ([JOBFX] init)."""
+    r = {}
+    for l in ls:
+        m = re.search(r'\[JOBFX\] init actor \w+ char (\d+) .*? job (\d+) ', l)
+        if m: r.setdefault(int(m.group(1)), set()).add(int(m.group(2)))
+    return r
+
+
+def job_diff(a, b):
+    """21 Dec (seed 233): members read a character's job before the host's roster was there, so ATK/DEF differed for 120 s before the first DESYNC.
+    A subset is no difference: with the same character twice, one copy can end before the second one's entrance."""
+    return [(ch, sorted(a[ch]), sorted(b[ch])) for ch in sorted(set(a) & set(b)) if not (a[ch] <= b[ch] or b[ch] <= a[ch])]
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument('--work', required=True); ap.add_argument('--out', required=True)
@@ -86,11 +101,12 @@ def main(argv):
         time.sleep(2)
     if pr.poll() is None: pr.kill()
     rc = pr.wait()
-    bad, fought, unready, ended, stalls = [], {}, [], {}, {}
+    bad, fought, unready, ended, stalls, jobs = [], {}, [], {}, {}, {}
     for c in names:
         p = os.path.join(out, 'run_%s.log' % c)
         ls = open(p, errors='replace').read().splitlines() if os.path.exists(p) else []
         d = [l for l in ls if '[NETSYNC] DESYNC' in l]
+        jobs[c] = job_map(ls)
         mm = [int(m.group(1)) for l in ls for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
         fought[c] = max([int(m.group(1)) for l in ls for m in [re.search(r'\[NETSYNC\] so far: frames compared (\d+)', l)] if m] or [0])
         tags = sum('tags in' in l and '[TAGMENU]' in l and 'toast' not in l for l in ls)
@@ -113,6 +129,8 @@ def main(argv):
                 if used[ref][fr] != used[c][fr]: first = min(first or (10 ** 9, ''), (int(fr), c)); break
         print('final words: %s' % ('the same on every copy (%d frames)' % len(used[ref]) if not first else 'copy %s differs from %s first at frame %d' % (first[1], ref, first[0])))
         if first: print('  %s: %s\n  %s: %s' % (ref, used[ref][str(first[0])], first[1], used[first[1]][str(first[0])]))
+    for c in names[1:]:
+        for ch, x, y in job_diff(jobs[names[0]], jobs[c]): bad.append((c, 'fighter %d has job %s, on copy %s job %s' % (ch, y, names[0], x)))
     if bad:
         for c, l in bad: print('DESYNC %s: %s' % (c, l.strip()[:220]))
         return 1

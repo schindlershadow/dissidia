@@ -1094,11 +1094,18 @@ void gfx_claimed_forget(uint32_t actor) {
     int n = 0; for (auto it = g_gfx_claimed.begin(); it != g_gfx_claimed.end();) { if (it->second == actor || (g && it->first == g)) { it = g_gfx_claimed.erase(it); n++; } else ++it; }
     if (n && g_log) std::fprintf(stderr, "[GFXCLAIM] %08X destroyed: its %d claimed entries forgotten\n", actor, n);
 }
+// (21 Dec, seed 233: copy I's tag-in was built with no model entry while 9 copies had one; also a fighter with no model in long fights) an entry claimed outside a constructor of ours
+// (owner 0) stayed in g_gfx_claimed after the game freed it, so every tag-in held more free entries back, by another number on each copy (re-simulated claims count too), until the pool of
+// 192 had none left. The game's reset (FUN_08869CA0) clears the name and a claimed, not yet filled entry has one. PSPRECOMP_TAGTEAM_GFXFREED_OLD=1: old.
+bool gfx_unfilled(uint32_t e) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_GFXFREED_OLD") != nullptr;
+    return ok(e, 316) && rd(e + 12u) == 0u && (old || g_ram[psp_off((e + 272u))] != 0);
+}
 void gfxclaim_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     std::vector<uint32_t> held;
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_GFXOBJ")) { const uint32_t nm = static_cast<uint32_t>(ctx->r[4]); std::fprintf(stderr, "[GFXCALL] t=%.2fs claim '%.15s' from ra %08X owner %08X\n", dissidia_battle_age() / 60.f, ok(nm, 16) ? reinterpret_cast<const char*>(g_ram + psp_off(nm)) : "?", static_cast<uint32_t>(ctx->r[31]), g_own_ctx); }
-    for (const auto& kv : g_gfx_claimed) { const uint32_t e = kv.first; if (ok(e, 316) && rd(e + 12u) == 0u) { wr(e + 12u, 1u); held.push_back(e); } }
+    for (const auto& kv : g_gfx_claimed) { const uint32_t e = kv.first; if (gfx_unfilled(e)) { wr(e + 12u, 1u); held.push_back(e); } }
     g_orig_gfxclaim(rdram, ctx);
     for (const uint32_t e : held) if (rd(e + 12u) == 1u) wr(e + 12u, 0u);
     const uint32_t r = static_cast<uint32_t>(ctx->r[2]);
@@ -1118,7 +1125,7 @@ void gfxalloc2_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_GFXOBJ")) std::fprintf(stderr, "[GFXCALL2] t=%.2fs alloc2 '%.15s' ra %08X owner %08X\n", dissidia_battle_age() / 60.f, ok(nm, 16) ? reinterpret_cast<const char*>(g_ram + psp_off(nm)) : "?", static_cast<uint32_t>(ctx->r[31]), g_own_ctx);
     static const bool old2 = ENV_HOT("PSPRECOMP_TAGTEAM_GFXCLAIM2_OLD") != nullptr;
     if (!old2) for (const auto& kv : g_gfx_claimed) { const uint32_t e = kv.first;
-        if (!ok(e, 316) || rd(e + 12u) != 0u) continue;
+        if (!gfx_unfilled(e)) continue;
         const char* want = ok(nm, 16) ? reinterpret_cast<const char*>(g_ram + psp_off(nm)) : "", *own = reinterpret_cast<const char*>(g_ram + psp_off((e + 272u)));
         if (*own && std::strncmp(want, own, std::min<size_t>(std::strlen(own), 15)) == 0) continue;   // the owner's own call: his name, or his assist's ("P_GST200_1P" / "P_GST200_1P_A")
         wr(e + 12u, 1u); held.push_back(e);
@@ -2265,6 +2272,23 @@ bool ffa_jobs_battle();   // online FFA with the new powers, or the offline FFA 
 int ffa_job_resolved(int p, int f); int ffa_tag_peek(int p);
 int cpuedit_job_battle(int ch);   // below (16 Dec, CPU edits)
 int cpu_job_battle(int ch); bool cpujob_old();   // below (17 Dec)
+// 21 Dec (seed 233, 10-copy Teams: a fighter's ATK 177 on the host and 182 on the 9 others, his hits 80 / 85 BRV, first noticed 120 s later): the characters' jobs were read from the
+// team records at the battle's setup, only in a known Free-for-all. The host knows it there; a member learns it from the host's roster, which comes later, so his map stayed empty and
+// job_for_char fell back to the host's first CPU job. Now every copy reads them once per battle at the first question about a job (the roster is in when a fighter is built).
+// PSPRECOMP_TAGTEAM_RECJOBS_OLD=1: at the setup, as before.
+bool rec_jobs_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_RECJOBS_OLD") != nullptr; return v; }
+void ffa_rec_jobs() {
+    if (!rec_jobs_old() && g_char_job_gen == g_battle_gen) return;
+    if (ffa_now() && comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) {   // 5 Dec (round 4): the CPU fighters' random jobs (the host drew them, they came in his beacon: the same on every machine) into the slots no human gave a job
+        uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); int ci = 0;
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int cnt = 5;
+            for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[psp_off((at + 5u + uint32_t(k)))]; if (jb == 255 && g_ram[psp_off((at + uint32_t(k)))] != 255) { jb = cj[(ci++) & 3] & 15; if (const int pj = cpu_job_battle(g_ram[psp_off((at + uint32_t(k)))]); pj >= 0) jb = static_cast<uint8_t>(pj); if (const int ej = cpuedit_job_battle(g_ram[psp_off((at + uint32_t(k)))]); ej >= 0) { jb = static_cast<uint8_t>(ej); std::fprintf(stderr, "[CPUEDIT] battle: CPU fighter char %d (team record %u member %d) fights with job %d (a player's edit)\n", g_ram[psp_off((at + uint32_t(k)))], sd, k, ej); } } } }
+    }
+    if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: character -> job from the records
+        if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
+        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[psp_off((at + uint32_t(k)))], jb = g_ram[psp_off((at + 5u + uint32_t(k)))]; if (id >= 1 && id <= 63 && jb < 16) g_char_job[id] = jb; } }
+    }
+}
 void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t bs = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
@@ -2377,11 +2401,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] setup bs=%08X mode=%u slots %08X %08X human slot %u (chars %d %d; records %u/%u, matchup block %u/%u)\n", bs, mode, a0, a1, human, ok(a0, 0x12D0) ? actor_char(a0) : -1, ok(a1, 0x12D0) ? actor_char(a1) : -1,
         g_ram[psp_off((bs + 0x13C21u - 6u))], g_ram[psp_off((bs + 0x13C21u + 0x38u - 6u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 6u))], g_ram[psp_off((0x09AFDFB0u + 0x25u + 0x38u - 6u))]);
-    if (ffa_now() && comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) {   // 5 Dec (round 4): the CPU fighters' random jobs (the host drew them, they came in his beacon: the same on every machine) into the slots no human gave a job
-        uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); int ci = 0;
-        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int cnt = 5;
-            for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[psp_off((at + 5u + uint32_t(k)))]; if (jb == 255 && g_ram[psp_off((at + uint32_t(k)))] != 255) { jb = cj[(ci++) & 3] & 15; if (const int pj = cpu_job_battle(g_ram[psp_off((at + uint32_t(k)))]); pj >= 0) jb = static_cast<uint8_t>(pj); if (const int ej = cpuedit_job_battle(g_ram[psp_off((at + uint32_t(k)))]); ej >= 0) { jb = static_cast<uint8_t>(ej); std::fprintf(stderr, "[CPUEDIT] battle: CPU fighter char %d (team record %u member %d) fights with job %d (a player's edit)\n", g_ram[psp_off((at + uint32_t(k)))], sd, k, ej); } } } }
-    }
+    if (rec_jobs_old()) ffa_rec_jobs();
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) {   // 10 Dec: the offline FFA's chosen jobs into the team records (the game's own fighters / powers read them) and the character -> job map
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd;
@@ -2389,10 +2409,6 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
                 const int j = ffa_sp_job_by_cfg(id, true, static_cast<int>(sd), k); if (j < 0 || j > 15) continue;
                 gw_b(g_ram, psp_off((at + 5u + uint32_t(k)))) = static_cast<uint8_t>(j); g_char_job[id] = static_cast<uint8_t>(j);
                 std::fprintf(stderr, "[FFAJOB] team record %u member %d (char %d): job %d\n", sd, k, id, j); } }
-    }
-    if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: character -> job from the records
-        if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
-        for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; for (int k = 0; k < 5; k++) { const uint8_t id = g_ram[psp_off((at + uint32_t(k)))], jb = g_ram[psp_off((at + 5u + uint32_t(k)))]; if (id >= 1 && id <= 63 && jb < 16) g_char_job[id] = jb; } }
     }
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_SAVEDUMP")) { constexpr uint32_t kSC = 0x08BAFC90u, kSS = 0x778u; for (uint32_t i = 0; i < 48; i++) { const uint32_t r = kSC + i * kSS; if (!g_ram[psp_off(r)]) continue; std::string t; const uint32_t nb = ENV_HOT("PSPRECOMP_TAGTEAM_SAVEDUMP")[0] == '2' ? 0x778u : 0x40u; for (uint32_t o = 0; o < nb; o++) { char b[4]; std::snprintf(b, sizeof b, "%02X", g_ram[psp_off((r + o))]); t += b; if (o % 8 == 7) t += ' '; } std::fprintf(stderr, "[SAVEDUMP] record %u: %s\n", i, t.c_str()); } }
     if (g_log) {   // 6 Dec (online FFA jobs): the jobs of both team records (bytes 5.. after the ids)
@@ -6636,6 +6652,30 @@ std::map<uint64_t, float> g_hs_ai_hit_at;
 std::map<uint32_t, float> g_hs_ai_next_think, g_hs_ai_cool_until;
 std::map<uint32_t, float> g_hs_ait_next; uint32_t g_hs_ait_gen = 0;
 int g_tick_first_intro = 0; uint32_t g_tick_fi_gen = ~0u; bool g_tick_intro_seen = false; uint32_t g_tick_intro_gen = ~0u;   // (tick_hook's intro latches: ttser::all)
+// (21 Dec, #230: ffa_worst, the fight stood still for good) A fighter in hit-stop (+0x380 bit 0x80000) gets no brain tick. When a tag-in's entrance paused the match while slot 0
+// was in it, the pause held slot 0 at dt 0 (its hit-stop never ended) and waited for the tag clock, which only slot 0's brain tick advances: both waited for ever. During a match
+// pause a frame without slot 0's tick is counted by the others: a fighter that ticks again before slot 0 did means a frame has passed. PSPRECOMP_TAGTEAM_PAUSECLOCK_OLD=1: old.
+std::set<uint32_t> g_age_ticked;   // the fighters whose brain ticked since the clock's last step (match pause only; ttser::all)
+void age_step_without_slot0(uint32_t owner) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_PAUSECLOCK_OLD") != nullptr;
+    if (old) return;
+    if (!dissidia_match_paused()) { g_age_ticked.clear(); return; }
+    if (g_age_ticked.insert(owner).second) return;
+    g_tt_age += dissidia_logic_tick_len(); g_age_ticked.clear(); g_age_ticked.insert(owner);
+}
+// test aid PSPRECOMP_TAGTEAM_TEST_PAUSEHITSTOP=1 (sp_pause_hitstop): once per battle, in the fight after 15 s, slot 0 gets the hold bit (+0x380 0x80000, as in the ffa_worst stall) and a 1.5 s match pause
+// starts, as a tag-in's entrance does; for 12 s after it slot 0's brain ticks are counted
+void pause_hitstop_test(uint32_t owner) {
+    static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_PAUSEHITSTOP") != nullptr; static uint32_t gen = ~0u; static int n0 = 0, n1 = 0;
+    if (!on || !g_bs) return;
+    const uint32_t s0 = rd(g_bs + 56u); if (!ok(s0, 0x12D0)) return;
+    if (gen == g_battle_gen && !dissidia_match_paused() && (rd(s0 + 0x380u) & 0x80000u) && !n0) { wr(s0 + 0x380u, rd(s0 + 0x380u) & ~0x80000u); std::fprintf(stderr, "[PAUSETEST] the pause ended at %.2fs: slot 0 let go\n", g_tt_age / 60.f); }   // (as a hit-stop, held by the pause, runs out after it)
+    if (gen == g_battle_gen) { (owner == s0 ? n0 : n1)++; if (n0 + n1 <= 400 && (n0 + n1) % 40 == 0) std::fprintf(stderr, "[PAUSETEST] brain ticks since the pause: slot 0 %d, others %d; clock %.2fs, +380 %08X paused %d\n", n0, n1, g_tt_age / 60.f, rd(s0 + 0x380u), dissidia_match_paused() ? 1 : 0); return; }
+    if (owner == s0 || rd(g_bs + 72u) != 3u || g_tt_age < 900.f || dissidia_match_paused()) return;   // (phase 3: in the intro no fighter gets a brain tick)
+    gen = g_battle_gen; n0 = n1 = 0; wr(s0 + 0x380u, rd(s0 + 0x380u) | 0x80000u);
+    std::fprintf(stderr, "[PAUSETEST] t=%.2fs slot 0 %08X held (+380 %08X): match pause of 1.5 s, %08X keeps moving\n", g_tt_age / 60.f, s0, rd(s0 + 0x380u), owner);
+    dissidia_pause_match(owner, 1.5f);
+}
 void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t brain = static_cast<uint32_t>(ctx->r[4]);
     g_ram = rdram; g_ctx = ctx;
@@ -6644,7 +6684,9 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
       if (tord && g_bs) { static uint32_t lf = ~0u; static bool lrs = false; static std::string seq; const uint32_t f = dissidia_netplay_ls_frame(); const bool rs = dissidia_rb_resim_active();
         if (f != lf || rs != lrs) { if (!seq.empty()) std::fprintf(stderr, "[TICKORD] frame %u%s:%s\n", lf, lrs ? " resim" : "", seq.c_str()); seq.clear(); lf = f; lrs = rs; }
         char b[24]; std::snprintf(b, sizeof b, " %s", ok(owner, 0x12D0) ? role_of(owner) : "?"); seq += b; } }
-    if (g_bs && owner == rd(g_bs + 56u)) g_tt_age += dissidia_logic_tick_len();   // the tag clock: one step per battle frame
+    pause_hitstop_test(owner);
+    if (g_bs && owner == rd(g_bs + 56u)) { g_tt_age += dissidia_logic_tick_len(); g_age_ticked.clear(); }   // the tag clock: one step per battle frame
+    else if (g_bs) age_step_without_slot0(owner);
     if (g_bs && owner == rd(g_bs + 56u)) portrait_prepare_all();   // every fighter's HUD portrait made at the same battle frame on every machine (see portrait_prepare)
     if (g_bs && owner == rd(g_bs + 56u)) exb_debug_start();   // debug (PSPRECOMP_TAGTEAM_EXBAT): start EX Bursts at fixed tag-clock times
     // the HUD / reserve refresh runs on one extra's brain tick: extra 0's. With four extras (3 v 3) that one is more often down (a fallen extra's
@@ -9370,6 +9412,7 @@ void ffa_result_build() {
 // is one group battle, so each fall shows its own and the notice clears by itself). The powers are worked out the booking's way (FUN_0891ED04 on a
 // private copy of the scorer's party block, kept for the whole battle: the real block is only booked at the end, tally_from_ledger).
 uint8_t job_of_char(int ch) {   // the battle's own team records (read_party: ids + jobs; identical on every machine), then the CPU map
+    if (!rec_jobs_old()) ffa_rec_jobs();
     if (comms_battle()) if (const int ej = cpuedit_job_battle(ch); ej >= 0) return static_cast<uint8_t>(ej);   // (16 Dec: a CPU fighter's job a player chose, CPU edits)
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) { const int j = ffa_sp_job_of_char(ch); if (j >= 0 && j < 16) return static_cast<uint8_t>(j); }
     if (g_bs) for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n && i < 8; i++) if (pl.ids[i] == ch && pl.jobs[i] < 16) return pl.jobs[i]; }
@@ -9517,6 +9560,7 @@ void job_rec_init(uint32_t buf, uint32_t side, uint32_t A, int ch) {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_JOBFX_OLD") != nullptr;
     if (old || ch <= 0) { call(REC_INIT, buf, side); return; }
     side &= 1u;
+    if (!rec_jobs_old()) ffa_rec_jobs();   // (before the save below: it fills the records)
     const uint32_t R0 = 0x09AFDFCEu; uint8_t save[0x70]; for (uint32_t i = 0; i < 0x70u; i++) save[i] = g_ram[psp_off((R0 + i))];
     const uint32_t R = R0 + 0x38u * side; const int cnt = g_ram[psp_off((R + 1u))];
     int idx = -1; for (int i = 0; i < 5 && i < cnt; i++) if (g_ram[psp_off((R + 7u + static_cast<uint32_t>(i)))] == ch) { idx = i; break; }
@@ -11329,7 +11373,7 @@ void ko_oneround() {
                 g_fill_keys.push_back(static_cast<int>(d.side) * 64 + cid);   // (the tag-in is a CPU fill of its side: the host's strength, level = the lowest player level, as the main's record: make_comms_cpu_record)
                 { std::vector<NetPlayer> tmpj; const int hum = static_cast<int>(players_sorted(snap_or_live(tmpj)).size()); uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); const int k = std::max(0, std::min(3, seat - hum));
                   std::fprintf(stderr, "[JOBS] CPU fighter seat %d (cpu %d): main job %d, tag-in job %d (the host's beacon, byte %02X); strength %d, level base %u\n", seat, k, cj[k] & 15, cj[k] >> 4, cj[k], cpu_fill_now(), ffa_min_player_level()); }
-                { if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); } uint8_t cj2[4]; dissidia_tagteam_get_cpu_jobs(cj2); std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); g_char_job[cid] = cj2[std::max(0, std::min(3, seat - hq))] >> 4; if (const int pj = cpu_job_battle(cid); pj >= 0) g_char_job[cid] = static_cast<uint8_t>(pj); }
+                { if (!rec_jobs_old()) ffa_rec_jobs(); if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); } uint8_t cj2[4]; dissidia_tagteam_get_cpu_jobs(cj2); std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); g_char_job[cid] = cj2[std::max(0, std::min(3, seat - hq))] >> 4; if (const int pj = cpu_job_battle(cid); pj >= 0) g_char_job[cid] = static_cast<uint8_t>(pj); }
                 g_cputag_call = true; queue_member(d, cid); g_cputag_call = false;
                 std::fprintf(stderr, "[CPUTAG] t=%.1fs the CPU fighter %08X (fid %d, seat %d) fell: its tag-in %s comes in\n", age / 60.0f, d.actor, fid, seat, char_label(cid, true).c_str()); g_downrec.erase(g_downrec.begin() + static_cast<long>(i)); continue; }
             if (cid && ftg) { ffa_tag_mark_used(fpl); if (g_log) std::fprintf(stderr, "[FFA] t=%.1fs P%d's tag-in %s comes in at the fallen extra\n", age / 60.0f, fpl + 1, char_label(cid, true).c_str()); }
@@ -19366,7 +19410,7 @@ inline void extra_save(R& z) { const uint32_t c = z.cnt(); for (uint32_t i = 0; 
 inline void ffatag_save(W& z) { std::vector<int> v; tt_ffa_tag_io(&v, true); z.vec(v); }
 inline void ffatag_save(R& z) { std::vector<int> v; z.vec(v); if (z.ok) tt_ffa_tag_io(&v, false); }
 template <class S> void all(S& z) {
-    z.pod(g_tt_age);
+    z.pod(g_tt_age); z.set(g_age_ticked);
     z.pod(g_side_entry); z.pod(g_phase_hold_until); z.pod(g_entrant); z.pod(g_entrant_until); z.pod(g_entrant_banter);
     z.map(g_ko_swap_at); z.map(g_defeat_hold); z.map(g_ko_first);
     z.vec(g_downrec); z.vec(g_slot_callin); z.vec(g_sp_wait); z.vec(g_park); z.vec(g_down); z.vec(g_ffa_down);
@@ -19485,7 +19529,7 @@ template <class S> void battle(S& z) {
     z.pod(g_exs_until); z.map(g_exs_since); z.set(g_xbroken); z.map(g_xbreak_t0); z.map(g_xbrk_mark_t); z.map(g_xbreak_show); z.set(g_brkdrop_slot);
     z.map(g_exb_lasthit); z.set(g_exb_frozen); z.map(g_exb_shown); z.map(g_exb_fc); z.map(g_brv_snap); z.map(g_lockmem); z.set(g_sum_req); z.set(g_sum_spent_real);
     z.map(g_air_atk); z.map(g_air_prev); z.pod(g_air_gen); z.set(g_chase_touched); z.pod(g_chase_touched_gen); z.map(g_appear_guard); z.pod(g_appear_guard_gen);
-    z.map(g_xrev_t0); z.pod(g_xrev_gen); z.vec(g_ret_pending); z.set(g_hs_tick_gated); z.pod(g_hs_tick_gen); z.map(g_hs_sa_last_t); z.set(g_hs_kff_fired);
+    z.map(g_xrev_t0); z.pod(g_xrev_gen); z.vec(g_ret_pending); z.set(g_age_ticked); z.set(g_hs_tick_gated); z.pod(g_hs_tick_gen); z.map(g_hs_sa_last_t); z.set(g_hs_kff_fired);
     z.map(g_hs_atph_last); z.pod(g_hs_atph_gen); z.pod(g_hs_atph_total); z.map(g_hs_sum_given); z.map(g_hs_bp_pbrv); z.map(g_hs_bp_pst); z.set(g_hs_bp_pxb);
     z.pod(g_hs_bp_gen); z.map(g_hs_ai_hit_at); z.map(g_hs_ai_next_think); z.map(g_hs_ai_cool_until); z.map(g_hs_ait_next); z.pod(g_hs_ait_gen); z.pod(g_kofskip_age);
     z.pod(g_pair_defer); z.pod(g_pair_on); z.pod(g_pair_on2); z.pod(g_kobrv0_until); z.pod(g_party_last); z.pod(g_win_team); z.pod(g_sp_used); z.pod(g_sp_used_gen);
