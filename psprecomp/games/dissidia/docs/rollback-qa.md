@@ -1447,6 +1447,9 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   slots only for raw[0]/raw[1] (PAD_MGR, PAD_MGR+0x60), so walk_eligible rejected an extra's stream pad and its driver walked the 8 ways. input.cpp now maps each
   extra stream pad to its own heading slot (2+, 16 slots, saved/restored with the rest for rollback). `PSPRECOMP_TTLOCK_HEADING_EXTRA_OLD=1`: old. Check
   `mp_extra_analog` (copies A and C hold angled sticks; host A must see two walkers at non-8-way angles, no desync).
+- **Link-lost dialog never closes (20 Dec, user: RP6 stuck after a member dropped on the setup screen): FIXED.** The net layer closes cleanly; retail's dialog
+  (FUN_08AB3C10, state 0x131) waits for a confirm and draws no button. tagteam_menu.cpp presses OK for the player after 2.5 s of a closed link (+0x2C bit 0x200)
+  with the error dialog up (P+0x81B4 bit 0x1000). `PSPRECOMP_TAGTEAM_LINKDLG_OLD=1`: old. Check `mp_link_lost_dialog`.
 - **Same fighter, same outfit (20 Dec, user: 3 players on Kain, two in one outfit): FIXED.** The outfit memo was keyed by (side & 1, character): the 3rd copy in an FFA
   shared a key. It is keyed by seat now (`PSPRECOMP_TAGTEAM_LOOKSEAT_OLD`). And in a mirror start retail gives the 2nd fighter the alt model (P_xxx_2P) but keeps the record's
   look byte, so the byte said 4 while it wore outfit 2's model: a fighter's outfit is read from the model its side record names (`PSPRECOMP_TAGTEAM_LOOKMODEL_OLD`); a look

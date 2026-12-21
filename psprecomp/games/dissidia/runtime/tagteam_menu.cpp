@@ -192,6 +192,7 @@ const int kRearmMs = std::getenv("PSPRECOMP_TAGTEAM_SLOWMENU") ? 500 : 120, kHol
 bool menuback_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_MENUBACK_OLD") != nullptr; return o; }
 std::atomic<int> g_script_t{-1};   // the Free-for-all's scripted pass through retail's Party Select and CPU Select (single player): polls since the confirm, -1 = off
 std::atomic<int> g_inject_late{0};   // a confirm for the start menu after the mode select closed: pressed once the dialog hold is over (6 .. 1: Cross is down while 5 .. 3)   // "Add CPU" (L on the free row) presses Cross for the screen: it opens Player Select for the new row
+std::atomic<int> g_linkdlg_ok{0};   // 20 Dec: Cross is pressed for retail's "A member has disconnected ..." dialog (the press countdown, 5 .. 3 = down), see the app frame hook
 std::atomic<uint32_t> g_pad_polls{0}, g_sq_stamp{0};   // pad polls; the poll at which the setup screen last ran with Square taken (the block ends a few polls after the screen stops ticking)
 std::atomic<int64_t> g_l_stamp{0};
 std::atomic<bool> g_sp_l_block{false};    // single player setup list, cursor on a team row we can switch to / from a CPU: L is ours, the screen must not open its rules view (2 Dec)
@@ -2507,6 +2508,18 @@ void qb_frame_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t last_P = 0; const uint32_t net = r32(0x089D8364u);
         if (okp(net) && P != last_P && r32(net + 0x1660u) == 0u) { last_P = P; std::fprintf(stderr, "[LINKQUEUE] BAD: the net object has no owner (app state %d): barrier / close / connect events go nowhere (the white screens)\n", before); }
     }
+    // 20 Dec (user, RP6 + desktop: the host sat on the Battle Lobby / setup screen, a member dropped, both machines showed "A member has disconnected. Cancelling Tag Team Battle and
+    // closing room..." forever): retail's net layer did close everything (PtpClose, adhocctl disconnect, event 2; the net object is idle, link flags +0x2C = 0x200 "closed"), and the
+    // dialog (the menu overlay's dialog widget FUN_08AB3C10, state 0x131) is waiting for a confirm press - but it draws no button, so nobody knows to press. A Cross (debug socket
+    // B 4000) takes the app from state 37 on to 38..49 (session stop, back to the start menu). After 2.5 s of the closed link with the error dialog up (screen flags +0x81B4
+    // bit 0x1000) the press is made for the player. PSPRECOMP_TAGTEAM_LINKDLG_OLD=1: off (the dialog stays).
+    if (static const bool ld_old = std::getenv("PSPRECOMP_TAGTEAM_LINKDLG_OLD") != nullptr; !ld_old && okp(app) && okp(P) && before >= 0) {
+        static int64_t t_up = 0, t_press = 0;
+        const bool up = (r32(app + 2196u + 44u) & 0x200u) && (r32(P + 0x81B4u) & 0x1000u);
+        if (!up) t_up = 0;
+        else if (!t_up) t_up = steady_ms();
+        else if (steady_ms() - t_up > 2500 && steady_ms() - t_press > 4000) { t_press = steady_ms(); g_linkdlg_ok.store(8, std::memory_order_relaxed); std::fprintf(stderr, "[LINKDLG] the link is closed and retail's disconnect dialog has waited %lld ms for an OK it never shows (app state %d, flags %08X / %08X): confirmed for the player\n", static_cast<long long>(steady_ms() - t_up), before, r32(app + 2196u + 44u), r32(P + 0x81B4u)); }
+    }
     // White screen after an online match (6 Dec, 2 copies, mp_fast --post-cross; any online Group Battle with a character loaded mid battle, also retail's own
     // team mode): after the result the app starts over (state 0, then 1). Its link object (app +2196) starts a request / reply exchange with the host over the
     // room's PTP socket (a 4 byte request, a 64 byte reply) in state 0 and waits in state 1 until flag 0x20 of its word +48 (pending) is cleared by the reply. When
@@ -4080,6 +4093,7 @@ static uint32_t menu_pad_inner(uint32_t raw) {
         else dlg_held = 0;
     }
     if (int ic = g_inject_circle.load(std::memory_order_relaxed); ic > 0) { g_inj_why = "Circle for retail's setup screen (INJECT_OLD)"; g_inject_circle.store(ic - 1, std::memory_order_relaxed); raw = (ic >= 3 && ic <= 5) ? (raw | BTN_CIRCLE) : (raw & ~BTN_CIRCLE); }
+    if (int lk = g_linkdlg_ok.load(std::memory_order_relaxed); lk > 0) { g_inj_why = "OK for retail's link-lost dialog (LINKDLG)"; g_linkdlg_ok.store(lk - 1, std::memory_order_relaxed); raw = (lk >= 3 && lk <= 5) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }
     if (int il = g_inject_late.load(std::memory_order_relaxed); il > 0) { g_inj_why = "list confirm Cross after the Mode Select (INJECT_OLD)"; g_inject_late.store(il - 1, std::memory_order_relaxed); raw = (il >= 3 && il <= 5) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }
     return raw;
 }
