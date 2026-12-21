@@ -1438,6 +1438,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
   texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
   re-simulated write makes the cycle.
+- **Deck online frame rate, render side (20 Dec, user: under 30 fps online and jerky when another player moves, a solid 90 offline): FIXED.** Since #236 part 2
+  (14 Dec) the GE walked every CALL / JUMP target of every live list once a battle had rolled back (psp_ge.cpp ge_walk_targets). Host 3-copy rollback FFA with
+  --fight: render list 4.2-6.5 ms, 2.6-3.7 ms with the walk off, lock-step 3.2 ms; the Deck online 14 ms against 9.5 ms offline (its 90 Hz frame is 11.1 ms).
+  Now only a list enqueued before the newest restore, or a target whose line holds put-back bytes (g_ge_stale_line), is walked: 3909 of 524288 targets in a
+  70 s fight. `PSPRECOMP_GE_LIVE_WALK_EVERY_OLD=1`: old. Check `mp_rb_gewalk`; `ge_stale` self-test passes. Left: the game thread (logic 1.8 -> 2.8 ms on the
+  host with rollback, 2.5 -> 7 ms on the Deck): the journal, the scan and the state hash.
 - **Extra's HUD (20 Dec, Deck, then RP6: the own panel had no portrait star frame, assist gauge or EX gauge frame, "almost like everything is shifted"): FIXED.**
   Only on a machine whose fighter is an extra (the Deck drove one in the first report, the RP6 in the second). The 089F / 08A0-08A2 widgets take their place every
   frame from FUN_08A22CA8(side) = FUN_08A22CF0(side) ? left : right; FUN_08A22CF0 is retail's copy of the panel-layout test (FUN_089E968C, hooked 18 Dec:

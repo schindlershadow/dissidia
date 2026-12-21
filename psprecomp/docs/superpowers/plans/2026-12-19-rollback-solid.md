@@ -231,6 +231,8 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] Tag menu HP bar: the bench's max HP is read after the rebuild, so the bar shows the wrong fraction (`PSPRECOMP_TAGTEAM_BENCHMAX_OLD`). Written; needs the same check.
 - [ ] Banters play after the "VS <player>" zoom in an online FFA (user: "we fixed this a long long time ago"; `sp_ffa_banter_order` covers the single-player
   second battle only). Reproduce online, find the gate.
+- [x] Deck online frame rate, render side: the live-list target walk ran on every list after the first rollback (+40-80 % render time). Only old lists and put-back target lines now (`PSPRECOMP_GE_LIVE_WALK_EVERY_OLD`, `mp_rb_gewalk`).
+- [ ] Deck online frame rate, game thread side (the rest of the item below).
 - [ ] Deck online frame rate: offline 90 fps (logic 2.5 ms, list 9.5 ms), online FFA ~42 fps (logic 7 ms, list 14 ms, drawsync 9 ms) with frames snapping to
   33 ms at the 60 cap, and a jerk when another player moves. Measure what the online fight adds per frame on the Deck (journal / scan / hash / re-simulation
   depth, more fighters) and fix the cost.
