@@ -1481,7 +1481,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (rbt && g_F > 0 && !trw_spec().empty()) { trw_note(g_F - 1); trw_flush(std::min(g_rb_floor, g_rb_from)); }   // (diagnostic TRACEW)
     // diagnostic PSPRECOMP_TTRB_POOLLOG=<file> (20 Dec, soak7: the 32-slot object free stack before each fighter, A-0x2B40..A-0x2ABC with its count, held the same
     // objects in another order on two copies): at every confirmed state, "frame" then per fighter the stack's hash; two copies' files part at the frame the order did
-    if (static FILE* pl = [] { const char* e = ENV_HOT("PSPRECOMP_TTRB_POOLLOG"); return e ? std::fopen(e, "w") : nullptr; }(); pl && rbt && g_F > 0 && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) {
+    if (static FILE* pl = [] { const char* e = ENV_HOT("PSPRECOMP_TTRB_POOLLOG"); if (!e) return static_cast<FILE*>(nullptr); std::string f = e;   // ("%p" = the process id: several copies, one setting)
+            if (const auto q = f.find("%p"); q != std::string::npos) f.replace(q, 2, std::to_string(getpid())); return std::fopen(f.c_str(), "w"); }(); pl && rbt && g_F > 0 && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) {
         uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); std::fprintf(pl, "%u", g_F - 1);
         for (int i = 0; i < n; i++) { uint32_t h = 2166136261u; if (ok(f[i] - 0x2B40u, 0x84)) for (uint32_t o = 0; o < 0x84u; o += 4) h = (h ^ rd(f[i] - 0x2B40u + o)) * 16777619u; std::fprintf(pl, " %08X:%08X", f[i], h); }
         // (21 Dec) and the projectile emitters (the check's `emitters`): the free stack's and the active list's slot numbers, each active one's age / owner words
