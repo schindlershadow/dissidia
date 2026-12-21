@@ -726,7 +726,7 @@ void rbt_delay_step() {
             else if (t - g_rbt_delay_lower_ms >= 3000) { std::fprintf(stderr, "[TTLOCK] frame %u: input delay %u -> %u\n", g_F, g_rbt_delay, g_rbt_delay - 1); g_rbt_delay--; g_rbt_delay_lower_ms = need < g_rbt_delay ? t : 0; tell(); }
         } else g_rbt_delay_lower_ms = 0;
     }
-    if (g_rbt_delay > 0) { ge_draw_net_icon(1, 300); if (worst >= 0) { const std::string n = psp_adhoc_peer_nick(wm.data()), who = n.empty() ? mac_str(wm).substr(12) : n; ge_draw_net_icon_blame(1, who.c_str()); } }   // (the name under it: the player this copy's words reach latest)
+    if (g_rbt_delay > 0) { ge_draw_net_icon(1, 300); if (worst >= 0) { const std::string n = psp_adhoc_peer_nick(wm.data()), who = n.empty() ? mac_str(wm).substr(12) : n; ge_draw_net_icon_blame(1, who.c_str()); } else ge_draw_net_icon_blame(1, nullptr); }   // (the name under it: the player this copy's words reach latest)
 }
 
 // (13 Dec, the RP6 on a mobile network: FFA at ~14-24 fps) The frames of a tag event (a call-in's loads, its entrance, a KO swap, the HP-0 finish, an intro
@@ -879,10 +879,14 @@ void roster_step() {
             static const bool tmgen_old = ENV_HOT("PSPRECOMP_TTLOCK_TMGEN_OLD") != nullptr;
             const uint32_t mg = dissidia_tagteam_battle_gen(); const int v = rb[2] ? 1 : 0;
             if (!tmgen_old && n >= 7) { uint32_t h; std::memcpy(&h, rb + 3, 4);
-                if (g_agree_gen == mg && g_agree >= 0) continue;   // (this battle has its choice: a later one is for another battle)
+                // (this battle has its choice: a later one is for another battle. Not when that choice was the last battle's, taken after 3 s from a host still loading: his real one replaces it as long as no frame has been played)
+                static uint32_t fb_mg = ~0u;
+                if (g_agree_gen == mg && g_agree >= 0 && !(fb_mg == mg && h != g_tm_hgen && (!g_running || g_delivered == 0))) continue;
                 static uint32_t ig_mg = ~0u; static std::chrono::steady_clock::time_point ig_t0;   // (a leftover stops the moment the host moves on; one that goes on 3 s is this battle's: a host that restarted counts from 1 again)
                 if (h == g_tm_hgen) { if (ig_mg != mg) { ig_mg = mg; ig_t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[TTLOCK] the host's netcode choice for its battle %u (the last one) ignored: waiting for this battle's\n", h); }
-                    if (std::chrono::steady_clock::now() - ig_t0 < std::chrono::seconds(3)) continue; }
+                    if (std::chrono::steady_clock::now() - ig_t0 < std::chrono::seconds(3)) continue;
+                    fb_mg = mg; }
+                else fb_mg = ~0u;
                 g_tm_hgen = h; g_agree_gen = mg; g_agree = v; g_agree_told = false; agree_apply(); continue; }
             if (g_agree_gen != mg || g_agree != v) { g_agree_gen = mg; g_agree = v; g_agree_told = false; agree_apply(); }
             continue;
@@ -1364,7 +1368,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
         if (rbt) ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
-        if (missing != Mac{}) { const std::string n = psp_adhoc_peer_nick(missing.data()), who = n.empty() ? mac_str(missing).substr(12) : n; ge_draw_net_icon_blame(0, who.c_str()); dissidia_netspeed_held(who); }   // (the name under it, and the SLOW icon's count)
+        if (missing != Mac{}) { const std::string n = psp_adhoc_peer_nick(missing.data()), who = n.empty() ? mac_str(missing).substr(12) : n; ge_draw_net_icon_blame(0, who.c_str()); dissidia_netspeed_held(who); }
+        else ge_draw_net_icon_blame(0, nullptr);   // (the name under it, and the SLOW icon's count)
         if (!g_wait_since) { g_wait_since = g_delivered + 1; g_wait_t0 = std::chrono::steady_clock::now(); }
         else {
             const auto silent = std::chrono::steady_clock::now() - g_wait_t0;

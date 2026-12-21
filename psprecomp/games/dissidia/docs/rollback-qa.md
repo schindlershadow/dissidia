@@ -1685,7 +1685,26 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   15 min rematch soak: 0.1-0.3 MB/min, address space flat at 2.4 GB. `PSPRECOMP_DEBUG_THREADS_OLD=1` = old, check `debug_threads`. Players never connect to that port, so the
   RP6's own slow growth (2.3 MB/min, dumpsys, 13 Dec) is not explained by it and is still to be measured over several rematches. Two dead ends: texture storage reuse made no
   clear difference (not merged), and a sudden drop of ~180 MB in all copies at once is the host swapping (read RssAnon + VmSwap, not RSS).
+- **Code review of 4af67ab7..3e172e36, nine findings (fixed unless noted):**
+  - Netcode choice 'TM' (regression of the first review's fix): a member that took the last battle's choice after 3 s kept it when the slow host's real one came. The real one replaces it
+    as long as no frame was played. Not staged by a check (needs a host still in its loads for 3 s with a changed setting); `mp_rb_agree`, `mp_rb_agree_slow` PASS. `PSPRECOMP_TTLOCK_TMGEN_OLD`.
+  - LAN path (regression of the LAN preference): punches from another address kept a dead LAN path alive, so a player who changed network was unreachable for ~11 s. After 1.2 s without
+    the LAN address the new one takes over. Not staged by a check. When a path moves to the LAN address the other side is told at once and both addresses count for 1.5 s.
+    `mp_direct_lanpref` PASS. `PSPRECOMP_ADHOC_LANPREF_OLD`.
+  - An extra's damage handler with an impossible state ([BADHDL]) is no longer called, only logged. The debug socket's stop waits longer than its longest command (12 s).
+  - Icon names: an old name is cleared when nobody is known; a name without drawable letters shows PLAYER; the SLOW count starts empty in each battle. `ffa_rec_jobs` writes through gw_b.
+  - Not confirmed: "SLOW names the fast player in lock step, its waits end inside the pass". Host 20 fps and host 24 / other 30 fps: the old build names the right one too
+    (35-95 held passes in 2 s). No change; `mp_net_slowhost_ls` covers it from now on.
 - **ffa_rb_100 1/10** (`fullreg_03e0`, r2): a different one, only `emitters` differs, frame 8151, no diagnostics in that run. To rerun with the ring on.
+
+- **Desync in a full Free-for-all from the first seconds (user, laptop against Deck and RP6):** on Windows `pread_` moved the file position (ReadFile with an OVERLAPPED offset
+  does that on a normal handle). sceIoOpen peeks at 8 bytes for the EDAT magic, so every DLC file was then read from byte 8: `sceIoReadAsync(236)` gave 228 and the add-on
+  rows of the object table (0x09AFEE58) were garbage. The laptop found no assist for one slot, its four extras got none, the other machines gave them one, and the CPUs chose other
+  attacks from frame 503; a resync could not cure it. DLC outfits were broken on Windows for the same reason. The position is now put back. `PSPRECOMP_WINPREAD_OLD=1` = old,
+  check `win_pread` (wine). Any Windows build before this one keeps desyncing against the others when DLC is installed.
+- **CPUs fight before the intro is over (user, full Free-for-all):** the partners stand held until `pre_intro_over()`, whose 12 s cap counted from the battle's first frames. Four
+  partners' banters take 16 s (two take 11), so the hold ended with, or just after, the last banter while the "vs" display ran 2.4 s more. The hold (CPU brain and a player's pad) now ends when
+  retail lets its own two fighters go: battle phase 3. `PSPRECOMP_TAGTEAM_VSHOLD_OLD=1` = old, check `sp_ffa_vshold`.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 

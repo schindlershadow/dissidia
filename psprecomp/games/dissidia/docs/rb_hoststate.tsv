@@ -2454,6 +2454,7 @@ roster_step:ig_mg	tagteam_net.cpp:876	SESSION	roster message leftover detection 
 roster_step:ig_t0	tagteam_net.cpp:876	SESSION	roster message leftover timer
 roster_step:tm_gen	tagteam_net.cpp:911	SESSION	netcode choice resend latch per battle
 roster_step:tm_last	tagteam_net.cpp:911	SESSION	netcode choice resend timer
+roster_step:fb_mg	tagteam_net.cpp:883	SESSION	battle number whose netcode choice came from the 3 s fallback; only read before the first frame is played
 rot_peek:off_gen	tagteam.cpp:8114	DIAG	once-per-fighter log latch
 rot_peek:off_said	tagteam.cpp:8114	DIAG	once-per-fighter log set
 sample_local:lcg	tagteam_net.cpp:1042	DIAG	test aid TEST_WOBBLE random turn of the local stick

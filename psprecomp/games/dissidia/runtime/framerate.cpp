@@ -1387,7 +1387,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t f = dissidia_netplay_ls_frame();
         const bool online = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
         if (off || !online || !battle_running() || dissidia_net_pause_active() || f < 150) { t0 = 0; if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] SLOW icon off (battle stopped or paused)\n"); } }
-        else if (const int64_t t = now_ms(); !t0 || f < f0) { t0 = t; f0 = f; }
+        else if (const int64_t t = now_ms(); !t0 || f < f0) { t0 = t; f0 = f; g_held_for.clear(); }
         else if (t - t0 >= 2000) {
             const double rate = (f - f0) * 1000.0 / double(t - t0);
             if (rate < 26.0) {

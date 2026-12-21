@@ -240,6 +240,7 @@ struct Direct {
     int state = 0;                     // 0 none, 1 punching, 2 up
     int64_t started = 0, last_rx = 0, next_punch = 0, asked = 0, up_at = 0;
     uint32_t sweep = 0;                // punch round counter (port prediction)
+    sockaddr_in prev{}; int64_t prev_until = 0;   // the address the path just moved away from: its packets still count for a moment
     std::string reason;                // why this player is reached through the relay (last failure), shown in the notification
 };
 std::map<Mac, Direct> g_direct;
@@ -1013,9 +1014,11 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 auto same = [](const sockaddr_in& a, const sockaddr_in& b) { return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port; };
                 const bool lan_ok = dp.lan.sin_port && dp.lan.sin_addr.s_addr && dp.lan.sin_addr.s_addr != dp.pub.sin_addr.s_addr;
                 if (!lanpref_old && lan_ok && dp.state == 2) {
-                    if (same(dp.active, dp.lan) && !same(from, dp.lan)) { dp.last_rx = now_us(); return; }
+                    // (nothing from the LAN address itself for 1.2 s, two of its punches: that player changed network, the new address takes over below)
+                    if (same(dp.active, dp.lan) && !same(from, dp.lan) && now_us() - dp.last_rx < 1200000) return;
                     if (same(from, dp.lan) && !same(dp.active, dp.lan)) {
                         ANOTE("direct: path to %s moved to its LAN address (%s:%u)", mac_str(src).c_str(), inet_ntoa(from.sin_addr), ntohs(from.sin_port));
+                        dp.prev = dp.active; dp.prev_until = now_us() + 1500000; dp.next_punch = 0;   // (he hears of it at once, and what he sent to the old address meanwhile still counts)
                         dp.active = from; dp.last_rx = now_us(); g_conn_told[src].mode = 0;   // (the notice again: "same network")
                         return;
                     }
@@ -1028,8 +1031,11 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 dp.active = from; dp.state = 2; dp.last_rx = now_us(); dp.reason.clear();
                 return;
             }
-            if (dp.state != 2 || dp.active.sin_addr.s_addr != from.sin_addr.s_addr || dp.active.sin_port != from.sin_port) return;
-            dp.last_rx = now_us();
+            if (dp.state != 2) return;
+            auto is = [&](const sockaddr_in& a) { return a.sin_port && a.sin_addr.s_addr == from.sin_addr.s_addr && a.sin_port == from.sin_port; };
+            static const bool one_addr = ENV_HOT("PSPRECOMP_ADHOC_LANPREF_OLD") != nullptr;
+            if (is(dp.active)) dp.last_rx = now_us();
+            else if (one_addr || !(is(dp.lan) || (is(dp.prev) && now_us() < dp.prev_until))) return;   // (the other side moved to the LAN address first, or has not heard yet that this one did)
             if (d[4] == T_RELAY || d[4] == T_BEACON) return;
             dispatch_packet(d[4], src, from, body, blen);
             return;

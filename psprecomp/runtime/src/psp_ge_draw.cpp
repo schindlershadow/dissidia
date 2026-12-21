@@ -6876,6 +6876,7 @@ void ge_draw_net_icon_blame(int which, const char* who) {
     if (which < 0 || which > 2) return;
     char buf[9] = {}; int n = 0;
     for (const char* c = who ? who : ""; *c && n < 8; c++) if (std::isalnum(static_cast<unsigned char>(*c))) buf[n++] = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    if (!n && who && *who) std::memcpy(buf, "PLAYER", 7);   // (a name without letters the badge font has)
     std::lock_guard<std::mutex> lk(g_neticon_who_mx);
     std::memcpy(g_neticon_who[which], buf, 9);
 }

@@ -2282,7 +2282,7 @@ void ffa_rec_jobs() {
     if (ffa_now() && comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAMENU_OLD")) {   // 5 Dec (round 4): the CPU fighters' random jobs (the host drew them, they came in his beacon: the same on every machine) into the slots no human gave a job
         uint8_t cj[4]; dissidia_tagteam_get_cpu_jobs(cj); int ci = 0;
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t at = 0x09AFDFB0u + 0x25u + 0x38u * sd; const int cnt = 5;
-            for (int k = 0; k < 5 && k < cnt; k++) { uint8_t& jb = g_ram[psp_off((at + 5u + uint32_t(k)))]; if (jb == 255 && g_ram[psp_off((at + uint32_t(k)))] != 255) { jb = cj[(ci++) & 3] & 15; if (const int pj = cpu_job_battle(g_ram[psp_off((at + uint32_t(k)))]); pj >= 0) jb = static_cast<uint8_t>(pj); if (const int ej = cpuedit_job_battle(g_ram[psp_off((at + uint32_t(k)))]); ej >= 0) { jb = static_cast<uint8_t>(ej); std::fprintf(stderr, "[CPUEDIT] battle: CPU fighter char %d (team record %u member %d) fights with job %d (a player's edit)\n", g_ram[psp_off((at + uint32_t(k)))], sd, k, ej); } } } }
+            for (int k = 0; k < 5 && k < cnt; k++) { if (const uint32_t ja = psp_off((at + 5u + uint32_t(k))); g_ram[ja] == 255 && g_ram[psp_off((at + uint32_t(k)))] != 255) { uint8_t& jb = gw_b(g_ram, ja); jb = cj[(ci++) & 3] & 15; if (const int pj = cpu_job_battle(g_ram[psp_off((at + uint32_t(k)))]); pj >= 0) jb = static_cast<uint8_t>(pj); if (const int ej = cpuedit_job_battle(g_ram[psp_off((at + uint32_t(k)))]); ej >= 0) { jb = static_cast<uint8_t>(ej); std::fprintf(stderr, "[CPUEDIT] battle: CPU fighter char %d (team record %u member %d) fights with job %d (a player's edit)\n", g_ram[psp_off((at + uint32_t(k)))], sd, k, ej); } } } }
     }
     if (ffa_now() && comms_battle() && ffa_jobs_new()) {   // 7 Dec: character -> job from the records
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
@@ -2997,6 +2997,11 @@ bool g_entrant_banter = false;   // the entrance in progress is a start-of-battl
 uint32_t g_entrant = 0; float g_entrant_until = 0;   // the call-in's pose ends with the match pause
 uint32_t g_pio_gen = ~0u; bool g_pio_seen[2] = {false, false}; float g_pio_t0 = -1.f;   // (pre_intro_over's latches: globals so a rollback restores them, ttser::all)
 bool pre_intro_over() {    // (partners that came in before the intro stand held until it is over) both slot fighters' intro scripts (>= 1000) have run and they are idle again; or 12 s after the flow started. NOT the local human's slot: that differs per machine (lock-step)
+    // 21 Dec (user: "with a full FFA lobby, cpus are able to start fighting before the banters are all finished"): the 12 s cap below counts from the battle's first frames, and four
+    // partners' banters take 16 s, so the hold ended with the last banter while the "vs" display still ran (2.4 s of free hits). Retail lets its two fighters go at phase 3: the
+    // partners now wait for the same moment. PSPRECOMP_TAGTEAM_VSHOLD_OLD=1: old.
+    static const bool vs_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSHOLD_OLD") != nullptr;
+    if (!vs_old) return g_bs && rd(g_bs + 72) >= 3u;
     auto& gen = g_pio_gen; auto& seen = g_pio_seen; auto& t0 = g_pio_t0; if (gen != g_battle_gen) { gen = g_battle_gen; seen[0] = seen[1] = false; t0 = -1.f; }
     if (!g_bs || rd(g_bs + 72) == 0) return false;
     const float age = dissidia_battle_age(); if (t0 < 0.f) t0 = age;
@@ -7343,6 +7348,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_tagin && !alive(owner)) return;   // a KO'd extra stays down: its brain does not think
         if (rd(owner + 0x2FCu) == 0 && g_orig_refresh) { const recomp_context sv = *g_ctx; g_ctx->r[4] = static_cast<int32_t>(owner); g_orig_refresh(g_ram, g_ctx); *g_ctx = sv; }
         { static const int kf = ENV_HOT("PSPRECOMP_TAGTEAM_KOFIX") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_KOFIX")) : 0; const bool held = !ENV_HOT("PSPRECOMP_TAGTEAM_NOBANTERHOLD") && (std::find(g_banter_q.begin(), g_banter_q.end(), owner) != g_banter_q.end() || (owner == g_entrant && dissidia_battle_age() < g_entrant_until) || (g_pre_used && !g_pre_hold && !pre_intro_over() && !e->callin));   // waiting for its opening banter / in its own banter or entrance pose: the brain does not act (18 Nov, user: the CPU team mate attacked during the opening banter)
+          if (!held && g_pre_used && !e->callin && rd(g_bs + 72) < 3u && (rd(owner + 0x380u) & 2u)) std::fprintf(stderr, "[TAGTEAM] t=%.2fs partner %08X (%s) is let go before the fight (battle phase %u)\n", dissidia_battle_age() / 60.f, owner, char_label(actor_char(owner), true).c_str(), rd(g_bs + 72));
           wr(owner + 0x380u, ((is_down(owner) && !(kf & 8)) || g_exb_frozen.count(owner) || held) ? (rd(owner + 0x380u) | 2u) : (rd(owner + 0x380u) & ~2u)); }   // (a fighter held out of an EX Burst keeps its gate)   // bit 2 of +0x380 makes the CPU brain skip the actor; the retail two lose it after the intro
     }
     {   // the two slot fighters' CPU brains wait while a partner's start-of-battle banter is queued or running (user 23 Nov: "the original CPU enemy can attack
@@ -15314,11 +15320,10 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRABRV") && h_sz[i] >= 0x300u) {
                 const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
                 call(0x08AE090Cu, h_of[i], mod_of[i]);
-                if (rd(h_of[i] + 8u) > 5u || rd(h_of[i] + 16u) != e.actor) {   // (21 Dec) FUN_08AE09C4 indexes a 6-entry table of member functions with the state: anything else calls stack garbage
+                if (rd(h_of[i] + 8u) > 5u || rd(h_of[i] + 16u) != e.actor) {   // (21 Dec) FUN_08AE09C4 indexes a 6-entry table of member functions with the state: anything else calls stack garbage, so it is not called
                     static int c = 0; if (c++ < 60) { std::fprintf(stderr, "[BADHDL] frame %u resim %d extra %08X (%s) handler %08X:", dissidia_ttnet_frame(), dissidia_rb_resim_active() ? 1 : 0, e.actor, role_of(e.actor), h_of[i]);
                         for (uint32_t o = 0; o < 0x40u; o += 4) std::fprintf(stderr, " %08X", rd(h_of[i] + o)); std::fprintf(stderr, " | module"); for (uint32_t o = 0; o < 0x10u; o += 4) std::fprintf(stderr, " %08X", rd(mod_of[i] + o)); std::fputc('\n', stderr); }
-                }
-                call(0x08AE09C4u, h_of[i], mod_of[i]);
+                } else call(0x08AE09C4u, h_of[i], mod_of[i]);
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
             }
             { const uint32_t gx = ao9_gate_open(e); xgauge_step(i, e, m, mod_of[i], h_of[i]); ao9_gate_close(e, gx); }
@@ -20120,7 +20125,11 @@ void dissidia_tagteam_install(uint8_t* rdram) {
 }
 
 // framerate.cpp's pad setter hooks drop pad bits for these fighters (any brain: the pad of a human or a remote player as well as an AI's)
-bool dissidia_tagteam_pad_blocked(uint32_t actor) { static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOEXBPAD") != nullptr; return !off && !g_exb_frozen.empty() && g_exb_frozen.count(actor); }
+bool dissidia_tagteam_pad_blocked(uint32_t actor) {
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOEXBPAD") != nullptr, vs_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSHOLD_OLD") != nullptr;
+    if (!vs_old && g_pre_used && g_bs && rd(g_bs + 72) < 3u) if (const Extra* e = extra_of(actor); e && !e->callin) return true;   // a start partner's player waits for the end of the "vs" display, as retail's two do
+    return !off && !g_exb_frozen.empty() && g_exb_frozen.count(actor);
+}
 // menu_settings.cpp: Battle Mode > Tag Team Battle (on) / any other Battle Mode entry (off)
 bool dissidia_tagteam_menu_mode_on() { return g_menu_mode; }
 void dissidia_tagteam_menu_mode(bool on) { if (g_menu_mode != on) std::fprintf(stderr, "[TAGTEAM] Tag Team Battle mode %s (menu)\n", on ? "on" : "off"); g_menu_mode = on; g_room_host = false; /* 5 Dec: a new menu entry is no room host */ }

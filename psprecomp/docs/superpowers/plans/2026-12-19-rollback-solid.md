@@ -306,6 +306,11 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] #225: measure several rematches in one session on the RP6 before closing it.
 - [x] 21 Dec (user): the RT capture cost is tabled: issue #255 has the measurements and ideas.
 - [ ] 21 Dec: #225: texture storage churn (3 new textures a second, NVIDIA and AMD alike): reuse prototype, memory A/B running.
+- [x] 21 Dec (user): desync in a full FFA (Deck / laptop / RP6): Windows read DLC files from byte 8 (check `win_pread`).
+- [x] 21 Dec (user): CPUs fight before the banters / intro are over in a full FFA: the partners' hold ran out at 12 s (check `sp_ffa_vshold`).
+- [ ] 21 Dec: the user plays a full FFA laptop + Deck + RP6 on the new build: no desync, nobody acts before the fight starts.
+- [ ] 21 Dec (user, the match that desynced): after leaving it because of a disconnect the "Rollback Netcode" HUD stays on the screen.
+- [ ] 21 Dec (user, same match): leaving the Group Battle menu after that gives a white screen (Deck and RP6); the RP6 then crashed to its home screen.
 
 ### Task 13: The other open items
 

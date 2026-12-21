@@ -841,7 +841,8 @@ void psp_debug_socket_stop() {
         for (int fd : g_client_fds) {
             ::shutdown(fd, psp_plat::kShutBoth);
         }
-        g_clients_gone.wait_for(lock, std::chrono::seconds(5), [] { return g_client_fds.empty(); });
+        g_clients_gone.wait_for(lock, std::chrono::milliseconds(SCREENSHOT_WAIT_MS + 2000),   // (longer than the longest command)
+                                 [] { return g_client_fds.empty(); });
     }
     for (auto& t : g_client_threads) {
         if (t.joinable()) t.join();

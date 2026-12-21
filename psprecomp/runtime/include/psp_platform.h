@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <ctime>
+#include <mutex>
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <fcntl.h>
@@ -67,7 +68,16 @@ inline ssize_t pread_(int fd, void* buf, size_t n, int64_t off) {
     HANDLE h = (HANDLE)_get_osfhandle(fd);
     OVERLAPPED ov{}; ov.Offset = (DWORD)(off & 0xffffffffu); ov.OffsetHigh = (DWORD)((uint64_t)off >> 32);
     DWORD got = 0;
-    if (!ReadFile(h, buf, (DWORD)n, &got, &ov)) { return GetLastError() == ERROR_HANDLE_EOF ? 0 : -1; }
+    // On a handle opened without FILE_FLAG_OVERLAPPED ReadFile also moves the file position to the end of the read, which pread must not do: a peek at a file's
+    // first 8 bytes made the next read() start at byte 8 (21 Dec: every DLC file on Windows was read shifted, the add-on fighters' table was garbage). The
+    // position is put back; one lock per fd, or a second reader would save the first one's moved position. PSPRECOMP_WINPREAD_OLD=1: not put back (old).
+    static const bool old = std::getenv("PSPRECOMP_WINPREAD_OLD") != nullptr;
+    static std::mutex mtx[16];
+    std::lock_guard<std::mutex> lk(mtx[(unsigned)fd & 15u]);
+    LARGE_INTEGER pos{}; const bool have = !old && SetFilePointerEx(h, LARGE_INTEGER{}, &pos, FILE_CURRENT);
+    const BOOL ok = ReadFile(h, buf, (DWORD)n, &got, &ov); const DWORD err = ok ? 0 : GetLastError();
+    if (have) SetFilePointerEx(h, pos, nullptr, FILE_BEGIN);
+    if (!ok) return err == ERROR_HANDLE_EOF ? 0 : -1;
     return (ssize_t)got;
 #else
     return ::pread(fd, buf, n, (off_t)off);

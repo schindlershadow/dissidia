@@ -85,6 +85,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--lobby-moves', type=int, default=0, help='Teams mode (16 Dec): in the first Battle Lobby the host moves the cursor down this many rows and back up, 0.7 s apart (tagteam_test mp_menu_gpu)')
     ap.add_argument('--lobby-idle', type=float, default=0, help='Teams mode (16 Dec): the host sits this many seconds in the first Battle Lobby, nothing pressed, between two tt.state markers (tagteam_test mp_menu_late)')
     ap.add_argument('--ps-idle', type=float, default=0, help='free-for-all (16 Dec): after the picks every copy sits this many seconds on the players screen, nothing pressed, between two tt.state markers (tagteam_test mp_menu_cache)')
+    ap.add_argument('--exit-menus', type=int, default=0, help='21 Dec (white screen after a lost host): after --secs every copy still alive presses Circle this many times, 3 s apart, back out of the menus (shots x<k>_<copy>)')
     ap.add_argument('--stop-at', default='', help='stop after this shot name (room, list, modesel, ...)')
     return ap
 
@@ -991,7 +992,20 @@ def ffa_flow(a, cs, S, out):
                 except OSError: pass
             time.sleep(0.8)
     else:
+        if a.exit_menus and a.kill:   # (--secs counts from the kill)
+            t_end = time.time() + 300
+            while time.time() < t_end and all(c.proc and c.proc.poll() is None for c in cs): time.sleep(0.5)
         time.sleep(a.secs)
+    if a.exit_menus:
+        live = [c for c in cs if c.proc and c.proc.poll() is None]
+        for c in live: m.shot(c, out, 'x0_%s' % c.side)
+        for k in range(1, a.exit_menus + 1):
+            for c in live:
+                try: c.cmd('B %X 120' % m.BTN['circle'])
+                except OSError: pass
+            time.sleep(3.0)
+            for c in live: m.shot(c, out, 'x%d_%s' % (k, c.side))
+        return 0
     for c in cs: m.shot(c, out, 'i_%s_battle' % c.side)
     return 0
 
