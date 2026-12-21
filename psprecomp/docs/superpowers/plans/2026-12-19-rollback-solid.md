@@ -220,6 +220,22 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] FFA VS card levels by owner (70d1f759, `mp_ffa3_samechar` part 4).
 - [ ] The user re-tests on the Deck, RP6 and laptop (99988638 installed on all three).
 
+### Task 15: 20 Dec evening device reports (user: laptop + Deck + RP6, FFA with tag-ins)
+
+- [x] The HUD of a machine that drives an extra: the own panel had no portrait star frame, assist gauge or EX gauge frame ("almost like everything is shifted";
+  the Deck on 20 Dec, the RP6 now). The widgets' panel test FUN_08A22CF0 answered 0 for both sides once the extra was the local player. It now agrees with the
+  layout test (`PSPRECOMP_TAGTEAM_HUDWIDGET_OLD`, check `mp_extra_hud`).
+- [x] The 6 Dec acos diagnostic was on by default and filled the RP6 log buffer, so the fight start was lost. Now off by default (`PSPRECOMP_TT_ACOSLOG_OLD`, `mp_extra_hud`).
+- [ ] Tag-in level: Terra tagged in at her lobby level 1 came in with L100 HP. The tag menu / Tag Duel / mate rebuilds took the record with no driver set, so
+  `owner_record()` returned the last block of that char (`RebuildAs`, `PSPRECOMP_TAGTEAM_TAGINBLK_OLD`). Written; needs a check (TTREC_TESTLEVEL + a tag-in) and the KO auto tag-in path.
+- [ ] Tag menu HP bar: the bench's max HP is read after the rebuild, so the bar shows the wrong fraction (`PSPRECOMP_TAGTEAM_BENCHMAX_OLD`). Written; needs the same check.
+- [ ] Banters play after the "VS <player>" zoom in an online FFA (user: "we fixed this a long long time ago"; `sp_ffa_banter_order` covers the single-player
+  second battle only). Reproduce online, find the gate.
+- [ ] Deck online frame rate: offline 90 fps (logic 2.5 ms, list 9.5 ms), online FFA ~42 fps (logic 7 ms, list 14 ms, drawsync 9 ms) with frames snapping to
+  33 ms at the 60 cap, and a jerk when another player moves. Measure what the online fight adds per frame on the Deck (journal / scan / hash / re-simulation
+  depth, more fighters) and fix the cost.
+- [ ] Extras' HP: an extra's big panel shows HP 1000 at full bar (RP6 Kain, host Prishe L57). Check the extra's max HP against its level.
+
 ### Task 12: The stall at match start (done, 783a27fd)
 
 - [x] Step 1 (cause: the non-sim write tasks 0885C348 / 088D15BC copied and diffed all 56 MB of user RAM around each of their first 120 calls under the journal engine, which does not need it): Deck t4: ~5 s of 65-80 ms logic frames at the fight start, while `[ROLLBACK] by-design differences learned from the state after frame 349` runs; 7 of 12 samples in guest FUN_08889ED4. Find what that function waits for and why the learning pass takes 367 ms.

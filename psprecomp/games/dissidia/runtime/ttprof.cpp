@@ -61,7 +61,10 @@ void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 void dissidia_acoslog_install() {
-    const char* e = std::getenv("PSPRECOMP_TT_ACOSLOG");   // default on (no env.txt on the user's device): every call of one frame in 30; =0 off, =1 every call of every frame
+    // 20 Dec: default off (its 6000 lines filled the Android log buffer, so a device fight's start was gone before it could be read). =1 every call of every
+    // frame, any other value: every call of one frame in 30. PSPRECOMP_TT_ACOSLOG_OLD=1: the old default (on, one frame in 30).
+    const char* e = std::getenv("PSPRECOMP_TT_ACOSLOG");
+    if ((!e || !e[0]) && !std::getenv("PSPRECOMP_TT_ACOSLOG_OLD")) return;
     if (e && e[0] == '0') return;
     g_acos_all = e && e[0] == '1';
     g_acos_orig = psp_dispatch_probe_lookup(0x089A4520u);

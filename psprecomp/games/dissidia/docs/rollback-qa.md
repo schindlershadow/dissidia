@@ -1438,10 +1438,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
   texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
   re-simulated write makes the cycle.
-- **Deck HUD (20 Dec, user: the portrait star frame, the assist bar and the EX bar frame broken on the Deck, fine on the RP6 in the same fight).** The Deck runs
-  pack `recomp-hd` + HDR (scene, boost 2, paper 543) + RT reflections at 1280x800; the RP6 `hd-gemini-test`, no HDR. Host, offline Quick Battle with the Deck's
-  settings (`~/dissidia/rbsolid/hud3/deck.png`, pack only / HDR only too): every frame and the assist bars draw. So neither the pack, HDR nor 16:10 alone; still
-  to reproduce: an online tag fight with those settings (or the Deck's own pacing).
+- **Extra's HUD (20 Dec, Deck, then RP6: the own panel had no portrait star frame, assist gauge or EX gauge frame, "almost like everything is shifted"): FIXED.**
+  Only on a machine whose fighter is an extra (the Deck drove one in the first report, the RP6 in the second). The 089F / 08A0-08A2 widgets take their place every
+  frame from FUN_08A22CA8(side) = FUN_08A22CF0(side) ? left : right; FUN_08A22CF0 is retail's copy of the panel-layout test (FUN_089E968C, hooked 18 Dec:
+  `hudlocal_hook`). Once the extra is the local player (5.5 s) retail answers "not local" for both sides, so both sides' widgets went to the right-hand place.
+  `hudwidget_hook` gives the layout test's answer (`PSPRECOMP_TAGTEAM_HUDWIDGET_OLD=1`: retail). Host repro: mp_menus ffa --n 3 --tag, copy C's shot at 22 s
+  (`~/dissidia/rbsolid/hudx4/cmp2.png`). Check `mp_extra_hud` ([HUDAGREE] 15 s in); FAIL with the opt-out ("widget test 0/0").
 - **Still open after the 20 Dec fixes (build 2e906c40 / c8e47da8):**
   - Forced rollbacks (`ffa_rb_0`, `RBQA_ENV='PSPRECOMP_ROLLBACK_FORCE=7;PSPRECOMP_ROLLBACK_FORCE_HOSTONLY=1;PSPRECOMP_NETSYNC_RING=1'`, host,
     `~/dissidia/rbsolid/fffa1`): 4 of 4 fail. r1 emitters split at 1602, r2 emitters at 2923, r3 fighter0.block300 at 5702, r0 a DrawSync timeout. These fights

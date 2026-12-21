@@ -13241,6 +13241,7 @@ void parapanel_hook(uint8_t* rdram, recomp_context* ctx) {
     else if (lightning && !shown && g_para_hid.erase(spr)) { call(0x088D9CD8u, spr); std::fprintf(stderr, "[PARADIGM] t=%.2fs side %u panel shows Lightning %08X again: label %08X shown\n", dissidia_battle_age() / 60.0f, side, f, spr); }
     ctx->r[2] = keep;
 }
+int g_hud_ans[2][2] = {{-1, -1}, {-1, -1}};   // [panel test, widget test][side]: the last answer each gave the game (for [HUDAGREE])
 void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
@@ -13251,11 +13252,33 @@ void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
     static uint32_t logged = ~0u; if (logged != g_battle_gen && static_cast<int32_t>(ctx->r[2]) != (mine ? 1 : 0)) { logged = g_battle_gen;
         std::fprintf(stderr, "[HUDLOCAL] battle %u: the HUD's own panel is side %u's (this machine drives extra %08X, not a slot fighter)\n", g_battle_gen, hud_side(), me); }
     ctx->r[2] = mine ? 1 : 0;
+    g_hud_ans[0][side] = mine ? 1 : 0;
 }
-// (18 Dec: the 089F widgets' copy of the test, FUN_08A22CF0, stays retail's. The HUD builds its portrait frames, assist gauges and character widgets once at
-// battle time 0 (FUN_08A22CA8 from 08A06ED8 / 08A1F9D4 / 08A082A4), before the battle plan knows which extra this machine drives, and the per-frame caller
-// (08A06834) must give the same answer, else both panels lost their frames and gauges (user, 18 Dec: "Assist bar was broken for both sides"). So on a machine
-// that drives an extra the gauge under its own panel is the one built for that side's slot fighter, and the extra shows no assist orb.)
+// 20 Dec (user, RP6 driving an extra: "the hud messing up for the extra ... almost like everything is shifted"): the 089F / 08A0-08A2 widgets (portrait star
+// frames, assist gauges, EX gauge frames) take their panel place every frame from FUN_08A22CA8(side) = FUN_08A22CF0(side) ? 0 (left) : 1. FUN_08A22CF0 is retail's
+// own copy of the panel-layout test above ("FUN_08A22C78(side) is FUN_08842164()"). Once this machine's extra starts (5.5 s), FUN_08842164 is the extra, no slot,
+// so retail answered 0 for both sides: both sides' widgets went to the right-hand place, under the other panel, and the own panel had no frame or gauges. This
+// test gives hudlocal_hook's answer (side == hud_side()) on a machine that drives an extra. (The 18 Dec try also changed the answer at battle time 0, when the
+// battle plan was not known yet: both panels lost their frames.) View only. PSPRECOMP_TAGTEAM_HUDWIDGET_OLD=1: retail's answer (still recorded for [HUDAGREE]).
+FuncPtr g_orig_hudwidget = nullptr;
+void hudwidget_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_hudwidget(rdram, ctx);
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_HUDWIDGET_OLD") != nullptr;
+    if (side <= 1 && !old && hud_extra_side() >= 0) ctx->r[2] = side == hud_side() ? 1 : 0;
+    if (side <= 1) g_hud_ans[1][side] = static_cast<int32_t>(ctx->r[2]);
+    static int nlog = 0; if (std::getenv("PSPRECOMP_TAGTEAM_HUDWIDGET_LOG") && nlog++ < 40) std::fprintf(stderr, "[HUDWIDGET] t=%.2fs side %u -> %d (bs %08X spec %08X comms %d plan %d/%u gen %u xs %d)\n", dissidia_battle_age() / 60.0f, side, static_cast<int32_t>(ctx->r[2]), g_bs, g_spec_view, comms_battle() ? 1 : 0, g_hudside_plan, g_hudside_gen, g_battle_gen, hud_extra_side());
+}
+// [HUDAGREE] once per battle, 15 s in (the HUD's per-frame widget calls start when it shows, ~11 s), on a machine whose fighter is an extra: do the panel-layout test (FUN_089E968C) and the widget test (FUN_08A22CF0) give the same
+// side? (check mp_extra_hud: a mismatch is the "shifted" HUD.)
+void hud_agree_note() {
+    static uint32_t done = ~0u;
+    if (done == g_battle_gen || !g_bs || dissidia_battle_age() < 900 || hud_extra_side() < 0) return;
+    done = g_battle_gen;
+    const int (&a)[2][2] = g_hud_ans;
+    std::fprintf(stderr, "[HUDAGREE] battle %u: %s: panel test %d/%d, widget test %d/%d (HUD side %u)\n", g_battle_gen, (a[0][0] == a[1][0] && a[0][1] == a[1][1]) ? "agree" : "DISAGREE", a[0][0], a[0][1], a[1][0], a[1][1], hud_side());
+}
 // Accessory icon rows (top of the HUD). Retail builds them once at battle start: module init FUN_089E1EC0 -> per side FUN_089E2304(block, side, flag) reads
 // the accessory ids of the fighter FUN_089E95B0(side) returns (record copy actor +0x30C, set at +16 + 0xC6 * set + 162, 10 halfwords), maps each through
 // FUN_088B29D8 and stores its icon type at block + 4 + 8 * i (+ 92 side, + 96 flag; blocks at obj + 68 + 104 * side). The per-frame FUN_089E2418 (called from the module
@@ -13265,6 +13288,7 @@ void hudlocal_hook(uint8_t* rdram, recomp_context* ctx) {
 FuncPtr g_orig_accui = nullptr;
 void accui_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
+    hud_agree_note();
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]);
     static uint32_t key[2] = {}, gen = 0;
     static const bool lg = std::getenv("PSPRECOMP_TAGTEAM_ACCUILOG") != nullptr;
@@ -19791,6 +19815,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_actl) { g_orig_actl = fn(0x08B031ACu); if (g_orig_actl) psp_dispatch_register(0x08B031ACu, actl_hook); }
     npanel::install();
     if (!g_orig_hudlocal && !std::getenv("PSPRECOMP_TAGTEAM_HUDLOCAL_OLD")) { g_orig_hudlocal = fn(0x089E968Cu); if (g_orig_hudlocal) psp_dispatch_register(0x089E968Cu, hudlocal_hook); }
+    if (!g_orig_hudwidget) { g_orig_hudwidget = fn(0x08A22CF0u); if (g_orig_hudwidget) psp_dispatch_register(0x08A22CF0u, hudwidget_hook); }
     if (hudlock_on() && !g_orig_hudget) { g_orig_hudget = fn(0x089E95B0u); if (g_orig_hudget) psp_dispatch_register(0x089E95B0u, hudget_hook);
         if (!std::getenv("PSPRECOMP_TAGTEAM_HITLOG")) { g_orig_hudref = fn(0x089DEDB0u); if (g_orig_hudref) psp_dispatch_register(0x089DEDB0u, hudref_hook); } }
     if (!g_orig_parapanel && !std::getenv("PSPRECOMP_TAGTEAM_PARADIGM_OLD")) { g_orig_parapanel = fn(0x089E4EE0u); if (g_orig_parapanel) psp_dispatch_register(0x089E4EE0u, parapanel_hook); }
