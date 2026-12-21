@@ -18,6 +18,8 @@
 #endif
 #include <atomic>
 #include <unordered_set>
+#include <unordered_map>
+#include <string>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -434,6 +436,8 @@ template <class T> static GLuint gen_obj(std::vector<std::unique_ptr<T>>& v) {
 template <class T> static T* get_obj(std::vector<std::unique_ptr<T>>& v, GLuint id) { return id > 0 && id < v.size() ? v[id].get() : nullptr; }
 
 GLuint obj_gen_tex() { return gen_obj(g().tex); }
+static std::unordered_map<void*, size_t> g_site_made;   // textures made per caller since the last [VKMEM] line (the churn)
+void obj_tex_site(GLuint id, void* site) { if (Tex* t = get_obj(g().tex, id)) t->site = site; g_site_made[site]++; }
 GLuint obj_gen_buf() { return gen_obj(g().buf); }
 GLuint obj_gen_fbo() { return gen_obj(g().fbo); }
 GLuint obj_gen_rbo() { return gen_obj(g().rbo); }
@@ -2046,6 +2050,17 @@ static void log_stats() {
             std::fprintf(stderr, "[VKMEM] VMA %.0f MB in %u allocations (%u blocks, %.0f MB reserved) | textures %zu (%.1f Mpx), buffers %zu, renderbuffers %zu, fbos %zu, deferred frees %zu, image table %zu, command buffers %zu\n",
                          (double)vs.total.statistics.allocationBytes / 1048576.0, vs.total.statistics.allocationCount, vs.total.statistics.blockCount,
                          (double)vs.total.statistics.blockBytes / 1048576.0, ntex, (double)texpx / 1e6, nbuf, nrbo, nfbo, ndef, gl.tex.size(), gl.frames[0].cbs.size() + gl.frames[1].cbs.size());
+            static const bool sites = std::getenv("PSPRECOMP_VK_TEXSITES_OFF") == nullptr;
+            if (sites) {   // which callers hold the live textures (a debug aid for a texture count that climbs)
+                std::unordered_map<void*, size_t> by; for (auto& t : gl.tex) if (t) by[t->site]++;
+                std::vector<std::pair<size_t, void*>> top; for (auto& kv : by) top.push_back({kv.second, kv.first});
+                std::sort(top.rbegin(), top.rend());
+                std::string line; for (size_t i = 0; i < top.size() && i < 6; i++) { char b[64]; std::snprintf(b, sizeof b, " %p=%zu", top[i].second, top[i].first); line += b; }
+                std::fprintf(stderr, "[VKMEM] live textures by creator (base %p):%s\n", (void*)&obj_tex_site, line.c_str());
+                std::vector<std::pair<size_t, void*>> mk; for (auto& kv : g_site_made) mk.push_back({kv.second, kv.first}); g_site_made.clear();
+                std::sort(mk.rbegin(), mk.rend()); std::string ml; for (size_t i = 0; i < mk.size() && i < 6; i++) { char b[64]; std::snprintf(b, sizeof b, " %p=%zu", mk[i].second, mk[i].first); ml += b; }
+                std::fprintf(stderr, "[VKMEM] textures made since the last line by creator:%s\n", ml.c_str());
+            }
         }
         if (gl.passprof) {
             std::vector<std::pair<std::string, std::pair<double, uint64_t>>> v(gl.pp_acc.begin(), gl.pp_acc.end());

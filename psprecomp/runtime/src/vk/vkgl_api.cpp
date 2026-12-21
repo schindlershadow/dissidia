@@ -6,6 +6,9 @@
 #include "../../include/psp_hdr.h"
 #define PSP_GL_TABLE_UNDEF
 #include "vkgl_internal.h"
+#if defined(_MSC_VER)
+#include <intrin.h>
+#endif
 #include <SDL.h>
 #include <SDL_vulkan.h>
 #include <cstdio>
@@ -166,7 +169,13 @@ static void APIENTRY f_EnableVertexAttribArray(GLuint idx) { if (Vao* v = get_va
 static void APIENTRY f_DisableVertexAttribArray(GLuint idx) { if (Vao* v = get_vao(st().vao)) if (idx < (GLuint)kMaxAttribs) v->a[idx].enabled = false; }
 
 // ---- textures / samplers ----
-static void APIENTRY f_GenTextures(GLsizei n, GLuint* ids) { for (GLsizei i = 0; i < n; i++) ids[i] = obj_gen_tex(); }
+static void APIENTRY f_GenTextures(GLsizei n, GLuint* ids) { 
+#if defined(_MSC_VER)
+    void* site = _ReturnAddress();
+#else
+    void* site = __builtin_return_address(0);
+#endif
+    for (GLsizei i = 0; i < n; i++) { ids[i] = obj_gen_tex(); obj_tex_site(ids[i], site); } }
 static void APIENTRY f_DeleteTextures(GLsizei n, const GLuint* ids) {
     for (GLsizei i = 0; i < n; i++) { for (GLuint& u : st().unit_tex) if (u == ids[i]) u = 0; del_tex(ids[i]); }
 }

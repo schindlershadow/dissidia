@@ -38,7 +38,7 @@ struct SamplerParams {
     int base_level = 0, max_level = 1000;
 };
 
-struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; };
+struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; };   // site: the caller that made it (PSPRECOMP_VK_TEXSITES)
 struct Rbo { Img img; GLenum ifmt = 0; };
 struct Sampler { SamplerParams sp; };
 
@@ -173,6 +173,7 @@ void core_set_vsync(bool v);
 void core_drawable(int* w, int* h);
 void core_drawable_query(SDL_Window* window, int* w, int* h);   // current window size; resizes the default framebuffer
 
+void obj_tex_site(GLuint id, void* site);
 GLuint obj_gen_tex();   GLuint obj_gen_buf();   GLuint obj_gen_fbo();  GLuint obj_gen_rbo();
 GLuint obj_gen_vao();   GLuint obj_gen_sampler(); GLuint obj_gen_shader(GLenum type); GLuint obj_gen_program();
 Tex* get_tex(GLuint); Buffer* get_buf(GLuint); Fbo* get_fbo(GLuint); Rbo* get_rbo(GLuint); Vao* get_vao(GLuint);
