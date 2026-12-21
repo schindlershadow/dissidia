@@ -1807,3 +1807,19 @@ User: "the lobby would not allow me to add 2 cpus, it was only 1 or 3" / "5 seat
 CPUs to reach six); a member's ADD CPU was refused (`CE_FIVE`). Now only the Teams mode skips five (`five_skipped()` in tagteam_menu.cpp). Opt-out `PSPRECOMP_TAGTEAM_FFA5_OLD=1`.
 Check `mp_ffa_five` (3 copies, two ADD CPU TEAM presses: 2 CPU rows, five fighters in the battle, NETSYNC 0; fails with the opt-out).
 
+
+### 21 Dec: the 6-fighter lag on the Deck (measured)
+
+User: "a massive ffa with 3 humans and 3 cpus and the game had lots of lag". Rollback was on (the host's choice). The Deck was the slowest copy, so the others waited on it.
+A Deck profile of a single-player 6-fighter FFA with the user's settings (Vulkan in a gamescope window; headless offscreen falls back to GL, which is not representative):
+game logic ~4 ms/frame; render list 17.5 ms with RT reflections + shadows (~45 fps) vs 9.7 ms with RT off (~88 fps). `PSPRECOMP_RT_CPU_LOG=1`: the RT scene capture
+is 3.7 ms/scene on the render thread for 924 skinned (fighter) draws (a 1v1: ~330 draws, 1.3 ms), plus the six capture workers. So the cost is the per-frame
+capture of the fighters for RT, linear in fighters (~150 draws each). The out-of-bounds guard is a small part (stale-job drop, `sp_oob_stale`, opt-out
+`PSPRECOMP_TAGTEAM_OOB_STALE_OLD=1`: 0.44 -> 0.39 sweeps/tick).
+
+### 21 Dec: two harness checks broken by 20 Dec changes (fixed)
+
+- `mp_ffa_stage_row`: since mp_menus picks by event (d2019b19), the picks no longer land on retail's Player Select rows, which this check's old layout
+  (`FFAROW_OLD` / `OWNPICK_OLD`) reads; the host refused DONE ("row 1 no main row 2 no main", the new `[ONLINEMS] DONE refused:` line). It now passes `--pick-walk`.
+- `mp_rotate_callin`: the BANTER INTRO row (20 Dec) is now the last lobby row, so `set_on_stage` stopped one row short (on TAG-IN) and waited for
+  "ON STAGE 4 fighters". It presses Up once more (none with `BANTERROW_OLD`). mp_menus' output is kept in `run0/mp_menus.out`.

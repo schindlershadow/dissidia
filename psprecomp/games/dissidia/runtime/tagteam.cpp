@@ -10419,7 +10419,8 @@ void stage_probe(float age) {
 // The stage's invisible walls and real walls are collision geometry (the sweep stops every fighter at them), so a point inside the arena has them all around it
 // (0 misses on a closed stage); beyond the wall there is nothing outward.
 bool g_oob_pending = false;   // oob_outside: the cell's sweeps are still queued (no verdict)
-uint64_t g_oob_prefilt = 0;   // fighters cleared by the standing-sample pre-filter
+uint64_t g_oob_prefilt = 0, g_oob_stale = 0, g_oob_lines = 0;   // (stale: queued cells dropped, nobody there any more; lines: the per-check sweeps toward the other fighters)
+uint64_t g_oob_prefilt_unused_ = 0;   // fighters cleared by the standing-sample pre-filter
 uint64_t g_oob_sweeps = 0;   // sweeps run so far (oob_tick's per-check budget counts the checks that actually swept)
 int oob_misses(float x, float gy, float z, float r) {
     int miss = 0; g_oob_sweeps++;
@@ -10443,6 +10444,14 @@ int oob_sweeps_per_tick() { static const int v = [] { const char* e = ENV_HOT("P
 void oob_jobs_run(float age) {   // once per gameplay tick (battle age moved on)
     float& last = g_oob_last; if (age == last) return; last = age;
     oob_cache_reset(); int left = oob_sweeps_per_tick();
+    // 21 Dec (6-fighter FFA, the guard ~1/3 of the fight logic on the desktop profile): a queued cell's 8 sweeps (one a tick) went on after every fighter had left it, its answer
+    // then unused until somebody came back. A job whose cell no fighter stands in (2 m xz of its spot) is dropped (not cached: asked again on the next visit). Battle positions
+    // only, the same on every machine. PSPRECOMP_TAGTEAM_OOB_STALE_OLD=1: old (every queued cell is swept to the end).
+    static const bool stale_old = ENV_HOT("PSPRECOMP_TAGTEAM_OOB_STALE_OLD") != nullptr;
+    if (!stale_old && !g_oob_jobs.empty()) { uint32_t f[6]; const int n = all_fighters(f);
+        while (!g_oob_jobs.empty()) { const OobJob& j = g_oob_jobs.front(); bool here = false;
+            for (int i = 0; i < n && !here; i++) { const float dx = rdf(f[i] + 0x80u) - j.x, dz = rdf(f[i] + 0x88u) - j.z; here = dx * dx + dz * dz <= 4.f; }
+            if (here) break; g_oob_jobs.pop_front(); g_oob_stale++; } }
     while (left > 0 && !g_oob_jobs.empty()) {
         OobJob& j = g_oob_jobs.front(); const float an = j.k * 0.7853982f;
         if (!stage_sweep(j.x, j.gy + 1.2f, j.z, j.r, std::cos(an) * 150.f, 0.f, std::sin(an) * 150.f, nullptr, nullptr)) j.miss++;
@@ -10484,7 +10493,7 @@ bool oob_outside(uint32_t a, const uint32_t* f, int n, float x, float y, float z
     int others = 0;
     for (int i = 0; i < n; i++) { const uint32_t o = f[i]; if (o == a) continue; const float ox = rdf(o + 0x80u), oy = rdf(o + 0x84u), oz = rdf(o + 0x88u);
         if (!std::isfinite(ox) || !std::isfinite(oy) || !std::isfinite(oz) || std::fabs(ox) >= 1000.f || std::fabs(oz) >= 1000.f) continue;   // (a parked one is no reference)
-        others++; const float dx = ox - x, dz = oz - z, dy = (oy - y); float h[3]; const bool hit = stage_sweep(x, gy + 1.2f, z, r, dx, dy, dz, h, nullptr);
+        others++; g_oob_lines++; const float dx = ox - x, dz = oz - z, dy = (oy - y); float h[3]; const bool hit = stage_sweep(x, gy + 1.2f, z, r, dx, dy, dz, h, nullptr);
         const float want = std::sqrt(dx * dx + dz * dz); if (!(hit && dm::hypotf_(h[0] - x, h[2] - z) < want - 2.f)) return false; }   // a clear line to somebody: inside
     return others > 0;
 }
@@ -10493,9 +10502,9 @@ std::map<uint32_t, float> g_oobt_since; uint32_t g_oobt_gen = ~0u; bool g_oobt_t
 void oob_tick(float age) {
     oob_probe(age); stage_probe(age);
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_OOB_OFF") != nullptr; if (off || !g_bs || !tag_live()) return;
-    static const bool stats = ENV_HOT("PSPRECOMP_TAGTEAM_OOB_STATS") != nullptr; static uint64_t st_ticks = 0, st_sw0 = 0, st_pf0 = 0; static double st_ms = 0;
+    static const bool stats = ENV_HOT("PSPRECOMP_TAGTEAM_OOB_STATS") != nullptr; static uint64_t st_ticks = 0, st_sw0 = 0, st_pf0 = 0, st_ln0 = 0, st_st0 = 0; static double st_ms = 0;
     struct StatT { bool on; std::chrono::steady_clock::time_point t; ~StatT() { if (on) st_ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(); } } stat_t_{stats, stats ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point()};   // PSPRECOMP_TAGTEAM_OOB_STATS=1: [OOBSTAT] every 300 ticks
-    if (stats && ++st_ticks % 300 == 0) { std::fprintf(stderr, "[OOBSTAT] ticks=%llu sweeps/tick=%.3f prefilter_hits=%llu jobs_queued=%zu oob_tick avg %.3f ms (gsamp %zu intro %d ent %d exb %d)\n", (unsigned long long)st_ticks, (g_oob_sweeps - st_sw0) / 300.0, (unsigned long long)(g_oob_prefilt - st_pf0), g_oob_jobs.size(), st_ms / 300.0, g_gsamp.size(), (int)intro_done(), (int)entrance_busy(), (int)exb_busy()); st_sw0 = g_oob_sweeps; st_pf0 = g_oob_prefilt; st_ms = 0; }
+    if (stats && ++st_ticks % 300 == 0) { std::fprintf(stderr, "[OOBSTAT] ticks=%llu sweeps/tick=%.3f line sweeps/tick=%.3f stale jobs dropped=%llu prefilter_hits=%llu jobs_queued=%zu oob_tick avg %.3f ms (gsamp %zu intro %d ent %d exb %d)\n", (unsigned long long)st_ticks, (g_oob_sweeps - st_sw0) / 300.0, (g_oob_lines - st_ln0) / 300.0, (unsigned long long)(g_oob_stale - st_st0), (unsigned long long)(g_oob_prefilt - st_pf0), g_oob_jobs.size(), st_ms / 300.0, g_gsamp.size(), (int)intro_done(), (int)entrance_busy(), (int)exb_busy()); st_sw0 = g_oob_sweeps; st_pf0 = g_oob_prefilt; st_ln0 = g_oob_lines; st_st0 = g_oob_stale; st_ms = 0; }
     oob_jobs_run(age);
     std::map<uint32_t, float>& since = g_oobt_since; uint32_t& gen = g_oobt_gen; bool& tested = g_oobt_tested; float& next_chk = g_oobt_next_chk;
     if (gen != g_battle_gen) { gen = g_battle_gen; since.clear(); tested = false; next_chk = 0.f; }
