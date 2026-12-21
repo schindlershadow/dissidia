@@ -296,6 +296,13 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] 21 Dec (user, Deck): "my kain tagged in and a cpu AI took it over then there was a desync": the rebuilt slot counted itself on the stage and skipped its own row (4af67ab7, check mp_ffa_bench_return).
 - [x] 21 Dec: branch code review: 4 fixes (mod-pack co-receivers, TM battle number, heading slots per battle, spot lookups), 2 not bugs, 2 nits open (rollback-qa.md).
 
+- [x] 21 Dec: #230 root cause fixed (tag clock during a pause without slot 0's tick; sp_pause_hitstop). ffa_worst repeats before closing.
+- [x] 21 Dec: #229 root cause fixed (ge_walk went past no FINISH; ge_stale).
+- [ ] 21 Dec: seed 233: (a) jobs read before the host's roster, (b) freed graphics entries held back: both fixed; 10-copy soaks on the desktop pending.
+- [x] 21 Dec: ffa_worst split at frame 1502 (fixed, ffa_worst 4/4): a fallen player's last words that arrive after he left the stage are ignored (word_unused asks "out now", not "out then"); check mp_rb_out_lastwords.
+- [ ] 21 Dec: `emitters` split: ffa_rb_100 1/10 (frame 8151) and seed 233 v233/new3 (frame 3482), with garbage calls from an extra's damage handler state ([BADHDL]).
+- [ ] 21 Dec: #225: texture storage churn (3 new textures a second, NVIDIA and AMD alike): reuse prototype, memory A/B running.
+
 ### Task 13: The other open items
 
 - [x] The extra fighter starts with no target and needs L twice (user, RP6): `mp_extra_lock_ffa` PASS on c8e47da8, FAIL with `PSPRECOMP_TAGTEAM_XLOCKSTART_OLD=1` ("no L press of the extra was spent on clearing a start override"), 20 Dec.

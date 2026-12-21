@@ -15297,7 +15297,12 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
             // at 0 for good and every later hit broke it again.
             if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRABRV") && h_sz[i] >= 0x300u) {
                 const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                call(0x08AE090Cu, h_of[i], mod_of[i]); call(0x08AE09C4u, h_of[i], mod_of[i]);
+                call(0x08AE090Cu, h_of[i], mod_of[i]);
+                if (rd(h_of[i] + 8u) > 5u || rd(h_of[i] + 16u) != e.actor) {   // (21 Dec) FUN_08AE09C4 indexes a 6-entry table of member functions with the state: anything else calls stack garbage
+                    static int c = 0; if (c++ < 60) { std::fprintf(stderr, "[BADHDL] frame %u resim %d extra %08X (%s) handler %08X:", dissidia_ttnet_frame(), dissidia_rb_resim_active() ? 1 : 0, e.actor, role_of(e.actor), h_of[i]);
+                        for (uint32_t o = 0; o < 0x40u; o += 4) std::fprintf(stderr, " %08X", rd(h_of[i] + o)); std::fprintf(stderr, " | module"); for (uint32_t o = 0; o < 0x10u; o += 4) std::fprintf(stderr, " %08X", rd(mod_of[i] + o)); std::fputc('\n', stderr); }
+                }
+                call(0x08AE09C4u, h_of[i], mod_of[i]);
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
             }
             { const uint32_t gx = ao9_gate_open(e); xgauge_step(i, e, m, mod_of[i], h_of[i]); ao9_gate_close(e, gx); }

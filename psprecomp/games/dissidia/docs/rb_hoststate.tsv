@@ -138,7 +138,7 @@ g_gear_use_gen	tagteam.cpp:1509	SESSION	Per-battle latch for the gear record bui
 g_fix_time	tagteam.cpp:1534	TRANSIENT	Set for one CPU-record build (line 1548) and zeroed at 1577.
 g_comms_cache	tagteam.cpp:1630	SAVED	BARRIER: per-battle CPU record cache cleared at setup, filled at spawn/call-in events.
 g_xas_files	tagteam.cpp:2152	SAVED	BARRIER: assist file bookkeeping; g_xas and g_xas_dead are in rb_sig and assist loads are events.
-g_char_job	tagteam.cpp:2202	SESSION	Characters' jobs recorded per battle generation at setup (lines 2325-2334).
+g_char_job	tagteam.cpp:2202	SESSION	Characters jobs of an online Free-for-all, read once per battle generation from the team records at the first job lookup (ffa_rec_jobs), before the first fighter is built; CPU tag-ins add theirs from the host beacon (same on every copy).
 g_forfeit_gen	tagteam.cpp:2906	SAVED	BARRIER: set together with g_decided (in rb_sig) at a forfeit/finish, read only afterwards in the finish.
 g_banner_until	tagteam.cpp:2907	VIEW	Call-in announcement banner timer (HUD).
 g_reserve_ids	tagteam.cpp:2908	TRANSIENT	Rebuilt by update_party_reserve every HUD tick from guest party state; read by voice_banks_release_departed; changes only at call-ins (barrier).
@@ -593,6 +593,7 @@ g_rbt_delay	tagteam_net.cpp:505	TRANSIENT	provider time-sync / input-delay state
 g_rbt_rollbacks	tagteam_net.cpp:506	TRANSIENT	provider time-sync / input-delay state from real packet timing; affects which frame's pad is sampled live, never a re-simulated frame's content
 g_pred	tagteam_net.cpp:507	TRANSIENT	frame->predicted/used pad words, bookkeeping to detect a wrong guess; read only by the rollback decision, cleared in reset
 g_used	tagteam_net.cpp:508	TRANSIENT	frame->predicted/used pad words, bookkeeping to detect a wrong guess; read only by the rollback decision, cleared in reset
+g_used_out	tagteam_net.cpp:528	TRANSIENT	frame -> which streams' players were out when it was played; read only by the rollback decision (word_unused), rewritten by the re-simulation, cleared in reset
 g_pads_changed	tagteam_net.cpp:509	TRANSIENT	rollback/resync engine bookkeeping about real input confirmation; reset in reset() and not simulated state (g_F_real/g_age_real are saved by resim_begin and put back by resim_end)
 g_F_real	tagteam_net.cpp:510	TRANSIENT	rollback/resync engine bookkeeping about real input confirmation; reset in reset() and not simulated state (g_F_real/g_age_real are saved by resim_begin and put back by resim_end)
 g_rs_in	tagteam_net.cpp:511	TRANSIENT	rollback/resync engine bookkeeping about real input confirmation; reset in reset() and not simulated state (g_F_real/g_age_real are saved by resim_begin and put back by resim_end)
@@ -742,6 +743,10 @@ g_prof_mu	tagteam.cpp:102	DIAG	profiler/hitch timer, only read by the PSPRECOMP_
 g_tt_acc_n	tagteam.cpp:117	DIAG	profiler/hitch timer, only read by the PSPRECOMP_TAGTEAM_HITCH report
 g_ko_inject_t	tagteam.cpp:150	CONST	test aid PSPRECOMP_TAGTEAM_KO_ON_SUMMON: env-gated one-shot KO injection, never active in a normal battle
 g_tt_age	tagteam.cpp:158	SAVED	ttser::all
+g_age_ticked	tagteam.cpp:6639	SAVED	ttser::all
+pause_hitstop_test:gen	tagteam.cpp:6652	DIAG	Test aid (env PSPRECOMP_TAGTEAM_TEST_PAUSEHITSTOP): fires once per battle.
+pause_hitstop_test:n0	tagteam.cpp:6669	DIAG	Test aid (env PSPRECOMP_TAGTEAM_TEST_PAUSEHITSTOP): slot 0 tick count for its log line.
+pause_hitstop_test:n1	tagteam.cpp:6669	DIAG	Test aid (env PSPRECOMP_TAGTEAM_TEST_PAUSEHITSTOP): other fighters tick count for its log line.
 g_kw_pend_since	tagteam.cpp:172	SAVED	ttser::all
 g_kw_last_age	tagteam.cpp:172	SAVED	ttser::all
 g_kw_rs	tagteam.cpp:172	SAVED	ttser::all

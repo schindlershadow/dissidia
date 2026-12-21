@@ -525,6 +525,7 @@ uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0, g_rbt_rebuild_holds = 0;
 std::map<uint32_t, std::map<Mac, Word>> g_pred;                 // frame -> player -> the word predicted for it
 std::map<uint32_t, std::array<Word, MAX_STREAMS>> g_used;       // frame -> the word every stream's pad got
+std::map<uint32_t, uint32_t> g_used_out;                        // frame -> bit s: stream s's player was out when that frame was played (dissidia_tagteam_stream_out)
 bool g_pads_changed = false;
 uint32_t g_F_real = 0; float g_age_real = 0.f;
 std::deque<std::pair<Mac, std::vector<uint8_t>>> g_rs_in;           // resync messages from the other players (payload after the 'R' 'B' 1 header)
@@ -570,14 +571,20 @@ bool predictable(uint32_t f) {
 // 46 s on copy A rolled back for each of B's late words with the same pads (502 rollbacks, 306794 lines redone different with unchanged pads; B 0). Those re-simulations
 // are not memory-exact, and every one moved A's memory off B's. A late word that, normalised as the delivery does, gives every stream it drives the word that frame
 // used now starts no rollback. PSPRECOMP_TTRB_UNUSED_OLD=1: any wrong guess rolls back, as before.
+// (21 Dec, ffa_worst split at frame 1502) "Out" is asked for the frame the word belongs to, not for now: a fallen player's last words (an attack in the frames before he left
+// the stage) came in after he was out, were taken as unused and never played on this copy. PSPRECOMP_TTRB_OUTNOW_OLD=1: asks for now, as before.
 uint64_t g_rb_unused = 0;
+void set_used_out(uint32_t f, int s, bool out) { uint32_t& o = g_used_out[f]; o = (o & ~(1u << s)) | (out ? 1u << s : 0u); }
 bool word_unused(const Mac& m, uint32_t f, Word w) {
     static const bool old = ENV_HOT("PSPRECOMP_TTRB_UNUSED_OLD") != nullptr;
     if (old) return false;
     auto u = g_used.find(f); if (u == g_used.end()) return false;   // (not delivered yet: nothing to roll back anyway)
     for (int s = 0; s < MAX_STREAMS; s++) {
         Mac d; if (!g_streams[s].pad || !driver_at(s, f, &d) || d != m) continue;
-        const Word e = (w && dissidia_tagteam_stream_out(s)) ? 0 : w;
+        static const bool now_old = ENV_HOT("PSPRECOMP_TTRB_OUTNOW_OLD") != nullptr;
+        const bool out_now = dissidia_tagteam_stream_out(s); const auto o = g_used_out.find(f); const bool out_then = o != g_used_out.end() && ((o->second >> s) & 1u);
+        if (w && out_now && !out_then && w != u->second[s] && !u->second[s]) std::fprintf(stderr, "[TTRB] late word of %s for frame %u (%04X) is from before he went out: %s\n", mac_str(m).c_str(), f, w, now_old ? "dropped (OUTNOW_OLD)" : "rolled back");
+        const Word e = (w && (now_old ? out_now : out_then)) ? 0 : w;
         if (e != u->second[s]) return false;
     }
     if (g_rb_unused++ < 10) std::fprintf(stderr, "[TTRB] late word of %s for frame %u differs from the guess but changes no stream the game reads: no rollback (%llu so far)\n", mac_str(m).c_str(), f, (unsigned long long)g_rb_unused);
@@ -611,7 +618,7 @@ void reset(uint32_t obj) {
     agree_apply();   // (the host's choice, when it came during the VS page)
     g_running = true; g_obj = obj; g_F = rd(obj + OFF_FRAME); g_seq = g_F; g_waits = 0; g_shortwaits = 0; g_delivered = 0; g_wait_since = 0; g_wait_logged = false; g_decided_logged = false;
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
-    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_tagin_hold = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_rs_in.clear(); g_pads_changed = false;
+    g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_tagin_hold = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_used_out.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
     g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_ev_delay = 0; g_ev_delay_F = 0; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
@@ -1459,8 +1466,8 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
             }
         }
         if (pr) { g_rbt_predicted++; g_frame_guessed = true; }
-        if (w && dissidia_tagteam_stream_out(s)) w = 0;
-        g_used[g_F][s] = w;
+        const bool out = dissidia_tagteam_stream_out(s); if (out) w = 0;
+        g_used[g_F][s] = w; set_used_out(g_F, s, out);
         if (g_lat && w != st.last) std::fprintf(stderr, "[TTLAT] frame %u stream %d word %04X (was %04X)\n", g_F, s, w, st.last);
         st.last = w;
         write_pad(ctx, st.pad, w, s);
@@ -1477,6 +1484,12 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static FILE* pl = [] { const char* e = ENV_HOT("PSPRECOMP_TTRB_POOLLOG"); return e ? std::fopen(e, "w") : nullptr; }(); pl && rbt && g_F > 0 && g_rb_floor >= g_F && g_rb_from == 0xFFFFFFFFu) {
         uint32_t f[8]; const int n = dissidia_tagteam_fighters(f, 8); std::fprintf(pl, "%u", g_F - 1);
         for (int i = 0; i < n; i++) { uint32_t h = 2166136261u; if (ok(f[i] - 0x2B40u, 0x84)) for (uint32_t o = 0; o < 0x84u; o += 4) h = (h ^ rd(f[i] - 0x2B40u + o)) * 16777619u; std::fprintf(pl, " %08X:%08X", f[i], h); }
+        // (21 Dec) and the projectile emitters (the check's `emitters`): the free stack's and the active list's slot numbers, each active one's age / owner words
+        if (const uint32_t P = rd(0x089D4918u); ok(P, 0x2684u)) {
+            const auto slot = [&](uint32_t e) { return static_cast<int>(e >= P && e < P + 32u * 0x130u ? (e - P) / 0x130u : 99u); };
+            const uint32_t n2 = rd(P + 0x2680u); std::fprintf(pl, " F%u:", n2); for (uint32_t i = 0; i < n2 && i < 32u; i++) std::fprintf(pl, "%d,", slot(rd(P + 0x2600u + 4u * i)));
+            std::fprintf(pl, " A:"); uint32_t e = rd(0x09AFB890u); for (int i = 0; i < 32 && ok(e, 0x130u); i++) { std::fprintf(pl, "%d[%08X %08X %08X],", slot(e), rd(e), rd(e + 4u), rd(e + 0x10u)); e = rd(e + 0x120u); }
+        }
         std::fputc('\n', pl); std::fflush(pl);
     }
     // diagnostic PSPRECOMP_TTRB_SNAP=<n> (11 Dec, FFA splits after rollbacks that name another word each run): every n-th frame whose state is confirmed here (as for
@@ -1544,7 +1557,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_F > 64) { static FILE* ul = [] { const char* e = ENV_HOT("PSPRECOMP_TTRB_USEDLOG"); return e ? std::fopen(e, "w") : nullptr; }();
             if (ul) for (auto it = g_used.begin(); it != g_used.end() && it->first < g_F - 64; ++it) { std::fprintf(ul, "%u", it->first); for (int s = 0; s < MAX_STREAMS; s++) if (g_streams[s].pad) std::fprintf(ul, " %d:%08X", s, static_cast<unsigned>(it->second[s])); std::fputc('\n', ul); }
             if (ul) std::fflush(ul);
-            g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); }
+            g_pred.erase(g_pred.begin(), g_pred.lower_bound(g_F - 64)); g_used.erase(g_used.begin(), g_used.lower_bound(g_F - 64)); g_used_out.erase(g_used_out.begin(), g_used_out.lower_bound(g_F - 64)); }
     }
     {   // diagnostic (PSPRECOMP_TTRB_UPDCHK=1): a slot fighter's update counter (+0x324) moves by exactly 1 per delivered frame; anything else is logged with the waits and
         // loading-loop calls since the last delivery (an update outside a delivered frame is one a re-simulation never repeats)
@@ -1777,8 +1790,8 @@ void dissidia_ttrb_resim_pre(recomp_context* ctx, uint32_t f) {
         bool pr = false;
         Word w = stream_word(s, f, &pr);
         if (pr) g_frame_guessed = true;
-        if (w && dissidia_tagteam_stream_out(s)) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
-        auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w;
+        const bool out = dissidia_tagteam_stream_out(s); if (out) w = 0;   // (as the delivery does: a player who is out in FFA spectating drives nothing)
+        auto& u = g_used[f]; if (u[s] != w) g_pads_changed = true; u[s] = w; set_used_out(f, s, out);
         st.last = w;
         write_pad(ctx, st.pad, w, s);
     }

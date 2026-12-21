@@ -1655,6 +1655,28 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   `~/Games/Dissidia012/mods`), laptop `Games\Dissidia012_rb\run_rb.bat` (disc, saves and mods from `Dissidia012_tt`; its `mods\texpacks\d012hd` is a junction
   to `Dissidia012\mods\textures`), Deck the SD card `Games/Dissidia012` (binary swapped, old one kept as `psprecomp_runtime.pre_rbsolid.bak`), RP6 the APK.
 
+### 21 Dec, second session: root causes (the leads in the handoff above were wrong)
+
+- **#230 (fight stands still, clock stopped):** the tag clock is stepped by slot 0's brain tick only, and the match pause of a tag-in's entrance ends by that clock. Slot 0 was
+  held (+0x380 = 0x00080000, no brain tick) by an extra's attack when the entrance paused the match; the pause gave him dt 0, so his hold never ended and the clock never moved.
+  During a pause a frame without slot 0's tick is now counted by the other fighters. `PSPRECOMP_TAGTEAM_PAUSECLOCK_OLD=1` = old, check `sp_pause_hitstop`.
+- **#229 (list into data):** not a re-simulation race. The safety walk (`ge_walk`) stopped at a GE_CMD_FINISH and called the block good, but the GE executes past a FINISH.
+  The walk goes on to END / RET. `PSPRECOMP_GE_WALK_FINISH_OLD=1` = old, check `ge_stale`.
+- **Seed 233 (a), different damage per copy:** members have no host roster yet at battle setup, so with a rejected team record they gave every fighter the host's first CPU job
+  while the host used job 0: other ATK / DEF, noticed 120 s later (the check did not compare them). The jobs are read at the first lookup now
+  (`PSPRECOMP_TAGTEAM_RECJOBS_OLD=1` = old), the desync check compares damage taken, BRV, ATK and DEF (`vitals`, `PSPRECOMP_NETSYNC_VITALS_OLD=1`), and `mp_soak3.py` fails a run whose
+  copies set up a character with different jobs (it flags the saved seed 233 run and none of the clean ones).
+- **Seed 233 (b), tagged-in fighter without a model on one copy:** graphics entries claimed for a fighter stayed "held back" after the game freed them, more with every tag-in
+  and not the same number on each copy, until the 192-entry pool was empty. A freed entry (name cleared) is free again. `PSPRECOMP_TAGTEAM_GFXFREED_OLD=1` = old, check `sp_gfx_freed`.
+  A likely cause of the "invisible fighter" reports too.
+- **ffa_worst split at frame 1502 (new):** a fallen player's last pad words arrived on the other copy just after his body left the stage. The rule "changes no stream the game
+  reads: no rollback" asked whether he is out now, not in the word's frame, so the attack he started on his own copy never happened on the other. The out state is kept per frame
+  now. `PSPRECOMP_TTRB_OUTNOW_OLD=1` = old, check `mp_rb_out_lastwords` (PASS with 2 words rolled back; the opt-out drops 3). ffa_worst 4/4 PASS after it (2 of the 4 hit the case).
+- **Seed 233 (c), open:** soak `v233/new3` (desktop, 1 of 3 with all fixes) split at frame 3482 on `emitters` only (copies C and D against the rest; final words equal). Four copies
+  (B, D, G, I) also called garbage pointers in FUN_08AE09C4 (extra 09DC75C0's damage handler copy with a state outside 0-5; after its tag-in rebuild). `[BADHDL]` logs the handler,
+  `PSPRECOMP_TTRB_POOLLOG` now prints the emitter slots of every confirmed frame.
+- **ffa_rb_100 1/10** (`fullreg_03e0`, r2): a different one, only `emitters` differs, frame 8151, no diagnostics in that run. To rerun with the ring on.
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
