@@ -1915,3 +1915,13 @@ The user asked for the network status icons to say whose machine causes them. Ea
 - **SLOW:** the player this copy held the most passes for (or slowed itself down for, by time sync) in the 2 s window. A copy in a game slowed to the slowest machine holds nearly every frame for that machine, and the slow machine holds for nobody, so under 6 held passes reads "YOU".
 
 The name comes only from local wait figures, so there is no protocol change and nothing that affects the battle. `PSPRECOMP_NETICON_BLAME_OLD=1` hides the names. Check: `mp_net_slowhost` (the 20 fps host logs `SLOW blame: YOU`, the other copy names it).
+
+### 21 Dec: the spectate camera "jumps between two views" (fixed: the entrance camera's cuts)
+
+**Symptom (user video, 20 Dec).** While watching after a KO, the camera jumped back and forth between two views.
+
+**Found** with `PSPRECOMP_CAM_EYELOG=1` and `PSPRECOMP_ENTRCAM_LOG=1` in an FFA of four with the human KO'd at 15 s (~/dissidia/rbsolid/specjit2). When a CPU's tag-in warped in, the look-at moved 27 m to the entrant in one camera update and held there for 0.2 s. At the entrant's pose it snapped back to the game's view and then eased into the close-up. So the view went from the game camera to the entrant, back to the game camera, and then to the shot.
+
+**Cause.** In camera.cpp `entr_frame`, the warp-in turn had weight 0.85 from its first update, a hard cut. The pose shot's 0.2 s cut-in started at weight 0, which is the game's camera. Every viewer saw this, not only spectators, but a spectator sees the most tag-ins.
+
+**Fix.** The warp-in turn eases in over 0.2 s (12 ticks). The pose shot eases in from the warp-in view: its eye and look-at slide from that view, and its weight rises from 0.85 to 1. `PSPRECOMP_ENTRCAM_WARPEASE_OLD=1` keeps the old cuts. Check: `sp_entrcam_ease` (no look-at step over 12 m between two camera updates during an entrance).

@@ -221,9 +221,16 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     float P[3]; if (!rdvec(g_dissidia_entr_actor + ACT_POS, P)) { if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] no position of %08X\n", g_dissidia_entr_actor); return false; }
     const float C[3] = {P[0], P[1] + 1.1f, P[2]};
     const float out = (g_dissidia_entr_tight && g_dissidia_entr_more) ? 1.f : smooth01((g_dissidia_entr_until - age) / 18.f);   // 0.3 s ease out (ages are 60ths); not between two banters
+    // 21 Dec (user video: the spectate camera "jumps between two views"; CAM_EYELOG): the warp-in turn was a hard cut (weight 0.85 at its first update: the look-at moved
+    // 27 m at once), and at the pose the shot's cut-in started from the game's camera, so the view snapped back for a frame before cutting in. The turn now eases in
+    // over 0.2 s and the pose shot eases in from the warp-in view. PSPRECOMP_ENTRCAM_WARPEASE_OLD=1: the old cuts.
+    static const bool wease_old = ENV_HOT("PSPRECOMP_ENTRCAM_WARPEASE_OLD") != nullptr;
+    static uint32_t warp_for = 0; static float warp_pose = -1.f, warp_t0 = 0.f, warp_E[3], warp_F[3]; static bool warp_seen = false;
+    if (warp_for != g_dissidia_entr_actor || warp_pose != g_dissidia_entr_pose_at) { warp_for = g_dissidia_entr_actor; warp_pose = g_dissidia_entr_pose_at; warp_t0 = age; warp_seen = false; }
     if (g_dissidia_entr_pose_at > 0.f && age < g_dissidia_entr_pose_at) {   // warp-in: the game's eye, looking at him
-        for (int i = 0; i < 3; i++) { E[i] = eye[i]; F[i] = C[i]; }
-        *w = std::fmin(out, 0.85f);
+        for (int i = 0; i < 3; i++) { E[i] = eye[i]; F[i] = C[i]; warp_E[i] = eye[i]; warp_F[i] = C[i]; }
+        *w = std::fmin(out, wease_old ? 0.85f : 0.85f * smooth01((age - warp_t0) / 12.f));
+        warp_seen = !wease_old;
         return true;
     }
     // in front of him: his facing (model -> world matrix at actor +0x330, row 2 = forward), like the battle-start banter shots
@@ -314,6 +321,12 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         else *w = std::fmin(out, kin);
         if (*w > 0.99f) { for (int i = 0; i < 3; i++) { last_E[i] = E[i]; last_F[i] = F[i]; } last_age = age; have_last = true; }
         if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f w %.2f chain %d dist %.2f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fighter %.2f %.2f %.2f\n", age, *w, chain ? 1 : 0, dist, E[0], E[1], E[2], F[0], F[1], F[2], P[0], P[1], P[2]); }
+        return true;
+    }
+    if (warp_seen) {   // (see the warp-in above) from the warp-in view (85 % of the game's eye looking at him) to the shot, not through the game's camera
+        const float kin = smooth01(since / 12.f);
+        for (int i = 0; i < 3; i++) { E[i] = warp_E[i] + (E[i] - warp_E[i]) * kin; F[i] = warp_F[i] + (F[i] - warp_F[i]) * kin; }
+        *w = std::fmin(out, 0.85f + 0.15f * kin);
         return true;
     }
     *w = std::fmin(out, smooth01(since / 12.f));                            // 0.2 s cut-in

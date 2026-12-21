@@ -207,6 +207,8 @@ one copy at `PSPRECOMP_ADHOC_DIRECT=0` the punches got no answer, both stayed on
 Not tested: real routers (strict or carrier-grade NAT gets no direct path and stays on the server), two players behind one router.
 The party server has to run the new `tools/adhoc_relay` for any of this.
 
+**Two players behind one router (21 Dec).** The server introduces them with both addresses: the router's public one and the LAN one. The first punch to arrive used to set the path, often the one through the router's public address (its loop-back NAT) when the LAN punch came a few ms later, and the path stayed there. That cost an extra hop, and the notice said "Internet". Now the LAN address wins. A path that is up on another address keeps punching the LAN one and moves there when its punch arrives (`[ADHOC] direct: path to ... moved to its LAN address`). A path already on the LAN address stays put, because a punch through the router only refreshes it. The notice is shown again: "Connected directly to *player* (same network)". A second cause: a player introduced by the other side's request answered with its own INTRO before it had looked up its LAN address, so it sent 0.0.0.0 and the other side had no LAN address to try. It now looks the address up before that answer. `PSPRECOMP_ADHOC_LANPREF_OLD=1` keeps the first punch's address, as before. Test aid `PSPRECOMP_ADHOC_TEST_LANIP=a.b.c.d` sets the LAN address this copy reports: two copies on one machine report its LAN IP while the relay sees 127.0.0.1. Check `tagteam_test.py --only mp_direct_lanpref`.
+
 ## Battles: our pad link
 
 A 1-on-1 fight nobody watches runs on our own pad link (`games/dissidia/runtime/comm_battle.cpp`) instead of the game's exchange. The

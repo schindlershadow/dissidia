@@ -248,6 +248,7 @@ std::map<Mac, ConnTold> g_conn_told;
 int g_relay_version = 0;
 bool g_direct_off = false;             // PSPRECOMP_ADHOC_DIRECT=0
 uint32_t g_lan_ip = 0;                 // this machine's address toward the relay (network order), for two players behind one router
+void lan_ip_find();                    // fills g_lan_ip (below)
 int64_t g_ctl_init_at = 0;                // when the game started using the network (adhocctl init)
 std::map<Mac, PingStat> g_ping;
 int64_t g_next_net_check = 0;
@@ -1004,6 +1005,21 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
             Direct& dp = dit->second;
             if (d[4] == T_PUNCH) {
                 if (blen < 6 || std::memcmp(body, g_mac.data(), 6) != 0) return;
+                // (21 Dec, plan: two players behind one router) the first punch to arrive set the path, often the one through the router's public address (its
+                // loop-back NAT) when the LAN one was a few ms later, and the path stayed there: an extra hop, and the notice said "Internet". The LAN address
+                // wins now: a path up elsewhere keeps punching it (below) and moves to it when its punch arrives, and a path on it stays (a punch through the
+                // router only refreshes it). PSPRECOMP_ADHOC_LANPREF_OLD=1: the first punch's address, as before.
+                static const bool lanpref_old = ENV_HOT("PSPRECOMP_ADHOC_LANPREF_OLD") != nullptr;
+                auto same = [](const sockaddr_in& a, const sockaddr_in& b) { return a.sin_addr.s_addr == b.sin_addr.s_addr && a.sin_port == b.sin_port; };
+                const bool lan_ok = dp.lan.sin_port && dp.lan.sin_addr.s_addr && dp.lan.sin_addr.s_addr != dp.pub.sin_addr.s_addr;
+                if (!lanpref_old && lan_ok && dp.state == 2) {
+                    if (same(dp.active, dp.lan) && !same(from, dp.lan)) { dp.last_rx = now_us(); return; }
+                    if (same(from, dp.lan) && !same(dp.active, dp.lan)) {
+                        ANOTE("direct: path to %s moved to its LAN address (%s:%u)", mac_str(src).c_str(), inet_ntoa(from.sin_addr), ntohs(from.sin_port));
+                        dp.active = from; dp.last_rx = now_us(); g_conn_told[src].mode = 0;   // (the notice again: "same network")
+                        return;
+                    }
+                }
                 if (dp.state != 2) ANOTE("direct: path to %s is up (%s:%u)", mac_str(src).c_str(), inet_ntoa(from.sin_addr), ntohs(from.sin_port));
                 if (dp.state != 2) dp.up_at = now_us();
                 // The ping so far went through the relay (the lobby toast showed 825 / 477 ms for a 7 ms LAN peer): start the smoothing over on the direct path.
@@ -1045,6 +1061,7 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 dp.state = 1;
                 if (now_us() - dp.asked > 2000000) {   // introduced by the other side's request: send ours too, so the relay learns our LAN
                     dp.asked = now_us();                // address and introduces us again with both (two players behind one router)
+                    if (!ENV_HOT("PSPRECOMP_ADHOC_LANPREF_OLD")) lan_ip_find();   // introduced before our own net_check found it: 0.0.0.0 here left the other side no LAN address to try
                     std::vector<uint8_t> b{RO_INTRO};
                     b.insert(b.end(), m.begin(), m.end());
                     const uint8_t* ip = (const uint8_t*)&g_lan_ip;
@@ -1167,6 +1184,18 @@ void send_beacons() {
 // Carrier-grade NAT: a mobile / carrier network gives many customers one public address and its NAT never lets an unknown
 // sender in, so the hole punch cannot work (T-Mobile: 172.56.0.0/13; shared address space: 100.64.0.0/10).
 bool msg_old() { static const bool o = ENV_HOT("PSPRECOMP_ADHOC_MSG_OLD") != nullptr; return o; }
+// Our address toward the relay (the route's source address; no packet is sent), for the LAN address in INTRO.
+void lan_ip_find() {
+    if (g_lan_ip) return;
+    const int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) return;
+    if (connect(fd, (const sockaddr*)&g_relay_addr, sizeof g_relay_addr) == 0) {
+        sockaddr_in me{}; socklen_t ml = sizeof me;
+        if (getsockname(fd, (sockaddr*)&me, &ml) == 0) g_lan_ip = me.sin_addr.s_addr;
+        if (const char* tl = ENV_HOT("PSPRECOMP_ADHOC_TEST_LANIP")) { in_addr ia{}; if (inet_pton(AF_INET, tl, &ia) == 1) g_lan_ip = ia.s_addr; }   // test aid: the LAN address to report (two copies on one machine: this machine's LAN IP against the relay's 127.0.0.1)
+    }
+    psp_plat::close_socket(fd);
+}
 bool ip_cgnat(uint32_t h) { return (h >> 22) == (0x64400000u >> 22) || (h >> 19) == (0xAC380000u >> 19); }   // 100.64.0.0/10, 172.56.0.0/13
 bool ip_private(uint32_t h) { return (h >> 24) == 10 || (h >> 20) == (0xAC100000u >> 20) || (h >> 16) == 0xC0A8; }   // 10/8, 172.16/12, 192.168/16
 // Test aid PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d: that address stands in for every introduced player's public address in the messages.
@@ -1252,16 +1281,7 @@ void net_check(int64_t t) {
         psp_net_notice("server_lost", 30, "Lost the connection to the server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
     if (g_relay_mode && g_relay_ok && g_relay_version >= 2 && !g_direct_off) {   // ask the relay to introduce us to the others
-        if (!g_lan_ip) {   // our address toward the relay (the route's source address; no packet is sent)
-            const int fd = (int)socket(AF_INET, SOCK_DGRAM, 0);
-            if (fd >= 0) {
-                if (connect(fd, (const sockaddr*)&g_relay_addr, sizeof g_relay_addr) == 0) {
-                    sockaddr_in me{}; socklen_t ml = sizeof me;
-                    if (getsockname(fd, (sockaddr*)&me, &ml) == 0) g_lan_ip = me.sin_addr.s_addr;
-                }
-                psp_plat::close_socket(fd);
-            }
-        }
+        lan_ip_find();
         for (auto& [mac, p] : g_peers) {
             if (!same_group(mac)) continue;
             Direct& dp = g_direct[mac];
@@ -1356,8 +1376,12 @@ void periodic() {
         }
         dp.next_punch = t + (dp.state == 1 ? 100000 : 500000);
         std::vector<uint8_t> b(mac.begin(), mac.end());
-        if (dp.state == 2) send_raw(dp.active, T_PUNCH, b);
-        else {
+        if (dp.state == 2) {
+            send_raw(dp.active, T_PUNCH, b);
+            static const bool lanpref_old = ENV_HOT("PSPRECOMP_ADHOC_LANPREF_OLD") != nullptr;
+            if (!lanpref_old && dp.lan.sin_port && dp.lan.sin_addr.s_addr && dp.lan.sin_addr.s_addr != dp.pub.sin_addr.s_addr
+                && (dp.active.sin_addr.s_addr != dp.lan.sin_addr.s_addr || dp.active.sin_port != dp.lan.sin_port)) send_raw(dp.lan, T_PUNCH, b);   // (the LAN path, see T_PUNCH)
+        } else {
             if (dp.pub.sin_port) send_raw(dp.pub, T_PUNCH, b);
             if (dp.lan.sin_port && dp.lan.sin_addr.s_addr && dp.lan.sin_addr.s_addr != dp.pub.sin_addr.s_addr) send_raw(dp.lan, T_PUNCH, b);
             // A NAT that gives every destination its own port (symmetric) maps the other side to a port the relay never saw. Routers usually hand
