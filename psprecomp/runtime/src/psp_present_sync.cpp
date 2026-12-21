@@ -1,5 +1,6 @@
 // Vertical sync, VRR and display refresh hints (issue #67). See include/psp_present_sync.h.
 #include "psp_present_sync.h"
+#include "psp_env_hot.h"
 
 #include <SDL.h>
 #include <SDL_syswm.h>
@@ -143,7 +144,7 @@ void psp_present_before_swap(SDL_Window* w) {
 
 void psp_present_after_swap() {
     if (!g_stats_init) {
-        const char* e = std::getenv("PSPRECOMP_PRESENT_STATS");
+        const char* e = ENV_HOT("PSPRECOMP_PRESENT_STATS");
         g_stats = e && *e && std::strcmp(e, "0") != 0;
         g_stats_init = true;
     }

@@ -38,6 +38,7 @@
 // allocation. All blocks come from the same bump allocator, so the effect allocator, the pool and the file heap
 // cannot overlap; psp_kmem_log_layout() prints them ([MEM] lines) and flags any overlap.
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
 #include "recomp.h"
@@ -109,7 +110,7 @@ bool g_reserved = false;                      // pool + file heap reserved toget
 // sound heap, OBJDATA and texture overflow heaps in GE window B. For 12 fighters at once (6 players, each with an assist on the field), all
 // NT models (bodies 8.4 MB on average, up to 16.5 MB; assist models up to 15 MB).
 // PSPRECOMP_MODEL_LAYOUT_OLD=1: the old budget-driven layout.
-bool layout_fixed() { static const bool on = !std::getenv("PSPRECOMP_MODEL_LAYOUT_OLD"); return on; }
+bool layout_fixed() { static const bool on = !ENV_HOT("PSPRECOMP_MODEL_LAYOUT_OLD"); return on; }
 uint32_t g_staging = layout_fixed() ? kMaxStaging : kRetailStaging;
 // Blocks outside user RAM that hold game state (pool, file heap, OBJDATA, texture overflow): the rollback netcode tracks them (rollback.cpp).
 std::vector<std::pair<uint32_t, uint32_t>> g_rb_track;
@@ -121,7 +122,7 @@ uint32_t g_pool_block = 0, g_pool_size = 0;
 uint32_t g_tt_pool_extra = 0;   // tag team: extra pool bytes (dissidia_model_pool_request_extra)
 // High RAM (psp_kmem_bump_alloc_hi, guest 0x0C800000+): the tag team's model pool, OBJDATA heap and texture overflow heap live there
 // instead of regions 1/2. PSPRECOMP_TAGTEAM_NOHIRAM=1 = the old layout.
-bool hiram_on() { static const bool on = std::getenv("PSPRECOMP_TAGTEAM_NOHIRAM") == nullptr; return on; }
+bool hiram_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHIRAM") == nullptr; return on; }
 uint32_t alloc_hi_or_r2(uint32_t size, const char* name) {
     uint32_t a = hiram_on() ? psp_kmem_bump_alloc_hi(size, name) : 0u;
     if (!a && hiram_on()) a = psp_kmem_bump_alloc_xhi(size, name, true);   // (the fixed layout's pool took high RAM: GE window B)
@@ -129,7 +130,7 @@ uint32_t alloc_hi_or_r2(uint32_t size, const char* name) {
 // The extra region's GE window (psp_kmem_bump_alloc_xhi, guest 0x10100000+, psp_memory.h): a model pool that does not fit the PSP's own address
 // range next to everything else goes there (NT bodies of 13-19 MB: Kuja, Gabranth, the Emperor). Only then: the rollback netcode tracks the pool in
 // its old place, so retail-sized budgets keep the old layout. PSPRECOMP_XHI_POOL=0: never.
-bool xhi_pool_on() { static const bool on = !(std::getenv("PSPRECOMP_XHI_POOL") && std::getenv("PSPRECOMP_XHI_POOL")[0] == '0'); return on; }
+bool xhi_pool_on() { static const bool on = !(ENV_HOT("PSPRECOMP_XHI_POOL") && ENV_HOT("PSPRECOMP_XHI_POOL")[0] == '0'); return on; }
 uint32_t g_od_block = 0, g_od_size = 0; bool g_od_done = false;   // tag team: the OBJDATA heap (0x41000, the characters' D_ data) served from the host heap with more room
 FuncPtr g_orig_small_alloc = nullptr;
 bool g_tt_pool = false;         // g_pool_block is the tag team pool (not tied to the budget reservation)
@@ -144,7 +145,7 @@ FuncPtr g_orig_alloc = nullptr, g_orig_register = nullptr, g_orig_free = nullptr
 
 // FUN_0888204C(size): block from the main BSS heap. The model file heap (always exactly 0x270800) comes
 // from the host heap instead when the budget is raised.
-const bool g_trace = std::getenv("PSPRECOMP_MODELS_TRACE") != nullptr;
+const bool g_trace = ENV_HOT("PSPRECOMP_MODELS_TRACE") != nullptr;
 
 // The model pool (FUN_0888204C(0x780000)) is allocated at game start, long before the package index is opened
 // (hooks_io.cpp ensure_built raises the staging budget from the override sizes). Scan <mods>/obj/ for the
@@ -216,7 +217,7 @@ void prescan_mods_for_budget() {
     }
     // The online packs a peer may send (net_packs.inc) count as well, installed or not: every player of a session needs the same budget
     // (it changes how a mid-battle load is staged). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed mods only).
-    if (!std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; std::fprintf(stderr, "[MODELS] online packs: largest obj/ file %u B (budget the same with or without the pack installed)\n", np); } }
+    if (!ENV_HOT("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; std::fprintf(stderr, "[MODELS] online packs: largest obj/ file %u B (budget the same with or without the pack installed)\n", np); } }
     if (biggest > g_staging) {
         const uint32_t b = dissidia_model_budget_request(static_cast<uint32_t>(std::min<uint64_t>(biggest, 0xFFFFFFFFull)));
         std::fprintf(stderr, "[MODELS] mods prescan: largest obj/ override %llu B, staging budget %u B\n", (unsigned long long)biggest, b);
@@ -239,8 +240,8 @@ void reserve_vheap() {
     static bool done = false;
     if (done) return;
     done = true;
-    if (std::getenv("PSPRECOMP_VHEAP_OLD")) return;
-    const char* e = std::getenv("PSPRECOMP_VHEAP_SIZE");
+    if (ENV_HOT("PSPRECOMP_VHEAP_OLD")) return;
+    const char* e = ENV_HOT("PSPRECOMP_VHEAP_SIZE");
     // a big prescanned model: its menu model (_w) is as big (NT bodies), loaded into this heap for the Quick Battle party screen
     // (12 Dec: Yuna's 7.5 MB _w did not fit the 6 MB, the game stalled there)
     const uint32_t want = g_staging != kRetailStaging ? std::max<uint32_t>(0x600000u, g_staging + 0x380000u) : 0x600000u;
@@ -292,7 +293,7 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         // High RAM (guest 0x0C800000+, psp_memory.h): the tag team pool goes there, at full size, and region 1 keeps all of its
         // room for the effect allocator's extension. PSPRECOMP_TAGTEAM_HIPOOL = pool bytes on top of retail (default 24 MiB, ~10
         // extra characters resident without unloading).
-        const char* hp = std::getenv("PSPRECOMP_TAGTEAM_HIPOOL");
+        const char* hp = ENV_HOT("PSPRECOMP_TAGTEAM_HIPOOL");
         // A big prescanned model (NT bodies: 7-11 MB per file, the assist and menu models as big) needs ~4x its size per fighter
         // pair built (12 Dec: two NT Yunas filled the 32 MB pool, nothing drawn); as big as high RAM allows, down to the default
         const uint32_t big = g_staging != kRetailStaging ? 4u * g_staging : 0u;
@@ -381,7 +382,7 @@ constexpr uint32_t kFieldTmpSize = 0x6B800u, kFieldTmpName = 0x089CA730u;
 uint32_t field_tmp_extra() { return g_smallobj_block ? ((2u * (g_smallobj_size - kSmallObjSize) + 0xFFFu) & ~0xFFFu) : 0u; }
 void hc_heap_made(const uint8_t* rdram, const recomp_context* ctx);   // below
 void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
-    if (std::getenv("PSPRECOMP_HEAPINIT_LOG")) std::fprintf(stderr, "[HEAPINIT] block %08X size %X name %08X align %X ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
+    if (ENV_HOT("PSPRECOMP_HEAPINIT_LOG")) std::fprintf(stderr, "[HEAPINIT] block %08X size %X name %08X align %X ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
     if (g_tt_pool_extra && !g_smallmgr_block && static_cast<uint32_t>(ctx->r[5]) == kSmallMgrSize) {
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
         if (obj == kSmallMgrHeap && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
@@ -391,7 +392,7 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize && static_cast<uint32_t>(ctx->r[6]) == kFieldTmpName) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());
     if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kSmallObjSize) {
-        static const uint32_t extra = std::getenv("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA"), nullptr, 0)) : 0x6000u;
+        static const uint32_t extra = ENV_HOT("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA"), nullptr, 0)) : 0x6000u;
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
         if (obj == kSmallObjHeap && extra) {
             if (!g_smallobj_block && (g_smallobj_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallObjSize + extra), "SMALLOBJ_TAGTEAM"))) {
@@ -469,14 +470,14 @@ FuncPtr g_orig_heap_alloc = nullptr;
 // 19 Nov: 2.5 MB -> 768 KB. Peak use seen: 383 KB (desktop vaan3, 10 members), 292 KB (host snd1); the 1.8 MB given back go to the effect pool and the
 // sound heap (hh_bridge). PSPRECOMP_TEXHEAP_OVERFLOW=<bytes> (0x280000 = the old size).
 constexpr uint32_t kVramHeap = 0x04110000u, kVramHeapName = 0x089C93F4u;
-const uint32_t kOverflowSize = [] { const char* e = std::getenv("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : 0xC0000u; }();
+const uint32_t kOverflowSize = [] { const char* e = ENV_HOT("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : 0xC0000u; }();
 uint32_t g_ov_block = 0, g_ov_heap = 0;
 FuncPtr g_orig_heap_free = nullptr;
 bool in_overflow(uint32_t p) { return g_ov_heap && p >= g_ov_heap && p < g_ov_heap + kOverflowSize; }
 uint32_t battle_heap() { return g_tt_field ? g_wm_block : 0x08C15F80u; }
 void reserve_field_heap_inner() {
     if (g_wm_block || !g_tt_pool_extra || g_staging != kRetailStaging) return;
-    const char* e = std::getenv("PSPRECOMP_TAGTEAM_FIELDMEM_EXTRA");
+    const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_FIELDMEM_EXTRA");
     const uint32_t extra = e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x400000u;
     if (!extra) return;
     const uint32_t size = rd256(kRetailFile + extra);
@@ -537,10 +538,10 @@ bool topdown_would_break(const uint8_t* r, uint32_t h, uint32_t size, int32_t al
     return true;   // the first-fit scan: broken for top-down requests
 }
 // ---- PSPRECOMP_HEAPCHECK=1: integrity check of every game heap, each frame and around every alloc / free ----
-const bool kHeapCheck = std::getenv("PSPRECOMP_HEAPCHECK") != nullptr;
+const bool kHeapCheck = ENV_HOT("PSPRECOMP_HEAPCHECK") != nullptr;
 // PSPRECOMP_HEAPCHECK_ONE=<hex heap object>: the same checks for that heap only (cheap: the timing stays close to a plain run), also after a rollback's undo and
 // after each re-simulated pass (rollback.cpp chainchk::check -> dissidia_heapcheck_one). 10 Dec: FFA rollback stress hangs in FUN_0885C6CC on the menu heap 099BA640.
-uint32_t heapcheck_one() { static const uint32_t h = std::getenv("PSPRECOMP_HEAPCHECK_ONE") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_HEAPCHECK_ONE"), nullptr, 16)) : 0u; return h; }
+uint32_t heapcheck_one() { static const uint32_t h = ENV_HOT("PSPRECOMP_HEAPCHECK_ONE") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_HEAPCHECK_ONE"), nullptr, 16)) : 0u; return h; }
 inline bool hc_on(uint32_t heap) { return kHeapCheck || (heapcheck_one() && heap == heapcheck_one()); }
 struct HcOp { uint64_t frame; uint32_t heap, ptr, size, ra, ret; const char* step; char kind; };
 constexpr int kHcRing = 1024;
@@ -619,7 +620,7 @@ void hc_heap_made(const uint8_t* rdram, const recomp_context* ctx) {   // FUN_08
 // PSPRECOMP_HEAPCHECK_SELFTEST=1: the top-down bug on a private 8 KB heap with the game's own allocator (once, at the first allocation): a hole
 // in the middle, a block at the top, the hint gap too small; a top-down request then goes through the scan. Run as retail and with the fix.
 void hc_selftest(uint8_t* rdram, const recomp_context* ctx) {
-    static bool done = false; if (done || !std::getenv("PSPRECOMP_HEAPCHECK_SELFTEST")) return; done = true;
+    static bool done = false; if (done || !ENV_HOT("PSPRECOMP_HEAPCHECK_SELFTEST")) return; done = true;
     const uint32_t blk = psp_kmem_bump_alloc_named_r2(0x2000u, "HEAPCHECK_SELFTEST"); if (!blk) { std::fprintf(stderr, "[HEAPTEST] no memory\n"); return; }
     for (int mode = 0; mode < 2; mode++) {
         recomp_context c = *ctx;
@@ -654,9 +655,9 @@ struct BhInfo { uint32_t size, ra; const char* step; uint64_t frame; };
 std::map<uint32_t, BhInfo> g_bh;
 uint32_t battle_heap();
 extern uint32_t g_tex_last_alloc;
-bool texheap_log() { static const bool on = std::getenv("PSPRECOMP_TEXHEAP_LOG") != nullptr; return on; }   // debug: every alloc / free of the VRAM texture heap and its overflow
-uint32_t smallheap_log() { static const uint32_t h = std::getenv("PSPRECOMP_SMALLHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_SMALLHEAP_LOG"), nullptr, 16)) : 0u; return h; }   // debug: every alloc / free of that heap object
-bool bh_trace() { static const bool on = std::getenv("PSPRECOMP_BH_TRACE") != nullptr; return on; }
+bool texheap_log() { static const bool on = ENV_HOT("PSPRECOMP_TEXHEAP_LOG") != nullptr; return on; }   // debug: every alloc / free of the VRAM texture heap and its overflow
+uint32_t smallheap_log() { static const uint32_t h = ENV_HOT("PSPRECOMP_SMALLHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_SMALLHEAP_LOG"), nullptr, 16)) : 0u; return h; }   // debug: every alloc / free of that heap object
+bool bh_trace() { static const bool on = ENV_HOT("PSPRECOMP_BH_TRACE") != nullptr; return on; }
 void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[4]) == battle_heap() && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());   // (see kFieldTmpSize)
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
@@ -666,7 +667,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t hc_ra = static_cast<uint32_t>(ctx->r[31]);
     char hc_kind = (ctx->r[9] & 0xFF) ? 'T' : 'A';
     if (hc_kind == 'T' && hc_ram(heap) && topdown_would_break(rdram, heap, size, ctx->r[6])) {   // the retail top-down bug (see topdown_would_break)
-        static const bool retail = std::getenv("PSPRECOMP_HEAP_TOPDOWN_RETAIL") != nullptr;
+        static const bool retail = ENV_HOT("PSPRECOMP_HEAP_TOPDOWN_RETAIL") != nullptr;
         static int n = 0;
         if (n++ < 50) std::fprintf(stderr, "[HEAPFIX] top-down allocation of %X B in heap %08X (ra %08X, step '%s'): its top and hint gap are taken, the game's scan would write the new block over a live one%s\n", size, heap, hc_ra, g_tt_step, retail ? " (PSPRECOMP_HEAP_TOPDOWN_RETAIL: left as retail)" : ": made bottom-up");
         if (!retail) { ctx->r[9] = static_cast<int32_t>(static_cast<uint32_t>(ctx->r[9]) & ~0xFFu); hc_kind = 'F'; }
@@ -691,7 +692,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 #endif
         std::fprintf(stderr, "\n");
     }
-    if (heap == 0x08400000u || (g_vheap_blk && heap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] alloc %u -> %08X ra %08X used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, hw(rdram, heap + 8u)); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
+    if (heap == 0x08400000u || (g_vheap_blk && heap == g_vheap_blk)) { static const bool vl = ENV_HOT("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] alloc %u -> %08X ra %08X used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, hw(rdram, heap + 8u)); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     if (heap == kVramHeap && dissidia_rb_resim_active()) g_rb_tex_event = true;   // (rollback.cpp diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
     if (heap == kVramHeap && texheap_log()) std::fprintf(stderr, "[TEXHEAP] alloc %u -> vram %08X ra %08X frame %llu%s bt%s\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, static_cast<unsigned long long>(g_hc_frame), dissidia_rb_resim_active() ? " RESIM" : "", vheap_bt(rdram, static_cast<uint32_t>(saved.r[29])).c_str());
     if (ctx->r[2] == 0 && size != 0 && g_tt_pool_extra && heap == kVramHeap) {   // the texture heap is full: overflow into RAM
@@ -722,7 +723,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
                 end = h[1]; used = h[2];
             }
             std::fprintf(stderr, "[MODELS] heap 0x%08X alloc(%u) FAILED (heap end 0x%08X, used 0x%X)\n", heap, size, end, used);
-            if (std::getenv("PSPRECOMP_ALLOC_FAIL_RING")) psp_dump_func_ring("alloc failed");
+            if (ENV_HOT("PSPRECOMP_ALLOC_FAIL_RING")) psp_dump_func_ring("alloc failed");
         }
     }
 }
@@ -766,7 +767,7 @@ void mbuild_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 // FUN_0885C538(heap, ptr, align, ...): the game's generic heap free.
 // debug (PSPRECOMP_FILEHEAP_LOG=<hex heap object>): allocations / frees on that heap, and frees of pointers inside its range on ANY heap
-uint32_t fileheap_watch() { static const uint32_t h = std::getenv("PSPRECOMP_FILEHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(std::getenv("PSPRECOMP_FILEHEAP_LOG"), nullptr, 16)) : 0u; return h; }
+uint32_t fileheap_watch() { static const uint32_t h = ENV_HOT("PSPRECOMP_FILEHEAP_LOG") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_FILEHEAP_LOG"), nullptr, 16)) : 0u; return h; }
 void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
     if (smallheap_log() && static_cast<uint32_t>(ctx->r[4]) == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] free %08X ra %08X step '%s' frame %llu\n", static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[31]), g_tt_step, static_cast<unsigned long long>(g_hc_frame));
     if (static_cast<uint32_t>(ctx->r[4]) == battle_heap() && bh_trace()) g_bh.erase(static_cast<uint32_t>(ctx->r[5]));
@@ -780,7 +781,7 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
         hc_record(fheap, 'R', fptr, hc_ram(blk) ? hw(rdram, blk + 8u) : 0u, static_cast<uint32_t>(ctx->r[31]), blk);
         if (!hc_in_chain(rdram, fheap, blk)) { static int n = 0; if (n++ < 40) { std::fprintf(stderr, "[HEAPCHECK] f%llu free of %08X (block %08X) that is NOT in heap %08X's chain (double free / another heap's block), ra %08X step '%s'; the heap's last operations:\n", static_cast<unsigned long long>(g_hc_frame), fptr, blk, fheap, static_cast<uint32_t>(ctx->r[31]), g_tt_step); hc_dump_ring(fheap); } }
     }
-    if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = std::getenv("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
+    if (fheap == 0x08400000u || (g_vheap_blk && fheap == g_vheap_blk)) { static const bool vl = ENV_HOT("PSPRECOMP_VHEAP_LOG") != nullptr; if (vl) std::fprintf(stderr, "[VHEAP] free %08X ra %08X\n", fptr, static_cast<uint32_t>(ctx->r[31])); if (vl) std::fprintf(stderr, "[VHEAP]   bt%s\n", vheap_bt(rdram, static_cast<uint32_t>(ctx->r[29])).c_str()); }
     g_orig_heap_free(rdram, ctx);
     if (hc_on(fheap)) hc_verify(rdram, fheap, "after a free");
     dissidia_tagteam_after_free(rdram, ctx, fheap, fptr);
@@ -893,7 +894,7 @@ uint32_t g_fx_fail_total = 0;
 }  // namespace
 int dissidia_tagteam_loading_char();   // tagteam.cpp: the character load_character is loading now (0 = none)
 namespace {
-bool hh_log() { static const bool v = std::getenv("PSPRECOMP_HHEAP_LOG") != nullptr; return v; }
+bool hh_log() { static const bool v = ENV_HOT("PSPRECOMP_HHEAP_LOG") != nullptr; return v; }
 struct HhOwner { uint32_t size, ra; int ch; };
 std::vector<std::pair<uint32_t, HhOwner>> g_hh_own[2];   // per heap: id -> who allocated it
 HhOwner* hh_owner(int hi, uint32_t id) { for (auto& e : g_hh_own[hi]) if (e.first == id) return &e.second; return nullptr; }
@@ -931,7 +932,7 @@ void hh_free_hook(uint8_t* rdram, recomp_context* ctx) {
 // FUN_088A0DBC(system, name, data, size, flag) -> FUN_088A0EEC(system, request): 32 entries of 48 B at the system (*0x089D6C80); an entry whose
 // name matches gets refcount (+40) + 1 and its index back (its OLD data stays), else a free entry (+0 == -1) is filled; -1 = table full.
 // FUN_088A0DFC(system, index): refcount - 1, freed at 0. PSPRECOMP_SNDREG_LOG=1 (or PSPRECOMP_HHEAP_LOG): every call with the table's occupancy.
-bool sndreg_log() { static const bool v = std::getenv("PSPRECOMP_SNDREG_LOG") || std::getenv("PSPRECOMP_HHEAP_LOG"); return v; }
+bool sndreg_log() { static const bool v = ENV_HOT("PSPRECOMP_SNDREG_LOG") || ENV_HOT("PSPRECOMP_HHEAP_LOG"); return v; }
 FuncPtr g_orig_sndreg = nullptr, g_orig_sndunreg = nullptr;
 std::string guest_str(const uint8_t* rdram, uint32_t a, size_t n = 40) { std::string r; if (!psp_guest_ok(a)) return r; for (size_t i = 0; i < n; i++) { const char c = static_cast<char>(rdram[psp_off((a + i))]); if (!c) break; r += (c >= 32 && c < 127) ? c : '?'; } return r; }
 int sndreg_used(uint8_t* rdram, uint32_t sys) { int u = 0; for (uint32_t i = 0; i < 32; i++) if (MEM_W(rdram, sys + 48u * i) != -1) u++; return u; }
@@ -972,7 +973,7 @@ void hh_compact_hook(uint8_t* rdram, recomp_context* ctx) {
 // allocated in a slot of one size (the largest retail pack seen, 1172176 B, rounded up): any freed slot takes any newcomer. Packs outside the window
 // (modded ones, the ~0.3 MB companions, effect instances) keep their size; a padded request that does not fit is retried at the exact size.
 // PSPRECOMP_FX_PACK_SLOT=<bytes> (0 = off).
-uint32_t fx_pack_slot() { static const uint32_t v = [] { const char* e = std::getenv("PSPRECOMP_FX_PACK_SLOT"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x120000u; }(); return v; }
+uint32_t fx_pack_slot() { static const uint32_t v = [] { const char* e = ENV_HOT("PSPRECOMP_FX_PACK_SLOT"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x120000u; }(); return v; }
 // Top-down allocation (the mirror of FUN_088673CC): the free block with the HIGHEST address that holds `size`, carved from its end. Same header, same
 // handle ids (heap+16), so the game's free / lock / compaction work on it unchanged. Returns the handle id, 0 = no room.
 uint32_t hh_alloc_top(uint8_t* rdram, uint32_t heap, uint32_t size) {
@@ -996,7 +997,7 @@ uint32_t hh_alloc_top(uint8_t* rdram, uint32_t heap, uint32_t size) {
 // (first fit = the lowest hole) went INTO that slot: 1102784 B left, and Vaan's 1145968 B pack FAILED with 1.76 MB free. Character packs now take
 // the lowest hole (first fit, slot-sized) and everything smaller than a pack (W_ / assist packs, ~0.3 MB companions, effect instances) the highest
 // hole that fits, so the two kinds grow toward each other and a freed slot stays a whole slot. PSPRECOMP_FX_SMALL_TOP=0: first fit for all (old).
-bool fx_small_top() { static const bool v = [] { const char* e = std::getenv("PSPRECOMP_FX_SMALL_TOP"); return !e || std::atoi(e) != 0; }(); return v; }
+bool fx_small_top() { static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_FX_SMALL_TOP"); return !e || std::atoi(e) != 0; }(); return v; }
 void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
     const uint32_t slot = fx_pack_slot();
@@ -1011,7 +1012,7 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // The sound heap the same way: a character's two big blocks (~360 KB + 250-300 KB) from the bottom, the 1.6 KB block between them and the 52-60 KB
     // assist voice banks (voice_banks_load) from the top, so a departed character leaves one ~650 KB hole. PSPRECOMP_SND_SMALL_TOP=0: off.
-    static const bool snd_top = [] { const char* e = std::getenv("PSPRECOMP_SND_SMALL_TOP"); return !e || std::atoi(e) != 0; }();
+    static const bool snd_top = [] { const char* e = ENV_HOT("PSPRECOMP_SND_SMALL_TOP"); return !e || std::atoi(e) != 0; }();
     if (!done && heap == kSndHeap && g_tt_pool_extra && snd_top && size && size < 0x20000u) {
         if (const uint32_t id = hh_alloc_top(rdram, heap, size)) { ctx->r[2] = static_cast<int32_t>(id); done = true; }
     }
@@ -1098,7 +1099,7 @@ bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* b
     const uint32_t lo = g_pool_block, hi = g_pool_block + g_pool_size;
     auto in = [&](uint32_t a) { return a >= lo && a < hi; };
     const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block));
-    static const bool force_chain = std::getenv("PSPRECOMP_POOLGEN_FORCECHAIN") != nullptr;   // test aid: pretend the header is unusable
+    static const bool force_chain = ENV_HOT("PSPRECOMP_POOLGEN_FORCECHAIN") != nullptr;   // test aid: pretend the header is unusable
     if (h[2] <= g_pool_size && !force_chain) { *used = h[2]; if (hdr_ok) *hdr_ok = true; }
     uint32_t sum = 0, n = 0; bool good = in(h[5]);
     for (uint32_t b = good ? h[5] : 0u; b && n < 20000u; ++n) {
@@ -1123,7 +1124,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
     auto heap_used = [&](uint32_t heap, uint32_t* end, uint32_t* used) { *end = *used = 0; if (!heap) return; const uint32_t* h = reinterpret_cast<const uint32_t*>(rdram + psp_off(heap)); *end = h[1]; *used = h[2]; };
     uint32_t pe, pu, te, tu, total, free_b, largest; heap_used(g_pool_block, &pe, &pu); { uint32_t u2, nb; bool hk; if (dissidia_model_pool_stats(rdram, &u2, &nb, &hk) && !hk) pu = u2; } heap_used(g_ov_heap, &te, &tu); fx_pool_free(rdram, &total, &free_b, &largest);
     uint32_t st, sf, sl; fx_pool_free(rdram, &st, &sf, &sl, 0x09B4CF80u);   // the sound manager's handle heap (same allocator)
-    if (g_pool_block && std::getenv("PSPRECOMP_POOLDUMP")) { const uint32_t* w = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block)); std::fprintf(stderr, "[POOLDUMP] %s: block %08X words %08X %08X %08X %08X %08X %08X %08X %08X\n", tag ? tag : "", g_pool_block, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); }
+    if (g_pool_block && ENV_HOT("PSPRECOMP_POOLDUMP")) { const uint32_t* w = reinterpret_cast<const uint32_t*>(rdram + psp_off(g_pool_block)); std::fprintf(stderr, "[POOLDUMP] %s: block %08X words %08X %08X %08X %08X %08X %08X %08X %08X\n", tag ? tag : "", g_pool_block, w[0], w[1], w[2], w[3], w[4], w[5], w[6], w[7]); }
     std::fprintf(stderr, "[MEMSUM] %s: model pool used %u of %u KB, effect pool free %u KB (largest %u KB) of %u KB, texture overflow used %u of %u KB, sound heap free %u KB (largest %u KB) of %u KB\n",
                  tag ? tag : "", pu >> 10, g_pool_size >> 10, free_b >> 10, largest >> 10, total >> 10, tu >> 10, g_ov_heap ? kOverflowSize >> 10 : 0u, sf >> 10, sl >> 10, st >> 10);
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
@@ -1144,7 +1145,7 @@ constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 
 void dissidia_models_install() {
     psp_kmem_set_partition_alloc_observer(partition_alloc_observer);
-    if (const char* e = std::getenv("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }
+    if (const char* e = ENV_HOT("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }
     g_orig_fx_heap_init = psp_dispatch_probe_lookup(0x08867310u);
     g_orig_fx_alloc = psp_dispatch_probe_lookup(0x088673CCu);
     if (g_orig_fx_heap_init && g_orig_fx_alloc) {
@@ -1158,8 +1159,8 @@ void dissidia_models_install() {
     } else {
         std::fprintf(stderr, "[FXPOOL] effect pool hooks NOT installed (a target function is missing)\n");
     }
-    if (const char* e = std::getenv("PSPRECOMP_MODEL_POOL_EXTRA")) { g_pool_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_pool_extra_forced = true; }
-    if (const char* e = std::getenv("PSPRECOMP_MODEL_BUDGET")) dissidia_model_budget_request(static_cast<uint32_t>(std::strtoul(e, nullptr, 0)));
+    if (const char* e = ENV_HOT("PSPRECOMP_MODEL_POOL_EXTRA")) { g_pool_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_pool_extra_forced = true; }
+    if (const char* e = ENV_HOT("PSPRECOMP_MODEL_BUDGET")) dissidia_model_budget_request(static_cast<uint32_t>(std::strtoul(e, nullptr, 0)));
     g_orig_alloc = psp_dispatch_probe_lookup(0x0888204Cu);
     g_orig_register = psp_dispatch_probe_lookup(0x0884417Cu);
     g_orig_free = psp_dispatch_probe_lookup(0x0888208Cu);
@@ -1173,7 +1174,7 @@ void dissidia_models_install() {
     if (g_orig_heap_alloc) psp_dispatch_register(0x0885C6CCu, heap_alloc_hook);
     if ((g_orig_heap_free = psp_dispatch_probe_lookup(0x0885C538u))) psp_dispatch_register(0x0885C538u, heap_free_hook);
     if ((g_orig_small_alloc = psp_dispatch_probe_lookup(0x088820D8u))) psp_dispatch_register(0x088820D8u, small_alloc_hook);
-    if (std::getenv("PSPRECOMP_VHEAP_LOG")) { vtrace_install<0>(); vtrace_install<1>(); vtrace_install<2>(); vtrace_install<3>(); }
+    if (ENV_HOT("PSPRECOMP_VHEAP_LOG")) { vtrace_install<0>(); vtrace_install<1>(); vtrace_install<2>(); vtrace_install<3>(); }
     if (texheap_log() && (g_orig_mbuild = psp_dispatch_probe_lookup(0x0886A6A4u))) psp_dispatch_register(0x0886A6A4u, mbuild_hook);
     psp_dispatch_register(0x0888204Cu, alloc_hook);
     psp_dispatch_register(0x0885C40Cu, heap_init_hook);

@@ -4,6 +4,7 @@
 // Render thread only. Nothing here runs when there is no manifest:
 // psp_fx_want_ids() is false and psp_ge_draw.cpp never calls in.
 #include "psp_fx_shader.h"
+#include "psp_env_hot.h"
 #include "psp_platform.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
@@ -84,7 +85,7 @@ double now_s() { return std::chrono::duration<double>(Clock::now() - g_t0).count
 bool env_off(const char* n) { const char* v = std::getenv(n); return v && v[0] == '0'; }
 
 std::string resolve_dir() {
-    if (const char* e = std::getenv("PSPRECOMP_FX_SHADERS_DIR")) if (*e) return e;
+    if (const char* e = ENV_HOT("PSPRECOMP_FX_SHADERS_DIR")) if (*e) return e;
     if (g_provider) return g_provider();
     std::string ms0 = psp_io_ms0_host_path();
     while (ms0.size() > 1 && ms0.back() == '/') ms0.pop_back();
@@ -304,8 +305,8 @@ bool psp_fx_want_ids() {
     g_want = 0;
     g_t0 = Clock::now();
     g_stats_t = g_t0;
-    if (const char* e = std::getenv("PSPRECOMP_FX_SHADER_LOG")) g_log = std::atoi(e);
-    g_reload = std::getenv("PSPRECOMP_FX_SHADER_RELOAD") && !env_off("PSPRECOMP_FX_SHADER_RELOAD");
+    if (const char* e = ENV_HOT("PSPRECOMP_FX_SHADER_LOG")) g_log = std::atoi(e);
+    g_reload = ENV_HOT("PSPRECOMP_FX_SHADER_RELOAD") && !env_off("PSPRECOMP_FX_SHADER_RELOAD");
     if (env_off("PSPRECOMP_FX_SHADERS")) {
         std::fprintf(stderr, "[FXSHADER] disabled (PSPRECOMP_FX_SHADERS=0)\n");
         return false;

@@ -5,6 +5,7 @@
 // storage folder, <ExternalStorage>/Android/data/org.psprecomp.game/files/game, with adb or a file manager. Nothing of the game is in the APK.
 #ifdef __ANDROID__
 #include <arpa/inet.h>
+#include "psp_env_hot.h"
 #include <dirent.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -150,7 +151,7 @@ int psp_android_display_hdr_peak_nits() {
 // this only logs. PSPRECOMP_ADHOC_NOMCASTLOCK=1: not taken.
 void psp_android_wifi_multicast_lock() {
     static bool done = false;
-    if (done || std::getenv("PSPRECOMP_ADHOC_NOMCASTLOCK")) return;
+    if (done || ENV_HOT("PSPRECOMP_ADHOC_NOMCASTLOCK")) return;
     done = true;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -195,7 +196,7 @@ void psp_android_wifi_multicast_lock() {
 // NOT TESTED on a device (no NDK / phone here): written after psp_android_wifi_multicast_lock above.
 void psp_android_wifi_low_latency_lock() {
     static bool done = false;
-    if (done || std::getenv("PSPRECOMP_ADHOC_NOWIFILOCK")) return;
+    if (done || ENV_HOT("PSPRECOMP_ADHOC_NOWIFILOCK")) return;
     done = true;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
@@ -245,8 +246,8 @@ void psp_android_frame_hint() {
     const int64_t now = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
     if (!tried) {
         tried = true;
-        const char* off = std::getenv("PSPRECOMP_ADPF");
-        const char* f = std::getenv("PSPRECOMP_FPS");
+        const char* off = ENV_HOT("PSPRECOMP_ADPF");
+        const char* f = ENV_HOT("PSPRECOMP_FPS");
         const int fps = f && std::atoi(f) >= 30 ? std::atoi(f) : 30;
         target = 1000000000ll / fps;
         void* lib = (off && off[0] == '0') ? nullptr : dlopen("libandroid.so", RTLD_NOW);
@@ -327,7 +328,7 @@ static bool import_from_host(const std::string& wd) {
 // it is removed. So: no task left -> the process ends at once (after a cloud sync that is running, 3 s at most); our activity destroyed for another reason -> the orderly quit gets
 // 2 s, then it ends too. PSPRECOMP_REENTRY_OLD=1 (env file): old.
 static void watch_own_task() {
-    if (std::getenv("PSPRECOMP_REENTRY_OLD")) return;
+    if (ENV_HOT("PSPRECOMP_REENTRY_OLD")) return;
     JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
     jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
     JavaVM* vm = nullptr;
@@ -411,7 +412,7 @@ void psp_android_init() {
     setenv("PSPRECOMP_VSYNC", "1", 0);
     std::fprintf(stderr, "[ANDROID] work folder %s\n", wd.c_str());
     // No game data (a user that never had the files copied, a wrong folder): say so, instead of a black screen.
-    const char* d0 = std::getenv("PSPRECOMP_DISC0");
+    const char* d0 = ENV_HOT("PSPRECOMP_DISC0");
     auto has_files = [&]() { bool h = false; DIR* dir = d0 ? opendir(d0) : nullptr; if (dir) { while (dirent* e = readdir(dir)) if (std::strcmp(e->d_name, ".") && std::strcmp(e->d_name, "..")) { h = true; break; } closedir(dir); } return h; };
     const bool partial = access((wd + "/.importing").c_str(), F_OK) == 0;   // an earlier side-load was cut short
     bool have = has_files() && !partial;

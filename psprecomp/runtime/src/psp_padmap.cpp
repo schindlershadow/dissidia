@@ -1,6 +1,7 @@
 // Controller + keyboard remapping, controller identification, the controller database, unmapped-joystick fallback and Steam Input handling.
 // See include/psp_padmap.h and docs/controllers.md (games/dissidia/docs/controllers.md).
 #include "psp_padmap.h"
+#include "psp_env_hot.h"
 #include "psp_runtime.h"
 #include "psp_settings.h"
 
@@ -500,7 +501,7 @@ bool adopt_unmapped_joystick(int idx, std::string* log) {
 
 std::vector<int> duplicate_ids(const std::vector<OpenPad>& open) {
     std::vector<int> dup;
-    const char* pol = std::getenv("PSPRECOMP_STEAM_REAL_PADS");   // keep | hide | (auto)
+    const char* pol = ENV_HOT("PSPRECOMP_STEAM_REAL_PADS");   // keep | hide | (auto)
     if (pol && !std::strcmp(pol, "keep")) return dup;
     std::vector<const OpenPad*> virt;
     for (const OpenPad& p : open) if (p.steam_virtual) virt.push_back(&p);

@@ -1,5 +1,6 @@
 // Cloud sync service: see psp_cloud_service.h.
 #include "psp_cloud_service.h"
+#include "psp_env_hot.h"
 
 #include "psp_cloud_keys.h"
 #include "psp_cloud_providers.h"
@@ -363,7 +364,7 @@ void ensure_worker() {   // lock held
 
 std::string device_name() {
     std::string n;
-    if (const char* e = std::getenv("PSPRECOMP_DEVICE_NAME"); e && *e) n = e;
+    if (const char* e = ENV_HOT("PSPRECOMP_DEVICE_NAME"); e && *e) n = e;
 #if defined(__ANDROID__)
     if (n.empty()) {
         char man[PROP_VALUE_MAX] = "", model[PROP_VALUE_MAX] = "";

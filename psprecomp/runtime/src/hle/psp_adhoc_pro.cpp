@@ -7,6 +7,7 @@
 // Threads: one network thread (server connection, matching timers + inbound matching packets); guest calls take g_mu. Events for guest
 // callbacks are queued and run by pump() on a guest thread, like the DSAH path.
 #include "hle/psp_adhoc_pro.h"
+#include "psp_env_hot.h"
 #include "hle/psp_adhoc_pro_server.h"
 #include "psp_netplay.h"
 #include "hle/psp_upnp.h"
@@ -218,7 +219,7 @@ void load_cfg() {   // g_mu held
     if ((e = envs("PSPRECOMP_PRO_BIND"))) { in_addr a{}; if (inet_pton(AF_INET, e, &a) == 1) g_cfg.bind_ip = a.s_addr; }
     if ((e = envs("PSPRECOMP_PRO_VISDELAY_MS"))) g_cfg.vis_delay_us = (int64_t)std::atoi(e) * 1000;
     if ((e = envs("PSPRECOMP_PRO_CAPTURE")) && !g_cap) { g_cfg.capture = e; g_cap = std::fopen(e, "w"); }
-    const char* lg = std::getenv("PSPRECOMP_ADHOC_LOG");
+    const char* lg = ENV_HOT("PSPRECOMP_ADHOC_LOG");
     g_log = lg && (lg[0] == '1' || lg[0] == '2');
 }
 void capture(const char* dir, uint32_t ip, int port, const uint8_t* d, size_t n) {   // g_mu held
@@ -1108,9 +1109,9 @@ std::deque<SideMsg> g_side_q;
 // answered) filled the shared 4096 queue and every other channel's messages were dropped, the ready barrier's too, so that copy saw its peers "silent" until the
 // group dropped. Now a channel keeps its newest 512 unread messages (its oldest goes) and cannot starve the others. PSPRECOMP_ADHOC_SIDEQ_OLD=1: one 4096 queue (old).
 template <class Q, class M> static bool side_q_push(Q& q, M m) {
-    static const bool old = std::getenv("PSPRECOMP_ADHOC_SIDEQ_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_ADHOC_SIDEQ_OLD") != nullptr;
     {   // test aid PSPRECOMP_ADHOC_TEST_SIDEFILL=<chan>: at the first side message, 4096 unread junk messages ('ZZ') on that channel (the Deck's queue on 20 Dec)
-        static const int fill = std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL") ? std::atoi(std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL")) : -1; static bool done = false;
+        static const int fill = ENV_HOT("PSPRECOMP_ADHOC_TEST_SIDEFILL") ? std::atoi(ENV_HOT("PSPRECOMP_ADHOC_TEST_SIDEFILL")) : -1; static bool done = false;
         if (fill >= 0 && !done) { done = true; for (int k = 0; k < 4096; k++) { M j = m; j.chan = static_cast<uint16_t>(fill); j.data = {'Z', 'Z'}; q.push_back(std::move(j)); }
             std::fprintf(stderr, "[NET] test: SIDEFILL: 4096 unread messages on side channel %d\n", fill); }
     }
@@ -1261,14 +1262,14 @@ void h_AdhocInit(uint8_t*, recomp_context* ctx) {
     g_adhoc_init = true;
     g_retail.store(!g_cfg.ext);
     {   // VFPU arithmetic of PPSSPP's x86 JIT (1.19.3) instead of the PSP-exact one. PSPRECOMP_PRO_VDOT: accurate | plain | pair | jit (default in retail mode)
-        const char* d = std::getenv("PSPRECOMP_PRO_VDOT"); const std::string m = d && d[0] ? d : (g_cfg.ext ? "accurate" : "jit");
+        const char* d = ENV_HOT("PSPRECOMP_PRO_VDOT"); const std::string m = d && d[0] ? d : (g_cfg.ext ? "accurate" : "jit");
         if (m != "accurate") { g_dot_saved = psp_vfpu_set_accurate_dot(false); psp_vfpu_set_dot_pairwise(m == "pair" || m == "jit"); psp_vfpu_set_ppsspp_jit(m == "jit"); PLOG("retail mode: VFPU arithmetic '%s'", m.c_str()); }
         // The recompiled code's inline VFPU ops (issue #159, level 2) are always PSP-exact: they ignore the switch above, so a session on PPSSPP's arithmetic
         // runs without them (PSPRECOMP_PRO_NATIVE_OLD=1 keeps them: the v0.1.32-0.1.35 desync, tools/ppsspp_compat_test.py).
-        const char* o = std::getenv("PSPRECOMP_PRO_NATIVE_OLD");
+        const char* o = ENV_HOT("PSPRECOMP_PRO_NATIVE_OLD");
         if (m != "accurate" && g_vfpu_native > 1 && !(o && o[0] == '1')) { g_native_saved = g_vfpu_native; g_vfpu_native = 1; PLOG("retail mode: inline VFPU code off"); }
     }
-    { const char* f = std::getenv("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
+    { const char* f = ENV_HOT("PSPRECOMP_PRO_FTZ"); const bool on = f && f[0] ? f[0] != '0' : !g_cfg.ext; if (on) { ftz_set(true); PLOG("retail mode: FTZ/DAZ on this thread"); } }
     if ((g_cfg.ext || g_mi_local) && !g_ext_sock) { ensure_mac(); const int id = pdp_create(g_mac, EXT_PORT, 0x2000, true); if (id > 0) g_ext_sock = id; }
     PLOG("pro mode: MAC %s, nick \"%s\", server %s, port offset %d%s", mac_str(g_mac).c_str(), my_nick().c_str(), g_cfg.server.c_str(), g_cfg.port_offset,
          g_cfg.bind_ip ? (", bind " + ip_str(g_cfg.bind_ip)).c_str() : "");
@@ -1966,7 +1967,7 @@ std::atomic<bool> g_pumping{false};
 
 // ================= public =================
 bool configured() {
-    const char* m = std::getenv("PSPRECOMP_ADHOC_MODE");
+    const char* m = ENV_HOT("PSPRECOMP_ADHOC_MODE");
     return g_set.on || (m && (m[0] == 'p' || m[0] == 'P'));
 }
 bool active() {

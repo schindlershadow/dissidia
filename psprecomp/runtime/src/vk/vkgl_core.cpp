@@ -1,6 +1,7 @@
 // GL-on-Vulkan layer core: frames in flight, command recording, barriers, render passes, pipelines, descriptors, draws.
 // See vkgl.h for the conventions (GL-orientation images, inverted front face, clip depth fix in the shader).
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_perfline.h"
@@ -200,7 +201,7 @@ static void pp_mark(VkCommandBuffer cb, const std::string& label) {
 }
 // CPU timers for the [VKGL] line. Off unless asked for (PSPRECOMP_VK_CPU_TIMES=1, the pass profiler or the performance overlay):
 // one per draw was two clock reads x ~3,400 draws a frame, 20% of the RP6 render thread (simpleperf: __kernel_clock_gettime).
-static const bool g_cpu_times_env = std::getenv("PSPRECOMP_VK_CPU_TIMES") != nullptr;
+static const bool g_cpu_times_env = ENV_HOT("PSPRECOMP_VK_CPU_TIMES") != nullptr;
 struct Tmr {
     double* acc; std::chrono::steady_clock::time_point t0;
     explicit Tmr(double* a) : acc(g_cpu_times_env || g().passprof ? a : nullptr) { if (acc) t0 = std::chrono::steady_clock::now(); }
@@ -1133,7 +1134,7 @@ static void pipe_cache_init() {
     const auto& uuid = gl.ctx.props().pipelineCacheUUID;
     char hex[40]; for (int i = 0; i < VK_UUID_SIZE; i++) std::snprintf(hex + i * 2, 3, "%02x", uuid[i]);
     gl.pipe_tag = hex;
-    const char* e = std::getenv("PSPRECOMP_PIPE_CACHE");
+    const char* e = ENV_HOT("PSPRECOMP_PIPE_CACHE");
     gl.pipe_rec_on = !(e && e[0] == '0');
     std::vector<char> blob;
     if (gl.pipe_rec_on) {
@@ -1389,7 +1390,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
     Program* p = get_prog(s.program);
-    static const bool trace = std::getenv("PSPRECOMP_VK_TRACE") != nullptr;
+    static const bool trace = ENV_HOT("PSPRECOMP_VK_TRACE") != nullptr;
     if (trace) std::fprintf(stderr, "[VKTRACE] draw prog=%u linked=%d fbo=%u n=%d first=%d count=%d vp=%d,%d,%d,%d blend=%d depth=%d\n", s.program, p ? p->linked : -1, s.draw_fbo, ndraws, firsts[0], counts[0], s.vp[0], s.vp[1], s.vp[2], s.vp[3], s.blend, s.depth_test);
     if (trace && p && p->linked && p->conv.samplers.empty()) {
         Vao* tv = get_vao(s.vao);
@@ -1795,32 +1796,32 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     gl.window = w; gl.vsync = vsync;
     ContextOptions o;
     o.window = w;
-    o.validation = std::getenv("PSPRECOMP_VK_VALIDATION") != nullptr;
+    o.validation = ENV_HOT("PSPRECOMP_VK_VALIDATION") != nullptr;
     // Always ask for ray query when the GPU has it (the settings row decides whether it is used); needs a 1.2 instance.
     // PSPRECOMP_VK_RT=0 (the settings menu saves it while Ray-Traced Shadows is off) only turns the shadows off: ray-traced reflections
     // (PSPRECOMP_VK_RT_REFL=1) still need the device's ray query, which used to be left out of the device then (the row said unavailable).
-    const char* rt_env = std::getenv("PSPRECOMP_VK_RT"); const char* rr_env = std::getenv("PSPRECOMP_VK_RT_REFL");
-    o.want_ray_query = !(rt_env && !std::strcmp(rt_env, "0") && !(rr_env && rr_env[0] && std::strcmp(rr_env, "0"))) && !std::getenv("PSPRECOMP_VK_NO_RT");
+    const char* rt_env = ENV_HOT("PSPRECOMP_VK_RT"); const char* rr_env = ENV_HOT("PSPRECOMP_VK_RT_REFL");
+    o.want_ray_query = !(rt_env && !std::strcmp(rt_env, "0") && !(rr_env && rr_env[0] && std::strcmp(rr_env, "0"))) && !ENV_HOT("PSPRECOMP_VK_NO_RT");
     gl.validation = o.validation;
-    if (const char* d = std::getenv("PSPRECOMP_VK_DEVICE")) { if (*d >= '0' && *d <= '9') o.device_index = std::atoi(d); else o.device_name = d; }
+    if (const char* d = ENV_HOT("PSPRECOMP_VK_DEVICE")) { if (*d >= '0' && *d <= '9') o.device_index = std::atoi(d); else o.device_name = d; }
     if (!gl.ctx.init(o, err)) { delete G; G = nullptr; return false; }
     gl.dev = gl.ctx.device();
     gl.vma = (VmaAllocator)gl.ctx.allocator();
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(w, &dw, &dh);
-    { const char* he = std::getenv("PSPRECOMP_HDR"); gl.ctx.set_hdr_wanted(he && he[0] && he[0] != '0'); }
+    { const char* he = ENV_HOT("PSPRECOMP_HDR"); gl.ctx.set_hdr_wanted(he && he[0] && he[0] != '0'); }
     if (!gl.ctx.create_swapchain(dw, dh, vsync, err)) { core_shutdown(); return false; }
     gl.ts_period = gl.ctx.props().limits.timestampPeriod;
-    gl.passprof_env = std::getenv("PSPRECOMP_VK_PASSPROF") != nullptr;
+    gl.passprof_env = ENV_HOT("PSPRECOMP_VK_PASSPROF") != nullptr;
     gl.passprof = gl.passprof_env;
-    { const char* sy = std::getenv("PSPRECOMP_VK_SYNC"); g_narrow_sync = sy && !std::strcmp(sy, "narrow"); }
-    if (gl.ctx.has_multi_draw() && !std::getenv("PSPRECOMP_VK_NO_MULTIDRAW")) {
+    { const char* sy = ENV_HOT("PSPRECOMP_VK_SYNC"); g_narrow_sync = sy && !std::strcmp(sy, "narrow"); }
+    if (gl.ctx.has_multi_draw() && !ENV_HOT("PSPRECOMP_VK_NO_MULTIDRAW")) {
         gl.cmd_draw_multi = (PFN_vkCmdDrawMultiEXT)vkGetDeviceProcAddr(gl.dev, "vkCmdDrawMultiEXT");
         gl.multi_draw = gl.cmd_draw_multi != nullptr;
     }
     std::fprintf(stderr, "[VKGL] multi-draw: %s\n", gl.multi_draw ? "VK_EXT_multi_draw" : "loop of vkCmdDraw");
-    gl.no_present = std::getenv("PSPRECOMP_VK_NO_PRESENT") != nullptr;
-    if (const char* e = std::getenv("PSPRECOMP_VK_SUBMIT_EVERY")) kSubmitEvery = std::atoi(e) > 0 ? std::atoi(e) : 1 << 30;
+    gl.no_present = ENV_HOT("PSPRECOMP_VK_NO_PRESENT") != nullptr;
+    if (const char* e = ENV_HOT("PSPRECOMP_VK_SUBMIT_EVERY")) kSubmitEvery = std::atoi(e) > 0 ? std::atoi(e) : 1 << 30;
     gl.ubo_align = (uint32_t)std::max<VkDeviceSize>(256, gl.ctx.props().limits.minUniformBufferOffsetAlignment);
 
     // depth/stencil format
@@ -1915,7 +1916,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     const int i = gl.cur;
     gl.rt_ready[i] = false;
     if (!gl.rt_on || (!tri_count && !st_count)) return false;
-    static const bool dbg = std::getenv("PSPRECOMP_RT_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[RT] set_scene %u tris\n", tri_count);
     end_pass();
     VkCommandBuffer cb = main_cb();
@@ -1963,7 +1964,7 @@ const char* rt_unavailable_reason() {
     if (!G) return "";
     if (G->rt_on) return "";
     char name[256]; std::snprintf(name, sizeof name, "%s", G->ctx.device_name().c_str());
-    if (std::getenv("PSPRECOMP_VK_NO_RT") || (std::getenv("PSPRECOMP_VK_RT") && !std::strcmp(std::getenv("PSPRECOMP_VK_RT"), "0")))
+    if (ENV_HOT("PSPRECOMP_VK_NO_RT") || (ENV_HOT("PSPRECOMP_VK_RT") && !std::strcmp(ENV_HOT("PSPRECOMP_VK_RT"), "0")))
         why = "Turned off by PSPRECOMP_VK_NO_RT / PSPRECOMP_VK_RT=0 for this run.";
 #ifdef __ANDROID__
     else if (!pspvk::using_custom_driver())
@@ -2050,7 +2051,7 @@ static void log_stats() {
             std::fprintf(stderr, "[VKMEM] VMA %.0f MB in %u allocations (%u blocks, %.0f MB reserved) | textures %zu (%.1f Mpx), buffers %zu, renderbuffers %zu, fbos %zu, deferred frees %zu, image table %zu, command buffers %zu\n",
                          (double)vs.total.statistics.allocationBytes / 1048576.0, vs.total.statistics.allocationCount, vs.total.statistics.blockCount,
                          (double)vs.total.statistics.blockBytes / 1048576.0, ntex, (double)texpx / 1e6, nbuf, nrbo, nfbo, ndef, gl.tex.size(), gl.frames[0].cbs.size() + gl.frames[1].cbs.size());
-            static const bool sites = std::getenv("PSPRECOMP_VK_TEXSITES_OFF") == nullptr;
+            static const bool sites = ENV_HOT("PSPRECOMP_VK_TEXSITES_OFF") == nullptr;
             if (sites) {   // which callers hold the live textures (a debug aid for a texture count that climbs)
                 std::unordered_map<void*, size_t> by; for (auto& t : gl.tex) if (t) by[t->site]++;
                 std::vector<std::pair<size_t, void*>> top; for (auto& kv : by) top.push_back({kv.second, kv.first});
@@ -2149,7 +2150,7 @@ void core_swap() {
     }
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
-    static const bool swap_log = std::getenv("PSPRECOMP_VK_SWAP_LOG") != nullptr;
+    static const bool swap_log = ENV_HOT("PSPRECOMP_VK_SWAP_LOG") != nullptr;
     auto nowms = [] { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); };
     const double t_acq0 = swap_log ? nowms() : 0;
     swap_t0 = t_acq0;

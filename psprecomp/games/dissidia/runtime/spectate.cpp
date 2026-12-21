@@ -6,6 +6,7 @@
 // Nothing is written to the game, to the lock-step state or to any lock-step packet. Online matches only (ad-hoc session with >= 2 players),
 // only when sharing is on and a server address is set (psp_spectate_cfg.h). Every client connects; the server elects the active publisher.
 #include "psp_discord.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_spectate_cfg.h"
 #include "hle/psp_hle_adhoc.h"
@@ -82,7 +83,7 @@ uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); r
 float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return f; }
 uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
 uint8_t r8(uint32_t a) { return g_ram[psp_off(a)]; }
-bool log_on() { static const bool on = std::getenv("PSPRECOMP_SPECTATE_LOG") != nullptr; return on; }
+bool log_on() { static const bool on = ENV_HOT("PSPRECOMP_SPECTATE_LOG") != nullptr; return on; }
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ================= SHA-256 / HMAC =================
@@ -255,12 +256,12 @@ void viewer_note_draw(int n) {
     });
 }
 void viewer_note_frame() {   // game thread, every frame
-    static const bool off = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_OFF") != nullptr;
-    static const bool old = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_OLD") != nullptr;   // the 4 s note instead of a count that stays while somebody watches
+    static const bool off = ENV_HOT("PSPRECOMP_SPECTATE_VIEWNOTE_OFF") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_SPECTATE_VIEWNOTE_OLD") != nullptr;   // the 4 s note instead of a count that stays while somebody watches
     static int last = 0, told = 0, shown = 0; static int64_t told_ms = 0, hide_ms = 0;
     if (off) return;
     const bool live = g_live.load(std::memory_order_relaxed);
-    static const int test_n = std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST") ? std::atoi(std::getenv("PSPRECOMP_SPECTATE_VIEWNOTE_TEST")) : 0;   // test aid: a fixed viewer count
+    static const int test_n = ENV_HOT("PSPRECOMP_SPECTATE_VIEWNOTE_TEST") ? std::atoi(ENV_HOT("PSPRECOMP_SPECTATE_VIEWNOTE_TEST")) : 0;   // test aid: a fixed viewer count
     const int n = test_n > 0 ? test_n : live ? g_viewers.load(std::memory_order_relaxed) : 0;
     if (!old) {   // 9 Dec: the count stays on screen as long as at least one person watches, and follows the number
         if (n != shown) {
@@ -280,7 +281,7 @@ void viewer_note_frame() {   // game thread, every frame
 FuncPtr g_orig_snd = nullptr, g_orig_af[3] = {nullptr, nullptr, nullptr}, g_orig_voice_slot = nullptr, g_orig_bgm_start = nullptr, g_orig_bgm_fade = nullptr;
 struct SndReq { uint8_t kind; uint32_t actor, cue; };   // kind: 1 SE, 2 voice, 3 BGM start, 4 BGM stop
 SndReq g_snds[48]; std::atomic<int> g_nsnd{0}; uint32_t g_snd_actor = 0, g_step_actor = 0; int g_snd_depth = 0;
-bool audio_test() { static const bool t = std::getenv("PSPRECOMP_SPECTATE_AUDIO_TEST") != nullptr; return t; }
+bool audio_test() { static const bool t = ENV_HOT("PSPRECOMP_SPECTATE_AUDIO_TEST") != nullptr; return t; }
 bool audio_on() { return g_live.load(std::memory_order_relaxed) || audio_test(); }
 void snd_queue(uint8_t kind, uint32_t actor, uint32_t cue) { const int k = g_nsnd.load(); if (k >= 48) return; g_snds[k] = SndReq{kind, actor, cue}; g_nsnd.store(k + 1); }
 void snd_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -366,7 +367,7 @@ std::string banner_text(uint32_t bank, int idx, size_t maxlen = 32) {
     return out;
 }
 void banner_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const bool test = std::getenv("PSPRECOMP_SPECTATE_BANNER_TEST") != nullptr;   // offline log of the banners (test rigs)
+    static const bool test = ENV_HOT("PSPRECOMP_SPECTATE_BANNER_TEST") != nullptr;   // offline log of the banners (test rigs)
     if (g_ram && (g_live.load(std::memory_order_relaxed) || test)) {
         const uint32_t actor = uint32_t(ctx->r[5]), bank = uint32_t(ctx->r[6]); const int idx = int(ctx->r[7]);
         const int k = g_nban.load();
@@ -376,7 +377,7 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t off = r32(blob) == 0x3446464Fu ? r32(blob + 8 + 4u * uint32_t(idx)) * 4u : r32(blob) == 0x38465455u ? uint32_t(r16(blob + 8 + 2u * uint32_t(idx))) * 2u : uint32_t(r16(blob + 2 + 2u * uint32_t(idx))) * 2u;
                 for (int k = 0; k < 24; k++) std::fprintf(stderr, "%02X ", r8(blob + off + k)); std::fprintf(stderr, "\n");
                 static uint32_t dumped[8]; static int nd = 0; bool seen = false; for (int q = 0; q < nd; q++) seen |= dumped[q] == bank; if (!seen && nd < 8) { dumped[nd++] = bank; std::fprintf(stderr, "[SPECSITE] bank blob %08X:", blob); for (int k = 0; k < 400; k++) std::fprintf(stderr, " %02X", r8(blob + k)); std::fprintf(stderr, "\n"); } }
-            static const bool raw = std::getenv("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
+            static const bool raw = ENV_HOT("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
             if (!t.empty() && (t.back() == '!' || t.find("tap") != std::string::npos)) t.clear();   // prompts ("Bravery Break!", "Rapidly tap ..") are not move titles
             if (t.empty() && raw) t = "Move " + std::to_string(idx);
             static struct { uint32_t actor; int idx; int64_t ms; } last[8]; static int lsn = 0; bool dup = false; const int64_t nowm = now_ms();   // the same banner again within 1.5 s (the event fires per step) is one title
@@ -406,7 +407,7 @@ float g_last_age = 0.f; uint32_t g_battles_seen = 1, g_done_battle = 0;   // 6 D
 uint32_t g_frame = 0;   // frame counter (dissidia_spectate_frame)
 bool g_unplayed_done = false;   // the loaded-but-silent lines were queued for this battle
 constexpr uint32_t CAPTION_BANK = 0x09B6C2B0u;
-bool banter_test() { static const bool t = std::getenv("PSPRECOMP_SPECTATE_BANTER_TEST") != nullptr; return t; }
+bool banter_test() { static const bool t = ENV_HOT("PSPRECOMP_SPECTATE_BANTER_TEST") != nullptr; return t; }
 uint32_t actor_of_line(uint32_t obj) { for (unsigned i = 0; i < 16; i++) if (g_lobj[i].obj == obj) return g_lobj[i].actor; return 0; }
 }  // namespace
 void dissidia_spectate_line_note_load(uint32_t obj, uint32_t actor) {   // also called by tagteam.cpp's debug wrapper of the same function (its wrapper replaces ours)
@@ -484,7 +485,7 @@ void line_play_hook(uint8_t* rdram, recomp_context* ctx) {
 // the command id is the 'ablt' record's +0xC (records at *0x089D7294, 0x28 bytes, count at *0x089D7290 +8, owner charId at +0x1B, ability id u16 at +0, type u8 at +0x16:
 // 0 brave, 1 HP), whose +2 is the name's record in the ability-name table (ability.bin, text object 0x09B49108, plain layout UTF-16 with the scramble key, like the banner texts).
 struct MoveInfo { int cmd = -1, step = 0, ability = 0, type = 0; std::string name; };
-bool move_log() { static const bool on = std::getenv("PSPRECOMP_SPECTATE_MOVE_LOG") != nullptr; return on; }
+bool move_log() { static const bool on = ENV_HOT("PSPRECOMP_SPECTATE_MOVE_LOG") != nullptr; return on; }
 bool move_of(uint32_t actor, int ch, int act, MoveInfo& m) {
     const uint32_t ms = r32(actor + 0x390u); if (!ok(ms)) return false;
     const uint32_t comb = r32(ms + 0x8Cu); if (!ok(comb)) return false;
@@ -542,7 +543,7 @@ FuncPtr g_orig_bullet = nullptr;
 void bullet_hook(uint8_t* rdram, recomp_context* ctx) {
     uint32_t ovl; std::memcpy(&ovl, rdram + psp_off(OVL_BASE), 4);
     if (ovl != 1u) { if (FuncPtr f = ovl == 2u ? dissidia_ovl_menu_lookup(0x08AD2AF4u) : ovl == 3u ? dissidia_ovl_extra_lookup(0x08AD2AF4u) : nullptr) f(rdram, ctx); return; }
-    static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
+    static const bool test = ENV_HOT("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;   // offline log of the objects (test rigs)
     if (g_ram && (test || g_live.load(std::memory_order_relaxed))) { const uint32_t b = uint32_t(ctx->r[4]); if (ok(b) && ok(b + 0x110u)) trk_note(b, 1); }
     dissidia_training_note_bullet(uint32_t(ctx->r[4]));   // training.cpp: projectile hitboxes (no-op unless Training draws them)
     g_orig_bullet(rdram, ctx);
@@ -599,7 +600,7 @@ int actor_costume(uint32_t a) { const uint32_t info = r32(a + 0x2F8u); return ok
 // only works with two players in the room, so each copy sent the other fighter as a CPU and the two copies hashed different match ids
 // (matches 64 / 65, 11 Dec). Returns 2 (watcher: both, side order), 1 (fighter: the other fighter's MAC in out[0]) or 0. PSPRECOMP_SPECTATE_FIGHTMAC_OLD=1 = old (no list).
 int fight_macs(uint8_t out[2][6]) {
-    static const bool old = std::getenv("PSPRECOMP_SPECTATE_FIGHTMAC_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_SPECTATE_FIGHTMAC_OLD") != nullptr;
     if (old || !psp_adhoc_in_session()) return 0;
     const uint32_t net = r32(0x089D8364u);
     if (!ok(net)) return 0;
@@ -675,7 +676,7 @@ uint32_t fighter_record(const FInfo& f) {
 //          u8 n, u16 accessory[n] (set +0xA2, n = record +0x775), u8 assist char, u8 assist costume (set +0xB8/+0xB9), u16 summonstone (set +0xBA, 0xFFFF none),
 //          u16 ATK (actor +0x109C), u16 DEF (+0x10A0), u32 HP max (+0x10B0), u16 base BRV (+0x10AC), u8 job (0..15, 0xFF none), u8 n, u8 advanced job[n]. IDs 0xFFFF = empty slot.
 void put_details(Buf& b, Cur& c) {
-    static const bool off = std::getenv("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_SPECTATE_DETAILS_OLD") != nullptr;
     if (off) return;
     std::vector<Buf> ent;
     { Buf t; p8(t, r8(0x09AFDE52u)); for (uint32_t k = 0; k < 4; k++) p8(t, r8(0x09AFDE50u + k)); p8(t, 21); for (uint32_t k = 0; k < 21; k++) p16(t, r16(0x09AFDE6Eu + 2u * k)); t.insert(t.begin(), 1); ent.push_back(t); }
@@ -848,7 +849,7 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
 bool online_now() {
     static int64_t last = 0; static bool v = false; const int64_t t = now_ms();
     if (t - last < 500) return v; last = t;
-    static const bool offline = std::getenv("PSPRECOMP_SPECTATE_OFFLINE") != nullptr;   // test aid: publish a single-player fight (fast_start) to the server named by PSPRECOMP_SPECTATE_SERVER
+    static const bool offline = ENV_HOT("PSPRECOMP_SPECTATE_OFFLINE") != nullptr;   // test aid: publish a single-player fight (fast_start) to the server named by PSPRECOMP_SPECTATE_SERVER
     v = psp_spectate_cfg::enabled() && !psp_spectate_cfg::server().empty() && (offline || (psp_adhoc_in_session() && psp_adhoc_group_size() >= 2));
     return v;
 }
@@ -870,7 +871,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     // different teams. A fight against CPUs, co-op against CPUs included, is not sent at all (PSPRECOMP_SPECTATE_OFFLINE test rigs and
     // PSPRECOMP_SPECTATE_CPU_OLD=1 keep the old behaviour: every fight is sent).
     {
-        static const bool keep = std::getenv("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || std::getenv("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr;
+        static const bool keep = ENV_HOT("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || ENV_HOT("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr;
         int first_team = -1; bool opposed = false; int humans = 0;
         for (int i = 0; i < c.nf; i++) {
             if (owner_pid(c.players, c.fi[i]) == 0xFF) continue;
@@ -1008,7 +1009,7 @@ void collect_tick(Cur& c, uint32_t tick) {
         else if (c.broken[i] && c.fi[i].brv_base > 0 && cur[i].brv >= int(c.fi[i].brv_base)) c.broken[i] = false;   // fallback: the break ends when BRV is back at its base
         if (c.broken[i] && cur[i].hp > 0) cur[i].flags |= F_BROKEN;
     }
-    if (std::getenv("PSPRECOMP_SPECTATE_BREAK_PROBE")) {   // test aid: the damage handler's words per fighter, on change (state +8: 0 normal, 3 break, 4 refill; +36 the break bonus the attacker gets)
+    if (ENV_HOT("PSPRECOMP_SPECTATE_BREAK_PROBE")) {   // test aid: the damage handler's words per fighter, on change (state +8: 0 normal, 3 break, 4 refill; +36 the break bonus the attacker gets)
         static uint32_t lw[MAXF][8] = {};
         for (int i = 0; i < c.nf; i++) if (mask >> i & 1) { const uint32_t h = find_handler(c.fi[i].actor);
             uint32_t w[8] = {h, ok(h) ? r32(h + 8u) : 99u, ok(h) ? r32(h + 20u) : 0u, ok(h) ? r32(h + 36u) : 0u, ok(h) ? r32(h + 40u) : 0u, ok(h) ? r32(h + 44u) : 0u, ok(h) ? r32(h + 652u) : 0u, uint32_t(uint16_t(cur[i].brv))};
@@ -1187,7 +1188,7 @@ void collect_tick(Cur& c, uint32_t tick) {
     { bool alive[MAXF] = {}, any[MAXF] = {}; for (int i = 0; i < c.nf; i++) { any[c.fi[i].team % MAXF] = true; if ((mask >> i & 1) && !(cur[i].flags & F_KO)) alive[c.fi[i].team % MAXF] = true; }
       int nl = 0, nt = 0; for (int t = 0; t < MAXF; t++) { if (any[t]) { nt++; if (alive[t]) nl++; } } // (7 Dec: tag team battles decide by the tag logic's own state, dissidia_tagteam_decided(), read in dissidia_spectate_frame: only the first c.nf0 fighters are streamed, so the streamed ones all being KO
       // looked like a wiped side while a later called-in extra still stood: match 31 was ended at the first KO (165.8 s of ~370 s). PSPRECOMP_SPECTATE_TTEND_OLD=1: old.)
-      static const bool tt_old = std::getenv("PSPRECOMP_SPECTATE_TTEND_OLD") != nullptr;
+      static const bool tt_old = ENV_HOT("PSPRECOMP_SPECTATE_TTEND_OLD") != nullptr;
       if (!tt_old && dissidia_tagteam_battle_gen() != 0) {}
       else if (nt >= 2 && nl <= 1) c.decided_frames++; else c.decided_frames = 0; }
     // the ring entry becomes visible to the sender
@@ -1203,7 +1204,7 @@ void end_match(Cur& c, int end_kind) {
     FSnap cur[MAXF]; std::memcpy(cur, c.prev, sizeof cur);
     // (5 Dec, forfeit: the battle age restarted while the battle was left, last_tick was 90 after ~1110 ticks and the server ignored the 'early' RESULT: the highest tick is the end;
     // PSPRECOMP_SPECTATE_ENDTICK_OLD=1: the last one)
-    static const bool old_end = std::getenv("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr;
+    static const bool old_end = ENV_HOT("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr;
     const uint32_t tick = c.last_tick == 0xFFFFFFFFu ? 0 : (old_end ? c.last_tick : std::max(c.last_tick, c.max_tick));
     post_result(c, tick, cur, tick < 300 ? 5 : end_kind);
     const uint32_t head = g_head.load(std::memory_order_relaxed);
@@ -1358,7 +1359,7 @@ void sender_main() {
                     if (n.sent_seq[echo & 255] == echo && n.sent_at[echo & 255]) { const double rtt = double(t - n.sent_at[echo & 255]); n.rtt_ms = n.rtt_ms <= 0 ? rtt : 0.8 * n.rtt_ms + 0.2 * rtt; n.sent_at[echo & 255] = 0; }
                     if (pn >= 24 && (pl[23] & 1)) psp_spectate_cfg::rank_hint_set(); }
                 if (pn >= 26) { uint64_t mid = 0; std::memcpy(&mid, rb + 16, 8); if (mid == m.match_id) g_viewers.store(pl[24] | (pl[25] << 8), std::memory_order_relaxed); } }   // rank-change events are waiting on the server (PROTOCOL_V2.md D.6)
-            else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !std::getenv("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
+            else if (type == 0x83 && pn >= 1) { if (pl[0] != 5 || t >= n.backoff_until) std::fprintf(stderr, "[SPECSITE] server error %d\n", pl[0]); if (pl[0] >= 2 && pl[0] <= 4) n.backoff_until = t + 60000; else if (pl[0] == 5 && !ENV_HOT("PSPRECOMP_SPECSITE_BACKOFF_OLD")) n.backoff_until = t + 5000; }   // (5 = the match is unknown/over: it kept posting every frame after the match ended)
         }
         // events from the new ticks join the pending list
         for (const TickEntry& e : got) for (int k = 0; k < e.nev; k++) { pend.push_back(PendEv{next_seq++, e.ev[k], 0}); }
@@ -1437,13 +1438,13 @@ void dissidia_spectate_install(uint8_t* rdram) {
     // 13 Dec (user: "the Chase slow: Chasers only option does not work. everyone is still slowed"): this registration (4 Dec) came after tagteam.cpp's own wrapper of the chase start and replaced it, so
     // tag team never saw a chase start (no "chasers only" step, no chase camera fixes). tagteam.cpp's wrapper already passes every start on (dissidia_spectate_chase_note): with it in place this
     // one is not registered. PSPRECOMP_SPECTATE_CHASEHOOK_OLD=1: old (registered anyway).
-    if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && dissidia_tagteam_chase_hooked() && !std::getenv("PSPRECOMP_SPECTATE_CHASEHOOK_OLD")) { g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }
-    else if (!std::getenv("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = std::getenv("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
-    if (!std::getenv("PSPRECOMP_SPECTATE_NOBANTER")) {   // banter lines (the streamed intro / tag-in quotes)
+    if (!ENV_HOT("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && dissidia_tagteam_chase_hooked() && !ENV_HOT("PSPRECOMP_SPECTATE_CHASEHOOK_OLD")) { g_chase_real = true; g_chase_compare = ENV_HOT("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }
+    else if (!ENV_HOT("PSPRECOMP_SPECTATE_CHASE_HEURISTIC") && (g_orig_chase = dissidia_ovl_battle_lookup(0x08AB6348u))) { psp_dispatch_register(0x08AB6348u, chase_hook); g_chase_real = true; g_chase_compare = ENV_HOT("PSPRECOMP_SPECTATE_CHASE_COMPARE") != nullptr; }   // the game's own Chase start (the state heuristic stays as the fallback / PSPRECOMP_SPECTATE_CHASE_HEURISTIC=1)
+    if (!ENV_HOT("PSPRECOMP_SPECTATE_NOBANTER")) {   // banter lines (the streamed intro / tag-in quotes)
         if ((g_orig_lload = dissidia_ovl_battle_lookup(0x08B0D7F4u))) psp_dispatch_register(0x08B0D7F4u, line_load_hook);
         if ((g_orig_lplay = dissidia_ovl_battle_lookup(0x08B0D938u))) psp_dispatch_register(0x08B0D938u, line_play_hook);
     }
-    if (!std::getenv("PSPRECOMP_SPECTATE_NOAUDIO")) {   // audio events (chained after tagteam_menu.cpp's own wrapper of the request function)
+    if (!ENV_HOT("PSPRECOMP_SPECTATE_NOAUDIO")) {   // audio events (chained after tagteam_menu.cpp's own wrapper of the request function)
         if ((g_orig_snd = psp_dispatch_probe_lookup(0x088A24D4u))) psp_dispatch_register(0x088A24D4u, snd_hook);
         if ((g_orig_af[0] = psp_dispatch_probe_lookup(0x0883834Cu))) psp_dispatch_register(0x0883834Cu, actor_first_hook<0>);   // timeline sound op 0x0303
         if ((g_orig_af[1] = psp_dispatch_probe_lookup(0x088384A0u))) psp_dispatch_register(0x088384A0u, actor_first_hook<1>);   // sound op 0x0311
@@ -1457,7 +1458,7 @@ void dissidia_spectate_install(uint8_t* rdram) {
 // frame_end_hook (framerate.cpp), every frame, game thread. `running` = a battle is running (not paused / loading); `age` = ticks (1/60 s) since it began.
 void dissidia_spectate_step_actor(uint32_t actor) { g_step_actor = actor; }   // (audio: sound requests made while an actor steps belong to it)
 void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor step: remember the non-fighter actors (assist, summoned object, core ..) for the entity list
-    static const bool test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
+    static const bool test = ENV_HOT("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr;
     if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);
 }
 void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
@@ -1468,12 +1469,12 @@ void dissidia_spectate_frame(bool running, float age) {
     g_frame++;
     if (age + 120.f < g_last_age) { g_battles_seen++; g_bq.clear(); g_unplayed_done = false; for (auto& k : g_lkind) k = LineObj{0, 0}; for (auto& l : g_lobj) if (l.obj && l.lf + 1 < g_frame) l = LineObj{}; }   // (the lines loaded before this frame belong to the last battle; this battle's loads came in the frame its age restarted)   // a new battle began: nothing of the last one's lines is wanted
     g_last_age = age;
-    { static const bool ent_test = std::getenv("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
+    { static const bool ent_test = ENV_HOT("PSPRECOMP_SPECTATE_ENT_TEST") != nullptr; if (ent_test && running && r32(OVL_BASE) == 1 && in_fight()) ent_test_dump(); }
     Cur& c = g_cur;
     if (!c.active && !c.waiting) {
         // 6 Dec (ffa-battle): a decided match is over for good: the fight is still on screen (finish / result) and the fighter set has changed, so a second "match" with another id was begun for the same
         // fight (two entries on the site's history). PSPRECOMP_SPECTATE_REBEGIN_OLD=1: old.
-        static const bool old_rb = std::getenv("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
+        static const bool old_rb = ENV_HOT("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
         if (!old_rb && g_done_battle == g_battles_seen) return;
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
         c.waiting = true; c.wait_ms = now_ms(); start_sender();
@@ -1497,7 +1498,7 @@ void dissidia_spectate_frame(bool running, float age) {
     if (!running) return;   // paused / cut-in: the state does not move
     const uint32_t tick = uint32_t(age / 2.f);
     if (tick == c.last_tick) return;
-    { static const bool old_end = std::getenv("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr; if (!old_end && c.last_tick != 0xFFFFFFFFu && tick < c.max_tick) return; }   // the age went back (a left battle): no ticks from the past
+    { static const bool old_end = ENV_HOT("PSPRECOMP_SPECTATE_ENDTICK_OLD") != nullptr; if (!old_end && c.last_tick != 0xFFFFFFFFu && tick < c.max_tick) return; }   // the age went back (a left battle): no ticks from the past
     // (the group shrank: a player left)
     const auto t0 = std::chrono::steady_clock::now();
     collect_tick(c, tick);

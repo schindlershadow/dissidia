@@ -21,6 +21,7 @@
 // PSPRECOMP_INDEX_RELOCATE=1 relocates even when the index fits (regression aid: retail through the hooks). The count is a u32 in the file header, so it needs no widening. PSPRECOMP_INDEX_EXTENDED=0 disables the hooks
 // (back to the retail ceiling).
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
 #include "package_mods.h"
@@ -81,7 +82,7 @@ void decide(uint8_t* rdram) {
     if (!path.empty()) path = "DISC0:/PSP_GAME/USRDIR/DATA/" + path;
     std::fprintf(stderr, "[MODS] package index: loader file name \"%s\" (word at 0x%08X = 0x%08X)\n", path.c_str(), kPathPtrGlobal, rd32(rdram, kPathPtrGlobal));
     const uint32_t need = path.empty() ? 0 : dissidia_package_index_bytes(path);
-    static const bool force = std::getenv("PSPRECOMP_INDEX_RELOCATE") != nullptr;   // test aid: relocate even when it fits
+    static const bool force = ENV_HOT("PSPRECOMP_INDEX_RELOCATE") != nullptr;   // test aid: relocate even when it fits
     if (need <= dissidia::kIndexBufferBytes && !(force && !path.empty())) {
         if (need) std::fprintf(stderr, "[MODS] package index: %u B fits the retail buffer (%u B at 0x%08X): not relocated\n",
                                need, dissidia::kIndexBufferBytes, kRetailBase);
@@ -139,7 +140,7 @@ void entry_inner(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void find_inner(uint8_t* rdram, recomp_context* ctx) {
-    static const bool flog = std::getenv("PSPRECOMP_FIND_LOG") != nullptr;   // debug: every package lookup by name, with its caller
+    static const bool flog = ENV_HOT("PSPRECOMP_FIND_LOG") != nullptr;   // debug: every package lookup by name, with its caller
     if (flog) std::fprintf(stderr, "[FIND] %s ra=%08X\n", guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])).c_str(), static_cast<uint32_t>(ctx->r[31]));
     if (dissidia_player_models_on()) {   // player_models.cpp: another side's copy of a mod's fighter model -> the retail entry
         if (const uint32_t e = dissidia_player_models_redirect(rdram, guest_cstr(rdram, static_cast<uint32_t>(ctx->r[5])))) { ctx->r[2] = static_cast<int32_t>(e); return; }
@@ -210,7 +211,7 @@ bool dissidia_index_set_entry(uint8_t* rdram, uint32_t crc, uint32_t sector, uin
 }
 
 void dissidia_index_install() {
-    const char* off = std::getenv("PSPRECOMP_INDEX_EXTENDED");
+    const char* off = ENV_HOT("PSPRECOMP_INDEX_EXTENDED");
     if (off && off[0] == '0') { std::fprintf(stderr, "[MODS] package index: extension disabled (PSPRECOMP_INDEX_EXTENDED=0), retail ceiling\n"); return; }
     g_orig_load = psp_dispatch_probe_lookup(kLoader);
     g_orig_count = psp_dispatch_probe_lookup(kCount);

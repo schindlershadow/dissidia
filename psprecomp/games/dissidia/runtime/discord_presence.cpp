@@ -16,6 +16,7 @@
 // hooks_main.cpp's dissidia_stage_id) were matched to maps in the issue #2 stage runs (docs/rendering notes); ids without a
 // confirmed map (2, 13, 14, labyrinth floors) show no stage.
 #include "psp_discord.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_screenfx.h"
 #include "psp_settings.h"
@@ -214,7 +215,7 @@ bool provide(psp_discord::Activity* out) {
             int me = -1;
             for (int i = 0; i < n && me < 0; i++) if (dissidia_fighter_local(f[i])) me = i;
             for (int i = 0; i < n && me < 0; i++) if (dissidia_fighter_human(f[i])) me = i;
-            static const bool log = std::getenv("PSPRECOMP_DISCORD_LOG") != nullptr;
+            static const bool log = ENV_HOT("PSPRECOMP_DISCORD_LOG") != nullptr;
             if (log) {   // which fighter is whose (online: is the remote player's fighter "human" too?)
                 std::string l;
                 char b[96];

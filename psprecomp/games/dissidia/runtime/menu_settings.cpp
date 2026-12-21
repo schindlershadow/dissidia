@@ -12,6 +12,7 @@
 //   The selection core (list + 36) registers a confirm in its update FUN_088D80AC; FUN_088D75F0(list) is the label id of
 //   the selected row. A confirm of our row is taken back there and the settings screen opens over the paused game.
 #include "psp_runtime.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
@@ -160,7 +161,7 @@ void core_update_hook(uint8_t* rdram, recomp_context* ctx) {
 FuncPtr g_orig_text_make = nullptr;
 constexpr uint32_t STR_REPL = 0x08702C00u;   // 0x300 bytes of scratch RAM (roster_max.h: free between the Quick Battle table and the trace gate)
 void text_make_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_GBRENAME_OLD") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_GBRENAME_OLD") != nullptr;
     if (!off && ctx->r[6] && dissidia_tagteam_menu_mode_on()) {
         static const char kFrom[] = "Group Battle", kTo[] = "Tag Team Battle";
         constexpr size_t nf = sizeof kFrom - 1, nt = sizeof kTo - 1, kMax = 380;
@@ -369,7 +370,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // 25 Nov (user, RP6: "opening Communications opened the battle menu"): the tag menu flow's flags (g_ms_flow / g_ms_reopen / g_ms_hold / g_ms_go and the Tag Team Battle mode)
     // outlived the flow when it was left some other way than the Mode Select's Circle (after a battle, ...), and the next time a group's list opened the Mode Select came back.
     // The top level of the start menu running means no flow is on. PSPRECOMP_TAGTEAM_FLOWRESET_OFF=1: old.
-    if (state && (g_ms_flow || g_ms_reopen || g_ms_hold || g_ms_go) && !dissidia_tagteam_modesel_active() && !std::getenv("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
+    if (state && (g_ms_flow || g_ms_reopen || g_ms_hold || g_ms_go) && !dissidia_tagteam_modesel_active() && !ENV_HOT("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) {
         std::fprintf(stderr, "[MENUSET] start menu top level: tag menu flow flags cleared (flow %d reopen %d hold %d go %d)\n", g_ms_flow, g_ms_reopen, g_ms_hold, g_ms_go);
         g_ms_flow = g_ms_reopen = g_ms_hold = g_ms_go = false; dissidia_tagteam_menu_mode(false);
@@ -380,7 +381,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // Quick Battle fights (bs+0x4C == 4). PSPRECOMP_TRAINING_STICKY_OLD=1: old.
     {
         static int top_frames = 0;
-        static const bool sticky_old = std::getenv("PSPRECOMP_TRAINING_STICKY_OLD") != nullptr;
+        static const bool sticky_old = ENV_HOT("PSPRECOMP_TRAINING_STICKY_OLD") != nullptr;
         if (state && std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(500)) top_frames++; else top_frames = 0;
         if (!sticky_old && top_frames == 20 && dissidia_training_chosen()) { dissidia_training_set(false); std::fprintf(stderr, "[MENUSET] start menu top level: Training flag cleared\n"); }
     }
@@ -395,7 +396,7 @@ void main_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t menu = static_cast<uint32_t>(ctx->r[4]);
     if (tag_row_confirm(rdram, ctx, state, true)) return;
     g_orig_main_tick(rdram, ctx);
-    if (state && std::getenv("PSPRECOMP_MENU_CURDUMP")) {   // debug: cursor helpers (+4 index, +32 min, +36 max) in the start menu state
+    if (state && ENV_HOT("PSPRECOMP_MENU_CURDUMP")) {   // debug: cursor helpers (+4 index, +32 min, +36 max) in the start menu state
         static std::string last; std::string now; char b[64];
         for (uint32_t o = 0; o < 0x4000u; o += 4) { const uint32_t mn = r32(state + o + 32), mx = r32(state + o + 36), ix = r32(state + o + 4);
             if (mn == 0 && mx >= 2 && mx <= 9 && ix <= mx) { std::snprintf(b, sizeof b, " +%X:%u/%u", o, ix, mx); now += b; } }
@@ -484,7 +485,7 @@ TagGroup kTagGroups[2] = {{1, 4, 1, 0x17}, {2, 5, 1, 0x20}};
 // Quick Battle (1-on-1) (index 0) by the game's own code (a fresh Cross is replayed for the list). Any other confirm in the group clears the flag.
 // PSPRECOMP_TRAINING_OFF=1: no row. `ext` = the cursor's highest index of the list with the extra rows.
 
-bool train_row_on() { static const bool on = std::getenv("PSPRECOMP_TRAINING_OFF") == nullptr; return on; }
+bool train_row_on() { static const bool on = ENV_HOT("PSPRECOMP_TRAINING_OFF") == nullptr; return on; }
 uint32_t tag_ext(const TagGroup* tg);
 bool g_train_go = false; int g_train_go_age = 0;
 const TagGroup* tag_group(uint32_t st) { if (!st) return nullptr; const uint32_t g = r32(st + 0xA88); for (const auto& t : kTagGroups) if (t.group == g) return &t; return nullptr; }
@@ -519,19 +520,19 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     // state after the list was left: with the cursor last on Tag Team Battle (index == rows) the Cross that opens ANY other top-level row (Communications Mode) looked like a confirm on
     // that row and opened the Mode Select ("Battle Mode > Tag Team Battle"). The top level only counts while a sub-list is ticking (its tick ran within the last 0.15 s).
     // PSPRECOMP_TAGTEAM_FLOWRESET_OFF=1: old.
-    if (from_main && !dissidia_tagteam_modesel_active() && !std::getenv("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
+    if (from_main && !dissidia_tagteam_modesel_active() && !ENV_HOT("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(150)) return false;
     if (dissidia_tagteam_modesel_active()) {   // the mode select has the pad
         const int r = dissidia_tagteam_modesel_frame(rdram, ctx, g_ms_group == 2);
-        if (r == 1) { const uint32_t tgt = dissidia_tagteam_modesel_target(tg->group == 1, tg->target); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tgt, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = true; g_ms_hold = !std::getenv("PSPRECOMP_TAGTEAM_MSHOLD_OFF"); dissidia_tagteam_modesel_confirm(tg->group == 1); std::fprintf(stderr, "[MENUSET] mode select: chosen, the game goes on (group %u)\n", tg->group); }
+        if (r == 1) { const uint32_t tgt = dissidia_tagteam_modesel_target(tg->group == 1, tg->target); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tgt, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = true; g_ms_hold = !ENV_HOT("PSPRECOMP_TAGTEAM_MSHOLD_OFF"); dissidia_tagteam_modesel_confirm(tg->group == 1); std::fprintf(stderr, "[MENUSET] mode select: chosen, the game goes on (group %u)\n", tg->group); }
         else if (r == 2) { g_ms_flow = false; dissidia_tagteam_menu_mode(false); std::fprintf(stderr, "[MENUSET] mode select: cancelled\n"); }
         return true;
     }
     if (r32(cur + 36) != tag_ext(tg)) { if (g_ms_go && ++g_ms_go_age > 200) g_ms_go = false; return false; }
     // 25 Nov: the sub-list's test (c1) is true on a Circle press too (SUBLOG: Circle = sub args 1, Cross = main args 1), so Circle on the Tag Team Battle row opened the Mode Select
     // again instead of backing out to the main menu (a loop with the Mode Select's own Circle). PSPRECOMP_TAGTEAM_MENUBACK_OLD=1: old.
-    const bool c1 = confirm_pressed_at(rdram, ctx, SUB_CONFIRM_ARGS) && (std::getenv("PSPRECOMP_TAGTEAM_MENUBACK_OLD") || !(dissidia_tagteam_raw_pad() & 0x2000u)), c2 = confirm_pressed(rdram, ctx);
-    if (std::getenv("PSPRECOMP_MENU_SUBLOG") && (c1 || c2)) std::fprintf(stderr, "[SUBTICK] confirm seen (sub args %d, main args %d) idx %u\n", c1, c2, r32(cur + 4));
+    const bool c1 = confirm_pressed_at(rdram, ctx, SUB_CONFIRM_ARGS) && (ENV_HOT("PSPRECOMP_TAGTEAM_MENUBACK_OLD") || !(dissidia_tagteam_raw_pad() & 0x2000u)), c2 = confirm_pressed(rdram, ctx);
+    if (ENV_HOT("PSPRECOMP_MENU_SUBLOG") && (c1 || c2)) std::fprintf(stderr, "[SUBTICK] confirm seen (sub args %d, main args %d) idx %u\n", c1, c2, r32(cur + 4));
     if (g_ms_go) { if (++g_ms_go_age > 200) g_ms_go = false; if (c1 || c2) { g_ms_go = false; dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); } return false; }
     if (!(c1 || c2)) return false;
     const uint32_t idx = r32(cur + 4);
@@ -542,7 +543,7 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     }
     dissidia_tagteam_menu_mode(idx == tg->rows);
     if (idx == tg->rows) {
-        if (std::getenv("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
+        if (ENV_HOT("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
         if (tg->group == 2 && dissidia_tagteam_onlineflow()) {   // 5 Dec (online menus): Communications > Tag Team Battle goes straight to the Group Battle screen (Create Room / Search); the host's Mode Select follows his room
             g_ms_group = 2; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = false; g_ms_hold = false;
             std::fprintf(stderr, "[MENUSET] Tag Team Battle (Communications): the Group Battle screen at once, no Mode Select\n");
@@ -561,7 +562,7 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_main_tick_seen();
     const TagGroup* tg = tag_group(st);
     const uint32_t cur = st + 0xA58u;
-    if (tg && tg->group == 1 && r32(cur + 32) == 0 && r32(cur + 36) < 4u && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD")) {   // the game's own range (an extended one is 4 or more): the rows this save's list has
+    if (tg && tg->group == 1 && r32(cur + 32) == 0 && r32(cur + 36) < 4u && !ENV_HOT("PSPRECOMP_TAGTEAM_ROWS_OLD")) {   // the game's own range (an extended one is 4 or more): the rows this save's list has
         const uint32_t n = r32(cur + 36) + 1u;
         if (kTagGroups[0].rows != n) { std::fprintf(stderr, "[MENUSET] Battle Mode list has %u rows (%s)\n", n, n < 4 ? "Labyrinth not unlocked" : "all"); kTagGroups[0].rows = n; }
     }
@@ -576,9 +577,9 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         // PSPRECOMP_TAGTEAM_ROWBACK_GROUPONLY=1: old.
         static auto last_tick = std::chrono::steady_clock::now();
         const auto now_t = std::chrono::steady_clock::now();
-        const bool gap = std::chrono::duration<double>(now_t - last_tick).count() > (std::getenv("PSPRECOMP_TAGTEAM_SLOWMENU") ? 0.25 : 0.12) && !std::getenv("PSPRECOMP_TAGTEAM_ROWBACK_GROUPONLY");
+        const bool gap = std::chrono::duration<double>(now_t - last_tick).count() > (ENV_HOT("PSPRECOMP_TAGTEAM_SLOWMENU") ? 0.25 : 0.12) && !ENV_HOT("PSPRECOMP_TAGTEAM_ROWBACK_GROUPONLY");
         last_tick = now_t;
-        const bool reopen_ms = gap && g_ms_flow && tg && static_cast<int>(tg->group) == g_ms_group && !g_ms_go && !dissidia_tagteam_modesel_active() && !std::getenv("PSPRECOMP_TAGTEAM_MENUBACK_OLD");
+        const bool reopen_ms = gap && g_ms_flow && tg && static_cast<int>(tg->group) == g_ms_group && !g_ms_go && !dissidia_tagteam_modesel_active() && !ENV_HOT("PSPRECOMP_TAGTEAM_MENUBACK_OLD");
         if (reopen_ms) g_ms_reopen = true;
         if (gap) g_ms_hold = false;   // (another screen ran in between: the next menu has been and gone)
         if (g != open_group || gap) {
@@ -586,8 +587,8 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
             // 26 Nov (RP6: Mode Select > Group Battle opened the Museum): on a slow phone the sub-list's tick gap passed 0.12 s between the Mode Select's choice
             // (cursor on its row, g_ms_go / g_direct_pending set) and the direct confirm below, so this moved the cursor to the Tag Team Battle row first and the
             // confirm took row 5 (Collection). Never while a Mode Select choice is waiting to be confirmed. PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO=1: old.
-            const bool choice_waiting = (g_ms_go || g_direct_pending) && !std::getenv("PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO");
-            if (tg && !choice_waiting && dissidia_tagteam_menu_mode_on() && !dissidia_tagteam_modesel_active() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->target && !std::getenv("PSPRECOMP_TAGTEAM_NOROWBACK")) {
+            const bool choice_waiting = (g_ms_go || g_direct_pending) && !ENV_HOT("PSPRECOMP_TAGTEAM_ROWBACK_DURING_GO");
+            if (tg && !choice_waiting && dissidia_tagteam_menu_mode_on() && !dissidia_tagteam_modesel_active() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->target && !ENV_HOT("PSPRECOMP_TAGTEAM_NOROWBACK")) {
                 gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->rows, 4);
                 std::fprintf(stderr, "[MENUSET] group %u opened with Tag Team Battle on: cursor %u -> %u (the Tag Team Battle row)\n", tg->group, tg->target, tg->rows);
             }
@@ -601,8 +602,8 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         if (dissidia_tagteam_ffa_ps_return()) { const uint32_t r = tg->rows; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &r, 4); }   // (the list cursor back on Tag Team Battle under the players screen)
         else { dissidia_tagteam_modesel_open(); std::fprintf(stderr, "[MENUSET] back from the chain: the Mode Select again (group %u)\n", tg->group); }
     }
-    if (std::getenv("PSPRECOMP_MENU_SUBLOG") && st) { static std::string last; char b[128]; std::snprintf(b, sizeof b, "group %u idx %u min %u max %u state0 %u", r32(st + 0xA88), r32(cur + 4), r32(cur + 32), r32(cur + 36), r32(st)); if (last != b) { last = b; std::fprintf(stderr, "[SUBTICK] %s\n", b); } }
-    if (g_ms_hold && std::getenv("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] sub tick (go %d rows %u)\n", g_ms_go, tg ? r32(cur + 36) : 0u);
+    if (ENV_HOT("PSPRECOMP_MENU_SUBLOG") && st) { static std::string last; char b[128]; std::snprintf(b, sizeof b, "group %u idx %u min %u max %u state0 %u", r32(st + 0xA88), r32(cur + 4), r32(cur + 32), r32(cur + 36), r32(st)); if (last != b) { last = b; std::fprintf(stderr, "[SUBTICK] %s\n", b); } }
+    if (g_ms_hold && ENV_HOT("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] sub tick (go %d rows %u)\n", g_ms_go, tg ? r32(cur + 36) : 0u);
     if (g_direct_pending && tg && static_cast<int>(tg->group) == g_ms_group && !dissidia_tagteam_modesel_active()) {   // the Mode Select chose: the list's confirm, called
         g_direct_pending = false; g_ms_go = false;
         list_confirm_direct(rdram, ctx, menu);
@@ -614,7 +615,7 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // the game stays quiet. So for the game's update the cursor is put on that row and its move is translated back: up = Tag Team Battle, down = the first row, none = still Training.
     // 9 Dec: on a list with fewer than 4 rows (no Labyrinth) the cursor on Tag Team Battle (index 3) or Training (4) would be the game's Labyrinth row (its header and help line appear):
     // for the game's update the cursor is put on index 4 (past its table, quiet) and the move is translated back (none = stay, up = the row above, down = the next, wrapping to the first).
-    const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !std::getenv("PSPRECOMP_TAGTEAM_ROWS_OLD");
+    const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !ENV_HOT("PSPRECOMP_TAGTEAM_ROWS_OLD");
     const uint32_t real0 = r32(cur + 4);
     if (lk) { const uint32_t q = 4; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &q, 4); }
     const bool sw = !lk && tg && tg->group == 1 && train_row_on() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
@@ -629,7 +630,7 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         float ox = 271.f, oy = 101.f;
         if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + psp_off((inst + 0x10)), 4); std::memcpy(&oy, rdram + psp_off((inst + 0x14)), 4); }
         oy += 16.f * static_cast<float>(tg2->rows);
-        if (g_ms_hold) { dissidia_tagteam_modesel_draw_frozen(g_ms_group == 2); if (std::getenv("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] frozen draw\n"); }
+        if (g_ms_hold) { dissidia_tagteam_modesel_draw_frozen(g_ms_group == 2); if (ENV_HOT("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] frozen draw\n"); }
         else if (std::isfinite(ox) && std::isfinite(oy) && ox > 100.f && ox < 400.f && oy > 0.f && oy < 240.f) draw_sub_row(ox, oy, r32(st2 + 0xA58 + 4) == tg2->rows ? 0 : r32(st2 + 0xA58 + 4) == tg2->rows + 1 && tag_ext(tg2) > tg2->rows ? 1 : -1, tag_ext(tg2) > tg2->rows);
     }
 }
@@ -834,7 +835,7 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
     psp_texpack_watch(kUiSheetTexId);
     psp_texpack_watch(kTitleSheetTexId);
     g_orig_build = dissidia_ovl_battle_lookup(PAUSE_BUILD);
-    if (const char* e = std::getenv("PSPRECOMP_MENU_SETTINGS"); e && e[0] == '0') {
+    if (const char* e = ENV_HOT("PSPRECOMP_MENU_SETTINGS"); e && e[0] == '0') {
         if (g_orig_build) psp_dispatch_register(PAUSE_BUILD, pause_build_hook);   // only to see the pause menu open (ultrawide HUD)
         return;
     }

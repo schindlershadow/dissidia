@@ -1,4 +1,5 @@
 #include <atomic>
+#include "psp_env_hot.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_kernel.h"
 #include "hle/psp_hle_adhoc.h"
@@ -496,7 +497,7 @@ static void hle_sceKernelChangeCurrentThreadAttr(
 }
 
 static void systime_caller_log(const char* fn, recomp_context* ctx) {   // diagnostic PSPRECOMP_SYSTIME_LOG=1: the callers (return addresses) of the system time calls, first 32
-    static const bool log = std::getenv("PSPRECOMP_SYSTIME_LOG") != nullptr;
+    static const bool log = ENV_HOT("PSPRECOMP_SYSTIME_LOG") != nullptr;
     if (!log) return;
     static uint32_t seen[32]; static int n = 0; const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); bool k = false;
     for (int i = 0; i < n; i++) k |= seen[i] == ra;

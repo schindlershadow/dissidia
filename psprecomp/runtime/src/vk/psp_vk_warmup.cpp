@@ -1,5 +1,6 @@
 // "Preparing graphics": compile the shader pack ahead of play (vk/vkgl.h warmup_shaders). See psp_vk_glsl.h for the pack format.
 #include "vkgl.h"
+#include "psp_env_hot.h"
 #include "vkgl_internal.h"
 #include "psp_vk_glsl.h"
 #include "../hle/psp_savedata_dialog.h"
@@ -18,7 +19,7 @@ namespace vkgl {
 namespace {
 
 bool read_pack(std::vector<uint8_t>* out) {
-    const char* e = std::getenv("PSPRECOMP_SHADER_PACK");
+    const char* e = ENV_HOT("PSPRECOMP_SHADER_PACK");
     SDL_RWops* rw = SDL_RWFromFile(e && e[0] ? e : "shaders.pack", "rb");   // Android: the APK's assets/shaders.pack
     if (!rw && !(e && e[0])) {   // desktop: the build puts shaders.pack next to the executable
         if (char* base = SDL_GetBasePath()) { rw = SDL_RWFromFile((std::string(base) + "shaders.pack").c_str(), "rb"); SDL_free(base); }
@@ -69,7 +70,7 @@ void warmup_shaders() {
     pspvk::compile_miss_quiet(true);
     const int total = int(todo.size());
     std::atomic<int> next{0}, done{0}, failed{0};
-    const char* dl = std::getenv("PSPRECOMP_WARMUP_DELAY_MS");   // testing: slow each shader down so the screen can be looked at
+    const char* dl = ENV_HOT("PSPRECOMP_WARMUP_DELAY_MS");   // testing: slow each shader down so the screen can be looked at
     const int delay_ms = dl && dl[0] ? std::atoi(dl) : 0;
     const unsigned hw = std::max(1u, std::thread::hardware_concurrency());
     const int nthreads = int(std::min(4u, hw));

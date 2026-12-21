@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include "psp_tex_pack.h"
 #include "psp_platform.h"
 #include "hle/psp_hle_io.h"
@@ -168,22 +169,22 @@ void init_once() {
     if (g.inited) return;
     g.inited = true;
     const char* e;
-    g.dump = (e = std::getenv("PSPRECOMP_TEX_DUMP")) && e[0] == '1';
-    if (const char* m = std::getenv("PSPRECOMP_TEX_DUMP_MAX")) g.dump_max = (size_t)std::strtoull(m, nullptr, 10);
-    if ((e = std::getenv("PSPRECOMP_TEX_UPSCALE")) && std::strlen(e) == 5 && !std::strncmp(e, "xbrz", 4) &&
+    g.dump = (e = ENV_HOT("PSPRECOMP_TEX_DUMP")) && e[0] == '1';
+    if (const char* m = ENV_HOT("PSPRECOMP_TEX_DUMP_MAX")) g.dump_max = (size_t)std::strtoull(m, nullptr, 10);
+    if ((e = ENV_HOT("PSPRECOMP_TEX_UPSCALE")) && std::strlen(e) == 5 && !std::strncmp(e, "xbrz", 4) &&
         e[4] >= '2' && e[4] <= '4') {
         g.upscale = e[4] - '0';
         g.upscale_on = true;
     }
-    if ((e = std::getenv("PSPRECOMP_TEX_REPLACE_FILTER"))) {
+    if ((e = ENV_HOT("PSPRECOMP_TEX_REPLACE_FILTER"))) {
         if (!std::strcmp(e, "linear")) g.repl_filter = 1;
         else if (!std::strcmp(e, "nearest")) g.repl_filter = 2;
     }
-    bool want_replace = !((e = std::getenv("PSPRECOMP_TEX_REPLACE")) && e[0] == '0');
-    if ((e = std::getenv("PSPRECOMP_TEXPACK_CACHE_MB")) && e[0]) g.repl_budget = (size_t)std::strtoull(e, nullptr, 10) << 20;
-    if ((e = std::getenv("PSPRECOMP_TEXPACK_SLOW_MS")) && e[0]) g.slow_ms = std::atof(e);
+    bool want_replace = !((e = ENV_HOT("PSPRECOMP_TEX_REPLACE")) && e[0] == '0');
+    if ((e = ENV_HOT("PSPRECOMP_TEXPACK_CACHE_MB")) && e[0]) g.repl_budget = (size_t)std::strtoull(e, nullptr, 10) << 20;
+    if ((e = ENV_HOT("PSPRECOMP_TEXPACK_SLOW_MS")) && e[0]) g.slow_ms = std::atof(e);
 
-    if ((e = std::getenv("PSPRECOMP_TEXPACK")) && e[0]) {
+    if ((e = ENV_HOT("PSPRECOMP_TEXPACK")) && e[0]) {
         g.dir = e;
     } else if (g_provider) {
         g.dir = g_provider();
@@ -195,7 +196,7 @@ void init_once() {
     }
     while (g.dir.size() > 1 && g.dir.back() == '/') g.dir.pop_back();
     g.dump_dir = g.dir + "/dump";
-    if ((e = std::getenv("PSPRECOMP_TEX_DUMP_DIR")) && e[0]) g.dump_dir = e;   // keep dumps out of the pack
+    if ((e = ENV_HOT("PSPRECOMP_TEX_DUMP_DIR")) && e[0]) g.dump_dir = e;   // keep dumps out of the pack
     g.index_path = g.dir + "/textures.txt";
 
     if (g.dump) {
@@ -529,7 +530,7 @@ void async_start() {
     if (g_async) return;
     g_async = new Async();   // (leaked: workers outlive static destruction)
     int n = 2;
-    if (const char* e = std::getenv("PSPRECOMP_TEXPACK_THREADS")) n = std::max(1, std::min(8, std::atoi(e)));
+    if (const char* e = ENV_HOT("PSPRECOMP_TEXPACK_THREADS")) n = std::max(1, std::min(8, std::atoi(e)));
     for (int i = 0; i < n; i++) std::thread(async_worker).detach();
 }
 
@@ -666,14 +667,14 @@ void apply_changed() {
 void psp_texpack_files_changed(const std::string& dir, const std::vector<uint64_t>& ids) {
     if (ids.empty()) return;
     { std::lock_guard<std::mutex> lk(g_changed_mu); for (uint64_t id : ids) { g_changed.push_back({id, dir}); g_changed_ids.push_back(id); } g_changed_any = true; g_changed_ids_any = true; }
-    static const bool old_all = std::getenv("PSPRECOMP_TEXPACK_CHANGED_ALL") != nullptr;   // A/B: the old reload of every texture
+    static const bool old_all = ENV_HOT("PSPRECOMP_TEXPACK_CHANGED_ALL") != nullptr;   // A/B: the old reload of every texture
     if (old_all) psp_texpack_editor_changed();
     // Only the textures with these ids are looked up again (psp_texpack_take_changed_ids). (user 10 Dec, Pixel) This used to reload EVERY texture per
     // 64-file batch of a pack update (psp_texpack_editor_changed): 0.4-1 s hitches through a whole fight while the update downloaded.
 }
 bool psp_texpack_take_changed_ids(std::vector<uint64_t>& out) {
     {   // test only: PSPRECOMP_TEST_TEXPACK_CHURN=1 reports 64 pack files as updated every 2 s (what a pack update does while playing)
-        static const bool churn = std::getenv("PSPRECOMP_TEST_TEXPACK_CHURN") != nullptr;
+        static const bool churn = ENV_HOT("PSPRECOMP_TEST_TEXPACK_CHURN") != nullptr;
         static auto last = std::chrono::steady_clock::now();
         if (churn && std::chrono::steady_clock::now() - last > std::chrono::seconds(2) && !g.dir.empty()) {
             last = std::chrono::steady_clock::now();
@@ -704,7 +705,7 @@ bool psp_texpack_load_replacement_ex(uint64_t id, const PspTexWant& w, PspTexRep
     want.astc = is_astc && w.blocks_ok && g_gpu_astc.load(std::memory_order_relaxed);
     want.orig_w = w.orig_w; want.orig_h = w.orig_h; want.mips_always = w.mips_always;
     const bool ok = load_cached(id, (xd != g.extra_dir.end() ? xd->second : g.dir) + name, out, want);
-    static const bool log_ids = std::getenv("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound
+    static const bool log_ids = ENV_HOT("PSPRECOMP_TEXPACK_LOG_IDS") != nullptr;   // one line per id the first time it is bound
     if (ok && log_ids) {
         static std::set<uint64_t> seen;
         if (seen.insert(id).second) std::fprintf(stderr, "[TEXPACK] id %016llx HIT %dx%d%s\n", (unsigned long long)id, out.w, out.h, out.astc.empty() ? "" : " (ASTC blocks)");
@@ -788,9 +789,9 @@ void pp_init() {
     if (pp.tried) return;
     pp.tried = true;
     init_once();
-    const char* e = std::getenv("PSPRECOMP_TEX_PPSSPP");
+    const char* e = ENV_HOT("PSPRECOMP_TEX_PPSSPP");
     if ((e && e[0] == '0') || !g.replace) return;
-    pp.log = (e = std::getenv("PSPRECOMP_TEXPACK_LOG")) && e[0] == '1';
+    pp.log = (e = ENV_HOT("PSPRECOMP_TEXPACK_LOG")) && e[0] == '1';
     FILE* f = std::fopen((g.dir + "/textures.ini").c_str(), "r");
     if (!f) return;
     char line[2048];
@@ -972,7 +973,7 @@ bool psp_texpack_ppsspp_lookup(const PspPpssppTex& t, std::vector<uint8_t>& rgba
     }
     const bool hit = it != pp.files.end();
     // The first lookups are always logged (so a log tells whether the pack matches); PSPRECOMP_TEXPACK_LOG=1 logs more.
-    static const unsigned log_max = [] { const char* v = std::getenv("PSPRECOMP_TEXPACK_LOG_MAX"); return v ? (unsigned)std::strtoul(v, nullptr, 10) : 0u; }();
+    static const unsigned log_max = [] { const char* v = ENV_HOT("PSPRECOMP_TEXPACK_LOG_MAX"); return v ? (unsigned)std::strtoul(v, nullptr, 10) : 0u; }();
     if (pp.logged < (log_max ? log_max : (pp.log ? 400u : 40u))) {
         pp.logged++;
         std::string hint;

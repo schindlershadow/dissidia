@@ -49,6 +49,7 @@
 // back, the sides and diagonals turn as in the game), 0 the game's follow.
 
 #include "psp_game_module.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
@@ -208,7 +209,7 @@ struct SyncHeading { bool valid = false; float nx = 0.f, ny = 0.f; };
 constexpr int kHeadSlots = 16;
 SyncHeading g_sync_heading[kHeadSlots];
 uint32_t g_head_pad[kHeadSlots] = {};   // the stream pad of slots 2.. (0 = free)
-bool heading_extra_old() { static const bool v = std::getenv("PSPRECOMP_TTLOCK_HEADING_EXTRA_OLD") != nullptr; return v; }
+bool heading_extra_old() { static const bool v = ENV_HOT("PSPRECOMP_TTLOCK_HEADING_EXTRA_OLD") != nullptr; return v; }
 int heading_slot(uint32_t pad) {
     if (pad == PAD_MGR) return 0; if (pad == PAD_MGR + 0x60u) return 1;
     if (!pad || heading_extra_old()) return -1;
@@ -356,7 +357,7 @@ void dissidia_input_sync_heading(uint32_t pad, uint32_t word) {   // tagteam_net
     const int hs = heading_slot_add(pad); if (hs < 0) return;
     SyncHeading& h = g_sync_heading[hs];
     h.valid = false;
-    static const bool walk_off = std::getenv("PSPRECOMP_TTLOCK_HEADING_WALK_OFF") != nullptr;   // test: the heading travels but is not used
+    static const bool walk_off = ENV_HOT("PSPRECOMP_TTLOCK_HEADING_WALK_OFF") != nullptr;   // test: the heading travels but is not used
     if (!(word & (1u << 28)) || g_online_old || walk_off) return;
     const int qx = static_cast<int>((word >> 16) & 63u) - 32, qy = static_cast<int>((word >> 22) & 63u) - 32;
     const float len = std::sqrt(static_cast<float>(qx * qx + qy * qy));
@@ -384,20 +385,20 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 
 void dissidia_input_install(uint8_t* rdram) {
-    const char* e = std::getenv("PSPRECOMP_ANALOG_FULL");
+    const char* e = ENV_HOT("PSPRECOMP_ANALOG_FULL");
     g_full = !(e && e[0] == '0');
-    g_online_old = std::getenv("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
+    g_online_old = ENV_HOT("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
     if (!g_full) std::fprintf(stderr, "[INPUT] analogue stick: original 8-way processing (PSPRECOMP_ANALOG_FULL=0)%s\n", g_online_old ? "" : "; online fights process the stick as every copy does");
     if (!g_full && g_online_old) return;
     g_ram = rdram;
-    if ((e = std::getenv("PSPRECOMP_ANALOG_8WAY")) && e[0] == '0') g_8way = false;
-    if ((e = std::getenv("PSPRECOMP_CAM_MOVE_REL")) && e[0] == '0') g_move_rel = false;
-    g_legacy_turn = (e = std::getenv("PSPRECOMP_NET_VIEW_STICK")) && e[0] == '1';
-    if ((e = std::getenv("PSPRECOMP_ANALOG_DPAD_ZONE"))) g_dpad_zone = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_8WAY")) && e[0] == '0') g_8way = false;
+    if ((e = ENV_HOT("PSPRECOMP_CAM_MOVE_REL")) && e[0] == '0') g_move_rel = false;
+    g_legacy_turn = (e = ENV_HOT("PSPRECOMP_NET_VIEW_STICK")) && e[0] == '1';
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_DPAD_ZONE"))) g_dpad_zone = static_cast<float>(std::atof(e));
     if (g_dpad_zone < 0.05f) g_dpad_zone = 0.05f; else if (g_dpad_zone > 0.78f) g_dpad_zone = 0.78f;
-    if ((e = std::getenv("PSPRECOMP_ANALOG_DEADZONE"))) g_dz = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_DEADZONE"))) g_dz = static_cast<float>(std::atof(e));
     if (g_dz < 0.f) g_dz = 0.f; else if (g_dz > 0.9f) g_dz = 0.9f;
-    if ((e = std::getenv("PSPRECOMP_ANALOG_LOG"))) g_log = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_LOG"))) g_log = std::atoi(e);
     g_orig = psp_dispatch_probe_lookup(STICK_PROCESS);
     if (!g_orig) { std::fprintf(stderr, "[INPUT] stick hook NOT installed\n"); return; }
     psp_dispatch_register(STICK_PROCESS, dissidia_stick_process);
@@ -405,11 +406,11 @@ void dissidia_input_install(uint8_t* rdram) {
     else std::fprintf(stderr, "[INPUT] lock-step pack hook NOT installed: the camera turn stays off in lock-step battles\n");
     std::fprintf(stderr, "[INPUT] continuous analogue stick direction (dead zone %.2f)\n", g_dz);
 
-    g_walk_local = g_full && !((e = std::getenv("PSPRECOMP_ANALOG_WALK")) && e[0] == '0');
+    g_walk_local = g_full && !((e = ENV_HOT("PSPRECOMP_ANALOG_WALK")) && e[0] == '0');
     if (!g_walk_local) { std::fprintf(stderr, "[INPUT] walking: original 8 ways\n"); if (g_online_old) return; }
-    if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_BATTLE"))) g_walk_battle = e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_LOG"))) g_walk_log = std::atoi(e);
-    if ((e = std::getenv("PSPRECOMP_ANALOG_WALK_OUTLOG"))) g_out_log = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_WALK_BATTLE"))) g_walk_battle = e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_WALK_LOG"))) g_walk_log = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_WALK_OUTLOG"))) g_out_log = std::atoi(e);
     g_orig_walk = ovl_battle_lookup(WALK_INPUT);
     g_orig_cam_matrix = psp_dispatch_probe_lookup(CAM_MATRIX);
     g_orig_vec_copy = psp_dispatch_probe_lookup(VEC_COPY);
@@ -420,9 +421,9 @@ void dissidia_input_install(uint8_t* rdram) {
     if (!g_walk_local) return;
     std::fprintf(stderr, "[INPUT] analogue walking direction (world map%s)\n", g_walk_battle ? " and battle" : "");
 
-    if ((e = std::getenv("PSPRECOMP_ANALOG_FOLLOW_ZONE"))) g_follow_zone = static_cast<float>(std::atof(e)) * 0.017453293f;
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_FOLLOW_ZONE"))) g_follow_zone = static_cast<float>(std::atof(e)) * 0.017453293f;
     if (g_follow_zone > 180.f * 0.017453293f) g_follow_zone = 180.f * 0.017453293f;
-    if ((e = std::getenv("PSPRECOMP_ANALOG_FOLLOW_LOG"))) g_follow_log = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_ANALOG_FOLLOW_LOG"))) g_follow_log = std::atoi(e);
     if (g_follow_zone <= 0.f) return;
     g_orig_free_input = ovl_battle_lookup(FREE_CAM_INPUT);
     g_orig_atan2 = psp_dispatch_probe_lookup(ATAN2);

@@ -1,5 +1,6 @@
 // On-screen touch controls and their layout editor, see include/psp_touch.h.
 #include "psp_touch.h"
+#include "psp_env_hot.h"
 #include "psp_settings.h"
 
 #include <algorithm>
@@ -75,7 +76,7 @@ bool tall_shape(int w, int h) { return w > 0 && h > 0 && (float)h - (float)w * 2
 std::atomic<int> g_tall_on{-1};
 bool tall_on() {
     int v = g_tall_on.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_TALL_SCREEN"); v = (e && e[0] == '0') ? 0 : 1; g_tall_on.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_TALL_SCREEN"); v = (e && e[0] == '0') ? 0 : 1; g_tall_on.store(v); }
     return v != 0;
 }
 bool eff_tall(int w, int h) { return tall_on() && tall_shape(w, h); }
@@ -283,7 +284,7 @@ float g_rfl_cx = 0, g_rfl_cy = 0, g_rknob_x = 0, g_rknob_y = 0;
 
 int resolve_mode() {
     if (g_mode >= 0) return g_mode;
-    const char* e = std::getenv("PSPRECOMP_TOUCH");
+    const char* e = ENV_HOT("PSPRECOMP_TOUCH");
 #ifdef __ANDROID__
     g_mode = 0;
 #else
@@ -661,7 +662,7 @@ void psp_touch_event(const SDL_Event& ev) {
             if (!is_stick && !is_rstick)
                 for (size_t ci = 0; ci < g_ctl.size(); ci++)
                     if (g_ctl[ci].on && g_ctl[ci].type == T_DPAD && hit(g_ctl[ci], x, y)) g_fingers[id].dpad = (int)ci;
-            static const bool tlog = std::getenv("PSPRECOMP_TOUCH_LOG") != nullptr;
+            static const bool tlog = ENV_HOT("PSPRECOMP_TOUCH_LOG") != nullptr;
             if (tlog) std::fprintf(stderr, "[TOUCH] finger down %.0f,%.0f stick=%d rstick=%d float=%d\n", x, y, (int)is_stick, (int)is_rstick, (int)g_float);
             for (auto& c : g_ctl)   // a tap on a toggle-hold button flips it
                 if (c.on && c.latch && !is_stick && !is_rstick && hit(c, x, y)) c.latched = !c.latched;
@@ -1067,7 +1068,7 @@ void psp_touch_draw(int w, int h) {
     load_layout();
     {   // PSPRECOMP_TOUCH_EDIT=1: open the layout editor at start (testing)
         static bool once = false;
-        if (!once && g_loaded) { once = true; if (std::getenv("PSPRECOMP_TOUCH_EDIT")) psp_touch_edit_begin(); }
+        if (!once && g_loaded) { once = true; if (ENV_HOT("PSPRECOMP_TOUCH_EDIT")) psp_touch_edit_begin(); }
     }
     if (!shown()) return;
     g_vtx.clear();

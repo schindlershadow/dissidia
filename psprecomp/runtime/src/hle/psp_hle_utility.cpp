@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "psp_platform.h"
 #include "hle/psp_hle_kernel.h"
 #include "hle/psp_hle_io.h"
@@ -128,7 +129,7 @@ static void hle_sceRtcGetAccumulativeTime(
 // PSPRECOMP_FIXED_TIME=1 (test aid): the guest sees one fixed wall clock, so the game's time-seeded random numbers (stage, start spots, AI)
 // repeat from run to run: two builds can be compared tick by tick (x86-64 baseline vs v3, issue #159).
 static std::chrono::system_clock::time_point psp_wall_now() {
-    static const bool fixed = [] { const char* e = std::getenv("PSPRECOMP_FIXED_TIME"); return e && e[0] == '1'; }();
+    static const bool fixed = [] { const char* e = ENV_HOT("PSPRECOMP_FIXED_TIME"); return e && e[0] == '1'; }();
     if (fixed) return std::chrono::system_clock::time_point(std::chrono::seconds(1780000000));
     return std::chrono::system_clock::now();
 }
@@ -319,7 +320,7 @@ static void hle_sceKernelLibcGettimeofday(
 
 // PSPRECOMP_AUDIO_TRACE=1: log every sceAudio channel-config call.
 static bool audio_trace() {
-    static const bool on = std::getenv("PSPRECOMP_AUDIO_TRACE") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_AUDIO_TRACE") != nullptr;
     return on;
 }
 
@@ -1705,12 +1706,12 @@ static void sd_split_csv(const char* e, std::vector<std::string>& out) {
 extern "C" void psp_savedata_set_shared_ids(const char* const* ids, int n) {
     g_sd_shared_ids.clear();
     for (int i = 0; i < n; ++i) g_sd_shared_ids.push_back(ids[i]);
-    if (const char* e = std::getenv("PSPRECOMP_SAVE_IDS")) sd_split_csv(e, g_sd_shared_ids);  // extra, comma list
+    if (const char* e = ENV_HOT("PSPRECOMP_SAVE_IDS")) sd_split_csv(e, g_sd_shared_ids);  // extra, comma list
 }
 extern "C" void psp_savedata_add_shared_group(const char* const* ids, int n) {
     std::vector<std::string> g;
     for (int i = 0; i < n; ++i) g.push_back(ids[i]);
-    if (const char* e = std::getenv("PSPRECOMP_SAVE_IDS_D1")) sd_split_csv(e, g);   // extra, comma list
+    if (const char* e = ENV_HOT("PSPRECOMP_SAVE_IDS_D1")) sd_split_csv(e, g);   // extra, comma list
     g_sd_extra_groups.push_back(std::move(g));
 }
 // game first, then the other regions' IDs; just {game} for an unshared game.
@@ -2066,7 +2067,7 @@ static int32_t savedata_do_files(uint8_t* rdram, uint32_t p,
 // WRITEDATA(SECURE): update one file in an existing save.
 // PSPRECOMP_NO_SAVE=1 (fast-start test mode, games/dissidia/docs/testing.md): every save write / delete through the utility is skipped (reported as success)
 bool psp_no_save() {
-    static const bool on = std::getenv("PSPRECOMP_NO_SAVE") && std::getenv("PSPRECOMP_NO_SAVE")[0] && std::getenv("PSPRECOMP_NO_SAVE")[0] != '0';
+    static const bool on = ENV_HOT("PSPRECOMP_NO_SAVE") && ENV_HOT("PSPRECOMP_NO_SAVE")[0] && ENV_HOT("PSPRECOMP_NO_SAVE")[0] != '0';
     return on;
 }
 static int32_t savedata_do_save(uint8_t* rdram, uint32_t p,
@@ -2185,7 +2186,7 @@ static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode) {
     std::string dirname = sd_resolve_dirname(rdram, p, mode);
     std::string dir = sd_base() + "/" + dirname;
     std::string file = sd_cstr(rdram, p + SD_FILENAME, 13);
-    static const bool trace = std::getenv("PSPRECOMP_SD_TRACE") != nullptr;   // every call, not only the first per mode
+    static const bool trace = ENV_HOT("PSPRECOMP_SD_TRACE") != nullptr;   // every call, not only the first per mode
     if (mode < 32 && (!logged[mode] || trace)) {
         logged[mode] = true;
         fprintf(stderr, "[HLE] sceUtilitySavedata mode=%u dir='%s' -> %s\n",
@@ -2257,8 +2258,8 @@ static bool sd_auto_mode() {
 // Triangle on the interactive list opens Settings > Saves (the save manager, psp_saves_page.h). A headless
 // PSPRECOMP_SAVEDATA_AUTO run never shows it; PSPRECOMP_SAVEMGR=0 (or the settings menu switched off) turns it off.
 static bool sd_manager_enabled() {
-    const char* e = std::getenv("PSPRECOMP_SAVEMGR");
-    const char* m = std::getenv("PSPRECOMP_SETTINGS_MENU");
+    const char* e = ENV_HOT("PSPRECOMP_SAVEMGR");
+    const char* m = ENV_HOT("PSPRECOMP_SETTINGS_MENU");
     return !(e && e[0] == '0') && !(m && m[0] == '0') && !sd_auto_mode() && !psp_no_save();
 }
 // The hint on the list: names the cloud saves waiting for a choice, if any.
@@ -2373,7 +2374,7 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
             return true;
         }
         bool confirm_cross = psp_mem_read<int32_t>(rdram, p + 8) == 1;  // common.buttonSwap
-        if (const char* e = std::getenv("PSPRECOMP_SAVEDATA_CONFIRM"))
+        if (const char* e = ENV_HOT("PSPRECOMP_SAVEDATA_CONFIRM"))
             confirm_cross = std::strcmp(e, "circle") != 0;
         int initial = 0;
         std::string cur = sd_cstr(rdram, p + SD_SAVENAME, 20);
@@ -2405,7 +2406,7 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
         const int keep = g_sd_ui.dlg.selected();
         auto entries = sd_collect_entries(rdram, p, load);
         bool cc = psp_mem_read<int32_t>(rdram, p + 8) == 1;
-        if (const char* e = std::getenv("PSPRECOMP_SAVEDATA_CONFIRM")) cc = std::strcmp(e, "circle") != 0;
+        if (const char* e = ENV_HOT("PSPRECOMP_SAVEDATA_CONFIRM")) cc = std::strcmp(e, "circle") != 0;
         const int n = int(entries.size());
         g_sd_ui.dlg.begin(load ? Kind::Load : Kind::Save, std::move(entries), cc, std::clamp(keep, 0, std::max(0, n - 1)));
         g_sd_ui.dlg.set_manage_hint(true, sd_manage_label());
@@ -2517,7 +2518,7 @@ static void hle_sceUtilitySavedataInitStart(
     uint8_t* rdram, recomp_context* ctx
 ) {
     psp_cloud_glue_before_savedata();    // a start-up download must be finished before the game reads saves
-    if (std::getenv("PSPRECOMP_SD_TRACE")) fprintf(stderr, "[HLE] sceUtilitySavedataInitStart ra=0x%08X param=0x%08X\n", (uint32_t)ctx->r[31], (uint32_t)ctx->r[4]);
+    if (ENV_HOT("PSPRECOMP_SD_TRACE")) fprintf(stderr, "[HLE] sceUtilitySavedataInitStart ra=0x%08X param=0x%08X\n", (uint32_t)ctx->r[31], (uint32_t)ctx->r[4]);
     utility_dialog_init_start(g_savedata_dialog, ctx);
     (void)rdram;
 }
@@ -2615,8 +2616,8 @@ struct OskUi {
 static OskUi g_osk_ui;
 
 static bool osk_headless() {
-    const char* t = std::getenv("PSPRECOMP_OSK_TEXT");
-    const char* a = std::getenv("PSPRECOMP_OSK_AUTO");
+    const char* t = ENV_HOT("PSPRECOMP_OSK_TEXT");
+    const char* a = ENV_HOT("PSPRECOMP_OSK_AUTO");
     return (t && *t) || (a && *a && std::strcmp(a, "0") != 0) || sd_auto_mode();
 }
 
@@ -2646,7 +2647,7 @@ static void osk_complete(UtilityDialogState& dlg, uint8_t* rdram) {
             }
         }
         std::u16string out16;
-        const char* env = std::getenv("PSPRECOMP_OSK_TEXT");
+        const char* env = ENV_HOT("PSPRECOMP_OSK_TEXT");
         // outtextlimit counts u16 units; keep room for the terminator.
         size_t max_chars = limit > 1 ? static_cast<size_t>(limit) - 1 : 0;
         if (limit <= 0) max_chars = 31;
@@ -2662,7 +2663,7 @@ static void osk_complete(UtilityDialogState& dlg, uint8_t* rdram) {
                         desc.push_back(static_cast<char16_t>(c));
                     }
                 bool confirm_cross = psp_mem_read<int32_t>(rdram, params + 8) == 1;   // common.buttonSwap
-                if (const char* e = std::getenv("PSPRECOMP_SAVEDATA_CONFIRM"))
+                if (const char* e = ENV_HOT("PSPRECOMP_SAVEDATA_CONFIRM"))
                     confirm_cross = std::strcmp(e, "circle") != 0;
                 g_osk_ui.dlg.begin(desc, in16, int(max_chars ? max_chars : 1), confirm_cross);
                 g_osk_ui.stage = 1;

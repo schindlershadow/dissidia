@@ -1,6 +1,7 @@
 // Windows: keep the plain C main() (SDL would otherwise rename it SDL_main and need SDL2main/WinMain); see SDL_SetMainReady below.
 #define SDL_MAIN_HANDLED
 #include <chrono>
+#include "psp_env_hot.h"
 #include <SDL.h>
 #include "recomp.h"
 #include "psp_quit.h"
@@ -114,10 +115,10 @@ static size_t psp_malloc_free_bytes() {
 #endif
 }
 static void psp_malloc_threshold_init() {
-    const bool old = std::getenv("PSPRECOMP_MALLOC_THRESHOLD_OLD") != nullptr;
+    const bool old = ENV_HOT("PSPRECOMP_MALLOC_THRESHOLD_OLD") != nullptr;
     if (!old) mallopt(M_MMAP_THRESHOLD, 4 << 20);
     std::fprintf(stderr, "[MEM] malloc mmap threshold %s\n", old ? "dynamic (glibc default, MALLOC_THRESHOLD_OLD)" : "fixed at 4 MB");
-    const char* st = std::getenv("PSPRECOMP_MALLOC_SELFTEST");
+    const char* st = ENV_HOT("PSPRECOMP_MALLOC_SELFTEST");
     if (!(st && st[0] == '1')) return;
     const size_t n = 8704u * 1024u;
     void* p = std::malloc(n);
@@ -141,7 +142,7 @@ static void psp_malloc_threshold_init() {
 #include <algorithm>
 #include <vector>
 static void psp_memlog_start() {
-    if (!std::getenv("PSPRECOMP_MEMLOG")) return;
+    if (!ENV_HOT("PSPRECOMP_MEMLOG")) return;
     std::thread([] {
         for (int t = 0;; t += 60) {
             size_t used = 0, held = 0, mm = 0;
@@ -178,7 +179,7 @@ extern "C" __attribute__((visibility("default"))) int SDL_main(int argc, char* a
     {   // The game runs once per process: a second start in it (a new activity while the first game still runs) aborted (7 Dec). psp_android.cpp ends the process as soon as the
         // task is removed, so this should not happen; if it does, do nothing but wait for that and end the process. Before anything that writes files.
         static std::atomic<bool> started{false};
-        if (started.exchange(true) && !std::getenv("PSPRECOMP_REENTRY_OLD")) {
+        if (started.exchange(true) && !ENV_HOT("PSPRECOMP_REENTRY_OLD")) {
             __android_log_print(ANDROID_LOG_WARN, "psprecomp", "opened again while the last run's process still lives: ending the process for a fresh start");
             usleep(5 * 1000 * 1000);   // the first run's quit ends the process before this when it gets one
             std::_Exit(0);
@@ -258,7 +259,7 @@ int main(int argc, char* argv[]) {
     //     dispatch, and scheduler subsystems (issue #35).
     // PSPRECOMP_DEBUG_PORT overrides the port so several runtimes can run side by side.
     int debug_port = 9999;
-    if (const char* dp = std::getenv("PSPRECOMP_DEBUG_PORT")) { int v = std::atoi(dp); if (v > 0 && v < 65536) debug_port = v; }
+    if (const char* dp = ENV_HOT("PSPRECOMP_DEBUG_PORT")) { int v = std::atoi(dp); if (v > 0 && v < 65536) debug_port = v; }
     {   // Android dev builds listen on the LAN so pull_log.py can fetch a phone's logs over Wi-Fi; a tagged release and every desktop build
         // stay on loopback (desktop: PSPRECOMP_DEBUG_BIND=lan opts in; a LAN bind there slowed the two-copy online regression checks, 27 Nov)
 #ifdef __ANDROID__
@@ -287,7 +288,7 @@ int main(int argc, char* argv[]) {
 
     // 3b. Initialize I/O subsystem (disc0 path mapping)
     //     PSPRECOMP_DISC0 env var overrides default ./disc0 path
-    const char* disc0_env = std::getenv("PSPRECOMP_DISC0");
+    const char* disc0_env = ENV_HOT("PSPRECOMP_DISC0");
     const char* disc0_path = disc0_env ? disc0_env : "./disc0";
     {
         struct stat disc0_stat;
@@ -401,9 +402,9 @@ int main(int argc, char* argv[]) {
     // independently of game-side asset loading.
     {
         const char* ge_test_env =
-            std::getenv("PSPRECOMP_GE_TEST");
+            ENV_HOT("PSPRECOMP_GE_TEST");
         const char* ge_test_only_env =
-            std::getenv("PSPRECOMP_GE_TEST_ONLY");
+            ENV_HOT("PSPRECOMP_GE_TEST_ONLY");
         bool want_test = (ge_test_env && ge_test_env[0] == '1')
                       || (ge_test_only_env && ge_test_only_env[0] == '1');
         bool test_only = (ge_test_only_env && ge_test_only_env[0] == '1');
@@ -560,7 +561,7 @@ int main(int argc, char* argv[]) {
     //    exercise the STRICT path. In STRICT mode this aborts (expected);
     //    in non-STRICT mode it returns a noop stub and we continue.
     {
-        const char* strict_env = std::getenv("PSPRECOMP_STRICT");
+        const char* strict_env = ENV_HOT("PSPRECOMP_STRICT");
         bool strict_active = (strict_env && strict_env[0] == '1');
 
         if (strict_active) {

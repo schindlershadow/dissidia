@@ -12,6 +12,7 @@
 // View only: reads battle state, never writes it (online lock-step safe). PSPRECOMP_RUMBLE=0..3 overrides the setting,
 // PSPRECOMP_RUMBLE_LOG=1 logs every rumble ([RUMBLE]).
 #include <algorithm>
+#include "psp_env_hot.h"
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -36,7 +37,7 @@ bool in_reaction(uint32_t a) { const int s = script_of(a); return s >= 500 && s 
 // 14 Dec (user: "im not sure if brv attacks are making vibration but I cant feel anything"): they did fire (42 "Bravery hit landed" in the desktop
 // log) but played the high motor alone at 0.12..0.32 for 40..70 ms (x0.75 at Medium): too weak and too short for a pad's motor to spin up.
 // Both Bravery patterns now use both motors at 0.3..0.75 for 75..150 ms. PSPRECOMP_RUMBLE_BRV_OLD=1: the old weak taps.
-bool brv_old() { static const bool o = std::getenv("PSPRECOMP_RUMBLE_BRV_OLD") != nullptr; return o; }
+bool brv_old() { static const bool o = ENV_HOT("PSPRECOMP_RUMBLE_BRV_OLD") != nullptr; return o; }
 bool burst_running() { const uint32_t c = rd(0x08A405E0u); return ok(c, 0x300) && rd(c + 632u) != 0; }   // the EX Burst controller's phase (framerate.cpp exb_log)
 
 using S = PspRumbleStep;
@@ -61,7 +62,7 @@ const EvName k_ev[EV_N] = {
 int g_ev_id[EV_N];
 const bool g_ev_reg = [] { for (int i = 0; i < EV_N; i++) g_ev_id[i] = psp_rumble_event(k_ev[i].key, k_ev[i].label, k_ev[i].help); return true; }();
 template <size_t N> void play(Ev ev, const S (&p)[N], float prio) {
-    static const bool lg = [] { const char* e = std::getenv("PSPRECOMP_RUMBLE_LOG"); return e && *e && *e != '0'; }();
+    static const bool lg = [] { const char* e = ENV_HOT("PSPRECOMP_RUMBLE_LOG"); return e && *e && *e != '0'; }();
     const int pct = psp_rumble_event_pct(g_ev_id[ev]);
     if (lg) std::fprintf(stderr, "[RUMBLE] t=%u ms event %s (priority %.2f, %zu steps, strength %d%%) %s\n", static_cast<unsigned>(SDL_GetTicks()), g_why, static_cast<double>(prio), N, pct, g_vals);
     psp_rumble_event_pattern(g_ev_id[ev], p, static_cast<int>(N), prio);
@@ -131,7 +132,7 @@ void dissidia_rumble_frame(uint8_t* rdram, bool running) {
     // gauge also falls slowly without a call (5-7 a frame, idle), and every frame of that fall counted as an "assist call": the double tap restarted each frame
     // (313 of 327 events in the desktop log) and, at priority 0.30, kept the hit feedback (0.15-0.25) out the whole time. A call spends a whole share of the
     // gauge in one step ([AGAUGE]: -500 at once), so only a fall of 300+ in one frame is a call now. PSPRECOMP_RUMBLE_ASSIST_OLD=1: old (any fall of 5+).
-    { static const bool as_old = std::getenv("PSPRECOMP_RUMBLE_ASSIST_OLD") != nullptr;
+    { static const bool as_old = ENV_HOT("PSPRECOMP_RUMBLE_ASSIST_OLD") != nullptr;
       if (g_prev.assist >= 0.f && assist < g_prev.assist - (as_old ? 5.f : 300.f) && !hit && !burst) {   // the assist gauge spent: an assist called
           static const S dt[] = {{0.f, 0.4f, 55}, {0.f, 0.f, 55}, {0.f, 0.4f, 55}};
           g_why = "assist call"; play(EV_ASSIST, dt, 0.3f);

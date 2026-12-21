@@ -10,6 +10,7 @@
 // moveset/, no install/: it needs the PC build tools), anything with no game files. The archive is unpacked by psp_savearchive
 // (zip-slip, entry count and size limits there), then copied into a temp folder inside the mods folder and renamed into place.
 #include "modzip_import.h"
+#include "psp_env_hot.h"
 
 #include "package_mods.h"
 #include "psp_settings.h"
@@ -373,7 +374,7 @@ struct Prog {
 void progress_cb(const std::string& t) { g_prog.set(t); }
 
 std::string index_path() {   // the game's PACKAGE_INFO.BIN (xdelta_import.cpp finds the disc folder the same way)
-    const char* d0 = std::getenv("PSPRECOMP_DISC0");
+    const char* d0 = ENV_HOT("PSPRECOMP_DISC0");
     std::error_code ec;
     std::string disc0 = fs::absolute(fs::u8path(d0 && d0[0] ? d0 : "./disc0"), ec).lexically_normal().u8string();
     while (disc0.size() > 1 && disc0.back() == '/') disc0.pop_back();
@@ -437,7 +438,7 @@ void dissidia_modzip_register_installers() {
     psp_settings_add_mod_installer(zip);
     psp_settings_add_mod_installer(folder);
     // PSPRECOMP_MODZIP_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
-    if (const char* p = std::getenv("PSPRECOMP_MODZIP_IMPORT")) {
+    if (const char* p = ENV_HOT("PSPRECOMP_MODZIP_IMPORT")) {
         if (p[0] && start_import(p)) {
             while (g_prog.busy.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::string t;

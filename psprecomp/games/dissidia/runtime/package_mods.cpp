@@ -1,5 +1,6 @@
 // games/dissidia/runtime/package_mods.cpp — see package_mods.h.
 #include "package_mods.h"
+#include "psp_env_hot.h"
 #include "psp_platform.h"
 
 #include <algorithm>
@@ -117,12 +118,12 @@ bool parse_hex8(const std::string& s, uint32_t* out) {
     return true;
 }
 
-bool scan_old() { static const bool o = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr; return o; }
+bool scan_old() { static const bool o = ENV_HOT("PSPRECOMP_MODS_SCAN_OLD") != nullptr; return o; }
 // PSPRECOMP_MODS_OLD2GIB=1: the layout before 26 Nov (texture-pack PNGs indexed, no 2 GiB limit): reproduces the frozen Customization screen.
-bool old_layout() { static const bool o = std::getenv("PSPRECOMP_MODS_OLD2GIB") != nullptr; return o; }
+bool old_layout() { static const bool o = ENV_HOT("PSPRECOMP_MODS_OLD2GIB") != nullptr; return o; }
 uint64_t max_package_bytes() { return old_layout() ? ~0ull >> 1 : kMaxPackageBytes; }
 // PSPRECOMP_MODS_LAZY_OLD=1: the layout before 18 Dec (model files placed in scan order; past 2 GiB they stayed retail).
-bool lazy_old() { static const bool o = std::getenv("PSPRECOMP_MODS_LAZY_OLD") != nullptr; return o; }
+bool lazy_old() { static const bool o = ENV_HOT("PSPRECOMP_MODS_LAZY_OLD") != nullptr; return o; }
 
 int64_t pread_all(const std::string& file, uint8_t* dest, uint32_t n, int64_t off) {
     int fd = ::open(file.c_str(), O_RDONLY | O_BINARY);
@@ -143,7 +144,7 @@ int64_t pread_all(const std::string& file, uint8_t* dest, uint32_t n, int64_t of
     if (got < n)
         std::fprintf(stderr, "[MODS] short read: %s got=%lld want=%u off=%lld errno=%d\n", file.c_str(), (long long)got, n,
                      (long long)off, rerr);
-    static const bool trace = std::getenv("PSPRECOMP_PKG_TRACE") != nullptr;
+    static const bool trace = ENV_HOT("PSPRECOMP_PKG_TRACE") != nullptr;
     if (trace) {   // each served loose file once: path and size
         static std::mutex mtx;
         static std::set<std::string> seen;
@@ -275,7 +276,7 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             // dlc/<hash>.edat is a mod folder's build of a DLC file (dlc_mod.cpp serves it at its memory-stick path, and only to a player who has
             // that DLC): not a package path. As a NEW entry it only changed the package index and the mods fingerprint of the players who have the
             // mod installed (11 Dec). PSPRECOMP_DLC_OVERRIDE_OLD=1: indexed as before.
-            if (norm.compare(0, 4, "dlc/") == 0 && !std::getenv("PSPRECOMP_DLC_OVERRIDE_OLD")) continue;
+            if (norm.compare(0, 4, "dlc/") == 0 && !ENV_HOT("PSPRECOMP_DLC_OVERRIDE_OLD")) continue;
             crc = package_crc(norm);
         }
         if (st.st_size <= 0 || (uint64_t)st.st_size > kSizeMask) { note("[MODS] skip (size out of range): " + rel); continue; }

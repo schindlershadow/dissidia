@@ -1,4 +1,5 @@
 #include "hle/psp_audio_sink.h"
+#include "psp_env_hot.h"
 
 #include <SDL.h>
 
@@ -196,12 +197,12 @@ bool open_device() {
 }
 
 void init_sink() {
-    const char* en = std::getenv("PSPRECOMP_AUDIO");
+    const char* en = ENV_HOT("PSPRECOMP_AUDIO");
     if (en && std::strcmp(en, "0") == 0) { g_enabled = false; return; }
-    if (const char* v = std::getenv("PSPRECOMP_AUDIO_LAT_MS")) g_lat_ms = std::max(0, std::atoi(v));
-    if (const char* v = std::getenv("PSPRECOMP_AUDIO_DEV_SAMPLES")) g_dev_samples = std::max(128, std::atoi(v));
-    if (const char* v = std::getenv("PSPRECOMP_AUDIO_STATS")) g_stats = *v && *v != '0';
-    if (const char* dump = std::getenv("PSPRECOMP_AUDIO_DUMP")) {
+    if (const char* v = ENV_HOT("PSPRECOMP_AUDIO_LAT_MS")) g_lat_ms = std::max(0, std::atoi(v));
+    if (const char* v = ENV_HOT("PSPRECOMP_AUDIO_DEV_SAMPLES")) g_dev_samples = std::max(128, std::atoi(v));
+    if (const char* v = ENV_HOT("PSPRECOMP_AUDIO_STATS")) g_stats = *v && *v != '0';
+    if (const char* dump = ENV_HOT("PSPRECOMP_AUDIO_DUMP")) {
         if (*dump) g_dump = std::fopen(dump, "ab");
         if (!g_dump) std::fprintf(stderr, "[AUDIO] cannot open PSPRECOMP_AUDIO_DUMP=%s\n", dump);
     }
@@ -245,7 +246,7 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
     if (s.frames_queued() + static_cast<size_t>(frames) > MAX_BACKLOG_FRAMES) { s.overruns++; return; }
     size_t base = s.fifo.size();
     s.fifo.resize(base + static_cast<size_t>(frames) * 2);
-    static const bool chk = std::getenv("PSPRECOMP_AUDIOCHK") != nullptr;   // debug: one line per second per source: pushes, peak after volume, last volume (headless has no device)
+    static const bool chk = ENV_HOT("PSPRECOMP_AUDIOCHK") != nullptr;   // debug: one line per second per source: pushes, peak after volume, last volume (headless has no device)
     struct Chk { uint64_t pushes = 0; int peak = 0, vl = 0, vr = 0; };
     static Chk ck[PSP_AUDIO_SRC_COUNT]; static Clock::time_point ck_t{};
     if (chk) {

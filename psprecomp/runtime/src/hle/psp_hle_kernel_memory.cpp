@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_kernel.h"
 #include "psp_memory.h"
 #include "psp_scheduler.h"
@@ -344,7 +345,7 @@ static uint32_t g_heap3_pos = PSP_HI_RAM_BASE;
 uint32_t psp_kmem_bump_alloc_hi(uint32_t size, const char* name) {
     const uint32_t aligned = (size + 0xFFFu) & ~0xFFFu;   // page-aligned: the region is touched on demand
     static bool skip_done = false;   // debug: PSPRECOMP_HIRAM_START=<guest address> starts the region there (to test data placed high up)
-    if (!skip_done) { skip_done = true; if (const char* e = std::getenv("PSPRECOMP_HIRAM_START")) { const uint32_t a = static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~0xFFFu; if (a > g_heap3_pos && a < PSP_HI_RAM_END) g_heap3_pos = a; } }
+    if (!skip_done) { skip_done = true; if (const char* e = ENV_HOT("PSPRECOMP_HIRAM_START")) { const uint32_t a = static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) & ~0xFFFu; if (a > g_heap3_pos && a < PSP_HI_RAM_END) g_heap3_pos = a; } }
     if (size == 0 || g_heap3_pos + aligned > PSP_HI_RAM_END || g_heap3_pos + aligned < g_heap3_pos) return 0;
     const uint32_t addr = g_heap3_pos;
     g_heap3_pos += aligned;

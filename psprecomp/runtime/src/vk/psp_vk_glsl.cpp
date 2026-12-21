@@ -1,4 +1,5 @@
 #include <atomic>
+#include "psp_env_hot.h"
 #include "psp_vk_glsl.h"
 #ifndef PSPVK_NO_GLSLANG
 #include <glslang/Public/ShaderLang.h>
@@ -302,7 +303,7 @@ bool load_cached_spirv(Stage stage, uint64_t hash, std::vector<uint32_t>* spirv)
 
 bool shader_recording() {
     static const bool on = [] {
-        const char* e = std::getenv("PSPRECOMP_VK_RECORD");
+        const char* e = ENV_HOT("PSPRECOMP_VK_RECORD");
         if (e && e[0]) return e[0] != '0';
         return true;   // every platform records (PSPRECOMP_VK_RECORD=0 turns it off): each device contributes to the shipped pack list
     }();

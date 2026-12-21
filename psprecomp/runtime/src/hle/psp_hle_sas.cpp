@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 
@@ -104,7 +105,7 @@ std::mutex g_sas_mtx;
 
 bool trace_on() {
     if (!g_trace_init) {
-        const char* e = std::getenv("PSPRECOMP_SAS_TRACE");
+        const char* e = ENV_HOT("PSPRECOMP_SAS_TRACE");
         g_trace = (e != nullptr && e[0] == '1');
         g_trace_init = true;
     }

@@ -21,6 +21,7 @@
 // A write-watch (checkpoint hook of the dispatcher, only while the Labyrinth is up) diffs the hand cards' first 24 bytes and the state header at
 // every function entry and logs each change with the last function entries ("who wrote it": the writer is among the first ring entries).
 #include "psp_runtime.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 #include "hle/psp_hle.h"
@@ -379,7 +380,7 @@ void dissidia_laby_finish_note(const char* branch, uint32_t bs) {
 }
 
 void dissidia_labyrinth_log_install(uint8_t* rdram) {
-    const char* e = std::getenv("PSPRECOMP_LABY_LOG");
+    const char* e = ENV_HOT("PSPRECOMP_LABY_LOG");
     g_lvl = e ? std::atoi(e) : 1;
     if (g_lvl <= 0) return;
     g_ram = rdram;

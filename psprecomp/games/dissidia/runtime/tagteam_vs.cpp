@@ -5,6 +5,7 @@
 // get a gold ring on every member that starts on the stage. STAGE / JUDGMENT, the Round pill and the sides' band titles stay retail's.
 // PSPRECOMP_TAGTEAM_VSPAGE_OLD=1: the retail page unchanged.
 #include "menu_layer.h"
+#include "psp_env_hot.h"
 #include "psp_ge_draw.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "tagteam_vs.h"
@@ -98,7 +99,7 @@ void chips(const std::vector<VsCard>& rs, int t, float x0, float x1, float y, fl
         g_vl.band(cx0, y, cx1, y + h, [&](float xx, float yy) { const float e = std::min({xx - cx0, cx1 - xx, yy - y, y + h - yy}); const float v = (yy - y) / h; return e < 0.8f ? LayerColor{150, 156, 214, a} : LayerColor{(left ? 34.f : 80.f) + 22 * v, (left ? 38.f : 36.f) + 18 * v, (left ? 104.f : 84.f) + 26 * v, 0.95f * a}; });
         const std::string s = std::to_string(i + 1) + " " + fit_name(rs[i].ch);
         g_vl.text(s, true, std::min(5.6f, tw(s, 5.6f) > cw - 4.f ? 5.6f * (cw - 4.f) / tw(s, 5.6f) : 5.6f), cx0 + 2.f, y + (h >= 20.f ? h * 0.30f : h * 0.74f), LayerColor{240, 243, 255, a});
-        if (!std::getenv("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD") && h >= 20.f) {   // 7 Dec (user): the reserve shows its level and job too
+        if (!ENV_HOT("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD") && h >= 20.f) {   // 7 Dec (user): the reserve shows its level and job too
             const VsCard& rc = rs[i];
             if (rc.level) { const std::string lv = "Lv " + std::to_string(rc.level); g_vl.text(lv, true, 5.2f, cx0 + 2.f, y + h * 0.58f, LayerColor{225, 230, 255, a}); }
             job_tag(rc.job, cx0 + 2.f, y + h - 8.5f, cw - 4.f, 7.f, true, a);
@@ -135,7 +136,7 @@ void panel_ground(float a, float y1 = 154.f) {   // the framed panel, repainted
     });
 }
 void team_screen(const VsLineup& L, float a) {
-    if (!std::getenv("PSPRECOMP_TAGTEAM_VSTEAMPILL_OLD")) {   // 7 Dec: no rounds in the team modes either: retail's "Round 1" pill box carries the mode (the same cover as the Free-for-all page)
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_VSTEAMPILL_OLD")) {   // 7 Dec: no rounds in the team modes either: retail's "Round 1" pill box carries the mode (the same cover as the Free-for-all page)
         int nf = 1; for (int t = 0; t < 2; t++) { int k = 0; for (const VsCard& c : L.team[t]) if (c.role <= 1) k++; nf = std::max(nf, k); }
         const char* t = nf >= 3 ? "3v3 Tag Team" : nf == 2 ? "2v2 Tag Team" : "Tag Duel";
         g_vl.band(166.f, 55.f, 314.f, 79.f, [&](float x, float y) { const float e = std::min({x - 166.f, 314.f - x, y - 55.f, 79.f - y}); const float v = (y - 55.f) / 24.f; return LayerColor{34.f + 14.f * v, 32.f + 14.f * v, 84.f + 18.f * v, a * std::clamp(e / 14.f, 0.f, 1.f)}; });
@@ -147,7 +148,7 @@ void team_screen(const VsLineup& L, float a) {
         std::vector<VsCard> fld, res;
         for (const VsCard& c : L.team[t]) (c.role <= 1 ? fld : res).push_back(c);
         const float x0 = t == 0 ? xl0 : xr0, x1 = t == 0 ? xl1 : xr1;
-        const bool rlv = !std::getenv("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD"); const float ytop = 83.f, ybot = res.empty() ? 150.f : (rlv ? 124.f : 133.f);
+        const bool rlv = !ENV_HOT("PSPRECOMP_TAGTEAM_VSRESERVELV_OLD"); const float ytop = 83.f, ybot = res.empty() ? 150.f : (rlv ? 124.f : 133.f);
         const int nf = std::max(1, int(fld.size())); const float gap = 2.f, h = std::min(36.f, (ybot - ytop - gap * float(nf - 1)) / float(nf));
         const float y_start = ytop + (ybot - ytop - (h * float(nf) + gap * float(nf - 1))) / 2.f;
         for (int i = 0; i < int(fld.size()); i++) card_row(fld[size_t(i)], t, x0, x1, y_start + (h + gap) * float(i), h, a);
@@ -182,11 +183,11 @@ void ffa_screen(const VsLineup& L, float a) {
     // 6 Dec: the P number is the SEAT (host first, the others by MAC: the same as the players screen, the lobby and the result): the cards stand in seat order, CPUs after the humans
     std::vector<int> seatno(static_cast<size_t>(n), 0); { LobbyRow lr[16]; const int h = dissidia_tagteam_lobby_roster(lr); int cpu_n = 0;
         for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; int seat = -1;
-            if (!c.cpu && c.owner >= 0 && c.owner < h && !std::getenv("PSPRECOMP_TAGTEAM_VSOWNER_OLD")) seat = c.owner;   // 20 Dec: by the owner index (the same seat order), not the name
+            if (!c.cpu && c.owner >= 0 && c.owner < h && !ENV_HOT("PSPRECOMP_TAGTEAM_VSOWNER_OLD")) seat = c.owner;   // 20 Dec: by the owner index (the same seat order), not the name
             if (!c.cpu && seat < 0) for (int k = 0; k < h && seat < 0; k++) if (c.who == "You" ? lr[k].local : c.who == lr[k].name) seat = k;
             if (!c.cpu && seat < 0) for (int k = 0; k < h && seat < 0; k++) for (int b = 0; b < 5; b++) if (((lr[k].own_mask >> b) & 1) && lr[k].regs[b] == c.ch) { seat = k; break; }   // (the name did not match: his character)
-            seatno[size_t(i)] = seat >= 0 ? seat : (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD") ? 100 + (cpu_n++) : i); }
-        if (h > 0 && !std::getenv("PSPRECOMP_TAGTEAM_FFASEAT_OLD")) { std::vector<int> o2 = ord; std::stable_sort(o2.begin(), o2.end(), [&](int a, int b) { return seatno[size_t(a)] < seatno[size_t(b)]; }); ord = o2; std::vector<int> rk(static_cast<size_t>(n), 0); for (int k = 0; k < n; k++) rk[size_t(ord[size_t(k)])] = k; seatno = rk; } else for (int i = 0; i < n; i++) seatno[size_t(i)] = i; }
+            seatno[size_t(i)] = seat >= 0 ? seat : (h > 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFASEAT_OLD") ? 100 + (cpu_n++) : i); }
+        if (h > 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFASEAT_OLD")) { std::vector<int> o2 = ord; std::stable_sort(o2.begin(), o2.end(), [&](int a, int b) { return seatno[size_t(a)] < seatno[size_t(b)]; }); ord = o2; std::vector<int> rk(static_cast<size_t>(n), 0); for (int k = 0; k < n; k++) rk[size_t(ord[size_t(k)])] = k; seatno = rk; } else for (int i = 0; i < n; i++) seatno[size_t(i)] = i; }
     if (teamed) std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return tm[size_t(a)] < tm[size_t(b)]; });
     float gap = 6.f; int groups = 1; if (teamed) for (int k = 1; k < n; k++) if (tm[size_t(ord[size_t(k)])] != tm[size_t(ord[size_t(k - 1)])]) groups++;
     const float big = teamed ? 9.f : 0.f;   // an extra gap between two teams
@@ -195,14 +196,14 @@ void ffa_screen(const VsLineup& L, float a) {
     std::vector<const VsCard*> res; for (int t = 0; t < 2; t++) for (const VsCard& c : L.team[t]) if (c.role == 2) res.push_back(&c);
     // 17 Dec (user, Team 1 vs 1: "the before battle summery ... only showed 2 fighters from each team"): only the first reserve card of the player was shown; with FIGHTERS 3-5
     // every one is (side by side under TAG). PSPRECOMP_TAGTEAM_VSALLRES_OLD=1: old (the first only).
-    static const bool allres_old = std::getenv("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
+    static const bool allres_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSALLRES_OLD") != nullptr;
     std::vector<char> used(res.size(), 0); std::vector<const VsCard*> tag(size_t(n), nullptr); std::vector<std::vector<const VsCard*>> more(static_cast<size_t>(n));
     // 18 Dec (user, FFA: "why does P3 have 2 tag-ins"): a player whose main is a party member row (not the slot fighter) has that main among the reserve cards too: it is
     // skipped once. PSPRECOMP_TAGTEAM_VSMAINRES_OLD=1: old (shown again under TAG).
-    static const bool mainres_old = std::getenv("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
+    static const bool mainres_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSMAINRES_OLD") != nullptr;
     // 20 Dec (user: "if 2 ppl have the same save owner ID might be the same"): a reserve goes to the player by the owner index (seat order, MAC), the name only when
     // unknown: two players may share a name. PSPRECOMP_TAGTEAM_VSOWNER_OLD=1: by the name (old).
-    static const bool owner_old = std::getenv("PSPRECOMP_TAGTEAM_VSOWNER_OLD") != nullptr;
+    static const bool owner_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSOWNER_OLD") != nullptr;
     for (int i = 0; i < n; i++) { const VsCard& c = L.ffa_list[size_t(i)]; if (c.cpu) continue; bool skipped = false; for (size_t k = 0; k < res.size(); k++) if (!used[k] && !res[k]->cpu && (!owner_old && c.owner >= 0 && res[k]->owner >= 0 ? res[k]->owner == c.owner : res[k]->who == c.who)) { if (!mainres_old && res[k]->ch == c.ch && !skipped) { skipped = true; used[k] = 1; continue; } used[k] = 1; if (!tag[size_t(i)]) tag[size_t(i)] = res[k]; else more[size_t(i)].push_back(res[k]); if (allres_old) break; } }
     { std::string sh; for (int i = 0; i < n; i++) sh += " " + std::to_string(L.ffa_list[size_t(i)].ch) + "+" + std::to_string((tag[size_t(i)] ? 1 : 0) + int(more[size_t(i)].size()));
       static std::string last; if (sh != last) { last = sh; std::fprintf(stderr, "[TTVS] ffa cards (main+reserves shown):%s\n", sh.c_str()); } }
@@ -269,10 +270,10 @@ void ffa_screen(const VsLineup& L, float a) {
 }  // namespace
 
 void dissidia_tagteam_vs_draw() {
-    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_VSPAGE_OLD") != nullptr; if (off) return;
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_VSPAGE_OLD") != nullptr; if (off) return;
     VsLineup L; if (!dissidia_tagteam_vs_lineup(&L)) return;
     const double t = now_s(); if (g_last < 0 || t - g_last > 0.4) g_t0 = t; g_last = t;
-    const float a = (L.ffa && !L.ffa_list.empty() && !std::getenv("PSPRECOMP_TAGTEAM_VSFFA_OLD")) ? 1.f : float(std::clamp((t - g_t0 - 0.45) / 0.35, 0.0, 1.0));   // retail's bands slide in first (team modes); the Free-for-all page is ours from the first frame (6 Dec: no retail frames)
+    const float a = (L.ffa && !L.ffa_list.empty() && !ENV_HOT("PSPRECOMP_TAGTEAM_VSFFA_OLD")) ? 1.f : float(std::clamp((t - g_t0 - 0.45) / 0.35, 0.0, 1.0));   // retail's bands slide in first (team modes); the Free-for-all page is ours from the first frame (6 Dec: no retail frames)
     if (a <= 0.f) return;
     g_vl.begin(std::max(2, psp_sddialog::output_scale()));
     if (L.ffa && !L.ffa_list.empty()) ffa_screen(L, a); else team_screen(L, a);

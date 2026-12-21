@@ -1,5 +1,6 @@
 // Automatic save backups: see psp_savebackup.h.
 #include "psp_savebackup.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <chrono>
@@ -195,7 +196,7 @@ static bool read_backup(const fs::directory_entry& it, Backup* out);
 // Now: the folder names say whether a daily backup exists today, and only the newest folders are read, until one holds every save
 // (that is the one the old loop compared with). PSPRECOMP_DAILY_OLD=1: the old full read.
 bool daily(const std::string& saves_root, const std::string& backup_root) {
-    static const bool old = [] { const char* e = std::getenv("PSPRECOMP_DAILY_OLD"); return e && *e && *e != '0'; }();
+    static const bool old = [] { const char* e = ENV_HOT("PSPRECOMP_DAILY_OLD"); return e && *e && *e != '0'; }();
     const std::vector<psp_savemgr::SaveInfo> saves = psp_savemgr::scan(saves_root);
     if (saves.empty()) return false;
     const std::tm today = local_tm(std::time(nullptr));
@@ -269,7 +270,7 @@ long long dir_mtime_ns(const fs::path& p) {
     return (long long)st.st_mtim.tv_sec * 1000000000LL + st.st_mtim.tv_nsec;
 #endif
 }
-bool list_uncached() { static const bool v = [] { const char* e = std::getenv("PSPRECOMP_SAVES_SYNC_OLD"); return e && *e && *e != '0'; }(); return v; }
+bool list_uncached() { static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_SAVES_SYNC_OLD"); return e && *e && *e != '0'; }(); return v; }
 }  // namespace
 
 static bool read_backup(const fs::directory_entry& it, Backup* out);

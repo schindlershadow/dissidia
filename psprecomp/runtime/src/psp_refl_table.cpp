@@ -1,5 +1,6 @@
 // Reflectivity per texture, see include/psp_refl_table.h.
 #include "psp_refl_table.h"
+#include "psp_env_hot.h"
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -85,7 +86,7 @@ long long g_file_mtime = -1;
 std::chrono::steady_clock::time_point g_next_check{};
 
 const char* file_path() {
-    const char* e = std::getenv("PSPRECOMP_REFLECTIVITY");
+    const char* e = ENV_HOT("PSPRECOMP_REFLECTIVITY");
     return e && e[0] ? e : "reflectivity.txt";
 }
 

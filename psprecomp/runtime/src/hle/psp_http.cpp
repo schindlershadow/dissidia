@@ -1,5 +1,6 @@
 // Blocking HTTP/1.1 client with TLS (mbedTLS): see psp_http.h.
 #include "psp_http.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -150,7 +151,7 @@ struct TrustStore {
         psa_crypto_init();
         // positive return = some certificates were skipped (unsupported algorithm, expired entry): the rest are usable
         ok = mbedtls_x509_crt_parse(&crt, psp_cacert_pem, size_t(psp_cacert_pem_len)) >= 0;
-        if (const char* extra = std::getenv("PSPRECOMP_CA_FILE")) {
+        if (const char* extra = ENV_HOT("PSPRECOMP_CA_FILE")) {
             std::ifstream f(extra, std::ios::binary);
             std::string pem((std::istreambuf_iterator<char>(f)), {});
             if (!pem.empty()) {

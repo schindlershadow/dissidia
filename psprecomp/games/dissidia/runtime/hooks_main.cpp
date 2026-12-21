@@ -1,6 +1,7 @@
 void dissidia_cheats_register();   // cheats.cpp: System > Cheats
 void dissidia_credits_register();  // credits.cpp: System > Credits
 #include "psp_screenfx.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <string>
 std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
@@ -172,7 +173,7 @@ FuncPtr dissidia_overlay_resolver(uint32_t vaddr) {
 // timer (+48) runs out, so Nexus Ultimus never started and the battlefield stayed for good. Same code here, battle
 // overlay only (the address belongs to another function in the menu / extra overlays). PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
 static void dissidia_feral_field_burster(uint8_t* rdram, recomp_context* ctx) {
-    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
     uint32_t id; std::memcpy(&id, rdram + psp_off(OVL_BASE), 4);
     if (old || id != 1) { if (FuncPtr f = dissidia_overlay_resolver(0x08A50154u)) f(rdram, ctx); return; }
     ctx->r[4] = static_cast<int32_t>(psp_mem_read<uint32_t>(rdram, 0x08A50568u));
@@ -245,7 +246,7 @@ FuncPtr g_tc_orig[kMaxTraceCalls];
 int g_tc_count[kMaxTraceCalls];
 template <int I>
 void dissidia_trace_call(uint8_t* rdram, recomp_context* ctx) {
-    static const bool vram_only = std::getenv("PSPRECOMP_TRACE_CALLS_VRAM") != nullptr;
+    static const bool vram_only = ENV_HOT("PSPRECOMP_TRACE_CALLS_VRAM") != nullptr;
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]) & 0x0FFFFFFFu;
     const bool in_vram = a0 >= 0x04000000u && a0 < 0x04800000u;
     if ((!vram_only || in_vram) && g_tc_count[I]++ < 400) {
@@ -325,7 +326,7 @@ void dissidia_atan_trace(uint8_t* rdram, recomp_context* ctx) {
     g_orig_atan(rdram, ctx);
     float r = ctx->f[0];
     bool bad = !std::isfinite(r);
-    static const int atan_max = std::atoi(std::getenv("PSPRECOMP_TRACE_ATAN") ? std::getenv("PSPRECOMP_TRACE_ATAN") : "20") > 1 ? std::atoi(std::getenv("PSPRECOMP_TRACE_ATAN")) : 20;
+    static const int atan_max = std::atoi(ENV_HOT("PSPRECOMP_TRACE_ATAN") ? ENV_HOT("PSPRECOMP_TRACE_ATAN") : "20") > 1 ? std::atoi(ENV_HOT("PSPRECOMP_TRACE_ATAN")) : 20;
     if ((g_atan_log < atan_max) || (bad && g_atan_bad < 30)) { g_atan_log++; if (bad) g_atan_bad++;
         std::fprintf(stderr, "[ATAN] f12=%g f13=%g -> f0=%g%s ra=%08X\n", a, b, r, bad ? " BAD" : "", (unsigned)ctx->r[31]); }
 }
@@ -356,7 +357,7 @@ static int dissidia_stage_id() {
 // sets their loop count), so the music ended mid-fight (desktop log 21 Nov). During a running battle a long (>= 60 s: no jingles, results, events) streamed track with loop info
 // loops. PSPRECOMP_BGM_LOOP=0: off.
 static bool bgm_loop_policy(int endSample, int) {
-    static const bool off = std::getenv("PSPRECOMP_BGM_LOOP") && std::atoi(std::getenv("PSPRECOMP_BGM_LOOP")) == 0;
+    static const bool off = ENV_HOT("PSPRECOMP_BGM_LOOP") && std::atoi(ENV_HOT("PSPRECOMP_BGM_LOOP")) == 0;
     return !off && dissidia_battle_age() > 0.f && endSample >= 60 * 44100;
 }
 void dissidia_register_hooks(uint8_t* rdram) {
@@ -397,16 +398,16 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_wpnp_install();     // battle.bin wpnp table bigger than its retail buffer (roster.cpp)
     dissidia_acoslog_install();  // PSPRECOMP_TT_ACOSLOG=1 diagnostic (ttprof.cpp)
     if (!dissidia_retail_gate()) dissidia_net_packs_install();   // verified packs from online players (net_packs.cpp)
-    if (std::getenv("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }
-    if (std::getenv("PSPRECOMP_TRACE_BONE")) { g_orig_bone = psp_dispatch_probe_lookup(0x089B2974u); if (g_orig_bone) psp_dispatch_register(0x089B2974u, dissidia_bone_trace); }
-    if (std::getenv("PSPRECOMP_TRACE_POOL")) {
+    if (ENV_HOT("PSPRECOMP_TRACE_ATAN")) { g_orig_atan = psp_dispatch_probe_lookup(0x089A457Cu); if (g_orig_atan) psp_dispatch_register(0x089A457Cu, dissidia_atan_trace); }
+    if (ENV_HOT("PSPRECOMP_TRACE_BONE")) { g_orig_bone = psp_dispatch_probe_lookup(0x089B2974u); if (g_orig_bone) psp_dispatch_register(0x089B2974u, dissidia_bone_trace); }
+    if (ENV_HOT("PSPRECOMP_TRACE_POOL")) {
         g_orig_pool_size = psp_dispatch_probe_lookup(0x089AB938u); g_orig_pool_alloc = psp_dispatch_probe_lookup(0x089ABA0Cu); g_orig_pool_build = psp_dispatch_probe_lookup(0x089ABD28u);
         if (g_orig_pool_size) psp_dispatch_register(0x089AB938u, dissidia_pool_size);
         if (g_orig_pool_alloc) psp_dispatch_register(0x089ABA0Cu, dissidia_pool_alloc);
         if (g_orig_pool_build) psp_dispatch_register(0x089ABD28u, dissidia_pool_build);
     }
     g_rdram = rdram;
-    if (const char* e = std::getenv("PSPRECOMP_TRACE_CALLS")) {
+    if (const char* e = ENV_HOT("PSPRECOMP_TRACE_CALLS")) {
         int n = 0;
         const char* p = e;
         while (*p && n < kMaxTraceCalls) {
@@ -420,9 +421,9 @@ void dissidia_register_hooks(uint8_t* rdram) {
             if (*end != ',') break;
         }
     }
-    if (const char* e = std::getenv("PSPRECOMP_TRACE_DRAWARRAY")) {
+    if (const char* e = ENV_HOT("PSPRECOMP_TRACE_DRAWARRAY")) {
         g_drawarray_left = std::atoi(e);
-        if (const char* k = std::getenv("PSPRECOMP_TRACE_DRAWARRAY_SKIP")) g_drawarray_skip = std::atoi(k);
+        if (const char* k = ENV_HOT("PSPRECOMP_TRACE_DRAWARRAY_SKIP")) g_drawarray_skip = std::atoi(k);
         g_orig_drawarray = psp_dispatch_probe_lookup(0x089A0520u);
         if (g_orig_drawarray) psp_dispatch_register(0x089A0520u, dissidia_drawarray_trace);
     }

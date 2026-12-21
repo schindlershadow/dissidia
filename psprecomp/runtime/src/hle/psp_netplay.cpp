@@ -1,5 +1,6 @@
 // runtime/src/hle/psp_netplay.cpp - netplay helpers on top of the ad-hoc emulation (issue #66). See include/psp_netplay.h.
 #include "psp_netplay.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_ge_draw.h"
 #include "psp_report.h"
@@ -28,7 +29,7 @@ std::atomic<bool> g_rb_owns{false};
 bool g_rb_seen = false;   // some frame of this match was repaired by rollback
 std::atomic<uint64_t> g_frame{0};
 std::atomic<bool> g_battle{false};
-const bool g_trace = [] { const char* e = std::getenv("PSPRECOMP_NET_TRACE"); return e && e[0] && e[0] != '0'; }();
+const bool g_trace = [] { const char* e = ENV_HOT("PSPRECOMP_NET_TRACE"); return e && e[0] && e[0] != '0'; }();
 
 std::atomic<int> g_delay{-1};        // the setting: -1 not read from the environment yet, 0 Auto, 1..8 fixed
 std::atomic<int> g_auto_delay{PSP_NETPLAY_DEFAULT_DELAY};   // what Auto chose at the last battle start
@@ -108,12 +109,12 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
     // A fight that stays out of sync is not the same fight on every machine (the player may not be able to move on one of them, see
     // docs/multiplayer.md "Persistent desync"): the first toast lasts 6 s only, so say it again every ~5 s of mismatching with what to do.
     // PSPRECOMP_DESYNC_TOAST_OLD=1: only the first three reports, as before.
-    static const bool old_toast = std::getenv("PSPRECOMP_DESYNC_TOAST_OLD") != nullptr;
+    static const bool old_toast = ENV_HOT("PSPRECOMP_DESYNC_TOAST_OLD") != nullptr;
     if (!old_toast && g_mismatched >= 150 && (g_mismatched % 150) == 0 && (!g_rb_owns.load() || g_mismatched >= 900)) {
         std::fprintf(stderr, "[NETSYNC] still out of sync with %s after %llu mismatched frames: the fight differs on the machines (other build, other mods, other save data): leave the match from the pause menu\n",
                      mac_str(peer).c_str(), (unsigned long long)g_mismatched);
         // 27 Nov (user): name the player this machine differs from when known.
-        const std::string who = std::getenv("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
+        const std::string who = ENV_HOT("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
         const std::string txt = "Out of sync with " + (who.empty() ? std::string("another player") : who) + ": this fight has desynced (wrong ver or mods?)";
         ge_draw_toast(txt.c_str(), 5000, 40);
     }
@@ -139,7 +140,7 @@ void compare(const Mac& peer, uint32_t frame, const Values& mine, const Values& 
                      mac_str(peer).c_str(), differ, n, field_name(first), mine[first], theirs[first]);
         for (size_t i = 0; i < n; i++)
             if (mine[i] != theirs[i]) std::fprintf(stderr, "[NETSYNC]   %-24s local %08X remote %08X\n", field_name((int)i), mine[i], theirs[i]);
-        { const std::string who = std::getenv("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
+        { const std::string who = ENV_HOT("PSPRECOMP_DESYNC_NAME_OLD") ? std::string() : psp_adhoc_peer_nick(peer.data());
           if (who.empty()) std::snprintf(msg, sizeof msg, "Desync frame %u (%s)", frame, field_name(first));
           else std::snprintf(msg, sizeof msg, "Desync with %s frame %u (%s)", who.c_str(), frame, field_name(first)); }
     } else {
@@ -206,7 +207,7 @@ bool psp_netplay_take_mismatch(PspNetMismatch* out) {
 }
 bool psp_netplay_auto_report() {
     int a = g_auto.load(std::memory_order_relaxed);
-    if (a < 0) { const char* e = std::getenv("PSPRECOMP_AUTO_DESYNC"); a = (e && e[0] == '0') ? 0 : 1; g_auto.store(a, std::memory_order_relaxed); }
+    if (a < 0) { const char* e = ENV_HOT("PSPRECOMP_AUTO_DESYNC"); a = (e && e[0] == '0') ? 0 : 1; g_auto.store(a, std::memory_order_relaxed); }
     return a != 0;
 }
 void psp_netplay_set_auto_report(bool on) { g_auto.store(on ? 1 : 0, std::memory_order_relaxed); }
@@ -217,8 +218,8 @@ uint64_t psp_netplay_frame() { return g_frame.load(std::memory_order_relaxed); }
 int psp_netplay_delay_setting() {
     int d = g_delay.load(std::memory_order_relaxed);
     if (d < 0) {
-        const char* e = std::getenv("PSPRECOMP_NET_DELAY");
-        if (!e || !*e) e = std::getenv("PSPRECOMP_NET_INPUT_DELAY");   // the old name
+        const char* e = ENV_HOT("PSPRECOMP_NET_DELAY");
+        if (!e || !*e) e = ENV_HOT("PSPRECOMP_NET_INPUT_DELAY");   // the old name
         d = (!e || !*e || !std::strcmp(e, "auto")) ? PSP_NETPLAY_AUTO_DELAY : std::clamp(std::atoi(e), PSP_NETPLAY_AUTO_DELAY, PSP_NETPLAY_MAX_DELAY);
         g_delay.store(d, std::memory_order_relaxed);
     }
@@ -258,7 +259,7 @@ int psp_netplay_pick_delay() {
 bool psp_netplay_sync_check() {
     int c = g_check.load(std::memory_order_relaxed);
     if (c < 0) {
-        const char* e = std::getenv("PSPRECOMP_NET_SYNCCHECK");
+        const char* e = ENV_HOT("PSPRECOMP_NET_SYNCCHECK");
         c = (e && e[0] == '0') ? 0 : 1;
         g_check.store(c, std::memory_order_relaxed);
     }

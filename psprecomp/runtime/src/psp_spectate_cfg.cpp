@@ -1,4 +1,5 @@
 #include "psp_spectate_cfg.h"
+#include "psp_env_hot.h"
 #include "hle/psp_http.h"
 #include "psp_discord.h"
 
@@ -25,8 +26,8 @@ void init_locked() {
     g_init = true;
     g_server = kDefaultServer;
     env_flag("PSPRECOMP_SPECTATE", &g_on);
-    if (const char* n = std::getenv("PSPRECOMP_SPECTATE_NAME")) { if (n[0] == 's' || n[0] == 'S') g_name = 1; else if (n[0] == 'd' || n[0] == 'D') g_name = 0; }
-    if (const char* s = std::getenv("PSPRECOMP_SPECTATE_SERVER")) g_server = s;
+    if (const char* n = ENV_HOT("PSPRECOMP_SPECTATE_NAME")) { if (n[0] == 's' || n[0] == 'S') g_name = 1; else if (n[0] == 'd' || n[0] == 'D') g_name = 0; }
+    if (const char* s = ENV_HOT("PSPRECOMP_SPECTATE_SERVER")) g_server = s;
 }
 }  // namespace
 bool enabled() { std::lock_guard<std::mutex> l(g_mu); init_locked(); return g_on; }
@@ -35,8 +36,8 @@ int name_mode() { std::lock_guard<std::mutex> l(g_mu); init_locked(); return g_n
 void set_name_mode(int m) { std::lock_guard<std::mutex> l(g_mu); init_locked(); g_name = m ? 1 : 0; }
 std::string server() {
     std::lock_guard<std::mutex> l(g_mu); init_locked();
-    const bool explicit_env = std::getenv("PSPRECOMP_SPECTATE_SERVER") && *std::getenv("PSPRECOMP_SPECTATE_SERVER");
-    if (!explicit_env && std::getenv("PSPRECOMP_NO_SAVE")) return "";   // tests never send unless the server is named in the environment
+    const bool explicit_env = ENV_HOT("PSPRECOMP_SPECTATE_SERVER") && *ENV_HOT("PSPRECOMP_SPECTATE_SERVER");
+    if (!explicit_env && ENV_HOT("PSPRECOMP_NO_SAVE")) return "";   // tests never send unless the server is named in the environment
     return g_server;
 }
 void set_server(const std::string& s) { std::lock_guard<std::mutex> l(g_mu); init_locked(); g_server = s; }
@@ -53,7 +54,7 @@ bool from_hex(const std::string& h, uint8_t* out, size_t n) { if (h.size() != 2 
 }  // namespace
 static std::string discord_id_for_identity() {   // the connected Discord user id (digits only), or the test mock
     std::string id = psp_discord::user_id();
-    if (id.empty()) if (const char* e = std::getenv("PSPRECOMP_SPECTATE_DISCORD_ID")) id = e;
+    if (id.empty()) if (const char* e = ENV_HOT("PSPRECOMP_SPECTATE_DISCORD_ID")) id = e;
     std::string d; for (char c : id) if (c >= '0' && c <= '9') d += c;
     return d;
 }
@@ -65,8 +66,8 @@ bool release_build() {   // only an official release (built with -DPSPRECOMP_REL
 }
 bool debug_mode() {   // a non-release build is ALWAYS debug (the env flag cannot make it publish for real); a release build: explicit flag wins (=0 opts out), unset: any PSPRECOMP_NO_SAVE (automated test) run counts as debug too
     if (!release_build()) return true;
-    const char* e = std::getenv("PSPRECOMP_SPECTATE_DEBUG");
-    if (!e || !*e) { const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); return ns && ns[0] && ns[0] != '0'; }
+    const char* e = ENV_HOT("PSPRECOMP_SPECTATE_DEBUG");
+    if (!e || !*e) { const char* ns = ENV_HOT("PSPRECOMP_NO_SAVE"); return ns && ns[0] && ns[0] != '0'; }
     return !(e[0] == '0' || e[0] == 'n' || e[0] == 'N' || e[0] == 'f' || e[0] == 'F');
 }
 std::string key_path() {
@@ -197,10 +198,10 @@ std::string new_uuid() {
 }
 std::filesystem::path sidecar_dir() {   // the main save folder: <disc>GameData00 (smallest name when several discs); empty path = none
     namespace fs = std::filesystem; std::error_code ec;
-    if (const char* e = std::getenv("PSPRECOMP_SPECTATE_SIDECAR_DIR"); e && *e) return fs::path(e);
+    if (const char* e = ENV_HOT("PSPRECOMP_SPECTATE_SIDECAR_DIR"); e && *e) return fs::path(e);
     std::string root; { std::lock_guard<std::mutex> l(g_mu); root = g_saves_root; }
     if (root.empty()) return {};
-    if (const char* ns = std::getenv("PSPRECOMP_NO_SAVE"); ns && ns[0] && ns[0] != '0') return {};
+    if (const char* ns = ENV_HOT("PSPRECOMP_NO_SAVE"); ns && ns[0] && ns[0] != '0') return {};
     fs::path best;
     for (fs::directory_iterator it(fs::u8path(root), ec), end; !ec && it != end; it.increment(ec)) {
         const std::string n = it->path().filename().string();
@@ -287,10 +288,10 @@ int jint(const std::string& j, const char* key) { const std::string v = json_str
 void rank_init_locked() {
     if (g_rank_mode >= 0) return;
     g_rank_mode = 0;
-    if (const char* e = std::getenv("PSPRECOMP_SPECTATE_RANK")) { if (e[0] == 'a' || e[0] == 'A') g_rank_mode = 1; else if (e[0] == 'o' || e[0] == 'O') g_rank_mode = 2; }
+    if (const char* e = ENV_HOT("PSPRECOMP_SPECTATE_RANK")) { if (e[0] == 'a' || e[0] == 'A') g_rank_mode = 1; else if (e[0] == 'o' || e[0] == 'O') g_rank_mode = 2; }
 }
 bool rank_fake(RankInfo* o) {   // PSPRECOMP_TEST_RANK=kind:old:new
-    const char* e = std::getenv("PSPRECOMP_TEST_RANK"); if (!e || !*e) return false;
+    const char* e = ENV_HOT("PSPRECOMP_TEST_RANK"); if (!e || !*e) return false;
     char kind[16] = {}; int a = 0, b = 0; if (std::sscanf(e, "%15[a-z0-9]:%d:%d", kind, &a, &b) != 3) return false;
     RankInfo r; r.ok = true; r.has_event = true; r.notify = true; r.seq = 1; r.rank = b; r.total = 40; r.old_rank = a; r.new_rank = b;
     const std::string k = kind;
@@ -307,7 +308,7 @@ bool rank_push_mode(const std::string& base, const Key& k, int mode) {
 void set_rank_mode(int m) {
     { std::lock_guard<std::mutex> l(g_mu); rank_init_locked(); g_rank_mode = std::max(0, std::min(2, m)); }
     const std::string base = http_base(); const Key k = key();
-    if (base.empty() || !k.have || !k.registered || std::getenv("PSPRECOMP_NO_SAVE")) return;
+    if (base.empty() || !k.have || !k.registered || ENV_HOT("PSPRECOMP_NO_SAVE")) return;
     std::thread([base, k, m] { rank_push_mode(base, k, std::max(0, std::min(2, m))); }).detach();
 }
 bool rank_poll(const std::string& base, const Key& k, RankInfo* out, std::string* err) {
@@ -337,7 +338,7 @@ void rank_poll_async() {
         RankInfo r; const bool ok = rank_poll(base, k, &r);
         if (ok) {   // the server keeps the setting; this install's choice wins when they differ (set offline, or a reinstall)
             const int srv = r.notify_off ? 2 : r.notify_all ? 1 : 0;
-            if (srv != mode && !std::getenv("PSPRECOMP_NO_SAVE")) { if (rank_push_mode(base, k, mode)) { r.notify_off = mode == 2; r.notify_all = mode == 1; } }
+            if (srv != mode && !ENV_HOT("PSPRECOMP_NO_SAVE")) { if (rank_push_mode(base, k, mode)) { r.notify_off = mode == 2; r.notify_all = mode == 1; } }
         }
         std::lock_guard<std::mutex> l(g_mu); g_rank_busy = false;
         if (ok && r.has_event) { g_rank_ready = r; g_rank_has = true; }
@@ -345,7 +346,7 @@ void rank_poll_async() {
 }
 bool rank_take(RankInfo* out) { std::lock_guard<std::mutex> l(g_mu); if (!g_rank_has) return false; *out = g_rank_ready; g_rank_has = false; return true; }
 void rank_ack_async(int seq) {
-    const std::string base = http_base(); const Key k = key(); if (base.empty() || !k.have || seq <= 0 || std::getenv("PSPRECOMP_TEST_RANK")) return;
+    const std::string base = http_base(); const Key k = key(); if (base.empty() || !k.have || seq <= 0 || ENV_HOT("PSPRECOMP_TEST_RANK")) return;
     std::thread([base, k, seq] { rank_ack(base, k, seq); }).detach();
 }
 void rank_hint_set() { std::lock_guard<std::mutex> l(g_mu); g_rank_hint = true; }

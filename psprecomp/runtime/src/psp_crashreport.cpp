@@ -1,5 +1,6 @@
 // psp_crashreport.cpp - see psp_crashreport.h
 #include "psp_crashreport.h"
+#include "psp_env_hot.h"
 
 #include <SDL.h>
 #include <atomic>
@@ -278,9 +279,9 @@ void install_crash_handler() {
 #endif
 
 bool test_run() {
-    const char* e = std::getenv("PSPRECOMP_CRASHPOPUP");
+    const char* e = ENV_HOT("PSPRECOMP_CRASHPOPUP");
     if (e && e[0]) return e[0] == '0';
-    const char* ns = std::getenv("PSPRECOMP_NO_SAVE");
+    const char* ns = ENV_HOT("PSPRECOMP_NO_SAVE");
     return ns && ns[0] && ns[0] != '0';   // the fast start / test harness: killed runs are normal there
 }
 
@@ -355,12 +356,12 @@ void begin() {
         g_tracking = true;
         write_marker();
         std::atexit(mark_clean_exit);
-        g_bt = std::getenv("PSPRECOMP_CRASHBT_OLD") == nullptr;
-        g_chain_guard = std::getenv("PSPRECOMP_CRASHCHAIN_OLD") == nullptr;
+        g_bt = ENV_HOT("PSPRECOMP_CRASHBT_OLD") == nullptr;
+        g_chain_guard = ENV_HOT("PSPRECOMP_CRASHCHAIN_OLD") == nullptr;
         install_crash_handler();
-        if (std::getenv("PSPRECOMP_TEST_CRASH_TWICE")) install_crash_handler();   // test switch: the second start in one process
+        if (ENV_HOT("PSPRECOMP_TEST_CRASH_TWICE")) install_crash_handler();   // test switch: the second start in one process
         // test switch: PSPRECOMP_TEST_CRASH=<seconds> makes this run segfault after that many seconds (=abort: SIGABRT)
-        if (const char* tc = std::getenv("PSPRECOMP_TEST_CRASH"); tc && std::atoi(tc) > 0) {
+        if (const char* tc = ENV_HOT("PSPRECOMP_TEST_CRASH"); tc && std::atoi(tc) > 0) {
             const int sec = std::atoi(tc);
             const bool ab = std::strstr(tc, "abort") != nullptr;
             std::thread([sec, ab] {

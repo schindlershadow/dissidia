@@ -7,6 +7,7 @@
 // group member (chunks with a CRC, resent until each acknowledges it), and at retail's mode-5 start (FUN_08AB74FC) each machine compares the blocks
 // it received with what retail's transfer put in its table ([OWNREC] lines). Same bytes = our channel can replace the PTP record exchange.
 #include "psp_runtime.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 #include "gw.h"
@@ -131,10 +132,10 @@ Xchg g_x;
 // 20 Dec (user: 3-player Group Battle stuck at "preparing for online battle"): a finished exchange of the last match (another group) said "done" to the next
 // match's first state 8 on the two guests, so they skipped retail's exchange and the setup screen and waited at our barrier for a host that ran retail's.
 // An exchange belongs to the group it ran in. PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD=1: it stays until the next exchange starts.
-bool stale_x() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD") != nullptr; return !old && g_x.on && g_x.key != psp_adhoc_group_key(); }
+bool stale_x() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_GROUP_OLD") != nullptr; return !old && g_x.on && g_x.key != psp_adhoc_group_key(); }
 int8_t owner_of(int p, int r) { const uint32_t t = r32(kOwnerTablePtr); return okp(t) ? static_cast<int8_t>(g_ram[psp_off((t + static_cast<uint32_t>(p * 5 + r)))]) : -1; }
 // 16 Dec (reg232 mp_room_overflow): an overflow member is room member 10+k (his rows carry that id), not the member his game mirrors. PSPRECOMP_TAGTEAM_OVFROW_OLD=1: the game's byte.
-int own_id() { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
+int own_id() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OVFROW_OLD") != nullptr;
     if (!old && dissidia_tagteam_overflow_member()) { const int k = overflow_index(); if (k >= 0) return 10 + k; }
     return static_cast<int8_t>(g_ram[psp_off(kOwnIdAddr)]); }
 uint8_t* table() { const uint32_t t = r32(kPartyTablePtr); return okp(t) ? g_ram + psp_off(t) : nullptr; }
@@ -189,7 +190,7 @@ static void owner_call(uint8_t* rd, recomp_context* ctx, uint32_t root, uint32_t
 static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
     g_ram = rd;
     if (!g_x.on || g_x.root != root || stale_x()) {   // the first frame of a new exchange
-        static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr;
+        static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr;
         if (old || !dissidia_tagteam_ffao_on() || !table()) return false;
         g_x = Xchg{}; g_x.on = true; g_x.root = root; g_x.key = psp_adhoc_group_key();
         const int me = own_id(); int mine = 0, want = 0;
@@ -246,7 +247,7 @@ struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set
 Barrier g_b;
 int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 }
-static bool barrier_own(uint32_t root) { static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root && !stale_x(); }
+static bool barrier_own(uint32_t root) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root && !stale_x(); }
 static void barrier_packets() {
     uint8_t src[6], buf[16]; int n;
     while ((n = psp_adhoc_side_recv(CH_OWNBAR, src, buf, sizeof buf)) >= 0) {
@@ -273,7 +274,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
         static bool done = false;
         if (!done) { done = true; psp_dispatch_register(0x089072DCu, [](uint8_t* rd, recomp_context* ctx) {
             o72(rd, ctx);
-            static const bool old = std::getenv("PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD") != nullptr;
+            static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD") != nullptr;
             if (!old && g_x.on) { std::fprintf(stderr, "[OWNSESSION] retail starts a new setup exchange: ours starts over\n"); g_x = Xchg{}; }
         }); }
     }
@@ -319,7 +320,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
             });
         }
     } else std::fprintf(stderr, "[OWNSESSION] barrier functions not found: retail's ready barrier stays\n");
-    if (!std::getenv("PSPRECOMP_TEST_OWNREC")) return;
+    if (!ENV_HOT("PSPRECOMP_TEST_OWNREC")) return;
     // FUN_08AB78E8 calls FUN_088F6D80 (which calls FUN_088F6A58 and adds two fields) or FUN_088F6A58 alone, by a session flag: both are hooked
     static FuncPtr o = psp_dispatch_probe_lookup(0x088F6D80u), o2 = psp_dispatch_probe_lookup(0x088F6A58u);
     if (!o || !o2) { std::fprintf(stderr, "[OWNREC] FUN_088F6D80 / FUN_088F6A58 not found: spike off\n"); return; }

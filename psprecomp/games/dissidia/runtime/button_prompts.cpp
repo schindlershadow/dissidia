@@ -30,6 +30,7 @@
 // Their textures' keys are PPSSPP's (quick hash, no address); our PPSSPP-key code gives the same ones (psp_texpack_ppsspp_key),
 // and the EU disc's textures are the USA one's.
 #include "psp_game_module.h"
+#include "psp_env_hot.h"
 #include "psp_runtime.h"
 #include "psp_tex_pack.h"
 
@@ -1127,9 +1128,9 @@ bool edit(const std::string& key, const uint8_t* rgba, int w, int h, std::vector
 }  // namespace
 
 void dissidia_button_prompts_install() {
-    const char* e = std::getenv("PSPRECOMP_NO_TEXTURE_EDITS");
+    const char* e = ENV_HOT("PSPRECOMP_NO_TEXTURE_EDITS");
     if (e && e[0] && e[0] != '0') { std::fprintf(stderr, "[PROMPTS] off: the game's own button symbols\n"); return; }
-    g_log = (e = std::getenv("PSPRECOMP_PROMPTS_LOG")) && e[0] && e[0] != '0';
+    g_log = (e = ENV_HOT("PSPRECOMP_PROMPTS_LOG")) && e[0] && e[0] != '0';
     psp_texpack_set_editor(keyed, edit);
     std::fprintf(stderr, "[PROMPTS] button symbols follow the controller (Controls > Button Prompts)\n");
 }

@@ -1,4 +1,5 @@
 #include <thread>
+#include "psp_env_hot.h"
 #include <functional>
 #include <chrono>
 #include <atomic>
@@ -69,7 +70,7 @@ void psp_io_init(const char* disc0_host_path) {
     g_disc0_path = disc0_host_path ? disc0_host_path : "./disc0";
     std::fprintf(stderr, "[IO] disc0 mapped to: %s\n",
                  g_disc0_path.c_str());
-    const char* ms0_env = std::getenv("PSPRECOMP_MS0");
+    const char* ms0_env = ENV_HOT("PSPRECOMP_MS0");
     g_ms0_path = ms0_env ? ms0_env : (g_disc0_path + "/../ms0");
     psp_plat::mkdir_(g_ms0_path.c_str(), 0755);
     psp_plat::mkdir_((g_ms0_path + "/PSP").c_str(), 0755);

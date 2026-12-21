@@ -5,6 +5,7 @@
 // (Core/HLE/sceFont.cpp + Core/Font/PGF.h):
 //   PGFFontStyle 0xA8, PGFFontInfo 0x108, PGFCharInfo 0x40, GlyphImage 0x14.
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_font.h"
 #include "psp_memory.h"
 #include "psp_ge_draw.h"
@@ -33,7 +34,7 @@ bool psp_font_host_files(std::string* regular, std::string* bold) {
         return true;
     };
     std::string reg;
-    const char* env = getenv("PSPRECOMP_FONT");
+    const char* env = ENV_HOT("PSPRECOMP_FONT");
     if (env && *env) {
         if (exists(env)) reg = env;
         else fprintf(stderr, "[HLE] sceFont: PSPRECOMP_FONT=%s not readable\n", env);
@@ -169,7 +170,7 @@ bool ft_init() {
     // Noto Sans (OFL, embedded) is used on Android and Windows, whose system fonts (Droid Sans, Arial) render the
     // spoken-line subtitles poorly at the PSP's small pixel size, and wherever no host font exists. PSPRECOMP_FONT
     // (a file) still wins everywhere; PSPRECOMP_FONT=embedded forces the embedded face.
-    const char* fenv = getenv("PSPRECOMP_FONT");
+    const char* fenv = ENV_HOT("PSPRECOMP_FONT");
     bool embedded = fenv && !strcmp(fenv, "embedded");
 #if defined(__ANDROID__) || defined(_WIN32)
     if (!(fenv && *fenv)) embedded = true;
@@ -220,7 +221,7 @@ FT_Face select_face(const OpenFont& f, const FontLib& lib, float scale = 1.0f) {
     // fits a 16-row line buffer). A host TTF at the nominal em renders ~20%
     // too large and overflows the game's glyph buffers, so scale the em.
     static const float em_scale = [] {
-        const char* v = std::getenv("PSPRECOMP_FONT_SCALE");
+        const char* v = ENV_HOT("PSPRECOMP_FONT_SCALE");
         return v ? (float)atof(v) : 0.8f;
     }();
     FT_Set_Char_Size(face, (FT_F26Dot6)lround(e.hSize * em_scale * scale * 64.0f), (FT_F26Dot6)lround(e.vSize * em_scale * scale * 64.0f),
@@ -263,7 +264,7 @@ Miss classify_missing(uint32_t c) {
 bool render_glyph(FT_Face face, uint32_t lib_alt, uint32_t code, GlyphData& g) {
     code &= 0xFFFF;
     FT_UInt gi = FT_Get_Char_Index(face, code);
-    static const bool flog = std::getenv("PSPRECOMP_FONT_LOG") != nullptr;
+    static const bool flog = ENV_HOT("PSPRECOMP_FONT_LOG") != nullptr;
     int32_t em26 = (int32_t)FT_MulFix(face->units_per_EM, face->size->metrics.x_scale);
     int32_t emShift26 = 0;  // centring shift for full-width forms drawn from ASCII glyphs
     if (gi == 0) {
@@ -486,7 +487,7 @@ void h_GetFontInfo(uint8_t* rd, recomp_context* c) {  // (font, *PGFFontInfo 0x1
         psp_mem_write<int32_t>(rd, p + 4 * i, fx[i]);
         psp_mem_write<float>(rd, p + 0x28 + 4 * i, fx[i] / 64.0f);
     }
-    if (std::getenv("PSPRECOMP_FONT_TRACE"))
+    if (ENV_HOT("PSPRECOMP_FONT_TRACE"))
         std::fprintf(stderr, "[FONT] fontinfo asc=%d desc=%d hgt=%d advx=%d (26.6)\n", asc, desc, hgt, advx);
     psp_mem_write<int16_t>(rd, p + 0x50, (int16_t)((maxw + 63) >> 6));
     psp_mem_write<int16_t>(rd, p + 0x52, (int16_t)((hgt + 63) >> 6));
@@ -585,7 +586,7 @@ std::map<std::tuple<int, uint32_t, uint32_t, int>, GlyphData> g_hd_glyphs;
 // (at least 3, so text stays sharp when the window is scaled up).
 int hd_scale_cfg() {
     static const int fixed = [] {
-        const char* v = std::getenv("PSPRECOMP_TEXT_SCALE");
+        const char* v = ENV_HOT("PSPRECOMP_TEXT_SCALE");
         return v ? std::clamp(atoi(v), 1, 6) : 0;
     }();
     if (fixed) return fixed;
@@ -676,7 +677,7 @@ void draw_glyph(uint8_t* rd, uint32_t gp, const GlyphData& g, bool have_clip, in
     int bh = psp_mem_read<uint16_t>(rd, gp + 14);
     int bpl = psp_mem_read<uint16_t>(rd, gp + 16);
     uint32_t buf = psp_mem_read<uint32_t>(rd, gp + 20);
-    static const bool trace = std::getenv("PSPRECOMP_FONT_TRACE") != nullptr;
+    static const bool trace = ENV_HOT("PSPRECOMP_FONT_TRACE") != nullptr;
     if (trace) std::fprintf(stderr, "[FONT] glyph fmt=%u pos=(%d,%d)/64 buf=%dx%d bpl=%d @0x%08X bmp=%dx%d left=%d top=%d advH=%d asc=%d desc=%d bhy=%d h=%d\n",
                             fmt, xp, yp, bw, bh, bpl, buf, g.bmpW, g.bmpH, g.left, g.top, g.advH, g.asc, g.desc, g.bhy, g.height);
     if (!buf || !g.ok) return;
@@ -850,7 +851,7 @@ bool psp_font_hd_strip(const uint8_t* mem, size_t avail, int width, int height, 
     const int S = hd_scale_cfg();
     if (S <= 1 || width < 8 || height < 4 || bufw < 8) return false;
     std::lock_guard<std::mutex> lk(g_mtx);
-    static const bool tlog0 = std::getenv("PSPRECOMP_TEXT_LOG") != nullptr;
+    static const bool tlog0 = ENV_HOT("PSPRECOMP_TEXT_LOG") != nullptr;
     static int n_calls = 0;
     if (tlog0 && n_calls++ < 5) fprintf(stderr, "[TEXHD] strip lookup %dx%d bufw=%d, %zu canvases\n", width, height, bufw, g_canvas.size());
     if (g_canvas.empty()) return false;
@@ -868,7 +869,7 @@ bool psp_font_hd_strip(const uint8_t* mem, size_t avail, int width, int height, 
         auto ct = g_canvas.find(it->second);
         if (ct != g_canvas.end() && ct->second.bpl == bpl && ct->second.bh == bh) { cv = &ct->second; break; }
     }
-    static const bool tlog = std::getenv("PSPRECOMP_TEXT_LOG") != nullptr;
+    static const bool tlog = ENV_HOT("PSPRECOMP_TEXT_LOG") != nullptr;
     static int n_hit = 0, n_miss = 0;
     if (!cv) {
         if (tlog && n_miss++ < 60) fprintf(stderr, "[TEXHD] miss %dx%d bufw=%d (%zu canvases, %zu hashes)\n", width, height, bufw, g_canvas.size(), g_by_hash.size());

@@ -1,4 +1,5 @@
 #include "psp_startup.h"
+#include "psp_env_hot.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
@@ -106,7 +107,7 @@ static GeTarget g_targets[GE_MAX_TARGETS];
 static std::atomic<int> g_wide_state{-1};
 static bool wide_on() {
     int v = g_wide_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDESCREEN"); v = (e && e[0] && e[0] != '0') ? 1 : 0; g_wide_state.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_WIDESCREEN"); v = (e && e[0] && e[0] != '0') ? 1 : 0; g_wide_state.store(v); }
     return v != 0;
 }
 static int g_wide_px = 480;      // width of the displayed buffers, PSP pixels (even, 480..960)
@@ -162,7 +163,7 @@ void ge_draw_add_hud_centre_piece(uint64_t id, int u0, int u1, int v0, int v1, i
 static std::atomic<int> g_wide_hud_state{-1};
 int ge_draw_wide_hud_mode() {
     int v = g_wide_hud_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : (e && e[0] == '2') ? 2 : 1; g_wide_hud_state.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD"); v = (e && e[0] == '0') ? 0 : (e && e[0] == '2') ? 2 : 1; g_wide_hud_state.store(v); }
     return v;
 }
 bool ge_draw_wide_hud() { return ge_draw_wide_hud_mode() != 0; }
@@ -172,7 +173,7 @@ void ge_draw_set_wide_hud(bool on) { ge_draw_set_wide_hud_mode(on ? 1 : 0); }
 static std::atomic<int> g_wide_hud_amount{-1};
 int ge_draw_wide_hud_amount() {
     int v = g_wide_hud_amount.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_AMOUNT"); v = e && e[0] ? std::clamp(std::atoi(e), 10, 100) : 100; g_wide_hud_amount.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_AMOUNT"); v = e && e[0] ? std::clamp(std::atoi(e), 10, 100) : 100; g_wide_hud_amount.store(v); }
     return v;
 }
 void ge_draw_set_wide_hud_amount(int percent) { g_wide_hud_amount.store(std::clamp(percent, 10, 100)); }
@@ -231,7 +232,7 @@ bool ge_draw_hud_follow_scale(const GeState& st, float* k) {
 }
 static uint32_t g_main_keys[8];
 static int g_main_n = 0;
-static const bool g_scale_all = [] { const char* e = std::getenv("PSPRECOMP_RENDER_SCALE_ALL"); return e && e[0] && e[0] != '0'; }();
+static const bool g_scale_all = [] { const char* e = ENV_HOT("PSPRECOMP_RENDER_SCALE_ALL"); return e && e[0] && e[0] != '0'; }();
 static bool is_main_key(uint32_t key) {
     if (g_scale_all) return true;
     for (int i = 0; i < g_main_n; i++) if (g_main_keys[i] == key) return true;
@@ -277,11 +278,11 @@ static float g_scratch_rs = 0;
 // instead of a soft blur: a ghost around every character and bright object. The snapshot is therefore sampled through
 // its mipmaps at level log2(rs) (each tap covers the area of one PSP pixel, as on hardware).
 // PSPRECOMP_FB_PREFILTER=0 turns it off; the debug socket's `P <0|1>` flips it at run time.
-static std::atomic<bool> g_fb_prefilter{[] { const char* e = std::getenv("PSPRECOMP_FB_PREFILTER"); return !(e && e[0] == '0'); }()};
+static std::atomic<bool> g_fb_prefilter{[] { const char* e = ENV_HOT("PSPRECOMP_FB_PREFILTER"); return !(e && e[0] == '0'); }()};
 void ge_draw_set_fb_prefilter(bool on) { g_fb_prefilter.store(on); std::fprintf(stderr, "[DRAW] feedback prefilter %s\n", on ? "on" : "off"); }
 bool ge_draw_fb_prefilter() { return g_fb_prefilter.load(); }
 // PSPRECOMP_GE_FEEDBACK=0 / the settings menu: a pass reading the buffer it draws into takes the old memory path
-static std::atomic<bool> g_fb_snapshot_on{[] { const char* e = std::getenv("PSPRECOMP_GE_FEEDBACK"); return !(e && e[0] == '0'); }()};
+static std::atomic<bool> g_fb_snapshot_on{[] { const char* e = ENV_HOT("PSPRECOMP_GE_FEEDBACK"); return !(e && e[0] == '0'); }()};
 void ge_draw_set_fb_snapshot(bool on) { g_fb_snapshot_on.store(on); std::fprintf(stderr, "[DRAW] feedback snapshot %s\n", on ? "on" : "off"); }
 bool ge_draw_fb_snapshot() { return g_fb_snapshot_on.load(); }
 /// Should `tex` be sampled through its mipmaps, and with what LOD bias? Two cases while the prefilter is on:
@@ -375,7 +376,7 @@ unsigned int ge_draw_find_target_texture(uint32_t key, int* w, int* h) {
         if (g_targets[i].fbo == 0 || g_targets[i].key != key) continue;
         if (i == g_current_target) {
             // PSPRECOMP_NO_FBSNAP=1 (diagnostic A/B): skip the whole-target copy and use the memory path.
-            static const bool no_snap = [] { const char* v = std::getenv("PSPRECOMP_NO_FBSNAP"); return v && *v && *v != '0'; }();
+            static const bool no_snap = [] { const char* v = ENV_HOT("PSPRECOMP_NO_FBSNAP"); return v && *v && *v != '0'; }();
             if (!no_snap)
                 if (const GLuint t = feedback_snapshot(w, h)) {
                     g_fbtex_w480 = cur_w480();
@@ -419,7 +420,7 @@ static int g_present_stale_ms = 100;   // PSPRECOMP_PRESENT_STALE_MS
 // channel in step with REPLACE/ZERO ("stencil to alpha"). Default 1: bit 1 breaks the
 // Story free-roam scene (terrain vanishes) and is still under investigation. 0 = off.
 static std::atomic<int> g_stencil_mode{[] {
-    const char* e = std::getenv("PSPRECOMP_GE_STENCIL");
+    const char* e = ENV_HOT("PSPRECOMP_GE_STENCIL");
     return e ? std::atoi(e) : 1;
 }()};
 void ge_draw_set_stencil_mode(int m) { g_stencil_mode.store(m); }
@@ -1132,7 +1133,7 @@ void ge_draw_select_target(uint32_t fb_addr_raw) {
     }
     if (g_front_target < 0) mark_main_key(key);   // the first buffer the game draws into is shown
     int slot = acquire_target(key);
-    static const bool seltgt_dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
+    static const bool seltgt_dbg = ENV_HOT("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
     if (seltgt_dbg)
         std::fprintf(stderr, "[SELTGT] fb=%08X key=%06X slot=%d\n", fb_addr_raw, key, slot);
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; const int c = g_current_target; extern uint32_t g_ge_cur_pc; std::fprintf(stderr, "[RBTGT] select %06X (slot %d) at GE pc %08X tag %u; leaving slot %d with %u draws of tag %u\n", key, slot, g_ge_cur_pc, rb_cur_tag(), c, c >= 0 ? g_tgt_trace[c].n : 0u, c >= 0 ? g_tgt_trace[c].seq : 0u); }
@@ -1155,13 +1156,13 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
 static bool g_pipe_alpha_double = false;   // last apply_gl_pipeline: GE 2*As emulated by doubling alpha
 static bool apply_gl_pipeline(uint8_t* rdram, const GeState& state, int prim_type,
                               GLuint fbo_tex, bool gpu_xform) {
-    static const char* xv = std::getenv("PSPRECOMP_XP_VT");
+    static const char* xv = ENV_HOT("PSPRECOMP_XP_VT");
     static unsigned xvt = xv ? (unsigned)std::strtoul(xv, nullptr, 16) : 0;
-    static unsigned xm = std::getenv("PSPRECOMP_XP_MODE") ? (unsigned)std::atoi(std::getenv("PSPRECOMP_XP_MODE")) : 0;
+    static unsigned xm = ENV_HOT("PSPRECOMP_XP_MODE") ? (unsigned)std::atoi(ENV_HOT("PSPRECOMP_XP_MODE")) : 0;
     // PSPRECOMP_XP_FILE=<path>: file "<hexvt> <mode>" re-read every 32 draws so the
     // experiment can be changed without restarting (mode bits: 1 depth off, 2 alpha
     // test off, 4 blend off, 8 texture off, 16 cull off).
-    static const char* xf = std::getenv("PSPRECOMP_XP_FILE");
+    static const char* xf = ENV_HOT("PSPRECOMP_XP_FILE");
     static bool xv_live = false;
     static bool xp_tex = false;
     if (xf) {
@@ -1760,7 +1761,7 @@ static void verify_compare(size_t n) {
     glGetBufferSubData(GL_COPY_READ_BUFFER, 0, (GLsizeiptr)(n * 10 * sizeof(float)), got.data());
     glBindBuffer(GL_COPY_READ_BUFFER, 0);
     g_vstat.draws++;
-    static const bool fault = std::getenv("PSPRECOMP_GE_VERIFY_FAULT") != nullptr;  // harness self-check
+    static const bool fault = ENV_HOT("PSPRECOMP_GE_VERIFY_FAULT") != nullptr;  // harness self-check
     if (fault && !g_expect.empty()) g_expect[0].pos[0] += 0.5f;
     if (g_vstat.draws <= 3 && !g_expect.empty())
         std::fprintf(stderr, "[VERIFY] sample v0 gpu pos=(%g,%g,%g,%g) col=(%.1f,%.1f,%.1f,%.1f) | cpu pos=(%g,%g,%g,%g) col=(%.1f,%.1f,%.1f,%.1f)\n",
@@ -2049,7 +2050,7 @@ struct GpuVBuf { GLuint vbo = 0, vao = 0, vao_plain = 0; };
 static std::unordered_map<uint64_t, GpuVBuf> g_vcache;
 static uint64_t g_vcache_gen = 0;
 static bool gpu_vcache_on() {
-    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_GPU_VCACHE"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_GPU_VCACHE"); return !(e && e[0] == '0'); }();
     return on;
 }
 static void vcache_layout(bool weights) {
@@ -2268,7 +2269,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
     apply_gl_pipeline(rdram, state, prim_type, fbo_tex, xf != nullptr);
     g_batch.refl = g_rml_flag && state.texture_enable && !fbo_tex ? ge_texture_bound_refl() : 0.f;
     if (g_rml_flag && state.texture_enable && !fbo_tex) {   // PSPRECOMP_REFL_LOG=1: each surface texture once, to fill reflectivity.txt
-        static const bool lg = std::getenv("PSPRECOMP_REFL_LOG") != nullptr;
+        static const bool lg = ENV_HOT("PSPRECOMP_REFL_LOG") != nullptr;
         static std::unordered_set<uint64_t> seen;
         const uint64_t id = ge_texture_bound_pack_id();
         if (lg && id && seen.insert(id).second)
@@ -2303,7 +2304,7 @@ static inline uint8_t* stage_reserve(Stream& s, size_t n) {
 // w=0 and the expansion skips their rectangle.
 extern uint32_t g_ge_cur_pc;
 static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state, int prim_type) {
-    static const bool old_rect = std::getenv("PSPRECOMP_GE_RECT_OLD") != nullptr;  // A/B: pre-fix behaviour
+    static const bool old_rect = ENV_HOT("PSPRECOMP_GE_RECT_OLD") != nullptr;  // A/B: pre-fix behaviour
     if (old_rect || prim_type != GE_PRIM_RECTANGLES || ge_vtype_through(state.vertex_type)) return;
     for (auto& d : v) {
         if (d.w == 1.0f) continue;  // NDC-direct fallback / already divided
@@ -2367,7 +2368,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         }
     }
     bool gpu = kc.gpu;
-    static const bool kc_verify = std::getenv("PSPRECOMP_KEYCACHE_VERIFY") != nullptr;   // debug: cached key vs a fresh build, per draw
+    static const bool kc_verify = ENV_HOT("PSPRECOMP_KEYCACHE_VERIFY") != nullptr;   // debug: cached key vs a fresh build, per draw
     if (kc_verify && gpu) {
         Xf3D xf2; KeyBuf k2;
         build_xf(state, xf2);
@@ -2416,7 +2417,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         if (g_batch.refl > 0.f && !vb_on && path == 1) rml_capture(state, rdram, prim_type, n, g_batch.refl);   // reflectivity mask
         if (path == 2 && fighter_mask_wanted(state)) fighter_capture(state, rdram, prim_type, n);   // the fighter mask (no self-shadowing)
         {   // PSPRECOMP_FMASK_LOG=1: which non-stage 3D draws go into the fighter mask and which do not (vertex type, path, weights)
-            static const bool fl = std::getenv("PSPRECOMP_FMASK_LOG") != nullptr;
+            static const bool fl = ENV_HOT("PSPRECOMP_FMASK_LOG") != nullptr;
             if (fl && state.vertex_type != 0x11au && !ge_vtype_through(state.vertex_type)) {
                 static std::unordered_map<uint64_t, int> seen;
                 const bool in = path == 2 && fighter_mask_wanted(state);
@@ -2657,7 +2658,7 @@ static void verify_selftest(int iters) {
 void ge_draw_init() {
     // Check screenshot env var
     const char* ss_env =
-        std::getenv("PSPRECOMP_SCREENSHOT");
+        ENV_HOT("PSPRECOMP_SCREENSHOT");
     if (ss_env && ss_env[0]) {
         g_screenshot_enabled = true;
         std::strncpy(g_screenshot_path, ss_env,
@@ -2665,7 +2666,7 @@ void ge_draw_init() {
     }
 
     // Default render scale: 2x (960x544). PSPRECOMP_RENDER_SCALE (or the saved menu value) overrides it.
-    const char* rs = std::getenv("PSPRECOMP_RENDER_SCALE");
+    const char* rs = ENV_HOT("PSPRECOMP_RENDER_SCALE");
     if (!rs || !rs[0]) rs = "2";
     {
         float v = (float)std::atof(rs);
@@ -2695,16 +2696,16 @@ void ge_draw_init() {
     std::fprintf(stderr, "[DRAW] render scale %gx (targets %dx%d)\n", g_rs, rs_px(480, g_rs), rs_px(272, g_rs));
 
     // Liveness-present budget (no-flip safety net). Env-overridable.
-    const char* stale_env = std::getenv("PSPRECOMP_PRESENT_STALE_MS");
+    const char* stale_env = ENV_HOT("PSPRECOMP_PRESENT_STALE_MS");
     if (stale_env && stale_env[0]) {
         int v = std::atoi(stale_env);
         if (v > 0) g_present_stale_ms = v;
     }
     g_last_present = std::chrono::steady_clock::now();
 
-    if (const char* nr = std::getenv("PSPRECOMP_NO_RASTER")) {
+    if (const char* nr = ENV_HOT("PSPRECOMP_NO_RASTER")) {
         g_no_raster_mode = std::atoi(nr);
-        if (const char* af = std::getenv("PSPRECOMP_NO_RASTER_AFTER")) g_no_raster_after = std::atof(af);
+        if (const char* af = ENV_HOT("PSPRECOMP_NO_RASTER_AFTER")) g_no_raster_after = std::atof(af);
         if (g_no_raster_after <= 0.0) {
             g_no_raster = g_no_raster_mode;
             if (g_no_raster == 1) glEnable(GL_RASTERIZER_DISCARD);
@@ -2757,18 +2758,18 @@ void ge_draw_init() {
     // fast-vs-legacy A/B tool (PSPRECOMP_GE_AB) and GL error polling
     // (PSPRECOMP_GL_STATS=2) to run on a new driver.
     {
-        const char* fe = std::getenv("PSPRECOMP_GE_FAST");
+        const char* fe = ENV_HOT("PSPRECOMP_GE_FAST");
         const bool fast_off = fe && (fe[0] == '0' || fe[0] == 'n' || fe[0] == 'N' || fe[0] == 'f' || fe[0] == 'F');
-        g_fast_enabled = !fast_off && !std::getenv("PSPRECOMP_GE_LEGACY");
+        g_fast_enabled = !fast_off && !ENV_HOT("PSPRECOMP_GE_LEGACY");
     }
-    g_ab = std::getenv("PSPRECOMP_GE_AB") != nullptr;
+    g_ab = ENV_HOT("PSPRECOMP_GE_AB") != nullptr;
     if (g_ab) std::fprintf(stderr, "[AB] fast-vs-legacy dual rendering on (compare logged per present)\n");
-    g_cpu_xform = std::getenv("PSPRECOMP_GE_CPU3D") != nullptr;
-    if (const char* ph = std::getenv("PSPRECOMP_PERF_HUD")) { g_perf_hud = ph[0] && ph[0] != '0'; perf_overlay_apply(g_perf_hud.load()); }
-    if (const char* fc = std::getenv("PSPRECOMP_FPS_COUNTER")) g_fps_counter = fc[0] && fc[0] != '0';
-    if (const char* po = std::getenv("PSPRECOMP_PING_OVERLAY")) g_ping_overlay = po[0] && po[0] != '0';
-    g_nobatch = std::getenv("PSPRECOMP_GE_NOBATCH") != nullptr;
-    if (const char* sm = std::getenv("PSPRECOMP_GE_SYNC")) {
+    g_cpu_xform = ENV_HOT("PSPRECOMP_GE_CPU3D") != nullptr;
+    if (const char* ph = ENV_HOT("PSPRECOMP_PERF_HUD")) { g_perf_hud = ph[0] && ph[0] != '0'; perf_overlay_apply(g_perf_hud.load()); }
+    if (const char* fc = ENV_HOT("PSPRECOMP_FPS_COUNTER")) g_fps_counter = fc[0] && fc[0] != '0';
+    if (const char* po = ENV_HOT("PSPRECOMP_PING_OVERLAY")) g_ping_overlay = po[0] && po[0] != '0';
+    g_nobatch = ENV_HOT("PSPRECOMP_GE_NOBATCH") != nullptr;
+    if (const char* sm = ENV_HOT("PSPRECOMP_GE_SYNC")) {
         if (!std::strcmp(sm, "off") || !std::strcmp(sm, "none")) { g_sync_mode = 0; std::fprintf(stderr, "[DRAW] GE sync off\n"); }
         else {
         g_sync_mode = !std::strcmp(sm, "flush") ? 4 : std::atoi(sm);
@@ -2799,13 +2800,13 @@ void ge_draw_init() {
         }
     }
 #endif
-    if (const char* rm = std::getenv("PSPRECOMP_GE_RING")) {
+    if (const char* rm = ENV_HOT("PSPRECOMP_GE_RING")) {
         if (!std::strcmp(rm, "map")) g_ring_mode = 1;
         else if (!std::strcmp(rm, "sub")) g_ring_mode = 0;
         else if (!std::strcmp(rm, "orphan")) g_ring_mode = 2;
 
     }
-    g_verify = std::getenv("PSPRECOMP_GE_VERIFY") != nullptr;
+    g_verify = ENV_HOT("PSPRECOMP_GE_VERIFY") != nullptr;
     if (g_verify) {
         g_nobatch = true;   // one PRIM per draw so each capture maps to one expectation
         glGenBuffers(1, &g_tf_buf);
@@ -2815,8 +2816,8 @@ void ge_draw_init() {
         std::fprintf(stderr, "[VERIFY] GPU vertex stage verification on (one PRIM per draw)\n");
     }
 
-    g_debug_env = std::getenv("PSPRECOMP_DRAW_TRACE") || std::getenv("PSPRECOMP_3D_DIAG")
-               || std::getenv("PSPRECOMP_3D_DIAG_BIG");
+    g_debug_env = ENV_HOT("PSPRECOMP_DRAW_TRACE") || ENV_HOT("PSPRECOMP_3D_DIAG")
+               || ENV_HOT("PSPRECOMP_3D_DIAG_BIG");
     setup_stream(g_s2d, sizeof(PackedVertex), false);
     setup_stream(g_s3d, sizeof(GeGpuVertex), true);
     glc::invalidate();
@@ -2824,7 +2825,7 @@ void ge_draw_init() {
     std::fprintf(stderr, "[DRAW] fast path %s%s%s\n", g_fast_enabled ? "on" : "OFF (legacy)",
                  g_cpu_xform ? ", CPU 3D transform" : ", GPU 3D transform",
                  g_debug_env ? ", debug env -> legacy draws" : "");
-    if (const char* stn = std::getenv("PSPRECOMP_GE_SELFTEST")) {
+    if (const char* stn = ENV_HOT("PSPRECOMP_GE_SELFTEST")) {
         if (!g_verify) {
             g_verify = true; g_nobatch = true;
             glGenBuffers(1, &g_tf_buf);
@@ -2961,7 +2962,7 @@ IpTab g_ip_prev, g_ip_cur;
 IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
 uint32_t g_ip_occ_seq = ~0u;
 int ip_mode() {
-    static const int m = [] { const char* e = std::getenv("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }();
+    static const int m = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP"); return e && e[0] ? std::atoi(e) : 1; }();
     return m;
 }
 uint64_t ip_key(const GeState& st, int prim_type, int count, bool loose = false) {
@@ -2991,7 +2992,7 @@ bool ip_cut(const float* a, const float* b) {   // the camera moved more than 3 
 void ge_interp_set_frame(const GeInterpTag& tag) { std::lock_guard<std::mutex> lk(g_ip_set_mu); g_ip_set = tag; }
 GeInterpTag ge_interp_current_tag() { std::lock_guard<std::mutex> lk(g_ip_set_mu); return g_ip_set; }
 static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the drawn (blended) position of the biggest skinned draw and the camera; 2 = also the lists' tags and one stage draw's live / previous / blended view
-    static const int l = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && e[0] ? std::max(1, std::atoi(e)) : 0; }();
+    static const int l = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && e[0] ? std::max(1, std::atoi(e)) : 0; }();
     return l;
 }
 void ge_interp_list_tag(const GeInterpTag& tag) {
@@ -3027,10 +3028,10 @@ bool ip_screen(const float* w, const float* v, const float* p, const float* b, f
 }
 static IpStat g_ip_stat;
 static void ip_stat_flush() {
-    static int left = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? std::atoi(e) : 0; }();
+    static int left = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? std::atoi(e) : 0; }();
     if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
         g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
-    static const bool trace = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
+    static const bool trace = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
     if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f draws %d blended %d nomatch %d noprev %d 2d %d\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
         0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.noprev, g_ip_stat.flat);
     if (ip_trace_level() >= 2 && g_ip_stat.scount >= 0) std::fprintf(stderr, "[IPSTAGE] seq %u gen %u phase %.3f rec %d key %08X n %d how %d live %.4f %.4f %.4f prev %.4f %.4f %.4f blend %.4f %.4f %.4f; %d draws %d blended %d nomatch\n",
@@ -3069,13 +3070,13 @@ static void tt_log_hold(int slot) {
     std::fprintf(stderr, "[PRESENT] held: targets (slot:key/last list tag/3D draws, * = presented):%s\n", t.c_str());
 }
 // Diagnostic (PSPRECOMP_RB_TGTLOG=1): after a rollback, the next 40 target selections and presents ([RBTGT] lines; for the first 30 rollbacks): which list tag drew into which buffer, in what order.
-static bool rb_tgtlog_on() { static const bool on = std::getenv("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
+static bool rb_tgtlog_on() { static const bool on = ENV_HOT("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
 static uint32_t rb_cur_tag() { return g_ip_seq; }
 void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
-    { static const bool tx = std::getenv("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
+    { static const bool tx = ENV_HOT("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
       if (tx) { static std::map<uint32_t, uint32_t> cur, prev; static uint32_t cseq = ~0u; static uint32_t pn = 0, cn = 0;
         if (g_ip_seq != cseq) { if (pn && cn < pn * 93 / 100) { std::fprintf(stderr, "[TEXDIFF] list tag %u: %u 3D draws after %u; textures with fewer draws:", cseq, cn, pn);
               int k = 0; for (auto& [a, n] : prev) { const uint32_t c = cur.count(a) ? cur[a] : 0; if (c + 0 < n && k++ < 14) std::fprintf(stderr, " %08X(%u>%u)", a, n, c); } std::fprintf(stderr, "\n"); }
@@ -3085,33 +3086,33 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     tt_count(g_ip_seq, ge_get_state_mut());
     {   // diagnostic: PSPRECOMP_GE_TEXHIST=1 = every 2000 lists the 3D draws per texture (find an effect's texture); PSPRECOMP_GE_TEXLOG=<hex tex addr>[,<n>] = each 3D draw
         // with that texture: list tag, gameplay generation, phase, vertex address / count, world translation and a hash of the first 64 vertex bytes
-        static const bool hist = std::getenv("PSPRECOMP_GE_TEXHIST") != nullptr;
-        static const uint32_t tlog = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();
-        static const uint32_t tnew = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG_NEW"); return e ? (uint32_t)std::atoi(e) : 0u; }();   // =<lists>: log the textures first drawn after that many lists
+        static const bool hist = ENV_HOT("PSPRECOMP_GE_TEXHIST") != nullptr;
+        static const uint32_t tlog = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEXLOG"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();
+        static const uint32_t tnew = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEXLOG_NEW"); return e ? (uint32_t)std::atoi(e) : 0u; }();   // =<lists>: log the textures first drawn after that many lists
         static std::unordered_map<uint32_t, bool> tseen; static uint32_t tlists = 0, tlseq = 0;
-        static int tlog_left = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG"); const char* c = e ? std::strchr(e, ',') : nullptr; return c ? std::atoi(c + 1) : 4000; }();
+        static int tlog_left = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEXLOG"); const char* c = e ? std::strchr(e, ',') : nullptr; return c ? std::atoi(c + 1) : 4000; }();
         const GeState& hs = ge_get_state_mut();
-        static const std::pair<uint32_t, uint32_t> tva = [] { const char* e = std::getenv("PSPRECOMP_GE_TEXLOG_VA"); uint32_t lo = 0, hi = 0; if (e) std::sscanf(e, "%x-%x", &lo, &hi); return std::make_pair(lo, hi); }();   // =<lo>-<hi> (hex): draws with vertices there
+        static const std::pair<uint32_t, uint32_t> tva = [] { const char* e = ENV_HOT("PSPRECOMP_GE_TEXLOG_VA"); uint32_t lo = 0, hi = 0; if (e) std::sscanf(e, "%x-%x", &lo, &hi); return std::make_pair(lo, hi); }();   // =<lo>-<hi> (hex): draws with vertices there
         bool tl_this = tva.second && hs.vertex_addr >= tva.first && hs.vertex_addr < tva.second;
-        static const char* tgo = std::getenv("PSPRECOMP_GE_TEXLOG_GO"); static bool tgo_ok = false; static uint32_t tgo_n = 0;   // =<file>: log only once the file exists
+        static const char* tgo = ENV_HOT("PSPRECOMP_GE_TEXLOG_GO"); static bool tgo_ok = false; static uint32_t tgo_n = 0;   // =<file>: log only once the file exists
         if (tgo && !tgo_ok && (tgo_n++ & 1023) == 0) tgo_ok = access(tgo, F_OK) == 0;
         if (tgo && !tgo_ok) tl_this = false;
-        static const char* tnear = std::getenv("PSPRECOMP_GE_TEXLOG_NEAR"); static bool tn_ok = false; static float tnp[3]; static uint32_t tn_n = 0;   // =<file holding "x y z">: draws placed within 3 m of it
+        static const char* tnear = ENV_HOT("PSPRECOMP_GE_TEXLOG_NEAR"); static bool tn_ok = false; static float tnp[3]; static uint32_t tn_n = 0;   // =<file holding "x y z">: draws placed within 3 m of it
         if (tnear && !tn_ok && (tn_n++ & 1023) == 0) if (FILE* f = std::fopen(tnear, "r")) { tn_ok = std::fscanf(f, "%f %f %f", &tnp[0], &tnp[1], &tnp[2]) == 3; std::fclose(f); }
-        static const bool tall = std::getenv("PSPRECOMP_GE_TEXLOG_ALL") != nullptr;   // =1 (with GO): every draw
+        static const bool tall = ENV_HOT("PSPRECOMP_GE_TEXLOG_ALL") != nullptr;   // =1 (with GO): every draw
         if (tall && tgo_ok) tl_this = true;
         if (tnear && tn_ok) { const float dx = hs.world_matrix[9] - tnp[0], dy = hs.world_matrix[10] - tnp[1], dz = hs.world_matrix[11] - tnp[2]; if (dx * dx + dy * dy + dz * dz < 9.f) tl_this = true; }
-        static const bool tnewgo = std::getenv("PSPRECOMP_GE_TEXLOG_NEWGO") != nullptr;   // =1 (with GO): the textures first drawn after the GO file appeared (works at 30 fps too)
+        static const bool tnewgo = ENV_HOT("PSPRECOMP_GE_TEXLOG_NEWGO") != nullptr;   // =1 (with GO): the textures first drawn after the GO file appeared (works at 30 fps too)
         if (tnew && !ge_vtype_through(hs.vertex_type)) { if (g_ip_seq != tlseq) { tlseq = g_ip_seq; tlists++; } auto it = tseen.find(hs.tex_addr[0]); if (it == tseen.end()) it = tseen.emplace(hs.tex_addr[0], tlists > tnew).first; tl_this = it->second; }
         if (tnewgo && !ge_vtype_through(hs.vertex_type)) { auto it = tseen.find(hs.tex_addr[0]); if (it == tseen.end()) it = tseen.emplace(hs.tex_addr[0], tgo_ok).first; tl_this = it->second && tgo_ok; }
-        static const bool t2d = std::getenv("PSPRECOMP_GE_TEXLOG_2D") != nullptr;   // =1: with GO, also every 2D (through) draw (v0 = the first 24 vertex bytes, raw)
+        static const bool t2d = ENV_HOT("PSPRECOMP_GE_TEXLOG_2D") != nullptr;   // =1: with GO, also every 2D (through) draw (v0 = the first 24 vertex bytes, raw)
         if (t2d && tgo_ok && ge_vtype_through(hs.vertex_type)) tl_this = true;
         if ((hist || tlog || tl_this) && (!ge_vtype_through(hs.vertex_type) || (t2d && tl_this))) {
             if (hist) { static std::map<uint32_t, uint32_t> h; static uint32_t lseq = 0, lists = 0; if (g_ip_seq != lseq) { lseq = g_ip_seq; if (++lists % 2000 == 0) { std::fprintf(stderr, "[TEXHIST]"); for (auto& [t, n] : h) std::fprintf(stderr, " %08X:%u", t, n); std::fprintf(stderr, "\n"); h.clear(); } } h[hs.tex_addr[0]]++; }
             if ((tl_this || (tlog && hs.tex_addr[0] == tlog)) && tlog_left > 0 && g_ip_rdram) { tlog_left--; uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(hs.vertex_addr);
                 for (uint32_t i = 0; i < 64 && va + i < PSP_MEM_SIZE; i += 4) { uint32_t w; std::memcpy(&w, g_ip_rdram + va + i, 4); vh = (vh ^ w) * 1099511628211ull; }
                 uint32_t vw[6] = {}; if (va + 24 <= PSP_MEM_SIZE) std::memcpy(vw, g_ip_rdram + va, 24);
-                static const bool tmat = std::getenv("PSPRECOMP_GE_TEXLOG_MATS") != nullptr;   // =1: also the whole world (12), view (12) and projection (16) matrices
+                static const bool tmat = ENV_HOT("PSPRECOMP_GE_TEXLOG_MATS") != nullptr;   // =1: also the whole world (12), view (12) and projection (16) matrices
                 std::string mx; if (tmat) { char b[24]; mx = " M"; for (int i = 0; i < 12; i++) { std::snprintf(b, sizeof b, " %.4g", hs.world_matrix[i]); mx += b; } for (int i = 0; i < 12; i++) { std::snprintf(b, sizeof b, " %.4g", hs.view_matrix[i]); mx += b; } for (int i = 0; i < 16; i++) { std::snprintf(b, sizeof b, " %.4g", hs.proj_matrix[i]); mx += b; } }
                 std::fprintf(stderr, "[TEXLOG] pc %u tex %08X seq %u gen %u phase %.3f rec %d va %08X n %d world %.3f %.3f %.3f vh %016llx uv %.4f %.4f %.4f %.4f view %.3f %.3f %.3f bone0 %.3f %.3f %.3f tg %.3f %.3f vt %08X w0 %.4f %.4f %.4f v0 %08X %08X %08X %08X %08X %08X%s\n", g_present_count, (unsigned)hs.tex_addr[0], g_ip_seq, g_ip_gen, g_ip_phase, g_ip_rec ? 1 : 0, (unsigned)hs.vertex_addr, count,
                              hs.world_matrix[9], hs.world_matrix[10], hs.world_matrix[11], (unsigned long long)vh, hs.tex_scale_u, hs.tex_scale_v, hs.tex_offset_u, hs.tex_offset_v,
@@ -3147,7 +3148,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         if (q) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
         g_ip_cur.put(key, lkey, cur);
     }
-    static const bool diag = std::getenv("PSPRECOMP_INTERP_LOG") != nullptr;
+    static const bool diag = ENV_HOT("PSPRECOMP_INTERP_LOG") != nullptr;
     if (diag && g_ip_rec && g_ip_rdram) {   // what moves this draw between gameplay frames: its matrices or its vertex bytes
         if (st.vertex_type & 0x1C000u) g_ip_stat.skinned++;   // weight count bits: GE skinning
         uint64_t vh = 1469598103934665603ull; const uint32_t va = psp_off(st.vertex_addr);
@@ -3172,7 +3173,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     const IpMats& pv = *pvp;
     if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
     if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
-        static int lg = [] { const char* e = std::getenv("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
+        static int lg = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
         if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
             std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
                 pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
@@ -3199,7 +3200,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     // slid the texture through the in-between frames: the EX core's ring (offsets -0.11 / -0.44 / +0.23 / +0.94 per 30 Hz frame, a 3-cell cycle) seemed to
     // spin several times faster above 30 fps (19 Dec). A fast scroll such as the stage particles' -0.2 a frame still blends. Steps over half the texture
     // (wraps) were never blended. PSPRECOMP_INTERP_UVSTEP_OLD=1: steps up to half the texture blended (the old way).
-    static const bool uvstep_old = std::getenv("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
+    static const bool uvstep_old = ENV_HOT("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
     bool uv_held_step[2] = {};
     for (int i = 0; i < 4; i++) {
         const float d = std::fabs(cur.uv[i] - pv.uv[i]);
@@ -3208,7 +3209,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up to 1/2) were drawn: scrolls blended,
         // steps blended (only with PSPRECOMP_INTERP_UVSTEP_OLD) and steps held
-        static const bool uvlog = std::getenv("PSPRECOMP_INTERP_UVLOG") != nullptr;
+        static const bool uvlog = ENV_HOT("PSPRECOMP_INTERP_UVLOG") != nullptr;
         if (uvlog) { static uint64_t n_scroll = 0, n_step_blend = 0, n_step_held = 0; static auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < 2; i++) { const float dd = cur.uv[2 + i] - pv.uv[2 + i], d = std::fabs(dd); if (d <= 1.0f / 16.0f || d > 0.5f) continue;
                 const bool scroll = pv.steady[i] >= 1 && ip_same_step(dd, pv.duv[i]);
@@ -3249,7 +3250,7 @@ static bool ip_world_screen(const float* X, const float* v, const float* p, floa
 // PSPRECOMP_HUD_FOLLOW_NEAREST=1) belonged to the wrong fighter or swayed with the animation, so the ring ran ahead and snapped back (RP6, 26 Nov).
 bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
     if (!g_ip2d_on || g_ip_anchor_seq != g_ip_seq || g_ip_anchors.empty()) return false;
-    static const bool s_old = std::getenv("PSPRECOMP_HUD_FOLLOW_NEAREST") != nullptr;
+    static const bool s_old = ENV_HOT("PSPRECOMP_HUD_FOLLOW_NEAREST") != nullptr;
     if (!s_old && g_ip_cam.seq == g_ip_seq) {
         IpFollowW w; { std::lock_guard<std::mutex> lk(g_ip_fw_mu); w = g_ip_fw[g_ip_gen & 7u]; }
         if (w.used && w.gen == g_ip_gen && w.none) return false;
@@ -3300,7 +3301,7 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     GeTarget& t = g_targets[g_current_target];
     glBindFramebuffer(GL_FRAMEBUFFER, t.ab_fbo);
     g_ab_shadow = true;
-    static const bool fault = std::getenv("PSPRECOMP_AB_FAULT") != nullptr;   // harness self-check
+    static const bool fault = ENV_HOT("PSPRECOMP_AB_FAULT") != nullptr;   // harness self-check
     static unsigned fault_n = 0;
     if (!(fault && (++fault_n % 7) == 0))
         ge_draw_prim_one(rdram, prim_type, count);      // legacy path -> twin
@@ -3319,7 +3320,7 @@ static bool g_fx_done[GE_MAX_TARGETS];
 // PSPRECOMP_RT_CPU_LOG=1: render-thread time of the ray-traced scene's CPU side per scene (capture decode, persistence, merge, upload + build).
 struct RtCpu { double cap = 0, note = 0, merge = 0, build = 0, dec = 0, cat_ms[4] = {0, 0, 0, 0}; int scenes = 0; long draws = 0, cat_n[4] = {0, 0, 0, 0}, cat_tris[4] = {0, 0, 0, 0}; };   // cat: 0 reused, 1 stage captured, 2 skinned, 3 other
 static RtCpu g_rt_cpu;
-static const bool g_rt_cpu_log = std::getenv("PSPRECOMP_RT_CPU_LOG") != nullptr;
+static const bool g_rt_cpu_log = ENV_HOT("PSPRECOMP_RT_CPU_LOG") != nullptr;
 static thread_local bool tl_cap_worker = false;   // a capture worker thread (CapPool): the RT CPU log's sums are the render thread's
 struct RtCpuT { double* acc; std::chrono::steady_clock::time_point t0; explicit RtCpuT(double* a) : acc(g_rt_cpu_log && !tl_cap_worker ? a : nullptr) { if (acc) t0 = std::chrono::steady_clock::now(); }
     ~RtCpuT() { if (acc) *acc += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); } };
@@ -3383,7 +3384,7 @@ static std::vector<float> g_rt_st_tris[GE_MAX_TARGETS];
 static std::vector<uint32_t> g_rt_st_cols[GE_MAX_TARGETS];
 static bool g_rt_st_dirty[GE_MAX_TARGETS];
 static uint64_t g_rt_st_ver[GE_MAX_TARGETS], g_rt_st_next = 1;
-static const bool g_rt_static = std::getenv("PSPRECOMP_RT_NO_STATIC") == nullptr && std::getenv("PSPRECOMP_RT_NO_PERSIST") == nullptr;
+static const bool g_rt_static = ENV_HOT("PSPRECOMP_RT_NO_STATIC") == nullptr && ENV_HOT("PSPRECOMP_RT_NO_PERSIST") == nullptr;
 static void rt_static_refresh(int target) {
     if (!g_rt_static || !g_rt_st_dirty[target]) return;
     g_rt_st_dirty[target] = false;
@@ -3399,7 +3400,7 @@ static void rt_static_refresh(int target) {
 // A settled stage draw seen again with the same key: nothing to decode, its triangles are in the static part (or, without it, appended
 // from the kept copy). True = done.
 static bool rt_persist_reuse(int target, uint64_t key) {
-    static const bool off = std::getenv("PSPRECOMP_RT_NO_REUSE") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_RT_NO_REUSE") != nullptr;
     if (off) return false;
     auto it = g_rt_persist[target].find(key);
     if (it == g_rt_persist[target].end() || !it->second.settled || it->second.tris.empty()) return false;
@@ -3438,7 +3439,7 @@ static void rt_persist_merge(int target, const float* proj, const float* view) {
     const int stage = psp_stage_id();
     if (stage >= 0 && stage != last_stage[target]) { if (last_stage[target] >= 0) { map.clear(); g_rt_st_dirty[target] = true; } last_stage[target] = stage; }   // a new stage: forget the old geometry (-1 = battle overlay briefly not loaded: ignored)
     const bool keep_all = psp_stage_keeps_geometry();
-    static const bool off = std::getenv("PSPRECOMP_RT_NO_PERSIST") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_RT_NO_PERSIST") != nullptr;
     if (off) return;
     // The sweep touches every kept entry (cold nodes): on the Deck it was ~16% of the game thread. With the static part it only decides drops, which
     // may lag a few scenes, so a big map is swept on every 4th scene.
@@ -3473,7 +3474,7 @@ static void rt_persist_merge(int target, const float* proj, const float* view) {
         ++it;
     }
     static int lg = 0;
-    if (lg++ % 240 == 0 && std::getenv("PSPRECOMP_RT_PERSIST_LOG")) { int st = 0, mx = 0; for (auto& kv : map) { st += kv.second.settled; mx = std::max(mx, kv.second.streak); } std::fprintf(stderr, "[RTP] target %d frame %u: map %zu, settled %d, max streak %d; kept %d, dropped %d, unsettled %d\n", target, now, map.size(), st, mx, n_keep, n_drop, n_unsettled); }
+    if (lg++ % 240 == 0 && ENV_HOT("PSPRECOMP_RT_PERSIST_LOG")) { int st = 0, mx = 0; for (auto& kv : map) { st += kv.second.settled; mx = std::max(mx, kv.second.streak); } std::fprintf(stderr, "[RTP] target %d frame %u: map %zu, settled %d, max streak %d; kept %d, dropped %d, unsettled %d\n", target, now, map.size(), st, mx, n_keep, n_drop, n_unsettled); }
 }
 // Effects (blended, depth-tested, not depth-writing: orbs, auras, glass): a second set for the reflection's effects layer; alpha = coverage.
 static std::vector<float> g_rt_fx_tris[GE_MAX_TARGETS];
@@ -3485,13 +3486,13 @@ static thread_local const char* g_rt_why = "ok";
 // To stderr and to rtdump.log in the working directory (appended), so a player can send the file.
 static void rtdump_printf(const char* fmt, ...) __attribute__((format(printf, 1, 2)));
 static void rtdump_printf(const char* fmt, ...) {
-    static FILE* f = std::getenv("PSPRECOMP_RT_DUMP_EVERY") ? nullptr : std::fopen("rtdump.log", "a");
+    static FILE* f = ENV_HOT("PSPRECOMP_RT_DUMP_EVERY") ? nullptr : std::fopen("rtdump.log", "a");
     va_list a; va_start(a, fmt);
     if (f) { va_list b; va_copy(b, a); std::vfprintf(f, fmt, b); va_end(b); std::fflush(f); }
     std::vfprintf(stderr, fmt, a); va_end(a);
 }
 void psp_rt_request_dump() { g_rtdump.store(1); }
-static const bool g_rt_nofix = std::getenv("PSPRECOMP_RT_NO_VIEWFIX") != nullptr;   // debug: do not re-express draws that use their own view matrix
+static const bool g_rt_nofix = ENV_HOT("PSPRECOMP_RT_NO_VIEWFIX") != nullptr;   // debug: do not re-express draws that use their own view matrix
 // The positions and colours of the draw being drawn, decoded once: the fighter mask (fighter_capture) and the ray-traced scene (rt_capture) both want the
 // same skinned decode of the same draw (the second one was ~half of a fighter draw's capture cost). g_draw_seq changes with every ge_draw_prim_one; the
 // vertex source, format, count and bone matrices are compared as well, so a changed state never hits.
@@ -3515,7 +3516,7 @@ static const CapDec& decode_pos_color_full(const GeState& st, uint8_t* rdram, in
 // drawn; only its pose in the shadow / reflection lags 2-4 frames, which a fighter a few dozen pixels tall does not show. The
 // size is the cached decode's model-space radius over the clip w of the draw's origin (fraction of the screen height).
 // PSPRECOMP_CAPTURE_LOD=0 turns it off; PSPRECOMP_CAPTURE_LOD_LOG=1 logs the sizes and refresh periods.
-static bool capture_lod_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_CAPTURE_LOD"); return !(e && e[0] == '0'); }(); return on; }
+static bool capture_lod_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_CAPTURE_LOD"); return !(e && e[0] == '0'); }(); return on; }
 static void cap_join_all();
 // The capture LOD entry of this draw (a skinned draw, capture LOD on): its decode, and whether it must be decoded now (refresh; the radius
 // is then to be set from the new decode, cap_radius).
@@ -3544,10 +3545,10 @@ static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refre
         const float sc = std::sqrt(m[0] * m[0] + m[1] * m[1] + m[2] * m[2]);
         if (w > 1e-3f) frac = e.radius * sc * std::fabs(p[5]) / w;
     }
-    static const float t1 = std::getenv("PSPRECOMP_CAPTURE_LOD_MID") ? float(std::atof(std::getenv("PSPRECOMP_CAPTURE_LOD_MID"))) : 0.12f;
-    static const float t2 = std::getenv("PSPRECOMP_CAPTURE_LOD_FAR") ? float(std::atof(std::getenv("PSPRECOMP_CAPTURE_LOD_FAR"))) : 0.05f;
+    static const float t1 = ENV_HOT("PSPRECOMP_CAPTURE_LOD_MID") ? float(std::atof(ENV_HOT("PSPRECOMP_CAPTURE_LOD_MID"))) : 0.12f;
+    static const float t2 = ENV_HOT("PSPRECOMP_CAPTURE_LOD_FAR") ? float(std::atof(ENV_HOT("PSPRECOMP_CAPTURE_LOD_FAR"))) : 0.05f;
     const uint32_t period = frac < t2 ? 4u : frac < t1 ? 2u : 1u;
-    static const bool lod_log = std::getenv("PSPRECOMP_CAPTURE_LOD_LOG") != nullptr;
+    static const bool lod_log = ENV_HOT("PSPRECOMP_CAPTURE_LOD_LOG") != nullptr;
     if (lod_log) { static long n[3] = {}; n[period == 1 ? 0 : period == 2 ? 1 : 2]++; if ((n[0] + n[1] + n[2]) % 20000 == 0) std::fprintf(stderr, "[CAPLOD] skinned capture decodes: full-rate %ld, every 2nd %ld, every 4th %ld (last size %.3f)\n", n[0], n[1], n[2], frac); }
     e.frame = g_frame_counter;
     if (e.d.size() && period > 1 && g_frame_counter - e.made < period) return &e.d;
@@ -3572,7 +3573,7 @@ static const CapDec& decode_pos_color_full(const GeState& st, uint8_t* rdram, in
     static thread_local struct { uint64_t seq = ~0ull; uint32_t vaddr = 0, iaddr = 0, vtype = 0; int prim = 0, count = 0; float bones[8 * 12] = {}; CapDec d; } c;
     if (c.seq == g_draw_seq && c.vaddr == st.vertex_addr && c.iaddr == st.index_addr && c.vtype == st.vertex_type && c.prim == prim_type && c.count == count
         && std::memcmp(c.bones, st.bone_matrix, sizeof c.bones) == 0) {
-        static const bool verify = std::getenv("PSPRECOMP_RT_DECODE_VERIFY") != nullptr;   // test aid: the reused decode must equal a fresh one (reports on stderr)
+        static const bool verify = ENV_HOT("PSPRECOMP_RT_DECODE_VERIFY") != nullptr;   // test aid: the reused decode must equal a fresh one (reports on stderr)
         if (verify) {
             static thread_local std::vector<DecodedVertex> fresh; static long hits = 0, bad = 0;
             ge_decode_vertices(rdram, st, prim_type, count, fresh, true);
@@ -3596,8 +3597,8 @@ static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_ty
         // mostly strips). Decoding per index skinned each vertex that many times: a 66k-vertex NT fighter cost the RP6 ~9 ms a frame
         // in the contact-shadow and RT-reflection captures. So the range the indices use is decoded once (and kept with the indices,
         // CapDec). PSPRECOMP_CAPTURE_GATHER_OLD=1: per index, as before.
-        static const bool gather_old = std::getenv("PSPRECOMP_CAPTURE_GATHER_OLD") != nullptr;
-        static const bool uniq_old = std::getenv("PSPRECOMP_CAPTURE_UNIQ_OLD") != nullptr;
+        static const bool gather_old = ENV_HOT("PSPRECOMP_CAPTURE_GATHER_OLD") != nullptr;
+        static const bool uniq_old = ENV_HOT("PSPRECOMP_CAPTURE_UNIQ_OLD") != nullptr;
         const int it = ge_vtype_idx(st.vertex_type);
         bool done = false;
         out.indexed = false;
@@ -3624,7 +3625,7 @@ static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_ty
                     if (uniq_old) { out.v.resize(count); for (int i = 0; i < count; i++) out.v[i] = uniq[ix[i]]; }
                     else out.indexed = true;
                     done = true;
-                    static const bool gverify = std::getenv("PSPRECOMP_CAPTURE_GATHER_VERIFY") != nullptr;   // test aid: equal to a per-index decode?
+                    static const bool gverify = ENV_HOT("PSPRECOMP_CAPTURE_GATHER_VERIFY") != nullptr;   // test aid: equal to a per-index decode?
                     if (gverify) {
                         static thread_local std::vector<DecodedVertex> fresh; static long n_ok = 0, n_bad = 0;
                         ge_decode_vertices(rdram, st, prim_type, count, fresh, true);
@@ -3646,7 +3647,7 @@ static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_ty
 }
 // PSPRECOMP_CAPTURE_UNIQ_VERIFY=1 (test aid): each capture's triangles again from the per-index gathered decode (the old way), compared
 // float for float with what the by-index walk wrote; [CAPUNIQ] lines on stderr.
-static const bool g_capuniq_verify = std::getenv("PSPRECOMP_CAPTURE_UNIQ_VERIFY") != nullptr;
+static const bool g_capuniq_verify = ENV_HOT("PSPRECOMP_CAPTURE_UNIQ_VERIFY") != nullptr;
 static void capuniq_check(const char* what, const CapDec& dv, int prim_type, const float* got, size_t got_n, int stride,
                           const std::function<void(const DecodedVertex&, float*)>& xf, const std::vector<uint8_t>* tm) {
     static long n_ok = 0, n_bad = 0;
@@ -3679,7 +3680,7 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     psp_spike::Scope pf_spk_(psp_spike::P_RTCAP);
     RtCpuT rt_cpu_t_(&g_rt_cpu.cap);
     ++g_rt_cpu.draws;
-    static const bool dbg = std::getenv("PSPRECOMP_RT_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;
     static int why[4] = {}, seen = 0;
     if (dbg && (++seen % 20000) == 0) std::fprintf(stderr, "[RT] capture: seen %d, rejected prim/count %d, blend %d, atest %d (blend_en=%d atest_en=%d)\n", seen, why[0], why[1], why[2], st.alpha_blend_enable, st.alpha_test_enable);
     g_rt_why = "ok";
@@ -3701,7 +3702,7 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
 // The triangles (world space, 9 floats) and their colours of one draw, appended to out / cols. Run by rt_capture, or for a fighter by a
 // capture worker (CapPool): it only reads its arguments.
 static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx, uint32_t tex, std::vector<float>& out, std::vector<uint32_t>& cols) {
-    static const bool rt_fx_log = std::getenv("PSPRECOMP_RT_FX_LOG") != nullptr;   // (read once: getenv per effect draw is a scan of the environment)
+    static const bool rt_fx_log = ENV_HOT("PSPRECOMP_RT_FX_LOG") != nullptr;   // (read once: getenv per effect draw is a scan of the environment)
     if (fx && rt_fx_log && dv.size()) {   // debug: the colour state of each kind of effect draw (once per kind)
         static std::unordered_map<uint64_t, int> seen_k;
         const uint64_t k = ((uint64_t)tex << 32) ^ ((uint64_t)st.tex_func << 24) ^ ((uint64_t)st.blend_mode << 8) ^ (uint64_t)(st.tex_env_color & 0xFFFFFF) * 31u ^ (uint64_t)(st.blend_fix_a & 0xFFFFFF) * 131u;
@@ -3765,10 +3766,10 @@ static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx,
     // Effects: big blended triangles are background sheets (cloud / sky domes, flash planes, the intro's planes), not effects; reflected
     // they covered half the floor. Spell and beam triangles are small or long and thin, so the test is the area (world units squared,
     // PSPRECOMP_RT_FX_MAX_AREA, default 30; a 100-unit beam ribbon 0.5 wide is 25).
-    static const float fx_max_area = [] { const char* e = std::getenv("PSPRECOMP_RT_FX_MAX_AREA"); return e ? (float)std::atof(e) : 30.f; }();
+    static const float fx_max_area = [] { const char* e = ENV_HOT("PSPRECOMP_RT_FX_MAX_AREA"); return e ? (float)std::atof(e) : 30.f; }();
     // Strips joined with repeated vertices (the game's own and the mod models': ~half of an NT fighter's strip triangles) give
     // zero-area triangles: nothing to hit or shadow, so they are not emitted. PSPRECOMP_RT_KEEP_DEGENERATE=1: emitted as before.
-    static const bool keep_degen = std::getenv("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;
+    static const bool keep_degen = ENV_HOT("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;
     auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](uint32_t ia, uint32_t ib, uint32_t ic) {
         const DecodedVertex &a = dv.v[ia], &b = dv.v[ib], &c = dv.v[ic];
@@ -3836,7 +3837,7 @@ static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int co
 // mask list with material byte 1 (psp_refl_encode never gives 1: a reflective byte is >= 32), so the mask marks the pixels where a
 // fighter is visible; the shadow pass then ignores the fighters' own geometry for those pixels (psp_screenfx.cpp u_fmask).
 // PSPRECOMP_SELF_SHADOW=1 keeps the old self-shadowing.
-static bool self_shadow_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_SELF_SHADOW"); return e && e[0] == '1'; }(); return on; }
+static bool self_shadow_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_SELF_SHADOW"); return e && e[0] == '1'; }(); return on; }
 // Metal on fighters (Settings > Mods "HD Models: Metal Reflections", psp_fx_material_map): a skinned draw whose texture has a material
 // map gets, per triangle, a reflective material byte where the map says metal, so its metal parts reflect (screen-space or ray-traced)
 // like a stage surface. The byte keeps the fighter mark: reflective (>= 32) with both the metal and the water bit, a pair no stage
@@ -3854,7 +3855,7 @@ static const std::vector<uint8_t>* fighter_tri_materials(const GeState& st, uint
     if (cache.size() > 4096 && !cache.count(key)) cache.clear();   // bound memory (vertex buffers move between fights)
     Ent& e = cache[key];
     if (e.gen == psp_fx_material_generation() && !e.b.empty()) return &e.b;
-    static const float refl = [] { const char* v = std::getenv("PSPRECOMP_FIGHTER_REFL"); return v && v[0] ? float(std::atof(v)) : 0.45f; }();
+    static const float refl = [] { const char* v = ENV_HOT("PSPRECOMP_FIGHTER_REFL"); return v && v[0] ? float(std::atof(v)) : 0.45f; }();
     static thread_local std::vector<DecodedVertex> dv;
     ge_decode_vertices(rdram, st, prim_type, count, dv);
     const size_t n = dv.size();
@@ -3924,7 +3925,7 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
     size_t ti = 0;   // triangle index, for tm
     float mb = 1.f;  // this triangle's material byte: 1 = a fighter, or a reflective fighter byte (fighter_tri_materials)
     auto push = [&](uint32_t k) { const float* c = &cp[size_t(k) * 4]; op[0] = c[0]; op[1] = c[1]; op[2] = c[2]; op[3] = c[3]; op[4] = mb; op += 5; };
-    static const bool keep_degen = std::getenv("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;   // zero-area strip joins cover no pixel (see rt_capture)
+    static const bool keep_degen = ENV_HOT("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;   // zero-area strip joins cover no pixel (see rt_capture)
     auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](uint32_t ia, uint32_t ib, uint32_t ic) {
         mb = tm && ti < tm->size() ? float((*tm)[ti]) : 1.f;
@@ -3979,8 +3980,8 @@ static size_t g_cap_head = 0;                    // the next job index
 static size_t g_cap_scene0 = 0;                  // the first job of the scene being drawn
 static size_t g_cap_lag0 = 0, g_cap_lag1 = 0;    // lag mode: the jobs of the scene before, added at this scene's end
 static CapJob& cap_slot(size_t i) { return *g_cap_jobs[i % kCapRing]; }
-static const bool g_capmt_verify = std::getenv("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
-static const bool g_cap_lag = std::getenv("PSPRECOMP_CAPTURE_LAG") != nullptr && !g_capmt_verify;
+static const bool g_capmt_verify = ENV_HOT("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
+static const bool g_cap_lag = ENV_HOT("PSPRECOMP_CAPTURE_LAG") != nullptr && !g_capmt_verify;
 static void cap_run_job(CapJob& j) {
     if (j.after != SIZE_MAX) {   // (its slot reused = it finished long ago)
         CapJob& w = cap_slot(j.after);
@@ -4034,8 +4035,8 @@ struct CapPool {
 };
 static int cap_threads() {
     static const int n = [] {
-        if (std::getenv("PSPRECOMP_CAPTURE_MT_OLD")) return 0;
-        if (const char* e = std::getenv("PSPRECOMP_CAPTURE_THREADS")) return std::max(0, std::min(16, std::atoi(e)));
+        if (ENV_HOT("PSPRECOMP_CAPTURE_MT_OLD")) return 0;
+        if (const char* e = ENV_HOT("PSPRECOMP_CAPTURE_THREADS")) return std::max(0, std::min(16, std::atoi(e)));
         const int hw = (int)std::thread::hardware_concurrency();
         return std::max(1, std::min(6, hw - 2));
     }();
@@ -4156,7 +4157,7 @@ static int g_fx_n_steady[GE_MAX_TARGETS], g_fx_n_nonadd[GE_MAX_TARGETS], g_fx_n_
 static std::atomic<int> g_fx_lights{-1};   // -1: from PSPRECOMP_FX_LIGHTS (on unless 0); psp_fx_lights_set overrides (test scripts: A/B in one run)
 static bool fx_lights_on() {
     int v = g_fx_lights.load();
-    if (v < 0) { v = (std::getenv("PSPRECOMP_FX_LIGHTS") && std::getenv("PSPRECOMP_FX_LIGHTS")[0] == '0') ? 0 : 1; g_fx_lights.store(v); }
+    if (v < 0) { v = (ENV_HOT("PSPRECOMP_FX_LIGHTS") && ENV_HOT("PSPRECOMP_FX_LIGHTS")[0] == '0') ? 0 : 1; g_fx_lights.store(v); }
     return v != 0;
 }
 // Brightness / reach multipliers of the effect lights (Settings > Debug rows, saved as env.FX_LIGHT_INTENSITY / _RADIUS = PSPRECOMP_FX_LIGHT_*)
@@ -4252,7 +4253,7 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
         const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
         std::vector<Track>& tr = tracks[cur];
         tr.erase(std::remove_if(tr.begin(), tr.end(), [&](const Track& t) { return now - t.last > 0.5; }), tr.end());
-        static const double k_static = [] { const char* e = std::getenv("PSPRECOMP_FX_LIGHT_STATIC_S"); return e ? std::atof(e) : 8.0; }();   // longer than any attack (Hell's Judgment ran past 3 s)
+        static const double k_static = [] { const char* e = ENV_HOT("PSPRECOMP_FX_LIGHT_STATIC_S"); return e ? std::atof(e) : 8.0; }();   // longer than any attack (Hell's Judgment ran past 3 s)
         std::vector<Cand> keep;
         for (const Cand& d : cand) {
             Track* t = nullptr;
@@ -4264,7 +4265,7 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
         cand.swap(keep);
     }
     std::sort(cand.begin(), cand.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
-    { static int lg = 0; static const bool dbg = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;   // what each glow scored (the cut-off is in score units)
+    { static int lg = 0; static const bool dbg = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;   // what each glow scored (the cut-off is in score units)
       if (dbg && !cand.empty() && lg++ % 5 == 0) { std::fprintf(stderr, "[FXLIGHT]   scores:"); for (size_t i = 0; i < cand.size() && i < 8; ++i) std::fprintf(stderr, " %.2f@(%.1f %.1f %.1f)", cand[i].score, cand[i].l[0], cand[i].l[1], cand[i].l[2]); std::fprintf(stderr, "\n"); } }
     // Lights live a little across frames: matched to last frame's by position, a light takes a new, brighter value at once but fades out over
     // ~0.15 s when its glow drops for a frame or two (Knight's Lance's light flickered as its pieces regrouped from frame to frame).
@@ -4299,12 +4300,12 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
         const float cap = 1.2f * k_int;
         if (sum > cap) for (int i = 0; i < n; ++i) out[i][7] *= cap / sum;
     }
-    { static int lg = 0; static const bool dbg = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
+    { static int lg = 0; static const bool dbg = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
       if (dbg && (n || n_big || n_dim || g_fx_n_steady[cur] || g_fx_n_nonadd[cur] || g_fx_n_static[cur]) && lg++ % 5 == 0)
         std::fprintf(stderr, "[FXLIGHT] %zu blobs, %zu clusters -> %d lights | left out: %d too big (largest %.0f), %d too faint, %d steady draws, %d non-additive draws, %d staying put | first %.1f %.1f %.1f rgb %.2f %.2f %.2f radius %.1f intensity %.2f\n",
                      B.size(), cl.size(), n, n_big, big_ext, n_dim, g_fx_n_steady[cur], g_fx_n_nonadd[cur], g_fx_n_static[cur],
                      n ? out[0][0] : 0.f, n ? out[0][1] : 0.f, n ? out[0][2] : 0.f, n ? out[0][3] : 0.f, n ? out[0][4] : 0.f, n ? out[0][5] : 0.f, n ? out[0][6] : 0.f, n ? out[0][7] : 0.f); }
-    { static int lg2 = 0; static const bool dbg = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
+    { static int lg2 = 0; static const bool dbg = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
       if (dbg && n && lg2++ % 5 == 0) { std::fprintf(stderr, "[FXLIGHT]   lights:"); for (int i = 0; i < n; ++i) std::fprintf(stderr, " (%.1f %.1f %.1f r%.1f i%.2f)", out[i][0], out[i][1], out[i][2], out[i][6], out[i][7]); std::fprintf(stderr, "\n"); } }
     g_fx_n_steady[cur] = g_fx_n_nonadd[cur] = g_fx_n_static[cur] = 0;
     return n;
@@ -4390,7 +4391,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
     {   // effects draws (blended, depth tested, not depth writing) are also drawn into the SSR effects layer (fxl_*)
         // PSPRECOMP_SSR_FX_OFF=1: no effects layer at all (each effects draw is drawn twice, into another framebuffer: on a tiled mobile
         // GPU that is two render-pass breaks per draw, 67 draws on stage 13); before, it only stopped the pass from reading the layer.
-        static const bool fxl_off = std::getenv("PSPRECOMP_SSR_FX_OFF") != nullptr;
+        static const bool fxl_off = ENV_HOT("PSPRECOMP_SSR_FX_OFF") != nullptr;
         const bool want = !fxl_off && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && psp_fx_ssr() > 0 && !psp_rt_refl_active()
                           && !ge_vtype_through(st.vertex_type) && st.depth_test_enable && st.depth_write_disable && st.alpha_blend_enable
                           && is_main_key(g_targets[g_current_target].key);
@@ -4409,7 +4410,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         // used the lists), so they are kept and traced by the next frame's pass, which clears them after use. Clearing them here left the
         // ray-traced reflection without Watera, Thundaga, ... (PSPRECOMP_RT_REFL_DEBUG=1 never showed an effect hit).
         if (st.clear_flags == 0 || (st.clear_flags & 4)) { g_fx_n[cur] = 0; g_fx_done[cur] = false; g_fx_vote[cur].n = 0; g_rt_tris[cur].clear(); g_rt_cols[cur].clear(); g_rml_tris[cur].clear(); g_rml_fighters[cur] = false; }
-        { static const int every = std::getenv("PSPRECOMP_RT_DUMP_EVERY") ? std::atoi(std::getenv("PSPRECOMP_RT_DUMP_EVERY")) : 0; static int fr = 0;
+        { static const int every = ENV_HOT("PSPRECOMP_RT_DUMP_EVERY") ? std::atoi(ENV_HOT("PSPRECOMP_RT_DUMP_EVERY")) : 0; static int fr = 0;
           if (every > 0 && g_rtdump.load() == 0 && (st.clear_flags == 0 || (st.clear_flags & 4)) && ++fr % every == 0) g_rtdump.store(1); }   // automated runs: one dump every N frames
         if (g_rtdump.load() == 1) { g_rtdump.store(2); rtdump_printf("[RTDUMP] begin target %d\n", cur); }
         return;
@@ -4422,7 +4423,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             else rtdump_printf("[RTDUMP] draw prim %d n %d  skip: depth_test %d depth_write_off %d blend %d atest %d  pos %.1f %.1f %.1f  vt %08x\n", prim_type, count, st.depth_test_enable, st.depth_write_disable, st.alpha_blend_enable, st.alpha_test_enable, st.world_matrix[9], st.world_matrix[10], st.world_matrix[11], (unsigned)st.vertex_type);
         }
         if (st.depth_test_enable && st.alpha_blend_enable && st.depth_write_disable && !fx_additive(st)) ++g_fx_n_nonadd[cur];
-        static const bool fx_light_log = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
+        static const bool fx_light_log = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
         if (st.depth_test_enable && st.alpha_blend_enable && st.depth_write_disable && fx_light_log) {   // which blends the effects use
             static std::map<uint64_t, int> seen; const uint64_t key = (uint64_t(st.blend_mode & 0xFFF) << 32) | (st.blend_fix_b & 0xFFFFFFu) | (uint64_t(st.blend_fix_a & 0xFFFFFFu) << 44);
             if (seen[key]++ == 0) std::fprintf(stderr, "[FXLIGHT] blend %03x fixa %06x fixb %06x zwrite %d additive %d rt %d\n", (unsigned)(st.blend_mode & 0xFFF), (unsigned)(st.blend_fix_a & 0xFFFFFFu), (unsigned)(st.blend_fix_b & 0xFFFFFFu), st.depth_write_disable ? 0 : 1, (int)fx_additive(st), (int)psp_rt_active());
@@ -4481,10 +4482,10 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
                 Seen& sn = seen[key];
                 if (sn.last == 0 || now - sn.last > 0.3) { sn.first = now; sn.latched = false; }
                 sn.last = now;
-                static const double k_steady = [] { const char* e = std::getenv("PSPRECOMP_FX_LIGHT_STEADY_S"); return e ? std::atof(e) : 10.0; }();   // longer than any attack (Hell's Judgment ~7 s)
+                static const double k_steady = [] { const char* e = ENV_HOT("PSPRECOMP_FX_LIGHT_STEADY_S"); return e ? std::atof(e) : 10.0; }();   // longer than any attack (Hell's Judgment ~7 s)
                 if (now - sn.first > k_steady && !sn.latched) {   // logged once per streak; a gap of 0.3 s starts a new streak (no lasting latch:
                     sn.latched = true;                            // particles share texture / format / size with every effect that uses them)
-                    static const bool dbg = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
+                    static const bool dbg = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
                     if (dbg) std::fprintf(stderr, "[FXLIGHT] steady draw: tex %08x vt %08x prim %d n %d world t %.1f %.1f %.1f\n", (unsigned)st.tex_addr[0], (unsigned)st.vertex_type, prim_type, count, st.world_matrix[9], st.world_matrix[10], st.world_matrix[11]);
                 }
                 steady = now - sn.first > k_steady;
@@ -4494,7 +4495,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             if (light_fx && steady) ++g_fx_n_steady[cur];
             if (light_fx && !steady && g_rt_fx_tris[cur].size() > t0) {
                 fx_blob_note(cur, t0, c0);
-                static const bool dbg = std::getenv("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
+                static const bool dbg = ENV_HOT("PSPRECOMP_FX_LIGHT_LOG") != nullptr;
                 if (dbg && !g_fx_blobs[cur].empty()) {   // which vertex formats / matrices the effects come with (blobs at the origin = a transform not applied)
                     const FxBlob& b = g_fx_blobs[cur].back();
                     static std::map<uint32_t, int> seen;
@@ -4581,7 +4582,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         g_glow_lights[i].clear();
         if (g_glow_pick[i].hash) { psp_stage_glow_pick_result(g_glow_pick[i].hash, g_glow_pick[i].vt, std::sqrt(g_glow_pick[i].d2)); g_glow_pick[i] = GlowPick{}; }
         g_fx_blobs[i].clear();
-        { static int n = 0; if (std::getenv("PSPRECOMP_SSR_FX_LOG") && n++ % 120 == 0) std::fprintf(stderr, "[SSR] effects layer used=%d fbo=%u draws=%d\n", (int)g_fxl[i].used, g_fxl[i].fbo, g_fxl_draws); }
+        { static int n = 0; if (ENV_HOT("PSPRECOMP_SSR_FX_LOG") && n++ % 120 == 0) std::fprintf(stderr, "[SSR] effects layer used=%d fbo=%u draws=%d\n", (int)g_fxl[i].used, g_fxl[i].fbo, g_fxl_draws); }
         if (g_fxl[i].used && g_fxl[i].fbo) { s.fx_color = g_fxl[i].color; s.fx_depth = g_fxl[i].depth; }
         g_fxl[i].dirty = true; g_fxl[i].used = false; g_fxl_draws = 0;
         s.refl_table = psp_refl_table_active();
@@ -4615,7 +4616,7 @@ static void ge_draw_prim_one(
         // PSPRECOMP_SKIN_DIAG=<n>[,<from>]: for the first n skinned draws (after prim #from) log vtype, weight count,
         // index count and for each matrix slot in use a short fingerprint plus how many PRIMs ago it was last uploaded.
         extern uint32_t g_ge_bone_slot_last[8], g_ge_skin_prim_seq;
-        static const char* sd = std::getenv("PSPRECOMP_SKIN_DIAG");
+        static const char* sd = ENV_HOT("PSPRECOMP_SKIN_DIAG");
         static int sd_n = sd ? std::atoi(sd) : 0;
         static int sd_from = (sd && std::strchr(sd, ',')) ? std::atoi(std::strchr(sd, ',') + 1) : 0;
         const GeState& s0 = ge_get_state();
@@ -4641,7 +4642,7 @@ static void ge_draw_prim_one(
         g_ge_skin_prim_seq++;
         // PSPRECOMP_SKIN_DUMP=<frame>: every skinned draw of that GE frame, full state (model LOD tooling: matching draws to GMO
         // meshes and working out how the game applies a model's position scale and bone offsets). One [SKDUMP] line per draw.
-        static const int sk_frame = std::getenv("PSPRECOMP_SKIN_DUMP") ? std::atoi(std::getenv("PSPRECOMP_SKIN_DUMP")) : -1;
+        static const int sk_frame = ENV_HOT("PSPRECOMP_SKIN_DUMP") ? std::atoi(ENV_HOT("PSPRECOMP_SKIN_DUMP")) : -1;
         if (sk_frame >= 0 && g_frame_counter == uint32_t(sk_frame) && ge_vtype_weight(s0.vertex_type) != 0 && !ge_vtype_through(s0.vertex_type)) {
             const int wc = ((s0.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1;
             const int stv = ge_vertex_stride(s0.vertex_type);
@@ -4712,7 +4713,7 @@ static void ge_draw_prim_one(
     // fixed. Proves the detector is not a constant-false oracle. No GL side
     // effects; runs once.
     static bool selftest_done = false;
-    static const bool selftest_wanted = std::getenv("PSPRECOMP_GEOM_SELFTEST") != nullptr;   // read once: getenv per draw cost ~17% of the render thread on Android
+    static const bool selftest_wanted = ENV_HOT("PSPRECOMP_GEOM_SELFTEST") != nullptr;   // read once: getenv per draw cost ~17% of the render thread on Android
     if (!selftest_done && selftest_wanted) {
         selftest_done = true;
         g_prim_type_count[GE_PRIM_TRIANGLE_STRIP]++;
@@ -4767,7 +4768,7 @@ static void ge_draw_prim_one(
         // Off by default since 2026-10-22 (PSPRECOMP_DRAW_LOG=1): with fflush this and the [DRAW_PRIM] lines below
         // were ~4,000 unbuffered stderr writes/s in battle (piped through run.sh's tee to the terminal), which
         // stalled the GE thread on busy frames.
-        static const bool draw_log = [] { const char* v = std::getenv("PSPRECOMP_DRAW_LOG"); return v && *v && *v != '0'; }();
+        static const bool draw_log = [] { const char* v = ENV_HOT("PSPRECOMP_DRAW_LOG"); return v && *v && *v != '0'; }();
         if (draw_log && g_prim_total_observed % 256 == 0) {
             int real_ns = 0, sprite_nc = 0, clears = 0;
             for (int t = 0; t < 8; ++t) {
@@ -4788,7 +4789,7 @@ static void ge_draw_prim_one(
     // and log the first non-clear PRIM unconditionally.
     static int non_clear_logged = 0;
     bool is_non_clear_first = (!state.clear_mode && non_clear_logged < 5);
-    static const bool draw_log_every = [] { const char* v = std::getenv("PSPRECOMP_DRAW_LOG"); return v && *v && *v != '0'; }();
+    static const bool draw_log_every = [] { const char* v = ENV_HOT("PSPRECOMP_DRAW_LOG"); return v && *v && *v != '0'; }();
     if (prim_call_count <= 50
         || (draw_log_every && prim_call_count % 25 == 0)
         || is_non_clear_first) {
@@ -4803,7 +4804,7 @@ static void ge_draw_prim_one(
     // PSPRECOMP_3D_SKIP_VTYPE=<hex>[,<hex>...]: debug aid, drop non-clear draws
     // with these exact vertex types (isolate which layer produces an artefact).
     if (!state.clear_mode) {
-        static const char* skip_env = std::getenv("PSPRECOMP_3D_SKIP_VTYPE");
+        static const char* skip_env = ENV_HOT("PSPRECOMP_3D_SKIP_VTYPE");
         if (skip_env) {
             char buf[256]; std::snprintf(buf, sizeof buf, "%s", skip_env);
             for (char* tok = std::strtok(buf, ","); tok; tok = std::strtok(nullptr, ","))
@@ -4821,7 +4822,7 @@ static void ge_draw_prim_one(
         }
     }
     {   // PSPRECOMP_WIDE_SKIP=glow|soft|both (diagnostic): skip the glow-chain draws that composite a 480 px buffer onto the wide picture
-        static const int skip = [] { const char* e = std::getenv("PSPRECOMP_WIDE_SKIP"); if (!e) return 0;
+        static const int skip = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_SKIP"); if (!e) return 0;
             return !std::strcmp(e, "both") ? 3 : !std::strcmp(e, "glow") ? 1 : !std::strcmp(e, "soft") ? 2 : 0; }();
         if (skip && fbo_tex && ge_vtype_through(state.vertex_type) && cur_w480() > 480 && g_fbtex_w480 == 480 && state.alpha_blend_enable) {
             if ((skip & 1) && state.blend_mode == 0x2AA) return;   // the additive strips
@@ -4841,7 +4842,7 @@ static void ge_draw_prim_one(
         ge_set_tall_cover_textured(h > 272 && g_band_off > 0);   // in battle (the picture centred)
     }
     {   // PSPRECOMP_WIDE_HUD_LOG=2: 3D draws with a flat projection (screen-space effects): where their model origin lands, once per texture and place
-        static const bool l2 = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
+        static const bool l2 = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
         const float* P = state.proj_matrix;
         if (l2 && g_whud_live && !ge_vtype_through(state.vertex_type) && P[3] == 0.0f && P[7] == 0.0f && P[11] == 0.0f && std::fabs(P[15] - 1.0f) < 1e-5f) {
             const float* W = state.world_matrix; const float* V = state.view_matrix;
@@ -4879,11 +4880,11 @@ static void ge_draw_prim_one(
     // PSPRECOMP_DRAW_TRACE_FROM=<draw#>: only trace draws numbered >= N (to
     // reach the battle), PSPRECOMP_DRAW_TRACE_MAX=<n>: how many to trace.
     static int draw_trace_n = 0;
-    static const int trace_from = std::getenv("PSPRECOMP_DRAW_TRACE_FROM")
-        ? std::atoi(std::getenv("PSPRECOMP_DRAW_TRACE_FROM")) : 0;
-    static const int trace_max = std::getenv("PSPRECOMP_DRAW_TRACE_MAX")
-        ? std::atoi(std::getenv("PSPRECOMP_DRAW_TRACE_MAX")) : 100000;
-    static const bool draw_trace_env = std::getenv("PSPRECOMP_DRAW_TRACE") != nullptr;
+    static const int trace_from = ENV_HOT("PSPRECOMP_DRAW_TRACE_FROM")
+        ? std::atoi(ENV_HOT("PSPRECOMP_DRAW_TRACE_FROM")) : 0;
+    static const int trace_max = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAX")
+        ? std::atoi(ENV_HOT("PSPRECOMP_DRAW_TRACE_MAX")) : 100000;
+    static const bool draw_trace_env = ENV_HOT("PSPRECOMP_DRAW_TRACE") != nullptr;
     const bool draw_trace = draw_trace_env && prim_call_count >= trace_from;
     if (draw_trace && !state.clear_mode && draw_trace_n < trace_max) {
         draw_trace_n++;
@@ -4908,7 +4909,7 @@ static void ge_draw_prim_one(
     }
     if (psp_screenfx_active()) fx_track(state, rdram, prim_type, count);
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
-    static const bool draw_trace_mat_env = std::getenv("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;
+    static const bool draw_trace_mat_env = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;
     if (!state.clear_mode && prim_type == 3 && count > 30 && draw_trace_mat_env) {
         static int mat_n = 0;
         if ((mat_n++ % 3000) == 0 && mat_n < 200000) {
@@ -5020,7 +5021,7 @@ static void ge_draw_prim_one(
     if (decoded.empty()) return;
 
     {   // PSPRECOMP_CAM_LOG=1: log camera pose each time the view matrix changes
-        static const bool cam_on = std::getenv("PSPRECOMP_CAM_LOG") != nullptr;
+        static const bool cam_on = ENV_HOT("PSPRECOMP_CAM_LOG") != nullptr;
         static float last_v[12] = {};
         static int cam_n = 0;
         if (cam_on && !ge_vtype_through(state.vertex_type) && cam_n < 40000 &&
@@ -5206,12 +5207,12 @@ static void ge_draw_prim_one(
     // PSPRECOMP_3D_DIAG=<period>: for every <period>-th non-through draw,
     // log the full pipeline state, the first vertices' clip/NDC position and
     // (via an occlusion query) how many fragments actually passed.
-    static const int diag_period = std::getenv("PSPRECOMP_3D_DIAG")
-        ? std::atoi(std::getenv("PSPRECOMP_3D_DIAG")) : 0;
-    static const int diag_from = std::getenv("PSPRECOMP_3D_DIAG_FROM")
-        ? std::atoi(std::getenv("PSPRECOMP_3D_DIAG_FROM")) : 0;
-    static const int diag_minn = std::getenv("PSPRECOMP_3D_DIAG_MINN")
-        ? std::atoi(std::getenv("PSPRECOMP_3D_DIAG_MINN")) : 0;
+    static const int diag_period = ENV_HOT("PSPRECOMP_3D_DIAG")
+        ? std::atoi(ENV_HOT("PSPRECOMP_3D_DIAG")) : 0;
+    static const int diag_from = ENV_HOT("PSPRECOMP_3D_DIAG_FROM")
+        ? std::atoi(ENV_HOT("PSPRECOMP_3D_DIAG_FROM")) : 0;
+    static const int diag_minn = ENV_HOT("PSPRECOMP_3D_DIAG_MINN")
+        ? std::atoi(ENV_HOT("PSPRECOMP_3D_DIAG_MINN")) : 0;
     static int diag_n = 0, diag_logged = 0;
     const bool diag = diag_period > 0 && !ge_vtype_through(state.vertex_type)
         && prim_call_count >= diag_from && count >= diag_minn
@@ -5242,7 +5243,7 @@ static void ge_draw_prim_one(
                 p.pos[0] / w, p.pos[1] / w, p.pos[2] / w, p.uv[0], p.uv[1],
                 (int)p.color[0], (int)p.color[1], (int)p.color[2], (int)p.color[3]);
         }
-        if (std::getenv("PSPRECOMP_3D_DIAG_MAT")) {
+        if (ENV_HOT("PSPRECOMP_3D_DIAG_MAT")) {
             auto pm = [&](const char* n, const float* m, int c) {
                 std::fprintf(stderr, "[D3]   %s:", n);
                 for (int k = 0; k < c; k++) std::fprintf(stderr, " %g", m[k]);
@@ -5254,15 +5255,15 @@ static void ge_draw_prim_one(
         glGenQueries(1, &diag_q);
         glBeginQuery(GL_SAMPLES_PASSED, diag_q);
     }
-    static const int big_thresh = std::getenv("PSPRECOMP_3D_DIAG_BIG")
-        ? std::atoi(std::getenv("PSPRECOMP_3D_DIAG_BIG")) : 0;
+    static const int big_thresh = ENV_HOT("PSPRECOMP_3D_DIAG_BIG")
+        ? std::atoi(ENV_HOT("PSPRECOMP_3D_DIAG_BIG")) : 0;
     static int big_logged = 0;
     GLuint big_q = 0;
     const bool big = big_thresh > 0 && !diag && !ge_vtype_through(state.vertex_type)
         && prim_call_count >= diag_from && big_logged < 300;
     if (big) { glGenQueries(1, &big_q); glBeginQuery(GL_SAMPLES_PASSED, big_q); }
     GLuint dt_q = 0;
-    static const char* dt_only_env = std::getenv("PSPRECOMP_DT_ONLY_VT");
+    static const char* dt_only_env = ENV_HOT("PSPRECOMP_DT_ONLY_VT");
     static const uint32_t dt_only_vt = dt_only_env ? (uint32_t)std::strtoul(dt_only_env, nullptr, 16) : 0;
     static const uint32_t dt_only_vt2 = (dt_only_env && std::strchr(dt_only_env, ',')) ? (uint32_t)std::strtoul(std::strchr(dt_only_env, ',') + 1, nullptr, 16) : dt_only_vt;
     const bool dt = g_dyn_trace_n.load() > 0 && (!dt_only_env || g_xp_nofilter.load() || state.vertex_type == dt_only_vt || state.vertex_type == dt_only_vt2);
@@ -5452,9 +5453,9 @@ static PresentRect present_layout(SDL_Window* window) {
     const int tall = psp_touch_tall_layout(dw, dh) ? 1 : 0;   // touch controls on a tall window: the picture goes to the top
     if (dw == cw && dh == ch && pw == cpw && tall == ctall && ph == cph) return cached;
     cw = dw; ch = dh; cpw = pw; ctall = tall; cph = ph;
-    const char* st = std::getenv("PSPRECOMP_STRETCH");
+    const char* st = ENV_HOT("PSPRECOMP_STRETCH");
     const bool stretch = st && st[0] && st[0] != '0';
-    const char* fl = std::getenv("PSPRECOMP_FILTER");
+    const char* fl = ENV_HOT("PSPRECOMP_FILTER");
     std::string filter = fl ? fl : "";
     if (filter.empty() && env_on("PSPRECOMP_INTEGER_SCALE")) filter = "integer-scale";
     PresentRect r{0, 0, dw, dh, GL_NEAREST, false};
@@ -5557,7 +5558,7 @@ static void present_service_record() {
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
     char path[260];
     const long long ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-    if (std::getenv("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
+    if (ENV_HOT("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
     std::snprintf(path, sizeof path, "%s/f%05d_%lld.tga", g_rec_dir, g_rec_n++, ms);
     write_tga(path, fl.data(), dw, dh);
     g_rec_left.fetch_sub(1);
@@ -5697,7 +5698,7 @@ static int g_gl_w = 0, g_gl_h = 0;
 static bool g_gl_dirty = false;
 static bool g_gl_full = true;                 // the whole image must go to the texture (new size, new life); else only g_gl_dr
 static int g_gl_dr[4] = {0, 0, -1, -1};      // dirty rectangle (inclusive x0, y0, x1, y1): what differs from the texture's content
-static const bool g_gl_old_upload = std::getenv("PSPRECOMP_MENUFPS_OLD") != nullptr;   // 26 Nov: upload the whole image every time, as before
+static const bool g_gl_old_upload = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // 26 Nov: upload the whole image every time, as before
 static std::chrono::steady_clock::time_point g_gl_time;
 static int g_gl_next_ttl = 150, g_gl_ttl = 150;   // ms the layer stays without a new publish (ge_draw_set_game_layer_ttl: for the next publish only)
 void ge_draw_set_game_layer_ttl(int ms) { std::lock_guard<std::mutex> lk(g_gl_mu); g_gl_next_ttl = std::clamp(ms, 50, 2000); }
@@ -6185,7 +6186,7 @@ static long long sys_read_ll(const std::string& path) {
 // iGPU first: its 600 MHz / 0 % busy were logged for runs drawn on the dGPU). PSPRECOMP_PERF_GPU_FIRST_OLD = the first card.
 static std::string sys_amdgpu_dir() {
     static std::string dir = [] {
-        static const bool first = std::getenv("PSPRECOMP_PERF_GPU_FIRST_OLD") != nullptr;
+        static const bool first = ENV_HOT("PSPRECOMP_PERF_GPU_FIRST_OLD") != nullptr;
         std::string best; long long best_v = 0;
         for (int i = 0; i < 8; ++i) {
             std::string d = "/sys/class/drm/card" + std::to_string(i) + "/device/";
@@ -6494,7 +6495,7 @@ struct VbBox { float lo[3], hi[3]; };
 static std::unordered_map<uint64_t, VbBox> g_vb_box;   // model-space box of a draw's vertices, by vertex address and count (static geometry: decoded once)
 static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) {
     if (n < 3) return 1.f;
-    static const float k_alpha = [] { const char* e = std::getenv("PSPRECOMP_CAM_BLOCKER_ALPHA"); return e ? std::clamp((float)std::atof(e), 0.f, 1.f) : 0.3f; }();
+    static const float k_alpha = [] { const char* e = ENV_HOT("PSPRECOMP_CAM_BLOCKER_ALPHA"); return e ? std::clamp((float)std::atof(e), 0.f, 1.f) : 0.3f; }();
     const bool want = g_vb_active.load(std::memory_order_relaxed);
     const float* m = st.world_matrix;
     static thread_local std::vector<GeGpuVertex> tmp;
@@ -6736,7 +6737,7 @@ void ge_draw_flash(uint32_t rgb, int ms) {
 }
 
 static void present_flash(const PresentRect& pr) {
-    static const bool test_flash = std::getenv("PSPRECOMP_TEST_FLASH") != nullptr;   // tests: a green flash for 400 ms every 2 s
+    static const bool test_flash = ENV_HOT("PSPRECOMP_TEST_FLASH") != nullptr;   // tests: a green flash for 400 ms every 2 s
     if (test_flash && steady_ms() % 2000 < 40) ge_draw_flash(0x40FF70, 400);
     if (steady_ms() >= g_flash_until_ms.load(std::memory_order_relaxed)) return;
     const uint32_t c = g_flash_rgb.load(std::memory_order_relaxed);
@@ -6766,7 +6767,7 @@ static void present_flash(const PresentRect& pr) {
 static bool g_startup_splash = true;
 static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     if (!g_startup_splash) return;
-    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
+    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
     static const auto t0 = std::chrono::steady_clock::now();
     if (off || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(60) || !scene_fbo || scene_w <= 0 || scene_h <= 0) {
         g_startup_splash = false;
@@ -6873,7 +6874,7 @@ void ge_draw_net_icon(int which, int ms, bool event) {
     if (event && now - g_neticon_flash[which].load(std::memory_order_relaxed) >= kNetIconFlashMs) g_neticon_flash[which].store(now, std::memory_order_relaxed);   // (a run of events: one flash at a time, the next one after it)
 }
 static void present_net_icons(const PresentRect& pr) {
-    static const bool test = std::getenv("PSPRECOMP_TEST_NETICONS") && std::getenv("PSPRECOMP_TEST_NETICONS")[0] == '1';
+    static const bool test = ENV_HOT("PSPRECOMP_TEST_NETICONS") && ENV_HOT("PSPRECOMP_TEST_NETICONS")[0] == '1';
     const int64_t now = steady_ms();
     bool on[3];
     for (int i = 0; i < 3; i++) on[i] = test || now < g_neticon_until[i].load(std::memory_order_relaxed);
@@ -7074,7 +7075,7 @@ static void present_blend_hud(HudBlend& st, const std::string& text, bool& text_
             if (w > 0 && h > 0 && gc.px.size() >= size_t(w) * size_t(h)) { px = gc.px; ok = true; }
         } else {
             if (toast_top_px) {   // a toast: the game's own plate, else the plain box
-                static const bool plain = std::getenv("PSPRECOMP_TOAST_PLAIN") != nullptr;   // =1: the old plain dark box (comparison)
+                static const bool plain = ENV_HOT("PSPRECOMP_TOAST_PLAIN") != nullptr;   // =1: the old plain dark box (comparison)
                 ok = (!plain && psp_sddialog::render_toast_plate(text, scale, px, &w, &h)) || psp_sddialog::render_hud_box(text, scale, px, &w, &h);
             } else
             ok = box ? psp_sddialog::render_hud_box(text, scale, px, &w, &h, graph, graph_n)
@@ -7239,7 +7240,7 @@ static void present_perf_hud(const PresentRect& pr) {
 // PSPRECOMP_TOAST_TEST=<first_s>[,<each_s>] (testing): shows one sample of every kind of toast in turn, from <first_s> s after the first
 // present (default 4), each <each_s> s (default 3), so the look can be screenshot without causing the real events.
 static void toast_test_tick() {
-    static const char* spec = std::getenv("PSPRECOMP_TOAST_TEST");
+    static const char* spec = ENV_HOT("PSPRECOMP_TOAST_TEST");
     if (!spec) return;
     static const char* const k_msgs[] = {
         "Compiling shaders...",
@@ -7313,7 +7314,7 @@ static void present_toast(const PresentRect& pr) {
 // present reason in the log, to inspect frame-to-frame alternation. Capture
 // starts once the file <dir>/go exists.
 static void present_dump_frame(GLuint fbo, const char* why) {
-    static const char* spec = std::getenv("PSPRECOMP_FRAME_DUMP");
+    static const char* spec = ENV_HOT("PSPRECOMP_FRAME_DUMP");
     static std::string dir; static int remaining = -1, k = 0, every = 1, seen = 0;
     if (!spec) return;
     if (remaining < 0) {   // <dir>[,<n>[,<every>]]; "{pid}" in <dir> becomes the process id (two copies with one environment)
@@ -7327,7 +7328,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
     }
     if (remaining <= 0) return;
     // Capture starts when <dir>/go exists (so a script can arm it mid-run), or at once with PSPRECOMP_FRAME_DUMP_NOW=1.
-    static bool started = std::getenv("PSPRECOMP_FRAME_DUMP_NOW") != nullptr;
+    static bool started = ENV_HOT("PSPRECOMP_FRAME_DUMP_NOW") != nullptr;
     if (!started) {
         std::string go = dir + "/go";
         if (access(go.c_str(), F_OK) != 0) return;
@@ -7397,7 +7398,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     // Source is the 480n x 272n target. A nearest blit that is not 1:1 would
     // alias the supersampled image, so use linear unless nearest is forced.
     GLenum pf = pr.filter;
-    static const char* fl = std::getenv("PSPRECOMP_FILTER");
+    static const char* fl = ENV_HOT("PSPRECOMP_FILTER");
     if (!(fl && fl[0]) && env_on("PSPRECOMP_INTEGER_SCALE")) {
         // Integer-scale presentation: crisp only when source and output differ by a whole factor
         // (render scale 2 shown at 2x = 1:1; render scale 1 shown at 2x; render scale 2 at 1x is a 2:1
@@ -7411,7 +7412,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with PSPRECOMP_HDR_STATS=1,
         // off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled the render thread ~35 ms every 120 presents on the
         // Steam Deck, the one ~38 ms frame in every [PERF] window (#159).
-        static const char* e = std::getenv("PSPRECOMP_HDR_STATS");
+        static const char* e = ENV_HOT("PSPRECOMP_HDR_STATS");
         static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
         if (every && g_scene_fp16 && (++n % every) == 0) {
@@ -7508,8 +7509,8 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
 // PSPRECOMP_GE_AB: compare every live target with its legacy twin (native res).
 static void ab_compare_all() {
     static uint64_t frame = 0, bad_frames = 0, cmp = 0;
-    static const char* dir = std::getenv("PSPRECOMP_AB_DIR") ? std::getenv("PSPRECOMP_AB_DIR") : "/tmp";
-    static const int thr = std::getenv("PSPRECOMP_AB_THR") ? std::atoi(std::getenv("PSPRECOMP_AB_THR")) : 4;
+    static const char* dir = ENV_HOT("PSPRECOMP_AB_DIR") ? ENV_HOT("PSPRECOMP_AB_DIR") : "/tmp";
+    static const int thr = ENV_HOT("PSPRECOMP_AB_THR") ? std::atoi(ENV_HOT("PSPRECOMP_AB_THR")) : 4;
     frame++;
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         const GeTarget& t = g_targets[i];
@@ -7573,7 +7574,7 @@ static void wide_update() {
 }
 // Tall windows: the height the displayed buffers should have (272 unless the touch controls use the tall layout, see g_tall_px).
 static int tall_px_for_window() {
-    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TALL_FILL"); return e && e[0] == '0'; }();
+    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_TALL_FILL"); return e && e[0] == '0'; }();
     SDL_Window* w = psp_get_sdl_window();
     if (off || !w) return 272;
     int dw = 0, dh = 0;
@@ -7726,7 +7727,7 @@ void ge_present_frame(
 
     g_front_target = slot;
     g_targets[slot].last_use = ++g_target_clock;
-    if (std::getenv("PSPRECOMP_MOVIE_TEXDBG"))
+    if (ENV_HOT("PSPRECOMP_MOVIE_TEXDBG"))
         std::fprintf(stderr, "[DISPSET] fb=%08X key=%06X slot=%d\n", fb_addr, key, slot);
 
     static int present_count = 0;
@@ -7739,13 +7740,13 @@ void ge_present_frame(
         // at 1000, never at 30 fps); the cause is not found yet (not the frame buffer swap, the skipped tasks, nor the GE being busy). Mitigation: for the first presents after a
         // re-simulation, a frame that has lost more than 7 % of the 3D draws of the one shown before is not presented; the previous frame stays on screen.
         // PSPRECOMP_PRESENT_CHECK=0: off.
-        static const bool chk = !(std::getenv("PSPRECOMP_PRESENT_CHECK") && std::getenv("PSPRECOMP_PRESENT_CHECK")[0] == '0');
+        static const bool chk = !(ENV_HOT("PSPRECOMP_PRESENT_CHECK") && ENV_HOT("PSPRECOMP_PRESENT_CHECK")[0] == '0');
         static uint32_t last_n = 0; static uint64_t held = 0;
         const uint32_t n = g_tgt_trace[slot].n;
         const bool tagged = g_ip_seq != 0;
         if (chk && tagged && g_rb_window.load() > 0) {
             g_rb_window--;
-            static const int pct = std::getenv("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(std::getenv("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
+            static const int pct = ENV_HOT("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(ENV_HOT("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
             // A frame buffer no list of the newest frame drew into still holds the frame from two before (the game alternates two): the frame a rollback interrupted,
             // whose list ran for its state only (psp_render_queue.cpp g_ge_stale_seq), drew nothing; shown, it put the picture two frames back (10 Dec).
             const bool old_fb = g_tgt_trace[slot].seq != g_ip_seq && static_cast<int32_t>(g_ip_seq - g_tgt_trace[slot].seq) > 0;
@@ -7761,7 +7762,7 @@ void ge_present_frame(
         if (tagged && n >= 200) last_n = n;
     }
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
-    { static const bool tt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
+    { static const bool tt = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     present_blit(g_targets[slot].fbo);
 }
 

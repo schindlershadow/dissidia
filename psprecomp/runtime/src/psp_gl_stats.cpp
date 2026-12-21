@@ -13,6 +13,7 @@
 //   [GLSTATS] 28.4 frames/s | calls/frame=412 draws=96 uniforms=130 bufupload=12 \
 //             binds=88 state=40 sync=4 | top: glUniform1i=90 ...
 #include "psp_gl.h"
+#include "psp_env_hot.h"
 
 #ifdef PSP_GLES   // the counters wrap glad's function pointers: not available through libGLESv3
 bool gl_stats_enabled() { return false; }
@@ -87,9 +88,9 @@ template <typename R, typename... A> struct Sig<R (*)(A...)> {
 bool gl_stats_enabled() { return g_on; }
 
 void gl_stats_install() {
-    if (!std::getenv("PSPRECOMP_GL_STATS") || g_on) return;
+    if (!ENV_HOT("PSPRECOMP_GL_STATS") || g_on) return;
     g_on = true;
-    g_check = std::atoi(std::getenv("PSPRECOMP_GL_STATS")) >= 2;
+    g_check = std::atoi(ENV_HOT("PSPRECOMP_GL_STATS")) >= 2;
     g_real_get_error = glad_glGetError;
     if (g_check) while (g_real_get_error() != GL_NO_ERROR) {}
 #include "psp_gl_stats.inc"

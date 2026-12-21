@@ -1,5 +1,6 @@
 // psp_fep_log.cpp -- PSPRECOMP_FEP_LOG (psp_fep_log.h).
 #include "psp_fep_log.h"
+#include "psp_env_hot.h"
 #ifndef PSP_FEP_LOG_PURE
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
@@ -71,8 +72,8 @@ uint64_t g_ids[64];
 long g_left = 40000;
 std::chrono::steady_clock::time_point g_t0;
 void init() {
-    g_mode = psp_fep_log_parse(std::getenv("PSPRECOMP_FEP_LOG"), g_ids, 64, &g_nids);
-    if (const char* m = std::getenv("PSPRECOMP_FEP_LOG_MAX")) g_left = std::atol(m);
+    g_mode = psp_fep_log_parse(ENV_HOT("PSPRECOMP_FEP_LOG"), g_ids, 64, &g_nids);
+    if (const char* m = ENV_HOT("PSPRECOMP_FEP_LOG_MAX")) g_left = std::atol(m);
     g_t0 = std::chrono::steady_clock::now();
     if (g_mode > 0)
         std::fprintf(stderr, "[FEPLOG] on: mode %s, %d ids, max %ld lines. Fields: t ms, texpack id, prim, verts, "
@@ -91,7 +92,7 @@ bool psp_fep_log_on() {
 void psp_fep_log_draw(uint8_t* rdram, const GeState& st, int prim_type, int count, uint64_t tex_id) {
     // PSPRECOMP_FEP_LOG_SKIN=1 also measures skinned draws (GMO effect parts: one bone per mesh), with their positions
     // first put through GE bone matrix 0 (the draw's first skinning matrix; exact for single-bone meshes).
-    static const bool skin = std::getenv("PSPRECOMP_FEP_LOG_SKIN") && std::strcmp(std::getenv("PSPRECOMP_FEP_LOG_SKIN"), "0") != 0;
+    static const bool skin = ENV_HOT("PSPRECOMP_FEP_LOG_SKIN") && std::strcmp(ENV_HOT("PSPRECOMP_FEP_LOG_SKIN"), "0") != 0;
     const bool weighted = ge_vtype_weight(st.vertex_type) != 0;
     if (!psp_fep_log_on() || !st.texture_enable || ge_vtype_through(st.vertex_type) || (weighted && !skin))
         return;

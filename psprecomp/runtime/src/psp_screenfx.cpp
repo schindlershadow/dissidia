@@ -11,6 +11,7 @@
 //      over the result (so a shadow darkens the floor but not the reflection in it).
 // RGB only: the buffer's alpha is the GE stencil.
 #include "psp_perf.h"
+#include "psp_env_hot.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
 #include "psp_rt.h"
@@ -57,11 +58,11 @@ static bool stage_no_sun() {
     return false;
 }
 static float stage_dark() {
-    static const bool has_env = std::getenv("PSPRECOMP_STAGE_DARK") != nullptr;
+    static const bool has_env = ENV_HOT("PSPRECOMP_STAGE_DARK") != nullptr;
     const int id = psp_stage_id();
     static int last = -2;
-    if (id != last) { last = id; if (std::getenv("PSPRECOMP_STAGE_LOG")) std::fprintf(stderr, "[STAGE] id %d\n", id); }
-    if (has_env) return std::getenv("PSPRECOMP_STAGE_DARK") ? float(std::atof(std::getenv("PSPRECOMP_STAGE_DARK"))) : 1.f;
+    if (id != last) { last = id; if (ENV_HOT("PSPRECOMP_STAGE_LOG")) std::fprintf(stderr, "[STAGE] id %d\n", id); }
+    if (has_env) return ENV_HOT("PSPRECOMP_STAGE_DARK") ? float(std::atof(ENV_HOT("PSPRECOMP_STAGE_DARK"))) : 1.f;
     for (const StageLook& s : k_stage_looks) if (s.id == id) return s.dark;
     return 1.f;
 }
@@ -78,7 +79,7 @@ struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a g
 static std::map<int, std::vector<StageGlow>> g_glow_file;                    // `glow` lines (render thread only, like g_light_file)
 static std::atomic<int> g_light_req{0};                       // 1 drop, 2 remove the selected light (set by the event loop)
 static std::atomic<int> g_light_dist10{80};                   // placement distance x10
-static std::atomic<bool> g_light_edit{std::getenv("PSPRECOMP_LIGHT_EDIT") != nullptr};                 // edit mode: markers shown, the movement keys are live
+static std::atomic<bool> g_light_edit{ENV_HOT("PSPRECOMP_LIGHT_EDIT") != nullptr};                 // edit mode: markers shown, the movement keys are live
 static std::atomic<unsigned> g_light_keys{0};                 // held keys, bit = PSP_LIGHT_LEFT..INT_UP, FAST
 static std::atomic<int> g_light_nav{0};                       // pending select prev (-1) / next (+1)
 static int g_light_sel = 0;
@@ -87,7 +88,7 @@ static bool g_light_dirty = false;
 static double g_light_last_change = 0;
 static long g_light_mtime = -1;
 static double g_light_check = 0;
-static const char* light_path() { const char* e = std::getenv("PSPRECOMP_STAGE_LIGHTS"); return e && e[0] ? e : "stage_lights.txt"; }
+static const char* light_path() { const char* e = ENV_HOT("PSPRECOMP_STAGE_LIGHTS"); return e && e[0] ? e : "stage_lights.txt"; }
 static void lights_save_file();
 static long file_mtime(const char* p);
 static void lights_load_file() {
@@ -393,7 +394,7 @@ static void lights_service(int id, const float* v) {
 static std::atomic<int> g_rt_on{-1};
 bool psp_rt_enabled() {
     int v = g_rt_on.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_VK_RT"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_on.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_on.store(v); }
     return v != 0;
 }
 static std::atomic<int> g_rt_soft_lvl{-1};   // -1 = not chosen: PSPRECOMP_RT_SOFT (a float) or the default level (Firm)
@@ -403,7 +404,7 @@ void psp_rt_set_softness(int level) { g_rt_soft_lvl.store(std::min(4, std::max(0
 float psp_rt_soft_angle() {
     const int v = g_rt_soft_lvl.load();
     if (v >= 0) return k_rt_soft_ang[v];
-    const char* e = std::getenv("PSPRECOMP_RT_SOFT");
+    const char* e = ENV_HOT("PSPRECOMP_RT_SOFT");
     return e && e[0] ? (float)std::atof(e) : k_rt_soft_ang[1];
 }
 int psp_rt_quality() { return psp_rt_enabled() ? g_rt_on.load() : 0; }
@@ -412,7 +413,7 @@ void psp_rt_set_enabled(bool on) { psp_rt_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_on{-1};
 bool psp_rt_refl_enabled() {
     int v = g_rt_refl_on.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_VK_RT_REFL"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_refl_on.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT_REFL"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_refl_on.store(v); }
     return v != 0;
 }
 int psp_rt_refl_quality() { return psp_rt_refl_enabled() ? g_rt_refl_on.load() : 0; }
@@ -421,7 +422,7 @@ void psp_rt_refl_set_enabled(bool on) { psp_rt_refl_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_fx{-1};
 bool psp_rt_refl_fx_enabled() {
     int v = g_rt_refl_fx.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_RT_REFL_FX"); v = e && e[0] == '0' ? 0 : 1; g_rt_refl_fx.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_RT_REFL_FX"); v = e && e[0] == '0' ? 0 : 1; g_rt_refl_fx.store(v); }
     return v != 0;
 }
 void psp_rt_refl_fx_set_enabled(bool on) { g_rt_refl_fx.store(on ? 1 : 0); }
@@ -431,7 +432,7 @@ void psp_rt_refl_fx_set_enabled(bool on) { g_rt_refl_fx.store(on ? 1 : 0); }
 static std::atomic<int> g_rt_char{-1};
 int psp_rt_char_shadows() {
     int v = g_rt_char.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_RT_CHAR_SHADOWS"); v = e && e[0] ? std::min(2, std::max(0, std::atoi(e))) : 1; g_rt_char.store(v); }   // default Soft (picked in game)
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_RT_CHAR_SHADOWS"); v = e && e[0] ? std::min(2, std::max(0, std::atoi(e))) : 1; g_rt_char.store(v); }   // default Soft (picked in game)
     return v;
 }
 void psp_rt_char_set_shadows(int v) { g_rt_char.store(std::min(2, std::max(0, v))); }
@@ -1278,7 +1279,7 @@ const char* const k_rt_code = R"GLSL(
               }
             } else
 )GLSL";
-static int env_int_dbg() { const char* e = std::getenv("PSPRECOMP_RT_REFL_DEBUG"); return e ? (std::atoi(e) == 2 ? 2 : 1) : 0; }
+static int env_int_dbg() { const char* e = ENV_HOT("PSPRECOMP_RT_REFL_DEBUG"); return e ? (std::atoi(e) == 2 ? 2 : 1) : 0; }
 // sky: the variant for ray-traced reflections, which reads the sky map (u_env). The Vulkan layer has 4 sampler bindings per
 // program, so that variant gives the screen-space effects layer's two samplers to the sky map (the effects layer is never on
 // together with ray-traced reflections: have_fx). The other variant has no sky map (u_env_on is 0 there).
@@ -1525,7 +1526,7 @@ bool g_ts_busy = false;
 double g_ts_sum[5] = {0, 0, 0, 0, 0};
 int g_ts_n = 0;
 void ts_begin() {
-    static const bool on = std::getenv("PSPRECOMP_FX_DEBUG") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_FX_DEBUG") != nullptr;
     if (!on) return;
     if (!g_ts[0]) glGenQueries(6, g_ts);
     if (g_ts_busy) {
@@ -1547,7 +1548,7 @@ void ts_begin() {
     if (!g_ts_busy) { glQueryCounter(g_ts[0], GL_TIMESTAMP); g_ts_busy = true; }
 }
 void ts_mark(int i) {
-    static const bool on = std::getenv("PSPRECOMP_FX_DEBUG") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_FX_DEBUG") != nullptr;
     if (on && g_ts_busy && g_ts[0] && i > 0) glQueryCounter(g_ts[i], GL_TIMESTAMP);
 }
 #else
@@ -1599,7 +1600,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             glSamplerParameteri(s, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         }
     }
-    static const bool dbg_print = std::getenv("PSPRECOMP_FX_DEBUG") != nullptr;
+    static const bool dbg_print = ENV_HOT("PSPRECOMP_FX_DEBUG") != nullptr;
     float inv[16];
     if (!invert4(sc.proj, inv)) return;
     const bool rt_refl_on = psp_rt_refl_active();
@@ -1725,9 +1726,9 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(c.clearz, sc.clear_z);
         glUniform1f(c.sky, sky_t);
         glUniform2f(c.fade, fade0, fade1);
-        static const int depth_snap = std::getenv("PSPRECOMP_FX_DEPTH_SNAP") ? std::atoi(std::getenv("PSPRECOMP_FX_DEPTH_SNAP")) : 1;
+        static const int depth_snap = ENV_HOT("PSPRECOMP_FX_DEPTH_SNAP") ? std::atoi(ENV_HOT("PSPRECOMP_FX_DEPTH_SNAP")) : 1;
         glUniform1i(glGetUniformLocation(prog, "u_depth_snap"), depth_snap);
-        static const int snap_split = std::getenv("PSPRECOMP_FX_SNAP_SPLIT") ? 1 : 0;
+        static const int snap_split = ENV_HOT("PSPRECOMP_FX_SNAP_SPLIT") ? 1 : 0;
         glUniform1i(glGetUniformLocation(prog, "u_snap_split"), snap_split);
     };
     auto loc = [](GLuint p, const char* n) { return glGetUniformLocation(p, n); };
@@ -1817,7 +1818,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             glUniform1f(loc(g_env_p.id, "u_w"), env_float("PSPRECOMP_RT_SKY_MAP_W", 0.25f));
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glDisable(GL_BLEND);
-            have_env = !std::getenv("PSPRECOMP_RT_SKY_MAP_OFF");
+            have_env = !ENV_HOT("PSPRECOMP_RT_SKY_MAP_OFF");
         }
     }
 
@@ -1842,11 +1843,11 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     glUniform1i(loc(mp.id, "u_fmask"), fmask ? 1 : 0); glUniform1i(loc(mp.id, "u_char_mode"), psp_rt_char_shadows());
     glUniform1f(loc(mp.id, "u_wave"), env_float("PSPRECOMP_REFL_WAVE", 0.8f));
     glUniform1f(loc(mp.id, "u_wave_max"), env_float("PSPRECOMP_REFL_WAVE_MAX", 0.08f));
-    glUniform1i(loc(mp.id, "u_mask_dbg"), std::getenv("PSPRECOMP_REFL_MASK_DEBUG") ? 1 : 0);
-    static const bool fxl_off = std::getenv("PSPRECOMP_SSR_FX_OFF") != nullptr;
+    glUniform1i(loc(mp.id, "u_mask_dbg"), ENV_HOT("PSPRECOMP_REFL_MASK_DEBUG") ? 1 : 0);
+    static const bool fxl_off = ENV_HOT("PSPRECOMP_SSR_FX_OFF") != nullptr;
     const bool have_fx = sr && sc.fx_color && sc.fx_depth && !use_rt_refl && !fxl_off;
     glUniform1i(loc(mp.id, "u_have_fx"), have_fx ? 1 : 0);
-    glUniform1i(loc(mp.id, "u_fx_dbg"), std::getenv("PSPRECOMP_SSR_FX_DEBUG") ? std::atoi(std::getenv("PSPRECOMP_SSR_FX_DEBUG")) : 0);
+    glUniform1i(loc(mp.id, "u_fx_dbg"), ENV_HOT("PSPRECOMP_SSR_FX_DEBUG") ? std::atoi(ENV_HOT("PSPRECOMP_SSR_FX_DEBUG")) : 0);
     if (have_fx) {
         bind_tex(2, sc.fx_color, g_smp_lin);
         bind_tex(3, sc.fx_depth, g_smp_nn);
@@ -1863,13 +1864,13 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         { const int q = psp_rt_refl_quality(); glUniform1i(loc(mp.id, "u_rt_refl_rays"), q >= 3 ? 3 : 1); }
         glUniform1f(loc(mp.id, "u_rt_rough"), env_float("PSPRECOMP_RT_ROUGH", 0.005f));
         glUniform1f(loc(mp.id, "u_rough_jit"), env_float("PSPRECOMP_REFL_ROUGH_JITTER", 0.12f));
-        glUniform1i(loc(mp.id, "u_rt_fx"), !sc.rt_fx || psp_rt_refl_quality() < 2 || !psp_rt_refl_fx_enabled() || std::getenv("PSPRECOMP_RT_FX_OFF") ? 0 : std::getenv("PSPRECOMP_RT_FX_SPLIT") ? 2 : 1);
+        glUniform1i(loc(mp.id, "u_rt_fx"), !sc.rt_fx || psp_rt_refl_quality() < 2 || !psp_rt_refl_fx_enabled() || ENV_HOT("PSPRECOMP_RT_FX_OFF") ? 0 : ENV_HOT("PSPRECOMP_RT_FX_SPLIT") ? 2 : 1);
         glUniform1f(loc(mp.id, "u_rt_hidden"), env_float("PSPRECOMP_RT_HIDDEN", 0.45f));
         glUniform1f(loc(mp.id, "u_fx_minh"), env_float("PSPRECOMP_RT_FX_MINH", 0.6f));
         glUniform1f(loc(mp.id, "u_fx_gain"), env_float("PSPRECOMP_SSR_FX_GAIN", 0.4f));
         glUniform1f(loc(mp.id, "u_rt_sky_amt"), env_float("PSPRECOMP_RT_SKY_AMT", 0.4f));
         glUniform1f(loc(mp.id, "u_rt_sky_dist"), env_float("PSPRECOMP_FX_SKY_DIST", 150.f));
-        glUniform1i(loc(mp.id, "u_refl_split"), std::getenv("PSPRECOMP_RT_REFL_SPLIT") ? 1 : 0);
+        glUniform1i(loc(mp.id, "u_refl_split"), ENV_HOT("PSPRECOMP_RT_REFL_SPLIT") ? 1 : 0);
         glUniform1f(loc(mp.id, "u_rt_refl_len"), env_float("PSPRECOMP_RT_REFL_LEN", 300.f));
         glUniform3f(loc(mp.id, "u_rt_sky"), env_float("PSPRECOMP_RT_SKY_R", 0.45f), env_float("PSPRECOMP_RT_SKY_G", 0.55f), env_float("PSPRECOMP_RT_SKY_B", 0.75f));
         float vinv[16];
@@ -1882,15 +1883,15 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(loc(mp.id, "u_rt_len"), env_float("PSPRECOMP_RT_LEN", 40.f));
         glUniform1f(loc(mp.id, "u_rt_self_len"), env_float("PSPRECOMP_RT_SELF_LEN", 3.f));
         glUniform1f(loc(mp.id, "u_rt_refl_self"), env_float("PSPRECOMP_RT_REFL_SELF", 0.15f));
-        glUniform1i(loc(mp.id, "u_fmask_dbg"), std::getenv("PSPRECOMP_FMASK_DEBUG") ? 1 : 0); glUniform1i(loc(mp.id, "u_char_wrap"), std::getenv("PSPRECOMP_RT_CHAR_WRAP") && std::getenv("PSPRECOMP_RT_CHAR_WRAP")[0] == '0' ? 0 : 1); glUniform1f(loc(mp.id, "u_char_amt"), env_float("PSPRECOMP_RT_CHAR_AMT", 0.45f));
+        glUniform1i(loc(mp.id, "u_fmask_dbg"), ENV_HOT("PSPRECOMP_FMASK_DEBUG") ? 1 : 0); glUniform1i(loc(mp.id, "u_char_wrap"), ENV_HOT("PSPRECOMP_RT_CHAR_WRAP") && ENV_HOT("PSPRECOMP_RT_CHAR_WRAP")[0] == '0' ? 0 : 1); glUniform1f(loc(mp.id, "u_char_amt"), env_float("PSPRECOMP_RT_CHAR_AMT", 0.45f));
         { const int q = psp_rt_quality(); glUniform1i(loc(mp.id, "u_rt_rays"), q >= 3 ? 6 : q == 2 ? 3 : 1); }
         glUniform1f(loc(mp.id, "u_rt_soft"), psp_rt_soft_angle());
         glUniform1i(loc(mp.id, "u_n_lights"), n_lights);
         if (n_lights) { glUniform4fv(loc(mp.id, "u_lp"), n_lights, lp4); glUniform4fv(loc(mp.id, "u_lc"), n_lights, lc4); glUniform4fv(loc(mp.id, "u_lvp"), n_lights, lv4); }
         glUniform1f(loc(mp.id, "u_lscale"), 1.f / std::max(0.05f, dark));
-        static const bool mark_all = std::getenv("PSPRECOMP_FX_LIGHT_MARK") != nullptr;   // debug: markers on every light (EX cores, effects too)
+        static const bool mark_all = ENV_HOT("PSPRECOMP_FX_LIGHT_MARK") != nullptr;   // debug: markers on every light (EX cores, effects too)
         glUniform1i(loc(mp.id, "u_edit"), g_light_edit.load() || mark_all ? 1 : 0);
-        { static const bool split = std::getenv("PSPRECOMP_FX_LIGHT_SPLIT") != nullptr; glUniform1i(loc(mp.id, "u_fx0"), g_light_fx0); glUniform1i(loc(mp.id, "u_fx_split"), split ? 1 : 0); glUniform1f(loc(mp.id, "u_fx_alb"), env_float("PSPRECOMP_FX_LIGHT_MIN_ALBEDO", 0.15f)); }
+        { static const bool split = ENV_HOT("PSPRECOMP_FX_LIGHT_SPLIT") != nullptr; glUniform1i(loc(mp.id, "u_fx0"), g_light_fx0); glUniform1i(loc(mp.id, "u_fx_split"), split ? 1 : 0); glUniform1f(loc(mp.id, "u_fx_alb"), env_float("PSPRECOMP_FX_LIGHT_MIN_ALBEDO", 0.15f)); }
         glUniform1i(loc(mp.id, "u_sel"), g_light_sel + g_light_first); glUniform1i(loc(mp.id, "u_mark0"), mark_all ? 0 : g_light_first); glUniform1i(loc(mp.id, "u_mark1"), mark_all ? 64 : g_light_end);   // (the Vulkan GL layer has no glUniform2i)
     }
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -1909,7 +1910,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     }
 
     // 2b: glossy reflections: blur the reflection layer by the surface's roughness, there (into fx[1], free after the AO blur) and back
-    static const bool rblur_off = std::getenv("PSPRECOMP_REFL_BLUR_OFF") != nullptr;
+    static const bool rblur_off = ENV_HOT("PSPRECOMP_REFL_BLUR_OFF") != nullptr;
     if (mask_on && refl_mask && !rblur_off && build(g_rblur_p, k_fs_rblur)) {
         const float rad = env_float("PSPRECOMP_REFL_BLUR", 10.f) * float(g_hh) / 408.f;   // texels at roughness 1, scaled with the resolution
         for (int pass = 0; pass < 2; ++pass) {
@@ -1933,7 +1934,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     if (ao || cs || dark < 0.999f) {
         glEnable(GL_BLEND);
         // debug PSPRECOMP_FX_SHOW=<s>: the AO x shadow factor alone, as the picture, from <s> seconds after the first 3D frame
-        static const char* fx_show_e = std::getenv("PSPRECOMP_FX_SHOW");
+        static const char* fx_show_e = ENV_HOT("PSPRECOMP_FX_SHOW");
         static const auto fx_t0 = std::chrono::steady_clock::now();
         const bool fx_show = fx_show_e && std::chrono::duration<double>(std::chrono::steady_clock::now() - fx_t0).count() >= std::atof(fx_show_e);
         if (fx_show) glBlendFunc(GL_ONE, GL_ZERO); else
@@ -1944,13 +1945,13 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform2f(loc(g_mul_p.id, "u_half"), float(g_hw), float(g_hh));
         glUniform1f(loc(g_mul_p.id, "u_ao_amt"), k_ao_amt[ao]);
         glUniform1f(loc(g_mul_p.id, "u_dark"), dark);
-        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), (std::getenv("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs]));
+        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), (ENV_HOT("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs]));
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     ts_mark(4);
     if (sr || n_lights) {
         glEnable(GL_BLEND);
-        static const bool refl_only = std::getenv("PSPRECOMP_REFL_ONLY") != nullptr;
+        static const bool refl_only = ENV_HOT("PSPRECOMP_REFL_ONLY") != nullptr;
         glBlendFunc(refl_only ? GL_ONE : GL_ONE, refl_only ? GL_ZERO : GL_ONE_MINUS_SRC_ALPHA);     // the reflection over the (shadowed) floor
         set_common(g_refl_p.id, w, h);
         bind_tex(1, g_refl_tex, g_smp_lin);

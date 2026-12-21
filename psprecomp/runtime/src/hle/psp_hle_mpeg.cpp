@@ -1,4 +1,5 @@
 #include "psp_hle_mpeg.h"
+#include "psp_env_hot.h"
 #include "psp_prof.h"
 #include "hle/psp_hle_kernel.h"  // psp_alloc_stack
 #include "psp_memory.h"
@@ -78,7 +79,7 @@ bool g_trace_init = false;
 // PSPRECOMP_MOVIE_STATS=1: one [MOVIE] stats line per 60 decoded frames with
 // the per-frame host cost split (all ms) and the call cadence the game drives.
 struct MovieStats {
-    bool on = std::getenv("PSPRECOMP_MOVIE_STATS") != nullptr;
+    bool on = ENV_HOT("PSPRECOMP_MOVIE_STATS") != nullptr;
     uint32_t n = 0;
     double avc = 0, csc = 0, wr = 0, aud = 0, call = 0, avc_max = 0, call_max = 0, gap_max = 0;
     uint32_t aud_n = 0;
@@ -109,7 +110,7 @@ inline double ms_since(uint64_t t0) { return (psp_prof::now() - t0) / 1e6; }
 
 void tr(const char* name, recomp_context* ctx, uint32_t ret) {
     if (!g_trace_init) {
-        const char* e = std::getenv("PSPRECOMP_MOVIE_TRACE");
+        const char* e = ENV_HOT("PSPRECOMP_MOVIE_TRACE");
         g_trace = e && e[0] == '1';
         g_trace_init = true;
     }
@@ -583,7 +584,7 @@ void write_frame(uint8_t* rd, const MpegCtx& c, uint32_t dst, uint32_t stride, i
         }
     }
     movie_buf_written(dst, h, pixelMode);
-    if (std::getenv("PSPRECOMP_MOVIE_TEXDBG"))
+    if (ENV_HOT("PSPRECOMP_MOVIE_TEXDBG"))
     {
         uint32_t hh = 2166136261u;
         const uint32_t m0 = psp_off(dst);
@@ -691,7 +692,7 @@ int32_t call_ring_cb(uint8_t* rd, const recomp_context* caller, uint32_t fn_addr
 bool no_mpeg() {
     static int v = -1;
     if (v < 0) {
-        const char* e = std::getenv("PSPRECOMP_NO_MPEG");
+        const char* e = ENV_HOT("PSPRECOMP_NO_MPEG");
         v = (e && e[0] == '1') ? 1 : 0;
         if (v) std::fprintf(stderr, "[MOVIE] disabled by PSPRECOMP_NO_MPEG\n");
     }
@@ -975,7 +976,7 @@ void h_AvcDecode(uint8_t* rd, recomp_context* c) {
     uint32_t ret = 0;
     if (!m) ret = ERR_INVALID_VALUE;
     else {
-        static const bool dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
+        static const bool dbg = ENV_HOT("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
         if (dbg) std::fprintf(stderr, "[MVDEC] ra=%08X bufptr=%08X words=%08X %08X %08X %08X a4=%08X\n", (uint32_t)c->r[31], A(c, 3),
                               r32(rd, A(c, 3)), r32(rd, A(c, 3) + 4), r32(rd, A(c, 3) + 8), r32(rd, A(c, 3) + 12), A(c, 4));
         if (dbg) { uint32_t S = r32(rd, 0x089D7F00u);

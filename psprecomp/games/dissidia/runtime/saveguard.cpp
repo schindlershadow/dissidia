@@ -9,6 +9,7 @@
 //     another character's ability list is put back from the snapshot, with a loud [SAVEGUARD] line. Normal progress (exp, stats, a level-up, new abilities) is kept.
 // PSPRECOMP_SAVEGUARD=0: off. PSPRECOMP_SAVEGUARD_TEST=<charId>: test aid, damages that record (level 0 + another character's ability list) right after a load and runs the check.
 #include <cstdint>
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +34,7 @@ bool same_list(const uint8_t* a, const uint8_t* b, int* n) {
 }
 void check_and_restore(uint8_t* ram);
 void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t result) {
-    static const bool off = std::getenv("PSPRECOMP_SAVEGUARD") && std::getenv("PSPRECOMP_SAVEGUARD")[0] == '0';
+    static const bool off = ENV_HOT("PSPRECOMP_SAVEGUARD") && ENV_HOT("PSPRECOMP_SAVEGUARD")[0] == '0';
     if (!ram || mode >= 8u) return;
     const bool is_save = (mode == 1u || mode == 3u || mode == 5u);
     if (!after && is_save) dissidia_tagteam_intro_unhold(ram);
@@ -47,7 +48,7 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
     // only the main game data (saveName "GameData.."; the dialog's request struct: +0x4C): ExtGameData / FCard / Quest loads must not take a damaged table as the baseline
     if (std::memcmp(ram + psp_off((param + 0x4Cu)), "GameData", 8) != 0) return;
     if (after) { take(ram);   // a save that loaded / was written: the new baseline
-        if (const char* t = std::getenv("PSPRECOMP_SAVEGUARD_TEST")) { if (after && !is_save) {   // test aid: right after the load damage the record the way the Deck save was damaged and run the check
+        if (const char* t = ENV_HOT("PSPRECOMP_SAVEGUARD_TEST")) { if (after && !is_save) {   // test aid: right after the load damage the record the way the Deck save was damaged and run the check
             const uint32_t id = static_cast<uint32_t>(std::atoi(t)), other = id == 24u ? 23u : 24u;
             if (id >= 1 && id <= kChars) { uint8_t* r = rec(ram, id - 1); const uint8_t* o = rec(ram, other - 1);
                 std::memcpy(r, o, kStride); r[0] = static_cast<uint8_t>(id); r[1] = 0;

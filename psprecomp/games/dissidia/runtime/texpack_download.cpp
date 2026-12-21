@@ -6,6 +6,7 @@
 // memory), unpacked with psp_texpacks_install_parts and deleted.
 // Registered on the texture pack hook by hooks_io.cpp.
 #include "texpack_download.h"
+#include "psp_env_hot.h"
 
 #include "psp_download.h"
 #include "psp_texpacks.h"
@@ -52,7 +53,7 @@ struct Download {
 // Phones get our upscales as ASTC (the repository's "astc" branch: textures/<id>.astc, made by tools/texpack_astc.py), about half
 // the size of the PNGs (issue #145); desktops keep the PNGs. PSPRECOMP_TEXPACK_FORMAT=png|astc picks one (tests).
 bool use_astc() {
-    if (const char* e = std::getenv("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
+    if (const char* e = ENV_HOT("PSPRECOMP_TEXPACK_FORMAT")) return std::strcmp(e, "astc") == 0;
 #ifdef __ANDROID__
     return true;
 #else
@@ -209,7 +210,7 @@ void autoupdate(const fs::path dir) {
     const bool astc = installed_astc(dir);
     std::string raw = astc ? kRawAstc : kRaw;
     const std::string ext = astc ? ".astc" : ".png";
-    if (const char* t = std::getenv("PSPRECOMP_TEST_TEXUPDATE_RAW")) raw = t;   // tests: a local copy of the repository
+    if (const char* t = ENV_HOT("PSPRECOMP_TEST_TEXUPDATE_RAW")) raw = t;   // tests: a local copy of the repository
     if (!psp_download_to_file(raw + "hashes.txt", remote_f.u8string(), nullptr, &err)) {
         std::fprintf(stderr, "[TEXUPDATE] could not read the texture list: %s\n", err.c_str());
         fs::remove(remote_f, ec);
@@ -360,15 +361,15 @@ void autoupdate(const fs::path dir) {
 }  // namespace
 
 void dissidia_texpack_autoupdate_start(std::string (*mods_dir)()) {
-    if (std::getenv("PSPRECOMP_NO_TEXUPDATE") || !psp_download_available()) return;
+    if (ENV_HOT("PSPRECOMP_NO_TEXUPDATE") || !psp_download_available()) return;
     std::thread([mods_dir] {
-        const char* d = std::getenv("PSPRECOMP_TEXUPDATE_DELAY");   // tests: seconds before the check
+        const char* d = ENV_HOT("PSPRECOMP_TEXUPDATE_DELAY");   // tests: seconds before the check
         std::this_thread::sleep_for(std::chrono::seconds(d ? std::atoi(d) : 10));   // after start-up: the save folder (and so the mods folder) is known, the disc is busy less
         const fs::path dir = fs::u8path(mods_dir()) / "texpacks" / "recomp-hd";
         std::error_code ec;
         if (!fs::is_directory(dir, ec)) return;
 #ifdef __ANDROID__   // phones only: desktops keep their PNG pack whatever PSPRECOMP_TEXPACK_FORMAT says
-        if (use_astc() && !std::getenv("PSPRECOMP_NO_ASTC_MIGRATE") && has_flat_png(dir)) migrate_to_astc(dir);
+        if (use_astc() && !ENV_HOT("PSPRECOMP_NO_ASTC_MIGRATE") && has_flat_png(dir)) migrate_to_astc(dir);
 #endif
         autoupdate(dir);
     }).detach();

@@ -1,4 +1,5 @@
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_platform.h"
 #include <algorithm>
 #include <cstdio>
@@ -64,7 +65,7 @@ uint8_t* psp_rmap_set(uint8_t* map) { uint8_t* old = psp_rmap; psp_rmap = map; r
 // Read watch (diagnostic, with the read map): PSPRECOMP_RWATCH=lo-hi[,lo-hi...] (hex guest addresses, up to 4 ranges): every read of a watched word
 // while the thread's read map is set records the host return address (a pc in the reading recompiled function; addr2line names it).
 uint32_t psp_rwatch_n = [] {
-    uint32_t n = 0; const char* e = std::getenv("PSPRECOMP_RWATCH");
+    uint32_t n = 0; const char* e = ENV_HOT("PSPRECOMP_RWATCH");
     extern uint32_t psp_rwatch_lo[4], psp_rwatch_hi[4];
     while (e && *e && n < 4) { char* q; const unsigned long lo = std::strtoul(e, &q, 16); if (*q != '-') break; const unsigned long hi = std::strtoul(q + 1, &q, 16); psp_rwatch_lo[n] = psp_off(lo); psp_rwatch_hi[n] = psp_off(hi); n++; e = *q == ',' ? q + 1 : q; }
     return n;
@@ -108,7 +109,7 @@ size_t psp_wmap_take(uint8_t* map, uint32_t off_lo, uint32_t off_hi, std::vector
         for (auto& [m, a] : ages) if (m == map) age = &a;
         if (!age) { ages.emplace_back(map, std::vector<uint8_t>(PSP_WMAP_PAGES, 0)); age = &ages.back().second; }
     }
-    static const bool full = std::getenv("PSPRECOMP_WMAP_FULLSCAN") != nullptr;   // test: the old read of every line word
+    static const bool full = ENV_HOT("PSPRECOMP_WMAP_FULLSCAN") != nullptr;   // test: the old read of every line word
     for (uint32_t p = plo; p < phi; p++) {
         if (!full) {
             if ((p & 7) == 0 && p + 8 <= phi) { uint64_t s; std::memcpy(&s, pg + p, 8); if (!s) { p += 7; continue; } }

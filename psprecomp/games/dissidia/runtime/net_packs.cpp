@@ -23,6 +23,7 @@
 // A sender serves only the deltas tools/netpack.py wrote for packs whose files it has installed byte for byte
 // (<mods>/.net/<sha256 of the result>.dlt).
 #include "psp_game_module.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_adhoc.h"
 
 void dissidia_comm_on_side(const uint8_t mac[6], const uint8_t* data, size_t len);   // comm_battle.cpp
@@ -130,7 +131,7 @@ bool unhex(const char* h, uint8_t out[32]) {
 // git commit this build was made from. Exchanged in the manifest (lobby) and the tag roster (tagteam_net.cpp). ----
 constexpr uint16_t kNetProtocolReal = 1;
 // PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]: test aid, announces another build id (and netcode version) than this build's
-const char* fake_build() { static const char* e = std::getenv("PSPRECOMP_NETBUILD_FAKE"); return e && *e ? e : nullptr; }
+const char* fake_build() { static const char* e = ENV_HOT("PSPRECOMP_NETBUILD_FAKE"); return e && *e ? e : nullptr; }
 // A fingerprint of this machine's C math library: a hash of what sinf / cosf / tanf / atan2f / powf / expf / logf / fmodf / sqrtf / floorf give for a fixed set
 // of inputs (volatile: computed at run time, not folded by the compiler). The simulation itself does not call libm (the VFPU is table code, the generated code
 // is plain float operations), so every build gives the same value today; if a platform's math (msvcrt / ucrt / glibc / bionic) or float codegen ever differs,
@@ -169,11 +170,11 @@ uint32_t sim_math_fingerprint() {
 std::string local_commit() {
     static const std::string c = [] {
         std::string s = fake_build() ? std::string(fake_build(), std::strcspn(fake_build(), ":")) : psp_git_commit();
-        if (!std::getenv("PSPRECOMP_LIBM_FP_OFF") && !fake_build()) { char b[16]; std::snprintf(b, sizeof b, "+m%06X", sim_math_fingerprint() & 0xFFFFFFu); s += b; }
+        if (!ENV_HOT("PSPRECOMP_LIBM_FP_OFF") && !fake_build()) { char b[16]; std::snprintf(b, sizeof b, "+m%06X", sim_math_fingerprint() & 0xFFFFFFu); s += b; }
         // (9 Dec) + the generated code's fingerprint: a build from a stale generated tree (same runtime commit) no longer looks identical online
         // ("another player runs build ..." warning, like another commit). PSPRECOMP_GENFP_OFF=1: old id. Test aid PSPRECOMP_TEST_GENFP=<hex>: pretend this hash.
-        if (!std::getenv("PSPRECOMP_GENFP_OFF") && !fake_build()) {
-            const char* t = std::getenv("PSPRECOMP_TEST_GENFP"); const std::string g = t && *t ? std::string(t).substr(0, 6) : psp_gen_fingerprint();
+        if (!ENV_HOT("PSPRECOMP_GENFP_OFF") && !fake_build()) {
+            const char* t = ENV_HOT("PSPRECOMP_TEST_GENFP"); const std::string g = t && *t ? std::string(t).substr(0, 6) : psp_gen_fingerprint();
             if (!g.empty()) s += "+g" + g;
         }
         return s;
@@ -227,7 +228,7 @@ std::vector<std::vector<std::string>> g_applied_files;
 std::vector<int64_t> g_unused_since;
 std::set<Mac> g_group_now;   // the players in this player's ad-hoc group right now (worker): one who left counts at once, not after kPeerGoneUs
 constexpr int64_t kDropUs = 3000000;   // unused this long (the group list can blink while a room is joined) before the pack goes
-bool keep_packs() { static const bool k = std::getenv("PSPRECOMP_NETPACK_KEEP") != nullptr; return k; }
+bool keep_packs() { static const bool k = ENV_HOT("PSPRECOMP_NETPACK_KEEP") != nullptr; return k; }
 std::atomic<bool> g_no_undo{false};   // the tables could not be saved before a pack went in: nothing is taken out (half an undo is worse)
 
 size_t file_slot(int p, int f) {
@@ -252,7 +253,7 @@ bool folder_on(const NetPack& p) {
 // copy is in the cache (hashed again on first use: the cache is a plain folder). 1 = served since boot (loose, or the folder is on);
 // 2 = a verified copy the game must be pointed at (`*src`: its path, "" = the cache; a folder that is off is not served by itself).
 int check_file(const NetPack& p, const NetFile& f, std::string* src) {
-    static const bool folder_old = std::getenv("PSPRECOMP_NETPACK_FOLDER_OLD") != nullptr;
+    static const bool folder_old = ENV_HOT("PSPRECOMP_NETPACK_FOLDER_OLD") != nullptr;
     std::vector<uint8_t> b;
     src->clear();
     if (read_file(installed_path(f), &b, f.size) && b.size() == f.size && psp_cloud::sha256_hex(b) == f.sha) return 1;
@@ -396,7 +397,7 @@ std::string refusal(const Mac& m) {   // g_mu held
     // A pack applied for another player of the group stays in the game's tables and files until no player in the group uses it (on_pump takes it
     // out then, outside a fight): a player who does not use it (turned the mod off, or never had it) fights with other tables, so the two would
     // desync at the first Bartz move. Say so instead of starting.
-    static const bool stale_old = std::getenv("PSPRECOMP_NETPACK_STALE_OLD") != nullptr;
+    static const bool stale_old = ENV_HOT("PSPRECOMP_NETPACK_STALE_OLD") != nullptr;
     if (!stale_old)
         for (size_t i = 0; i < g_active.size(); i++) {
             if (!g_active[i] || g_use[i]) continue;
@@ -405,7 +406,7 @@ std::string refusal(const Mac& m) {   // g_mu held
             // 20 Dec (user, desktop + Deck + RP6: "cannot get past the lobby, bartz-dff error"): two players who both RECEIVED the pack from a third
             // (neither uses it, both have it applied) refused each other here, so the lobby never settled. A player whose list has it ready
             // without using it has it applied: same tables. PSPRECOMP_NETPACK_COREC_OLD=1: old (only a player who uses it counts).
-            static const bool corec_old = std::getenv("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
+            static const bool corec_old = ENV_HOT("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
             if (!corec_old) theirs = theirs || p.ready.count((int)i) != 0;
             if (!theirs) return std::string("this game still has ") + packs()[i].name + (keep_packs() ? " from an earlier lobby (restart the game: that player does not use it)"
                                                                                                         : " from another player of the group (it goes once no player of the group uses it)");
@@ -673,7 +674,7 @@ void drop_packs(uint8_t* rdram) {
     // (the fight overlay left), and goes back in at once if a player of the group still uses it. In the lobby it stays while a player of the
     // group uses it OR has it applied too (a co-receiver: the owner's link can blink for seconds over a relay, and the two receivers then took it
     // out and refused each other). PSPRECOMP_NETPACK_COREC_OLD=1: old (only users keep it, no unload after a match).
-    static const bool corec_old = std::getenv("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
+    static const bool corec_old = ENV_HOT("PSPRECOMP_NETPACK_COREC_OLD") != nullptr;
     static bool fought = false;
     const bool in_fight = dissidia_in_battle_overlay();
     {
@@ -769,12 +770,12 @@ void on_pump(uint8_t* rdram) {
         }
         for (const NetAbil& a : p.abilities)
             ok = ok && dissidia_ablt_ensure(rdram, a.id, a.copy, a.cmd, a.type, a.phase, (uint8_t)p.charId, a.cp, a.cp_mastered, a.ap, a.after);
-        if (ok && p.chrl[0] && !std::getenv("PSPRECOMP_NETPACK_COSTS_OLD")) {   // the learned-by-level row a native install has through its main.bin
+        if (ok && p.chrl[0] && !ENV_HOT("PSPRECOMP_NETPACK_COSTS_OLD")) {   // the learned-by-level row a native install has through its main.bin
             std::vector<uint8_t> row;
             for (const char* c = p.chrl; c[0] && c[1]; c += 2) { char h[3] = {c[0], c[1], 0}; row.push_back((uint8_t)std::strtoul(h, nullptr, 16)); }
             ok = dissidia_chrl_set_row(rdram, p.charId, row);
         }
-        if (ok && p.amas[0] && !std::getenv("PSPRECOMP_NETPACK_AMAS_OLD")) {   // the attack mastery row (which mastery unlocks a follow-up), as the native install's main.bin has it
+        if (ok && p.amas[0] && !ENV_HOT("PSPRECOMP_NETPACK_AMAS_OLD")) {   // the attack mastery row (which mastery unlocks a follow-up), as the native install's main.bin has it
             std::vector<uint8_t> row;
             for (const char* c = p.amas; c[0] && c[1]; c += 2) { char h[3] = {c[0], c[1], 0}; row.push_back((uint8_t)std::strtoul(h, nullptr, 16)); }
             ok = dissidia_amas_set_row(rdram, p.charId, row);

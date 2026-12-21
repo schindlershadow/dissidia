@@ -1,4 +1,5 @@
 #include "psp_startup.h"
+#include "psp_env_hot.h"
 // games/dissidia/runtime/hooks_io.cpp — loose-file mods (PSPRECOMP_MODS).
 //
 // Installs the PspIoPolicy overlay-read seam (runtime/include/hle/psp_hle_io.h)
@@ -230,7 +231,7 @@ bool ends_with_nocase(const std::string& s, const char* suf) {
 // PSPRECOMP_RETAIL_MODS=1 keeps the mods in retail mode (tests only).
 bool retail_gate() {
     static const bool g = [] {
-        const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
+        const char* k = ENV_HOT("PSPRECOMP_RETAIL_MODS");
         if (k && k[0] == '1') return false;
         const bool r = psp_adhoc_retail_configured();
         if (r) std::fprintf(stderr, "[MODS] PPSSPP-compatible mode (Extras off): our gameplay mods are off in this run (ISO patch (xdelta) mods, texture packs and voices stay)\n");
@@ -241,7 +242,7 @@ bool retail_gate() {
 std::atomic<bool> g_gameplay_loaded{false};
 
 std::string mods_dir() {
-    if (const char* e = std::getenv("PSPRECOMP_MODS")) return e;
+    if (const char* e = ENV_HOT("PSPRECOMP_MODS")) return e;
     std::string ms0 = psp_io_ms0_host_path();
     while (ms0.size() > 1 && ms0.back() == '/') ms0.pop_back();
     size_t slash = ms0.find_last_of('/');
@@ -308,7 +309,7 @@ std::vector<std::string> mod_roots() {
 // tools/jp_audio.py extracted from an undub / Japanese disc: archive entries from <workdir>/voice_jp (loose
 // files, scanned after the mods) and movies from <workdir>/movie_jp.
 bool voice_jp_on() {
-    const char* e = std::getenv("PSPRECOMP_VOICE");
+    const char* e = ENV_HOT("PSPRECOMP_VOICE");
     return e && (e[0] == 'j' || e[0] == 'J');
 }
 std::string work_parent() {
@@ -422,7 +423,7 @@ static int lf_kind(const dirent* e) {
 #endif
 }
 std::vector<std::string> list_files(const std::string& root, const std::string& rel = "") {   // loose files (not mod folders)
-    static const bool scan_old = std::getenv("PSPRECOMP_MODS_SCAN_OLD") != nullptr;   // the old stat() of every entry and walk of texpacks/
+    static const bool scan_old = ENV_HOT("PSPRECOMP_MODS_SCAN_OLD") != nullptr;   // the old stat() of every entry and walk of texpacks/
     std::vector<std::string> out;
     DIR* d = ::opendir((root + (rel.empty() ? "" : "/" + rel)).c_str());
     if (!d) return out;
@@ -893,7 +894,7 @@ void ensure_built(const std::string& host_info_path) {
         const uint32_t retail = dissidia_model_budget();
         // a compiled-in online pack counts too, installed or not: the budget must be the same on every machine of a session (a player who
         // receives the pack has none of its files at boot). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed files only).
-        if (!std::getenv("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; which = "online pack file"; } }
+        if (!ENV_HOT("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; which = "online pack file"; } }
         if (biggest > retail) {
             uint32_t b = dissidia_model_budget_request(biggest);
             std::fprintf(stderr, "[MODS] %s (%u B) exceeds the retail model budget (%u B): staging budget raised to %u B\n",
@@ -903,7 +904,7 @@ void ensure_built(const std::string& host_info_path) {
             if (o.asset.compare(0, 4, "obj/") == 0 && o.size > dissidia_model_budget())
                 std::fprintf(stderr, "[MODS] warning: %s (%u B) exceeds the game's model budget (%u B)\n", o.asset.c_str(), o.size, dissidia_model_budget());
     }
-    if (const char* t = std::getenv("PSPRECOMP_MODS_TRACE")) g_trace_left = std::atoi(t);
+    if (const char* t = ENV_HOT("PSPRECOMP_MODS_TRACE")) g_trace_left = std::atoi(t);
 }
 
 int classify_open(const char* psp_path) {
@@ -917,7 +918,7 @@ int classify_open(const char* psp_path) {
     bool info = ends_with_nocase(p, "package_info.bin");
     bool pkg = !info && ends_with_nocase(p, "package.bin");
     if (!info && !pkg) return TAG_NONE;
-    if (std::getenv("PSPRECOMP_MODS_TRACE")) std::fprintf(stderr, "[MODS] open %s\n", psp_path);
+    if (ENV_HOT("PSPRECOMP_MODS_TRACE")) std::fprintf(stderr, "[MODS] open %s\n", psp_path);
     if (!g_built) {
         std::string host = psp_path_to_host(info ? psp_path : (p.substr(0, p.size() - 4) + "_INFO.BIN").c_str());
         if (host.empty()) return TAG_NONE;
@@ -945,7 +946,7 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
         return true;
     }
     if (tag == TAG_PACKAGE) {
-        static const bool pkg_trace2 = std::getenv("PSPRECOMP_PKG_TRACE2") != nullptr;   // log every PACKAGE.BIN read, also without mods
+        static const bool pkg_trace2 = ENV_HOT("PSPRECOMP_PKG_TRACE2") != nullptr;   // log every PACKAGE.BIN read, also without mods
         if (pkg_trace2) std::fprintf(stderr, "[PKG2] off=0x%llX sector=%lld size=%u dest=0x%08X\n", (unsigned long long)off, (long long)(off / 2048), size,
                                      g_dbg_rdram ? (uint32_t)(dest - g_dbg_rdram) + 0x08000000u : 0u);
     }
@@ -968,7 +969,7 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
     if (!g_active) return false;
     if (tag == TAG_INDEX) return g_mods.read_index(off, size, dest, nread);
     if (tag != TAG_PACKAGE) return false;
-    static const bool pkg_trace = std::getenv("PSPRECOMP_PKG_TRACE") != nullptr;   // log every PACKAGE.BIN read
+    static const bool pkg_trace = ENV_HOT("PSPRECOMP_PKG_TRACE") != nullptr;   // log every PACKAGE.BIN read
     if (pkg_trace) std::fprintf(stderr, "[PKG] off=0x%llX sector=%lld size=%u dest=0x%08X\n", (unsigned long long)off, (long long)(off / 2048), size,
                                   g_dbg_rdram ? (uint32_t)(dest - g_dbg_rdram) + 0x08000000u : 0u);
     if (pkg_trace && size >= 0x100000) psp_dump_func_ring("PKG-RING");
@@ -1096,11 +1097,11 @@ void dissidia_package_index_extend(bool on) { g_index_capacity = on ? dissidia::
 
 void dissidia_install_mod_io() {
     psp_adhoc_set_retail_veto(+[]() -> const char* {   // sceNetAdhocInit in PPSSPP-compatible mode: a gameplay mod that was applied at start would desync the match
-        const char* k = std::getenv("PSPRECOMP_RETAIL_MODS");
+        const char* k = ENV_HOT("PSPRECOMP_RETAIL_MODS");
         if (k && k[0] == '1') return nullptr;
         return g_gameplay_loaded.load() ? "PPSSPP-compatible mode: gameplay mods are loaded in this run and would desync the match. Restart the game (they are turned off from the start in this mode)." : nullptr;
     });
-    if (const char* e = std::getenv("PSPRECOMP_LOAD_TRACE")) g_lt_on = !(e[0] == '0');
+    if (const char* e = ENV_HOT("PSPRECOMP_LOAD_TRACE")) g_lt_on = !(e[0] == '0');
     if (g_lt_on) { std::atexit(load_trace_dump); psp_on_quit(load_trace_dump); }
     PspIoPolicy policy{};
     policy.classify_open = classify_open;

@@ -1,4 +1,5 @@
 #include "psp_rumble.h"
+#include "psp_env_hot.h"
 #include "psp_startup.h"
 #include "psp_crashreport.h"
 #include "psp_rt.h"
@@ -130,7 +131,7 @@ std::atomic<uint32_t> g_host_ranalog{0x8080};
 std::atomic<int64_t> g_rstick_consumed_until_ms{0};
 // (user 10 Dec) Fight camera: the D-pad keys only steer, and the optional mouse camera (psp_ctrl_set_fight_camera).
 std::atomic<bool> g_fight_cam{false};
-std::atomic<bool> g_mouse_cam{[] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
+std::atomic<bool> g_mouse_cam{[] { const char* v = ENV_HOT("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
 void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
 bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
 void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
@@ -400,7 +401,7 @@ static void test_vpad_apply() {
     g_vpad = nullptr;
 }
 void test_vpad_attach() {
-    const char* e = std::getenv("PSPRECOMP_TEST_VPAD");
+    const char* e = ENV_HOT("PSPRECOMP_TEST_VPAD");
     if (!e || !e[0]) return;
     int v[7] = {0, 0, 0, 0, 0, 0, 0};
     std::sscanf(e, "%d,%d,%d,%d,%d,%d,%d", &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6]);
@@ -532,7 +533,7 @@ void pad_close(SDL_JoystickID id) {
 
 // The analogue triggers count as pressed from ~18% travel (was 50%): R + X (dodge) pressed together on an Xbox pad reached the game as X first, R a frame or
 // two later (the trigger's travel), so X alone started a chase in a chase window (18 Nov, desktop). PSPRECOMP_PAD_TRIGGER_THRESH=<0..32767> overrides.
-int16_t trigger_threshold() { static const int t = [] { const char* e = std::getenv("PSPRECOMP_PAD_TRIGGER_THRESH"); return e ? std::atoi(e) : 6000; }(); return static_cast<int16_t>(t); }
+int16_t trigger_threshold() { static const int t = [] { const char* e = ENV_HOT("PSPRECOMP_PAD_TRIGGER_THRESH"); return e ? std::atoi(e) : 6000; }(); return static_cast<int16_t>(t); }
 void pad_axis(uint8_t axis, int16_t v) {   // the sticks; the triggers are tracked in g_pstate (recompute_pad)
     switch (axis) {
         case SDL_CONTROLLER_AXIS_LEFTX: g_lx_raw = v; break;
@@ -602,7 +603,7 @@ static void toggle_fullscreen(SDL_Window* w) {
 // opened on the host with distrobox-host-exec. PSPRECOMP_STEAM_KEYBOARD=1 forces it on, =0 off; by default
 // it is on when Steam sets SteamDeck=1.
 static bool steam_keyboard_wanted() {
-    if (const char* e = std::getenv("PSPRECOMP_STEAM_KEYBOARD")) return e[0] && e[0] != '0';
+    if (const char* e = ENV_HOT("PSPRECOMP_STEAM_KEYBOARD")) return e[0] && e[0] != '0';
     const char* d = std::getenv("SteamDeck");
     return d && d[0] == '1';
 }
@@ -943,7 +944,7 @@ static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     out->assign(size_t(W) * H, 0);
     uint32_t* px = out->data();
     auto rgb = [](int r, int g, int b) { return uint32_t(r) | (uint32_t(g) << 8) | (uint32_t(b) << 16) | 0xFF000000u; };
-    static const bool lowq = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_LOWQ"); return e && e[0] && e[0] != '0'; }();
+    static const bool lowq = [] { const char* e = ENV_HOT("PSPRECOMP_SPLASH_LOWQ"); return e && e[0] && e[0] != '0'; }();
     for (int y = 0; y < H; ++y) {   // dark blue, lighter in the middle: a smooth radial glow (no visible bands)
         for (int x = 0; x < W; ++x) {
             const float dx = (float(x) - W * 0.5f) / (W * 0.5f), dy = (float(y) - H * 0.5f) / (H * 0.5f);
@@ -998,18 +999,18 @@ bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
 #ifndef __ANDROID__
 static bool g_splash_shown = false;
 static void splash_show(SDL_Window* w) {
-    const char* off = std::getenv("PSPRECOMP_SPLASH_OLD");
+    const char* off = ENV_HOT("PSPRECOMP_SPLASH_OLD");
     if (!w || (off && off[0] && off[0] != '0')) return;
     {   // Wayland: a window surface (shm buffer) and then Vulkan on the same wl_surface is untested here (no usable compositor on the dev host): opt in with PSPRECOMP_SPLASH=1
         const char* drv = SDL_GetCurrentVideoDriver();
-        const char* on = std::getenv("PSPRECOMP_SPLASH");
+        const char* on = ENV_HOT("PSPRECOMP_SPLASH");
         if (drv && !std::strcmp(drv, "wayland") && !(on && on[0] && on[0] != '0')) return;
     }
     // 20 Dec (Deck, Game Mode: "Vulkan init failed: SDL_Vulkan_GetInstanceExtensions failed" on every run since the splash came in, 11 Dec; the game fell back to
     // OpenGL at half the frame rate): SDL2 may back the window surface with an accelerated renderer, and making a GL renderer recreates the window WITHOUT
     // SDL_WINDOW_VULKAN. A Vulkan window takes the native (software) framebuffer for the splash. PSPRECOMP_SPLASH_VKHINT_OLD=1: SDL's choice (old).
     const bool vkwin = (SDL_GetWindowFlags(w) & SDL_WINDOW_VULKAN) != 0;
-    if (vkwin && !std::getenv("PSPRECOMP_SPLASH_VKHINT_OLD")) SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE); // override: a SDL_FRAMEBUFFER_ACCELERATION env var beats a normal-priority hint
+    if (vkwin && !ENV_HOT("PSPRECOMP_SPLASH_VKHINT_OLD")) SDL_SetHintWithPriority(SDL_HINT_FRAMEBUFFER_ACCELERATION, "0", SDL_HINT_OVERRIDE); // override: a SDL_FRAMEBUFFER_ACCELERATION env var beats a normal-priority hint
     SDL_Surface* s = SDL_GetWindowSurface(w);
     if (vkwin && !(SDL_GetWindowFlags(w) & SDL_WINDOW_VULKAN)) std::fprintf(stderr, "[RT] the splash's window surface took the window's Vulkan flag (SDL recreated it): Vulkan will fail\n");
     if (!s || s->w < 64 || s->h < 64 || !s->pixels || SDL_BYTESPERPIXEL(s->format->format) != 4) return;
@@ -1023,7 +1024,7 @@ static void splash_show(SDL_Window* w) {
     SDL_DestroyWindowSurface(w);   // the Vulkan / GL surface of the window is made next; the picture stays until a frame replaces it
 #endif
     g_splash_shown = true;
-    if (const char* hold = std::getenv("PSPRECOMP_SPLASH_HOLD_MS")) SDL_Delay(Uint32(std::max(0, std::atoi(hold))));   // test rigs: keep the picture up long enough to photograph
+    if (const char* hold = ENV_HOT("PSPRECOMP_SPLASH_HOLD_MS")) SDL_Delay(Uint32(std::max(0, std::atoi(hold))));   // test rigs: keep the picture up long enough to photograph
 }
 #endif
 
@@ -1036,12 +1037,12 @@ int psp_runtime_init_sdl() {
 
     // 1. Initialize SDL video subsystem
     g_swap_ab          = env_flag("PSPRECOMP_SWAP_AB");
-    if (const char* bp = std::getenv("PSPRECOMP_BUTTON_PROMPTS")) {   // auto | psp | xbox | playstation | nintendo | keyboard
+    if (const char* bp = ENV_HOT("PSPRECOMP_BUTTON_PROMPTS")) {   // auto | psp | xbox | playstation | nintendo | keyboard
         static const char* const keys[6] = {"auto", "psp", "xbox", "playstation", "nintendo", "keyboard"};
         for (int i = 0; i < 6; i++) if (!std::strcmp(bp, keys[i])) g_prompt_setting = i - 1;
     }
     g_lr_triggers = env_flag("PSPRECOMP_LR_TRIGGERS");
-    if (const char* pc = std::getenv("PSPRECOMP_P1_CONTROLLER")) g_p1_pad = std::strcmp(pc, "any") == 0 ? "" : pc;
+    if (const char* pc = ENV_HOT("PSPRECOMP_P1_CONTROLLER")) g_p1_pad = std::strcmp(pc, "any") == 0 ? "" : pc;
     prompts_update();   // the style to draw from the start (a pad connected at start-up updates it again)
     g_arrows_dpad_only = env_flag("PSPRECOMP_ARROWS_DPAD_ONLY");
     g_trig_l_mask      = parse_button_set("PSPRECOMP_PAD_L2", P_L);
@@ -1062,7 +1063,7 @@ int psp_runtime_init_sdl() {
     {
         const char* wl = std::getenv("WAYLAND_DISPLAY");
         const char* drv = std::getenv("SDL_VIDEODRIVER");
-        const char* rr = std::getenv("PSPRECOMP_RENDERER");
+        const char* rr = ENV_HOT("PSPRECOMP_RENDERER");
         const bool want_vk = rr && (!std::strcmp(rr, "vulkan") || !std::strcmp(rr, "vk"));
         if (want_vk && wl && wl[0] && !(drv && drv[0]) && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {
             SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
@@ -1071,7 +1072,7 @@ int psp_runtime_init_sdl() {
             // Steam read the real pads directly (clear Steam's IGNORE_DEVICES list, which hides them) and hide the virtual ones,
             // or a pad would count twice whenever Steam does route it. PSPRECOMP_STEAM_VIRTUAL_PADS=1 keeps Steam's pads.
             const char* sid = std::getenv("SteamAppId");
-            const char* keep = std::getenv("PSPRECOMP_STEAM_VIRTUAL_PADS");
+            const char* keep = ENV_HOT("PSPRECOMP_STEAM_VIRTUAL_PADS");
             if (sid && sid[0] && std::strcmp(sid, "0") != 0 && !(keep && keep[0] && keep[0] != '0')) {
                 SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES, "", SDL_HINT_OVERRIDE);
                 SDL_SetHintWithPriority(SDL_HINT_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT, "", SDL_HINT_OVERRIDE);
@@ -1082,7 +1083,7 @@ int psp_runtime_init_sdl() {
     }
 #endif
     // PSPRECOMP_NO_PADS=1: no game controllers at all (test copies on a machine where the user plays: they must never open or read the user's pad).
-    static const bool no_pads = [] { const char* e = std::getenv("PSPRECOMP_NO_PADS"); return e && *e && *e != '0'; }();
+    static const bool no_pads = [] { const char* e = ENV_HOT("PSPRECOMP_NO_PADS"); return e && *e && *e != '0'; }();
     if (SDL_Init(no_pads ? SDL_INIT_VIDEO : (SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER)) != 0) {
         std::fprintf(stderr,
             "[RT] SDL_Init failed: %s\n", SDL_GetError());
@@ -1094,7 +1095,7 @@ int psp_runtime_init_sdl() {
 
     // 1b. The built-in controller database (SDL_GameControllerDB), then the optional user gamecontrollerdb mapping file
     if (!no_pads) padmap::load_database();
-    if (const char* db = std::getenv("PSPRECOMP_GAMECONTROLLERDB")) {
+    if (const char* db = ENV_HOT("PSPRECOMP_GAMECONTROLLERDB")) {
         if (db[0]) {
             int n = SDL_GameControllerAddMappingsFromFile(db);
             if (n < 0)
@@ -1129,7 +1130,7 @@ int psp_runtime_init_sdl() {
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
     // PSPRECOMP_GL_DEBUG=1: ask for a debug context so the driver reports
     // errors, undefined behaviour and performance notes (KHR_debug) to the log.
-    const bool gl_debug = std::getenv("PSPRECOMP_GL_DEBUG") != nullptr;
+    const bool gl_debug = ENV_HOT("PSPRECOMP_GL_DEBUG") != nullptr;
     if (gl_debug) SDL_GL_SetAttribute(SDL_GL_CONTEXT_FLAGS, SDL_GL_CONTEXT_DEBUG_FLAG);
 
     // 3. Create the window. Size: PSPRECOMP_WINDOW=<w>x<h> (explicit), else
@@ -1161,7 +1162,7 @@ int psp_runtime_init_sdl() {
     const char* fs_env = std::getenv("PSPRECOMP_FULLSCREEN");
     bool use_vk = vk_renderer_requested();
     {   // Vulkan is the default: no renderer chosen and none usable = an automatic fallback to OpenGL (announced below)
-        const char* rr0 = std::getenv("PSPRECOMP_RENDERER");
+        const char* rr0 = ENV_HOT("PSPRECOMP_RENDERER");
         if (!use_vk && !(rr0 && rr0[0])) g_vk_fallback_notice = true;
     }
     uint32_t wflags = (use_vk ? SDL_WINDOW_VULKAN : SDL_WINDOW_OPENGL) | SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE |
@@ -1169,7 +1170,7 @@ int psp_runtime_init_sdl() {
     if (fs_env && fs_env[0] && fs_env[0] != '0') wflags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 #ifndef PSP_GLES
     {   // PSPRECOMP_BORDERLESS=1 (settings: Display > Borderless): a window with no frame that fills the display
-        const char* bl = std::getenv("PSPRECOMP_BORDERLESS");
+        const char* bl = ENV_HOT("PSPRECOMP_BORDERLESS");
         if (bl && bl[0] && bl[0] != '0' && !(wflags & SDL_WINDOW_FULLSCREEN_DESKTOP)) {
             wflags |= SDL_WINDOW_BORDERLESS;
             SDL_Rect r{0, 0, 0, 0};
@@ -1191,7 +1192,7 @@ int psp_runtime_init_sdl() {
         // SDL built without Vulkan): fall back to OpenGL instead of quitting, as when no Vulkan device exists (the notice below).
         std::fprintf(stderr, "[RT] Vulkan window failed (%s): falling back to OpenGL\n", SDL_GetError());
         use_vk = false;
-        { const char* rr1 = std::getenv("PSPRECOMP_RENDERER"); if (!(rr1 && rr1[0])) g_vk_fallback_notice = true; }
+        { const char* rr1 = ENV_HOT("PSPRECOMP_RENDERER"); if (!(rr1 && rr1[0])) g_vk_fallback_notice = true; }
         wflags = (wflags & ~static_cast<uint32_t>(SDL_WINDOW_VULKAN)) | SDL_WINDOW_OPENGL;
         g_window = SDL_CreateWindow(g_window_title.c_str(), SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, wflags);
     }
@@ -1243,7 +1244,7 @@ int psp_runtime_init_sdl() {
             if (psp_gpu::custom_driver_active()) cdrv = psp_gpu::selected();
 #endif
             if (!cdrv.empty()) psp_gpu::mark_failed(cdrv);
-            const char* st = std::getenv("PSPRECOMP_VK_SELFTEST");
+            const char* st = ENV_HOT("PSPRECOMP_VK_SELFTEST");
             if (!(st && st[0] == '0') && !vkgl::selftest(&verr)) {
                 std::fprintf(stderr, "[RT] Vulkan self-test FAILED: %s\n", verr.c_str());
                 vkgl::shutdown();
@@ -1262,7 +1263,7 @@ int psp_runtime_init_sdl() {
             // Vulkan is the default on desktops now: if it will not start (driver, display server), fall back to OpenGL
             // with a new window (the first one was made for Vulkan).
             std::fprintf(stderr, "[RT] falling back to OpenGL\n");
-            const char* rr = std::getenv("PSPRECOMP_RENDERER");
+            const char* rr = ENV_HOT("PSPRECOMP_RENDERER");
             g_vk_fallback_notice = !(rr && rr[0]);   // only an automatic fallback is announced, not a Vulkan the player asked for
             SDL_DestroyWindow(g_window);
 #ifndef __ANDROID__
@@ -1327,7 +1328,7 @@ int psp_runtime_init_sdl() {
     if (use_vk) {
         // A shader compiled during play (cache miss outside the warm-up) stalls the draw: say so. One toast that every further compile
         // renews (it hides 1.5 s after the last one); ge_draw_toast only stores the text, the render thread draws it. PSPRECOMP_SHADER_TOAST=0 turns it off.
-        const char* e = std::getenv("PSPRECOMP_SHADER_TOAST");
+        const char* e = ENV_HOT("PSPRECOMP_SHADER_TOAST");
         static int toast_ms = 1500;   // PSPRECOMP_SHADER_TOAST=<ms >= 100>: testing, keep the toast up longer
         if (e && std::atoi(e) >= 100) toast_ms = std::atoi(e);
         if (!(e && e[0] == '0'))
@@ -1378,12 +1379,12 @@ static void cloud_signin_assist() {
     if (st.user_code == opened_code) return;
     opened_code = st.user_code;
     {   // PSPRECOMP_TEST_CLIPBOARD_FAIL=1: pretend the copy failed (tests of the QR code screen)
-        const bool forced = std::getenv("PSPRECOMP_TEST_CLIPBOARD_FAIL") != nullptr;
+        const bool forced = ENV_HOT("PSPRECOMP_TEST_CLIPBOARD_FAIL") != nullptr;
         const bool failed = forced || SDL_SetClipboardText(st.user_code.c_str()) != 0;
         g_signin_clip_failed = failed;
         if (failed) std::fprintf(stderr, "[CLOUD] cannot copy the code: %s (a QR code of the sign-in link is shown)\n", forced ? "forced by PSPRECOMP_TEST_CLIPBOARD_FAIL" : SDL_GetError());
     }
-    if (std::getenv("PSPRECOMP_TEST_CLIPBOARD_FAIL")) std::fprintf(stderr, "[CLOUD] test: browser not opened\n");   // (a test never opens a real page)
+    if (ENV_HOT("PSPRECOMP_TEST_CLIPBOARD_FAIL")) std::fprintf(stderr, "[CLOUD] test: browser not opened\n");   // (a test never opens a real page)
     else if (SDL_OpenURL(st.verify_url.c_str()) != 0) std::fprintf(stderr, "[CLOUD] cannot open the browser: %s\n", SDL_GetError());
     else std::fprintf(stderr, "[CLOUD] opened %s (code %s copied)\n", st.verify_url.c_str(), st.user_code.c_str());
 #ifndef __ANDROID__
@@ -1408,7 +1409,7 @@ static void test_events_pump() {
     static const auto t0 = std::chrono::steady_clock::now();
     if (!loaded) {
         loaded = true;
-        const char* f = std::getenv("PSPRECOMP_TEST_SDL_EVENTS");
+        const char* f = ENV_HOT("PSPRECOMP_TEST_SDL_EVENTS");
         std::FILE* fp = f && f[0] ? std::fopen(f, "r") : nullptr;
         char line[256];
         while (fp && std::fgets(line, sizeof line, fp)) {
@@ -1443,7 +1444,7 @@ static void test_events_pump() {
 // Controls > Mouse Camera: while a fight is up (and no menu, and the window has focus) the pointer is captured and its speed is the
 // right stick: PSPRECOMP_MOUSE_CAMERA_SENS (default 1.0) = full deflection at 1500 px/s. Released on a menu / leaving the fight.
 static void mouse_camera_tick() {
-    static const float sens = [] { const char* v = std::getenv("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
+    static const float sens = [] { const char* v = ENV_HOT("PSPRECOMP_MOUSE_CAMERA_SENS"); const float f = v ? float(std::atof(v)) : 1.f; return f > 0 ? f : 1.f; }();
     const bool want = g_mouse_cam.load(std::memory_order_relaxed) && g_fight_cam.load(std::memory_order_relaxed) && !psp_settings_menu_open() &&
                       SDL_GetKeyboardFocus() != nullptr && !psp_sddialog::osk_active();
     if (want != g_mouse_captured) {

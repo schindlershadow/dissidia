@@ -1,4 +1,5 @@
 #include "psp_texpacks.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <cctype>
@@ -132,12 +133,12 @@ PspTexPack psp_texpacks_pick(const std::vector<PspTexPack>& packs, const std::st
 }
 
 std::string psp_texpacks_active_id(const std::string& mods_dir) {
-    const char* id = std::getenv("PSPRECOMP_TEXPACK_ID");
+    const char* id = ENV_HOT("PSPRECOMP_TEXPACK_ID");
     return psp_texpacks_pick(psp_texpacks_list(mods_dir), id ? id : "", env_i64("PSPRECOMP_TEXPACK_AT")).id;
 }
 
 std::string psp_texpacks_active_dir(const std::string& mods_dir) {
-    const char* id = std::getenv("PSPRECOMP_TEXPACK_ID");
+    const char* id = ENV_HOT("PSPRECOMP_TEXPACK_ID");
     return psp_texpacks_pick(psp_texpacks_list(mods_dir), id ? id : "", env_i64("PSPRECOMP_TEXPACK_AT")).dir;
 }
 

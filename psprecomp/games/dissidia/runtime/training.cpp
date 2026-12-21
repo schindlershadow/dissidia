@@ -15,6 +15,7 @@
 // Training row, never active. PSPRECOMP_TRAINING_ANYMODE=1: also in battle modes other than Quick Battle (old: Story Mode fights after a Training fight
 // ran with the Training options, user 9 Dec).
 #include <algorithm>
+#include "psp_env_hot.h"
 #include <atomic>
 #include <mutex>
 #include <chrono>
@@ -122,20 +123,20 @@ float g_clock = 0.f;              // Training's own fight clock: the age's forwa
 
 bool env_on() {
     if (!g_env_done) { g_env_done = true;
-        if (std::getenv("PSPRECOMP_TRAINING")) { g_chosen = true; if (const char* o = std::getenv("PSPRECOMP_TRAINING_OPTS")) { const char* q = o; for (int i = 0; i < O_COUNT && *q; i++) { g_opt[i] = std::atoi(q); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } } }
+        if (ENV_HOT("PSPRECOMP_TRAINING")) { g_chosen = true; if (const char* o = ENV_HOT("PSPRECOMP_TRAINING_OPTS")) { const char* q = o; for (int i = 0; i < O_COUNT && *q; i++) { g_opt[i] = std::atoi(q); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } } }
     return g_chosen;
 }
 bool battle_overlay() { return g_ram && rd(OVL_BASE) == 1; }
 // The battle mode (docs/battle-engine/modes.md): Training is a Quick Battle (4). Story Mode (3), Arcade (10) ... never get the Training layer, even if the
 // flag outlived the Training fight (user 9 Dec: "going to training mode then story mode made the opponents use training mode settings").
 bool quick_battle() {
-    static const bool any = std::getenv("PSPRECOMP_TRAINING_ANYMODE") != nullptr;
+    static const bool any = ENV_HOT("PSPRECOMP_TRAINING_ANYMODE") != nullptr;
     if (any) return true;
     const uint32_t bs = rd(BS_PTR);
     return ok(bs, 0x50) && rd(bs + 0x4Cu) == 4u;
 }
 bool active() {
-    static const bool off = std::getenv("PSPRECOMP_TRAINING_OFF") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_TRAINING_OFF") != nullptr;
     return !off && env_on() && g_ram && battle_overlay() && quick_battle() && !dissidia_tagteam_menu_mode_on() && !psp_adhoc_in_session();
 }
 bool is_cpu(uint32_t a) { const uint32_t br = rd(a + 0x5C4u); return ok(br, 0x60) && static_cast<int32_t>(rd(br + 0x54u)) == 0; }
@@ -210,7 +211,7 @@ std::vector<int> panel_ids() {
     const bool jecht = g_you && dissidia_fighter_char_id(g_you) == JECHT_CHAR;
     // grouped (9 Dec, user: "group the CPU settings together"): the CPU, then you, then the displays, then the resets. The ids keep their order
     // (PSPRECOMP_TRAINING_OPTS and the saved values follow the enum, not the panel). PSPRECOMP_TRAINING_ROWS_OLD=1: enum order.
-    static const bool old = std::getenv("PSPRECOMP_TRAINING_ROWS_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TRAINING_ROWS_OLD") != nullptr;
     static const int kOrder[] = { O_CPU, O_DODGESPD, O_RECOVER, O_AIRREC, O_STUNGUARD, O_HP_CPU, O_BRV_CPU,
                                   O_HP_YOU, O_BRV_YOU, O_EX, O_ASSIST, O_SUMMON,
                                   O_INFO, O_FRAMES, O_CANCEL, O_HITBOX, O_INPUTS, O_JECHT, O_QRESET };
@@ -238,7 +239,7 @@ struct Move {
 Move g_mv, g_shown;   // the move running, the last finished one (what the overlay shows)
 // one of the owner's projectiles has its hit object out (bullet +104 owner, +256 hit object): spells count as active for the frame data
 bool bullet_hit_out(uint32_t owner) {
-    static const bool old = std::getenv("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
     if (old) return false;
     std::lock_guard<std::mutex> lk(g_bul_mu);
     const uint32_t f = g_bul_frame.load();
@@ -250,7 +251,7 @@ void move_tick(uint32_t H, uint32_t C, float age, float dt) {
     const uint32_t rec = rd(H + 0x101Cu);
     // a new action: another record (a chain step is a new action: FUN_08B382B8 puts its record at +0x101C), or the same move pressed again (an action
     // starting after the last one ended; before, a repeat of the same move was never counted: PSPRECOMP_TRAINING_REPEAT_OLD=1)
-    static bool prev_inact = false; static const bool repeat_old = std::getenv("PSPRECOMP_TRAINING_REPEAT_OLD") != nullptr;
+    static bool prev_inact = false; static const bool repeat_old = ENV_HOT("PSPRECOMP_TRAINING_REPEAT_OLD") != nullptr;
     const bool restart = !repeat_old && inact && !prev_inact && g_mv.on && g_mv.done;
     prev_inact = inact;
     if (inact && (!g_mv.on || rec != g_mv.rec || restart)) {
@@ -258,7 +259,7 @@ void move_tick(uint32_t H, uint32_t C, float age, float dt) {
         g_mv = Move(); g_mv.on = true; g_mv.rec = rec; g_mv.t0 = age;
     }
     {   // PSPRECOMP_TRAINING_LOG=1: the fields the frame data is read from, every tick
-        static const bool lg = std::getenv("PSPRECOMP_TRAINING_LOG") != nullptr;
+        static const bool lg = ENV_HOT("PSPRECOMP_TRAINING_LOG") != nullptr;
         if (lg) { const uint32_t set = rd(H + 0x48Cu); std::fprintf(stderr, "[TRAINLOG] age %.0f scr %d 380 %08X rec %08X hitset %d 190 %02X%02X%02X%02X%02X%02X%02X%02X cpu scr %d\n", age, script_of(H), rd(H + 0x380u), rec,
             ok(set, 12) ? static_cast<int>(rdh(set + 4u)) : -1, rdb(H + 0x190u), rdb(H + 0x191u), rdb(H + 0x192u), rdb(H + 0x193u), rdb(H + 0x194u), rdb(H + 0x195u), rdb(H + 0x196u), rdb(H + 0x197u), C ? script_of(C) : -1); }
     }
@@ -358,7 +359,7 @@ bool game_dodge_ok(uint32_t C) {
     return !in_reaction(C) && dodge_open(C);
 }
 bool may_dodge(uint32_t C) {
-    static const bool old = std::getenv("PSPRECOMP_TRAINING_DODGEGATE_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TRAINING_DODGEGATE_OLD") != nullptr;
     if (old) return !in_reaction(C) && !dodging(C) && (!in_action(C) || can_act(C) || dodge_open(C));
     return !dodging(C) && game_dodge_ok(C);
 }
@@ -372,7 +373,7 @@ bool after_hitstun(uint32_t C, bool in_react, const char* why) {
 }
 void cpu_tick(uint32_t C) {
     const bool react = in_reaction(C);
-    if (static const bool cl = std::getenv("PSPRECOMP_TRAINING_CPULOG") != nullptr; cl) {   // per tick: the CPU's script, state, flag bytes +0x190.., airborne
+    if (static const bool cl = ENV_HOT("PSPRECOMP_TRAINING_CPULOG") != nullptr; cl) {   // per tick: the CPU's script, state, flag bytes +0x190.., airborne
         const uint32_t st = rd(C + 0x3A4u);
         std::fprintf(stderr, "[TRAINCPU] clk %.0f scr %d state %d 190 %02X %02X %02X %02X %02X %02X %02X %02X 380 %08X 384 %08X air %d\n", g_clock, script_of(C), ok(st, 4) ? static_cast<int>(rd(st)) : -1,
                      rdb(C + 0x190u), rdb(C + 0x191u), rdb(C + 0x192u), rdb(C + 0x193u), rdb(C + 0x194u), rdb(C + 0x195u), rdb(C + 0x196u), rdb(C + 0x197u), rd(C + 0x380u), rd(C + 0x384u), call(AIRBORNE, C) ? 1 : 0);
@@ -381,7 +382,7 @@ void cpu_tick(uint32_t C) {
     // reaction script still running until the landing). Fastest: once the reaction is down to the plain fall (its stun part is over), the CPU is put
     // in the normal fall (script 101, can_act open), as the game does itself after a launch (551 -> 101); with Guard after hitstun he then blocks on
     // the next tick the block gate allows. PSPRECOMP_TRAINING_AIRREC_OLD=1: only when the game opens can_act (not in the air).
-    static const bool airrec_old = std::getenv("PSPRECOMP_TRAINING_AIRREC") == nullptr;   // 9 Dec: off (the game gives no control there); PSPRECOMP_TRAINING_AIRREC=1 = the forced air recovery
+    static const bool airrec_old = ENV_HOT("PSPRECOMP_TRAINING_AIRREC") == nullptr;   // 9 Dec: off (the game gives no control there); PSPRECOMP_TRAINING_AIRREC=1 = the forced air recovery
     static int guard_after_fall = 0;
     // a reaction the game ended by itself without a can_act tick in it (a launch 550 / 551 -> the fall 101 in the air): Guard after hitstun blocks then too
     if (g_opt[O_STUNGUARD] && g_cpu_was_react && !react && guard_after_fall == 0) guard_after_fall = 60;   // 9 Dec: 12 ran out during a long landing (102)
@@ -400,7 +401,7 @@ void cpu_tick(uint32_t C) {
     // and the game decides whether it may happen. Its own row, CPU AIR RECOVERY (9 Dec, user): Off; Slow 30..40 ticks into the fall; Human 10..18; Fastest the first tick.
     // PSPRECOMP_TRAINING_AIRPAD_OLD=1: no press.
     {
-        static const bool old = std::getenv("PSPRECOMP_TRAINING_AIRPAD_OLD") != nullptr;
+        static const bool old = ENV_HOT("PSPRECOMP_TRAINING_AIRPAD_OLD") != nullptr;
         static bool pressed = false; static float due = -1.f; static uint32_t fall_from = 0;
         const uint32_t brain = rd(C + 0x5C4u), bits = brain + 0x530u + 0xCu;
         if (pressed && ok(brain, 0x600)) { wr(bits + 0xCu, rd(bits + 4u)); wr(bits + 4u, rd(bits + 4u) & ~(1u << 0x0D)); pressed = false; }
@@ -425,7 +426,7 @@ void cpu_tick(uint32_t C) {
     // Guard / Dodge after hitstun: on the first tick the game's gates allow, like a maximum-strength CPU (measured 9 Dec: strength 9 acts on the
     // tick the reaction hands back control, 550 -> 101 -> air dodge one logic tick later); CPU RECOVERY's Human delay is for the recovery alone.
     // PSPRECOMP_TRAINING_STUNDELAY_OLD=1: they waited for the Human delay too.
-    static const bool stundelay_old = std::getenv("PSPRECOMP_TRAINING_STUNDELAY_OLD") != nullptr;
+    static const bool stundelay_old = ENV_HOT("PSPRECOMP_TRAINING_STUNDELAY_OLD") != nullptr;
     if (react && !stundelay_old && g_opt[O_STUNGUARD] && can_act(C) && after_hitstun(C, true, "")) { ready_at = -1.f; g_cpu_was_react = react; return; }
     if (point) {
         if (rmode == 1) { if (ready_at < 0.f) ready_at = g_clock + static_cast<float>(rnd(10, 18)); go = g_clock >= ready_at; }
@@ -477,7 +478,7 @@ void cpu_tick(uint32_t C) {
         }
     }
     if (g_opt[O_CPU] == 2) {
-        static const bool old = std::getenv("PSPRECOMP_TRAINING_GUARD_OLD") != nullptr;
+        static const bool old = ENV_HOT("PSPRECOMP_TRAINING_GUARD_OLD") != nullptr;
         if (!old) { if (!blocking(C) && block_gate(C)) call(START_BLOCK, C); }
         else {
             static uint32_t n = 0; n++;
@@ -527,7 +528,7 @@ static uint32_t training_pad_inner(uint32_t raw) {
     if (const int il = g_inject_cross.load(std::memory_order_relaxed); il > 0) { g_inject_cross.store(il - 1, std::memory_order_relaxed); raw = (il >= 3 && il <= 5) ? (raw | BTN_CROSS) : (raw & ~BTN_CROSS); }
     if (g_panel.load(std::memory_order_relaxed)) {
         // a panel the frame hook no longer services (nothing draws it or reads its buttons) must not eat the pad for good (PSPRECOMP_TRAINING_PANELWATCH_OLD=1: old)
-        static const bool watch_old = std::getenv("PSPRECOMP_TRAINING_PANELWATCH_OLD") != nullptr;
+        static const bool watch_old = ENV_HOT("PSPRECOMP_TRAINING_PANELWATCH_OLD") != nullptr;
         const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         if (!watch_old && now - g_panel_beat.load(std::memory_order_relaxed) > 1500) { g_panel = false; std::fprintf(stderr, "[TRAIN] options panel not drawn for 1.5 s: closed, the pad is free again\n"); }
         else { hold = 12; return 0u; }
@@ -549,8 +550,8 @@ bool dissidia_training_ai_skip(uint32_t brain) {
     const bool skip = ok(owner, 0x12D0) && is_cpu(owner) && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0;
     // test aid PSPRECOMP_TRAINING_AIREACT=1 (with CPU ACTION Stand): his own brain runs while he is in a hit reaction and for 3 s after one, so what the
     // game's AI does out of a reaction can be measured at any strength (a strength-9 brain blocks most hits when it runs all the time)
-    static const bool aireact = std::getenv("PSPRECOMP_TRAINING_AIREACT") != nullptr;
-    if (skip && aireact) { static const float win = static_cast<float>(std::atoi(std::getenv("PSPRECOMP_TRAINING_AIREACT")) > 1 ? std::atoi(std::getenv("PSPRECOMP_TRAINING_AIREACT")) : 180); static float last = -1e9f; if (in_reaction(owner)) last = g_clock; if (g_clock - last < win) return false; }
+    static const bool aireact = ENV_HOT("PSPRECOMP_TRAINING_AIREACT") != nullptr;
+    if (skip && aireact) { static const float win = static_cast<float>(std::atoi(ENV_HOT("PSPRECOMP_TRAINING_AIREACT")) > 1 ? std::atoi(ENV_HOT("PSPRECOMP_TRAINING_AIREACT")) : 180); static float last = -1e9f; if (in_reaction(owner)) last = g_clock; if (g_clock - last < win) return false; }
     if (!skip && ok(brain, 0x60) && static_cast<int32_t>(rd(brain + 0x54u)) == 0) { static int n = 0; if (n++ < 40) std::fprintf(stderr, "[TRAIN] Stand: CPU brain %08X NOT skipped (owner %08X ok %d cpu %d)\n", brain, owner, ok(owner, 0x12D0) ? 1 : 0, ok(owner, 0x12D0) && is_cpu(owner) ? 1 : 0); }
     return skip;
 }
@@ -574,7 +575,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
     (void)idle;
     // the fighters: framerate.cpp drops a fighter that has not stepped for 3600 frames (30 s at 120 fps), so a long pause keeps the ones of this fight
     // (before, the panel then went undrawn while it still took the pad: the game looked frozen; PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD=1: old)
-    static const bool keep_old = std::getenv("PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD") != nullptr;
+    static const bool keep_old = ENV_HOT("PSPRECOMP_TRAINING_KEEPFIGHTERS_OLD") != nullptr;
     uint32_t H = 0, C = 0;
     if (const int ci = cpu_index(f); ci >= 0) {
         for (int i = 0; i < 4; i++) if (f[i] && f[i] != f[ci] && ok(f[i], 0x12D0)) { H = f[i]; C = f[ci]; break; }
@@ -584,7 +585,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
     {   // a new fight without the layer going inactive in between (Retry / Rematch, a harness's second fight). The fight age (framerate.cpp) restarts after
         // every pause, so the scene's own counters decide (docs/battle-engine/scene.md): bs+0x64 the retry count (+1 on a retry), bs+0x60 the battle time,
         // which only grows during one fight (bs_set_mode resets it). PSPRECOMP_TRAINING_NEWFIGHT_OLD=1: the old age-drop test.
-        static const bool nf_old = std::getenv("PSPRECOMP_TRAINING_NEWFIGHT_OLD") != nullptr;
+        static const bool nf_old = ENV_HOT("PSPRECOMP_TRAINING_NEWFIGHT_OLD") != nullptr;
         if (nf_old) {
             static float prev_age = 0.f;
             if (age > 1.5f) {
@@ -646,7 +647,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
 
     // ---- per gameplay tick (the age moves only on gameplay frames: 2 ticks each with 30 Hz logic) ----
     // (PSPRECOMP_TRAINING_CLOCK_OLD=1: the frame data timed on the raw age, which went negative across a cut-in)
-    static const bool clock_old = std::getenv("PSPRECOMP_TRAINING_CLOCK_OLD") != nullptr;
+    static const bool clock_old = ENV_HOT("PSPRECOMP_TRAINING_CLOCK_OLD") != nullptr;
     const float dt = (g_last_age < 0.f || age < g_last_age) ? 0.f : age - g_last_age;
     const bool tick = dt > 0.f;
     g_last_age = age;
@@ -740,7 +741,7 @@ void add_spheres(Scene& s, const float V[12], const float P[16], uint32_t actor,
 // +184 shape 3 sphere / 1 upright column); drawn like an attack sphere (red), a column as three circles bottom / middle / top.
 // PSPRECOMP_TRAINING_BULLETS_OLD=1: not drawn.
 void add_bullets(Scene& s, const float V[12], const float P[16]) {
-    static const bool old = std::getenv("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TRAINING_BULLETS_OLD") != nullptr;
     if (old) return;
     std::vector<uint32_t> live;
     { std::lock_guard<std::mutex> lk(g_bul_mu); const uint32_t f = g_bul_frame.load();
@@ -838,15 +839,15 @@ void dissidia_training_overlay(bool paused_hint) {
     if (!show) { if (g_layer_up.exchange(false)) dissidia_layer_job_post(1, [] { g_layer.begin(2); g_layer.publish(); }); return; }
     Scene s;
     // widescreen: the canvas spans the whole picture (the runtime lays a canvas wider than 480:272 over it), PSPRECOMP_TRAINING_WIDE_OLD=1: centred 480
-    static const bool wide_old = std::getenv("PSPRECOMP_TRAINING_WIDE_OLD") != nullptr;
+    static const bool wide_old = ENV_HOT("PSPRECOMP_TRAINING_WIDE_OLD") != nullptr;
     if (!wide_old && ge_draw_widescreen()) s.W = static_cast<float>(std::max(480, ge_draw_widescreen_width()));
     // projected points: the picture's width, and where the canvas starts on it (a centred 480 canvas on a wide picture with WIDE_OLD)
     // (PSPRECOMP_TRAINING_WIDEPROJ_OLD=1: the 9 Dec mapping, 480 units shifted to the middle: squeezed towards the centre on ultrawide)
-    static const bool wproj_old = std::getenv("PSPRECOMP_TRAINING_WIDEPROJ_OLD") != nullptr;
+    static const bool wproj_old = ENV_HOT("PSPRECOMP_TRAINING_WIDEPROJ_OLD") != nullptr;
     const float pic_w = ge_draw_widescreen() ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
     g_pic_w = wproj_old ? 480.f : pic_w; g_pic_x0 = wproj_old ? -(s.W - 480.f) * 0.5f : (pic_w - s.W) * 0.5f;
     // Unpaused: only the last hit's damage and the last move in one line. Paused: everything, with the hints (PSPRECOMP_TRAINING_HUDFULL_OLD=1: always everything)
-    static const bool full_old = std::getenv("PSPRECOMP_TRAINING_HUDFULL_OLD") != nullptr;
+    static const bool full_old = ENV_HOT("PSPRECOMP_TRAINING_HUDFULL_OLD") != nullptr;
     s.full = paused_hint || full_old;
     if (s.full) {
         if (g_opt[O_INFO]) {
@@ -876,7 +877,7 @@ void dissidia_training_overlay(bool paused_hint) {
         else if (a == C) continue;   // the CPU's lamps only where he stands
         s.lamps.push_back(l);
     }
-    if (view && std::getenv("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f pic_w %.0f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, pic_w, s.W); }
+    if (view && ENV_HOT("PSPRECOMP_TRAINING_PROJLOG")) { static int n = 0; if (n++ % 120 == 0) std::fprintf(stderr, "[TRAINPROJ] P0 %.4f P5 %.4f P8 %.4f P12 %.4f aspect %.3f pic_w %.0f canvas %.0f\n", P[0], P[5], P[8], P[12], P[0] != 0.f ? P[5] / P[0] : 0.f, pic_w, s.W); }
     if (g_opt[O_HITBOX] && view) {
         for (uint32_t a : {H, C}) {
             if (!a || !ok(a, 0x12D0)) continue;

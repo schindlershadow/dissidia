@@ -1,4 +1,5 @@
 #include <algorithm>
+#include "psp_env_hot.h"
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
 #include "psp_simd.h"
@@ -53,7 +54,7 @@ Faces& faces() {
         // The same faces sceFont uses (psp_hle_font.cpp ft_init): the embedded Noto Sans on Android / Windows and wherever the host
         // has no font, the host file elsewhere; PSPRECOMP_FONT (a file) wins, PSPRECOMP_FONT=embedded forces Noto.
         std::string reg, bold;
-        const char* fenv = std::getenv("PSPRECOMP_FONT");
+        const char* fenv = ENV_HOT("PSPRECOMP_FONT");
         bool embedded = fenv && !std::strcmp(fenv, "embedded");
 #if defined(__ANDROID__) || defined(_WIN32)
         if (!(fenv && *fenv)) embedded = true;
@@ -72,10 +73,10 @@ Faces& faces() {
 }  // namespace
 
 namespace {
-const bool g_old = std::getenv("PSPRECOMP_MENUFPS_OLD") != nullptr;   // every frame rasterised and uploaded in full, as before 26 Nov
-const bool g_verify = std::getenv("PSPRECOMP_MENUFPS_VERIFY") != nullptr;   // test aid: always rasterise, report a frame whose hash matched the last one but whose pixels did not
-const bool g_log = std::getenv("PSPRECOMP_MENUFPS_LOG") != nullptr;
-const bool g_inc_off = std::getenv("PSPRECOMP_MENUFPS_INC_OFF") != nullptr;   // no incremental frames (an animated screen is rasterised whole)
+const bool g_old = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // every frame rasterised and uploaded in full, as before 26 Nov
+const bool g_verify = ENV_HOT("PSPRECOMP_MENUFPS_VERIFY") != nullptr;   // test aid: always rasterise, report a frame whose hash matched the last one but whose pixels did not
+const bool g_log = ENV_HOT("PSPRECOMP_MENUFPS_LOG") != nullptr;
+const bool g_inc_off = ENV_HOT("PSPRECOMP_MENUFPS_INC_OFF") != nullptr;   // no incremental frames (an animated screen is rasterised whole)
 void stat_flush(std::chrono::steady_clock::time_point now);
 struct FpsStat { int calls = 0, wet = 0, same = 0, cached = 0, inc = 0; double ms = 0, mx = 0, wet_ms = 0, wet_mx = 0, prims = 0, skipped = 0, area = 0, pub = 0; };
 std::map<std::string, FpsStat> g_stats;
@@ -132,7 +133,7 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
 }
 
 bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy) {
-    static const bool old = std::getenv("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
     mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; *dx = *dy = 0.f;
     const float W = float(w_) / float(s_), H = float(h_) / float(s_);   // the canvas in design units
     if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin || x > W - margin - sx_ || y > H - margin) return false;
@@ -140,7 +141,7 @@ bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy) {
     mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); *dx = x; *dy = y;
     return true;
 }
-bool MenuLayer::sprites_on() { static const bool v = std::getenv("PSPRECOMP_MENUGPU_OLD") == nullptr && !g_old; return v; }
+bool MenuLayer::sprites_on() { static const bool v = ENV_HOT("PSPRECOMP_MENUGPU_OLD") == nullptr && !g_old; return v; }
 bool MenuLayer::gpu_gate() {
     spr_flush();
     const uint64_t k = ((hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull) ^ (mvx_d_ != 0.f || mvy_d_ != 0.f ? 0x414E43484F52ull : 0ull);   // (an anchored part: relative coordinates)
@@ -167,7 +168,7 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
         quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y});
         sp.x -= spr_mvx_; sp.y -= spr_mvy_;   // (kept relative to its anchor; 0 for an unanchored part)
         spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h); spr_boxes_[uint64_t(sp.w) | uint64_t(sp.h) << 16 | uint64_t(sp.x) << 32 | uint64_t(sp.y) << 48]++;
-        if (static const char* nl = std::getenv("PSPRECOMP_MENUFPS_NEWLOG"); nl && (!std::strcmp(nl, "1") || !std::strcmp(nl, name))) { static int left = 600; if (left > 0) { left--; std::fprintf(stderr, "[MENUNEW] %s frame %u: new sprite %dx%d at (%d,%d) prim %zu\n", name, (unsigned)spr_frame_, sp.w, sp.h, sp.x, sp.y, cum_.size()); } }   // test aid: which primitives are new each frame
+        if (static const char* nl = ENV_HOT("PSPRECOMP_MENUFPS_NEWLOG"); nl && (!std::strcmp(nl, "1") || !std::strcmp(nl, name))) { static int left = 600; if (left > 0) { left--; std::fprintf(stderr, "[MENUNEW] %s frame %u: new sprite %dx%d at (%d,%d) prim %zu\n", name, (unsigned)spr_frame_, sp.w, sp.h, sp.x, sp.y, cum_.size()); } }   // test aid: which primitives are new each frame
     }
     sprites_[spr_k_] = sp;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
@@ -190,7 +191,7 @@ void MenuLayer::spr_publish() {
         }
     inframe_ = false;
     {   // 20 Dec (Deck fps, 3+ players): every new sprite is a GPU texture; [MENUSPR] every 600 frames per layer (PSPRECOMP_MENUSPR_LOG=0: off)
-        static const bool off = [] { const char* e = std::getenv("PSPRECOMP_MENUSPR_LOG"); return e && e[0] == '0'; }();
+        static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_MENUSPR_LOG"); return e && e[0] == '0'; }();
         spr_tot_new_ += uint64_t(spr_new_); spr_tot_px_ += uint64_t(spr_new_px_);
         if (!off && ++spr_tot_frames_ >= 600) { std::fprintf(stderr, "[MENUSPR] %s%s%s 600 frames: %llu new sprites (%.1f a frame, %llu px), %zu live\n", name, tag_ ? ":" : "", tag_ ? tag_ : "",
                 (unsigned long long)spr_tot_new_, double(spr_tot_new_) / 600.0, (unsigned long long)spr_tot_px_, sprites_.size());
@@ -241,7 +242,7 @@ void MenuLayer::pin_here(uint64_t key) {   // the primitives drawn so far are th
     std::memcpy(pin_bb_, px_bb_, sizeof pin_bb_); pin_x0_ = rs_x0_; pin_x1_ = rs_x1_;
 }
 
-bool MenuLayer::late_old() { static const bool v = std::getenv("PSPRECOMP_MENULATE_OLD") != nullptr; return v; }
+bool MenuLayer::late_old() { static const bool v = ENV_HOT("PSPRECOMP_MENULATE_OLD") != nullptr; return v; }
 void MenuLayer::late(std::function<void()> f) {
     if (!cache_on_ || late_old()) { f(); return; }   // (a hash-only pass queues too: its key must be the drawing pass's)
     late_.push_back(Late{std::move(f), opacity, zk_, zx_, zy_, sx_});
@@ -396,7 +397,7 @@ void MenuLayer::image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw
 // PSPRECOMP_GLYPH_CACHE_OFF=1 renders as before.
 struct CGlyph { std::vector<uint8_t> buf; int rows = 0, width = 0, pitch = 0, left = 0, top = 0; float advance = 0.f; bool ok = false; };
 const CGlyph& cached_glyph(FT_Face face, unsigned px, FT_UInt gi) {
-    static std::map<std::tuple<FT_Face, unsigned, FT_UInt>, CGlyph> cache; static const bool off = std::getenv("PSPRECOMP_GLYPH_CACHE_OFF") != nullptr; static CGlyph tmp;
+    static std::map<std::tuple<FT_Face, unsigned, FT_UInt>, CGlyph> cache; static const bool off = ENV_HOT("PSPRECOMP_GLYPH_CACHE_OFF") != nullptr; static CGlyph tmp;
     const auto key = std::make_tuple(face, px, gi);
     if (!off) { auto it = cache.find(key); if (it != cache.end()) return it->second; }
     CGlyph& c = off ? tmp : cache[key];
@@ -542,7 +543,7 @@ void MenuLayer::publish_baked(const std::vector<uint32_t>& img, int w, int h) {
 // battle HUD went more than 120 ms without a publish (the layer's TTL is 150 ms); [LAYERFLIP]: two layers took turns on the one game layer within 50 ms (the last
 // publish wins a frame, so turns show as flicker), counted per second. Logging only.
 static void publish_watch(const char* tag) {
-    static const bool on = std::getenv("PSPRECOMP_TAGTEAM_LOG") != nullptr; if (!on) return;
+    static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_LOG") != nullptr; if (!on) return;
     using clk = std::chrono::steady_clock; static clk::time_point last_any, last_battle, win0; static std::string last_tag; static int flips = 0; static std::string pair;
     const auto now = clk::now(); const std::string t = tag ? tag : "-";
     if (t == "battle") { if (last_battle.time_since_epoch().count() && now - last_battle > std::chrono::milliseconds(120) && now - last_battle < std::chrono::seconds(3))
@@ -611,7 +612,7 @@ void MenuLayer::publish() {
         if (g_verify && key == wet_key_ && key == pub_key_ && pub_img_ && *pub_img_ != out_) std::fprintf(stderr, "[MENUFPS] VERIFY MISMATCH %s: the hash did not change but the pixels did\n", tag_ ? tag_ : name);
         // 16 Dec (device test, RP6 / Pixel: "all menus run at 10 fps"): a slow device sees each pose of an animated screen (the players screen's 100 ms glow)
         // about once, so "twice in a row" never held and every frame was rasterised: a state seen before is cached too. PSPRECOMP_MENUCACHE_OLD=1: old.
-        static const bool mc_old = std::getenv("PSPRECOMP_MENUCACHE_OLD") != nullptr;
+        static const bool mc_old = ENV_HOT("PSPRECOMP_MENUCACHE_OLD") != nullptr;
         bool again = false; if (!mc_old && key != wet_key_) { if (seen_.size() > 512) seen_.clear(); again = ++seen_[key] >= 2; }
         const bool stable = key == wet_key_ || again;   // the same state twice in a row: settled, so it is kept and the next frames only hash
         streak_ = stable ? 0 : streak_ + 1;

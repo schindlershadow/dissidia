@@ -10,6 +10,7 @@
 //   PSPRECOMP_TEST_NETDROP=<at_s>:<len_s>   test aid: this copy's network drops every packet (both directions) from <at_s> seconds after the
 //                                   battle's first frame for <len_s> seconds
 #include "net_pause.h"
+#include "psp_env_hot.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -26,10 +27,10 @@ struct Cfg { bool off = false; double timeout_s = 30, show_s = 2; };
 const Cfg& cfg() {
     static Cfg c = [] {
         Cfg k; const char* e;
-        if ((e = std::getenv("PSPRECOMP_NETPAUSE_OFF")) && e[0] && e[0] != '0') k.off = true;
-        if ((e = std::getenv("PSPRECOMP_NETPAUSE_S"))) k.timeout_s = std::atof(e);
-        else if ((e = std::getenv("PSPRECOMP_TTLOCK_TIMEOUT"))) k.timeout_s = std::atof(e);
-        if ((e = std::getenv("PSPRECOMP_NETPAUSE_SHOW_S"))) k.show_s = std::atof(e);
+        if ((e = ENV_HOT("PSPRECOMP_NETPAUSE_OFF")) && e[0] && e[0] != '0') k.off = true;
+        if ((e = ENV_HOT("PSPRECOMP_NETPAUSE_S"))) k.timeout_s = std::atof(e);
+        else if ((e = ENV_HOT("PSPRECOMP_TTLOCK_TIMEOUT"))) k.timeout_s = std::atof(e);
+        if ((e = ENV_HOT("PSPRECOMP_NETPAUSE_SHOW_S"))) k.show_s = std::atof(e);
         return k;
     }();
     return c;
@@ -81,7 +82,7 @@ bool dissidia_net_pause_on_loss(uint32_t frame, int64_t silent_us, const char* w
 void dissidia_net_pause_frame(uint32_t frame) {
     if (g_last_frame == 0xFFFFFFFFu || frame < g_last_frame) {   // first frame of a battle
         g_paused = false;
-        const char* d = std::getenv("PSPRECOMP_TEST_NETDROP");
+        const char* d = ENV_HOT("PSPRECOMP_TEST_NETDROP");
         int a = 0, l = 0;
         if (d && !g_test_armed && std::sscanf(d, "%d:%d", &a, &l) == 2) {
             g_test_armed = true;

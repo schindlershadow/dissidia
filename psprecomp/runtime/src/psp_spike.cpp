@@ -1,5 +1,6 @@
 // Game-thread SPIKE logger: see include/psp_spike.h.
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include <algorithm>
 #include <cerrno>
 #include <string>
@@ -72,7 +73,7 @@ std::string pc_name(uintptr_t pc) {
 #ifdef PSP_SPIKE_SAMPLER
 void start_sampler() {
     if (!enabled || g_started.exchange(true)) return;
-    if (const char* e = std::getenv("PSPRECOMP_SPIKE_NOSAMPLE")) if (e[0] == '1') return;
+    if (const char* e = ENV_HOT("PSPRECOMP_SPIKE_NOSAMPLE")) if (e[0] == '1') return;
     g_sample_after_ms = std::min(40, std::max(1, spike_ms / 2));
     struct sigaction sa; std::memset(&sa, 0, sizeof sa);
     sa.sa_sigaction = handler; sa.sa_flags = SA_SIGINFO | SA_RESTART; sigemptyset(&sa.sa_mask);

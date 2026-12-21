@@ -7,6 +7,7 @@
 // their name without regard to case, as long as no DLC mod folder exists. Which folders are on is read once, at the first look-up:
 // like every mod, a change applies at the next start.
 #include "dlc_import.h"
+#include "psp_env_hot.h"
 
 #include "hle/psp_hle_io.h"
 #include "psp_settings.h"
@@ -94,7 +95,7 @@ void build_state() {
     std::sort(dirs.begin(), dirs.end());
     for (const fs::path& d : dirs) {
         const std::string js = read_text(d / "mod.json");
-        if (!js.empty() && !json_has(js, "kind", "dlc") && !json_off(js) && !std::getenv("PSPRECOMP_DLC_OVERRIDE_OLD")) {
+        if (!js.empty() && !json_has(js, "kind", "dlc") && !json_off(js) && !ENV_HOT("PSPRECOMP_DLC_OVERRIDE_OLD")) {
             std::error_code e3;
             for (auto it = fs::directory_iterator(d / "install" / "dlc", e3); !e3 && it != fs::directory_iterator(); it.increment(e3)) {
                 std::error_code e4;
@@ -269,7 +270,7 @@ void dissidia_dlc_register_installers() {
     psp_settings_add_mod_installer(zip);
     psp_settings_add_mod_installer(folder);
     // PSPRECOMP_DLC_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
-    if (const char* p = std::getenv("PSPRECOMP_DLC_IMPORT")) {
+    if (const char* p = ENV_HOT("PSPRECOMP_DLC_IMPORT")) {
         if (p[0] && start_import(p)) {
             while (g_prog.busy.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::string t;

@@ -21,6 +21,7 @@
 // (PSPRECOMP_FONT, DejaVu Sans by default); the dialog uses the same file so its
 // body text matches the menus. There is no glyph atlas in the package to use.
 #include "gim_decode.h"
+#include "psp_env_hot.h"
 #include "psp_tex_pack.h"
 #include "package_mods.h"
 #include "hle/psp_hle_font.h"
@@ -288,6 +289,6 @@ static std::shared_ptr<const psp_sddialog::SdTheme> dissidia_theme_provider() {
 }
 
 void dissidia_install_savedata_theme() {
-    if (const char* e = std::getenv("PSPRECOMP_SDTHEME")) { if (std::string(e) == "0") return; }
+    if (const char* e = ENV_HOT("PSPRECOMP_SDTHEME")) { if (std::string(e) == "0") return; }
     psp_sddialog::set_theme_provider(dissidia_theme_provider);
 }

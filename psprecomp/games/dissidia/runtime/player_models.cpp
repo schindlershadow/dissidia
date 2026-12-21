@@ -22,6 +22,7 @@
 // both keep the mod's model.
 // PSPRECOMP_PLAYER_ONLY_MODELS=0/1 overrides the saved setting (tests). [PMODELS] log lines.
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_settings.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
@@ -94,7 +95,7 @@ std::string stem_of(const std::string& path) {   // "obj/P_GST130_2P.gmo" -> "P_
 
 void dissidia_player_models_register() {
     psp_settings_add_mod_option(kOpt);
-    const char* e = std::getenv("PSPRECOMP_PLAYER_ONLY_MODELS");
+    const char* e = ENV_HOT("PSPRECOMP_PLAYER_ONLY_MODELS");
     g_on = e && e[0] ? e[0] != '0' : psp_mod_option_on(kOpt);
     if (g_on) std::fprintf(stderr, "[PMODELS] HD models for the player only: on\n");
 }

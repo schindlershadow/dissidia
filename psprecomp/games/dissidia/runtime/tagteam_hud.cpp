@@ -8,6 +8,7 @@
 // The data is handed in by tagteam.cpp (tagteam_hud_draw, once per tick) and drawn by tagteam_layer_frame (once per frame, with the
 // effects of tagteam_fx.cpp on the same layer).
 #include "tagteam_hud.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <algorithm>
 #include <cmath>
@@ -49,7 +50,7 @@ float g_pic_shift = 0.f, g_pic_w = 480.f;   // widescreen: shift of the 480 layo
 // 18 Dec (user: "when spread ui is on can we move the tag team hud to the sides of the screen on ultrawide"): with Spread HUD on, the side panels and reserve rows go
 // toward the screen edges by the same share as the retail HUD's sides (Spread Amount); side 0 (yours) left. PSPRECOMP_TAGTEAM_SPREAD_OLD=1: kept by the 480 middle (old).
 float spread_dx(int side) {
-    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_SPREAD_OLD") != nullptr;
     if (old || g_pic_shift <= 0.f || !ge_draw_wide_hud()) return 0.f;
     const float d = g_pic_shift * static_cast<float>(ge_draw_wide_hud_amount()) / 100.f;
     return side == 0 ? -d : d;
@@ -536,7 +537,7 @@ void netbadge(double t) {
     rrect(x0 + 3.f, y0 + 0.6f, x1 - 3.f, y0 + 4.2f, 3.f, LayerColor{255, 255, 255, 0.10f}, LayerColor{255, 255, 255, 0.f});                     // top sheen
     // 20 Dec (Deck fps): the halo's pulse in 12 steps (a new GPU sprite every frame before); each step comes back within the layer's 90-frame sprite life.
     // PSPRECOMP_NETBADGE_PULSE_OLD=1: smooth.
-    static const bool pulse_old = std::getenv("PSPRECOMP_NETBADGE_PULSE_OLD") != nullptr;
+    static const bool pulse_old = ENV_HOT("PSPRECOMP_NETBADGE_PULSE_OLD") != nullptr;
     const float br0 = 0.5f + 0.5f * static_cast<float>(std::sin(t * 2.4)), br = pulse_old ? br0 : std::round(br0 * 11.f) / 11.f, cx = x0 + padl + dot / 2.f, cy = (y0 + y1) / 2.f;
     rrect(cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f, 4.2f, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br}, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br});   // halo
     rrect(cx - 2.3f, cy - 2.3f, cx + 2.3f, cy + 2.3f, 2.3f, LayerColor{std::min(255.f, acc.r + 40.f), std::min(255.f, acc.g + 20.f), std::min(255.f, acc.b + 20.f), 1.f}, acc);
@@ -1028,7 +1029,7 @@ void lockind_draw(double tnow) {
     const double anim = smooth_old() ? tnow : static_cast<double>(g_anim_t);   // pulse and bob: the clock that follows the game's slow motion
     // 20 Dec (Deck fps): the pulse in 12 steps, the bob in 0.25-unit steps, the eye and the chevron drawn relative to their anchors (MenuLayer::anchor):
     // a continuous pulse / bob / move made new GPU sprites every frame. PSPRECOMP_LOCKIND_STEPS_OLD=1: smooth, unanchored.
-    static const bool steps_old = std::getenv("PSPRECOMP_LOCKIND_STEPS_OLD") != nullptr;
+    static const bool steps_old = ENV_HOT("PSPRECOMP_LOCKIND_STEPS_OLD") != nullptr;
     const float pulse0 = 0.5f + 0.5f * static_cast<float>(std::sin(anim * 6.0)), pulse = steps_old ? pulse0 : std::round(pulse0 * 11.f) / 11.f;
     // -- on each enemy that is locked on: an eye over its head (above the overhead bar when there is one); off to the side of the screen: at the edge
     for (uint32_t a : li.by) {

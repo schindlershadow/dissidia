@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include <unordered_set>
 #include <cstdlib>
 #include <cstring>
@@ -42,7 +43,7 @@ static constexpr GLenum K_TEX_MAX_ANISO = 0x84FE, K_MAX_TEX_MAX_ANISO = 0x84FF; 
 int ge_texture_aniso() {
     int v = g_aniso.load();
     if (v < 0) {
-        const char* e = std::getenv("PSPRECOMP_ANISO");
+        const char* e = ENV_HOT("PSPRECOMP_ANISO");
         v = e ? std::atoi(e) : 1;
         if (v != 2 && v != 4 && v != 8 && v != 16) v = 1;
         g_aniso.store(v);
@@ -75,7 +76,7 @@ static float aniso_applied() {   // the max anisotropy to set, 1 when off or uns
 static int g_astc_gpu = -1;
 static bool astc_gpu() {
     if (g_astc_gpu >= 0) return g_astc_gpu == 1;
-    const char* e = std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU");
+    const char* e = ENV_HOT("PSPRECOMP_TEXPACK_ASTC_GPU");
     std::string why = "off (PSPRECOMP_TEXPACK_ASTC_GPU=0)";
     const bool on = !(e && e[0] == '0') && psp_astc_gpu_detect(&why);
     g_astc_gpu = on ? 1 : 0;
@@ -151,7 +152,7 @@ uint32_t g_hash_memo_gen = 1;
 }
 void ge_texture_invalidate_hash_memo() { g_hash_memo_gen++; }
 static bool hash_memo_enabled() {
-    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_TEX_HASH_MEMO"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_TEX_HASH_MEMO"); return !(e && e[0] == '0'); }();
     return on;
 }
 
@@ -504,7 +505,7 @@ static void apply_tex_params(TexCacheEntry& e, const GeState& state) {
     // render-target reads, see ge_texture_bind_external). nearest = the PSP's blocky "retro" look
     // (run.sh --retro); unset or "game" keeps whatever the game asks for.
     static const int force_filter = [] {
-        const char* v = std::getenv("PSPRECOMP_TEX_FILTER");
+        const char* v = ENV_HOT("PSPRECOMP_TEX_FILTER");
         if (v && !std::strcmp(v, "nearest")) return 2;
         if (v && !std::strcmp(v, "linear")) return 1;
         return 0;
@@ -540,7 +541,7 @@ void ge_texture_init() {
         e = TexCacheEntry{};
     }
     g_tex_initialized = true;
-    { const char* a = std::getenv("PSPRECOMP_TEXPACK_ASYNC"); psp_texpack_set_async(!(a && a[0] == '0')); }   // HD PNGs decode on worker threads (the game's own texture shows until then)
+    { const char* a = ENV_HOT("PSPRECOMP_TEXPACK_ASYNC"); psp_texpack_set_async(!(a && a[0] == '0')); }   // HD PNGs decode on worker threads (the game's own texture shows until then)
     std::fprintf(stderr, "[TEX] Texture cache initialized "
                          "(%d entries)\n", TEX_CACHE_SIZE);
 }
@@ -798,7 +799,7 @@ GLuint ge_texture_bind(
     // whole; big ones get the 4 KiB head plus strided windows through the body.
     // PSPRECOMP_TEX_HASH=head restores the old head-only key, =full hashes everything.
     static const int hash_mode = [] {
-        const char* e = std::getenv("PSPRECOMP_TEX_HASH");
+        const char* e = ENV_HOT("PSPRECOMP_TEX_HASH");
         return !e ? 1 : (e[0] == 'h' ? 0 : (e[0] == 'f' ? 2 : 1));
     }();
     // Default: textures up to 256 KiB are hashed whole. A sampled hash (head + a few strided windows) can miss a change
@@ -822,13 +823,13 @@ GLuint ge_texture_bind(
     uint32_t mv_serial = 0;
     int mv_rows = 0;
     // PSPRECOMP_MOVIE_TEXFAST=0 disables the fast path (diagnostic).
-    static const bool movie_fast = !(std::getenv("PSPRECOMP_MOVIE_TEXFAST") &&
-                                     std::getenv("PSPRECOMP_MOVIE_TEXFAST")[0] == '0');
+    static const bool movie_fast = !(ENV_HOT("PSPRECOMP_MOVIE_TEXFAST") &&
+                                     ENV_HOT("PSPRECOMP_MOVIE_TEXFAST")[0] == '0');
     const bool movie = movie_fast && fmt == GE_TFMT_8888 && !(state.tex_mode & 1) && bufw == width &&
                        psp_mpeg_frame_info(masked_addr, 3, &mv_serial, &mv_rows);
     if (movie) mv_rows = std::min(mv_rows, height);
     {
-        static const bool dbg = std::getenv("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
+        static const bool dbg = ENV_HOT("PSPRECOMP_MOVIE_TEXDBG") != nullptr;
         uint32_t s2 = 0; int r2 = 0;
         if (dbg && fmt == GE_TFMT_8888 && width == 512 && height == 512) {
             bool reg = psp_mpeg_frame_info(masked_addr, 3, &s2, &r2);
@@ -881,7 +882,7 @@ GLuint ge_texture_bind(
         key.clut_format = state.clut_format;
     }
     psp_prof::tex_binds++;
-    {   static const bool tc_off = [] { const char* e = std::getenv("PSPRECOMP_TEXCACHE_LOG"); return e && e[0] == '0'; }();
+    {   static const bool tc_off = [] { const char* e = ENV_HOT("PSPRECOMP_TEXCACHE_LOG"); return e && e[0] == '0'; }();
         static uint32_t tc_last = 0; g_tc_frame = frame_num;
         if (!tc_off && frame_num - tc_last >= 600u) { if (tc_last) std::fprintf(stderr, "[TEXCACHE] %u frames: binds %llu, misses %llu, evictions %llu (%llu of an entry used in the last 2 frames), cache %d entries\n",
                 frame_num - tc_last, (unsigned long long)g_tc_binds, (unsigned long long)g_tc_miss, (unsigned long long)g_tc_evict, (unsigned long long)g_tc_evict_hot, TEX_CACHE_SIZE);
@@ -1161,7 +1162,7 @@ GLuint ge_texture_bind(
     // PSPRECOMP_TEX_WHITE=1: log every decoded texture that is (almost) uniformly
     // opaque white - the signature of a mis-decoded CLUT / format.
     {
-        static const bool tex_white = std::getenv("PSPRECOMP_TEX_WHITE") != nullptr;
+        static const bool tex_white = ENV_HOT("PSPRECOMP_TEX_WHITE") != nullptr;
         if (tex_white && !rgba.empty()) {
             long w = 0, n = (long)width * height;
             for (long i = 0; i < n; i++)
@@ -1176,13 +1177,13 @@ GLuint ge_texture_bind(
     // PSPRECOMP_TEX_DUMP=<hex addr>[,<hex addr>...]: write each decode of those guest
     // addresses to $PSPRECOMP_TEX_DUMP_DIR (default /tmp)/tex_<addr>_<n>.tga.
     {
-        static const char* dump_env = std::getenv("PSPRECOMP_TEX_DUMP");
+        static const char* dump_env = ENV_HOT("PSPRECOMP_TEX_DUMP");
         if (dump_env && !rgba.empty()) {
             char tok[16]; snprintf(tok, sizeof tok, "%X", psp_addr);
             std::string list = std::string(",") + dump_env + ",";
             if (list.find(std::string(",") + tok + ",") != std::string::npos) {
                 static int dn = 0;
-                const char* dir = std::getenv("PSPRECOMP_TEX_DUMP_DIR");
+                const char* dir = ENV_HOT("PSPRECOMP_TEX_DUMP_DIR");
                 char path[512]; snprintf(path, sizeof path, "%s/tex_%X_%d.tga", dir ? dir : "/tmp", psp_addr, dn++);
                 if (FILE* f = fopen(path, "wb")) {
                     uint8_t h[18] = {0, 0, 2, 0,0,0,0,0, 0,0,0,0, (uint8_t)(width & 255), (uint8_t)(width >> 8),
@@ -1202,7 +1203,7 @@ GLuint ge_texture_bind(
 
     // PSPRECOMP_DRAW_TRACE: summarise the first decoded textures.
     static int tex_trace_n = 0;
-    static const bool tex_trace = std::getenv("PSPRECOMP_DRAW_TRACE") != nullptr;
+    static const bool tex_trace = ENV_HOT("PSPRECOMP_DRAW_TRACE") != nullptr;
     if (tex_trace && tex_trace_n < 24 && !rgba.empty()) {
         tex_trace_n++;
         long nonblack = 0, opaque = 0, n = (long)width * height;

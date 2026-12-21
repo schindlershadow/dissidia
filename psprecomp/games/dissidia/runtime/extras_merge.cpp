@@ -1,5 +1,6 @@
 // games/dissidia/runtime/extras_merge.cpp — see extras_merge.h.
 #include "extras_merge.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -348,7 +349,7 @@ int extras_merge_menus(const ReadAssetFn& rd, const PutFileFn& put, std::string*
     if (ch.empty()) return 0;
     int files = 0;
     std::string lg;
-    const std::string skip = std::getenv("PSPRECOMP_EXTRAS_SKIP") ? std::getenv("PSPRECOMP_EXTRAS_SKIP") : "";   // debug: g3,cust,story,wm,text
+    const std::string skip = ENV_HOT("PSPRECOMP_EXTRAS_SKIP") ? ENV_HOT("PSPRECOMP_EXTRAS_SKIP") : "";   // debug: g3,cust,story,wm,text
     auto skipped = [&](const char* k) { return skip.find(k) != std::string::npos; };
     auto done = [&](const std::string& rel, const Bytes& b, const char* what) {
         put(rel, b);

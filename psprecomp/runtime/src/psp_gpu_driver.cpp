@@ -1,5 +1,6 @@
 // Custom Vulkan drivers: see psp_gpu_driver.h.
 #include "psp_gpu_driver.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -278,7 +279,7 @@ std::string size_text(uint64_t b) {
 
 std::vector<std::string> feeds() {
     std::string f = "K11MCH1/AdrenoToolsDrivers";
-    if (const char* e = std::getenv("PSPRECOMP_GPU_DRIVER_FEEDS")) if (e[0]) f = e;
+    if (const char* e = ENV_HOT("PSPRECOMP_GPU_DRIVER_FEEDS")) if (e[0]) f = e;
     std::vector<std::string> out;
     size_t p = 0;
     while (p <= f.size()) {

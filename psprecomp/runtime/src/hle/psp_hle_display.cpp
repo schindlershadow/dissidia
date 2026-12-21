@@ -1,4 +1,5 @@
 #include "psp_ge_draw.h"
+#include "psp_env_hot.h"
 #include "psp_settings.h"
 #include <atomic>
 #include <cstdlib>
@@ -37,7 +38,7 @@ static void hle_sceDisplaySetFrameBuf(
     {   // a rollback re-simulation (rollback.cpp) draws nothing: its passes' buffer swaps must neither change the shown buffer nor post a present (they showed stale / the other
         // buffer after a rollback). PSPRECOMP_ROLLBACK_RESIM_SETFB=1: as before.
         extern std::atomic<bool> g_ge_resim;
-        static const bool old = std::getenv("PSPRECOMP_ROLLBACK_RESIM_SETFB") != nullptr;
+        static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_SETFB") != nullptr;
         static uint64_t n = 0;
         if (!old && g_ge_resim.load()) { if ((++n & (n - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu frame-buffer swaps inside re-simulated frames ignored\n", (unsigned long long)n); ctx->r[2] = SCE_OK; return; }
     }
@@ -50,7 +51,7 @@ static void hle_sceDisplaySetFrameBuf(
             "[HLE] sceDisplaySetFrameBuf(0x%08X, %u, %u)\n",
             fb_addr, stride, format);
 
-    { static const bool tr = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; extern std::atomic<bool> g_ge_resim; if (tr) std::fprintf(stderr, "[SETFB] 0x%08X tag seq %u resim %d\n", fb_addr, ge_interp_current_tag().seq, g_ge_resim.load() ? 1 : 0); }
+    { static const bool tr = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr; extern std::atomic<bool> g_ge_resim; if (tr) std::fprintf(stderr, "[SETFB] 0x%08X tag seq %u resim %d\n", fb_addr, ge_interp_current_tag().seq, g_ge_resim.load() ? 1 : 0); }
     // Post a FramePresent render request to the render queue
     RenderRequest req;
     req.type = RenderRequestType::FramePresent;
@@ -87,7 +88,7 @@ static int g_vb_hz = 60;
 // wait return; all time HLE (system time, vcount) derives from it so the game
 // sees a steady 60 Hz even when rendering is slow.
 std::atomic<uint64_t> g_vclock_us{0};
-bool g_vclock_on = std::getenv("PSPRECOMP_VCLOCK") != nullptr;
+bool g_vclock_on = ENV_HOT("PSPRECOMP_VCLOCK") != nullptr;
 
 // Fast-forward (debug socket FF <ms> [x]): while it lasts, the vblank wait moves the
 // game's clock on to the next boundary instead of sleeping until it, so the game
@@ -173,7 +174,7 @@ static void hle_sceDisplayWaitVblankStart(
         // Above 60 Hz a frame that finishes only slightly after its vblank would otherwise sleep a whole extra period (22 ms at 90 Hz): one
         // frame in 16 on the RP6, so 90 / 120 fps measured 84 / 112. Within `tol` of the boundary it is let through at once; the next frame
         // is back on the grid by itself (its work is shorter than a period). PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
-        static const double tol = [] { const char* e = std::getenv("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
+        static const double tol = [] { const char* e = ENV_HOT("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
         bool late_ok = false;
         if (tol > 0) {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
@@ -183,7 +184,7 @@ static void hle_sceDisplayWaitVblankStart(
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {
             // Unlocked: no wait for the boundary; only a floor on the frame time (a frame that costs a few microseconds would spin a core)
-            static const double min_ms = [] { const char* e = std::getenv("PSPRECOMP_UNLOCK_MAX"); const int f = e && e[0] ? std::atoi(e) : 1000; return f > 0 ? 1000.0 / f : 0.0; }();
+            static const double min_ms = [] { const char* e = ENV_HOT("PSPRECOMP_UNLOCK_MAX"); const int f = e && e[0] ? std::atoi(e) : 1000; return f > 0 ? 1000.0 / f : 0.0; }();
             if (min_ms > 0 && t_last_host.time_since_epoch().count() != 0)
                 std::this_thread::sleep_until(t_last_host + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(min_ms)));
         } else if (!late_ok) std::this_thread::sleep_until(next - skew);
@@ -237,7 +238,7 @@ static void hle_sceDisplayGetVcount(
     g_vcount = vblank_count_now();
     ctx->r[2] = static_cast<int32_t>(g_vcount);
     (void)rdram;
-    static const bool log = std::getenv("PSPRECOMP_VCOUNT_LOG") != nullptr;   // diagnostic: the callers (return addresses) of sceDisplayGetVcount, first 32
+    static const bool log = ENV_HOT("PSPRECOMP_VCOUNT_LOG") != nullptr;   // diagnostic: the callers (return addresses) of sceDisplayGetVcount, first 32
     if (log) { static uint32_t seen[32]; static int n = 0; const uint32_t ra = static_cast<uint32_t>(ctx->r[31]); bool k = false;
         for (int i = 0; i < n; i++) k |= seen[i] == ra;
         if (!k && n < 32) { seen[n++] = ra; std::fprintf(stderr, "[VCOUNT] sceDisplayGetVcount from ra %08X (vcount %u)\n", ra, g_vcount); } }

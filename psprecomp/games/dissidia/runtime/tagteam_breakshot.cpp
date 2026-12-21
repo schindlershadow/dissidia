@@ -4,6 +4,7 @@
 // then converts the TGA to PNG (zlib) and deletes it. Files: <game dir>/breakshots/<battle#>_<battle age s>_<role>_<char>_<kind>_<n>.png.
 // Default on in tag battles; PSPRECOMP_TAGTEAM_BREAKSHOT=0 turns it off. At most 60 shots per run; none while the window is minimised / hidden.
 #include <filesystem>
+#include "psp_env_hot.h"
 #include "psp_ge_draw.h"
 #include "psp_event_loop.h"
 #include "hle/psp_hle_io.h"
@@ -29,7 +30,7 @@ std::vector<Due> g_due;                          // game thread only
 int g_scheduled = 0;                             // shots scheduled this run (the cap)
 std::mutex g_mx; std::condition_variable g_cv; std::deque<Due> g_q; bool g_worker = false;
 
-bool enabled() { static const char* e = std::getenv("PSPRECOMP_TAGTEAM_BREAKSHOT"); return !(e && e[0] == '0'); }
+bool enabled() { static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_BREAKSHOT"); return !(e && e[0] == '0'); }
 
 std::string shot_dir() {
     std::string ms0 = psp_io_ms0_host_path();

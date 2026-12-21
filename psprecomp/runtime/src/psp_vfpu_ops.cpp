@@ -9,6 +9,7 @@
 // tests/run_vfpu_semantics.sh checks these entry points against the interpreter, bit for bit.
 #define PSP_VFPU_CTRL_FROM_PPSSPP 1  // MIPS.h below declares VFPU_CTRL_*
 #include "psp_vfpu.h"
+#include "psp_env_hot.h"
 #include "psp_tls.h"
 #include "recomp.h"
 
@@ -37,11 +38,11 @@ void vfpu_native_config() {
     static bool done = false;
     if (done) return;
     done = true;
-    if (const char* e = std::getenv("PSPRECOMP_VFPU_NATIVE")) {
+    if (const char* e = ENV_HOT("PSPRECOMP_VFPU_NATIVE")) {
         const int v = std::atoi(e);
         g_vfpu_native = v < 0 ? 0 : v > 2 ? 2 : v;
     }
-    const char* st = std::getenv("PSPRECOMP_VFPU_STATS");
+    const char* st = ENV_HOT("PSPRECOMP_VFPU_STATS");
     g_vstats = st && st[0] && st[0] != '0';
     std::fprintf(stderr, "[VFPU] native=%d (PSPRECOMP_VFPU_NATIVE: 2 native code + fast paths, 1 fast paths, 0 interpreter)%s\n",
                  g_vfpu_native, g_vstats ? " stats on" : "");
@@ -61,7 +62,7 @@ void vfpu_ab_frame(double logic_ms) {
     static auto t_sw = std::chrono::steady_clock::now(), t_pr = t_sw;
     if (!init) {
         init = true;
-        if (const char* e = std::getenv("PSPRECOMP_VFPU_AB")) {
+        if (const char* e = ENV_HOT("PSPRECOMP_VFPU_AB")) {
             double ms = 1000;
             if (std::sscanf(e, "%d,%d,%lf", &g_ab_mode[0], &g_ab_mode[1], &ms) >= 2 && g_ab_mode[0] >= 0 && g_ab_mode[0] <= 2 &&
                 g_ab_mode[1] >= 0 && g_ab_mode[1] <= 2) {

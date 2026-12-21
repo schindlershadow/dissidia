@@ -1,4 +1,5 @@
 #include "psp_vfpu.h"
+#include "psp_env_hot.h"
 #include "recomp.h"
 #include <cmath>
 #include <cstdlib>
@@ -58,7 +59,7 @@ void psp_dump_func_ring(const char* tag);
 // PSPRECOMP_VFPU_NANTRAP=1: report the first VFPU register writes that produce NaN/inf.
 static bool vfpu_nantrap() {
     static int on = -1;
-    if (on < 0) on = std::getenv("PSPRECOMP_VFPU_NANTRAP") ? 1 : 0;
+    if (on < 0) on = ENV_HOT("PSPRECOMP_VFPU_NANTRAP") ? 1 : 0;
     return on == 1;
 }
 void vfpu_write_vector(const float* src, int n, int reg,

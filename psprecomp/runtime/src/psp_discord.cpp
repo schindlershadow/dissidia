@@ -1,5 +1,6 @@
 // psp_discord.cpp — Discord Rich Presence over the desktop client's local IPC (see psp_discord.h).
 #include "psp_discord.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <atomic>
@@ -311,7 +312,7 @@ std::string json_field(const std::string& j, const char* key, size_t from = 0) {
 
 std::vector<std::string> candidates() {
     std::vector<std::string> out;
-    if (const char* p = std::getenv("PSPRECOMP_DISCORD_IPC"); p && *p) { out.push_back(p); return out; }
+    if (const char* p = ENV_HOT("PSPRECOMP_DISCORD_IPC"); p && *p) { out.push_back(p); return out; }
 #if defined(_WIN32)
     for (int i = 0; i < 10; i++) out.push_back("\\\\.\\pipe\\discord-ipc-" + std::to_string(i));
 #else
@@ -459,9 +460,9 @@ void start(const std::string& app_id, Provider provider) {
     if (g_started.exchange(true)) return;
     g_app_id = app_id;
     g_provider = provider;
-    if (const char* id = std::getenv("PSPRECOMP_DISCORD_APP_ID"); id && *id) g_app_id = id;
-    g_log = std::getenv("PSPRECOMP_DISCORD_LOG") != nullptr;
-    const char* e = std::getenv("PSPRECOMP_DISCORD");
+    if (const char* id = ENV_HOT("PSPRECOMP_DISCORD_APP_ID"); id && *id) g_app_id = id;
+    g_log = ENV_HOT("PSPRECOMP_DISCORD_LOG") != nullptr;
+    const char* e = ENV_HOT("PSPRECOMP_DISCORD");
     g_on.store(!(e && e[0] == '0'));
     if (g_app_id.empty()) {   // nothing to talk to Discord as
         g_on.store(false);

@@ -1,4 +1,5 @@
 #include "psp_ge.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_debug_cam.h"
 #include "psp_quit.h"
@@ -89,8 +90,8 @@ static uint32_t spline_scratch(uint32_t bytes) {
 }
 
 static void ge_draw_spline(uint8_t* rdram, uint32_t data) {
-    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_GE_SPLINE"); return e && e[0] == '0'; }();
-    static int log_left = [] { const char* e = std::getenv("PSPRECOMP_GE_SPLINE_LOG"); return e ? std::atoi(e) : 0; }();
+    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_GE_SPLINE"); return e && e[0] == '0'; }();
+    static int log_left = [] { const char* e = ENV_HOT("PSPRECOMP_GE_SPLINE_LOG"); return e ? std::atoi(e) : 0; }();
     if (off) return;
     const int uc = static_cast<int>(data & 0xFF), vc = static_cast<int>((data >> 8) & 0xFF);
     const int ut = static_cast<int>((data >> 16) & 3), vt = static_cast<int>((data >> 18) & 3);
@@ -176,9 +177,9 @@ struct GeCallStackEntry {
 // PSPRECOMP_GE_XHILOG=1: a GE address with bits 28-29 clear in a legacy window of the extra region (psp_memory.h psp_ge_addr): built
 // by a path that does not keep the top bits (the sceGu library's widened `ext 24, 4` always does).
 static void ge_xhi_note(const char* what, uint32_t a, uint32_t pc) {
-    static const bool on = std::getenv("PSPRECOMP_GE_XHILOG") != nullptr; static int n = 0;
+    static const bool on = ENV_HOT("PSPRECOMP_GE_XHILOG") != nullptr; static int n = 0;
     if (!on) return;
-    static const bool all = std::getenv("PSPRECOMP_GE_XHILOG")[0] == '3';   // =3: every 1 MB region read, by kind (a map to compare runs)
+    static const bool all = ENV_HOT("PSPRECOMP_GE_XHILOG")[0] == '3';   // =3: every 1 MB region read, by kind (a map to compare runs)
     if (all) {
         static std::set<uint32_t> seen3; const uint32_t r = psp_ge_addr(a) >> 20;
         if (seen3.insert((uint32_t(uint8_t(what[0])) << 24) | (uint32_t(uint8_t(what[1])) << 16) | r).second) std::fprintf(stderr, "[GE_XHI] map %s %03X\n", what, r);
@@ -186,7 +187,7 @@ static void ge_xhi_note(const char* what, uint32_t a, uint32_t pc) {
     }
     if (a & 0x30000000u) return;
     const uint32_t g = a & 0x0FFFFFFFu;
-    static const bool img = std::getenv("PSPRECOMP_GE_XHILOG")[0] == '2';   // =2: also addresses in the game image (0x08800000-0x09B80000)
+    static const bool img = ENV_HOT("PSPRECOMP_GE_XHILOG")[0] == '2';   // =2: also addresses in the game image (0x08800000-0x09B80000)
     if (img && g >= 0x08800000u && g < 0x09B80000u) {
         static std::set<uint64_t> seen2; static int n2 = 0;
         if (n2 < 200 && seen2.insert((uint64_t(uint8_t(what[0]) ^ uint8_t(what[1])) << 40) | (uint64_t(a >> 16) << 16) | (pc >> 16)).second) { n2++; std::fprintf(stderr, "[GE_XHI] image %s %08X pc %08X\n", what, a, pc); }
@@ -232,7 +233,7 @@ void (*g_ge_stale_test)(uint32_t addr, int op) = nullptr;   // (the same module:
 static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
 static void ge_nav_dump(uint32_t pc) {
     static int dumps = 0;
-    static const int max_dumps = [] { const char* e = std::getenv("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
+    static const int max_dumps = [] { const char* e = ENV_HOT("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
     if (dumps++ >= max_dumps) return;
     std::fprintf(stderr, "[GE_NAV] unknown cmd at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", pc);
     for (unsigned i = 0; i < 8; i++) {
@@ -286,7 +287,7 @@ void ge_init() {
     g_ge_state.depth_func = GE_COMP_GEQUAL;
 
     // Check GE trace env var
-    const char* trace_env = std::getenv("PSPRECOMP_GE_TRACE");
+    const char* trace_env = ENV_HOT("PSPRECOMP_GE_TRACE");
     g_ge_trace = (trace_env && trace_env[0] == '1');
 
     if (g_ge_trace) {
@@ -340,7 +341,7 @@ bool ge_draw_dyn_trace_active();
 // both words are written. Logged as one [GE_GARBAGE_SELFTEST] line.
 static void ge_garbage_selftest() {
     static bool done = false; if (done) return; done = true;
-    const char* e = std::getenv("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
+    const char* e = ENV_HOT("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
     uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
     auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + psp_off(a), &v, 4); };
     auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + psp_off(a), 4); return v; };
@@ -413,7 +414,7 @@ static void ge_stale_refused(uint32_t list_addr, uint32_t pc, uint32_t target, c
 // JUMP target is walked first (ge_walk_is_list): a CALL into no list is skipped, a JUMP ends the list ([GE_RESIM_SKIP]). Live lists are untouched.
 // PSPRECOMP_GE_RESIM_WALK_OLD=1: old (only stale lines are checked).
 extern uint32_t g_ge_cur_list_info[4];
-static bool ge_resim_list() { static const bool old = std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr; return !old && (g_ge_cur_list_info[3] & 1u); }
+static bool ge_resim_list() { static const bool old = ENV_HOT("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr; return !old && (g_ge_cur_list_info[3] & 1u); }
 // (14 Dec, #236 part 2) Live lists too, once a rollback restored state (restore epoch > 0): ffa_rb_100 r6/r7 on 846980b5, live lists 0x09844B80 /
 // 0x0989D000 CALLed 0x0BBD3C60 / 0x0BBC6540, data by then, from unmarked lines. Lists of a battle that never rolled back are untouched.
 // PSPRECOMP_GE_LIVE_WALK_OLD=1: old (re-simulated lists only).
@@ -424,9 +425,9 @@ static bool ge_resim_list() { static const bool old = std::getenv("PSPRECOMP_GE_
 // PSPRECOMP_GE_LIVE_WALK_EVERY_OLD=1: every target of every live list after the first restore.
 static bool ge_walk_targets(uint32_t target) {
     if (ge_resim_list()) return true;
-    static const bool old = std::getenv("PSPRECOMP_GE_LIVE_WALK_OLD") != nullptr || std::getenv("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_GE_LIVE_WALK_OLD") != nullptr || ENV_HOT("PSPRECOMP_GE_RESIM_WALK_OLD") != nullptr;
     if (old || g_ge_cur_list_info[2] == 0) return false;
-    static const bool every = std::getenv("PSPRECOMP_GE_LIVE_WALK_EVERY_OLD") != nullptr;
+    static const bool every = ENV_HOT("PSPRECOMP_GE_LIVE_WALK_EVERY_OLD") != nullptr;
     const bool walk = every || g_ge_cur_list_info[1] != g_ge_cur_list_info[2] || (g_ge_stale_line && g_ge_stale_line(target));
     static uint64_t n_walk = 0, n_skip = 0; (walk ? n_walk : n_skip)++;
     if (const uint64_t t = n_walk + n_skip; (t & (t - 1)) == 0 && t >= 4096) std::fprintf(stderr, "[GE_WALK] live-list CALL / JUMP targets after a restore: %llu walked (old list or put-back target line), %llu not walked\n", static_cast<unsigned long long>(n_walk), static_cast<unsigned long long>(n_skip));
@@ -448,7 +449,7 @@ static void ge_resim_refused(uint32_t list_addr, uint32_t pc, uint32_t target, c
 // there is no hook: G runs, and so does the stale line's TRANSFER. One [GE_STALE_SELFTEST] line.
 static void ge_stale_selftest() {
     static bool done = false; if (done) return; done = true;
-    const char* e = std::getenv("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
+    const char* e = ENV_HOT("PSPRECOMP_GE_STALE_SELFTEST"); if (!e || e[0] != '1') return;
     uint8_t* fake = static_cast<uint8_t*>(std::calloc(0x08000000u, 1)); if (!fake) return;
     auto w32 = [&](uint32_t a, uint32_t v) { std::memcpy(fake + psp_off(a), &v, 4); };
     auto r32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, fake + psp_off(a), 4); return v; };
@@ -529,7 +530,7 @@ GeListResult ge_process_display_list(
     // as commands and leaves the persistent GE state (texture size exponents 149 x 174, BASE, ...) broken for every later list: the menu then drew untextured / ran
     // into "Hit command limit" every frame. Such a slice (3+ unknown commands besides the game's own harmless 0xFF) puts the state back as it was
     // at its start. PSPRECOMP_GE_GARBAGE_OLD=1: keep whatever it left.
-    static const bool garbage_old = std::getenv("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
+    static const bool garbage_old = ENV_HOT("PSPRECOMP_GE_GARBAGE_OLD") != nullptr;
     struct GarbageGuard {
         GeState snap; int unk = 0; uint32_t pc0 = 0; const int* cmds; const bool on;   // (pc0: the first unknown command, for g_ge_garbage_probe)
         GarbageGuard(bool o, const int* c) : cmds(c), on(o) { if (on) snap = g_ge_state; }
@@ -552,7 +553,7 @@ GeListResult ge_process_display_list(
     // Garbage containment (12 Dec, FFA rollback splits): a slice that met unknown commands is running data, not a list. Its TRANSFERs into main RAM and
     // SIGNAL callbacks (guest code) are dropped, and the list ends at its 3rd unknown command (state restored by the guard above), so garbage never writes
     // guest memory: the copies' memory stays equal even when one copy's GE ran stale bytes after a rollback. PSPRECOMP_GE_GARBAGE_DROP_OLD=1: run them.
-    static const bool garbage_drop = !(std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD") && std::getenv("PSPRECOMP_GE_GARBAGE_DROP_OLD")[0] == '1');
+    static const bool garbage_drop = !(ENV_HOT("PSPRECOMP_GE_GARBAGE_DROP_OLD") && ENV_HOT("PSPRECOMP_GE_GARBAGE_DROP_OLD")[0] == '1');
 
     // Clear log-once flags for this list (allow re-warn per list)
     // Actually, keep across lists to avoid spam -- only clear on init
@@ -585,8 +586,8 @@ GeListResult ge_process_display_list(
 
         // PSPRECOMP_GE_WATCH=<hex addr>: log every change of that guest word as
         // seen at command-fetch time (debug aid: who patches a list word).
-        static const uint32_t watch_addr = std::getenv("PSPRECOMP_GE_WATCH")
-            ? (uint32_t)std::strtoul(std::getenv("PSPRECOMP_GE_WATCH"), nullptr, 16) : 0;
+        static const uint32_t watch_addr = ENV_HOT("PSPRECOMP_GE_WATCH")
+            ? (uint32_t)std::strtoul(ENV_HOT("PSPRECOMP_GE_WATCH"), nullptr, 16) : 0;
         if (watch_addr) {
             static uint32_t last = 0xDEADBEEF; static int n = 0;
             uint32_t cur = psp_mem_read<uint32_t>(rdram, watch_addr);
@@ -599,9 +600,9 @@ GeListResult ge_process_display_list(
         // PSPRECOMP_GE_HEXDUMP=<hex addr>:<hex len>: hex-dump guest memory once,
         // at the PSPRECOMP_GE_HEXDUMP_AFTER'th skinned (vtype 0x431A) PRIM.
         {
-            static const char* hd = std::getenv("PSPRECOMP_GE_HEXDUMP");
-            static long hd_after = std::getenv("PSPRECOMP_GE_HEXDUMP_AFTER")
-                ? std::atol(std::getenv("PSPRECOMP_GE_HEXDUMP_AFTER")) : 1;
+            static const char* hd = ENV_HOT("PSPRECOMP_GE_HEXDUMP");
+            static long hd_after = ENV_HOT("PSPRECOMP_GE_HEXDUMP_AFTER")
+                ? std::atol(ENV_HOT("PSPRECOMP_GE_HEXDUMP_AFTER")) : 1;
             static long hd_n = 0; static bool hd_done = false;
             if (hd && !hd_done && cmd == GE_CMD_PRIM && g_ge_state.vertex_type == 0x431Au && ++hd_n >= hd_after) {
                 hd_done = true;
@@ -619,9 +620,9 @@ GeListResult ge_process_display_list(
         // PSPRECOMP_GE_MEMDUMP=<path>: write rdram[0..0x4200000) = RAM 0x08000000.. then VRAM at +0x4000000 to a file at the
         // first skinned (vtype 0x431A) PRIM, for offline analysis.
         {
-            static const char* md = std::getenv("PSPRECOMP_GE_MEMDUMP");
+            static const char* md = ENV_HOT("PSPRECOMP_GE_MEMDUMP");
             static bool md_done = false;
-            static long md_after = std::getenv("PSPRECOMP_GE_MEMDUMP_AFTER") ? std::atol(std::getenv("PSPRECOMP_GE_MEMDUMP_AFTER")) : 1;
+            static long md_after = ENV_HOT("PSPRECOMP_GE_MEMDUMP_AFTER") ? std::atol(ENV_HOT("PSPRECOMP_GE_MEMDUMP_AFTER")) : 1;
             static long md_n = 0;
             if (md && !md_done && cmd == GE_CMD_PRIM && g_ge_state.vertex_type == 0x431Au && ++md_n >= md_after) {
                 md_done = true;
@@ -634,20 +635,20 @@ GeListResult ge_process_display_list(
         }
         // PSPRECOMP_GE_RING_DUMP=<prim#>: keep the last 512 commands and dump
         // them at the <n>th non-through PRIM with >= 3 vertices (debug aid).
-        static const long ring_at = std::getenv("PSPRECOMP_GE_RING_DUMP")
-            ? std::atol(std::getenv("PSPRECOMP_GE_RING_DUMP")) : 0;
+        static const long ring_at = ENV_HOT("PSPRECOMP_GE_RING_DUMP")
+            ? std::atol(ENV_HOT("PSPRECOMP_GE_RING_DUMP")) : 0;
         static uint32_t ring_pc[1 << 17], ring_w[1 << 17];
         static unsigned ring_n = 0;
         static long ring_prims = 0;
         if (ring_at) {
             ring_pc[ring_n & 0x1FFFF] = pc; ring_w[ring_n & 0x1FFFF] = word; ring_n++;
-            static const unsigned ring_vt = std::getenv("PSPRECOMP_GE_RING_VTYPE")
-                ? (unsigned)std::strtoul(std::getenv("PSPRECOMP_GE_RING_VTYPE"), nullptr, 16) : 0;
+            static const unsigned ring_vt = ENV_HOT("PSPRECOMP_GE_RING_VTYPE")
+                ? (unsigned)std::strtoul(ENV_HOT("PSPRECOMP_GE_RING_VTYPE"), nullptr, 16) : 0;
             if (cmd == GE_CMD_PRIM && !(g_ge_state.vertex_type & 0x800000u)
                 && (ring_vt == 0 || g_ge_state.vertex_type == ring_vt)
                 && (data & 0xFFFF) >= 3 && ++ring_prims == ring_at) {
-                static const long ring_len = std::getenv("PSPRECOMP_GE_RING_LEN")
-                    ? std::atol(std::getenv("PSPRECOMP_GE_RING_LEN")) : 512;
+                static const long ring_len = ENV_HOT("PSPRECOMP_GE_RING_LEN")
+                    ? std::atol(ENV_HOT("PSPRECOMP_GE_RING_LEN")) : 512;
                 const unsigned want = (unsigned)std::min<long>(ring_len, 1 << 17);
                 for (unsigned k = ring_n > want ? ring_n - want : 0; k < ring_n; k++) {
                     const uint32_t w = ring_w[k & 0x1FFFF];
@@ -999,7 +1000,7 @@ GeListResult ge_process_display_list(
             break;
         case GE_CMD_VIEWMATRIXDATA:
             {   // PSPRECOMP_VM_LOG=<n>: log the list address of the first view-matrix word (camera hunt)
-                static int vm_left = std::getenv("PSPRECOMP_VM_LOG") ? std::atoi(std::getenv("PSPRECOMP_VM_LOG")) : 0;
+                static int vm_left = ENV_HOT("PSPRECOMP_VM_LOG") ? std::atoi(ENV_HOT("PSPRECOMP_VM_LOG")) : 0;
                 if (vm_left > 0 && data_to_float(data) != 0.f && data_to_float(data) != 1.f) {
                     vm_left--;
                     std::fprintf(stderr, "[VM] list word @%08X = %08X (%g) idx=%u\n", g_ge_cur_pc, data, data_to_float(data), (unsigned)g_ge_state.view_mtx_num);
@@ -1022,7 +1023,7 @@ GeListResult ge_process_display_list(
                     g_ge_state.proj_mtx_num++] =
                     data_to_float(data);
                 if (g_ge_state.proj_mtx_num == 16) {
-                    static const bool plog = std::getenv("PSPRECOMP_PROJLOG") != nullptr;
+                    static const bool plog = ENV_HOT("PSPRECOMP_PROJLOG") != nullptr;
                     const float* q = g_ge_state.proj_matrix; float b0 = q[0], b5 = q[5];
                     ge_apply_fov(g_ge_state.proj_matrix);
                     if (plog) std::fprintf(stderr, "[PROJ] in %.4f %.4f out %.4f %.4f w11 %.2f w15 %.2f\n", b0, b5, q[0], q[5], q[11], q[15]);
@@ -1034,7 +1035,7 @@ GeListResult ge_process_display_list(
             g_ge_state.bone_mtx_num = data & 0x7F;
             break;
         case GE_CMD_BONEMATRIXDATA:
-            static const bool bone_trace = std::getenv("PSPRECOMP_BONE_TRACE") != nullptr;
+            static const bool bone_trace = ENV_HOT("PSPRECOMP_BONE_TRACE") != nullptr;
             if (bone_trace) {
                 static int bt = 0;
                 if (bt++ < 600)
@@ -1396,7 +1397,7 @@ GeListResult ge_process_display_list(
             const uint32_t w = (g.xfer_size & 0x3FFu) + 1, h = ((g.xfer_size >> 10) & 0x3FFu) + 1;
             const uint32_t bpp = (data & 1) ? 4 : 2;
             static int xfer_n = 0;
-            static const int xfer_max = [] { const char* e = std::getenv("PSPRECOMP_XFER_LOG"); return e ? std::atoi(e) : 24; }();   // PSPRECOMP_XFER_LOG=N: log the first N block transfers (default 24)
+            static const int xfer_max = [] { const char* e = ENV_HOT("PSPRECOMP_XFER_LOG"); return e ? std::atoi(e) : 24; }();   // PSPRECOMP_XFER_LOG=N: log the first N block transfers (default 24)
             if (xfer_n++ < xfer_max)
                 std::fprintf(stderr, "[GE_XFER] 0x%08X(%u,%u,stride %u) -> 0x%08X(%u,%u,stride %u) %ux%u bpp=%u\n",
                              sbase, sx, sy, sstride, dbase, dx, dy, dstride, w, h, bpp);
@@ -1499,6 +1500,6 @@ GeListResult ge_process_display_list(
     }
 
     g_total_lists++;
-    { static const bool lt = std::getenv("PSPRECOMP_INTERP_TRACE") != nullptr; if (lt) std::fprintf(stderr, "[GELIST] %08X..%08X %d commands %d prims\n", list_addr, pc, cmd_count, prim_count); }
+    { static const bool lt = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr; if (lt) std::fprintf(stderr, "[GELIST] %08X..%08X %d commands %d prims\n", list_addr, pc, cmd_count, prim_count); }
     return GeListResult{pc, false, prim_count};
 }

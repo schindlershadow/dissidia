@@ -1,4 +1,5 @@
 #include "psp_perfline.h"
+#include "psp_env_hot.h"
 #include "psp_scheduler.h"
 #include "psp_tls.h"
 #include "psp_debug_socket.h"  // PspDebugThreadInfo ([#35] I command)
@@ -119,7 +120,7 @@ static void samp_handler(int) {
     g_samp_n.store(u.n);
 }
 static void boot_sampler_start(pthread_t target) {
-    const char* e = std::getenv("PSPRECOMP_BOOT_SAMPLE");
+    const char* e = ENV_HOT("PSPRECOMP_BOOT_SAMPLE");
     if (!e || !e[0]) return;
     static std::atomic<bool> started{false};
     if (started.exchange(true)) return;
@@ -305,7 +306,7 @@ void sched_yield_point() {
 // ---------------------------------------------------------------------------
 static bool sched_preempt_enabled() {
     static const bool enabled = [] {
-        const char* v = std::getenv("PSPRECOMP_PREEMPT");
+        const char* v = ENV_HOT("PSPRECOMP_PREEMPT");
         return v && v[0] == '1' && v[1] == '\0';
     }();
     return enabled;

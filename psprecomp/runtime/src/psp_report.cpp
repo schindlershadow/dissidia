@@ -1,5 +1,6 @@
 // "Report an issue": collect, zip, sign, upload (psp_report.h).
 #include "psp_report.h"
+#include "psp_env_hot.h"
 #include "report_key.h"
 #if !defined(PSP_REPORT_STANDALONE)
 #include "psp_discord.h"
@@ -473,7 +474,7 @@ std::string cpu_name() {
     return s + " (" + std::to_string(std::thread::hardware_concurrency()) + " threads)";
 }
 std::string game_id() {
-    const char* d = std::getenv("PSPRECOMP_DISC0");
+    const char* d = ENV_HOT("PSPRECOMP_DISC0");
     std::ifstream f(fs::u8path(std::string(d && d[0] ? d : "disc0") + "/PSP_GAME/PARAM.SFO"), std::ios::binary);
     std::string b((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     for (size_t i = 0; i + 9 <= b.size(); i++) {
@@ -571,7 +572,7 @@ Pairs system_info() {
     const std::string id = game_id();
     v.push_back({"game_id", id.empty() ? std::string("unknown") : id});
     v.push_back({"game_region", region_of(id)});
-    const char* mods = std::getenv("PSPRECOMP_MODS");
+    const char* mods = ENV_HOT("PSPRECOMP_MODS");
     v.push_back({"mods", list_dir_names(mods && mods[0] ? mods : "mods")});
     v.push_back({"texture_packs", list_dir_names(std::string(mods && mods[0] ? mods : "mods") + "/texpacks")});
     v.push_back({"uptime_s", std::to_string(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - g_t0).count())});
@@ -650,7 +651,7 @@ void upload(const std::vector<uint8_t>& zip, const std::string& base, Status* ou
     rq.headers = {{"Content-Type", "application/zip"}, {"X-Report-Time", time}, {"X-Report-Sig", sig}};
     rq.body = zip;
     rq.timeout_ms = 60000;
-    if (const char* dry = std::getenv("PSPRECOMP_REPORT_DRYRUN"); dry && dry[0]) {   // tests: nothing leaves the machine
+    if (const char* dry = ENV_HOT("PSPRECOMP_REPORT_DRYRUN"); dry && dry[0]) {   // tests: nothing leaves the machine
         std::error_code ec;
         fs::create_directories(fs::u8path(dry), ec);
         const std::string path = std::string(dry) + "/report-" + time + ".zip";

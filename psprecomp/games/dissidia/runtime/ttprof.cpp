@@ -1,6 +1,7 @@
 // PSPRECOMP_TTPROF=<s> (debug aid): after <s> seconds of process life it turns the dispatch function trace on, then: a sampler thread histograms the newest dispatched guest function
 // (shared ring of psp_dispatch) every ~100 us and prints the top 30 as "[TTPROF]" every 5 s. A hook's own C++ time is booked on the last guest function it entered.
 #include <algorithm>
+#include "psp_env_hot.h"
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -16,15 +17,15 @@ void psp_set_checkpoint_hook(void (*fn)(uint32_t addr));
 static thread_local bool t_game = false; static std::atomic<uint32_t> g_last{0}; static std::atomic<bool> g_on{false};
 void dissidia_tagteam_acc_report(int frames);   // tagteam.cpp
 void dissidia_ttprof_mark() {
-    static bool want = std::getenv("PSPRECOMP_TTPROF") != nullptr; if (!want) return;
+    static bool want = ENV_HOT("PSPRECOMP_TTPROF") != nullptr; if (!want) return;
     if (g_on.load(std::memory_order_relaxed)) t_game = true;
     static int n = 0; static auto t0 = std::chrono::steady_clock::now(); n++;
     if (std::chrono::steady_clock::now() - t0 > std::chrono::seconds(5)) { t0 = std::chrono::steady_clock::now(); dissidia_tagteam_acc_report(n); n = 0; }
 }   // the game thread, once per frame (framerate.cpp)
 void dissidia_ttprof_start() {
     {
-        if (!std::getenv("PSPRECOMP_TTPROF")) return;
-        const double delay = std::atof(std::getenv("PSPRECOMP_TTPROF"));
+        if (!ENV_HOT("PSPRECOMP_TTPROF")) return;
+        const double delay = std::atof(ENV_HOT("PSPRECOMP_TTPROF"));
         std::thread([delay] {
             std::this_thread::sleep_for(std::chrono::milliseconds((long)(delay * 1000))); g_on = true; psp_set_checkpoint_hook([](uint32_t a) { if (t_game) g_last.store(a, std::memory_order_relaxed); }); g_func_trace_on = true;
             std::map<uint32_t, int> h; int tot = 0; auto t0 = std::chrono::steady_clock::now();
@@ -63,8 +64,8 @@ void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
 void dissidia_acoslog_install() {
     // 20 Dec: default off (its 6000 lines filled the Android log buffer, so a device fight's start was gone before it could be read). =1 every call of every
     // frame, any other value: every call of one frame in 30. PSPRECOMP_TT_ACOSLOG_OLD=1: the old default (on, one frame in 30).
-    const char* e = std::getenv("PSPRECOMP_TT_ACOSLOG");
-    if ((!e || !e[0]) && !std::getenv("PSPRECOMP_TT_ACOSLOG_OLD")) return;
+    const char* e = ENV_HOT("PSPRECOMP_TT_ACOSLOG");
+    if ((!e || !e[0]) && !ENV_HOT("PSPRECOMP_TT_ACOSLOG_OLD")) return;
     if (e && e[0] == '0') return;
     g_acos_all = e && e[0] == '1';
     g_acos_orig = psp_dispatch_probe_lookup(0x089A4520u);

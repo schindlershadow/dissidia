@@ -8,6 +8,7 @@
 // big patched file: only the 64 KB pieces that differ from your own file are stored while the patch runs (a phone has no
 // room for a second PACKAGE.BIN), and the retail EBOOT it compares with is the one compiled into the game.
 #include <algorithm>
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <array>
 #include <atomic>
@@ -1119,7 +1120,7 @@ std::string run_import(const Request& rq) {
 
 // ----------------------------------------------------------------------------------------------- Settings > Mods hook
 std::string mods_dir() {
-    if (const char* m = std::getenv("PSPRECOMP_MODS")) if (m[0]) return m;
+    if (const char* m = ENV_HOT("PSPRECOMP_MODS")) if (m[0]) return m;
     const std::string ms0 = psp_io_ms0_host_path();
     const size_t sl = ms0.find_last_of('/');
     return (sl == std::string::npos ? std::string(".") : ms0.substr(0, sl)) + "/mods";
@@ -1132,7 +1133,7 @@ bool start_import(const std::string& path) {
     rq.patch_path = path;
     rq.shown_name = fs::u8path(path).filename().u8string();
     rq.mods = mods_dir();
-    const char* d0 = std::getenv("PSPRECOMP_DISC0");
+    const char* d0 = ENV_HOT("PSPRECOMP_DISC0");
     std::error_code ec;
     rq.disc0 = fs::absolute(fs::u8path(d0 && d0[0] ? d0 : "./disc0"), ec).lexically_normal().u8string();
     while (rq.disc0.size() > 1 && rq.disc0.back() == '/') rq.disc0.pop_back();
@@ -1174,7 +1175,7 @@ void dissidia_xdelta_register_installer() {
     };
     psp_settings_add_mod_installer(inst);
     // PSPRECOMP_XMOD_IMPORT=<patch> (tests, scripts): install it at start the way the menu does, print the result and quit
-    if (const char* p = std::getenv("PSPRECOMP_XMOD_IMPORT")) {
+    if (const char* p = ENV_HOT("PSPRECOMP_XMOD_IMPORT")) {
         if (p[0] && start_import(p)) {
             while (g_prog.busy.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
             std::string t;

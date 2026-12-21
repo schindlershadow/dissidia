@@ -17,6 +17,7 @@
 // the mod's data without its code would not work.
 
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "hle/psp_hle_imports.h"   // recomp_nid_stubs (generated syscall_table.cpp)
 #include "recomp.h"
@@ -181,7 +182,7 @@ void psp_adhoc_set_network_tag(const char* tag);   // psp_hle_adhoc.cpp
 void dissidia_xmods_install() {
     if (g_installed) return;
     g_installed = true;
-    static const bool nowatch = std::getenv("PSPRECOMP_XMOD_NOWATCH") != nullptr;   // debugging: compiled code only
+    static const bool nowatch = ENV_HOT("PSPRECOMP_XMOD_NOWATCH") != nullptr;   // debugging: compiled code only
     g_capture = !nowatch;
     if (g_capture) psp_dispatch_set_probe_filter(dissidia_xmod_probe_filter);
     int n = 0;
@@ -476,10 +477,10 @@ void interp_thunk(uint8_t* rdram, recomp_context* ctx) {
         std::lock_guard<std::mutex> lk(g_dyn_mu);
         if (const TailRead* r = read_at(target)) { lo = r->addr; hi = r->addr + r->size; }
     }
-    static int trace = std::getenv("PSPRECOMP_XMOD_TRACE") ? std::atoi(std::getenv("PSPRECOMP_XMOD_TRACE")) : 0;
+    static int trace = ENV_HOT("PSPRECOMP_XMOD_TRACE") ? std::atoi(ENV_HOT("PSPRECOMP_XMOD_TRACE")) : 0;
     if (trace > 0) { trace--; std::fprintf(stderr, "[XMOD_TRACE] interp 0x%08X a0=%08X a1=%08X a2=%08X sp=%08X\n", target, ctx->r[4], ctx->r[5], ctx->r[6], ctx->r[29]); }
     tl_depth++;
-    static const bool abi = std::getenv("PSPRECOMP_XMOD_ABI") != nullptr;
+    static const bool abi = ENV_HOT("PSPRECOMP_XMOD_ABI") != nullptr;
     const int32_t s0 = ctx->r[16], sp = ctx->r[29], ra0 = ctx->r[31];
     dissidia_xmod_interpret(target, lo, hi, rdram, ctx);
     if (abi && (s0 != ctx->r[16] || sp != ctx->r[29]))
@@ -508,7 +509,7 @@ void dissidia_xmod_tail_read(uint64_t tail_off, uint32_t size, uint32_t addr) {
     }
     g_reads.push_back({tail_off, size, addr, false, 0u, false});
     if (g_reads.size() > 256) g_reads.erase(g_reads.begin());
-    static const char* skip = std::getenv("PSPRECOMP_XMOD_DYN_SKIP");   // debugging: modules whose run-time sets stay off, e.g. "0,2"
+    static const char* skip = ENV_HOT("PSPRECOMP_XMOD_DYN_SKIP");   // debugging: modules whose run-time sets stay off, e.g. "0,2"
     for (size_t i = 0; i < g_dyn_sets.size(); i++) {
         const DissidiaXmodSet& set = *g_dyn_sets[i];
         if (set.blob_off != tail_off || set.blob_size != size) continue;
@@ -559,7 +560,7 @@ void dissidia_xmod_checked(uint32_t addr, uint32_t len, uint32_t crc, uint32_t b
         if (ovl_id != last_ovl) { last_ovl = ovl_id; rescan_overlay(addr); }
         if (tl_depth == 0) maybe_rescan(addr);
     }
-    static int trace = std::getenv("PSPRECOMP_XMOD_TRACE") ? std::atoi(std::getenv("PSPRECOMP_XMOD_TRACE")) : 0;
+    static int trace = ENV_HOT("PSPRECOMP_XMOD_TRACE") ? std::atoi(ENV_HOT("PSPRECOMP_XMOD_TRACE")) : 0;
     if (trace > 0) { trace--; std::fprintf(stderr, "[XMOD_TRACE] compiled 0x%08X a0=%08X a1=%08X a2=%08X sp=%08X\n", addr, ctx->r[4], ctx->r[5], ctx->r[6], ctx->r[29]); }
     if (crc32(rdram + psp_off(addr), len) == crc) { fn(rdram, ctx); return; }
     static std::mutex mu;
@@ -595,7 +596,7 @@ int dissidia_xmod_site(uint8_t* rdram, recomp_context* ctx, uint32_t site) {
     const uint32_t target = ((site + 4) & 0xF0000000u) | ((w & 0x03FFFFFFu) << 2);
     uint32_t ds;
     std::memcpy(&ds, rdram + psp_off((site + 4)), 4);
-    static const bool abi = std::getenv("PSPRECOMP_XMOD_ABI") != nullptr;
+    static const bool abi = ENV_HOT("PSPRECOMP_XMOD_ABI") != nullptr;
     if (abi) std::fprintf(stderr, "[XMOD_ABI] site 0x%08X -> 0x%08X ra %08X s0 %08X sp %08X\n", site, target, (uint32_t)ctx->r[31], (uint32_t)ctx->r[16], (uint32_t)ctx->r[29]);
     if (op == 3) ctx->r[31] = (int32_t)(site + 8);   // a jal links before its delay slot runs, as on the PSP
     if (!dissidia_xmod_step(ds, site + 4, rdram, ctx)) {
@@ -697,7 +698,7 @@ void run_slot(int i, uint8_t* rdram, recomp_context* ctx) {
     if (s.module > 0 && !g_ref[s.module].ready) load_ovl_ref(s.module);
     if (s.orig && !g_force[s.module] && same_as_ref(s.module, s.start, s.size)) { s.orig(rdram, ctx); return; }
     // a mid-entry slot does not set ctx->entry_point: the interpreter simply starts at the entry
-    static const bool abi = std::getenv("PSPRECOMP_XMOD_ABI") != nullptr;
+    static const bool abi = ENV_HOT("PSPRECOMP_XMOD_ABI") != nullptr;
     if (!abi) { dissidia_xmod_interpret(s.entry, s.start, s.start + s.size, rdram, ctx); return; }
     int32_t keep[10];
     for (int k = 0; k < 8; k++) keep[k] = ctx->r[16 + k];
@@ -735,7 +736,7 @@ void wrap_entry(int m, uint32_t start, uint32_t size, uint32_t entry) {
 }
 
 void wrap(int m, uint32_t start, uint32_t size, const char* why) {
-    if (const char* nw = std::getenv("PSPRECOMP_XMOD_NOWRAP")) {   // debugging: functions (hex starts) never wrapped
+    if (const char* nw = ENV_HOT("PSPRECOMP_XMOD_NOWRAP")) {   // debugging: functions (hex starts) never wrapped
         char key[16];
         std::snprintf(key, sizeof key, "%08X", start);
         if (std::strstr(nw, key)) return;
@@ -763,7 +764,7 @@ void wrap(int m, uint32_t start, uint32_t size, const char* why) {
     while (lo < hi) { const int mid = (lo + hi) / 2; if (mt[2 * mid] < start) lo = mid + 1; else hi = mid; }
     for (int k = lo; k < mn && mt[2 * k] == start; k++) wrap_entry(m, start, size, mt[2 * k + 1]);
     static int said = 0;
-    static const bool verbose = std::getenv("PSPRECOMP_XMOD_VERBOSE") != nullptr;
+    static const bool verbose = ENV_HOT("PSPRECOMP_XMOD_VERBOSE") != nullptr;
     if (said++ < 24 || verbose)
         std::fprintf(stderr, "[XMOD] %s function 0x%08X (%u B%s) differs from the compiled code: interpreted while it does (%s)\n",
                      m == 0 ? "EBOOT" : kOvlName[m], start, size, captured ? ", under a runtime hook" : "", why);
@@ -771,7 +772,7 @@ void wrap(int m, uint32_t start, uint32_t size, const char* why) {
 
 // compares [lo, hi) of module m's memory with its reference and wraps every function with a difference
 void scan(int m, uint32_t lo, uint32_t hi, const char* why) {
-    static const char* noscan = std::getenv("PSPRECOMP_XMOD_NOSCAN");   // debugging: modules not compared, e.g. "02"
+    static const char* noscan = ENV_HOT("PSPRECOMP_XMOD_NOSCAN");   // debugging: modules not compared, e.g. "02"
     if (noscan && std::strchr(noscan, '0' + m)) return;
     const Ref& r = g_ref[m];
     if (!r.ready || !g_rdram) return;
@@ -879,8 +880,8 @@ void dissidia_xmods_watch_begin(uint8_t* rdram) {
     g_rdram = rdram;
     g_capture = false;
     psp_dispatch_set_probe_filter(nullptr);
-    g_watch = !g_active.empty() && !std::getenv("PSPRECOMP_XMOD_NOWATCH");
-    if (const char* e = std::getenv("PSPRECOMP_XMOD_INTERP_ALL"))
+    g_watch = !g_active.empty() && !ENV_HOT("PSPRECOMP_XMOD_NOWATCH");
+    if (const char* e = ENV_HOT("PSPRECOMP_XMOD_INTERP_ALL"))
         for (int m = 0; m < kModules; m++) if (std::strchr(e, '0' + m)) { g_force[m] = true; g_watch = true; }
     if (!g_watch) return;
     for (int m = 0; m < kModules; m++) g_static_compiled[m] = g_static_compiled_flag[m];
@@ -961,7 +962,7 @@ FuncPtr dissidia_xmod_changed_code(uint32_t vaddr) {
     if (fn_of(m, vaddr, &fs, &fz)) { tl_lo = fs; tl_hi = fs + fz; }
     else { tl_lo = m == 0 ? kEbootLo : kOvlLo; tl_hi = m == 0 ? kEbootHi : kOvlHi; }   // new code: jumps within it stay here
     static int said = 0;
-    static const bool verbose = std::getenv("PSPRECOMP_XMOD_VERBOSE") != nullptr;
+    static const bool verbose = ENV_HOT("PSPRECOMP_XMOD_VERBOSE") != nullptr;
     if (said++ < 16 || verbose) std::fprintf(stderr, "[XMOD] call to 0x%08X, which nothing compiled covers: interpreted\n", vaddr);
     return interp_thunk;
 }
@@ -970,7 +971,7 @@ FuncPtr dissidia_xmod_changed_code(uint32_t vaddr) {
 // when an xdelta mod is on: the hook then runs the mod's version of that function (interpreted) whenever the overlay in
 // memory holds one, as it would with the mod's code compiled in.
 FuncPtr dissidia_xmod_capture(int m, uint32_t vaddr, FuncPtr f) {
-    const bool force = std::getenv("PSPRECOMP_XMOD_INTERP_ALL") != nullptr;
+    const bool force = ENV_HOT("PSPRECOMP_XMOD_INTERP_ALL") != nullptr;
     if (!g_capture || (g_active.empty() && !force) || !f || m < 0 || m > 3) return f;
     uint32_t fs, fz;
     if (!fn_of(m, vaddr, &fs, &fz) || fs != vaddr) return f;

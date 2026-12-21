@@ -1,4 +1,5 @@
 #include "psp_vk_rt.h"
+#include "psp_env_hot.h"
 #include "psp_vk_glsl.h"
 #include <algorithm>
 #include <chrono>
@@ -326,13 +327,13 @@ void RtAccel::destroy() {
 // Flags of the dynamic / effects structures (rebuilt or refitted every frame). PSPRECOMP_RT_DYN_TRACE=1 (test): built for tracing
 // instead of building (the fighters' triangles are most of what the shadow / reflection rays cross with NT models).
 static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
-    static const bool trace = std::getenv("PSPRECOMP_RT_DYN_TRACE") != nullptr;
+    static const bool trace = ENV_HOT("PSPRECOMP_RT_DYN_TRACE") != nullptr;
     return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
          | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
 }
 bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
-    if (std::getenv("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
+    if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
     vkDeviceWaitIdle(d);   // the previous structures may still be read by frames in flight
     free_all();
     auto blas_geom = [](uint32_t c) {
@@ -385,7 +386,7 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
     ci.buffer = tlas_buf_.buf; ci.size = tsz.accelerationStructureSize; ci.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
     if (p_create(d, &ci, nullptr, &tlas_) != VK_SUCCESS) { *err = "create TLAS"; free_all(); return false; }
     cap_ = cap; cap2_ = cap2; cap3_ = cap3; gen_++;
-    if (std::getenv("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocated cap %u + effects %u + static %u\n", cap, cap2, cap3);
+    if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocated cap %u + effects %u + static %u\n", cap, cap2, cap3);
     return true;
 }
 
@@ -393,8 +394,8 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
                            const float* st_xyz, uint32_t st_n, const uint32_t* st_cols, uint64_t st_version, std::string* err) {
     std::string e; if (!err) err = &e;
     if (!ctx_ || (!n && !st_n)) return false;
-    if (std::getenv("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] record_build n=%u cap=%u fx=%u\n", n, cap_, fx_n);
-    static const uint32_t fx_min = std::getenv("PSPRECOMP_RT_FX_CAP") ? (uint32_t)std::atoi(std::getenv("PSPRECOMP_RT_FX_CAP")) : 8192u;   // test knob: a small start forces re-allocations when an effect spawns
+    if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] record_build n=%u cap=%u fx=%u\n", n, cap_, fx_n);
+    static const uint32_t fx_min = ENV_HOT("PSPRECOMP_RT_FX_CAP") ? (uint32_t)std::atoi(ENV_HOT("PSPRECOMP_RT_FX_CAP")) : 8192u;   // test knob: a small start forces re-allocations when an effect spawns
     if ((n > cap_ || fx_n > cap2_ || st_n > cap3_ || !cap_)
         && !allocate(n > cap_ || !cap_ ? std::max<uint32_t>(n + n / 2, 30000u) : cap_, fx_n > cap2_ ? std::max<uint32_t>(fx_n + fx_n / 2, fx_min) : (cap2_ ? cap2_ : fx_min),
                      st_n > cap3_ ? std::max<uint32_t>(st_n + st_n / 4, 16384u) : (cap3_ ? cap3_ : 16384u), err)) return false;
@@ -437,19 +438,19 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     // Dynamic and effects parts: refitted in place (MODE_UPDATE, much cheaper) while their triangle count stays the same as at the last
     // full build (a skinned fighter keeps its triangles), rebuilt when it changes and every kRebuildEvery frames so the tree stays tight.
     // PSPRECOMP_RT_NO_REFIT=1: always rebuild.
-    static const bool no_refit = std::getenv("PSPRECOMP_RT_NO_REFIT") != nullptr;
+    static const bool no_refit = ENV_HOT("PSPRECOMP_RT_NO_REFIT") != nullptr;
     // PSPRECOMP_RT_REBUILD_EVERY=N (test): a full build every N frames (a refitted tree gets looser as the fighters move)
-    static const uint32_t kRebuildEvery = std::getenv("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(std::getenv("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;
+    static const uint32_t kRebuildEvery = ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;
     auto dyn_build = [&](int k, VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt) {
         const bool upd = !no_refit && cnt == built_n_[k] && since_build_[k] < kRebuildEvery;
         // PSPRECOMP_RT_DYN_EVERY=N (test): refit the dynamic part (the fighters) only every N-th frame; in between the last tree is kept
         // (same triangles in the same order, so the colour buffer still matches), i.e. reflections / RT shadows of fighters lag N-1 frames.
-        static const uint32_t dyn_every = [] { const char* e = std::getenv("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
+        static const uint32_t dyn_every = [] { const char* e = ENV_HOT("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
         static uint32_t dyn_tick = 0;
         if (k == 0 && upd && dyn_every > 1 && (++dyn_tick % dyn_every) != 0) { ++since_build_[k]; return; }
         build_blas(dst, vb, cnt, false, upd);
         if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; }
-        static const bool lg = std::getenv("PSPRECOMP_RT_BUILD_LOG") != nullptr;
+        static const bool lg = ENV_HOT("PSPRECOMP_RT_BUILD_LOG") != nullptr;
         static uint32_t n_upd[2], n_full[2], n_st = 0;
         if (lg) { (upd ? n_upd : n_full)[k]++; if (k == 0 && (n_upd[0] + n_full[0]) % 600 == 0) { std::fprintf(stderr, "[RTBUILD] dynamic %u refits / %u builds (%u tris), effects %u / %u (%u tris), static builds %u (%u tris)\n", n_upd[0], n_full[0], cnt, n_upd[1], n_full[1], fx_n, n_st, st_n); } if (k == 0 && st_build) n_st++; }
         as_barrier(asrw, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR);   // the scratch buffer is reused

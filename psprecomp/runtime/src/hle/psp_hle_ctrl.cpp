@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "psp_runtime.h"
 #include "psp_scheduler.h"
 #include "psp_memory.h"
@@ -25,7 +26,7 @@ static void read_right_raw(int* rx, int* ry) {
 // rescaled so the output starts at 0 at the edge of the dead zone.
 bool psp_ctrl_right_stick(float* x, float* y) {
     static const float dz = [] {
-        const char* e = std::getenv("PSPRECOMP_RSTICK_DEADZONE");
+        const char* e = ENV_HOT("PSPRECOMP_RSTICK_DEADZONE");
         float d = e ? static_cast<float>(std::atof(e)) : 0.20f;
         return d < 0.f ? 0.f : d > 0.9f ? 0.9f : d;
     }();
@@ -44,7 +45,7 @@ bool psp_ctrl_right_stick(float* x, float* y) {
 // at 40% (hysteresis), independent of the camera dead zone.
 static uint32_t right_stick_dpad_bits() {
     static const bool on = [] {
-        const char* e = std::getenv("PSPRECOMP_RSTICK_DPAD");
+        const char* e = ENV_HOT("PSPRECOMP_RSTICK_DPAD");
         return !(e && e[0] == '0');
     }();
     static uint32_t held = 0;
@@ -99,7 +100,7 @@ void psp_ctrl_set_chord_ms(int ms) { g_chord_ms.store(ms < 0 ? 0 : ms > 200 ? 20
 int psp_ctrl_chord_ms() {
     int v = g_chord_ms.load(std::memory_order_relaxed);
     if (v < 0) {
-        const char* e = std::getenv("PSPRECOMP_CHORD_MS");
+        const char* e = ENV_HOT("PSPRECOMP_CHORD_MS");
         v = (e && e[0]) ? std::atoi(e) : 70;
         psp_ctrl_set_chord_ms(v);
         v = g_chord_ms.load(std::memory_order_relaxed);
@@ -111,15 +112,15 @@ void psp_ctrl_set_chord_gate(bool (*gate)()) { g_chord_gate.store(gate, std::mem
 // [CHORD] log: PSPRECOMP_CHORD_LOG=1, or on with PSPRECOMP_TAGTEAM_LOG=1. Every change of the face / L / R bits of the raw pad or of what the game is
 // handed, with the time in ms, rate limited (20 lines a second, 3000 in all) so a play session shows when each real press and release came.
 static void chord_log(uint32_t raw, uint32_t out, bool held_back, bool window_on, int64_t now_us) {
-    static const bool lg = std::getenv("PSPRECOMP_CHORD_LOG") || std::getenv("PSPRECOMP_TAGTEAM_LOG");
+    static const bool lg = ENV_HOT("PSPRECOMP_CHORD_LOG") || ENV_HOT("PSPRECOMP_TAGTEAM_LOG");
     if (!lg) return;
     static const uint32_t M = 0xF300u;   // face buttons, L, R
     static uint32_t lraw = 0, lout = 0; static int total = 0, in_sec = 0; static int64_t sec0 = 0;
     if ((raw & M) == (lraw & M) && (out & M) == (lout & M)) return;
     lraw = raw; lout = out;
     if (now_us - sec0 >= 1000000) { sec0 = now_us; in_sec = 0; }
-    static const int per_sec = std::getenv("PSPRECOMP_CHORD_LOG") ? 400 : 20;   // an explicit CHORD_LOG keeps (nearly) every line, for mash tests
-    if (in_sec >= per_sec || total >= (std::getenv("PSPRECOMP_CHORD_LOG") ? 100000 : 3000)) return;
+    static const int per_sec = ENV_HOT("PSPRECOMP_CHORD_LOG") ? 400 : 20;   // an explicit CHORD_LOG keeps (nearly) every line, for mash tests
+    if (in_sec >= per_sec || total >= (ENV_HOT("PSPRECOMP_CHORD_LOG") ? 100000 : 3000)) return;
     in_sec++; total++;
     std::fprintf(stderr, "[CHORD] %.1f ms raw %04X -> game %04X%s%s (window %d ms)\n", double(now_us) / 1000.0, raw & M, out & M,
                  held_back ? " held back" : "", window_on ? "" : " [window off: not in battle or setting Off]", psp_ctrl_chord_ms());
@@ -221,7 +222,7 @@ static void hle_sceCtrlPeekBufferPositive(
     uint32_t data_ptr = static_cast<uint32_t>(ctx->r[4]);
     int32_t count = ctx->r[5];
 
-    if (std::getenv("PSPRECOMP_CTRL_LOG")) {   // distinct callers of the pad poll (input-hunt aid)
+    if (ENV_HOT("PSPRECOMP_CTRL_LOG")) {   // distinct callers of the pad poll (input-hunt aid)
         static uint32_t seen[64]; static int ns = 0;
         uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
         bool known = false;

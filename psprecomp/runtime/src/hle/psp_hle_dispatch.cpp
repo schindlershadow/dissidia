@@ -1,4 +1,5 @@
 #include <chrono>
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <cstring>
 #include <string>
@@ -74,7 +75,7 @@ static bool hle_is_hard(const char* n) {
 // argument registers (a0-a3), optional a0 string, then calls the
 // original function and logs the return value (v0).
 static bool hle_trace_match(const char* name) {
-    static const char* f = std::getenv("PSPRECOMP_HLE_TRACE_FILTER");
+    static const char* f = ENV_HOT("PSPRECOMP_HLE_TRACE_FILTER");
     if (!f || !*f) return true;
     std::string list(f);
     size_t i = 0;
@@ -468,7 +469,7 @@ static bool g_strict_checked_hle = false;
 
 static void check_strict_mode() {
     if (!g_strict_checked_hle) {
-        const char* env = std::getenv("PSPRECOMP_STRICT");
+        const char* env = ENV_HOT("PSPRECOMP_STRICT");
         g_strict_mode_hle = (env && env[0] == '1');
         g_strict_checked_hle = true;
     }
@@ -486,9 +487,9 @@ void psp_hle_init() {
     check_strict_mode();
 
     // Check trace environment variable
-    const char* trace_env = std::getenv("PSPRECOMP_HLE_TRACE");
+    const char* trace_env = ENV_HOT("PSPRECOMP_HLE_TRACE");
     g_hle_trace_enabled = (trace_env && trace_env[0] == '1');
-    { const char* gl = std::getenv("PSPRECOMP_HLE_GAMELOG"); const char* rl = std::getenv("PSPRECOMP_ROLLBACK_HLELOG"); g_hle_gamelog = (gl && gl[0] == '1') || (rl && rl[0] && rl[0] != '0'); }
+    { const char* gl = ENV_HOT("PSPRECOMP_HLE_GAMELOG"); const char* rl = ENV_HOT("PSPRECOMP_ROLLBACK_HLELOG"); g_hle_gamelog = (gl && gl[0] == '1') || (rl && rl[0] && rl[0] != '0'); }
 
     // 1. Call per-module registration functions
     psp_hle_register_all_modules();

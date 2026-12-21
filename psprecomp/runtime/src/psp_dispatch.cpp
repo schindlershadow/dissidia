@@ -1,4 +1,5 @@
 #include "psp_scheduler.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_quit.h"
 #include "psp_tls.h"
@@ -209,7 +210,7 @@ FuncPtr psp_on_lookup_miss(uint32_t vaddr) {
 
     // One-time check for STRICT mode environment variable
     if (!g_strict_checked) {
-        const char* env = std::getenv("PSPRECOMP_STRICT");
+        const char* env = ENV_HOT("PSPRECOMP_STRICT");
         g_strict_mode = (env && env[0] == '1');
         g_strict_checked = true;
     }
@@ -269,7 +270,7 @@ static bool g_mem_watch_checked = false;
 static uint32_t g_mem_watch_last = 0xDEADBEEFu;
 static int g_mem_watch_n = 0;
 uint32_t g_mem_watch_tag = 0;   // set by the game (lock-step frame number) so [MEM_WATCH] lines say when
-static int mem_watch_max() { static int m = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_MAX"); return e ? std::atoi(e) : 400; }(); return m; }
+static int mem_watch_max() { static int m = [] { const char* e = ENV_HOT("PSPRECOMP_MEM_WATCH_MAX"); return e ? std::atoi(e) : 400; }(); return m; }
 
 // Debug socket `M <hex addr>`: (re)arm the MEM_WATCH at run time. Heap addresses differ from run to run, so
 // the watch address usually has to be located in the running game first.
@@ -318,7 +319,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     if (__builtin_expect(!g_func_trace_on, 1)) return;
     if (!g_mem_watch_checked) {
         g_mem_watch_checked = true;
-        if (const char* e = std::getenv("PSPRECOMP_MEM_WATCH"))
+        if (const char* e = ENV_HOT("PSPRECOMP_MEM_WATCH"))
             g_mem_watch_addr = static_cast<uint32_t>(std::strtoul(e, nullptr, 16));
     }
     if (g_nanw_n && g_dbg_rdram && g_nanw_logged < 40) {
@@ -336,12 +337,12 @@ void psp_trace_checkpoint(uint32_t addr) {
     if (g_mem_watch_addr && g_dbg_rdram && g_mem_watch_n < mem_watch_max()) {
         uint32_t cur;
         std::memcpy(&cur, g_dbg_rdram + psp_off(g_mem_watch_addr), 4);
-        static const char* hi_env = std::getenv("PSPRECOMP_MEM_WATCH_HI");  // only log when new value's top byte == this (hex)
+        static const char* hi_env = ENV_HOT("PSPRECOMP_MEM_WATCH_HI");  // only log when new value's top byte == this (hex)
         const bool hi_ok = !hi_env || (cur >> 24) == (uint32_t)std::strtoul(hi_env, nullptr, 16);
-        static const uint32_t from_tag = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_FROM"); return e ? (uint32_t)std::strtoul(e, nullptr, 0) : 0u; }();   // only report from this lock-step frame on
+        static const uint32_t from_tag = [] { const char* e = ENV_HOT("PSPRECOMP_MEM_WATCH_FROM"); return e ? (uint32_t)std::strtoul(e, nullptr, 0) : 0u; }();   // only report from this lock-step frame on
         if (cur != g_mem_watch_last && g_mem_watch_tag < from_tag) g_mem_watch_last = cur;
         if (cur != g_mem_watch_last && !hi_ok) g_mem_watch_last = cur;
-        static const uint32_t bit_mask = [] { const char* e = std::getenv("PSPRECOMP_MEM_WATCH_MASK"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();   // only report changes of these bits (hex)
+        static const uint32_t bit_mask = [] { const char* e = ENV_HOT("PSPRECOMP_MEM_WATCH_MASK"); return e ? (uint32_t)std::strtoul(e, nullptr, 16) : 0u; }();   // only report changes of these bits (hex)
         if (cur != g_mem_watch_last && bit_mask && !((cur ^ g_mem_watch_last) & bit_mask)) g_mem_watch_last = cur;
         if (cur != g_mem_watch_last) {
             g_mem_watch_n++;
@@ -360,7 +361,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     // PSPRECOMP_LKP_LOG=1: log unique (container,id) lookups made by Dissidia FUN_0884808C (116-byte record table search)
     {
         static int on = -1; static int n = 0;
-        if (on < 0) on = std::getenv("PSPRECOMP_LKP_LOG") ? 1 : 0;
+        if (on < 0) on = ENV_HOT("PSPRECOMP_LKP_LOG") ? 1 : 0;
         if (on && addr == 0x0884808Cu && g_dbg_rdram && n < 3000) {
             if (PspThread* t = sched_current_thread()) {
                 auto rw = [&](uint32_t a) { uint32_t w = 0; if ((a & 0x0F000000u) == 0x08000000u || (a & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + psp_off(a), 4); return w; };
@@ -385,7 +386,7 @@ void psp_trace_checkpoint(uint32_t addr) {
         static uint32_t aw_addr = 0, aw_off = 0; static bool aw_init = false; static int aw_n = 0;
         if (!aw_init) {
             aw_init = true;
-            if (const char* e = std::getenv("PSPRECOMP_ARG_WATCH")) {
+            if (const char* e = ENV_HOT("PSPRECOMP_ARG_WATCH")) {
                 aw_addr = (uint32_t)std::strtoul(e, nullptr, 16);
                 if (const char* c = std::strchr(e, ',')) aw_off = (uint32_t)std::strtoul(c + 1, nullptr, 16);
             }
@@ -395,14 +396,14 @@ void psp_trace_checkpoint(uint32_t addr) {
                 uint32_t a2 = (uint32_t)t->ctx.r[6], w = 0;
                 static std::unordered_map<uint32_t, uint32_t> aw_last;
                 if ((a2 & 0x0F000000u) == 0x08000000u || (a2 & 0x0F000000u) == 0x09000000u) std::memcpy(&w, g_dbg_rdram + psp_off((a2 + aw_off)), 4);
-                static const bool aw_all = std::getenv("PSPRECOMP_ARG_WATCH_ALL") != nullptr;   // log every entry, no dedupe
+                static const bool aw_all = ENV_HOT("PSPRECOMP_ARG_WATCH_ALL") != nullptr;   // log every entry, no dedupe
                 auto it = aw_last.find(a2);
                 if (!aw_all && it != aw_last.end() && it->second == w) goto aw_skip;
                 aw_last[a2] = w; aw_n++;
                 std::fprintf(stderr, "[ARG_WATCH] f%u%s%s %08X a0=%08X a1=%08X a2=%08X a3=%08X [a2+%X]=%08X\n", g_mem_watch_tag & 0x3FFFFFFFu, (g_mem_watch_tag >> 31) ? " resim" : "", (g_mem_watch_tag >> 30 & 1) ? " drawn-only" : "",
                              addr, (uint32_t)t->ctx.r[4], (uint32_t)t->ctx.r[5], a2, (uint32_t)t->ctx.r[7], aw_off, w);
                 // PSPRECOMP_ARG_WATCH_ARM=<reg>:<hex off>: at the first logged entry, arm MEM_WATCH on that register + off (an object only known at run time)
-                { static bool armed = false; static const char* ae = std::getenv("PSPRECOMP_ARG_WATCH_ARM"); int rg = 0; unsigned ao = 0;
+                { static bool armed = false; static const char* ae = ENV_HOT("PSPRECOMP_ARG_WATCH_ARM"); int rg = 0; unsigned ao = 0;
                   if (!armed && ae && std::sscanf(ae, "%d:%x", &rg, &ao) == 2 && rg > 0 && rg < 32) { armed = true; const uint32_t wa = (uint32_t)t->ctx.r[rg] + ao; psp_mem_watch_set(wa); std::fprintf(stderr, "[ARG_WATCH] memory watch armed on r%d+%X = %08X\n", rg, ao, wa); } }
                 aw_skip:;
             }
@@ -410,7 +411,7 @@ void psp_trace_checkpoint(uint32_t addr) {
     }
 
     if (!g_pc_trace_checked) {
-        const char* env = std::getenv("PSPRECOMP_PC_TRACE");
+        const char* env = ENV_HOT("PSPRECOMP_PC_TRACE");
         g_pc_trace = (env && env[0] == '1');
         g_pc_trace_checked = true;
         if (g_pc_trace) {
@@ -440,7 +441,7 @@ void psp_trace_checkpoint(uint32_t addr) {
         static std::mutex fc_mx; static std::unordered_map<uint32_t, uint32_t> fc_cnt[16]; static uint32_t fc_phase = 0;
         if (!fc_init) {
             fc_init = 1;
-            if (const char* e = std::getenv("PSPRECOMP_FIRSTCALL")) {
+            if (const char* e = ENV_HOT("PSPRECOMP_FIRSTCALL")) {
                 fc_gate = (uint32_t)std::strtoul(e, nullptr, 16);
                 if (const char* c = std::strchr(e, ':')) fc_out = std::fopen(c + 1, "w");
                 if (!fc_out) fc_gate = 0;

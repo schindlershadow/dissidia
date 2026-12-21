@@ -1,5 +1,6 @@
 // SIMD kernels with scalar references: see psp_simd.h.
 #include "psp_simd.h"
+#include "psp_env_hot.h"
 
 #include <algorithm>
 #include <cstdio>
@@ -49,7 +50,7 @@ int max_level() {
 int level() {
     static const int l = [] {
         int m = max_level();
-        const char* e = std::getenv("PSPRECOMP_SIMD");
+        const char* e = ENV_HOT("PSPRECOMP_SIMD");
         if (e && e[0]) {
             const int v = std::atoi(e);
             if (v <= 0) return int(L_SCALAR);
@@ -315,7 +316,7 @@ BlendRowFn blend_row_fn(int lvl) {
 // ---------------------------------------------------------------------------------------------------------------- live verification
 namespace psp_simd {
 bool verify_on() {
-    static const bool v = [] { const char* e = std::getenv("PSPRECOMP_SIMD_VERIFY"); return e && e[0] == '1'; }();
+    static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_SIMD_VERIFY"); return e && e[0] == '1'; }();
     return v;
 }
 void verify_note(const char* what, bool ok) {

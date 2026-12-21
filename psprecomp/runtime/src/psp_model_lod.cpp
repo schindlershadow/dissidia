@@ -1,5 +1,6 @@
 // psp_model_lod.cpp — far-distance stand-in models (see psp_model_lod.h; file format: games/dissidia/tools/model_lod.py).
 #include "psp_model_lod.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
@@ -50,11 +51,11 @@ std::vector<Model> g_models;
 std::unordered_map<uint32_t, uint64_t> g_va_row;   // vertex address -> (model << 32 | row)
 std::unordered_map<uint32_t, Inst> g_inst;         // vertex address of the instance's first row -> instance
 Inst* g_cur = nullptr;
-int g_mode = [] { const char* e = std::getenv("PSPRECOMP_MODEL_LOD"); return e ? std::atoi(e) : 1; }();
+int g_mode = [] { const char* e = ENV_HOT("PSPRECOMP_MODEL_LOD"); return e ? std::atoi(e) : 1; }();
 bool g_enabled = true;
 bool g_in_emit = false;
-const bool g_log = std::getenv("PSPRECOMP_MODEL_LOD_LOG") != nullptr;
-const float g_near = std::getenv("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(std::getenv("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.12f;
+const bool g_log = ENV_HOT("PSPRECOMP_MODEL_LOD_LOG") != nullptr;
+const float g_near = ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.12f;
 
 template <class T> bool rd(const std::vector<uint8_t>& f, size_t& o, T& v) {
     if (o + sizeof(T) > f.size()) return false;

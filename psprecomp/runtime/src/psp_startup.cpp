@@ -1,4 +1,5 @@
 #include "psp_startup.h"
+#include "psp_env_hot.h"
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -47,7 +48,7 @@ double age_before_main_ms() {
 void psp_startup_mark(const char* what) {
     static std::mutex mu;
     static double base = -1, last = 0;
-    static bool off = [] { const char* e = std::getenv("PSPRECOMP_STARTUP_LOG"); return e && e[0] == '0'; }();
+    static bool off = [] { const char* e = ENV_HOT("PSPRECOMP_STARTUP_LOG"); return e && e[0] == '0'; }();
     if (off) return;
     std::lock_guard<std::mutex> lk(mu);
     if (base < 0) base = age_before_main_ms();

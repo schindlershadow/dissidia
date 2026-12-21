@@ -1,4 +1,5 @@
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_debug_cam.h"
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
@@ -387,7 +388,7 @@ static bool log_resolve(const std::string& name, std::string* rel_out) {
 }
 
 static bool log_enabled() {
-    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_DEBUG_LOGS"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_DEBUG_LOGS"); return !(e && e[0] == '0'); }();
     return on;
 }
 
@@ -472,7 +473,7 @@ static PspDebugReply handle_log_get(const char* args, bool gz) {
 
 // Peers that are not the local machine (a LAN bind) get only I and the log commands unless PSPRECOMP_DEBUG_LAN_FULL=1.
 static thread_local bool g_peer_remote = false;
-static bool lan_full() { static const bool v = [] { const char* e = std::getenv("PSPRECOMP_DEBUG_LAN_FULL"); return e && e[0] == '1'; }(); return v; }
+static bool lan_full() { static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_DEBUG_LAN_FULL"); return e && e[0] == '1'; }(); return v; }
 
 PspDebugReply psp_debug_handle_line(const char* line,
                                     uint8_t* rdram,
@@ -807,7 +808,7 @@ static void server_loop(int port) {
 void psp_debug_socket_set_bind_default(bool lan) { g_bind_lan = lan; }
 
 void psp_debug_socket_start(uint8_t* rdram, size_t rdram_size, int port) {
-    if (const char* b = std::getenv("PSPRECOMP_DEBUG_BIND")) { if (!std::strcmp(b, "lan")) g_bind_lan = true; else if (!std::strcmp(b, "loopback")) g_bind_lan = false; }
+    if (const char* b = ENV_HOT("PSPRECOMP_DEBUG_BIND")) { if (!std::strcmp(b, "lan")) g_bind_lan = true; else if (!std::strcmp(b, "loopback")) g_bind_lan = false; }
     { std::error_code ec; g_log_dir = std::filesystem::current_path(ec).u8string(); }
     g_rdram      = rdram;
     g_rdram_size = rdram_size;

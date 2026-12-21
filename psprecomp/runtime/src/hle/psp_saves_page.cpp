@@ -1,5 +1,6 @@
 // Settings > Saves: see psp_saves_page.h.
 #include "psp_saves_page.h"
+#include "psp_env_hot.h"
 
 #include "psp_savearchive.h"
 
@@ -279,7 +280,7 @@ struct Page::Impl {
     bool mine_ok = false;               // mine_count is current (until `changed` moves)
     unsigned mine_at = 0;
     int mine_count = 0;
-    static bool sync_old() { static const bool v = [] { const char* e = std::getenv("PSPRECOMP_SAVES_SYNC_OLD"); return e && *e && *e != '0'; }(); return v; }
+    static bool sync_old() { static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_SAVES_SYNC_OLD"); return e && *e && *e != '0'; }(); return v; }
     bool pending() const { return pre && !pre->done; }
     void start_preload(bool with_mine) {
         if (sync_old()) return;

@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_kernel.h"
 #include "psp_scheduler.h"
 #include "psp_memory.h"
@@ -21,7 +22,7 @@ static std::unordered_map<int, std::unique_ptr<PspSemaphore>> g_semaphores;
 // the PSPRECOMP_HLE_TRACE pattern in psp_hle_dispatch.cpp).
 static bool sema_trace_enabled() {
     static const bool enabled = [] {
-        const char* e = std::getenv("PSPRECOMP_SEMA_TRACE");
+        const char* e = ENV_HOT("PSPRECOMP_SEMA_TRACE");
         return e != nullptr && e[0] == '1';
     }();
     return enabled;

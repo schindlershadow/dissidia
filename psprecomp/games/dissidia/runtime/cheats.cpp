@@ -14,6 +14,7 @@
 // the abilities of levels 1..100 (table *0x089D7364), then "master all" (0x088B8384) and the abilities mastering teaches
 // (0x088B9BA0, table *0x089D728C) until nothing new comes.
 #include <cstdint>
+#include "psp_env_hot.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -53,7 +54,7 @@ std::string backup() {
 }
 std::string fill(uint32_t base, uint32_t n, const char* what) {
     if (!save_loaded()) return "Load a save first";
-    if (!std::getenv("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
+    if (!ENV_HOT("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
     uint32_t changed = 0;
     for (uint32_t k = 0; k < n; k++) { uint8_t* r = at(base + 4u * k); if (r[2] != 99 || !(r[3] & 8)) { r[2] = 99; r[3] = static_cast<uint8_t>(r[3] | 8); changed++; } }
     std::fprintf(stderr, "[CHEATS] %s: %u of %u set to 99\n", what, changed, n);
@@ -63,7 +64,7 @@ std::string all_equip() { return fill(kEquip, kEquipN, "equipment"); }
 std::string all_acc() { return fill(kAcc, kAccN, "accessories"); }
 std::string max_gil() {
     if (!save_loaded()) return "Load a save first";
-    if (!std::getenv("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
+    if (!ENV_HOT("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
     std::fprintf(stderr, "[CHEATS] gil %u -> %u\n", rd(kGil), kGilMax);
     wr(kGil, kGilMax);
     return "Done: 9,999,999 gil - save in game to keep";
@@ -73,7 +74,7 @@ const uint16_t kCatalogFlags[] = {24, 701, 703, 705, 707, 709, 711, 713, 715, 71
 
 std::string guard() {
     if (!save_loaded()) return "Load a save first";
-    if (!std::getenv("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
+    if (!ENV_HOT("PSPRECOMP_NO_SAVE")) { const std::string e = backup(); if (!e.empty()) return "Backup failed: " + e; }
     return std::string();
 }
 std::string all_summons() {
@@ -184,10 +185,10 @@ void dissidia_cheats_frame(uint8_t* rdram) {
     g_ram = rdram;
     // test aids: PSPRECOMP_TEST_RAMDUMP=path[:frames] writes the save's RAM image (0x08BAFC90 + 256 KB) once after frames (default 600);
     // PSPRECOMP_TEST_CHEATS=equip,acc,gil applies those cheats once the save is loaded (then the dump, if asked, shows them)
-    static const char* tc = std::getenv("PSPRECOMP_TEST_CHEATS"); static bool tc_done = false; static int tc_tick = 0;
+    static const char* tc = ENV_HOT("PSPRECOMP_TEST_CHEATS"); static bool tc_done = false; static int tc_tick = 0;
     if (tc && !tc_done && ++tc_tick >= 600 && save_loaded()) {   // (600 frames: the game unpacks the save into these tables a while after reading it)
         tc_done = true; if (std::strstr(tc, "all")) unlock_all(); if (std::strstr(tc, "equip")) all_equip(); if (std::strstr(tc, "acc")) all_acc(); if (std::strstr(tc, "gil")) max_gil(); if (std::strstr(tc, "pp")) max_pp(); if (std::strstr(tc, "kp")) max_kp(); if (std::strstr(tc, "summon")) all_summons(); if (std::strstr(tc, "cat")) catalogue(); if (std::strstr(tc, "lv")) level100(); }
-    static const char* dump = std::getenv("PSPRECOMP_TEST_RAMDUMP");
+    static const char* dump = ENV_HOT("PSPRECOMP_TEST_RAMDUMP");
     static int tick = 0;
     if (dump && tick >= 0) {
         const char* c = std::strrchr(dump, ':'); const int when = c ? std::atoi(c + 1) : 600;

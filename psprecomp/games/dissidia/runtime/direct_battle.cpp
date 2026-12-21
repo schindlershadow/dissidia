@@ -25,6 +25,7 @@
 //                                     it is set to <to>'s entry on every poll. The assist (+0xF3E) stays as the menu picked it.
 // All are off by default; with none set the filter returns the pad state unchanged.
 #include "psp_game_module.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "hle/psp_hle.h"
 #include "psp_platform.h"
@@ -178,7 +179,7 @@ void force_cpu_char(int to) {
     const int from = rec[0];
     if (from != to) { if (ids[-6] == 1 && ids[0] == from && ids[1] == 0xFF) ids[0] = static_cast<uint8_t>(to); rec[0] = static_cast<uint8_t>(to); std::fprintf(stderr, "[FFA] enemy fighter of round 1: charId %d -> %d\n", from, to); }
     // 26 Nov: the LOOK picked for P2 in Player Select (Alt 1 / Alt 2 = the 2P / 3P model entry; every look in the record's +0x774, as retail's 1-on-1 record). PSPRECOMP_TAGTEAM_FFA_LOOK_OLD=1: old.
-    int want = model_id(to); const int lk = std::getenv("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD") ? 0 : dissidia_tagteam_ffa_char_look(to);
+    int want = model_id(to); const int lk = ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD") ? 0 : dissidia_tagteam_ffa_char_look(to);
     if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }
     if (lk >= 1 && lk <= 8 && rec[0x774] != lk) { rec[0x774] = static_cast<uint8_t>(lk); std::fprintf(stderr, "[FFA] P2 %d: look %d (model id %d)\n", to, lk, want); }
     uint16_t m; std::memcpy(&m, rec + 0xF3A, 2);
@@ -201,7 +202,7 @@ void force_human_chars(const uint8_t* c, int n) {
     // plain P_GST130_1P entry, not the _PUB one) and the look in the record's +0x774 (4): the loader applies it. So the model stays the first entry and the record's +0x774 is the save's look,
     // also when the record already holds this character (the Party Select lead's look was kept before). PSPRECOMP_TAGTEAM_FFA_COSTUME_OLD=1: not copied.
     int want = model_id(to); uint8_t lkv = 1;
-    if (!std::getenv("PSPRECOMP_TAGTEAM_FFA_COSTUME_OLD")) { const uint32_t src = save_record(to); if (src) { const int pl = dissidia_tagteam_ffa_char_look(to); const uint8_t lk = pl ? static_cast<uint8_t>(pl) : *g_at(src + 0x774u); lkv = lk;
+    if (!ENV_HOT("PSPRECOMP_TAGTEAM_FFA_COSTUME_OLD")) { const uint32_t src = save_record(to); if (src) { const int pl = dissidia_tagteam_ffa_char_look(to); const uint8_t lk = pl ? static_cast<uint8_t>(pl) : *g_at(src + 0x774u); lkv = lk;
         if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }   // retail (checked with Lightning in 1-on-1: Alt 1 = look 2 -> model id 597 = P_GST130_2P, DLC 1 = look 4 -> 596 = the 1P entry + look 4 in the record)
         if (lk >= 1 && lk <= 8 && rec[0x774] != lk) { rec[0x774] = lk; static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[FFA] human main %d: look %d (model id %d)\n", to, lk, want); } } }
     uint16_t m; std::memcpy(&m, rec + 0xF3A, 2);
@@ -211,7 +212,7 @@ void force_human_chars(const uint8_t* c, int n) {
 }  // namespace
 namespace {
 void scene_log() {   // PSPRECOMP_TEST_SCENELOG=1 test aid: the scene manager (*0x089D6A10) words, overlay id and save state on every change, with the poll and wall time
-    static const bool on = std::getenv("PSPRECOMP_TEST_SCENELOG") != nullptr; if (!on || !g_rdram) return;
+    static const bool on = ENV_HOT("PSPRECOMP_TEST_SCENELOG") != nullptr; if (!on || !g_rdram) return;
     static uint32_t last[40]; static bool init = false; uint32_t cur[40] = {};
     const uint32_t m = g_w32(0x089D6A10u); const bool ok = m >= 0x08800000u && m < 0x0A000000u;
     for (int i = 0; i < 32 && ok; i++) cur[i] = g_w32(m + 4u * i);
@@ -259,7 +260,7 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
         if (g_fast) return fast_boot_step(rel);
         {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N with a recorded walk too: once Opponent Info is up, the walk stops and Square is pressed N times, 4 s apart
-            static const int hold = [] { const char* h = std::getenv("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();
+            static const int hold = [] { const char* h = ENV_HOT("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();
             if (hold && dissidia_oppinfo_seen()) { static uint64_t t0 = 0; if (!t0) t0 = n; const uint64_t k = (n - t0) / 240, in = (n - t0) % 240;
                 return (k >= 1 && k <= static_cast<uint64_t>(hold) && in < 4) ? 0x8000u : 0u; }
         }
@@ -338,7 +339,7 @@ uint32_t fast_boot_step(uint64_t) {
         std::fprintf(stderr, "[DIRECT] replay finished at poll %llu (fast boot: the battle runs)\n", static_cast<unsigned long long>(g_poll.load()));
         return 0;
     }
-    static const int hold = [] { const char* h = std::getenv("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();   // test aid: stop pressing after the VS page (1) to stay on Opponent Info
+    static const int hold = [] { const char* h = ENV_HOT("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();   // test aid: stop pressing after the VS page (1) to stay on Opponent Info
     if (hold && dissidia_oppinfo_seen()) {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N: stay on Opponent Info and press Square N times, 4 s apart (oppinfo test)
         static uint64_t t0 = 0; if (!t0) t0 = g_poll.load();
         const uint64_t k = (g_poll.load() - t0) / 240; const uint64_t in = (g_poll.load() - t0) % 240;
@@ -350,10 +351,10 @@ uint32_t fast_boot_step(uint64_t) {
 
 void dissidia_direct_battle_install(uint8_t* rdram) {
     g_rdram = rdram;
-    if (const char* fb = std::getenv("PSPRECOMP_TEST_FAST_BOOT"); fb && fb[0] && fb[0] != '0') { g_fast = true; g_replay = true; psp_plat::setenv_("PSPRECOMP_SAVEDATA_AUTO", "1"); std::fprintf(stderr, "[FASTBOOT] on\n"); }
-    if (const char* fl = std::getenv("PSPRECOMP_TEST_FNLOG"); fl && fl[0]) fn_log_install(fl, std::make_integer_sequence<int, 8>{});
-    if (std::getenv("PSPRECOMP_TEST_OBJFIND_LOG") && (g_orig_objfind = psp_dispatch_probe_lookup(0x08846E18u))) psp_dispatch_register(0x08846E18u, objfind_hook);
-    if (const char* sw = std::getenv("PSPRECOMP_TEST_CHAR_SWAP"); sw && sw[0]) {
+    if (const char* fb = ENV_HOT("PSPRECOMP_TEST_FAST_BOOT"); fb && fb[0] && fb[0] != '0') { g_fast = true; g_replay = true; psp_plat::setenv_("PSPRECOMP_SAVEDATA_AUTO", "1"); std::fprintf(stderr, "[FASTBOOT] on\n"); }
+    if (const char* fl = ENV_HOT("PSPRECOMP_TEST_FNLOG"); fl && fl[0]) fn_log_install(fl, std::make_integer_sequence<int, 8>{});
+    if (ENV_HOT("PSPRECOMP_TEST_OBJFIND_LOG") && (g_orig_objfind = psp_dispatch_probe_lookup(0x08846E18u))) psp_dispatch_register(0x08846E18u, objfind_hook);
+    if (const char* sw = ENV_HOT("PSPRECOMP_TEST_CHAR_SWAP"); sw && sw[0]) {
         for (const char* q = sw; *q;) {
             int a = 0, b = 0, used = 0;
             if (std::sscanf(q, "%d=%d%n", &a, &b, &used) != 2) break;
@@ -363,17 +364,17 @@ void dissidia_direct_battle_install(uint8_t* rdram) {
         }
         std::fprintf(stderr, "[DIRECT] character swap: %zu pair(s) from %s\n", g_swap.size(), sw);
     }
-    if (const char* as = std::getenv("PSPRECOMP_TEST_ASSIST_SET"); as && as[0]) {
+    if (const char* as = ENV_HOT("PSPRECOMP_TEST_ASSIST_SET"); as && as[0]) {
         for (const char* q = as; *q;) { int a = 0, b = 0, used = 0, id = 0; if (std::sscanf(q, "%d=%d%n", &a, &b, &used) != 2) break; q += used;
             if (*q == ':') { int u2 = 0; std::sscanf(q + 1, "%d%n", &id, &u2); q += 1 + u2; }
             g_aset.push_back({a, b}); g_aset_id.push_back(id); if (*q == ',') q++; }
         std::fprintf(stderr, "[DIRECT] assist set: %zu side(s) from %s\n", g_aset.size(), as);
     }
-    if (const char* r = std::getenv("PSPRECOMP_TEST_PAD_RECORD"); r && r[0] && r[0] != '0') {
+    if (const char* r = ENV_HOT("PSPRECOMP_TEST_PAD_RECORD"); r && r[0] && r[0] != '0') {
         g_record = true;
         std::fprintf(stderr, "[DIRECT] recording the pad (PADREC lines)\n");
     }
-    const char* f = std::getenv("PSPRECOMP_TEST_DIRECT_BATTLE");
+    const char* f = ENV_HOT("PSPRECOMP_TEST_DIRECT_BATTLE");
     if (g_fast || !f || !f[0] || f[0] == '0') return;
     FILE* fp = std::fopen(f, "r");
     if (!fp) { std::fprintf(stderr, "[DIRECT] cannot open %s\n", f); return; }

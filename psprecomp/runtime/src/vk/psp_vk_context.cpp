@@ -1,4 +1,5 @@
 #include "psp_vk_context.h"
+#include "psp_env_hot.h"
 #include <SDL.h>
 #include "../../include/psp_perfline.h"
 #include <SDL_vulkan.h>
@@ -265,7 +266,7 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
         else hdr_reason_ = "The display or the window system offers no HDR format. Turn HDR on in the system display settings, and use Wayland, Windows or gamescope (X11 has no HDR).";
         if (hdr_wanted_ && hdr_supported_) {
             // PSPRECOMP_HDR_FORMAT=hdr10|scrgb picks by hand; scRGB first otherwise.
-            const char* hf = std::getenv("PSPRECOMP_HDR_FORMAT");
+            const char* hf = ENV_HOT("PSPRECOMP_HDR_FORMAT");
             const bool prefer10 = hf && !std::strcmp(hf, "hdr10");
             if (prefer10 && hdr10) { sf = *hdr10; hdr = 2; }
             else if (scrgb) { sf = *scrgb; hdr = 1; }
@@ -286,7 +287,7 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
     std::vector<VkPresentModeKHR> pm(np); vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &np, pm.data());
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync) for (auto m : pm) { if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) { mode = m; break; } if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m; }
-    if (const char* pe = std::getenv("PSPRECOMP_VK_PRESENT")) {   // fifo | mailbox | immediate: pick the present mode by hand (pacing tests)
+    if (const char* pe = ENV_HOT("PSPRECOMP_VK_PRESENT")) {   // fifo | mailbox | immediate: pick the present mode by hand (pacing tests)
         const VkPresentModeKHR want = !std::strcmp(pe, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR : !std::strcmp(pe, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
         for (auto m : pm) if (m == want) mode = m;
     }

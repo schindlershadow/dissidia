@@ -35,6 +35,7 @@
 // PSPRECOMP_CAM_LOG=1 is the GE-level log; PSPRECOMP_CAMX_LOG=<n> logs n updates of this module.
 
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "psp_runtime.h"
 #include "recomp.h"
@@ -213,11 +214,11 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     (void)tgt;
     if (!g_dissidia_entr_actor) return false;
     const float age = dissidia_tagteam_age();   // the tag clock, the one the entrance times are in
-    if (age >= g_dissidia_entr_until && g_dissidia_entr_tight && have_b && !grace_done && !std::getenv("PSPRECOMP_BANTER_NOGRACE")) {   // the last banter shot stays for ONE more camera update: the retail camera runs its first update of the "vs" shot in it, unseen (no frozen-camera frame between the cut)
+    if (age >= g_dissidia_entr_until && g_dissidia_entr_tight && have_b && !grace_done && !ENV_HOT("PSPRECOMP_BANTER_NOGRACE")) {   // the last banter shot stays for ONE more camera update: the retail camera runs its first update of the "vs" shot in it, unseen (no frozen-camera frame between the cut)
         grace_done = true; for (int i = 0; i < 3; i++) { E[i] = last_bE[i]; F[i] = last_bF[i]; } g_entr_fov = last_bfov; *w = 1.f; return true;
     }
-    if (age >= g_dissidia_entr_until) { if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] shot over: actor %08X age %.0f until %.0f\n", g_dissidia_entr_actor, age, g_dissidia_entr_until); g_dissidia_entr_actor = 0; return false; }
-    float P[3]; if (!rdvec(g_dissidia_entr_actor + ACT_POS, P)) { if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] no position of %08X\n", g_dissidia_entr_actor); return false; }
+    if (age >= g_dissidia_entr_until) { if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] shot over: actor %08X age %.0f until %.0f\n", g_dissidia_entr_actor, age, g_dissidia_entr_until); g_dissidia_entr_actor = 0; return false; }
+    float P[3]; if (!rdvec(g_dissidia_entr_actor + ACT_POS, P)) { if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] no position of %08X\n", g_dissidia_entr_actor); return false; }
     const float C[3] = {P[0], P[1] + 1.1f, P[2]};
     const float out = (g_dissidia_entr_tight && g_dissidia_entr_more) ? 1.f : smooth01((g_dissidia_entr_until - age) / 18.f);   // 0.3 s ease out (ages are 60ths); not between two banters
     if (g_dissidia_entr_pose_at > 0.f && age < g_dissidia_entr_pose_at) {   // warp-in: the game's eye, looking at him
@@ -236,20 +237,20 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         uint32_t foe; std::memcpy(&foe, g_ram + psp_off((g_dissidia_entr_actor + 0x300u)), 4);
         float T[3];
         // his model's facing (the matrix forward row); PSPRECOMP_ENTRCAM_FOE=1: toward the foe
-        if (std::getenv("PSPRECOMP_ENTRCAM_FOE") && ram_ok(foe, 0x100) && rdvec(foe + ACT_POS, T)) { ld[0] = T[0] - P[0]; ld[1] = T[2] - P[2]; }
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_FOE") && ram_ok(foe, 0x100) && rdvec(foe + ACT_POS, T)) { ld[0] = T[0] - P[0]; ld[1] = T[2] - P[2]; }
         else {   // (until 19 Nov: the forward row in the object at actor +0x398 (+0x240 x, +0x248 z), chosen because the yaw word +0x9C and the matrix at +0x330
             // did not follow the model of a member called in)
             // (19 Nov: that "row" is not a facing at all - it read NaN, (0.15, 3.14), (0, 0), (1, 0) for different members. The model is drawn with the
             // actor's world matrix +0x00 / +0x330, forward = row 2 (x +0x350, z +0x358), which the game builds every tick from the forward vector +0x90;
             // tagteam.cpp face_foe() -> model_face_yaw() now turns that vector toward the foe. PSPRECOMP_ENTRCAM_OLDDIR=1: the old +0x398 row.)
             uint32_t mo; std::memcpy(&mo, g_ram + psp_off((g_dissidia_entr_actor + 0x398u)), 4);
-            if (std::getenv("PSPRECOMP_ENTRCAM_YAW")) { const float yaw = rdf(g_dissidia_entr_actor + 0x9Cu); ld[0] = std::sin(yaw); ld[1] = std::cos(yaw); }
-            else if (std::getenv("PSPRECOMP_ENTRCAM_OLDDIR")) { if (ram_ok(mo, 0x300)) { ld[0] = rdf(mo + 0x240u); ld[1] = rdf(mo + 0x248u); } }
+            if (ENV_HOT("PSPRECOMP_ENTRCAM_YAW")) { const float yaw = rdf(g_dissidia_entr_actor + 0x9Cu); ld[0] = std::sin(yaw); ld[1] = std::cos(yaw); }
+            else if (ENV_HOT("PSPRECOMP_ENTRCAM_OLDDIR")) { if (ram_ok(mo, 0x300)) { ld[0] = rdf(mo + 0x240u); ld[1] = rdf(mo + 0x248u); } }
             else { ld[0] = rdf(g_dissidia_entr_actor + 0x350u); ld[1] = rdf(g_dissidia_entr_actor + 0x358u); } }
-        if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] latched dir %.3f %.3f at %.1f %.1f %.1f (eye %.1f %.1f %.1f)\n", ld[0], ld[1], P[0], P[1], P[2], eye[0], eye[1], eye[2]);
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) std::fprintf(stderr, "[ENTRCAM] latched dir %.3f %.3f at %.1f %.1f %.1f (eye %.1f %.1f %.1f)\n", ld[0], ld[1], P[0], P[1], P[2], eye[0], eye[1], eye[2]);
         if (!(ld[0] * ld[0] + ld[1] * ld[1] > 1e-4f)) { ld[0] = eye[0] - P[0]; ld[1] = eye[2] - P[2]; }
     }
-    if (!std::getenv("PSPRECOMP_ENTRCAM_OLDDIR") && !std::getenv("PSPRECOMP_ENTRCAM_FOE") && !std::getenv("PSPRECOMP_ENTRCAM_YAW")) {   // the facing the model is drawn with now (the pose start turns him once more)
+    if (!ENV_HOT("PSPRECOMP_ENTRCAM_OLDDIR") && !ENV_HOT("PSPRECOMP_ENTRCAM_FOE") && !ENV_HOT("PSPRECOMP_ENTRCAM_YAW")) {   // the facing the model is drawn with now (the pose start turns him once more)
         const float fx = rdf(g_dissidia_entr_actor + 0x350u), fz = rdf(g_dissidia_entr_actor + 0x358u); if (std::isfinite(fx) && std::isfinite(fz) && fx * fx + fz * fz > 0.25f) { ld[0] = fx; ld[1] = fz; } }
     float d[3] = {ld[0], 0.f, ld[1]};
     const float L = std::sqrt(d[0] * d[0] + d[2] * d[2]); if (L < 1e-3f) return false;
@@ -258,14 +259,14 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
     // banter: measured on the retail intro close-ups of the slot fighters (PSPRECOMP_INTROCAM_LOG): eye 2.1 - 2.4 m away horizontally, 1.75 - 2.0 m above his feet, looking at
     // 1.6 - 1.8 m, with a NARROW field of view (camera object + 0xC0: 21 - 26 degrees, the game's own is 50): head and chest fill the picture. The banter shot takes the same
     // (eye 2.2 -> 1.9 m, +1.75 m, look-at +1.55 m, fov 26); the call-in pose keeps its waist-up 2.8 -> 2.3 m at the normal fov.
-    const bool tight = g_dissidia_entr_tight && !std::getenv("PSPRECOMP_BANTER_LOOSE");
+    const bool tight = g_dissidia_entr_tight && !ENV_HOT("PSPRECOMP_BANTER_LOOSE");
     const float k = smooth01(since / 150.f), dist = tight ? 2.2f - 0.3f * k : 2.8f - 0.5f * k;          // push in from 2.8 to 2.3 m over the pose (waist-up, like the banter shots)
-    static const float side = std::getenv("PSPRECOMP_ENTRCAM_SIDE") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_ENTRCAM_SIDE"))) : 0.f;   // 0: straight in front (0.7: the old three-quarter view)
+    static const float side = ENV_HOT("PSPRECOMP_ENTRCAM_SIDE") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_ENTRCAM_SIDE"))) : 0.f;   // 0: straight in front (0.7: the old three-quarter view)
     const float sx = -d[2] * side / 0.7f, sz = d[0] * side / 0.7f;
     E[0] = C[0] + d[0] * dist + sx * 0.7f; E[1] = C[1] + (tight ? 0.65f : 0.45f); E[2] = C[2] + d[2] * dist + sz * 0.7f;
     F[0] = C[0]; F[1] = C[1] + (tight ? 0.45f : 0.3f); F[2] = C[2];
     g_entr_fov = tight ? 26.f : 0.f;
-    static const bool cam_old = std::getenv("PSPRECOMP_BANTER_CAMOLD") != nullptr;
+    static const bool cam_old = ENV_HOT("PSPRECOMP_BANTER_CAMOLD") != nullptr;
     if (tight && !cam_old) {
         // 25 Nov (user play-test 3): every banter shot is retail's own intro shot of a fighter, measured on the retail 1v1 intro (PSPRECOMP_INTROCAM_LOG=2, [INTROPATH]; the enemy slot
         // fighter's two shots, ages 168 - 326 of `~/dissidia/tt/s2/ttbanter3/p0`, the same numbers in `q0`): E1, a low wide shot from his right (eye 0.28 m up, 1.7 m in front, 1.6 m to
@@ -290,7 +291,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         // origin: Golbez hovers and sinks 3 m during his pose, Shantotto is 0.75 m tall), and heights count from his lowest bone. Smoothed over a few updates (the pose breathes).
         static float sm_s = 1.f, sm_lo = 0.f; static float sm_t0 = -1.f;
         float lo = 0.f, hi = 0.f; float sc = 1.f, base = P[1];
-        if (!std::getenv("PSPRECOMP_BANTER_NOSCALE") && dissidia_tagteam_body(g_dissidia_entr_actor, &lo, &hi) && hi - lo > 0.3f) {
+        if (!ENV_HOT("PSPRECOMP_BANTER_NOSCALE") && dissidia_tagteam_body(g_dissidia_entr_actor, &lo, &hi) && hi - lo > 0.3f) {
             const float s_now = std::fmin(3.f, std::fmax(0.3f, (hi - lo) / 1.42f));
             if (sm_t0 != g_dissidia_entr_t0) { sm_t0 = g_dissidia_entr_t0; sm_s = s_now; sm_lo = lo; } else { sm_s += (s_now - sm_s) * 0.25f; sm_lo += (lo - sm_lo) * 0.25f; }
             sc = sm_s; base = P[1] + sm_lo;
@@ -301,9 +302,9 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         E[0] = P[0] + (d[0] * c.ef + rx * c.es); E[1] = base + c.eu * sc; E[2] = P[2] + (d[2] * c.ef + rz * c.es);
         F[0] = P[0] + (d[0] * c.lf + rx * c.ls); F[1] = base + c.lu * sc; F[2] = P[2] + (d[2] * c.lf + rz * c.ls);
         c.fov = 2.f * std::atan(std::tan(c.fov * 0.5f * 3.14159265f / 180.f) * sc) * 180.f / 3.14159265f;
-        g_entr_fov = std::getenv("PSPRECOMP_BANTER_FOVTEST") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_BANTER_FOVTEST"))) : c.fov; *w = 1.f;
+        g_entr_fov = ENV_HOT("PSPRECOMP_BANTER_FOVTEST") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_BANTER_FOVTEST"))) : c.fov; *w = 1.f;
         for (int k2 = 0; k2 < 3; k2++) { last_bE[k2] = E[k2]; last_bF[k2] = F[k2]; } last_bfov = g_entr_fov; have_b = true; grace_done = false; last_b_age = age;
-        if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f since %.0f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fov %.1f fighter %.2f %.2f %.2f yaw9C %.3f yaw320 %.3f row2 %.3f %.3f fwd90 %.3f %.3f\n", age, since, E[0], E[1], E[2], F[0], F[1], F[2], c.fov, P[0], P[1], P[2], rdf(g_dissidia_entr_actor + 0x9Cu), rdf(g_dissidia_entr_actor + 0x320u), rdf(g_dissidia_entr_actor + 0x350u), rdf(g_dissidia_entr_actor + 0x358u), rdf(g_dissidia_entr_actor + 0x90u), rdf(g_dissidia_entr_actor + 0x98u)); }
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f since %.0f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fov %.1f fighter %.2f %.2f %.2f yaw9C %.3f yaw320 %.3f row2 %.3f %.3f fwd90 %.3f %.3f\n", age, since, E[0], E[1], E[2], F[0], F[1], F[2], c.fov, P[0], P[1], P[2], rdf(g_dissidia_entr_actor + 0x9Cu), rdf(g_dissidia_entr_actor + 0x320u), rdf(g_dissidia_entr_actor + 0x350u), rdf(g_dissidia_entr_actor + 0x358u), rdf(g_dissidia_entr_actor + 0x90u), rdf(g_dissidia_entr_actor + 0x98u)); }
         return true;
     }
     if (tight) {
@@ -312,7 +313,7 @@ bool entr_frame(const float* eye, const float* tgt, float* E, float* F, float* w
         if (chain) { for (int i = 0; i < 3; i++) { E[i] = base_E[i] + (E[i] - base_E[i]) * kin; F[i] = base_F[i] + (F[i] - base_F[i]) * kin; } *w = out; }
         else *w = std::fmin(out, kin);
         if (*w > 0.99f) { for (int i = 0; i < 3; i++) { last_E[i] = E[i]; last_F[i] = F[i]; } last_age = age; have_last = true; }
-        if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f w %.2f chain %d dist %.2f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fighter %.2f %.2f %.2f\n", age, *w, chain ? 1 : 0, dist, E[0], E[1], E[2], F[0], F[1], F[2], P[0], P[1], P[2]); }
+        if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nl = 0; if (nl++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] banter shot age %.0f w %.2f chain %d dist %.2f eye %.2f %.2f %.2f look-at %.2f %.2f %.2f fighter %.2f %.2f %.2f\n", age, *w, chain ? 1 : 0, dist, E[0], E[1], E[2], F[0], F[1], F[2], P[0], P[1], P[2]); }
         return true;
     }
     *w = std::fmin(out, smooth01(since / 12.f));                            // 0.2 s cut-in
@@ -361,20 +362,20 @@ bool view_follow_frame(uint32_t eye) {
     g_vf_dx += (dx - g_vf_dx) * 0.08f; g_vf_dz += (dz - g_vf_dz) * 0.08f;
     const float n = std::sqrt(g_vf_dx * g_vf_dx + g_vf_dz * g_vf_dz); const float ux = n > 1e-3f ? g_vf_dx / n : 0.f, uz = n > 1e-3f ? g_vf_dz / n : 1.f;
     const float E[3] = {P[0] - ux * 6.5f, P[1] + 2.6f, P[2] - uz * 6.5f}, T[3] = {P[0] + ux * 2.5f, P[1] + 1.2f, P[2] + uz * 2.5f};
-    static int logs = std::getenv("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, k = 0;
+    static int logs = ENV_HOT("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, k = 0;
     if (logs > 0 && k++ % 30 == 0) { logs--; std::fprintf(stderr, "[CAMFOLLOW] actor %08X at %.2f,%.2f,%.2f eye %.2f,%.2f,%.2f look-at %.2f,%.2f,%.2f (game eye %.2f,%.2f,%.2f)\n", g_view_actor, P[0], P[1], P[2], E[0], E[1], E[2], T[0], T[1], T[2], rdf(eye), rdf(eye + 4), rdf(eye + 8)); }
     for (int i = 0; i < 3; i++) { wrf(eye + 4u * i, E[i]); wrf(eye + 0x10u + 4u * i, T[i]); }
     return true;
 }
 void view_slot_frame(uint32_t eye) {
-    if (g_view_slot == -2) { const char* e = std::getenv("PSPRECOMP_CAM_VIEW_SLOT"); g_view_slot = e && *e ? std::atoi(e) : -1; }
+    if (g_view_slot == -2) { const char* e = ENV_HOT("PSPRECOMP_CAM_VIEW_SLOT"); g_view_slot = e && *e ? std::atoi(e) : -1; }
     if (g_view_slot < 0 || g_view_slot > 7 || !g_mgr) return;
     uint32_t lb; std::memcpy(&lb, g_ram + psp_off((g_mgr + 0x6D0u + 4u * g_view_slot)), 4);
     if (!lb) return;
     const uint32_t s = g_mgr + 0x110u + 0xB0u * static_cast<uint32_t>(g_view_slot);   // (18 Dec: the per-slot records are 0xB0 apart, FUN_08B3CA24; it read 0x30)
     float E[3], T[3];
     if (!rdvec(s, E) || !rdvec(s + 0x10u, T)) return;
-    static int logs = std::getenv("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, n = 0;
+    static int logs = ENV_HOT("PSPRECOMP_CAM_VIEW_LOG") ? 40 : 0, n = 0;
     if (logs > 0 && n++ % 30 == 0) {
         logs--;
         std::fprintf(stderr, "[CAMVIEW] slot %d (shown by the game: %u) lock block %08X eye %.2f,%.2f,%.2f look-at %.2f,%.2f,%.2f  game eye %.2f,%.2f,%.2f look-at %.2f,%.2f,%.2f\n",
@@ -404,7 +405,7 @@ namespace {
 bool pl_pos(float* P) {
     // 6 Dec (user): while spectating, the right stick orbits the WATCHED fighter (the follow camera's view_follow_frame puts the eye behind it; the orbit pivot was the player's own, parked, body).
     // PSPRECOMP_CAM_SPEC_PIVOT_OLD=1: old.
-    static const bool old = std::getenv("PSPRECOMP_CAM_SPEC_PIVOT_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_CAM_SPEC_PIVOT_OLD") != nullptr;
     const uint32_t a = (!old && g_view_actor) ? g_view_actor : dissidia_player_actor();
     return a && rdvec(a + ACT_POS, P);
 }
@@ -447,8 +448,8 @@ uint32_t battle_flow_phase() { const uint32_t bs = rd32(0x089D6A10u); return (bs
 // there too. On the field the right stick turns the camera again. PSPRECOMP_CAM_STICK_FIELD_OLD=1: old (held on the field).
 bool on_field() { const uint32_t bs = rd32(0x089D6A10u); return bs >= 0x08800000u && bs < 0x0A000000u && rd32(bs + 0x38u) == 0u && rd32(bs + 0x3Cu) == 0u; }
 bool stick_phase_ok() {
-    static const bool old = std::getenv("PSPRECOMP_CAM_STICK_PHASE_OLD") != nullptr;
-    static const bool field_old = std::getenv("PSPRECOMP_CAM_STICK_FIELD_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_CAM_STICK_PHASE_OLD") != nullptr;
+    static const bool field_old = ENV_HOT("PSPRECOMP_CAM_STICK_FIELD_OLD") != nullptr;
     if (!field_old && on_field()) {
         static bool logged = false; if (!logged) { logged = true; std::fprintf(stderr, "[CAMGATE] on the field (a battle object without fighters): the right stick turns the camera\n"); }
         return true;
@@ -456,7 +457,7 @@ bool stick_phase_ok() {
     const uint32_t ph = battle_flow_phase();
     static uint32_t last = 0x10000u;
     if (ph != last) { last = ph; std::fprintf(stderr, "[CAMGATE] t=%.2fs battle phase %u: the right stick %s the camera\n", dissidia_battle_age() / 60.0f, ph, old || ph == 3u ? "turns" : "does not turn"); }
-    static const bool exb_old = std::getenv("PSPRECOMP_CAM_STICK_EXB_OLD") != nullptr;   // 6 Dec (user): no stick control in anyone's EX Burst
+    static const bool exb_old = ENV_HOT("PSPRECOMP_CAM_STICK_EXB_OLD") != nullptr;   // 6 Dec (user): no stick control in anyone's EX Burst
     return old || (ph == 3u && (exb_old || !dissidia_tagteam_exb_running()));
 }
 
@@ -464,7 +465,7 @@ bool stick_phase_ok() {
 void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     uint32_t id = overlay_id();
     {   // diagnostic (PSPRECOMP_ROLLBACK_CAMLOG=1): does the camera manager update run in a rollback's re-simulated passes?
-        static const bool cl = std::getenv("PSPRECOMP_ROLLBACK_CAMLOG") != nullptr; static uint64_t n[2] = {};
+        static const bool cl = ENV_HOT("PSPRECOMP_ROLLBACK_CAMLOG") != nullptr; static uint64_t n[2] = {};
         if (cl && id == 1) { const int r = ::g_ge_resim.load() ? 1 : 0; if ((++n[r] & (n[r] - 1)) == 0) std::fprintf(stderr, "[CAMRS] camera updates: %llu in played passes, %llu in re-simulated passes\n", (unsigned long long)n[0], (unsigned long long)n[1]); }
     }
     if (id == 1) dissidia_tagteam_frame(rdram, ctx);
@@ -484,7 +485,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     // culls its objects / shadow casters with it, so a wider aspect makes it draw everything the wider picture shows (no pop-in at the
     // edges). It is wide only AFTER the camera update (the update itself, and the logic that projects world positions to the HUD, e.g.
     // the lock-on ring, see the PSP aspect); the runtime's draw_wide_x widens the drawing as before.
-    static const bool wide_cull = !(std::getenv("PSPRECOMP_WIDE_CULL") && std::getenv("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
+    static const bool wide_cull = !(ENV_HOT("PSPRECOMP_WIDE_CULL") && ENV_HOT("PSPRECOMP_WIDE_CULL")[0] == '0');   // =0: the PSP's own aspect (A/B tests)
     const bool set_wide = wide_cull && ge_draw_widescreen();
     auto set_aspect = [&](float asp) { gw_memcpy(rdram, rdram + psp_off((g_mgr + 0xCCu)), &asp, sizeof asp); };
     if (set_wide) set_aspect(480.0f / 272.0f);
@@ -501,7 +502,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         // fighter" here and never has a lock target, so once the arming time ran out the free hold froze the game's last view and slid it along with
         // the walker (no terrain pull-in, none of the game's own area / event shots): it ended inside a cliff, then somewhere off to the side.
         // The hold is a battle feature: none on the field. PSPRECOMP_CAM_HOLD_FIELD_OLD=1: old (the hold also on the field).
-        static const bool hold_field_old = std::getenv("PSPRECOMP_CAM_HOLD_FIELD_OLD") != nullptr;
+        static const bool hold_field_old = ENV_HOT("PSPRECOMP_CAM_HOLD_FIELD_OLD") != nullptr;
         const bool field = !hold_field_old && on_field();
         if (field) {
             if (g_held_valid || g_holding) { g_held_valid = g_holding = false; g_relock_w = 0.f; }
@@ -569,7 +570,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     // Test aid (multiplayer determinism): PSPRECOMP_CAM_FORCE_YAW=<radians> holds this machine's free camera at that yaw / PSPRECOMP_CAM_FORCE_PITCH likewise,
     // so machines with different local cameras can be run against each other (the simulation must not notice).
-    { static const char* fy = std::getenv("PSPRECOMP_CAM_FORCE_YAW"); static const char* fp = std::getenv("PSPRECOMP_CAM_FORCE_PITCH"); if (fy) g_yaw = static_cast<float>(std::atof(fy)); if (fp) g_pitch = static_cast<float>(std::atof(fp)); }
+    { static const char* fy = ENV_HOT("PSPRECOMP_CAM_FORCE_YAW"); static const char* fp = ENV_HOT("PSPRECOMP_CAM_FORCE_PITCH"); if (fy) g_yaw = static_cast<float>(std::atof(fy)); if (fp) g_pitch = static_cast<float>(std::atof(fp)); }
     // Yaw is unbounded but kept in (-pi, pi].
     const float PI = 3.14159265f;
     if (g_yaw > PI) g_yaw -= 2 * PI; else if (g_yaw < -PI) g_yaw += 2 * PI;
@@ -582,7 +583,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     g_orig_update(rdram, ctx);
     g_in_update = false;
     {   // PSPRECOMP_CAMF_LOG=<n>: one line per update for n updates (camera tests: smoothness of the final eye)
-        static int left = [] { const char* e = std::getenv("PSPRECOMP_CAMF_LOG"); return e ? std::atoi(e) : 0; }();
+        static int left = [] { const char* e = ENV_HOT("PSPRECOMP_CAMF_LOG"); return e ? std::atoi(e) : 0; }();
         float P[3] = {0, 0, 0};
         if (left > 0 && pl_pos(P)) {
             left--;
@@ -598,7 +599,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
     }
     // the partners' spawn leaves the camera object's fov 0 for an update (the intro camera data node reloads): a degenerate projection, one drawn frame of stray polygons. While the intro is held the
     // last retail fov stands in (a write here, unlike one inside SetEye, reaches the projection).
-    if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !std::getenv("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
+    if (dissidia_tagteam_intro_hold() && g_pre_fov > 1.f && !(rdf(g_mgr + 0xC0u) >= 1.f) && !ENV_HOT("PSPRECOMP_BANTER_NOFOVFIX")) wrf(g_mgr + 0xC0u, g_pre_fov);
     apply_fov(rdram);   // the render camera copy, culling and the GE projection use it
     if (set_wide) set_aspect(static_cast<float>(ge_draw_widescreen_width()) / 272.0f);
 }
@@ -609,7 +610,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
 // PSPRECOMP_TAGTEAM_NOCAMNAN=1 = old behaviour.
 static void nan_guard(uint32_t cam, uint32_t eye) {
     if (!g_in_update || cam != g_mgr) return;
-    static const bool off = std::getenv("PSPRECOMP_TAGTEAM_NOCAMNAN") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOCAMNAN") != nullptr;
     if (off) return;
     float v[6]; bool bad = false;
     for (int i = 0; i < 3; i++) { v[i] = rdf(eye + 4u * i); v[3 + i] = rdf(eye + 0x10u + 4u * i); }
@@ -636,7 +637,7 @@ static void nan_guard(uint32_t cam, uint32_t eye) {
 // the enemy snaps. View only, like the stick turn above (applied to the final eye / target on the stack, never in a re-simulated pass); a jump of more
 // than 2.5 m (a cut, an EX Burst) is not smoothed.
 void rb_cam_smooth(uint32_t eye) {
-    static const float tau = [] { const char* e = std::getenv("PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS"); return (e && e[0] ? static_cast<float>(std::atof(e)) : 70.f) / 1000.f; }();
+    static const float tau = [] { const char* e = ENV_HOT("PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS"); return (e && e[0] ? static_cast<float>(std::atof(e)) : 70.f) / 1000.f; }();
     if (tau <= 0.f || ::g_ge_resim.load()) return;
     float R[6];
     for (int i = 0; i < 3; i++) { R[i] = rdf(eye + 4u * i); R[3 + i] = rdf(eye + 0x10u + 4u * i); }
@@ -712,21 +713,21 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
         for (int i = 0; i < 3; i++) if (!std::isfinite(e3[i]) || !std::isfinite(t3[i]) || std::fabs(e3[i]) > 5000.f || std::fabs(t3[i]) > 5000.f) sane = false;
         if (std::fabs(e3[0]) < 1e-3f && std::fabs(e3[1]) < 1e-3f && std::fabs(e3[2]) < 1e-3f) sane = false;
         const bool hold = dissidia_tagteam_intro_hold();
-        if (std::getenv("PSPRECOMP_CAMUP_LOG") && dissidia_tagteam_age() > 318.f && dissidia_tagteam_age() < 350.f) std::fprintf(stderr, "[CAMUP] age %.0f eye %.2f %.2f %.2f tgt %.2f %.2f %.2f fov %.1f sane %d hold %d entr %08X\n", dissidia_tagteam_age(), e3[0], e3[1], e3[2], t3[0], t3[1], t3[2], fv, sane, hold, g_dissidia_entr_actor);
+        if (ENV_HOT("PSPRECOMP_CAMUP_LOG") && dissidia_tagteam_age() > 318.f && dissidia_tagteam_age() < 350.f) std::fprintf(stderr, "[CAMUP] age %.0f eye %.2f %.2f %.2f tgt %.2f %.2f %.2f fov %.1f sane %d hold %d entr %08X\n", dissidia_tagteam_age(), e3[0], e3[1], e3[2], t3[0], t3[1], t3[2], fv, sane, hold, g_dissidia_entr_actor);
         if (!hold) { hold_updates = 0; if (sane) { std::memcpy(pre_e, e3, sizeof e3); std::memcpy(pre_t, t3, sizeof t3); g_pre_fov = fv; pre_ok = true; } if (pre_scaled && !g_dissidia_entr_actor) { ge_set_fov_scale(1.f); pre_scaled = false; } }
-        else if (pre_ok && !std::getenv("PSPRECOMP_BANTER_NOPRECAM") && (!sane || (++hold_updates <= 3 && std::fabs(fv - g_pre_fov) < 0.05f && (std::fabs(e3[0] - pre_e[0]) + std::fabs(e3[1] - pre_e[1]) + std::fabs(e3[2] - pre_e[2])) > 0.5f))) {   // (also the update after it: the camera is already on the next shot while its fov is still the old shot's - a view into the void)   // (only the broken update: the frozen retail camera behind it is retail's own next shot, the human's wide "vs" start, and is shown as it is)
+        else if (pre_ok && !ENV_HOT("PSPRECOMP_BANTER_NOPRECAM") && (!sane || (++hold_updates <= 3 && std::fabs(fv - g_pre_fov) < 0.05f && (std::fabs(e3[0] - pre_e[0]) + std::fabs(e3[1] - pre_e[1]) + std::fabs(e3[2] - pre_e[2])) > 0.5f))) {   // (also the update after it: the camera is already on the next shot while its fov is still the old shot's - a view into the void)   // (only the broken update: the frozen retail camera behind it is retail's own next shot, the human's wide "vs" start, and is shown as it is)
             for (int i = 0; i < 3; i++) { wrf(eye + 4 * i, pre_e[i]); wrf(eye + 0x10 + 4 * i, pre_t[i]); }
             if (fv > 1.f && g_pre_fov > 1.f) { const float r = fv > 3.2f ? 3.14159265f / 180.f : 1.f; ge_set_fov_scale(std::tan(fv * r * 0.5f) / std::tan(g_pre_fov * r * 0.5f)); pre_scaled = true; }
-            if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) { static int np = 0; if (np++ % 6 == 0) std::fprintf(stderr, "[ENTRCAM] held: last retail camera shown at age %.0f (game eye %.1f %.1f %.1f)\n", dissidia_tagteam_age(), e3[0], e3[1], e3[2]); }
+            if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int np = 0; if (np++ % 6 == 0) std::fprintf(stderr, "[ENTRCAM] held: last retail camera shown at age %.0f (game eye %.1f %.1f %.1f)\n", dissidia_tagteam_age(), e3[0], e3[1], e3[2]); }
         }
     }
     if (g_in_update && cam == g_mgr && g_eye_calls == 0 && !held_now) {   // (25 Nov: the held free camera takes over 10 s into a battle; a long start - 3 v 3 banters run to 16 s - lost the banter close-ups to it)
         float ev[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)}, tv[3] = {rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18)};
-        if (static const bool il = std::getenv("PSPRECOMP_INTROCAM_LOG") != nullptr; il) {   // debug: the game's own eye / look-at against the nearest fighter (the retail intro close-up's framing)
+        if (static const bool il = ENV_HOT("PSPRECOMP_INTROCAM_LOG") != nullptr; il) {   // debug: the game's own eye / look-at against the nearest fighter (the retail intro close-up's framing)
             static int n = 0; float np[3];
             if (n < 6000 && dissidia_nearest_fighter(ev, np)) {
                 const float dh = std::sqrt((ev[0] - np[0]) * (ev[0] - np[0]) + (ev[2] - np[2]) * (ev[2] - np[2])), dt = std::sqrt((tv[0] - np[0]) * (tv[0] - np[0]) + (tv[1] - np[1]) * (tv[1] - np[1]) + (tv[2] - np[2]) * (tv[2] - np[2]));
-                if (std::getenv("PSPRECOMP_INTROCAM_LOG")[0] == '2') {   // every update: the eye / look-at in the fighter's own frame (forward = matrix row 2, +0x350 / +0x358), for the retail intro's shot path
+                if (ENV_HOT("PSPRECOMP_INTROCAM_LOG")[0] == '2') {   // every update: the eye / look-at in the fighter's own frame (forward = matrix row 2, +0x350 / +0x358), for the retail intro's shot path
                     const uint32_t na = dissidia_nearest_actor(); const float fx = rdf(na + 0x350u), fz = rdf(na + 0x358u), fl = std::sqrt(fx * fx + fz * fz) + 1e-6f, ux = fx / fl, uz = fz / fl;
                     const float ex = ev[0] - np[0], ez = ev[2] - np[2], tx = tv[0] - np[0], tz = tv[2] - np[2];
                     std::fprintf(stderr, "[INTROPATH] age=%.1f actor=%08X eye fwd %.2f side %.2f up %.2f | look fwd %.2f side %.2f up %.2f | fov %.1f ra %08X a0 %08X ent %08X | yaw9C %.3f yaw320 %.3f row2 %.3f %.3f fwd90 %.3f %.3f\n", dissidia_tagteam_age(), na, ex * ux + ez * uz, ex * uz - ez * ux, ev[1] - np[1], tx * ux + tz * uz, tx * uz - tz * ux, tv[1] - np[1], rdf(g_mgr + 0xC0u), static_cast<uint32_t>(ctx->r[31]), cam, g_dissidia_entr_actor, rdf(na + 0x9Cu), rdf(na + 0x320u), rdf(na + 0x350u), rdf(na + 0x358u), rdf(na + 0x90u), rdf(na + 0x98u));
@@ -740,13 +741,13 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
                 wrf(eye + 4 * i, ev[i] + (E[i] - ev[i]) * w);
                 wrf(eye + 0x10 + 4 * i, tv[i] + (F[i] - tv[i]) * w);
             }
-            if (g_entr_fov > 0.f && g_dissidia_entr_actor && !std::getenv("PSPRECOMP_BANTER_NOFOV")) {
+            if (g_entr_fov > 0.f && g_dissidia_entr_actor && !ENV_HOT("PSPRECOMP_BANTER_NOFOV")) {
                 // (25 Nov: writing the fov into the camera object, as the first banter shots did, changed nothing on screen - the game builds its projection before SetEye; checked with fov 12 / 60.)
                 // The retail shot's fov is reached with a view-only focal scale on every projection the game uploads (psp_ge_viewport.cpp ge_set_fov_scale).
                 const float fv = rdf(g_mgr + 0xC0u), r = fv > 3.2f ? 3.14159265f / 180.f : 1.f;
                 const float want = fv + (g_entr_fov - fv) * w;
                 if (fv > 1e-3f && want > 1e-3f) { ge_set_fov_scale(std::tan(fv * r * 0.5f) / std::tan(want * r * 0.5f)); g_fov_scaled = true; }
-                if (std::getenv("PSPRECOMP_ENTRCAM_LOG")) { static int nf = 0; if (nf++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] fov: game %.2f, banter wants %.2f (w %.2f)\n", fv, g_entr_fov, w); }
+                if (ENV_HOT("PSPRECOMP_ENTRCAM_LOG")) { static int nf = 0; if (nf++ % 10 == 0) std::fprintf(stderr, "[ENTRCAM] fov: game %.2f, banter wants %.2f (w %.2f)\n", fv, g_entr_fov, w); }
             }
             g_eye_calls++;
         } else if (g_fov_scaled) { ge_set_fov_scale(1.f); g_fov_scaled = false; }
@@ -871,7 +872,7 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     }
     if (first_eye) rb_cam_smooth(eye);
     if (first_eye) {   // diagnostic (20 Dec, user video: the spectate camera jumps between two views): PSPRECOMP_CAM_EYELOG=1 logs the final eye / look-at of every camera update
-        static const bool el = std::getenv("PSPRECOMP_CAM_EYELOG") != nullptr; static uint64_t n = 0;
+        static const bool el = ENV_HOT("PSPRECOMP_CAM_EYELOG") != nullptr; static uint64_t n = 0;
         if (el) std::fprintf(stderr, "[EYE] %llu t=%.3f resim %d follow %08X eye %.2f,%.2f,%.2f at %.2f,%.2f,%.2f\n", (unsigned long long)n++, now_s(), ::g_ge_resim.load() ? 1 : 0, g_view_actor,
                              rdf(eye), rdf(eye + 4), rdf(eye + 8), rdf(eye + 0x10), rdf(eye + 0x14), rdf(eye + 0x18));
     }
@@ -884,35 +885,35 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 
 void dissidia_camera_install(uint8_t* rdram) {
-    const char* e = std::getenv("PSPRECOMP_HITCAM");
+    const char* e = ENV_HOT("PSPRECOMP_HITCAM");
     g_cine_on = !(e && e[0] == '0');
-    e = std::getenv("PSPRECOMP_CAM_FREE");
+    e = ENV_HOT("PSPRECOMP_CAM_FREE");
     g_free = !(e && e[0] == '0');
     g_ram = rdram;   // also for dissidia_player_pos with the analogue camera off
     // Free camera off is a VIEW setting: the hooks are installed all the same. The tag team's once-per-frame step (dissidia_tagteam_frame: line-up plan, partner
     // spawns, the end of the intro hold) and its camera manager pointer come from the camera update, and both are simulation state in a lock-step battle: without
     // them a copy with the free camera off went out of sync with every copy that had it on (player reports of 6 / 7 Dec, v0.1.35). Off = the stick, the camera
     // hold and the wall handling do nothing. PSPRECOMP_CAM_FREE_HOOK_OLD=1: old (no hooks at all with the free camera off).
-    if (!g_free && std::getenv("PSPRECOMP_CAM_FREE_HOOK_OLD")) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0), no hooks (old)\n"); return; }
-    if ((e = std::getenv("PSPRECOMP_CAM_SENS"))) g_sens = static_cast<float>(std::atof(e));
-    g_invert = (e = std::getenv("PSPRECOMP_CAM_INVERT_Y")) && e[0] && e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_CAM_PITCH_MIN"))) g_pitch_min = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_PITCH_MAX"))) g_pitch_max = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_BLOCKER_FADE"))) g_blocker_on = e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_CAM_PIVOT"))) g_pivot_on = e[0] != '0';
-    g_invert_x = (e = std::getenv("PSPRECOMP_CAM_INVERT_X")) && e[0] && e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_CAM_RECENTER"))) g_recenter = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_RECENTER_DELAY"))) g_recenter_delay = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAMX_LOG"))) g_log_left = std::atoi(e);
-    if ((e = std::getenv("PSPRECOMP_CAM_COLLIDE"))) g_cc_on = e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_CAM_STICK_TC"))) g_stick_tc = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_PIVOT_TC"))) g_pivot_tc = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_DIST_TC"))) g_dist_tc = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_HOLD_TC"))) { g_hold_tc = static_cast<float>(std::atof(e)); g_hold_tc_y = g_hold_tc * 2.6f; }
-    g_hold_on = !((e = std::getenv("PSPRECOMP_CAM_UNLOCK_HOLD")) && e[0] == '0');
-    if ((e = std::getenv("PSPRECOMP_CAMLOCK_LOG"))) g_lock_logs = std::atoi(e);
-    if ((e = std::getenv("PSPRECOMP_CAM_HOLD_ARM"))) g_arm_ticks = static_cast<float>(std::atof(e));
-    if ((e = std::getenv("PSPRECOMP_CAM_FORCE_UNLOCK"))) g_force_unlock_s = std::atof(e);
+    if (!g_free && ENV_HOT("PSPRECOMP_CAM_FREE_HOOK_OLD")) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0), no hooks (old)\n"); return; }
+    if ((e = ENV_HOT("PSPRECOMP_CAM_SENS"))) g_sens = static_cast<float>(std::atof(e));
+    g_invert = (e = ENV_HOT("PSPRECOMP_CAM_INVERT_Y")) && e[0] && e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_CAM_PITCH_MIN"))) g_pitch_min = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_PITCH_MAX"))) g_pitch_max = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_BLOCKER_FADE"))) g_blocker_on = e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_CAM_PIVOT"))) g_pivot_on = e[0] != '0';
+    g_invert_x = (e = ENV_HOT("PSPRECOMP_CAM_INVERT_X")) && e[0] && e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_CAM_RECENTER"))) g_recenter = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_RECENTER_DELAY"))) g_recenter_delay = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAMX_LOG"))) g_log_left = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_CAM_COLLIDE"))) g_cc_on = e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_CAM_STICK_TC"))) g_stick_tc = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_PIVOT_TC"))) g_pivot_tc = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_DIST_TC"))) g_dist_tc = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_HOLD_TC"))) { g_hold_tc = static_cast<float>(std::atof(e)); g_hold_tc_y = g_hold_tc * 2.6f; }
+    g_hold_on = !((e = ENV_HOT("PSPRECOMP_CAM_UNLOCK_HOLD")) && e[0] == '0');
+    if ((e = ENV_HOT("PSPRECOMP_CAMLOCK_LOG"))) g_lock_logs = std::atoi(e);
+    if ((e = ENV_HOT("PSPRECOMP_CAM_HOLD_ARM"))) g_arm_ticks = static_cast<float>(std::atof(e));
+    if ((e = ENV_HOT("PSPRECOMP_CAM_FORCE_UNLOCK"))) g_force_unlock_s = std::atof(e);
     if (!g_free) { g_hold_on = false; g_cc_on = false; g_blocker_on = false; g_cine_on = false; g_recenter = 0.f; }
     g_lock_fn = dissidia_ovl_battle_lookup(LOCK_TARGET);
     g_orig_update = dissidia_ovl_battle_lookup(CAM_UPDATE);

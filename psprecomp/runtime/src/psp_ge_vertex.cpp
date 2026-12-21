@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_ge_vertex.h"
 #include "psp_simd.h"
@@ -862,7 +863,7 @@ void ge_wide_hud_new_frame() {
 static std::atomic<int> g_soft_focus_state{-1};
 bool ge_soft_focus() {
     int v = g_soft_focus_state.load();
-    if (v < 0) { const char* e = std::getenv("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '1') ? 1 : 0; g_soft_focus_state.store(v); }
+    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_SOFT_FOCUS"); v = (e && e[0] == '1') ? 1 : 0; g_soft_focus_state.store(v); }
     return v != 0;
 }
 void ge_set_soft_focus(bool on) { g_soft_focus_state.store(on ? 1 : 0); }
@@ -1013,7 +1014,7 @@ void ge_transform_vertices(
                 src_fills = !(u1 > u0) || (u0 <= 0.02f && u1 >= 0.98f);
             }
             if (minx <= 0.5f && maxx >= 479.5f && miny <= 0.5f && maxy >= 271.5f) {
-                static const bool no_extend = [] { const char* v = std::getenv("PSPRECOMP_WIDE_EXTEND"); return v && v[0] == '0'; }();
+                static const bool no_extend = [] { const char* v = ENV_HOT("PSPRECOMP_WIDE_EXTEND"); return v && v[0] == '0'; }();
                 extend_u = g_wide_extend && !no_extend && src_fills;   // a partial source (the 1/4 size thumbnail of the whole picture): full width, u unchanged   // PSPRECOMP_WIDE_EXTEND=0: diagnostic, draw these centred as before f36f89c
                 if (!(g_wide_extend && no_extend)) wx = 1.0f;
             }
@@ -1022,7 +1023,7 @@ void ge_transform_vertices(
                 std::fprintf(stderr, "[FTRACE]    through bbox x[%.1f,%.1f] y[%.1f,%.1f] n=%zu cover=%d fbtex=%d wx(in)=%.3f -> %s\n", minx, maxx, miny, maxy,
                              verts.size(), g_wide_cover ? 1 : 0, g_wide_extend ? 1 : 0, g_wide_x, wx == 1.0f ? (extend_u ? "full+u" : "full") : "centred");
             // PSPRECOMP_WIDE_LOG=1: each distinct screen-sized through draw once (to find draws that nearly cover the screen)
-            static const bool wide_log = std::getenv("PSPRECOMP_WIDE_LOG") != nullptr;
+            static const bool wide_log = ENV_HOT("PSPRECOMP_WIDE_LOG") != nullptr;
             static int wide_log_left = 120;
             static std::vector<std::array<int, 7>> wide_seen;
             if (wide_log && wide_log_left > 0 && maxx - minx >= 470.0f && maxx - minx <= 500.0f && maxy - miny >= 200.0f) {
@@ -1068,7 +1069,7 @@ void ge_transform_vertices(
                 const float cx = 0.5f * (minx + maxx), cy = 0.5f * (miny + maxy);
                 const float dx = (240.0f + (cx - 240.0f) * k) - cx, dy = (136.0f + (cy - 136.0f) * k) - cy;
                 // the mark's size follows the focal length too (it sizes with the fighter's distance, the game worked it out with its own FOV): about its own centre
-                static const float sk = [] { const char* e = std::getenv("PSPRECOMP_FOV_RING_SIZE"); return e && e[0] == '0' ? 0.0f : 1.0f; }();
+                static const float sk = [] { const char* e = ENV_HOT("PSPRECOMP_FOV_RING_SIZE"); return e && e[0] == '0' ? 0.0f : 1.0f; }();
                 const float zs = sk > 0.0f ? k : 1.0f;
                 for (auto& v : verts) { v.pos[0] = cx + (v.pos[0] - cx) * zs + dx; v.pos[1] = cy + (v.pos[1] - cy) * zs + dy; }
             }
@@ -1081,7 +1082,7 @@ void ge_transform_vertices(
             if (ge_draw_through_ip(0.5f * (minx + maxx), 0.5f * (miny + maxy), &dx, &dy)) for (auto& v : verts) { v.pos[0] += dx; v.pos[1] += dy; }
         }
         {   // PSPRECOMP_WIDE_HUD_LOG=2: every distinct 2D draw (texture content id, uv box, rows by 8, side of the middle), once
-            static const bool all_log = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
+            static const bool all_log = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_LOG"); return e && e[0] == '2'; }();
             if (all_log && g_wide_x != 1.0f && !verts.empty()) {
                 float minx = 1e9f, maxx = -1e9f, miny = 1e9f, maxy = -1e9f, u0 = 1e9f, u1 = -1e9f, v0 = 1e9f, v1 = -1e9f;
                 for (const auto& v : verts) {
@@ -1130,7 +1131,7 @@ void ge_transform_vertices(
             // drawn right after the bar's own pieces; outside the strips they stayed centred while the bar went to the edge, so the bar showed full (the pause menu
             // puts the sides back in the middle). Such a quad reaching into the bottom strip takes the shift of the HUD piece drawn just before it.
             // PSPRECOMP_WIDE_HUD_COVER_OLD=1: the old way.
-            static const bool cover_old = std::getenv("PSPRECOMP_WIDE_HUD_COVER_OLD") != nullptr;
+            static const bool cover_old = ENV_HOT("PSPRECOMP_WIDE_HUD_COVER_OLD") != nullptr;
             const bool solid = u1 - u0 <= 1.5f && v1 - v0 <= 1.5f;
             bool cover = false;
             if (!cover_old && !anchored && tid && tid == g_whud_prev_id && g_whud_prev_sx != 0.0f && solid && g_whud_bottom && maxy >= float(272 - g_whud_bottom) &&
@@ -1176,7 +1177,7 @@ void ge_transform_vertices(
                 if (!centre) sx = whud_side(cx, miny < 136.0f) * frac;   // (top-strip text stacking lower still counts as top)
             }
             if (!cover) { g_whud_prev_id = zone ? tid : 0; g_whud_prev_sx = sx; g_whud_prev_x[0] = minx; g_whud_prev_x[1] = maxx; }   // (the HP bars' cover above)
-            static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
+            static const bool whud_log = ENV_HOT("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log && (was_zone || anchored || cover || (tex && maxy < 140.0f)))
                 std::fprintf(stderr, "[WHUD] x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX uv[%.0f,%.0f][%.0f,%.0f] a=%d st=%d -> %s%s\n", minx, maxx, miny, maxy, tex,
                              (unsigned long long)tid, u0, u1, v0, v1,
@@ -1317,7 +1318,7 @@ void ge_transform_vertices(
             if (maxx - minx < 400.0f && cy >= float(272 - g_whud_bottom) && std::fabs(cx - 240.0f) > float(g_whud_span))   // (the shards spread out from the number's middle)
                 sx = whud_side(cx, false);
             if (sx != 0.0f) for (auto& v : verts) v.pos[0] += sx;
-            static const bool whud_log = std::getenv("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
+            static const bool whud_log = ENV_HOT("PSPRECOMP_WIDE_HUD_LOG") != nullptr;
             if (whud_log) {
                 const uint32_t tex = state.texture_enable ? (state.tex_addr[0] & 0xFFFFFFu) : 0u;
                 std::fprintf(stderr, "[WHUD] 3d x[%.1f,%.1f] y[%.1f,%.1f] tex=%06X id=%016llX n=%zu -> %s\n", minx, maxx, miny, maxy, tex,
@@ -1486,7 +1487,7 @@ struct DecodeCache {
 };
 DecodeCache& decode_cache() { static DecodeCache c; return c; }
 bool decode_cache_on() {
-    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_DECODE_CACHE"); return !(e && e[0] == '0'); }();
+    static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_CACHE"); return !(e && e[0] == '0'); }();
     return on;
 }
 inline uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t h) {

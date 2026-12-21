@@ -36,6 +36,7 @@
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
 #include "psp_debug_cam.h"
+#include "psp_env_hot.h"
 #include "psp_perfline.h"
 #include "psp_memory.h"
 #include "psp_game_module.h"
@@ -138,7 +139,7 @@ constexpr uint32_t FACE_STEP = 0x0886E5D0u;     // EBOOT: a model's face texture
 uint8_t* g_ram = nullptr;
 bool g_exb_in = false;   // inside a gated EX Burst call (see exb_ctrl_hook)
 double g_exb_t0 = 0;   // play time the current burst began (log only)
-const bool g_exb_log_on = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+const bool g_exb_log_on = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr;
 bool g_exb_poll = false;   // polling the burst's button tests on a held update (exb_poll_held)
 FuncPtr g_orig_ui_param = nullptr, g_orig_steer_move = nullptr, g_orig_pressed = nullptr, g_orig_rootmotion = nullptr, g_orig_slowmo = nullptr, g_orig_frame_end = nullptr, g_orig_pad = nullptr, g_orig_actor_dt = nullptr, g_orig_cam_dt = nullptr, g_orig_exb_ctrl = nullptr, g_orig_exb_pressed = nullptr, g_orig_exb_pressed2 = nullptr, g_orig_exb_prompt = nullptr, g_orig_exb_ui = nullptr, g_orig_face_step = nullptr;
 std::atomic<int> g_target{30};     // requested rate (settings / env); kUnlocked = the "Unlocked" choice (see below)
@@ -185,7 +186,7 @@ float step_for(int rate, uint64_t i) {
 }
 int g_fx_period = 1;               // updates per effect-component step at 30 Hz pacing: g_rate / 30
 bool g_scope_all = false, g_log = false;
-bool net_menu30_old() { static const bool v = std::getenv("PSPRECOMP_NET_MENU30_OLD") != nullptr; return v; }
+bool net_menu30_old() { static const bool v = ENV_HOT("PSPRECOMP_NET_MENU30_OLD") != nullptr; return v; }
 std::atomic<int> g_menu_fps{60};   // Display > Menu Frame Cap (PSPRECOMP_MENU_FPS; 30 = menus as on the PSP)
 int g_switch_logs = 0;
 int g_rm_log_left = 300;
@@ -550,7 +551,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         g_gt_started = true; g_gt_ms = 0; g_test_next = 0; g_test_buttons = 0; g_test_analog = 0x8080; g_wait_kind = 0; g_ref_gt = 0;
         g_par_updates = 0; g_par_hits[0] = g_par_hits[1] = 0;
         if (g_parity) {   // PSPRECOMP_TEST_NO_DRAW=<mode>: nothing needs a picture once the clock runs (the harness has seen the HUD); runs go several times faster
-            static const char* nd = std::getenv("PSPRECOMP_TEST_NO_DRAW");
+            static const char* nd = ENV_HOT("PSPRECOMP_TEST_NO_DRAW");
             if (nd && nd[0] && nd[0] != '0') ge_draw_request_no_raster(std::atoi(nd));
         }
         std::fprintf(stderr, "[TEST] battle started (tick %llu)\n", (unsigned long long)g_tick);
@@ -611,13 +612,13 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                      (int)r32(pa2 + 0x10A8u), (int)r32(pa2 + 0x10ACu), (int)r32(pa2 + 0x10B0u), (int)r32(pa2 + 0x10B4u), (int)r32(pa2 + 0x10B8u),
                      (int)r32(da + 0x10A8u), (int)r32(da + 0x10ACu), (int)r32(da + 0x10B0u), (int)r32(da + 0x10B4u), (int)r32(da + 0x10B8u));
         prev_scr = cur_scr;
-        if (std::getenv("PSPRECOMP_TEST_DUMP")) {   // raw words 0x1000..0x1400 of the player and the dummy: finds the HP / bravery fields by what changes on a hit
+        if (ENV_HOT("PSPRECOMP_TEST_DUMP")) {   // raw words 0x1000..0x1400 of the player and the dummy: finds the HP / bravery fields by what changes on a hit
             for (int w = 0; w < 2; w++) {
                 const uint32_t a = w ? test_fighter(1) : test_player();
                 std::fprintf(stderr, "[TESTDUMP] gt=%.0f %s", g_gt_ms, w ? "dummy" : "me");
                 static uint32_t lo = 0x1000, hi = 0x1400;
                 static bool rd = false;
-                if (!rd) { rd = true; if (const char* r = std::getenv("PSPRECOMP_TEST_DUMP_RANGE")) std::sscanf(r, "%x,%x", &lo, &hi); }
+                if (!rd) { rd = true; if (const char* r = ENV_HOT("PSPRECOMP_TEST_DUMP_RANGE")) std::sscanf(r, "%x,%x", &lo, &hi); }
                 for (uint32_t o = lo; o < hi; o += 4) std::fprintf(stderr, " %X", r32(a + o));
                 std::fprintf(stderr, "\n");
                 if (w == 1) {   // the info block the actor points to (+0x2F8) and the one it points to in turn (info +0 ...), 0x600 bytes each
@@ -822,7 +823,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         }
         else if (e.kind == 3) { std::fprintf(stderr, "[TEST] quit at gt=%.0f ms\n", g_gt_ms); g_should_exit.store(true); }
     }
-    {   static const bool padfree = std::getenv("PSPRECOMP_TEST_PADFREE") != nullptr;   // test aid: the script's events (shots, quit, ...) run, but the pad is left to the debug socket / host (wall-clock presses)
+    {   static const bool padfree = ENV_HOT("PSPRECOMP_TEST_PADFREE") != nullptr;   // test aid: the script's events (shots, quit, ...) run, but the pad is left to the debug socket / host (wall-clock presses)
         if (!padfree) psp_ctrl_set_script(!g_test_pad_live, g_test_buttons, g_test_analog); }
     if (g_parity) {   // a sample every update (fps_parity.py compares on the 30 Hz lattice and aligns paths by whole updates): both fighters at this game moment
         const uint32_t pa = test_player(), da = test_fighter(1);
@@ -913,7 +914,7 @@ void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused(
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
 uint32_t jecht_grid_filter(uint32_t raw) {
-    static const bool chain_log = std::getenv("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
+    static const bool chain_log = ENV_HOT("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
     const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
     const uint32_t r1 = raw;
@@ -965,7 +966,7 @@ bool chain_window(uint32_t table, uint32_t cur, int* lo, int* hi) {
 void chain_check_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t table = static_cast<uint32_t>(ctx->r[4]), actor = static_cast<uint32_t>(ctx->r[5]);
     {
-        static const bool dump = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr;
+        static const bool dump = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr;
         static uint64_t dumped = ~0ull;
         if (dump && dumped != g_tick && ok(actor) && human_jecht(actor) && ok(r32(actor + 0x101Cu))) {
             dumped = g_tick;
@@ -1026,7 +1027,7 @@ void combo_frame() {
         const uint32_t a = g_fighters[i];
         if (!human_jecht(a) || !g_chain_table) { g_cmb_open[i] = false; continue; }
         {
-            static const bool flog = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr;
+            static const bool flog = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr;
             static uint8_t last[4][16] = {};
             if (flog) {   // the per-update flag bytes +0x190..+0x19B, the follow-up list count (+0x1068) and the lockout latch, whenever they change or a button is pressed
                 uint8_t cur[16];
@@ -1049,18 +1050,18 @@ void combo_frame() {
         }
         const uint32_t scr_now = r32(a + 0x540u) & 0xFFFFu;
         const bool same_move = scr_now == g_cmb_scr[i] && in_action(a);   // (a press that starts the next move, or the move ending, is not a window closing)
-        if (g_cmb_open[i] && !open && same_move) { ge_draw_flash(0xFF8A30, 160); static const bool lg2 = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr; if (lg2) std::fprintf(stderr, "[COMBO] gt=%.0f window closes (motion time %.1f)\n", g_gt_ms, rdf(a + 0x1A8u)); }
+        if (g_cmb_open[i] && !open && same_move) { ge_draw_flash(0xFF8A30, 160); static const bool lg2 = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr; if (lg2) std::fprintf(stderr, "[COMBO] gt=%.0f window closes (motion time %.1f)\n", g_gt_ms, rdf(a + 0x1A8u)); }
         if (g_cmb_flag_open[i] && !(in_action(a) && flag_window(a)) && same_move) ge_draw_flash(0xFF8A30, 160);
         if (open && !g_cmb_open[i]) {
             ge_draw_flash(0x40FF70, 160);
-            static const bool log = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr;
+            static const bool log = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr;
             if (log) std::fprintf(stderr, "[COMBO] gt=%.0f window opens (motion time %.1f)\n", g_gt_ms, rdf(a + 0x1A8u));
         }
         g_cmb_open[i] = open;
         const uint32_t scr = r32(a + 0x540u) & 0xFFFFu;
         if (scr != g_cmb_scr[i]) { g_cmb_scr[i] = scr; g_cmb_seen_win[i] = false; g_cmb_flag_open[i] = false; }
         const bool fw = in_action(a) && flag_window(a);
-        if (fw && !g_cmb_flag_open[i]) { ge_draw_flash(0x40FF70, 160); static const bool lg = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr; if (lg) std::fprintf(stderr, "[COMBO] gt=%.0f flag window opens (motion time %.1f)\n", g_gt_ms, rdf(a + 0x1A8u)); }
+        if (fw && !g_cmb_flag_open[i]) { ge_draw_flash(0x40FF70, 160); static const bool lg = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr; if (lg) std::fprintf(stderr, "[COMBO] gt=%.0f flag window opens (motion time %.1f)\n", g_gt_ms, rdf(a + 0x1A8u)); }
         g_cmb_flag_open[i] = fw;
         if (fw) g_cmb_seen_win[i] = true;
         g_cmb_mt_now[i] = rdf(a + 0x1A8u);
@@ -1091,7 +1092,7 @@ void combo_frame() {
             const uint32_t a = g_fighters[i];
             if (!human_jecht(a) || !g_chain_table || !ok(r32(a + 0x101Cu)) || !g_cmb_was_in_action[i]) continue;
             int lo = 0, hi = 0;
-            static const bool dbg = std::getenv("PSPRECOMP_PRESS_LOG") != nullptr;
+            static const bool dbg = ENV_HOT("PSPRECOMP_PRESS_LOG") != nullptr;
             if (dbg) std::fprintf(stderr, "[COMBO] gt=%.0f unseen Circle: current action %u prev mt %.1f window %s\n", g_gt_ms, static_cast<uint16_t>(rs16(r32(a + 0x101Cu))), g_cmb_prev_mt[i], chain_window(g_chain_table, static_cast<uint16_t>(rs16(r32(a + 0x101Cu))), &lo, &hi) ? "found" : "none");
             if (!chain_window(g_chain_table, static_cast<uint16_t>(rs16(r32(a + 0x101Cu))), &lo, &hi)) continue;
             const float mt = g_cmb_prev_mt[i];
@@ -1126,20 +1127,20 @@ void testdrive_install() {
 #ifdef __linux__
     // PSPRECOMP_ALLOW_PTRACE=1: let any process of this user attach a debugger (Yama ptrace_scope 1 only allows a parent); for
     // `gdb -p` write traces ("which function stores this guest word") on an unstripped build
-    if (const char* ap = std::getenv("PSPRECOMP_ALLOW_PTRACE"); ap && ap[0] && ap[0] != '0') prctl(PR_SET_PTRACER, (unsigned long)-1 /* PR_SET_PTRACER_ANY */, 0, 0, 0);
+    if (const char* ap = ENV_HOT("PSPRECOMP_ALLOW_PTRACE"); ap && ap[0] && ap[0] != '0') prctl(PR_SET_PTRACER, (unsigned long)-1 /* PR_SET_PTRACER_ANY */, 0, 0, 0);
 #endif
-    if (const char* ao = std::getenv("PSPRECOMP_TEST_AI_OFF"); ao && ao[0] && ao[0] != '0') g_test_ai_off = true;
-    if (const char* fz = std::getenv("PSPRECOMP_TEST_FREEZE_CPU"); fz && fz[0] && fz[0] != '0') g_test_freeze_cpu = true;
-    if (const char* pc = std::getenv("PSPRECOMP_TEST_PLAYER_CHAR"); pc && pc[0]) g_player_char = std::atoi(pc);
-    if (const char* pp = std::getenv("PSPRECOMP_TEST_PARITY"); pp && pp[0] && pp[0] != '0') g_parity = true;
-    if (const char* id = std::getenv("PSPRECOMP_TEST_INPUT_DELAY"); id && id[0]) g_par_input_delay = std::atof(id);
-    if (const char* ms = std::getenv("PSPRECOMP_MT_SNAP"); ms && ms[0] == '1') g_mt_snap = true;
-    if (const char* es = std::getenv("PSPRECOMP_EXACT_STEP"); es && es[0] == '0') g_exact_step = false;
-    g_test_go = std::getenv("PSPRECOMP_TEST_GO");
+    if (const char* ao = ENV_HOT("PSPRECOMP_TEST_AI_OFF"); ao && ao[0] && ao[0] != '0') g_test_ai_off = true;
+    if (const char* fz = ENV_HOT("PSPRECOMP_TEST_FREEZE_CPU"); fz && fz[0] && fz[0] != '0') g_test_freeze_cpu = true;
+    if (const char* pc = ENV_HOT("PSPRECOMP_TEST_PLAYER_CHAR"); pc && pc[0]) g_player_char = std::atoi(pc);
+    if (const char* pp = ENV_HOT("PSPRECOMP_TEST_PARITY"); pp && pp[0] && pp[0] != '0') g_parity = true;
+    if (const char* id = ENV_HOT("PSPRECOMP_TEST_INPUT_DELAY"); id && id[0]) g_par_input_delay = std::atof(id);
+    if (const char* ms = ENV_HOT("PSPRECOMP_MT_SNAP"); ms && ms[0] == '1') g_mt_snap = true;
+    if (const char* es = ENV_HOT("PSPRECOMP_EXACT_STEP"); es && es[0] == '0') g_exact_step = false;
+    g_test_go = ENV_HOT("PSPRECOMP_TEST_GO");
     if (g_test_go && !g_test_go[0]) g_test_go = nullptr;
-    const char* e = std::getenv("PSPRECOMP_TEST_SCRIPT");
+    const char* e = ENV_HOT("PSPRECOMP_TEST_SCRIPT");
     if (e && e[0]) { testdrive_load(e); g_test_on = true; }
-    if ((e = std::getenv("PSPRECOMP_INPUT_RECORD")) && e[0]) {
+    if ((e = ENV_HOT("PSPRECOMP_INPUT_RECORD")) && e[0]) {
         std::snprintf(g_record_path, sizeof g_record_path, "%s", e);   // opened at each fight's start
         g_test_on = true;
     }
@@ -1167,7 +1168,7 @@ void note_negotiated_rate(int cap, bool own_rate) {
     std::fprintf(stderr, "[FPS] negotiated frame rate %d (own setting %d)\n", cap, own);
     // (10 Dec, user: no frame-rate notice when entering or leaving multiplayer; every player above 30 fps keeps their own rate with 30 Hz logic. In the log only.
     // PSPRECOMP_FPS_TOAST=1: shown as before.)
-    static const bool toast = std::getenv("PSPRECOMP_FPS_TOAST") && std::getenv("PSPRECOMP_FPS_TOAST")[0] == '1';
+    static const bool toast = ENV_HOT("PSPRECOMP_FPS_TOAST") && ENV_HOT("PSPRECOMP_FPS_TOAST")[0] == '1';
     if (toast && !psp_net_notice_showing()) ge_draw_toast(msg, 5000);   // a network warning (why the session ended) stays on screen
     shown = cap;
 }
@@ -1187,7 +1188,7 @@ bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
-bool g_l30_spread_on = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD"); return e && e[0] == '1'; }();   // slow-tick spread (default off, see below)
+bool g_l30_spread_on = [] { const char* e = ENV_HOT("PSPRECOMP_L30_SPREAD"); return e && e[0] == '1'; }();   // slow-tick spread (default off, see below)
 uint64_t g_l30_slipped = 0;                   // gameplay ticks postponed by one frame after a slow tick (spread; [L30S] line)
 // Per window stats of the frames: [0] gameplay frames, [1] drawn-only frames: count, sum ms, max ms, slow (>= 45 ms); plus longest run of consecutive gameplay frames.
 struct L30Stat { uint32_t n = 0, slow = 0; double sum = 0, mx = 0; } g_l30_stat[2];
@@ -1198,10 +1199,10 @@ GeInterpTag g_l30_list_tag;                   // the interpolation tag of the fr
 double l30_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 bool l30_clock_paced() {
     static const int m = [] {
-        const char* e = std::getenv("PSPRECOMP_L30_PACE");
+        const char* e = ENV_HOT("PSPRECOMP_L30_PACE");
         if (e && !std::strcmp(e, "frames")) return 0;
         if (e && !std::strcmp(e, "clock")) return 1;
-        return std::getenv("PSPRECOMP_TEST_PARITY") || std::getenv("PSPRECOMP_TEST_SCRIPT") || std::getenv("PSPRECOMP_VCLOCK") ? 0 : 1;
+        return ENV_HOT("PSPRECOMP_TEST_PARITY") || ENV_HOT("PSPRECOMP_TEST_SCRIPT") || ENV_HOT("PSPRECOMP_VCLOCK") ? 0 : 1;
     }();
     return m == 1;
 }
@@ -1210,7 +1211,7 @@ bool l30_decide_next() {
     g_l30_dec_frame = g_l30_frame;
     {   // test aid (synthetic slow ticks): PSPRECOMP_L30_TEST_SLOW=<every N gameplay ticks>:<ms>: this gameplay tick busy-waits that long
         static int every = 0, ms = 0; static bool init = false; static uint32_t cnt = 0;
-        if (!init) { init = true; if (const char* e = std::getenv("PSPRECOMP_L30_TEST_SLOW")) std::sscanf(e, "%d:%d", &every, &ms); }
+        if (!init) { init = true; if (const char* e = ENV_HOT("PSPRECOMP_L30_TEST_SLOW")) std::sscanf(e, "%d:%d", &every, &ms); }
         if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
     }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
@@ -1233,7 +1234,7 @@ bool l30_decide_next() {
     // grow on one machine only) and put drawn-only frames into 30 fps play, which runs code 30 fps never otherwise runs. Under investigation: docs/l30-frame-spread.md.
     // PSPRECOMP_L30_SPREAD=1 or Settings > Debug > Frame spread: on.
     const bool spread = g_l30_spread_on;
-    static const double spread_ms = [] { const char* e = std::getenv("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
+    static const double spread_ms = [] { const char* e = ENV_HOT("PSPRECOMP_L30_SPREAD_MS"); return e && e[0] ? std::atof(e) : 30.0; }();
     if (spread && g_l30_logic_now && g_l30_end_ms > 0 && (now - g_l30_end_ms >= spread_ms || g_l30_last_logic_ms >= spread_ms) && g_l30_next_logic) {
         g_l30_next_logic = false; g_l30_due_ms = shown + frame; g_l30_slipped++;
     }
@@ -1241,7 +1242,7 @@ bool l30_decide_next() {
     // not clamped at 0: a gameplay frame shown a little before its slot gets a small negative phase (the blend runs that bit back from
     // the step before); clamping it made the steps uneven (0 -> 0.31 -> 1.0 at 60 fps instead of a steady half step)
     g_l30_next_phase = static_cast<float>(std::clamp((shown - g_l30_last_ms) / period, -0.5, 1.0));
-    static int dlog = [] { const char* e = std::getenv("PSPRECOMP_L30_PACE_LOG"); return e ? std::atoi(e) : 0; }();
+    static int dlog = [] { const char* e = ENV_HOT("PSPRECOMP_L30_PACE_LOG"); return e ? std::atoi(e) : 0; }();
     if (dlog > 0 && g_battle_age > 300.f) { dlog--; std::fprintf(stderr, "[L30P] frame %llu now %.2f shown %.2f due %.2f last %.2f -> %s phase %.2f\n", (unsigned long long)g_l30_frame,
         now, shown, g_l30_due_ms, g_l30_last_ms, g_l30_next_logic ? "GAMEPLAY" : "drawn", g_l30_next_phase); }
     return g_l30_next_logic;
@@ -1250,7 +1251,7 @@ bool l30_decide_next() {
 // frame step of THIS machine's rate, and keeps it in their blocks (+0x168 / +0x1B0 .., and the position's last bit): 90 fps 171/256, 120 fps 0.5, 60 fps 1.0.
 // Every machine now gives that update the 30 Hz step (2.0), as an engaged gameplay frame has. PSPRECOMP_NET_PRESTEP_OLD=1: the old per-machine step.
 bool online_prestep() {
-    static const bool old_step = std::getenv("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
+    static const bool old_step = ENV_HOT("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
     if (old_step || !g_logic30 || g_rate <= 30 || overlay_id() != 1 || !in_fight()) return false;
     if (!(psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running())) return false;
     static int logged = 0;
@@ -1280,7 +1281,7 @@ uint64_t g_step_live_calls = 0;   // (rollback.cpp dissidia_step_live_calls: a l
 void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!dissidia_rb_resim_active()) g_step_live_calls++;
     {   // diagnostic PSPRECOMP_STEP_LOG=<from>:<to>: every call of the step task in those lock-step frames (live and re-simulated), with the slow-motion time left
-        static long lf = -1, lt = -1; static bool parsed = false; if (!parsed) { parsed = true; if (const char* e = std::getenv("PSPRECOMP_STEP_LOG")) std::sscanf(e, "%ld:%ld", &lf, &lt); }
+        static long lf = -1, lt = -1; static bool parsed = false; if (!parsed) { parsed = true; if (const char* e = ENV_HOT("PSPRECOMP_STEP_LOG")) std::sscanf(e, "%ld:%ld", &lf, &lt); }
         const long f = static_cast<long>(dissidia_netplay_ls_frame());
         if (lf >= 0 && f >= lf && f <= lt) { const uint32_t sm = r32(SLOWMO_PTR);
             std::fprintf(stderr, "[STEP] frame %ld: step task (root pass %d, resim %d, gap %d) slow-motion time %.3f flags %X\n", f, (int)dissidia_rb_in_root_pass(), (int)dissidia_rb_resim_active(), (int)dissidia_rb_gap_pass(), ok(sm) ? rdf(sm + 4u) : -1.f, ok(sm) ? r32(sm + 8u) : 0u); }
@@ -1293,7 +1294,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
     if (l30_active() && nx == 0.0f) { wrf(FRAME_STEP, 0.0f); return; }   // before a drawn-only frame: nothing moves, and the slow-motion clock (also
                                                                           // advanced by this task) only runs on gameplay frames, as at 30 fps
-    static const bool defer = std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER") && std::getenv("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
+    static const bool defer = ENV_HOT("PSPRECOMP_ROLLBACK_STEP_DEFER") && ENV_HOT("PSPRECOMP_ROLLBACK_STEP_DEFER")[0] == '1';   // opt-in (2 Dec evening: HUD flicker, stage water stopped with it on)
     if (defer && !forced && dissidia_rb_gap_pass()) { g_step_pending = true; g_step_pending_nx = nx; g_step_ctx = *ctx; return; }
     if (dissidia_rb_gap_pass()) {   // the real step call in a drawn-only pass: what it writes is simulation state (rollback.cpp g_gapundo): the step line and the slow-motion object
         dissidia_rb_gap_undoable(FRAME_STEP & ~63u, 64);
@@ -1324,7 +1325,7 @@ bool dissidia_step_pending_run(uint8_t* rdram, bool drop) {
 // own call (drawn), wrote step 0 and skipped the slow-motion advance, and the next gameplay pass ran with step 0 (20 Dec Deck tag-in: clock one step behind).
 // PSPRECOMP_TTRB_LOADSTEP30_OLD=1: the pacing decision (old).
 void dissidia_step_run_between(uint8_t* rdram, recomp_context* ctx) {
-    static const bool old = std::getenv("PSPRECOMP_TTRB_LOADSTEP30_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_TTRB_LOADSTEP30_OLD") != nullptr;
     FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u);
     if (!f) return;
     recomp_context c = *ctx;
@@ -1345,7 +1346,7 @@ int dissidia_ex_cores(float (*P)[3], int max);   // below
 namespace {
 // PSPRECOMP_EXCORE_LIGHT_LOG=1 (test aid): every 5 s, the frames an EX core's pickup light was on and its gaps (off for under 10 frames, then on again: a flicker)
 void excore_light_log() {
-    static const bool on = std::getenv("PSPRECOMP_EXCORE_LIGHT_LOG") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_EXCORE_LIGHT_LOG") != nullptr;
     if (!on) return;
     static uint64_t frames_on = 0, gaps = 0, off_run = 0, last_t = 0; static bool was_on = false;
     float P[4][3];
@@ -1364,14 +1365,14 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_heapcheck_frame(rdram);
     dissidia_ttprof_mark();
     {   // test aid PSPRECOMP_TEST_FRAME_FPS=<fps>: in a running battle this copy waits at each frame end so it draws at most that many frames a second (a slow machine)
-        static const double cap = [] { const char* e = std::getenv("PSPRECOMP_TEST_FRAME_FPS"); return e && e[0] ? std::atof(e) : 0.0; }();
+        static const double cap = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FRAME_FPS"); return e && e[0] ? std::atof(e) : 0.0; }();
         static double last = 0;
         if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; while ((t = l30_now_ms()) < due) {} last = t; } else last = l30_now_ms();
     }
     {   // 20 Dec (user: a host under 30 fps): the lock-step holds every copy to the slowest machine, so the online game slows down as on the PSP. The SLOW icon
         // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused, from its 5th second (lock-step frame 150: the start's loads ran 25.9 in a 30 fps control run).
         // PSPRECOMP_NETSPEED_ICON_OLD=1: no icon (old).
-        static const bool off = std::getenv("PSPRECOMP_NETSPEED_ICON_OLD") != nullptr;
+        static const bool off = ENV_HOT("PSPRECOMP_NETSPEED_ICON_OLD") != nullptr;
         static int64_t t0 = 0; static uint32_t f0 = 0; static bool slow = false;
         const uint32_t f = dissidia_netplay_ls_frame();
         const bool online = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
@@ -1393,17 +1394,17 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const int cap = psp_adhoc_group_fps_cap();
         // With 30 Hz logic every player above 30 fps runs the fight's logic at 30 Hz, the frames between are only drawn: each keeps
         // their own rate. PSPRECOMP_NET_SAME_FPS=1 keeps the oldest rule (lowest setting for all).
-        static const bool same_fps = [] { const char* v = std::getenv("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
+        static const bool same_fps = [] { const char* v = ENV_HOT("PSPRECOMP_NET_SAME_FPS"); return v && v[0] && v[0] != '0'; }();
         // A player above 30 keeps their rate against a player at 30 too (10 Dec): plain 30 fps runs the gameplay passes only, which is exactly what a rollback's
         // re-simulation runs, and forced rollbacks at 120 fps leave the checked state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
         // Online 120 against 30 fps, with and without 100 ms of lag: 156 of 156 checks agreed. PSPRECOMP_NET_MIXED30=0: the old rule (a 30 fps player sets everyone to 30).
-        static const bool mixed30 = [] { const char* v = std::getenv("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
+        static const bool mixed30 = [] { const char* v = ENV_HOT("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
         // Not in the tag team's N-player lock-step (10 Dec): there team3 at 30 vs 120 fps split on the battle clock at the same frame in 3 of 4 desktop runs (0 of 2 with the
         // old rule); only the 1-on-1 link was measured. (13 Dec, user: tag battles keep every player's own rate too.) The split was a summon cut-in ending a frame early on
         // the fast copy (pause-time tasks on every displayed frame; fixed in task_run_hook, PSPRECOMP_L30_PAUSEDRAW_OLD), seen in 3v3 30 v 120 at the summon's frame.
         // PSPRECOMP_NET_MIXED30_TAG=0: tag battles keep the slowest player's rate again. Lock-step only (14 Dec, rollback QA: with tag rollback on, mixed rates split
         // mp_rb_ground_guess / mp_rb_crystal_stop / mp_rb_loadresim_l30), so with tag rollback configured tag battles keep the slowest rate; PSPRECOMP_NET_MIXED30_TAG=1 forces it.
-        static const char* mt_env = std::getenv("PSPRECOMP_NET_MIXED30_TAG");
+        static const char* mt_env = ENV_HOT("PSPRECOMP_NET_MIXED30_TAG");
         const bool mixed30_tag = mt_env ? mt_env[0] != '0' : !dissidia_ttnet_rollback_cfg();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
         const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
@@ -1424,7 +1425,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (rate < 30) rate = 30;
         // (user 27 Nov: Deck at 90 fps desynced from phones at 30 / 120 on lock-step frame 1) the cause was the fighters' first update taking this machine's own frame step
         // (online_prestep, fixed), so every rate plays as it is set. PSPRECOMP_NET_ODDFPS_ROUND=1: the old workaround, a rate whose rate/30 is not a power of two runs at the next exact one (90 -> 120).
-        { static const bool odd_round = std::getenv("PSPRECOMP_NET_ODDFPS_ROUND") != nullptr;
+        { static const bool odd_round = ENV_HOT("PSPRECOMP_NET_ODDFPS_ROUND") != nullptr;
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
@@ -1449,7 +1450,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             // Online: the frames before the 30 Hz logic engages (the fight's first lock-step frame) ran with the step of THIS machine's rate (90 fps: 171/256, 120 fps: 0.5, 30: 2),
             // which the fighters keep in their blocks (+0x168 / +0x1B0 ..): a Deck at 90 fps desynced from two phones at 120 on lock-step frame 1. Every machine uses the 30 Hz step there.
             // PSPRECOMP_NET_PRESTEP_OLD=1: the old per-machine step.
-            static const bool old_step = std::getenv("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
+            static const bool old_step = ENV_HOT("PSPRECOMP_NET_PRESTEP_OLD") != nullptr;
             if (!old_step) { g_ticks = 2.0f; g_logic_step = 2.0f; }
         }
         if (g_logic_step > 0.f) g_logic_tick++;
@@ -1467,7 +1468,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // Online tag battle (docs "Batch eighty-two"): the battle age counts frames from when the battle started running ON THIS MACHINE, which can be a frame or two
         // apart between machines; everything timed on it (mate call-in 50 frames after a KO, slot call-ins, countdowns) then lands on different lock-step frames.
         // With the lock-step running the age is the lock-step frame x 2 ticks (the lock-step runs 30 frames per second whatever the fps), the same on every machine. PSPRECOMP_TAGTEAM_LSAGE_OLD=1: old.
-        static const bool lsage_old = std::getenv("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
+        static const bool lsage_old = ENV_HOT("PSPRECOMP_TAGTEAM_LSAGE_OLD") != nullptr;
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
@@ -1493,7 +1494,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // During a burst only the normal HUD's own textures go to the sides (HP / assist bars, Bravery, portraits, ...); the burst's
         // prompts, gauges and dial stay centred. PSPRECOMP_WIDE_HUD_BURST=0: no sides at all during a burst (old), =all: everything
         // moves (to find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
-        static const int burst_mode = [] { const char* e = std::getenv("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
+        static const int burst_mode = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
@@ -1502,7 +1503,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     fighter_log_frame();
     task_dump_frame();
     {   // PSPRECOMP_L30_PRIMLOG=<n> (diagnostic): GE prims per frame for n frames once 30 Hz logic runs ("G" gameplay frame, "d" drawn-only)
-        static int left = [] { const char* e = std::getenv("PSPRECOMP_L30_PRIMLOG"); return e ? std::atoi(e) : 0; }();
+        static int left = [] { const char* e = ENV_HOT("PSPRECOMP_L30_PRIMLOG"); return e ? std::atoi(e) : 0; }();
         static int last = 0;
         if (left > 0 && l30_active() && g_battle_age > 600.f) {
             int prims = 0; ge_draw_get_stats(nullptr, &prims, nullptr, nullptr, nullptr);
@@ -1522,7 +1523,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // The game's random sequences (the rand() LCG word 0x09AF84D0 and the effect LCG 0x09AFB89C) are shared by gameplay and effects; a
         // drawn-only frame that drew from them would shift what gameplay draws next (HP damage, projectile spreads) away from 30 fps.
         // They are put back after every drawn-only frame. PSPRECOMP_L30_RNG=0 leaves them alone (A/B).
-        static const bool rng_keep = [] { const char* e = std::getenv("PSPRECOMP_L30_RNG"); return !(e && e[0] == '0'); }();
+        static const bool rng_keep = [] { const char* e = ENV_HOT("PSPRECOMP_L30_RNG"); return !(e && e[0] == '0'); }();
         static uint32_t rng_saved[2] = {}; static bool rng_have = false; static uint64_t rng_moved = 0, rng_frames = 0;
         constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};
         if (rng_keep && rng_have && !g_l30_logic_now) {   // the frame that just ended was drawn-only
@@ -1531,7 +1532,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             if (rng_frames % 3600 == 0) std::fprintf(stderr, "[FPS] 30 Hz logic: random sequence drawn from in %llu of %llu drawn-only frames (put back)\n",
                                                      (unsigned long long)rng_moved, (unsigned long long)rng_frames);
         }
-        static const bool timing = std::getenv("PSPRECOMP_L30_TIMING") != nullptr;   // diagnostic: frame time by position in the 30 Hz frame
+        static const bool timing = ENV_HOT("PSPRECOMP_L30_TIMING") != nullptr;   // diagnostic: frame time by position in the 30 Hz frame
         if (timing) {
             using clk = std::chrono::steady_clock;
             static clk::time_point last{}; static double sum[8] = {}, mx[8] = {}; static uint64_t cnt[8] = {}, late[8] = {}, frames = 0;
@@ -1570,7 +1571,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (g_l30_logic_now && g_l30_prev_slow_tick) g_l30_slow_then_tick++;
                 g_l30_prev_slow_tick = g_l30_logic_now && d >= 30.0;
                 if (g_l30_logic_now) { g_l30_run++; g_l30_run_max = std::max(g_l30_run_max, g_l30_run); } else g_l30_run = 0;
-                static const double sp = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atof(e) : 100.0; }();
+                static const double sp = [] { const char* e = ENV_HOT("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atof(e) : 100.0; }();
                 if (sp > 0 && d >= sp) std::fprintf(stderr, "[L30T] %.1f ms %s frame, gameplay run %u, due lag %.1f ms, slipped %llu\n", d, g_l30_logic_now ? "GAMEPLAY" : "drawn-only", g_l30_run, t - g_l30_due_ms, (unsigned long long)g_l30_slipped);
             }
             if (g_l30_end_ms > 0 && t - g_l30_end_ms < 100.0) g_unl_frame_ms += (std::min(t - g_l30_end_ms, 33.0) - g_unl_frame_ms) * 0.05;
@@ -1591,7 +1592,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t seq = 0;
         GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now;
         ge_interp_set_frame(g_l30_list_tag);
-        static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
+        static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
         if (iptrace2 && g_battle_age > 600.f) std::fprintf(stderr, "[IPF] frame end tick %llu: list tag seq %u rec %d; next frame seq %u gen %u rec %d phase %.3f\n", (unsigned long long)g_tick,
                                                              g_l30_list_tag.seq, g_l30_list_tag.record ? 1 : 0, tag.seq, tag.gen, tag.record ? 1 : 0, tag.phase);
         g_l30_list_tag = tag;
@@ -1657,9 +1658,9 @@ bool g_ui_step = true;
 // stay on screen, the AP Chance prompt / HP bars misbehaved now and then. The HUD is still drawn every frame (by its draw tasks).
 // PSPRECOMP_L30_UI=every runs it on every frame (with scaled steps) for A/B.
 FuncPtr g_orig_ui_update = nullptr;
-bool l30_ui_every() { static const bool e = [] { const char* v = std::getenv("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
+bool l30_ui_every() { static const bool e = [] { const char* v = ENV_HOT("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
 void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
-    { static int n = 0; if (n < 3 && std::getenv("PSPRECOMP_ROLLBACK_ATTR")) { const uint32_t t = ::dissidia_rb_cur_task(); if (t) { n++; std::fprintf(stderr, "[ATTR] UI update FUN_088CF550 runs inside root task %08X\n", t); } } }
+    { static int n = 0; if (n < 3 && ENV_HOT("PSPRECOMP_ROLLBACK_ATTR")) { const uint32_t t = ::dissidia_rb_cur_task(); if (t) { n++; std::fprintf(stderr, "[ATTR] UI update FUN_088CF550 runs inside root task %08X\n", t); } } }
     if (l30_active() && !g_l30_logic_now && !l30_ui_every() && !dissidia_rb_resim_active()) return;   // (a rollback's re-simulated frames are gameplay frames: the UI steps once per frame there too)
     g_orig_ui_update(rdram, ctx);
 }
@@ -1782,12 +1783,12 @@ bool ai_off_blocks(uint32_t pad) {
     return a && a != test_player();
 }
 void pad_set_state_hook(uint8_t* rdram, recomp_context* ctx) {
-    { static const bool lg = std::getenv("PSPRECOMP_TTLOCK_PADLOG") != nullptr; if (lg) std::fprintf(stderr, "[PADSET] state pad %08X (actor %08X) a1 %08X a2 %08X\n", static_cast<uint32_t>(ctx->r[4]), actor_of_pad(static_cast<uint32_t>(ctx->r[4])), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6])); }
+    { static const bool lg = ENV_HOT("PSPRECOMP_TTLOCK_PADLOG") != nullptr; if (lg) std::fprintf(stderr, "[PADSET] state pad %08X (actor %08X) a1 %08X a2 %08X\n", static_cast<uint32_t>(ctx->r[4]), actor_of_pad(static_cast<uint32_t>(ctx->r[4])), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6])); }
     if (ai_off_blocks(static_cast<uint32_t>(ctx->r[4]))) { ctx->r[2] = 0; return; }
     g_orig_pad_set_state(rdram, ctx);
 }
 void pad_set_pending_hook(uint8_t* rdram, recomp_context* ctx) {
-    { static const bool lg = std::getenv("PSPRECOMP_TTLOCK_PADLOG") != nullptr; if (lg) std::fprintf(stderr, "[PADSET] pending pad %08X (actor %08X) a1 %08X a2 %08X\n", static_cast<uint32_t>(ctx->r[4]), actor_of_pad(static_cast<uint32_t>(ctx->r[4])), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6])); }
+    { static const bool lg = ENV_HOT("PSPRECOMP_TTLOCK_PADLOG") != nullptr; if (lg) std::fprintf(stderr, "[PADSET] pending pad %08X (actor %08X) a1 %08X a2 %08X\n", static_cast<uint32_t>(ctx->r[4]), actor_of_pad(static_cast<uint32_t>(ctx->r[4])), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6])); }
     if (ai_off_blocks(static_cast<uint32_t>(ctx->r[4]))) { ctx->r[2] = 0; return; }
     g_orig_pad_set_pending(rdram, ctx);
 }
@@ -1795,14 +1796,14 @@ void pad_set_pending_hook(uint8_t* rdram, recomp_context* ctx) {
 void pressed_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), bit = static_cast<uint32_t>(ctx->r[5]);
     g_orig_pressed(rdram, ctx);
-    {   static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr; static uint32_t seen[64]; static int ns = 0;
+    {   static const bool lg = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr; static uint32_t seen[64]; static int ns = 0;
         if (lg && overlay_id() == 1 && ok(r32(0x08A405E0u))) {
             const uint32_t ph = r32(r32(0x08A405E0u) + 632u); const uint32_t key = ph * 64u + (bit & 63u) + (g_exb_in ? 4096u : 0u);
             bool k = false; for (int i = 0; i < ns; i++) if (seen[i] == key) k = true;
             if (!k && ph && ns < 64) { seen[ns++] = key; std::fprintf(stderr, "[EXBT] pressed(08AB399C) obj=%08X bit=%u phase=%u in=%d gt=%.0f\n", obj, bit, ph, g_exb_in ? 1 : 0, g_gt_ms); } } }
     if (g_exb_log_on && (ctx->r[2] & 1) && overlay_id() == 1 && ok(r32(0x08A405E0u)) && r32(r32(0x08A405E0u) + 632u) != 0)
         std::fprintf(stderr, "[EXBG] bt=%.0f pad-edge pad=%08X(ctrl %08X) bit=%u owner=%08X in=%d\n", g_play_ms - g_exb_t0, obj, obj - 0x53Cu, bit, actor_of_pad(obj), g_exb_in ? 1 : 0);
-    {   static const bool lg3 = [] { const char* v = std::getenv("PSPRECOMP_EXB_LOG"); return v && v[0] == '3'; }();   // =3: every pad bit test (08AB399C) during a burst, counted by (pad, bit): calls / true
+    {   static const bool lg3 = [] { const char* v = ENV_HOT("PSPRECOMP_EXB_LOG"); return v && v[0] == '3'; }();   // =3: every pad bit test (08AB399C) during a burst, counted by (pad, bit): calls / true
         if (lg3 && overlay_id() == 1) {
             static struct { uint32_t obj, bit; unsigned calls, tr, in; } tab[64]; static int nt = 0; static double lastp = 0;
             int k = 0; while (k < nt && !(tab[k].obj == obj && tab[k].bit == bit)) k++;
@@ -1852,7 +1853,7 @@ void fighter_dump_frame() {
     if (!ranged) {   // PSPRECOMP_FIGHTER_DUMP_RANGE=<lo>-<hi> (hex actor offsets, below 0x700): dump only that range instead
         ranged = true;
         unsigned lo = 0, hi = 0;
-        const char* e = std::getenv("PSPRECOMP_FIGHTER_DUMP_RANGE");
+        const char* e = ENV_HOT("PSPRECOMP_FIGHTER_DUMP_RANGE");
         if (e && std::sscanf(e, "%x-%x", &lo, &hi) == 2 && lo < hi && hi <= 0x1400) { ranges[0][0] = lo; ranges[0][1] = hi; for (int k = 1; k < 5; k++) ranges[k][0] = ranges[k][1] = 0; }
     }
     for (int i = 0; i < 4 && g_fighter_dump_left > 0; i++) {
@@ -1888,7 +1889,7 @@ uint32_t assist_gauge_addr(int side) {   // guest address of a side's assist gau
     return gp && ok(gp) ? gp + 0x18u : 0;
 }
 void assist_gauge_log() {
-    static const char* e = std::getenv("PSPRECOMP_ASSIST_GAUGE");
+    static const char* e = ENV_HOT("PSPRECOMP_ASSIST_GAUGE");
     if (!e || !e[0] || e[0] == '0') return;
     static float last[2] = {-1, -1};
     static int armed = 0;
@@ -1944,7 +1945,7 @@ void fighter_log_frame() {
                      rdf(a + 0xE8u));
         // PSPRECOMP_FIGHTER_LOG_HASH=1: FNV-1a over the fighter's whole actor struct (0xC00 bytes: position, HP, motion state, every float, bit
         // for bit) per update, for bit-identity checks between builds (x86-64 baseline vs v3, issue #159).
-        static const bool hash_on = [] { const char* e = std::getenv("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
+        static const bool hash_on = [] { const char* e = ENV_HOT("PSPRECOMP_FIGHTER_LOG_HASH"); return e && e[0] == '1'; }();
         if (hash_on) {
             uint64_t h = 1469598103934665603ull;
             for (uint32_t o = 0; o < 0xC00u; o += 4) { const uint32_t w = r32(a + o); if (w >= 0x04000000u && w < 0x0C000000u) continue; /* guest pointer: differs per run */ h ^= w; h *= 1099511628211ull; }
@@ -1967,7 +1968,7 @@ float g_face_dt = 0.f;        // the last actor step actor_dt_hook returned (the
 bool g_face_dt_set = false;
 struct FaceAcc { uint32_t obj; float frac; uint64_t seen; double win_ms; int ticks, changes; uint32_t cells[8]; };
 FaceAcc g_face_acc[32];
-bool g_face_log = std::getenv("PSPRECOMP_FACE_LOG") != nullptr;
+bool g_face_log = ENV_HOT("PSPRECOMP_FACE_LOG") != nullptr;
 bool g_face_fix = true;   // PSPRECOMP_FACE_STEP=0: pass the game's tick count through (A/B); the log still runs
 
 // PSPRECOMP_FACE_LOG: per model and 5 s of play time, the ticks stepped and how many times a group's cell changed (blinks, mouth shapes).
@@ -2021,7 +2022,7 @@ CoreSeen g_cores[8];   // kind-6 objects (EX cores) and the gameplay frame (core
 // 19 Dec (user: "at 150 fps or higher some lights flicker, e.g. the EX core"): a core updates on gameplay frames only, and 30 Hz logic at 150 fps
 // has 5 frame ends between two, so "updated within 4 frame ends" dropped its pickup light (psp_screenfx.cpp) on one frame in 5 (120 fps: 4, just fit).
 // Counted in gameplay frames now. PSPRECOMP_EXCORE_LIGHT_OLD=1: frame ends (old).
-uint64_t core_clock() { static const bool old = std::getenv("PSPRECOMP_EXCORE_LIGHT_OLD") != nullptr; return old ? g_tick : g_logic_tick; }
+uint64_t core_clock() { static const bool old = ENV_HOT("PSPRECOMP_EXCORE_LIGHT_OLD") != nullptr; return old ? g_tick : g_logic_tick; }
 struct ActorSeen { uint32_t actor; float res; int own; };
 ActorSeen g_actor_seen[24];
 
@@ -2067,7 +2068,7 @@ void task_note(const char* what, recomp_context* ctx) {
 // PSPRECOMP_TASK_DUMP=<battle ticks> (diagnostic): once the battle has run that long, list the root task list (sys = *(0x089D69A8): list
 // *(sys+8192) -> head +4 first task, filter mask sys+8196 / value sys+8200; task: +0 function, +40 flags, +44 priority, +52 next).
 void task_dump_frame() {
-    static const char* e = std::getenv("PSPRECOMP_TASK_DUMP");
+    static const char* e = ENV_HOT("PSPRECOMP_TASK_DUMP");
     static int dumps = 0;
     if (!e || dumps >= 8 || overlay_id() != 1 || g_tick % static_cast<uint64_t>(std::max(1, std::atoi(e))) != 0) return;   // every <n> frames in the battle overlay
     dumps++;
@@ -2107,7 +2108,7 @@ FuncPtr g_orig_net_task = nullptr;
 void dissidia_comm_note_pad();   // comm_battle.cpp: presses between two logic frames reach the next pad sent
 namespace {
 void net_task_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const bool every = std::getenv("PSPRECOMP_L30_NET_EVERY_FRAME") != nullptr;
+    static const bool every = ENV_HOT("PSPRECOMP_L30_NET_EVERY_FRAME") != nullptr;
     if (!every && l30_active() && !g_l30_logic_now) { dissidia_comm_note_pad(); return; }
     g_orig_net_task(rdram, ctx);
 }
@@ -2122,7 +2123,7 @@ bool g_hold_flow = false; float g_hold_dt = 0.f;
 const std::vector<uint32_t>& l30_skip_list() {
     static const std::vector<uint32_t> v = [] { std::vector<uint32_t> v{0x088892C8u, 0x088CD704u, 0x088CCB18u, 0x088DE5ACu, 0x088D7028u, 0x088CE5F4u,
                                                                          0x08ADFA74u, 0x08A229C8u, 0x08A22A18u, 0x08B01BC4u, 0x08B1DAB0u};
-        if (const char* e = std::getenv("PSPRECOMP_L30_SKIP")) { v.clear();
+        if (const char* e = ENV_HOT("PSPRECOMP_L30_SKIP")) { v.clear();
         for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } } return v; }();
     return v;
 }
@@ -2145,17 +2146,17 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {   // (before the 30 Hz / hold filters below: those act on the game's value)
         // Test aid PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=<lock-step frame> (19 Dec, check mp_rb_scenewait): in the LIVE pass of that frame the scene list runs with the loading
         // loop's wait value 0x10 / 0x10, as the loop leaves it for a frame delivered right after it (a live value: never in a re-simulated pass). Give it to every copy.
-        { static const long sw = std::getenv("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT") ? std::atol(std::getenv("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT")) : -1;
+        { static const long sw = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT") ? std::atol(ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SCENEWAIT")) : -1;
           if (sw >= 0 && !dissidia_rb_resim_active() && dissidia_netplay_ls_frame() == static_cast<uint32_t>(sw) && ctx->r[5] == 1 && ctx->r[6] == 1) {
               static int nl = 0; if (nl++ < 4) std::fprintf(stderr, "[ROLLBACK] test: the scene list runs with the loading loop's wait value at frame %ld\n", sw);
               ctx->r[5] = 0x10; ctx->r[6] = 0x10; } }
         uint32_t m = static_cast<uint32_t>(ctx->r[5]), v = static_cast<uint32_t>(ctx->r[6]);
         if (dissidia_rb_scene_filter(&m, &v)) { ctx->r[5] = static_cast<int32_t>(m); ctx->r[6] = static_cast<int32_t>(v); }
     }
-    static const bool hrl = std::getenv("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
+    static const bool hrl = ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG") != nullptr;
     static bool hrl_fought = false;   // (only holds after the fighters have stepped: not the intro)
     if (hrl && overlay_id() == 1) { if (battle_running()) hrl_fought = true; else if (hrl_fought && l30_active()) hold_runlog(ctx); }
-    if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !std::getenv("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+    if (g_hold_flow && ctx->r[5] == 1 && ctx->r[6] == 1 && (!l30_active() || g_l30_logic_now || (dissidia_rb_resim_active() && !ENV_HOT("PSPRECOMP_L30_RESIM_DRAWN_OLD"))) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         std::vector<std::pair<uint32_t, uint32_t>> saved;
         uint32_t t = r32(static_cast<uint32_t>(ctx->r[4]) + 4u);
         for (int i = 0; i < 200 && ok(t); i++, t = r32(t + 52u)) { const uint32_t f = r32(t); if ((f >= 0x08841000u && f < 0x08842000u) || f == 0x08B3C41Cu || f == 0x08B3C43Cu) { saved.push_back({t, r32(t + 40u)}); w32(t + 40u, r32(t + 40u) | 4u); } }
@@ -2171,19 +2172,19 @@ void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
     // gameplay tasks (flags FFFFFFFF) ran once per displayed frame instead of once per 30 Hz frame, so the cut-in's counters ran ahead and its end came a frame sooner than at 30 fps.
     // A drawn-only frame of a paused battle now runs the tasks that run while paused AND are drawn-safe ((6, 6)), minus the same skip list, as (4, 4) does for a running battle.
     // PSPRECOMP_L30_PAUSEDRAW_OLD=1: as before.
-    static const bool pausedraw_old = std::getenv("PSPRECOMP_L30_PAUSEDRAW_OLD") != nullptr;
+    static const bool pausedraw_old = ENV_HOT("PSPRECOMP_L30_PAUSEDRAW_OLD") != nullptr;
     const bool paused_filter = !pausedraw_old && ctx->r[5] == 2 && ctx->r[6] == 2;
     // (13 Dec, RP6 vs Pixel FFA F9: the Pixel (30 Hz logic at 240 fps) took a rollback in a loading pass on a drawn-only displayed frame; g_l30_logic_now holds for
     // the whole frame, so all 8 re-simulated passes ran the battle as drawn-only (4, 4): nothing stepped ("RESIM STEPPED NOTHING"), the copy stayed 8 clock steps behind
     // and 40+ resyncs followed (the lag). A re-simulated pass is a gameplay frame, as at the global step / slow-motion / UI gates. PSPRECOMP_L30_RESIM_DRAWN_OLD=1: as before.)
-    static const bool resim_drawn_old = std::getenv("PSPRECOMP_L30_RESIM_DRAWN_OLD") != nullptr;
+    static const bool resim_drawn_old = ENV_HOT("PSPRECOMP_L30_RESIM_DRAWN_OLD") != nullptr;
     if (l30_active() && !g_l30_logic_now && (resim_drawn_old || !dissidia_rb_resim_active()) && ((ctx->r[5] == 1 && ctx->r[6] == 1) || paused_filter) && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
         if (paused_filter) { static int nl = 0; if (nl++ < 3) std::fprintf(stderr, "[L30] drawn-only frame of a paused battle (a cut-in): pause-time tasks run on 30 Hz frames only\n"); }
         ctx->r[5] = paused_filter ? 6 : 4; ctx->r[6] = paused_filter ? 6 : 4;   // a drawn-only frame: the battle runs as if paused
-        static const bool none = std::getenv("PSPRECOMP_L30_NONE") != nullptr;   // experiment: no battle task at all on drawn-only frames
+        static const bool none = ENV_HOT("PSPRECOMP_L30_NONE") != nullptr;   // experiment: no battle task at all on drawn-only frames
         if (none) return;
         // PSPRECOMP_L30_KEEP=<fn>,<fn>... (experiment): on drawn-only frames ONLY these tasks run (every other one's filter flags cleared for this pass)
-        static std::vector<uint32_t> keep = [] { std::vector<uint32_t> v; if (const char* e = std::getenv("PSPRECOMP_L30_KEEP"))
+        static std::vector<uint32_t> keep = [] { std::vector<uint32_t> v; if (const char* e = ENV_HOT("PSPRECOMP_L30_KEEP"))
             for (const char* q = e; *q;) { v.push_back(static_cast<uint32_t>(std::strtoul(q, nullptr, 16))); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; } return v; }();
         if (!keep.empty()) {
             std::vector<std::pair<uint32_t, uint32_t>> saved;
@@ -2246,7 +2247,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
             if (slot < 0) for (int i = 0; i < 4 && slot < 0; i++) if (!g_fighters[i] || g_tick - g_fighter_seen[i] > 120) slot = i;   // free or stale
             if (slot >= 0 && g_fighters[slot] != actor) g_ai_armed = false;   // a new fighter: a new fight (its intro waits for the brains)
             static int st_at = -1, st_len = 0; static double st_t0 = 0;   // test aid PSPRECOMP_TEST_STALL=<at s>:<len s> after the first fighter step: pretend the fighters are not stepped (a summon cut-in)
-            if (st_at < 0) { st_at = -2; if (const char* e = std::getenv("PSPRECOMP_TEST_STALL")) { std::sscanf(e, "%d:%d", &st_at, &st_len); st_t0 = l30_now_ms(); } }
+            if (st_at < 0) { st_at = -2; if (const char* e = ENV_HOT("PSPRECOMP_TEST_STALL")) { std::sscanf(e, "%d:%d", &st_at, &st_len); st_t0 = l30_now_ms(); } }
             const double st_el = (l30_now_ms() - st_t0) / 1000.0;
             const bool stalled = st_at >= 0 && st_el >= st_at && st_el < st_at + st_len;
             if (slot >= 0) { g_fighters[slot] = actor; if (!stalled) g_fighter_seen[slot] = g_tick; }
@@ -2267,10 +2268,10 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const float before = ctx->f[0];
     struct NoteDt { recomp_context* c; ~NoteDt() { g_face_dt = c->f[0]; g_face_dt_set = true; } } note_dt{ctx};   // for face_step_hook
-    if (std::getenv("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
+    if (ENV_HOT("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
     if (psp_debug_cam_frozen() && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
     if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
-    if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !std::getenv("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
+    if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // 2 Dec (battle-flow): everything but the banter pauses: assists, projectiles, summons, cores ... (other kinds than fighters) that existed before the pause started stand still too and
         // resume exactly (dt 0 changes no state). Objects born during the pause (the entrance's own) keep running. A clock per actor address: first update seen / last update seen (kept every frame).
         auto& seen = g_pauseall_seen; const float now = dissidia_tagteam_age();   // (rollback: saved with the pause, dissidia_pause_host_save)
@@ -2342,7 +2343,7 @@ void exb_pressed_common(FuncPtr orig, bool* sticky, uint32_t addr, uint8_t* rdra
         return;
     }
     const uint32_t actor = static_cast<uint32_t>(ctx->r[4]);
-    {   static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr; static uint32_t seen[32]; static int ns = 0;
+    {   static const bool lg = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr; static uint32_t seen[32]; static int ns = 0;
         const uint32_t key = (ok(r32(0x08A405E0u)) ? r32(r32(0x08A405E0u) + 632u) : 99u) * 4u + (g_exb_in ? 1u : 0u);
         bool k = false; for (int i = 0; i < ns; i++) if (seen[i] == key) k = true;
         if (lg && !k && ns < 32) { seen[ns++] = key; std::fprintf(stderr, "[EXBT] test %08X ra=%08X gt=%.0f phase=%u in=%d\n", addr, static_cast<uint32_t>(ctx->r[31]), g_gt_ms, ok(r32(0x08A405E0u)) ? r32(r32(0x08A405E0u) + 632u) : 99u, g_exb_in ? 1 : 0); } }
@@ -2445,11 +2446,11 @@ void vt_summary() {
 }
 
 void exb_log(const char* what, uint32_t ctl, bool ran) {
-    {   static const bool d = [] { const char* v = std::getenv("PSPRECOMP_EXB_LOG"); return v && v[0] == '4'; }();   // =4: dump the controller's words every 0.3 s
+    {   static const bool d = [] { const char* v = ENV_HOT("PSPRECOMP_EXB_LOG"); return v && v[0] == '4'; }();   // =4: dump the controller's words every 0.3 s
         static double last = 0;
         if (d && ok(ctl) && g_play_ms - last > 60) { last = g_play_ms; std::fprintf(stderr, "[EXBW] t=%.0f", g_play_ms); for (uint32_t o = 0; o < 0x300; o += 4) std::fprintf(stderr, " %X", r32(ctl + o)); std::fprintf(stderr, "\n");
             for (int w = 0; w < 2; w++) { const uint32_t a = r32(ctl + 620u + 4u * w), c = ok(a) ? r32(a + 0x5C4u) : 0u; if (ok(c)) std::fprintf(stderr, "[EXBW] actor%d %08X pad %08X: %08X %08X %08X %08X %08X %08X\n", w, a, c + 0x53Cu, r32(c + 0x53Cu), r32(c + 0x540u), r32(c + 0x544u), r32(c + 0x548u), r32(c + 0x54Cu), r32(c + 0x550u)); } } }
-    static const char* lv = std::getenv("PSPRECOMP_EXB_LOG");
+    static const char* lv = ENV_HOT("PSPRECOMP_EXB_LOG");
     if (!lv || !ok(ctl)) return;
     const bool verbose = lv[0] == '2';   // =2: also the held (skipped) updates, with the full [EXB] line
     const uint32_t ph = r32(ctl + 632u);
@@ -2497,7 +2498,7 @@ void exb_prompt_hook(uint8_t* rdram, recomp_context* ctx) {
         if (f) f(rdram, ctx);
         return;
     }
-    static const bool on = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr;
     const uint32_t self = static_cast<uint32_t>(ctx->r[4]);
     g_orig_exb_prompt(rdram, ctx);
     if (!on || !ok(self)) return;
@@ -2538,8 +2539,8 @@ struct MotionSpan {
     static Seen s_seen[2];
     uint32_t actor[2] = {}; float own_prev[2] = {}, put[2] = {}, cur[2] = {}; bool patched[2] = {};
     explicit MotionSpan(uint32_t ctl) {
-        static const bool off = std::getenv("PSPRECOMP_EXB_SPAN_OLD") != nullptr;
-        static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+        static const bool off = ENV_HOT("PSPRECOMP_EXB_SPAN_OLD") != nullptr;
+        static const bool lg = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr;
         if (off || !ok(ctl)) return;
         const bool running = r32(ctl + 632u) != 0;
         for (int w = 0; w < 2; w++) {
@@ -2568,7 +2569,7 @@ MotionSpan::Seen MotionSpan::s_seen[2];
 
 // PSPRECOMP_EXB_LOG: Kain's mini-game (FUN_08A47CA8) state after each controller run: stage, old / new button, the icon sprite's animation
 void exb_mg_log(uint32_t ctl) {
-    static const bool lg = std::getenv("PSPRECOMP_EXB_LOG") != nullptr;
+    static const bool lg = ENV_HOT("PSPRECOMP_EXB_LOG") != nullptr;
     if (!lg || !ok(ctl) || r32(ctl + 632u) == 0) return;
     const uint32_t burster = r32(ctl + 620u), mg = r32(ctl + 0x214u), sc = ok(mg) ? r32(mg + 0x14u) : 0u;
     if (!ok(burster) || !ok(sc)) return;
@@ -2589,7 +2590,7 @@ void exb_ui_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     static float acc = 1.f;
-    if (std::getenv("PSPRECOMP_TTCAM_EXUILOG")) {   // debug: the quicktime object (r4): +0 actor, +4, +8 state, +C, +10, +14, and the caller, once per 30 calls or on a change
+    if (ENV_HOT("PSPRECOMP_TTCAM_EXUILOG")) {   // debug: the quicktime object (r4): +0 actor, +4, +8 state, +C, +10, +14, and the caller, once per 30 calls or on a change
         static uint32_t n = 0, lo = 0, l8 = ~0u; const uint32_t o = static_cast<uint32_t>(ctx->r[4]);
         if (ok(o) && (n++ % 30 == 0 || o != lo || r32(o + 8u) != l8)) { lo = o; l8 = r32(o + 8u);
             std::fprintf(stderr, "[EXUI] gt=%.0f obj %08X +0 %08X +4 %08X +8 %08X +C %08X +10 %08X +14 %08X +18 %08X +1C %08X ra %08X calls %u\n", g_gt_ms, o, r32(o), r32(o + 4u), r32(o + 8u), r32(o + 12u), r32(o + 16u), r32(o + 20u), r32(o + 24u), r32(o + 28u), static_cast<uint32_t>(ctx->r[31]), n); }
@@ -2634,7 +2635,7 @@ void exb_ctrl_hook(uint8_t* rdram, recomp_context* ctx) {
 constexpr uint32_t GAUGE_ADD = 0x08AEC1ECu;
 FuncPtr g_orig_gauge_add = nullptr;
 void gauge_add_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const char* e = std::getenv("PSPRECOMP_ASSIST_GAUGE");
+    static const char* e = ENV_HOT("PSPRECOMP_ASSIST_GAUGE");
     if (e && e[0] && e[0] != '0') {
         static int left = 20000;
         if (left > 0) { left--; std::fprintf(stderr, "[GAUGE_ADD] gt=%.0f amount=%.3f ra=%08X this=%08X step=%.3f\n", g_gt_ms, ctx->f[12], (unsigned)ctx->r[31], (unsigned)ctx->r[4], rdf(FRAME_STEP)); }
@@ -2653,7 +2654,7 @@ uint32_t gauge_of_this(uint32_t self) {
     return gp && ok(gp) ? gp + 0x18u : 0;
 }
 void gauge_drain_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const char* e = std::getenv("PSPRECOMP_ASSIST_GAUGE");
+    static const char* e = ENV_HOT("PSPRECOMP_ASSIST_GAUGE");
     const bool log = e && e[0] && e[0] != '0';
     const uint32_t self = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t ga = log ? gauge_of_this(self) : 0;
@@ -2672,7 +2673,7 @@ FuncPtr g_orig_gauge_hud = nullptr;
 void gauge_hud_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
     g_orig_gauge_hud(rdram, ctx);
-    static const char* e = std::getenv("PSPRECOMP_ASSIST_GAUGE");
+    static const char* e = ENV_HOT("PSPRECOMP_ASSIST_GAUGE");
     if (e && e[0] && e[0] != '0' && side < 2) {
         static float last[2] = {-1, -1};
         static int left = 20000;
@@ -2689,7 +2690,7 @@ void gauge_hud_hook(uint8_t* rdram, recomp_context* ctx) {
 constexpr uint32_t GAUGE_TICK = 0x08AEC000u;
 FuncPtr g_orig_gauge_tick = nullptr;
 void gauge_tick_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const char* e = std::getenv("PSPRECOMP_ASSIST_GAUGE");
+    static const char* e = ENV_HOT("PSPRECOMP_ASSIST_GAUGE");
     const bool log = e && e[0] && e[0] != '0';
     const uint32_t self = static_cast<uint32_t>(ctx->r[4]);
     const uint32_t ga = log ? gauge_of_this(self) : 0;
@@ -2741,7 +2742,7 @@ void gauge_sm_hook(uint8_t* rdram, recomp_context* ctx) {
 constexpr uint32_t FXEMIT_FN = 0x08AC8318u;
 FuncPtr g_orig_fxemit = nullptr;
 void fxemit_hook(uint8_t* rdram, recomp_context* ctx) {
-    static const bool off = std::getenv("PSPRECOMP_FXEMIT_RNG_OFF") != nullptr;
+    static const bool off = ENV_HOT("PSPRECOMP_FXEMIT_RNG_OFF") != nullptr;
     const uint32_t f = off ? 0u : dissidia_netplay_ls_frame();
     if (!f || overlay_id() != 1) { g_orig_fxemit(rdram, ctx); return; }
     constexpr uint32_t EFF = 0x09AFB89Cu, SIM = 0x09AF84D0u;
@@ -2763,18 +2764,18 @@ constexpr uint32_t FLOORQ_FN = 0x088976E4u, GROUNDSTEP_LO = 0x0883B470u, GROUNDS
 FuncPtr g_orig_floorq = nullptr;
 void floorq_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), out = static_cast<uint32_t>(ctx->r[5]);
-    static const bool old = std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") != nullptr;
-    static const uint32_t junk = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // test: these stack leftovers (one copy, --env-a)
+    static const bool old = ENV_HOT("PSPRECOMP_FLOORQ_CLEAR_OLD") != nullptr;
+    static const uint32_t junk = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FLOORQ_JUNK"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 16)) : 0u; }();   // test: these stack leftovers (one copy, --env-a)
     if (ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI && psp_guest_user_ok(out, 0x30u)) {
         if (junk) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, junk);
         if (!old) for (uint32_t i = 0; i < 0x30u; i += 4) w32(out + i, 0u);
         // test: every ground-step query of lock-step frames N..N+3 misses (no floor; `out` untouched, f0 = -FLT_MAX like a real miss), the same on every copy
-        static const uint32_t miss_at = [] { const char* e = std::getenv("PSPRECOMP_TEST_FLOORQ_MISS"); return e ? static_cast<uint32_t>(std::atoi(e)) : 0u; }();
+        static const uint32_t miss_at = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FLOORQ_MISS"); return e ? static_cast<uint32_t>(std::atoi(e)) : 0u; }();
         const uint32_t lf = miss_at ? dissidia_netplay_ls_frame() : 0u;
         if (miss_at && lf >= miss_at && lf < miss_at + 4u) { ctx->f[0] = -3.40282347e+38f; return; }
     }
     g_orig_floorq(rdram, ctx);
-    static const bool lg = std::getenv("PSPRECOMP_FLOORQ_LOG") != nullptr;   // diagnostic: ground-step queries and misses (no floor: f0 far below), every 600 calls
+    static const bool lg = ENV_HOT("PSPRECOMP_FLOORQ_LOG") != nullptr;   // diagnostic: ground-step queries and misses (no floor: f0 far below), every 600 calls
     if (lg && ra >= GROUNDSTEP_LO && ra < GROUNDSTEP_HI) { static uint32_t n = 0, miss = 0; n++; if (ctx->f[0] < -50.f) miss++;
         if (ctx->f[0] < -50.f || n % 600 == 0) std::fprintf(stderr, "[FLOORQ] ra %08X out %08X f0 %g: %u call(s), %u miss(es); out+8 %08X out+2C %08X\n", ra, out, static_cast<double>(ctx->f[0]), n, miss, r32(out + 8u), r32(out + 0x2Cu)); }
 }
@@ -2947,9 +2948,9 @@ void fx_log_window() {
 }
 
 void fx_install() {
-    const char* e = std::getenv("PSPRECOMP_FX60");
+    const char* e = ENV_HOT("PSPRECOMP_FX60");
     g_fx60 = !(e && e[0] == '0');
-    if (const char* x = std::getenv("PSPRECOMP_EXB30"); x && x[0] == '0') g_exb30 = false;
+    if (const char* x = ENV_HOT("PSPRECOMP_EXB30"); x && x[0] == '0') g_exb30 = false;
     int n = 0;
     for (int i = 0; i < kFxHooks; i++) {
         g_fx_orig[i] = psp_dispatch_probe_lookup(k_fx_hooks[i].addr);
@@ -3027,12 +3028,12 @@ uint32_t dissidia_player_actor() {
     // 5 Dec (issue #187, "camera going crazy, not attached to player", online Group Battle): in a lock-step battle BOTH slot fighters have a human brain (+0x54 != 0) on every
     // machine, so the first one found below was the remote player's body on one machine, and the free camera's pivot / hold / lock state followed him. Online the local fighter is
     // the one this machine drives (a tag handover or extra), else the retail one: the slot bs+84 names (bs = *0x089D6A10, slot fighters bs+56 / bs+60). PSPRECOMP_CAM_PLAYER_OLD=1: old.
-    static const bool old = std::getenv("PSPRECOMP_CAM_PLAYER_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_CAM_PLAYER_OLD") != nullptr;
     if (!old && psp_adhoc_in_session()) {
         uint32_t a = dissidia_tagteam_local_fighter();
         if (!a) { const uint32_t bs = r32(0x089D6A10u); if (bs >= 0x08800000u && bs < 0x0A000000u && r32(bs + 72u) != 0) a = r32(bs + 56u + 4u * (r32(bs + 84u) & 1u)); }
         if (a && ok(a) && g_ram[psp_off((a + 0x542u))] == 0) {
-            static const bool plog = std::getenv("PSPRECOMP_CAM_PLAYERLOG") != nullptr; static uint32_t shown = 0; static int n = 0;
+            static const bool plog = ENV_HOT("PSPRECOMP_CAM_PLAYERLOG") != nullptr; static uint32_t shown = 0; static int n = 0;
             if (plog && a != shown && n++ < 60) {   // test aid: the local fighter vs what the old "first fighter with a human brain" would answer
                 uint32_t o = 0; for (int i = 0; i < 4 && !o; i++) { const uint32_t f = g_fighters[i]; if (!f || !ok(f) || g_tick - g_fighter_seen[i] > 120) continue; const uint32_t b = r32(f + 0x5C4u); if (ok(b) && r32(b + 0x54u) != 0) o = f; }
                 const uint32_t bs = r32(0x089D6A10u);
@@ -3098,14 +3099,14 @@ bool in_fight() {
 }
 bool l30_active() {
     static bool on = false;
-    static const bool from_clock = std::getenv("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
+    static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
     const bool want = g_logic30 && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
     // A summon cut-in (and the pause, KO cams) stops the fighters' updates for seconds: battle_running() goes false, which used to
     // turn 30 Hz logic off, g_rate went to 240 and the game ran at 0.5 ticks per frame (summon in slow motion on the Deck, ~25-40 %).
     // Hold the mode for up to 12 s (PSPRECOMP_L30_HOLD_MS) after the last frame with updating fighters, while the fight overlay stays up.
-    static const int64_t hold_ms = std::getenv("PSPRECOMP_L30_HOLD_MS") ? std::atoll(std::getenv("PSPRECOMP_L30_HOLD_MS")) : 12000;
+    static const int64_t hold_ms = ENV_HOT("PSPRECOMP_L30_HOLD_MS") ? std::atoll(ENV_HOT("PSPRECOMP_L30_HOLD_MS")) : 12000;
     static int64_t last_run_ms = 0;
     const int64_t now_ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const bool running = battle_running();
@@ -3143,7 +3144,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
         // of the window, the bottom strip (portraits, HP / Bravery bars, gauges: draws within rows 145-271; the portraits are sprites from row
         // 162, the visible part from about row 175) to its bottom edge (ge_draw_set_hud_zones).
         // PSPRECOMP_TALL_HUD=0 keeps the HUD with the centred picture.
-        const char* h = std::getenv("PSPRECOMP_TALL_HUD");
+        const char* h = ENV_HOT("PSPRECOMP_TALL_HUD");
         if (!(h && h[0] == '0')) {
             ge_draw_set_hud_zones(40, 127, 97);
             // the lock-on ring and the off-screen target pointer follow the opponent: they stay on the picture (texture addresses of the
@@ -3199,22 +3200,22 @@ void dissidia_framerate_install(uint8_t* rdram) {
             ge_draw_set_hud_restrict_ids(burst_ids, 10);
         }
         static const uint64_t follow_hash[] = {0xe5465917458e8746ull};
-        if (!std::getenv("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);
+        if (!ENV_HOT("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD")) ge_draw_set_hud_fixed_tex_hash(follow_hash, 1, rdram);
     }
-    const char* e = std::getenv("PSPRECOMP_FPS");
+    const char* e = ENV_HOT("PSPRECOMP_FPS");
     if (e && std::atoi(e) >= kUnlocked) g_target = kUnlocked;
     else if (e && std::atoi(e) >= 30) g_target = (std::min(std::atoi(e), 240) + 15) / 30 * 30;
-    if ((e = std::getenv("PSPRECOMP_UNLOCK")) && e[0] == '0') g_unlock_ok = false;
-    g_scope_all = (e = std::getenv("PSPRECOMP_FPS_SCOPE")) && std::strcmp(e, "all") == 0;
-    g_log = (e = std::getenv("PSPRECOMP_FPS_LOG")) && e[0] && e[0] != '0';
-    g_actor_log = (e = std::getenv("PSPRECOMP_ASSIST_LOG")) && e[0] && e[0] != '0';
-    g_fighter_log = (e = std::getenv("PSPRECOMP_FIGHTER_LOG")) && e[0] && e[0] != '0';
-    if ((e = std::getenv("PSPRECOMP_PRESS_LATCH")) && e[0]) { g_press_ms = float(std::atof(e)); if (g_press_ms == 1.0f) g_press_ms = 33.4f; }
+    if ((e = ENV_HOT("PSPRECOMP_UNLOCK")) && e[0] == '0') g_unlock_ok = false;
+    g_scope_all = (e = ENV_HOT("PSPRECOMP_FPS_SCOPE")) && std::strcmp(e, "all") == 0;
+    g_log = (e = ENV_HOT("PSPRECOMP_FPS_LOG")) && e[0] && e[0] != '0';
+    g_actor_log = (e = ENV_HOT("PSPRECOMP_ASSIST_LOG")) && e[0] && e[0] != '0';
+    g_fighter_log = (e = ENV_HOT("PSPRECOMP_FIGHTER_LOG")) && e[0] && e[0] != '0';
+    if ((e = ENV_HOT("PSPRECOMP_PRESS_LATCH")) && e[0]) { g_press_ms = float(std::atof(e)); if (g_press_ms == 1.0f) g_press_ms = 33.4f; }
     g_press_latch = g_press_ms > 0.5f;
-    if ((e = std::getenv("PSPRECOMP_ACTION_START_STEP")) && e[0] == '0') g_action_start_step = false;
+    if ((e = ENV_HOT("PSPRECOMP_ACTION_START_STEP")) && e[0] == '0') g_action_start_step = false;
     testdrive_install();
-    if (const char* id = std::getenv("PSPRECOMP_INPUT_DEBUG"); id && id[0] && id[0] != '0') { g_input_dbg = true; std::fprintf(stderr, "[FPS] input debug on (buttons on screen, [INPUT] log)\n"); }
-    g_fighter_dump = g_fighter_log && (e = std::getenv("PSPRECOMP_FIGHTER_DUMP")) && e[0] && e[0] != '0';
+    if (const char* id = ENV_HOT("PSPRECOMP_INPUT_DEBUG"); id && id[0] && id[0] != '0') { g_input_dbg = true; std::fprintf(stderr, "[FPS] input debug on (buttons on screen, [INPUT] log)\n"); }
+    g_fighter_dump = g_fighter_log && (e = ENV_HOT("PSPRECOMP_FIGHTER_DUMP")) && e[0] && e[0] != '0';
     g_orig_frame_end = psp_dispatch_probe_lookup(FRAME_END);
     g_orig_pad = psp_dispatch_probe_lookup(PAD_SET);
     g_orig_actor_dt = psp_dispatch_probe_lookup(ACTOR_DT);
@@ -3229,14 +3230,14 @@ void dissidia_framerate_install(uint8_t* rdram) {
     psp_dispatch_register(PAD_SET, pad_set_hook);
     psp_dispatch_register(ACTOR_DT, actor_dt_hook);
     psp_dispatch_register(CAM_DT, cam_dt_hook);
-    if (const char* fs = std::getenv("PSPRECOMP_FACE_STEP"); fs && fs[0] == '0') g_face_fix = false;
+    if (const char* fs = ENV_HOT("PSPRECOMP_FACE_STEP"); fs && fs[0] == '0') g_face_fix = false;
     if ((g_face_fix || g_face_log) && (g_orig_face_step = psp_dispatch_probe_lookup(FACE_STEP))) psp_dispatch_register(FACE_STEP, face_step_hook);
     if ((g_orig_exb_pressed = dissidia_ovl_battle_lookup(EXB_PRESSED))) psp_dispatch_register(EXB_PRESSED, exb_pressed_hook);
     if ((g_orig_exb_pressed2 = dissidia_ovl_battle_lookup(EXB_PRESSED2))) psp_dispatch_register(EXB_PRESSED2, exb_pressed2_hook);
     if ((g_orig_fxemit = dissidia_ovl_battle_lookup(FXEMIT_FN))) psp_dispatch_register(FXEMIT_FN, fxemit_hook);
-    if ((!std::getenv("PSPRECOMP_FLOORQ_CLEAR_OLD") || std::getenv("PSPRECOMP_TEST_FLOORQ_JUNK") || std::getenv("PSPRECOMP_FLOORQ_LOG") || std::getenv("PSPRECOMP_TEST_FLOORQ_MISS")) && (g_orig_floorq = psp_dispatch_probe_lookup(FLOORQ_FN))) psp_dispatch_register(FLOORQ_FN, floorq_hook);
+    if ((!ENV_HOT("PSPRECOMP_FLOORQ_CLEAR_OLD") || ENV_HOT("PSPRECOMP_TEST_FLOORQ_JUNK") || ENV_HOT("PSPRECOMP_FLOORQ_LOG") || ENV_HOT("PSPRECOMP_TEST_FLOORQ_MISS")) && (g_orig_floorq = psp_dispatch_probe_lookup(FLOORQ_FN))) psp_dispatch_register(FLOORQ_FN, floorq_hook);
     VtReg<kNV - 1>::go();   // sticky presses for every virtual-button test the gated burst code calls (+ counts with PSPRECOMP_EXB_LOG)
-    if (std::getenv("PSPRECOMP_EXB_LOG")) {
+    if (ENV_HOT("PSPRECOMP_EXB_LOG")) {
         if ((g_orig_probe_a = dissidia_ovl_battle_lookup(0x08A32EBCu))) psp_dispatch_register(0x08A32EBCu, probe_a);
         if ((g_orig_probe_b = dissidia_ovl_battle_lookup(0x08A3419Cu))) psp_dispatch_register(0x08A3419Cu, probe_b);
         if ((g_orig_probe_c = dissidia_ovl_battle_lookup(0x08A35B20u))) psp_dispatch_register(0x08A35B20u, probe_c);
@@ -3244,8 +3245,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
         if ((g_orig_probe_e = dissidia_ovl_battle_lookup(0x08A38F50u))) psp_dispatch_register(0x08A38F50u, probe_e);
         if ((g_orig_probe_f = dissidia_ovl_battle_lookup(0x08A37A00u))) psp_dispatch_register(0x08A37A00u, probe_f);
     }
-    if (std::getenv("PSPRECOMP_EXB_LOG") && (g_orig_exb_prompt = dissidia_ovl_battle_lookup(EXB_PROMPT))) psp_dispatch_register(EXB_PROMPT, exb_prompt_hook);
-    if (const char* x = std::getenv("PSPRECOMP_EXB_UI"); x && x[0] == '0') g_exb_ui = false;
+    if (ENV_HOT("PSPRECOMP_EXB_LOG") && (g_orig_exb_prompt = dissidia_ovl_battle_lookup(EXB_PROMPT))) psp_dispatch_register(EXB_PROMPT, exb_prompt_hook);
+    if (const char* x = ENV_HOT("PSPRECOMP_EXB_UI"); x && x[0] == '0') g_exb_ui = false;
     if ((g_orig_exb_ui = dissidia_ovl_battle_lookup(EXB_UI))) psp_dispatch_register(EXB_UI, exb_ui_hook);
     if ((g_orig_exb_ctrl = dissidia_ovl_battle_lookup(EXB_CTRL))) psp_dispatch_register(EXB_CTRL, exb_ctrl_hook);
     else std::fprintf(stderr, "[FPS] EX Burst controller hook NOT installed\n");
@@ -3253,15 +3254,15 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_orig_gauge_drain = dissidia_ovl_battle_lookup(GAUGE_DRAIN))) psp_dispatch_register(GAUGE_DRAIN, gauge_drain_hook);
     if ((g_orig_gauge_hud = dissidia_ovl_battle_lookup(GAUGE_HUD))) psp_dispatch_register(GAUGE_HUD, gauge_hud_hook);
     if ((g_orig_gauge_tick = dissidia_ovl_battle_lookup(GAUGE_TICK))) psp_dispatch_register(GAUGE_TICK, gauge_tick_hook);
-    if (const char* x = std::getenv("PSPRECOMP_GAUGE30"); x && x[0] == '0') g_gauge30 = false;
+    if (const char* x = ENV_HOT("PSPRECOMP_GAUGE30"); x && x[0] == '0') g_gauge30 = false;
     if ((g_orig_gauge_sm = dissidia_ovl_battle_lookup(GAUGE_SM))) psp_dispatch_register(GAUGE_SM, gauge_sm_hook);
     if (g_orig_pressed) psp_dispatch_register(PRESSED, pressed_hook);
-    if (const char* g = std::getenv("PSPRECOMP_JECHT_GRID"); g && g[0] == '0') g_jecht_grid = false;
+    if (const char* g = ENV_HOT("PSPRECOMP_JECHT_GRID"); g && g[0] == '0') g_jecht_grid = false;
     psp_ctrl_set_filter(jecht_grid_filter);
     // Button chord window: ordinary combat only. Not in menus, the battle pause menu, outside the fight (loading, results), or while an EX Burst runs in any
     // phase (the defender mashes Circle: a press held back, merged or lost in the window barely moves the EX defence bar; the attacker's prompts need every press).
     psp_ctrl_set_chord_gate([]() -> bool {
-        static const bool always = std::getenv("PSPRECOMP_CHORD_ALWAYS") != nullptr;   // test aid: the old gate (any time the battle overlay runs)
+        static const bool always = ENV_HOT("PSPRECOMP_CHORD_ALWAYS") != nullptr;   // test aid: the old gate (any time the battle overlay runs)
         if (always) return overlay_id() == 1;
         if (overlay_id() != 1 || !in_fight()) return false;
         const uint32_t mgr = r32(UI_MGR_PTR);
@@ -3274,20 +3275,20 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_orig_gate_37 = dissidia_ovl_battle_lookup(GATE_37))) psp_dispatch_register(GATE_37, gate_37_hook);
     if ((g_orig_gate_36 = dissidia_ovl_battle_lookup(GATE_36))) psp_dispatch_register(GATE_36, gate_36_hook);
     if ((g_orig_gate_3a = dissidia_ovl_battle_lookup(GATE_3A))) psp_dispatch_register(GATE_3A, gate_3a_hook);
-    if (const char* d = std::getenv("PSPRECOMP_DBG_COMBO"); d && d[0] && d[0] != '0') g_dbg_combo = true;   // start with the debug options on (tests)
-    if (const char* d = std::getenv("PSPRECOMP_DBG_NOAI"); d && d[0] && d[0] != '0') g_dbg_no_ai = true;
-    if (const char* na = std::getenv("PSPRECOMP_TEST_NO_AI"); na && na[0] && na[0] != '0') g_env_no_ai = true;
+    if (const char* d = ENV_HOT("PSPRECOMP_DBG_COMBO"); d && d[0] && d[0] != '0') g_dbg_combo = true;   // start with the debug options on (tests)
+    if (const char* d = ENV_HOT("PSPRECOMP_DBG_NOAI"); d && d[0] && d[0] != '0') g_dbg_no_ai = true;
+    if (const char* na = ENV_HOT("PSPRECOMP_TEST_NO_AI"); na && na[0] && na[0] != '0') g_env_no_ai = true;
     if ((g_orig_cpu_tick = dissidia_ovl_battle_lookup(CPU_TICK))) psp_dispatch_register(CPU_TICK, cpu_tick_noai_hook);
-    if (const char* l3 = std::getenv("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on (16 Nov: checked on the RP6 and the desktop)
-    if (const char* rl = std::getenv("PSPRECOMP_TASK_RUNLOG"))
+    if (const char* l3 = ENV_HOT("PSPRECOMP_LOGIC30"); l3 && l3[0] == '0') g_logic30 = false;   // default on (16 Nov: checked on the RP6 and the desktop)
+    if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
-    if ((g_logic30 || !g_runlog_ticks.empty() || std::getenv("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    if ((g_logic30 || !g_runlog_ticks.empty() || ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
     if (g_logic30 && (g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
-    if (std::getenv("PSPRECOMP_TASK_TRACE")) {
+    if (ENV_HOT("PSPRECOMP_TASK_TRACE")) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
         if ((g_orig_task_draw = psp_dispatch_probe_lookup(0x088881BCu))) psp_dispatch_register(0x088881BCu, task_draw_hook);
     }
-    if (std::getenv("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only
+    if (ENV_HOT("PSPRECOMP_TEST_PARITY") && (g_orig_take_hit = psp_dispatch_probe_lookup(0x0883A150u))) psp_dispatch_register(0x0883A150u, take_hit_hook);   // test only
     if (g_orig_cpu_tick) {
         psp_settings_add_debug_toggle({"Enemy AI", "Enemy AI (debug)\nOff: the CPU fighter never chooses an action; it stands and takes hits. Starts to apply about 7 s into a fight. This session only.",
                                        +[]() { return !g_dbg_no_ai; }, +[](bool on) { g_dbg_no_ai = !on; }, false, true});
@@ -3305,7 +3306,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     std::fprintf(stderr, "[FPS] press latch %s (pressed-test hook %s)\n", g_press_latch ? "on" : "off", g_orig_pressed ? "installed" : "NOT FOUND");
     if ((g_orig_rootmotion = psp_dispatch_probe_lookup(ROOT_MOTION))) psp_dispatch_register(ROOT_MOTION, root_motion_hook);
     else std::fprintf(stderr, "[FPS] root motion hook NOT installed (no function at %08X)\n", ROOT_MOTION);
-    if (const char* us = std::getenv("PSPRECOMP_UI_STEP"); us && us[0] == '0') g_ui_step = false;
+    if (const char* us = ENV_HOT("PSPRECOMP_UI_STEP"); us && us[0] == '0') g_ui_step = false;
     if ((g_orig_ui_param = psp_dispatch_probe_lookup(UI_PARAM_STEP))) psp_dispatch_register(UI_PARAM_STEP, ui_param_hook);
     else std::fprintf(stderr, "[FPS] UI step hook NOT installed (no function at %08X)\n", UI_PARAM_STEP);
     if ((g_orig_ui_update = psp_dispatch_probe_lookup(UI_UPDATE))) psp_dispatch_register(UI_UPDATE, ui_update_hook);
@@ -3315,7 +3316,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
         g_orig_global_step = slowmo_frame_hook;
     }
     else std::fprintf(stderr, "[FPS] slow-motion hook NOT installed (no function at %08X)\n", SLOWMO_FRAME);
-    if (const char* sm = std::getenv("PSPRECOMP_STEER_MOVE"); !(sm && sm[0] == '0') && (g_orig_steer_move = dissidia_ovl_battle_lookup(STEER_MOVE))) { psp_dispatch_register(STEER_MOVE, steer_move_hook); std::fprintf(stderr, "[FPS] steered-move hook installed\n"); }
+    if (const char* sm = ENV_HOT("PSPRECOMP_STEER_MOVE"); !(sm && sm[0] == '0') && (g_orig_steer_move = dissidia_ovl_battle_lookup(STEER_MOVE))) { psp_dispatch_register(STEER_MOVE, steer_move_hook); std::fprintf(stderr, "[FPS] steered-move hook installed\n"); }
     if (g_log && (g_orig_skel = psp_dispatch_probe_lookup(SKEL_BUILD))) psp_dispatch_register(SKEL_BUILD, skel_build_hook);
     fx_install();
     psp_report::set_nickname_hook(&dissidia_player_name);
@@ -3324,7 +3325,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
         return std::string("in_battle=") + (battle_running() ? "yes" : "no") + "\ncurrent_mode=" + (ovl == 0 ? "menu" : ovl == 1 ? "battle overlay" : "overlay " + std::to_string(ovl)) +
                "\nframe_rate=" + std::to_string(g_target.load()) + "\nlogic30=" + (g_logic30 ? "on" : "off") + "\n";
     });
-    { const char* v = std::getenv("PSPRECOMP_MENU_FPS"); if (v && *v) g_menu_fps = std::clamp(std::atoi(v), 30, kUnlocked); }
+    { const char* v = ENV_HOT("PSPRECOMP_MENU_FPS"); if (v && *v) g_menu_fps = std::clamp(std::atoi(v), 30, kUnlocked); }
     psp_settings_set_frame_rate_hook({k_rates, static_cast<int>(std::size(k_rates)), fps_get, fps_set,
                                       +[]() { return g_menu_fps.load(); }, +[](int fps) { g_menu_fps = fps; }});
     psp_adhoc_set_local_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
@@ -3355,7 +3356,7 @@ bool dissidia_in_battle_overlay() { return overlay_id() == 1; }   // texpack_dow
 // the copy that rolled back restarted the clocks of the actors it had just seen: they counted as born in the pause and ran through it. An EX Force sphere then spun
 // 11 frames longer on that copy, and its anchor (FUN_08831994, through the spin matrix) came out 1 ulp apart: the copies parted on fighter0 frames later. Saved and
 // restored with the frame now. PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD=1: not saved, as before.
-static bool pauseall_save_on() { static const bool on = std::getenv("PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD") == nullptr; return on; }
+static bool pauseall_save_on() { static const bool on = ENV_HOT("PSPRECOMP_ROLLBACK_PAUSEALL_SAVE_OLD") == nullptr; return on; }
 void dissidia_pause_host_save(std::vector<uint8_t>* out) {
     constexpr size_t kHead = sizeof g_pause_keep + sizeof g_pause_from + sizeof g_pause_until + sizeof g_hold_flow + sizeof g_hold_dt;
     const size_t ns = pauseall_save_on() ? g_pauseall_seen.size() : 0u;

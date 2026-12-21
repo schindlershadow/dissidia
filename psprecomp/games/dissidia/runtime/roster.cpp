@@ -18,6 +18,7 @@
 // Using an existing code ("fiv100") makes the slot an alias of that character's files.
 
 #include "psp_memory.h"
+#include "psp_env_hot.h"
 #include "roster_max.h"
 #include "psp_platform.h"
 #include "psp_game_module.h"
@@ -179,7 +180,7 @@ void parse_spec(const std::string& line) {
         }
     if (id < kFirstNew)
         std::fprintf(stderr, "[ROSTER] note: charId %d is a retail slot; overriding its code string\n", id);
-    if (id >= kRetailSlots && std::getenv("PSPRECOMP_ROSTER_RETAIL_ONLY")) {
+    if (id >= kRetailSlots && ENV_HOT("PSPRECOMP_ROSTER_RETAIL_ONLY")) {
         // Opt-out of the ids above the retail charId space (docs/roster.md, "Ids > 34"): skip them.
         std::fprintf(stderr, "[ROSTER] charId %d >= %d skipped (PSPRECOMP_ROSTER_RETAIL_ONLY)\n", id, kRetailSlots);
         return;
@@ -626,7 +627,7 @@ void parse_spec(const std::string& line) {
 
 void load_config() {
     if (dissidia_retail_gate()) return;
-    if (const char* env = std::getenv("PSPRECOMP_ROSTER")) {
+    if (const char* env = ENV_HOT("PSPRECOMP_ROSTER")) {
         std::string s = env;
         size_t p = 0;
         while (p <= s.size()) {
@@ -823,7 +824,7 @@ bool story_sheet(uint8_t* rdram, uint32_t obj) {   // does this grid object draw
     return b == kStoryTileBase;
 }
 void placer_wrap(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A7FB54: f0 -> grid tile texture
-    static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] placer obj=0x%08X rec=%d slot=%d\n", (uint32_t)ctx->r[4], (int)ctx->r[5], (int)ctx->r[6]);
     int prev = g_caller; g_caller = CALLER_TILE;
     const bool prev_story = g_story_grid;
@@ -908,7 +909,7 @@ void grid_table_hook(uint8_t* rdram, recomp_context* ctx) {
                 if (magic == 0x12345678u) std::memcpy(row, st, 12);
             }
             if (g_grid_logged++ < 4) std::fprintf(stderr, "[ROSTER] grid: row %d = clone of row %d (charId %d) -> charId %d\n", row_no, i, e->like, e->charId);
-            if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) {
+            if (ENV_HOT("PSPRECOMP_ROSTER_STORYLOG")) {
                 int16_t f[6]; std::memcpy(f, row, 12);
                 std::fprintf(stderr, "[ROSTER] story grid row %d who=%d story=%d: %d %d %d %d charId %d\n", row_no, who, g_story_grid ? 1 : 0, f[0], f[1], f[2], f[3], f[4]);
             }
@@ -951,7 +952,7 @@ FuncPtr g_orig_charinfo = nullptr;
 void charinfo_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t key = static_cast<uint32_t>(ctx->r[5]);
     g_orig_charinfo(rdram, ctx);
-    static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg && key < 64) std::fprintf(stderr, "[ROSTER] charinfo lookup %u -> 0x%08X\n", key, (uint32_t)ctx->r[2]);
     if (ctx->r[2] != 0 || key < static_cast<uint32_t>(kFirstNew) || key >= static_cast<uint32_t>(kRosterMax)) return;
     for (const Entry* e : extras()) {
@@ -1451,14 +1452,14 @@ void list_build_hook(uint8_t* rdram, recomp_context* ctx) {
         std::array<uint8_t, 8> e; std::memcpy(e.data(), rdram + psp_off((list + 8u * i)), 8); v.push_back(e);
     }
     auto id_of = [](const std::array<uint8_t, 8>& e) { uint32_t id; std::memcpy(&id, e.data(), 4); return id; };
-    if (std::getenv("PSPRECOMP_ROSTER_LISTLOG")) {   // debug: what the game's own builder returned
+    if (ENV_HOT("PSPRECOMP_ROSTER_LISTLOG")) {   // debug: what the game's own builder returned
         std::string ids;
         for (auto& e : v) ids += " " + std::to_string(id_of(e));
         std::fprintf(stderr, "[ROSTER] selectable list (game): %u entries:%s\n", n, ids.c_str());
     }
     auto have = [&](uint32_t id) { for (auto& e : v) if (id_of(e) == id) return true; return false; };
     // Debug aid PSPRECOMP_ROSTER_UNLOCK_ALL=1: list every playable charId 1..32, to see the full grid.
-    static const bool unlock_all = std::getenv("PSPRECOMP_ROSTER_UNLOCK_ALL") != nullptr;
+    static const bool unlock_all = ENV_HOT("PSPRECOMP_ROSTER_UNLOCK_ALL") != nullptr;
     if (unlock_all && !v.empty()) {
         for (uint32_t id = 1; id <= 32; id++) {
             if (have(id)) continue;
@@ -1886,8 +1887,8 @@ void roster_frame_impl(uint8_t* rdram, recomp_context* ctx) {
 
 namespace {
 void grid40_install() {
-    if (std::getenv("PSPRECOMP_GRID40_OFF")) return;
-    g40_log = std::getenv("PSPRECOMP_GRID40_LOG") != nullptr;
+    if (ENV_HOT("PSPRECOMP_GRID40_OFF")) return;
+    g40_log = ENV_HOT("PSPRECOMP_GRID40_LOG") != nullptr;
     g_grid_init = dissidia_ovl_menu_lookup(FN_GRID_INIT); g_layout = dissidia_ovl_menu_lookup(FN_LAYOUT); g_posnode = dissidia_ovl_menu_lookup(FN_POSNODE);
     g_selanim = dissidia_ovl_menu_lookup(FN_SELANIM); g_teardown = dissidia_ovl_menu_lookup(FN_TEARDOWN); g_afterplace = dissidia_ovl_menu_lookup(FN_AFTERPLACE);
     g_layout_tail = dissidia_ovl_menu_lookup(FN_LAYOUT_TAIL); g_reccheck = dissidia_ovl_menu_lookup(FN_RECCHECK); g_cell_of = dissidia_ovl_menu_lookup(FN_CELL_OF);
@@ -2011,7 +2012,7 @@ uint32_t cust_swap(uint32_t ent) {
     const int kind = ent >= off ? cust_kind(ent - off) : -1;
     if (kind < 0 || !(g_cust_kinds & (1u << kind))) return ent;
     const uint32_t ne = cust_entity(g_cust_char, kind);
-    static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[ROSTER] customize %s charId %d: entity 0x%04X -> 0x%04X\n",
                           kind == 0 ? "strip" : kind == 1 ? "plate" : "tile", g_cust_char, ent, ne);
     return ne;
@@ -2028,7 +2029,7 @@ void cust_bind2_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t sheets = static_cast<uint32_t>(ctx->r[5]), group = static_cast<uint32_t>(ctx->r[7]) & 0xFFu;
     const uint32_t s1 = static_cast<uint32_t>(ctx->r[9]) & 0xFFFFu, s2 = static_cast<uint32_t>(ctx->r[10]) & 0xFFFFu;
     const uint32_t s3 = cust_rd32(rdram, static_cast<uint32_t>(ctx->r[29])) & 0xFFFFu;   // 9th argument, on the stack
-    static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     auto entity = [&](int c, int kind, uint32_t base) -> int64_t {
         if (roster_extra(c)) return cust_entity(c, kind);
         if (c > 0 && c < kRetailSlots) return base + static_cast<uint32_t>(c) - 1u;   // what the game does
@@ -2099,7 +2100,7 @@ void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
         sw[ns++] = {at, static_cast<uint16_t>(list[i])};
         const uint16_t nv = static_cast<uint16_t>(f); gw_memcpy(rdram, rdram + psp_off(at), &nv, 2);
     }
-    static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg) { static int logged = 0; if (logged++ < 6) std::fprintf(stderr, "[ROSTER] story map bar: lead %d list %d %d %d %d (%d swaps)\n", lead, list[0], list[1], list[2], list[3], ns); }
     g_hud_in = true;
     g_orig_hud_b(rdram, ctx);
@@ -2107,10 +2108,10 @@ void hud_party_wrap(uint8_t* rdram, recomp_context* ctx) {
     for (int i = 0; i < ns; i++) gw_memcpy(rdram, rdram + psp_off(sw[i].at), &sw[i].old, 2);
 }
 void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
-    { static bool once = false; if (!once) { once = true; if (std::getenv("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
+    { static bool once = false; if (!once) { once = true; if (ENV_HOT("PSPRECOMP_ROSTER_STORYLOG")) ::psp_func_trace_enable(); } }
     uint32_t ent = static_cast<uint32_t>(ctx->r[7]) & 0xFFFFu;
-    static const bool storylog = std::getenv("PSPRECOMP_ROSTER_STORYLOG") != nullptr;   // debug: every bind of a Story-pack entity (0x7400..0x74FF)
-    static const bool storyall = storylog && std::getenv("PSPRECOMP_ROSTER_STORYLOG")[0] == '2';   // =2: every bind
+    static const bool storylog = ENV_HOT("PSPRECOMP_ROSTER_STORYLOG") != nullptr;   // debug: every bind of a Story-pack entity (0x7400..0x74FF)
+    static const bool storyall = storylog && ENV_HOT("PSPRECOMP_ROSTER_STORYLOG")[0] == '2';   // =2: every bind
     if (storylog && (storyall || (ent >= 0x7400u && ent < 0x20000u))) {
         if (static_cast<uint32_t>(ctx->r[31]) == 0x08B2C564u && psp_guest_ok(static_cast<uint32_t>(ctx->r[30]) + 0x48u)) {
             std::fprintf(stderr, "[ROSTER] story party record %08X:", (uint32_t)ctx->r[30]);
@@ -2129,7 +2130,7 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
         const int c = static_cast<int>(ent) - (kind == 0 ? 0x74AB - 1 : kind == 1 ? 0x7469 : 0x7429);
         if (roster_extra(c)) {
             const uint32_t ne = story_entity(extra_of(static_cast<uint32_t>(c)), kind);
-            static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+            static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
             if (dbg) std::fprintf(stderr, "[ROSTER] story %s charId %d: entity 0x%04X -> 0x%04X\n", kind == 0 ? "tile" : kind == 1 ? "strip" : "plate", c, ent, ne);
             ctx->r[7] = static_cast<int32_t>(ne);
             g_orig_setframe(rdram, ctx);
@@ -2146,7 +2147,7 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     const uint32_t kArt0 = 0x700Bu + kFirstNew, kPlate0 = 0x704Eu + kFirstNew;   // entities of charId 34
     bool art = ent >= kArt0 && ent < 0x700Bu + kRosterMax, plate = ent >= kPlate0 && ent < 0x704Eu + kRosterMax;
-    static const bool dbg0 = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+    static const bool dbg0 = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
     if (dbg0 && (art || plate)) {
         std::fprintf(stderr, "[ROSTER] setframe entity 0x%04X (%s) binder=%d ring:", ent, art ? "art" : "plate", in_setup_binder() ? 1 : 0);
         for (int k = 1; k <= 32; k++) std::fprintf(stderr, " %08X", g_func_ring[(g_func_ring_pos - k) & 31u]);
@@ -2161,7 +2162,7 @@ void setframe_hook(uint8_t* rdram, recomp_context* ctx) {
             int idx = art ? (side_art >= 0 ? side_art : e.art) : e.name;
             if (idx < 0) break;
             uint32_t ne = (art ? 0x700Cu : 0x704Fu) + static_cast<uint32_t>(idx);
-            static const bool dbg = std::getenv("PSPRECOMP_ROSTER_DEBUG") != nullptr;
+            static const bool dbg = ENV_HOT("PSPRECOMP_ROSTER_DEBUG") != nullptr;
             if (dbg) std::fprintf(stderr, "[ROSTER] setup %s charId %d (%s side): entity 0x%04X -> 0x%04X\n", art ? "portrait" : "plate", c,
                                   player_side ? "player" : "opponent", ent, ne);
             ctx->r[7] = ne;
@@ -2177,14 +2178,14 @@ FuncPtr g_trace_menu[8] = {}, g_trace_batt[8] = {};
 template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx);
 // PSPRECOMP_ROSTER_TRACE_LEN=<words>: how many words behind each pointer argument are dumped (default 0x18).
 int trace_words() {
-    static const int n = std::getenv("PSPRECOMP_ROSTER_TRACE_LEN") ? static_cast<int>(std::strtoul(std::getenv("PSPRECOMP_ROSTER_TRACE_LEN"), nullptr, 16)) : 0x18;
+    static const int n = ENV_HOT("PSPRECOMP_ROSTER_TRACE_LEN") ? static_cast<int>(std::strtoul(ENV_HOT("PSPRECOMP_ROSTER_TRACE_LEN"), nullptr, 16)) : 0x18;
     return n;
 }
 uint32_t g_trace_addr[8] = {};
 template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
     // PSPRECOMP_ROSTER_TRACE_GATE=1: only log while the guest byte at 0x08701F00 is non-zero
     // (set it live with the debug socket: `W 0x08701F00 01`), so one screen can be traced out of a long run.
-    static const bool gated = std::getenv("PSPRECOMP_ROSTER_TRACE_GATE") != nullptr;
+    static const bool gated = ENV_HOT("PSPRECOMP_ROSTER_TRACE_GATE") != nullptr;
     const bool quiet = gated && rdram[psp_off(DISSIDIA_GATE)] == 0;
     FuncPtr fq = (g_cur_ovl == MOD_BATTLE && g_trace_batt[N]) ? g_trace_batt[N] : g_trace_menu[N] ? g_trace_menu[N] : g_trace_batt[N];
     if (quiet) { fq(rdram, ctx); return; }
@@ -2201,14 +2202,14 @@ template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
         txt[n] = 0;
         if (n >= 4) std::fprintf(stderr, "[RTRACE]   r%d text: %s\n", reg, txt);
     }
-    if (std::getenv("PSPRECOMP_ROSTER_TRACE_RING")) {   // callers (the recompiled code keeps no usable $ra)
+    if (ENV_HOT("PSPRECOMP_ROSTER_TRACE_RING")) {   // callers (the recompiled code keeps no usable $ra)
         std::fprintf(stderr, "[RTRACE]   ring:");
         for (int k = 1; k <= 12; k++) std::fprintf(stderr, " %08X", g_func_ring[(g_func_ring_pos - k) & 31u]);
         std::fprintf(stderr, "\n");
     }
     FuncPtr f = (g_cur_ovl == MOD_BATTLE && g_trace_batt[N]) ? g_trace_batt[N] : g_trace_menu[N] ? g_trace_menu[N] : g_trace_batt[N];
     // PSPRECOMP_ROSTER_TRACE_POST=1: after the call, log v0 and the words behind a0 (out parameters) and behind v0 (a returned record)
-    static const bool post = std::getenv("PSPRECOMP_ROSTER_TRACE_POST") != nullptr;
+    static const bool post = ENV_HOT("PSPRECOMP_ROSTER_TRACE_POST") != nullptr;
     const uint32_t a0 = static_cast<uint32_t>(ctx->r[4]);
     f(rdram, ctx);
     if (post) {
@@ -2224,7 +2225,7 @@ template <int N> void trace_fn(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 void trace_install() {
-    const char* e = std::getenv("PSPRECOMP_ROSTER_TRACE");
+    const char* e = ENV_HOT("PSPRECOMP_ROSTER_TRACE");
     if (!e) return;
     static const FuncPtr fns[8] = { trace_fn<0>, trace_fn<1>, trace_fn<2>, trace_fn<3>, trace_fn<4>, trace_fn<5>, trace_fn<6>, trace_fn<7> };
     int n = 0;
@@ -2731,7 +2732,7 @@ void warp_install() {
             std::fprintf(stderr, "[ROSTER] charId %d: warp motion %s thrown sword bone %d (%.1f ticks, aim %.2f m up, tip %.2f m), wisp bone %d\n",
                          e.charId, ml.c_str(), e.warp_sword, e.warp_fly, e.warp_aim, e.warp_tip, e.warp_wisp);
         }
-    g_warp_log = std::getenv("PSPRECOMP_WARP_LOG") != nullptr;
+    g_warp_log = ENV_HOT("PSPRECOMP_WARP_LOG") != nullptr;
     g_root_step = psp_dispatch_probe_lookup(ROOT_STEP);
     if (!g_root_step) { std::fprintf(stderr, "[ROSTER] warp homing hook NOT installed (no function at %08X)\n", ROOT_STEP); return; }
     psp_dispatch_register(ROOT_STEP, warp_step_hook);
@@ -2853,7 +2854,7 @@ void land_install() {
                          L.mot[0], L.mot[1], L.mot[2], L.mot[3], L.act);
         }
     if (!any) return;
-    g_land_log = std::getenv("PSPRECOMP_LAND_LOG") != nullptr;
+    g_land_log = ENV_HOT("PSPRECOMP_LAND_LOG") != nullptr;
     g_touchdown = psp_dispatch_probe_lookup(TOUCHDOWN);
     g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);
     g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
@@ -3041,7 +3042,7 @@ int magi_pick(const uint8_t* rdram, uint32_t owner, int id) {
 struct MagiWatch { uint32_t owner = 0, em = 0, rec = 0; int id = -1, ticks = 0; uint32_t sig[8] = {}; uint32_t bl[8] = {}; };
 MagiWatch g_mw[16];
 int g_mw_next = 0, g_magi_log = -1;
-bool magi_log_on() { if (g_magi_log < 0) g_magi_log = std::getenv("PSPRECOMP_MAGI_LOG") ? 1 : 0; return g_magi_log == 1; }
+bool magi_log_on() { if (g_magi_log < 0) g_magi_log = ENV_HOT("PSPRECOMP_MAGI_LOG") ? 1 : 0; return g_magi_log == 1; }
 int extra_char(const uint8_t* rdram, uint32_t actor) {
     if (!guest_ok(actor, 0x1070u)) return -1;
     const uint32_t info = guest_rd<uint32_t>(rdram, actor + ACTOR_INFO);
@@ -3144,7 +3145,7 @@ void spawn_hook_install(bool hit_any) {     // FUN_08AD0978: hitact= and magipic
 }
 void chain_install() {
     if (!chain_wanted()) { if (pick_wanted()) spawn_hook_install(false); return; }
-    g_chain_log = std::getenv("PSPRECOMP_CHAIN_LOG") != nullptr;
+    g_chain_log = ENV_HOT("PSPRECOMP_CHAIN_LOG") != nullptr;
     g_chain_add = dissidia_ovl_battle_lookup(CHAIN_ADD);
     if (!g_start_action) g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
     if (!g_plya_select) g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);
@@ -3259,7 +3260,7 @@ void charge_tick(uint8_t* rdram, recomp_context* ctx, uint32_t actor) {
 }
 void charge_install() {
     if (!charge_wanted()) return;
-    g_chain_log = g_chain_log || std::getenv("PSPRECOMP_CHAIN_LOG") != nullptr;
+    g_chain_log = g_chain_log || ENV_HOT("PSPRECOMP_CHAIN_LOG") != nullptr;
     g_hp_held = dissidia_ovl_battle_lookup(HP_HELD);
     if (!g_start_action) g_start_action = dissidia_ovl_battle_lookup(START_ACTION);
     if (!g_plya_select) g_plya_select = psp_dispatch_probe_lookup(PLYA_SELECT);
@@ -3633,7 +3634,7 @@ void arms_write(uint8_t* r, uint32_t gm, const Entry* e, uint32_t m_orb, ArmStat
 // PSPRECOMP_VIS_LOG=1: log the draw-bone visibility table (controller +0x10C, n at +0x8E, {bone, shown, alpha} per
 // Part) whenever it changes, with the current script id (actor +0x180), to find draw bones that never get an entry.
 void vis_log(uint8_t* r, uint32_t actor, uint32_t ctrl) {
-    static const bool on = std::getenv("PSPRECOMP_VIS_LOG") != nullptr;
+    static const bool on = ENV_HOT("PSPRECOMP_VIS_LOG") != nullptr;
     if (!on) return;
     static uint8_t last[256 * 3]; static unsigned last_n = 0; static uint32_t last_actor = 0;
     const uint32_t tab = ex_r32(r, ctrl + 0x10Cu);
@@ -4144,7 +4145,7 @@ void apoc_install() {
             std::fprintf(stderr, "[ROSTER] charId %d: arm bone %d spins %.1f deg/pass about (%.3f %.3f %.3f) while it flies\n", e.charId,
                          e.pin_spin[i].bone, e.pin_spin[i].deg, e.pin_spin[i].ax[0], e.pin_spin[i].ax[1], e.pin_spin[i].ax[2]);
     }
-    g_apoc_log = std::getenv("PSPRECOMP_APOC_LOG") != nullptr;
+    g_apoc_log = ENV_HOT("PSPRECOMP_APOC_LOG") != nullptr;
     g_apoc_fxdir = dissidia_ovl_battle_lookup(APOC_FXDIR);
     if (!g_apoc_fxdir) { std::fprintf(stderr, "[ROSTER] Apocalypsis arms hook NOT installed (no battle overlay function at %08X)\n", APOC_FXDIR); return; }
     psp_dispatch_register(APOC_FXDIR, apoc_fxdir_hook);
@@ -4584,7 +4585,7 @@ void warpdash_install() {
                          e.charId, e.wd_ground, e.wd_air, e.wd_range, e.wd_near, e.wd_link, e.wd_hp ? "on" : "off", op.empty() ? "none" : op.c_str());
         }
     if (!any) return;
-    g_wd_log = std::getenv("PSPRECOMP_WARPDASH_LOG") != nullptr;
+    g_wd_log = ENV_HOT("PSPRECOMP_WARPDASH_LOG") != nullptr;
     g_dash_start = dissidia_ovl_battle_lookup(DASH_START);
     g_dash_target = dissidia_ovl_battle_lookup(DASH_TARGET);
     g_lock_target = dissidia_ovl_battle_lookup(LOCK_TARGET);
@@ -4790,7 +4791,7 @@ void locus_draw_hook(uint8_t* r, recomp_context* ctx) {
     g_orig_locus_draw(r, ctx);
 }
 void trail_log_pass(uint8_t* r) {
-    if (g_trail_log2 < 0) g_trail_log2 = std::getenv("PSPRECOMP_TRAIL_LOG") ? 1 : 0;
+    if (g_trail_log2 < 0) g_trail_log2 = ENV_HOT("PSPRECOMP_TRAIL_LOG") ? 1 : 0;
     if (g_trail_log2 != 1) return;
     uint32_t req = 0, who = 0;
     for (const TrailState& s : g_trail) if (s.actor && ex_ok(s.actor, TRAIL_MASK + 4u)) { req = ex_r32(r, s.actor + TRAIL_MASK); who = s.actor; break; }
@@ -5062,17 +5063,17 @@ void armtrail_install() {
         std::fprintf(stderr, "[ROSTER] charId %d: arm trails id %d on slots %d..%d: %s\n", e.charId, e.at_id, e.at_slot0,
                      e.at_slot0 + e.at_nslot - 1, sets.c_str());
     }
-    g_trail_log = std::getenv("PSPRECOMP_ARMTRAIL_LOG") != nullptr;
+    g_trail_log = ENV_HOT("PSPRECOMP_ARMTRAIL_LOG") != nullptr;
     g_orig_trail_consume = psp_dispatch_probe_lookup(TRAIL_CONSUME);
     if (g_orig_trail_consume) psp_dispatch_register(TRAIL_CONSUME, armtrail_consume_hook);
     else std::fprintf(stderr, "[ROSTER] arm trails hook NOT installed (no function at %08X)\n", TRAIL_CONSUME);
     if (linger) {
-        g_linger_log = std::getenv("PSPRECOMP_LINGER_LOG") != nullptr;
+        g_linger_log = ENV_HOT("PSPRECOMP_LINGER_LOG") != nullptr;
         g_orig_locus_points = psp_dispatch_probe_lookup(LOCUS_POINTS);
         if (g_orig_locus_points) psp_dispatch_register(LOCUS_POINTS, locus_points_hook);
         else std::fprintf(stderr, "[ROSTER] trail linger hook NOT installed (no function at %08X)\n", LOCUS_POINTS);
     }
-    if (std::getenv("PSPRECOMP_TRAIL_LOG")) {
+    if (ENV_HOT("PSPRECOMP_TRAIL_LOG")) {
         g_orig_locus_draw = psp_dispatch_probe_lookup(LOCUS_DRAW);
         if (g_orig_locus_draw) psp_dispatch_register(LOCUS_DRAW, locus_draw_hook);
         std::fprintf(stderr, "[ROSTER] trail log: locus draw hook %s\n", g_orig_locus_draw ? "on" : "NOT installed");
@@ -5303,7 +5304,7 @@ void textlog_install() {
                  g_orig_txt_get ? "hooked" : "NOT found", g_orig_ablt_find ? "hooked" : "NOT found");
 }
 void vis_log_install() {
-    if (!std::getenv("PSPRECOMP_VIS_LOG")) return;
+    if (!ENV_HOT("PSPRECOMP_VIS_LOG")) return;
     g_orig_vis_show = psp_dispatch_probe_lookup(0x088372B0u);
     g_orig_vis_hide = psp_dispatch_probe_lookup(0x088372D0u);
     g_orig_rwalk = psp_dispatch_probe_lookup(0x08828EECu);
@@ -5369,7 +5370,7 @@ void exflash_bone_post(uint8_t* rdram, uint32_t actor) {
     }
 }
 void exflash_log_install() {
-    const char* env = std::getenv("PSPRECOMP_EXFLASH_LOG");
+    const char* env = ENV_HOT("PSPRECOMP_EXFLASH_LOG");
     if (!env) return;
     char* end = nullptr;
     g_exflash_bone = static_cast<int>(std::strtol(env, &end, 10));
@@ -5403,7 +5404,7 @@ void exmode_install() {
     if (ranged) {
         g_orig_can_hit = psp_dispatch_probe_lookup(CAN_HIT);
         if (!g_play_fx) g_play_fx = psp_dispatch_probe_lookup(PLAY_FX);
-        g_pb_log = std::getenv("PSPRECOMP_PROJBLOCK_LOG") != nullptr;
+        g_pb_log = ENV_HOT("PSPRECOMP_PROJBLOCK_LOG") != nullptr;
         if (g_orig_can_hit) psp_dispatch_register(CAN_HIT, can_hit_hook);
         else std::fprintf(stderr, "[ROSTER] EX ranged immunity hook NOT installed (no function at %08X)\n", CAN_HIT);
     }
@@ -5486,7 +5487,7 @@ void cpu_req0_hook(uint8_t* rdram, recomp_context* ctx) {
     const char* what = "unchanged";
     int like = -1;
     // Online the fix falls back to the default (on) whatever this copy's setting says: it changes what a CPU fighter does, so every copy must agree. PSPRECOMP_ONLINE_INPUT_OLD=1: old.
-    static const bool online_old = std::getenv("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
+    static const bool online_old = ENV_HOT("PSPRECOMP_ONLINE_INPUT_OLD") != nullptr;
     if (flag == 1 && before == 0 && (g_cpu_fix || (!online_old && psp_adhoc_in_session())) && !cpu_in_ps_list(rdram, charId)) {
         for (const Entry& e : g_entries) if (e.charId == charId) like = e.like;
         if (like >= 0 && like != charId && cpu_in_ps_list(rdram, like) && g_cpu_ps_lookup && g_cpu_str_src && g_cpu_str && g_cpu_ps_copy) {
@@ -5693,9 +5694,9 @@ void cpu_pick_hook(uint8_t* rdram, recomp_context* ctx) {
     }
 }
 void cpu_install() {
-    g_cpu_log = std::getenv("PSPRECOMP_CPU_LOG") != nullptr && std::strcmp(std::getenv("PSPRECOMP_CPU_LOG"), "0") != 0;
-    if (const char* c = std::getenv("PSPRECOMP_CPU_LOG_CHAR")) g_cpu_log_char = std::atoi(c);
-    if (const char* f = std::getenv("PSPRECOMP_CPU_EXTRA_FIX")) g_cpu_fix = std::strcmp(f, "0") != 0;
+    g_cpu_log = ENV_HOT("PSPRECOMP_CPU_LOG") != nullptr && std::strcmp(ENV_HOT("PSPRECOMP_CPU_LOG"), "0") != 0;
+    if (const char* c = ENV_HOT("PSPRECOMP_CPU_LOG_CHAR")) g_cpu_log_char = std::atoi(c);
+    if (const char* f = ENV_HOT("PSPRECOMP_CPU_EXTRA_FIX")) g_cpu_fix = std::strcmp(f, "0") != 0;
     g_cpu_req0 = psp_dispatch_probe_lookup(CPU_REQ0);
     g_cpu_ps_lookup = psp_dispatch_probe_lookup(CPU_PS_LOOKUP);
     g_cpu_str_src = psp_dispatch_probe_lookup(CPU_STR_SRC);
@@ -5733,7 +5734,7 @@ void dissidia_roster_grid_install() {
     // follows the retail table. It starts from the table the game's own accessor gives, so a mod's longer
     // table (an ISO patch's new character) is kept.
     psp_dispatch_register(0x08A85ECCu, grid_table_hook);
-    if (std::getenv("PSPRECOMP_ROSTER_LISTLOG") && (!g_enabled || extras().empty())) {   // debug: log the selectable list
+    if (ENV_HOT("PSPRECOMP_ROSTER_LISTLOG") && (!g_enabled || extras().empty())) {   // debug: log the selectable list
         g_orig_list_build = psp_dispatch_probe_lookup(0x088D5AC8u);
         if (g_orig_list_build) psp_dispatch_register(0x088D5AC8u, list_build_hook);
         g_orig_placer = dissidia_ovl_menu_lookup(0x08A7FB54u);
@@ -5754,7 +5755,7 @@ void dissidia_roster_grid_install() {
             if (g_orig_binder[i]) psp_dispatch_register(addr[i], wrap[i]);
         }
     }
-    if (const char* w = std::getenv("PSPRECOMP_ROSTER_WATCHCPY")) {
+    if (const char* w = ENV_HOT("PSPRECOMP_ROSTER_WATCHCPY")) {
         g_wc_addr = static_cast<uint32_t>(std::strtoul(w, nullptr, 16));
         g_orig_memcpy = psp_dispatch_probe_lookup(0x08935524u);
         g_orig_memset = psp_dispatch_probe_lookup(0x08935828u);
@@ -5780,7 +5781,7 @@ void dissidia_roster_grid_install() {
     if (g_orig_voiceslot) psp_dispatch_register(0x088A3C98u, voiceslot_hook);
     g_orig_textcreate = psp_dispatch_probe_lookup(0x0887B3ECu);
     g_orig_textlit = psp_dispatch_probe_lookup(0x0887D868u);
-    if (g_orig_textcreate && g_orig_textlit && !std::getenv("PSPRECOMP_ROSTER_TRACE")) psp_dispatch_register(0x0887B3ECu, oppinfo_name_hook);
+    if (g_orig_textcreate && g_orig_textlit && !ENV_HOT("PSPRECOMP_ROSTER_TRACE")) psp_dispatch_register(0x0887B3ECu, oppinfo_name_hook);
     if (!g_orig_saverec) g_orig_saverec = psp_dispatch_probe_lookup(0x088CB164u);   // (already hooked for retail moves)
     if (g_orig_saverec) psp_dispatch_register(0x088CB164u, saverec_hook);
     {   // the extras' own records in a sidecar of each save (savedata import stubs, bound by psp_hle_init before this)
@@ -5807,8 +5808,8 @@ void dissidia_roster_grid_install() {
     g_orig_charinfo = psp_dispatch_probe_lookup(0x088B3B20u);
     if (g_orig_charinfo) psp_dispatch_register(0x088B3B20u, charinfo_hook);
     g_orig_vsload = dissidia_ovl_battle_lookup(0x08AF6B70u);
-    if (g_orig_vsload && std::getenv("PSPRECOMP_ROSTER_DEBUG")) psp_dispatch_register(0x08AF6B70u, vsload_dbg);
-    if (std::getenv("PSPRECOMP_ROSTER_LOADLOG")) {
+    if (g_orig_vsload && ENV_HOT("PSPRECOMP_ROSTER_DEBUG")) psp_dispatch_register(0x08AF6B70u, vsload_dbg);
+    if (ENV_HOT("PSPRECOMP_ROSTER_LOADLOG")) {
         g_orig_loadreq = psp_dispatch_probe_lookup(0x088D0810u);
         if (g_orig_loadreq) psp_dispatch_register(0x088D0810u, loadreq_log);
     }
@@ -6030,7 +6031,7 @@ void retail_moves_placeholders(uint8_t* rdram) {
                  need.size(), need.size() == 1 ? "y" : "ies");
 }
 void retail_moves_add_packs() {   // after load_retail_moves: the compiled-in online packs this player has not installed (placeholders until a pack is applied)
-    if (std::getenv("PSPRECOMP_NETPACK_TEACH_OLD") || dissidia_retail_gate()) return;
+    if (ENV_HOT("PSPRECOMP_NETPACK_TEACH_OLD") || dissidia_retail_gate()) return;
     std::vector<std::pair<std::string, std::vector<uint16_t>>> packs; std::vector<int> chars;
     dissidia_net_packs_abilities(&packs, &chars);
     for (size_t k = 0; k < packs.size(); k++) {
@@ -6059,7 +6060,7 @@ void retail_moves_hide(uint8_t* rdram) {                        // after the tab
 // record, so the customize screens do not list them; the character gains nothing in that room either: dissidia_net_records_hold). The fight does not need it: the fighters' records come from their
 // owners, and a CPU fighter's from the host (checked in game: a receiver with no teaching stays in sync with a Bartz CPU, as joiner and as host).
 // PSPRECOMP_NETPACK_TEACHSAVE_OLD=1: taught into every save record while the pack is in (11 Dec .. 16 Dec).
-bool teach_save_old() { static const bool o = std::getenv("PSPRECOMP_NETPACK_TEACHSAVE_OLD") != nullptr; return o; }
+bool teach_save_old() { static const bool o = ENV_HOT("PSPRECOMP_NETPACK_TEACHSAVE_OLD") != nullptr; return o; }
 void retail_moves_teach(uint8_t* rdram, uint32_t rec, int charId) {
     if (!psp_guest_ok(rec)) return;
     uint8_t* learned = rdram + psp_off((rec + kRecAbil + kAbilLearned));
@@ -6157,7 +6158,7 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
     // the costs the pack's own build writes (roster_mainbin.py: +0x0E CP to equip, +0x10 CP once mastered, +0x12 AP to master). The record
     // made here used to keep the copied retail record's costs: the Bartz moves cost another CP / AP on a machine that got the pack online than
     // on one that has it installed, so a CPU line-up / an equip check differed and the fights desynced. PSPRECOMP_NETPACK_COSTS_OLD=1: as before.
-    static const bool old_costs = std::getenv("PSPRECOMP_NETPACK_COSTS_OLD") != nullptr;
+    static const bool old_costs = ENV_HOT("PSPRECOMP_NETPACK_COSTS_OLD") != nullptr;
     auto costs = [&](uint8_t* r) {
         if (old_costs) return;
         auto put = [&](uint32_t at, int v) { if (v >= 0) { r[at] = v & 0xFF; r[at + 1] = (v >> 8) & 0xFF; } };
@@ -6165,10 +6166,10 @@ bool dissidia_ablt_ensure(uint8_t* rdram, uint16_t id, uint16_t copy, uint16_t c
         // 10 Dec: +6, the ability a follow-up follows (roster_mainbin.py "after"). The copied retail record's own stayed: Bartz's D1 follow-up 091B
         // followed retail 0906 on a machine that got the pack online and 091A on one that has it installed (tag-team regression mp_pack_bartz_internet:
         // the CPU Bartz's moves differed, NETSYNC "extras" from frame ~167). PSPRECOMP_NETPACK_AFTER_OLD=1: the copy's own.
-        static const bool old_after = std::getenv("PSPRECOMP_NETPACK_AFTER_OLD") != nullptr;
+        static const bool old_after = ENV_HOT("PSPRECOMP_NETPACK_AFTER_OLD") != nullptr;
         if (after >= 0 && !old_after) put(0x06, after);
     };
-    if (uint8_t* a = ablt_record(rdram, id); a && a[kAbltOwnerByte] == kRetailOffOwner && !std::getenv("PSPRECOMP_NETPACK_TEACH_OLD")) {   // a placeholder: made again from `copy`, as below
+    if (uint8_t* a = ablt_record(rdram, id); a && a[kAbltOwnerByte] == kRetailOffOwner && !ENV_HOT("PSPRECOMP_NETPACK_TEACH_OLD")) {   // a placeholder: made again from `copy`, as below
         if (const uint8_t* src = ablt_record(rdram, copy); src && src[kAbltOwnerByte] == owner) {
             std::memcpy(a, src, kAbltRecBytes);
             a[0] = id & 0xFFu; a[1] = id >> 8;
@@ -6348,7 +6349,7 @@ static uint32_t live_save_record(uint8_t* rdram, int charId) {
     return 0u;
 }
 void dissidia_net_records_hold(uint8_t* rdram, int charId) {
-    if (std::getenv("PSPRECOMP_NETPACK_RECHOLD_OLD")) return;
+    if (ENV_HOT("PSPRECOMP_NETPACK_RECHOLD_OLD")) return;
     for (const auto& h : g_net_hold) if (h.first == charId) return;
     const uint32_t r = live_save_record(rdram, charId);
     if (!r) { std::fprintf(stderr, "[NETPACK] charId %d has no save record: nothing held\n", charId); return; }

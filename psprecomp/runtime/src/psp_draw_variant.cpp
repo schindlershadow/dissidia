@@ -1,6 +1,7 @@
 // psp_draw_variant.cpp — one variant of a model's alternative draws at a time (see psp_draw_variant.h; file format:
 // games/dissidia/tools/ntmod/mouth.py write_face).
 #include "psp_draw_variant.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
@@ -30,9 +31,9 @@ std::vector<File> g_files;
 std::vector<Row> g_rows;
 std::unordered_map<uint32_t, int> g_va_row;   // vertex address -> row (-1 none), checked again on every use
 int g_shape = 0;                               // the shape the last marker draw read
-const bool g_log = std::getenv("PSPRECOMP_DRAW_VARIANT_LOG") != nullptr;
-const bool g_off = [] { const char* e = std::getenv("PSPRECOMP_DRAW_VARIANT"); return e && e[0] == '0'; }();
-const int g_force = [] { const char* e = std::getenv("PSPRECOMP_DRAW_VARIANT_SHAPE"); return e ? std::atoi(e) : -1; }();   // test: always this shape
+const bool g_log = ENV_HOT("PSPRECOMP_DRAW_VARIANT_LOG") != nullptr;
+const bool g_off = [] { const char* e = ENV_HOT("PSPRECOMP_DRAW_VARIANT"); return e && e[0] == '0'; }();
+const int g_force = [] { const char* e = ENV_HOT("PSPRECOMP_DRAW_VARIANT_SHAPE"); return e ? std::atoi(e) : -1; }();   // test: always this shape
 
 template <class T> bool rd(const std::vector<uint8_t>& f, size_t& o, T& v) {
     if (o + sizeof(T) > f.size()) return false;

@@ -1,5 +1,6 @@
 // Controller vibration: see include/psp_rumble.h.
 #include "psp_rumble.h"
+#include "psp_env_hot.h"
 
 #include <SDL.h>
 #ifdef __ANDROID__
@@ -47,7 +48,7 @@ bool clear_java_exception(const char* what) {
 }
 
 bool device_vibrate(float strength, int ms) {
-    if (std::getenv("PSPRECOMP_NO_DEVICE_RUMBLE")) g_haptic_tried = true;
+    if (ENV_HOT("PSPRECOMP_NO_DEVICE_RUMBLE")) g_haptic_tried = true;
     if (!g_haptic_tried) {
         g_haptic_tried = true;
         if (SDL_InitSubSystem(SDL_INIT_HAPTIC) == 0 && SDL_NumHaptics() > 0) {
@@ -76,8 +77,8 @@ int psp_rumble_level() { return g_level.load(); }
 void psp_rumble_set_level(int v) { g_level = std::clamp(v, 0, 3); }
 
 void psp_rumble_pattern(const PspRumbleStep* steps, int n, float priority) {
-    static const bool init = [] { const char* e = std::getenv("PSPRECOMP_RUMBLE_LOG"); g_log = e && *e && *e != '0';
-        if (const char* l = std::getenv("PSPRECOMP_RUMBLE")) psp_rumble_set_level(std::atoi(l)); return true; }();
+    static const bool init = [] { const char* e = ENV_HOT("PSPRECOMP_RUMBLE_LOG"); g_log = e && *e && *e != '0';
+        if (const char* l = ENV_HOT("PSPRECOMP_RUMBLE")) psp_rumble_set_level(std::atoi(l)); return true; }();
     (void)init;
     if (g_level.load() <= 0 || n <= 0 || !steps) return;
     std::lock_guard<std::mutex> lk(g_m);
@@ -100,7 +101,7 @@ std::vector<Ev>& evs() {
     static bool init = false;
     if (!init) {   // test aid: PSPRECOMP_RUMBLE_EVENTS="key=pct,..."
         init = true;
-        if (const char* e = std::getenv("PSPRECOMP_RUMBLE_EVENTS")) {
+        if (const char* e = ENV_HOT("PSPRECOMP_RUMBLE_EVENTS")) {
             std::string all(e);
             size_t i = 0;
             while (i < all.size()) {
@@ -141,7 +142,7 @@ int psp_rumble_event_pct(int id) { std::lock_guard<std::mutex> lk(ev_m()); const
 void psp_rumble_set_event_pct(int id, int pct) { std::lock_guard<std::mutex> lk(ev_m()); const int i = ev_index(id); if (i >= 0) evs()[size_t(i)].pct = std::clamp(pct, 0, 200); }
 void psp_rumble_set_event_pct_key(const char* key, int pct) {
     std::lock_guard<std::mutex> lk(ev_m());
-    static const bool test = std::getenv("PSPRECOMP_RUMBLE_EVENTS") != nullptr;   // the test aid wins over saved settings
+    static const bool test = ENV_HOT("PSPRECOMP_RUMBLE_EVENTS") != nullptr;   // the test aid wins over saved settings
     int i = ev_find(key);
     if (i >= 0 && test) return;
     if (i < 0) { evs().push_back(Ev{key, "", "", 100}); i = int(evs().size()) - 1; }
@@ -177,7 +178,7 @@ void play_step(const PspRumbleStep& r) {
 void psp_rumble_pump() {
     const auto now = std::chrono::steady_clock::now();
     // Test aid: PSPRECOMP_TEST_RUMBLE=1 plays a pattern with a pause step every 2 s (exercises play + stop on the device vibrator).
-    static const bool test = [] { const char* e = std::getenv("PSPRECOMP_TEST_RUMBLE"); return e && *e && *e != '0'; }();
+    static const bool test = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_RUMBLE"); return e && *e && *e != '0'; }();
     static std::chrono::steady_clock::time_point test_next = now + std::chrono::seconds(5);
     if (test && now >= test_next) {
         test_next = now + std::chrono::seconds(2);

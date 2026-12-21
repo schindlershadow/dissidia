@@ -1,5 +1,6 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_rumble.h"
+#include "psp_env_hot.h"
 #include "psp_settings.h"
 #include "psp_keeplogs.h"
 #include "psp_touch.h"
@@ -73,7 +74,7 @@ std::string settings_path() {
     return (p && p[0]) ? p : "settings.ini";
 }
 std::string mods_dir_path() {
-    if (const char* m = std::getenv("PSPRECOMP_MODS")) if (m[0]) return m;
+    if (const char* m = ENV_HOT("PSPRECOMP_MODS")) if (m[0]) return m;
     const std::string sp = settings_path();
     const size_t sl = sp.find_last_of("/\\");
     return (sl == std::string::npos ? std::string(".") : sp.substr(0, sl)) + "/mods";
@@ -188,7 +189,7 @@ bool renderer_vulkan_available(std::string* why) {
 }
 // ASTC texture pack files as GPU blocks (psp_ge_texture.cpp astc_gpu, issue #145): read at the first replacement, so a change applies at
 // the next start. On unless astc_gpu=0 is saved (or PSPRECOMP_TEXPACK_ASTC_GPU=0 is set).
-bool astc_gpu_at_start() { const char* e = std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU"); return !(e && e[0] == '0'); }
+bool astc_gpu_at_start() { const char* e = ENV_HOT("PSPRECOMP_TEXPACK_ASTC_GPU"); return !(e && e[0] == '0'); }
 bool astc_gpu_choice() { auto it = g_saved.find("astc_gpu"); return it != g_saved.end() ? it->second != "0" : astc_gpu_at_start(); }
 bool renderer_vulkan_choice() {
     if (!renderer_vulkan_available(nullptr)) return false;
@@ -511,10 +512,10 @@ std::string tail_fit(const std::string& s, size_t n) { return s.size() <= n ? s 
 void net_load() {
     if (g_net_loaded) return;
     g_net_loaded = true;
-    const char* m = std::getenv("PSPRECOMP_ADHOC_MODE");
-    const char* sv = std::getenv("PSPRECOMP_ADHOC_SERVER");
-    const char* rm = std::getenv("PSPRECOMP_ADHOC_ROOM");
-    const char* pe = std::getenv("PSPRECOMP_ADHOC_PEERS");
+    const char* m = ENV_HOT("PSPRECOMP_ADHOC_MODE");
+    const char* sv = ENV_HOT("PSPRECOMP_ADHOC_SERVER");
+    const char* rm = ENV_HOT("PSPRECOMP_ADHOC_ROOM");
+    const char* pe = ENV_HOT("PSPRECOMP_ADHOC_PEERS");
     if (m && (m[0] == 'p' || m[0] == 'P')) { g_net_pro = true; g_net_internet = false; }
     else if (m && *m) g_net_internet = !(m[0] == 'l' || m[0] == 'L');
     else if (pe && *pe) g_net_internet = false;
@@ -820,7 +821,7 @@ void mods_load() {
     g_mods.clear();
     mods_scan_moves(mods_dir_path());
     const size_t moves = g_mods.size();
-    if (const char* src = std::getenv("PSPRECOMP_MODS_SRC")) mods_scan(src, "mods");
+    if (const char* src = ENV_HOT("PSPRECOMP_MODS_SRC")) mods_scan(src, "mods");
     mods_scan(mods_dir_path(), "the game's mods folder");
     g_mods.erase(std::remove_if(g_mods.begin() + std::ptrdiff_t(moves), g_mods.end(), [](const ModEntry& m) {
         const std::string folder = m.dir.substr(m.dir.find_last_of('/') + 1);
@@ -2573,11 +2574,11 @@ void apply_fps(int i) {
 bool voice_jp_choice() {
     auto it = g_saved.find("voice");
     if (it != g_saved.end()) return it->second == "jp";
-    const char* e = std::getenv("PSPRECOMP_VOICE");
+    const char* e = ENV_HOT("PSPRECOMP_VOICE");
     return e && (e[0] == 'j' || e[0] == 'J');
 }
 bool voice_at_start() {   // what this run was started with (the environment is final once the menu exists)
-    static const bool v = [] { const char* e = std::getenv("PSPRECOMP_VOICE"); return e && (e[0] == 'j' || e[0] == 'J'); }();
+    static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_VOICE"); return e && (e[0] == 'j' || e[0] == 'J'); }();
     return v;
 }
 bool voice_row_wanted() { return g_voice.available && g_voice.available(); }
@@ -2587,11 +2588,11 @@ void apply_voice(bool jp) { save("voice", jp ? "jp" : "en"); }
 bool texpack_choice() {
     auto it = g_saved.find("hd_textures");
     if (it != g_saved.end()) return it->second != "0";
-    const char* e = std::getenv("PSPRECOMP_TEX_REPLACE");
+    const char* e = ENV_HOT("PSPRECOMP_TEX_REPLACE");
     return !(e && e[0] == '0');
 }
 bool texpack_at_start() {
-    static const bool v = [] { const char* e = std::getenv("PSPRECOMP_TEX_REPLACE"); return !(e && e[0] == '0'); }();
+    static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_TEX_REPLACE"); return !(e && e[0] == '0'); }();
     return v;
 }
 bool texpack_row_wanted() { return !g_texpacks.empty() || (g_texpack.available && g_texpack.available()); }
@@ -2608,8 +2609,8 @@ const std::string& texpack_start_id() {
 int texpack_index() {
     if (!texpack_choice() || g_texpacks.empty()) return 0;
     auto it = g_saved.find("texture_pack"), at = g_saved.find("texture_pack_at");
-    const char* eid = std::getenv("PSPRECOMP_TEXPACK_ID");
-    const char* eat = std::getenv("PSPRECOMP_TEXPACK_AT");
+    const char* eid = ENV_HOT("PSPRECOMP_TEXPACK_ID");
+    const char* eat = ENV_HOT("PSPRECOMP_TEXPACK_AT");
     const std::string id = it != g_saved.end() ? it->second : (eid ? eid : "");
     const int64_t when = std::strtoll(at != g_saved.end() ? at->second.c_str() : (eat ? eat : "0"), nullptr, 10);
     const PspTexPack p = psp_texpacks_pick(g_texpacks, id, when);
@@ -2773,7 +2774,7 @@ void texpack_delete_confirm() {
 bool updates_choice() {
     auto it = g_saved.find("check_updates");
     if (it != g_saved.end()) return it->second != "0";
-    const char* e = std::getenv("PSPRECOMP_UPDATE_CHECK");
+    const char* e = ENV_HOT("PSPRECOMP_UPDATE_CHECK");
     return !(e && e[0] == '0');
 }
 void apply_updates(bool on) { save("check_updates", on ? "1" : "0"); }
@@ -3553,7 +3554,7 @@ void test_tick(int64_t t) {   // the holds: Start + Select 2 s leaves, L + R 1 s
         if (!g_test.view_done && t - g_test.view_t0 >= 1000) { g_test.view_done = true; g_test.view ^= 1; g_dirty = true; }
     } else { g_test.view_t0 = 0; g_test.view_done = false; }
 }
-bool report_wanted() { const char* o = std::getenv("PSPRECOMP_REPORT_OLD"); return !(o && o[0] && o[0] != '0'); }
+bool report_wanted() { const char* o = ENV_HOT("PSPRECOMP_REPORT_OLD"); return !(o && o[0] && o[0] != '0'); }
 // Debug > Report an issue > Send: hands the text and the facts only this file knows to psp_report (worker thread).
 psp_report::Params report_base_params(const std::string& title, const std::string& desc, bool dump) {
     psp_report::Params p;
@@ -3606,7 +3607,7 @@ void report_tick() {
         std::fprintf(stderr, "[REPORT] opening %s\n", st.issue_url.c_str());
         g_rep_title.clear(); g_rep_desc.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry; the Include my names switch is a setting and stays)
         ge_draw_toast(st.text.c_str(), 5000);
-        if (!st.issue_url.empty() && !std::getenv("PSPRECOMP_REPORT_NO_OPEN") && SDL_OpenURL(st.issue_url.c_str()) != 0)
+        if (!st.issue_url.empty() && !ENV_HOT("PSPRECOMP_REPORT_NO_OPEN") && SDL_OpenURL(st.issue_url.c_str()) != 0)
             ge_draw_toast(("Open " + st.issue_url + " in a browser").c_str(), 6000);
     } else {
         ge_draw_toast("The report was not sent: see Debug > Report an issue", 5000);
@@ -3626,7 +3627,7 @@ void restart_now() {
     std::fprintf(stderr, "[SETTINGS] restarting the game\n");
     std::fflush(stderr);
     psp_crash::mark_clean_exit();
-    if (const char* cmd = std::getenv("PSPRECOMP_RESTART_CMD")) { if (cmd[0]) execl("/bin/sh", "sh", "-c", cmd, static_cast<char*>(nullptr)); }
+    if (const char* cmd = ENV_HOT("PSPRECOMP_RESTART_CMD")) { if (cmd[0]) execl("/bin/sh", "sh", "-c", cmd, static_cast<char*>(nullptr)); }
     else {
         std::ifstream f("/proc/self/cmdline", std::ios::binary);
         std::string all((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
@@ -3780,7 +3781,7 @@ void cloud_prompt_choose(int i) {
             cloud_apply();
             cloud_prompt_close();
             open_category(PAGE_CLOUD);   // the page asks for what the choice needs (a folder, the server and login); Google starts its sign-in here
-            if (i == 0 && psp_cloud_svc::initialised() && !getenv("PSPRECOMP_TEST_NO_SIGNIN")) psp_cloud_svc::signin_start();
+            if (i == 0 && psp_cloud_svc::initialised() && !ENV_HOT("PSPRECOMP_TEST_NO_SIGNIN")) psp_cloud_svc::signin_start();
             return;
         }
         if (i == 2) { g_cloud_offer_on = false; save("cloud_offer", "0"); }
@@ -4003,7 +4004,7 @@ void set_open(bool open) {
         pick_window_size();
         net_load();
         g_pages.clear();
-        const char* tm = std::getenv("PSPRECOMP_TOUCH");
+        const char* tm = ENV_HOT("PSPRECOMP_TOUCH");
         g_touch_ui = SDL_GetNumTouchDevices() > 0 || psp_touch_enabled() || (tm && (!std::strcmp(tm, "on") || !std::strcmp(tm, "auto") || !std::strcmp(tm, "1")));
         g_page = std::clamp(g_page, 0, int(page_list().size()) - 1);
         g_sub = -1;
@@ -4730,9 +4731,9 @@ void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size(
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
 void psp_settings_load_early() {
-    const char* e = std::getenv("PSPRECOMP_SETTINGS_MENU");
+    const char* e = ENV_HOT("PSPRECOMP_SETTINGS_MENU");
     g_enabled = !(e && e[0] == '0');
-    e = std::getenv("PSPRECOMP_SWAP_AB");
+    e = ENV_HOT("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
@@ -4771,7 +4772,7 @@ void psp_settings_load_early() {
         float saved_game = 0, saved_menu = 0;
         if ((it = g_saved.find("render_scale")) != g_saved.end()) saved_game = rs_parse(it->second);
         if ((it = g_saved.find("menu_render_scale")) != g_saved.end()) saved_menu = rs_parse(it->second);
-        const char* ev = std::getenv("PSPRECOMP_RENDER_SCALE");
+        const char* ev = ENV_HOT("PSPRECOMP_RENDER_SCALE");
         const float envn = (ev && ev[0]) ? rs_parse(ev) : 0.f;
         const bool env_auto = ev && ev[0] && envn <= 0;   // PSPRECOMP_RENDER_SCALE=auto: the engine picks one scale, no split
         if (!env_auto || saved_game > 0 || saved_menu > 0) {
@@ -4827,9 +4828,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
     if ((it = g_saved.find("spectate_rank")) != g_saved.end()) put("PSPRECOMP_SPECTATE_RANK", it->second);
     if ((it = g_saved.find("spectate_bg")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE_BG", it->second);
-    if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !std::getenv("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
+    if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !ENV_HOT("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
     if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
-    if ((it = g_saved.find("astc_gpu")) != g_saved.end() && (it->second == "0" || it->second == "1") && !std::getenv("PSPRECOMP_TEXPACK_ASTC_GPU"))
+    if ((it = g_saved.find("astc_gpu")) != g_saved.end() && (it->second == "0" || it->second == "1") && !ENV_HOT("PSPRECOMP_TEXPACK_ASTC_GPU"))
         put("PSPRECOMP_TEXPACK_ASTC_GPU", it->second);   // (an explicit env, e.g. a test's A/B, wins)
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {
         if (it->second.empty()) psp_plat::unsetenv_("PSPRECOMP_GPU_DRIVER");
@@ -5068,7 +5069,7 @@ static void apply_default_frame_rate() {
     if (done || !g_fps.set || g_fps.count < 1) return;
     if (!win()) return;
     done = true;
-    if (const char* e = std::getenv("PSPRECOMP_FPS"); e && e[0]) return;   // chosen by the user (saved menu value or environment)
+    if (const char* e = ENV_HOT("PSPRECOMP_FPS"); e && e[0]) return;   // chosen by the user (saved menu value or environment)
     std::fprintf(stderr, "[SETTINGS] default frame rate %d fps (unlocked)\n", g_fps.rates[g_fps.count - 1]);
     g_fps.set(g_fps.rates[g_fps.count - 1]);
 }
@@ -5097,13 +5098,13 @@ void psp_settings_tick() {
             }
         }
         // test rigs: PSPRECOMP_TEST_CRASHPOPUP_ANSWER=send|notnow|never answers the question 3 s after it appeared (screenshots in between)
-        static const char* ans = std::getenv("PSPRECOMP_TEST_CRASHPOPUP_ANSWER");
+        static const char* ans = ENV_HOT("PSPRECOMP_TEST_CRASHPOPUP_ANSWER");
         if (ans && ans[0] && shown_at && g_crash_stage == 0 && now_ms() - shown_at > 3000)
             crash_choose(!std::strcmp(ans, "send") ? 0 : !std::strcmp(ans, "never") ? 2 : 3);
         if (ans && ans[0] && g_crash_stage >= 2 && shown_at && !g_edit.active) { static int64_t done_at = 0; if (!done_at) done_at = now_ms(); else if (now_ms() - done_at > 3000) { crash_choose(0); shown_at = 0; } }
     }
     {   // cloud sync prompts (a save list is open = a safe moment): a conflict first, else the offer on the Load list
-        static const char* tp = std::getenv("PSPRECOMP_TEST_CLOUD_PROMPT");   // test rigs: <seconds after start> acts as if the Load list opened then
+        static const char* tp = ENV_HOT("PSPRECOMP_TEST_CLOUD_PROMPT");   // test rigs: <seconds after start> acts as if the Load list opened then
         static const int64_t t0 = now_ms();
         if (tp && tp[0] && now_ms() - t0 > int64_t(std::atoi(tp)) * 1000) { g_cloud_prompt_req.fetch_or(3); tp = nullptr; }
         const int req = g_cloud_prompt_req.load();
@@ -5121,7 +5122,7 @@ void psp_settings_tick() {
                 }
             } else g_cloud_prompt_req.store(0);
         }
-        static const char* ans = std::getenv("PSPRECOMP_TEST_CLOUD_ANSWER");   // test rigs: answers the popup (button number) 3 s after it showed
+        static const char* ans = ENV_HOT("PSPRECOMP_TEST_CLOUD_ANSWER");   // test rigs: answers the popup (button number) 3 s after it showed
         static int64_t shown = 0;
         if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { if (!shown) shown = now_ms(); else if (ans && ans[0] && now_ms() - shown > 3000) { shown = 0; cloud_prompt_choose(std::atoi(ans)); } }
         else shown = 0;
@@ -5131,15 +5132,15 @@ void psp_settings_tick() {
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
     }
     {   // test rigs: PSPRECOMP_TEST_OPEN_TESTCONTROLS=<seconds after start> opens Settings > Controls > Test Controls by itself
-        static const int at = [] { const char* e = std::getenv("PSPRECOMP_TEST_OPEN_TESTCONTROLS"); return e ? std::atoi(e) : -1; }();
+        static const int at = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_OPEN_TESTCONTROLS"); return e ? std::atoi(e) : -1; }();
         static bool done = false;
         if (at >= 0 && !done && now_ms() > int64_t(at) * 1000) {
             if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
-            else { test_begin(); if (const char* v = std::getenv("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
+            else { test_begin(); if (const char* v = ENV_HOT("PSPRECOMP_TEST_TESTCONTROLS_VIEW")) g_test.view = std::atoi(v) ? 1 : 0; done = true; }
         }
     }
     {   // test rigs: PSPRECOMP_TEST_OPEN_PAGE=padmap|keys|vib|credits|net|netspec|netpro[:<seconds after start>] opens Settings > Controls > Controller Layout / Keyboard Controls, or Settings > Network (netspec / netpro select the Spectator Site / PPSSPP Compatible section) by itself
-        static const char* spec = std::getenv("PSPRECOMP_TEST_OPEN_PAGE");
+        static const char* spec = ENV_HOT("PSPRECOMP_TEST_OPEN_PAGE");
         static int stage = 0;
         if (spec && spec[0] && stage < 2) {
             const char* colon = std::strchr(spec, ':');
@@ -5171,7 +5172,7 @@ void psp_settings_tick() {
         }
     }
     {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
-        static const char* spec = std::getenv("PSPRECOMP_TEST_SETTINGS_KEYS");
+        static const char* spec = ENV_HOT("PSPRECOMP_TEST_SETTINGS_KEYS");
         static size_t at = 0; static int64_t next = 0;
         if (spec && spec[0] && g_open.load() && !g_closing && at < std::strlen(spec)) {
             if (!next) next = now_ms() + 2000;
@@ -5220,7 +5221,7 @@ void psp_settings_tick() {
         g_pending_rs = 0;
         g_dirty = true;
     }
-    { static bool done = false; if (!done && std::getenv("PSPRECOMP_TEST_SPEC_REGISTER")) { done = true; psp_spectate_cfg::register_async(); } }   // test rigs: register at start-up (no online match needed)
+    { static bool done = false; if (!done && ENV_HOT("PSPRECOMP_TEST_SPEC_REGISTER")) { done = true; psp_spectate_cfg::register_async(); } }   // test rigs: register at start-up (no online match needed)
     {   // first registration with the spectator server: show the recovery code ONCE, as soon as the player is out of multiplayer (opens the menu, like the crash question)
         static int64_t next = 0; const int64_t tn = now_ms();
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
@@ -5422,7 +5423,7 @@ void psp_settings_tick() {
     }
     const auto r2 = Clock::now();
     ge_draw_present_overlay_now();
-    if (std::getenv("PSPRECOMP_SETTINGS_PROFILE")) {
+    if (ENV_HOT("PSPRECOMP_SETTINGS_PROFILE")) {
         static double a_r = 0, a_p = 0, a_v = 0; static int n = 0;
         a_r += ms; a_p += pub_ms; a_v += std::chrono::duration<double, std::milli>(Clock::now() - r2).count();
         if (++n == 120) { std::fprintf(stderr, "[SETTINGS] per frame: draw %.1f ms, publish %.1f ms, present %.1f ms (interval %d)\n", a_r / n, a_p / n, a_v / n, g_ui_interval); a_r = a_p = a_v = 0; n = 0; }

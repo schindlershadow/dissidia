@@ -3,6 +3,7 @@
 // their results (v0, v1, f0, same pointer words) on exit.  PSPRECOMP_FN_WATCH_MAX caps the number
 // of logged calls per function (default 300).  PSPRECOMP_FN_WATCH_SKIP skips the first N calls.
 #include "recomp.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
@@ -126,12 +127,12 @@ static void coll_one(FuncPtr fn, uint8_t* rdram, recomp_context* c, uint32_t a0,
 template <int N>
 void wrap(uint8_t* rdram, recomp_context* c) {
     Slot& s = g_slots[N];
-    static const char* gate = std::getenv("PSPRECOMP_FN_WATCH_GATE");  // log only while this file exists
+    static const char* gate = ENV_HOT("PSPRECOMP_FN_WATCH_GATE");  // log only while this file exists
     bool on = g_force_log || !gate || access(gate, F_OK) == 0;
     int idx = on ? s.n++ : -1;
     bool log = on && idx >= g_skip && idx < g_skip + g_max;
     int d = t_depth;
-    static const bool brief = std::getenv("PSPRECOMP_FN_WATCH_BRIEF") != nullptr;
+    static const bool brief = ENV_HOT("PSPRECOMP_FN_WATCH_BRIEF") != nullptr;
     if (log && brief) {
         if (s.addr == 0x0889CF04u && g_dbg_rdram) {
             auto rf = [&](uint32_t a) { float f; std::memcpy(&f, g_dbg_rdram + psp_off(a), 4); return f; };
@@ -152,7 +153,7 @@ void wrap(uint8_t* rdram, recomp_context* c) {
             (uint32_t)c->r[8], (uint32_t)c->r[9], (uint32_t)c->r[10], (uint32_t)c->r[11], sp,
             sw[0], sw[1], sw[2], sw[3], sw[4], c->f[12], c->f[13], c->f[14], (uint32_t)c->r[31]);
         dump_ptrs(c);
-        static const bool ring = std::getenv("PSPRECOMP_FN_WATCH_RING") != nullptr;   // + the 12 most recently entered functions (caller hint)
+        static const bool ring = ENV_HOT("PSPRECOMP_FN_WATCH_RING") != nullptr;   // + the 12 most recently entered functions (caller hint)
         if (ring) psp_dump_func_ring("FW-RING");
     }
     uint32_t sa0 = (uint32_t)c->r[4], sa1 = (uint32_t)c->r[5], sa2 = (uint32_t)c->r[6], sa3 = (uint32_t)c->r[7];
@@ -184,10 +185,10 @@ const W k_wrappers[16] = { wrap<0>, wrap<1>, wrap<2>, wrap<3>, wrap<4>, wrap<5>,
 }
 
 void psp_fn_watch_install() {
-    const char* e = std::getenv("PSPRECOMP_FN_WATCH");
+    const char* e = ENV_HOT("PSPRECOMP_FN_WATCH");
     if (!e || !*e) return;
-    if (const char* m = std::getenv("PSPRECOMP_FN_WATCH_MAX")) g_max = std::atoi(m);
-    if (const char* m = std::getenv("PSPRECOMP_FN_WATCH_SKIP")) g_skip = std::atoi(m);
+    if (const char* m = ENV_HOT("PSPRECOMP_FN_WATCH_MAX")) g_max = std::atoi(m);
+    if (const char* m = ENV_HOT("PSPRECOMP_FN_WATCH_SKIP")) g_skip = std::atoi(m);
     std::string list(e);
     size_t i = 0; int n = 0;
     while (i < list.size() && n < 16) {

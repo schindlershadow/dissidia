@@ -1,4 +1,5 @@
 #include "psp_ge.h"
+#include "psp_env_hot.h"
 #include <atomic>
 #include <algorithm>
 #include <cmath>
@@ -67,7 +68,7 @@ static std::atomic<int> g_fov_off{-1000};
 int ge_fov_offset() {
     int v = g_fov_off.load();
     if (v == -1000) {
-        const char* e = std::getenv("PSPRECOMP_FOV");
+        const char* e = ENV_HOT("PSPRECOMP_FOV");
         v = e && e[0] ? std::atoi(e) : 0;
         v = std::clamp(v, -20, 40);
         g_fov_off.store(v);
@@ -86,7 +87,7 @@ void ge_set_fov_scale(float k) { g_fov_k.store(std::clamp(k, 0.2f, 5.0f)); }
 // rescaled here to the module's view so every draw agrees with the picture. 0 = off.
 static std::atomic<float> g_match_base{0.0f}, g_match_k{1.0f};
 void ge_fov_match_set(float base_focal, float new_focal) {
-    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_FOV_MATCH"); return e && e[0] == '0'; }();   // =0: no rescaling of the game's other projections (A/B tests)
+    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_FOV_MATCH"); return e && e[0] == '0'; }();   // =0: no rescaling of the game's other projections (A/B tests)
     if (!off && base_focal > 1e-3f && new_focal > 1e-3f && base_focal != new_focal) { g_match_k.store(new_focal / base_focal); g_match_base.store(base_focal); }
     else g_match_base.store(0.0f);
 }

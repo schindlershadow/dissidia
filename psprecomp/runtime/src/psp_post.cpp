@@ -1,5 +1,6 @@
 // Present-time post-processing, see include/psp_post.h.
 #include "psp_perf.h"
+#include "psp_env_hot.h"
 #include "psp_post.h"
 #include "psp_smaa_data.h"
 
@@ -757,7 +758,7 @@ bool fsr_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, GLuint
 #if defined(__ANDROID__)
     constexpr bool stats = false;   // GLES has no GL_TIME_ELAPSED / 64-bit query results
 #else
-    static const bool stats = std::getenv("PSPRECOMP_FSR_STATS") != nullptr && glGetQueryObjectui64v != nullptr;   // (null under the GL-on-Vulkan layer: no stats there)   // GPU time of the FSR passes (GL timer query), printed every 120 frames
+    static const bool stats = ENV_HOT("PSPRECOMP_FSR_STATS") != nullptr && glGetQueryObjectui64v != nullptr;   // (null under the GL-on-Vulkan layer: no stats there)   // GPU time of the FSR passes (GL timer query), printed every 120 frames
 #endif
     static GLuint q = 0; static double acc_ms = 0; static int acc_n = 0;
 #ifndef __ANDROID__
@@ -823,7 +824,7 @@ void psp_post_set_sharpen(int level) { g_sharp.store(level < 0 ? 0 : level > 4 ?
 int psp_post_upscale() {
     int v = g_up.load();
     if (v < 0) {
-        const char* e = std::getenv("PSPRECOMP_UPSCALE");
+        const char* e = ENV_HOT("PSPRECOMP_UPSCALE");
         v = POST_UP_BILINEAR;
         if (e && !std::strcmp(e, "sharp")) v = POST_UP_SHARP;
         else if (e && !std::strcmp(e, "bicubic")) v = POST_UP_BICUBIC;
@@ -840,7 +841,7 @@ int psp_post_fsr_sharpness() {
     // psp_post_set_fsr_sharpness call) overrides it.
     int v = g_fsr_sharp.load();
     if (v == -2) {
-        const char* e = std::getenv("PSPRECOMP_FSR_SHARPNESS");
+        const char* e = ENV_HOT("PSPRECOMP_FSR_SHARPNESS");
         v = -3;   // follow the Sharpening level
         if (e && e[0]) v = (!std::strcmp(e, "off") || std::atof(e) < 0.0) ? -1 : int(std::lround(std::min(2.0, std::max(0.0, std::atof(e))) * 100.0));
         g_fsr_sharp.store(v);
@@ -863,7 +864,7 @@ bool psp_post_draw(GLuint tex, int sw, int sh, int x0, int y0, int x1, int y1, b
         if (sm) { tex = sm; aa = POST_AA_OFF; } else aa = POST_AA_FXAA;
     }
     {   // test hook: PSPRECOMP_TEST_UPSCALE_CYCLE=N switches the upscale filter every N frames (the settings-menu change at runtime)
-        static const int cyc = std::getenv("PSPRECOMP_TEST_UPSCALE_CYCLE") ? std::atoi(std::getenv("PSPRECOMP_TEST_UPSCALE_CYCLE")) : 0;
+        static const int cyc = ENV_HOT("PSPRECOMP_TEST_UPSCALE_CYCLE") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_UPSCALE_CYCLE")) : 0;
         static int fr = 0;
         if (cyc > 0 && ++fr % cyc == 0) { const int m = (psp_post_upscale() + 1) % (POST_UP_FSR + 1); psp_post_set_upscale(m); std::fprintf(stderr, "[POST] test: upscale -> %d\n", m); }
     }

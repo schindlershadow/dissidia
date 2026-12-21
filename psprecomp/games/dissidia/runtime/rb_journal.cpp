@@ -16,6 +16,7 @@
 // +40 flags, +52 next, +68/+72 the pass mask / value (the task may change them), list +4 head, +16 running, +20 next
 // to run, *(0x089D69B0) the running task. PSPRECOMP_RB_NATIVE_RUNNER=0: the recompiled runner (no per-task maps).
 #include "psp_game_module.h"
+#include "psp_env_hot.h"
 #include "psp_runtime.h"
 #include "psp_memory.h"
 #include "recomp.h"
@@ -369,15 +370,15 @@ void dissidia_rbj_install(uint8_t* rdram) {
     using namespace rbj;
     g_ram = rdram;
     g_orig_runner = psp_dispatch_probe_lookup(RUNNER);
-    const char* c = std::getenv("PSPRECOMP_RB_CENSUS");
+    const char* c = ENV_HOT("PSPRECOMP_RB_CENSUS");
     g_census = c && c[0] && c[0] != '0';
     if (g_census && std::strcmp(c, "1") != 0) g_census_out = c;
-    const char* nr = std::getenv("PSPRECOMP_RB_NATIVE_RUNNER");
+    const char* nr = ENV_HOT("PSPRECOMP_RB_NATIVE_RUNNER");
     g_native = g_orig_runner && !(nr && nr[0] == '0');   // (default on: the rollback engine's journal needs it)
-    if (const char* v = std::getenv("PSPRECOMP_RB_CENSUS_VERIFY")) g_verify_every = std::atoi(v);
+    if (const char* v = ENV_HOT("PSPRECOMP_RB_CENSUS_VERIFY")) g_verify_every = std::atoi(v);
     if (g_census) {
         g_mask.assign((SPAN_HI - SPAN_LO) >> 6, Mask{}); g_lw.assign((SPAN_HI - SPAN_LO) >> 6, 0);
-        if (const char* d = std::getenv("PSPRECOMP_RB_CENSUS_DCHECK")) g_dcheck = d[0] == '1';
+        if (const char* d = ENV_HOT("PSPRECOMP_RB_CENSUS_DCHECK")) g_dcheck = d[0] == '1';
         for (int id : {W_OTHER, W_IO, W_OUT_L, W_OUT_D, W_OUT_X}) { g_writers.push_back({0u, static_cast<uint8_t>(id == W_OUT_L ? K_L : id == W_OUT_D ? K_D : K_X)}); g_maps.push_back(new_map()); g_used.push_back(1); }
         std::fprintf(stderr, "[RBJ] write census on (out %s, verify every %d passes)\n", g_census_out.empty() ? "-" : g_census_out.c_str(), g_verify_every);
     }

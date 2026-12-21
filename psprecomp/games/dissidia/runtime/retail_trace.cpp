@@ -8,6 +8,7 @@
 //  * PSPRECOMP_RETAIL_TRACE=1: one "[RTRACE] f= clk= p0= p1=" line per frame, taken at the entry of the game's per-frame
 //    exchange (the same point a PPSSPP breakpoint logs; tools/ppsspp_trace.py compares the two).
 #include <cstdint>
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <cstdio>
 #include <cstdlib>
@@ -91,7 +92,7 @@ void trace_hook(uint8_t* rdram, recomp_context* ctx) {
 }  // namespace
 
 void dissidia_retail_trace_install(uint8_t* rdram) {
-    const char* e = std::getenv("PSPRECOMP_RETAIL_TRACE");
+    const char* e = ENV_HOT("PSPRECOMP_RETAIL_TRACE");
     g_trace = e && e[0] && e[0] != '0';
     g_ram = rdram;
     g_orig = psp_dispatch_probe_lookup(HANDLER);

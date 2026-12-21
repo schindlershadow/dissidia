@@ -1,5 +1,6 @@
 // The operating system's file / folder picker: see include/psp_file_dialog.h.
 #include "psp_file_dialog.h"
+#include "psp_env_hot.h"
 
 #include <atomic>
 #include <cstdio>
@@ -138,7 +139,7 @@ std::unique_ptr<pfd::save_file> g_save;
 unsigned g_pfd_gen = 0;
 bool desktop_available() {
     static const bool ok = [] {
-        if (const char* f = std::getenv("PSPRECOMP_FILE_DIALOG"); f && !std::strcmp(f, "none")) return false;
+        if (const char* f = ENV_HOT("PSPRECOMP_FILE_DIALOG"); f && !std::strcmp(f, "none")) return false;
 #if !defined(_WIN32) && !defined(__APPLE__)
         const char* desk = std::getenv("XDG_CURRENT_DESKTOP");
         if (std::getenv("GAMESCOPE_WAYLAND_DISPLAY") || (desk && std::strstr(desk, "gamescope"))) return false;   // Steam Deck game mode shows no other windows

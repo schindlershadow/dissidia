@@ -2,6 +2,7 @@
 // glad's function pointers. Anything the runtime does not call is left null on purpose: a call would crash loudly
 // instead of silently doing nothing.
 #include "vkgl.h"
+#include "psp_env_hot.h"
 #include "../../include/psp_rt.h"
 #include "../../include/psp_hdr.h"
 #define PSP_GL_TABLE_UNDEF
@@ -412,7 +413,7 @@ bool available(std::string* why) {
 }
 
 bool requested() {
-    const char* r = std::getenv("PSPRECOMP_RENDERER");
+    const char* r = ENV_HOT("PSPRECOMP_RENDERER");
     const bool by_default = true;    // Vulkan whenever the GPU/driver supports it, on every platform (PSPRECOMP_RENDERER=gl or the Settings row picks OpenGL); falls back to OpenGL when the probe or init fails
     const bool want = r && r[0] ? (!std::strcmp(r, "vulkan") || !std::strcmp(r, "vk")) : by_default;
     if (!want) return false;

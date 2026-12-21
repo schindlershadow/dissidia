@@ -3,6 +3,7 @@
 // back. This draws two small test scenes through the same layer the game uses (GLSL -> SPIR-V -> driver compile, a vertex buffer,
 // a uniform, a texture, blending off) into a 16x16 target and compares the pixels read back with what they must be.
 #include "vkgl.h"
+#include "psp_env_hot.h"
 #include "../../include/psp_gl.h"
 
 #include <cstdint>
@@ -44,7 +45,7 @@ bool near(int a, int b, int tol) { return a >= b - tol && a <= b + tol; }
 
 bool selftest(std::string* why) {
     auto fail = [&](const std::string& m) { if (why) *why = m; return false; };
-    if (const char* f = std::getenv("PSPRECOMP_VK_SELFTEST")) if (!std::strcmp(f, "fail")) return fail("forced to fail by PSPRECOMP_VK_SELFTEST=fail (testing the fallback)");
+    if (const char* f = ENV_HOT("PSPRECOMP_VK_SELFTEST")) if (!std::strcmp(f, "fail")) return fail("forced to fail by PSPRECOMP_VK_SELFTEST=fail (testing the fallback)");
     while (glGetError() != GL_NO_ERROR) {}
     GLuint tex = 0, tgt = 0, fbo = 0, vbo = 0, vao = 0, vs = 0, fs = 0, prog = 0;
     auto cleanup = [&] {

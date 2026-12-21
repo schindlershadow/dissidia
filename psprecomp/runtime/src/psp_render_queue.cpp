@@ -1,4 +1,5 @@
 #include "psp_spike.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <thread>
 #include <algorithm>
@@ -54,7 +55,7 @@ static std::atomic<uint64_t> g_ge_activity{0};
 // render_queue_post -- blocking single-slot path for FramePresent
 // ---------------------------------------------------------------------------
 bool render_queue_async_present_enabled() {
-    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_ASYNC_PRESENT"); return e && e[0] && e[0] != '0'; }();
+    static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_ASYNC_PRESENT"); return e && e[0] && e[0] != '0'; }();
     return on;
 }
 
@@ -148,17 +149,17 @@ int render_queue_enqueue_ge_list(
     // (11650 3D draws instead of ~2300, the HUD as often), the older copies on top, so fighters and camera jumped back for a frame, and the
     // present check then held the next 4 frames (they had 'lost' 80 % of the draws). Such a list now runs for its state only (matrices,
     // vertex / index pointers, transfers, signals) and draws nothing. PSPRECOMP_ROLLBACK_DRAW_RESIM=1: drawn as before.
-    static const bool draw_resim = std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
+    static const bool draw_resim = ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_RESIM") && ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_RESIM")[0] == '1';
     entry.resim = g_ge_resim.load() && !draw_resim;
     if (!g_ge_resim.load() && g_ge_stale_seq.load() != 0) {
-        static const bool draw_stale = std::getenv("PSPRECOMP_ROLLBACK_DRAW_STALE") && std::getenv("PSPRECOMP_ROLLBACK_DRAW_STALE")[0] == '1';
+        static const bool draw_stale = ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_STALE") && ENV_HOT("PSPRECOMP_ROLLBACK_DRAW_STALE")[0] == '1';
         const uint32_t sseq = g_ge_stale_seq.exchange(0);
         if (sseq == entry.ip_tag.seq && !draw_stale && !draw_resim) {
             entry.resim = true;
             if (const uint64_t d = ++g_ge_stale_dropped; (d & (d - 1)) == 0) std::fprintf(stderr, "[ROLLBACK] %llu lists built before a rollback ran for their state only (list tag %u)\n", (unsigned long long)d, sseq);
         }
     }
-    static const bool iptrace2 = [] { const char* e = std::getenv("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
+    static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();
     if (iptrace2) std::fprintf(stderr, "[IPQ] enqueue uid %d list %08X stall %08X tag seq %u rec %d resim %d%s\n", uid, list_addr, stall_addr, entry.ip_tag.seq, entry.ip_tag.record ? 1 : 0, g_ge_resim.load() ? 1 : 0, entry.resim && !g_ge_resim.load() ? " (stale: state only)" : "");
 
     { static uint32_t n = 0; g_enq_hist[n % 16][0] = uid; g_enq_hist[n % 16][1] = list_addr; g_enq_hist[n % 16][2] = stall_addr; g_enq_hist[n % 16][3] = g_ge_restore_epoch.load() * 2 + (g_ge_resim.load() ? 1 : 0); n++; g_enq_n = n; }
@@ -247,7 +248,7 @@ int render_queue_draw_sync(int mode) {
         // many fighters on a slow machine takes more than 500 ms per frame) is waited for, up to 30 s: giving up early let the game free and
         // reuse model / effect memory that a running list still read ("Unknown cmd", "Hit command limit" without END, a GE fault in 10-player
         // 3 v 3 battles). PSPRECOMP_GE_SYNC_OLD=1: the old fixed 500 ms.
-        static const bool old_sync = std::getenv("PSPRECOMP_GE_SYNC_OLD") != nullptr;
+        static const bool old_sync = ENV_HOT("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto t0 = std::chrono::steady_clock::now();
         uint64_t seen = g_ge_activity.load();
         bool drained = false;
@@ -301,7 +302,7 @@ int render_queue_wait_caught_up(int timeout_ms) {
         }
         // A GE that is still working (inside a list, or lists finished since the last check) is waited for beyond timeout_ms (up to 30 s
         // in all): a 3 s limit let a rebuild free model memory under a running list on a slow machine. PSPRECOMP_GE_SYNC_OLD=1: the plain limit.
-        static const bool old_sync = std::getenv("PSPRECOMP_GE_SYNC_OLD") != nullptr;
+        static const bool old_sync = ENV_HOT("PSPRECOMP_GE_SYNC_OLD") != nullptr;
         const auto el = std::chrono::steady_clock::now() - t0;
         if (el >= std::chrono::milliseconds(timeout_ms)) {
             const uint64_t act = g_ge_activity.load();
@@ -344,7 +345,7 @@ void render_queue_process() {
                     // A pass that drew nothing (the game skips its drawing while the GE is busy, which it is right after a long pass such as a rollback) still swaps the frame
                     // buffers: the frame buffer shown is then the one a queued list is still drawing into (stage and effects, no fighters or HUD: one frame of flash). Not shown;
                     // the previous frame stays and the next present shows the finished one. PSPRECOMP_PRESENT_PARTIAL=1: always present.
-                    static const bool partial_ok = std::getenv("PSPRECOMP_PRESENT_PARTIAL") != nullptr;
+                    static const bool partial_ok = ENV_HOT("PSPRECOMP_PRESENT_PARTIAL") != nullptr;
                     bool busy = false;
                     if (g_render_req.no_list && !partial_ok && g_ge_restore_epoch.load() > 0)   // (rollback sessions only: a restore has run)
                         for (const auto& e : g_ge_queue) if (!e.stalled) { busy = true; break; }
@@ -400,7 +401,7 @@ void render_queue_process() {
 
         // Test aid PSPRECOMP_GE_SLOW="<ms>:<every>": sleep <ms> after every <every>-th list (a slow GE, to reproduce what a 10-player battle does to DrawSync)
         static int slow_ms = 0, slow_every = 1; static bool slow_init = false;
-        if (!slow_init) { slow_init = true; if (const char* e = std::getenv("PSPRECOMP_GE_SLOW")) { std::sscanf(e, "%d:%d", &slow_ms, &slow_every); if (slow_every < 1) slow_every = 1; } }
+        if (!slow_init) { slow_init = true; if (const char* e = ENV_HOT("PSPRECOMP_GE_SLOW")) { std::sscanf(e, "%d:%d", &slow_ms, &slow_every); if (slow_every < 1) slow_every = 1; } }
         static int slow_n = 0;
         g_ge_busy.store(true);
         for (auto& entry : to_process) {
@@ -430,7 +431,7 @@ void render_queue_process() {
             }
             g_ge_activity.fetch_add(1);
             if (slow_ms > 0 && ++slow_n % slow_every == 0) {   // (PSPRECOMP_GE_SLOW_FILE=<path>: only while that file exists, so the loading is not slowed)
-                static const char* gate = std::getenv("PSPRECOMP_GE_SLOW_FILE");
+                static const char* gate = ENV_HOT("PSPRECOMP_GE_SLOW_FILE");
                 if (!gate || std::filesystem::exists(gate)) std::this_thread::sleep_for(std::chrono::milliseconds(slow_ms));
             }
         }

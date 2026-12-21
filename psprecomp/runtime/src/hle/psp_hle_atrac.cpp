@@ -1,4 +1,5 @@
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "recomp.h"
 
@@ -462,7 +463,7 @@ uint32_t decode_data(AtracCtx& c, uint8_t* rdram, uint32_t outAddr, int* numSamp
     }
 
     {   // test: PSPRECOMP_ATRAC_TEST_TAIL=<seconds>: a looping streamed track jumps (once) to that long before its loop end, to check the wrap
-        static const int tail = std::getenv("PSPRECOMP_ATRAC_TEST_TAIL") ? std::atoi(std::getenv("PSPRECOMP_ATRAC_TEST_TAIL")) : 0;
+        static const int tail = ENV_HOT("PSPRECOMP_ATRAC_TEST_TAIL") ? std::atoi(ENV_HOT("PSPRECOMP_ATRAC_TEST_TAIL")) : 0;
         if (tail > 0 && c.state == ST_STREAMED && c.loopStart >= 0 && c.loopEnd > 0 && !c.testJumped && c.currentSample > 44100) {
             c.testJumped = true;
             const int to = c.loopEnd - c.offsetFull() - tail * 44100;
@@ -792,7 +793,7 @@ void hle_SetLoopNum(uint8_t*, recomp_context* ctx) {
     if (!c) return;
     if (c->loopStart < 0) { ret(ctx, ERR_NO_LOOP_INFO); return; }
     if (c->state == ST_STREAMED && c->loopNum != static_cast<int32_t>(A(ctx, 1))) std::fprintf(stderr, "[ATRAC] loop count of the streamed track %d -> %d at sample %d\n", c->loopNum, static_cast<int32_t>(A(ctx, 1)), c->currentSample);
-    static const bool ignoreSet = std::getenv("PSPRECOMP_ATRAC_TEST_IGNORE_LOOPNUM") != nullptr;   // test: the game's loop count is dropped (a track the game plays once)
+    static const bool ignoreSet = ENV_HOT("PSPRECOMP_ATRAC_TEST_IGNORE_LOOPNUM") != nullptr;   // test: the game's loop count is dropped (a track the game plays once)
     if (ignoreSet) { ret(ctx, 0); return; }
     c->loopNum = static_cast<int32_t>(A(ctx, 1));
     c->loopSet = true;

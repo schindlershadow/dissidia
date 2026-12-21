@@ -11,6 +11,7 @@
 //    thread by psp_adhoc_pump(), which psp_kernel_check_callbacks() and the vblank wait call.
 //  * PTP is a small reliable byte stream (go-back-N) over the same UDP socket.
 #include "hle/psp_hle.h"
+#include "psp_env_hot.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_adhoc_pro.h"
 #include "psp_netplay.h"
@@ -300,7 +301,7 @@ bool peers_held() { const int64_t u = g_hold_until.load(std::memory_order_relaxe
 // at 4 s (lobby) / 6 s (matching) the other copy dropped and re-added it every few seconds and never listed it ("Pixel sees the Deck, the
 // Deck does not see the Pixel"). 10 s rides out those gaps; a player who really left sends RO_BYE / leaves the group and is gone at once.
 // PSPRECOMP_ADHOC_PEER_EXPIRY_OLD=1: the old 4 s / 6 s.
-bool peer_expiry_old() { static const bool v = std::getenv("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
+bool peer_expiry_old() { static const bool v = ENV_HOT("PSPRECOMP_ADHOC_PEER_EXPIRY_OLD") != nullptr; return v; }
 int64_t peer_expiry_us() { return peer_expiry_old() ? 4000000 : 10000000; }
 int64_t match_silence_us() { return peer_expiry_old() ? 6000000 : 10000000; }
 
@@ -413,7 +414,7 @@ void match_send(Match& m, const Mac& to, uint8_t op, const std::vector<uint8_t>&
 }
 
 // PSPRECOMP_ADHOC_MATCHREL_OLD=1: the one-shot matching messages of before 9 Dec (no retransmit / dedupe / abandon; the log lines stay).
-bool match_rel() { static const bool on = !(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(std::getenv("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
+bool match_rel() { static const bool on = !(ENV_HOT("PSPRECOMP_ADHOC_MATCHREL_OLD") && std::atoi(ENV_HOT("PSPRECOMP_ADHOC_MATCHREL_OLD")) != 0); return on; }
 constexpr int64_t MATCH_REXMT_US = 400000;        // retransmit period of join / accept / data
 // (10 Dec) 8 s -> 12 s: above the 10 s silence limit (peer_expiry_us), so a lossy link's gap drops a peer in one place only. _PEER_EXPIRY_OLD: 8 s.
 #define MATCH_ACCEPT_TIMEOUT_US (peer_expiry_old() ? 8000000 : 12000000)   // an accepted request that never becomes established
@@ -611,9 +612,9 @@ std::deque<SideMsg> g_side_q;
 // answered) filled the shared 4096 queue and every other channel's messages were dropped, the ready barrier's too, so that copy saw its peers "silent" until the
 // group dropped. Now a channel keeps its newest 512 unread messages (its oldest goes) and cannot starve the others. PSPRECOMP_ADHOC_SIDEQ_OLD=1: one 4096 queue (old).
 template <class Q, class M> static bool side_q_push(Q& q, M m) {
-    static const bool old = std::getenv("PSPRECOMP_ADHOC_SIDEQ_OLD") != nullptr;
+    static const bool old = ENV_HOT("PSPRECOMP_ADHOC_SIDEQ_OLD") != nullptr;
     {   // test aid PSPRECOMP_ADHOC_TEST_SIDEFILL=<chan>: at the first side message, 4096 unread junk messages ('ZZ') on that channel (the Deck's queue on 20 Dec)
-        static const int fill = std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL") ? std::atoi(std::getenv("PSPRECOMP_ADHOC_TEST_SIDEFILL")) : -1; static bool done = false;
+        static const int fill = ENV_HOT("PSPRECOMP_ADHOC_TEST_SIDEFILL") ? std::atoi(ENV_HOT("PSPRECOMP_ADHOC_TEST_SIDEFILL")) : -1; static bool done = false;
         if (fill >= 0 && !done) { done = true; for (int k = 0; k < 4096; k++) { M j = m; j.chan = static_cast<uint16_t>(fill); j.data = {'Z', 'Z'}; q.push_back(std::move(j)); }
             std::fprintf(stderr, "[NET] test: SIDEFILL: 4096 unread messages on side channel %d\n", fill); }
     }
@@ -681,7 +682,7 @@ void handle_pdp(const Mac& src, const uint8_t* body, size_t len) {
         if (s.port != dport) continue;
         size_t used = 0;
         for (auto& m : s.q) used += m.data.size();
-        static const size_t kBufMul = std::getenv("PSPRECOMP_ADHOC_PDP_BUF") ? (size_t)std::max(1, std::atoi(std::getenv("PSPRECOMP_ADHOC_PDP_BUF"))) : 1;   // diagnosis: multiply the receive buffer
+        static const size_t kBufMul = ENV_HOT("PSPRECOMP_ADHOC_PDP_BUF") ? (size_t)std::max(1, std::atoi(ENV_HOT("PSPRECOMP_ADHOC_PDP_BUF"))) : 1;   // diagnosis: multiply the receive buffer
         if (used + (len - 10) > (size_t)std::max(s.bufsize, 0x4000) * kBufMul) {   // drop when full
             static int dropped = 0; dropped++;
             if (dropped <= 20 || dropped % 200 == 0) std::fprintf(stderr, "[NET] PDP port %u receive queue full (%zu bytes queued, buffer %d): a %zu byte message from the peer was dropped (%d dropped)\n", (unsigned)dport, used, s.bufsize, len - 10, dropped);
@@ -776,7 +777,7 @@ void handle_ptp(const Mac& src, const uint8_t* body, size_t len) {
         // (10 Dec) Segments ahead of rcv_next are kept, not dropped. The sender is go-back-N with cumulative ACKs; with every early segment thrown
         // away, a lossy link (mobile data, 50 % loss, 650 ms round trips) moved one 1200-byte chunk per round trip and the Party Select's 4 KB
         // exchange took over 40 s. Now a resend round fills every gap it gets through at once. PSPRECOMP_ADHOC_PTP_OOO_OLD=1: drop them (old).
-        static const bool ooo_old = std::getenv("PSPRECOMP_ADHOC_PTP_OOO_OLD") != nullptr;
+        static const bool ooo_old = ENV_HOT("PSPRECOMP_ADHOC_PTP_OOO_OLD") != nullptr;
         const int32_t ahead = (int32_t)(seq - p->rcv_next);
         if (ahead == 0) {
             p->rxq.insert(p->rxq.end(), data, data + n);
@@ -894,7 +895,7 @@ void dispatch_packet(uint8_t type, const Mac& src, const sockaddr_in& from, cons
     // (10 Dec) Any packet from a known player is a sign of life, not only its beacon (2 a second). In a fight the pad link sends 30+ packets a second;
     // on a lossy mobile link (relay, 40-65 % loss in bursts) eight beacons in a row went missing while those packets kept arriving, and the peer
     // expiry dropped a player that was still fighting: "left group", the battle ended after a few seconds. PSPRECOMP_ADHOC_SEEN_BEACON_ONLY=1: old.
-    static const bool beacon_only = std::getenv("PSPRECOMP_ADHOC_SEEN_BEACON_ONLY") != nullptr;
+    static const bool beacon_only = ENV_HOT("PSPRECOMP_ADHOC_SEEN_BEACON_ONLY") != nullptr;
     if (!beacon_only && type != T_BEACON) { auto it = g_peers.find(src); if (it != g_peers.end()) it->second.last_seen = now_us(); }
     switch (type) {
     case T_BEACON: handle_beacon(src, from, body, blen); break;
@@ -918,16 +919,16 @@ void load_lag_cfg() {
     static bool done = false;
     if (done) return;
     done = true;
-    if (const char* e = std::getenv("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, std::atoi(e)) * 1000;
-    if (const char* e = std::getenv("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, std::atoi(e)) * 1000;
-    if (const char* e = std::getenv("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(std::atoi(e), 0, 100);
+    if (const char* e = ENV_HOT("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, std::atoi(e)) * 1000;
+    if (const char* e = ENV_HOT("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, std::atoi(e)) * 1000;
+    if (const char* e = ENV_HOT("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(std::atoi(e), 0, 100);
     // PSPRECOMP_NET_SIMLAG=<one-way ms>,<jitter ms>,<loss %> : the three above in one (rollback tests); the single variables win when also set
-    if (const char* e = std::getenv("PSPRECOMP_NET_SIMLAG")) {
+    if (const char* e = ENV_HOT("PSPRECOMP_NET_SIMLAG")) {
         int l = 0, j = 0, p = 0;
         std::sscanf(e, "%d,%d,%d", &l, &j, &p);
-        if (!std::getenv("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, l) * 1000;
-        if (!std::getenv("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, j) * 1000;
-        if (!std::getenv("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(p, 0, 100);
+        if (!ENV_HOT("PSPRECOMP_NET_LAG_MS")) g_lag_us = std::max(0, l) * 1000;
+        if (!ENV_HOT("PSPRECOMP_NET_JITTER_MS")) g_jitter_us = std::max(0, j) * 1000;
+        if (!ENV_HOT("PSPRECOMP_NET_LOSS")) g_loss_pct = std::clamp(p, 0, 100);
     }
     if (g_lag_us || g_jitter_us || g_loss_pct)
         ANOTE("test network: +%d ms one-way, jitter %d ms, loss %d%% on received game packets", g_lag_us / 1000, g_jitter_us / 1000, g_loss_pct);
@@ -936,15 +937,15 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from);
 void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     // PSPRECOMP_NET_SIM_ALL=1 (test aid, 10 Dec): the test loss / lag applies to every received packet (beacons, relay presence and
     // control too), not only game packets: a lossy mobile link loses the lobby's presence traffic as well.
-    static const bool sim_all = std::getenv("PSPRECOMP_NET_SIM_ALL") && std::getenv("PSPRECOMP_NET_SIM_ALL")[0] != '0';
+    static const bool sim_all = ENV_HOT("PSPRECOMP_NET_SIM_ALL") && ENV_HOT("PSPRECOMP_NET_SIM_ALL")[0] != '0';
     const bool game = sim_all || (n > HDR && std::memcmp(d, "DSAH", 4) == 0 && d[4] >= T_PDP && d[4] != T_RELAY && d[4] != T_BEACON);
     // PSPRECOMP_NET_SIMLAG_GATE=<file>: the test lag applies only while that file exists (so a menu walk is not slowed down; checked every 200 ms)
-    static const char* gate = std::getenv("PSPRECOMP_NET_SIMLAG_GATE");
+    static const char* gate = ENV_HOT("PSPRECOMP_NET_SIMLAG_GATE");
     static bool gate_open = true; static int64_t gate_at = 0;
     if (gate && now_us() - gate_at > 200000) { gate_at = now_us(); gate_open = std::filesystem::exists(gate); }
     // PSPRECOMP_NET_SIMLAG_FILE=<file> (test hook of tools/rollback_suite.py): "<one-way ms>,<jitter ms>,<loss %>" re-read every 200 ms; no file = no test lag.
     // Lets a test change the lag mid-fight, drop a burst of packets (loss 100) or stall a peer for a few seconds. Net thread only, like the gate.
-    static const char* lag_file = std::getenv("PSPRECOMP_NET_SIMLAG_FILE");
+    static const char* lag_file = ENV_HOT("PSPRECOMP_NET_SIMLAG_FILE");
     static int64_t lag_file_at = 0;
     if (lag_file && now_us() - lag_file_at > 200000) {
         lag_file_at = now_us();
@@ -955,7 +956,7 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
     // PSPRECOMP_NET_SIMLAG_FROM=<udp port>[,<port>...] (test aid, 20 Dec: three copies, one of them a phone on mobile data): the test lag applies only to packets
     // from those source ports (the two LAN copies lag the phone's packets only; the phone itself sets the plain lag on everything it receives).
     static std::vector<int> lag_from; static bool lag_from_read = false;
-    if (!lag_from_read) { lag_from_read = true; if (const char* e = std::getenv("PSPRECOMP_NET_SIMLAG_FROM")) for (const char* p = e; *p;) { char* q; const long v = std::strtol(p, &q, 10); if (q == p) break; lag_from.push_back(static_cast<int>(v)); p = *q ? q + 1 : q; } }
+    if (!lag_from_read) { lag_from_read = true; if (const char* e = ENV_HOT("PSPRECOMP_NET_SIMLAG_FROM")) for (const char* p = e; *p;) { char* q; const long v = std::strtol(p, &q, 10); if (q == p) break; lag_from.push_back(static_cast<int>(v)); p = *q ? q + 1 : q; } }
     const bool lag_this = lag_from.empty() || std::find(lag_from.begin(), lag_from.end(), static_cast<int>(ntohs(from.sin_port))) != lag_from.end();
     if (game && gate_open && lag_this && (g_lag_us || g_jitter_us || g_loss_pct)) {
         if (g_loss_pct && (int)(lag_rand() % 100) < g_loss_pct) return;
@@ -963,7 +964,7 @@ void on_packet(const uint8_t* d, size_t n, const sockaddr_in& from) {
         // PSPRECOMP_NET_SIMSPIKE=<extra one-way ms>,<length ms>,<every ms> (test aid, 13 Dec: a phone on a mobile network): every <every> ms, for <length> ms,
         // each received game packet is held <extra> ms more, in order (a queue that backs up, as a real lag spike: nothing overtakes). The phase is per copy.
         static int sp_x = -1, sp_len = 0, sp_every = 0; static int64_t sp_t0 = 0, sp_last = 0;
-        if (sp_x < 0) { sp_x = 0; if (const char* e = std::getenv("PSPRECOMP_NET_SIMSPIKE")) { std::sscanf(e, "%d,%d,%d", &sp_x, &sp_len, &sp_every); sp_x = std::max(0, sp_x); sp_t0 = now_us(); ANOTE("test network: lag spikes of +%d ms one-way for %d ms every %d ms", sp_x, sp_len, sp_every); } }
+        if (sp_x < 0) { sp_x = 0; if (const char* e = ENV_HOT("PSPRECOMP_NET_SIMSPIKE")) { std::sscanf(e, "%d,%d,%d", &sp_x, &sp_len, &sp_every); sp_x = std::max(0, sp_x); sp_t0 = now_us(); ANOTE("test network: lag spikes of +%d ms one-way for %d ms every %d ms", sp_x, sp_len, sp_every); } }
         if (sp_x > 0 && sp_every > 0) {
             const int64_t ph = (now_us() - sp_t0) % ((int64_t)sp_every * 1000);
             if (ph < (int64_t)sp_len * 1000) { due += (int64_t)sp_x * 1000 * (ph + 1) / ((int64_t)sp_len * 1000) + (int64_t)sp_x * 1000 / 2; due = std::max(due, sp_last); sp_last = due; }
@@ -997,7 +998,7 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
             auto dit = g_direct.find(src);
             if (dit == g_direct.end() || g_direct_off) return;
             {   // test aid: PSPRECOMP_ADHOC_DIRECT_DROP=<s>: direct packets are ignored from <s> seconds after the first one on (0: all; shows the "via relay" notices)
-                static const char* dd = std::getenv("PSPRECOMP_ADHOC_DIRECT_DROP"); static int64_t d0 = 0; if (!d0) d0 = now_us();
+                static const char* dd = ENV_HOT("PSPRECOMP_ADHOC_DIRECT_DROP"); static int64_t d0 = 0; if (!d0) d0 = now_us();
                 if (dd && now_us() - d0 >= (int64_t)(std::atof(dd) * 1e6)) return;
             }
             Direct& dp = dit->second;
@@ -1007,7 +1008,7 @@ void on_packet_now(const uint8_t* d, size_t n, const sockaddr_in& from) {
                 if (dp.state != 2) dp.up_at = now_us();
                 // The ping so far went through the relay (the lobby toast showed 825 / 477 ms for a 7 ms LAN peer): start the smoothing over on the direct path.
                 // PSPRECOMP_PING_KEEP=1: keep the relay's numbers (the old behaviour).
-                if (dp.state != 2) { static const bool keep = std::getenv("PSPRECOMP_PING_KEEP") != nullptr; auto pg = g_ping.find(src); if (!keep && pg != g_ping.end()) { PingStat& st = pg->second; st.srtt_ms = -1; st.var_ms = 0; st.ever = false; st.outstanding.clear(); st.window.clear(); st.high = 0; } }
+                if (dp.state != 2) { static const bool keep = ENV_HOT("PSPRECOMP_PING_KEEP") != nullptr; auto pg = g_ping.find(src); if (!keep && pg != g_ping.end()) { PingStat& st = pg->second; st.srtt_ms = -1; st.var_ms = 0; st.ever = false; st.outstanding.clear(); st.window.clear(); st.high = 0; } }
                 dp.active = from; dp.state = 2; dp.last_rx = now_us(); dp.reason.clear();
                 return;
             }
@@ -1071,7 +1072,7 @@ std::vector<uint32_t> lan_broadcasts() {   // network byte order
     const int64_t t = now_us();
     if (at >= 0 && t - at < 10000000) return cache;
     at = t; cache.clear();
-    if (std::getenv("PSPRECOMP_ADHOC_NOSUBNETCAST")) return cache;
+    if (ENV_HOT("PSPRECOMP_ADHOC_NOSUBNETCAST")) return cache;
 #ifdef _WIN32
     SOCKET fd = socket(AF_INET, SOCK_DGRAM, 0);
     if (fd != INVALID_SOCKET) {
@@ -1149,7 +1150,7 @@ void send_beacons() {
     for (auto& a : g_extra_peers) targets.push_back(a);
     // every peer we hear gets our beacon directly too: if only one direction's broadcast gets through, both still find each other
     // (PSPRECOMP_ADHOC_NODIRECTBEACON=1: old)
-    static const bool direct_beacon = !std::getenv("PSPRECOMP_ADHOC_NODIRECTBEACON");
+    static const bool direct_beacon = !ENV_HOT("PSPRECOMP_ADHOC_NODIRECTBEACON");
     if (direct_beacon) for (auto& [m, pe] : g_peers) if (pe.addr.sin_port && pe.addr.sin_addr.s_addr && pe.addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK)) targets.push_back(pe.addr);
     int64_t now = now_us();
     for (auto it = g_gossip.begin(); it != g_gossip.end();) {
@@ -1165,12 +1166,12 @@ void send_beacons() {
 // ---- what the player is told about the network (27 Nov, tree ttnetmsg; PSPRECOMP_ADHOC_MSG_OLD=1: the short old texts) ----
 // Carrier-grade NAT: a mobile / carrier network gives many customers one public address and its NAT never lets an unknown
 // sender in, so the hole punch cannot work (T-Mobile: 172.56.0.0/13; shared address space: 100.64.0.0/10).
-bool msg_old() { static const bool o = std::getenv("PSPRECOMP_ADHOC_MSG_OLD") != nullptr; return o; }
+bool msg_old() { static const bool o = ENV_HOT("PSPRECOMP_ADHOC_MSG_OLD") != nullptr; return o; }
 bool ip_cgnat(uint32_t h) { return (h >> 22) == (0x64400000u >> 22) || (h >> 19) == (0xAC380000u >> 19); }   // 100.64.0.0/10, 172.56.0.0/13
 bool ip_private(uint32_t h) { return (h >> 24) == 10 || (h >> 20) == (0xAC100000u >> 20) || (h >> 16) == 0xC0A8; }   // 10/8, 172.16/12, 192.168/16
 // Test aid PSPRECOMP_ADHOC_FAKE_NAT=a.b.c.d: that address stands in for every introduced player's public address in the messages.
 uint32_t fake_nat_ip() {
-    static uint32_t ip = [] { const char* e = std::getenv("PSPRECOMP_ADHOC_FAKE_NAT"); in_addr a{}; return e && inet_pton(AF_INET, e, &a) == 1 ? ntohl(a.s_addr) : 0u; }();
+    static uint32_t ip = [] { const char* e = ENV_HOT("PSPRECOMP_ADHOC_FAKE_NAT"); in_addr a{}; return e && inet_pton(AF_INET, e, &a) == 1 ? ntohl(a.s_addr) : 0u; }();
     return ip;
 }
 // "Ender's network (mobile / carrier-grade NAT) blocks a direct connection" for a failed punch; empty = no known cause.
@@ -1447,7 +1448,7 @@ void periodic() {
                 // The player vanished with our request (or its request to us) still open: tell the game the way an explicit cancel does
                 // (#164: a Steam Deck lobby stayed on a white screen after the peer's link died mid-request, no event ever reached the game).
                 // PSPRECOMP_ADHOC_PENDINGDROP_EVENT=0: silent as before.
-                static const bool quiet = std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT") && std::atoi(std::getenv("PSPRECOMP_ADHOC_PENDINGDROP_EVENT")) == 0;
+                static const bool quiet = ENV_HOT("PSPRECOMP_ADHOC_PENDINGDROP_EVENT") && std::atoi(ENV_HOT("PSPRECOMP_ADHOC_PENDINGDROP_EVENT")) == 0;
                 if (drop && !quiet) {
                     ANOTE("matching %d: pending peer %s vanished (state %d): sending %s", m.id, mac_str(it->first).c_str(), (int)p.s, p.s == MPeer::REQ_OF ? "deny" : "cancel");
                     queue_match(m, p.s == MPeer::REQ_OF ? M_DENY : M_CANCEL, it->first, {});
@@ -1513,7 +1514,7 @@ void net_thread() {
             std::lock_guard<std::mutex> lk(g_mu);
             send_beacons();
         }
-        { static const char* sw = std::getenv("PSPRECOMP_ADHOC_TEST_TOLAN"); static int64_t sw_at = sw ? t + (int64_t)(std::atof(sw) * 1e6) : -1;   // test aid: Settings > Network = LAN after <s> seconds
+        { static const char* sw = ENV_HOT("PSPRECOMP_ADHOC_TEST_TOLAN"); static int64_t sw_at = sw ? t + (int64_t)(std::atof(sw) * 1e6) : -1;   // test aid: Settings > Network = LAN after <s> seconds
           if (sw_at >= 0 && t >= sw_at) { sw_at = -1; psp_adhoc_configure(false, "", "", ""); } }
         if (t >= next_tick) { next_tick = t + 10000; apply_pending_config(); relay_service(); periodic(); }
     }
@@ -1521,12 +1522,12 @@ void net_thread() {
 
 void load_cfg_from_env() {
     std::call_once(g_cfg_once, [] {
-        const char* m = std::getenv("PSPRECOMP_ADHOC_MODE");
-        const char* pe = std::getenv("PSPRECOMP_ADHOC_PEERS");
+        const char* m = ENV_HOT("PSPRECOMP_ADHOC_MODE");
+        const char* pe = ENV_HOT("PSPRECOMP_ADHOC_PEERS");
         if (m && *m) g_relay_mode = !(m[0] == 'l' || m[0] == 'L');   // "lan" / "internet"
         else if (pe && *pe) g_relay_mode = false;                    // listing peers means a direct (LAN) setup
-        if (const char* sv = std::getenv("PSPRECOMP_ADHOC_SERVER")) if (*sv) g_cfg_server = sv;
-        if (const char* r = std::getenv("PSPRECOMP_ADHOC_ROOM")) g_cfg_room = r;
+        if (const char* sv = ENV_HOT("PSPRECOMP_ADHOC_SERVER")) if (*sv) g_cfg_server = sv;
+        if (const char* r = ENV_HOT("PSPRECOMP_ADHOC_ROOM")) g_cfg_room = r;
         if (pe) g_cfg_peers = pe;
     });
 }
@@ -1554,7 +1555,7 @@ void apply_pending_config() {
     // Internet -> LAN (23 Nov, PR #129 RP6 log: Settings > Network switched to LAN in a running game, "no peer ever found"): an Internet-mode socket is
     // bound to a port the OS picked (all traffic went to the server), but LAN beacons are sent to the well-known ports g_base_port.. only, so
     // nobody heard us and we heard nobody. The socket is bound again to the first free well-known port. PSPRECOMP_ADHOC_NOREBIND=1: old.
-    if (!relay && g_sock >= 0 && (g_my_port < g_base_port || g_my_port >= g_base_port + g_span) && !std::getenv("PSPRECOMP_ADHOC_NOREBIND")) {
+    if (!relay && g_sock >= 0 && (g_my_port < g_base_port || g_my_port >= g_base_port + g_span) && !ENV_HOT("PSPRECOMP_ADHOC_NOREBIND")) {
         const int ns = (int)socket(AF_INET, SOCK_DGRAM, 0);
         uint16_t np = 0;
         if (ns >= 0) {
@@ -1663,13 +1664,13 @@ std::vector<sockaddr_in> parse_peers_list(const std::string& str) {
 bool ensure_net() {
     static std::once_flag once;
     std::call_once(once, [] {
-        const char* en = std::getenv("PSPRECOMP_ADHOC");
+        const char* en = ENV_HOT("PSPRECOMP_ADHOC");
         if (en && en[0] == '0') { g_enabled = false; return; }
-        if (const char* dr = std::getenv("PSPRECOMP_ADHOC_DIRECT"); dr && dr[0] == '0') g_direct_off = true;
-        const char* lg = std::getenv("PSPRECOMP_ADHOC_LOG");
+        if (const char* dr = ENV_HOT("PSPRECOMP_ADHOC_DIRECT"); dr && dr[0] == '0') g_direct_off = true;
+        const char* lg = ENV_HOT("PSPRECOMP_ADHOC_LOG");
         g_log = lg && (lg[0] == '1' || lg[0] == '2');
         g_trace = lg && lg[0] == '2';
-        if (const char* bp = std::getenv("PSPRECOMP_ADHOC_PORT")) g_base_port = std::atoi(bp);
+        if (const char* bp = ENV_HOT("PSPRECOMP_ADHOC_PORT")) g_base_port = std::atoi(bp);
         load_cfg_from_env();
         psp_plat::net_init();
         g_sock = (int)socket(AF_INET, SOCK_DGRAM, 0);
@@ -1681,7 +1682,7 @@ bool ensure_net() {
         psp_android_wifi_multicast_lock();   // LAN broadcasts reach us (Wi-Fi power save filters them otherwise)
         psp_android_wifi_low_latency_lock();   // and the radio does not sleep between packets (jitter)
 #endif
-        if (const char* sp = std::getenv("PSPRECOMP_ADHOC_SPAN")) g_span = std::clamp(std::atoi(sp), 1, 64);
+        if (const char* sp = ENV_HOT("PSPRECOMP_ADHOC_SPAN")) g_span = std::clamp(std::atoi(sp), 1, 64);
         for (int i = 0; i < g_span && !g_my_port; i++) {
             sockaddr_in a{}; a.sin_family = AF_INET; a.sin_addr.s_addr = htonl(INADDR_ANY);
             // Internet mode needs no well-known port (all traffic goes to the server): let the OS pick.
@@ -1692,11 +1693,11 @@ bool ensure_net() {
                 g_my_port = ntohs(got.sin_port);
             }
         }
-        if (const char* up = std::getenv("PSPRECOMP_ADHOC_UPNP"); up && up[0] == '1') psp_upnp_set_enabled(true);
+        if (const char* up = ENV_HOT("PSPRECOMP_ADHOC_UPNP"); up && up[0] == '1') psp_upnp_set_enabled(true);
         if (g_my_port) psp_upnp_port(g_relay_mode ? 0 : (uint16_t)g_my_port);   // direct (LAN) play only: Internet goes through the server
         if (!g_my_port) { ANOTE("could not bind UDP ports %d-%d; ad-hoc networking off", g_base_port, g_base_port + g_span - 1); psp_plat::close_socket(g_sock); g_sock = -1; g_off_reason = "Off: could not bind a UDP port"; g_enabled = false; return; }
 
-        const char* mc = std::getenv("PSPRECOMP_ADHOC_MAC");
+        const char* mc = ENV_HOT("PSPRECOMP_ADHOC_MAC");
         unsigned m[6];
         if (mc && std::sscanf(mc, "%x:%x:%x:%x:%x:%x", &m[0], &m[1], &m[2], &m[3], &m[4], &m[5]) == 6)
             for (int i = 0; i < 6; i++) g_mac[i] = (uint8_t)m[i];
@@ -1707,7 +1708,7 @@ bool ensure_net() {
             uint32_t r1 = rd(), r2 = rd();
             g_mac = Mac{0x02, (uint8_t)(r1 >> 24), (uint8_t)(r1 >> 16), (uint8_t)(r1 >> 8), (uint8_t)r1, (uint8_t)r2};
         }
-        const char* nick = std::getenv("PSPRECOMP_ADHOC_NICK");
+        const char* nick = ENV_HOT("PSPRECOMP_ADHOC_NICK");
         {
             std::lock_guard<std::mutex> lk(g_mu);
             std::snprintf(g_nick, sizeof g_nick, "%s", nick && *nick ? nick : (!g_game_nick.empty() ? g_game_nick.c_str() : "Player"));
@@ -1915,7 +1916,7 @@ void h_MCreate(uint8_t* rdram, recomp_context* ctx) {
     m.mode = (int)ARG(0); m.maxpeers = (int)ARG(1); m.port = (int)ARG(2); m.rxbuf = (int)ARG(3);
     m.hello_us = ARG(4); m.ping_us = ARG(5); m.init_count = (int)ARG(6); m.msg_us = ARG(7);
     m.cb = r32(rdram, static_cast<uint32_t>(ctx->r[29]));  // 9th argument is on the stack
-    if (const char* e = std::getenv("PSPRECOMP_ADHOC_MAXPEERS_TEST"); e && std::atoi(e) >= 2 && std::atoi(e) < m.maxpeers) {   // test aid: a smaller room (overflow tests with few copies)
+    if (const char* e = ENV_HOT("PSPRECOMP_ADHOC_MAXPEERS_TEST"); e && std::atoi(e) >= 2 && std::atoi(e) < m.maxpeers) {   // test aid: a smaller room (overflow tests with few copies)
         ANOTE("matching: maxpeers %d -> %d (PSPRECOMP_ADHOC_MAXPEERS_TEST)", m.maxpeers, std::atoi(e)); m.maxpeers = std::atoi(e); }
     ANOTE("matching %d created: mode=%d max=%d port=%d hello=%uus ping=%uus cb=0x%08X", m.id, m.mode, m.maxpeers,
           m.port, m.hello_us, m.ping_us, m.cb);
@@ -1945,7 +1946,7 @@ void h_MStop(uint8_t*, recomp_context* ctx) {
     // room into the next group like any member; their links there are shadows (no game sees them, they get the mirrored member's stream) and
     // their game module takes that member's card (runs or3-or9, 16 Dec). On whenever the game module set the overflow hooks;
     // PSPRECOMP_ADHOC_OVERFLOW_PROMOTE=0: they are cancelled at the start.
-    static const bool promote = !(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") && std::atoi(std::getenv("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE")) == 0);
+    static const bool promote = !(ENV_HOT("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE") && std::atoi(ENV_HOT("PSPRECOMP_ADHOC_OVERFLOW_PROMOTE")) == 0);
     if (promote && m->mode == 1 && !m->last_data.empty()) {
         g_mirror_set = false;
         for (auto& [mac, p] : m->peers) if (p.s == MPeer::ESTAB) { g_mirror_mac = mac; g_mirror_set = true; break; }
@@ -2178,7 +2179,7 @@ void h_PtpOpen(uint8_t* rdram, recomp_context* ctx) {  // (smac*, sport, dmac*, 
     // old one. Both handshakes then completed, and the host's game accepted two links from that member on one port and never went on. The new socket now
     // takes over the abandoned one (its connection id, and its state when the handshake already finished), so the peer sees one connection.
     // PSPRECOMP_ADHOC_PTP_ADOPT_OLD=1: a fresh connection (old).
-    static const bool adopt_old = std::getenv("PSPRECOMP_ADHOC_PTP_ADOPT_OLD") != nullptr;
+    static const bool adopt_old = ENV_HOT("PSPRECOMP_ADHOC_PTP_ADOPT_OLD") != nullptr;
     if (!adopt_old) for (auto it = g_ptp.begin(); it != g_ptp.end(); ++it) {
         Ptp& q = it->second;
         if (!q.abandoned || q.parent || q.smac != p.smac || q.sport != p.sport || q.dmac != p.dmac || q.dport != p.dport) continue;
@@ -2208,7 +2209,7 @@ void h_PtpConnect(uint8_t*, recomp_context* ctx) {  // (id, timeout, nonblock)
     std::lock_guard<std::mutex> lk(g_mu);
     Ptp::S s = st();
     // (test aid PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST=1: the first non-blocking connect to each peer port says "would block" whatever its state, as over a slow link)
-    static const bool wb_test = std::getenv("PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST") != nullptr; static std::set<std::pair<Mac, uint16_t>> wb_done;
+    static const bool wb_test = ENV_HOT("PSPRECOMP_ADHOC_PTPCONNECT_WOULDBLOCK_TEST") != nullptr; static std::set<std::pair<Mac, uint16_t>> wb_done;
     if (wb_test && nb && (s == Ptp::ESTAB || s == Ptp::SYN_SENT)) { auto it = g_ptp.find(id); if (it != g_ptp.end() && wb_done.insert({it->second.dmac, it->second.dport}).second) { it->second.abandoned = true; ret(ctx, E_WOULD_BLOCK); return; } }
     if (s == Ptp::ESTAB) ret(ctx, 0);
     else if (s == Ptp::SYN_SENT) { if (nb) { auto it = g_ptp.find(id); if (it != g_ptp.end()) it->second.abandoned = true; } ret(ctx, nb ? E_WOULD_BLOCK : E_TIMEOUT); }
@@ -2612,7 +2613,7 @@ static std::string utf8_cut(const std::string& s, size_t max) {
 
 void psp_adhoc_set_nickname(const char* utf8) {
     psp_adhoc_pro::set_nickname(utf8);
-    const char* forced = std::getenv("PSPRECOMP_ADHOC_NICK");
+    const char* forced = ENV_HOT("PSPRECOMP_ADHOC_NICK");
     std::lock_guard<std::mutex> lk(g_mu);
     g_game_nick = utf8_cut(utf8 ? utf8 : "", 31);
     if (forced && *forced) return;
@@ -2717,7 +2718,7 @@ void reg_d(const char* name, HleFunc dsah) {
 }  // namespace
 
 void psp_hle_register_adhoc() {
-    const char* en = std::getenv("PSPRECOMP_ADHOC");
+    const char* en = ENV_HOT("PSPRECOMP_ADHOC");
     if (en && en[0] == '0') return;  // leave the old no-op stubs in place
     // helpers
     reg_d("sceWlanGetEtherAddr", h_GetEtherAddr);
@@ -2782,7 +2783,7 @@ void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...) {
     std::vsnprintf(buf, sizeof buf, fmt, ap);
     va_end(ap);
     std::string msg = buf;
-    if (!std::getenv("PSPRECOMP_ADHOC_MSG_OLD")) {   // the toast box does not wrap: break lines of more than 78 characters at a space
+    if (!ENV_HOT("PSPRECOMP_ADHOC_MSG_OLD")) {   // the toast box does not wrap: break lines of more than 78 characters at a space
         std::string out; size_t col = 0;
         for (size_t i = 0; i < msg.size();) {
             size_t e = msg.find_first_of(" \n", i); if (e == std::string::npos) e = msg.size();

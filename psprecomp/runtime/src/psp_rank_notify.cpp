@@ -1,4 +1,5 @@
 #include "psp_rank_notify.h"
+#include "psp_env_hot.h"
 #include "psp_spectate_cfg.h"
 
 #include <chrono>
@@ -89,7 +90,7 @@ int psp_rank_helper_main(int argc, char** argv) {
     struct stat sb;   // the game itself is running: it shows the news in the game
     if (stat(alive_path().c_str(), &sb) == 0 && difftime(time(nullptr), sb.st_mtime) < 90 && !env_on("PSPRECOMP_TEST_RANK")) { std::fprintf(stderr, "[RANKBG] game running: nothing to do\n"); return 0; }
     psp_spectate_cfg::RankInfo r;
-    if (const char* e = std::getenv("PSPRECOMP_TEST_RANK")) {   // test: a faked answer, no key, no network
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_RANK")) {   // test: a faked answer, no key, no network
         char k[16] = {}; int a = 0, b = 0; if (std::sscanf(e, "%15[a-z0-9]:%d:%d", k, &a, &b) != 3) return 2;
         r.ok = r.has_event = r.notify = true; r.kind = !std::strcmp(k, "down") ? "down" : a == 0 ? "ranked" : "up"; r.old_rank = a; r.new_rank = b; r.new_top3 = r.kind != "down" && b >= 1 && b <= 3;
     } else {
@@ -187,6 +188,6 @@ void psp_rank_alive_tick() {
         if (env_on("PSPRECOMP_SPECTATE_BG") || env_on("PSPRECOMP_TEST_RANK_BG")) psp_rank_bg_set(true);   // refresh the helper's path / server after an update
     }
     if (t - last < 30000) return; last = t;
-    if (std::getenv("PSPRECOMP_NO_SAVE")) return;
+    if (ENV_HOT("PSPRECOMP_NO_SAVE")) return;
     if (FILE* f = std::fopen(alive_path().c_str(), "wb")) { std::fputs("1", f); std::fclose(f); }
 }

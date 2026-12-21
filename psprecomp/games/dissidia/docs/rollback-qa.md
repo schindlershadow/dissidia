@@ -1471,6 +1471,12 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   the character of the first entry of the ability list, so a block whose list starts with another entry was dropped and `record_for_raw` fell back to each
   machine's own save (its level, loadout, items: HP 1000 on a Lv 1 save). The record's id is +0x3DE (also +0xC6, +0x18C, +0x252, +0x318). `PSPRECOMP_TAGTEAM_BLKID_OLD=1`:
   +0x3FB. Check `mp_extra_level` (copy C's extra at Lv 57: max HP and the record hash equal on every copy).
+- **getenv in per-frame code (21 Dec, Deck profile for the user's dips to 32 fps): FIXED.** Debug and test flags read with std::getenv on every call made ~100k getenv calls a
+  second on the game thread (getenv walks the whole environment; PSPRECOMP_XMOD_INTERP_ALL alone 11.6 M in a 2 minute FFA). Every literal `getenv("PSPRECOMP_...")` in the
+  game module and runtime/src (3390 sites) reads once per call site now (`runtime/include/psp_env_hot.h` ENV_HOT); names something sets at runtime keep std::getenv
+  (VSYNC, FULLSCREEN, SPECTATE_BG/HTTP, SETTINGS, TAGTEAM_KOHOLD, GPU_DRIVER(_DIR), VK_CACHE_DIR, SHOT_FULL, NET_LINK, SAVEDATA_AUTO, SCALE, WINDOW, ROLLBACK). Android's env.txt
+  is loaded by a constructor(101) before any of them is read. `PSPRECOMP_ENVONCE_OLD=1`: every call reads again. Check `getenv_hot` (tools/getenv_count.c preloaded on
+  copy A: no site over 20000 calls in 45 s). Desktop forced FFA: logic avg 2.96 -> 2.47 ms, p95 13.6 -> 11.2 ms.
 - **BANTER INTRO row missing in the FFA lobby (21 Dec, user): FIXED.** The FFA rule for the tag rows (13-16) hid every row from 13 up, the BANTER INTRO row (18) too.
   `PSPRECOMP_TAGTEAM_BANTERROWFFA_OLD=1`: hidden. Check `mp_ffa_tagmenu` ([TTLOBBYROWS] has BANTER INTRO).
 - **Tag-in portrait without extras (20 Dec): FIXED.** A 2-player Free-for-all with tag rebuilds the slot fighter (no extras); the big panel's portrait followed him only in a Tag Duel. Check `mp_ffa_tagmenu`; opt-out `PSPRECOMP_TAGTEAM_PORTRAITALL_OLD`.

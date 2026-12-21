@@ -12,6 +12,7 @@
 // Test switches: PSPRECOMP_TEST_RANK=<up|down|ranked|top3>:<old>:<new> fakes the server answer (old 0 = unranked) and, together with
 // PSPRECOMP_TEST_RANK_FX=1, shows the effect from the per-frame hook even in a battle (no menu needed); PSPRECOMP_TEST_RANK_AT=<s> delays it.
 #include <algorithm>
+#include "psp_env_hot.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -355,7 +356,7 @@ void draw_top3(Effect& e, double t) {
 void start_effect(Effect& e, bool top3, int old_rank, int new_rank, int total, const std::function<void(int)>& se) {
     e.active = true; e.top3 = top3; e.old_rank = old_rank; e.new_rank = new_rank; e.total = total; e.t_start = now_s(); e.se1 = e.se2 = false;
     e.seed = uint32_t(now_s() * 1000.0) & 0xFFFF; e.text_a.key = e.text_b.key = ~0ull;
-    if (const char* f = std::getenv("PSPRECOMP_TEST_RANK_FREEZE")) { e.freeze = std::atof(f); e.seed = 7; }
+    if (const char* f = ENV_HOT("PSPRECOMP_TEST_RANK_FREEZE")) { e.freeze = std::atof(f); e.seed = 7; }
     (void)se;
 }
 
@@ -367,7 +368,7 @@ bool step_effect(Effect& e, const std::function<void(int)>& se) {
     if (t >= dur) { e.active = false; ge_draw_set_fx_overlay(nullptr, 0, 0); return false; }
     // Sounds from the game's own menu SE bank (menu_settings.cpp's PLAY_SE): PSPRECOMP_RANK_SE=<up>,<top>,<top2> overrides the ids (tests)
     static int se_up = 2, se_top = 7, se_top2 = 2;   // ids 0-7 measured: 0..7 are 0.5-1.4 s sounds; 7 has the longest tail (not auditioned: tune with PSPRECOMP_RANK_SE, sweep with PSPRECOMP_TEST_RANK_SESWEEP=a-b)
-    static bool env = false; if (!env) { env = true; if (const char* s = std::getenv("PSPRECOMP_RANK_SE")) std::sscanf(s, "%d,%d,%d", &se_up, &se_top, &se_top2); }
+    static bool env = false; if (!env) { env = true; if (const char* s = ENV_HOT("PSPRECOMP_RANK_SE")) std::sscanf(s, "%d,%d,%d", &se_up, &se_top, &se_top2); }
     if (!e.se1 && t >= 0.0) { e.se1 = true; if (se && e.freeze < 0) se(e.top3 ? se_top : se_up); }
     if (!e.se2 && t >= 0.9 && e.top3) { e.se2 = true; if (se && e.freeze < 0) se(se_top2); }
     e.canvas.clear();
@@ -402,10 +403,10 @@ void handle_info(const psp_spectate_cfg::RankInfo& r, const std::function<void(i
 void dissidia_rank_notify_tick(const std::function<void(int)>& se) {
     const double now = now_s();
     psp_rank_alive_tick();
-    if (const char* sw = std::getenv("PSPRECOMP_TEST_RANK_SESWEEP")) {   // test: play the menu SE ids a-b one after another (3 s apart) to find the fanfare-like ones
+    if (const char* sw = ENV_HOT("PSPRECOMP_TEST_RANK_SESWEEP")) {   // test: play the menu SE ids a-b one after another (3 s apart) to find the fanfare-like ones
         static int a = -1, b = -1, next = -1; static double t0 = 0;
         if (a < 0) { std::sscanf(sw, "%d-%d", &a, &b); next = a; t0 = now + 12.0; }
-        if (se && next <= b && now >= t0) { long off = -1; if (const char* dp = std::getenv("PSPRECOMP_AUDIO_DUMP")) { FILE* f = std::fopen(dp, "rb"); if (f) { std::fseek(f, 0, SEEK_END); off = std::ftell(f); std::fclose(f); } }
+        if (se && next <= b && now >= t0) { long off = -1; if (const char* dp = ENV_HOT("PSPRECOMP_AUDIO_DUMP")) { FILE* f = std::fopen(dp, "rb"); if (f) { std::fseek(f, 0, SEEK_END); off = std::ftell(f); std::fclose(f); } }
             std::fprintf(stderr, "[RANKFX] SESWEEP id %d dump_offset %ld\n", next, off); se(next); ++next; t0 = now + 6.0; }
     }
     const bool fresh_menu = now - g_last_menu_tick > 4.0;          // we were away (a battle, loading): the match result may have been rated by now
@@ -422,10 +423,10 @@ void dissidia_rank_notify_tick(const std::function<void(int)>& se) {
 // Called every frame from the frame hook: only the test rig (PSPRECOMP_TEST_RANK_FX=1) shows the effect here, anywhere; otherwise it keeps an
 // already running effect alive across short gaps and drops it when the menus are gone (the canvas has a 250 ms lifetime in the engine).
 void dissidia_rank_notify_frame() {
-    static const bool test = std::getenv("PSPRECOMP_TEST_RANK_FX") != nullptr;
+    static const bool test = ENV_HOT("PSPRECOMP_TEST_RANK_FX") != nullptr;
     if (!test) return;
     static const double t0 = now_s(); static bool done = false;
-    static const double at = std::getenv("PSPRECOMP_TEST_RANK_AT") ? std::atof(std::getenv("PSPRECOMP_TEST_RANK_AT")) : 2.0;
+    static const double at = ENV_HOT("PSPRECOMP_TEST_RANK_AT") ? std::atof(ENV_HOT("PSPRECOMP_TEST_RANK_AT")) : 2.0;
     psp_rank_alive_tick();
     if (!done && now_s() - t0 >= at) {
         psp_spectate_cfg::rank_poll_async();
