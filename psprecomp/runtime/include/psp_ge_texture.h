@@ -22,6 +22,7 @@ struct TexCacheEntry {
     uint32_t last_frame = 0;
     uint32_t digest = 0;        // key_digest of the key fields (fast pre-compare)
     uint32_t movie_serial = 0;  // sceMpeg frame serial last uploaded (movie fast path)
+    uint8_t reuse = 0;   // its GL texture is plain RGBA8 storage of width x height: 1 = without mipmaps, 2 = with; 0 = not reusable (movie, ASTC)
     bool valid = false;
     bool mips = false;      // texture-pack replacement uploaded with generated mip levels
     bool replaced = false;  // texture-pack replacement / upscaled image (not the game's own texels)

@@ -427,6 +427,25 @@ static bool key_matches(const TexCacheEntry& e, const TexKey& k) {
         && (uint32_t)e.format == k.format && e.swizzle == k.swizzle;
 }
 
+// (21 Dec, #225) A fight misses the cache ~3 times a second, and every miss deleted a texture and allocated another: process memory rose 3-5 MB/min on NVIDIA and AMD
+// alike while our own allocations and the number of live textures stayed flat. An evicted texture is kept and its storage reused for the next one of the same size.
+// PSPRECOMP_TEX_REUSE_OLD=1: delete and allocate, as before.
+struct SpareTex { GLuint id; int w, h; uint8_t reuse; };
+static std::vector<SpareTex> g_spare_tex; static uint64_t g_spare_hit = 0, g_spare_miss = 0;
+static void spare_put(TexCacheEntry& e) {
+    static const bool old = ENV_HOT("PSPRECOMP_TEX_REUSE_OLD") != nullptr;
+    if (old || !e.reuse) { glDeleteTextures(1, &e.gl_tex); return; }
+    g_spare_tex.push_back({e.gl_tex, e.width, e.height, e.reuse});
+    if (g_spare_tex.size() > 64) { glDeleteTextures(1, &g_spare_tex.front().id); g_spare_tex.erase(g_spare_tex.begin()); }
+}
+static GLuint spare_take(int w, int h, uint8_t reuse) {   // the oldest one that fits (the GPU is done with it), 0 = none
+    for (size_t i = 0; i < g_spare_tex.size(); i++) if (g_spare_tex[i].w == w && g_spare_tex[i].h == h && g_spare_tex[i].reuse == reuse) {
+        const GLuint id = g_spare_tex[i].id; g_spare_tex.erase(g_spare_tex.begin() + static_cast<long>(i)); g_spare_hit++; return id; }
+    g_spare_miss++; return 0;
+}
+static void spare_clear() { for (auto& t : g_spare_tex) glDeleteTextures(1, &t.id); g_spare_tex.clear(); }
+
+
 // 20 Dec (Deck fps): the cache's misses and evictions, logged every 600 frames ([TEXCACHE]; PSPRECOMP_TEXCACHE_LOG=0: off). An eviction of an entry used in the
 // last 2 frames means the frame's working set is larger than the cache (every such bind decodes and uploads again).
 static uint64_t g_tc_binds = 0, g_tc_miss = 0, g_tc_evict = 0, g_tc_evict_hot = 0; static uint32_t g_tc_frame = 0;
@@ -439,11 +458,13 @@ static int find_or_evict(const TexKey& key) {
 
     // Fast pass: compare the 32-bit digest first (one load per entry).
     const uint32_t dg = key_digest(key);
-    for (int i = 0; i < TEX_CACHE_SIZE; i++) {
+    // test aid PSPRECOMP_TEXCACHE_TEST_SLOTS=N: only the first N slots are used (a short fight then evicts, check sp_tex_reuse)
+    static const int slots = [] { const char* e = ENV_HOT("PSPRECOMP_TEXCACHE_TEST_SLOTS"); const int n = e ? std::atoi(e) : 0; return n > 0 && n < TEX_CACHE_SIZE ? n : TEX_CACHE_SIZE; }();
+    for (int i = 0; i < slots; i++) {
         const auto& e = g_tex_cache[i];
         if (e.digest == dg && key_matches(e, key)) return i;  // Exact match
     }
-    for (int i = 0; i < TEX_CACHE_SIZE; i++) {
+    for (int i = 0; i < slots; i++) {
         auto& e = g_tex_cache[i];
         if (!e.valid) {
             if (free_slot < 0) free_slot = i;
@@ -462,7 +483,7 @@ static int find_or_evict(const TexKey& key) {
     g_tc_evict++; if (g_tc_frame - evict.last_frame <= 2u) g_tc_evict_hot++;
     if (evict.gl_tex != 0) {
         if (g_bound_tex == evict.gl_tex) g_bound_tex = ~0u;
-        glDeleteTextures(1, &evict.gl_tex);
+        spare_put(evict);
         evict.gl_tex = 0;
     }
     evict.valid = false;
@@ -549,6 +570,7 @@ void ge_texture_init() {
 void ge_texture_shutdown() {
     psp_texpack_flush();
     g_bound_tex = ~0u;
+    spare_clear();
     for (auto& e : g_tex_cache) {
         if (e.gl_tex != 0) {
             glDeleteTextures(1, &e.gl_tex);
@@ -562,6 +584,7 @@ void ge_texture_shutdown() {
 
 void ge_texture_invalidate_all() {
     g_bound_tex = ~0u;
+    spare_clear();
     for (auto& e : g_tex_cache) {
         if (e.gl_tex != 0) {
             glDeleteTextures(1, &e.gl_tex);
@@ -884,8 +907,8 @@ GLuint ge_texture_bind(
     psp_prof::tex_binds++;
     {   static const bool tc_off = [] { const char* e = ENV_HOT("PSPRECOMP_TEXCACHE_LOG"); return e && e[0] == '0'; }();
         static uint32_t tc_last = 0; g_tc_frame = frame_num;
-        if (!tc_off && frame_num - tc_last >= 600u) { if (tc_last) std::fprintf(stderr, "[TEXCACHE] %u frames: binds %llu, misses %llu, evictions %llu (%llu of an entry used in the last 2 frames), cache %d entries\n",
-                frame_num - tc_last, (unsigned long long)g_tc_binds, (unsigned long long)g_tc_miss, (unsigned long long)g_tc_evict, (unsigned long long)g_tc_evict_hot, TEX_CACHE_SIZE);
+        if (!tc_off && frame_num - tc_last >= 600u) { if (tc_last) std::fprintf(stderr, "[TEXCACHE] %u frames: binds %llu, misses %llu, evictions %llu (%llu of an entry used in the last 2 frames), cache %d entries, storage reused %llu of %llu\n",
+                frame_num - tc_last, (unsigned long long)g_tc_binds, (unsigned long long)g_tc_miss, (unsigned long long)g_tc_evict, (unsigned long long)g_tc_evict_hot, TEX_CACHE_SIZE, (unsigned long long)g_spare_hit, (unsigned long long)(g_spare_hit + g_spare_miss));
             tc_last = frame_num; g_tc_binds = g_tc_miss = g_tc_evict = g_tc_evict_hot = 0; } }
     int slot = find_or_evict(key);
     auto& entry = g_tex_cache[slot];
@@ -919,7 +942,7 @@ GLuint ge_texture_bind(
         if (entry.gl_tex == 0) glGenTextures(1, &entry.gl_tex);
         bind_tex2d(entry.gl_tex);
         if (entry.astc) { glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1000); entry.astc = false; }   // (the slot last held ASTC levels)
-        entry.width = 0; entry.height = 0;   // force storage allocation
+        entry.width = 0; entry.height = 0; entry.reuse = 0;   // force storage allocation
         upload_movie_rows(entry, rdram, masked_addr, width, height, bufw, mv_rows, mv_serial);
         entry.psp_addr = psp_addr;
         entry.content_hash = content_hash;
@@ -1225,6 +1248,10 @@ GLuint ge_texture_bind(
         width = height = 1; rgba.assign(4, 0);
     }
     // Upload to GL
+    const bool pk = !pack_px.empty(); const int up_w = pk ? pack_w : width, up_h = pk ? pack_h : height;
+    const bool up_mips = pk ? pack_w > 2 * width || pack_h > 2 * height || aniso_applied() > 1.f : aniso_applied() > 1.f && width >= 4 && height >= 4;
+    const uint8_t up_reuse = up_mips ? 2 : 1; bool reused = false;
+    if (entry.gl_tex == 0 && pack_astc.empty()) reused = (entry.gl_tex = spare_take(up_w, up_h, up_reuse)) != 0;
     if (entry.gl_tex == 0) {
         glGenTextures(1, &entry.gl_tex);
     }
@@ -1242,21 +1269,20 @@ GLuint ge_texture_bind(
     if (entry.astc) {
         entry.mips = astc_levels > 1;   // its own levels (the loader took it only when it needs none or has them)
     } else if (pack_px_used) {
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pack_w, pack_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pack_px.data());
+        if (reused) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, pack_w, pack_h, GL_RGBA, GL_UNSIGNED_BYTE, pack_px.data());
+        else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, pack_w, pack_h, 0, GL_RGBA, GL_UNSIGNED_BYTE, pack_px.data());
         // Minified replacements alias without mips; generate them when the
         // image is more than 2x the original (the game picks whether they are
         // sampled, see apply_tex_params).
         entry.mips = pack_w > 2 * width || pack_h > 2 * height || aniso_applied() > 1.f;
         if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
     } else {
-        glTexImage2D(
-            GL_TEXTURE_2D, 0, GL_RGBA8,
-            width, height, 0,
-            GL_RGBA, GL_UNSIGNED_BYTE,
-            rgba.data());
+        if (reused) glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
+        else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgba.data());
         entry.mips = aniso_applied() > 1.f && width >= 4 && height >= 4;
         if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
     }
+    entry.reuse = entry.astc ? 0 : entry.mips ? 2 : 1;
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
     // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels
