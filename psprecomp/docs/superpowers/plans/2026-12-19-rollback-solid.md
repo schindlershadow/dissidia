@@ -266,7 +266,7 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] Tag-in HUD: after tagging into Terra the portrait still showed Kain (2-player FFA with tag: no extras, the slot fighter rebuilt; the portrait followed only in a Tag Duel). Now in every mode without extras; check `mp_ffa_tagmenu` (PSPRECOMP_TAGTEAM_PORTRAITALL_OLD fails it).
 - [x] Test copies uploaded their desync logs to the report service (a Gotify each): mp_test.py sets PSPRECOMP_AUTO_DESYNC=0 unless the test sets it.
 - [x] GE texture cache (256 entries): measured in a 3-player battle with movement ([TEXCACHE] every 600 frames): 0-22 misses, no eviction of an entry used in the last 2 frames. Not the cause; the log stays (PSPRECOMP_TEXCACHE_LOG=0: off).
-- [ ] HUD layer texture churn: ~10 new sprite textures per tick (animated primitives re-keyed every frame, kept 90 frames): the Deck's 8-13 ms render list in battle (60 fps cap) and the laptop's 4096 VMA allocations (white textures).
+- [x] HUD layer texture churn: ~10 new sprite textures per tick (animated primitives re-keyed every frame, kept 90 frames): the Deck's 8-13 ms render list in battle (60 fps cap) and the laptop's 4096 VMA allocations (white textures). Fixed in 7e0f2a7c (anchored HUD sprites, stepped pulses; `mp_hud_sprites`: 8.4-10 -> 1.0 new a frame).
 - [ ] Extras' HP: an extra's big panel shows HP 1000 at full bar (RP6 Kain, host Prishe L57). Check the extra's max HP against its level.
 
 ### Task 12: The stall at match start (done, 783a27fd)
