@@ -392,7 +392,11 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_HEAPINIT_LOG")) std::fprintf(stderr, "[HEAPINIT] block %08X size %X name %08X align %X ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
     if (g_tt_pool_extra && !g_smallmgr_block && static_cast<uint32_t>(ctx->r[5]) == kSmallMgrSize) {
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
-        if (obj == kSmallMgrHeap && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
+        // 21 Dec evening (user: a tag-in's moves without effects, `heap 0x0B8A2C50 alloc FAILED`): the 16 KB heap is made inside the MODEL_MANAGER heap, so once that one
+        // is moved (g_modelmgr_block) it sits at the same offset in the moved block. PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD=1: only the retail address (not enlarged then).
+        static const bool moved_old = ENV_HOT("PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD") != nullptr;
+        const bool at_moved = !moved_old && g_modelmgr_block && obj == g_modelmgr_block + (kSmallMgrHeap - kModelMgrHeap);
+        if ((obj == kSmallMgrHeap || at_moved) && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
             std::fprintf(stderr, "[MODELS] tag team: the 16 KB manager heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kSmallMgrSize + kSmallMgrExtra, g_smallmgr_block);
             ctx->r[4] = static_cast<int32_t>(g_smallmgr_block); ctx->r[5] = static_cast<int32_t>(kSmallMgrSize + kSmallMgrExtra);
         }
