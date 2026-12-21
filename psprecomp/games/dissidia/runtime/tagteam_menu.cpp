@@ -3949,6 +3949,11 @@ void online_flow_tick() {   // every pad poll
     const bool hosting = psp_adhoc_matching_hosting();
     if (std::getenv("PSPRECOMP_TTMENUS_LOG")) { static int64_t lt = 0; const int64_t nw = steady_ms(); if (nw - lt > 1000) { lt = nw; uint8_t mm[5][6]; std::fprintf(stderr, "[ONLINEMS] tick: hosting %d in_session %d rooms %d\n", hosting, psp_adhoc_in_session(), psp_adhoc_matching_rooms(mm, 5)); } }
     if (!hosting && !g_om_open) {
+        // 20 Dec (user: two players shown as HOST; the RP6 made a room by mistake, picked a mode, left it and joined another room): a room that closes after its
+        // Mode Select was done (g_om_open off) never dropped the room-host flag, so this machine kept saying "host" in its beacon as a member of the next room.
+        // PSPRECOMP_TAGTEAM_ROOMHOSTLEAVE_OLD=1: the flag stays, as before.
+        static const bool rh_old = std::getenv("PSPRECOMP_TAGTEAM_ROOMHOSTLEAVE_OLD") != nullptr;
+        if (!rh_old && g_om_done) dissidia_tagteam_room_host_set(false);
         g_om_done = false;
         room_list_draw();
         ffao_tick();

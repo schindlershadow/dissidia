@@ -12791,7 +12791,10 @@ void hudref_hook(uint8_t* rdram, recomp_context* ctx) {
     static uint32_t prev_sh[2] = {}; static int stab[2] = {}, waited[2] = {};   // hud updates the shown number has not moved for (a retail roll is still running while it moves)
     if (last_bs != g_battle_gen) { last_bs = g_battle_gen; lastP[0] = lastP[1] = 0; if (!std::getenv("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { T[0] = T[1] = 0; prev_sh[0] = prev_sh[1] = 0; stab[0] = stab[1] = 0; waited[0] = waited[1] = 0; } }   // (9 Dec: the settle counters per battle too)
     // Tag Duel (no extras): the slot fighter is rebuilt as the member who tags in, so the big panel's portrait follows the slot fighter's character
-    if (g_bs && !g_nextra && tagduel_now() && ok(g_hud, 0x200) && !std::getenv("PSPRECOMP_TAGTEAM_NOPORTRAIT")) for (uint32_t sd = 0; sd < 2; sd++) {
+    // 20 Dec (user: "I tagged into terra but the hud is still kain", a 2-player Free-for-all with tag: no extras, the slot fighter rebuilt, not a Tag Duel): every mode without
+    // extras, not only the Tag Duel. PSPRECOMP_TAGTEAM_PORTRAITALL_OLD=1: the Tag Duel only.
+    static const bool pa_old = std::getenv("PSPRECOMP_TAGTEAM_PORTRAITALL_OLD") != nullptr;
+    if (g_bs && !g_nextra && (tagduel_now() || !pa_old) && ok(g_hud, 0x200) && !std::getenv("PSPRECOMP_TAGTEAM_NOPORTRAIT")) for (uint32_t sd = 0; sd < 2; sd++) {
         const uint32_t S = srd(g_bs + 56u + 4u * sd); if (!ok(S, 0x12D0) || is_rebuilding(S)) continue;
         const uint32_t side = side_of(S); if (side <= 1) portrait_show(side, actor_char(S), S);
     }

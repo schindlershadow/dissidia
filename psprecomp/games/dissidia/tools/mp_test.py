@@ -89,6 +89,7 @@ class Copy:
         if FAST:
             env.update(self.fast_env)
         env.update(self.env)
+        env.setdefault('PSPRECOMP_AUTO_DESYNC', '0')   # 20 Dec (user): a test copy's desync log never goes to the report service (each one was a Gotify on the user's phone)
         if os.path.exists(self.log):
             os.remove(self.log)
         cmd = [os.path.join(HERE, 'run.sh'), self.work, '--window', '480x272', '--log', self.log]
