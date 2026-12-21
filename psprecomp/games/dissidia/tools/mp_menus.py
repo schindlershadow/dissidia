@@ -37,7 +37,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--drive-delay', type=float, default=12.0, help='--drive-test: seconds after the battle started (past the intro banters: six fighters need ~40)')
     ap.add_argument('--lstick', default='', help='20 Dec (an extra\'s analog walk): "<copy>:<s>:<x>:<y>:<ms>;..." like --rstick, the LEFT stick (walking)')
     ap.add_argument('--rstick', default='', help='19 Dec (#232 desync with the view turned): "<copy>:<s>:<x>:<y>:<ms>;..." - <s> seconds after that copy\'s battle started it holds the RIGHT stick at x,y (0-255, 128 = centre) for <ms> (debug socket A2: the same input as the mouse camera)')
-    ap.add_argument('--leave-room', action='store_true', help='20 Dec (two HOSTs): A makes the room and picks the mode, then closes the room (Circle until its matching stops) and the run ends 4 s later')
+    ap.add_argument('--leave-room', action='store_true', help='20 Dec (two HOSTs): A makes the room and picks the mode, then closes the room (Circle until its matching stops), then searches for a room; the run ends 6 s later')
     ap.add_argument('--kill', default='', help='20 Dec (a member drops in the Battle Lobby): "<copy>:<regex>" - once the regex shows in copy A\'s log, that copy is killed (SIGKILL, its process group); the run goes on for the other copies')
     ap.add_argument('--press', default='', help='19 Dec (#232, extras feature-complete): "<copy>:<s>:<hex mask>:<ms>[:<shot>];..." - <s> seconds after that copy\'s battle started it holds the buttons <mask> (battle_test BTN bits, e.g. 2200 = R+Circle; a comma list = one after the other, 200,2200 = R then R+Circle) for <ms> each; a screenshot <shot>_<copy> 0.6 s later')
     ap.add_argument('--drive-test', default='', help='18 Dec (#232 fighter role): comma list of copies (A,C): 12 s after its battle started each holds the left stick up 1.5 s (screenshot drive_<copy>_walk), then presses L twice 2 s apart (shots drive_<copy>_lock / _unlock); with PSPRECOMP_TAGTEAM_XVIEWLOG=1 the [XVIEW] lines show the walk and the camera')
@@ -184,6 +184,8 @@ def main(argv):
         if a.leave_room:
             S.wait(lambda: f.has(A, r'matching \d+ stopped'), 30, 'the room closed (A)', lambda: S.press(A, 'circle'), 1.5)
             f.log('A: room closed'); time.sleep(4); m.shot(A, out, '5_A_left')
+            S.press(A, 'down', 'down', 'cross')   # Search for a Room (the two-HOSTs case: A goes on to join another room)
+            time.sleep(6); m.shot(A, out, '5_A_search'); f.log('A: searching for a room')
             return 0
         preset = a.mode in ('team1', 'team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
         if (a.mode in ('ffa', 'teams') or preset) and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen

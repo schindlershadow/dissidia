@@ -1406,6 +1406,9 @@ def check_mp_ffa_tagmenu(a, out):
         if side == 'A':
             rows = [l for l in lines if '[TTLOBBYROWS]' in l and 'host 1' in l]
             v.check(any('TAG-IN' in l for l in rows), "copy A (host): the battle lobby offers the TAG-IN row (%s)" % (rows[-1].strip()[-90:] if rows else 'no rows line'))
+            # 21 Dec (user: "I still dont see banter timing setting in battle lobby"): the FFA rule for the tag rows (13-16) hid every row from 13 up, BANTER INTRO (18) too
+            # (PSPRECOMP_TAGTEAM_BANTERROWFFA_OLD=1 fails it)
+            v.check(any('BANTER INTRO' in l for l in rows), "copy A (host): the battle lobby offers the BANTER INTRO row (%s)" % (rows[-1].strip()[-120:] if rows else 'no rows line'))
             toasts = [l for l in lines if '[TAGMENU]' in l and 'toast' in l]
             v.check(any(re.search(r'toast tagged in: ', l) for l in toasts), "copy A: the toast said his tag-in went through (%s)" % ('; '.join(t.strip()[-50:] for t in toasts) or 'no toast'))
         tagin[side] = [re.sub(r'\b0[0-9A-F]{7}\b,? ?', '', l.strip()) for l in lines if '[TAGMENU]' in l and 'tags in' in l and 'toast' not in l]
@@ -4078,21 +4081,31 @@ def check_mp_hud_sprites(a, out):
 
 def check_mp_room_host_leave(a, out):
     """20 Dec (user: two players shown as HOST; the RP6 made a room by mistake, left it and joined another): a room closed after its Mode Select was done kept
-    this machine's room-host flag, so it said "host" in its beacon as a member of the next room. Copy A makes a room, picks Free-for-all, closes the room:
-    it logs "room host off". PSPRECOMP_TAGTEAM_ROOMHOSTLEAVE_OLD=1 fails it."""
+    this machine's room-host flag, so it said "host" in its beacon as a member of the next room. (1) Copy A makes a room, picks Free-for-all, closes the room
+    and searches for one: it logs "room host off" once it searches. PSPRECOMP_TAGTEAM_ROOMHOSTLEAVE_OLD=1 fails it. (2) 21 Dec (user: the FFA showed retail's
+    Party Select): a room that starts stops its matching too, and the host must keep the flag: three copies, A hosts an FFA to the fight; A never logs
+    "room host off" and places the members on retail's Party Select at once ([FASTPS]). PSPRECOMP_TAGTEAM_ROOMHOSTSTART_OLD=1 fails (2)."""
     v = Verdict()
-    lock = mp_slot()
-    if not lock:
-        v.check(False, 'no free port slot')
-        return v.ok, v.lines
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--n', '2',
-           '--leave-room', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))]
-    r = subprocess.run(cmd, capture_output=True, text=True)
-    lock[1].close()
-    v.check(r.returncode == 0, 'A made, then closed its room (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stdout[-300:].replace('\n', ' | ')))
-    lines = log_lines(os.path.join(out, 'run_A.log')) if os.path.exists(os.path.join(out, 'run_A.log')) else []
-    st = next((i for i, l in enumerate(lines) if re.search(r'matching \d+ stopped', l)), None)
-    v.check(st is not None and any('room host off' in l for l in lines[st:]), 'copy A: the room-host flag goes with its room')
+    for case, extra in (('leave', ['--n', '2', '--leave-room']), ('start', ['--n', '3', '--battle', '--secs', '15'])):   # (start: 3 copies, as the user's room; with 2 the host's party flag came early enough)
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        o = os.path.join(out, case)
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa',
+               '--slot', str(lock[0]), '--out', o, '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))] + extra
+        r = subprocess.run(cmd, capture_output=True, text=True)
+        lock[1].close()
+        lines = log_lines(os.path.join(o, 'run_A.log')) if os.path.exists(os.path.join(o, 'run_A.log')) else []
+        if case == 'leave':
+            v.check(r.returncode == 0, 'A made, then closed its room and searched (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stdout[-300:].replace('\n', ' | ')))
+            st = next((i for i, l in enumerate(lines) if re.search(r'matching \d+ stopped', l)), None)
+            v.check(st is not None and any('room host off' in l for l in lines[st:]), 'copy A: the room-host flag goes once it searches for another room')
+        else:
+            v.check(r.returncode == 0, 'A hosted an FFA to the fight (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stdout[-300:].replace('\n', ' | ')))
+            v.check(any('free-for-all: setup screen ready' in l for l in lines), 'copy A: the FFA setup screen came up')
+            v.check(not any('room host off' in l for l in lines), 'copy A: kept the room-host flag through the start')
+            v.check(any("[FASTPS] host placed the room's members at once" in l for l in lines), "copy A: the host placed the members on retail's Party Select at once (no manual picks)")
     return v.ok, v.lines
 
 
