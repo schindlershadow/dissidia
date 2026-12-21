@@ -368,13 +368,13 @@ static void ge_garbage_selftest() {
 // running into data from there: a CALL whose target block a model swap re-laid out (its first words may still be commands, then a JUMP into vertex
 // data), or a JUMP onto list bytes that are no list any more. So when the pc enters a stale line, and at a CALL / JUMP in one, the GE first walks what
 // it would run (ge_walk_is_list: follows JUMPs, CALLs (not on entering a line: each CALL is walked when it runs) and BASE / OFFSETADDR / ORIGIN; a list
-// reaches RET / END / FINISH, the stall address or 1024 words before any command the interpreter does not know). If it is no list: a CALL is
+// reaches RET / END, the stall address or 1024 words before any command the interpreter does not know). If it is no list: a CALL is
 // skipped, otherwise the list ends ([GE_STALE_SKIP] / [GE_STALE_END]).
 // PSPRECOMP_ROLLBACK_GESTALE_OLD=1: no hook.
 static constexpr uint32_t GE_KNOWN_CMDS[8] = { 0xFFFDDFF7u, 0xFDCFFDFFu, 0xF9FB3FFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF3FFFFFu, 0xFFFDFFFFu, 0x00005FFFu };   // (the cases of ge_process_display_list's switch)
 static inline bool ge_cmd_known(uint8_t c) { return (GE_KNOWN_CMDS[c >> 5] >> (c & 31)) & 1u; }
 static uint32_t g_ge_slice_stall = 0;   // (diagnostic: the stall of the slice running now)
-static char g_walk_why = 0; static uint32_t g_walk_at = 0;   // (diagnostic, [GE_WALK_WHY]: where and why the last walk stopped: S stall, R RET/END/FINISH, U unknown, D depth, B budget)
+static char g_walk_why = 0; static uint32_t g_walk_at = 0;   // (diagnostic, [GE_WALK_WHY]: where and why the last walk stopped: S stall, R RET/END, F FINISH (old), U unknown, D depth, B budget)
 static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, uint32_t stall, int depth, int& budget, bool calls) {
     while (budget-- > 0) {
         g_walk_at = pc;
@@ -382,7 +382,10 @@ static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, ui
         const uint32_t w = psp_mem_read<uint32_t>(rdram, pc); const uint8_t c = static_cast<uint8_t>(w >> 24); const uint32_t d = w & 0x00FFFFFFu;
         if (!ge_cmd_known(c)) { if (c == 0xFF) { pc += 4; continue; } g_walk_why = 'U'; return false; }
         switch (c) {
-        case GE_CMD_RET: case GE_CMD_END: case GE_CMD_FINISH: g_walk_why = 'R'; return true;
+        case GE_CMD_RET: case GE_CMD_END: g_walk_why = 'R'; return true;
+        // (21 Dec, #229) FINISH does not end a list, END does: the walk goes on as the interpreter does. A reused model block held FINISH as its 9th word: the walk said "list" there,
+        // the GE fired the finish callback and ran on into data. PSPRECOMP_GE_WALK_FINISH_OLD=1: the walk stops at FINISH.
+        case GE_CMD_FINISH: { static const bool old = ENV_HOT("PSPRECOMP_GE_WALK_FINISH_OLD") != nullptr; if (old) { g_walk_why = 'F'; return true; } break; }
         case GE_CMD_BASE: base = (d << 8) & 0xFF000000u; break;
         case GE_CMD_OFFSETADDR: off = d << 8; break;
         case GE_CMD_ORIGIN: off = pc; break;
@@ -495,9 +498,14 @@ static void ge_stale_selftest() {
     { const uint32_t k3 = g_ge_cur_list_info[3], k2 = g_ge_cur_list_info[2]; g_ge_cur_list_info[3] = 0u; g_ge_cur_list_info[2] = 1u;
       (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = k3; g_ge_cur_list_info[2] = k2; }
     const bool v1 = r32(D2) == 0xC0FFEE22u;
+    // (21 Dec, #229) the same with FINISH between G's TRANSFER and its data: the walk must look past it (the finish callback is guest code: off for this list)
+    w32(G + 32u, 0x0F000000u); for (uint32_t i = 0; i < 4; i++) w32(G + 36u + 4u * i, 0xF0000000u | i);
+    w32(D2, 0);
+    { const uint32_t keep = g_ge_cur_list_info[3], fin = g_finish_fn; g_ge_cur_list_info[3] = 1u; g_finish_fn = 0; (void)ge_process_display_list(fake, L3, 0); g_ge_cur_list_info[3] = keep; g_finish_fn = fin; }
+    const bool f1 = r32(D2) == 0xC0FFEE22u;
     g_dbg_rdram = keep_dbg;
-    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s; JUMP onto a stale data line: %s; re-simulated list, garbage CALL: %s; live list after a rollback, garbage CALL: %s\n",
-        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN", e1 ? "its TRANSFER RUN" : "list ended", r1 ? "RUN" : "skipped", v1 ? "RUN" : "skipped");
+    std::fprintf(stderr, "[GE_STALE_SELFTEST] %s; stale line 1: sub-list CALL %s, garbage CALL %s; written again: garbage CALL %s; JUMP onto a stale data line: %s; re-simulated list, garbage CALL: %s; live list after a rollback, garbage CALL: %s; CALL into FINISH then data: %s\n",
+        g_ge_stale_test ? "hook on" : "no hook (GESTALE_OLD)", s1 ? "run" : "NOT RUN", g1 ? "RUN" : "skipped", g2 ? "run" : "NOT RUN", e1 ? "its TRANSFER RUN" : "list ended", r1 ? "RUN" : "skipped", v1 ? "RUN" : "skipped", f1 ? "RUN" : "skipped");
     std::free(fake);
 }
 
