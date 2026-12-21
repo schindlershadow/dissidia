@@ -2019,10 +2019,13 @@ def check_mp_ffa_concurrent_picks(a, out):
     for side in 'ABC':
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
-        asks = [int(m.group(1)) for l in lines for m in [re.search(r"\[ONLINEMS\] free-for-all: MAIN -> the game's Player Select on row (\d)", l)] if m]
+        # (d2019b19: mp_menus picks by event, not through the game's Player Select, so a pick is counted by its FFAROSTER result; a refused race pick
+        # would show as a second result or a [PICKRACE] take-back)
+        asks = [int(m.group(1)) for l in lines for m in [re.search(r"\[FFAROSTER\] my MAIN pick: char ([1-9]\d*)", l)] if m]
         first[side] = asks[0] if asks else None
-        tags = [l for l in lines if "[ONLINEMS] free-for-all: TAG-IN -> the game's Player Select" in l]
-        v.check(len(asks) == 1 and len(tags) == 1, 'copy %s asked for its MAIN / TAG-IN once each (%d / %d)' % (side, len(asks), len(tags)))
+        tags = [l for l in lines if re.search(r"\[FFAROSTER\] my TAG-IN pick: char [1-9]", l)]
+        races = [l for l in lines if l.startswith('[PICKRACE]')]
+        v.check(len(asks) == 1 and len(tags) == 1 and not races, 'copy %s asked for its MAIN / TAG-IN once each (%d / %d, %d race take-backs)' % (side, len(asks), len(tags), len(races)))
         for l in lines:
             m = re.match(r'\[FFAROSTER\] party (\d) \((\d) member\(s\)\): (\d) row\(s\)(.*)', l)
             if m: cols.setdefault(side, {})[int(m.group(1))] = (int(m.group(3)), m.group(4).strip())
