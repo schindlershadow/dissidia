@@ -1862,6 +1862,31 @@ The fix: `opp_record` runs `rules_filter_record` on the page's copy (opt-out `PS
 restores retail's per-side removed-items lists at 0x09B69B10 (`FUN_088FB5D0` resets them), because each machine opens the page on its own.
 Check `mp_oppinfo_rules`: PASS, and FAIL with the opt-out. `mp_oppinfo_pages` passes.
 
+### 21 Dec: branch code review (rollback-solid vs main)
+
+Eight findings. Four are fixed, two were checked and are not bugs, and two are nits left open.
+- **Mod packs:** two co-receivers kept a pack loaded for each other after its owner left (each saw the other "ready"), so a third player without it was
+  refused until a match was played. A co-receiver now keeps it only for 30 s after a group player last USED it (the link blinks it covers are seconds).
+  Opt-out `PSPRECOMP_NETPACK_COREC_GRACE_OLD`.
+- **Host's netcode choice 'TM':** it carried no battle number, so a leftover from the last battle could set the next one, or a later one flip rollback /
+  lock step mid-fight. TM now carries the host's battle number. A member takes none with the number its last battle used (cap 3 s, for a host that
+  restarted and counts again) and keeps a battle's first choice. A 3-byte TM from an older host works as before. Opt-out `PSPRECOMP_TTLOCK_TMGEN_OLD`.
+- **Extras' heading slots (input.cpp):** never freed between battles; a full table cleared every slot mid-frame, at a moment that depends on each
+  machine's history. Now cleared at each new battle; a full table gives no slot (8-way) instead. Opt-out `PSPRECOMP_TTLOCK_HEADING_GEN_OLD`.
+- **Spot lookups (this branch's Ω fix):** `ground_near` / `nearest_sample` gave up after 25 / 64 dead samples with live ones left, and the
+  `g_gsamp.begin()` fallback was unchecked. Every dead sample on the way is now dropped, with no limit, and the fallback takes a live one. Covered by
+  `sp_floor_moved` (GROUNDLIVE opt-out).
+- **Not bugs (checked):**
+  - GE stale walk: only a target's first line is tested up front, but the interpreter re-checks every new 64-byte line (psp_ge.cpp ~561).
+  - Opponent Info filter: FUN_088FB5D0(0,1,0,1,0) writes only side 0's record and the 0x09B69B10 lists, both restored. The page is a battle-overlay
+    page after setup, so the rule table is current.
+- **Open nits:** about 40 `ENV_HOT` names are ones the settings loader exports, so a use before the settings load caches the old value; `TEST_FRAME_FPS`
+  busy-waits.
+
+Checks run, all PASS: `sp_floor_moved`, `mp_extra_analog`, `mp_rb_analog_wobble`, `mp_rb_agree`, `mp_rb_agree_slow`, `mp_pack3_corec`. The first three
+fixes have no check that fails without them: they need two copies with different battle histories, a leftover TM timed into a new battle, or an
+owner who leaves while two receivers stay. The harness can't stage any of these yet.
+
 ### 21 Dec: the RP6 was the slow copy (its settings)
 
 Log pulled over the debug port (`pull_log.py`, RP6 at 192.168.2.41). It ran with ray tracing and RT reflections on, render scale 4 and SSAO: render list 28-30 ms a frame,

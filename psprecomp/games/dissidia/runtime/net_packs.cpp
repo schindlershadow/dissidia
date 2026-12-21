@@ -225,7 +225,7 @@ Mac g_own{};
 // again by drop_packs), and since when no player in the group uses it (0 = someone does). PSPRECOMP_NETPACK_KEEP=1: kept until the game
 // is restarted, as before.
 std::vector<std::vector<std::string>> g_applied_files;
-std::vector<int64_t> g_unused_since;
+std::vector<int64_t> g_unused_since, g_last_use;   // g_last_use: when a group player last USED the pack (not only had it ready)
 std::set<Mac> g_group_now;   // the players in this player's ad-hoc group right now (worker): one who left counts at once, not after kPeerGoneUs
 constexpr int64_t kDropUs = 3000000;   // unused this long (the group list can blink while a room is joined) before the pack goes
 bool keep_packs() { static const bool k = ENV_HOT("PSPRECOMP_NETPACK_KEEP") != nullptr; return k; }
@@ -309,7 +309,7 @@ void refresh_local() {   // worker, once: what this player has and uses
     g_want_active.assign(P.size(), false);
     g_active.assign(P.size(), false);
     g_applied_files.assign(P.size(), {});
-    g_unused_since.assign(P.size(), 0);
+    g_unused_since.assign(P.size(), 0); g_last_use.assign(P.size(), 0);
 }
 
 int pack_by_name(const uint8_t* name, uint16_t ver) {
@@ -691,7 +691,11 @@ void drop_packs(uint8_t* rdram) {
             if (!in(i)) { g_unused_since[i] = 0; continue; }
             bool used = false;
             for (const auto& [m, p] : g_peers) if (g_group_now.count(m)) for (auto [idx, st] : p.uses) used = used || idx == (int)i;
-            if (!corec_old) for (const auto& [m, p] : g_peers) if (g_group_now.count(m) && p.ready.count((int)i)) used = true;
+            // 21 Dec (code review): two co-receivers kept the pack for each other for good once its owner left (each saw the other "ready"), and a third player without it
+            // was refused until a match was played. A co-receiver keeps it only through a blink: 30 s after a group player last used it. PSPRECOMP_NETPACK_COREC_GRACE_OLD=1: old.
+            static const bool grace_old = ENV_HOT("PSPRECOMP_NETPACK_COREC_GRACE_OLD") != nullptr;
+            if (used) g_last_use[i] = t;
+            if (!corec_old && (grace_old || (g_last_use[i] && t - g_last_use[i] < 30000000))) for (const auto& [m, p] : g_peers) if (g_group_now.count(m) && p.ready.count((int)i)) used = true;
             if (used) { g_unused_since[i] = 0; continue; }
             if (!g_unused_since[i]) g_unused_since[i] = t;
             due = due || t - g_unused_since[i] >= kDropUs;

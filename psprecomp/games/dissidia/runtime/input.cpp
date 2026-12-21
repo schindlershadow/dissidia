@@ -69,6 +69,7 @@ float dissidia_camera_turn();   // camera.cpp
 bool dissidia_comm_link_active();   // comm_battle.cpp
 bool dissidia_ttnet_running();      // tagteam_net.cpp: the tag battle's own lock-step
 
+uint32_t dissidia_tagteam_battle_gen();   // tagteam.cpp
 namespace {
 
 constexpr uint32_t STICK_PROCESS = 0x08872138u;
@@ -216,9 +217,16 @@ int heading_slot(uint32_t pad) {
     for (int i = 2; i < kHeadSlots; i++) if (g_head_pad[i] == pad) return i;
     return -1;
 }
+// 21 Dec (code review): the extras' slots were never freed between battles, and a full table cleared every slot in the middle of a frame (the extras written
+// before it lost their heading). When it filled up depended on each machine's own history of battles, so copies could walk one extra 8-way and analog.
+// Now the table is per battle (cleared at a new battle number, the same on every machine), and a full one gives no slot (8-way) instead of clearing.
+// PSPRECOMP_TTLOCK_HEADING_GEN_OLD=1: old.
 int heading_slot_add(uint32_t pad) {   // (a write of a stream pad: an extra's pad gets a slot)
+    static const bool gen_old = ENV_HOT("PSPRECOMP_TTLOCK_HEADING_GEN_OLD") != nullptr; static uint32_t gen = ~0u;
+    if (!gen_old && gen != dissidia_tagteam_battle_gen()) { gen = dissidia_tagteam_battle_gen(); for (int i = 2; i < kHeadSlots; i++) { g_head_pad[i] = 0; g_sync_heading[i] = SyncHeading{}; } }
     int s = heading_slot(pad); if (s >= 0 || !pad || heading_extra_old()) return s;
     for (int i = 2; i < kHeadSlots; i++) if (!g_head_pad[i]) { g_head_pad[i] = pad; return i; }
+    if (!gen_old) return -1;
     for (int i = 2; i < kHeadSlots; i++) { g_head_pad[i] = 0; g_sync_heading[i] = SyncHeading{}; }   // full (pads of old battles): start again
     g_head_pad[2] = pad; return 2;
 }

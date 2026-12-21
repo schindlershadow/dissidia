@@ -536,7 +536,7 @@ bool agree_old() { static const bool o = ENV_HOT("PSPRECOMP_TTRB_AGREE_OLD") != 
 bool rb_can_local() { const char* e = std::getenv("PSPRECOMP_ROLLBACK"); return !(e && e[0] == '0'); }
 std::map<Mac, std::pair<int, int>> g_peer_rb;   // build id trailer: (can, wants); a member without one runs an older build
 std::set<Mac> g_peer_old;   // members whose build id came without the trailer (an older build: it cannot roll back)
-int g_agree = -1; uint32_t g_agree_gen = ~0u; bool g_agree_told = false;   // the battle's netcode as the host decided (-1: not yet); g_agree_gen: for which battle
+int g_agree = -1; uint32_t g_agree_gen = ~0u; bool g_agree_told = false; uint32_t g_tm_hgen = ~0u;   // g_tm_hgen: the host's battle number of the choice taken last (a member)   // the battle's netcode as the host decided (-1: not yet); g_agree_gen: for which battle
 std::chrono::steady_clock::time_point g_agree_t0; bool g_agree_t0_set = false;
 bool host_wants_rb() { static const bool ffa_rb = ENV_HOT("PSPRECOMP_TAGTEAM_FFA_ROLLBACK") != nullptr; return g_rbt_cfg_base && (ffa_rb || !dissidia_tagteam_ffa_battle()); }
 void agree_apply() {
@@ -863,7 +863,19 @@ void roster_step() {
             continue; }
         if (n >= 2 && rb[0] == 'T' && rb[1] == 'A') { Mac m; std::memcpy(m.data(), src, 6); if (host && std::find(g_roster_acked.begin(), g_roster_acked.end(), m) == g_roster_acked.end()) { g_roster_acked.push_back(m); std::fprintf(stderr, "[TTLOCK] frame %u: %s has the roster\n", g_F, mac_str(m).c_str()); } continue; }
         if (n >= 3 && rb[0] == 'T' && rb[1] == 'M' && !host && !agree_old()) {   // the host's netcode for this battle
-            if (g_agree_gen != dissidia_tagteam_battle_gen() || g_agree != (rb[2] ? 1 : 0)) { g_agree_gen = dissidia_tagteam_battle_gen(); g_agree = rb[2] ? 1 : 0; g_agree_told = false; agree_apply(); }
+            // 21 Dec (code review): 'TM' said nothing about which battle it was for, so a member that reached the next battle while the host still sent the last one's
+            // choice took that one, and the real choice then switched rollback / lock step in the middle of the fight. The host adds its own battle number (+3, 4 bytes):
+            // a member takes no choice with the number its previous battle used, and keeps the first choice of a battle. A 3-byte TM (an older host) works as before.
+            // PSPRECOMP_TTLOCK_TMGEN_OLD=1: old.
+            static const bool tmgen_old = ENV_HOT("PSPRECOMP_TTLOCK_TMGEN_OLD") != nullptr;
+            const uint32_t mg = dissidia_tagteam_battle_gen(); const int v = rb[2] ? 1 : 0;
+            if (!tmgen_old && n >= 7) { uint32_t h; std::memcpy(&h, rb + 3, 4);
+                if (g_agree_gen == mg && g_agree >= 0) continue;   // (this battle has its choice: a later one is for another battle)
+                static uint32_t ig_mg = ~0u; static std::chrono::steady_clock::time_point ig_t0;   // (a leftover stops the moment the host moves on; one that goes on 3 s is this battle's: a host that restarted counts from 1 again)
+                if (h == g_tm_hgen) { if (ig_mg != mg) { ig_mg = mg; ig_t0 = std::chrono::steady_clock::now(); std::fprintf(stderr, "[TTLOCK] the host's netcode choice for its battle %u (the last one) ignored: waiting for this battle's\n", h); }
+                    if (std::chrono::steady_clock::now() - ig_t0 < std::chrono::seconds(3)) continue; }
+                g_tm_hgen = h; g_agree_gen = mg; g_agree = v; g_agree_told = false; agree_apply(); continue; }
+            if (g_agree_gen != mg || g_agree != v) { g_agree_gen = mg; g_agree = v; g_agree_told = false; agree_apply(); }
             continue;
         }
         if (n >= 5 && rb[0] == 'T' && rb[1] == 'R' && !host) {
@@ -897,7 +909,8 @@ void roster_step() {
         static std::chrono::steady_clock::time_point tm_last{}; static uint32_t tm_gen = ~0u;
         const auto tnow = std::chrono::steady_clock::now();
         if (g_agree >= 0 && (spam_old || tm_gen != gen || tnow - tm_last >= std::chrono::milliseconds(100))) { if (tm_gen != gen) { g_tm_sent = 0; g_tm_t0 = tnow; } tm_gen = gen; tm_last = tnow; g_tm_sent++;
-            const uint8_t tm[3] = {'T', 'M', static_cast<uint8_t>(g_agree)}; for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, 3); }
+            static const bool tmgen_old = ENV_HOT("PSPRECOMP_TTLOCK_TMGEN_OLD") != nullptr;
+            uint8_t tm[7] = {'T', 'M', static_cast<uint8_t>(g_agree)}; std::memcpy(tm + 3, &gen, 4); for (int i = 0; i < k && i < 16; i++) psp_adhoc_side_send(macs[i], CH_ROSTER, tm, tmgen_old ? 3 : 7); }
     }
     if (host && dissidia_tagteam_gear_pending()) {   // the CPU gear snapshot goes to every member first; the roster (with the mode) follows once all have it or the wait ran out
         uint8_t macs[16][6]; const int k = psp_adhoc_group_macs(macs, nullptr, 16);

@@ -2803,21 +2803,21 @@ bool sample_live(std::map<std::pair<int, int>, GPos>::iterator it) {   // false:
     if (g_log) std::fprintf(stderr, "[GROUND] t=%.2fs sample (%.1f,%.1f,%.1f) has no floor any more (the stage changed): dropped\n", dissidia_battle_age() / 60.f, it->second.x, it->second.y, it->second.z);
     g_gmeta.erase(it->first); g_gsamp.erase(it); return false;
 }
-bool ground_near(float x, float z, GPos* o, bool strict = true) {
+bool ground_near(float x, float z, GPos* o, bool strict = true) {   // the nearest usable sample within 1.5 m whose floor is still there (dead ones on the way are dropped)
     const int cx = static_cast<int>(std::floor(x)), cz = static_cast<int>(std::floor(z));
-    for (int tries = 0; tries < 25; tries++) { float best = 1.5f * 1.5f; auto bi = g_gsamp.end();
-        for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) { auto it = g_gsamp.find({cx + i, cz + j}); if (it == g_gsamp.end() || !sample_ok(it->first, it->second, strict)) continue;
-            const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d <= best) { best = d; bi = it; } }
-        if (bi == g_gsamp.end()) return false;
-        if (sample_live(bi)) { *o = bi->second; return true; } }
+    std::vector<std::pair<float, std::pair<int, int>>> c;
+    for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) { auto it = g_gsamp.find({cx + i, cz + j}); if (it == g_gsamp.end() || !sample_ok(it->first, it->second, strict)) continue;
+        const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d <= 1.5f * 1.5f) c.push_back({d, it->first}); }
+    std::sort(c.begin(), c.end());
+    for (const auto& k : c) { auto it = g_gsamp.find(k.second); if (it != g_gsamp.end() && sample_live(it)) { *o = it->second; return true; } }
     return false;
 }
-// the usable sample nearest to (x, z); returns its distance or -1
+// the usable sample nearest to (x, z) whose floor is still there; returns its distance or -1 (dead ones nearer than it are dropped)
 float nearest_sample(float x, float z, GPos* o, bool strict = true) {
-    for (int tries = 0; tries < 64; tries++) { float best = 1e30f; auto bi = g_gsamp.end();
-        for (auto it = g_gsamp.begin(); it != g_gsamp.end(); ++it) { if (!sample_ok(it->first, it->second, strict)) continue; const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d < best) { best = d; bi = it; } }
-        if (bi == g_gsamp.end()) return -1.f;
-        const float d = std::sqrt(best); if (sample_live(bi)) { *o = bi->second; return d; } }
+    std::vector<std::pair<float, std::pair<int, int>>> c;
+    for (const auto& kv : g_gsamp) { if (!sample_ok(kv.first, kv.second, strict)) continue; const float dx = kv.second.x - x, dz = kv.second.z - z; c.push_back({dx * dx + dz * dz, kv.first}); }
+    std::sort(c.begin(), c.end());
+    for (const auto& k : c) { auto it = g_gsamp.find(k.second); if (it != g_gsamp.end() && sample_live(it)) { *o = it->second; return std::sqrt(k.first); } }
     return -1.f;
 }
 // out = the spot for a newcomer at offset (dx, dz) from ref. The base is, in order: the anchor where it stands; its last grounded spot when that is recent (<= 6 s)
@@ -2968,7 +2968,7 @@ void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
             if (!done) { float cx = 0, cz = 0; int cn = 0; if (g_bs) for (int k = 0; k < 2; k++) { const uint32_t f = srd(g_bs + 56u + 4u * k); if (f != ref && ok(f, 0x12D0) && alive(f)) { cx += rdf(f + 0x80u); cz += rdf(f + 0x88u); cn++; } }
                 if (!cn) { cx = g_gstart_x; cz = g_gstart_z; } else { cx /= cn; cz /= cn; }
                 float d = nearest_sample(cx, cz, &n); if (d < 0.f) d = nearest_sample(cx, cz, &n, false); if (d >= 0.f) { b = n; why = "sample nearest to the fighters' centre"; done = true; } }
-            if (!done && !g_gsamp.empty()) b = g_gsamp.begin()->second;   // (every sample may have been dropped as dead: then the anchor itself)
+            if (!done) for (auto it = g_gsamp.begin(); it != g_gsamp.end();) { auto nx = std::next(it); if (sample_live(it)) { b = it->second; break; } it = nx; }   // (any live sample; none: the anchor itself)
         }
         static const float sc[5] = {1.f, 0.75f, 0.5f, 0.25f, 0.f};
         for (float s : sc) { const float cx = b.x + dx * s, cz = b.z + dz * s; GPos g;
