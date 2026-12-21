@@ -907,6 +907,7 @@ struct HpKiller { uint32_t att; float age; }; std::map<uint32_t, HpKiller> g_hp_
 std::map<uint32_t, ExbHit> g_exb_lasthit;   // burster (the fighter itself; an assist's hit counts for its master) -> the last fighter its attack really hit (hit registration)
 bool g_exb_debug_call = false;   // the EXBAT test aid starts a burst without a hit
 float g_exb_struct_at = -1.f;    // PSPRECOMP_TAGTEAM_EXBSTRUCT debug dump time
+std::set<uint32_t> g_exb_fieldpin;   // outsiders put back on the stage for Feral Chaos' battlefield (rollback: saved, ttser)
 std::set<uint32_t> g_exb_frozen;   // fighters held out of a running EX Burst (their pad input is dropped: dissidia_tagteam_pad_blocked)
 std::map<uint32_t, float> g_xbreak_show;   // extra -> battle age of its last break (the BREAK flash on its own small panel)
 std::map<uint32_t, uint32_t> g_extra_hdl;   // extra actor -> its damage handler copy (hitreact_hook)
@@ -4457,6 +4458,7 @@ bool exb_field(uint32_t c) {
     // begins (8502 -> normal moves), so the burst counted as over there and the battlefield was reset. Retail keeps it while Feral Chaos' time-limit object
     // (*0x08A50568, FUN_08A4FD94 / FUN_08A50060: +0 = 1 on, +4 burster, +48 = 20 s in ticks) is on; Nexus Ultimus (a burst of its own) ends it. PSPRECOMP_TAGTEAM_REGNUM_OLD=1: old.
     static const bool rd_old = ENV_HOT("PSPRECOMP_TAGTEAM_REGNUM_OLD") != nullptr;
+    if (ENV_HOT("PSPRECOMP_TAGTEAM_RDTIMERLOG")) { static int k = 0; const uint32_t F = rd(0x08A50568u); if (ok(F, 0x60) && k++ % 30 == 0) { const uint32_t o = rd(F + 0x54u); std::fprintf(stderr, "[RDTIMER] t=%.2fs on %u burster %08X +8 %08X timer %d obj %08X state %d | %08X %08X %08X %08X\n", age / 60.0f, rd(F), rd(F + 4u), rd(F + 8u), static_cast<int>(rd(F + 0x30u)), o, ok(o, 0x10) ? static_cast<int16_t>(rdh(o + 0xCu)) : -99, ok(o, 0x10) ? rd(o) : 0u, ok(o, 0x10) ? rd(o + 4u) : 0u, ok(o, 0x10) ? rd(o + 8u) : 0u, ok(o, 0x10) ? rd(o + 0xCu) : 0u); } }   // debug: Regnum Dei's timer (FUN_08A50060)
     if (!rd_old) { const uint32_t F = rd(0x08A50568u); static const float kFieldMax = 3600.f; return ok(F, 0x60) && rd(F) == 1u && rd(F + 4u) == a && age - t0 <= kFieldMax; }   // (60 s: nothing is held for ever)
     static const float kExbFieldMax = 1800.f;
     if ((sc < 8000 || sc >= 9000) || age - t0 > kExbFieldMax) { return false; }
@@ -7565,7 +7567,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
             g_sweep_due = false;   // (replaced by the per-actor sweep in dissidia_tagteam_after_free)
         }
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOLEFTOVER")) for (const auto& kv : g_own_load) g_leftover_load[kv.first] = kv.second;
-        xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
+        xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
         g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_entrant = 0; g_cycs.clear();
         g_banner_until = 0; g_banner_text.clear(); tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0;   // nothing of this battle's announcements reaches the next one
         for (Extra& x : g_extra) x = Extra();
@@ -10069,7 +10071,7 @@ void reset_battle_state() {
     xas_reset(false);
     g_match_cache.clear(); g_comms_cache.clear(); g_sp_cache.clear(); g_sp_char_str.clear(); g_rec_cpu_made = false;
     for (Extra& x : g_extra) x = Extra();
-    g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear();
+    g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear();
     g_down.clear(); reset_ko_state(); g_ko_mark.clear(); g_entrant = 0; g_cycs.clear(); g_late_q.clear(); g_late_load.clear();
     g_own_load.clear(); g_gone_since.clear(); g_unref_since.clear();   // (the battle's end released every file object)
     portrait_reset(false);
@@ -12699,6 +12701,10 @@ void exbstart_hook(uint8_t* rdram, recomp_context* ctx) {
         const float now = dissidia_battle_age(); uint32_t vic = 0;
         const auto it = g_exb_lasthit.find(a);
         if (it != g_exb_lasthit.end() && now - it->second.age <= 660.f && now >= it->second.age && ok(it->second.vic, 0x12D0) && alive(it->second.vic) && foes(it->second.vic, a)) vic = it->second.vic;
+        // 21 Dec (Feral Chaos' Nexus Ultimus often never came): Regnum Dei's battlefield ends in a second start (Nexus Ultimus) on the victim the first burst
+        // already chose (controller +0x1CC; retail FUN_08A3EB70: with the timer on, FUN_08A50140() == 1, a start is Nexus Ultimus from the timer object); it needs no fresh hit, so the 11 s rule refused it whenever the burster had not hit lately. PSPRECOMP_TAGTEAM_EXBFIELDNEXUS_OLD=1: old.
+        static const bool nexus_old = ENV_HOT("PSPRECOMP_TAGTEAM_EXBFIELDNEXUS_OLD") != nullptr;
+        if (const uint32_t c = rd(0x08A405E0u); !nexus_old && exb_field(c) && rd(c + 0x1C8u) == a && alive(rd(c + 0x1CCu))) vic = rd(c + 0x1CCu);
         static int said = 0;
         if (!vic) {
             gw_b(g_ram, psp_off((a + 0x5B2u))) &= static_cast<uint8_t>(~0x10u);
@@ -14029,11 +14035,23 @@ void exb_draw_hook(uint8_t* rdram, recomp_context* ctx) {
 // The burst's sub-stage (org97 = Feral Chaos' pink space, org98 / org99): FUN_08892584 (the stage draw) draws ONLY that sub-stage while S + 1232 != -1 (S = *0x089D6AC8),
 // and not the stage. A player outside the burst under the keep-fighting rule (g_view_outside_exb) keeps playing on the stage, so for this screen the stage draw sees
 // -1 (the normal stage) and the word is put back after. View only: nothing the simulation reads. PSPRECOMP_TAGTEAM_EXBSTAGEVIEW_OLD=1: old (the sub-stage on every screen).
+// 21 Dec evening (user, FFA: a CPU Feral Chaos' EX Burst on a CPU, "everyone else's screen went crazy", white world for ~30 s; then: "the camera should only follow both
+// fighters for the few secs of animation to start the timer, after that it should go back to their normal camera ... again for the Nexus Ultimus part"): in Regnum Dei's
+// battlefield (exb_field: controller +0x278 = 0, sub-stage word 2) the fighters outside it stood parked under the stage and every screen shows its own player's camera.
+// Now the burst code puts them back on their spots for the battlefield (held there; g_exb_fieldpin) and a screen whose player is outside it draws the stage, not the
+// battlefield (view only). Nexus Ultimus parks them again (a burst of its own). PSPRECOMP_TAGTEAM_EXBFIELDCAM_OLD=1: old.
+bool exb_field_back() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_EXBFIELDCAM_OLD") != nullptr; const uint32_t c = rd(0x08A405E0u); return !old && g_bs && !exb_rule_fight() && ok(c, 0x300) && exb_field(c); }
+bool exb_field_outsider_view() {
+    if (!exb_field_back()) return false;
+    const uint32_t c = rd(0x08A405E0u), a = rd(c + 0x1C8u), v = rd(c + 0x1CCu);
+    uint32_t me = dissidia_tagteam_local_fighter(); if (!me) me = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
+    return me && me != a && me != v;
+}
 FuncPtr g_orig_stage_draw = nullptr;
 void stage_draw_hook(uint8_t* rdram, recomp_context* ctx) {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_EXBSTAGEVIEW_OLD") != nullptr;
     g_ram = rdram; const uint32_t S = static_cast<uint32_t>(ctx->r[4]);
-    if (!old && g_view_outside_exb && g_bs && ok(S, 0x700) && rd(S + 1232u) != 0xFFFFFFFFu) {
+    if (!old && (g_view_outside_exb || exb_field_outsider_view()) && g_bs && ok(S, 0x700) && rd(S + 1232u) != 0xFFFFFFFFu) {
         const uint32_t k = rd(S + 1232u); wr(S + 1232u, 0xFFFFFFFFu);
         g_orig_stage_draw(rdram, ctx);
         g_ram = rdram; wr(S + 1232u, k);
@@ -14052,7 +14070,7 @@ void gq_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void exb_fight_hooks_install() {   // the keep-fighting rule's hooks: at start-up for the lobby rule, and from the battle step once a free-for-all battle is known (g_ffa)
     if (!g_orig_fader_draw) { g_orig_fader_draw = fn(0x088741C0u); if (g_orig_fader_draw) psp_dispatch_register(0x088741C0u, fader_draw_hook); }
-    if (exb_rule_fight() && !g_orig_stage_draw) { g_orig_stage_draw = fn(0x08892584u); if (g_orig_stage_draw) psp_dispatch_register(0x08892584u, stage_draw_hook); }
+    if (!g_orig_stage_draw) { g_orig_stage_draw = fn(0x08892584u); if (g_orig_stage_draw) psp_dispatch_register(0x08892584u, stage_draw_hook); }   // (also the freeze rule: Feral Chaos' battlefield seen from outside, exb_field_outsider_view)
     if (exb_rule_fight() && !g_orig_exb_draw) { g_orig_exb_draw = fn(0x08A3E268u); if (g_orig_exb_draw) psp_dispatch_register(0x08A3E268u, exb_draw_hook); }
     if (exb_rule_fight() && !g_orig_move) { g_orig_move = fn(0x0883B470u); g_orig_colloff = fn(0x0889740Cu); if (g_orig_move && g_orig_colloff) { psp_dispatch_register(0x0883B470u, move_hook); psp_dispatch_register(0x0889740Cu, colloff_hook); } }
     if (exb_rule_fight() && !g_orig_park2) { g_orig_park2 = fn(0x08834900u); if (g_orig_park2) psp_dispatch_register(0x08834900u, park2_hook); }
@@ -18724,7 +18742,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                 g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); }
             for (const auto& kv : g_exb_fc) if (ok(kv.first, 0x200) && rd(kv.first + 0xFCu) == 0u) wr(kv.first + 0xFCu, kv.second);   // (the lock words the burst camera needed cleared)
             g_exb_fc.clear();
-            gated.clear(); held.clear(); inb.clear(); g_exb_frozen.clear();
+            gated.clear(); held.clear(); inb.clear(); g_exb_frozen.clear(); g_exb_fieldpin.clear();
         } else if (exb_rule_fight()) {
             // "Keep fighting" (PSPRECOMP_TAGTEAM_EXBURST=fight): the fighters outside the burst are not held. The game still parks them
             // 100 m under the stage at the start (retail has nobody else to show), so each one found there is put back on its last spot on
@@ -18757,10 +18775,21 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             const bool known = ok(p0, 0x12D0) && ok(p1, 0x12D0);
             auto inside = [&](uint32_t a) { return known ? (a == p0 || a == p1) : rdf(a + 0x84u) > -20.0f; };
             if (!known) { p0 = p1 = 0; int k = 0; for (int i = 0; i < nf; i++) if (inside(f[i])) { if (k == 0) p0 = f[i]; else p1 = f[i]; k++; } }
+            const bool field_back = exb_field_back();   // (Feral Chaos' battlefield: the outsiders stand on the stage; Nexus Ultimus parks them again)
+            if (!field_back && !g_exb_fieldpin.empty()) { for (uint32_t x : g_exb_fieldpin) held.erase(x); g_exb_fieldpin.clear(); }
+            const uint32_t fsp = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(fsp - 0x100u); const uint32_t fvec = fsp - 0xC0u;
             for (int i = 0; i < nf; i++) { const uint32_t a = f[i]; if (inside(a)) continue;
                 if (!gated.count(a)) { const bool was_gated = (rd(a + 0x380u) & 2u) != 0; if (!was_gated) { wr(a + 0x380u, rd(a + 0x380u) | 2u); gated[a] = 1; } else gated[a] = 0; }
+                if (field_back) { auto g = good.find(a);   // Feral Chaos' battlefield: back on its spot on the stage, held there (exb_field_back above)
+                    if (g != good.end() && std::find(g_down.begin(), g_down.end(), a) == g_down.end()) {
+                        if (!g_exb_fieldpin.count(a)) { g_exb_fieldpin.insert(a); held.erase(a); const unsigned sc = rd(a + 0x180u) & 0xFFFFu;
+                            if (sc == 101u || (sc >= 500u && sc < 1000u)) { g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f; call(START_ACTION, a + 304u, 1, 0); }
+                            wrf(fvec, g->second[0]); wrf(fvec + 4, g->second[1]); wrf(fvec + 8, g->second[2]); wrf(fvec + 12, 1.0f); tp_vec("burst: battlefield, back on the stage", a, fvec); call(PLACE, a, fvec, 1); g_ctx->f[12] = 0.0f; g_ctx->f[13] = 0.0f;
+                            if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs EX Burst battlefield: %s back on the stage at %.1f,%.1f,%.1f (held there)\n", dissidia_battle_age() / 60.0f, role_of(a), g->second[0], g->second[1], g->second[2]); }
+                        wrf(a + 0x80u, g->second[0]); wrf(a + 0x84u, g->second[1]); wrf(a + 0x88u, g->second[2]); continue; } }
                 if (sunk(a)) { if (!held.count(a)) held[a] = {rdf(a + 0x80u), rdf(a + 0x84u), rdf(a + 0x88u)};
                     const auto& h = held[a]; wrf(a + 0x80u, h[0]); wrf(a + 0x84u, h[1]); wrf(a + 0x88u, h[2]); } }
+            g_ctx->r[29] = static_cast<int32_t>(fsp);
             for (auto it = gated.begin(); it != gated.end();) { if (it->second == 0) it = gated.erase(it); else ++it; }   // (only the ones gated here are let go)
             exb_camera(p0, p1, known);
             exb_note_in(p0, p1, known);
@@ -19479,7 +19508,7 @@ template <class S> void all(S& z) {
     // (3 Dec audit: state the rollback did not restore; a re-simulated frame saw the values of the newest frame played)
     static const unsigned m = ENV_HOT("PSPRECOMP_TTSER_MASK") ? static_cast<unsigned>(std::strtoul(ENV_HOT("PSPRECOMP_TTSER_MASK"), nullptr, 0)) : 0xFFFFu;   // (bisect aid: one bit per line below)
     if (m & 0x1) { z.pod(g_kw_pend_since); z.pod(g_kw_last_age); z.pod(g_kw_rs); z.pod(g_kw_idle); z.pod(g_st_hold); z.pod(g_st_hold_t); z.pod(g_st_hold_bs); }
-    if (m & 0x2) { z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); }
+    if (m & 0x2) { z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin); }
     if (m & 0x4) { z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); }
     if (m & 0x8) { z.pod(g_xas_try); z.pod(g_xas_try_gen); z.vec(g_xas_dead); z.vec(g_xas_unload_q); z.map(g_xas_refs); }
     if (m & 0x10) { z.pod(g_hits); z.pod(g_nhits); z.pod(g_hits2); z.pod(g_nhits2); }
@@ -19574,7 +19603,7 @@ template <class S> void battle(S& z) {
     z.pod(g_word_sub); z.pod(g_callfx_rel); z.pod(g_xko_pend); z.pod(g_callfx_hum); z.pod(g_ao8_hitfinish); z.set(g_ffa_forfeit); z.pod(g_xko); z.pod(g_xko_pend_gen);
     z.pod(g_kcr_cg); z.pod(g_kcr_since); z.pod(g_kcr_saw4); z.pod(g_kcr_mid_t); z.pod(g_lock_press_t); z.map(g_lg_given_up); z.map(g_lg_tried); z.map(g_lg_seen_locked);
     z.map(g_lg_relock_t); z.map(g_lg_ov_t); z.pod(g_lg_gen); z.pod(g_kw_pend_since); z.pod(g_kw_last_age); z.pod(g_kw_rs); z.pod(g_kw_idle); z.pod(g_st_hold);
-    z.pod(g_st_hold_t); z.pod(g_st_hold_bs); z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait);
+    z.pod(g_st_hold_t); z.pod(g_st_hold_bs); z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin);
     z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_hits); z.pod(g_nhits);
     z.pod(g_hits2); z.pod(g_nhits2); z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot);
     z.pod(g_chase_int); z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
@@ -21353,6 +21382,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
 }
 
 bool dissidia_tagteam_exb_running() { return exb_running(); }
+
 
 
 namespace {

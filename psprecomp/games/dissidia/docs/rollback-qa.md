@@ -1981,6 +1981,35 @@ Log pulled over the debug port (`pull_log.py`, RP6 at 192.168.2.41). It ran with
 
 **Fix.** In a tag team, heap_init_hook makes the heap over a region-2 host block 0x18000 B bigger (g_modelmgr_block, "MODELMGR_TAGTEAM"). This is the same treatment the 16 KB manager heap and the small object heap get. Region 2 is user RAM, so rollback saves it, and the size is fixed, so every copy matches. [MEMSUM] now reads the moved heaps (it used to read the stale retail addresses). `PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1` keeps the retail size. Check: `sp_mgrheap_room`.
 
+### 21 Dec evening: Feral Chaos' Regnum Dei turned the others' screens white (fixed)
+
+User, full FFA: a CPU Feral Chaos burst a CPU Garland, and every other screen showed a white world with only the HUD and the red Regnum Dei countdown. Regnum Dei
+has three parts: the opening animation (burst controller +0x278 running), a timed battlefield (+0x278 back to 0, sub-stage word 2, timer object `*0x08A50568`
+counting +0x30 down), and Nexus Ultimus (a second burst start). The freeze rule parked the outsiders under the stage for the whole thing, so for the 20 s
+battlefield their camera looked at their parked spot (eye 0,0,0, `[CAMNAN]`).
+
+Fix (`tagteam.cpp`, freeze branch, `exb_field_back()`): during the battlefield the outsiders go back to their pre-burst spots and are held there (`g_exb_fieldpin`,
+in ttser), and the stage-draw hook draws the normal stage on an outsider's screen. Their own camera works again. The opening and Nexus Ultimus still park them
+and show the burst camera, as the user asked. Opt-out `PSPRECOMP_TAGTEAM_EXBFIELDCAM_OLD=1`.
+
+Second cause found by the check: Nexus Ultimus often never came (2 of 3 runs). The tag rule "an EX Burst plays only on a fighter the burster hit in the last 11 s"
+(`exbstart_hook`) also judged Nexus Ultimus' start, which needs no fresh hit, so `[EXBHIT] ... refused` cleared the chance whenever Feral had not hit lately. Now
+the battlefield's start is aimed at the victim the first burst chose (controller +0x1CC). Opt-out `PSPRECOMP_TAGTEAM_EXBFIELDNEXUS_OLD=1`.
+Check `sp_exb_field_view`: fix 5 of 6 then 3 of 3 PASS after the camera assertion allows a tenth of the samples off (the normal camera pulls up for a moment
+when a fighter passes close by); each opt-out FAILs.
+
+### 21 Dec evening: tag-ins without their effects (fixed: the 16 KB manager heap after the MODEL_MANAGER move)
+
+**Symptom (user, full FFA on 4b001f24).** After the Deck player's tag-in to Terra, some of her moves (Holy) showed no effects; later tag-ins of the CPUs the same.
+Both copies logged `[MODELS] heap 0x0B8A2C50 alloc(260/444/296/...) FAILED (heap end 0x0B8A6C50, used 0x3FA4)` at every load from the fourth one on (41 in all).
+
+**Root cause.** The 16 KB manager heap (retail object 0x09971160) is made inside the MODEL_MANAGER heap (0x09944510 + 0x2CC50). The earlier fix today moved
+MODEL_MANAGER to a bigger host block, so the 16 KB heap came out at that block + 0x2CC50 (0x0B8A2C50), and the code that enlarges it (18 Nov) matched only the
+retail address: it stayed 16 KB and ran full. A regression of the MODEL_MANAGER fix.
+
+**Fix.** heap_init_hook also enlarges the heap at the moved block's offset. `PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD=1` = old. Check: `sp_mgrheap_room` now also needs the
+"16 KB manager heap ... made over" line (PASS; the opt-out fails it).
+
 ### 21 Dec: who causes LAG / DELAY / SLOW (the icons name them)
 
 The user asked for the network status icons to say whose machine causes them. Each icon now has a short name under it, up to 8 letters or digits in white, in the same pixel font:

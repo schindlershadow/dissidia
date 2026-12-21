@@ -311,6 +311,8 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] 21 Dec: the user plays a full FFA laptop + Deck + RP6 on the new build: no desync, nobody acts before the fight starts.
 - [x] 21 Dec (user, the match that desynced): after leaving it because of a disconnect the "Rollback Netcode" HUD stays on the screen. Fixed: a resync patched memory of another layout over this copy's objects, so the fighters were never destroyed and the tag state never dropped. Such a resync is refused now, and the menu drops a leftover state (`mp_rb_layout_split`).
 - [x] 21 Dec (user, same match): leaving the Group Battle menu after that gives a white screen (Deck and RP6); the RP6 then crashed to its home screen. Same cause, same fix; white screen itself not shown on the devices again yet.
+- [x] 21 Dec evening (user, full FFA on 4b001f24, laptop host + Deck + RP6 + CPUs): after the user's tag-in to Terra some of her moves (Holy) showed no effects; the same for the CPUs' later tag-ins. Logs `~/dissidia/rbsolid/dev1221e`. FIXED: regression of the MODEL_MANAGER move; the 16 KB manager heap inside it was no longer enlarged and filled (`heap 0x0B8A2C50 alloc FAILED`). `PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD`, check `sp_mgrheap_room`.
+- [x] FIXED (sp_exb_field_view; opt-outs EXBFIELDCAM_OLD, EXBFIELDNEXUS_OLD): 21 Dec evening (same match): a CPU Feral Chaos (char 32, extra) did his EX Burst on a CPU Garland (char 1) at 111.6 s; everyone else's screen "went crazy" (screenshot: white world, HUD only). On the Deck the burst stayed in sub-stage 2 for 31 s until the burst-chance hold ran out at 145.2 s; three fighters fell under the floor.
 
 ### Task 13: The other open items
 
