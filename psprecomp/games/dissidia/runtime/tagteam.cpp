@@ -701,6 +701,7 @@ int ffa_now();   // the battle's FFA: offline this machine's setting; in a Commu
 int eff_mask() { const int f = ffa_now(); return f ? g_ffa_mask_of(f) : eff_mask_base(); }   // online: the host's FFA, so every machine spawns the same fighters
 // FFA 3: the CPU side's extra only; FFA 4: both extras
 int g_stop = 99;   // PSPRECOMP_TAGTEAM_STOP=n: debugging, spawn steps up to n only (1 alloc, 2 ctor, 3 foe, 4 init, 5 brain, 6 start/place)
+uint32_t g_vs_shot_gen = ~0u; constexpr uint32_t kVsShot = 0x7EEu;   // the battle in which retail's intro entered its "vs <enemy>" camera shot (2030; Movie at Battle Start Short: the first shot)
 bool g_late_wait = false;   // PSPRECOMP_TAGTEAM_LATE=2: the late partner waits until the intro is over
 bool g_pre_hold = false;   // 25 Nov: the retail flow (and with it the intro: shots, "vs <enemy>", fade) is held at its start while the partners are planned, made and play their banters
 float g_hold_t0 = 0.f, g_hold_total = 0.f;   // battle ticks the retail intro was held (the camera's free-hold arming counts from the battle start minus this)
@@ -7085,7 +7086,15 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         // held (g_pre_hold_step) and the match paused until their banters are over. PSPRECOMP_TAGTEAM_BANTERLATE=1: old (after the whole intro).
         auto& first_intro = g_tick_first_intro; auto& fi_gen = g_tick_fi_gen; if (fi_gen != g_battle_gen) { fi_gen = g_battle_gen; first_intro = 0; }
         static const bool bl = std::getenv("PSPRECOMP_TAGTEAM_BANTERLATE") != nullptr;
-        if (cur >= 1000) {
+        // 20 Dec (user: banters after the "VS <player>" again; the host's "Movie at Battle Start: Short"): a short intro is only the vs shot, the human's script never goes
+        // 1100 -> 1110 and the hold never came. The vs shot itself (camera 0x7EE, both lengths) holds the flow now. PSPRECOMP_TAGTEAM_BANTER_VSSHOT_OLD=1: the script change only.
+        static const bool vs_old = std::getenv("PSPRECOMP_TAGTEAM_BANTER_VSSHOT_OLD") != nullptr;
+        const bool vs_now = !vs_old && g_vs_shot_gen == g_battle_gen && rd(g_bs + 72) == 2u;
+        if (vs_now && !bl && g_late_wait && !g_late_ready) {
+            intro_seen = true; g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (std::getenv("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; }
+            if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs the intro's vs shot: the retail flow is held, the partners come in before the vs display (script %d)\n", dissidia_battle_age() / 60.f, cur);
+        }
+        else if (cur >= 1000) {
             intro_seen = true;   // (online too since 26 Nov: the rare lock-step divergence blamed on the early mode was the chase camera step, Batch forty-three)
             if (!first_intro) first_intro = cur;
             else if (cur != first_intro && !bl && g_late_wait) {  g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (std::getenv("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; } if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs intro script %d -> %d: the retail flow is held, the partners come in before the vs display\n", dissidia_battle_age() / 60.f, first_intro, cur); }
@@ -13279,6 +13288,21 @@ FuncPtr g_orig_hudwidget = nullptr;
 void hudwidget_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
     const uint32_t side = static_cast<uint32_t>(ctx->r[4]);
+    // 20 Dec (the RP6's extra HUD, "Movie at Battle Start: Short"): the HUD builds and places both panels' widgets at the battle setup, before a member has the host's
+    // roster (so no plan, retail's own answer: side 0 is local). A long intro places them again every frame when the HUD comes in (11 s); a short intro places only the
+    // own panel's again, so side 0's widgets stayed on the wrong side. The roster is in the socket by then: take it and plan here, once per battle, so the first
+    // placement already knows the HUD side. PSPRECOMP_TAGTEAM_HUDPLAN_EARLY_OLD=1: old.
+    static const bool early_old = std::getenv("PSPRECOMP_TAGTEAM_HUDPLAN_EARLY_OLD") != nullptr;
+    static uint32_t early_gen = ~0u;
+    if (side <= 1 && !early_old && early_gen != g_battle_gen && g_bs && comms_battle() && g_planned_gen != g_battle_gen && !g_late_q.empty()) {
+        early_gen = g_battle_gen; const recomp_context sv = *ctx;
+        // (the roster / the members' gear acknowledgement are a frame or two away: wait for them here, in the loading screen, at most 300 ms)
+        const auto t0 = std::chrono::steady_clock::now(); int ms = 0;
+        for (;;) { dissidia_ttnet_roster_pump(); plan_late(rdram, ctx); *ctx = sv; g_ram = rdram;
+            ms = static_cast<int>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - t0).count());
+            if (g_planned_gen == g_battle_gen || ms >= 300) break; std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+        std::fprintf(stderr, "[HUDSIDE] battle %u: early plan at the HUD build: %s after %d ms (roster %d)\n", g_battle_gen, g_planned_gen == g_battle_gen ? "planned" : "not yet", ms, g_roster_ok ? 1 : 0);
+    }
     g_orig_hudwidget(rdram, ctx);
     static const bool old = std::getenv("PSPRECOMP_TAGTEAM_HUDWIDGET_OLD") != nullptr;
     if (side <= 1 && !old && hud_extra_side() >= 0) ctx->r[2] = side == hud_side() ? 1 : 0;
@@ -15699,13 +15723,13 @@ template <int I> void lockev_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool hum = morelog_on() && lev_is_human(L) && lev_budget(); char b0[96], b1[96]; const bool own = g_call_depth > 0;
     if (hum) lev_state(b0, sizeof b0, L);
     g_lev_orig[I](rdram, ctx);
+    if (I == 1 && a1 == kVsShot && !own && g_bs && g_vs_shot_gen != g_battle_gen) { g_vs_shot_gen = g_battle_gen; if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs the intro's vs shot (camera %X) begins\n", dissidia_battle_age() / 60.f, a1); }
     if (hum) { lev_state(b1, sizeof b1, L);
         std::fprintf(stderr, "[LOCKEV] t=%.2fs %s human's block %08X a1 %08X (%s) a2 %u ra %08X %s | before %s | after %s | phase %u\n", dissidia_battle_age() / 60.0f, kLevName[I], L, a1, (I == 0 && ok(a1, 0x12D0)) ? role_of(a1) : "-", a2, ra, own ? "own" : "retail", b0, b1, rd(g_bs + 72u)); }
 }
-void lockev_install() {
-    if (!morelog_on() || g_lev_orig[0]) return;
+void lockev_install() {   // (MODE3_ENTER_a always: it marks the intro's vs shot for the banter hold; the rest only with the debug log)
     static const FuncPtr hs[3] = {lockev_hook<0>, lockev_hook<1>, lockev_hook<2>};
-    for (int i = 0; i < 3; i++) { g_lev_orig[i] = fn(kLevAddr[i]); if (g_lev_orig[i]) psp_dispatch_register(kLevAddr[i], hs[i]); }
+    for (int i = 0; i < 3; i++) { if (g_lev_orig[i] || (i != 1 && !morelog_on())) continue; g_lev_orig[i] = fn(kLevAddr[i]); if (g_lev_orig[i]) psp_dispatch_register(kLevAddr[i], hs[i]); }
 }
 // [EVT]: battle events, one line each, found by diffing the fighters once a frame (KO / down, marks, frozen, parked, slot changes, EX Burst, finish phase, the human's control state).
 const char* ml_park(uint32_t a) { return off_stage(a) ? "parked" : ""; }

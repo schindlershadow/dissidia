@@ -1019,14 +1019,39 @@ Word sample_local(recomp_context* ctx) {
     }
     // the analog heading of the stick this word is made from (after the pause menu's neutral, turned by this copy's view as NET_PACK does)
     Word hd = 0;
+    // test aid PSPRECOMP_TTLOCK_TEST_WOBBLE=<deg>: a held stick (outside the dead zone) is turned by a different angle in [-deg, +deg] every frame, as a real thumb does
+    if (static const char* wob = std::getenv("PSPRECOMP_TTLOCK_TEST_WOBBLE"); wob) {
+        const uint32_t sv = rd(buf + 8); const float dx = static_cast<float>(sv & 0xFFu) - 127.5f, dy = static_cast<float>((sv >> 8) & 0xFFu) - 127.5f;
+        if (std::sqrt(dx * dx + dy * dy) >= 0.3f * 127.5f) {
+            static uint32_t lcg = 12345u; lcg = lcg * 1664525u + 1013904223u;
+            const float a = (static_cast<float>(lcg >> 8) / 16777216.f * 2.f - 1.f) * static_cast<float>(std::atof(wob)) * 0.0174533f, c = std::cos(a), si = std::sin(a);
+            const int nx = std::clamp(static_cast<int>(std::lround(127.5f + dx * c - dy * si)), 0, 255), ny = std::clamp(static_cast<int>(std::lround(127.5f + dx * si + dy * c)), 0, 255);
+            wr(buf + 8, (sv & 0xFFFF0000u) | static_cast<uint32_t>(nx) | (static_cast<uint32_t>(ny) << 8));
+        }
+    }
     if (!g_heading_old) {
         uint8_t lx = static_cast<uint8_t>(rd(buf + 8) & 0xFFu), ly = static_cast<uint8_t>((rd(buf + 8) >> 8) & 0xFFu);
         dissidia_input_turn_stick(&lx, &ly);
         const float dx = lx - 127.5f, dy = ly - 127.5f, len = std::sqrt(dx * dx + dy * dy);
-        if (len >= 0.2f * 127.5f) {
-            const int qx = static_cast<int>(std::lround(dx / len * 31.f)), qy = static_cast<int>(std::lround(dy / len * 31.f));
-            hd = (1u << 28) | (static_cast<uint32_t>(qy + 32) << 22) | (static_cast<uint32_t>(qx + 32) << 16);
+        // 20 Dec (user, Deck: under 30 fps when players move with the analog stick, not with the keyboard's 8 ways): the heading moved in ~2 degree steps, so a held
+        // stick (thumb wobble, the view turn) changed the word nearly every frame, and with rollback every change on a remote player is a misprediction and a
+        // re-simulation. Hysteresis here, on the sender (every machine gets the same word): the heading is kept until the stick has turned HYST degrees
+        // (PSPRECOMP_TTLOCK_HEADING_HYST, default 8) away from it; on at 20 % of the stick, off below 15 %. PSPRECOMP_TTLOCK_HEADING_HYST_OLD=1: every step.
+        static const bool hyst_old = std::getenv("PSPRECOMP_TTLOCK_HEADING_HYST_OLD") != nullptr;
+        static const float hyst_cos = std::cos((std::getenv("PSPRECOMP_TTLOCK_HEADING_HYST") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_TTLOCK_HEADING_HYST"))) : 8.f) * 0.0174533f);
+        static Word prev = 0; static float pux = 0.f, puy = 0.f; static uint32_t prev_f = 0;
+        if (g_F < prev_f || g_F > prev_f + 2) prev = 0;   // a new battle, or a gap: no kept heading
+        prev_f = g_F;
+        const bool on = len >= ((prev && !hyst_old) ? 0.15f : 0.2f) * 127.5f;
+        if (on) {
+            const float ux = dx / len, uy = dy / len;
+            if (prev && !hyst_old && ux * pux + uy * puy >= hyst_cos) hd = prev;
+            else {
+                const int qx = static_cast<int>(std::lround(ux * 31.f)), qy = static_cast<int>(std::lround(uy * 31.f));
+                hd = (1u << 28) | (static_cast<uint32_t>(qy + 32) << 22) | (static_cast<uint32_t>(qx + 32) << 16); pux = ux; puy = uy;
+            }
         }
+        prev = hd;
     }
     return (guest_call(ctx, g_pack, g_obj, buf) & 0xFFFFu) | hd;
 }

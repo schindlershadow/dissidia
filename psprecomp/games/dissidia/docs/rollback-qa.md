@@ -1438,6 +1438,16 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   node freed or linked twice). No tag-in or load near it, ordinary 2-9 frame rollbacks just before (frame ~3604). Pool 2's head 0x041A9E70 is in the VRAM
   texture heap range on every copy (normal). Next: hook 089AC3DC with a visited set (log the node, its list and the frame it was linked) and find which
   re-simulated write makes the cycle.
+- **Analog stick rollbacks (20 Dec, user: the Deck under 30 fps when players move with the stick, the laptop keyboard's 8 ways did not lag it): FIXED.** The stream
+  word's analog heading (tagteam_net.cpp sample_local) moved in ~2 degree steps after the view turn, so a held stick changed the word nearly every frame and each
+  change on a remote player was a misprediction: a rollback and re-simulation (6.5 ms per re-simulated frame on the Deck). The sender keeps the heading until the
+  stick has turned 8 degrees (`PSPRECOMP_TTLOCK_HEADING_HYST`; on at 20 %, off below 15 %). `PSPRECOMP_TTLOCK_HEADING_HYST_OLD=1`: old. Check `mp_rb_analog_wobble`
+  (test aid `PSPRECOMP_TTLOCK_TEST_WOBBLE`, 40 ms lag): 9 % rollbacks per predicted frame, 41 % with the opt-out.
+- **Short battle intro (20 Dec, the host's save: Movie at Battle Start Short): FIXED.** A short intro is only retail's vs shot (camera 0x7EE from 0.1 s, phase 3 at
+  2.5 s), on every machine (the host's setting). (1) The banter hold waited for the human's script 1100 -> 1110, which never came: the partners' banters ran after
+  "VS <player>". The vs shot holds the flow now (`PSPRECOMP_TAGTEAM_BANTER_VSSHOT_OLD`). (2) The HUD places both panels' widgets at the battle setup, before a member
+  has the host's roster, and a short intro places only the own panel's again: the extra driver's other panel kept retail's side. The plan is made at the HUD build
+  (the roster pumped, at most 300 ms; `PSPRECOMP_TAGTEAM_HUDPLAN_EARLY_OLD`). Check `mp_short_intro`.
 - **Tag-in level and the tag menu's HP bar (20 Dec, user: laptop at Lv 1 with Kain + Terra, everybody else the same two at Lv 100): FIXED.** The tag menu, Tag Duel,
   mate rebuild and KO call-in rebuilt the fighter with no driver named (g_look_driver -1), so owner_record() took the side's last block of that character: another
   player's Lv 100 Terra. `RebuildAs` names the driver on each path (`PSPRECOMP_TAGTEAM_TAGINBLK_OLD`). The bench bar's max HP was read after the rebuild had written the
