@@ -324,6 +324,9 @@ uint8_t g_pair_on = 0, g_pair_on2 = 0; bool g_pair_have = false;
 float g_kodiff_late = -1.f, g_kodiff_kolate = -1.f, g_kobrv0_until = -1.f; uint32_t g_kobrv0_h = 0; float g_kobrv0_dump = -1.f;
 constexpr uint8_t kTagNetVersion = 10;   // 10: + online FFA's own picks (bytes 18-20, #231 FFAROSTER); 9: + the host's battle lobby (bytes 40-47, docs "Battle lobby"); 8: + 3 v 3 (roster flags bit 3); 7: the host's rules carry free-for-all (roster flags bit 2; a version-6 build would ignore it and split); 6: + the host's CPU party (bytes 24-39, docs "Proper PvE"); 5: + the CPU rows' STRENGTH / LEVEL / TYPE (bytes 16-23); 4: the battle runs on the N-player lock-step of tagteam_net.cpp (a version-3/4 build keeps the plain 1v1)
 constexpr int kTagNetLen = 48;
+constexpr int kTagNetLenLv = 53;   // 20 Dec: + bytes 48..52, the real (save) level of each registered row
+bool lvbeacon_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_LVBEACON_OLD") != nullptr; return o; }
+uint8_t save_level_of(int ch);
 bool g_group_mode = false;
 // The local player's Group Battle data (found by diffing two machines and a party swap, 16 Nov):
 constexpr uint32_t GB_LOCAL_PTR = 0x089D7F3Cu;   // EBOOT: the local player's group block; +0x18 = the party joined (0 = A, 1 = B)
@@ -334,6 +337,7 @@ struct NetPlayer { int party = -1; bool host = false, local = false, overflow = 
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
     uint8_t look2 = 0;   // 14 Dec [ONLOOK]: the outfit (LOOK 1-8 from his own save) of his first / second own row, low / high nibble (beacon byte 39, roster byte 54)
+    uint8_t lv_row[5] = {};   // 20 Dec: his save level of each own registered row (beacon bytes 48..52, 0 = none / an older build)
     uint8_t adj_row[5] = {}; uint8_t job = 0, job_tag = 0, cpu_job[4] = {}, ready = 0, cpu_seed = 0;   // adj: this player's Adjust Level entries (char, level) in beacon bytes 34..39 (7 Dec)
        // 6 Dec: the jobs of this player's main / tag-in rows (beacon bytes 27 / 28) and, from the host, the CPU teams' jobs (bytes 30..33): the online Free-for-all players screen's live JOB columns
     int bp_n = 0; uint8_t bp_regs[5] = {}; uint8_t bp_cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
@@ -504,7 +508,8 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
     p.bp_n = std::min<int>(d[24], 5);
     p.cpu_teams2 = p.bp_n == 0 ? static_cast<uint16_t>(d[25] | (d[26] << 8)) : 0;
     p.look2 = p.bp_n >= 5 ? 0 : d[39];   // (byte 39 is the host's 5th CPU-party row's level when it has 5)
-    if (p.bp_n == 0) for (int r = 0; r < 5; r++) p.adj_row[r] = (d[34 + r] >= 1 && d[34 + r] <= 100) ? d[34 + r] : 0;   // the adjusted level of each registered row (d[9..13]), 0 = none
+    if (p.bp_n == 0) for (int r = 0; r < 5; r++) p.adj_row[r] = (d[34 + r] >= 1 && d[34 + r] <= 100) ? d[34 + r] : 0;
+    for (int r = 0; r < 5; r++) p.lv_row[r] = (len >= kTagNetLenLv && d[48 + r] >= 1 && d[48 + r] <= 100) ? d[48 + r] : 0;   // the adjusted level of each registered row (d[9..13]), 0 = none
     p.job = (p.bp_n > 2) ? 0 : std::min<uint8_t>(d[27], 15); p.job_tag = (p.bp_n > 2) ? 0 : std::min<uint8_t>(d[28], 15); if (p.bp_n == 0) for (int k = 0; k < 4; k++) p.cpu_job[k] = d[30 + k]; p.ready = (p.bp_n > 2) ? 0 : (d[29] & 1);
     for (int r = 0; r < 5; r++) {   // the host's CPU party: character per row, settings (strength << 4 | type, level)
         p.bp_regs[r] = r < p.bp_n ? d[25 + r] : 0; p.bp_cfg[r][0] = 5; p.bp_cfg[r][1] = 0; p.bp_cfg[r][2] = 0;
@@ -519,7 +524,7 @@ bool parse_player(const uint8_t* d, int len, NetPlayer& p) {
 bool roompage_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_ROOMPAGE_OLD") != nullptr; return o; }
 std::vector<NetPlayer> group_players() {
     std::vector<NetPlayer> v; NetPlayer me = g_me; me.local = true; psp_adhoc_local_mac(me.mac); me.overflow = !roompage_old() && dissidia_tagteam_overflow_member(); v.push_back(me);
-    uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {};
+    uint8_t d[16][kAdhocGameDataMax]; int lens[16] = {}; uint8_t macs[16][6] = {};
     const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
     for (int i = 0; i < n && i < 16; i++) { NetPlayer p; if (parse_player(d[i], lens[i], p)) { std::memcpy(p.mac, macs[i], 6); if (p.team != 0xFF) team_seen_note(p.mac, p.team); if (p.pick_main) { std::array<uint8_t, 6> k; std::memcpy(k.data(), p.mac, 6); picks_seen()[k] = {p.pick_main, p.pick_tag, p.xp[0], p.xp[1], p.xp[2], p.xj[0], p.xj[1], p.xj[2]}; } v.push_back(p); } }
     return v;
@@ -594,12 +599,12 @@ void mp_sync_mode() {
     orec_test_level();
     const bool local = g_enabled || g_menu_mode;
     gb_read_local();
-    uint8_t d[48];
-    uint8_t d0[16][48]; int lens[16] = {};
+    uint8_t d[kTagNetLenLv];
+    uint8_t d0[16][kAdhocGameDataMax]; int lens[16] = {};
     const int n = psp_adhoc_group_game_data(d0, lens, 16);
     if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); }   // out of the group: nothing carries over to the next room
-    static uint8_t last_key[71] = {}; static uint8_t serial = 0;
-    uint8_t key[71] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
+    static uint8_t last_key[76] = {}; static uint8_t serial = 0;
+    uint8_t key[76] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
     std::memcpy(key + 4, g_me.regs, 5); key[9] = g_me.cpu_mask; key[10] = g_me.own_mask;
     for (int r = 0; r < 5; r++) { key[11 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][0] : 0); key[16 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][1] : 0); key[21 + r] = static_cast<uint8_t>(((g_me.cpu_mask >> r) & 1) ? g_me.cfg[r][2] : 0); }
     key[26] = static_cast<uint8_t>(g_me.host ? g_me.bp_n : 0); std::memcpy(key + 27, g_me.bp_regs, 5);
@@ -613,6 +618,7 @@ void mp_sync_mode() {
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
     if (g_me.host || g_room_host) { key[68] = static_cast<uint8_t>(g_lobby_cputeams2 & 0xFF); key[69] = static_cast<uint8_t>(g_lobby_cputeams2 >> 8); key[70] = g_me.cpu_seed; }
     if (ffaroster_on()) { const int rid = room_my_id(); g_me.rid = rid >= 0 ? static_cast<uint8_t>(rid) : 0xFF; key[64] = g_me.rid; key[65] = g_me.pick_main; key[66] = g_me.pick_tag; key[67] = g_me.team; }
+    for (int r = 0; r < 5; r++) { g_me.lv_row[r] = (g_ram && ((g_me.own_mask >> r) & 1) && g_me.regs[r] && g_me.regs[r] < 0x40) ? save_level_of(g_me.regs[r]) : 0; key[71 + r] = g_me.lv_row[r]; }
     if (std::memcmp(key, last_key, sizeof key) != 0) { std::memcpy(last_key, key, sizeof key); serial++; }
     g_me.serial = serial; g_me.mode = key[2];
     std::memset(d, 0, sizeof d);
@@ -636,7 +642,8 @@ void mp_sync_mode() {
     dissidia_tagteam_overflow_member_clear();   // (only when this copy made or searched a new room since it joined as an overflow member)
     if (!roompage_old() && (psp_adhoc_overflow_host(nullptr) || dissidia_tagteam_overflow_member())) { d[3] |= 2u; if (!(d[18] & 0x80u)) if (const uint16_t ic = own_card_icon()) { d[22] = static_cast<uint8_t>(0xC0u | (ic >> 8)); d[23] = static_cast<uint8_t>(ic & 0xFFu); } }
     if (static const bool ppo = std::getenv("PSPRECOMP_TAGTEAM_PARTYPANEL_OLD") != nullptr; !ppo) d[22] |= 4u;   // 16 Dec (FIGHTERS, party panel): this copy knows the CPU edits (an older build reads byte 22 only as 0xC0 | icon)
-    psp_adhoc_set_game_data(d, kTagNetLen);
+    if (!lvbeacon_old()) for (int r = 0; r < 5; r++) d[48 + r] = g_me.lv_row[r];
+    psp_adhoc_set_game_data(d, lvbeacon_old() ? kTagNetLen : kTagNetLenLv);
     bool any = local, all_know = true;
     for (int i = 0; i < n && i < 16; i++) {
         if (lens[i] < 4 || d0[i][0] != 'T' || d0[i][1] != 'T' || d0[i][2] != kTagNetVersion || lens[i] < kTagNetLen) { all_know = false; continue; }
@@ -1205,8 +1212,22 @@ int g_last_look = 1;   // the look info_for_char decided for the fighter being m
 void look_reg_set(uint32_t a, int look) { if (g_look_reg_gen != g_battle_gen) { g_look_reg.clear(); g_look_reg_gen = g_battle_gen; } if (a) g_look_reg[a] = look; }
 int fighter_look(uint32_t a) {
     if (g_look_reg_gen == g_battle_gen) { auto it = g_look_reg.find(a); if (it != g_look_reg.end()) return it->second; }
-    const uint32_t sd = side_of(a) & 1u; const int lk = g_ram[psp_off((REC_BASE + 0x1060u * sd + 0x774u))]; return lk >= 1 && lk <= 8 ? lk : 1;
+    const uint32_t sd = side_of(a) & 1u; const int lk = g_ram[psp_off((REC_BASE + 0x1060u * sd + 0x774u))];
+    // 20 Dec (user: 3 Kains, two in one outfit): in a mirror start retail gives the second fighter the alternate model entry (P_xxx_2P) but leaves the record's look byte (the
+    // player's outfit, 4 here), so the byte said 4 while the fighter wore outfit 2's model and a later copy was given outfit 2. The model the side record names decides when it is
+    // an outfit's own entry. PSPRECOMP_TAGTEAM_LOOKMODEL_OLD=1: the look byte only.
+    static const bool mold = std::getenv("PSPRECOMP_TAGTEAM_LOOKMODEL_OLD") != nullptr;
+    if (!mold && actor_char(a) > 0 && g_ram[psp_off((REC_BASE + 0x1060u * sd))] == actor_char(a)) {
+        const uint16_t model = rdh(REC_BASE + 0x1060u * sd + 0xF3Au);
+        for (int k = 2; k <= look_entry_max(); k++) if (const uint32_t e = info_for_char_look(actor_char(a), k); e && rdh(e) == model) return k;
+        if (lk >= 2 && lk <= 8 && !info_for_char_look(actor_char(a), lk)) return 1;   // (an outfit with no model entry of its own, e.g. a DLC look the files lack: it wears the 1P model)
+    }
+    return lk >= 1 && lk <= 8 ? lk : 1;
 }
+int ffa_seat_of(uint32_t a);
+static bool seat_old() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_LOOKSEAT_OLD") != nullptr; return o; }
+// the outfit memo's key for a fighter: his seat (the same on every machine), or the side outside a comms battle / with LOOKSEAT_OLD
+static int look_key_of(uint32_t a) { if (seat_old() || !comms_battle()) return static_cast<int>(side_of(a) & 1u); const int st = ffa_seat_of(a); return st >= 0 ? st : 1000 + static_cast<int>(side_of(a) & 1u); }
 // the look the fighter being made (side g_look_side_val, replacing g_look_self) should wear, 0 = the asked-for look is free (no change)
 int dup_alt_look(int charId, int curLook, uint32_t self) {
     static const bool off = std::getenv("PSPRECOMP_TAGTEAM_SAMELOOK_OLD") != nullptr, old = std::getenv("PSPRECOMP_TAGTEAM_LOOKDEDUP_OLD") != nullptr;
@@ -1219,15 +1240,21 @@ int dup_alt_look(int charId, int curLook, uint32_t self) {
         static std::map<std::pair<int, int>, int> memo; static uint32_t mgen = ~0u;
         if (mgen != g_battle_gen) { mgen = g_battle_gen; memo.clear();
             uint32_t sf[6]; const int sn = all_fighters(sf);
-            for (int i = 0; i < sn; i++) if (ok(sf[i], 0x12D0) && actor_char(sf[i]) > 0) memo.emplace(std::make_pair(static_cast<int>(side_of(sf[i]) & 1u), actor_char(sf[i])), fighter_look(sf[i]));
-            for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (ok(x, 0x12D0) && actor_char(x) > 0) memo.emplace(std::make_pair(static_cast<int>(side_of(x) & 1u), actor_char(x)), fighter_look(x)); } }
-        const int c = std::max(1, curLook); const auto key = std::make_pair(g_look_side_val & 1, charId);
+            for (int i = 0; i < sn; i++) if (ok(sf[i], 0x12D0) && actor_char(sf[i]) > 0) memo.emplace(std::make_pair(look_key_of(sf[i]), actor_char(sf[i])), fighter_look(sf[i]));
+            for (int i = 0; i < g_nextra; i++) { const uint32_t x = g_extra[i].actor; if (ok(x, 0x12D0) && actor_char(x) > 0) memo.emplace(std::make_pair(look_key_of(x), actor_char(x)), fighter_look(x)); } }
+        const int c = std::max(1, curLook);
+        // 20 Dec (user: 3 players on Kain, two wore one outfit): the key was (side & 1, character), so the 3rd copy of a fighter in an FFA shared a key with an earlier one and wore its
+        // outfit. The key is now the fighter's seat (its driver), and the outfits worn by every other key count. PSPRECOMP_TAGTEAM_LOOKSEAT_OLD=1: by side (the old key).
+        int kf = g_look_side_val & 1;
+        if (!seat_old() && comms_battle()) { kf = g_look_driver >= 0 ? g_look_driver : (g_look_self && look_key_of(g_look_self) >= 0 ? look_key_of(g_look_self) : 1000 + g_look_side_val); }
+        const auto key = std::make_pair(kf, charId);
         auto it = memo.find(key);
         if (it == memo.end()) {
             unsigned used = 0; for (const auto& kv : memo) if (kv.first.second == charId && kv.first.first != key.first) used |= 1u << kv.second;
-            int pick = c; if ((used >> c) & 1u) { pick = c; for (int lk = 1; lk <= 3; lk++) if (!((used >> lk) & 1u) && (lk == 1 || info_for_char_look(charId, lk))) { pick = lk; break; } }
+            const int lmax = seat_old() ? 3 : look_entry_max();   // a 4th copy may wear a DLC outfit when its files are there
+            int pick = c; if ((used >> c) & 1u) { pick = c; for (int lk = 1; lk <= lmax; lk++) if (!((used >> lk) & 1u) && (lk == 1 || info_for_char_look(charId, lk))) { pick = lk; break; } }
             it = memo.emplace(key, pick).first;
-            if (g_log) std::fprintf(stderr, "[LOOKPLAN] t=%.2fs side %d char %d: outfit %d decided for the match (asked %d)\n", dissidia_battle_age() / 60.0f, key.first, charId, pick, c);
+            if (g_log) std::fprintf(stderr, "[LOOKPLAN] t=%.2fs seat %d char %d: outfit %d decided for the match (asked %d, worn by others %X)\n", dissidia_battle_age() / 60.0f, key.first, charId, pick, c, used);
         }
         return it->second == c ? 0 : it->second;
     }
@@ -6633,7 +6660,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_LOOKLOG")) {   // debug: [LOOKS] every fighter's side-record look byte (+0x774) and the registry look, every 3 s
         static float lastL = -1e9f; const float now = dissidia_battle_age() / 60.0f;
         if (now - lastL >= 3.f) { lastL = now; uint32_t f[6]; const int n = all_fighters(f); std::fprintf(stderr, "[LOOKS] t=%.1f", now);
-            for (int i = 0; i < n; i++) { const uint32_t sd = side_of(f[i]) & 1u; std::fprintf(stderr, " | %s c%d s%u rec%u look %u fl %d", role_of(f[i]), actor_char(f[i]), sd, sd, g_ram[psp_off((REC_BASE + 0x1060u * sd + 0x774u))], fighter_look(f[i])); }
+            for (int i = 0; i < n; i++) { const uint32_t sd = side_of(f[i]) & 1u; std::fprintf(stderr, " | %s c%d s%u rec%u look %u fl %d seat %d", role_of(f[i]), actor_char(f[i]), sd, sd, g_ram[psp_off((REC_BASE + 0x1060u * sd + 0x774u))], fighter_look(f[i]), comms_battle() ? ffa_seat_of(f[i]) : -1); }
             std::fprintf(stderr, "\n"); }
     }
     if (g_bs && std::getenv("PSPRECOMP_TAGTEAM_TRAPLOG")) {   // debug: [TRAP] every fighter's BRV change not seen at its last sample (position, state), to see stage-trap drains
@@ -20505,7 +20532,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
 void dissidia_tagteam_room_host_set(bool on) { if (g_room_host == on) return; g_room_host = on; g_lobby_applied.clear(); if (on) { g_lobby.go = 0; g_lobby.busy = 0; } std::fprintf(stderr, "[ONLINEMS] room host %s\n", on ? "on: the lobby goes out in the beacon" : "off"); mp_sync_mode(); }
 // The game type a room's host advertises (beacon bytes 40..47): mode | size << 8, or -1 when the beacon has none (an older build, the host has not chosen yet).
 int dissidia_tagteam_room_type(const uint8_t mac[6]) {
-    uint8_t d[48] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
+    uint8_t d[kAdhocGameDataMax] = {}; const int n = psp_adhoc_peer_game_data(mac, d);
     if (n < kTagNetLen || d[0] != 'T' || d[1] != 'T' || d[40] != 'L') return -1;
     LobbyCfg c; if (!lobby_decode(d + 40, c)) return -1;
     // 17 Dec (user: "On the client side, custom game mode shows as FFA"): + the Teams flag (bit 16) and the preset (bits 17-18), so the list names Custom / Team P vs P.
@@ -20917,6 +20944,23 @@ int dissidia_tagteam_char_level(int ch, bool own) {   // own = false: another pl
     if (!own && !lv) return 0;
     if (const uint32_t al = adj_level_of(ch); al && (lv == 0 || al < lv)) lv = al;
     return static_cast<int>(lv);
+}
+// 20 Dec (user: "host cant see player lvs", "all players are showing as lv1 ... on clients", 3 players on Kain): a players-screen row's level is its OWNER's: his save level
+// of the character (his beacon, bytes 48..52) lowered only by his own Adjust Level. The party table (built at Enter Battle) and the lowest adjusted level of ANY player's row of
+// the character gave every row the same level, or none before the table. mac: the row's player (nullptr / mine: this machine). PSPRECOMP_TAGTEAM_LVBEACON_OLD=1: the old read.
+int dissidia_tagteam_char_level_of(int ch, bool mine, const uint8_t* mac) {
+    if (lvbeacon_old()) return dissidia_tagteam_char_level(ch, mine);
+    if (ch <= 0 || ch >= 0x40 || !g_ram) return 0;
+    if (mine) { uint32_t lv = 0; for (int r = 0; r < 5; r++) if (g_me.regs[r] == ch && ((g_me.own_mask >> r) & 1)) { lv = save_level_of(ch); break; }
+        if (!lv) return dissidia_tagteam_char_level(ch, true);
+        if (const uint32_t al = adj_level_of(ch, "You"); al && al < lv) lv = al;
+        return static_cast<int>(lv); }
+    if (!mac) return dissidia_tagteam_char_level(ch, false);
+    for (const NetPlayer& p : group_players()) {
+        if (p.local || std::memcmp(p.mac, mac, 6) != 0) continue;
+        for (int r = 0; r < 5; r++) if (p.regs[r] == ch && ((p.own_mask >> r) & 1) && p.lv_row[r]) { uint32_t lv = p.lv_row[r]; if (p.adj_row[r] && p.adj_row[r] < lv) lv = p.adj_row[r]; return static_cast<int>(lv); }
+    }
+    return dissidia_tagteam_char_level(ch, false);   // (an older build's beacon: the party table, once there)
 }
 void dissidia_tagteam_result_tick() { if (g_ffa_res_on && std::getenv("PSPRECOMP_TAGTEAM_FFA_RESULT_OLD")) ffa_result_tick(); }
 // test aid PSPRECOMP_TAGTEAM_RESULT_DEMO="main:tag,main:tag,..." (up to 4): a made-up result, shown as soon as the menu is up (faces, layout)
@@ -21462,7 +21506,7 @@ int g_overflow_hi = 0;   // the highest index seen (reset with the membership)
 int overflow_index() {
     if (!g_overflow_member.load()) { g_overflow_hi = 0; return -1; }
     uint8_t me[6]; psp_adhoc_local_mac(me); int k = 0;
-    uint8_t d[16][48]; int lens[16] = {}; uint8_t macs[16][6] = {}; const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
+    uint8_t d[16][kAdhocGameDataMax]; int lens[16] = {}; uint8_t macs[16][6] = {}; const int n = psp_adhoc_group_game_data(d, lens, 16, macs);
     for (int i = 0; i < n && i < 16; i++) if (lens[i] >= 4 && d[i][0] == 'T' && d[i][1] == 'T' && (d[i][3] & 2u) && std::memcmp(macs[i], me, 6) < 0) k++;
     if (k < g_overflow_hi) k = g_overflow_hi; g_overflow_hi = k;   // (never down: between the room and the battle group the other flags vanish for a moment)
     static int last = -2; if (k != last) { last = k; std::fprintf(stderr, "[OWNROOM] overflow index %d: room member id %d\n", k, 10 + k); }

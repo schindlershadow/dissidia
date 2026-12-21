@@ -5637,7 +5637,7 @@ def check_mp_ffa_mirror(a, out):
         return v.ok, v.lines
     sc = os.path.expanduser(os.environ.get('PSPRECOMP_TEST_SAVE_RP6B', '~/dissidia/tt/s2/saves/rp6_1218/ms0'))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--n', '3', '--tag',
-           '--same-main', '--battle', '--secs', '25', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra)), '--env-c', 'MP_SAVE=' + sc]
+           '--same-main', '--battle', '--secs', '25', '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_LOOKLOG=1'] + list(a.env_extra)), '--env-c', 'MP_SAVE=' + sc]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=900); rc = r.returncode
     except subprocess.TimeoutExpired:
@@ -5657,8 +5657,33 @@ def check_mp_ffa_mirror(a, out):
         v.check(bool(ob), "copy %s: a fighter whose side record is another player's block of the character fights with his driver's own block ([OWNBLK]; PSPRECOMP_TAGTEAM_OWNBLK_OLD fails)" % c)
     lv = [l for l in L['A'] if '[FFALV]' in l]
     v.check(bool(lv), "copy A: the other players' rows of that character do not show copy A's own save level ([FFALV]; PSPRECOMP_TAGTEAM_LVOWN_OLD fails)")
+    # 20 Dec (user: "host cant see player lvs", clients showed every row at Lv1): each copy shows another player's row at HIS level (his save, his beacon bytes 48..52),
+    # the level that player's own copy shows for its own row. PSPRECOMP_TAGTEAM_LVBEACON_OLD=1 (--env) fails it (no level before the party table / the lowest of any row).
+    own, seen = {}, {}
+    for c in 'ABC':
+        for l in L[c]:
+            m = re.search(r'\[FFALV\] row (\w{6}) char (\d+): Lv (\d+) \((mine|another)', l)
+            if not m or int(m.group(2)) != picks['A']:
+                continue
+            if m.group(4) == 'mine':
+                own[c] = int(m.group(3))
+            else:
+                seen.setdefault(c, {})[m.group(1)] = int(m.group(3))
+    for c in 'ABC':
+        others = sorted(own[o] for o in 'ABC' if o != c and o in own)
+        got = sorted(seen.get(c, {}).values())
+        v.check(len(others) == 2 and got == others and all(x > 0 for x in got), "copy %s: the other players' rows show their owners' levels (shown %s, the owners' own %s)" % (c, got, others))
     st = {c: sorted(set(m.group(1) + ':' + m.group(2) for m in (re.search(r'\[TAGTEAM\] stats (\w+): \+10A8 \d+ (\d+ \d+)', l) for l in L[c]) if m)) for c in 'ABC'}
     v.check(bool(st['A']) and st['A'] == st['B'] == st['C'], 'the extras have the same base BRV / max HP on every copy (A %s | B %s | C %s)' % (' '.join(st['A']), ' '.join(st['B']), ' '.join(st['C'])))
+    # 20 Dec (user: 3 players on Kain, two wore the same outfit): every seat's copy of the shared fighter wears its own outfit, the same on every machine
+    # ([LOOKS], PSPRECOMP_TAGTEAM_LOOKLOG=1). PSPRECOMP_TAGTEAM_LOOKSEAT_OLD=1 (--env) fails it (the outfit memo was keyed by side & 1: the 3rd copy shared one).
+    looks = {}
+    for c in 'ABC':
+        ll = [l for l in L[c] if '[LOOKS]' in l and len(re.findall(r' c%d s\d rec\d look \d+ fl (\d+) seat (-?\d+)' % picks['A'], l)) >= 3]
+        looks[c] = sorted(set('%s:%s' % (m[1], m[0]) for m in re.findall(r' c%d s\d rec\d look \d+ fl (\d+) seat (-?\d+)' % picks['A'], ll[-1]))) if ll else []
+    fl = [x.split(':')[1] for x in looks['A']]
+    v.check(len(fl) >= 3 and len(set(fl)) == len(fl), 'copy A: the 3 copies of char %s wear different outfits (seat:outfit %s)' % (picks['A'], ' '.join(looks['A'])))
+    v.check(bool(looks['A']) and looks['A'] == looks['B'] == looks['C'], 'the outfits are the same on every copy (A %s | B %s | C %s)' % (' '.join(looks['A']), ' '.join(looks['B']), ' '.join(looks['C'])))
     for c in 'ABC':
         ds = [l for l in L[c] if '[NETSYNC] DESYNC' in l]
         v.check(not ds, 'copy %s: no desync (%d DESYNC lines%s)' % (c, len(ds), (': ' + ds[0].split('] ', 1)[-1][:80]) if ds else ''))

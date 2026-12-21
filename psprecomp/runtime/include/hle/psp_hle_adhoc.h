@@ -35,9 +35,10 @@ void psp_adhoc_set_local_fps(int fps);
 // Matchmaking by mod set: players with a different tag are not shown / joined ("" = none, the default).
 void psp_adhoc_set_network_tag(const char* tag);
 // A game module's own bytes in the beacons (at most 24): what it wants the other players in the group to know (a mode, a checksum).
+constexpr int kAdhocGameDataMax = 64;   // the game module's beacon bytes (an older build keeps the first 48)
 void psp_adhoc_set_game_data(const uint8_t* d, int n);
 // The game bytes of the other players in this player's group: returns how many are in the group (0 = not in a group).
-int psp_adhoc_group_game_data(uint8_t (*out)[48], int* lens, int max, uint8_t (*macs)[6] = nullptr);   // macs: each player's MAC, same order
+int psp_adhoc_group_game_data(uint8_t (*out)[kAdhocGameDataMax], int* lens, int max, uint8_t (*macs)[6] = nullptr);   // macs: each player's MAC, same order
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // a group member's nickname by MAC ("" = unknown)
 
 /// Room menus: this copy hosts a room; the rooms a searching copy lists (MACs, the game's list order); the beacon game bytes of any heard player.
@@ -47,7 +48,7 @@ bool psp_adhoc_matching_joined();
 int psp_adhoc_matching_room_count();   // host: players in its room incl. itself and overflow members (0 = not hosting)   // a client is in a room (accepted, or an overflow member)
 int psp_adhoc_matching_serial();   // matchings created so far: changes with every new room (0 in PPSSPP-compatible mode)
 int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max);
-int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]);
+int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[kAdhocGameDataMax]);
 
 /// The frame rate the whole connected group should run at: the lowest of every player's
 /// preference, or 0 when not in a group with anyone else (no limit).

@@ -1443,6 +1443,14 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   change on a remote player was a misprediction: a rollback and re-simulation (6.5 ms per re-simulated frame on the Deck). The sender keeps the heading until the
   stick has turned 8 degrees (`PSPRECOMP_TTLOCK_HEADING_HYST`; on at 20 %, off below 15 %). `PSPRECOMP_TTLOCK_HEADING_HYST_OLD=1`: old. Check `mp_rb_analog_wobble`
   (test aid `PSPRECOMP_TTLOCK_TEST_WOBBLE`, 40 ms lag): 9 % rollbacks per predicted frame, 41 % with the opt-out.
+- **Same fighter, same outfit (20 Dec, user: 3 players on Kain, two in one outfit): FIXED.** The outfit memo was keyed by (side & 1, character): the 3rd copy in an FFA
+  shared a key. It is keyed by seat now (`PSPRECOMP_TAGTEAM_LOOKSEAT_OLD`). And in a mirror start retail gives the 2nd fighter the alt model (P_xxx_2P) but keeps the record's
+  look byte, so the byte said 4 while it wore outfit 2's model: a fighter's outfit is read from the model its side record names (`PSPRECOMP_TAGTEAM_LOOKMODEL_OLD`); a look
+  with no model entry counts as outfit 1 (the 1P model). Check `mp_ffa_mirror` (3 outfits, the same on every copy).
+- **Player levels on the players screen (20 Dec, user: the host saw no levels, clients showed Lv1 for all): FIXED.** Another player's row read the party table (only
+  there after Enter Battle) lowered to the lowest Adjust Level of ANY player's row of that character. Each player now sends his save level of every own row in the beacon
+  (bytes 48..52; the adhoc game data is 64 bytes, an older build keeps 48) and a row shows its owner's level lowered by his own Adjust Level only
+  (`PSPRECOMP_TAGTEAM_LVBEACON_OLD`). Check `mp_ffa_mirror`.
 - **Short battle intro (20 Dec, the host's save: Movie at Battle Start Short): FIXED.** A short intro is only retail's vs shot (camera 0x7EE from 0.1 s, phase 3 at
   2.5 s), on every machine (the host's setting). (1) The banter hold waited for the human's script 1100 -> 1110, which never came: the partners' banters ran after
   "VS <player>". The vs shot holds the flow now (`PSPRECOMP_TAGTEAM_BANTER_VSSHOT_OLD`). (2) The HUD places both panels' widgets at the battle setup, before a member

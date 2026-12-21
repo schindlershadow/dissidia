@@ -116,7 +116,7 @@ struct Peer {
     char group[8] = {0};
     bool in_group = false;
     uint8_t fps = 0;
-    uint8_t game_data[48] = {0}; uint8_t game_len = 0;   // the game module's own bytes (psp_adhoc_set_game_data)
+    uint8_t game_data[kAdhocGameDataMax] = {0}; uint8_t game_len = 0;   // the game module's own bytes (psp_adhoc_set_game_data)
     int64_t last_seen = 0;
 };
 
@@ -267,7 +267,7 @@ int64_t g_scan_due = 0;
 int g_local_fps = 0;
 std::string g_net_tag;                 // the mod set this player runs ("" = vanilla); players with another tag never see each other (psp_adhoc_set_network_tag)
 int64_t g_tag_mismatch_at = 0;         // last time a beacon of a player with another mod set was ignored
-uint8_t g_game_data[48] = {0}; uint8_t g_game_len = 0;   // this player's game module bytes, sent in the beacons
+uint8_t g_game_data[kAdhocGameDataMax] = {0}; uint8_t g_game_len = 0;   // this player's game module bytes, sent in the beacons
 
 std::deque<Ev> g_events;
 std::map<int, Match> g_match;
@@ -2511,7 +2511,7 @@ void psp_adhoc_set_game_data(const uint8_t* d, int n) {
 }
 // The game bytes of the other players in this player's group (up to `max`): out[i] gets peer i's bytes, lens[i] their count; returns
 // the number of peers in the group (0 when not in a group). Peers without game bytes are counted with length 0.
-int psp_adhoc_group_game_data(uint8_t (*out)[48], int* lens, int max, uint8_t (*macs)[6]) {
+int psp_adhoc_group_game_data(uint8_t (*out)[kAdhocGameDataMax], int* lens, int max, uint8_t (*macs)[6]) {
     std::lock_guard<std::mutex> lk(g_mu);
     if (!g_connected) return 0;
     int k = 0;
@@ -2573,7 +2573,7 @@ int psp_adhoc_matching_rooms(uint8_t (*macs)[6], int max) {
     return k;
 }
 // The game bytes (beacon) of any player this copy has heard, in or out of its group; returns their length (0 = none).
-int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[48]) {
+int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[kAdhocGameDataMax]) {
     std::lock_guard<std::mutex> lk(g_mu);
     Mac k; std::memcpy(k.data(), mac, 6);
     auto it = g_peers.find(k); if (it == g_peers.end()) return 0;

@@ -249,6 +249,15 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] Deck online frame rate: offline 90 fps (logic 2.5 ms, list 9.5 ms), online FFA ~42 fps (logic 7 ms, list 14 ms, drawsync 9 ms) with frames snapping to
   33 ms at the 60 cap, and a jerk when another player moves. Measure what the online fight adds per frame on the Deck (journal / scan / hash / re-simulation
   depth, more fighters) and fix the cost.
+- [ ] Laptop (AMD iGPU, Windows): textures turn white after a forfeit, retail menus too (user 20 Dec, video). `[VKGL] image failed`: VMA hit the
+  driver's 4096 memory-allocation limit (one VkDeviceMemory per texture, 5000+ live textures). Find what holds the textures (`PSPRECOMP_VK_TEXSITES=1`),
+  then make small textures share blocks.
+- [ ] RP6: no analog movement (8-way only) while the laptop and Deck have it (user 20 Dec).
+- [ ] Deck still drops under 30 fps when players move, vsync off did not help (user 20 Dec). Rollbacks taken in the drawn-only passes (`PSPRECOMP_TTRB_GAP_RESIM_OLD`) to test.
+- [x] The host can't see the players' levels; the clients show every player as Lv 1 (user 20 Dec): levels in the beacon, the owner's own adjust (`LVBEACON_OLD`), `mp_ffa_mirror`.
+- [x] Two players on the same fighter got the same outfit (user 20 Dec): seat-keyed outfit memo + the outfit from the loaded model (`LOOKSEAT_OLD`, `LOOKMODEL_OLD`), `mp_ffa_mirror`.
+- [ ] Host lobby setting BANTER INTRO On/Off (user 20 Dec, default On): On = the long intro with banters for everyone, Off = short for everyone; today a short intro skips the start fighters' banters but the 3rd player's still plays.
+- [ ] HUD layer texture churn: ~10 new sprite textures per tick (animated primitives re-keyed every frame, kept 90 frames): the Deck's 8-13 ms render list in battle (60 fps cap) and the laptop's 4096 VMA allocations (white textures).
 - [ ] Extras' HP: an extra's big panel shows HP 1000 at full bar (RP6 Kain, host Prishe L57). Check the extra's max HP against its level.
 
 ### Task 12: The stall at match start (done, 783a27fd)
