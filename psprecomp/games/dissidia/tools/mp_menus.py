@@ -35,6 +35,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--tagmenu', default='', help='Teams mode (15 Dec): the tag-in menu, "SECS:COPY:FACE;...": SECS after that copy\'s first battle started it holds SELECT with FACE (tri / circle / cross / square = bench place 1-4; tap = SELECT alone) for 0.4 s; a 4th field = hold ms (>= 1000: a shot mid-hold)')
     ap.add_argument('--on-stage', type=int, default=0, choices=[0, 3, 4], help='Teams mode: the Battle Lobby\'s ON STAGE (fighters at once; the other seats wait)')
     ap.add_argument('--drive-delay', type=float, default=12.0, help='--drive-test: seconds after the battle started (past the intro banters: six fighters need ~40)')
+    ap.add_argument('--lstick', default='', help='20 Dec (an extra\'s analog walk): "<copy>:<s>:<x>:<y>:<ms>;..." like --rstick, the LEFT stick (walking)')
     ap.add_argument('--rstick', default='', help='19 Dec (#232 desync with the view turned): "<copy>:<s>:<x>:<y>:<ms>;..." - <s> seconds after that copy\'s battle started it holds the RIGHT stick at x,y (0-255, 128 = centre) for <ms> (debug socket A2: the same input as the mouse camera)')
     ap.add_argument('--leave-room', action='store_true', help='20 Dec (two HOSTs): A makes the room and picks the mode, then closes the room (Circle until its matching stops) and the run ends 4 s later')
     ap.add_argument('--kill', default='', help='20 Dec (a member drops in the Battle Lobby): "<copy>:<regex>" - once the regex shows in copy A\'s log, that copy is killed (SIGKILL, its process group); the run goes on for the other copies')
@@ -864,6 +865,23 @@ def ffa_flow(a, cs, S, out):
                 f_ = spec.split(':'); per.setdefault(f_[0], []).append((float(f_[1]), [int(h, 16) for h in f_[2].split(',')], int(f_[3]), f_[4] if len(f_) > 4 else ''))
             for c in cs:
                 if c.side in per: threading.Thread(target=presser, args=(c, per[c.side]), daemon=True).start()
+        for opt, cmdk, nm in (('lstick', 'A', 'left'), ):
+            if not getattr(a, opt, ''): continue
+            def lsticker(c, items, cmdk=cmdk, nm=nm):
+                t_end = time.time() + 300
+                while time.time() < t_end and not started(c): time.sleep(0.2)
+                t0 = time.time()
+                for at, x, y, ms in sorted(items):
+                    time.sleep(max(0.0, t0 + at - time.time()))
+                    try:
+                        print('[lstick] %s: %s stick %d,%d for %d ms at %.1f s' % (c.side, nm, x, y, ms, at), flush=True); c.cmd('%s %d %d %d' % (cmdk, x, y, ms))
+                    except OSError: pass
+            lper = {}
+            for spec in getattr(a, opt).split(';'):
+                if not spec.strip(): continue
+                f_ = spec.split(':'); lper.setdefault(f_[0], []).append((float(f_[1]), int(f_[2]), int(f_[3]), int(f_[4])))
+            for c in cs:
+                if c.side in lper: threading.Thread(target=lsticker, args=(c, lper[c.side]), daemon=True).start()
         if getattr(a, 'rstick', ''):   # --rstick (19 Dec): timed right-stick holds per copy (turns the free camera like the mouse camera does)
             def rsticker(c, items):
                 t_end = time.time() + 300

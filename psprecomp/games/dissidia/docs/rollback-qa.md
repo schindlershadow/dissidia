@@ -1443,6 +1443,10 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   change on a remote player was a misprediction: a rollback and re-simulation (6.5 ms per re-simulated frame on the Deck). The sender keeps the heading until the
   stick has turned 8 degrees (`PSPRECOMP_TTLOCK_HEADING_HYST`; on at 20 %, off below 15 %). `PSPRECOMP_TTLOCK_HEADING_HYST_OLD=1`: old. Check `mp_rb_analog_wobble`
   (test aid `PSPRECOMP_TTLOCK_TEST_WOBBLE`, 40 ms lag): 9 % rollbacks per predicted frame, 41 % with the opt-out.
+- **Extras walk 8-way (20 Dec, user: the RP6 had no analog movement, the laptop and Deck did): FIXED.** The RP6 drove an extra fighter. The synced heading had
+  slots only for raw[0]/raw[1] (PAD_MGR, PAD_MGR+0x60), so walk_eligible rejected an extra's stream pad and its driver walked the 8 ways. input.cpp now maps each
+  extra stream pad to its own heading slot (2+, 16 slots, saved/restored with the rest for rollback). `PSPRECOMP_TTLOCK_HEADING_EXTRA_OLD=1`: old. Check
+  `mp_extra_analog` (copies A and C hold angled sticks; host A must see two walkers at non-8-way angles, no desync).
 - **Same fighter, same outfit (20 Dec, user: 3 players on Kain, two in one outfit): FIXED.** The outfit memo was keyed by (side & 1, character): the 3rd copy in an FFA
   shared a key. It is keyed by seat now (`PSPRECOMP_TAGTEAM_LOOKSEAT_OLD`). And in a mirror start retail gives the 2nd fighter the alt model (P_xxx_2P) but keeps the record's
   look byte, so the byte said 4 while it wore outfit 2's model: a fighter's outfit is read from the model its side record names (`PSPRECOMP_TAGTEAM_LOOKMODEL_OLD`); a look

@@ -252,7 +252,8 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [ ] Laptop (AMD iGPU, Windows): textures turn white after a forfeit, retail menus too (user 20 Dec, video). `[VKGL] image failed`: VMA hit the
   driver's 4096 memory-allocation limit (one VkDeviceMemory per texture, 5000+ live textures). Find what holds the textures (`PSPRECOMP_VK_TEXSITES=1`),
   then make small textures share blocks.
-- [ ] RP6: no analog movement (8-way only) while the laptop and Deck have it (user 20 Dec).
+- [x] RP6: no analog movement (8-way only) while the laptop and Deck have it (user 20 Dec). Root cause: the RP6 drove an extra fighter, and only raw[0]/raw[1]
+  had heading slots, so an extra's driver walked 8-way. Extra stream pads get slots 2+ (`PSPRECOMP_TTLOCK_HEADING_EXTRA_OLD`), check `mp_extra_analog`.
 - [ ] Deck still drops under 30 fps when players move, vsync off did not help (user 20 Dec). Rollbacks taken in the drawn-only passes (`PSPRECOMP_TTRB_GAP_RESIM_OLD`) to test.
 - [x] The host can't see the players' levels; the clients show every player as Lv 1 (user 20 Dec): levels in the beacon, the owner's own adjust (`LVBEACON_OLD`), `mp_ffa_mirror`.
 - [x] Two players on the same fighter got the same outfit (user 20 Dec): seat-keyed outfit memo + the outfit from the loaded model (`LOOKSEAT_OLD`, `LOOKMODEL_OLD`), `mp_ffa_mirror`.
