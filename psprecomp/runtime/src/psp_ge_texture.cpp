@@ -426,8 +426,12 @@ static bool key_matches(const TexCacheEntry& e, const TexKey& k) {
         && (uint32_t)e.format == k.format && e.swizzle == k.swizzle;
 }
 
+// 20 Dec (Deck fps): the cache's misses and evictions, logged every 600 frames ([TEXCACHE]; PSPRECOMP_TEXCACHE_LOG=0: off). An eviction of an entry used in the
+// last 2 frames means the frame's working set is larger than the cache (every such bind decodes and uploads again).
+static uint64_t g_tc_binds = 0, g_tc_miss = 0, g_tc_evict = 0, g_tc_evict_hot = 0; static uint32_t g_tc_frame = 0;
 /// Find the entry matching the key, else a free slot, else evict LRU.
 static int find_or_evict(const TexKey& key) {
+    g_tc_binds++;
     int best_slot = 0;
     int free_slot = -1;
     uint32_t oldest_frame = UINT32_MAX;
@@ -449,10 +453,12 @@ static int find_or_evict(const TexKey& key) {
             best_slot = i;
         }
     }
+    g_tc_miss++;
     if (free_slot >= 0) return free_slot;
 
     // Evict oldest
     auto& evict = g_tex_cache[best_slot];
+    g_tc_evict++; if (g_tc_frame - evict.last_frame <= 2u) g_tc_evict_hot++;
     if (evict.gl_tex != 0) {
         if (g_bound_tex == evict.gl_tex) g_bound_tex = ~0u;
         glDeleteTextures(1, &evict.gl_tex);
@@ -875,6 +881,11 @@ GLuint ge_texture_bind(
         key.clut_format = state.clut_format;
     }
     psp_prof::tex_binds++;
+    {   static const bool tc_off = [] { const char* e = std::getenv("PSPRECOMP_TEXCACHE_LOG"); return e && e[0] == '0'; }();
+        static uint32_t tc_last = 0; g_tc_frame = frame_num;
+        if (!tc_off && frame_num - tc_last >= 600u) { if (tc_last) std::fprintf(stderr, "[TEXCACHE] %u frames: binds %llu, misses %llu, evictions %llu (%llu of an entry used in the last 2 frames), cache %d entries\n",
+                frame_num - tc_last, (unsigned long long)g_tc_binds, (unsigned long long)g_tc_miss, (unsigned long long)g_tc_evict, (unsigned long long)g_tc_evict_hot, TEX_CACHE_SIZE);
+            tc_last = frame_num; g_tc_binds = g_tc_miss = g_tc_evict = g_tc_evict_hot = 0; } }
     int slot = find_or_evict(key);
     auto& entry = g_tex_cache[slot];
     g_bound_hash = (content_hash * 0x9E3779B1u) ^ key.clut_hash ^ (uint32_t)key.size_reg;   // stable across runs (unlike the address)

@@ -534,7 +534,10 @@ void netbadge(double t) {
     rrect(x0 - 0.6f, y0 - 0.6f, x1 + 0.6f, y1 + 0.6f, 6.6f, LayerColor{acc.r, acc.g, acc.b, 0.22f}, LayerColor{acc.r, acc.g, acc.b, 0.08f});   // rim
     rrect(x0, y0, x1, y1, 6.f, LayerColor{34, 38, 62, 0.86f}, LayerColor{10, 11, 22, 0.86f});                                                   // glass
     rrect(x0 + 3.f, y0 + 0.6f, x1 - 3.f, y0 + 4.2f, 3.f, LayerColor{255, 255, 255, 0.10f}, LayerColor{255, 255, 255, 0.f});                     // top sheen
-    const float br = 0.5f + 0.5f * static_cast<float>(std::sin(t * 2.4)), cx = x0 + padl + dot / 2.f, cy = (y0 + y1) / 2.f;
+    // 20 Dec (Deck fps): the halo's pulse in 12 steps (a new GPU sprite every frame before); each step comes back within the layer's 90-frame sprite life.
+    // PSPRECOMP_NETBADGE_PULSE_OLD=1: smooth.
+    static const bool pulse_old = std::getenv("PSPRECOMP_NETBADGE_PULSE_OLD") != nullptr;
+    const float br0 = 0.5f + 0.5f * static_cast<float>(std::sin(t * 2.4)), br = pulse_old ? br0 : std::round(br0 * 11.f) / 11.f, cx = x0 + padl + dot / 2.f, cy = (y0 + y1) / 2.f;
     rrect(cx - 4.2f, cy - 4.2f, cx + 4.2f, cy + 4.2f, 4.2f, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br}, LayerColor{acc.r, acc.g, acc.b, 0.10f + 0.16f * br});   // halo
     rrect(cx - 2.3f, cy - 2.3f, cx + 2.3f, cy + 2.3f, 2.3f, LayerColor{std::min(255.f, acc.r + 40.f), std::min(255.f, acc.g + 20.f), std::min(255.f, acc.b + 20.f), 1.f}, acc);
     const float tx = x0 + padl + dot + 4.f;
@@ -954,6 +957,9 @@ void overhead_bar(const TagHudOverhead& o) {
     // Every enemy gets the same full bar and its bravery (user: "every enemy should have it"); the lock target's is a little brighter and drawn last.
     const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through (user: "the sub target should be more transparent")
     if (x < -w || x > 480.f + w || y < 0.f || y > 272.f) return;
+    // 20 Dec (Deck fps with 3+ players): drawn relative to its anchor, so a moving fighter's bar is the same sprites (MenuLayer::anchor)
+    float adx = 0.f, ady = 0.f; g_layer.anchor(x, y, 40.f, &adx, &ady); x -= adx; y -= ady;
+    struct AnchorEnd { ~AnchorEnd() { g_layer.anchor_end(); } } anchor_end_;
     const float x0 = x - w * 0.5f;
     g_layer.band(x0 - 1.f, y - 1.f, x0 + w + 1.f, y + 4.2f, [&](float, float) { return LayerColor{14, 16, 40, 0.7f * a}; });
     hp_bar(x0, y, w, static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), false, a);
@@ -1020,7 +1026,10 @@ void lockind_draw(double tnow) {
     const TagHudLockInd& li = g_lockind;
     if (li.by.empty() || !li.me) return;
     const double anim = smooth_old() ? tnow : static_cast<double>(g_anim_t);   // pulse and bob: the clock that follows the game's slow motion
-    const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(anim * 6.0));
+    // 20 Dec (Deck fps): the pulse in 12 steps, the bob in 0.25-unit steps, the eye and the chevron drawn relative to their anchors (MenuLayer::anchor):
+    // a continuous pulse / bob / move made new GPU sprites every frame. PSPRECOMP_LOCKIND_STEPS_OLD=1: smooth, unanchored.
+    static const bool steps_old = std::getenv("PSPRECOMP_LOCKIND_STEPS_OLD") != nullptr;
+    const float pulse0 = 0.5f + 0.5f * static_cast<float>(std::sin(anim * 6.0)), pulse = steps_old ? pulse0 : std::round(pulse0 * 11.f) / 11.f;
     // -- on each enemy that is locked on: an eye over its head (above the overhead bar when there is one); off to the side of the screen: at the edge
     for (uint32_t a : li.by) {
         float pos[3]; if (!world_pos(a, pos)) continue;
@@ -1037,14 +1046,19 @@ void lockind_draw(double tnow) {
         if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
             const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) { g_layer.band(bx - 4.f, by - 0.5f, bx + 4.f, by + 0.5f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); g_layer.band(bx - 0.5f, by - 4.f, bx + 0.5f, by + 4.f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); }
         }
-        eye_icon(ex, ey, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
+        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(ex, ey, 24.f, &adx, &ady);
+        eye_icon(ex - adx, ey - ady, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
+        g_layer.anchor_end();
     }
     // -- on the player: a pulsing red-orange chevron over its head, "xN" with more than one (no floor ring: removed 25 Nov, user)
     float me[3]; if (!world_pos(li.me, me)) return;
     const float head[3] = {me[0], me[1] + top_of(li.me) + 0.3f, me[2]};
     float hx, hy; const bool ok_head = tagteam_fx_project(head, hx, hy);
     if (ok_head && hx > -20.f && hx < 500.f && hy > -20.f && hy < 292.f) {
-        const float bob = 1.5f * static_cast<float>(std::sin(anim * 5.0)), cx = hx, tipy = hy + bob, wd = 10.f, ht = 8.f, th = 4.8f;   // a V (pointing down at the player): its centre is the lowest
+        const float bob0 = 1.5f * static_cast<float>(std::sin(anim * 5.0)), bob = steps_old ? bob0 : std::round(bob0 * 4.f) / 4.f;
+        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(hx, hy, 24.f, &adx, &ady);
+        struct AnchorEnd { ~AnchorEnd() { g_layer.anchor_end(); } } anchor_end_;
+        const float cx = hx - adx, tipy = hy - ady + bob, wd = 10.f, ht = 8.f, th = 4.8f;   // a V (pointing down at the player): its centre is the lowest
         const float a = 0.95f;
         g_layer.band(cx - wd - 1.5f, tipy - ht - 1.5f, cx + wd + 1.5f, tipy + th + 1.5f, [&](float x, float y) {   // dark outline of the chevron
             const float yt = tipy - std::fabs(x - cx) * (ht / wd);

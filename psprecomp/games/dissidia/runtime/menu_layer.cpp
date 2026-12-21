@@ -1,3 +1,4 @@
+#include <algorithm>
 // games/dissidia/runtime/menu_layer.cpp — see menu_layer.h.
 #include "menu_layer.h"
 #include "psp_simd.h"
@@ -130,14 +131,23 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
     sb_[0] = w_; sb_[1] = h_; sb_[2] = sb_[3] = -1;
 }
 
+bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy) {
+    static const bool old = std::getenv("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
+    mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; *dx = *dy = 0.f;
+    const float W = float(w_) / float(s_), H = float(h_) / float(s_);   // the canvas in design units
+    if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin || x > W - margin - sx_ || y > H - margin) return false;
+    mvx_ = int(std::lround(x * float(s_))); mvy_ = int(std::lround(y * float(s_)));   // (snapped to whole pixels: the part's own coordinates are then the same every frame)
+    mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); *dx = x; *dy = y;
+    return true;
+}
 bool MenuLayer::sprites_on() { static const bool v = std::getenv("PSPRECOMP_MENUGPU_OLD") == nullptr && !g_old; return v; }
 bool MenuLayer::gpu_gate() {
     spr_flush();
-    const uint64_t k = (hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull;
+    const uint64_t k = ((hh_ ^ (hh_ >> 29)) * 0x9E3779B97F4A7C15ull) ^ (mvx_d_ != 0.f || mvy_d_ != 0.f ? 0x414E43484F52ull : 0ull);   // (an anchored part: relative coordinates)
     hh_ = spr_seed_;   // (each primitive's key is its own parameters, so an unchanged primitive is found again whatever moved before it)
-    frame_k_ = (frame_k_ ^ k) * 0x100000001b3ull; cum_.push_back(k);
-    if (auto it = sprites_.find(k); it != sprites_.end()) { it->second.used = spr_frame_; if (it->second.w > 0) quads_.push_back(GeLayerQuad{k, it->second.x, it->second.y}); return false; }
-    spr_pend_ = true; spr_k_ = k;
+    frame_k_ = (frame_k_ ^ k ^ (uint64_t(uint32_t(mvx_)) | uint64_t(uint32_t(mvy_)) << 32)) * 0x100000001b3ull; cum_.push_back(k);   // (the shift too: a moved part is a new frame)
+    if (auto it = sprites_.find(k); it != sprites_.end()) { it->second.used = spr_frame_; if (it->second.w > 0) quads_.push_back(GeLayerQuad{k, it->second.x + mvx_, it->second.y + mvy_}); return false; }
+    spr_pend_ = true; spr_k_ = k; spr_mvx_ = mvx_; spr_mvy_ = mvy_;
     px_bb_[0] = w_; px_bb_[1] = h_; px_bb_[2] = px_bb_[3] = -1;
     return true;
 }
@@ -155,7 +165,8 @@ void MenuLayer::spr_flush() {   // the canvas holds only the pending primitive: 
         }
         ge_draw_layer_sprite_add(spr_k_, sp.w, sp.h, img.data());
         quads_.push_back(GeLayerQuad{spr_k_, sp.x, sp.y});
-        spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h);
+        sp.x -= spr_mvx_; sp.y -= spr_mvy_;   // (kept relative to its anchor; 0 for an unanchored part)
+        spr_new_++; spr_new_px_ += double(sp.w) * double(sp.h); spr_boxes_[uint64_t(sp.w) | uint64_t(sp.h) << 16 | uint64_t(sp.x) << 32 | uint64_t(sp.y) << 48]++;
         if (static const char* nl = std::getenv("PSPRECOMP_MENUFPS_NEWLOG"); nl && (!std::strcmp(nl, "1") || !std::strcmp(nl, name))) { static int left = 600; if (left > 0) { left--; std::fprintf(stderr, "[MENUNEW] %s frame %u: new sprite %dx%d at (%d,%d) prim %zu\n", name, (unsigned)spr_frame_, sp.w, sp.h, sp.x, sp.y, cum_.size()); } }   // test aid: which primitives are new each frame
     }
     sprites_[spr_k_] = sp;
@@ -178,6 +189,16 @@ void MenuLayer::spr_publish() {
             else ++it;
         }
     inframe_ = false;
+    {   // 20 Dec (Deck fps, 3+ players): every new sprite is a GPU texture; [MENUSPR] every 600 frames per layer (PSPRECOMP_MENUSPR_LOG=0: off)
+        static const bool off = [] { const char* e = std::getenv("PSPRECOMP_MENUSPR_LOG"); return e && e[0] == '0'; }();
+        spr_tot_new_ += uint64_t(spr_new_); spr_tot_px_ += uint64_t(spr_new_px_);
+        if (!off && ++spr_tot_frames_ >= 600) { std::fprintf(stderr, "[MENUSPR] %s%s%s 600 frames: %llu new sprites (%.1f a frame, %llu px), %zu live\n", name, tag_ ? ":" : "", tag_ ? tag_ : "",
+                (unsigned long long)spr_tot_new_, double(spr_tot_new_) / 600.0, (unsigned long long)spr_tot_px_, sprites_.size());
+            std::vector<std::pair<uint32_t, uint64_t>> top; for (const auto& kv : spr_boxes_) top.push_back({kv.second, kv.first});
+            std::sort(top.begin(), top.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+            if (!top.empty()) { std::fprintf(stderr, "[MENUSPR]   most made:"); for (size_t i = 0; i < top.size() && i < 6; i++) std::fprintf(stderr, " %ux%u at (%u,%u) x%u", unsigned(top[i].second & 0xFFFF), unsigned(top[i].second >> 16 & 0xFFFF), unsigned(top[i].second >> 32 & 0xFFFF), unsigned(top[i].second >> 48), top[i].first);
+                std::fprintf(stderr, " (%zu boxes)\n", top.size()); }
+            spr_boxes_.clear(); spr_tot_new_ = spr_tot_px_ = 0; spr_tot_frames_ = 0; } }
     if (g_log) stat_note(std::string(name) + ":" + (tag_ ? tag_ : "-"), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t_begin_).count(), same ? 1 : 0,
                          int(quads_.size()), int(cum_.size()) - spr_new_, spr_new_px_ / (double(w_) * double(h_)), std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
 }

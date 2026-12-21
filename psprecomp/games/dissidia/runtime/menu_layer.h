@@ -85,10 +85,17 @@ public:
     void set_zoom(float k, float ox, float oy) { zk_ = k > 0.f ? k : 1.f; zx_ = ox; zy_ = oy; }
     // Shift everything drawn from now on right by d design units (a 480 wide layout centred on a wider canvas); set_shift(0) turns it off.
     void set_shift(float d) { sx_ = d; }
-    float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_) * float(s_); }   // design unit -> pixel
-    float PY(float y) const { return (zy_ + (y - zy_) * zk_) * float(s_); }
-    float IX(float p) const { return zx_ + (p / float(s_) - sx_ - zx_) / zk_; }     // pixel -> design unit
-    float IY(float p) const { return zy_ + (p / float(s_) - zy_) / zk_; }
+    // 20 Dec (Deck fps, 3+ players): a part that follows something on the screen (an overhead bar above a fighter) is drawn relative to its anchor (x, y):
+    // anchor() returns the shift in design units (*dx, *dy = x, y) the caller takes off its coordinates; the layer places the part at (x, y) rounded to
+    // whole pixels, which is not in the sprite keys, so the part found again after a move is the same GPU texture (it was a new one every pixel the fighter moved).
+    // Off (returns false, shift 0) in the CPU path, with zoom, and within `margin` design units of the canvas edges (a clipped sprite must not be reused
+    // elsewhere). anchor_end() after the part. PSPRECOMP_MENU_ANCHOR_OLD=1: never.
+    bool anchor(float x, float y, float margin, float* dx, float* dy);
+    void anchor_end() { mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; }
+    float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_ + mvx_d_) * float(s_); }   // design unit -> pixel
+    float PY(float y) const { return (zy_ + (y - zy_) * zk_ + mvy_d_) * float(s_); }
+    float IX(float p) const { return zx_ + (p / float(s_) - sx_ - mvx_d_ - zx_) / zk_; }     // pixel -> design unit
+    float IY(float p) const { return zy_ + (p / float(s_) - mvy_d_ - zy_) / zk_; }
     float S() const { return float(s_) * zk_; }                              // pixels per design unit
 private:
     void note_state() { notef(opacity); notef(zk_); notef(zx_); notef(zy_); notef(sx_); }
@@ -109,8 +116,10 @@ private:
     void spr_publish();
     struct Spr { int x = 0, y = 0, w = 0, h = 0; uint64_t used = 0; };   // w 0: the primitive drew nothing
     bool gpu_ = false, spr_pend_ = false;
+    float mvx_d_ = 0.f, mvy_d_ = 0.f; int mvx_ = 0, mvy_ = 0, spr_mvx_ = 0, spr_mvy_ = 0;   // anchor(): the shift (design units / whole pixels); the pending sprite's
     uint64_t spr_k_ = 0, spr_seed_ = 0, frame_k_ = 0, spr_frame_ = 0, spr_pub_ = 0, spr_pub_serial_ = 0;
     int spr_new_ = 0; double spr_new_px_ = 0;
+    uint64_t spr_tot_new_ = 0, spr_tot_px_ = 0; uint32_t spr_tot_frames_ = 0; std::unordered_map<uint64_t, uint32_t> spr_boxes_;   // [MENUSPR]: sprites made in the last 600 published frames
     std::unordered_map<uint64_t, Spr> sprites_;
     std::vector<GeLayerQuad> quads_;
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
