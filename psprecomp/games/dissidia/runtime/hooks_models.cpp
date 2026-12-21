@@ -368,6 +368,13 @@ void small_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 // heap stay unused). Matched by the heap object's address, which is the same in every run (deterministic boot); a different address = no change.
 constexpr uint32_t kSmallMgrHeap = 0x09971160u, kSmallMgrSize = 0x4000u, kSmallMgrExtra = 0x8000u;
 uint32_t g_smallmgr_block = 0;
+// 21 Dec (Deck, 6-fighter FFA, ~14 mid-battle loads: `heap 0x09944510 alloc(272/256) FAILED` at 464 s, then the fighter's moves were invisible): the "MODEL_MANAGER" heap
+// (FUN_0886CEF0 at boot: FUN_0885C40C(block, 0x39400, name 0x089C9564) over a main-heap block) gives 0x30C00 of its 0x39400 to the nested MODEL_PACKET and
+// MODEL_NAME_TABLE heaps at once, so ~34 KB stay for the per-model blocks (FUN_0886A090 / 08869D44 / 0886B980 / 0886C8C4, 0.4-5.5 KB a load): sized for a 1-on-1, it
+// ran at 214 of 229 KB after a 3-fighter setup and higher with six. Made over a host block 0x18000 B bigger (region 2: user RAM, so rollback keeps it; the same size on
+// every copy). PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1: retail.
+constexpr uint32_t kModelMgrHeap = 0x09944510u, kModelMgrSize = 0x39400u, kModelMgrName = 0x089C9564u, kModelMgrExtra = 0x18000u;
+uint32_t g_modelmgr_block = 0;
 // The 10 KB object heap at 0x099B7E30 (FUN_0885C40C(block, 0x26E0, name 0x089CBA28) from FUN_088BD8xx at boot, made again at every battle's loading screen over
 // the same block; allocs of 8-296 B, one group per fighter: 12 at a battle's setup, more in a rebuild, freed again when the body goes) holds ~0x300 B per living
 // fighter plus the transients of a rebuild: with 6+ fighters alive from the start (the 10-player battle) it ran full (`heap 0x099B7E30 alloc(24..64) FAILED, used
@@ -389,6 +396,12 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[MODELS] tag team: the 16 KB manager heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kSmallMgrSize + kSmallMgrExtra, g_smallmgr_block);
             ctx->r[4] = static_cast<int32_t>(g_smallmgr_block); ctx->r[5] = static_cast<int32_t>(kSmallMgrSize + kSmallMgrExtra);
         }
+    }
+    if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kModelMgrSize && static_cast<uint32_t>(ctx->r[6]) == kModelMgrName && !ENV_HOT("PSPRECOMP_TAGTEAM_MGRHEAP_OLD")) {
+        const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
+        if (obj == kModelMgrHeap && !g_modelmgr_block && (g_modelmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kModelMgrSize + kModelMgrExtra), "MODELMGR_TAGTEAM")))
+            std::fprintf(stderr, "[MODELS] tag team: the MODEL_MANAGER heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kModelMgrSize + kModelMgrExtra, g_modelmgr_block);
+        if (obj == kModelMgrHeap && g_modelmgr_block) { ctx->r[4] = static_cast<int32_t>(g_modelmgr_block); ctx->r[5] = static_cast<int32_t>(kModelMgrSize + kModelMgrExtra); }
     }
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize && static_cast<uint32_t>(ctx->r[6]) == kFieldTmpName) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());
     if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kSmallObjSize) {
@@ -1130,8 +1143,8 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
     { uint32_t se = 0, su = 0; const uint32_t sh = g_smallobj_block ? g_smallobj_block : kSmallObjHeap; heap_used(sh, &se, &su); if (se > sh && se - sh < 0x100000u) std::fprintf(stderr, "[MEMSUM] %s: small object heap (0x%08X) used %u of %u B\n", tag ? tag : "", sh, su, se - sh); }
     {   // 21 Dec (Deck, 6-fighter FFA: "alloc FAILED" in 0x09944510 at t=464 s, then invisible moves): the persistent manager heaps load_character draws from
-        std::string s; for (const uint32_t mh : {0x09944510u, 0x09971160u, 0x099BA640u}) { uint32_t me = 0, mu = 0; heap_used(mh, &me, &mu); if (me > mh && me - mh < 0x400000u) s += " " + std::to_string(mu) + "/" + std::to_string(me - mh); }
-        if (!s.empty()) std::fprintf(stderr, "[MEMSUM] %s: manager heaps 09944510 09971160 099BA640 used/size B:%s\n", tag ? tag : "", s.c_str());
+        std::string s; for (const uint32_t mh : {g_modelmgr_block ? g_modelmgr_block : kModelMgrHeap, g_smallmgr_block ? g_smallmgr_block : kSmallMgrHeap, 0x099BA640u}) { uint32_t me = 0, mu = 0; heap_used(mh, &me, &mu); if (me > mh && me - mh < 0x400000u) s += " " + std::to_string(mu) + "/" + std::to_string(me - mh); }
+        if (!s.empty()) std::fprintf(stderr, "[MEMSUM] %s: manager heaps (MODEL_MANAGER, 16 KB, menu) used/size B:%s\n", tag ? tag : "", s.c_str());
     }
     if (bh_trace()) {
         std::map<std::pair<uint32_t, std::string>, std::pair<uint32_t, uint32_t>> by; uint32_t tot = 0;

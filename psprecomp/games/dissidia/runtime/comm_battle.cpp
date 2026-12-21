@@ -84,6 +84,7 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
 bool dissidia_l30_slip_ms(double ms);                  // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
 
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp: the player's name, empty when unknown
+void dissidia_netspeed_held(const std::string& who);   // framerate.cpp: a pass held for this player (the SLOW icon's blame)
 uint32_t dissidia_rb_state_hash_now();               // rollback.cpp: the state hash of the confirmed-frame checks, of the state in memory now
 
 namespace {
@@ -681,9 +682,15 @@ void rb_tell_unstable(int64_t t) {
     g_link.rb_recent.clear();
 }
 
+std::string peer_tag() {   // the other player's name for the icons' blame line ("P2" when unknown)
+    const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
+    return who.empty() ? std::string("P2") : who;
+}
 void note_wait() {
     g_link.waits++;
     ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right), flashing red: the game held a frame for the other player's input
+    const std::string who = peer_tag();
+    ge_draw_net_icon_blame(0, who.c_str()); dissidia_netspeed_held(who);
     // Waiting often: tell the player why the fight stutters (more than 5 waited frames within 2 s).
     const int64_t now = now_us();
     g_link.recent_waits.push_back(now);
@@ -1118,7 +1125,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         return;
     }
     if (frame == 0 && (g_link.state == Link::NONE || g_link.frame > 0 || g_link.watcher)) begin(net, false);   // a new battle
-    if (g_link.rb && g_link.rb_proper && g_delay > 0) ge_draw_net_icon(1, 300);   // the input delay icon (top-right) while rollback needs input delay
+    if (g_link.rb && g_link.rb_proper && g_delay > 0) { ge_draw_net_icon(1, 300); static std::string who; if (g_link.waits % 64 == 0 || who.empty()) who = peer_tag(); ge_draw_net_icon_blame(1, who.c_str()); }   // the input delay icon (top-right) while rollback needs input delay
     g_link.frame = frame;
     test_ko(frame); test_exfull(frame); test_hpfloor(frame); test_summon(frame); test_crystal_stop(frame);
     if (g_link.state == Link::GAME || g_link.state == Link::NONE) { g_orig(rdram, ctx); return; }
@@ -1215,6 +1222,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_link.ts_slipping) {
             const double ms = 3.0;
             g_link.ts_slipped_ms += ms; g_link.ts_slips++;
+            dissidia_netspeed_held(peer_tag());   // (slowed down for the other player: the SLOW icon's name, as a held pass)
             if (!dissidia_l30_slip_ms(ms)) {
                 g_link.ts_debt_ms += ms;
                 if (g_link.ts_debt_ms >= 1000.0 / 30.0) { g_link.ts_debt_ms -= 1000.0 / 30.0; std::this_thread::sleep_for(std::chrono::microseconds(33333)); }

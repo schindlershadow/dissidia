@@ -175,6 +175,7 @@ void ge_draw_flash(uint32_t rgb, int ms);
 // Online status icons, top-right: 0 = lag spike ("LAG"), 1 = input delay on ("DELAY"); shown for `ms` from now (refresh to keep one on). Both can show
 // at once. event = what it stands for happened just now: the icon flashes red (again if it is already up).
 void ge_draw_net_icon(int which, int ms, bool event = false);
+void ge_draw_net_icon_blame(int which, const char* who);   // the name under icon `which` (who causes it; "YOU" = this machine), nullptr = none
 
 /// View blocker fade: while `active`, static scene geometry (not skinned) that lies between the camera and `target` (world space, the
 /// player's chest) fades out to a see-through alpha, like the game's own wall fade does for its camera (the game computes that from its

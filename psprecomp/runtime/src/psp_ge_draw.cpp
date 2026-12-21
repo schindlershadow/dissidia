@@ -45,6 +45,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
+#include <cctype>
 #include <array>
 #include <string>
 #include <algorithm>
@@ -6867,6 +6868,17 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
 // pixel-art badges with scissored clears (no GL program, like the flash). PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s (screenshots).
 static std::atomic<int64_t> g_neticon_until[3] = {0, 0, 0}, g_neticon_flash[3] = {0, 0, 0};
 static constexpr int64_t kNetIconFlashMs = 450;   // the red flash: three 75 ms red / 75 ms normal blinks
+// 21 Dec (user: who causes it): a short name under an icon, the player it waits on / the machine that is slow ("YOU" = this one). ge_draw_net_icon_blame(which, who),
+// nullptr or "" = none; up to 8 letters/digits drawn (upper case). PSPRECOMP_NETICON_BLAME_OLD=1: no names (old).
+static std::mutex g_neticon_who_mx;
+static char g_neticon_who[3][9] = {};
+void ge_draw_net_icon_blame(int which, const char* who) {
+    if (which < 0 || which > 2) return;
+    char buf[9] = {}; int n = 0;
+    for (const char* c = who ? who : ""; *c && n < 8; c++) if (std::isalnum(static_cast<unsigned char>(*c))) buf[n++] = static_cast<char>(std::toupper(static_cast<unsigned char>(*c)));
+    std::lock_guard<std::mutex> lk(g_neticon_who_mx);
+    std::memcpy(g_neticon_who[which], buf, 9);
+}
 void ge_draw_net_icon(int which, int ms, bool event) {
     if (which < 0 || which > 2) return;
     const int64_t now = steady_ms();
@@ -6939,6 +6951,33 @@ static void present_net_icons(const PresentRect& pr) {
             case 'S': return "####..###..####";
             case 'O': return "####.##.##.####";
             case 'W': return "#.##.########.#";
+            case 'B': return "##.#.###.#.###.";
+            case 'C': return ".###..#..#...##";
+            case 'F': return "####..##.#..#..";
+            case 'H': return "#.##.#####.##.#";
+            case 'I': return "###.#..#..#.###";
+            case 'J': return "..#..#..##.#.#.";
+            case 'K': return "#.##.###.#.##.#";
+            case 'M': return "#.########.##.#";
+            case 'N': return "##.#.##.##.##.#";
+            case 'P': return "##.#.###.#..#..";
+            case 'Q': return ".#.#.##.###..##";
+            case 'R': return "##.#.###.#.##.#";
+            case 'T': return "###.#..#..#..#.";
+            case 'U': return "#.##.##.##.####";
+            case 'V': return "#.##.##.##.#.#.";
+            case 'X': return "#.##.#.#.#.##.#";
+            case 'Z': return "###..#.#.#..###";
+            case '0': return "####.##.##.####";
+            case '1': return ".#.##..#..#.###";
+            case '2': return "##...#.#.#..###";
+            case '3': return "##...#.#...###.";
+            case '4': return "#.##.####..#..#";
+            case '5': return "####..##...###.";
+            case '6': return ".###..####.####";
+            case '7': return "###..#.#..#..#.";
+            case '8': return "####.#####.####";
+            case '9': return "####.####..###.";
             default: return "...............";
         }
     };
@@ -6958,26 +6997,31 @@ static void present_net_icons(const PresentRect& pr) {
     glEnable(GL_SCISSOR_TEST);
     const int tcell = std::max(1, cell * 2 / 3);   // a label pixel
     const int label_h = 5 * tcell + 2 * tcell;   // the strip: 5 rows and a margin above and below
-    for (int i = 2; i >= 0; i--) {   // right to left: slow game at the edge, then input delay, then the lag spike
-        if (!on[i]) continue;
-        const int nlet = int(std::strlen(k_label[i])), label_w = (nlet * 4 - 1) * tcell + 2 * tcell;
-        const int slot = std::max(badge, label_w);
-        const int bx = x_right - (slot + badge) / 2, by = y_top - label_h - badge;   // bottom-left of the badge (GL origin bottom-left), under its label
-        {   // the label strip, centred over the badge
-            const int lx = x_right - (slot + label_w) / 2, ly = y_top - label_h;
-            glClearColor(0.f, 0.f, 0.f, 1.f);
-            glScissor(lx, ly, label_w, label_h); glClear(GL_COLOR_BUFFER_BIT);
-            const uint32_t c = red[i] ? 0xFF1E1E : k_rgb[i];
-            glClearColor(float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f, float(c & 255) / 255.f, 1.f);
-            for (int k = 0; k < nlet; k++) {
-                const char* g = glyph3x5(k_label[i][k]);
-                for (int r = 0; r < 5; r++) for (int col = 0; col < 3; col++) {
-                    if (g[r * 3 + col] != '#') continue;
-                    glScissor(lx + tcell + (k * 4 + col) * tcell, y_top - tcell - (r + 1) * tcell, tcell, tcell);
-                    glClear(GL_COLOR_BUFFER_BIT);
-                }
+    static const bool blame_old = ENV_HOT("PSPRECOMP_NETICON_BLAME_OLD") != nullptr;
+    char who[3][9] = {};
+    if (!blame_old) { std::lock_guard<std::mutex> lk(g_neticon_who_mx); std::memcpy(who, g_neticon_who, sizeof who); }
+    if (test) for (auto& w : who) if (!w[0]) std::memcpy(w, "YOU", 4);
+    auto strip_w = [&](const char* t) { const int n = int(std::strlen(t)); return n ? (n * 4 - 1) * tcell + 2 * tcell : 0; };
+    auto strip = [&](const char* t, int lx, int top_y, uint32_t c) {   // a dark strip, top edge at top_y, the text in it
+        glClearColor(0.f, 0.f, 0.f, 1.f);
+        glScissor(lx, top_y - label_h, strip_w(t), label_h); glClear(GL_COLOR_BUFFER_BIT);
+        glClearColor(float((c >> 16) & 255) / 255.f, float((c >> 8) & 255) / 255.f, float(c & 255) / 255.f, 1.f);
+        for (int k = 0; t[k]; k++) {
+            const char* g = glyph3x5(t[k]);
+            for (int r = 0; r < 5; r++) for (int col = 0; col < 3; col++) {
+                if (g[r * 3 + col] != '#') continue;
+                glScissor(lx + tcell + (k * 4 + col) * tcell, top_y - tcell - (r + 1) * tcell, tcell, tcell);
+                glClear(GL_COLOR_BUFFER_BIT);
             }
         }
+    };
+    for (int i = 2; i >= 0; i--) {   // right to left: slow game at the edge, then input delay, then the lag spike
+        if (!on[i]) continue;
+        const int label_w = strip_w(k_label[i]), who_w = strip_w(who[i]);
+        const int slot = std::max({badge, label_w, who_w});
+        const int bx = x_right - (slot + badge) / 2, by = y_top - label_h - badge;   // bottom-left of the badge (GL origin bottom-left), under its label
+        strip(k_label[i], x_right - (slot + label_w) / 2, y_top, red[i] ? 0xFF1E1E : k_rgb[i]);   // the label, centred over the badge
+        if (who_w) strip(who[i], x_right - (slot + who_w) / 2, by - tcell, 0xFFFFFF);   // the blame, under it (white)
         glClearColor(0.f, 0.f, 0.f, 1.f);
         glScissor(bx + cell / 2, by, badge - cell, badge); glClear(GL_COLOR_BUFFER_BIT);   // a dark badge with clipped corners
         glScissor(bx, by + cell / 2, badge, badge - cell); glClear(GL_COLOR_BUFFER_BIT);

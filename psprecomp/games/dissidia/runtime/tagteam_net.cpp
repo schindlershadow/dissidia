@@ -139,6 +139,7 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);        // input.cpp
 void dissidia_input_heading_save();                              // input.cpp (a rollback re-simulation brackets its pad writes with these)
 void dissidia_input_heading_restore();
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp
+void dissidia_netspeed_held(const std::string& who);   // framerate.cpp: a pass held for this player (the SLOW icon's blame)
 bool dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
 namespace {
 constexpr uint32_t NET_DISPATCH = 0x0890C5BCu;   // EBOOT: per-frame lock-step update (a0 = net object; +64: 0 = FUN_0890D664, 1 = FUN_0890DF58)
@@ -718,7 +719,7 @@ void rbt_delay_step() {
             else if (t - g_rbt_delay_lower_ms >= 3000) { std::fprintf(stderr, "[TTLOCK] frame %u: input delay %u -> %u\n", g_F, g_rbt_delay, g_rbt_delay - 1); g_rbt_delay--; g_rbt_delay_lower_ms = need < g_rbt_delay ? t : 0; tell(); }
         } else g_rbt_delay_lower_ms = 0;
     }
-    if (g_rbt_delay > 0) ge_draw_net_icon(1, 300);
+    if (g_rbt_delay > 0) { ge_draw_net_icon(1, 300); if (worst >= 0) { const std::string n = psp_adhoc_peer_nick(wm.data()), who = n.empty() ? mac_str(wm).substr(12) : n; ge_draw_net_icon_blame(1, who.c_str()); } }   // (the name under it: the player this copy's words reach latest)
 }
 
 // (13 Dec, the RP6 on a mobile network: FFA at ~14-24 fps) The frames of a tag event (a call-in's loads, its entrance, a KO swap, the HP-0 finish, an intro
@@ -759,6 +760,7 @@ void rbt_time_sync() {
     if (!g_ts_slipping && adv > 0.75) { g_ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: this copy runs %.2f frames ahead of %s: slowing down\n", g_F, adv, mac_str(am).c_str()); }
     else if (g_ts_slipping && adv < 0.25) { g_ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", g_F, adv, g_ts_slipped_ms); }
     if (!g_ts_slipping) return;
+    { const std::string n = psp_adhoc_peer_nick(am.data()); dissidia_netspeed_held(n.empty() ? mac_str(am).substr(12) : n); }   // (slowed down for that player: the SLOW icon's name, as a held pass)
     const double ms = 3.0;
     g_ts_slipped_ms += ms;
     if (!dissidia_l30_slip_ms(ms)) {
@@ -1355,6 +1357,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!ready) {
         g_waits++; g_quiet_t0 = std::chrono::steady_clock::now();
         if (rbt) ge_draw_net_icon(0, 1500, true);   // the lag spike icon (top-right): a rollback battle held a frame for a player's input
+        if (missing != Mac{}) { const std::string n = psp_adhoc_peer_nick(missing.data()), who = n.empty() ? mac_str(missing).substr(12) : n; ge_draw_net_icon_blame(0, who.c_str()); dissidia_netspeed_held(who); }   // (the name under it, and the SLOW icon's count)
         if (!g_wait_since) { g_wait_since = g_delivered + 1; g_wait_t0 = std::chrono::steady_clock::now(); }
         else {
             const auto silent = std::chrono::steady_clock::now() - g_wait_t0;

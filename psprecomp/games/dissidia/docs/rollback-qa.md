@@ -1898,3 +1898,20 @@ Log pulled over the debug port (`pull_log.py`, RP6 at 192.168.2.41). It ran with
   (`FFAROW_OLD` / `OWNPICK_OLD`) reads; the host refused DONE ("row 1 no main row 2 no main", the new `[ONLINEMS] DONE refused:` line). It now passes `--pick-walk`.
 - `mp_rotate_callin`: the BANTER INTRO row (20 Dec) is now the last lobby row, so `set_on_stage` stopped one row short (on TAG-IN) and waited for
   "ON STAGE 4 fighters". It presses Up once more (none with `BANTERROW_OLD`). mp_menus' output is kept in `run0/mp_menus.out`.
+
+### 21 Dec: invisible moves late in a 6-fighter match (fixed: the MODEL_MANAGER heap)
+
+**Symptom.** Deck, a long 6-fighter FFA: after ~14 mid-battle loads, `[MODELS] heap 0x09944510 alloc(272/256) FAILED` at 464 s, and from then on Terra's moves were invisible.
+
+**Root cause.** 0x09944510 is retail's "MODEL_MANAGER" heap. FUN_0886CEF0 makes it at boot over a 0x39400 B main-heap block (FUN_0885C40C, name 0x089C9564), and gives 0x30C00 of it at once to the nested MODEL_PACKET and MODEL_NAME_TABLE heaps. That leaves ~34 KB for the per-model blocks (FUN_0886A090 / 08869D44 / 0886B980 / 0886C8C4), which is enough for a 1-on-1. A tag battle's setup left ~20 KB (214376 of 234496 B used, 3 fighters, the mp_soak_ffa3 run). Each load takes 0.4-5.5 KB, an unload gives most of it back, and ~0.7 KB stays per rotation. Six fighters and many call-ins ran it full.
+
+**Fix.** In a tag team, heap_init_hook makes the heap over a region-2 host block 0x18000 B bigger (g_modelmgr_block, "MODELMGR_TAGTEAM"). This is the same treatment the 16 KB manager heap and the small object heap get. Region 2 is user RAM, so rollback saves it, and the size is fixed, so every copy matches. [MEMSUM] now reads the moved heaps (it used to read the stale retail addresses). `PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1` keeps the retail size. Check: `sp_mgrheap_room`.
+
+### 21 Dec: who causes LAG / DELAY / SLOW (the icons name them)
+
+The user asked for the network status icons to say whose machine causes them. Each icon now has a short name under it, up to 8 letters or digits in white, in the same pixel font:
+- **LAG:** the player the frame was held for.
+- **DELAY:** the player this copy's words reach latest.
+- **SLOW:** the player this copy held the most passes for (or slowed itself down for, by time sync) in the 2 s window. A copy in a game slowed to the slowest machine holds nearly every frame for that machine, and the slow machine holds for nobody, so under 6 held passes reads "YOU".
+
+The name comes only from local wait figures, so there is no protocol change and nothing that affects the battle. `PSPRECOMP_NETICON_BLAME_OLD=1` hides the names. Check: `mp_net_slowhost` (the 20 fps host logs `SLOW blame: YOU`, the other copy names it).

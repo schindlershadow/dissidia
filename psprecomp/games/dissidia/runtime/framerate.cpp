@@ -73,6 +73,8 @@ void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
+#include <string>
 #include <sstream>
 #include <string>
 #include <functional>
@@ -1358,6 +1360,13 @@ void excore_light_log() {
     if (!last_t) last_t = now;
     if (now - last_t >= 5000) { if (frames_on) std::fprintf(stderr, "[EXCORE] light: %llu frames on, %llu gaps (rate %d)\n", (unsigned long long)frames_on, (unsigned long long)gaps, g_rate); frames_on = gaps = 0; last_t = now; }
 }
+// 21 Dec (user: a name under the icons, who causes it): the netcode reports each pass it held for a player's input (comm_battle.cpp, tagteam_net.cpp). In a game slowed to the
+// slowest machine every faster copy holds nearly every frame for that one (or its time sync slows it down for it: counted the same), and the slow one holds for nobody: the SLOW icon names the player held for most over its 2 s window,
+// or "YOU" when this copy held under 6 passes (a 10th of the window's frames). PSPRECOMP_NETICON_BLAME_OLD=1 hides the names (psp_ge_draw.cpp).
+static std::map<std::string, int> g_held_for;
+}  // namespace
+void dissidia_netspeed_held(const std::string& who) { if (!who.empty()) g_held_for[who]++; }
+namespace {
 void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t timer = static_cast<uint32_t>(ctx->r[4]);
     g_tick++;
@@ -1368,7 +1377,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     {   // test aid PSPRECOMP_TEST_FRAME_FPS=<fps>: in a running battle this copy waits at each frame end so it draws at most that many frames a second (a slow machine)
         static const double cap = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FRAME_FPS"); return e && e[0] ? std::atof(e) : 0.0; }();
         static double last = 0;
-        if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; if (due - l30_now_ms() > 1.5) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(due - l30_now_ms() - 1.0)); while ((t = l30_now_ms()) < due) {} last = t; }   // (sleep, then spin the last ms: no whole core for a test aid) else last = l30_now_ms();
+        if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; if (due - l30_now_ms() > 1.5) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(due - l30_now_ms() - 1.0)); while ((t = l30_now_ms()) < due) {} last = t; } else last = l30_now_ms();   // (sleep, then spin the last ms: no whole core for a test aid)
     }
     {   // 20 Dec (user: a host under 30 fps): the lock-step holds every copy to the slowest machine, so the online game slows down as on the PSP. The SLOW icon
         // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused, from its 5th second (lock-step frame 150: the start's loads ran 25.9 in a 30 fps control run).
@@ -1381,9 +1390,18 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         else if (const int64_t t = now_ms(); !t0 || f < f0) { t0 = t; f0 = f; }
         else if (t - t0 >= 2000) {
             const double rate = (f - f0) * 1000.0 / double(t - t0);
-            if (rate < 26.0) { ge_draw_net_icon(2, 2600, !slow); if (!slow) std::fprintf(stderr, "[NETSPEED] lock-step frame %u: game speed %.1f frames/s (full 30): SLOW icon on\n", f, rate); slow = true; }
+            if (rate < 26.0) {
+                ge_draw_net_icon(2, 2600, !slow); if (!slow) std::fprintf(stderr, "[NETSPEED] lock-step frame %u: game speed %.1f frames/s (full 30): SLOW icon on\n", f, rate); slow = true;
+                static const bool blame_old = ENV_HOT("PSPRECOMP_NETICON_BLAME_OLD") != nullptr;
+                int held = 0; const std::pair<const std::string, int>* top = nullptr;
+                for (const auto& kv : g_held_for) { held += kv.second; if (!top || kv.second > top->second) top = &kv; }
+                const std::string who = held < 6 || !top ? std::string("YOU") : top->first;
+                static std::string said;
+                if (!blame_old && who != said) { said = who; std::fprintf(stderr, "[NETSPEED] SLOW blame: %s (this copy held %d passes in 2 s)\n", who.c_str(), held); }
+                if (!blame_old) ge_draw_net_icon_blame(2, who.c_str());
+            }
             else if (slow) { slow = false; std::fprintf(stderr, "[NETSPEED] lock-step frame %u: game speed %.1f frames/s: SLOW icon off\n", f, rate); }
-            t0 = t; f0 = f;
+            t0 = t; f0 = f; g_held_for.clear();
         }
     }
     dissidia_tagteam_frame_end(rdram, ctx);   // tagteam.cpp: the overlay leaves the screen when the fight stops refreshing it
