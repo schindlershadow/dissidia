@@ -301,7 +301,7 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] 10-copy rebuild timing: a rebuild finished at a different frame on a copy whose files came in late (w212). The lock-step now waits for a due rebuild's files (`PSPRECOMP_TTLOCK_REBUILD_HOLD_OLD=1` = old); `mp_rb_rebuild_slow` PASS, FAIL with the opt-out (7d6e919e).
 - [x] The game-thread spin in big fights: in a tag-in's destructor, the pool record walk FUN_089AB62C; pool 2's records live in the VRAM texture heap, which a rollback did not undo. VRAM texture heap undo on by default (`PSPRECOMP_ROLLBACK_VRAM_OLD=1` = old); 10-copy soaks are the check (0/7 vs 3/10 spun).
 - [x] 10-copy block600 (actor+0x6F0): an extra's assist spawned in a re-simulated pass with guessed words, a late word rolled back across it. Assist changes wait for real words (`PSPRECOMP_TAGTEAM_XAS_HOLD_OLD=1` = old); `mp_rb_xas_hold`.
-- [ ] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN.
+- [x] Relay: recover a dropped link; report the LAN address, not the router's, for players on the same LAN. 21 Dec: LAN address preferred + 0.0.0.0 INTRO fixed (5f3a6e54, mp_direct_lanpref); drop recovery already worked: net_pause_test.py --case reconnect --net internet PASS (12 s drop, paused + restored on both, NETSYNC 0).
 - [ ] Spectate camera jitter.
 - [x] 1v1: both copies agree on the netcode before the fight (rollback only when both want it; `fault_rb_off_one` PASS, FAIL with `PSPRECOMP_NETLINK_AGREE_OLD=1`, 20 Dec).
 - [x] A guest's `ffao_tick` state left from the room before (agent finding with `--newroom`): cleared on a new battle group (`PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD`, check `mp_newroom_fresh_host`).
