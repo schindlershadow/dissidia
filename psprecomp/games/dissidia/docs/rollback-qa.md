@@ -1817,6 +1817,56 @@ is 3.7 ms/scene on the render thread for 924 skinned (fighter) draws (a 1v1: ~33
 capture of the fighters for RT, linear in fighters (~150 draws each). The out-of-bounds guard is a small part (stale-job drop, `sp_oob_stale`, opt-out
 `PSPRECOMP_TAGTEAM_OOB_STALE_OLD=1`: 0.44 -> 0.39 sweeps/tick).
 
+### 21 Dec: a member back from the bench was handed to the AI (fixed)
+
+User (Deck): "my kain tagged in and a cpu AI took it over then there was a desync". Kain had been tagged out with the tag menu, so he waited on the
+bench. When the slot fell, he came back as its own tag-in. The slot call-in asks the order list who drives the incoming member
+(`comms_next_char(side, &drv, true)`), but only after `rebuild_begin`. By then the slot stood alive as Kain and `comms_next_entry` counted it as his
+player "on the stage", so his own row was skipped (a peek before the rebuild had found it). Nothing was fielded, and the slot went to the AI on every
+machine while the pad stream stayed the player's, so the copies split.
+
+The fix: the slot being rebuilt does not count as on the stage for its own row (`g_onstage_skip`, opt-out `PSPRECOMP_TAGTEAM_SELFONSTAGE_OLD`). The
+slot's own FFA tag-in is also driven by its seat (`PSPRECOMP_TAGTEAM_FFAHANDOVER_OLD`). Check `mp_ffa_bench_return` (tag out at 9 s, slot KO at
+18 s): PASS, and FAIL with the opt-out. These regressions all pass: `mp_ffa_tagmenu`, `mp_ffa_own_tagin`, `mp_ffa_tagin_mateside`,
+`mp_ffa_pending_tagin`, `mp_ffa_five`, `mp_tag_back`.
+
+### 21 Dec: fighters outside the map after a stage form change (fixed)
+
+User: "this stage we are playing on changes randomly (omega) and players can be left outside or tag-in outside the map". World of Darkness Ω and
+Planet's Core change form mid-fight, and their floors move. The Deck log (`logs1221c/deck.log`, 71-130 s) shows the chain:
+- A call-in went to the side's start spot (-6, 0, -20), which had no floor in the new form, and fell to the bottom plane (y -120).
+- The out-of-map guard's rescue used another remembered spot from the old form, so he fell again.
+- Standing on the bottom plane (scripts 1/2) made those spots ground samples. That lowered the guard's "lowest ground" to -120, so its
+  "below the stage" test never fired again.
+
+Retail's own warp machine pulls a fighter off the bottom plane in the base form, so a forced drop there proves nothing. The form change is the cause.
+
+The fix:
+- Every remembered spot is checked with the game's floor query (`stage_floor_y`) before use: `floor_live` / `sample_live`.
+- `ground_near` and `nearest_sample` drop dead samples (logged as `[GROUND] ... dropped`).
+- The side start spot, the stage spawn points (including the "farthest" fallback) and the guard's rescue spots need live floor.
+- y <= -50 (the bottom plane, already "no floor" to `oob_floor`) is never sampled.
+- Opt-out: `PSPRECOMP_TAGTEAM_GROUNDLIVE_OLD`.
+
+A natural form change takes ~70-135 s, and KOs in that time ended the test matches, so the test aid `PSPRECOMP_TAGTEAM_TEST_FLOORMOVE=<s>` moves every
+remembered spot 30 m up instead. Check `sp_floor_moved`: the CPU's call-in lands at y 0 (16 dead samples dropped). Without the fix it went to the
+start spot at y 30.
+
+### 21 Dec: equipment shown with the no-equipment rules (fixed: the Opponent Info page)
+
+User: skill rules off, "but some fighters still have equipment". The battle was right: every made record goes through `rules_filter_record`, and the
+logs show 12 / 29 bytes stripped per record. The Opponent Info page (10 Dec) copied the owner's block, the cache record or a fresh CPU record without
+the filter, so CPUs showed full gear.
+
+The fix: `opp_record` runs `rules_filter_record` on the page's copy (opt-out `PSPRECOMP_OPPINFO_RULES_OLD`). `rules_filter_record` also saves and
+restores retail's per-side removed-items lists at 0x09B69B10 (`FUN_088FB5D0` resets them), because each machine opens the page on its own.
+Check `mp_oppinfo_rules`: PASS, and FAIL with the opt-out. `mp_oppinfo_pages` passes.
+
+### 21 Dec: the RP6 was the slow copy (its settings)
+
+Log pulled over the debug port (`pull_log.py`, RP6 at 192.168.2.41). It ran with ray tracing and RT reflections on, render scale 4 and SSAO: render list 28-30 ms a frame,
+~29 fps, logic ~7 ms. The Deck and the laptop waited on it.
+
 ### 21 Dec: two harness checks broken by 20 Dec changes (fixed)
 
 - `mp_ffa_stage_row`: since mp_menus picks by event (d2019b19), the picks no longer land on retail's Player Select rows, which this check's old layout

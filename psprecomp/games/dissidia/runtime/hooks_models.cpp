@@ -1129,6 +1129,10 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
                  tag ? tag : "", pu >> 10, g_pool_size >> 10, free_b >> 10, largest >> 10, total >> 10, tu >> 10, g_ov_heap ? kOverflowSize >> 10 : 0u, sf >> 10, sl >> 10, st >> 10);
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
     { uint32_t se = 0, su = 0; const uint32_t sh = g_smallobj_block ? g_smallobj_block : kSmallObjHeap; heap_used(sh, &se, &su); if (se > sh && se - sh < 0x100000u) std::fprintf(stderr, "[MEMSUM] %s: small object heap (0x%08X) used %u of %u B\n", tag ? tag : "", sh, su, se - sh); }
+    {   // 21 Dec (Deck, 6-fighter FFA: "alloc FAILED" in 0x09944510 at t=464 s, then invisible moves): the persistent manager heaps load_character draws from
+        std::string s; for (const uint32_t mh : {0x09944510u, 0x09971160u, 0x099BA640u}) { uint32_t me = 0, mu = 0; heap_used(mh, &me, &mu); if (me > mh && me - mh < 0x400000u) s += " " + std::to_string(mu) + "/" + std::to_string(me - mh); }
+        if (!s.empty()) std::fprintf(stderr, "[MEMSUM] %s: manager heaps 09944510 09971160 099BA640 used/size B:%s\n", tag ? tag : "", s.c_str());
+    }
     if (bh_trace()) {
         std::map<std::pair<uint32_t, std::string>, std::pair<uint32_t, uint32_t>> by; uint32_t tot = 0;
         for (auto& e : g_bh) { auto& v = by[{e.second.ra, e.second.step}]; v.first++; v.second += e.second.size; tot += e.second.size; }

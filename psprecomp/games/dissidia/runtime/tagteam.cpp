@@ -1902,7 +1902,10 @@ void rules_filter_record(uint32_t R) {
     if (gate_old && L[5] == 0) return;
     std::vector<uint8_t> keep(g_ram + psp_off(REC_BASE), g_ram + psp_off(REC_BASE) + 0x1060u), before(g_ram + psp_off(R), g_ram + psp_off(R) + 0x1060u);
     gw_memcpy(g_ram, g_ram + psp_off(REC_BASE), before.data(), 0x1060u);
+    // (21 Dec: FUN_088FB5D0 also resets its per-side "removed items" lists at 0x09B69B10 (0x20 bytes a side); a made record or the Opponent Info page, which each machine opens on its own, must not change them)
+    std::vector<uint8_t> lists(g_ram + psp_off(0x09B69B10u), g_ram + psp_off(0x09B69B10u) + 0x80u);
     call(0x088FB5D0u, 0, 1, 0, 1, 0);
+    gw_memcpy(g_ram, g_ram + psp_off(0x09B69B10u), lists.data(), 0x80u);
     gw_memcpy(g_ram, g_ram + psp_off(R), g_ram + psp_off(REC_BASE), 0x1060u);
     gw_memcpy(g_ram, g_ram + psp_off(REC_BASE), keep.data(), 0x1060u);
     int n = 0; for (uint32_t i = 0; i < 0x1060u; i++) if (g_ram[psp_off((R + i))] != before[i]) n++;
@@ -2751,10 +2754,11 @@ void spawn_table_find(float px, float py, float pz) {
         }
     }
 }
+bool glive_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_GROUNDLIVE_OLD") != nullptr; return o; }
 void ground_track() {
     if (g_ground_gen != g_battle_gen) { g_ground_gen = g_battle_gen; g_lastg.clear(); g_prevg.clear(); g_gsamp.clear(); g_lastg_t.clear(); g_gmeta.clear(); g_gstart_set = false; g_side_start_set[0] = g_side_start_set[1] = false; g_spawn.clear(); g_spawn_tried = false; g_spawn_pick_n = 0; }
     auto sample = [&](uint32_t a, bool slot = false) {
-        GPos p; if (!ok(a, 0x12D0) || is_down(a) || ko_script(a) || !grounded_now(a, &p)) { g_prevg.erase(a); return; }
+        GPos p; if (!ok(a, 0x12D0) || is_down(a) || ko_script(a) || !grounded_now(a, &p) || (!glive_old() && p.y <= -50.f)) { g_prevg.erase(a); return; }   // (y <= -50: the bottom plane under an Ω stage, "no floor" to oob_floor too)
         {   // test PSPRECOMP_TEST_TTRB_GROUND_GUESSED=<frame>: no sample before that lock-step frame (the first ones then fall among guessed frames: run it with
             // PSPRECOMP_TTRB_MISPREDICT), and a frame played on a guess sees the fighter 0.5 m off: a rollback must take that sample back
             static const char* gg = ENV_HOT("PSPRECOMP_TEST_TTRB_GROUND_GUESSED"); static const uint32_t gg_from = gg ? static_cast<uint32_t>(std::atoi(gg)) : 0u;
@@ -2768,6 +2772,12 @@ void ground_track() {
         if (!g_gstart_set) { g_gstart_set = true; g_gstart_x = p.x; g_gstart_z = p.z; }   // (the first grounded fighter; refined below by the slot fighters at the start)
         g_lastg[a] = p; g_lastg_t[a] = now; const std::pair<int, int> c{static_cast<int>(std::floor(p.x)), static_cast<int>(std::floor(p.z))}; g_gsamp[c] = p; auto& m = g_gmeta[c]; m.first = now; m.second++;
     };
+    {   // test PSPRECOMP_TAGTEAM_TEST_FLOORMOVE=<s>: at that battle second every learned spot (ground samples, the side start spots) goes 30 m up into the air, as a stage
+        // form change (World of Darkness Ω) leaves them; fighters that stand on the floor later learn it again. Battle state only.
+        static const char* fm = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FLOORMOVE"); static uint32_t fm_gen = ~0u;
+        if (fm && fm_gen != g_battle_gen && dissidia_battle_age() >= static_cast<float>(std::atof(fm)) * 60.f) { fm_gen = g_battle_gen;
+            for (auto& kv : g_gsamp) kv.second.y += 30.f; for (int k = 0; k < 2; k++) g_side_start[k].y += 30.f; for (auto& sp : g_spawn) sp.y += 30.f;
+            std::fprintf(stderr, "[GROUND] t=%.2fs TEST: %zu learned spots and the start spots moved 30 m up\n", dissidia_battle_age() / 60.f, g_gsamp.size()); } }
     if (g_bs) for (uint32_t k = 0; k < 2; k++) sample(srd(g_bs + 56u + 4u * k), true);
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) sample(g_extra[i].actor);
 }
@@ -2779,17 +2789,36 @@ bool sample_ok(const std::pair<int, int>& c, const GPos& g, bool strict) {
     if (g_gstart_set && dm::hypotf_(g.x - g_gstart_x, g.z - g_gstart_z) > kGroundMaxFromStart) return false;
     return true;
 }
+// 21 Dec (user, World of Darkness Ω: "players can be left outside or tag-in outside the map"): a stage that changes form mid-fight (also Planet's Core) moves its floors, so a learned
+// spot can be air now: a call-in went to the side's start spot and fell to the bottom plane (y -120), the out-of-map rescue put him on another old spot and he fell again, and
+// standing on the bottom plane became "ground" so the guard stopped judging it. A spot is used only where the game's own floor query (stage_floor_y) still finds its floor; a dead
+// sample is dropped (battle state and stage only: the same on every machine). PSPRECOMP_TAGTEAM_GROUNDLIVE_OLD=1: old (learned spots never re-checked, the bottom plane sampled).
+float stage_floor_y(float x, float top, float z);
+bool floor_live(float x, float y, float z) {   // the stage has floor at (x, y, z) now (within 0.5 m); true when the query cannot answer
+    if (glive_old()) return true;
+    const float f = stage_floor_y(x, y + 3.f, z); return std::isnan(f) || (f > -50.f && std::fabs(f - y) < 0.5f);
+}
+bool sample_live(std::map<std::pair<int, int>, GPos>::iterator it) {   // false: the sample is gone (dropped)
+    if (floor_live(it->second.x, it->second.y, it->second.z)) return true;
+    if (g_log) std::fprintf(stderr, "[GROUND] t=%.2fs sample (%.1f,%.1f,%.1f) has no floor any more (the stage changed): dropped\n", dissidia_battle_age() / 60.f, it->second.x, it->second.y, it->second.z);
+    g_gmeta.erase(it->first); g_gsamp.erase(it); return false;
+}
 bool ground_near(float x, float z, GPos* o, bool strict = true) {
-    const int cx = static_cast<int>(std::floor(x)), cz = static_cast<int>(std::floor(z)); float best = 1.5f * 1.5f; bool f = false;
-    for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) { auto it = g_gsamp.find({cx + i, cz + j}); if (it == g_gsamp.end() || !sample_ok(it->first, it->second, strict)) continue;
-        const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d <= best) { best = d; *o = it->second; f = true; } }
-    return f;
+    const int cx = static_cast<int>(std::floor(x)), cz = static_cast<int>(std::floor(z));
+    for (int tries = 0; tries < 25; tries++) { float best = 1.5f * 1.5f; auto bi = g_gsamp.end();
+        for (int i = -2; i <= 2; i++) for (int j = -2; j <= 2; j++) { auto it = g_gsamp.find({cx + i, cz + j}); if (it == g_gsamp.end() || !sample_ok(it->first, it->second, strict)) continue;
+            const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d <= best) { best = d; bi = it; } }
+        if (bi == g_gsamp.end()) return false;
+        if (sample_live(bi)) { *o = bi->second; return true; } }
+    return false;
 }
 // the usable sample nearest to (x, z); returns its distance or -1
 float nearest_sample(float x, float z, GPos* o, bool strict = true) {
-    float best = 1e30f; bool f = false;
-    for (const auto& kv : g_gsamp) { if (!sample_ok(kv.first, kv.second, strict)) continue; const float dx = kv.second.x - x, dz = kv.second.z - z, d = dx * dx + dz * dz; if (d < best) { best = d; *o = kv.second; f = true; } }
-    return f ? std::sqrt(best) : -1.f;
+    for (int tries = 0; tries < 64; tries++) { float best = 1e30f; auto bi = g_gsamp.end();
+        for (auto it = g_gsamp.begin(); it != g_gsamp.end(); ++it) { if (!sample_ok(it->first, it->second, strict)) continue; const float dx = it->second.x - x, dz = it->second.z - z, d = dx * dx + dz * dz; if (d < best) { best = d; bi = it; } }
+        if (bi == g_gsamp.end()) return -1.f;
+        const float d = std::sqrt(best); if (sample_live(bi)) { *o = bi->second; return d; } }
+    return -1.f;
 }
 // out = the spot for a newcomer at offset (dx, dz) from ref. The base is, in order: the anchor where it stands; its last grounded spot when that is recent (<= 6 s)
 // and within 10 m of where it is now (a stale one from a dash off a ledge or a long knock-back is not trusted); the usable ground sample nearest to the anchor when
@@ -2887,7 +2916,7 @@ void start_spot_fix(const Extra& e, float sp[3]) {
 }
 void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
     GPos b{rdf(ref + 0x80u), rdf(ref + 0x84u), rdf(ref + 0x88u)};
-    if (callin && !ENV_HOT("PSPRECOMP_TAGTEAM_NOSTARTSPOT") && !ENV_HOT("PSPRECOMP_TAGTEAM_NOSAFESPOT") && g_ground_gen == g_battle_gen && ok(ref, 0x12D0) && g_side_start_set[side_of(ref) & 1u]) {
+    if (callin && !ENV_HOT("PSPRECOMP_TAGTEAM_NOSTARTSPOT") && !ENV_HOT("PSPRECOMP_TAGTEAM_NOSAFESPOT") && g_ground_gen == g_battle_gen && ok(ref, 0x12D0) && g_side_start_set[side_of(ref) & 1u] && floor_live(g_side_start[side_of(ref) & 1u].x, g_side_start[side_of(ref) & 1u].y, g_side_start[side_of(ref) & 1u].z)) {   // (no floor there now: the samples below)
         // a call-in appears at the normal stage spawn point of its side (where retail put that side's fighter at the start), not at the fallen fighter's body: the spot is a place a fighter
         // really stood (floor); when a living fighter stands there (< 3 m) the nearest free grounded spot on a ring around it (3 / 5 / 7 m) is used.
         const GPos st = g_side_start[side_of(ref) & 1u]; std::vector<uint32_t> fs; if (g_bs) for (int k = 0; k < 2; k++) fs.push_back(srd(g_bs + 56u + 4u * k)); for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) fs.push_back(g_extra[i].actor);
@@ -2906,7 +2935,7 @@ void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
             std::vector<int> cand;
             for (size_t i = 0; i < g_spawn.size(); i++) { const SpawnPt& sp = g_spawn[i]; GPos g; bool floor_ok = false;
                 for (const auto& kv : g_gsamp) { if (std::fabs(kv.second.y - sp.y) <= 1.0f && dm::hypotf_(kv.second.x - sp.x, kv.second.z - sp.z) <= kSpawnFloorR && sample_ok(kv.first, kv.second, true)) { floor_ok = true; break; } }
-                (void)g; if (!floor_ok) continue;
+                (void)g; if (!floor_ok || !floor_live(sp.x, sp.y, sp.z)) continue;
                 bool clear = true; for (uint32_t f : fs) if (f != ref && ok(f, 0x12D0) && alive(f) && dm::hypotf_(rdf(f + 0x80u) - sp.x, rdf(f + 0x88u) - sp.z) < 5.0f) clear = false;
                 if (clear) cand.push_back(static_cast<int>(i)); }
             if (!cand.empty()) {
@@ -2918,7 +2947,7 @@ void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
             if (!ENV_HOT("PSPRECOMP_TAGTEAM_SPAWNALL")) {   // start spots only: both taken by a fighter -> the one farthest from the living fighters (never the ground samples / the middle)
                 std::vector<uint32_t> fs; if (g_bs) for (int k = 0; k < 2; k++) fs.push_back(srd(g_bs + 56u + 4u * k)); for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) fs.push_back(g_extra[i].actor);
                 int bi = -1; float bd = -1.f;
-                for (size_t i = 0; i < g_spawn.size(); i++) { float md = 1e30f; for (uint32_t f : fs) if (f != ref && ok(f, 0x12D0) && alive(f)) md = std::min(md, dm::hypotf_(rdf(f + 0x80u) - g_spawn[i].x, rdf(f + 0x88u) - g_spawn[i].z)); if (md > bd) { bd = md; bi = static_cast<int>(i); } }
+                for (size_t i = 0; i < g_spawn.size(); i++) { if (!floor_live(g_spawn[i].x, g_spawn[i].y, g_spawn[i].z)) continue; float md = 1e30f; for (uint32_t f : fs) if (f != ref && ok(f, 0x12D0) && alive(f)) md = std::min(md, dm::hypotf_(rdf(f + 0x80u) - g_spawn[i].x, rdf(f + 0x88u) - g_spawn[i].z)); if (md > bd) { bd = md; bi = static_cast<int>(i); } }
                 if (bi >= 0) { const SpawnPt& sp = g_spawn[bi]; out[0] = sp.x; out[1] = sp.y; out[2] = sp.z;
                     if (g_log) std::fprintf(stderr, "[SAFESPOT] ref %08X (%.1f,%.1f,%.1f) -> start spot (%.1f,%.1f,%.1f), none clear: the farthest from the fighters (%.1f m)\n", ref, b.x, b.y, b.z, sp.x, sp.y, sp.z, bd);
                     return; }
@@ -2939,7 +2968,7 @@ void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
             if (!done) { float cx = 0, cz = 0; int cn = 0; if (g_bs) for (int k = 0; k < 2; k++) { const uint32_t f = srd(g_bs + 56u + 4u * k); if (f != ref && ok(f, 0x12D0) && alive(f)) { cx += rdf(f + 0x80u); cz += rdf(f + 0x88u); cn++; } }
                 if (!cn) { cx = g_gstart_x; cz = g_gstart_z; } else { cx /= cn; cz /= cn; }
                 float d = nearest_sample(cx, cz, &n); if (d < 0.f) d = nearest_sample(cx, cz, &n, false); if (d >= 0.f) { b = n; why = "sample nearest to the fighters' centre"; done = true; } }
-            if (!done) b = g_gsamp.begin()->second;
+            if (!done && !g_gsamp.empty()) b = g_gsamp.begin()->second;   // (every sample may have been dropped as dead: then the anchor itself)
         }
         static const float sc[5] = {1.f, 0.75f, 0.5f, 0.25f, 0.f};
         for (float s : sc) { const float cx = b.x + dx * s, cz = b.z + dz * s; GPos g;
@@ -3631,6 +3660,7 @@ void order_seed(int side, const TagEntry* l, int n) { order_reset(); if (side >=
 // whose rows a side's slot tag-in comes from: online FFA = the owner of the side's stage row (members 0 / 1 are the slots, sorted first in their column); -1 = any row (every other mode)
 int slot_owner_filter(int side, const TagEntry* l, int n) { if (!ffaown_on()) return -1; const int st = stage_index(side, l, n); return st >= 0 && l[st].owner >= 0 ? l[st].owner : -1; }
 Extra* extra_of(uint32_t a);
+uint32_t g_onstage_skip = 0;   // the slot being rebuilt for this call-in: not "on the stage" for its own row (see the slot call-in's handover)
 int comms_next_entry(int side, const TagEntry* l, int n, int who = -2) {
     order_reset();
     if (ffout_side(side)) return -1;
@@ -3644,7 +3674,7 @@ int comms_next_entry(int side, const TagEntry* l, int n, int who = -2) {
     static const bool own_old = ENV_HOT("PSPRECOMP_TAGTEAM_ONSTAGEOWNER_OLD") != nullptr;
     const uint32_t stg = g_bs ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(side)) : 0u;
     for (int k = 0; k < nf; k++) {
-        if (side_of(f[k]) != static_cast<uint32_t>(side) || !alive(f[k])) continue;
+        if (side_of(f[k]) != static_cast<uint32_t>(side) || !alive(f[k]) || f[k] == g_onstage_skip) continue;
         if (!own_old) {
             int ow = -1;
             if (f[k] == stg) { const int st = stage_index(side, l, n); if (st >= 0 && !l[st].is_cpu) ow = l[st].owner; }
@@ -10558,7 +10588,7 @@ void oob_tick(float age) {
         GPos q{}; bool found = false;
         { std::vector<std::pair<float, GPos>> cand; for (const auto& kv : g_gsamp) if (sample_ok(kv.first, kv.second, true)) cand.push_back({fin ? dm::hypotf_(kv.second.x - x, kv.second.z - z) : 0.f, kv.second});
           std::sort(cand.begin(), cand.end(), [](const std::pair<float, GPos>& u, const std::pair<float, GPos>& v) { return u.first < v.first; });
-          const float rad2 = 0.9f; for (size_t c = 0; c < cand.size() && c < 400 && !found; c += (c < 20 ? 1 : 20)) if (oob_misses(cand[c].second.x, cand[c].second.y, cand[c].second.z, rad2) <= 1) { q = cand[c].second; found = true; } }
+          const float rad2 = 0.9f; for (size_t c = 0; c < cand.size() && c < 400 && !found; c += (c < 20 ? 1 : 20)) if (floor_live(cand[c].second.x, cand[c].second.y, cand[c].second.z) && oob_misses(cand[c].second.x, cand[c].second.y, cand[c].second.z, rad2) <= 1) { q = cand[c].second; found = true; } }
         if (!found) for (int j = 1; j < n && !found; j++) { const uint32_t o = f[(i + j) % n]; const float ox = rdf(o + 0x80u), oz = rdf(o + 0x88u); GPos g{};
             if (std::isfinite(ox) && std::isfinite(oz) && std::fabs(ox) < 1000.f && std::fabs(oz) < 1000.f && grounded_now(o, &g)) { q = g; found = true; } }
         if (!found && g_side_start_set[side_of(a) & 1u]) { q = g_side_start[side_of(a) & 1u]; found = true; }
@@ -11106,7 +11136,17 @@ void ko_oneround() {
                 if (cpu) g_rebuild.back().drive = 2; else if (g_cpu_undo.count(c.S)) g_rebuild.back().drive = 1;   // (the slot was the CPU partner's: the pad is back)
                 std::fprintf(stderr, "[TTSP] t=%.1fs the human's slot: %s %s (char %d)\n", age / 60.0f, cpu ? "CPU member, AI-driven:" : "his own member:", char_label(cid, true).c_str(), cid);
             }
-            if (comms_handover() && rot_seat < 0) { int drv = -1; comms_next_char(static_cast<int>(side_of(c.S)), &drv, true); slot_handover(c.S, drv); }   // multiplayer: the row's owner drives the slot (or the AI)
+            // 21 Dec (user, Deck: "my kain tagged in and a cpu AI took it over then there was a desync"): online FFA, the slot's own tag-in was KAIN back from the bench (tagged
+            // out by the menu earlier, so his row was fielded): the side's next unfielded row was nobody's, so the slot went to the AI on every machine but the pad stream stayed
+            // the player's. The slot's own FFA tag-in is driven by the slot's seat (kdrv, the same driver whose record built him). PSPRECOMP_TAGTEAM_FFAHANDOVER_OLD=1: old.
+            static const bool fho_old = ENV_HOT("PSPRECOMP_TAGTEAM_FFAHANDOVER_OLD") != nullptr;
+            // 21 Dec (the same report, reproduced by mp_ffa_bench_return): this lookup runs after rebuild_begin, so the slot already stood alive as the incoming member and counted
+            // as his own player "on the stage": his row was skipped (the peek before the rebuild had found it), nothing was fielded and the slot went to the AI. The slot being
+            // rebuilt is not on the stage for its own row. PSPRECOMP_TAGTEAM_SELFONSTAGE_OLD=1: old.
+            static const bool self_old = ENV_HOT("PSPRECOMP_TAGTEAM_SELFONSTAGE_OLD") != nullptr;
+            if (comms_handover() && rot_seat < 0) { int drv = -1; if (!self_old) g_onstage_skip = c.S; comms_next_char(static_cast<int>(side_of(c.S)), &drv, true); g_onstage_skip = 0;   // multiplayer: the row's owner drives the slot (or the AI)
+                if (fts != g_ffa_slot_tag.end() && !fho_old && drv != kdrv) { std::fprintf(stderr, "[TTLOCK] t=%.1fs slot %08X: its own FFA tag-in is driven by seat %d (the side's next row said %d)\n", age / 60.0f, c.S, kdrv, drv); drv = kdrv; }
+                slot_handover(c.S, drv); }
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs slot call-in: %s into %08X\n", age / 60.0f, char_label(cid, true).c_str(), c.S);
         }
         g_slot_callin.erase(g_slot_callin.begin() + static_cast<long>(i));
@@ -21263,7 +21303,7 @@ uint32_t save_record(int ch) {
 bool old_mode() { static const bool o = ENV_HOT("PSPRECOMP_OPPINFO_OLD") != nullptr; return o; }
 // An opponent's full record (0x1060 bytes) into dst: the one fighting now, the owner's record (Communications), a record made earlier this battle,
 // or (offline only: the builders use no shared state a peer could miss) the retail CPU build the tag code gives him when he comes in.
-bool opp_record(int ch, uint32_t gside, uint32_t dst) {
+bool opp_record_raw(int ch, uint32_t gside, uint32_t dst) {
     uint8_t* d = g_ram + psp_off(dst);
     for (uint32_t s = 0; s < 2; s++) { const uint32_t G = REC_BASE + 4192u * s; if (g_ram[psp_off(G)] == ch) { std::memcpy(d, g_ram + psp_off(G), 0x1060u); return true; } }
     const uint32_t G = REC_BASE + 4192u * gside;
@@ -21305,6 +21345,15 @@ bool opp_record(int ch, uint32_t gside, uint32_t dst) {
     const bool okr = make_matchup_record(G, ch) || make_sp_fill_record(G, ch) || make_sp_enemy_record(G, ch);
     if (okr) std::memcpy(d, g_ram + psp_off(g_rec_scratch), 0x1060u);
     gw_memcpy(g_ram, g_ram + psp_off(g_rec_scratch), keep.data(), keep.size()); g_rec_cpu_made = made_was;
+    return okr;
+}
+// 21 Dec (user, online FFA, rules Official (Skill): "some fighters still have equipment"): the page shows the record it is given. The two slot fighters' records were stripped by retail's
+// rule filter, but every other opponent's (an owner's save record, a CPU's made one) came in as built: full equipment on the page while the fighter in the battle has none.
+// The battle's rule filter (record_for) is run on the page's copy too. PSPRECOMP_OPPINFO_RULES_OLD=1: as built (old).
+bool opp_record(int ch, uint32_t gside, uint32_t dst) {
+    const bool okr = opp_record_raw(ch, gside, dst);
+    static const bool old = ENV_HOT("PSPRECOMP_OPPINFO_RULES_OLD") != nullptr;
+    if (okr && !old) rules_filter_record(dst);
     return okr;
 }
 void build_teams(const VsLineup& L) {
