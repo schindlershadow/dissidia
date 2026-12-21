@@ -1466,6 +1466,11 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   (`ffao_active`) was off, and retail's Party Select had to be done by hand ([FASTPS] never ran). The flag now goes only when this machine runs a client-mode
   matching (searches for or joins a room) while not hosting. `PSPRECOMP_TAGTEAM_ROOMHOSTSTART_OLD=1`: dropped at the matching stop (13420809). Check `mp_room_host_leave`
   (leave case: closes, then searches; start case: 3 copies, the host keeps the flag and [FASTPS] places the members).
+- **Extra built from each machine's own save (20/21 Dec, user: an extra's panel showed HP 1000 at a full bar): FIXED.** The own-records path did send the extra driver's
+  block and the host's party table had it, but `orec_begin_battle` (and three level lookups) accepted a block only when byte +0x3FB equalled its character; +0x3FB is
+  the character of the first entry of the ability list, so a block whose list starts with another entry was dropped and `record_for_raw` fell back to each
+  machine's own save (its level, loadout, items: HP 1000 on a Lv 1 save). The record's id is +0x3DE (also +0xC6, +0x18C, +0x252, +0x318). `PSPRECOMP_TAGTEAM_BLKID_OLD=1`:
+  +0x3FB. Check `mp_extra_level` (copy C's extra at Lv 57: max HP and the record hash equal on every copy).
 - **BANTER INTRO row missing in the FFA lobby (21 Dec, user): FIXED.** The FFA rule for the tag rows (13-16) hid every row from 13 up, the BANTER INTRO row (18) too.
   `PSPRECOMP_TAGTEAM_BANTERROWFFA_OLD=1`: hidden. Check `mp_ffa_tagmenu` ([TTLOBBYROWS] has BANTER INTRO).
 - **Tag-in portrait without extras (20 Dec): FIXED.** A 2-player Free-for-all with tag rebuilds the slot fighter (no extras); the big panel's portrait followed him only in a Tag Duel. Check `mp_ffa_tagmenu`; opt-out `PSPRECOMP_TAGTEAM_PORTRAITALL_OLD`.

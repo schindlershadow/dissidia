@@ -3506,6 +3506,10 @@ int stage_index(int party, const TagEntry* l, int n) {
 // the game's and may go away). PSPRECOMP_TTREC_OFF=1: old behaviour (this machine's save). Log: [TTREC].
 // Test aid: PSPRECOMP_TTREC_TESTLEVEL=<nick>:<char>:<level>[,..] sets that level in THIS machine's save record while in the group lobby (before the
 // exchange), nick = PSPRECOMP_ADHOC_NICK: two players with different saves.
+// 21 Dec (user, FFA: the extra's Kain had HP 1000): a party-table block counted as a record only when byte +0x3FB (the character of the FIRST ability entry of the list, not an id field)
+// equalled its character: a block whose list starts with another entry (the extra's main, Kain, has an entry of its own earlier in the list) was dropped, and the fighter built from each machine's own
+// save. The record's own id copies (+0x3DE, +0xC6, +0x18C ...) say it. PSPRECOMP_TAGTEAM_BLKID_OLD=1: +0x3FB.
+uint32_t blk_id_off() { static const bool o = std::getenv("PSPRECOMP_TAGTEAM_BLKID_OLD") != nullptr; return o ? 0x3FBu : 0x3DEu; }
 constexpr uint32_t kGrpDataPtr = 0x089D7F38u, kGrpBlk0 = 0x70Cu, kGrpBlk = 5448u, kRecSave = 0x08BAFC90u, kRecStride = 0x778u;
 std::map<int, std::vector<uint8_t>> g_orec[2];   // side -> character -> the owner's record (0x778 bytes) as the table had it at the battle setup
 // 18 Dec (FFA mirrors: "players can pick the same fighters as other players"): two players' blocks of the same character on one side were ONE g_orec entry (the last block),
@@ -3554,7 +3558,7 @@ void orec_begin_battle() {
     for (int side = 0; side < 2; side++) for (int i = 0; i < 5; i++) {
         const uint32_t b = base + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(side * 5 + i);
         const uint8_t c = g_ram[psp_off(b)], lv = g_ram[psp_off((b + 1))];
-        if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[psp_off((b + 0x3FBu))] != c) continue;
+        if (c == 0 || c > 0x3F || lv == 0 || lv > 100 || g_ram[psp_off((b + blk_id_off()))] != c) continue;
         g_orec[side][c].assign(g_ram + psp_off(b), g_ram + psp_off(b) + 0x1060u); n++;
         { OwnBlk& o = g_oblk[side * 5 + i]; o.ch = c; o.rec = g_orec[side][c];
           o.owner = grp_block_owner(side, i, c);
@@ -20979,7 +20983,7 @@ std::string dissidia_tagteam_face_code(int id) { return id > 0 && id < 64 ? face
 int dissidia_tagteam_char_level(int ch, bool own) {   // own = false: another player's pick: the party table only (this machine's save says nothing about his fighter)
     if (ch <= 0 || ch >= 0x40 || !g_ram) return 0;
     uint32_t lv = 0; const uint32_t tb = rd(0x089D7F38u);
-    if (ok(tb, 0x70Cu + 5448u * 10u) && rd(tb) == 1u) for (uint32_t i = 0; i < 10 && !lv; i++) { const uint32_t b = tb + 0x70Cu + 5448u * i; if (g_ram[psp_off(b)] == ch && g_ram[psp_off((b + 0x3FBu))] == ch) { const uint8_t v = g_ram[psp_off((b + 1))]; if (v >= 1 && v <= 100) lv = v; } }
+    if (ok(tb, 0x70Cu + 5448u * 10u) && rd(tb) == 1u) for (uint32_t i = 0; i < 10 && !lv; i++) { const uint32_t b = tb + 0x70Cu + 5448u * i; if (g_ram[psp_off(b)] == ch && g_ram[psp_off((b + blk_id_off()))] == ch) { const uint8_t v = g_ram[psp_off((b + 1))]; if (v >= 1 && v <= 100) lv = v; } }
     if (!lv && own) for (int r = 0; r < 5; r++) if (g_me.regs[r] == ch) { lv = save_level_of(ch); break; }
     if (!own && !lv) return 0;
     if (const uint32_t al = adj_level_of(ch); al && (lv == 0 || al < lv)) lv = al;
@@ -21145,7 +21149,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
         // 20 Dec (user: every player Kain + Terra, the laptop's at Lv 1, its card said Lv 100): the levels by character took the last block of that character, someone
         // else's. A player's card takes its own block (the owner, as the VS card's c.owner). PSPRECOMP_TAGTEAM_VSLVOWNER_OLD=1: by character only (old).
         std::map<std::pair<int, int>, int> tlo; static const bool lvowner_old = std::getenv("PSPRECOMP_TAGTEAM_VSLVOWNER_OLD") != nullptr;
-        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[psp_off(b)]; uint32_t lv = g_ram[psp_off((b + 1))]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[psp_off((b + 0x3FBu))] == c) { tl[c] = static_cast<int>(lv); if (const int ow = grp_block_owner(sd, i, c); ow >= 0) tlo[{ow, c}] = static_cast<int>(lv); } } }
+        std::map<int, int> tl; { const uint32_t tb = rd(kGrpDataPtr); if (ok(tb, kGrpBlk0 + kGrpBlk * 10u) && rd(tb) == 1u) for (int sd = 0; sd < 2; sd++) for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); const uint8_t c = g_ram[psp_off(b)]; uint32_t lv = g_ram[psp_off((b + 1))]; if (const uint32_t al = adj_level_of(c); al && lv > al) lv = al; if (c && c <= 0x3F && lv >= 1 && lv <= 100 && g_ram[psp_off((b + blk_id_off()))] == c) { tl[c] = static_cast<int>(lv); if (const int ow = grp_block_owner(sd, i, c); ow >= 0) tlo[{ow, c}] = static_cast<int>(lv); } } }
         uint32_t mn = ffa_min_player_level(); for (const auto& kv : tl) if (mn == 0 || static_cast<uint32_t>(kv.second) < mn) mn = static_cast<uint32_t>(kv.second);
         const auto fix = [&](VsCard& c) { if (const auto io = tlo.find({c.owner, c.ch}); !lvowner_old && !c.cpu && c.owner >= 0 && io != tlo.end()) { c.level = io->second; return; } const auto it = c.cpu ? tl.end() : tl.find(c.ch); const uint8_t sl = it != tl.end() ? static_cast<uint8_t>(it->second) : (c.cpu ? 0 : shared_level_of(c.ch)); if (sl) c.level = sl; else if (c.cpu && mn) c.level = static_cast<int>(mn); };
         for (int t = 0; t < 2; t++) { for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c); }
@@ -21157,7 +21161,7 @@ bool dissidia_tagteam_vs_lineup(VsLineup* out) {
             int sd = 0; for (int q = 0; q < 2; q++) if (team_of(static_cast<uint32_t>(q)) == t) sd = q;
             const auto fix = [&](VsCard& c) {
                 if (c.cpu || !have) return;
-                for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); if (g_ram[psp_off(b)] == c.ch && g_ram[psp_off((b + 0x3FBu))] == c.ch) { const uint8_t lv = g_ram[psp_off((b + 1))]; if (lv >= 1 && lv <= 100) c.level = lv; break; } }
+                for (int i = 0; i < 5; i++) { const uint32_t b = tb + kGrpBlk0 + kGrpBlk * static_cast<uint32_t>(sd * 5 + i); if (g_ram[psp_off(b)] == c.ch && g_ram[psp_off((b + blk_id_off()))] == c.ch) { const uint8_t lv = g_ram[psp_off((b + 1))]; if (lv >= 1 && lv <= 100) c.level = lv; break; } }
             };
             for (VsCard& c : L.team[t]) fix(c); for (VsCard& c : L.party[t]) fix(c);
         }
