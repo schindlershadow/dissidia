@@ -1981,6 +1981,26 @@ Log pulled over the debug port (`pull_log.py`, RP6 at 192.168.2.41). It ran with
 
 **Fix.** In a tag team, heap_init_hook makes the heap over a region-2 host block 0x18000 B bigger (g_modelmgr_block, "MODELMGR_TAGTEAM"). This is the same treatment the 16 KB manager heap and the small object heap get. Region 2 is user RAM, so rollback saves it, and the size is fixed, so every copy matches. [MEMSUM] now reads the moved heaps (it used to read the stale retail addresses). `PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1` keeps the retail size. Check: `sp_mgrheap_room`.
 
+### 21 Dec evening: Kain tagged out and back in played the wrong sounds (fixed: banks registered twice)
+
+User, Deck, online FFA: after tagging Kain out and back in his sound effects were wrong and the game lagged. The sound registry (`*0x089D6C80`, 32 entries of
+0x30) is reference counted: `FUN_088A0EEC` returns the slot of a name that is already there and adds a reference (+0x28); `FUN_088A0DFC` frees the slot only at 0.
+Our once-a-second bank watch (`sndreg_watch`) counted queued call-ins as fighters and registered their banks at 1 s (use count 0), and their link at the call-in
+registered them again: 2 references. The tag-out's file release took one, so the slots stayed with Kain's freed data, and his return got the same slots back
+by name: stale sounds from freed memory. A live read on the Deck showed 2 references on Kain's, Feral Chaos' and one more record's slots. Fix (`sndreg_fix_record`):
+a record that nobody has linked yet (use count 0, nothing registered) is left to its link. Opt-out `PSPRECOMP_TAGTEAM_SNDPRELINK_OLD=1`; check `mp_snd_prelink`.
+The [SNDREG] dumps now show `refs N` on a slot with more than one reference.
+
+Open from the same match: CPU Yuna's moves show no effects and do no damage (her attacks run; her banks were short of a slot until 181 s); the camera foe of the
+Deck (an extra) is set every frame from the slot human's foe, which was the Deck's own Kain; the Deck's logic time grows through the match (12.8 -> 37 ms).
+
+### 21 Dec evening: #225 texture storage reuse
+
+Every texture-cache eviction deleted a GL texture and made another; process memory rose while our allocations and the live texture count stayed flat. An
+evicted texture is now kept (up to 64) and its storage reused for the next one of the same size and mip layout (`glTexSubImage2D`). 15 min soak, one pair:
+11 MB/min with the reuse against 24-30 MB/min without, about 80 MB lower at the end; about 70 % of new textures reused storage. Opt-out
+`PSPRECOMP_TEX_REUSE_OLD=1`; check `sp_tex_reuse` (test aid `PSPRECOMP_TEXCACHE_TEST_SLOTS`).
+
 ### 21 Dec evening: Feral Chaos' Regnum Dei turned the others' screens white (fixed)
 
 User, full FFA: a CPU Feral Chaos burst a CPU Garland, and every other screen showed a white world with only the HUD and the red Regnum Dei countdown. Regnum Dei

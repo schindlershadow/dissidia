@@ -8615,7 +8615,8 @@ void sndreg_dump(const char* when) {
     }
     int used = 0; std::string s;
     for (uint32_t i = 0; i < 32; i++) { if (rd(sys + 48u * i) == 0xFFFFFFFFu) continue; used++;
-        char b[16]; std::snprintf(b, sizeof b, " #%u ", i); s += b; s += own.count(static_cast<int>(i)) ? own[static_cast<int>(i)] : std::string("system/stage"); }
+        char b[16]; std::snprintf(b, sizeof b, " #%u ", i); s += b; s += own.count(static_cast<int>(i)) ? own[static_cast<int>(i)] : std::string("system/stage");
+        if (const int32_t rc = static_cast<int32_t>(rd(sys + 48u * i + 40u)); rc > 1) { std::snprintf(b, sizeof b, " refs %d", rc); s += b; } }   // (FUN_088A0EEC: a name registered twice)
     std::fprintf(stderr, "[SNDREG] t=%.2fs %s: %d of 20 used |%s\n", dissidia_battle_age() / 60.f, when, used, s.c_str());
 }
 void sndreg_make_room(int need, uint32_t keep, const char* why) {
@@ -8655,6 +8656,12 @@ bool sndreg_fix_record(uint32_t rec, const char* who, bool room, bool in_use) {
     const uint32_t blk = rec + 96u; int reg = 0, failed = 0; rec_banks(blk, &reg, &failed);
     if (!failed) return false;
     if (!in_use && rdh(rec + 224u) == 0 && !reg) return false;   // not linked at all (nobody runs on it / its link is still to come): its fighter's link registers it
+    // 21 Dec (user, Deck FFA: "I tagged out and back in as kain and sound effects are messed up ... intense lag"): the watch counts a queued call-in as a fighter, so
+    // it registered Kain's banks at 1 s (use count 0) and his link at 5.5 s registered them again: FUN_088A0EEC finds the name and only adds a reference (+0x28 = 2).
+    // His tag-out released one, the slots stayed with his freed data, and his return got those stale slots back (the same name). A record nobody links yet is left to
+    // its link. PSPRECOMP_TAGTEAM_SNDPRELINK_OLD=1: old.
+    static const bool prelink_old = ENV_HOT("PSPRECOMP_TAGTEAM_SNDPRELINK_OLD") != nullptr;
+    if (!prelink_old && rdh(rec + 224u) == 0 && !reg) return false;
     if (!room && sndreg_free() < failed) return false;
     if (g_log) { std::fprintf(stderr, "[SNDREG] t=%.2fs %s: record %08X (%s) has %d bank(s) without a registry slot (registered %d; use count %d)\n", dissidia_battle_age() / 60.f, who, rec,
                               rec_bank_name(rec).c_str(), failed, reg, static_cast<int16_t>(rdh(rec + 224u))); sndreg_dump("before the fix"); }

@@ -305,7 +305,10 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] 21 Dec: #225 suite memory growth: debug-socket client threads never released (check `debug_threads`).
 - [ ] #225: measure several rematches in one session on the RP6 before closing it.
 - [x] 21 Dec (user): the RT capture cost is tabled: issue #255 has the measurements and ideas.
-- [ ] 21 Dec: #225: texture storage churn (3 new textures a second, NVIDIA and AMD alike): reuse prototype, memory A/B running.
+- [x] FIXED (sp_tex_reuse, TEX_REUSE_OLD): 21 Dec: #225: texture storage churn: evicted storage reused, soak 11 vs 24-30 MB/min.
+- [x] FIXED (mp_snd_prelink, SNDPRELINK_OLD): 21 Dec evening (user, Deck): Kain tagged out and back in: wrong sound effects, lag. Banks registered twice (watch before the link).
+- [ ] 21 Dec evening (user, same match): CPU Yuna's (char 28) moves show no effects and do no damage. Her attacks run ([HOMING] scripts 100-102, 10076); effect packs placed at 151.9 s; one of her banks had no registry slot until 181 s. Cause not found.
+- [ ] 21 Dec evening (user, same match): Deck under 30 fps with RT off: logic time grows through the match (PERF logic avg 12.8 -> 37 ms). 2074 `camera foe X -> X` lines: the camera foe of the Deck (an extra) is written every frame from the slot human's foe (= the Deck's own Kain): use the local fighter (check rollback safety first).
 - [x] 21 Dec (user): desync in a full FFA (Deck / laptop / RP6): Windows read DLC files from byte 8 (check `win_pread`).
 - [x] 21 Dec (user): CPUs fight before the banters / intro are over in a full FFA: the partners' hold ran out at 12 s (check `sp_ffa_vshold`).
 - [ ] 21 Dec: the user plays a full FFA laptop + Deck + RP6 on the new build: no desync, nobody acts before the fight starts.
