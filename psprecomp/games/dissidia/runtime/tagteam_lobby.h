@@ -37,6 +37,8 @@ void dissidia_tagteam_lobby_seats(int seat_player[4]);
 uint8_t dissidia_tagteam_lobby_teams_get();
 void dissidia_tagteam_lobby_teams_set(uint8_t packed);
 int dissidia_tagteam_lobby_stagecap();              // tagteam.cpp (15 Dec): the Teams mode's ON STAGE: fighters at once (0 = every seat, up to 6; else 4 / 3)
+int dissidia_tagteam_lobby_banter();                // tagteam.cpp (20 Dec): the host's BANTER INTRO (1 long, 0 short, -1 no lobby)
+void dissidia_tagteam_lobby_banter_step();
 void dissidia_tagteam_lobby_stagecap_step(int dir);  // the host steps it (Everyone -> 4 -> 3)
 // 16 Dec (FIGHTERS): from 3 up a TEAM total shared by the members (budget_on); team_budget: per team the fighters humans + CPU main reserve (hard) / all used, and each CPU row's count
 bool dissidia_tagteam_budget_on(); void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, const int* ct, int nc, int hard_out[8], int used_out[8], int cpu_out[12], const uint8_t* cap = nullptr);

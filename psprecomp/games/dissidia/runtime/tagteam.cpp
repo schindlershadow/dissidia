@@ -367,6 +367,7 @@ void team_seen_note(const uint8_t* mac, uint8_t t) { std::array<uint8_t, 6> k; s
 std::map<std::array<uint8_t, 6>, std::array<uint8_t, 8>>& picks_seen() { static std::map<std::array<uint8_t, 6>, std::array<uint8_t, 8>> m; return m; }
 uint8_t team_seen_get(const uint8_t* mac) { if (std::getenv("PSPRECOMP_TAGTEAM_TEAMSEEN_OLD")) return 0xFF; std::array<uint8_t, 6> k; std::memcpy(k.data(), mac, 6); const auto it = team_seen().find(k); return it == team_seen().end() ? 0xFF : it->second; }
 int dissidia_tagteam_lobby_stagecap();   // below (15 Dec: ON STAGE)
+int dissidia_tagteam_lobby_banter();   // below (20 Dec: BANTER INTRO)
 bool fighters_old(); int dissidia_tagteam_lobby_fpp();   // below (16 Dec, #232 FIGHTERS)
 int g_shared_fpp = 0;   // (16 Dec, FIGHTERS) the host's limit from its roster ('X' tail), 0 = none; the battle's limit on a member
 int fighters_battle_fpp();   // below
@@ -708,6 +709,27 @@ int ffa_now();   // the battle's FFA: offline this machine's setting; in a Commu
 int eff_mask() { const int f = ffa_now(); return f ? g_ffa_mask_of(f) : eff_mask_base(); }   // online: the host's FFA, so every machine spawns the same fighters
 // FFA 3: the CPU side's extra only; FFA 4: both extras
 int g_stop = 99;   // PSPRECOMP_TAGTEAM_STOP=n: debugging, spawn steps up to n only (1 alloc, 2 ctor, 3 foe, 4 init, 5 brain, 6 start/place)
+// 20 Dec (user: a short intro skipped the start fighters' banters but the 3rd player's played; "add a host setting ... banter intros on/off"): the save's Movie at Battle Start
+// (0 Short, 1 Long, 2 Random; found by toggling it on the Deck) is set to the host's BANTER INTRO before every online battle's setup, on every machine, and the player's own value
+// is put back once the fight runs (kept there to the end, so a rollback cannot leave the host's in the save). PSPRECOMP_TAGTEAM_BANTERHOST_OLD=1: each machine's own option.
+uint32_t g_short_intro_gen = ~0u;   // the battle (g_battle_gen) whose intro is the short one (set at its vs shot)
+constexpr uint32_t kIntroOpt = 0x08BCCB46u; int g_intro_own = -1;   // the save's Movie at Battle Start (0 Short, 1 Long, 2 Random); the player's own value while the host's BANTER INTRO is held
+// 20 Dec (BANTER INTRO, user): retail plays every machine's intro from the HOST's Movie at Battle Start, read before the battle setup (a write at the setup changed nothing).
+// So the host holds the byte at its lobby's BANTER INTRO for the whole session (clients copy it); out of the session, or before a save is written, the own value goes back.
+// PSPRECOMP_TAGTEAM_BANTERHOST_OLD=1: the host's own option, as before.
+void intro_hold(uint8_t* ram) {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_BANTERHOST_OLD") != nullptr;
+    const int want = (!old && psp_adhoc_in_session() && (g_me.host || g_room_host)) ? dissidia_tagteam_lobby_banter() : -1;
+    if (std::getenv("PSPRECOMP_INTROOPT_DEBUG")) { static int last = -99; const int st = (psp_adhoc_in_session() ? 1 : 0) | (g_me.host ? 2 : 0) | (g_room_host ? 4 : 0) | (dissidia_tagteam_lobby_banter() >= 0 ? 8 : 0);
+        if (st != last) { last = st; std::fprintf(stderr, "[INTROOPT] debug: in_session %d me.host %d room_host %d lobby_init %d\n", st & 1, (st >> 1) & 1, (st >> 2) & 1, (st >> 3) & 1); } }
+    uint8_t& v = ram[psp_off(kIntroOpt)];
+    if (want < 0) { if (g_intro_own >= 0) { v = static_cast<uint8_t>(g_intro_own); std::fprintf(stderr, "[INTROOPT] out of the host's session: Movie at Battle Start back to this player's own %d\n", g_intro_own); g_intro_own = -1; } return; }
+    const uint8_t w = want ? 1 : 0;
+    if (v == w && g_intro_own >= 0) return;
+    if (g_intro_own < 0 || v != w) {   // first hold, or the byte was changed by somebody else (the Options screen, a save put-back): that is the player's own value now
+        g_intro_own = v <= 2 ? v : 1; v = w;
+        std::fprintf(stderr, "[INTROOPT] host: BANTER INTRO %s, Movie at Battle Start held at %s for the session (this player's own: %d)\n", want ? "on" : "off", want ? "Long" : "Short", g_intro_own); }
+}
 uint32_t g_vs_shot_gen = ~0u; constexpr uint32_t kVsShot = 0x7EEu;   // the battle in which retail's intro entered its "vs <enemy>" camera shot (2030; Movie at Battle Start Short: the first shot)
 bool g_late_wait = false;   // PSPRECOMP_TAGTEAM_LATE=2: the late partner waits until the intro is over
 bool g_pre_hold = false;   // 25 Nov: the retail flow (and with it the intro: shots, "vs <enemy>", fade) is held at its start while the partners are planned, made and play their banters
@@ -2564,7 +2586,11 @@ void start_extra(Extra& e) {
     }
     e.started = true;
     if (const char* sw = std::getenv("PSPRECOMP_TTCAM_STWATCH")) { const uint32_t side = static_cast<uint32_t>(std::atoi(sw)); if (e.side == side) { const uint32_t st = rd(e.actor + 0x52Cu); psp_mem_watch_set(st + 40u); std::fprintf(stderr, "[STWATCH] extra %08X side %u: watching status %08X +40 (= %08X)\n", e.actor, e.side, st, rd(st + 40u)); } }   // debug (round 6): who sets the status flags word
-    if (!e.callin && !std::getenv("PSPRECOMP_TAGTEAM_NOBANTER")) { wr(e.actor + 0x380u, rd(e.actor + 0x380u) | 2u); g_banter_q.push_back(e.actor); }   // the start-of-battle partners: banter + close-up, one after the other, while the match is paused
+    // 20 Dec (user: a short intro skipped every banter but the 3rd player's): retail's short intro has no banters, so the partners of a short intro come in without theirs
+    // (every machine plays the host's intro length). PSPRECOMP_TAGTEAM_SHORTBANTER_OLD=1: their banters in a short intro too.
+    static const bool sb_old = std::getenv("PSPRECOMP_TAGTEAM_SHORTBANTER_OLD") != nullptr;
+    if (!e.callin && g_short_intro_gen == g_battle_gen && !sb_old && g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs partner %08X (%s): a short intro, no banter\n", dissidia_battle_age() / 60.f, e.actor, char_label(e.charId, true).c_str());
+    if (!e.callin && !std::getenv("PSPRECOMP_TAGTEAM_NOBANTER") && (sb_old || g_short_intro_gen != g_battle_gen)) { wr(e.actor + 0x380u, rd(e.actor + 0x380u) | 2u); g_banter_q.push_back(e.actor); }   // the start-of-battle partners: banter + close-up, one after the other, while the match is paused
     if (e.callin && !e.quiet) entrance_effect(e.actor, char_label(e.charId, true));   // a real party member called in: pose + pause + banner
     if (g_log) for (uint32_t a : {e.slot_actor, e.actor}) { const uint32_t st = rd(a + 0x52Cu); std::fprintf(stderr, "[TAGTEAM] stats %08X: +10A8 %u %u %u %u %u status %08X +0x14 %08X +0x18 %08X +0x1C %08X\n", a, rd(a + 0x10A8u), rd(a + 0x10ACu), rd(a + 0x10B0u), rd(a + 0x10B4u), rd(a + 0x10B8u), st, rd(st + 0x14u), rd(st + 0x18u), rd(st + 0x1Cu)); }
     if (g_bs && !std::getenv("PSPRECOMP_TAGTEAM_KEEPSLOTOBJ")) {   // +0x5A0 points at the slot's controller object (a stride-0x50 array in the overlay): a clone of the human shares the human's, which reads the pad. Give the extra a private copy of a CPU slot's
@@ -7118,6 +7144,7 @@ void tick_hook(uint8_t* rdram, recomp_context* ctx) {
         static const bool vs_old = std::getenv("PSPRECOMP_TAGTEAM_BANTER_VSSHOT_OLD") != nullptr;
         const bool vs_now = !vs_old && g_vs_shot_gen == g_battle_gen && rd(g_bs + 72) == 2u;
         if (vs_now && !bl && g_late_wait && !g_late_ready) {
+            if (!first_intro) { g_short_intro_gen = g_battle_gen; if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs a short intro (the vs shot without the first pose): the partners come in without banters\n", dissidia_battle_age() / 60.f); }
             intro_seen = true; g_late_ready = true; g_pre_hold = true; g_pre_used = true; g_hold_t0 = dissidia_battle_age(); dissidia_pause_match(0, 30.f); g_hold_tasks_at = g_hold_t0 + (std::getenv("PSPRECOMP_BANTER_HOLDDELAY") ? static_cast<float>(std::atof(std::getenv("PSPRECOMP_BANTER_HOLDDELAY"))) : 0.f); if (g_hold_tasks_at <= g_hold_t0) { pre_hold_tasks(true); g_hold_tasks_at = -1.f; }
             if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.2fs the intro's vs shot: the retail flow is held, the partners come in before the vs display (script %d)\n", dissidia_battle_age() / 60.f, cur);
         }
@@ -17797,6 +17824,7 @@ void clock_stall_check() {
     ml_state_now();
 }
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
+    intro_hold(rdram);   // (every frame, menus too: the scene tick runs only in battle)
     if (hitch_ms() > 0.0) {   // hitch aid: the game thread's wall time between two frame ends, with the tag team steps that ran in it
         static std::chrono::steady_clock::time_point last; static double lastc = 0; static bool have = false; const auto now = std::chrono::steady_clock::now(); const double cnow = thr_cpu_ms();
         const double ms = have ? std::chrono::duration<double, std::milli>(now - last).count() : 0.0, cms = cnow - lastc;
@@ -19980,7 +20008,7 @@ bool dissidia_tagteam_group_on() { return g_group_mode || ((g_enabled || g_menu_
 //                       found by diffing the round dialog; retail's own dialog writes it at 0x08AB1D64), written on every machine while the screen runs.
 // Modes: 0 1 vs 1 duel, 1 team (size 2 or 3 per side), 2 tag duel (one fighter per side, the next party member comes in on a KO), 3 free-for-all
 // (size 3..4 fighters), 4 local (split screen on one PC: not online).
-struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0, go = 0, busy = 0, teamplay = 0, stagecap = 0, tagrule = 0, preset = 0, fpp = 0; };   /* fpp (16 Dec, #232): fighters per player, 0 = the default 2 */   // tagrule (16 Dec, #232): the host's tag-in rules, see dissidia_tagteam_lobby_tagrule (lobby byte 4 bits 3-7, byte 5 bit 3)   // stagecap (15 Dec, #232 phase 3): the Teams mode's fighters on the stage: 0 = every seat (up to 6), 1 = 4, 2 = 3 (lobby byte 6 bits 6-7)   // teamplay (15 Dec, #232 phase 2): the Teams mode (a Free-for-all whose players pick teams; lobby byte 6 bit 5; teams = the CPU rows' teams then, 2 bits each)   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
+struct LobbyCfg { uint8_t mode = 1, size = 2, cpu_fill = 0, cpu_str = 5, stage = 0, rules = 0, judge = 0, exb = 0, assist = 0, noslow = 1, teams = 0, go = 0, busy = 0, teamplay = 0, stagecap = 0, tagrule = 0, preset = 0, fpp = 0, banter = 1; };   // banter (20 Dec): the host's BANTER INTRO, 1 = the long intro with banters for everyone, 0 = short   /* fpp (16 Dec, #232): fighters per player, 0 = the default 2 */   // tagrule (16 Dec, #232): the host's tag-in rules, see dissidia_tagteam_lobby_tagrule (lobby byte 4 bits 3-7, byte 5 bit 3)   // stagecap (15 Dec, #232 phase 3): the Teams mode's fighters on the stage: 0 = every seat (up to 6), 1 = 4, 2 = 3 (lobby byte 6 bits 6-7)   // teamplay (15 Dec, #232 phase 2): the Teams mode (a Free-for-all whose players pick teams; lobby byte 6 bit 5; teams = the CPU rows' teams then, 2 bits each)   // noslow: "No chase slow-down" (default on; the host's value decides online, roster flag 0x80)
 std::string g_lobby_teamsw;   // 15 Dec (own teams): the host's wide team layout (more than four seats), one id per seat
 LobbyCfg g_lobby; bool g_lobby_init = false; std::string g_lobby_applied;   // g_lobby_applied: what lobby_apply last ran for on the setup screen (online host)
 uint8_t lobby_fill_strength() { return (g_lobby_init && g_lobby.cpu_fill) ? static_cast<uint8_t>(std::clamp<int>(g_lobby.cpu_str, 1, 9)) : 0; }
@@ -20336,13 +20364,13 @@ void dissidia_tagteam_lobby_encode(uint8_t out[8]) {
     std::memset(out, 0, 8);
     if (!(g_me.host || g_room_host) || !g_lobby_init) return;
     out[0] = 'L'; out[1] = static_cast<uint8_t>(g_lobby.mode | ((g_lobby.size & 15) << 4)); out[2] = static_cast<uint8_t>((g_lobby.cpu_fill & 1) | ((g_lobby.fpp & 7) << 1) | (g_lobby.cpu_str << 4));
-    out[3] = g_lobby.stage; out[4] = static_cast<uint8_t>((g_lobby.rules & 7) | ((g_lobby.tagrule & 31) << 3)); out[5] = static_cast<uint8_t>((g_lobby.judge & 7) | (((g_lobby.tagrule >> 5) & 1) << 3) | ((g_lobby.preset & 3) << 4) | (((g_lobby.size >> 4) & 1) << 6));   /* (16 Dec, SEATS16: byte 5 bit 6 = size + 16) */ out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2) | ((g_lobby.go & 1) << 3) | ((g_lobby.busy & 1) << 4) | ((g_lobby.teamplay & 1) << 5) | ((g_lobby.stagecap & 3) << 6));
+    out[3] = g_lobby.stage; out[4] = static_cast<uint8_t>((g_lobby.rules & 7) | ((g_lobby.tagrule & 31) << 3)); out[5] = static_cast<uint8_t>((g_lobby.judge & 7) | (((g_lobby.tagrule >> 5) & 1) << 3) | ((g_lobby.preset & 3) << 4) | (((g_lobby.size >> 4) & 1) << 6) | (g_lobby.banter ? 0u : 0x80u));   /* (16 Dec, SEATS16: byte 5 bit 6 = size + 16) */ out[6] = static_cast<uint8_t>((g_lobby.exb & 1) | ((g_lobby.assist & 1) << 1) | ((g_lobby.noslow & 1) << 2) | ((g_lobby.go & 1) << 3) | ((g_lobby.busy & 1) << 4) | ((g_lobby.teamplay & 1) << 5) | ((g_lobby.stagecap & 3) << 6));
     out[7] = g_lobby.teams;   // 3 Dec (lobby-rework): the online Free-for-all's team layout (tagteam_teams.h teams_pack; 0 = every seat his own team)
 }
 bool lobby_decode(const uint8_t* in, LobbyCfg& c) {
     if (in[0] != 'L') return false;
     c.mode = in[1] & 15; c.size = static_cast<uint8_t>((in[1] >> 4) | (((in[5] >> 6) & 1) << 4)); c.cpu_fill = in[2] & 1; c.fpp = (in[2] >> 1) & 7; c.cpu_str = std::clamp<uint8_t>(in[2] >> 4, 1, 9);
-    c.stage = std::min<uint8_t>(in[3], 34); c.rules = std::min<uint8_t>(in[4] & 7, 5); c.judge = std::min<uint8_t>(in[5] & 7, 4); c.tagrule = static_cast<uint8_t>((in[4] >> 3) | (((in[5] >> 3) & 1) << 5)); c.preset = (in[5] >> 4) & 3; c.exb = in[6] & 1; c.assist = (in[6] >> 1) & 1; c.noslow = (in[6] >> 2) & 1; c.go = (in[6] >> 3) & 1; c.busy = (in[6] >> 4) & 1; c.teamplay = (in[6] >> 5) & 1; c.stagecap = (in[6] >> 6) & 3; c.teams = in[7];
+    c.stage = std::min<uint8_t>(in[3], 34); c.rules = std::min<uint8_t>(in[4] & 7, 5); c.judge = std::min<uint8_t>(in[5] & 7, 4); c.tagrule = static_cast<uint8_t>((in[4] >> 3) | (((in[5] >> 3) & 1) << 5)); c.preset = (in[5] >> 4) & 3; c.exb = in[6] & 1; c.assist = (in[6] >> 1) & 1; c.noslow = (in[6] >> 2) & 1; c.go = (in[6] >> 3) & 1; c.busy = (in[6] >> 4) & 1; c.teamplay = (in[6] >> 5) & 1; c.stagecap = (in[6] >> 6) & 3; c.teams = in[7]; c.banter = (in[5] & 0x80u) ? 0 : 1;
     // (1 vs 1 Duel is back: user 22 Nov "add duel back in for now")
     return c.mode <= 4;
 }
@@ -20409,6 +20437,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
 void lobby_init_host() {   // first use: the saved lobby (settings.ini), else start from the current switches
     if (g_lobby_init) return;
     g_lobby_init = true;
+    { const std::string bv = psp_settings_saved_value("tagteam_banter"); if (bv == "0") g_lobby.banter = 0; }
     if (g_ffa) { g_lobby.mode = 3; g_lobby.size = static_cast<uint8_t>(g_ffa); }
     else if (g_three) { g_lobby.mode = 1; g_lobby.size = 3; }
     else { g_lobby.mode = 1; g_lobby.size = 2; }
@@ -20523,6 +20552,7 @@ void dissidia_tagteam_lobby_set(const uint8_t in[10]) {
     lobby_init_host();
     const LobbyCfg before = g_lobby;
     { const uint8_t tm = g_lobby.teams, go = g_lobby.go, busy = g_lobby.busy, tp = g_lobby.teamplay, sc = g_lobby.stagecap, tr = g_lobby.tagrule, pr = g_lobby.preset, fp = g_lobby.fpp; g_lobby = LobbyCfg{in[0], in[1], in[2], in[3], in[4], in[5], in[6], in[7], in[8], static_cast<uint8_t>(in[9] != 0)}; g_lobby.teams = tm; g_lobby.go = go; g_lobby.busy = busy; g_lobby.teamplay = in[0] == 3 ? tp : 0; g_lobby.stagecap = g_lobby.teamplay ? sc : 0; g_lobby.tagrule = tr; g_lobby.preset = g_lobby.teamplay ? pr : 0; g_lobby.fpp = fp; }
+    g_lobby.banter = before.banter;   // (not one of the 10 bytes: its own row)
     if (before.mode != g_lobby.mode && !std::getenv("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")) g_lobby.assist = g_lobby.mode == 3 ? 1 : 0;   // 6 Dec (user): the Free-for-all's Assist defaults to On, team modes stay Off
     lobby_apply();
     if (before.mode != g_lobby.mode) dissidia_tagteam_ffa_state_reset("lobby mode change");
@@ -20612,6 +20642,13 @@ void dissidia_tagteam_lobby_fpp_step(int dir) { if ((!g_me.host && !g_room_host)
     const int nx = (cur - 1 + (dir > 0 ? 1 : 4)) % 5 + 1; g_lobby.fpp = static_cast<uint8_t>(nx); psp_settings_save_value("tagteam_fpp", std::to_string(nx)); mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: FIGHTERS %d per player\n", nx); }
 int dissidia_tagteam_lobby_stagecap() { LobbyCfg c; if (!lobby_current(c) || !c.teamplay) return 0; return c.stagecap == 1 ? 4 : c.stagecap == 2 ? 3 : 0; }
+// 20 Dec (user: "add a host setting in the battle lobby ... banter intros on/off with default to on"): the host's BANTER INTRO decides the intro length on every machine
+// (On = long with the banters, Off = short), whatever each player's own Movie at Battle Start says. -1 = no lobby (offline: the player's own option).
+// saveguard.cpp, before a save is written: the own Movie at Battle Start goes into the save, not the held one (the next frame holds it again)
+void dissidia_tagteam_intro_unhold(uint8_t* ram) { if (g_intro_own >= 0) ram[psp_off(kIntroOpt)] = static_cast<uint8_t>(g_intro_own); }
+int dissidia_tagteam_lobby_banter() { LobbyCfg c; if (!lobby_current(c)) return -1; return c.banter ? 1 : 0; }
+void dissidia_tagteam_lobby_banter_step() { if (!g_me.host && !g_room_host) return; lobby_init_host(); g_lobby.banter = g_lobby.banter ? 0 : 1; psp_settings_save_value("tagteam_banter", g_lobby.banter ? "1" : "0"); mp_sync_mode();
+    std::fprintf(stderr, "[LOBBY] host: BANTER INTRO %s\n", g_lobby.banter ? "on (the long intro for everyone)" : "off (the short intro for everyone)"); }
 void dissidia_tagteam_lobby_stagecap_step(int dir) { if (!g_me.host && !g_room_host) return; lobby_init_host(); g_lobby.stagecap = static_cast<uint8_t>((g_lobby.stagecap + (dir > 0 ? 1 : 2)) % 3); mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: ON STAGE %s\n", g_lobby.stagecap == 1 ? "4 fighters" : g_lobby.stagecap == 2 ? "3 fighters" : "every seat (up to 6)"); }
 void dissidia_tagteam_lobby_flags_get(bool* go, bool* busy) { LobbyCfg c; const bool ok = lobby_current(c); if (go) *go = ok && c.go; if (busy) *busy = ok && c.busy; }

@@ -16,7 +16,8 @@
 #include <vector>
 
 extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);
-void dissidia_net_records_put_back(uint8_t* rdram, bool release);   // roster.cpp: a received pack's characters as before the pack
+void dissidia_net_records_put_back(uint8_t* rdram, bool release);
+void dissidia_tagteam_intro_unhold(uint8_t* ram);   // tagteam.cpp: the held BANTER INTRO out of the save   // roster.cpp: a received pack's characters as before the pack
 
 namespace {
 constexpr uint32_t kTab = 0x08BAFC90u, kStride = 0x778u, kChars = 31u, kAbil = 0x3C0u, kAbilEnd = 0x600u;
@@ -33,8 +34,10 @@ bool same_list(const uint8_t* a, const uint8_t* b, int* n) {
 void check_and_restore(uint8_t* ram);
 void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t result) {
     static const bool off = std::getenv("PSPRECOMP_SAVEGUARD") && std::getenv("PSPRECOMP_SAVEGUARD")[0] == '0';
-    if (off || !ram || mode >= 8u) return;
+    if (!ram || mode >= 8u) return;
     const bool is_save = (mode == 1u || mode == 3u || mode == 5u);
+    if (!after && is_save) dissidia_tagteam_intro_unhold(ram);
+    if (off) return;
     if (!after && !is_save) return;
     if (after && result != 0) return;
     {   // the request's data buffer must hold the live record table (listload / save use the game's own save block at 0x08BAFC40; autoload goes through a temporary buffer)
