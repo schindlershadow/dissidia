@@ -11,6 +11,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cctype>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
@@ -37,7 +38,8 @@ static int                g_server_fd = -1;
 // every client handler (recv() returns once its fd is shut down).
 static std::mutex               g_clients_mutex;
 static std::vector<int>         g_client_fds;
-static std::vector<std::thread> g_client_threads;
+static std::condition_variable  g_clients_gone;     // a client handler took its fd off g_client_fds
+static std::vector<std::thread> g_client_threads;   // only with PSPRECOMP_DEBUG_THREADS_OLD=1
 
 // Static rdram pointer and size set by psp_debug_socket_start.
 static uint8_t* g_rdram      = nullptr;
@@ -734,6 +736,7 @@ static void handle_client(int client_fd, bool remote) {
         for (auto it = g_client_fds.begin(); it != g_client_fds.end(); ++it) {
             if (*it == client_fd) { g_client_fds.erase(it); break; }
         }
+        g_clients_gone.notify_all();
     }
     psp_plat::close_socket(client_fd);
 }
@@ -798,7 +801,11 @@ static void server_loop(int port) {
         std::lock_guard<std::mutex> lock(g_clients_mutex);
         g_client_fds.push_back(client_fd);
         const bool remote = client_addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK);
-        g_client_threads.emplace_back(handle_client, client_fd, remote);
+        // Detached (#225): kept for a join at the end, every finished client held its 8 MB stack (~20 KB touched) until the game closed; a tool that
+        // connects per command (the test harness, 2-4 a second) grew the process by GBs of address space. PSPRECOMP_DEBUG_THREADS_OLD=1: kept (old).
+        static const bool keep_old = ENV_HOT("PSPRECOMP_DEBUG_THREADS_OLD") != nullptr;
+        std::thread t(handle_client, client_fd, remote);
+        if (keep_old) g_client_threads.push_back(std::move(t)); else t.detach();
     }
 
     psp_plat::close_socket(fd);
@@ -828,12 +835,13 @@ void psp_debug_socket_stop() {
     if (g_debug_thread.joinable()) {
         g_debug_thread.join();
     }
-    // Unblock every client handler stuck in recv(), then join them.
+    // Unblock every client handler stuck in recv(), then wait for them.
     {
-        std::lock_guard<std::mutex> lock(g_clients_mutex);
+        std::unique_lock<std::mutex> lock(g_clients_mutex);
         for (int fd : g_client_fds) {
             ::shutdown(fd, psp_plat::kShutBoth);
         }
+        g_clients_gone.wait_for(lock, std::chrono::seconds(5), [] { return g_client_fds.empty(); });
     }
     for (auto& t : g_client_threads) {
         if (t.joinable()) t.join();

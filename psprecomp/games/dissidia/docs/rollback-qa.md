@@ -1680,6 +1680,11 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
   `afd424_hook` and `xgauge_step` go on using them: later allocations landed in them, both sides overwrote each other. He keeps them now, freed with his actor.
   `PSPRECOMP_TAGTEAM_XCOPYFREE_OLD=1` = old, check `sp_tagin_xcopies` (PASS; the opt-out has 0 of 2 blocks left). Whether it is also the cause of the `emitters` split is not
   proven: seed 233 and ffa_rb_100 repeats decide.
+- **#225 memory growth in the suite was the debug socket:** every finished client kept its thread for a join at exit, so its 8 MB stack (~20 KB touched). The harness connects
+  about twice a second: address space 3.8 -> 25.6 GB in 11 min, 641 threads never joined in 5 min (recorder: LD_PRELOAD on pthread_create). Client threads are detached now.
+  15 min rematch soak: 0.1-0.3 MB/min, address space flat at 2.4 GB. `PSPRECOMP_DEBUG_THREADS_OLD=1` = old, check `debug_threads`. Players never connect to that port, so the
+  RP6's own slow growth (2.3 MB/min, dumpsys, 13 Dec) is not explained by it and is still to be measured over several rematches. Two dead ends: texture storage reuse made no
+  clear difference (not merged), and a sudden drop of ~180 MB in all copies at once is the host swapping (read RssAnon + VmSwap, not RSS).
 - **ffa_rb_100 1/10** (`fullreg_03e0`, r2): a different one, only `emitters` differs, frame 8151, no diagnostics in that run. To rerun with the ring on.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
