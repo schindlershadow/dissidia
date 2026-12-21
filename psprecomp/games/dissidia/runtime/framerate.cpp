@@ -66,6 +66,7 @@ void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #endif
 #include <atomic>
 #include <chrono>
+#include <thread>
 #include <cstdint>
 #include <cstdio>
 #include <cmath>
@@ -1367,7 +1368,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     {   // test aid PSPRECOMP_TEST_FRAME_FPS=<fps>: in a running battle this copy waits at each frame end so it draws at most that many frames a second (a slow machine)
         static const double cap = [] { const char* e = ENV_HOT("PSPRECOMP_TEST_FRAME_FPS"); return e && e[0] ? std::atof(e) : 0.0; }();
         static double last = 0;
-        if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; while ((t = l30_now_ms()) < due) {} last = t; } else last = l30_now_ms();
+        if (cap > 0 && battle_running()) { const double due = last + 1000.0 / cap; double t; if (due - l30_now_ms() > 1.5) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(due - l30_now_ms() - 1.0)); while ((t = l30_now_ms()) < due) {} last = t; }   // (sleep, then spin the last ms: no whole core for a test aid) else last = l30_now_ms();
     }
     {   // 20 Dec (user: a host under 30 fps): the lock-step holds every copy to the slowest machine, so the online game slows down as on the PSP. The SLOW icon
         // (top-right) says why: the lock-step frames delivered over the last 2 s are under 26 a second (full speed 30) while the battle runs, not paused, from its 5th second (lock-step frame 150: the start's loads ran 25.9 in a 30 fps control run).
