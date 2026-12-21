@@ -3630,6 +3630,7 @@ bool ffaown_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FFAOWN_OLD
 void order_seed(int side, const TagEntry* l, int n) { order_reset(); if (side >= 0 && side < 2 && !g_order_used[side]) { const int st = stage_index(side, l, n); if (st >= 0) order_mark(side, st); } }
 // whose rows a side's slot tag-in comes from: online FFA = the owner of the side's stage row (members 0 / 1 are the slots, sorted first in their column); -1 = any row (every other mode)
 int slot_owner_filter(int side, const TagEntry* l, int n) { if (!ffaown_on()) return -1; const int st = stage_index(side, l, n); return st >= 0 && l[st].owner >= 0 ? l[st].owner : -1; }
+Extra* extra_of(uint32_t a);
 int comms_next_entry(int side, const TagEntry* l, int n, int who = -2) {
     order_reset();
     if (ffout_side(side)) return -1;
@@ -3637,8 +3638,20 @@ int comms_next_entry(int side, const TagEntry* l, int n, int who = -2) {
     if (who == -2) who = slot_owner_filter(side, l, n);
     bool on[16] = {};
     uint32_t f[6]; const int nf = all_fighters(f);
+    // 21 Dec (user, 3 humans + 3 CPUs: the laptop's tag-in never came): a live fighter was credited to the FIRST fielded row of its character, so with mirror picks (laptop and RP6 both Kain
+    // on one side) the RP6's live extra marked the laptop "on the stage" and his own tag-in row waited for ever. Now a live extra counts for its own driver, the slot fighter for its stage row;
+    // only a fighter with neither (a CPU) falls back to the character match. PSPRECOMP_TAGTEAM_ONSTAGEOWNER_OLD=1: old.
+    static const bool own_old = ENV_HOT("PSPRECOMP_TAGTEAM_ONSTAGEOWNER_OLD") != nullptr;
+    const uint32_t stg = g_bs ? srd(g_bs + 56u + 4u * static_cast<uint32_t>(side)) : 0u;
     for (int k = 0; k < nf; k++) {
         if (side_of(f[k]) != static_cast<uint32_t>(side) || !alive(f[k])) continue;
+        if (!own_old) {
+            int ow = -1;
+            if (f[k] == stg) { const int st = stage_index(side, l, n); if (st >= 0 && !l[st].is_cpu) ow = l[st].owner; }
+            else if (const Extra* e = extra_of(f[k])) ow = e->driver;
+            if (ow >= 0 && ow < 16) { on[ow] = true; continue; }
+            if (f[k] == stg || extra_of(f[k])) continue;   // a CPU-driven fighter is nobody's
+        }
         const int c = actor_char(f[k]);
         for (int i = 0; i < n; i++) if (l[i].charId == c && ((g_order_used[side] >> i) & 1) && !l[i].is_cpu && l[i].owner >= 0 && l[i].owner < 16) { on[l[i].owner] = true; break; }
     }
@@ -8068,7 +8081,8 @@ int rot_seat_char(int seat) {   // the character a waiting seat brings: a player
 int rot_peek(uint32_t a, int* seat_out) {   // the waiting seat of the fallen fighter's team that comes in (its character), 0 = none
     if (!ok(a, 0x12D0)) return 0;
     static uint32_t logged = 0; const bool lg = g_log && logged != a; if (lg) logged = a;
-    if (!rotate_on()) { if (lg && ownteams_on() && comms_battle() && ffa_now()) std::fprintf(stderr, "[ROTATE] off for %08X: custom %d, model %d players, stage %d\n", a, team_model().custom, team_model().n, ffa_now()); return 0; }
+    static std::set<uint32_t> off_said; static uint32_t off_gen = ~0u; if (off_gen != g_battle_gen) { off_gen = g_battle_gen; off_said.clear(); }   // (21 Dec: once per fighter and battle; two callers alternating logged it every frame, 25k lines a match)
+    if (!rotate_on()) { if (lg && off_said.insert(a).second && ownteams_on() && comms_battle() && ffa_now()) std::fprintf(stderr, "[ROTATE] off for %08X: custom %d, model %d players, stage %d\n", a, team_model().custom, team_model().n, ffa_now()); return 0; }
     rot_touch(); const TeamModel& m = team_model(); const int t = fighter_team(a);
     { int best = -1, bk = 0, bc = 0; for (int s = 0; s < m.n; s++) if (m.team[s] == t && rot_waiting(s)) { const auto b = g_rot_back.find(s); const int k = b != g_rot_back.end() ? b->second : 0;   // (the seats that never played first, then the line's end in order)
           if (best >= 0 && k >= bk) continue; const int c = rot_seat_char(s); if (c) { best = s; bk = k; bc = c; } }

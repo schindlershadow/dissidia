@@ -2909,6 +2909,9 @@ void ffao_set_job(const FfaoRow& r, bool tag, int job) {   // the job of ONE fig
     if (dissidia_tagteam_ffaroster_on()) dissidia_tagteam_set_my_job(tag ? r.job : (job & 15), tag ? (job & 15) : r.job_tag);   // FFAROSTER: the layout writes byte 2 from the beacon's jobs every frame
     std::fprintf(stderr, "[ONLINEMS] free-for-all: JOB of the %s: %s\n", tag ? "tag-in" : "main", kFfaoJob[job & 15]);
 }
+// 21 Dec (user: "the lobby would not allow me to add 2 cpus, it was only 1 or 3" / "5 seats should be fine in FFA"): a Free-for-all of five fighters was skipped (ADD CPU TEAM
+// added two CPUs to reach six). Now only the Teams mode skips five. PSPRECOMP_TAGTEAM_FFA5_OLD=1: old (five skipped in the Free-for-all too).
+bool five_skipped() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_FFA5_OLD") != nullptr; return o || dissidia_tagteam_lobby_teamplay(); }
 void ffao_set_cpus(uint8_t L[10], int humans, int c) {   // the host's CPU team count: the lobby's team count and CPU fill (the battle fills the free places with CPU teams)
     c = std::clamp(c, 0, std::min(12, ffa_seats_max() - humans)); L[2] = c > 0;   /* (16 Dec, SEATS16: at most 12 CPU rows: their teams / plans hold 12) */ L[1] = static_cast<uint8_t>(c > 0 ? humans + c : 4); L[0] = 3; dissidia_tagteam_lobby_set(L);
 }
@@ -3141,7 +3144,7 @@ int ce_apply(const uint8_t* mac, int op, int k, int q, int ch, int job) {
         const int t = mac ? mt : std::clamp(k, 0, 3);
         if (n >= ffa_seats_max() || c >= 12) return CE_ROOM;
         if (bud.hard[t] + 1 > bud.m) return CE_FULL;
-        if (h + c + 1 == 5) return CE_FIVE;   // (as the host's ADD CPU TEAM: five seats are not offered)
+        if (h + c + 1 == 5 && five_skipped()) return CE_FIVE;   // (as the host's ADD CPU TEAM: five seats are not offered)
         ce_clear(E, c); ffao_set_cpus(L, h, c + 1); ce_row_team(c, t);
         std::fprintf(stderr, "[CPUEDIT] CPU row %d added on TEAM %c (%s)\n", c, kTeamLetter[std::clamp(t, 0, 5)], mac ? "a member asked" : "the host"); return CE_OK;
     }
@@ -3175,7 +3178,7 @@ int ce_apply(const uint8_t* mac, int op, int k, int q, int ch, int job) {
         ce_store(E, k, r); for (int s = q; s < 4; s++) { E.ch[k][s] = E.ch[k][s + 1]; E.job[k][s] = E.job[k][s + 1]; } E.ch[k][4] = 0; E.job[k][4] = 0; E.cap[k] = static_cast<uint8_t>(cnt - 1);
         std::fprintf(stderr, "[CPUEDIT] CPU row %d: fighter %d removed, %d left (%s)\n", k, q, cnt - 1, mac ? "a member asked" : "the host"); return CE_OK;
     }
-    const bool five = teams12_on() && h + c - 1 == 5; if (five && mac) return CE_FIVE;
+    const bool five = teams12_on() && h + c - 1 == 5 && five_skipped(); if (five && mac) return CE_FIVE;
     int tms[12]; for (int j = 0; j < c && j < 12; j++) tms[j] = ffao_row_team(rows, n, h + j);
     for (int j = k; j + 1 < c && j + 1 < 12; j++) { const uint8_t cp = E.cap[j + 1]; ce_store(E, j, rows[h + j + 1]); E.cap[j] = cp; ce_row_team(j, tms[j + 1]); }   // (the later rows move up and keep their fighters, jobs and teams)
     ce_clear(E, c - 1); int nc = c - 1; if (five && nc > 0) { ce_clear(E, nc - 1); nc--; }   // (the host: five seats are not offered, the last CPU goes too)
@@ -3866,9 +3869,9 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
         if (cpu && (pressed & BTN_SQUARE) && ce_can_edit(rows, n, host, id) && !g_ce_noconfirm) { g_ccf = CeConfirm{true, id - humans, id}; pressed &= ~BTN_SQUARE; std::fprintf(stderr, "[CPUEDIT] remove CPU row %d? (confirm)\n", id - humans); }   // (16 Dec: the CPU row under the cursor, after a confirm)
         else if (cpu && (pressed & BTN_SQUARE) && host && ce_can_edit(rows, n, host, id)) { ce_do(CE_DEL, id - humans, 0, 0, -1, rows, n, host); pressed &= ~BTN_SQUARE; }   // (the test verb remove_cpu: no confirm)
         g_ce_noconfirm = false;
-        if (cpu && host && (pressed & BTN_SQUARE)) { const int mx = teams12_on() ? ffa_seats_max() : 4; const int c = std::max(0, std::min(mx, std::clamp<int>(L[1], 2, mx)) - humans); ffao_set_cpus(L, humans, teams12_on() && humans + c - 1 == 5 ? c - 2 : c - 1); }   // (16 Dec: with more than four seats the count came from four; five seats are not offered)
+        if (cpu && host && (pressed & BTN_SQUARE)) { const int mx = teams12_on() ? ffa_seats_max() : 4; const int c = std::max(0, std::min(mx, std::clamp<int>(L[1], 2, mx)) - humans); ffao_set_cpus(L, humans, teams12_on() && humans + c - 1 == 5 && five_skipped() ? c - 2 : c - 1); }   // (16 Dec: with more than four seats the count came from four; five seats are not offered)
         if (pressed & BTN_CROSS) {
-            if (id == 100) { const int mx = ffa_seats_max(); const int c = L[2] ? std::max(0, std::min(mx, std::clamp<int>(L[1], 2, mx)) - humans) : 0; const int add = humans + c + 1 == 5 ? 2 : 1;
+            if (id == 100) { const int mx = ffa_seats_max(); const int c = L[2] ? std::max(0, std::min(mx, std::clamp<int>(L[1], 2, mx)) - humans) : 0; const int add = humans + c + 1 == 5 && five_skipped() ? 2 : 1;
                 // 16 Dec (user: "More players than the limit ...: this cannot happen"): with the team budget a new CPU row goes to the team with the most room (the floor rule below
                 // raises FIGHTERS if every team is full). PSPRECOMP_TAGTEAM_PARTYPANEL_OLD=1: the lobby's default team.
                 int room[4] = {}; bool inuse[4] = {}; const bool steer = partypanel_on() && tplay && !dissidia_tagteam_lobby_preset();

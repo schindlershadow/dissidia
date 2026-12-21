@@ -15,7 +15,7 @@ import shlex
 import subprocess
 import time
 
-BASE = 'dissidia/reg_remote'   # relative to the remote's home
+BASE = os.environ.get('TT_REMOTE_BASE', 'dissidia/reg_remote')   # relative to the remote's home (21 Dec: TT_REMOTE_BASE gives one session its own folder: the runtime copied in is per folder)
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
 PROBE = r'''
 cores=$(nproc); load=$(cut -d' ' -f1 /proc/loadavg)
@@ -122,7 +122,7 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
 
     def kill(self):
         """Stop everything of this run on the remote (games, python, relay): the run id is in every command line / log path."""
-        pat = 'reg_remote/out/%s' % self.run_id
+        pat = '%s/out/%s' % (BASE.split('/')[-1], self.run_id)
         self.ssh("pkill -f '[%s]%s'; sleep 2; pkill -9 -f '[%s]%s'; true" % (pat[0], pat[1:], pat[0], pat[1:]), timeout=30)
 
     def cleanup(self):

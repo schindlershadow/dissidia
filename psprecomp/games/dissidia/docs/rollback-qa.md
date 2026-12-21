@@ -1787,3 +1787,23 @@ Next: `git bisect` 32011877 (the check was added, 11 Dec) .. HEAD with tools/bis
   So retail's column (GB_REGS mirror / own rows) only knows rows filled from 0 up: no plan can leave a gap while picks go through retail's rows. Reverted.
 - For #231: this is the reason to take picks off retail's rows altogether (roster-only picks, rows written by the host at Enter Battle in order 0..n-1).
   The concurrent-pick race itself only costs a second press today. Test recipe kept: mp_menus.py --concurrent (3 copies) + the stage_row order.
+
+### 21 Dec: a mirror pick on the same side blocked the fallen slot's own tag-in (fixed)
+
+**Report.** 3 humans + 3 CPUs, FFA with tag-ins; the laptop and the RP6 both played Kain + Terra. The laptop's Kain fell at 19 s and Terra never came in; the battle-over test
+answered "not over" for 10 minutes (`[KOSRC] ... a held-out slot fighter's tag-in is pending`), so nobody could win.
+
+**Cause.** With the CPUs, the RP6's Kain extra stood on the laptop's game side. At the KO, `next_member_char` -> `comms_next_entry` skips the rows of a player whose fighter is
+on the stage. It found the owner of each live fighter by its character: the first fielded row with that character. That was the laptop's own Kain row, so the laptop counted as "on
+the stage", its Terra row was skipped, the slot found no tag-in and went "out for good" (`[FFA] slot 0 ... is out`) with `reserve 1` still left (`comms_unused` does not skip).
+
+**Fix.** A live extra counts for its own driver (`Extra::driver`), the slot fighter for its stage row (`stage_index`). Only a fighter with neither (a CPU) falls back to the
+character match. Opt-out `PSPRECOMP_TAGTEAM_ONSTAGEOWNER_OLD=1`. Check `mp_ffa_tagin_mateside` (3 mirror copies + 3 CPUs, KO of A's slot at 9 s: a same-character fighter
+alive on that side, and the slot's own tag-in is booked on every copy; fails with the opt-out). `mp_ffa_tagin_level_ko` did not catch it: without CPUs C's extra stands on the other side.
+
+### 21 Dec: five seats in the Free-for-all
+
+User: "the lobby would not allow me to add 2 cpus, it was only 1 or 3" / "5 seats should be fine in FFA". ADD CPU TEAM skipped a five-fighter Free-for-all (it added two
+CPUs to reach six); a member's ADD CPU was refused (`CE_FIVE`). Now only the Teams mode skips five (`five_skipped()` in tagteam_menu.cpp). Opt-out `PSPRECOMP_TAGTEAM_FFA5_OLD=1`.
+Check `mp_ffa_five` (3 copies, two ADD CPU TEAM presses: 2 CPU rows, five fighters in the battle, NETSYNC 0; fails with the opt-out).
+
