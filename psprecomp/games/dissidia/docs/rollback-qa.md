@@ -1639,6 +1639,22 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
     index). `mp_ffa3_samechar` reproduces it (31+1 31+2 31+0 with the opt-outs). Open: the host roster still carries a stale 3rd pick (24+11+16 with
     FIGHTERS 2), and the start disconnect at Cross on Opponent Info (guests got no RY / RA from anyone on CH_OWNBAR, then left the group).
 
+### 21 Dec: state at handoff (build 338167a5)
+
+- Full regression (`tools/full_regression.sh --skip pipeline,tagteam --rollback-set all`): build_all, ctest, rb_hoststate, battle and ppsspp pass (after
+  4f24c264). Rollback 33/44 on the first run; reruns x3: the `no_memory_growth` failures are the old ~25-35 MB per 90 s fight (#225 class, 14 Dec builds
+  grew more), `net_30v60_100` fps is the known mixed-rate dip, `ffa_rb_100` 1/10 `mp_diverge_pass` is not looked at yet.
+- **#230 reopened:** `ffa_worst` (60 % loss) 1 of 3: a slot fighter KO'd with its tag-in pending, then a CPU extra's tag-in; battle age stops (53.47 s)
+  while the lock step runs on, KOSRC "a held-out slot fighter's tag-in is pending" forever, `[CLOCKSTALL]` silent. Repro: `rollback_suite.py run --only
+  ffa_worst --repeats 3`.
+- **#229 reopened:** 1 of 12 desktop `ffa_rb_0` runs had a state-only re-simulated list CALL a model block (0x2087xxxx) whose RET the walk saw but the GE
+  ran past, while a re-simulation was running. Lead: the resim rewrites the model block between the walk and the GE run. Contained, no stall.
+- Seed 233 (10-copy teams soak, `mp_soak3.py --seed 233`): two kinds of split remain: the host sets fighter +0x384 BREAK bit 0x800000 one frame after
+  the clients, and a tag-in rebuild frame where the hashes differ but every NETDUMPX word is equal.
+- Device play builds: desktop `~/dissidia/play_rbsolid/play.sh` (saves `~/Games/Dissidia012/ms0`, mods and texture packs linked from
+  `~/Games/Dissidia012/mods`), laptop `Games\Dissidia012_rb\run_rb.bat` (disc, saves and mods from `Dissidia012_tt`; its `mods\texpacks\d012hd` is a junction
+  to `Dissidia012\mods\textures`), Deck the SD card `Games/Dissidia012` (binary swapped, old one kept as `psprecomp_runtime.pre_rbsolid.bak`), RP6 the APK.
+
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)
 
 Any session can pick this up. Keep this section up to date after every step (what was tried, the result, the next step), commit and push at once.
