@@ -5865,6 +5865,16 @@ void bh_orphans(const char* tag) {   // debug (PSPRECOMP_BH_REPORT=<rebuild coun
     for (const Blk& b : cand) { auto it = info.find(b.addr); auto h = lr.holder.find(b.addr);
         std::fprintf(stderr, "[BHORPHAN]   %08X+%X ra %08X step %08X frame %u holder %08X\n", b.addr, b.size, it != info.end() ? it->second[2] : 0u, it != info.end() ? it->second[3] : 0u, it != info.end() ? it->second[4] : 0u, h != lr.holder.end() ? h->second : 0u); }
 }
+// 21 Dec (seed 233, ffa_rb_100: projectiles differ between the copies): an extra's own damage module / handler and its EX / assist gauge machines (afd424_hook, xgauge_step) are on its
+// leak list, and its first tag-in's rebuild freed them as "blocks of the old character" while both hooks kept using them: the next allocations landed in them, the gauge steps wrote into those
+// blocks and FUN_08AE09C4 took a member function from garbage. The fighter keeps them (they stay on its list, freed with its actor). PSPRECOMP_TAGTEAM_XCOPYFREE_OLD=1: old (freed).
+bool extra_copy_of(uint32_t A, uint32_t addr) {
+    const auto m = g_extra_mod.find(A), h = g_extra_hdl.find(A); if (!addr || m == g_extra_mod.end() || h == g_extra_hdl.end()) return false;
+    if (addr == m->second || addr == h->second) return true;
+    for (int i = 0; i < 8; i++) if (g_xg_for_mod[i] == m->second && (addr == g_xg_ex_of[i] || addr == g_xg_as_of[i])) return true;
+    return false;
+}
+bool xcopy_free_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XCOPYFREE_OLD") != nullptr; return old; }
 void park_cancel(uint32_t A, const char* why);
 // 20 Dec (user: every player Kain + Terra, the laptop's at Lv 1: its Terra tagged in with a Lv 100's HP): a tag-in's rebuild took the owner record by character only
 // (owner_record: the side's last block of that character, another player's), as only an extra's spawn named its driver (g_look_driver). The callers that hand the slot
@@ -5938,7 +5948,8 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
         const uint32_t w = rd(0x089D4958u), heap = ok(w, 0x10) ? rd(w + 8u) : 0u; std::map<uint32_t, uint32_t> live;
         if (ok(heap, 0x20)) { const uint32_t end = rd(heap + 4u); uint32_t p = heap + 20u; for (int n = 0; p != end && n < 100000; n++) { live[p] = rd(p + 8u); const uint32_t nx = rd(p); if (nx <= p) break; p = nx; } }
         int freed = 0;
-        const std::vector<Blk> prevlist = g_leak_watch.count(A) ? g_leak_watch[A] : std::vector<Blk>();   // only a character a rebuild built: the retail character's leftovers stay in use (the HUD stays bound to it, e.g. the portrait)
+        std::vector<Blk> prevlist = g_leak_watch.count(A) ? g_leak_watch[A] : std::vector<Blk>();   // only a character a rebuild built: the retail character's leftovers stay in use (the HUD stays bound to it, e.g. the portrait)
+        if (!xcopy_free_old()) prevlist.erase(std::remove_if(prevlist.begin(), prevlist.end(), [A](const Blk& b) { return extra_copy_of(A, b.addr); }), prevlist.end());
         // (j.ctrl: an extra's private controller copy, start_extra; the rebuilt fighter keeps it - freeing it here let the heap hand it out again while the
         // actor still wrote to it: the world list got corrupted and the next constructor looped, u10f)
         static const bool no_guard = ENV_HOT("PSPRECOMP_TTLOCK_NOLEFTGUARD") != nullptr; int kept_used = 0;
@@ -6049,7 +6060,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (!j.newlb && ok(j.L, 0x440)) for (uint32_t o = lb_wide ? 0u : 0x40u; o < (lb_wide ? 0x440u : 0x350u); o += 4) { const uint32_t a = j.L - 0x40u + o; if (a < SB) continue; const uint32_t ov = snap[(a - SB) / 4]; if (a >= A && a < A + 0x12D0u) continue; if (rd(a) != ov) put(a, ov); }
     if (j.newlb) j.L = new_lb;
     j.new_lb = new_lb; j.t0 = t0; j.t1 = t1; j.lastfo = lastfo;
-    { auto& lw = g_leak_watch[A]; lw.clear(); for (const Blk& b : g_owned[A]) if (b.addr != A && b.addr != j.B && b.addr != j.L) lw.push_back(b); lw.push_back({new_lb, 0u}); if (extra_of(A) && ok(j.ctrl, 0xE0)) lw.push_back({j.ctrl, 0xE0u}); }   // the slot's new blocks (and the unused new lock block, size unchecked = 0)
+    { auto& lw = g_leak_watch[A]; lw.erase(std::remove_if(lw.begin(), lw.end(), [A](const Blk& b) { return xcopy_free_old() || !extra_copy_of(A, b.addr); }), lw.end()); for (const Blk& b : g_owned[A]) if (b.addr != A && b.addr != j.B && b.addr != j.L) lw.push_back(b); lw.push_back({new_lb, 0u}); if (extra_of(A) && ok(j.ctrl, 0xE0)) lw.push_back({j.ctrl, 0xE0u}); }   // the slot's new blocks (and the unused new lock block, size unchecked = 0)
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_OWNLOG")) { std::fprintf(stderr, "[OWN] slot %08X after the rebuild owns %zu blocks:", A, g_owned[A].size()); for (auto& b : g_owned[A]) std::fprintf(stderr, " %08X+%X", b.addr, b.size); std::fprintf(stderr, "\n"); }
     objlist_check("after the constructor", A);
     if (ENV_HOT("PSPRECOMP_TAGTEAM_REBUILD_WATCH")) { const int wm = std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_REBUILD_WATCH")); const uint32_t wa = wm == 2 ? rd(0x089D4958u) + 12u : wm == 3 ? A + 0x180u : A + 904u; psp_mem_watch_set(wa); std::fprintf(stderr, "[TAGTEAM] rebuild: watching %08X\n", wa); }
@@ -6393,6 +6404,11 @@ void rebuild_frame() {
         }
         g_ctx->r[29] = static_cast<int32_t>(sp0);
         if (auto hh = g_extra_hdl.find(j.A); hh != g_extra_hdl.end() && ok(hh->second, 0x40) && ok(st, 0x40)) wr(hh->second + 28u, rdh(st + 20u));   // the handler copy's last reported BRV = the member's own (else FUN_08AE090C reports the difference every frame)
+        if (const auto xh = g_extra_hdl.find(j.A); g_log && xh != g_extra_hdl.end()) {   // (check sp_tagin_xcopies) the extra's own module / handler / gauge machines are still allocated
+            const uint32_t w = rd(0x089D4958u), heap = ok(w, 0x10) ? rd(w + 8u) : 0u; int n = 0, live = 0;
+            for (const Blk& b : std::vector<Blk>{{g_extra_mod[j.A], 0}, {xh->second, 0}}) { n++; if (ok(heap, 0x20)) for (uint32_t p = heap + 20u, e = rd(heap + 4u), k = 0; p != e && k < 100000u; k++) { if (p + 0x10u == b.addr) { live++; break; } const uint32_t nx = rd(p); if (nx <= p) break; p = nx; } }
+            std::fprintf(stderr, "[XCOPY] t=%.1fs %s %08X after its tag-in: %d of %d own damage blocks still allocated\n", dissidia_battle_age() / 60.0f, role_of(j.A), j.A, live, n);
+        }
         integrity_scan("rebuilt fighter stands"); dangle_check("rebuilt fighter stands");
         if (g_log) std::fprintf(stderr, "[TAGTEAM] t=%.1fs rebuild %08X: char %d stands (script %d, hp %d brv %08X)%s\n", dissidia_battle_age() / 60.0f, j.A, actor_char(j.A), static_cast<int16_t>(rd(j.A + 0x180u) & 0xFFFFu), j.hp, static_cast<uint32_t>(j.brv), timeout ? " [timeout]" : "");
         g_rb_watch.push_back({j.A, 300});

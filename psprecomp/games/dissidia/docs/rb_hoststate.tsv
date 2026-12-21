@@ -1594,6 +1594,7 @@ afd424_hook:afd_gen	tagteam.cpp:14765	SESSION	afd424_hook(): gen tracker clearin
 afd424_hook:done_gen	tagteam.cpp:14778	DIAG	env-gated test aid (inert in normal play), not read by normal battle logic
 afd424_hook:said	tagteam.cpp:14794	DIAG	log throttle / debug dump, never read back into game behaviour
 afd424_hook:dd	tagteam.cpp:14831	DIAG	log throttle / debug dump, never read back into game behaviour
+afd424_hook:c	tagteam.cpp:15318	DIAG	log throttle of [BADHDL], never read back into game behaviour
 afd424_hook:lastfl	tagteam.cpp:14887	DIAG	log throttle / debug dump, never read back into game behaviour
 aim_debug_force:zdone	tagteam.cpp:15040	DIAG	env-gated test aid (inert in normal play), not read by normal battle logic
 aim_fix:last	tagteam.cpp:15060	DIAG	log throttle / debug dump, never read back into game behaviour

@@ -1675,6 +1675,11 @@ Next: that split; xdev team2 / team3 on fd87a9d9 (host work_rbsolid, Deck, APK);
 - **Seed 233 (c), open:** soak `v233/new3` (desktop, 1 of 3 with all fixes) split at frame 3482 on `emitters` only (copies C and D against the rest; final words equal). Four copies
   (B, D, G, I) also called garbage pointers in FUN_08AE09C4 (extra 09DC75C0's damage handler copy with a state outside 0-5; after its tag-in rebuild). `[BADHDL]` logs the handler,
   `PSPRECOMP_TTRB_POOLLOG` now prints the emitter slots of every confirmed frame.
+- **Extras' damage blocks freed by their first tag-in (found on seed 233 (c)):** an extra's own damage module and handler and its EX / assist gauge machines are guest blocks on
+  his leak list. The rebuild of a tag-in frees that list as "blocks of the old character" (v233/new3: "4 blocks ... freed" for 09DC75C0, 20 s before the garbage calls), while
+  `afd424_hook` and `xgauge_step` go on using them: later allocations landed in them, both sides overwrote each other. He keeps them now, freed with his actor.
+  `PSPRECOMP_TAGTEAM_XCOPYFREE_OLD=1` = old, check `sp_tagin_xcopies` (PASS; the opt-out has 0 of 2 blocks left). Whether it is also the cause of the `emitters` split is not
+  proven: seed 233 and ffa_rb_100 repeats decide.
 - **ffa_rb_100 1/10** (`fullreg_03e0`, r2): a different one, only `emitters` differs, frame 8151, no diagnostics in that run. To rerun with the ring on.
 
 ## 14 Dec: v0.1.37 full regression failures, work state (HANDOFF: read this first)

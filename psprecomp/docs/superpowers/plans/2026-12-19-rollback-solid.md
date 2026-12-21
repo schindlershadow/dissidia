@@ -300,7 +300,9 @@ The user's Deck run on 23a593be logs `[VKGL] self-test passed`. Steps 1-3 now: r
 - [x] 21 Dec: #229 root cause fixed (ge_walk went past no FINISH; ge_stale).
 - [ ] 21 Dec: seed 233: (a) jobs read before the host's roster, (b) freed graphics entries held back: both fixed; 10-copy soaks on the desktop pending.
 - [x] 21 Dec: ffa_worst split at frame 1502 (fixed, ffa_worst 4/4): a fallen player's last words that arrive after he left the stage are ignored (word_unused asks "out now", not "out then"); check mp_rb_out_lastwords.
-- [ ] 21 Dec: `emitters` split: ffa_rb_100 1/10 (frame 8151) and seed 233 v233/new3 (frame 3482), with garbage calls from an extra's damage handler state ([BADHDL]).
+- [x] 21 Dec: an extra's first tag-in freed his own damage / gauge blocks while in use (memory corruption, [BADHDL]): fixed, check `sp_tagin_xcopies`.
+- [ ] 21 Dec: `emitters` split: ffa_rb_100 1/10 (frame 8151) and seed 233 v233/new3 (frame 3482), with garbage calls from an extra's damage handler state ([BADHDL]). Repeats with the tag-in fix pending.
+- [x] 21 Dec (user): the RT capture cost is tabled: issue #255 has the measurements and ideas.
 - [ ] 21 Dec: #225: texture storage churn (3 new textures a second, NVIDIA and AMD alike): reuse prototype, memory A/B running.
 
 ### Task 13: The other open items
