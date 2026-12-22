@@ -3888,38 +3888,57 @@ struct CapPool {
     std::vector<std::thread> th;
     std::mutex m; std::condition_variable cv, cv_done;
     size_t pub = 0, next = 0;   // jobs handed out (all below pub) / taken (under m)
+    int awake = 0, wake = 0;    // workers running or told to / told to and not yet up (under m)
+    bool waiting = false;       // the render thread sleeps in wait() (under m)
     bool take(size_t& i, size_t limit) { std::lock_guard<std::mutex> lk(m); if (next >= std::min(pub, limit)) return false; i = next++; return true; }
     void run(size_t i) {
         CapJob& j = cap_slot(i);
         cap_run_job(j);
-        { std::lock_guard<std::mutex> lk(m); j.fin.store(true, std::memory_order_release); }
-        cv_done.notify_all();
+        bool w;
+        { std::lock_guard<std::mutex> lk(m); j.fin.store(true, std::memory_order_release); w = waiting; }
+        if (w) cv_done.notify_all();
     }
     void start(int k) {
+        awake = k;
         for (int t = 0; t < k; t++)
             th.emplace_back([this] {
                 tl_cap_worker = true;
                 for (;;) {
                     size_t i;
-                    {
-                        std::unique_lock<std::mutex> lk(m);
-                        cv.wait(lk, [&] { return next < pub; });
-                        i = next++;
-                    }
-                    run(i);
+                    while (take(i, SIZE_MAX)) run(i);
+                    std::unique_lock<std::mutex> lk(m);
+                    if (next < pub) continue;
+                    awake--;
+                    cv.wait(lk, [&] { return wake > 0; });
+                    wake--;
                 }
             });
     }
     void publish(size_t n) {   // the jobs below n are complete: hand them out
-        { std::lock_guard<std::mutex> lk(m); if (n <= pub) return; pub = n; }
-        cv.notify_all();
+        // One worker per 8 waiting jobs: a draw's job is a few microseconds, and waking every worker for each one cost
+        // more than the jobs (Deck, six fighters: a third of the frame rate). wait() runs what is left over.
+        static const bool old = ENV_HOT("PSPRECOMP_CAPTURE_WAKE_OLD") != nullptr;
+        int add;
+        {
+            std::lock_guard<std::mutex> lk(m);
+            if (n <= pub) return;
+            pub = n;
+            add = std::max(0, std::min(int(th.size()), old ? int(th.size()) : int((pub - next) / 8)) - awake);
+            awake += add; wake += add;
+            static size_t wakes = 0, logged = 0;
+            wakes += size_t(add);
+            if (n - logged >= 100000) { std::fprintf(stderr, "[CAPMT] %zu worker wake-ups for the last %zu jobs\n", wakes, n - logged); wakes = 0; logged = n; }
+        }
+        while (add-- > 0) cv.notify_one();
     }
     void wait(size_t a, size_t b) {   // jobs [a, b) finished: the render thread runs those not yet taken, then waits for the rest
         publish(b);
         size_t i;
         while (take(i, b)) run(i);
         std::unique_lock<std::mutex> lk(m);
+        waiting = true;
         cv_done.wait(lk, [&] { for (size_t k = a; k < b; k++) if (!cap_slot(k).fin.load(std::memory_order_relaxed)) return false; return true; });
+        waiting = false;
     }
 };
 static int cap_threads() {

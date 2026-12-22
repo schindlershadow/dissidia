@@ -2910,19 +2910,25 @@ void start_spot_fix(const Extra& e, float sp[3]) {
     // is the spot chosen so far fine? (from the slot fighter it was placed by)
     float fy; const uint32_t own = e.slot_actor;
     if (walkable_from(rdf(own + 0x80u), rdf(own + 0x84u), rdf(own + 0x88u), sp[0], sp[2], &fy) && std::fabs(fy - sp[1]) <= 1.0f && (!ffa || nearest(sp[0], sp[2]) >= 4.f)) { if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: spot (%.1f,%.1f,%.1f) is walkable\n", e.actor, sp[0], sp[1], sp[2]); return; }
-    float bx = 0, by = 0, bz = 0, bs = -1e30f; bool found = false; int tried = 0, pass = 0;
+    float bx = 0, by = 0, bz = 0, bs = -1e30f; bool found = false; int tried = 0, walks = 0, pass = 0;
     static const float radii_ffa[2][6] = {{4.f, 6.f, 8.f, 10.f, 12.f, 14.f}, {2.f, 3.f, 4.f, 5.f, 6.f, 7.f}}, radii_team[2][3] = {{1.5f, 3.f, 4.5f}, {1.f, 2.f, 3.f}};   // pass 1: a small stage (platforms), relaxed floor test
     const float mx = 0.5f * (rdf(refs[0] + 0x80u) + rdf(refs[1] + 0x80u)), mz = 0.5f * (rdf(refs[0] + 0x88u) + rdf(refs[1] + 0x88u));
     for (pass = 0; pass < 2 && !found; pass++) {
         const float mind = pass == 0 ? (ffa ? 4.f : 1.5f) : (ffa ? 2.f : 1.f);
+        struct Cand { float score, x, z, rx, ry, rz; }; std::vector<Cand> cs;
         for (int c = 0; c < (ffa ? 2 : 1); c++) { const uint32_t r = ffa ? refs[c] : own; const float rx = rdf(r + 0x80u), ry = rdf(r + 0x84u), rz = rdf(r + 0x88u);
             for (int ri = 0; ri < (ffa ? 6 : 3); ri++) for (int a = 0; a < 16; a++) {
                 const float rad = ffa ? radii_ffa[pass][ri] : radii_team[pass][ri], ang = 0.392699f * static_cast<float>(a), x = rx + rad * dm::cosf_(ang), z = rz + rad * dm::sinf_(ang); tried++;
                 const float nd = nearest(x, z); if (nd < mind) continue;
-                float f; if (!walkable_from(rx, ry, rz, x, z, &f, pass == 1)) continue;
                 const float score = ffa ? std::min(nd, 12.f) - 0.05f * dm::hypotf_(x - mx, z - mz) : -dm::hypotf_(x - sp[0], z - sp[2]);
-                if (score > bs) { bs = score; bx = x; by = f; bz = z; found = true; } } } }
-    if (found) { if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: (%.1f,%.1f,%.1f) not walkable / too close -> (%.1f,%.1f,%.1f) (%s%s, %d candidates tried, nearest fighter %.1f m)\n", e.actor, sp[0], sp[1], sp[2], bx, by, bz, ffa ? "FFA ring search" : "nearest walkable", pass == 2 ? ", relaxed" : "", tried, nearest(bx, bz)); sp[0] = bx; sp[1] = by; sp[2] = bz; }
+                if (score > -1e30f) cs.push_back({score, x, z, rx, ry, rz}); } }
+        // Best score first, so the first walkable spot is the answer: a walk test is ~26 stage sweeps, and testing every spot froze the Deck for 0.2 s.
+        static const bool scan_old = ENV_HOT("PSPRECOMP_TAGTEAM_SPAWNSCAN_OLD") != nullptr;
+        if (!scan_old) std::stable_sort(cs.begin(), cs.end(), [](const Cand& a, const Cand& b) { return a.score > b.score; });
+        for (const Cand& c : cs) { float f; walks++; if (!walkable_from(c.rx, c.ry, c.rz, c.x, c.z, &f, pass == 1)) continue;
+            if (c.score > bs) { bs = c.score; bx = c.x; by = f; bz = c.z; found = true; }
+            if (!scan_old) break; } }
+    if (found) { if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: (%.1f,%.1f,%.1f) not walkable / too close -> (%.1f,%.1f,%.1f) (%s%s, %d candidates, %d walk tests, nearest fighter %.1f m)\n", e.actor, sp[0], sp[1], sp[2], bx, by, bz, ffa ? "FFA ring search" : "nearest walkable", pass == 2 ? ", relaxed" : "", tried, walks, nearest(bx, bz)); sp[0] = bx; sp[1] = by; sp[2] = bz; }
     else if (g_log) std::fprintf(stderr, "[SPAWNFIX] extra %08X: no walkable spot found, keeping (%.1f,%.1f,%.1f)\n", e.actor, sp[0], sp[1], sp[2]);
 }
 void safe_spot(uint32_t ref, float dx, float dz, float out[3], bool callin) {
