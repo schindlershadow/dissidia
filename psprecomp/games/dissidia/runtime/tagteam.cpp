@@ -15029,8 +15029,11 @@ constexpr uint32_t kSoundHeapHiSize = 0x237000u + 0xA00000u;
 // PSPRECOMP_SOUNDHEAP_LOW=1 (or NOHIRAM=1) keeps it in region 1.
 bool soundheap_hi() { static const bool on = !ENV_HOT("PSPRECOMP_TAGTEAM_NOHIRAM") && !ENV_HOT("PSPRECOMP_SOUNDHEAP_LOW"); return on; }
 bool g_soundheap_done = false;
+FuncPtr g_orig_soundheap = nullptr;
 void soundheap_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
+    const uint32_t w = rd(0x088A0C1Cu);   // the retail call, or Emendatus' heap size (its heap is smaller than ours); another mod's version runs as it is
+    if (w != 0x0E220813u && w != 0x3C06005Bu && g_orig_soundheap) { g_orig_soundheap(rdram, ctx); return; }
     uint32_t size = kSoundHeapSize, base = 0;
     g_soundheap_done = true;
     if (soundheap_hi() && (base = psp_kmem_bump_alloc_hi(kSoundHeapHiSize, "SOUND_HEAP"))) size = kSoundHeapHiSize;
@@ -20158,7 +20161,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_lockind_on; }, +[](bool on) { g_lockind_on = on; psp_settings_save_value("tagteam_lockind", on ? "1" : "0"); }, false, true, "Tag Team"});
     psp_settings_add_debug_toggle({"Hide Tag Team UI", "Tag team: hide the side panels\nOn: our small status panels at the screen edges are not drawn (the overhead styles show the same). Off: they are drawn next to any overhead style. This session only.",
                                    +[]() { return g_hide_ui; }, +[](bool on) { g_hide_ui = on; }, false, false, "Tag Team"});
-    if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) psp_dispatch_register(0x088A0C10u, soundheap_hook);
+    if (!ENV_HOT("PSPRECOMP_SOUNDHEAP_RETAIL")) { g_orig_soundheap = psp_dispatch_probe_lookup(0x088A0C10u); psp_dispatch_register(0x088A0C10u, soundheap_hook); }
     std::fprintf(stderr, "[TAGTEAM] installed (%s)\n", g_enabled ? "on" : "off, Settings > Debug > Tag Team (2v2)");
 }
 

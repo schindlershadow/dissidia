@@ -135,7 +135,6 @@ ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --fo
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
-    'mp_emendatus_2v2': 'docs/xdelta-mods.md Open issues',
 }
 
 

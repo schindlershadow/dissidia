@@ -2493,3 +2493,6 @@ g_finwin_won	tagteam.cpp:11714	SAVED	ttser::all
 g_orig_resbook	tagteam.cpp:11943	CONST	trampoline to the original function, set at hook install
 g_xas_none	tagteam.cpp:5039	SAVED	ttser::all
 g_cpu_assist	tagteam.cpp:5067	SAVED	ttser::all
+g_emd	hooks_models.cpp:92	SESSION	Set when Emendatus' pool request comes (the model pool is made), never in battle frames.
+g_emd_req	hooks_models.cpp:93	SESSION	True only inside emd_pool_hook's own call (the model pool request), never in battle frames.
+g_orig_soundheap	tagteam.cpp:15032	CONST	Original function pointer, set at install.
