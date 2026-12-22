@@ -64,11 +64,8 @@
 void gl_stats_frame();   // psp_gl_stats.cpp
 
 // ---- Generic FBO pool (issue #59 — honor fb_addr / double buffer) ----
-// One GL FBO per distinct guest VRAM framebuffer address. The GE binds the
-// FBO for the current FRAMEBUFPTR; present blits the FBO matching the
-// displayed (sceDisplaySetFrameBuf) address. Keying on the guest's own
-// addresses keeps this generic: a single-buffered title keys everything to
-// one slot and degenerates to the old single-surface behavior.
+// One GL FBO per distinct guest VRAM framebuffer address. The GE binds the FBO for the current FRAMEBUFPTR; present
+// blits the FBO matching the displayed (sceDisplaySetFrameBuf) address.
 static constexpr int GE_MAX_TARGETS = 8;  // Dissidia story scenes cycle through 5+ keys; 4 thrashed (evicted RTT contents)
 
 struct GeTarget {
@@ -85,7 +82,7 @@ struct GeTarget {
 };
 
 // Render scale (PSPRECOMP_RENDER_SCALE, 1..16 or auto; default 2): targets are 480*g_rs x 272*g_rs.
-static float g_rs = 1;   // 1, 1.5, 2, 3 ... (fractional steps allowed, 10 Dec)
+static float g_rs = 1;   // 1, 1.5, 2, 3 ...
 // Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
 static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
 // HDR Scene (psp_post.h): the scene targets are fp16 while it is live, so additive effects keep values above 1.0.
@@ -94,17 +91,12 @@ static bool g_scene_fp16 = false, g_scene_inited = false;
 static GLint scene_ifmt() { return g_scene_fp16 ? GL_RGBA16F : GL_RGBA8; }
 static GLenum scene_type() { return g_scene_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE; }
 static GeTarget g_targets[GE_MAX_TARGETS];
-// Only the buffers that reach the screen are rendered at the render scale. Every other target the game draws into
-// (the chain of smaller buffers it blurs for glow / bloom) stays at the PSP's own resolution, as in PPSSPP: games
-// assume 480x272 and run a fixed number of blur steps, which at 4x are too few for a smooth blur and leave a hard,
-// ghosted copy around bright objects and characters. Only the first copy from the big picture into the first small
-// buffer aliases; the later steps blur normally. PSPRECOMP_RENDER_SCALE_ALL=1 scales every target again.
-// Widescreen (PSPRECOMP_WIDESCREEN=1, settings menu): the displayed buffers are wider than 480 PSP pixels when the window is
-// wider than 16:9. The 3D scene fills the extra width (the horizontal field of view grows, the vertical stays), the
-// HUD and every other 2D draw stay centred at their original size, and a full-screen background or fade is
-// stretched over the whole width (see ge_set_wide in psp_ge_vertex.h).
-// -1 = not read yet: the env var is read on first use, because the saved settings.ini is applied to the environment
-// only after static initialisation.
+// Only the buffers that reach the screen are rendered at the render scale; other targets (the glow / bloom blur chain)
+// stay at PSP resolution, or the game's fixed blur steps leave a ghosted copy at high scales.
+// PSPRECOMP_RENDER_SCALE_ALL=1 scales every target.
+//
+// Widescreen (PSPRECOMP_WIDESCREEN=1): displayed buffers are wider, the 3D view widens and 2D stays centred
+// (ge_set_wide). -1 = env var not read yet.
 static std::atomic<int> g_wide_state{-1};
 static bool wide_on() {
     int v = g_wide_state.load();
@@ -112,12 +104,9 @@ static bool wide_on() {
     return v != 0;
 }
 static int g_wide_px = 480;      // width of the displayed buffers, PSP pixels (even, 480..960)
-// Tall windows (a folding phone's inner screen, see psp_touch_tall_layout): the displayed buffers are taller than 272 so the
-// picture fills the window. The PSP's 480x272 picture keeps the TOP 272 rows of the buffer (the HUD, the menus and every 2D draw
-// stay there, above the touch controls); a 3D draw over the whole screen is given a projection that keeps that band exactly as
-// before and goes on below it (more of the scene under the band); clears cover the whole buffer; a 2D draw that covers the whole
-// screen with no texture (a fade, a flash) is stretched over the whole height. PSPRECOMP_TALL_FILL=0 turns it off (the picture
-// then stays 480x272 at the top of the window).
+// Tall windows (psp_touch_tall_layout): displayed buffers are taller than 272. The PSP picture keeps the top 272 rows
+// (HUD and 2D stay there), full-screen 3D draws continue below, and clears and untextured full-screen draws cover the
+// whole height. PSPRECOMP_TALL_FILL=0 turns it off.
 static int g_tall_px = 272;      // height of the displayed buffers, PSP pixels (even, 272..960)
 // Where the PSP's band sits in a tall buffer this frame, PSP pixels from its top: 0 (menus, the default), or centred (moved up to clear
 // the touch controls' bottom row if need be) while the game reports a battle view (ge_draw_note_scene_view, by the game module).
@@ -185,9 +174,8 @@ void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n) {
     g_hud_fixed_n = std::clamp(n, 0, 8);
     for (int i = 0; i < g_hud_fixed_n; i++) g_hud_fixed[i] = addrs[i] & 0xFFFFFFu;
 }
-// The same textures by content (ge_draw_set_hud_fixed_tex_hash): the battle HUD archive is not at one address in every run (the lock-on ring was at
-// 0xC33070 when the table above was made, and is at 0x81D0F0 now, in 1v1 and in the tag team alike), so the ring stopped following. FNV-1a of the
-// first 256 bytes of the texture's memory.
+// The same textures by content (ge_draw_set_hud_fixed_tex_hash), since the battle HUD archive is not at one address in
+// every run: FNV-1a of the first 256 bytes of the texture's memory.
 static uint64_t g_hud_fixed_hash[8];
 static int g_hud_fixed_hash_n = 0;
 static const uint8_t* g_hud_fixed_ram = nullptr;
@@ -222,8 +210,9 @@ static bool fx_light_skip_draw(const GeState& st, int prim_type, int count) {
         if (g_fxl_skip[i][0] == st.vertex_type && g_fxl_skip[i][1] == (uint32_t)prim_type && g_fxl_skip[i][2] == (uint32_t)count) return true;
     return false;
 }
-// Field of view changed on the game's side (psp_ge_draw.h): the 2D marks that follow a fighter (lock-on ring, target pointer) were placed by
-// the game with its own FOV. Their centre is moved about the screen centre by the ratio of the focal lengths; their size is kept.
+// Field of view changed on the game's side (psp_ge_draw.h): 2D marks that follow a fighter (lock-on ring, target
+// pointer) were placed with the game's own FOV. Their centre is moved about the screen centre by the ratio of the focal
+// lengths; size is kept.
 static std::atomic<float> g_hud_follow_k{1.0f};
 void ge_draw_set_hud_follow_scale(float k) { g_hud_follow_k.store(k > 0.1f && k < 10.f ? k : 1.0f); }
 bool ge_draw_hud_follow_scale(const GeState& st, float* k) {
@@ -248,20 +237,15 @@ static float cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static uint64_t g_target_clock = 0; // monotonic LRU counter
 
-// Normalize any guest framebuffer address to its eDRAM 2 MB offset key.
-// Strips the cached/uncached/eDRAM base via the canonical 0x07FFFFFF PSP
-// mask, then takes the 16-byte-aligned eDRAM offset (PPSSPP model). Used by
-// both ge_draw_select_target (FRAMEBUFPTR) and ge_present_frame
-// (sceDisplaySetFrameBuf) so the two address spaces reconcile.
+// Normalize any guest framebuffer address to its eDRAM 2 MB offset key. Strips the cached/uncached/eDRAM base via the
+// canonical 0x07FFFFFF PSP mask, then takes the 16-byte-aligned eDRAM offset (PPSSPP model).
 static inline uint32_t ge_fb_key(uint32_t addr) {
     return psp_off(addr) & 0x001FFFF0u;
 }
 
-// Framebuffer-as-texture: if the current texture's address is a VRAM address
-// whose ge_fb_key matches a live pool target, return that target's colour
-// texture (and its pixel size). Returns 0 when the texture should come from
-// memory (not VRAM, no such target, or the target is the one being rendered
-// into -- a feedback loop, logged once).
+// Framebuffer-as-texture: if the current texture is a VRAM address matching a live pool target, return that target's
+// colour texture and pixel size. Returns 0 when the texture should come from memory (including a feedback loop on the
+// current target, logged once).
 static float cur_rs() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].rs : g_rs; }
 static int cur_w480() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].w480 : g_wide_px; }
 static int cur_h272() { return (g_current_target >= 0 && g_targets[g_current_target].fbo) ? g_targets[g_current_target].h272 : g_tall_px; }
@@ -273,12 +257,9 @@ struct ScratchEntry { int w = 0, h = 0; GLuint tex = 0, fbo = 0; };
 static ScratchEntry g_scratch[6];     // one per target size (the 1x blur chain and the wide main picture alternate every frame)
 static float g_scratch_rs = 0;
 
-// A pass that reads the framebuffer it draws into (Dissidia's glow: the picture shifted a pixel or two and blended
-// back over itself) relies on the PSP's bilinear filter averaging neighbouring PSP pixels. At a render scale above 1
-// one PSP pixel is rs x rs texels, so the same shift of a sharp picture draws a hard second copy a few pixels away
-// instead of a soft blur: a ghost around every character and bright object. The snapshot is therefore sampled through
-// its mipmaps at level log2(rs) (each tap covers the area of one PSP pixel, as on hardware).
-// PSPRECOMP_FB_PREFILTER=0 turns it off; the debug socket's `P <0|1>` flips it at run time.
+// A pass that reads the framebuffer it draws into (Dissidia's glow) relies on bilinear filtering of neighbouring PSP
+// pixels. Above render scale 1 that would leave a ghost copy, so the snapshot is sampled at mip level log2(rs).
+// PSPRECOMP_FB_PREFILTER=0 turns it off; debug socket `P <0|1>` flips it.
 static std::atomic<bool> g_fb_prefilter{[] { const char* e = ENV_HOT("PSPRECOMP_FB_PREFILTER"); return !(e && e[0] == '0'); }()};
 void ge_draw_set_fb_prefilter(bool on) { g_fb_prefilter.store(on); std::fprintf(stderr, "[DRAW] feedback prefilter %s\n", on ? "on" : "off"); }
 bool ge_draw_fb_prefilter() { return g_fb_prefilter.load(); }
@@ -306,13 +287,9 @@ bool ge_draw_prefilter(GLuint tex, float* bias) {
     return false;
 }
 
-// The GE reads a texture from the very buffer it is rendering into (in-place
-// blur / shift passes: Dissidia's bloom strips draw 0xCC000 into 0xCC000). The
-// hardware samples the pre-draw contents; GL forbids sampling an attachment
-// (undefined feedback loop), so snapshot the bound render target into a scratch
-// texture first. Pending batched draws are flushed so the snapshot is current,
-// and every feedback draw takes its own snapshot (find is called once per PRIM).
-// PSPRECOMP_GE_FEEDBACK=0 restores the old behaviour (memory path).
+// The GE can read a texture from the buffer it renders into (Dissidia's bloom strips, 0xCC000). GL forbids sampling an
+// attachment, so the bound target is snapshotted to a scratch texture first, after flushing pending draws; each
+// feedback draw takes its own. PSPRECOMP_GE_FEEDBACK=0: memory path.
 static GLuint feedback_snapshot(int* w, int* h) {
     if (!g_fb_snapshot_on.load()) return 0;
     flush_batch();
@@ -370,7 +347,7 @@ static void delete_scratch() {
 }
 
 static int g_fbtex_w480 = 480;   // width (PSP pixels) of the render target ge_draw_find_target_texture last returned
-static int g_fbtex_h272 = 272;   // ... and its height
+static int g_fbtex_h272 = 272;   // and its height
 
 unsigned int ge_draw_find_target_texture(uint32_t key, int* w, int* h) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
@@ -416,10 +393,9 @@ static bool g_present_dirty = false;
 static std::chrono::steady_clock::time_point g_last_present;
 static int g_present_stale_ms = 100;   // PSPRECOMP_PRESENT_STALE_MS
 
-// Stencil emulation mode (debug socket `ST <bits>`, env PSPRECOMP_GE_STENCIL=<bits>):
-// bit 0 = stencil test + ops on the GL stencil buffer, bit 1 = keep the colour alpha
-// channel in step with REPLACE/ZERO ("stencil to alpha"). Default 1: bit 1 breaks the
-// Story free-roam scene (terrain vanishes) and is still under investigation. 0 = off.
+// Stencil emulation mode (debug socket `ST <bits>`, env PSPRECOMP_GE_STENCIL=<bits>): bit 0 = stencil test + ops on the
+// GL stencil buffer, bit 1 = keep colour alpha in step with REPLACE/ZERO ("stencil to alpha"). Default 1: bit 1 makes
+// the terrain vanish in Story free roam. 0 = off.
 static std::atomic<int> g_stencil_mode{[] {
     const char* e = ENV_HOT("PSPRECOMP_GE_STENCIL");
     return e ? std::atoi(e) : 1;
@@ -459,8 +435,8 @@ static std::atomic<bool> g_draw_ready{false};
 // rasterised); =2: skip glDrawArrays entirely. Measures CPU-side cost only.
 static int g_no_raster = 0;
 static std::atomic<int> g_no_raster_request{-1};
-// Test harnesses (games/dissidia frame-rate parity runs): stop drawing once the fight's HUD has been seen. 0 draw, 1 rasterizer discard,
-// 2 no draw calls (the GE lists are still processed). Taken over by the render thread at the next present.
+// Test harnesses (games/dissidia frame-rate parity runs): stop drawing once the fight's HUD has been seen. 0 draw, 1
+// rasterizer discard, 2 no draw calls (the GE lists are still processed).
 void ge_draw_request_no_raster(int mode) { g_no_raster_request.store(mode); }
 static int g_no_raster_mode = 0;       // requested mode (PSPRECOMP_NO_RASTER)
 static double g_no_raster_after = 0.0; // PSPRECOMP_NO_RASTER_AFTER=<s>: enable only after s seconds
@@ -666,11 +642,9 @@ static GLuint front_fbo_id() {
     return 0;
 }
 
-/// Read the front FBO back as a native 480x272 top-down RGBA image. At render
-/// scale > 1 the n x n block of each native pixel is box-averaged (round to
-/// nearest), so `S` captures stay comparable across scales; PSPRECOMP_SHOT_FULL=1
-/// returns the full (480n x 272n) image instead (w/h report the size).
-/// Render (GL) thread only.
+/// Read the front FBO back as a native 480x272 top-down RGBA image. At render scale > 1 each native pixel's n x n block
+/// is box-averaged, so captures compare across scales; PSPRECOMP_SHOT_FULL=1 returns the full-size image (w/h report
+/// it). Render (GL) thread only.
 static float rs_of_fbo(GLuint fbo) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo || (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo)) return g_targets[i].rs;
     return g_rs;
@@ -809,10 +783,8 @@ static GLenum map_blend_factor_src(int factor) {
     case GE_SRCBLEND_DSTALPHA:       return GL_DST_ALPHA;
     case GE_SRCBLEND_INVDSTALPHA:
         return GL_ONE_MINUS_DST_ALPHA;
-    // 2*As / 1-2*As: GL has no such factor. The draw path doubles the
-    // fragment alpha in the shader (u_alpha_double) and uses the plain
-    // (1-)SRC_ALPHA factor; if that is not possible it degrades to the
-    // single factor. Doubled DST alpha is always approximated by the single.
+    // 2*As / 1-2*As: GL has no such factor. The draw path doubles the fragment alpha in the shader (u_alpha_double) and
+    // uses the plain (1-)SRC_ALPHA factor; if that is not possible it degrades to the single factor.
     case GE_SRCBLEND_DOUBLESRCALPHA:
         return GL_SRC_ALPHA;
     case GE_SRCBLEND_DOUBLEINVSRCALPHA:
@@ -851,9 +823,8 @@ static GLenum map_blend_factor_dst(int factor) {
     }
 }
 
-// GE stencil test function (GE_COMP: 0 NEVER, 1 ALWAYS, 2 EQUAL, 3 NOTEQUAL,
-// 4 LESS, 5 LEQUAL, 6 GREATER, 7 GEQUAL) and stencil op (0 KEEP, 1 ZERO,
-// 2 REPLACE, 3 INVERT, 4 INCR, 5 DECR) -> GL. Same mapping PPSSPP's GL backend uses.
+// GE stencil test function (GE_COMP: 0 NEVER, 1 ALWAYS, 2 EQUAL, 3 NOTEQUAL, 4 LESS, 5 LEQUAL, 6 GREATER, 7 GEQUAL) and
+// stencil op (0 KEEP, 1 ZERO, 2 REPLACE, 3 INVERT, 4 INCR, 5 DECR) -> GL.
 static GLenum map_stencil_func(int f) {
     static const GLenum m[8] = {GL_NEVER, GL_ALWAYS, GL_EQUAL, GL_NOTEQUAL, GL_LESS, GL_LEQUAL, GL_GREATER, GL_GEQUAL};
     return m[f & 7];
@@ -890,17 +861,9 @@ static GLenum map_blend_equation(int op) {
 
 // Map the PSP depth-compare to a GL depth func.
 //
-// NO direction flip, even for a reversed depth range (PSP ZSCALE<0 ->
-// glDepthRange near>far). glDepthRange(n, f) maps NDC z to the window depth
-// n + (f - n) * (z + 1) / 2, which for n = (zc - zs)/65535 and
-// f = (zc + zs)/65535 is exactly the PSP's zscreen = zc + zs * z (/65535).
-// The GL depth buffer therefore holds the SAME values the PSP's does, and the
-// PSP compare (e.g. GEQUAL with a negative ZSCALE, which Dissidia uses) must
-// be applied unchanged. An earlier version flipped the inequality here
-// ("GL stores depth on the flipped axis") -- that is wrong, and turned
-// Dissidia's GEQUAL into LEQUAL against a buffer cleared to the far value,
-// so no 3D fragment ever passed the depth test (every battle draw produced
-// 0 samples).
+// No direction flip, even for a reversed depth range (ZSCALE<0): glDepthRange(n, f) with n = (zc - zs)/65535 and f =
+// (zc + zs)/65535 gives exactly the PSP's zscreen, so the GL depth buffer holds the PSP's values. The PSP compare
+// (Dissidia uses GEQUAL with negative ZSCALE) applies unchanged.
 static GLenum map_depth_func(int func, bool /*reversed*/) {
     switch (func) {
     case GE_COMP_NEVER:    return GL_NEVER;
@@ -928,22 +891,15 @@ static GLenum map_prim_type(int prim_type) {
     }
 }
 
-// PSP-native render-target dimensions. Targets are allocated at
-// (480*g_rs) x (272*g_rs), g_rs = PSPRECOMP_RENDER_SCALE (1..16, default 1;
-// PPSSPP-style "render resolution"). All geometry is expressed in PSP pixels
-// (3D via the PSP viewport registers, 2D "through" vertices via the
-// 240/136 NDC mapping in ge_transform_vertices), so only the GL viewport has
-// to be multiplied by g_rs: through-mode NDC already spans the whole target,
-// and FBO-as-texture UVs are normalised so they are scale independent.
-// Window upscaling happens later at present (blit).
+// PSP-native render-target size. Targets are (480*g_rs) x (272*g_rs), g_rs = PSPRECOMP_RENDER_SCALE (1..16 or auto).
+// Geometry is in PSP pixels and FBO-as-texture UVs are normalised, so only the GL viewport is multiplied by g_rs;
+// window upscaling happens at present.
 static constexpr int PSP_FB_WIDTH = 480;
 static constexpr int PSP_FB_HEIGHT = 272;
 float ge_draw_render_scale() { return g_rs; }
 
-// Compute the PSP viewport scale/offset + depth-range -> GL viewport/depth
-// range for the live state. Generic for all games (issue #23). The math lives
-// in the pure ge_compute_viewport_depth (tests/test_ge_viewport.cpp) so it is
-// unit-testable without a GL context; callers issue the GL calls themselves.
+// Compute the PSP viewport scale/offset and depth range as GL viewport / depth range for the live state. The math is in
+// the pure ge_compute_viewport_depth (tests/test_ge_viewport.cpp); callers issue the GL calls.
 static GeViewportDepth compute_state_viewport_depth(const GeState& state) {
     return ge_compute_viewport_depth(
         state.viewport_x_scale, state.viewport_y_scale,
@@ -961,13 +917,9 @@ static bool depth_range_reversed(const GeViewportDepth& vp) {
 }
 
 // ---- PSPRECOMP_GE_AB=1: same-frame fast-vs-legacy comparison ----
-// Every render target gets a twin. Each PRIM / clear is executed twice with
-// identical GE state and guest memory: the fast path into the real target,
-// the legacy path into the twin. At each present the front target (and all
-// other live targets) are read back and compared; mismatches are logged and
-// the worst frames dumped as TGA to PSPRECOMP_AB_DIR (default /tmp). This is
-// the only way to compare the two paths on the SAME frame (menu / battle
-// animation makes separate captures differ).
+// PSPRECOMP_GE_AB=1: every render target gets a twin. Each PRIM / clear runs twice on identical GE state: fast path
+// into the target, legacy path into the twin. Each present compares them, logs mismatches and dumps the worst frames as
+// TGA to PSPRECOMP_AB_DIR (default /tmp).
 static bool g_ab = false;
 static bool g_ab_shadow = false;     // inside the legacy re-execution of a PRIM
 static int g_ab_dumped = 0;
@@ -1041,8 +993,8 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
 }
 
 // A buffer that is shown on screen (or is the first one the game draws into) is a main buffer: it is rendered at the
-// render scale from now on. One that was created at 1x before the game first displayed it is grown, keeping its
-// picture (scaled up), so no black frame shows.
+// render scale from now on. One created at 1x before the game first displayed it is grown, keeping its picture (scaled
+// up), so no black frame shows.
 static void mark_main_key(uint32_t key) {
     if (g_scale_all) return;
     bool known = false;
@@ -1148,10 +1100,9 @@ void ge_draw_mark_dirty() {
     g_present_dirty = true;
 }
 
-// Apply viewport/depth-range, program + uniforms, texture and the blend /
-// mask / depth / cull state for one draw (or batch). `gpu_xform` selects the
-// vertex-shader transform path (the caller sets the xform uniforms itself).
-// Returns whether the depth range is reversed.
+// Apply viewport / depth range, program and uniforms, texture and blend / mask / depth / cull state for one draw or
+// batch. gpu_xform selects the vertex-shader transform path (the caller sets its uniforms). Returns whether the depth
+// range is reversed.
 static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int prim_type,
                               GLuint fbo_tex, bool gpu_xform);
 static bool g_pipe_alpha_double = false;   // last apply_gl_pipeline: GE 2*As emulated by doubling alpha
@@ -1196,12 +1147,9 @@ static bool apply_gl_pipeline(uint8_t* rdram, const GeState& state, int prim_typ
 }
 static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int prim_type,
                               GLuint fbo_tex, bool gpu_xform) {
-    // Viewport / depth-range (issue #23). Transform-mode draws emit NDC via
-    // the real MVP path, so they must map through the PSP viewport
-    // scale/offset + depth range to land on screen. Through-mode (2D/sprite)
-    // already bakes the full-screen 240/136 mapping into NDC in
-    // ge_transform_vertices, so it keeps the full-buffer viewport set by
-    // ge_draw_begin_list and an identity depth range.
+    // Viewport / depth range. Transform-mode draws emit NDC from the real MVP, so they map through the PSP viewport
+    // scale/offset and depth range. Through-mode (2D) draws already bake the 240/136 mapping into NDC, so they keep the
+    // full-buffer viewport and an identity depth range.
     bool depth_reversed = false;
     if (!ge_vtype_through(state.vertex_type)) {
         const GeViewportDepth vp = compute_state_viewport_depth(state);
@@ -1251,13 +1199,9 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
     }
     }
     psp_prof::Scope ps_gs(psp_prof::S_GLSTATE);
-    // Stencil (GE STENCILTEST 0xDC / STENCILOP 0xDD; PPSSPP GPU_GLES StateMapping).
-    // The GE keeps the stencil in the framebuffer's alpha channel. The test and the
-    // ops run on a real GL stencil buffer; the colour alpha channel is kept in step
-    // the way PPSSPP's "stencil to alpha" does it: a zpass REPLACE writes the
-    // reference value into alpha, ZERO writes 0, and ops that leave alpha alone
-    // (KEEP / INVERT / INCR / DECR) mask the alpha write.
-    //   STENCILTEST: bits 0-7 func, 8-15 ref, 16-23 mask
+    // Stencil (STENCILTEST 0xDC: bits 0-7 func, 8-15 ref, 16-23 mask; STENCILOP 0xDD). The GE keeps stencil in
+    // framebuffer alpha. Test and ops use a GL stencil buffer; alpha is kept in step: zpass REPLACE writes ref, ZERO
+    // writes 0, and KEEP / INVERT / INCR / DECR mask the alpha write.
     //   STENCILOP:   bits 0-7 sfail, 8-15 zfail, 16-23 zpass
     float stencil_alpha = -1.0f;      // >= 0: fragment alpha is replaced by this
     bool stencil_alpha_keep = false;  // stencil enabled, op leaves dst alpha unchanged
@@ -1277,24 +1221,15 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
         int dst_factor = (state.blend_mode >> 4) & 0xF;
         int blend_op   = (state.blend_mode >> 8) & 0x7;
 
-        // GE FIXA / FIXB are per-channel constant factors (0xBBGGRR) that
-        // replace the source / destination factor. GL has ONE blend constant,
-        // so map the common cases to ZERO / ONE / (1-)CONSTANT_COLOR and only
-        // upload a constant when one is actually used. The constant is global
-        // GL state: it MUST be (re)set by every draw that uses it, otherwise
-        // the dst=FIXB / src=FIXA draw blends against whatever colour an
-        // earlier unrelated draw left behind (0,0,0 by default).
+        // GE FIXA / FIXB are per-channel constant factors (0xBBGGRR). GL has one global blend constant, so common cases
+        // map to ZERO / ONE / (1-)CONSTANT_COLOR. Every draw that uses the constant must set it, or it blends against
+        // an earlier draw's colour.
         GLenum gl_src = map_blend_factor_src(src_factor);
         GLenum gl_dst = map_blend_factor_dst(dst_factor);
 
-        // Doubled source-alpha factors (6: 2*As, 7: 1-2*As, on either side).
-        // clamp(2*As) with SRC_ALPHA / ONE_MINUS_SRC_ALPHA reproduces both,
-        // so double + clamp the fragment alpha in the shader. This is only
-        // valid when every source-alpha factor in this blend is doubled
-        // (the other side may use colour/dst/fixed factors); a mix of plain
-        // and doubled src-alpha factors cannot share one alpha value, so
-        // fall back to the single factors in that case. MIN/MAX ignore
-        // factors, so no doubling there.
+        // Doubled source-alpha factors (6: 2*As, 7: 1-2*As): the fragment alpha is doubled and clamped in the shader.
+        // Valid only if every source-alpha factor in the blend is doubled; a mix falls back to the single factors.
+        // MIN/MAX ignore factors, so no doubling.
         auto uses_sa = [](int f) { return f == 2 || f == 3 || f == 6 || f == 7; };
         auto is_dbl  = [](int f) { return f == 6 || f == 7; };
         if (blend_op != GE_BLENDMODE_MIN && blend_op != GE_BLENDMODE_MAX
@@ -1431,13 +1366,9 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
 // Batched fast path
 //
 // ge_draw_prim no longer issues one GL draw (plus ~40 GL calls) per PRIM.
-// Consecutive PRIMs whose complete GL-visible state is identical are appended
-// to a CPU staging buffer and submitted as ONE draw (glDrawArrays, or
-// glMultiDrawArrays for strips/fans) when the state changes or the display
-// list yields (ge_draw_flush). Non-through draws are decoded in model space
-// and skinned / lit / transformed in the vertex shader; through-mode draws,
-// rectangles and degenerate-matrix fallbacks keep the CPU transform and use a
-// passthrough vertex stage.
+// Consecutive PRIMs with identical GL-visible state are staged and submitted as one draw when state changes or the list
+// yields (ge_draw_flush). Non-through draws are transformed, skinned and lit in the vertex shader; through-mode,
+// rectangle and degenerate-matrix draws use the CPU transform.
 // ============================================================================
 
 struct Stream {
@@ -1450,19 +1381,9 @@ struct Stream {
     std::vector<uint8_t> stage;
     size_t stage_n = 0;      // vertices staged for the active batch
 };
-// Ring buffer synchronisation is by ORPHANING, not fences: vertices are
-// appended at increasing offsets (a region is never rewritten while its
-// storage is live), and when the ring wraps the whole buffer is re-specified
-// with glBufferData(NULL), which gives the driver fresh storage while any
-// in-flight draw keeps the old one. No glFenceSync / glClientWaitSync, no
-// persistent mapping (GL_ARB_buffer_storage does not exist on macOS), and it
-// is the idiom every GL 3.x driver (Mesa/radeonsi, Apple, NVIDIA) optimises.
-// PSPRECOMP_GE_RING=sub (glBufferSubData) or map (unsynchronised
-// glMapBufferRange + explicit flush; same orphan-on-wrap safety). Default:
-// map on macOS, sub elsewhere. On Apple's GL-over-Metal each glBufferSubData
-// into the ring the GPU is still reading costs ~40 us (Sky Fortress Bahamut at
-// 4x: 713 uploads = 29 ms/frame, 19.7 fps); map took that to 0.17 ms (30 fps).
-// Measured 2026-10-22 on an M2 Pro.
+// The ring is synchronised by orphaning, not fences: vertices are appended and on wrap the buffer is re-specified (on
+// GLES, where Adreno ignores orphaning, glFinish first). PSPRECOMP_GE_RING=sub, map (unsynchronised mapping) or orphan
+// (every batch). Default: map on Apple and GLES, sub elsewhere.
 
 // PSPRECOMP_GE_SYNC: 1 = glFinish after every batch, 2 = glFinish at the end
 // of every display list (FINISH), 3 = glFinish once per present, flush =
@@ -1497,10 +1418,8 @@ void ge_draw_last_eye(float eye[3], float fwd[3]) { for (int i = 0; i < 3; i++) 
 static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim);
 static std::atomic<bool> g_cc_collect{false};   // camera collision: cache the main view's stage geometry (a battle camera is running)
 static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim);
-// Ring size in vertices. 3D vertices are 68 bytes, 2D 28: 8.9 MB + 3.6 MB.
-// Sized for several frames of high-poly characters; small enough for an APU
-// (Steam Deck) where it is carved from shared system memory. A single batch
-// bigger than the ring grows it (see flush_batch).
+// Ring size in vertices (3D 68 bytes, 2D 28: 8.9 MB + 3.6 MB). Sized for several frames of high-poly characters yet
+// small enough for an APU sharing system memory. A single batch bigger than the ring grows it (see flush_batch).
 #ifdef PSP_GLES
 static constexpr size_t RING_VERTS = 1u << 19;   // see the wrap comment in flush_batch: a wrap costs a glFinish here, so wrap rarely
 #else
@@ -1547,9 +1466,9 @@ static inline float rgb_f(uint32_t c, int ch) {
     return static_cast<float>((c >> (ch * 8)) & 0xFFu) * (1.0f / 255.0f);
 }
 
-// Widescreen: the factor for the x of this draw's clip / NDC position, 480 / (target width in PSP pixels), or 1. A 3D draw
-// whose PSP viewport spans the whole screen and every through-mode draw get it (the PSP's picture lands in the middle of
-// the wide target); a 3D draw with a partial viewport (a model preview) keeps its own scale and is shifted instead.
+// Widescreen: the factor for this draw's clip / NDC x, 480 / (target width in PSP pixels), or 1. 3D draws with a
+// full-screen viewport and all through-mode draws get it; a partial-viewport 3D draw (model preview) keeps its scale
+// and is shifted instead.
 static float draw_wide_x(const GeState& st) {
     const int w = cur_w480();
     if (w <= 480) return 1.0f;
@@ -1561,9 +1480,9 @@ static float draw_wide_x(const GeState& st) {
     return (vp.x <= 0 && vp.x + vp.w >= 480) ? 480.0f / float(w) : 1.0f;
 }
 
-// Tall buffer (g_tall_px): a 3D draw whose PSP viewport covers the whole screen gets the whole buffer as its GL viewport and its clip y
-// becomes y * s + t * w, s = 272 / height, t = s - 1 + 2 * band_b / height: the PSP's picture lands on the band unchanged and the view
-// goes on above and below it. Other draws: s = 1, t = 0.
+// Tall buffer (g_tall_px): a full-screen 3D draw gets the whole buffer as viewport and clip y' = y * s + t * w, s = 272
+// / height, t = s - 1 + 2 * band_b / height, so the PSP picture stays on its band and the view continues around it.
+// Other draws: s = 1, t = 0.
 struct TallY { float s = 1.0f, t = 0.0f; };
 static TallY band_map(int h) { TallY r; if (h > 272) { r.s = 272.0f / float(h); r.t = r.s - 1.0f + 2.0f * float(band_b(h)) / float(h); } return r; }
 static TallY draw_tall_y(const GeState& st) {
@@ -1577,10 +1496,9 @@ static void tall_proj(float* p, TallY m) {   // column-major: row 1 (clip y) -> 
     for (int c = 0; c < 4; c++) p[c * 4 + 1] = p[c * 4 + 1] * m.s + m.t * p[c * 4 + 3];
 }
 
-// Tall buffer: a 2D sprite that reads a render target and spans the PSP's whole height (the glow pass adds a blurred copy of the picture
-// back in such strips) would leave the rows above and below the band without it, and they look darker. Each such sprite gets a piece
-// above and one below the band: a source that is itself a tall buffer is read on (its real rows there); any other (the 480x272 glow
-// buffer) is mirrored about the band's edge, a soft glow of the same kind. Set per draw in ge_draw_prim (through, render-target texture).
+// Tall buffer: a full-height 2D sprite reading a render target (the glow add-back) would leave the rows outside the
+// band darker, so it gets extra pieces above and below. A tall source is read on; any other is mirrored about the
+// band's edge. Set per draw in ge_draw_prim.
 static bool g_tall_fb_draw = false;
 static void tall_extend_strips(std::vector<DecodedVertex>& d, int prim_type) {
     if (!g_tall_fb_draw || prim_type != 6) return;
@@ -1804,10 +1722,9 @@ static void verify_compare(size_t n) {
 
 
 // ---- Screen-space effects layer (for the SSR in psp_screenfx.cpp) ----
-// The screen-space reflection marches against the scene depth, which blended effects (orbs, beams, auras, glass: depth tested,
-// not depth writing) never touch. Every such draw is issued a second time into a per-target layer: RGBA8 colour (the game's own
-// blend over black, so premultiplied; alpha = coverage, additive draws leave it alone) and its own depth (writes on: the nearest
-// effect fragment per pixel). The pass-1 march hit-tests it next to the scene depth. Same size as the target.
+// The screen-space reflection marches against scene depth, which blended effects never write. Each such draw is drawn
+// again into a per-target layer the size of the target: premultiplied RGBA8 colour (alpha = coverage; additive draws
+// leave it) with its own depth, hit-tested next to the scene depth.
 struct FxLayer {
     GLuint fbo = 0, color = 0, depth = 0;
     int w = 0, h = 0;
@@ -1815,19 +1732,18 @@ struct FxLayer {
     bool used = false;     // holds effects of the scene being drawn
     bool failed = false;
 };
-// Lifetime: cleared when the screen-space pass has consumed it (lazily, by the next effects draw), NOT at a new scene: the game draws
-// part of its effects (orbs, particles) after the 3D run, i.e. after the pass; those stay in the layer and are used by the next
-// frame's pass (one frame late). The pass samples a single colour + depth pair (the Vulkan layer allows few samplers per program).
+// Lifetime: cleared when the screen-space pass has consumed it (lazily, by the next effects draw), NOT at a new scene:
+// the game draws part of its effects (orbs, particles) after the 3D run, i.e. after the pass; those stay in the layer
+// and are used by the next frame's pass (one frame late).
 static FxLayer g_fxl[GE_MAX_TARGETS];
 static float g_fx_clearz[GE_MAX_TARGETS];
 static int g_fxl_draws = 0;
 static bool g_fxl_flag = false;   // the draws being queued are effects draws (set by fx_track)
 // ---- Reflectivity mask (issue #2, psp_refl_table.h) ----
-// Which pixels are reflective: the triangles of every depth-writing 3D draw whose texture has a reflectivity are captured in clip
-// space with the material byte (psp_refl_encode) and drawn into a mask by the screen-space pass in one go (psp_screenfx.cpp), which
-// keeps a mask texel only where its depth matches the scene's: whatever was drawn over a reflective floor later hides it. One pass
-// per frame however many draws reflect: re-issuing each draw into a mask framebuffer cost two render-pass breaks per draw, which
-// a tiled mobile GPU pays for in full (RP6, a tower top built of many reflective pieces).
+// Which pixels are reflective: the triangles of every depth-writing 3D draw whose texture has a reflectivity are
+// captured in clip space with the material byte (psp_refl_encode) and drawn into a mask by the screen-space pass in one
+// go (psp_screenfx.cpp), which keeps a mask texel only where its depth matches the scene's: whatever was drawn over a
+// reflective floor later hides it.
 static std::vector<float> g_rml_tris[GE_MAX_TARGETS];   // per vertex: clip x y z w, material byte
 static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, float refl);
 static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, int count);
@@ -1926,9 +1842,8 @@ static void flush_batch() {
             s.write = 0;
         } else if (s.write + n > s.cap) {
 #ifdef PSP_GLES
-            // Adreno does not honour orphaning: draws still pending when the buffer is re-specified read the NEW storage
-            // (menus drawn with other screens' vertices, 2026-11-10, Adreno 740). Wait for the GPU instead and reuse the
-            // buffer; once per ring, which is rare.
+            // Adreno does not honour orphaning: draws still pending when the buffer is re-specified read the NEW
+            // storage. Wait for the GPU instead and reuse the buffer; once per ring, which is rare.
             glFinish();
 #else
             // Ring wrapped: orphan so in-flight draws keep the old storage.
@@ -2045,8 +1960,8 @@ void ge_draw_set_perf_overlay(bool on) {
 }
 
 // ---- Resident vertex buffers for cached decodes (PSPRECOMP_GPU_VCACHE=0 turns them off) ----
-// One static VBO + the two 3D layouts per decode-cache entry (psp_ge_vertex.cpp), made on first use and dropped when the
-// cache drops its entries (its generation changes). Same attribute layout as the 3D stream (setup_stream).
+// One static VBO + the two 3D layouts per decode-cache entry (psp_ge_vertex.cpp), made on first use and dropped when
+// the cache drops its entries (its generation changes).
 struct GpuVBuf { GLuint vbo = 0, vao = 0, vao_plain = 0; };
 static std::unordered_map<uint64_t, GpuVBuf> g_vcache;
 static uint64_t g_vcache_gen = 0;
@@ -2297,12 +2212,9 @@ static inline uint8_t* stage_reserve(Stream& s, size_t n) {
     return s.stage.data() + s.stage_n * s.stride;
 }
 
-// RECTANGLES (sprites) in transform mode: ge_transform_vertices leaves positions
-// in clip space (the GPU divides by w for triangles), but the rectangle
-// expansion emits w=1 corners, so the perspective divide must happen here --
-// otherwise every 3D sprite (Dissidia's glow / flash / impact particles) lands
-// at clip coordinates, far outside the screen. Vertices behind the eye get
-// w=0 and the expansion skips their rectangle.
+// Sprites in transform mode: ge_transform_vertices leaves clip-space positions but the rectangle expansion emits w=1
+// corners, so the perspective divide must happen here. Vertices behind the eye get w=0 and the expansion skips their
+// rectangle.
 extern uint32_t g_ge_cur_pc;
 static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state, int prim_type) {
     static const bool old_rect = ENV_HOT("PSPRECOMP_GE_RECT_OLD") != nullptr;  // A/B: pre-fix behaviour
@@ -2751,13 +2663,8 @@ void ge_draw_init() {
     // Init shader
     ge_shader_init();
 
-    // Batched fast path (see fast_prim): ON by default on every platform.
-    // PSPRECOMP_GE_FAST=0 (or the older PSPRECOMP_GE_LEGACY=1) selects the
-    // legacy per-PRIM path with CPU skinning. The fast path needs only GL 3.3
-    // core (no persistent mapping, SSBOs, compute or GLSL > 330), so macOS's
-    // 4.1 core context is supported; see DEBUGGING.md "GE fast path" for the
-    // fast-vs-legacy A/B tool (PSPRECOMP_GE_AB) and GL error polling
-    // (PSPRECOMP_GL_STATS=2) to run on a new driver.
+    // Batched fast path (see fast_prim): ON by default on every platform. PSPRECOMP_GE_FAST=0 (or the older
+    // PSPRECOMP_GE_LEGACY=1) selects the legacy per-PRIM path with CPU skinning.
     {
         const char* fe = ENV_HOT("PSPRECOMP_GE_FAST");
         const bool fast_off = fe && (fe[0] == '0' || fe[0] == 'n' || fe[0] == 'N' || fe[0] == 'f' || fe[0] == 'F');
@@ -2783,15 +2690,15 @@ void ge_draw_init() {
     }
 #if !defined(PSP_GLES) && !defined(__APPLE__)
     else {
-        // Desktop OpenGL (Windows, Linux, Steam Deck): glFlush after every batch by default (#131: invisible menu, flickering
-        // textures, duplicated effects on real asynchronous drivers; the same cure the Steam Deck launcher already applied,
-        // but only run.sh did, so Windows never got it). Not with the Vulkan backend, where glFlush is a queue submit.
+        // Desktop OpenGL (Windows, Linux, Steam Deck): glFlush after every batch by default, because asynchronous
+        // drivers otherwise show invisible menus, flickering textures and duplicated effects (#131). Not on NVIDIA, and
+        // not with Vulkan, where glFlush is a queue submit.
         bool vk = false;
 #if defined(PSPRECOMP_HAVE_VKGL)
         vk = vkgl::active();
 #endif
-        // (28 Nov) Not on NVIDIA: its GL driver stalls on a flush per batch (2.5 fps in the tests instead of 30), and the #131 hazard
-        // was seen on AMD / Mesa (radeonsi, the Deck). PSPRECOMP_GE_SYNC=flush forces it there too.
+        // Not on NVIDIA: its GL driver stalls on a flush per batch (2.5 fps in the tests instead of 30), and the #131
+        // hazard was seen on AMD / Mesa (radeonsi, the Deck). PSPRECOMP_GE_SYNC=flush forces it there too.
         const char* ven = reinterpret_cast<const char*>(glGetString(GL_VENDOR));
         const bool nvidia = ven && std::strstr(ven, "NVIDIA") != nullptr;
         if (!vk && nvidia) std::fprintf(stderr, "[DRAW] GE sync off (NVIDIA OpenGL: no flush per batch; PSPRECOMP_GE_SYNC=flush to force it)\n");
@@ -2892,16 +2799,14 @@ void ge_draw_shutdown() {
 }
 
 void ge_draw_begin_list() {
-    // Bind the FBO for the list's current render-target address (FRAMEBUFPTR).
-    // Geometry and clears in this list now target the per-address FBO, so a
-    // clear to address X cannot wipe geometry on address Y (issue #59).
+    // Bind the FBO for the list's current render-target address (FRAMEBUFPTR). Geometry and clears in this list now
+    // target the per-address FBO, so a clear to address X cannot wipe geometry on address Y.
     ge_draw_select_target(ge_get_state().framebuf_ptr);
     if (int a = g_dyn_armed.exchange(0)) g_dyn_trace_n.store(a);
     if (g_dyn_trace_n.load() > 0)
         std::fprintf(stderr, "[DT] ---- BEGIN_LIST fb=0x%08X\n", ge_get_state().framebuf_ptr);
-    // Full-buffer default; the precise PSP viewport (scale/offset + depth
-    // range) is applied per-PRIM in ge_draw_prim from the live registers,
-    // which may be set after begin_list (issue #23).
+    // Full-buffer default; the precise PSP viewport (scale/offset + depth range) is applied per-PRIM in ge_draw_prim
+    // from the live registers, which may be set after begin_list.
     gl_viewport(0, 0, rs_px(cur_w480(), cur_rs()), rs_px(cur_h272(), cur_rs()));
     g_frame_counter++;
 }
@@ -2927,9 +2832,9 @@ uint32_t g_ip_seq = 0;
 bool g_ip_rec = false;
 uint32_t g_ip_tab_gen = 0;             // gameplay frame recorded in g_ip_cur
 bool g_ip_have = false;
-// Open-addressing key -> uint32 table cleared in O(1) (an epoch per slot). The interpolation tables are filled per primitive (two keys per
-// draw, ~5000 draws a frame in a busy 4-fighter battle) and emptied every gameplay frame; std::unordered_map allocated and freed a node per
-// key (~13% of the render thread in malloc/free on the Steam Deck, ~25% in node hashing / chasing: issue #159).
+// Open-addressing key -> uint32 table cleared in O(1) (an epoch per slot), for the interpolation tables: they are
+// filled per primitive and emptied every gameplay frame, where std::unordered_map costs too much in allocation and node
+// chasing.
 struct IpFlat {
     std::vector<uint64_t> k; std::vector<uint32_t> v, ep; uint32_t epoch = 1, n = 0, mask = 0;
     static uint64_t mix(uint64_t x) { x ^= x >> 31; x *= 0x7FB5D329728EA185ull; x ^= x >> 27; return x; }
@@ -3006,8 +2911,8 @@ struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0
     int scount = -1; float s_live[3] = {}, s_prev[3] = {}, s_blend[3] = {}; uint32_t s_key = 0; int s_how = 0; bool s_rec = false; };   // trace 2: the biggest unskinned 3D draw (stage): eye of its live / previous / blended view
 std::unordered_map<uint64_t, uint64_t> g_ip_vhash_prev, g_ip_vhash_cur;   // diagnostic (PSPRECOMP_INTERP_LOG): vertex bytes per draw key on gameplay frames
 uint8_t* g_ip_rdram = nullptr;
-// 2D draws that follow a fighter (lock-on ring, target pointer): the game aims them at the newest gameplay state, the 3D scene is drawn
-// blended. Per frame, every skinned draw's root on screen (PSP pixels) with the newest and with the blended matrices; a following 2D draw
+// 2D draws that follow a fighter (lock-on ring, target pointer) are aimed at the newest state while the 3D scene is
+// blended. Each frame records every skinned draw's on-screen root with newest and blended matrices; a following 2D draw
 // moves by the difference of the nearest one.
 struct IpAnchor { float live[2], drawn[2]; };
 struct IpCam { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the camera of this list: newest gameplay frame (0) and as drawn, blended (1)
@@ -3196,11 +3101,9 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
-    // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a scroll: the same change as on the two
-    // gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking another cell) and is shown as it jumps, as on the PSP. Blending such steps
-    // slid the texture through the in-between frames: the EX core's ring (offsets -0.11 / -0.44 / +0.23 / +0.94 per 30 Hz frame, a 3-cell cycle) seemed to
-    // spin several times faster above 30 fps (19 Dec). A fast scroll such as the stage particles' -0.2 a frame still blends. Steps over half the texture
-    // (wraps) were never blended. PSPRECOMP_INTERP_UVSTEP_OLD=1: steps up to half the texture blended (the old way).
+    // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a
+    // scroll: the same change as on the two gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking
+    // another cell) and is shown as it jumps, as on the PSP. Steps over half the texture (wraps) were never blended.
     static const bool uvstep_old = ENV_HOT("PSPRECOMP_INTERP_UVSTEP_OLD") != nullptr;
     bool uv_held_step[2] = {};
     for (int i = 0; i < 4; i++) {
@@ -3208,8 +3111,8 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         if (d > 0.5f) { uv[i] = cur.uv[i]; continue; }   // a scrolling offset that wrapped (or a scale that jumped): no blend
         if (i >= 2 && !uvstep_old && d > 1.0f / 16.0f && !(pv.steady[i - 2] >= 1 && ip_same_step(cur.uv[i] - pv.uv[i], pv.duv[i - 2]))) { uv[i] = cur.uv[i]; uv_held_step[i - 2] = true; }
     }
-    {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up to 1/2) were drawn: scrolls blended,
-        // steps blended (only with PSPRECOMP_INTERP_UVSTEP_OLD) and steps held
+    {   // PSPRECOMP_INTERP_UVLOG=1 (test aid): every 5 s, how the texture offset changes over 1/16 of the texture (up
+        // to 1/2) were drawn: scrolls blended, steps blended and steps held
         static const bool uvlog = ENV_HOT("PSPRECOMP_INTERP_UVLOG") != nullptr;
         if (uvlog) { static uint64_t n_scroll = 0, n_step_blend = 0, n_step_held = 0; static auto t0 = std::chrono::steady_clock::now();
             for (int i = 0; i < 2; i++) { const float dd = cur.uv[2 + i] - pv.uv[2 + i], d = std::fabs(dd); if (d <= 1.0f / 16.0f || d > 0.5f) continue;
@@ -3243,12 +3146,9 @@ static bool ip_world_screen(const float* X, const float* v, const float* p, floa
     return true;
 }
 
-// Vertex decoder (through mode, PSP pixels): the offset that moves this 2D draw from where the game put it (centre cx, cy) to the blend of
-// where it was on the last two gameplay frames. false = leave it.
-// The mark's target (the lock-on ring) is known to the game module as a world position per gameplay frame (ge_draw_set_follow_world): the offset is that
-// point projected with the blended camera and blended position minus projected with the newest camera and position, the game's own placement. That
-// follows the actor, not an animated bone: the nearest root bone of any skinned draw (the old way, still the fallback when no target is given or with
-// PSPRECOMP_HUD_FOLLOW_NEAREST=1) belonged to the wrong fighter or swayed with the animation, so the ring ran ahead and snapped back (RP6, 26 Nov).
+// Through mode (PSP pixels): the offset that moves this 2D draw at (cx, cy) to the blend of the last two gameplay
+// frames; false = leave it. With a target (ge_draw_set_follow_world) it projects that world position; the nearest
+// skinned root is the fallback (PSPRECOMP_HUD_FOLLOW_NEAREST=1).
 bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
     if (!g_ip2d_on || g_ip_anchor_seq != g_ip_seq || g_ip_anchors.empty()) return false;
     static const bool s_old = ENV_HOT("PSPRECOMP_HUD_FOLLOW_NEAREST") != nullptr;
@@ -3312,13 +3212,13 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
 
 // ---- Screen-space effects (psp_screenfx.cpp) ----
 // A displayed buffer's 3D scene is complete when the first through-mode (2D) draw follows a run of 3D draws: the game
-// then copies the picture into its glow chain and draws the HUD. The effects run right there, on the scene alone.
+// then copies the picture into its glow chain and draws the HUD.
 static int g_fx_n[GE_MAX_TARGETS];
 static bool g_fx_done[GE_MAX_TARGETS];
 // The projection / view pair the scene was drawn with: the one most depth-writing draws used (a Boyer-Moore majority
-// vote), not the last draw's, which can belong to a character or an effect with a matrix of its own. The light direction
-// and "up" come from the view matrix, so a per-object one made shadows follow the player.
-// PSPRECOMP_RT_CPU_LOG=1: render-thread time of the ray-traced scene's CPU side per scene (capture decode, persistence, merge, upload + build).
+// vote), not the last draw's, which can belong to a character or an effect with a matrix of its own. The light
+// direction and "up" come from this view matrix. PSPRECOMP_RT_CPU_LOG=1: render-thread time of the ray-traced scene's
+// CPU side per scene.
 struct RtCpu { double cap = 0, note = 0, merge = 0, build = 0, dec = 0, cat_ms[4] = {0, 0, 0, 0}; int scenes = 0; long draws = 0, cat_n[4] = {0, 0, 0, 0}, cat_tris[4] = {0, 0, 0, 0}; };   // cat: 0 reused, 1 stage captured, 2 skinned, 3 other
 static RtCpu g_rt_cpu;
 static const bool g_rt_cpu_log = ENV_HOT("PSPRECOMP_RT_CPU_LOG") != nullptr;
@@ -3332,14 +3232,14 @@ static FxVote g_fx_vote[GE_MAX_TARGETS];
 static std::vector<float> g_rt_tris[GE_MAX_TARGETS];
 static std::vector<uint32_t> g_rt_cols[GE_MAX_TARGETS];   // one RGBA8 per captured triangle
 
-// The game skips draws it culls (objects outside the camera), so a shadow caster just off screen would drop out of the ray-traced
-// scene and its shadow would pop away as the camera moves. Keep settled geometry (the same draw, byte for byte, in 3 frames in a
-// row) while it is outside the view frustum; it is dropped as soon as it is inside the view and no longer drawn (destroyed).
+// The game culls off-screen objects, which would make their shadows pop away. Settled geometry (the same draw, byte for
+// byte, in 3 frames in a row) is kept while outside the view frustum and dropped once inside the view and no longer
+// drawn (destroyed).
 struct RtPersist { std::vector<float> tris; std::vector<uint32_t> cols; uint32_t last_frame = 0; int streak = 0; bool settled = false; float bmin[3], bmax[3]; };
 static std::unordered_map<uint64_t, RtPersist> g_rt_persist[GE_MAX_TARGETS];
 static uint32_t g_rt_frame[GE_MAX_TARGETS];
-// Some draws (the broken-block debris) use their own view matrix. Their world matrix then is not a world position: the game's position is
-// view_draw * world. Re-express such triangles in the world of the frame's main view: p' = inv(view_main) * view_draw * p.
+// Some draws (broken-block debris) use their own view matrix, so their world matrix is not a world position. Such
+// triangles are re-expressed in the main view's world: p' = inv(view_main) * view_draw * p.
 static float g_rt_main_view[GE_MAX_TARGETS][12];   // the last completed scene's main view (for effects drawn after it)
 static bool g_rt_main_view_ok[GE_MAX_TARGETS];
 // The main view's 3x3 is inverted for real, not transposed: under 30 Hz logic the frames between two gameplay frames are drawn with
@@ -3362,11 +3262,9 @@ static void rt_fix_view(std::vector<float>& tr, size_t t0, const float* vd, cons
         tr[i] = i00 * px + i01 * py + i02 * pz; tr[i + 1] = i10 * px + i11 * py + i12 * pz; tr[i + 2] = i20 * px + i21 * py + i22 * pz;
     }
 }
-// Only baked stage geometry / props (vertex type 0x11a) persist: skinned models and debris move, repeat poses and would leave ghosts.
-// An entry becomes settled after 8 frames in a row and stays settled however often the game hides and shows it (walls toggle with the camera).
-// The draw's identity is its source (addresses, vertex type, primitive, count, the first 64 vertex bytes), its world matrix and, when
-// rt_fix_view re-expresses it, its own view matrix. Hashing every transformed float instead cost 0.5 ms of render-thread time per scene on
-// the RP6. Stage geometry (0x11a) does not rewrite its vertices in place, so this is the same test.
+// Only baked stage geometry / props (vertex type 0x11a, never rewritten in place) persist; moving models would leave
+// ghosts. An entry settles after 8 frames in a row and stays settled. A draw is identified by its source (addresses,
+// vertex type, primitive, count, first 64 vertex bytes) and world / view matrices.
 static inline uint64_t rt_mix(uint64_t h, uint64_t w) { h ^= w; h *= 0x9E3779B97F4A7C15ull; return h ^ (h >> 31); }
 static uint64_t rt_persist_key(const GeState& st, uint8_t* rdram, int prim_type, int count, bool fixed) {
     uint64_t h = rt_mix(0xCBF29CE484222325ull, ((uint64_t)st.vertex_addr << 32) | st.index_addr);
@@ -3378,9 +3276,8 @@ static uint64_t rt_persist_key(const GeState& st, uint8_t* rdram, int prim_type,
     if (va + 64 <= PSP_MEM_SIZE) for (int k = 0; k < 64; k += 8) { uint64_t w; std::memcpy(&w, rdram + va + k, 8); h = rt_mix(h, w); }
     return h;
 }
-// Static part of the ray-traced scene: every settled entry, kept in its own acceleration structure that the Vulkan layer only rebuilds
-// when this list changes (an entry settles or is dropped). Rebuilding all of the stage every frame cost 1.7 ms of GPU time per frame on the
-// RP6. PSPRECOMP_RT_NO_STATIC=1: everything goes into the per-frame list as before.
+// Static part of the ray-traced scene: every settled entry, in its own acceleration structure that the Vulkan layer
+// rebuilds only when this list changes. PSPRECOMP_RT_NO_STATIC=1: everything goes into the per-frame list.
 static std::vector<float> g_rt_st_tris[GE_MAX_TARGETS];
 static std::vector<uint32_t> g_rt_st_cols[GE_MAX_TARGETS];
 static bool g_rt_st_dirty[GE_MAX_TARGETS];
@@ -3498,10 +3395,11 @@ static const bool g_rt_nofix = ENV_HOT("PSPRECOMP_RT_NO_VIEWFIX") != nullptr;   
 // same skinned decode of the same draw (the second one was ~half of a fighter draw's capture cost). g_draw_seq changes with every ge_draw_prim_one; the
 // vertex source, format, count and bone matrices are compared as well, so a changed state never hits.
 static uint64_t g_draw_seq = 0;
-// A draw's capture decode: the vertices and, for an indexed draw, one index per vertex the draw names (into v). The captures transform
-// each vertex once and walk the triangles by index: an NT fighter's parts are indexed triangle lists naming each vertex ~6 times, and
-// gathering the decoded vertices per index (and transforming each copy) was about half of the render thread with two NT fighters
-// (desktop, 18 Dec). PSPRECOMP_CAPTURE_UNIQ_OLD=1: gathered per index as before (the same numbers, more work).
+// A draw's capture decode: the vertices and, for an indexed draw, one index per vertex the draw names (into v). Each
+// vertex is transformed once and triangles walk the indices.@1642 Capture LOD: a skinned draw that is small on screen
+// (cached model radius over origin clip w) keeps its skinned decode for a few frames. This frame's matrices still
+// apply, so only its pose in shadows / reflections lags. PSPRECOMP_CAPTURE_LOD=0 turns it off;
+// PSPRECOMP_CAPTURE_LOD_LOG=1 logs.
 struct CapDec {
     std::vector<DecodedVertex> v;
     std::vector<uint32_t> ix;
@@ -3512,11 +3410,10 @@ struct CapDec {
 };
 static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_type, int count, CapDec& out);
 static const CapDec& decode_pos_color_full(const GeState& st, uint8_t* rdram, int prim_type, int count);
-// Capture LOD (4-player matches): a skinned draw that is small on screen keeps its skinned decode for a few frames. The captures
-// (contact-shadow fighter mask, RT scene) still apply this frame's world / view / projection, so the fighter stays where it is
-// drawn; only its pose in the shadow / reflection lags 2-4 frames, which a fighter a few dozen pixels tall does not show. The
-// size is the cached decode's model-space radius over the clip w of the draw's origin (fraction of the screen height).
-// PSPRECOMP_CAPTURE_LOD=0 turns it off; PSPRECOMP_CAPTURE_LOD_LOG=1 logs the sizes and refresh periods.
+// Capture LOD (4-player matches): a skinned draw that is small on screen keeps its skinned decode for a few frames. The
+// captures (contact-shadow fighter mask, RT scene) still apply this frame's world / view / projection, so the fighter
+// stays where it is drawn; only its pose in the shadow / reflection lags 2-4 frames, which a fighter a few dozen pixels
+// tall does not show.
 static bool capture_lod_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_CAPTURE_LOD"); return !(e && e[0] == '0'); }(); return on; }
 static void cap_join_all();
 // The capture LOD entry of this draw (a skinned draw, capture LOD on): its decode, and whether it must be decoded now (refresh; the radius
@@ -3594,10 +3491,8 @@ static const CapDec& decode_pos_color_full(const GeState& st, uint8_t* rdram, in
 static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_type, int count, CapDec& out) {
     {
         RtCpuT rt_cpu_dec_(&g_rt_cpu.dec);
-        // An indexed draw names most vertices several times (a triangle list: ~3x; mod models are indexed triangle lists, retail ones
-        // mostly strips). Decoding per index skinned each vertex that many times: a 66k-vertex NT fighter cost the RP6 ~9 ms a frame
-        // in the contact-shadow and RT-reflection captures. So the range the indices use is decoded once (and kept with the indices,
-        // CapDec). PSPRECOMP_CAPTURE_GATHER_OLD=1: per index, as before.
+        // An indexed draw names most vertices several times, so decoding per index skins each many times. The range the
+        // indices use is decoded once and kept with the indices (CapDec).
         static const bool gather_old = ENV_HOT("PSPRECOMP_CAPTURE_GATHER_OLD") != nullptr;
         static const bool uniq_old = ENV_HOT("PSPRECOMP_CAPTURE_UNIQ_OLD") != nullptr;
         const int it = ge_vtype_idx(st.vertex_type);
@@ -3693,8 +3588,8 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     // What a reflection shows where it hits one of these triangles (cheap hit shade, docs/VULKAN_PORT.md): the average of the
     // texture bound for the draw times the vertex colour (or the lit material), one RGBA8 per triangle.
     const uint32_t tex = st.texture_enable ? ge_texture_bound_avg_color() : 0xFFFFFFFFu;
-    // A texture that is mostly transparent is a cut-out / glow / haze card: the game draws it alpha-tested or blended, and as an opaque
-    // reflector it showed up as a bright flat quad behind far ruins. Leave such draws out of the scene.
+    // A mostly transparent texture is a cut-out / glow / haze card; as an opaque reflector it shows as a bright flat
+    // quad. Such draws are left out of the scene.
     if (!fx && st.texture_enable && (tex >> 24) < 200 && (st.tex_func_rgba || st.alpha_test_enable)) { g_rt_why = "transparent-texture"; return; }
     if (!fx && cap_defer_ok(st)) { cap_defer(st, rdram, prim_type, count, target, true, tex, fix_vm); return; }   // a fighter: by a capture worker (CapPool)
     const CapDec& dv = decode_pos_color(st, rdram, prim_type, count);
@@ -3764,12 +3659,12 @@ static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx,
         for (int k = 0; k < 3; k++) o |= uint32_t(std::min(255.f, std::max(0.f, col[k] * t3[k] * 255.f + 0.5f))) << (8 * k);
         cols.push_back(o);
     };
-    // Effects: big blended triangles are background sheets (cloud / sky domes, flash planes, the intro's planes), not effects; reflected
-    // they covered half the floor. Spell and beam triangles are small or long and thin, so the test is the area (world units squared,
-    // PSPRECOMP_RT_FX_MAX_AREA, default 30; a 100-unit beam ribbon 0.5 wide is 25).
+    // Effects: big blended triangles are background sheets (sky domes, flash planes), not effects, and would cover half
+    // the floor in reflections. Spell and beam triangles are small or thin, so the test is area (world units squared,
+    // PSPRECOMP_RT_FX_MAX_AREA, default 30).
     static const float fx_max_area = [] { const char* e = ENV_HOT("PSPRECOMP_RT_FX_MAX_AREA"); return e ? (float)std::atof(e) : 30.f; }();
-    // Strips joined with repeated vertices (the game's own and the mod models': ~half of an NT fighter's strip triangles) give
-    // zero-area triangles: nothing to hit or shadow, so they are not emitted. PSPRECOMP_RT_KEEP_DEGENERATE=1: emitted as before.
+    // Strips joined with repeated vertices give zero-area triangles with nothing to hit or shadow, so they are not
+    // emitted. PSPRECOMP_RT_KEEP_DEGENERATE=1 emits them.
     static const bool keep_degen = ENV_HOT("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;
     auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](uint32_t ia, uint32_t ib, uint32_t ic) {
@@ -3799,8 +3694,8 @@ static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx,
             o[2] = m[2] * v.pos[0] + m[5] * v.pos[1] + m[8] * v.pos[2] + m[11]; }, nullptr);
 }
 
-// The triangles of a reflective draw, in clip space (what the GPU computes: proj x view x world, widescreen x scale), with its
-// material byte, for the reflectivity mask (g_rml_tris). Skinned draws are not stage surfaces and are left out.
+// The triangles of a reflective draw, in clip space (what the GPU computes: proj x view x world, widescreen x scale),
+// with its material byte, for the reflectivity mask (g_rml_tris).
 static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, float refl) {
     if (g_current_target < 0 || count < 3 || prim_type < GE_PRIM_TRIANGLES || prim_type > GE_PRIM_TRIANGLE_FAN) return;
     std::vector<float>& out = g_rml_tris[g_current_target];
@@ -3833,16 +3728,13 @@ static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int co
     }
 }
 
-// Fighters do not shadow themselves: their low-poly models (and the solid cards of hair, fur and fringes) left grey blotches all
-// over the body, both with ray-traced and with screen-space shadows. The skinned draws' triangles (skinning included) go into the
-// mask list with material byte 1 (psp_refl_encode never gives 1: a reflective byte is >= 32), so the mask marks the pixels where a
-// fighter is visible; the shadow pass then ignores the fighters' own geometry for those pixels (psp_screenfx.cpp u_fmask).
-// PSPRECOMP_SELF_SHADOW=1 keeps the old self-shadowing.
+// Fighters do not shadow themselves (their low-poly models left grey blotches). Skinned triangles go into the mask list
+// with material byte 1 (reflective bytes are >= 32), and the shadow pass ignores fighter geometry for those pixels
+// (psp_screenfx.cpp u_fmask). PSPRECOMP_SELF_SHADOW=1 enables self-shadowing.
 static bool self_shadow_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_SELF_SHADOW"); return e && e[0] == '1'; }(); return on; }
-// Metal on fighters (Settings > Mods "HD Models: Metal Reflections", psp_fx_material_map): a skinned draw whose texture has a material
-// map gets, per triangle, a reflective material byte where the map says metal, so its metal parts reflect (screen-space or ray-traced)
-// like a stage surface. The byte keeps the fighter mark: reflective (>= 32) with both the metal and the water bit, a pair no stage
-// material uses (psp_screenfx.cpp fighter_at / mask_material). PSPRECOMP_FIGHTER_REFL: reflectivity of fully metal parts (0.45).
+// Fighter metal (psp_fx_material_map): a skinned draw whose texture has a material map gets a reflective byte per metal
+// triangle. It keeps the fighter mark: reflective (>= 32) with both the metal and water bits, a pair no stage material
+// uses. PSPRECOMP_FIGHTER_REFL: reflectivity of full metal (0.45).
 static bool fighter_metal_wanted() { return (psp_fx_ssr() > 0 || psp_rt_refl_active()) && psp_refl_table_active(); }
 // One material byte per triangle of the draw (in the order fighter_capture walks them, degenerate ones included), from the material
 // map at the triangle's UV centroid. UVs do not change with the pose, so it is worked out once per vertex source and kept.
@@ -3953,13 +3845,11 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
             o[0] = c[0] * wx; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; }, tm);
 }
 
-// Fighter captures on worker threads (18 Dec): a skinned draw's RT-scene and fighter-mask captures (the CPU skinning and the triangle
-// lists) were about half of the render thread with two NT fighters (~400k vertices a frame). Such a draw now becomes a job (its GE state)
-// that the workers run while the render thread goes on with the list; at the scene's end (and before the lists are cleared or the
-// capture LOD entries are cleaned) the jobs' triangles are appended to the scene lists in draw order (the same order every frame, so
-// the RT tree is still refitted; splicing them in at the inline places copied the whole lists). PSPRECOMP_CAPTURE_MT_OLD=1: inline as
-// before. PSPRECOMP_CAPTURE_THREADS=N: workers (default: cores - 2, at most 6; 0 = inline). PSPRECOMP_CAPTURE_MT_VERIFY=1 (test aid):
-// each job is also captured inline at the draw and the two compared ([CAPMT] lines).
+// Fighter captures on worker threads: a skinned draw's RT-scene and fighter-mask captures become jobs, and their
+// triangles are appended to the scene lists in draw order at scene end.
+//
+// PSPRECOMP_CAPTURE_THREADS=N: workers (default cores - 2, at most 6; 0 = inline). PSPRECOMP_CAPTURE_MT_VERIFY=1
+// (test): also capture inline and compare ([CAPMT] lines).
 struct CapJob {
     std::atomic<size_t> idx{SIZE_MAX}; std::atomic<bool> fin{false};   // its job index; finished
     size_t after = SIZE_MAX;   // the job that used the same capture LOD entry before (it must finish first)
@@ -3970,11 +3860,9 @@ struct CapJob {
     bool fm = false; float wx = 1.f; bool has_tm = false; std::vector<uint8_t> tm; std::vector<float> rml_out;
     std::vector<float> ref_rt, ref_rml; std::vector<uint32_t> ref_col;   // MT_VERIFY: the inline capture of the same draw
 };
-// Jobs start on the workers as they are queued (the render thread goes on with the list), not at the join: a job is handed out once the
-// next draw starts its own (both captures of one draw fill one job). A ring of slots with ever-growing job indices: the workers read
-// slots while new ones are filled in. PSPRECOMP_CAPTURE_LAG=1 (test): a scene gets the fighter triangles of the scene before (its jobs
-// had a whole frame to finish), so the render thread never waits for them; fighters' RT reflections / shadows and the fighter mask
-// are then one frame behind.
+// Jobs start on the workers as they are queued, handed out once the next draw starts its own (both captures of a draw
+// fill one job). Slots form a ring with ever-growing job indices. PSPRECOMP_CAPTURE_LAG=1 (test): a scene uses the
+// previous scene's fighter triangles, one frame behind, so nothing waits.
 constexpr size_t kCapRing = 1024;   // ~2-3 scenes of fighter jobs (each slot keeps its vectors: a bigger ring is that much more memory)
 static std::unique_ptr<CapJob> g_cap_jobs[kCapRing];
 static size_t g_cap_head = 0;                    // the next job index
@@ -4149,9 +4037,9 @@ static void cap_quiesce(bool cleanup) {   // a frame change in the capture LOD c
     if (cleanup && g_cap_head > g_cap_lag0) cap_pool()->wait(g_cap_lag0, g_cap_head);   // no job may still use an entry
 }
 
-// Effect lights (issue #4): glowing (additive) effect draws light the scene. Each such draw is summarised as a blob (world bbox,
-// area-weighted colour x coverage); at the end of the scene nearby blobs are merged and the brightest become point lights whose colour is
-// the effect's and whose reach / brightness follow its size (psp_screenfx.cpp adds them next to the stage lights). PSPRECOMP_FX_LIGHTS=0 turns them off.
+// Effect lights: additive effect draws are summarised as blobs (world bbox, area-weighted colour x coverage); at scene
+// end nearby blobs merge and the brightest become point lights sized by the effect (psp_screenfx.cpp).
+// PSPRECOMP_FX_LIGHTS=0 turns them off.
 struct FxBlob { float lo[3], hi[3], rgb[3], area; };
 static std::vector<FxBlob> g_fx_blobs[GE_MAX_TARGETS];
 static int g_fx_n_steady[GE_MAX_TARGETS], g_fx_n_nonadd[GE_MAX_TARGETS], g_fx_n_static[GE_MAX_TARGETS];   // this scene: draws left out (the effect-light log)
@@ -4170,8 +4058,7 @@ float psp_fx_light_scale(int which) {
     return v;
 }
 void psp_fx_light_set_scale(int which, float v) { g_fx_scale[which ? 1 : 0].store(std::max(0.f, v)); }
-// A game module can lower the number of effect lights for a while (Dissidia tag team: a member's entrance makes a burst of glowing draws that became up
-// to 8 ray-traced lights and stalled Medium / High RT shadows, 18 Nov). 8 = no limit.
+// A game module can lower the number of effect lights for a while. 8 = no limit.
 static std::atomic<int> g_fx_light_limit{8};
 void psp_fx_lights_limit(int n) { g_fx_light_limit.store(n < 0 ? 0 : (n > 8 ? 8 : n)); }
 void psp_fx_lights_set(bool on) { g_fx_lights.store(on ? 1 : 0); std::fprintf(stderr, "[FXLIGHT] effect lights %s\n", on ? "on" : "off"); }
@@ -4238,16 +4125,16 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
         d.score = score;
         for (int a = 0; a < 3; ++a) { d.l[a] = 0.5f * (c.lo[a] + c.hi[a]); d.l[3 + a] = rgb[a] / mx; }
         d.l[6] = std::min(14.f, std::max(3.f, 3.f + 2.5f * size)) * k_rad;                       // reach grows with the effect's size
-        // brightness: additive glows look far brighter than their average texel (mostly soft falloff), so the average only scales a base
-        // score = peak brightness x sqrt(glowing area). Measured (Kain, Ultimecia): idle 0.9, jump / land 0.3-2, dodges 0.1-3.9, small hits 3-5,
-        // big attacks 10-26. Nothing below 1, then even up to full (1.2) at 16: dodges and landings stay faint, only big attacks light the scene.
+        // brightness: additive glows look far brighter than their average texel (mostly soft falloff), so the average
+        // only scales a base score = peak brightness x sqrt(glowing area). Nothing below 1, then even up to full (1.2)
+        // at 16: dodges and landings stay faint, only big attacks light the scene.
         d.l[7] = 1.2f * std::min(1.f, std::max(0.f, (score - 1.f) / 15.f)) * k_int;
         if (d.l[7] < 0.02f) { ++n_dim; continue; }
         d.l[8] = std::min(ext, 2.f);                                                             // the caster (a hand / weapon inside the glow) does not block it
         cand.push_back(d);
     }
-    // A glow that stays in one place for seconds is part of the stage (a torch, a crystal, the EX core's own halo), not an attack: those are
-    // left to the hand-placed stage lights. Tracks: where a glow was, since when, last seen.
+    // A glow that stays in one place for seconds is part of the stage (torch, crystal, the EX core's halo), not an
+    // attack, and is left to the hand-placed stage lights. Tracks: where a glow was, since when, last seen.
     {
         struct Track { float p[3]; double first, last; };
         static std::vector<Track> tracks[GE_MAX_TARGETS];
@@ -4311,9 +4198,9 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
     g_fx_n_steady[cur] = g_fx_n_nonadd[cur] = g_fx_n_static[cur] = 0;
     return n;
 }
-// Glowing stage pieces (issue #4: Crystal World's and Empyreal Paradox's breakable crystals). The light editor marks a texture (+ vertex
-// format) of a stage as glowing (psp_screenfx.cpp, G key, `glow` lines in stage_lights.txt); every drawn piece with it gets a light per
-// connected part of its mesh (one per crystal), so a crystal that breaks and is no longer drawn stops lighting. Up to 12 per scene.
+// Glowing stage pieces (breakable crystals): textures marked `glow` in stage_lights.txt (light editor,
+// psp_screenfx.cpp, G key) get a light per connected part of each drawn mesh, so a broken crystal stops lighting. Up to
+// 12 per scene.
 static std::vector<std::array<float, 9>> g_glow_lights[GE_MAX_TARGETS];
 static float pt_tri_dist2(const float* p, const float* a, const float* b, const float* c) {   // squared distance, point to triangle (Ericson)
     const float ab[3] = {b[0]-a[0], b[1]-a[1], b[2]-a[2]}, ac[3] = {c[0]-a[0], c[1]-a[1], c[2]-a[2]}, ap[3] = {p[0]-a[0], p[1]-a[1], p[2]-a[2]};
@@ -4407,9 +4294,8 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
     const int cur = g_current_target;
     if (st.clear_mode) {
         if (!g_cap_lag) cap_join_all();   // (pending fighter captures belong to the lists cleared below; lag mode: they go to the next scene)
-        // The effects lists are not cleared here: the game draws most of its spell / beam effects after the 3D run (after the reflection pass
-        // used the lists), so they are kept and traced by the next frame's pass, which clears them after use. Clearing them here left the
-        // ray-traced reflection without Watera, Thundaga, ... (PSPRECOMP_RT_REFL_DEBUG=1 never showed an effect hit).
+        // The effects lists are not cleared here: most spell / beam effects are drawn after the 3D run and its
+        // reflection pass, so they are kept and traced by the next frame's pass, which clears them after use.
         if (st.clear_flags == 0 || (st.clear_flags & 4)) { g_fx_n[cur] = 0; g_fx_done[cur] = false; g_fx_vote[cur].n = 0; g_rt_tris[cur].clear(); g_rt_cols[cur].clear(); g_rml_tris[cur].clear(); g_rml_fighters[cur] = false; }
         { static const int every = ENV_HOT("PSPRECOMP_RT_DUMP_EVERY") ? std::atoi(ENV_HOT("PSPRECOMP_RT_DUMP_EVERY")) : 0; static int fr = 0;
           if (every > 0 && g_rtdump.load() == 0 && (st.clear_flags == 0 || (st.clear_flags & 4)) && ++fr % every == 0) g_rtdump.store(1); }   // automated runs: one dump every N frames
@@ -4466,9 +4352,9 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             const bool refl_fx = psp_rt_refl_active() && psp_rt_refl_quality() >= 2 && psp_rt_refl_fx_enabled();
             const bool light_fx = psp_rt_active() && fx_lights_on() && fx_additive(st) && st.vertex_type != 0x11au;   // 0x11a: the stage's own glow layers (stage lights cover those)
             const size_t c0 = g_rt_fx_cols[cur].size();
-            // Effects drawn with their own view matrix (some with an identity view: the world matrix then holds view-space positions) are
-            // re-expressed in the main view's world, as the opaque draws are. Most effects come after the 3D run, when this scene's vote is
-            // already reset: the last completed scene's main view is used then.
+            // Effects drawn with their own view matrix are re-expressed in the main view's world, like opaque draws.
+            // Most come after the 3D run, when this scene's vote is already reset, so the last completed scene's main
+            // view is used then.
             const size_t t0 = g_rt_fx_tris[cur].size();
             rt_capture(st, rdram, prim_type, count, cur, true);
             const float* mv = g_fx_vote[cur].n > 0 ? g_fx_vote[cur].view : g_rt_main_view_ok[cur] ? g_rt_main_view[cur] : nullptr;
@@ -4641,8 +4527,8 @@ static void ge_draw_prim_one(
             }
         }
         g_ge_skin_prim_seq++;
-        // PSPRECOMP_SKIN_DUMP=<frame>: every skinned draw of that GE frame, full state (model LOD tooling: matching draws to GMO
-        // meshes and working out how the game applies a model's position scale and bone offsets). One [SKDUMP] line per draw.
+        // PSPRECOMP_SKIN_DUMP=<frame>: every skinned draw of that GE frame, full state (model LOD tooling: matching
+        // draws to GMO meshes and working out how the game applies a model's position scale and bone offsets).
         static const int sk_frame = ENV_HOT("PSPRECOMP_SKIN_DUMP") ? std::atoi(ENV_HOT("PSPRECOMP_SKIN_DUMP")) : -1;
         if (sk_frame >= 0 && g_frame_counter == uint32_t(sk_frame) && ge_vtype_weight(s0.vertex_type) != 0 && !ge_vtype_through(s0.vertex_type)) {
             const int wc = ((s0.vertex_type >> GE_VTYPE_WEIGHTCOUNT_SHIFT) & GE_VTYPE_WEIGHTCOUNT_MASK) + 1;
@@ -4672,13 +4558,9 @@ static void ge_draw_prim_one(
     // counters here are NEVER rate-limited (they are scalar increments, no
     // I/O per call); the dump happens once in ge_prim_detail_atexit_summary.
     //
-    // Tertiary finding from Plan 01 (DIAGNOSTIC §"Raw Log Excerpt"): the
-    // GE pipeline processes 243 PRIM commands but only 57 [DRAW_PRIM] log
-    // lines reach stderr (all clear=1). The pre-existing [DRAW_PRIM] log
-    // rate-limit (first 50 + every 25th + first 5 non-clear) hides the
-    // breakdown. This block counts EVERY call by (prim_type, clear) bucket.
-    // (Counter definitions moved to file scope -- g_prim_* above -- so the
-    // debug socket's I command can snapshot them via ge_draw_get_stats.)
+    // Count EVERY PRIM by (prim_type, clear) bucket, because the [DRAW_PRIM] log is rate-limited (first 50, every 25th,
+    // first 5 non-clear). The counters are at file scope (g_prim_*) so the debug socket's I command can snapshot them
+    // (ge_draw_get_stats).
     static bool prim_detail_atexit_installed = false;
     if (!prim_detail_atexit_installed) {
         static void (*const summary)() = []() {
@@ -4707,12 +4589,10 @@ static void ge_draw_prim_one(
         prim_detail_atexit_installed = true;
     }
 
-    // Self-test for the verification harness (scripts/verify_geometry.sh):
-    // PSPRECOMP_GEOM_SELFTEST=1 synthesizes ONE real type-4 (TRIANGLE_STRIP,
-    // non-clear, non-sprite) draw through the exact counter + sentinel path, so
-    // the GRAPHICS detection can be proven end-to-end without the real asset bug
-    // fixed. Proves the detector is not a constant-false oracle. No GL side
-    // effects; runs once.
+    // Self-test for the verification harness (scripts/verify_geometry.sh): PSPRECOMP_GEOM_SELFTEST=1 synthesizes ONE
+    // real type-4 (TRIANGLE_STRIP, non-clear, non-sprite) draw through the exact counter + sentinel path, so the
+    // GRAPHICS detection can be proven end-to-end without the real asset bug fixed. Proves the detector is not a
+    // constant-false oracle.
     static bool selftest_done = false;
     static const bool selftest_wanted = ENV_HOT("PSPRECOMP_GEOM_SELFTEST") != nullptr;   // read once: getenv per draw cost ~17% of the render thread on Android
     if (!selftest_done && selftest_wanted) {
@@ -4744,12 +4624,9 @@ static void ge_draw_prim_one(
             g_prim_type_count[t_idx]++;
         }
 
-        // [GE_GEOM_VERDICT] live verification sentinels — the definitive answer
-        // to "are graphics being set up?". These print DURING the run and are
-        // flushed immediately, so they survive ANY exit path (SIGTERM, SIGKILL,
-        // or a hung shutdown) — unlike the atexit [GE_PRIM_DETAIL_SUMMARY],
-        // which only fires on a clean return from main(). Pure diagnostic
-        // output: changes no game behavior.
+        // [GE_GEOM_VERDICT] live verification sentinels — the definitive answer to "are graphics being set up?". These
+        // print DURING the run and are flushed immediately, so they survive ANY exit path (SIGTERM, SIGKILL, or a hung
+        // shutdown) — unlike the atexit [GE_PRIM_DETAIL_SUMMARY], which only fires on a clean return from main().
         //
         // Success-bar half (b) == ONE real draw with type!=6 (non-sprite) AND
         // clear==0 (non-clear) AND normal>0. The line below appears in the log
@@ -4764,11 +4641,8 @@ static void ge_draw_prim_one(
             std::fflush(stderr);
         }
 
-        // Periodic heartbeat: a killed or hung run still leaves a current tally
-        // in the log (every 256 PRIMs observed). real_nonsprite>0 == graphics.
-        // Off by default since 2026-10-22 (PSPRECOMP_DRAW_LOG=1): with fflush this and the [DRAW_PRIM] lines below
-        // were ~4,000 unbuffered stderr writes/s in battle (piped through run.sh's tee to the terminal), which
-        // stalled the GE thread on busy frames.
+        // Periodic heartbeat: a killed or hung run still leaves a current tally in the log (every 256 PRIMs observed).
+        // real_nonsprite>0 == graphics.
         static const bool draw_log = [] { const char* v = ENV_HOT("PSPRECOMP_DRAW_LOG"); return v && *v && *v != '0'; }();
         if (draw_log && g_prim_total_observed % 256 == 0) {
             int real_ns = 0, sprite_nc = 0, clears = 0;
@@ -4965,10 +4839,8 @@ static void ge_draw_prim_one(
             clear_bits = GL_COLOR_BUFFER_BIT
                          | GL_DEPTH_BUFFER_BIT;
 
-        // Clear depth: the PSP writes the clear rectangle's Z into the depth
-        // buffer. GL's window depth uses the same 0..65535 encoding as the
-        // PSP (see map_depth_func), so clear to that Z directly. (Falls back
-        // to the active range's far value if the clear verts are unavailable.)
+        // Clear depth: the PSP writes the clear rectangle's Z into the depth buffer. GL's window depth uses the same
+        // 0..65535 encoding as the PSP (see map_depth_func), so clear to that Z directly.
         if (clear_bits & GL_DEPTH_BUFFER_BIT) {
             double cz;
             if (!clear_verts.empty()) {
@@ -5428,15 +5300,12 @@ static void present_service_screenshot(GLuint fbo) {
 struct PresentRect { int x0, y0, x1, y1; GLenum filter; bool bars; };
 
 // ---- Window presentation: aspect fit / integer scale / stretch ------------
-// PSPRECOMP_STRETCH=1 fills the window; PSPRECOMP_FILTER=nearest|linear|integer.
-// PSPRECOMP_INTEGER_SCALE=1 (generic "retro" presentation): the picture is the
-// largest whole multiple k of 480x272 that fits the drawable (k=2 -> 960x544
-// centred with black borders on a 1280x800 Steam Deck panel), and the blit is
-// nearest-neighbour whenever the render target is a whole multiple of the
-// output (or vice versa), bilinear otherwise. PSPRECOMP_FILTER=integer gives the
-// same layout but always nearest. Default: 480:272 aspect-fit with black bars;
-// nearest when the fit is an exact integer multiple, bilinear otherwise. Computed on the *drawable* size
-// (SDL_GL_GetDrawableSize: 2x the window size on Retina) and cached per size.
+// PSPRECOMP_STRETCH=1 fills the window; PSPRECOMP_FILTER=nearest|linear|integer. PSPRECOMP_INTEGER_SCALE=1: the largest
+// whole multiple of 480x272 that fits (nearest for whole-multiple blits, else bilinear); FILTER=integer is the same
+// layout, always nearest.
+//
+// Default: 480:272 aspect-fit with black bars, nearest at an exact integer multiple. Computed on the drawable size and
+// cached.
 static bool env_on(const char* name) {
     const char* v = std::getenv(name);
     return v && v[0] && v[0] != '0';
@@ -5565,15 +5434,11 @@ static void present_service_record() {
     g_rec_left.fetch_sub(1);
 }
 
-// Utility-dialog overlay (sceUtilitySavedata list): the HLE renders the
-// dialog into an RGBA canvas at an integer multiple (1..4) of 480x272 chosen
-// from the output size (psp_sddialog::set_output_scale, updated each present)
-// and publishes it; while one is active it is blitted opaquely over the game
-// frame, filtered linearly when it is not a 1:1 blit. GL texture/pixel-store
-// state is saved and restored so the GE's own state tracking is not disturbed.
-// The overlay texture drawn with its own alpha over the window (the settings screen's opening circle): a textured quad over the
-// picture rectangle instead of the opaque blit.
-// (The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.)
+// Utility-dialog overlay (sceUtilitySavedata): the HLE canvas (integer multiple 1..4 of 480x272) is blitted opaquely
+// over the frame, with GL state saved and restored. The alpha-blended overlay (settings screen's opening circle) is a
+// textured quad instead.
+//
+// The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
 static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
@@ -5699,14 +5564,14 @@ static int g_gl_w = 0, g_gl_h = 0;
 static bool g_gl_dirty = false;
 static bool g_gl_full = true;                 // the whole image must go to the texture (new size, new life); else only g_gl_dr
 static int g_gl_dr[4] = {0, 0, -1, -1};      // dirty rectangle (inclusive x0, y0, x1, y1): what differs from the texture's content
-static const bool g_gl_old_upload = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // 26 Nov: upload the whole image every time, as before
+static const bool g_gl_old_upload = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // upload the whole image every time, as before
 static std::chrono::steady_clock::time_point g_gl_time;
 static int g_gl_next_ttl = 150, g_gl_ttl = 150;   // ms the layer stays without a new publish (ge_draw_set_game_layer_ttl: for the next publish only)
 void ge_draw_set_game_layer_ttl(int ms) { std::lock_guard<std::mutex> lk(g_gl_mu); g_gl_next_ttl = std::clamp(ms, 50, 2000); }
 static std::vector<GeLayerCopy> g_gl_copies;
-// 9 Dec (tag team HUD flicker on desktop): the copies and the image of one frame used to be two separate locked calls; with the HUD drawn on its own
-// thread a present could land between them and show the new copies over the old image (or the reverse). ge_draw_set_game_layer_copies now only
-// stages the copies; the next image call (every caller sets the copies right before it) swaps both in under one lock.
+// The copies and the image of one frame are swapped in under one lock: ge_draw_set_game_layer_copies only stages the
+// copies, and the next image call (every caller sets copies right before it) swaps both. With separate locks a present
+// could land between them and show mismatched copies and image.
 static std::vector<GeLayerCopy> g_gl_copies_staged;
 static bool g_gl_copies_have_staged = false;
 static uint64_t g_gl_serial = 0;
@@ -5724,7 +5589,7 @@ static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* ro
     std::lock_guard<std::mutex> lk(g_gl_mu);
     if (g_gl_copies_have_staged) { g_gl_copies.swap(g_gl_copies_staged); g_gl_copies_staged.clear(); g_gl_copies_have_staged = false; }
     if (g_ls_mode) { g_ls_mode = false; g_gl_full = true; }   // (back from sprites: the whole image)
-    // 26 Nov (menus at 10 fps on the Deck): when the image has the shape of the one held, only the rows / columns that differ are copied and uploaded
+    // When the image has the shape of the one held, only the rows / columns that differ are copied and uploaded.
     if (!g_gl_old_upload && !g_gl_full && g_gl_w == w && g_gl_h == h && g_gl_px.size() == size_t(w) * size_t(h)) {
         int y0 = -1, y1 = -1, x0 = w, x1 = -1;
         for (int y = 0; y < h; y++) {
@@ -5775,9 +5640,9 @@ void ge_draw_set_game_layer_copies(const GeLayerCopy* c, int n) {
     g_gl_copies_have_staged = true;   // applied together with the image that follows
 }
 // ---- Game layer from sprites (ge_draw_set_game_layer_sprites) ----
-// 16 Dec (RP6 / Pixel: menus at 10 fps; a profile put 95% of the game thread in the CPU painter: whole-layer float images, converted and uploaded):
-// the layer is a list of small images the module paints once each; the render thread keeps them as textures and composites the list into one
-// premultiplied texture (only when the list changed), shown like the image layer. Staged under g_gl_mu; GL objects only on the render thread.
+// The layer is a list of small images the module paints once each (painting whole-layer images costs the game thread
+// too much). The render thread keeps them as textures and composites them into one premultiplied texture only when the
+// list changes, shown like the image layer. Staged under g_gl_mu; GL objects only on the render thread.
 struct LsOp { uint64_t id; int w, h; std::vector<uint32_t> px; bool drop; };
 static std::vector<LsOp> g_ls_ops;                // adds and drops in order
 static std::vector<GeLayerQuad> g_ls_quads;       // the frame
@@ -6062,8 +5927,8 @@ static void present_dialog_overlay(const PresentRect& band, const PresentRect& f
     glPixelStorei(GL_UNPACK_ROW_LENGTH, prev_row_len);
 }
 
-// Frame statistics behind both on-screen counters. Page flips (what the game calls a frame) are timed; presents are
-// counted separately, so a gap between the two shows the presenter running without the game producing frames.
+// Frame statistics behind both on-screen counters. Page flips (the game's frames) are timed and presents counted
+// separately, so a gap between them shows the presenter running without new game frames.
 //  - fps counter: just the flips per second, a transparent number in the top-right corner.
 //  - performance overlay (debug): flips per second, average / worst / 1%-low-ish frame time, presents per second,
 //    render scale, output size and process memory, in a box in the top-left corner.
@@ -6183,8 +6048,8 @@ static long long sys_read_ll(const std::string& path) {
     std::fclose(f);
     return v;
 }
-// amdgpu exposes VRAM and load in sysfs; returns the card with the most VRAM (a desktop with an iGPU and a dGPU lists the
-// iGPU first: its 600 MHz / 0 % busy were logged for runs drawn on the dGPU). PSPRECOMP_PERF_GPU_FIRST_OLD = the first card.
+// amdgpu exposes VRAM and load in sysfs; returns the card with the most VRAM (a desktop with an iGPU and a dGPU lists
+// the iGPU first: its 600 MHz / 0 % busy were logged for runs drawn on the dGPU).
 static std::string sys_amdgpu_dir() {
     static std::string dir = [] {
         static const bool first = ENV_HOT("PSPRECOMP_PERF_GPU_FIRST_OLD") != nullptr;
@@ -6479,9 +6344,8 @@ void ge_draw_set_view_blocker(bool active, const float target[3], const float ey
     if (active) for (int i = 0; i < 3; i++) g_vb_target[i] = target[i];
     g_vb_active.store(active, std::memory_order_relaxed);
 }
-// Fade state of one drawn instance (1 = opaque), eased in time so blocks fade in and out instead of popping. Keyed by the vertex
-// data address and count AND the instance's world position: one mesh drawn at several places (a row of pillars, repeated wall
-// pieces) used to share one entry, so one hit pillar faded all of them, and the un-hit copies drawn after it pulled it back.
+// Fade state of one drawn instance (1 = opaque), eased in time so blocks fade instead of popping. Keyed by vertex data
+// address, count AND the instance's world position, because one mesh can be drawn at several places (a row of pillars).
 struct VbFade { float f = 1.f; double t = 0.0; };
 static std::unordered_map<uint64_t, VbFade> g_vb_fade;
 static double g_vb_last_faded_t = 0.0;
@@ -6531,10 +6395,9 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     float hx = T[0] - eye[0], hz = T[2] - eye[2];
     const float hl = std::sqrt(hx * hx + hz * hz);
     if (hl > 1e-3f) { hx /= hl; hz /= hl; } else { hx = 0; hz = 1; }
-    // Rays to the body (knee, chest, head, both shoulders), each starting a little behind the eye so a wall the camera touches
-    // still counts. Not to the feet: a ray grazing the floor at the fighter's feet faded floor pieces and kerbs. Floors and
-    // anything lower than the fighter's knees is never faded (the box top test), and the start is only 35 cm behind the eye
-    // (it was 2 m: a long wall the camera stood beside, out of the picture's way, faded as a whole).
+    // Rays to the body (knee, chest, head, both shoulders, not the feet, which would fade floor pieces), each starting
+    // 35 cm behind the eye so a wall the camera touches still counts. Floors and anything lower than the fighter's
+    // knees are never faded (the box top test).
     const float aim[5][3] = {{0, -0.5f, 0}, {0, 0, 0}, {0, 0.75f, 0}, {-hz * 0.4f, 0.25f, hx * 0.4f}, {hz * 0.4f, 0.25f, -hx * 0.4f}};
     bool decoded = false;
     const bool low = whi[1] < T[1] - 0.45f;   // top below the knees (feet are ~1 m below the chest)
@@ -6603,10 +6466,9 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     return f;
 }
 // ---- Camera collision (ge_draw_camera_probe_*) ----
-// The stage geometry the main view draws, in world space, one entry per drawn instance (same key as the fade). Static pieces
-// are decoded once; an entry not drawn for 30 s is dropped, and everything is dropped when the total gets large (a new stage).
-// The game's own camera pulls in for walls behind ITS eye; a turned or held view needs its own test, or it ends up outside the
-// room looking at the back of a wall.
+// The stage geometry the main view draws, in world space, one entry per drawn instance (same key as the fade). Static
+// pieces are decoded once; an entry not drawn for 30 s is dropped, and all are dropped when the total gets large (a new
+// stage). Used to keep a turned or held camera from ending up behind a wall.
 struct CcMesh { float lo[3], hi[3]; std::vector<float> tri; double seen; int frames = 1; };   // frames: how many frames it was drawn in at this spot
 static std::unordered_map<uint64_t, CcMesh> g_cc;
 static size_t g_cc_tris = 0;
@@ -6760,11 +6622,9 @@ static void present_flash(const PresentRect& pr) {
     if (!sc) glDisable(GL_SCISSOR_TEST);
 }
 
-// Start-up splash over the game's picture (every platform): from the first present until the game first draws a picture that
-// is not black (the publisher logo), the window shows the splash (backdrop, game icon, LOADING...) instead of the black frames of
-// the retail boot (about 5 s on a phone after the engine is up). Overlays drawn after it (dialogs, toasts) stay visible. The check
-// reads back a 64x36 copy of the game's picture only while the splash is up; it ends for good after the first non-black picture
-// or 60 s. PSPRECOMP_SPLASH_OLD=1: no splash.
+// Start-up splash over the game's picture (every platform), from the first present until the game first draws a
+// non-black picture (the publisher logo) or 60 s. Overlays drawn after it stay visible. The check reads back a 64x36
+// copy only while the splash is up.
 static bool g_startup_splash = true;
 static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     if (!g_startup_splash) return;
@@ -6861,15 +6721,15 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     ge_shader_note_external_program();
 }
 
-// Online status icons (10 Dec, user): top-right of the picture. 0 = lag spike (the game had to wait for the other player's input, or a deep
-// correction), 1 = input delay on (rollback could not hide the latency). Both can show at once (lag spike left of input delay), each with a word over
-// it ("LAG", "DELAY"; 2 = "SLOW", 20 Dec: the online game runs below full speed, a player's machine is too slow). The owner keeps one on (ge_draw_net_icon(which, ms, event): on for ms from now); `event` = the thing it stands for happened
-// just now (a stall, a deep correction, the input delay turned on or rose): the icon flashes red, again if it was already up. Drawn as small
-// pixel-art badges with scissored clears (no GL program, like the flash). PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s (screenshots).
+// Online status icons, top-right: 0 = lag spike (waited for the other player's input, or a deep correction), 1 = input
+// delay on. ge_draw_net_icon(which, ms, event) keeps one on for ms; event flashes it red. Drawn with scissored clears,
+// no GL program.
+//
+// PSPRECOMP_TEST_NETICONS=1: both on all the time, flashing every 2 s.
 static std::atomic<int64_t> g_neticon_until[3] = {0, 0, 0}, g_neticon_flash[3] = {0, 0, 0};
 static constexpr int64_t kNetIconFlashMs = 450;   // the red flash: three 75 ms red / 75 ms normal blinks
-// 21 Dec (user: who causes it): a short name under an icon, the player it waits on / the machine that is slow ("YOU" = this one). ge_draw_net_icon_blame(which, who),
-// nullptr or "" = none; up to 8 letters/digits drawn (upper case). PSPRECOMP_NETICON_BLAME_OLD=1: no names (old).
+// a short name under an icon, the player it waits on / the machine that is slow ("YOU" = this one).
+// ge_draw_net_icon_blame(which, who), nullptr or "" = none; up to 8 letters/digits drawn (upper case).
 static std::mutex g_neticon_who_mx;
 static char g_neticon_who[3][9] = {};
 void ge_draw_net_icon_blame(int which, const char* who) {
@@ -6939,7 +6799,7 @@ static void present_net_icons(const PresentRect& pr) {
         },
     };
     static const uint32_t k_rgb[3] = {0xFF9A28, 0xFFD040, 0x60C8FF};   // orange, amber, light blue (red = the flash)
-    // (10 Dec, user: a word over each icon) "LAG" / "DELAY" in a 3x5 pixel font, on a dark strip above the badge
+    // "LAG" / "DELAY" in a 3x5 pixel font, on a dark strip above the badge
     static const char* const k_label[3] = {"LAG", "DELAY", "SLOW"};
     auto glyph3x5 = [](char ch) -> const char* {
         switch (ch) {
@@ -7354,10 +7214,8 @@ static void present_toast(const PresentRect& pr) {
 
 
 
-// PSPRECOMP_FRAME_DUMP=<dir>,<n>: write the next n presented frames (every
-// present_blit, including liveness-net presents) as <dir>/f_<k>.tga, with the
-// present reason in the log, to inspect frame-to-frame alternation. Capture
-// starts once the file <dir>/go exists.
+// PSPRECOMP_FRAME_DUMP=<dir>,<n>: write the next n presented frames (including liveness-net presents) as
+// <dir>/f_<k>.tga, with the present reason in the log. Capture starts once the file <dir>/go exists.
 static void present_dump_frame(GLuint fbo, const char* why) {
     static const char* spec = ENV_HOT("PSPRECOMP_FRAME_DUMP");
     static std::string dir; static int remaining = -1, k = 0, every = 1, seen = 0;
@@ -7445,18 +7303,17 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     GLenum pf = pr.filter;
     static const char* fl = ENV_HOT("PSPRECOMP_FILTER");
     if (!(fl && fl[0]) && env_on("PSPRECOMP_INTEGER_SCALE")) {
-        // Integer-scale presentation: crisp only when source and output differ by a whole factor
-        // (render scale 2 shown at 2x = 1:1; render scale 1 shown at 2x; render scale 2 at 1x is a 2:1
-        // downscale, also whole). Otherwise (e.g. 2x target on a 3x output) bilinear avoids uneven pixels.
+        // Integer-scale presentation: crisp only when source and output differ by a whole factor (up or down).
+        // Otherwise (e.g. a 2x target on a 3x output) bilinear avoids uneven pixels.
         const int sw = rs_px(spw, srs), ow = pr.x1 - pr.x0;
         const bool whole = (ow >= sw) ? (ow % sw == 0) : (sw % ow == 0);
         pf = whole ? GL_NEAREST : GL_LINEAR;
     } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != rs_px(spw, srs)) {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
-    {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with PSPRECOMP_HDR_STATS=1,
-        // off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled the render thread ~35 ms every 120 presents on the
-        // Steam Deck, the one ~38 ms frame in every [PERF] window (#159).
+    {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with
+        // PSPRECOMP_HDR_STATS=1, off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled
+        // the render thread ~35 ms every 120 presents on the Steam Deck, the one ~38 ms frame in every [PERF] window.
         static const char* e = ENV_HOT("PSPRECOMP_HDR_STATS");
         static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
@@ -7733,15 +7590,9 @@ void ge_present_frame(
     }
     gl_stats_frame();
 
-    // Select the FBO matching the displayed (scanned-out) VRAM address — the
-    // front buffer. On key miss for a real (non-zero) address the guest is
-    // scanning out a VRAM buffer the GE has not rendered into yet (e.g. the
-    // first flip to the back buffer before any list targets it). Create that
-    // buffer's own FBO — cleared to black — and present THAT, rather than
-    // blitting an unrelated sibling slot (which would publish a different
-    // buffer's stale/cleared contents as if they were this frame). This keeps
-    // present strictly per-address: a fresh flip shows a clean buffer, and any
-    // geometry the GE later renders into this address lands in the same FBO.
+    // Select the FBO of the displayed VRAM address (the front buffer). If the GE has not rendered into that address
+    // yet, create its own FBO cleared to black and present that, never an unrelated slot's contents; later draws to the
+    // address land in the same FBO.
     wide_update();   // the window may have changed shape
     tall_update();
     uint32_t key = ge_fb_key(fb_addr);
@@ -7781,9 +7632,11 @@ void ge_present_frame(
             "[PRESENT] Frame %d (fb=0x%08X key=0x%06X stride=%u fmt=%u)\n",
             present_count, fb_addr, key, fb_stride, fb_format);
     }
-    {   // After a rollback the 30 Hz drawn-only passes drew some frames with about half of their 3D draws (no fighters, no HUD: one frame of flash, seen at 240 fps and on the Deck
-        // at 1000, never at 30 fps); the cause is not found yet (not the frame buffer swap, the skipped tasks, nor the GE being busy). Mitigation: for the first presents after a
-        // re-simulation, a frame that has lost more than 7 % of the 3D draws of the one shown before is not presented; the previous frame stays on screen.
+    {   // After a rollback the 30 Hz drawn-only passes drew some frames with about half of their 3D draws (no fighters,
+        // no HUD: one frame of flash, seen at 240 fps and on the Deck at 1000, never at 30 fps); the cause is not found
+        // yet (not the frame buffer swap, the skipped tasks, nor the GE being busy). Mitigation: for the first presents
+        // after a re-simulation, a frame that lost more than 7 % of the 3D draws of the one shown before is not
+        // presented.
         // PSPRECOMP_PRESENT_CHECK=0: off.
         static const bool chk = !(ENV_HOT("PSPRECOMP_PRESENT_CHECK") && ENV_HOT("PSPRECOMP_PRESENT_CHECK")[0] == '0');
         static uint32_t last_n = 0; static uint64_t held = 0;
@@ -7792,13 +7645,14 @@ void ge_present_frame(
         if (chk && tagged && g_rb_window.load() > 0) {
             g_rb_window--;
             static const int pct = ENV_HOT("PSPRECOMP_PRESENT_CHECK_PCT") ? std::atoi(ENV_HOT("PSPRECOMP_PRESENT_CHECK_PCT")) : 75;   // hold only below this share of the shown frame's draws (was 93: normal frames that drew one
-            // A frame buffer no list of the newest frame drew into still holds the frame from two before (the game alternates two): the frame a rollback interrupted,
-            // whose list ran for its state only (psp_render_queue.cpp g_ge_stale_seq), drew nothing; shown, it put the picture two frames back (10 Dec).
+            // A frame buffer no list of the newest frame drew into still holds the frame from two before (the game
+            // alternates two): the frame a rollback interrupted, whose list ran for its state only
+            // (psp_render_queue.cpp g_ge_stale_seq), drew nothing; shown, it put the picture two frames back.
             const bool old_fb = g_tgt_trace[slot].seq != g_ip_seq && static_cast<int32_t>(g_ip_seq - g_tgt_trace[slot].seq) > 0;
             const bool hold = old_fb || (last_n >= 200 && n * 100 < last_n * static_cast<uint32_t>(pct));
             { static int lg = 0; if (lg < 120) { lg++; std::fprintf(stderr, "[RBPRES] present %d after a rollback: fb slot %d holds list tag %u (%u 3D draws), newest list tag %u, shown before %u draws: %s\n",
                   4 - g_rb_window.load(), slot, g_tgt_trace[slot].seq, n, g_ip_seq, last_n, hold ? "held" : "shown"); } }   // (the first 30 rollbacks: what the frames after one showed)
-            if (hold) {                                                                     // pass into another target were held = stutter, 2 Dec Deck runs)
+            if (hold) {                                                                     // pass into another target were held = stutter, Deck runs)
                 if (const uint64_t h = ++held; (h & (h - 1)) == 0) std::fprintf(stderr, "[PRESENT] %llu frames not shown after a rollback (3D draws %u after %u)\n", (unsigned long long)h, n, last_n);
                 tt_log_hold(slot);
                 return;
@@ -7811,10 +7665,8 @@ void ge_present_frame(
     present_blit(g_targets[slot].fbo);
 }
 
-// Liveness net (§2.1): if lists were processed but no real page-flip arrived
-// within the stale budget, present the current front buffer once. Preserves
-// "content becomes visible even without a flip" without making every list a
-// frame boundary. Main (GL) thread only — same thread as the routine present.
+// Liveness net (§2.1): if lists were processed but no real page-flip arrived within the stale budget, present the
+// current front buffer once. Main (GL) thread only — same thread as the routine present.
 void ge_draw_present_if_stale(uint8_t* rdram) {
     (void)rdram;
     if (!g_present_dirty) return;
@@ -7827,11 +7679,9 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
 
 // ---- Settings menu support (psp_settings.cpp, main/GL thread) ----
 
-// Change the render scale live: every pool target gets new colour/depth storage
-// at the new size with its picture carried over (linear resample), keeping its
-// FBO object, so a target the game samples later (a captured background) is
-// not lost. Scratch copies are rebuilt lazily. Call while the game is paused
-// (no display list mid-way). Refused when the A/B shadow targets are on.
+// Change the render scale live: every pool target gets new colour/depth storage with its picture resampled, keeping its
+// FBO object, so a captured background is not lost. Scratch copies are rebuilt lazily. Call while paused (no display
+// list mid-way). Refused when the A/B shadow targets are on.
 bool ge_draw_set_render_scale(float n) {
     GLint maxtex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);

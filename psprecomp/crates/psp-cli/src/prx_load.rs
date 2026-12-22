@@ -1,10 +1,8 @@
 //! PRX load-time plumbing for `analyze` (issue #52 T5).
 //!
-//! Load-base computation, Type-A relocation discovery/application, hard-error
-//! import parsing from the relocated image, and the post-Ghidra merge fixes
-//! (module-entry rename, out-of-image jal-artifact filter). Every helper is a
-//! deliberate no-op for ET_EXEC inputs (`load_base == 0`, `is_prx == false`)
-//! so the Patapon byte-identity gate (plan D7) holds.
+//! Load-base computation, Type-A relocation discovery/application, hard-error import parsing from the relocated image,
+//! and the post-Ghidra merge fixes (module-entry rename, out-of-image jal-artifact filter). Every helper is a no-op for
+//! ET_EXEC inputs (`load_base == 0`, `is_prx == false`), keeping their output byte-identical.
 
 use anyhow::{bail, Context, Result};
 use psp_parser::analysis_json::{JsonFunction, JsonModuleInfo};
@@ -126,13 +124,9 @@ pub fn parse_prx_imports(
 /// (issue #40 — the generated NID binding table needs `imports[]` for every
 /// format, not just PRX).
 ///
-/// Commercial ET_EXEC binaries (Patapon) carry the same SceModuleInfo and
-/// `.lib.stub` structures as PRX, so the one libstub walker serves both. A
-/// missing/unreadable SceModuleInfo degrades LOUDLY to no imports (mirrors
-/// [`build_module_facts`] — synthetic/homebrew ELFs may lack the record, and
-/// `recompile` refuses an import-free analysis.json anyway); a record that
-/// parses but whose libstub walk fails is a hard error — that is real data
-/// with a broken walk, the exact silent-empty-imports bug class of issue #52.
+/// Commercial ET_EXEC binaries (Patapon) carry the same SceModuleInfo and `.lib.stub` structures as PRX, so one libstub
+/// walker serves both. A missing/unreadable SceModuleInfo degrades loudly to no imports; a record that parses but whose
+/// libstub walk fails is a hard error, to avoid silently empty imports (issue #52).
 pub fn parse_elf_imports(
     elf_obj: &goblin::elf::Elf,
     seg_bases: &[u32],
@@ -167,13 +161,10 @@ pub fn parse_elf_imports(
 
 /// Build the analysis.json `module{}` facts block (issue #47 Phase 2).
 ///
-/// name/gp come from SceModuleInfo via the same locate+parse path the
-/// import walkers use — Patapon's ET_EXEC BOOT.BIN carries the record too,
-/// so both formats are served by one code path. The caller passes the
-/// already-parsed record (`parse_prx_imports` / `parse_elf_imports`) when it
-/// found one; only an ET_EXEC whose record was unusable re-attempts here and
-/// degrades loudly to `name = file stem, gp = 0`. Text extent mirrors
-/// PPSSPP's `ElfReader` (see `psp_parser::elf::text_extent`).
+/// name/gp come from SceModuleInfo via the same locate+parse path the import walkers use — Patapon's ET_EXEC BOOT.BIN
+/// carries the record too, so both formats are served by one code path. The caller passes the already-parsed record
+/// (`parse_prx_imports` / `parse_elf_imports`) when it found one; only an ET_EXEC whose record was unusable re-attempts
+/// here and degrades loudly to `name = file stem, gp = 0`.
 pub fn build_module_facts(
     elf_obj: &goblin::elf::Elf,
     image: &psp_parser::image::LoadedImage,
@@ -241,10 +232,9 @@ pub fn rename_entry_function(functions: &mut [JsonFunction], entry_va: u32) {
     }
 }
 
-/// Ensure a function exists at the module entry. Ghidra creates no function
-/// for a module_start that is only reachable through the .lib.ent export
-/// table (no code xrefs). Synthesise one spanning up to the next known
-/// function start, so `rename_entry_function` can then name it "entry".
+/// Ensure a function exists at the module entry. Ghidra creates no function for a module_start reachable only through
+/// the .lib.ent export table, so synthesise one spanning up to the next function start for `rename_entry_function` to
+/// name "entry".
 pub fn ensure_entry_function(functions: &mut Vec<JsonFunction>, entry_va: u32) {
     if functions
         .iter()
@@ -274,10 +264,9 @@ pub fn ensure_entry_function(functions: &mut Vec<JsonFunction>, entry_va: u32) {
 
 /// Drop `jal_target` functions outside `[image_start, image_end)`.
 ///
-/// A single stray `jal 0x0` in dead code makes Ghidra's JAL cross-validation
-/// synthesize `FUN_00000000` (R3 §4); real functions can only live inside the
-/// loaded image. Only the jal_target source is filtered — Ghidra-confirmed
-/// functions are never dropped. Returns the number removed.
+/// A single stray `jal 0x0` in dead code makes Ghidra's JAL cross-validation synthesize `FUN_00000000` (R3 §4); real
+/// functions can only live inside the loaded image. Only the jal_target source is filtered — Ghidra-confirmed functions
+/// are never dropped.
 pub fn drop_out_of_image_jal_targets(
     functions: &mut Vec<JsonFunction>,
     image_start: u32,
@@ -373,10 +362,9 @@ mod tests {
     }
 }
 
-/// Walk SceModuleInfo's `.lib.ent` export table and return the address of
-/// `module_start` (NID 0xD632ACDB), if exported. Entry layout (PSP SDK
-/// `SceLibraryEntryTable`): u32 name, u16 version, u16 attr, u8 size (words),
-/// u8 vcount, u16 fcount, u32 entrytable → [nids[fcount+vcount] ; addrs[...]].
+/// Walk SceModuleInfo's `.lib.ent` export table and return the address of `module_start` (NID 0xD632ACDB), if exported.
+/// Entry layout: u32 name, u16 version, u16 attr, u8 size (words), u8 vcount, u16 fcount, u32 entrytable ->
+/// [nids[fcount+vcount] ; addrs[...]].
 pub fn find_module_start(image: &psp_parser::image::LoadedImage, mi: &ModuleInfo) -> Option<u32> {
     let mut p = mi.libent;
     while p + 16 <= mi.libent_end {

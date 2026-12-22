@@ -1,6 +1,6 @@
-// Present-time post-processing: FXAA anti-aliasing and contrast-adaptive sharpening, and the sharp upscale
-// filters, applied while the picture is drawn into the window (so the game's own glow / blur chain is untouched).
-// Render (GL) thread only. Settings: runtime/src/psp_settings.cpp rows Post AA, Sharpen, Upscale.
+// Present-time post-processing: FXAA anti-aliasing and contrast-adaptive sharpening, and the sharp upscale filters,
+// applied while the picture is drawn into the window (so the game's own glow / blur chain is untouched). Render (GL)
+// thread only.
 #pragma once
 #include "psp_gl.h"
 #include "psp_hdr.h"

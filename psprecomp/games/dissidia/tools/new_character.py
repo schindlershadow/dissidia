@@ -73,10 +73,9 @@ PATH_TEMPLATES = [
     "voice/{L}/battle/voice_p_{c}_{N}.scd",
     "voice/{L}/battle/voice_p_{c}_a_{N}.scd",
 ]
-# A fighter's own battle voice set. The fighter loader (FUN_08845230) reads voice/<L>/battle/voice_<chrp +0x74 code>_00.scd
-# (the assist: _a_00) and voice/<L>/voice_load_<code>.bin (VOLD) only when the costume has its .cosx: the cosx data
-# pointer it keeps at obj+8 is the gate (0x08845778), and the cosx also carries the "_00" bank suffix. Retail fighters all
-# have one per costume; an extra without them loaded no voice bank at all. docs/audio.md "A character's own voice set".
+# A fighter's own battle voice set. The fighter loader (FUN_08845230) reads voice_<chrp +0x74 code>_00.scd and
+# voice_load_<code>.bin only when the costume has its .cosx (gate: cosx data pointer at obj+8, 0x08845778), which also
+# carries the "_00" bank suffix. An extra without one loads no voice. docs/audio.md.
 VOICE_SET = [
     "obj/p_{c}_1p.cosx", "obj/p_{c}_2p.cosx", "obj/p_{c}_3p.cosx", "obj/p_{c}_zako.cosx",
     "voice/{L}/battle/voice_p_{c}_00.scd", "voice/{L}/battle/voice_p_{c}_a_00.scd", "voice/{L}/voice_load_p_{c}.bin",
@@ -627,11 +626,9 @@ def apply_slot(a, pkg, out, man, log):
         art_blob = ge.encode(t_art, art.art((256, 256)))
         art_id = slot_entry("art", art_blob)
         tokens = ["tile=%d" % (tile_id - ca.BASE_TILE), "art=%d" % (art_id - ca.BASE_ART)] + tokens
-        # The battle setup panel shows the player's portrait on the left and the opponent's on the right, from the
-        # same texture and never mirrored. A mirrored copy goes to the side the slide-in looks away on, so the two
-        # face each other: artl= (player, left) for a slide-in looking left (the default), artr= for one looking right.
-        # Not mirrored any more (22 Oct): the player's side gets its own entry holding an exact copy. With both sides on
-        # the art= entry the player's portrait drew faded (that entry is also the grid slide-in's).
+        # The battle setup panel shows the player's portrait on the left and the opponent's on the right, never
+        # mirrored. A mirrored copy goes on the side a slide-in looks away from (artl= / artr=); the player's side gets
+        # its own exact copy, as sharing the art= entry drew it faded.
         side = "artl"
         if "artl" in ent and side != "artl":
             blobs[ent.pop("artl")] = b""

@@ -13,7 +13,7 @@ import mp_fast as f
 TAG_HOLD = {}   # copy side -> time its --tagmenu SELECT hold ends (post-cross leaves it alone till then)
 
 MODE_NAMES = {'team1': 'Team 1 vs 1', 'team2': 'Team 2 vs 2', 'team3': 'Team 3 vs 3', 'tagduel': 'Tag Duel', 'ffa': 'Free-for-all', 'teams': 'Custom'}   # the Mode Select's row names ([ONLINEMS] sel N (name))
-MODES = {'team1': 0, 'team2': 1, 'team3': 2, 'ffa': 3, 'teams': 4, 'tagduel': 99}   # row of the Mode Select since 9 Dec (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
+MODES = {'team1': 0, 'team2': 1, 'team3': 2, 'ffa': 3, 'teams': 4, 'tagduel': 99}   # row of the Mode Select since (kLobbyModes: Team 2 vs 2, Team 3 vs 3, Free-for-all; Duel and Tag Duel removed); the walk matches MODE_NAMES
 
 
 def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every default from here)
@@ -100,12 +100,12 @@ def main(argv):
     if a.menus:
         m.FAST = False
     udp = 49600 + 64 * a.slot
-    names = 'ABCDEFGHIJKLMNOP'[:max(2, a.n)]   # (16 Dec, SEATS16: up to 16)
+    names = 'ABCDEFGHIJKLMNOP'[:max(2, a.n)]
     # (copies past the 8th: debug / UDP ports outside the slot's own range, which holds 8)
     ports = [udp + 8 * k if k < 8 else 56000 + 64 * a.slot + 8 * (k - 8) for k in range(len(names))]
     nloc = len(names) - max(0, min(a.remote, len(names) - 1))
     relay = None
-    if nloc < len(names):   # (16 Dec, #232: copies on the desktop; one relay room for all, as xdev_test --all)
+    if nloc < len(names):
         import fcntl, subprocess, xdev_test as x, mp_diverge as d
         xl = open('/tmp/xdev_run.lock', 'w')   # (the desktop's xdev dirs: one run at a time)
         fcntl.flock(xl, fcntl.LOCK_EX | fcntl.LOCK_NB)
@@ -188,7 +188,7 @@ def main(argv):
             S.press(A, 'down', 'down', 'cross')   # Search for a Room (the two-HOSTs case: A goes on to join another room)
             time.sleep(6); m.shot(A, out, '5_A_search'); f.log('A: searching for a room')
             return 0
-        preset = a.mode in ('team1', 'team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # 16 Dec: online 2v2 / 3v3 are the Teams mode with a preset
+        preset = a.mode in ('team1', 'team2', 'team3') and 'PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD' not in a.env and 'PSPRECOMP_TAGTEAM_OWNTEAMS_OLD' not in a.env   # online 2v2 / 3v3 are the Teams mode with a preset
         if (a.mode in ('ffa', 'teams') or preset) and a.battle and not a.old_party:   # the free-for-all flow (docs "Online menu flow"): no Party Select presses, the players screen
             return ffa_flow(a, cs, S, out)
         S.press(B, 'down', 'down', 'cross')
@@ -281,7 +281,7 @@ def main(argv):
                     c.cmd('FF 0')
             f.log('in the lock-step battle')
             time.sleep(a.secs); m.shot(A, out, 'd_A_battle'); m.shot(B, out, 'd_B_battle')
-            if a.post_cross:   # team flow too (9 Dec): the fight ends by itself (PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), Cross on every copy through the result / end-of-battle screens, shots every ~12 s
+            if a.post_cross:   # team flow too: the fight ends by itself (PSPRECOMP_TAGTEAM_DEBUG_LOWHP=<s>), Cross on every copy through the result / end-of-battle screens, shots every ~12 s
                 t_end = time.time() + a.post_cross; k = 0
                 every = int(os.environ.get('MP_SHOT_EVERY', '4')); step = float(os.environ.get('MP_PRESS_STEP', '3'))
                 while time.time() < t_end:
@@ -324,8 +324,8 @@ def newroom_swap(a, cs, S, out):
     """--newroom: stop the host and start it again fresh (same work dir / env), the guests (same processes) go back to the menus; their logs are read from here on."""
     import json, shutil
     A = cs[0]
-    # (20 Dec) stopped during the intro (lock-step frame ~90), the guests waited 30 s and left by the "peer has left" path, which logs no [POOLGEN] teardown:
-    # "battle left (B)" timeouts. The host is stopped 12 s into the battle, so they leave the way a lost host makes them.
+    # stopped during the intro (lock-step frame ~90), the guests waited 30 s and left by the "peer has left" path, which
+    # logs no [POOLGEN] teardown: "battle left (B)" timeouts.
     time.sleep(12)   # (about lock-step frame 360: past the intro)
     shutil.copy(A.log, os.path.join(out, 'run_A_r1.log'))
     A.stop(); f.log('newroom: host stopped')
@@ -351,9 +351,8 @@ def host_pick_mode(A, S, out, mode, wait=15):
     """The host's Mode Select (new flow): wait for it, then Down until the logged row is the wanted mode, Cross. RuntimeError when it never opens."""
     S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
     m.shot(A, out, '2_A_modesel')
-    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the log line
-    # (`[ONLINEMS] sel <row> (<name>)`): the row number is the menu's own (11 Dec: 3 rows, Free-for-all = 2), not MODES' kLobbyModes index
-    # (ffa = 4), so the walk never matched, went 7 rows down and opened a 3v3 room; the free-for-all checks timed out on Party Select.
+    # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the
+    # log line (`[ONLINEMS] sel <row> (<name>)`), not MODES' kLobbyModes index, since the row number is the menu's own.
     # Each press waits for its own `sel` line.
     want = MODE_NAMES[mode]
     for _ in range(7):
@@ -387,7 +386,7 @@ def ffa_flow(a, cs, S, out):
         S.wait(lambda i=i, c=c: f.count(A, r'match \d+ event 2 ') >= i or f.has(c, r'\[OWNROOM\] this copy is an overflow member'), 20, 'entry request (%s)' % c.side, lambda c=c: S.press(c, 'cross'), 2.5)
         f.log('%s joined the room%s' % (c.side, ' (as an overflow member: the room is full)' if f.has(c, r'\[OWNROOM\] this copy is an overflow member') else ''))
     time.sleep(1.0); m.shot(A, out, '6_A_room_full'); m.shot(cs[1], out, '6_%s_room_full' % cs[1].side); m.shot(cs[-1], out, '6_%s_room_full' % cs[-1].side)
-    if f.has(A, r'\[ROOMPAGE\] room screen: [1-9]'):   # 16 Dec (#232): members past the game's ten: the room screen's page 2 (R), back with L
+    if f.has(A, r'\[ROOMPAGE\] room screen: [1-9]'):   # members past the game's ten: the room screen's page 2 (R), back with L
         S.press(A, 'r', gap=1.0); m.shot(A, out, '6b_A_room_page2'); S.press(A, 'l', gap=1.0)
         f.log('room page 2: %s' % ('shown' if f.has(A, r'\[ROOMPAGE\] page 2') else 'NOT shown'))
     S.press(A, 'up', 'cross'); time.sleep(0.8)
@@ -418,15 +417,15 @@ def ffa_flow(a, cs, S, out):
         f.log('%s: event %s -> %s %s' % (c.side, cmd, 'OK' if last[0] else 'ERR', last[1][:120]))
         return last
     lobby_first = [False]
-    def set_on_stage():   # --on-stage N (15 Dec, Teams mode): the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
+    def set_on_stage():   # --on-stage N: the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
         want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
-        for _ in range((1 if 'TAGRULEROWS_OLD' in a.env else 5) + (0 if 'FIGHTERS_OLD' in a.env else 1) + (0 if 'BANTERROW_OLD' in a.env else 1)): S.press(A, 'up', gap=0.6)   # 16 Dec: TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE, then FIGHTERS; 20 Dec: BANTER INTRO is the last row
+        for _ in range((1 if 'TAGRULEROWS_OLD' in a.env else 5) + (0 if 'FIGHTERS_OLD' in a.env else 1) + (0 if 'BANTERROW_OLD' in a.env else 1)): S.press(A, 'up', gap=0.6)   # TAG-IN / TAG COOLDOWN / TAG COST / TAG TIMING now follow ON STAGE, then FIGHTERS; BANTER INTRO is the last row
         for _ in range(2):
             if f.count(A, re.escape(want)) > 0: break
             S.press(A, 'right', gap=0.8)
         S.wait(lambda: f.count(A, re.escape(want)) > 0, 10, 'the lobby ' + want)
         time.sleep(1.0); m.shot(A, out, 'h2_A_battle_lobby_on_stage')
-    if a.mode in ('teams', 'team1', 'team2', 'team3'):   # 16 Dec (LOBBYFIRST): the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
+    if a.mode in ('teams', 'team1', 'team2', 'team3'):   # the host's Battle Lobby opens first in the Teams mode; SELECT closes it (back to his players screen)
         time.sleep(1.5)
         if f.has(A, r'Teams: the Battle Lobby first'):
             m.shot(A, out, 'e2_A_lobby_first')
@@ -441,9 +440,9 @@ def ffa_flow(a, cs, S, out):
                 S.press(A, 'select', gap=1.5)
             S.wait(lambda: f.has(A, r'the first Battle Lobby is closed'), 15, 'the first Battle Lobby closed')
             f.log('the first Battle Lobby closed')
-    def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)   # (16 Dec: an overflow member's pick is in its beacon only: the party columns hold five rows)
-    # The walk's landing chars (the picker lays the fighters out from 31 down: Right = one lower; the tag-in grid from 6, two apart; read from walk runs' [FFAROSTER] lines).
-    # "dN" downs in a --main-rights spec count a row of 6 each. A taken fighter (refused by the event) moves on to the next lower free one.
+    def own(c): return f.count(c, r"is this player's own") + (f.count(c, r"my (MAIN|TAG-IN) pick: char [1-9]") if f.has(c, r"this copy is an overflow member") else 0)
+    # The walk's landing chars (the picker lays the fighters out from 31 down: Right = one lower; the tag-in grid from
+    # 6, two apart; read from walk runs' [FFAROSTER] lines).
     def pick_char(i, c, tg, want):   # by event: want, else the next free below it (wrapping)
         r_ = 'no char'
         for k in range(31):
@@ -454,7 +453,7 @@ def ffa_flow(a, cs, S, out):
         raise RuntimeError('copy %s: no %s pick by event (%s)' % (c.side, 'tag-in' if tg else 'main', r_))
     def pick_main(i, c):
         spec = a.main_rights.split(',')[i] if a.main_rights else ''
-        dn = len(spec) - len(spec.lstrip('d'))   # (16 Dec, 12 copies: "d3" = Down, then 3 Rights: the picker's top row does not wrap, its right end was a taken fighter; "dd3" = two Downs)
+        dn = len(spec) - len(spec.lstrip('d'))
         ri = int(spec.lstrip('d') or 0) if a.main_rights else 0 if a.same_main else i
         if not a.pick_walk: return pick_char(i, c, False, 31 - 6 * dn - ri)
         for attempt in range(5):
@@ -476,7 +475,7 @@ def ffa_flow(a, cs, S, out):
         if not a.pick_walk and not a.party_test: return pick_char(i, c, True, 6 + 2 * ri)   # (--party-test: the panel's own slot walk stays)
         for attempt in range(5):
             n0 = own(c)
-            if a.party_test or a.tag_ev:   # (16 Dec, party panel: the TAG-IN pick is the panel's slot 2; the event opens the panel and presses Cross on it)
+            if a.party_test or a.tag_ev:
                 import socket
                 with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so: so.sendall(b'G tt.pick tag\n'); so.makefile('rb').readline()
                 time.sleep((2.5 + 2 * attempt) * m.SCALE)
@@ -510,11 +509,10 @@ def ffa_flow(a, cs, S, out):
         for t in ths: t.join()
         if errs: raise RuntimeError('concurrent picks failed: %r' % (errs,))
     else:
-        # MP_FFA_PICK_ORDER=2,0,1 (or a.pick_order): the copies pick in this order (14 Dec: a member of the host's party picking first takes the party's
-        # first row, so the host is the party's second human, a spectator at the start: the desktop / Pixel / RP6 white screen)
+        # MP_FFA_PICK_ORDER=2,0,1 (or a.pick_order): the copies pick in this order
         po = getattr(a, 'pick_order', '') or os.environ.get('MP_FFA_PICK_ORDER', '')
         order = [int(x) for x in po.split(',') if x.strip()] if po else list(range(len(cs)))
-        if r2:   # (--newroom: a guest whose players screen kept the room before's state (PSPRECOMP_TAGTEAM_FFAO_GROUP_OLD=1) has its cursor on READY: one Down wraps it)
+        if r2:   # (--newroom: a guest whose players screen kept the room before's state has its cursor on READY: one Down wraps it)
             for c in cs[1:]:
                 if not f.has(c, r'free-for-all: a new battle group'): S.press(c, 'down', gap=0.5)
         for i in order:   # one copy at a time, each step confirmed by the log (the game's own Player Select: Cross opens it, a Right makes it another character, Cross, YES)
@@ -522,7 +520,7 @@ def ffa_flow(a, cs, S, out):
         if a.tag:
             for i in order:
                 if tag_on(i): pick_tag(i, cs[i])
-    if a.extra:   # 16 Dec (#232 FIGHTERS): picks 3.. over the event socket (it opens the Player Select on that field), then the picker walk
+    if a.extra:   # picks 3.. over the event socket (it opens the Player Select on that field), then the picker walk
         import socket
         def ev1(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
@@ -578,14 +576,14 @@ def ffa_flow(a, cs, S, out):
             for i, c in enumerate(cs):
                 for xk in range(a.extra): f.log('%s: event job %d -> %s' % (c.side, 3 + xk, ev1(c, 'job %d %d' % (3 + xk, i + 5 + xk))))
         f.log('extra fighters picked')
-    if a.party_test:   # (16 Dec) the picks left the party panel open: close it, the walk below is on the rows
+    if a.party_test:   # the picks left the party panel open: close it, the walk below is on the rows
         import socket
         for c in cs:
             try:
                 with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so: so.sendall(b'G tt.party close\n'); so.makefile('rb').readline()
             except OSError: pass
     f.log('fighters picked')
-    EV = os.environ.get('MP_EVENTS_OLD') != '1'   # 16 Dec (user: "event based actions so harnesses don't have to menu walk"): the players screen's actions over the debug socket (G tt.<action>); MP_EVENTS_OLD=1: the press walk
+    EV = os.environ.get('MP_EVENTS_OLD') != '1'
     if a.job and EV:
         for i, c in enumerate(cs):
             if a.job_adv and c is cs[0]:
@@ -595,7 +593,7 @@ def ffa_flow(a, cs, S, out):
             if a.tag: ev(c, 'job tag %d' % (i + 3))
         f.log('jobs set')
     elif a.job:
-        drawer = 'PSPRECOMP_TAGTEAM_JOBMENU_OLD' not in a.env   # 16 Dec: Cross on a JOB field opens the job drawer (Down to the job, Cross sets it)
+        drawer = 'PSPRECOMP_TAGTEAM_JOBMENU_OLD' not in a.env   # Cross on a JOB field opens the job drawer (Down to the job, Cross sets it)
         def set_job(c, steps):
             if not drawer: S.press(c, *(['cross'] * steps), gap=0.5); return
             S.press(c, 'cross', gap=0.6)
@@ -622,7 +620,7 @@ def ffa_flow(a, cs, S, out):
         r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
     if a.ps_idle:
         ev(A, 'state'); time.sleep(a.ps_idle); ev(A, 'state'); f.log('players screen idle done')
-    if a.job_shot:   # 17 Dec: copy A opens his MAIN's job drawer on the players screen, shots of it (j_A_jobdrawer*), Down x9 to Mime, shot, Circle
+    if a.job_shot:   # copy A opens his MAIN's job drawer on the players screen, shots of it (j_A_jobdrawer*), Down x9 to Mime, shot, Circle
         for _ in range(8):
             if cursor(A) == 0: break
             S.press(A, 'up', gap=0.4)
@@ -643,7 +641,7 @@ def ffa_flow(a, cs, S, out):
         for _ in range(8):
             if cursor(A) == 0: break
             S.press(A, 'up', gap=0.4)
-        if len(cs) > 1 and 'PSPRECOMP_TAGTEAM_TEST_FPP' in a.env:   # 17 Dec: a member's ADD CPU (row id 103, the host's FIGHTERS above 2) -> Right -> READY (102) -> Left
+        if len(cs) > 1 and 'PSPRECOMP_TAGTEAM_TEST_FPP' in a.env:   # a member's ADD CPU (row id 103, the host's FIGHTERS above 2) -> Right -> READY (102) -> Left
             B = cs[1]
             for _ in range(16):
                 if cursor(B) == 103: break
@@ -655,7 +653,7 @@ def ffa_flow(a, cs, S, out):
                 S.press(B, 'up', gap=0.4)
         f.log('nav probe done')
     def goto(c, want):
-        for _ in range(16):   # (16 Dec: up to 12 seats in the Teams mode)
+        for _ in range(16):
             if cursor(c) == want: return True
             S.press(c, 'down', gap=0.4)
         return cursor(c) == want
@@ -668,17 +666,17 @@ def ffa_flow(a, cs, S, out):
                 ok2, st = ev(A, 'state')
                 try: return len(json.loads(st).get('rows', [])) if ok2 else -1   # (-1: {"screen":false}, the players screen is not up yet)
                 except ValueError: return -1
-            S.wait(lambda: nrows() >= 0, 30, 'the host players screen (tt.state)')   # 16 Dec: right after the lobby rows (--on-stage, TAG rules) the screen can still be closed: state had no 'rows' (KeyError)
+            S.wait(lambda: nrows() >= 0, 30, 'the host players screen (tt.state)')   # right after the lobby rows (--on-stage, TAG rules) the screen can still be closed: state had no 'rows' (KeyError)
             n0 = nrows()
             if n0 >= a.ffa_teams: f.log('the players screen is full (%d rows): no CPU team added' % n0); break
             ok_, r_ = ev(A, 'add_cpu')
             if not ok_: raise RuntimeError('add_cpu: ' + r_)
             S.wait(lambda n0=n0: nrows() > n0, 10, 'a CPU row added'); continue
-        if rows(A) >= a.ffa_teams:   # 11 Dec (xdev ffa on devices): the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
+        if rows(A) >= a.ffa_teams:   # the host's saved lobby had CPU FILL on, its fill row took the 4th seat already
             f.log('the players screen is full (%d rows): no CPU team added' % rows(A)); break
         if not goto(A, 100): raise RuntimeError('no ADD CPU TEAM row')
         S.press(A, 'cross', gap=0.8)
-    if a.my_team or a.cpu_teams:   # --mode teams (15 Dec): the TEAM picks, as a player makes them (each press waits for its own log line)
+    if a.my_team or a.cpu_teams:   # --mode teams: the TEAM picks, as a player makes them (each press waits for its own log line)
         L = 'ABCD'
         def cur_id(c):
             r = re.findall(r'ffao cursor row id (-?\d+)', c.text()); return int(r[-1]) if r else None
@@ -710,7 +708,7 @@ def ffa_flow(a, cs, S, out):
             got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
             f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
     if a.strength: ev(A, 'strength %d' % a.strength)
-    if a.floor_test:   # (16 Dec) the host's FIGHTERS never goes below the biggest team's members
+    if a.floor_test:   # the host's FIGHTERS never goes below the biggest team's members
         import socket
         def evh(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
@@ -720,7 +718,7 @@ def ffa_flow(a, cs, S, out):
         f.log('floor: fpp -1 -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5); f.log('floor: fpp -1 again -> %s' % (evh(hc, 'fpp -1'),)); time.sleep(0.5)
         m.shot(hc, out, 'floor_%s_refused' % hc.side)
         f.log('floor: fpp +1 -> %s' % (evh(hc, 'fpp 1'),)); time.sleep(0.5); f.log('floor: cpu_team 0 1 -> %s' % (evh(hc, 'cpu_team 0 1'),)); time.sleep(1.0)
-    if a.party_test:   # (16 Dec) a pick past the team's budget is refused; the party panel of every copy's own row, and the host's CPU rows
+    if a.party_test:   # a pick past the team's budget is refused; the party panel of every copy's own row, and the host's CPU rows
         import socket
         def evp(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
@@ -735,7 +733,7 @@ def ffa_flow(a, cs, S, out):
             evp(c, 'party slot 1'); time.sleep(0.8); m.shot(c, out, 'party_%s_panel_slot2' % c.side); evp(c, 'party close'); time.sleep(0.8); m.shot(c, out, 'party_%s_rows' % c.side)
         for k in range(a.cpus):
             f.log('host: party cpu %d -> %s' % (k, evp(cs[0], 'party cpu %d' % k))); time.sleep(1.5); m.shot(cs[0], out, 'party_%s_panel_cpu%d' % (cs[0].side, k)); evp(cs[0], 'party close'); time.sleep(0.8)
-    if a.cpu_edit_test:   # (16 Dec) the CPU edits: a member edits / removes / adds the CPUs of his team over the host
+    if a.cpu_edit_test:   # the CPU edits: a member edits / removes / adds the CPUs of his team over the host
         import json, socket
         def evc(c, cmd):
             with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=10) as so:
@@ -760,7 +758,7 @@ def ffa_flow(a, cs, S, out):
         ch2 = free_chars(mc)[0]; lg('B cpu set 1 0 %d 7' % ch2, evc(mc, 'cpu set 1 0 %d 7' % ch2)); time.sleep(2.0); m.shot(mc, out, 'cpuedit_B_rows_added')
         lg('A cpu del 0 2', evc(hc, 'cpu del 0 2')); time.sleep(1.5)
         lg('A party cpu 0', evc(hc, 'party cpu 0')); time.sleep(1.0); evc(hc, 'party slot 2'); time.sleep(1.0); m.shot(hc, out, 'cpuedit_A_panel_cpu0_plus'); evc(hc, 'party close'); time.sleep(0.6)
-        # 17 Dec (user: "Adding a Random fighter to a CPU when no character is left for that slot shows nothing"): a Random add (char 0) of the 3rd, the state, then removed again
+        # a Random add (char 0) of the 3rd, the state, then removed again
         lg('A cpu set 0 2 0 -1 (Random add)', evc(hc, 'cpu set 0 2 0 -1')); time.sleep(2.0)
         ok_, st_ = evc(hc, 'state'); r0 = [r for r in json.loads(st_)['rows'] if r.get('kind') == 1][:1] if ok_ else []
         lg('A CPU 0 after the Random add', json.dumps(r0)); m.shot(hc, out, 'cpuedit_A_rows_random_add')
@@ -772,13 +770,13 @@ def ffa_flow(a, cs, S, out):
     def to_battle(rnd):   # DONE / READY / the Battle Lobby / Enter Battle; rnd > 0 (--rematch): every log wait counts only lines after the previous round
         n_lob = f.count(A, r'the Battle Lobby is done'); n_start = {c.side: f.count(c, r'\[TTLOCK\] start') for c in cs}
         def started(c): return (x.in_battle(c) if rnd == 0 else f.count(c, r'\[TTLOCK\] start') > n_start[c.side])
-        if EV and a.extra and rnd == 0: time.sleep(4.0 * m.SCALE)   # (17 Dec: the players screen puts the cursor back on the last pick's field a few seconds after its Player Select closed: a DONE / READY sent before that landed as a new 3RD pick)
+        if EV and a.extra and rnd == 0: time.sleep(4.0 * m.SCALE)
         if EV: ev(A, 'done'); time.sleep(1.0)
         else:
             if not goto(A, 101): raise RuntimeError('no DONE row')
             S.press(A, 'cross', gap=1.0)   # (round 5: before anybody is ready DONE must do nothing)
         time.sleep(1.5); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'g2_A_done_not_ready'); m.shot(cs[-1], out, ('r%d_' % rnd if rnd else '') + 'g2_%s_not_ready' % cs[-1].side)
-        for c in cs[1:]:   # 11 Dec (xdev ffa, laptop): the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
+        for c in cs[1:]:   # the setup list re-opened under the cursor (back to row 1) and ate the Cross: each READY is confirmed by its log line, retried
             for attempt in range(6):
                 n0 = f.count(c, r'free-for-all: READY on')
                 if EV:
@@ -799,9 +797,9 @@ def ffa_flow(a, cs, S, out):
         else: S.press(A, 'cross', gap=1.0)
         time.sleep(2.0); m.shot(A, out, ('r%d_' % rnd if rnd else '') + 'h_A_battle_lobby')
         for c in cs[1:]: m.shot(c, out, ('r%d_' % rnd if rnd else '') + 'h_%s_waiting' % c.side)
-        if getattr(a, 'on_stage', 0) and rnd == 0 and not lobby_first[0]: set_on_stage()   # (16 Dec, LOBBYONCE: set in the first lobby when it opened first)
+        if getattr(a, 'on_stage', 0) and rnd == 0 and not lobby_first[0]: set_on_stage()
         for _ in range(6):
-            time.sleep(1.0)   # (16 Dec, LOBBYONCE: after a first lobby DONE goes straight on: no SELECT then)
+            time.sleep(1.0)
             if f.count(A, r'the Battle Lobby is done') > n_lob: break
             S.press(A, 'select', gap=1.5)
             if f.count(A, r'the Battle Lobby is done') > n_lob: break
@@ -828,14 +826,14 @@ def ffa_flow(a, cs, S, out):
                 while not done.is_set() and not started(c): time.sleep(0.2)
                 t0 = time.time()
                 while time.time() - t0 < float(secs) * m.SCALE: time.sleep(0.2)
-                TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # (17 Dec: a post-cross Cross sent mid-hold replaced this press: SELECT + face cut short)
-                mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # (17 Dec: "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in)
+                TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # a post-cross Cross sent mid-hold would replace this press (SELECT + face cut short)
+                mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in
                 try: c.cmd('B %X %d' % (mask, ms)); f.log('tag-in menu: copy %s buttons %X (%s) for %d ms' % (c.side, mask, face, ms))
                 except OSError: pass
                 if ms >= 1000: time.sleep(ms / 2000.0); m.shot(c, out, 'tagmenu_%s_%s' % (c.side, face))   # (a long hold: the strip, shot in the middle)
             for spec in a.tagmenu.split(';'):
                 threading.Thread(target=tagmenu, args=(spec,), daemon=True).start()
-        if getattr(a, 'drive_test', ''):   # --drive-test A,C (18 Dec): walk forward, then L (lock on) and L again, on the listed copies
+        if getattr(a, 'drive_test', ''):   # --drive-test A,C: walk forward, then L (lock on) and L again, on the listed copies
             def drive(c):
                 t_end = time.time() + 300
                 while time.time() < t_end and not started(c): time.sleep(0.2)
@@ -850,7 +848,7 @@ def ffa_flow(a, cs, S, out):
                 except OSError: pass
             for c in cs:
                 if c.side in a.drive_test.split(','): threading.Thread(target=drive, args=(c,), daemon=True).start()
-        if getattr(a, 'press', ''):   # --press (19 Dec): timed button holds per copy
+        if getattr(a, 'press', ''):   # --press: timed button holds per copy
             def presser(c, items):
                 t_end = time.time() + 300
                 while time.time() < t_end and not started(c): time.sleep(0.2)
@@ -885,7 +883,7 @@ def ffa_flow(a, cs, S, out):
                 f_ = spec.split(':'); lper.setdefault(f_[0], []).append((float(f_[1]), int(f_[2]), int(f_[3]), int(f_[4])))
             for c in cs:
                 if c.side in lper: threading.Thread(target=lsticker, args=(c, lper[c.side]), daemon=True).start()
-        if getattr(a, 'rstick', ''):   # --rstick (19 Dec): timed right-stick holds per copy (turns the free camera like the mouse camera does)
+        if getattr(a, 'rstick', ''):   # --rstick: timed right-stick holds per copy (turns the free camera like the mouse camera does)
             def rsticker(c, items):
                 t_end = time.time() + 300
                 while time.time() < t_end and not started(c): time.sleep(0.2)
@@ -901,7 +899,7 @@ def ffa_flow(a, cs, S, out):
                 f_ = spec.split(':'); rper.setdefault(f_[0], []).append((float(f_[1]), int(f_[2]), int(f_[3]), int(f_[4])))
             for c in cs:
                 if c.side in rper: threading.Thread(target=rsticker, args=(c, rper[c.side]), daemon=True).start()
-        if getattr(a, 'fight', False):   # --fight (15 Dec): human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
+        if getattr(a, 'fight', False):   # --fight: human fighters attack (forward + Square, now and then Triangle-less dash) until this copy's result is in: battles of humans only end
             n_res0 = {c.side: f.count(c, r'\[FFARES\] result of the battle') for c in cs}
             def fighter():
                 k = 0
@@ -958,7 +956,7 @@ def ffa_flow(a, cs, S, out):
         n_res = {c.side: f.count(c, r'\[FFARES\] the result screen is up') for c in cs}; res_shot = set()
         while time.time() < t_end and not all(back(c) for c in cs):
             for c in cs:
-                if c.side not in res_shot and f.count(c, r'\[FFARES\] the result screen is up') > n_res[c.side]:   # (15 Dec: the own result screen, once its rows are in, before Cross skips it)
+                if c.side not in res_shot and f.count(c, r'\[FFARES\] the result screen is up') > n_res[c.side]:
                     res_shot.add(c.side); time.sleep(4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
                 if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
                     continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
@@ -984,7 +982,7 @@ def ffa_flow(a, cs, S, out):
                 for c in cs: m.shot(c, out, 'pc%02d_%s' % (k, c.side))
         for c in cs: m.shot(c, out, 'post_%s' % c.side)
         return 0
-    if a.fight:   # (16 Dec: --fight was parsed and never used) every copy runs forward and attacks, so HP drops and the waiting seats rotate in
+    if a.fight:   # every copy runs forward and attacks, so HP drops and the waiting seats rotate in
         t_end = time.time() + a.secs
         while time.time() < t_end:
             for c in cs:

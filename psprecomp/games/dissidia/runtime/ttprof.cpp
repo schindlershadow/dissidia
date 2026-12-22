@@ -1,5 +1,6 @@
-// PSPRECOMP_TTPROF=<s> (debug aid): after <s> seconds of process life it turns the dispatch function trace on, then: a sampler thread histograms the newest dispatched guest function
-// (shared ring of psp_dispatch) every ~100 us and prints the top 30 as "[TTPROF]" every 5 s. A hook's own C++ time is booked on the last guest function it entered.
+// PSPRECOMP_TTPROF=<s> (debug aid): after <s> seconds it turns the dispatch function trace on, and a sampler thread
+// histograms the newest dispatched guest function every ~100 us, printing the top 30 as "[TTPROF]" every 5 s. A hook's
+// own C++ time is booked on the last guest function it entered.
 #include <algorithm>
 #include "psp_env_hot.h"
 #include <atomic>
@@ -45,8 +46,9 @@ void dissidia_ttprof_start() {
     }
 }
 
-// PSPRECOMP_TT_ACOSLOG=1 (diagnostic, 6 Dec): logs every call of FUN_089A4520 (the guest's acos: vmul, vocp, vsqrt, vasin, vocp, vmul on one float; it writes the scratch float at
-// actor +0x854 that differed between an RP6 and a Deck in desync reports 53a8b4ea / 4d6658c4): lock-step frame, ra, input and output float bits. Run on both machines, diff the lines.
+// PSPRECOMP_TT_ACOSLOG=1: logs every call of FUN_089A4520 (the guest's acos, which writes the scratch float at actor
+// +0x854 that can differ between machines): lock-step frame, ra, input and output float bits. Run on both machines and
+// diff the lines.
 #include "hle/psp_hle.h"
 #include "recomp.h"
 extern uint32_t dissidia_netplay_ls_frame();
@@ -62,8 +64,8 @@ void acos_log_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 }  // namespace
 void dissidia_acoslog_install() {
-    // 20 Dec: default off (its 6000 lines filled the Android log buffer, so a device fight's start was gone before it could be read). =1 every call of every
-    // frame, any other value: every call of one frame in 30. PSPRECOMP_TT_ACOSLOG_OLD=1: the old default (on, one frame in 30).
+    // default off (its 6000 lines filled the Android log buffer, so a device fight's start was gone before it could be
+    // read). =1 every call of every frame, any other value: every call of one frame in 30.
     const char* e = ENV_HOT("PSPRECOMP_TT_ACOSLOG");
     if ((!e || !e[0]) && !ENV_HOT("PSPRECOMP_TT_ACOSLOG_OLD")) return;
     if (e && e[0] == '0') return;

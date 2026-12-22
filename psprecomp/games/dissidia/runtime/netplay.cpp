@@ -1,22 +1,21 @@
 #include <map>
 #include "psp_env_hot.h"
 #include <set>
-// games/dissidia/runtime/netplay.cpp - Dissidia's own lock-step battle protocol, seen from the runtime (issue #66).
+// games/dissidia/runtime/netplay.cpp - Dissidia's own lock-step battle protocol, seen from the runtime.
 //
 // What the game exchanges in a Communications (Group Battle) fight (found with PSPRECOMP_NET_TRACE=1, see
-// docs/multiplayer.md "Battle protocol"): no state, only pad input. Every frame the battle's net object (EBOOT
-// FUN_0890D664, a0 = the object) reads the pad itself (sceCtrlReadBufferPositive), packs it into a 16-bit input word
-// and sends one 36-byte PDP datagram (port 0x67) to every peer with the newest 8 input words (redundancy against loss),
-// then waits until every player's input for the frame it is about to run has arrived, and copies the inputs into
-// the pad manager's per-player slots. It returns 0 when it delivered a frame (the battle then runs one update) and
-// 1 when an input is missing (the battle waits). Every 10 frames it also sends a checksum of a few fighter fields.
+// docs/multiplayer.md "Battle protocol"): no state, only pad input. Each frame the battle net object (EBOOT
+// FUN_0890D664) sends its packed pad word, with the newest 8 words, in a 36-byte PDP datagram (port 0x67) to every peer
+// and waits for all inputs of the frame (returns 1 = wait, 0 = delivered). Every 10 frames it also sends a checksum of
+// a few fighter fields.
 //
-// (This file used to hook that function for an input delay; main's comm_battle.cpp now owns it. What stays here is the
-// desync check + state dumps that the tag team's lock-step (tagteam_net.cpp) uses.)
-// Net object (heap): +0 PDP socket id, +16 flags (bit 0 active), +20 checksum callback (ovl FUN_08B136D4), +28 four
-// (frame, checksum) pairs, +68 local player index, +72 the frame being delivered next, +76 peer records (84 bytes:
-// MAC at +0, +8 the received input window, +80 the last frame delivered with its input), +852 peer count, +860 the
-// local record (+8 its input window, +524 the newest local input frame = the send sequence). Pad slots: [0x089D6008] + 96 x player, words +64..+79 (SceCtrlData).
+// (This file used to hook that function for an input delay; main's comm_battle.cpp now owns it. It keeps the desync
+// check and state dumps for the tag team lock step (tagteam_net.cpp).) Pad slots: [0x089D6008] + 96 x player, words
+// +64..+79 (SceCtrlData).
+//
+// Net object: +0 PDP socket, +16 flags (bit 0 active), +20 checksum callback (ovl FUN_08B136D4), +28 four (frame,
+// checksum), +68 local player, +72 next frame, +76 peers (84 B: MAC +0, input window +8, last frame +80), +852 peer
+// count, +860 local record (+8 window, +524 send sequence).
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -64,7 +63,7 @@ void wrf(uint32_t a, float f) { gw_memcpy(g_ram, g_ram + psp_off(a), &f, 4); }
 // ---- the state hashed for the desync check ----
 // Per fighter: the fields the game's own checksum uses (origin position) and the ones a desync shows in first (body
 // position, current script, motion time, the HP / brave block, the assist gauge), then FNV-1a hashes of the fighter
-// struct in 256-byte pieces, so a report says roughly where the difference is. Plus the battle clock.
+// struct in 256-byte pieces, so a report says roughly where the difference is.
 constexpr uint32_t BLOCK_START = 0x000u, BLOCK_END = 0x1100u, BLOCK = 0x100u;
 constexpr int BLOCKS = (BLOCK_END - BLOCK_START) / BLOCK;
 struct Field { const char* name; uint32_t off; };
@@ -74,19 +73,21 @@ constexpr Field k_fighter_fields[] = {
 };
 constexpr int k_nf = sizeof k_fighter_fields / sizeof k_fighter_fields[0];
 constexpr int PER_FIGHTER = k_nf + 2 + BLOCKS;   // + assist gauge (2) + blocks
-// PSPRECOMP_NETSYNC_WIDE=1 (diagnostic, both players): also the game's two random sequences and the tag team's extras (up to 4: flags, a few
-// fields, the struct hashed in four pieces), which the slot-fighter fields only show once an extra has touched a slot fighter. Off = zeros.
+// PSPRECOMP_NETSYNC_WIDE=1 (diagnostic, both players): also the game's two random sequences and the tag team's extras
+// (up to 4: flags, a few fields, the struct hashed in four pieces), which the slot-fighter fields only show once an
+// extra has touched a slot fighter.
 constexpr Field k_extra_fields[] = {{"pos.x", 0x80}, {"pos.y", 0x84}, {"pos.z", 0x88}, {"script", 0x540}, {"motion_time", 0x1A8}, {"hp", 0x10B0}};
 constexpr int k_nxf = sizeof k_extra_fields / sizeof k_extra_fields[0];
 constexpr int XPARTS = 4, PER_EXTRA = 1 + k_nxf + XPARTS + 2, NEXTRA = 4;   // (+ the extra's CPU brain and its lock block, hashed)
 constexpr uint32_t ACT_BRAIN = 0x5C4u, BRAIN_LEN = 0x800u, ACT_LOCKBLK = 0x5ACu, LB_LEN = 0x600u;
 constexpr uint32_t RNG_WORDS[2] = {0x09AF84D0u, 0x09AFB89Cu};   // rand() LCG, effect LCG (framerate.cpp)
 constexpr uint32_t CAMCTL_LEN = 0x310u;   // the fighter's camera controller *(actor + 0x5AC) (docs/battle-engine/camera-hud.md 1.1; ctor FUN_08B3C4C8)
-constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;   // (+1, 20 Dec: the projectile emitter pool, after extras)
-constexpr uint32_t EMIT_POOL_PTR = 0x089D4918u, EMIT_SIZE = 0x130u, EMIT_N = 32u, EMIT_LIST = 0x09AFB890u;   // MAGIC_2 emitters: *(0x089D4918) = 32 x 0x130, free stack +0x2600, count +0x2680; active list head / tail, next +0x120 (battle:0x08AD0780 / 0x08AD0978)   // + the tag team's fighters on the stage (count and characters) + the extras (9 Dec, always on) + the wide fields
+constexpr int NVALUES = 1 + 2 * PER_FIGHTER + 1 + 1 + 1 + 1 + 2 + 2 + 4 + NEXTRA * PER_EXTRA;
+constexpr uint32_t EMIT_POOL_PTR = 0x089D4918u, EMIT_SIZE = 0x130u, EMIT_N = 32u, EMIT_LIST = 0x09AFB890u;   // MAGIC_2 emitters: *(0x089D4918) = 32 x 0x130, free stack +0x2600, count +0x2680; active list head / tail, next +0x120 (battle:0x08AD0780 / 0x08AD0978)   // + the tag team's fighters on the stage (count and characters) + the extras + the wide fields
 bool wide_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_NETSYNC_WIDE"); return e && e[0] == '1'; }(); return on; }
-// PSPRECOMP_NETSYNC_RING=1 (11 Dec): the raw-word ring and its dump of the first mismatching frame ([NETDUMPX]) without WIDE's extra hashed values,
-// so a split that WIDE's own (rng / brain) mismatches would hide, or that needs the normal hash's timing to show up, is still dumped word by word.
+// PSPRECOMP_NETSYNC_RING=1: the raw-word ring and its dump of the first mismatching frame ([NETDUMPX]) without WIDE's
+// extra hashed values, so a split that WIDE's own (rng / brain) mismatches would hide, or that needs the normal hash's
+// timing to show up, is still dumped word by word.
 bool ring_on() { static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_NETSYNC_RING"); return wide_on() || (e && e[0] == '1'); }(); return on; }
 const char* g_names[NVALUES];
 
@@ -125,29 +126,26 @@ void build_names() {
 // diffing both fighters on the two sides of normal matches (PSPRECOMP_NETSYNC_DUMP); in those matches every gameplay field
 // (positions, scripts, HP, gauges) stayed equal, so these are viewer-side only:
 //   +0x2F8 a pointer (the two fighters' values swapped), +0x380 bit 21 and +0x490 (0.9 instead of 1.0) on the local
-//   fighter only, +0x388 bit 29, +0x4A4 (garbage in the first frame), +0x510 / +0x514 (1.0 on the local fighter for a
-//   while), +0x5B0 bit 2, +0x700..+0x767 data only the local fighter fills (camera / lock-on), +0xCF4..+0xCFF a
-//   (pointer, id, pointer) slot of a view-side object, +0xD08 (local fighter), +0x1078 byte 1 (pad number).
-// +0xD00: a float frame counter (+2 per frame) that the local player's lock-on resets on its target; with the tag team's lock
-// cycle (L onto a fighter other than the slot opponent) it reset on one machine only (21 Nov, FFA online, play2: 45 frames of
-// fighter1 +0xD00 only, every other word of the block and every hit / KO the same on both copies over 12726 frames).
-// Words holding a guest pointer (0x08800000..0x09FFFFFF) are left out as well: effect and HUD objects are allocated for the
-// local view, so the heap addresses (and whether a slot holds one at all) differ between the players (+0xCF4..+0xCFC).
-// +0x53C: written by the sound thread (memory watch, tag QA 3 Dec: changed while that thread ran FUN_08992C28, stack 0BFEDEB0), its upper half a voice / sound
-// timing value; per machine like the voices themselves (EN / JP). It differed alone (every other word equal) in ffa rollback runs. PSPRECOMP_NETSYNC_53C=1: compared.
+//     fighter only, +0x388 bit 29, +0x4A4 (garbage in frame 1), +0x510 / +0x514 (1.0 on the local fighter a while),
+//     +0x5B0 bit 2, +0x700..+0x767 (camera / lock-on, local only), +0xCF4..+0xCFF (view-side slot), +0xD08 (local
+//     fighter), +0x1078 byte 1 (pad number), +0xD00 (counter reset by local lock-on).
+//
+//     Guest pointers (0x08800000..0x09FFFFFF) are left out (heap addresses follow the local view), as is +0x53C (sound
+//     thread, per machine). PSPRECOMP_NETSYNC_53C=1: compared.
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
     static const bool w53c = ENV_HOT("PSPRECOMP_NETSYNC_53C") != nullptr;
     if (off == 0x53C && !w53c) return 0;
-    // +0x550..+0x55F: a direction vector (x, y, z, 1.0) that differs between the machines for single frames in plain lock-step too (docs/tag-team.md, viewer-side list)
-    // and heals the next frame; the remaining tag rollback QA failures were nearly all this word alone (3 Dec). PSPRECOMP_NETSYNC_550=1: compared.
+    // +0x550..+0x55F: a direction vector (x, y, z, 1.0) that differs between the machines for single frames in plain
+    // lock step too (docs/tag-team.md, viewer-side list) and heals the next frame, so it is not compared.
+    // PSPRECOMP_NETSYNC_550=1: compared.
     static const bool w550 = ENV_HOT("PSPRECOMP_NETSYNC_550") != nullptr;
     if (off >= 0x550 && off < 0x560 && !w550) return 0;
-    // +0x3B8 (user-approved 7 Dec): the upper 16 bits are leftovers of FPU registers / stack (like +0x3C4) on a parked, eliminated fighter: 98150040 on arm64 vs 0C150040 on x86 from frame 14290 for 34 frames
-    // (reports fdbe203f / 359f29f6, fighter1.block300), nothing else differing. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
+    // +0x3B8: on a parked, eliminated fighter the upper 16 bits are leftovers of FPU registers / stack (like +0x3C4)
+    // and differ between arm64 and x86. Only the low 16 bits are compared. PSPRECOMP_NETSYNC_3B8=1: compared in full.
     static const bool w3b8 = ENV_HOT("PSPRECOMP_NETSYNC_3B8") != nullptr;
     if (off == 0x3B8 && !w3b8) return 0xFFFFu;
-    // +0x324: the actor's update counter (FUN_08833910 adds 1 per update call; no other load of it in the code, 10 Dec). It counts root passes, so it
-    // differs with the frame rate (30 Hz logic's drawn-only passes, lock-step wait passes) and after any re-simulation: never state. PSPRECOMP_NETSYNC_324=1: compared.
+    // +0x324: the actor's update counter (FUN_08833910 adds 1 per update call). It counts root passes, so it differs
+    // with the frame rate and after any re-simulation: never state. PSPRECOMP_NETSYNC_324=1: compared.
     static const bool w324 = ENV_HOT("PSPRECOMP_NETSYNC_324") != nullptr;
     if (off == 0x324 && !w324) return 0;
     switch (off) {
@@ -164,27 +162,26 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     }
     }
 }
-// The first frames after a slot fighter was rebuilt (the mate's call-in): word +0x3C4 holds, for one frame, a float a vector routine of the first update writes from FPU registers /
-// stack the new fighter's constructor has not initialised (found 26 Nov, docs "Batch eighty-two": 0x781200F0 vs 0xF81200F0, only bit 31 differs, the same guest code path on both
-// machines, back to the real value the next frame, about 1 run in 10). Not simulation state: left out of the check for the rebuild frame and the next two.
-// PSPRECOMP_NETSYNC_REBUILD_OLD=1: compared.
-// (11 Dec: the source of +0x3C4..+0x3C7 garbage is found and fixed: the ground step FUN_0883B470 copied the floor query's stack struct, left untouched on a miss;
-// framerate.cpp floorq_hook clears it. The masks here stay until a soak shows they are no longer needed.)
+// The first frames after a slot fighter was rebuilt (mate call-in): word +0x3C4 can hold, for one frame, garbage from
+// uninitialised FPU registers / stack, so it is left out of the check for the rebuild frame and the next two.
+// framerate.cpp floorq_hook clears the source of the +0x3C4..+0x3C7 garbage; the masks stay until a soak shows they are
+// unneeded.
 uint32_t g_rb_addr[2] = {0, 0}, g_rb_until[2] = {0, 0}; uint32_t g_hw_frame = 0;
 uint32_t hashed_word(uint32_t a, uint32_t off) {
     static const bool rb_old = ENV_HOT("PSPRECOMP_NETSYNC_REBUILD_OLD") != nullptr;
     if (off == 0x3C4u && !rb_old) for (int i = 0; i < 2; i++) if (a && a == g_rb_addr[i] && g_hw_frame <= g_rb_until[i]) return 0;
     const uint32_t w = r32(a + off);
-    // +0x3C4 of EVERY fighter holds a float whose upper 16 bits are leftovers of FPU registers / stack the vector routine of the update does not initialise (final10: 5-device 5v5, extra2
-    // D5C39301 vs CC8AF333 for two frames, back in line the next: the only part0 word not tied to the motion counters; the same word as the rebuild case above, here on a parked extra).
-    // NOT proven non-simulation (writer / readers not found): off by default, PSPRECOMP_NETSYNC_MASK_3C4=1 compares only the low 16 bits (diagnostic).
-    static const bool w3c4_mask = ENV_HOT("PSPRECOMP_NETSYNC_3C4_OLD") == nullptr;   // 6 Dec (user-approved): on by default (desync a8e6ece1: F41000C0 vs 001000C0); PSPRECOMP_NETSYNC_3C4_OLD=1 compares the full word again
+    // +0x3C4 of EVERY fighter holds a float whose upper 16 bits are leftovers of FPU registers / stack the vector
+    //   routine of the update does not initialise (final10: 5-device 5v5, extra2 D5C39301 vs CC8AF333 for two frames,
+    //   back in line the next: the only part0 word not tied to the motion counters; the same word as the rebuild case
+    //   above, here on a parked extra).
+    static const bool w3c4_mask = ENV_HOT("PSPRECOMP_NETSYNC_3C4_OLD") == nullptr;
     if (off == 0x3C4u && w3c4_mask) return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : (w & 0xFFFFu);
     return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : w & viewer_mask(off);   // a pointer (also into the high RAM, where a rebuilt fighter's files live) is not compared
 }
-// The lock block's two cursor fade values (+0x444 and +0x584, 0..0xFF, FF = fully shown; the lock-on cursors' alpha) are drawing state: the UI update steps them on
-// every game-loop pass, also on the passes where the lock-step waits for a late packet, so a machine that stalled shows one more fade step for a frame or two than the
-// other (30 Nov: mp_div_team3_lan desktop runs, "fighter1.lockblk" E5 vs FF at the frame the lock moved, back in line two frames later). PSPRECOMP_NETSYNC_LBFADE_OLD=1: compared.
+// The lock block's two cursor fade values (+0x444 and +0x584, 0..0xFF, FF = fully shown; the lock-on cursors' alpha)
+// are drawing state: the UI update steps them on every game-loop pass, also on the passes where the lock-step waits for
+// a late packet, so a machine that stalled shows one more fade step for a frame or two than the other.
 bool lb_fade_word(uint32_t i) {
     static const bool old = ENV_HOT("PSPRECOMP_NETSYNC_LBFADE_OLD") != nullptr;
     return !old && (i == 0x444u || i == 0x584u);
@@ -218,27 +215,23 @@ int collect(uint32_t* v) {
         for (int b = 0; b < BLOCKS; b++) v[k++] = fnv(a, BLOCK_START + b * BLOCK, BLOCK);
     }
     v[k++] = dissidia_tagteam_fighter_sig();   // a different number of fighters (or characters) is a desync too
-    // 9 Dec (v0.1.36 FFA desync, first flagged at frame 4314): a human-driven extra was on side 1 on two machines and side 0 on the third from the
-    // battle start; the slot-fighter fields only showed it 140 s later, once he touched a slot fighter. The extras' plain gameplay state (side,
-    // started / call-in, character, position, script, motion time, HP) is now always compared, hashed into one value. PSPRECOMP_NETSYNC_EXTRAS_OLD=1
-    // (both players): 0 here, as before.
-    // 11 Dec (x19_team3, split first flagged at 4271 when a team mate took slot 0): only the first 4 extras were hashed, and a 3v3 has up to 8,
-    // so the mate (the 5th or later) was never compared. All of them now; PSPRECOMP_NETSYNC_EXTRAS4_OLD=1 (all players): the first 4 only.
+    // The extras' plain gameplay state (side, started / call-in, character, position, script, motion time, HP) of all
+    // extras (a 3v3 has up to 8) is always compared, hashed into one value: a difference there may not show in the slot
+    // fighters until much later.
     { static const bool xold = ENV_HOT("PSPRECOMP_NETSYNC_EXTRAS_OLD") != nullptr;
       uint32_t h = 0; if (!xold) { static const bool x4 = ENV_HOT("PSPRECOMP_NETSYNC_EXTRAS4_OLD") != nullptr; uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16); h = 2166136261u;
         auto mix = [&](uint32_t w) { for (int b = 0; b < 4; b++) { h ^= (w >> (8 * b)) & 0xFFu; h *= 16777619u; } };
-        // 12 Dec (FFA forced-rollback split, fv r0: an extra's body root +0x110..+0x118 was set on one copy and 0 on the other 2+ frames before its target
-        // choice +0x304 split and the hash first flagged it): the actor origin +0x80 does not move during moves, the body root does, so it is compared
-        // too. PSPRECOMP_NETSYNC_XBODY_OLD=1 (all players): origin only, as before.
+        // The actor origin +0x80 does not move during moves but the body root (+0x110..+0x118) does, so the body root
+        // is compared too.
         static const bool xbody_old = ENV_HOT("PSPRECOMP_NETSYNC_XBODY_OLD") != nullptr;
         for (int x = 0; x < nx; x++) { if (!ok(xa[x])) { mix(0xFFFFFFFFu); continue; } mix(xf[x]); mix(dissidia_tagteam_actor_side(xa[x])); for (const Field& fl : k_extra_fields) mix(r32(xa[x] + fl.off));
             if (!xbody_old) for (uint32_t o = 0x110u; o <= 0x118u; o += 4u) mix(r32(xa[x] + o)); }
         mix(static_cast<uint32_t>(nx)); }
       v[k++] = h; }
-    // 20 Dec (mp_soak3 class 2, soak7 / soak8): the projectile emitters' pool. Its free stack held the same 32 objects in another order on two copies (a bullet
-    // that died on a different frame on the copy that re-simulated freed its emitter later); the next projectile then took another slot, the hit manager met the
-    // hit objects in another order and a hit landed on one copy only (fighter0.block300, 60-1000 frames later). Hashed as slot numbers (pointer-free): the free
-    // stack (count and order) and the active list. PSPRECOMP_NETSYNC_EMIT_OLD=1 (all players): 0.
+    // the projectile emitters' pool. Its free stack held the same 32 objects in another order on two copies (a bullet
+    // that died on a different frame on the copy that re-simulated freed its emitter later); the next projectile then
+    // took another slot, the hit manager met the hit objects in another order and a hit landed on one copy only
+    // (fighter0.block300, 60-1000 frames later).
     { static const bool eold = ENV_HOT("PSPRECOMP_NETSYNC_EMIT_OLD") != nullptr;
       const uint32_t P = r32(EMIT_POOL_PTR); uint32_t h = 0;
       if (!eold && ok(battle) && ok(P) && ok(P + 0x2684u)) {
@@ -248,9 +241,10 @@ int collect(uint32_t* v) {
           for (uint32_t i = 0; i < n && i < EMIT_N; i++) mix(slot(r32(P + 0x2600u + 4u * i)));
           uint32_t e = r32(EMIT_LIST); for (uint32_t i = 0; i < EMIT_N && ok(e); i++) { mix(0x100u | slot(e)); e = r32(e + 0x120u); } }
       v[k++] = h; }
-    // 21 Dec (seed 233): the "hp" word +0x10B0 is the maximum. A host whose extra had another ATK split in HP and BRV at once and the check saw it 120 s later, at a break. Hashed now:
-    // every fighter's damage taken (status +8) and BRV (status +0x14), and the extras' damage-formula stats (+0x1094, ATK +0x109C, DEF +0x10A0; the slot fighters' are in block1000).
-    // PSPRECOMP_NETSYNC_VITALS_OLD=1 (all players): 0.
+    // the "hp" word +0x10B0 is the maximum. A host whose extra had another ATK split in HP and BRV at once and the
+    // check saw it 120 s later, at a break. Hashed now: every fighter's damage taken (status +8) and BRV (status
+    // +0x14), and the extras' damage-formula stats (+0x1094, ATK +0x109C, DEF +0x10A0; the slot fighters' are in
+    // block1000).
     { static const bool vold = ENV_HOT("PSPRECOMP_NETSYNC_VITALS_OLD") != nullptr; uint32_t h = 0;
       if (!vold && ok(battle)) {
           h = 2166136261u; auto mix = [&](uint32_t w) { h = (h ^ w) * 16777619u; };
@@ -259,25 +253,24 @@ int collect(uint32_t* v) {
           uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 16);
           for (int x = 0; x < nx; x++) { vit(xa[x]); if (ok(xa[x])) { mix(r32(xa[x] + 0x1094u)); mix(r32(xa[x] + 0x109Cu)); mix(r32(xa[x] + 0x10A0u)); } } }
       v[k++] = h; }
-    // 11 Dec (fault_corrupt_learn / _300 / _20_load: resyncs that repaired every hashed value split again 1-100 frames later, on fighter0.pos first): a walk is
-    // camera-relative (walker input FUN_08B38A0C rotates the step by the fighter's camera), and each fighter's camera controller *(actor + 0x5AC) (0x310 B:
-    // eye / look-at springs, the mode objects and their yaw) is simulated on every copy, so it is gameplay state; it was hashed only under WIDE. Now both slot
-    // fighters' controllers are compared in a 1v1 (not in a tag battle: each viewer's lock cycle drives its controllers there, docs/tag-team.md), the pointers and
-    // +0x124 (+0x125: "this is the on-screen camera", per viewer) left out. PSPRECOMP_NETSYNC_CAMCTL_OLD=1 (both players): 0, as before.
+    // A walk is camera-relative (FUN_08B38A0C rotates the step by the fighter's camera) and each camera controller
+    // *(actor + 0x5AC) (0x310 B) is simulated on every copy, so it is gameplay state. Both slot fighters' controllers
+    // are compared in a 1v1 (not tag: each viewer's lock cycle drives them), leaving out pointers and +0x124 (+0x125:
+    // on-screen camera, per viewer).
     { static const bool cold = ENV_HOT("PSPRECOMP_NETSYNC_CAMCTL_OLD") != nullptr;
       const bool on = !cold && !dissidia_ttnet_running() && ok(battle);
       for (int f = 0; f < 2; f++) { const uint32_t a = on ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), CAMCTL_LEN, true) : 0; } }
     const bool w = wide_on();
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
-    // 11 Dec (WIDE 2v2 internet runs, 3 of 4 split on `rng` for one frame between the retail match-ending finish start and the lock-step standing down): the finish
-    // (battle phase bs+72 >= 4) is presented per viewer (its machine's +0x0C differs, the winner / loser view) and draws rand() on one copy only. The outcome is fixed
-    // by then and no gameplay frame follows, so the rand word is compared only while the fight runs (phase <= 3). PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD=1: always.
+    // the finish (battle phase bs+72 >= 4) is presented per viewer (its machine's +0x0C differs, the winner / loser
+    // view) and draws rand() on one copy only. The outcome is fixed by then and no gameplay frame follows, so the rand
+    // word is compared only while the fight runs (phase <= 3).
     { static const bool rf_old = ENV_HOT("PSPRECOMP_NETSYNC_WIDE_RNGFIN_OLD") != nullptr;
       const uint32_t ph = ok(battle) ? (r32(battle + 72) & 0xFFFFu) : 0xFFFFu;
       v[k++] = (rf_old || ph <= 3u) ? r32(RNG_WORDS[0]) : 0u; }
     for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle)) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_BRAIN), BRAIN_LEN) : 0; }
-    // PSPRECOMP_NETSYNC_WIDE_NOLB=1: the lock blocks left out (0). In a tag-team battle each viewer locks onto its own opponent, so they differ on every frame (10 Dec, FFA LAN runs, 303 of 303 frames)
-    // and hide the other wide fields.
+    // PSPRECOMP_NETSYNC_WIDE_NOLB=1: the lock blocks left out (0). In a tag-team battle each viewer locks onto its own
+    // opponent, so they differ on every frame and hide the other wide fields.
     static const bool nolb = ENV_HOT("PSPRECOMP_NETSYNC_WIDE_NOLB") != nullptr;
     for (int f = 0; f < 2; f++) { const uint32_t a = (w && ok(battle) && !nolb) ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), LB_LEN, true) : 0; }
     v[k++] = 0;   // (the effect LCG is per machine until tagteam_net.cpp reseeds it right after this: not compared)
@@ -297,8 +290,8 @@ int collect(uint32_t* v) {
 
 void perturb() {
     const uint32_t battle = r32(BATTLE_PTR);
-    // PSPRECOMP_NET_PERTURB_EXTRA=<n> (11 Dec, manual test hook): move extra n (spawn order) instead of fighter 0, e.g. the 5th
-    // of a 3v3 to prove the extras compare sees past the first 4.
+    // PSPRECOMP_NET_PERTURB_EXTRA=<n>: move extra n (spawn order) instead of fighter 0, e.g. the 5th of a 3v3 to prove
+    // the extras compare sees past the first 4.
     static const int xi = [] { const char* e = ENV_HOT("PSPRECOMP_NET_PERTURB_EXTRA"); return e && *e ? std::atoi(e) : -1; }();
     uint32_t a = 0;
     if (xi >= 0) { uint32_t xa[16] = {}, xf[16] = {}; const int nx = dissidia_tagteam_extra_actors(xa, xf, 16); a = xi < nx ? xa[xi] : 0;
@@ -332,10 +325,10 @@ void dump_blocks(uint32_t frame) {
     }
 }
 
-// The first two delivered frames of every battle: this machine's build (does the compiler fuse a * b + c?) and every word of both
-// fighters (pointers and viewer-only bits left out, as in the hashes), [NETDUMP0] lines. A DESYNC at frame 0 / 1 can then be pinned
-// to the words by diffing the two players' logs (grep NETDUMP0), also when only one of the two logs is at hand later.
-// PSPRECOMP_NETSYNC_F0DUMP=0 turns it off.
+// The first two delivered frames of every battle: this machine's build (does the compiler fuse a * b + c?) and every
+// word of both fighters (pointers and viewer-only bits left out, as in the hashes), [NETDUMP0] lines. A DESYNC at frame
+// 0 / 1 can then be pinned to the words by diffing the two players' logs (grep NETDUMP0), also when only one of the two
+// logs is at hand later.
 bool fma_contracted() {   // true when this build fuses a * b - p into one FMA (the exact low part of a * b is left over)
     volatile float xv = 1.0f + 1.0f / 4096.0f;
     volatile float pv = xv * xv;   // rounded product
@@ -484,14 +477,13 @@ void dump_snap(uint32_t bad, uint32_t frame) {
 }  // namespace
 namespace {
 // ---- desync exchange + host patch ("resync") ----
-// On a mismatch (psp_netplay_take_mismatch) each machine broadcasts the raw bytes of the differing fields' 256-byte blocks for the mismatching frame and the two before
-// it ('RX' messages on side channel CH_RESYNC) and every machine logs all versions side by side ([NETDUMP] lines, differing words marked with '*'), so one player's log
-// has the whole picture. The room host also repairs the state: it announces a plan ('RP': patch frame Fp = now + 2 x input delay + 4, the chunks) and at the start of Fp
-// sends its own bytes of those chunks ('RD'); every member waits for them at the start of Fp (at most 800 ms), copies only the words the hash covers (viewer_mask) and
-// never a word holding a guest pointer, and the next NETSYNC must match ([RESYNC] lines). The state a member cannot repair this way (a patch that does not hold) is
-// left to the full resync, which is NOT built yet (docs: "Desync recovery"): the host then plans a wider patch again (all blocks of both fighters), at most one a second.
-// Env: PSPRECOMP_NETSYNC_EXCHANGE=0 / _PATCH=0 / _FULLRESYNC=0 turn a part off. Test: PSPRECOMP_NETSYNC_TEST_CORRUPT=<frame>:<fighter>:<hex word offset>[:<every n frames>]
-// flips bits of that word on THIS copy only (at that frame, then every n frames).
+// On a mismatch each machine broadcasts the differing fields' 256-byte blocks for that frame and the two before ('RX',
+// channel CH_RESYNC) and logs all versions ([NETDUMP]). The host plans a patch ('RP', frame now + 2 x input delay + 4)
+// and sends its bytes ('RD'); members copy only hashed words, never guest pointers ([RESYNC]). A failed patch is
+// retried wider; no full resync yet.
+//
+// PSPRECOMP_NETSYNC_EXCHANGE=0 / _PATCH=0 / _FULLRESYNC=0 turn a part off.
+// PSPRECOMP_NETSYNC_TEST_CORRUPT=<frame>:<fighter>:<hex word offset>[:<every n frames>] flips bits on THIS copy only.
 constexpr uint16_t CH_RESYNC = 5;
 bool rs_env(const char* n) { const char* e = std::getenv(n); return !(e && e[0] == '0'); }
 struct RawSnap { uint32_t frame = 0xFFFFFFFFu; int n = 0; uint32_t addr[6] = {}; uint32_t w[6][BLOCK_END / 4]; };
@@ -531,7 +523,7 @@ bool field_range(int idx, int* rf, uint32_t* lo, uint32_t* hi) {
         if (i < k_nf + 2) return false;
         *lo = BLOCK_START + (i - k_nf - 2) * BLOCK; *hi = *lo + BLOCK; return true;
     }
-    const int e0 = 1 + 2 * PER_FIGHTER + 12;   // (tag_fighters, extras, emitters, 2 camctl, rng, 2 brains, 2 lock blocks, rng_fx: 20 Dec, was 7 since camctl / emitters came in)
+    const int e0 = 1 + 2 * PER_FIGHTER + 12;
     if (idx >= e0 && idx < e0 + NEXTRA * PER_EXTRA) {
         const int x = (idx - e0) / PER_EXTRA, i = (idx - e0) % PER_EXTRA;
         *rf = 2 + x;
@@ -730,8 +722,9 @@ void rs_reset() { g_plan = RsPlan(); g_plan_seq = 0; g_patch_fields.clear(); g_p
 static uint32_t g_ls_frame = 0;
 uint32_t dissidia_netplay_ls_frame() { return g_ls_frame; }   // the last delivered lock-step frame (0 = none yet); tagteam.cpp's KOLIST test aid keys on it with PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1
 void dissidia_netplay_note_rebuild(int slot, uint32_t frame) { const uint32_t bt = r32(BATTLE_PTR), a = ok(bt) ? r32(bt + 56 + 4 * (slot & 1)) : 0; g_rb_addr[slot & 1] = a; g_rb_until[slot & 1] = frame + 2; }
-// A rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery. g_hw_frame too, as the delivery sets it (10 Dec): the hashes of a
-// re-simulated frame mask the rebuilt fighter's +0x3C4 by that frame's number, not by the newest frame played.
+// A rollback's re-simulated frame (tagteam_net.cpp): the frame being simulated, as at its delivery. g_hw_frame too, as
+// the delivery sets it: the hashes of a re-simulated frame mask the rebuilt fighter's +0x3C4 by that frame's number,
+// not by the newest frame played.
 void dissidia_netplay_ls_set(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; }
 void dissidia_netplay_ls_reset() { rs_reset(); g_ls_frame = 0; g_rb_addr[0] = g_rb_addr[1] = 0; }   // a new lock-step battle starts (tagteam_net.cpp): no delivered frame yet
 int psp_dispatch_get_recent_funcs(uint32_t* out, int max);   // runtime psp_dispatch.cpp (needs PSPRECOMP_FUNC_TRACE=1)
@@ -758,9 +751,10 @@ static void stall_watch_start() {
 }
 // A rollback battle (tagteam_net.cpp): the stall watch only; the check's values are submitted for confirmed frames (rollback.cpp's state after the frame).
 void dissidia_netplay_frame_delivered_rb(uint32_t frame) { g_ls_frame = frame; g_hw_frame = frame; stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now(); }
-// (10 Dec) A tag rollback battle checks confirmed frames (values kept by rollback.cpp per pass) and never ran ring_frame, so the WIDE dump of the first
-// mismatching frame was missing there. rollback.cpp now captures the raw words after every pass of a frame (a re-simulated pass overwrites the guessed one),
-// numbered like the check (frame + 1), and the dump runs here once a confirmed frame was found to differ.
+// A tag rollback battle checks confirmed frames (values kept by rollback.cpp per pass) and never ran ring_frame, so the
+// WIDE dump of the first mismatching frame was missing there. rollback.cpp now captures the raw words after every pass
+// of a frame (a re-simulated pass overwrites the guessed one), numbered like the check (frame + 1), and the dump runs
+// here once a confirmed frame was found to differ.
 void dissidia_netplay_ring_capture(uint32_t frame) { if (ring_on()) ring_capture(frame); }
 void dissidia_netplay_submit_confirmed(uint32_t frame, const uint32_t* v, int n) {
     if (psp_netplay_sync_check()) psp_netplay_submit_state(frame, v, n);
@@ -774,9 +768,9 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     g_ls_frame = frame; g_hw_frame = frame;
     stall_watch_start(); g_wd_frame = frame; g_wd_ms = wd_now();
     if (!g_ram) return;
-    // The check's hashes (2 fighters x 4352 words, byte-wise FNV, plus a ~640 B packet) are taken every PSPRECOMP_NETSYNC_EVERY-th frame (default 1 = every frame; measured ~0.1% of a frame, so the saving is not worth halving detection; 2+ was for a phone
-    // that is the online-only work of every logic frame; a difference is found at most one frame later). Every machine uses the frame number, so the compared
-    // frames agree (an older build sends every frame: its extra frames are ignored). PSPRECOMP_NETSYNC_EVERY=1: every frame (the old behaviour).
+    // The check's hashes (2 fighters x 4352 words, byte-wise FNV, plus a ~640 B packet) are taken every
+    // PSPRECOMP_NETSYNC_EVERY-th frame (default 1 = every frame; about 0.1% of a frame). Every machine uses the frame
+    // number, so the compared frames agree; a difference is found late by at most the interval minus one.
     static const uint32_t every = [] { const char* e = ENV_HOT("PSPRECOMP_NETSYNC_EVERY"); const int v = e ? std::atoi(e) : 1; return static_cast<uint32_t>(v < 1 ? 1 : v > 30 ? 30 : v); }();
     static double cost_us = 0; static uint32_t cost_n = 0;
     using SC = std::chrono::steady_clock; auto lap = [](SC::time_point& t) { const auto n = SC::now(); const double us = std::chrono::duration<double, std::micro>(n - t).count(); t = n; return us; };
@@ -799,8 +793,10 @@ void dissidia_netplay_frame_delivered(uint32_t frame) {
     ring_frame(frame);
     a_ring += lap(tl);
     a_n++;
-    // [ONLINEPROF] (timing only, every 30 s of an online lock-step battle): per delivered frame the lock-step wait for a peer's input (sleep loop in tagteam_net.cpp), the resync pump / patch,
-    // the NETSYNC hash + submit, the block dump, the raw snapshot (resync data) and the state ring; compare with the PERF line's logic avg (it includes the wait). PSPRECOMP_ONLINEPROF=0: off
+    // [ONLINEPROF] (timing only, every 30 s of an online lock-step battle): per delivered frame the lock-step wait for
+    // a peer's input (sleep loop in tagteam_net.cpp), the resync pump / patch, the NETSYNC hash + submit, the block
+    // dump, the raw snapshot (resync data) and the state ring; compare with the PERF line's logic avg (it includes the
+    // wait).
     if (std::chrono::duration<double>(SC::now() - a_t0).count() >= 30.0) {
         static const bool off = ENV_HOT("PSPRECOMP_ONLINEPROF") && ENV_HOT("PSPRECOMP_ONLINEPROF")[0] == '0';
         extern double g_ls_wait_us; extern uint32_t g_ls_waits;
@@ -821,20 +817,14 @@ void dissidia_netplay_note_delay(int delay) {
     std::fprintf(stderr, "[NETPLAY] tag lock-step battle: network delay %d frame(s)\n", delay);
 }
 
-// The effect-handle pool (FUN_088A7DBC alloc / FUN_088A7E48 free, at *(0x09B4D434): 64 handles of 0x280 bytes, free stack at +0xA000, count at +0xA100) is LIFO, and an
-// effect's end callback frees its handle while its owner still holds it; the owner polls it next frame (FUN_088A751C: h+204 != 0). A handle allocated in between is
-// the freed one, so the owner sees the new effect as its own (the game's own ABA). Effects that only one copy plays (the local human's Target Indicator, FUN_08ACF6B4)
-// then decide on one copy only: s18 20 Dec, a stationary MAGIC_2 bullet of the rebuilt slot 0 kept "playing" on the host (its indicator took the freed handle at
-// the tag-in) and died on the others; its emitter was freed one frame later, so every later projectile took another pool slot (hit order, then fighter state, split).
-// Fix (online battles): a freed handle goes to the BOTTOM of the free stack, so it is reused only after every other free handle; no live owner holds it by then.
-// PSPRECOMP_FXPOOL_FIFO_OLD=1: LIFO (retail). PSPRECOMP_FXPOOL_LOG=1: one [FXPOOL] line per free (suite check sp_fxpool_fifo).
+// The effect-handle pool (FUN_088A7DBC alloc / FUN_088A7E48 free, at *(0x09B4D434): 64 handles of 0x280 bytes, free
+// stack at +0xA000, count at +0xA100) is LIFO, and an effect's end callback frees its handle while its owner still
+// holds it; the owner polls it next frame (FUN_088A751C: h+204 != 0).
 bool dissidia_rb_resim_active();
 uint32_t dissidia_ttrb_frame();
 char dissidia_rb_line_class(uint32_t guest);
-// (20 Dec, rollback-qa.md "Open: a copy's game thread spins") FUN_089AC3DC(array a0, count a1) releases an array of 36-byte refcounted entries (u16 +0 refcount;
-// at 0 FUN_089AC384 frees the entry's subtree, which calls 089AC3DC on its own children). The t207 hang sat in this walk: a garbage array or count. Logged when
-// the count is implausible or an entry's refcount is already 0 (a release after the last one), with the frame, whether a re-simulation runs, and the callers.
-// Always on (one compare per call, rare lines); PSPRECOMP_TREEFREE_LOG_OFF=1 removes the hook.
+// FUN_089AC3DC(array a0, count a1) releases an array of 36-byte refcounted entries (u16 +0 refcount; at 0 FUN_089AC384
+// frees the entry's subtree, which calls 089AC3DC on its own children).
 namespace treefree {
 constexpr uint32_t FN = 0x089AC3DCu;
 FuncPtr g_orig = nullptr;
@@ -855,8 +845,9 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void install() { if (ENV_HOT("PSPRECOMP_TREEFREE_LOG_OFF")) return; if ((g_orig = psp_dispatch_probe_lookup(FN))) psp_dispatch_register(FN, hook); }
 }  // namespace treefree
-// Diagnostic (PSPRECOMP_FXREC_LOG=1): the effect play records (FUN_088A4D7C start: record +48 end callback, +52 owner handle; FUN_088A4FC4 frees a record to
-// its 64-entry stack at *(0x089D6D58)+5120; FUN_088A4EE8(id, record) is the effect engine's end call; FUN_088A43EC(record, flags) stops one). One [FXREC] line per call, to find where two copies' records part.
+// Diagnostic (PSPRECOMP_FXREC_LOG=1): the effect play records (FUN_088A4D7C start: record +48 end callback, +52 owner
+// handle; FUN_088A4FC4 frees a record to its 64-entry stack at *(0x089D6D58)+5120; FUN_088A4EE8(id, record) is the
+// effect engine's end call; FUN_088A43EC(record, flags) stops one).
 namespace fxrec {
 std::set<uint32_t> g_live;   // (live engine instances: start .. free)
 FuncPtr g_start = nullptr, g_free = nullptr, g_end = nullptr, g_stop = nullptr;
@@ -969,11 +960,10 @@ void dissidia_fxrec_flags(const char* when) {
 }
 // The effect cull test FUN_088A6DA0(handle, view) runs every frame for every playing effect against the LOCAL camera (frustum test FUN_08882CBC). Out
 // of view it clears the effect's visible flag (FUN_088A4894: instance +14) and, for a kind that says so (h+192 -> +232 +16 == 2), hides it (FUN_088A47E4:
-// +10 bit 0, so the per-instance step FUN_0894B48C returns early and the "ended" flag waits) and pauses it (FUN_088A483C: +12 bit 0, the engine walk
-// FUN_08949C94 steps it with dt 0). Each copy has its own camera, so the same effect ran on one copy and stood still on another, ended later there (end
-// callback 088A8030 -> h+204 = 0), and a projectile that lives while its effect plays (FUN_08AD23E0 / FUN_088A751C) outlived the other copies' (20 Dec,
-// team2 forced-rollback emitters split; ~29 000 culls per copy per fight). Fix (online battles): the frustum test inside the cull test reports "in view",
-// so every copy steps every effect alike (off-screen effects are still clipped when drawn). PSPRECOMP_FXCULL_OLD=1: the local camera's test (retail).
+// +10 bit 0, so the per-instance step FUN_0894B48C returns early and the "ended" flag waits) and pauses it
+//   (FUN_088A483C: +12 bit 0, the engine walk FUN_08949C94 steps it with dt 0). Fix (online battles): the frustum test
+//   inside the cull test reports "in view", so every copy steps every effect alike (off-screen effects are still
+//   clipped when drawn).
 namespace fxcull {
 FuncPtr g_cull = nullptr, g_frustum = nullptr; int g_in = 0; uint64_t g_kept = 0;
 bool online() { return dissidia_ttnet_running() || dissidia_comm_link_active(); }
@@ -1011,8 +1001,8 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
 void install() { if ((g_orig = psp_dispatch_probe_lookup(FREE_FN))) psp_dispatch_register(FREE_FN, hook); else std::fprintf(stderr, "[FXPOOL] free function not found\n"); }
 }  // namespace fxpool
 
-// Diagnostic PSPRECOMP_MAGI_SPAWNLOG=1 (20 Dec, soak class 2b: a projectile spawn every copy asked for made an emitter on some copies only): every
-// FUN_08AD0978(a0 record id, a1 owner) call, the owner's record table (*(owner+0x390)+148: {hdr (+8 count), 0xCC-byte records}) lookup, and the result.
+// Diagnostic PSPRECOMP_MAGI_SPAWNLOG=1: every FUN_08AD0978(a0 record id, a1 owner) call, the owner's record table
+// (*(owner+0x390)+148: {hdr (+8 count), 0xCC-byte records}) lookup, and the result.
 namespace magilog {
 constexpr uint32_t SPAWN = 0x08AD0978u;
 FuncPtr g_orig = nullptr;

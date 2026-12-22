@@ -39,7 +39,7 @@ static int                g_server_fd = -1;
 static std::mutex               g_clients_mutex;
 static std::vector<int>         g_client_fds;
 static std::condition_variable  g_clients_gone;     // a client handler took its fd off g_client_fds
-static std::vector<std::thread> g_client_threads;   // only with PSPRECOMP_DEBUG_THREADS_OLD=1
+static std::vector<std::thread> g_client_threads;
 
 // Static rdram pointer and size set by psp_debug_socket_start.
 static uint8_t* g_rdram      = nullptr;
@@ -598,9 +598,8 @@ PspDebugReply psp_debug_handle_line(const char* line,
         return make_ok_empty();
     }
     if (line[0] == 'F' && line[1] == 'F' && line[2] == ' ') {
-        // FF <ms> [x]: fast-forward for up to ms (clamped to 120 s; 0 stops it). The game's clock jumps from vblank
-        // to vblank instead of waiting, so it runs as fast as frames render (x > 1: at most x times real time): a
-        // quick drive to some screen
+        // FF <ms> [x]: fast-forward for up to ms (clamped to 120 s; 0 stops it). The game's clock jumps from vblank to
+        // vblank instead of waiting, so it runs as fast as frames render (x > 1: at most x times real time).
         extern void psp_display_fast_forward(int64_t ms, int factor);
         unsigned long ms = 0, x = 0;
         const char* end = nullptr;
@@ -758,8 +757,9 @@ static void server_loop(int port) {
     struct sockaddr_in addr{};
     addr.sin_family      = AF_INET;
     addr.sin_port        = htons(static_cast<uint16_t>(port));
-    // Dev builds listen on every interface (so pull_log.py can reach a phone / handheld over Wi-Fi; peers other than this machine
-    // may only use I and the LOG commands); a tagged release listens on loopback only. PSPRECOMP_DEBUG_BIND=loopback|lan overrides.
+    // Dev builds listen on every interface (so pull_log.py can reach a phone / handheld over Wi-Fi; peers other than
+    // this machine may only use I and the LOG commands); a tagged release listens on loopback only.
+    // PSPRECOMP_DEBUG_BIND=loopback|lan overrides.
     const bool lan = g_bind_lan;
     addr.sin_addr.s_addr = htonl(lan ? INADDR_ANY : INADDR_LOOPBACK);
 
@@ -801,8 +801,9 @@ static void server_loop(int port) {
         std::lock_guard<std::mutex> lock(g_clients_mutex);
         g_client_fds.push_back(client_fd);
         const bool remote = client_addr.sin_addr.s_addr != htonl(INADDR_LOOPBACK);
-        // Detached (#225): kept for a join at the end, every finished client held its 8 MB stack (~20 KB touched) until the game closed; a tool that
-        // connects per command (the test harness, 2-4 a second) grew the process by GBs of address space. PSPRECOMP_DEBUG_THREADS_OLD=1: kept (old).
+        // Detached: kept for a join at the end, every finished client held its 8 MB stack (~20 KB touched) until the
+        // game closed; a tool that connects per command (the test harness, 2-4 a second) grew the process by GBs of
+        // address space.
         static const bool keep_old = ENV_HOT("PSPRECOMP_DEBUG_THREADS_OLD") != nullptr;
         std::thread t(handle_client, client_fd, remote);
         if (keep_old) g_client_threads.push_back(std::move(t)); else t.detach();

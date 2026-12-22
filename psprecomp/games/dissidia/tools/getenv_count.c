@@ -7,8 +7,8 @@
 #include <time.h>
 #include <unistd.h>
 static void dump(void);
-// tools/getenv_count.c (test aid, Linux): LD_PRELOAD it to count getenv calls per call site; every 5 s and at exit it writes the top 150 sites
-// ("<calls> <name> 0x<offset in its binary>") to $GENV_OUT.<pid>. Built by tagteam_test.py getenv_hot (gcc -shared -fPIC -O2 ... -ldl).
+// tools/getenv_count.c (test aid, Linux): LD_PRELOAD it to count getenv calls per call site; every 5 s and at exit it
+// writes the top 150 sites ("<calls> <name> 0x<offset in its binary>") to $GENV_OUT.<pid>.
 #define N 4096
 static struct { void* ra; unsigned long c; char n[56]; } T[N]; static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static char* (*real)(const char*);

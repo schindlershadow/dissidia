@@ -1,14 +1,13 @@
 // modzip_import.cpp - Settings > Mods > Install Mod from a Folder / from a Zip (loose-file-mods.md "Installed mod folders").
 //
-// Reads a mod somebody shares as a folder or a .zip and writes it as an installed mod folder <mods>/<name>/ (mod.json + install/),
-// which Settings > Mods turns on and off and mod_roots() (hooks_io.cpp) serves at the next start. Three shapes, found by what is
-// in it (inside one top-level folder too, as zips usually have):
+// Reads a shared mod (folder or .zip) and writes it as an installed mod folder <mods>/<name>/ (mod.json + install/),
+// which Settings > Mods toggles and mod_roots() (hooks_io.cpp) serves at the next start. Three shapes, found by what is
+// in it (also inside one top-level folder):
 //   1. a mod folder: mod.json + install/                      copied as it is (an update keeps "enabled": false)
 //   2. a loose-file tree: obj/ by_crc/ menu/ text/ ...        wrapped as install/..., mod.json written
-//   3. PACKAGE.BIN entries named by CRC: <8 hex>.edat / .bin  install/by_crc/<crc>.bin, those the game's index knows
-// Refused, nothing written: a program or script anywhere in it (.py .sh .exe .dll ...), a character source folder (mod.json +
-// moveset/, no install/: it needs the PC build tools), anything with no game files. The archive is unpacked by psp_savearchive
-// (zip-slip, entry count and size limits there), then copied into a temp folder inside the mods folder and renamed into place.
+//   3. PACKAGE.BIN entries named by CRC: <8 hex>.edat / .bin to install/by_crc/<crc>.bin, those the game's index knows.
+//   Refused, nothing written: any program or script, a character source folder (needs PC build tools), or no game
+//   files. psp_savearchive unpacks (zip-slip and size limits); a temp folder is then renamed into place.
 #include "modzip_import.h"
 #include "psp_env_hot.h"
 

@@ -113,7 +113,7 @@ def main(argv):
         rbs = [l for l in ls if l.startswith('[ROLLBACK] running:')]
         ex = [l for l in ls if l.startswith('[RUN] game process exited')]
         if ex and not rbs: print('%s: %s before the battle-end summary' % (c, ex[-1][6:]))   # (a copy that died, e.g. 143 = killed by the harness at the end)
-        ended[c] = bool(rbs)   # ([ROLLBACK] running: is the battle-end summary; 20 Dec t10: copy E's game thread hung at frame 1021 and the soak said CLEAN)
+        ended[c] = bool(rbs)
         stalls[c] = sum(1 for l in ls if l.startswith('[TTWAIT]') and '(held/short/ms, 5 s)' in l and sum(int(x) for x in re.findall(r'/(\d+)ms', l)) >= 4500)   # (a whole 5 s window spent waiting)
         if not any('rollback ready' in l for l in ls): unready.append(c)   # (a saturated GPU kept 16 copies in the intro: lock-step only, a false CLEAN)
         print('%s: frames %d, mismatched %s, desync lines %d, tag-ins %d | %s' % (c, fought[c], mm[-1] if mm else '-', len(d), tags, rbs[-1][19:140] if rbs else 'no rollback line'))

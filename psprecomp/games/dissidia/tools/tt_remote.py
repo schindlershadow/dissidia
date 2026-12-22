@@ -15,7 +15,7 @@ import shlex
 import subprocess
 import time
 
-BASE = os.environ.get('TT_REMOTE_BASE', 'dissidia/reg_remote')   # relative to the remote's home (21 Dec: TT_REMOTE_BASE gives one session its own folder: the runtime copied in is per folder)
+BASE = os.environ.get('TT_REMOTE_BASE', 'dissidia/reg_remote')   # relative to the remote's home
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=8', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=4']
 PROBE = r'''
 cores=$(nproc); load=$(cut -d' ' -f1 /proc/loadavg)
@@ -51,7 +51,8 @@ class Remote:
         if not m:
             return False, 'probe gave no answer: ' + r.stdout[:100]
         self.cores = int(m[1])
-        # user 27 Nov: the desktop may be used while the user plays there (the test games are muted, take no pads and run at low priority); TT_REMOTE_EXCLUSIVE=1: old rule.
+        # user the desktop may be used while the user plays there (the test games are muted, take no pads and run at low
+        # priority); TT_REMOTE_EXCLUSIVE=1: old rule.
         if m[3].strip() and os.environ.get('TT_REMOTE_EXCLUSIVE'):
             return False, 'the user\'s game or another runtime is running there (%s)' % m[3].strip()
         if float(m[2]) > self.cores * max_load_frac:

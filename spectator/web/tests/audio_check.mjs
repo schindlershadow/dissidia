@@ -1,7 +1,7 @@
-// Audio checks against the mock server (no sleeps: every step waits on a condition). Counts real AudioScheduledSourceNode.start() calls.
-//  A  no ISO: muted until the first gesture, then original synthesised sounds start on events, an ambient loop plays, volumes / Sound toggle / persistence work
-//  B  mock ISO (generated tones in a real ISO 9660 + PACKAGE.BIN layout, tests/mock_iso.mjs): the disc's SE + voice + ATRAC3plus music start from the stream's audio events
-//  C  replay: pause suspends, seek restarts the music at the right place
+// Audio checks against the mock server (no sleeps: every step waits on a condition), counting real
+// AudioScheduledSourceNode.start() calls. A: no ISO (muted until a gesture, synthesised sounds, ambient loop, volumes
+// and toggle persist). B: mock ISO (the disc's SE, voice and ATRAC3plus music). C: replay (pause suspends, seek
+// restarts the music).
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';

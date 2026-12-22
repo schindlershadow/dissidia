@@ -1,7 +1,6 @@
-// Entry for the homepage (deploy/homepage, built to /watch/homeart.js with a fixed name). A disc picked there is kept exactly as /watch keeps
-// one (iso/state.js): Chromium remembers the file handle, other browsers get the viewer's data extracted into this browser's storage, so the
-// viewer has its models without asking again. Then the menu pictures are read into IndexedDB 'dissidia-art' (the store both pages use).
-// Loads no three.js and nothing of the viewer's pages.
+// Entry for the homepage (deploy/homepage, built to /watch/homeart.js). A disc picked there is kept as /watch keeps one
+// (iso/state.js), so the viewer has its models without asking again; menu pictures are read into IndexedDB
+// 'dissidia-art'. Loads no three.js and nothing of the viewer's pages.
 import { isoGet } from './iso/isofs.js';
 import { useIsoFile, extractNow, forgetDisc, isoState } from './iso/state.js';
 import { saveHandle } from './iso/persist.js';

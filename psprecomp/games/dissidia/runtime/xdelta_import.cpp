@@ -1,12 +1,11 @@
 // games/dissidia/runtime/xdelta_import.cpp — installs an xdelta / VCDIFF ISO patch as a mod folder from inside the game
 // (Settings > Mods > Install ISO patch), on every platform: the C++ twin of tools/xdelta_mod.py `import`
-// (docs/xdelta-mods.md). The mod folder it writes is the same, so the build tools (build-code) and the runtime treat both
-// alike; the mod's code runs in the interpreter until the game is rebuilt (xdelta_mods.cpp).
+// (docs/xdelta-mods.md). The mod folder it writes is the same as the build tools', so build-code and the runtime treat
+// both alike; the mod's code runs in the interpreter until the game is rebuilt (xdelta_mods.cpp).
 //
-// The patch's base is rebuilt from the install folder (disc0/, EBOOT.enc.bin when there is one) and the table of the two
-// retail discs' layouts (disc_layouts.inc, generated from tools/disc_layouts.json). Unlike the tool it keeps no copy of a
-// big patched file: only the 64 KB pieces that differ from your own file are stored while the patch runs (a phone has no
-// room for a second PACKAGE.BIN), and the retail EBOOT it compares with is the one compiled into the game.
+// The patch's base is rebuilt from the install folder (disc0/) and the two retail disc layouts (disc_layouts.inc). To
+// save space, only the 64 KB pieces of a big file that differ from your own are stored while the patch runs, and the
+// retail EBOOT compared with is the one compiled into the game.
 #include <algorithm>
 #include "psp_env_hot.h"
 #include "psp_memory.h"

@@ -11,13 +11,12 @@
 // A file larger than the 0x264000 staging block (2,506,752 B; the largest retail character GMO is
 // 2,280,840 B) makes the allocation fail (null buffer) or, for a slightly smaller file, overrun the heap.
 //
-// Fix without touching the recompiled code, when the budget is raised: the 0x275800 allocation
-// (FUN_0888204C) is served from the host heap with size 0x275800 + (budget - 0x264000) + slack,
-// FUN_0885C40C gets the real size, FUN_0884417C swaps the 0x264000 slot size for the budget, and the
-// block free (FUN_0888208C) keeps the host block for the next battle. Nothing changes while the budget
-// is the retail value.
+// Fix without touching the recompiled code, when the budget is raised: the 0x275800 allocation (FUN_0888204C) is served
+// from the host heap with size 0x275800 + (budget - 0x264000) + slack, FUN_0885C40C gets the real size, FUN_0884417C
+// swaps the 0x264000 slot size for the budget, and the block free (FUN_0888208C) keeps the host block for the next
+// battle.
 //
-// The same budget raise also needs a bigger MODEL POOL (found 17 Oct, "both fighters invisible" regression):
+// The same budget raise also needs a bigger MODEL POOL:
 //   * FUN_0888204C(0x780000) = 7,864,320 B is the heap that holds the built data of every fighter in the
 //     battle (heap object 0x08C15F80, `used` at heap+8). It is sized for retail models; a replacement model
 //     whose GMO is much bigger than retail (Noctis: 3.7 MB vs 2.1 MB) fills it as soon as the opponent has a
@@ -29,14 +28,11 @@
 //     untouched and the bug was unchanged; retail never writes behind the block either.
 // With a raised budget the pool request is served from the host heap with kPoolExtra more bytes.
 //
-// Host heap layout (game.toml [runtime]): region 1 0x0A000000-0x0B800000 (24 MiB, stops where LIBSUPPREACC is
-// loaded), region 2 0x0B810000-<host_heap2_end> (above that PRX, below the guest thread stacks). The pool and the
-// model file heap are reserved TOGETHER, once, when the pool is requested at game start (the budget is known from
-// the prescan of <mods>/obj/), after a fit check against the heap's real free space (including the effect allocator,
-// which is requested later): a budget that cannot fit is
-// lowered 1 MiB at a time (never below retail), so a too-big mod degrades to a warning instead of a failed
-// allocation. All blocks come from the same bump allocator, so the effect allocator, the pool and the file heap
-// cannot overlap; psp_kmem_log_layout() prints them ([MEM] lines) and flags any overlap.
+// Host heap layout (game.toml [runtime]): region 1 0x0A000000-0x0B800000 (24 MiB), region 2
+// 0x0B810000-<host_heap2_end>. The pool and model file heap are reserved together at game start; a budget that does not
+// fit is lowered 1 MiB at a time (never below retail).
+//
+// All blocks come from one bump allocator, so none overlap; psp_kmem_log_layout() prints them ([MEM] lines).
 #include "psp_memory.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
@@ -81,15 +77,15 @@ namespace {
 
 constexpr uint32_t kRetailStaging = 0x264000u;
 constexpr uint32_t kRetailFile = 0x275800u;  // the "FILE" heap holding the staging block: 0x264000 + 0x11800
-// Story mode's battle load asks FUN_0888204C for a FILE heap of 0x270800 (not 0x275800, 4 Dec): the same heap object 0x08C15F80, 0x5000 smaller.
-// It is served and sized like the Quick Battle one, or a raised budget never reached that load (the file's staging read got a null buffer
-// and the loading screen hung).
+// Story mode's battle load asks FUN_0888204C for a FILE heap of 0x270800: the same heap object 0x08C15F80, 0x5000
+// smaller. It is served and sized like the Quick Battle one, or a raised budget never reached that load (the file's
+// staging read got a null buffer and the loading screen hung).
 constexpr uint32_t kStoryFile = 0x270800u;
 constexpr bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile; }
 constexpr uint32_t kMaxStaging = 0x1200000u;   // ceiling: 18 MiB, i.e. GMOs up to 16 MiB plus headroom. What really fits is decided by the fit check against the host heap (see the header comment); the heap is 24 MiB + region 2
 constexpr uint32_t kRetailMaxGmo = 2280840u;   // largest retail character GMO (p_thr200_1p.gmo)
 constexpr uint32_t kLaterReserve = 4050944u + 0x100000u;   // still to come from the host heap after the pool request: the EFFECT_ALLOCATOR block (4,050,944 B, seen in the boot log) + 1 MiB margin
-constexpr uint32_t kPoolValidatedStaging = 0x440000u;   // the pool extra below is sized for models up to ~4.25 MB (Noctis 4.21 MB, 22 Oct); larger files add their growth 1:1
+constexpr uint32_t kPoolValidatedStaging = 0x440000u;   // the pool extra below is sized for models up to ~4.25 MB; larger files add their growth 1:1
 constexpr uint32_t kWmSlack = 0x20000u;       // headroom for the heap bookkeeping and the objects that share the heap
 constexpr uint32_t kRetailPool = 0x780000u;   // battle model pool (FUN_0888204C request), see the header comment
 constexpr uint32_t kFxRetail = 0x3DD000u;     // EFFECT_ALLOCATOR block (see "Effect pool" below)
@@ -97,21 +93,19 @@ constexpr uint32_t kFxMinExtension = 0x300000u, kFxMargin = 0x40000u;
 constexpr uint32_t kObjdataTagSize = 0x41000u + 0x80000u;   // the tag team OBJDATA heap (region 2, allocated after the effect pool: hh_bridge leaves room for it)   // the effect pool extension the tag team pool leaves room for at least, and the margin for the small blocks that follow
 void reserve_tex_overflow();
 void reserve_field_heap();
-// extra bytes for the pool when the budget is raised (PSPRECOMP_MODEL_POOL_EXTRA). 0x80000 ran out on 19 Oct with the
-// 3.65 MB Noctis in a battle (pool full ~110 KB short: alloc(74208)/(29736)/(16448) FAILED, Noctis invisible), so 1.5 MiB;
-// raised to 2.5 MiB on 22 Oct for the 4.21 MB Noctis (EX Burst + glyph), so no env override is needed by default.
+// extra bytes for the pool when the budget is raised (PSPRECOMP_MODEL_POOL_EXTRA).
 uint32_t g_pool_extra = 0x280000u;
 bool g_pool_extra_forced = false;             // PSPRECOMP_MODEL_POOL_EXTRA set: no scaling
 bool g_reserved = false;                      // pool + file heap reserved together (budget locked)
-// One memory layout for every player, with or without model mods (netplay needs both machines to have the same block sizes and places,
-// and a mod must work when only one player has it): the staging budget is always kMaxStaging; the model file heap (the game's FILE heap:
-// it also holds menu / app objects, which the hooks look for in main RAM) in region 1; the tag team load heap at the start of high RAM
-// (tagteam.cpp); the model pool over the rest of high RAM and the extra region's GE window A (psp_memory.h, ~101 MB); the menu heap,
-// sound heap, OBJDATA and texture overflow heaps in GE window B. For 12 fighters at once (6 players, each with an assist on the field), all
-// NT models (bodies 8.4 MB on average, up to 16.5 MB; assist models up to 15 MB).
-// PSPRECOMP_MODEL_LAYOUT_OLD=1: the old budget-driven layout.
+// One memory layout for every player, with or without model mods (netplay needs both machines to have the same block
+// sizes and places, and a mod must work when only one player has it): the staging budget is always kMaxStaging; the
+// model file heap (the game's FILE heap: it also holds menu / app objects, which the hooks look for in main RAM) in
+// region 1; the tag team load heap at the start of high RAM (tagteam.cpp); the model pool over the rest of high RAM and
+// the extra region's GE window A (psp_memory.h, ~101 MB); the menu heap, sound heap, OBJDATA and texture overflow heaps
+// in GE window B.
 bool layout_fixed() { static const bool on = !ENV_HOT("PSPRECOMP_MODEL_LAYOUT_OLD"); return on; }
-// (21 Dec) the tag team heaps that fill with every tag-in (OBJDATA, texture overflow) are sized for 6 players x 5 fighters: GE window B has the room. The other layouts keep the old sizes.
+// the tag team heaps that fill with every tag-in (OBJDATA, texture overflow) are sized for 6 players x 5 fighters: GE
+// window B has the room. The other layouts keep the old sizes.
 bool tt_heaps_big() { static const bool on = layout_fixed() && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHIRAM") && !ENV_HOT("PSPRECOMP_TAGTEAM_OBJDATA_OLD"); return on; }
 uint32_t g_staging = layout_fixed() ? kMaxStaging : kRetailStaging;
 // Blocks outside user RAM that hold game state (pool, file heap, OBJDATA, texture overflow): the rollback netcode tracks them (rollback.cpp).
@@ -122,8 +116,8 @@ uint32_t alloc_ge_or(uint32_t size, const char* name, uint32_t (*fallback)(uint3
     const uint32_t a = layout_fixed() ? psp_kmem_bump_alloc_xhi(size, name, true) : 0u; return a ? a : fallback(size, name); }
 uint32_t g_pool_block = 0, g_pool_size = 0;
 uint32_t g_tt_pool_extra = 0;   // tag team: extra pool bytes (dissidia_model_pool_request_extra)
-// High RAM (psp_kmem_bump_alloc_hi, guest 0x0C800000+): the tag team's model pool, OBJDATA heap and texture overflow heap live there
-// instead of regions 1/2. PSPRECOMP_TAGTEAM_NOHIRAM=1 = the old layout.
+// High RAM (psp_kmem_bump_alloc_hi, guest 0x0C800000+): the tag team's model pool, OBJDATA heap and texture overflow
+// heap live there instead of regions 1/2.
 bool hiram_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHIRAM") == nullptr; return on; }
 uint32_t alloc_hi_or_r2(uint32_t size, const char* name) {
     uint32_t a = hiram_on() ? psp_kmem_bump_alloc_hi(size, name) : 0u;
@@ -139,9 +133,11 @@ bool g_tt_pool = false;         // g_pool_block is the tag team pool (not tied t
 bool g_pool_in_use = false;
 uint32_t g_wm_block = 0, g_wm_size = 0;      // host-heap block, allocated once and reused by every scene
 bool g_wm_in_use = false;
-// Tag team: the retail 0x275800 "FILE" heap (FUN_0888204C(0x275800); heap object 0x08C15F80, the game's FIELD::MEMORY) also holds every fighter's constructor blocks,
-// the file manager's records and the HUD objects of the battle. With 4+ fighters alive and a few call-ins it is full (`[MODELS] heap 0x08C15F80 alloc FAILED`,
-// 10-player run w5). The request is served from region 1 (below 0x0E000000) with PSPRECOMP_TAGTEAM_FIELDMEM_EXTRA more bytes (default 4 MB; 0 = retail).
+// Tag team: the retail 0x275800 "FILE" heap (FUN_0888204C(0x275800); object 0x08C15F80, FIELD::MEMORY) also holds
+// fighters' constructor blocks, file records and battle HUD objects, and fills up with 4+ fighters.
+//
+// It is served from region 1 (below 0x0E000000) with PSPRECOMP_TAGTEAM_FIELDMEM_EXTRA more bytes (default 4 MB; 0 =
+// retail).
 bool g_tt_field = false;
 FuncPtr g_orig_alloc = nullptr, g_orig_register = nullptr, g_orig_free = nullptr, g_orig_heap_init = nullptr;
 
@@ -150,15 +146,13 @@ FuncPtr g_orig_alloc = nullptr, g_orig_register = nullptr, g_orig_free = nullptr
 const bool g_trace = ENV_HOT("PSPRECOMP_MODELS_TRACE") != nullptr;
 
 // The model pool (FUN_0888204C(0x780000)) is allocated at game start, long before the package index is opened
-// (hooks_io.cpp ensure_built raises the staging budget from the override sizes). Scan <mods>/obj/ for the
-// biggest replacement file here so the pool can be sized for it.
+// (hooks_io.cpp ensure_built raises the staging budget from the override sizes). Scan <mods>/obj/ for the biggest
+// replacement file here so the pool can be sized for it.
 uint32_t pool_extra_for(uint32_t staging) {
     if (g_pool_extra_forced) return g_pool_extra;
     uint32_t e = g_pool_extra;
     if (staging > kPoolValidatedStaging) e += ((staging - kPoolValidatedStaging) + 0xFFFu) & ~0xFFFu;   // all of the file growth (the 1/4 estimate under-sized it)
-    // Both fighters can be the biggest modded character (a mirror match). One extra only covered one of them:
-    // on 22 Oct Noctis vs Noctis ran the pool out by ~0.75 MB (his 512² body texture and the rest FAILED), so the
-    // second Noctis drew untextured (a white, glowing silhouette). Size for two.
+    // Both fighters can be the biggest modded character (a mirror match), so size for two.
     return e * 2u;
 }
 uint32_t wm_total_for(uint32_t staging) { return kRetailFile + (staging - kRetailStaging) + kWmSlack; }
@@ -203,8 +197,7 @@ void prescan_mods_for_budget() {
     uint64_t biggest = 0;
     for (const std::string& dir : dirs) {   // <mods> and the installed mod folders that are on
         if (dir.empty() || !fs::is_directory(dir, ec)) { ec.clear(); continue; }
-        // Only the obj/ folder holds model overrides, so only it is walked. (The whole mods tree also holds the HD texture pack, thousands of
-        // files; walking it with fs::relative() canonicalised every path and took about 5 s of the start-up on Android's shared storage.)
+        // Only the obj/ folder holds model overrides, so only it is walked.
         for (fs::directory_iterator top(dir, fs::directory_options::skip_permission_denied, ec), tend; !ec && top != tend; top.increment(ec)) {
             std::string name = top->path().filename().generic_string();
             for (char& c : name) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
@@ -217,8 +210,8 @@ void prescan_mods_for_budget() {
         }
         ec.clear();
     }
-    // The online packs a peer may send (net_packs.inc) count as well, installed or not: every player of a session needs the same budget
-    // (it changes how a mid-battle load is staged). PSPRECOMP_NETPACK_BUDGET_OLD=1: old (installed mods only).
+    // The online packs a peer may send (net_packs.inc) count as well, installed or not: every player of a session needs
+    // the same budget (it changes how a mid-battle load is staged).
     if (!ENV_HOT("PSPRECOMP_NETPACK_BUDGET_OLD")) { const uint32_t np = dissidia_net_packs_biggest_obj(); if (np > biggest) { biggest = np; std::fprintf(stderr, "[MODELS] online packs: largest obj/ file %u B (budget the same with or without the pack installed)\n", np); } }
     if (biggest > g_staging) {
         const uint32_t b = dissidia_model_budget_request(static_cast<uint32_t>(std::min<uint64_t>(biggest, 0xFFFFFFFFull)));
@@ -227,16 +220,11 @@ void prescan_mods_for_budget() {
 }
 
 static std::string vheap_bt(const uint8_t* rdram, uint32_t sp);
-// The game's volatile-memory heap (FUN_088839F8: FUN_0885C40C(Lock's block 0x08400000, 0x400000, name 0x089C9F38)) holds the menu / world map /
-// encounter packs (FUN_08883750 / FUN_088830DC), 4 MB on the PSP. It does not leak: each screen's packs are released in bulk when the screen
-// closes (the unload wrappers FUN_088FE9AC / 9CC / 9E8 -> FUN_08882F68 -> FUN_0885C538), the Customization set is loaded once and reused by every later
-// visit, and leaving the gateway frees it all (measured, PSPRECOMP_VHEAP_LOG=1: live bytes return to the same 646,524 B base after a Story ->
-// gateway -> Customization x4 -> exit cycle). The problem is the PEAK: the Customization set in a gateway is 4.49 MB live at once, over the 4 MB
-// the retail heap has (0.3 MB with no mod, +14 KB for the added character's portrait). Over it the allocation returns 0
-// ("[MODELS] heap 0x08400000 alloc(N) FAILED"), the loader reads the file into address 0 and the following steps work on nothing: a white screen
-// on engaging an enemy in Story (issue 190). The heap is made over a 6 MB host block (the peak plus headroom), reserved right behind the
-// battle heap and before the effect pool takes the rest of region 1 (the host heap's first blocks keep their addresses: the test aids / netplay take
-// guest objects in 0x08800000-0x0A000000 for the game's own). PSPRECOMP_VHEAP_OLD=1: the retail 4 MB, PSPRECOMP_VHEAP_SIZE=<bytes>.
+// The game's volatile-memory heap (FUN_088839F8, block 0x08400000, 4 MB) holds the menu / world map / encounter packs.
+// The Customization set in a Story gateway peaks at 4.49 MB; a failed allocation loads into address 0 and gives a white
+// screen.
+//
+// So the heap is made over a 6 MB host block. PSPRECOMP_VHEAP_SIZE=<bytes> sets the size.
 uint32_t g_vheap_blk = 0, g_vheap_size = 0;   // the made-over volatile-memory heap's block (0: retail 0x08400000)
 void reserve_vheap() {
     static bool done = false;
@@ -244,8 +232,8 @@ void reserve_vheap() {
     done = true;
     if (ENV_HOT("PSPRECOMP_VHEAP_OLD")) return;
     const char* e = ENV_HOT("PSPRECOMP_VHEAP_SIZE");
-    // a big prescanned model: its menu model (_w) is as big (NT bodies), loaded into this heap for the Quick Battle party screen
-    // (12 Dec: Yuna's 7.5 MB _w did not fit the 6 MB, the game stalled there)
+    // a big prescanned model: its menu model (_w) is as big (NT bodies), loaded into this heap for the Quick Battle
+    // party screen
     const uint32_t want = g_staging != kRetailStaging ? std::max<uint32_t>(0x600000u, g_staging + 0x380000u) : 0x600000u;
     const uint32_t size = rd256(e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : want);
     if (size <= 0x400000u) return;
@@ -292,12 +280,11 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (static_cast<uint32_t>(ctx->r[4]) == kRetailPool && !g_pool_in_use && g_tt_pool_extra && g_pool_block == 0 && !g_reserved && hiram_on()) {
-        // High RAM (guest 0x0C800000+, psp_memory.h): the tag team pool goes there, at full size, and region 1 keeps all of its
-        // room for the effect allocator's extension. PSPRECOMP_TAGTEAM_HIPOOL = pool bytes on top of retail (default 24 MiB, ~10
-        // extra characters resident without unloading).
+        // High RAM (guest 0x0C800000+, psp_memory.h): the tag team pool goes there at full size, leaving region 1 to
+        // the effect allocator's extension. PSPRECOMP_TAGTEAM_HIPOOL = pool bytes on top of retail (default 24 MiB).
         const char* hp = ENV_HOT("PSPRECOMP_TAGTEAM_HIPOOL");
-        // A big prescanned model (NT bodies: 7-11 MB per file, the assist and menu models as big) needs ~4x its size per fighter
-        // pair built (12 Dec: two NT Yunas filled the 32 MB pool, nothing drawn); as big as high RAM allows, down to the default
+        // A big prescanned model (NT bodies: 7-11 MB per file, the assist and menu models as big) needs ~4x its size
+        // per fighter pair built; as big as high RAM allows, down to the default
         const uint32_t big = g_staging != kRetailStaging ? 4u * g_staging : 0u;
         uint32_t extra = std::max<uint32_t>({g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u, hp ? 0u : big});
         const uint32_t floor_extra = std::max<uint32_t>(g_tt_pool_extra, hp ? static_cast<uint32_t>(std::strtoul(hp, nullptr, 0)) : 0x1800000u);
@@ -319,9 +306,9 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (static_cast<uint32_t>(ctx->r[4]) == kRetailPool && !g_pool_in_use && g_tt_pool_extra && g_pool_block == 0 && !g_reserved) {
-        // Region 1 must keep, behind the pool: the sound heap (if still to come), the effect allocator with the extension it gets
-        // (kFxMinExtension at least; the extension must be contiguous with the retail block, so both have to come from region 1) and
-        // a margin for the small blocks allocated later. The extra is lowered 1 MiB at a time until that holds.
+        // Region 1 must keep, behind the pool: the sound heap (if still to come), the effect allocator with at least
+        // kFxMinExtension (contiguous with the retail block) and a margin for later small blocks. The extra is lowered
+        // 1 MiB at a time until that holds.
         const uint32_t later = dissidia_tagteam_soundheap_pending() + kFxRetail + kFxMinExtension + kFxMargin;
         uint32_t extra = g_tt_pool_extra;
         const uint32_t free1 = psp_kmem_free_region(1);
@@ -356,44 +343,38 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 void small_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_tt_pool_extra && !g_od_done && static_cast<uint32_t>(ctx->r[4]) == 0x41000u) {
         g_od_done = true;
-        // (21 Dec, full FFA: load_character(3) at 305 s, four allocs FAILED at 0xC0C90 of 0xC1000 used) every tag-in's files stay here, ~65 KB a character, and most are never released:
-        // room for 6 players x 5 fighters in GE window B, which has 80 MB free. The old size stays for the other layouts. PSPRECOMP_TAGTEAM_OBJDATA_OLD=1: old.
+        // every tag-in's files stay here, ~65 KB a character, and most are never released: room for 6 players x 5
+        // fighters in GE window B, which has 80 MB free. The old size stays for the other layouts.
         const uint32_t size = kObjdataTagSize + (tt_heaps_big() ? 0x200000u : 0u);
-        g_od_block = alloc_hi_or_r2(rd256(size), "OBJDATA_TAGTEAM");   // region 2 (the game heap code works there: sp5c run, 17 Nov), region 1 is for the pool and the effect pool
+        g_od_block = alloc_hi_or_r2(rd256(size), "OBJDATA_TAGTEAM");   // region 2, region 1 is for the pool and the effect pool
         if (g_od_block) { g_od_size = size; std::fprintf(stderr, "[MODELS] tag team OBJDATA heap %u B at 0x%08X (retail %u B)\n", size, g_od_block, 0x41000u); ctx->r[2] = static_cast<int32_t>(g_od_block); return; }
     }
     g_orig_small_alloc(rdram, ctx);
 }
 
 // FUN_0885C40C(block, size, name, align): heap init over a block; give the host block its real size.
-// Tag team: the 16 KB manager heap whose object sits at 0x09971160 (a FUN_0885C40C(block, 0x4000, ...) heap made at boot from the main heap; one of the
-// three persistent manager heaps load_character allocates from, see docs/tag-team.md) fills up at the fifth mid-battle load (`heap 0x09971160
-// alloc(498 / 37 / 12 / 54 / 36) FAILED`, 18 Nov): the block is swapped for a host-heap one with room for ten more characters (the 16 KB from the main
-// heap stay unused). Matched by the heap object's address, which is the same in every run (deterministic boot); a different address = no change.
+// Tag team: the 16 KB manager heap whose object is at 0x09971160 (made at boot by FUN_0885C40C; see docs/tag-team.md)
+// fills up after a few mid-battle loads, so it is swapped for a host-heap block with room for more characters. Matched
+// by the heap object's address (deterministic boot).
 constexpr uint32_t kSmallMgrHeap = 0x09971160u, kSmallMgrSize = 0x4000u, kSmallMgrExtra = 0x8000u;
 uint32_t g_smallmgr_block = 0;
-// 21 Dec (Deck, 6-fighter FFA, ~14 mid-battle loads: `heap 0x09944510 alloc(272/256) FAILED` at 464 s, then the fighter's moves were invisible): the "MODEL_MANAGER" heap
-// (FUN_0886CEF0 at boot: FUN_0885C40C(block, 0x39400, name 0x089C9564) over a main-heap block) gives 0x30C00 of its 0x39400 to the nested MODEL_PACKET and
-// MODEL_NAME_TABLE heaps at once, so ~34 KB stay for the per-model blocks (FUN_0886A090 / 08869D44 / 0886B980 / 0886C8C4, 0.4-5.5 KB a load): sized for a 1-on-1, it
-// ran at 214 of 229 KB after a 3-fighter setup and higher with six. Made over a host block 0x18000 B bigger (region 2: user RAM, so rollback keeps it; the same size on
-// every copy). PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1: retail.
+// Made over a host block 0x18000 B bigger (region 2: user RAM, so rollback keeps it; the same size on every copy).
 constexpr uint32_t kModelMgrHeap = 0x09944510u, kModelMgrSize = 0x39400u, kModelMgrName = 0x089C9564u, kModelMgrExtra = 0x18000u;
 uint32_t g_modelmgr_block = 0;
-// The 10 KB object heap at 0x099B7E30 (FUN_0885C40C(block, 0x26E0, name 0x089CBA28) from FUN_088BD8xx at boot, made again at every battle's loading screen over
-// the same block; allocs of 8-296 B, one group per fighter: 12 at a battle's setup, more in a rebuild, freed again when the body goes) holds ~0x300 B per living
-// fighter plus the transients of a rebuild: with 6+ fighters alive from the start (the 10-player battle) it ran full (`heap 0x099B7E30 alloc(24..64) FAILED, used
-// 0x2680`, 21 Nov w5 logs) and the fighter's parts were not made. Same treatment as the manager heap: a host block 4x the size (the 10 KB stay unused), the same
-// block for every re-initialisation. PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA=<bytes> (0 = retail).
+// The 10 KB object heap at 0x099B7E30 (FUN_0885C40C(block, 0x26E0, name 0x089CBA28), remade every loading screen) holds
+// ~0x300 B per living fighter and runs full with 6+ fighters. It gets a host block 4x the size, reused on every
+// re-initialisation. PSPRECOMP_TAGTEAM_SMALLOBJ_EXTRA=<bytes> (0 = retail).
 constexpr uint32_t kSmallObjHeap = 0x099B7E30u, kSmallObjSize = 0x26E0u;
 uint32_t g_smallobj_block = 0, g_smallobj_size = 0;
-// The battle overlay keeps a copy of that heap in two temporary heaps ("FUNCTION_TMP", FUN_0885C40C(block, size - 0x30, ...) at ra 08AF5E60 / 08AF4F5C, blocks
-// taken from "FIELD::MEMORY_TMP" = a 0x6B800 block of the loading screen's FIELD heap, name 0x089CA730, whose 0x64000 font heap leaves 0x7800 for them): with the
-// bigger heap the copies (0x86B0) do not fit (`heap 0x09B90080 alloc(34480) FAILED`, 21 Nov) and a failed copy is a null heap. The TMP block grows by two copies' extra.
+// The battle overlay copies that heap into two temporary "FUNCTION_TMP" heaps (ra 08AF5E60 / 08AF4F5C) taken from
+// "FIELD::MEMORY_TMP" (0x6B800 block of the FIELD heap, name 0x089CA730). The bigger copies (0x86B0) would not fit and
+// fail to a null heap, so the TMP block grows by two copies' extra.
 constexpr uint32_t kFieldTmpSize = 0x6B800u, kFieldTmpName = 0x089CA730u;
 uint32_t field_tmp_extra() { return g_smallobj_block ? ((2u * (g_smallobj_size - kSmallObjSize) + 0xFFFu) & ~0xFFFu) : 0u; }
-// 21 Dec (user: Terra's Tornado and Yuna's effects invisible after several tag-ins): every effect pack in the fight puts its textures, animations and models in four tables of
-// 200 / 300 / 700 / 100 entries, sized for two fighters. With the model table full a pack's further models get handle -1 and are never drawn. All four are made 4 times as big
-// (24-32 B an entry, 106 KB more), out of the EFFECT SYSTEM MEMORY heap (FUN_088A5054, 0x60000 B), which is made over a bigger host block. PSPRECOMP_TAGTEAM_FXTABLE_OLD=1: retail.
+// every effect pack in the fight puts its textures, animations and models in four tables of 200 / 300 / 700 / 100
+// entries, sized for two fighters. With the model table full a pack's further models get handle -1 and are never drawn.
+// All four are made 4 times as big (24-32 B an entry, 106 KB more), out of the EFFECT SYSTEM MEMORY heap (FUN_088A5054,
+// 0x60000 B), which is made over a bigger host block.
 constexpr uint32_t kFxSysSize = 0x60000u, kFxSysExtra = 0x20000u, kFxSysName = 0x089CAF0Cu, kFxTableMul = 4u;
 uint32_t g_fxsys_block = 0; bool g_fxsys_big = false;
 FuncPtr g_orig_fxtab_objs = nullptr, g_orig_fxtab_arrays = nullptr;
@@ -420,8 +401,6 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_HEAPINIT_LOG")) std::fprintf(stderr, "[HEAPINIT] block %08X size %X name %08X align %X ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
     if (g_tt_pool_extra && !g_smallmgr_block && static_cast<uint32_t>(ctx->r[5]) == kSmallMgrSize) {
         const uint32_t a = static_cast<uint32_t>(ctx->r[7]) ? static_cast<uint32_t>(ctx->r[7]) : 1u, obj = (static_cast<uint32_t>(ctx->r[4]) + a - 1u) & ~(a - 1u);
-        // 21 Dec evening (user: a tag-in's moves without effects, `heap 0x0B8A2C50 alloc FAILED`): the 16 KB heap is made inside the MODEL_MANAGER heap, so once that one
-        // is moved (g_modelmgr_block) it sits at the same offset in the moved block. PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD=1: only the retail address (not enlarged then).
         static const bool moved_old = ENV_HOT("PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD") != nullptr;
         const bool at_moved = !moved_old && g_modelmgr_block && obj == g_modelmgr_block + (kSmallMgrHeap - kModelMgrHeap);
         if ((obj == kSmallMgrHeap || at_moved) && (g_smallmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kSmallMgrSize + kSmallMgrExtra), "SMALLMGR_TAGTEAM"))) {
@@ -454,9 +433,9 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
             if (g_smallobj_block) { ctx->r[4] = static_cast<int32_t>(g_smallobj_block); ctx->r[5] = static_cast<int32_t>(g_smallobj_size); }
         }
     }
-    // The Customization screen's heap (FUN_0885C40C(block, 0xC8000, name 0x08B01300) from the menu overlay) holds the customize pictures pack,
-    // which grows 14 KB per added character: the screen hung white at ~12 characters. With extras on it is made over a host block reserved at
-    // boot (roster.cpp). (The Story screens do not need this: their limit was the 1 MB file staging buffer, see extras_merge.cpp.)
+    // The Customization screen's heap (FUN_0885C40C(block, 0xC8000, name 0x08B01300)) holds the customize pictures
+    // pack, which grows 14 KB per added character. With extras on it is made over a host block reserved at boot
+    // (roster.cpp). The Story screens' limit is instead the 1 MB file staging buffer (extras_merge.cpp).
     if (static_cast<uint32_t>(ctx->r[5]) == 0xC8000u && dissidia_roster_enabled()) {
         const uint32_t name = static_cast<uint32_t>(ctx->r[6]);
         const int which = name == 0x08B01300u ? 0 : -1;
@@ -479,10 +458,9 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_heap_init(rdram, ctx);
 }
 
-// FUN_0884417C(mgr, id, heap, size, 0): model slot registration; 0x264000 is the staging size.
-// A patched game (an xdelta mod: Emendatus asks FUN_0888204C for a 0x3F5800 FILE heap, 0x3E4000 + 0x11800, for Aerith's
-// 3.6 MB p_sev120.objx) can make the heap bigger than retail while the slot is still registered with 0x264000; the file is
-// then read 0x264000 below the heap end and runs 1.1 MB past it. The slot follows the heap: heap size - 0x11800.
+// FUN_0884417C(mgr, id, heap, size, 0): model slot registration; 0x264000 is the staging size. A patched game (e.g.
+// Emendatus) can make the heap bigger while the slot still registers 0x264000, so the file is read past the heap end.
+// The slot therefore follows the heap: heap size - 0x11800.
 void register_hook(uint8_t* rdram, recomp_context* ctx) {
     if (static_cast<uint32_t>(ctx->r[7]) == kRetailStaging && g_staging != kRetailStaging)
         ctx->r[7] = static_cast<int32_t>(g_staging);
@@ -513,16 +491,11 @@ void free_hook(uint8_t* rdram, recomp_context* ctx) {
 // comes back null (the caller then reads / builds into guest address 0: an invisible model, not a crash), with
 // the heap's end and used bytes (heap+4 / heap+8) so an exhausted pool is obvious.
 FuncPtr g_orig_heap_alloc = nullptr;
-// Tag team: the character texture heap lives in VRAM (heap object 0x04110000, 0xF0000 bytes = 960 KB, "GRAPHICS"-side memory). Retail sizes it for two
-// fighters; the extra characters' textures do not fit and come out missing. Allocations that fail there are served from a second heap in
-// the host heap (texture addresses in RAM are fine for the GE), and frees of those blocks are routed back to it.
-// 2.5 MB (3 MB never fit: region 1 was full and region 2 had 2.6 MB left, so the bump allocation failed silently and every extra character's
-// effect texture sheet (84-137 KB each) was lost - see the `heap 0x04110000 alloc(...) FAILED (heap end 0, used 0)` lines: the heap object is in
-// VRAM, outside the diagnostic's RAM window, hence the zeros). Taken from region 2 when the pool is made, together with the staging heap and OBJDATA.
-// 19 Nov: 2.5 MB -> 768 KB. Peak use seen: 383 KB (desktop vaan3, 10 members), 292 KB (host snd1); the 1.8 MB given back go to the effect pool and the
-// sound heap (hh_bridge). PSPRECOMP_TEXHEAP_OVERFLOW=<bytes> (0x280000 = the old size).
+// Tag team: the character texture heap is in VRAM (object 0x04110000, 0xF0000 bytes), sized for two fighters. Failed
+// allocations there are served from a second heap in the host heap (region 2), and their frees routed back to it.
+// PSPRECOMP_TEXHEAP_OVERFLOW=<bytes> sets its size (default 768 KB).
 constexpr uint32_t kVramHeap = 0x04110000u, kVramHeapName = 0x089C93F4u;
-const uint32_t kOverflowSize = [] { const char* e = ENV_HOT("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : tt_heaps_big() ? 0x280000u : 0xC0000u; }();   // (762 of 768 KB used in a full FFA, 21 Dec)
+const uint32_t kOverflowSize = [] { const char* e = ENV_HOT("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : tt_heaps_big() ? 0x280000u : 0xC0000u; }();
 uint32_t g_ov_block = 0, g_ov_heap = 0;
 FuncPtr g_orig_heap_free = nullptr;
 bool in_overflow(uint32_t p) { return g_ov_heap && p >= g_ov_heap && p < g_ov_heap + kOverflowSize; }
@@ -539,7 +512,8 @@ void reserve_field_heap_inner() {
 void reserve_field_heap() { reserve_field_heap_inner(); reserve_vheap(); }   // (the volatile-memory heap goes right behind the battle heap: see reserve_vheap)
 void reserve_tex_overflow() {
     if (g_ov_block || !g_tt_pool_extra) return;
-    // region 2 first (not the pool's high RAM): the RP6 did not draw a texture that sat at >= 0x0E000000 (Sephiroth invisible, 21 Nov); hi RAM only as a fallback
+    // region 2 first (not the pool's high RAM): the RP6 did not draw a texture that sat at >= 0x0E000000; hi RAM only
+    // as a fallback
     g_ov_block = layout_fixed() ? alloc_hi_or_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM") : psp_kmem_bump_alloc_named_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM");
     if (!g_ov_block) g_ov_block = alloc_hi_or_r2(rd256(kOverflowSize), "TEXHEAP_TAGTEAM");
     if (!g_ov_block) std::fprintf(stderr, "[MODELS] no room for the %u B tag team texture overflow heap\n", kOverflowSize);
@@ -549,18 +523,15 @@ uint32_t fileheap_watch();
 }
 uint32_t g_alloc_in_heap = 0, g_alloc_in_size = 0;   // debug (tagteam.cpp's hang dump): the heap allocation in progress
 // ---- the game's generic heap (FUN_0885C40C init / FUN_0885C6CC alloc / FUN_0885C538 free) ----
-// Heap object: +0 base, +4 end (also the chain's terminator), +8 used bytes, +12 default alignment, +16 hint (the block the next bottom-up
-// allocation goes after), +20 the sentinel block (first in the chain), +36 vtable 089C8E28. Blocks: +0 next, +4 prev, +8 size (header
-// included), +12 alignment; the chain holds the ALLOCATED blocks in address order, the gaps between them are the free space.
+// Heap object: +0 base, +4 end (also the chain's terminator), +8 used bytes, +12 default alignment, +16 hint (next
+// bottom-up allocation goes after it), +20 sentinel block (first in chain), +36 vtable 089C8E28. Blocks: +0 next, +4
+// prev, +8 size (header included), +12 alignment; the chain holds the ALLOCATED blocks in address order.
 //
-// Retail bug in FUN_0885C6CC (the cause of the 19 Nov desktop freeze): a top-down request (t1 argument & 0xFF != 0, "take the top of the
-// heap") whose top region is not free and whose hint gap is too small falls through to the first-fit scan (0885C844), which leaves t2 = the
-// block it FOUND instead of the new block's address; the top-down store path (0885C8C4: sw v1,0(t2)) then writes the new header over that
-// live block: prev = next = itself, size = the request. The caller gets the live block's data area (and copies its file over it), and the
-// next walk of the chain past that block spins forever (FUN_0885C6CC's walk from the hint to the end: the game thread at 100 %).
-// Retail only asks for top-down blocks at moments the top is free (the battle HUD setup's portrait read, FUN_08B21588); the tag team's
-// portrait_for asks mid-battle (a new character on the big panel). Fix: such a request, when the game's own two top-down placements
-// (the top, the hint gap) would both fail, is made bottom-up (the scan is correct there). PSPRECOMP_HEAP_TOPDOWN_RETAIL=1 = retail.
+// Retail bug in FUN_0885C6CC: a top-down request (t1 & 0xFF != 0) whose top and hint gap are both too small falls into
+// the first-fit scan (0885C844) and writes the new header over a live block (0885C8C4), and the heap walk later spins
+// forever.
+//
+// Fix: such a request is made bottom-up. PSPRECOMP_HEAP_TOPDOWN_RETAIL=1 = retail.
 const char* g_tt_step = "";   // tagteam.cpp: the tag team operation in progress (the heap check's op ring)
 uint64_t g_hc_frame = 0;      // frames seen by dissidia_heapcheck_frame
 namespace {
@@ -591,8 +562,9 @@ bool topdown_would_break(const uint8_t* r, uint32_t h, uint32_t size, int32_t al
 }
 // ---- PSPRECOMP_HEAPCHECK=1: integrity check of every game heap, each frame and around every alloc / free ----
 const bool kHeapCheck = ENV_HOT("PSPRECOMP_HEAPCHECK") != nullptr;
-// PSPRECOMP_HEAPCHECK_ONE=<hex heap object>: the same checks for that heap only (cheap: the timing stays close to a plain run), also after a rollback's undo and
-// after each re-simulated pass (rollback.cpp chainchk::check -> dissidia_heapcheck_one). 10 Dec: FFA rollback stress hangs in FUN_0885C6CC on the menu heap 099BA640.
+// PSPRECOMP_HEAPCHECK_ONE=<hex heap object>: the same checks for that heap only (cheap: the timing stays close to a
+// plain run), also after a rollback's undo and after each re-simulated pass (rollback.cpp chainchk::check ->
+// dissidia_heapcheck_one). FFA rollback stress hangs in FUN_0885C6CC on the menu heap 099BA640.
 uint32_t heapcheck_one() { static const uint32_t h = ENV_HOT("PSPRECOMP_HEAPCHECK_ONE") ? static_cast<uint32_t>(std::strtoul(ENV_HOT("PSPRECOMP_HEAPCHECK_ONE"), nullptr, 16)) : 0u; return h; }
 inline bool hc_on(uint32_t heap) { return kHeapCheck || (heapcheck_one() && heap == heapcheck_one()); }
 struct HcOp { uint64_t frame; uint32_t heap, ptr, size, ra, ret; const char* step; char kind; };
@@ -669,8 +641,9 @@ void hc_heap_made(const uint8_t* rdram, const recomp_context* ctx) {   // FUN_08
     std::fprintf(stderr, "[HEAPCHECK] f%llu heap %08X '%s' made: %X bytes, ra %08X\n", static_cast<unsigned long long>(g_hc_frame), obj, nm, static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[31]));
 }
 
-// PSPRECOMP_HEAPCHECK_SELFTEST=1: the top-down bug on a private 8 KB heap with the game's own allocator (once, at the first allocation): a hole
-// in the middle, a block at the top, the hint gap too small; a top-down request then goes through the scan. Run as retail and with the fix.
+// PSPRECOMP_HEAPCHECK_SELFTEST=1: the top-down bug on a private 8 KB heap with the game's own allocator (once, at the
+// first allocation): a hole in the middle, a block at the top and a hint gap too small, so a top-down request goes
+// through the scan. Run as retail and with the fix.
 void hc_selftest(uint8_t* rdram, const recomp_context* ctx) {
     static bool done = false; if (done || !ENV_HOT("PSPRECOMP_HEAPCHECK_SELFTEST")) return; done = true;
     const uint32_t blk = psp_kmem_bump_alloc_named_r2(0x2000u, "HEAPCHECK_SELFTEST"); if (!blk) { std::fprintf(stderr, "[HEAPTEST] no memory\n"); return; }
@@ -801,8 +774,9 @@ template <int N> void vtrace_hook(uint8_t* rdram, recomp_context* ctx) {
 template <int N> void vtrace_install() {
     if ((g_vtrace_orig[N] = psp_dispatch_probe_lookup(kVTrace[N]))) psp_dispatch_register(kVTrace[N], vtrace_hook<N>);
 }
-// debug (PSPRECOMP_TEXHEAP_LOG): FUN_0886A6A4(part), the model part's GE build step: +0x90 bit 0x40 = tried this frame, 0x20 = built. Logged when it builds or the bit changes,
-// with how the flag's line was last written / undone (rollback.cpp dissidia_rb_line_desc).
+// debug (PSPRECOMP_TEXHEAP_LOG): FUN_0886A6A4(part), the model part's GE build step: +0x90 bit 0x40 = tried this frame,
+// 0x20 = built. Logged when it builds or the bit changes, with how the flag's line was last written or undone
+// (rollback.cpp dissidia_rb_line_desc).
 FuncPtr g_orig_mbuild = nullptr;
 uint32_t g_tex_last_alloc = 0;   // (debug) the newest overflow texture block
 void mbuild_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -842,30 +816,22 @@ void heap_free_hook(uint8_t* rdram, recomp_context* ctx) {
 // ---- Effect pool (EFFECT_ALLOCATOR) ----
 // FUN_088A5054 at boot: sceKernelAllocMemoryBlock("EFFECT_ALLOCATOR", 0, 0x3DD000), then FUN_08867310(heap 0x09B4D420,
 // base, 0x3DD000, 0x40) makes it the handle heap that every character's effect package (objx effe: FEP + FEPA) and the
-// effect instances are allocated from (FUN_088673CC(heap, size) -> handle id, 0 = out of memory). Retail sizes it for two
-// retail fighters; a big modded package (Noctis with Alterna's baked sheets, 2.55 MB vs 1.75 MB) runs it out mid-battle:
-// new effects / projectiles fail to allocate and textures come out as garbage. The block is the last bump allocation
-// before the heap init, so the extra bytes are bump-allocated right behind it and the heap is initialised with the sum.
-// PSPRECOMP_EFFECT_POOL_EXTRA (bytes, 0 = retail).
-// Tag team: every character loaded mid-battle puts its effect package here too (1.06-1.17 MB each + a ~0.3 MB companion, 18 Nov logs) and
-// nothing is ever freed, so retail + 3 MB holds the two starting fighters' packs plus THREE more; the fourth newcomer's pack fails (`effect
-// pool alloc(1.1 MB) FAILED`) and that character fights with invisible moves and no effect sounds (the user's RP6 report, 17 Nov). The extension
-// therefore takes all that region 1 has left behind the retail block (minus a pending sound heap and kFxMargin); the tag team pool is sized to leave
-// kFxMinExtension at least. The extension MUST be contiguous with the retail block: on 17 Nov (8 MB pool extra) it landed in region 2 instead,
-// the pool stayed at retail size (`NOT extended`) and the 3 MB in region 2 were wasted - which also starved the texture overflow heap.
+// effect instances are allocated from (FUN_088673CC(heap, size) -> handle id, 0 = out of memory). Retail sizes it for
+// two retail fighters; big modded or extra characters run it out. PSPRECOMP_EFFECT_POOL_EXTRA (bytes, 0 = retail) is
+// bump-allocated right behind it.
+//
+// Tag team takes all region 1 has left. The extension MUST be contiguous with the retail block.
 constexpr uint32_t kFxHeap = 0x09B4D420u;
 constexpr uint32_t kSndHeap = 0x09B4CF80u;   // the sound manager's handle heap (same allocator)
 int hh_idx(uint32_t heap) { return heap == kFxHeap ? 0 : heap == kSndHeap ? 1 : -1; }
 const char* hh_name(uint32_t heap) { return heap == kFxHeap ? "fx" : "snd"; }
 uint32_t g_fx_extra = 0x300000u; bool g_fx_extra_forced = false;
 FuncPtr g_orig_fx_heap_init = nullptr, g_orig_fx_alloc = nullptr;
-// ---- Handle heap bridge into region 2 (19 Nov) ----
-// The effect pool and the sound heap must be contiguous blocks of region 1, and region 1 is full (model pool 15.5 MB + sound heap 4.8 MB + effect pool
-// 8.2 MB). Their allocator only follows the block list (heap+12, prev / next) and merges a freed block with free LIST neighbours, so the list may
-// jump: behind the heap's own range a locked, used "gap" block (a handle id nobody has, so it is never freed, and locked, so compaction never moves
-// it) spans everything up to a block of region 2, which follows as a free block. Allocations, frees, merges and compaction then work on both parts;
-// no block can cross the gap. The region 2 room comes from the smaller texture overflow heap. PSPRECOMP_FX_BRIDGE / PSPRECOMP_SND_BRIDGE=<bytes>
-// (0 = off) force the sizes; default: the sound heap 512 KB, the effect pool what region 2 has left minus OBJDATA and a 64 KB margin.
+// ---- Handle heap bridge into region 2 ---- Region 1 is full, so a locked, never-freed "gap" block spans from a pool's
+// end to a free block in region 2. The allocator follows the block list, so it works on both parts and no block crosses
+// the gap.
+//
+// PSPRECOMP_FX_BRIDGE / PSPRECOMP_SND_BRIDGE=<bytes> (0 = off) force the sizes.
 uint32_t g_gap_id[2] = {0, 0}, g_gap_blk[2] = {0, 0}, g_bridge_size[2] = {0, 0};
 uint32_t bridge_env(const char* n, uint32_t def) { const char* e = std::getenv(n); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : def; }
 uint32_t bridge_want(uint32_t heap) {
@@ -903,8 +869,7 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (heap == kFxHeap && size == kFxRetail && (g_fx_extra || g_tt_pool_extra)) {
         uint32_t extra = (g_fx_extra + 0xFFu) & ~0xFFu;
         const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + kFxMargin;
-        // a big prescanned model's file heap, still to come (reserved at the first file request), keeps its room (12 Dec: Yuna's
-        // 8.7 MB / Kuja's 11.4 MB NT models found none left and fell back to the retail budget: nothing drawn)
+        // a big prescanned model's file heap, still to come (reserved at the first file request), keeps its room
         const uint32_t wm_keep = (g_staging != kRetailStaging && g_wm_block == 0) ? rd256(wm_total_for(g_staging)) : 0u;
         if (g_tt_pool_extra && !g_fx_extra_forced) extra = free1 > keep + wm_keep ? (free1 - keep - wm_keep) & ~0xFFu : 0u;   // tag team: fill region 1
         if (extra > free1) { std::fprintf(stderr, "[FXPOOL] effect pool extension %u B does not fit region 1 (%u B left): %u B\n", extra, free1, free1 & ~0xFFu); extra = free1 & ~0xFFu; }
@@ -939,10 +904,11 @@ void fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint3
 }
 uint32_t g_fx_fail_total = 0;
 // ---- Handle heap instrumentation (PSPRECOMP_HHEAP_LOG=1): every allocation / free / compaction of the effect pool and the sound heap ----
-// The two heaps share the allocator: FUN_08867310 init, FUN_088673CC alloc (first fit from the lowest address, handle id from heap+16), FUN_088674AC
-// free (merges with free neighbours), FUN_088676B4 lock (+8 = 1, returns the data), FUN_08867718 unlock, FUN_08867590 compaction (an UNLOCKED block
-// whose previous block is free slides down into it; locked blocks stay). Block header (rounded to the heap's alignment, 64 B): {id (0 = free), data
-// size, locked, prev, next}; heap: {base, size, align, first block, next id}.
+// The two heaps share the allocator: FUN_08867310 init, FUN_088673CC alloc (first fit, id from heap+16), FUN_088674AC
+// free (merges), FUN_088676B4 lock (+8 = 1), FUN_08867718 unlock, FUN_08867590 compaction (unlocked blocks slide down).
+//
+// Block header (64 B aligned): {id (0 = free), data size, locked, prev, next}; heap: {base, size, align, first block,
+// next id}.
 }  // namespace
 int dissidia_tagteam_loading_char();   // tagteam.cpp: the character load_character is loading now (0 = none)
 namespace {
@@ -980,10 +946,9 @@ void hh_free_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_hh_free(rdram, ctx);
     if (hi >= 0) { auto& v = g_hh_own[hi]; for (size_t i = 0; i < v.size(); i++) if (v[i].first == id) { v.erase(v.begin() + static_cast<long>(i)); break; } }
 }
-// ---- The sound system's bank registry (19 Nov) ----
-// FUN_088A0DBC(system, name, data, size, flag) -> FUN_088A0EEC(system, request): 32 entries of 48 B at the system (*0x089D6C80); an entry whose
-// name matches gets refcount (+40) + 1 and its index back (its OLD data stays), else a free entry (+0 == -1) is filled; -1 = table full.
-// FUN_088A0DFC(system, index): refcount - 1, freed at 0. PSPRECOMP_SNDREG_LOG=1 (or PSPRECOMP_HHEAP_LOG): every call with the table's occupancy.
+// ---- The sound system's bank registry ---- FUN_088A0DBC -> FUN_088A0EEC: 32 entries of 48 B at *0x089D6C80. A
+// matching name gets refcount (+40) + 1 (old data stays), else a free entry (+0 == -1) is filled; -1 = full.
+// FUN_088A0DFC releases, freed at 0. PSPRECOMP_SNDREG_LOG=1 (or PSPRECOMP_HHEAP_LOG) logs every call.
 bool sndreg_log() { static const bool v = ENV_HOT("PSPRECOMP_SNDREG_LOG") || ENV_HOT("PSPRECOMP_HHEAP_LOG"); return v; }
 FuncPtr g_orig_sndreg = nullptr, g_orig_sndunreg = nullptr;
 std::string guest_str(const uint8_t* rdram, uint32_t a, size_t n = 40) { std::string r; if (!psp_guest_ok(a)) return r; for (size_t i = 0; i < n; i++) { const char c = static_cast<char>(rdram[psp_off((a + i))]); if (!c) break; r += (c >= 32 && c < 127) ? c : '?'; } return r; }
@@ -1009,8 +974,8 @@ FuncPtr g_orig_fxbind = nullptr;
 void fxbind_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t hold = static_cast<uint32_t>(ctx->r[4]); const uint32_t h = static_cast<uint32_t>(MEM_W(rdram, hold + 32u)), old = static_cast<uint32_t>(MEM_W(rdram, hold + 40u));
     g_orig_fxbind(rdram, ctx);
-    // Always logged (21 Dec, open: a CPU Yuna without effects and hits): a pack that is not bound has neither. inst = one of 45 records of 0x68 B at 0x08BFDC74 (+0x64 used, 0 = none free
-    // or bad data), its first word the effect engine's bank (-1 = refused).
+    // Always logged: a pack that is not bound has neither. inst = one of 45 records of 0x68 B at 0x08BFDC74 (+0x64
+    // used, 0 = none free or bad data), its first word the effect engine's bank (-1 = refused).
     if (const uint32_t inst = static_cast<uint32_t>(MEM_W(rdram, hold + 40u)); h && (!inst || MEM_W(rdram, inst) == -1)) {
         int used = 0; for (uint32_t i = 0; i < 45u; i++) used += rdram[psp_off(0x08BFDC74u + 0x68u * i + 100u)] == 1;
         static int nf = 0; if (nf++ < 100) std::fprintf(stderr, "[FXPOOL] effect pack NOT bound: holder %08X handle %u loading c%d record %08X bank %08X (%d of 45 records used)\n", hold, h, dissidia_tagteam_loading_char(), inst, inst ? static_cast<uint32_t>(MEM_W(rdram, inst)) : 0u, used);
@@ -1026,14 +991,13 @@ void hh_compact_hook(uint8_t* rdram, recomp_context* ctx) {
     if (hh_log()) { uint32_t t1, f1, l1; fx_pool_free(rdram, &t1, &f1, &l1, heap);
         static int n = 0; if (n++ < 200) std::fprintf(stderr, "[HHEAP] %s compaction (ra %08X/%08X): largest %u -> %u of %u free\n", heap == kFxHeap ? "fx" : heap == kSndHeap ? "snd" : "?", ra, caller, l0, l1, f1); }
 }
-// Tag team: characters come and go, and the pool fragments: a departed character's pack (1.06-1.17 MB) left a hole a slightly bigger newcomer's pack did
-// not fit (19 Nov desktop: Vaan's 1145968 B pack FAILED with 2.1 MB free, largest hole 1095360 B -> invisible moves). Every character pack is therefore
-// allocated in a slot of one size (the largest retail pack seen, 1172176 B, rounded up): any freed slot takes any newcomer. Packs outside the window
-// (modded ones, the ~0.3 MB companions, effect instances) keep their size; a padded request that does not fit is retried at the exact size.
-// PSPRECOMP_FX_PACK_SLOT=<bytes> (0 = off).
+// Tag team: the pool fragments as characters come and go, so every character pack is allocated in a slot of one size
+// (largest retail pack, 1172176 B, rounded up). Packs outside the window keep their size; a padded request that does
+// not fit is retried exact. PSPRECOMP_FX_PACK_SLOT=<bytes> (0 = off).
 uint32_t fx_pack_slot() { static const uint32_t v = [] { const char* e = ENV_HOT("PSPRECOMP_FX_PACK_SLOT"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) : 0x120000u; }(); return v; }
-// Top-down allocation (the mirror of FUN_088673CC): the free block with the HIGHEST address that holds `size`, carved from its end. Same header, same
-// handle ids (heap+16), so the game's free / lock / compaction work on it unchanged. Returns the handle id, 0 = no room.
+// Top-down allocation (mirror of FUN_088673CC): the highest free block that holds `size`, carved from its end. Same
+// header and handle ids (heap+16), so the game's free / lock / compaction work unchanged. Returns the handle id, 0 = no
+// room.
 uint32_t hh_alloc_top(uint8_t* rdram, uint32_t heap, uint32_t size) {
     const uint32_t al = MEM_W(rdram, heap + 8u); if (!al || !size) return 0;
     auto rnd = [&](uint32_t v) { return (v + al - 1u) / al * al; };
@@ -1051,10 +1015,8 @@ uint32_t hh_alloc_top(uint8_t* rdram, uint32_t heap, uint32_t size) {
     MEM_W_WRITE(rdram, pick + 4u, rem); MEM_W_WRITE(rdram, pick + 16u, u);
     return id;
 }
-// Tag team placement (19 Nov, desktop vaan3): the slots alone did not keep the pool usable. After Tifa's slot was freed, Bartz's 77 KB second pack
-// (first fit = the lowest hole) went INTO that slot: 1102784 B left, and Vaan's 1145968 B pack FAILED with 1.76 MB free. Character packs now take
-// the lowest hole (first fit, slot-sized) and everything smaller than a pack (W_ / assist packs, ~0.3 MB companions, effect instances) the highest
-// hole that fits, so the two kinds grow toward each other and a freed slot stays a whole slot. PSPRECOMP_FX_SMALL_TOP=0: first fit for all (old).
+// Tag team placement: character packs take the lowest slot-sized hole and smaller allocations the highest hole that
+// fits, so the two grow toward each other and a freed slot stays whole. PSPRECOMP_FX_SMALL_TOP=0: first fit for all.
 bool fx_small_top() { static const bool v = [] { const char* e = ENV_HOT("PSPRECOMP_FX_SMALL_TOP"); return !e || std::atoi(e) != 0; }(); return v; }
 void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t heap = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]);
@@ -1068,8 +1030,9 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         if (ctx->r[2] != 0) { done = true; static int n = 0; if (n++ < 40) std::fprintf(stderr, "[FXPOOL] effect pack alloc(%u) in a %u B slot -> id %d\n", size, slot, ctx->r[2]); }
         else { const int32_t keep_ra = ctx->r[31]; *ctx = sv; ctx->r[31] = keep_ra; }   // no slot free: the exact size
     }
-    // The sound heap the same way: a character's two big blocks (~360 KB + 250-300 KB) from the bottom, the 1.6 KB block between them and the 52-60 KB
-    // assist voice banks (voice_banks_load) from the top, so a departed character leaves one ~650 KB hole. PSPRECOMP_SND_SMALL_TOP=0: off.
+    // The sound heap the same way: a character's two big blocks (~360 KB + 250-300 KB) from the bottom, the 1.6 KB
+    // block between them and the 52-60 KB assist voice banks (voice_banks_load) from the top, so a departed character
+    // leaves one ~650 KB hole.
     static const bool snd_top = [] { const char* e = ENV_HOT("PSPRECOMP_SND_SMALL_TOP"); return !e || std::atoi(e) != 0; }();
     if (!done && heap == kSndHeap && g_tt_pool_extra && snd_top && size && size < 0x20000u) {
         if (const uint32_t id = hh_alloc_top(rdram, heap, size)) { ctx->r[2] = static_cast<int32_t>(id); done = true; }
@@ -1085,8 +1048,8 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[HHEAP] %s alloc(%u) -> #%u blk %08X ra %08X/%08X loading c%d (free %u largest %u)\n", hh_name(heap), size, id, hh_block(rdram, heap, id),
                          static_cast<uint32_t>(ctx->r[31]), caller, dissidia_tagteam_loading_char(), f, l); }
     }
-    // 20 Dec (Open C: loading Onion Knight left the sound heap with 0 B free on the RP6 and the Deck; a 367 KB alloc succeeded and the next found nothing): an
-    // allocation that is huge, leaves under 1 MB free, or gets an id another live block already has is logged with its caller and the chain (always on, rare).
+    // an allocation that is huge, leaves under 1 MB free, or gets an id another live block already has is logged with
+    // its caller and the chain (always on, rare).
     if (heap == kSndHeap && size && ctx->r[2] != 0) {
         const uint32_t id = static_cast<uint32_t>(ctx->r[2]); uint32_t t, f, l; fx_pool_free(rdram, &t, &f, &l, heap);
         int same = 0; for (uint32_t b = MEM_W(rdram, heap + 12u), n = 0; b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) if (MEM_W(rdram, b) == id) same++;
@@ -1094,7 +1057,7 @@ void fx_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         if ((size >= 0x100000u || f < 0x100000u) && nb++ < 20) { std::fprintf(stderr, "[SNDHEAP] alloc(%u) -> #%u blk %08X: %u B free after (largest %u), caller %08X ra %08X, loading c%d\n", size, id, hh_block(rdram, heap, id), f, l, MEM_W(rdram, ctx->r[29] + 0), static_cast<uint32_t>(ctx->r[31]), dissidia_tagteam_loading_char()); if (nb <= 3) hh_dump(rdram, heap, "after a big / last alloc"); }
         if (same > 1 && nd++ < 20) { std::fprintf(stderr, "[SNDHEAP] DUP id #%u: %d live blocks carry it (next id word %u), alloc(%u) caller %08X\n", id, same, MEM_W(rdram, heap + 16u), size, MEM_W(rdram, ctx->r[29] + 0)); if (nd <= 3) hh_dump(rdram, heap, "duplicate id"); }
     }
-    if (heap == kFxHeap && size && ctx->r[2] != 0) {   // (20 Dec, class 2b: a reverted next id handed an effect package's id out twice)
+    if (heap == kFxHeap && size && ctx->r[2] != 0) {
         const uint32_t id = static_cast<uint32_t>(ctx->r[2]); int same = 0; static int nd = 0;
         for (uint32_t b = MEM_W(rdram, heap + 12u), n = 0; b && n < 100000; ++n, b = MEM_W(rdram, b + 16u)) if (MEM_W(rdram, b) == id) same++;
         if (same > 1 && nd++ < 20) std::fprintf(stderr, "[FXHEAP] DUP id #%u: %d live blocks carry it (next id word %u), alloc(%u) caller %08X\n", id, same, MEM_W(rdram, heap + 16u), size, MEM_W(rdram, ctx->r[29] + 0));
@@ -1144,13 +1107,14 @@ uint32_t dissidia_model_budget_request(uint32_t bytes) {
     return g_staging;
 }
 uint32_t dissidia_model_budget() { return g_staging; }
-// tagteam.cpp: extra characters in the battle (tag team) need more room in the model pool than the retail two fighters and their assists.
-// The pool request at the loading screen is then served from the host heap with `bytes` more (kept like the budget pool, reused by every battle).
+// tagteam.cpp: extra characters in the battle (tag team) need more model pool room than the retail two fighters and
+// assists. The pool request at the loading screen is then served from the host heap with `bytes` more (kept like the
+// budget pool and reused every battle).
 void dissidia_model_pool_request_extra(uint32_t bytes) { if (bytes > g_tt_pool_extra) g_tt_pool_extra = bytes; }
 // tagteam.cpp: one line on the tag battle's memory after a mid-battle load (model pool, effect pool, texture overflow heap)
 uint32_t dissidia_fx_fail_count() { return g_fx_fail_total; }
-// The model pool's real usage. The heap object at the block start keeps `used` at +8, but a report (v0.1.28 Windows, 3v3) showed that header word at ~1.2e9 (free
-// "0 KB" in every [XAS] line, so no extra ever got its own assist): when the header is out of range the allocated blocks of the chain (+20 sentinel, +0 next,
+// The model pool's real usage. The heap object at the block start keeps `used` at +8, but that header word can be
+// garbage; when it is out of range the allocated blocks of the chain (+20 sentinel, +0 next,
 // +8 size) are summed instead. hdr_ok = the header's own value was usable. Returns false when neither is (usage unknown).
 bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* blocks, bool* hdr_ok) {
     *used = *blocks = 0; if (hdr_ok) *hdr_ok = false; if (!g_pool_block || !g_pool_size) return false;
@@ -1188,7 +1152,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
     { uint32_t se = 0, su = 0; const uint32_t sh = g_smallobj_block ? g_smallobj_block : kSmallObjHeap; heap_used(sh, &se, &su); if (se > sh && se - sh < 0x100000u) std::fprintf(stderr, "[MEMSUM] %s: small object heap (0x%08X) used %u of %u B\n", tag ? tag : "", sh, su, se - sh); }
     { uint32_t oe = 0, ou = 0; heap_used(g_od_block, &oe, &ou); if (oe > g_od_block) std::fprintf(stderr, "[MEMSUM] %s: character file heap (OBJDATA 0x%08X) used %u of %u B\n", tag ? tag : "", g_od_block, ou, oe - g_od_block); }
-    {   // 21 Dec (Deck, 6-fighter FFA: "alloc FAILED" in 0x09944510 at t=464 s, then invisible moves): the persistent manager heaps load_character draws from
+    {   // the persistent manager heaps load_character draws from
         std::string s; for (const uint32_t mh : {g_modelmgr_block ? g_modelmgr_block : kModelMgrHeap, g_smallmgr_block ? g_smallmgr_block : kSmallMgrHeap, 0x099BA640u}) { uint32_t me = 0, mu = 0; heap_used(mh, &me, &mu); if (me > mh && me - mh < 0x400000u) s += " " + std::to_string(mu) + "/" + std::to_string(me - mh); }
         if (!s.empty()) std::fprintf(stderr, "[MEMSUM] %s: manager heaps (MODEL_MANAGER, 16 KB, menu) used/size B:%s\n", tag ? tag : "", s.c_str());
     }
