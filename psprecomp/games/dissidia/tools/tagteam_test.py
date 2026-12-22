@@ -3708,7 +3708,7 @@ def check_mp_team_preset(a, out):
         if side == 'A':
             v.check(any('Team 3 vs 3: the Teams mode with two teams of 3' in l for l in lines), 'copy A (host): Team 3 vs 3 is the Teams mode with a preset')
             v.check(any('Team 3 vs 3: 2 CPU row(s) for 4 player(s)' in l for l in lines), 'copy A (host): two CPU rows fill the teams')
-            v.check(not any('DONE refused' in l for l in lines), 'copy A (host): DONE was not refused')
+            v.check(not any('DONE refused' in l and not re.search(r'DONE refused:(  ?row \d+ not ready)+$', l.rstrip()) for l in lines), 'copy A (host): DONE was refused only while a member was not ready (mp_menus presses it once too early)')
             v.check(any("[FASTPS] host placed the room's members at once" in l for l in lines), 'copy A (host): places every member itself (no hidden Party Select joins)')
             v.check(any('[FASTPS] all 4 members placed: the host locks the room now' in l for l in lines), 'copy A (host): locks the room at once (no 10 s countdown)')
         lay = [m.group(1) for l in lines for m in [re.search(r'\[TEAMS\] 6 players, 2 teams: ([\d,]+)', l)] if m]
