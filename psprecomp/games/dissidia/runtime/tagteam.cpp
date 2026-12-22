@@ -3776,7 +3776,8 @@ void cpu_plan_from(uint32_t seed, const bool used_in[64], int rows, uint8_t main
     std::vector<int> cand; for (int c = 1; c <= 60; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
     uint32_t s = seed ? seed : 1u;
     for (int i = static_cast<int>(cand.size()) - 1; i > 0; i--) { s = s * 0x343FDu + 0x269EC3u; const int j = static_cast<int>(((s >> 16) & 0x7FFFu) % static_cast<uint32_t>(i + 1)); std::swap(cand[static_cast<size_t>(i)], cand[static_cast<size_t>(j)]); }
-    if (const char* pe = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUPOOL")) { const long np = std::strtol(pe, nullptr, 10); if (np > 0 && static_cast<size_t>(np) < cand.size()) cand.resize(static_cast<size_t>(np)); }
+    if (const char* pe = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUPOOL"); pe && pe[0] == '@') cand.assign(24, std::atoi(pe + 1));   // "@27": every CPU fighter is character 27
+    else if (pe) { const long np = std::strtol(pe, nullptr, 10); if (np > 0 && static_cast<size_t>(np) < cand.size()) cand.resize(static_cast<size_t>(np)); }
     std::memset(main_out, 0, 12); std::memset(tag_out, 0, 12); size_t q = 0;
     for (int k = 0; k < rows && k < 12; k++) main_out[k] = q < cand.size() ? static_cast<uint8_t>(cand[q++]) : 0;
     for (int k = 0; k < rows && k < 12; k++) tag_out[k] = q < cand.size() ? static_cast<uint8_t>(cand[q++]) : 0;
@@ -8162,7 +8163,8 @@ int cputag_peek(uint32_t a) {
     for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
     for (int k : g_fill_keys) used[k & 63] = true;
     for (const auto& kv : g_cputag) if (kv.second > 0 && kv.second < 64) used[kv.second] = true;
-    if (const char* tc = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUTAG_CHAR"); tc && !used[std::atoi(tc) & 63]) { const int c = std::atoi(tc) & 63; g_cputag[fid] = c; std::fprintf(stderr, "[CPUTAG] test: CPU fighter %08X (fid %d) tag-in %s\n", a, fid, char_label(c, true).c_str()); return c; }   // test aid: the first CPU to ask gets this character
+    if (const char* tc = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUTAG_CHAR"); tc && (tc[0] == '@' || !used[std::atoi(tc) & 63])) { const int c = std::atoi(tc + (tc[0] == '@')) & 63;   // ("@27": every one)
+        g_cputag[fid] = c; std::fprintf(stderr, "[CPUTAG] test: CPU fighter %08X (fid %d) tag-in %s\n", a, fid, char_label(c, true).c_str()); return c; }   // test aid: the first CPU to ask gets this character
     if (tin == 0 && g_cputag_plan_gen == g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_CPUTAGPLAN_OLD")) {   // the plan the VS page showed (the same pick on every machine)
         std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); const auto pp = g_cputag_plan.find(std::max(0, ffa_seat_of(a) - hq));
         if (pp != g_cputag_plan.end() && pp->second > 0 && pp->second < 64 && !used[pp->second]) { g_cputag[fid] = pp->second; std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %s (the VS page's plan)\n", a, fid, actor_char(a), char_label(pp->second, true).c_str()); return pp->second; }
@@ -14128,6 +14130,20 @@ void stage_draw_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_stage_draw(rdram, ctx);
 }
+// Diagnostic (PSPRECOMP_TAGTEAM_SWEEPLOG=1): the stage sweeps (FUN_0889CF04) every 300 frames by caller: calls, sphere steps (length / radius), ms, the longest and where it began.
+FuncPtr g_orig_sweep = nullptr;
+struct SweepStat { uint32_t n = 0; double steps = 0, ms = 0; float len = 0, r = 0, x = 0, z = 0; }; std::map<uint32_t, SweepStat> g_sweepst;
+void sweep_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; const uint32_t st = static_cast<uint32_t>(ctx->r[6]), dl = static_cast<uint32_t>(ctx->r[7]), ra = static_cast<uint32_t>(ctx->r[31]);
+    const float x = rdf(st), z = rdf(st + 8), r = rdf(st + 12), dx = rdf(dl), dy = rdf(dl + 4), dz = rdf(dl + 8), len = std::sqrt(dx * dx + dy * dy + dz * dz);
+    const auto t0 = std::chrono::steady_clock::now(); g_orig_sweep(rdram, ctx);
+    SweepStat& s = g_sweepst[ra]; s.n++; s.steps += len / r; s.ms += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count(); if (len > s.len) { s.len = len; s.r = r; s.x = x; s.z = z; }
+}
+void sweeplog_frame() {
+    static int k = 0; if (!g_orig_sweep || ++k % 300) return;
+    for (const auto& kv : g_sweepst) std::fprintf(stderr, "[SWEEPLOG] t=%.1fs ra %08X: %u calls, %.0f steps, %.1f ms | longest %.1f (radius %.2f) from (%.1f, %.1f)\n", dissidia_battle_age() / 60.0f, kv.first, kv.second.n, kv.second.steps, kv.second.ms, kv.second.len, kv.second.r, kv.second.x, kv.second.z);
+    g_sweepst.clear();
+}
 // Debug: PSPRECOMP_TAGTEAM_GROUNDLOG=1: FUN_08838300(actor)'s float result (f0) for the slot-0 fighter, every 15th call, with its y and +0x380.
 FuncPtr g_orig_gq = nullptr;
 void gq_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -14145,6 +14161,18 @@ void exb_fight_hooks_install() {   // the keep-fighting rule's hooks: at start-u
     if (exb_rule_fight() && !g_orig_action2) { g_orig_action2 = fn(0x0882FAC4u); if (g_orig_action2) psp_dispatch_register(0x0882FAC4u, action2_hook); }
     if ((ENV_HOT("PSPRECOMP_TAGTEAM_FALLLOG") || exb_rule_fight()) && !g_orig_script_play) { g_orig_script_play = fn(START_ACTION); if (g_orig_script_play) psp_dispatch_register(START_ACTION, falllog_hook); }
 }
+// FUN_08B3D8C0(state, block): a fighter's camera is pulled in front of a wall by a stage sweep from its last place
+// (+0x10) to the new one, in steps of its radius (1 m). A body parked off the stage (5000, 0, 5000) draws its camera
+// 1.4 km towards it in one frame: 1400 steps, and a camera caught on a wall never got there, so every frame (and every
+// re-simulated one) paid for it (Deck, online: 5 -> 33 ms of game thread for the rest of the match). A move longer than
+// any stage is a jump, not a camera move: no pull-in. PSPRECOMP_TAGTEAM_CAMJUMP_OLD=1: the sweep as before.
+FuncPtr g_orig_campull = nullptr;
+void campull_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; const uint32_t b = static_cast<uint32_t>(ctx->r[5]);
+    if (ok(b, 0xD8)) { const float dx = rdf(b) - rdf(b + 0x10u), dy = rdf(b + 4u) - rdf(b + 0x14u), dz = rdf(b + 8u) - rdf(b + 0x18u); if (dx * dx + dy * dy + dz * dz > 100.f * 100.f) return; }
+    g_orig_campull(rdram, ctx);
+}
+void sweeplog_install() { if (ENV_HOT("PSPRECOMP_TAGTEAM_SWEEPLOG") && !g_orig_sweep) { g_orig_sweep = fn(0x0889CF04u); if (g_orig_sweep) psp_dispatch_register(0x0889CF04u, sweep_hook); } }
 void calllog_install() {
 #if defined(__linux__) && !defined(__ANDROID__)
     static bool pt = false; if (!pt && ENV_HOT("PSPRECOMP_ALLOW_PTRACE")) { pt = true; prctl(PR_SET_PTRACER, PR_SET_PTRACER_ANY, 0, 0, 0); std::fprintf(stderr, "[TAGTEAM] debugger attach allowed (PSPRECOMP_ALLOW_PTRACE)\n"); }   // debug: gdb -p from outside (Yama ptrace_scope 1)
@@ -17999,6 +18027,7 @@ void clock_stall_check() {
 }
 void dissidia_tagteam_menu_resident();   // below
 void dissidia_tagteam_frame_end(uint8_t* rdram, recomp_context* ctx) {
+    sweeplog_frame();
     intro_hold(rdram);   // (every frame, menus too: the scene tick runs only in battle)
     // the drop of a battle that never ran its teardown was only made on the setup screens (QB_APP_FRAME / SP_TICK); it
     // is made on every menu frame now.
@@ -20075,7 +20104,8 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOATTR")) { g_orig_hitreg = fn(0x08838734u); if (g_orig_hitreg) psp_dispatch_register(0x08838734u, hitreg_hook); }
     if (ENV_HOT("PSPRECOMP_TAGTEAM_DMGLOG")) { g_orig_apply = fn(0x08AE6D2Cu); if (g_orig_apply) psp_dispatch_register(0x08AE6D2Cu, apply_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOAFD")) { g_orig_afd424 = fn(0x08AFD424u); if (g_orig_afd424) psp_dispatch_register(0x08AFD424u, afd424_hook); }
-    calllog_install();
+    calllog_install(); sweeplog_install();
+    if (!g_orig_campull && !ENV_HOT("PSPRECOMP_TAGTEAM_CAMJUMP_OLD")) { g_orig_campull = fn(0x08B3D8C0u); if (g_orig_campull) psp_dispatch_register(0x08B3D8C0u, campull_hook); }
     if (!g_orig_exrev_start) { g_orig_exrev_start = fn(0x08AC997Cu); if (g_orig_exrev_start) psp_dispatch_register(0x08AC997Cu, exrev_start_hook); }
     if (!g_orig_sndreq && ENV_HOT("PSPRECOMP_TAGTEAM_SNDLOG")) { g_orig_sndreq = fn(0x088A24D4u); if (g_orig_sndreq) psp_dispatch_register(0x088A24D4u, sndreq_hook); }
     if (!g_orig_slowset) { g_orig_slowset = fn(0x08A62020u); if (g_orig_slowset) psp_dispatch_register(0x08A62020u, slowset_hook); }

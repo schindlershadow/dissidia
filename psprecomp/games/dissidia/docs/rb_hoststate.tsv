@@ -277,6 +277,10 @@ g_orig_park2	tagteam.cpp:13464	CONST	trampoline to the original function, set at
 g_orig_action2	tagteam.cpp:13475	CONST	trampoline to the original function, set at hook install
 g_fxp_addr	tagteam.cpp:13495	CONST	env test probe table set at install
 g_orig_fader_draw	tagteam.cpp:13536	CONST	trampoline to the original function, set at hook install
+g_orig_campull	tagteam.cpp:14168	CONST	trampoline to the original function, set at hook install
+g_orig_sweep	tagteam.cpp:14133	CONST	trampoline to the original function, set at hook install (diagnostic)
+g_sweepst	tagteam.cpp:14134	DIAG	PSPRECOMP_TAGTEAM_SWEEPLOG counters, only logged
+sweeplog_frame:k	tagteam.cpp:14142	DIAG	PSPRECOMP_TAGTEAM_SWEEPLOG frame counter, only logged
 g_orig_stage_draw	tagteam.cpp:13596	CONST	trampoline to the original function, set at hook install
 g_orig_gq	tagteam.cpp:13610	CONST	trampoline to the original function, set at hook install
 g_xstep_att	tagteam.cpp:13657	TRANSIENT	set and cleared around the extra's damage step (14844..14867) and saved/restored at 7604..7633
