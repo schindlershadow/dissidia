@@ -111,7 +111,7 @@ def in_battle(c):
 PICKED = [False]
 
 
-def start_battle_from_setup(cs, S, shots):
+def start_battle_from_setup(cs, S, shots, plain=False):
     """The setup screen (app state 37) on every copy: pick a fighter again, Enter Battle, 'Next' on the opponent pages until the lock-step runs (walk_fast's tail)."""
     both = cs
     nrow = {c.side: len(re.findall(r"is this player's own", c.text())) for c in both}
@@ -126,7 +126,10 @@ def start_battle_from_setup(cs, S, shots):
             except OSError:
                 pass
     if not f.pick_old():   # every copy at once, each press timed by its [TTGB] setup screen state; the Player Select cursor starts on the last pick
-        f.pick_fighters(S, both, rights={c.side: 1 for c in both}, timeout=60)   # (one Right: another fighter each cycle, both copies the same: a mirror pick every cycle)
+        if plain:   # (the plain Group Battle logs no player row, which pick_fighters waits for)
+            f.pick_plain(S, both, timeout=60, rights={c.side: 1 for c in both})
+        else:
+            f.pick_fighters(S, both, rights={c.side: 1 for c in both}, timeout=60)   # (one Right: another fighter each cycle, both copies the same: a mirror pick every cycle)
     for c in (both if f.pick_old() else []):
         S.press(c, 'cross', gap=2.2 * m.SCALE)    # the first slot -> Player Select (its cursor starts on the character picked last time: Right takes the next one)
         S.press(c, *(('down', 'up') if PICKED[0] else ('right',)), gap=0.5 * m.SCALE)   # (the cursor starts on the last pick, or on a blank cell the first time: Right takes the first character, Down / Up keeps the same one every later time)
@@ -203,6 +206,8 @@ def main(argv):
                 # 1. the battle ends by itself; Cross leaves the result screens; the app restarts (state 0) and reaches its setup screen without a rescue
                 def cross_all():
                     for c in cs:
+                        if 0 in app_states(c):   # (back already: a Cross would open its Player Select while a slower device still leaves the battle)
+                            continue
                         try:
                             c.press('cross', gap=0.1)
                         except OSError:
@@ -221,6 +226,9 @@ def main(argv):
                     # no second battle in this kind: the next cycle needs one, so it is made all the same (that is the rematch path, judged only by "a battle starts")
                     pass
                 time.sleep(2.0)
+                for c in cs:   # (a Cross that landed late, before a remote copy's log arrived, opened Player Select: back to the setup screen)
+                    if (app_states(c) or [37])[-1] == 41:
+                        S.press(c, 'circle', gap=1.5)
                 if a.kind == 'leave':
                     for c in cs:
                         c.mark()
@@ -251,7 +259,7 @@ def main(argv):
                 else:
                     for c in cs:
                         c.mark()
-                    start_battle_from_setup(cs, S, None)
+                    start_battle_from_setup(cs, S, None, a.mode == 'plain')
                     for c in cs:
                         c.mark()
                     if a.ff:

@@ -80,6 +80,7 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--oppinfo', type=int, default=0, help='free-for-all: on the Opponent Info page press Square this many times on every copy (screenshot after each)')
     ap.add_argument('--newroom', action='store_true', help='free-for-all (21 Dec): after the first battle started, copy A (the host) is stopped and started fresh, the other copies (same processes) leave to the menus and join the room A makes, then picks / Enter Battle again (the own-session exchange of a new group)')
     ap.add_argument('--rematch', type=int, default=0, help='free-for-all: after the first battle starts, this many more matches (fight to the end, Cross through the result, READY / DONE / lobby again); the fight must end by itself: --cpus 1 and --env PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10')
+    ap.add_argument('--one-cross', action='store_true', help='with --rematch (22 Dec, "the tally stays long after everyone chose Next"): a copy whose Cross left our result screen presses nothing more until it is back on the players screen')
     ap.add_argument('--job-shot', action='store_true', help='players screen (17 Dec): copy A opens his job drawer, shots j_A_jobdrawer / j_A_jobdrawer_mime')
     ap.add_argument('--nav-probe', action='store_true', help='free-for-all (16 Dec): after the picks the host walks MAIN / JOB / TAG-IN with Left / Right on his own row, then Right / Left between ADD CPU TEAM and DONE (tagteam_test mp_ffa_nav)')
     ap.add_argument('--lobby-moves', type=int, default=0, help='Teams mode (16 Dec): in the first Battle Lobby the host moves the cursor down this many rows and back up, 0.7 s apart (tagteam_test mp_menu_gpu)')
@@ -287,7 +288,7 @@ def main(argv):
                 while time.time() < t_end:
                     if k % int(os.environ.get('MP_PRESS_EVERY', '1')) == 0:
                         for c in both:
-                            try: c.cmd('B %X 120' % m.BTN['cross'])
+                            try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                             except OSError: pass
                     time.sleep(step); k += 1
                     if k % every == 0:
@@ -816,7 +817,7 @@ def ffa_flow(a, cs, S, out):
                             if not first_x: continue
                             if time.time() - first_x[0] < a.host_late * m.SCALE: continue
                         elif not first_x: first_x.append(time.time())
-                        try: c.cmd('B %X 120' % m.BTN['cross'])
+                        try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                         except OSError: pass
         threading.Thread(target=nexter, daemon=True).start()
         if getattr(a, 'tagmenu', '') and rnd == 0:   # --tagmenu: SELECT + a face button on one copy at a set time of the first battle
@@ -957,13 +958,14 @@ def ffa_flow(a, cs, S, out):
         while time.time() < t_end and not all(back(c) for c in cs):
             for c in cs:
                 if c.side not in res_shot and f.count(c, r'\[FFARES\] the result screen is up') > n_res[c.side]:
-                    res_shot.add(c.side); time.sleep(4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
+                    res_shot.add(c.side); time.sleep(0 if a.one_cross else 4.0); m.shot(c, out, 'r%d_result_%s' % (rnd, c.side))
                 if not back(c) and c.side not in res_shot and f.count(c, r'\[FFARES\] result of the battle') > 0 and f.count(c, r'\[FFARES\] the result screen is up') <= n_res[c.side]:
                     continue   # (the result is decided, its screen not up yet: no Cross that would skip it)
+                if a.one_cross and f.count(c, r'\[FFARES\] Cross: the result screen is left') >= rnd: continue
                 if not back(c):
-                    try: c.cmd('B %X 120' % m.BTN['cross'])
+                    try: c.cmd('B %X %d' % (m.BTN['cross'], 30 if a.one_cross else 120))   # (--one-cross: a quick tap)
                     except OSError: pass
-            time.sleep(3.0)
+            time.sleep(0.4 if a.one_cross else 3.0)   # (--one-cross: an eager player, pressing while the retail scene still counts)
         if not all(back(c) for c in cs):
             for c in cs: m.shot(c, out, 'r%d_notback_%s' % (rnd, c.side))
             raise RuntimeError('round %d: not every copy came back to the players screen' % rnd)

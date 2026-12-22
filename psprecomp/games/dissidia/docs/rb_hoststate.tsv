@@ -2504,3 +2504,8 @@ g_walk	netplay.cpp:1026	DIAG	original function pointer, set once at install
 g_emd	hooks_models.cpp:92	SESSION	Set when Emendatus' pool request comes (the model pool is made), never in battle frames.
 g_emd_req	hooks_models.cpp:93	SESSION	True only inside emd_pool_hook's own call (the model pool request), never in battle frames.
 g_orig_soundheap	tagteam.cpp:15032	CONST	Original function pointer, set at install.
+g_orig_filemake	tagteam.cpp:8861	CONST	trampoline to the original function, set at hook install
+g_orig_grpbook	tagteam.cpp:12033	CONST	trampoline to the original function, set at hook install
+g_orig_grpmore	tagteam.cpp:12033	CONST	trampoline to the original function, set at hook install
+g_test_slot1	tagteam.cpp:678	DIAG	test aid (PSPRECOMP_TEST_LEFTOVER_SLOT): slot 1's character, set at the battle setup
+leftover_unload:waited	tagteam.cpp:8844	DIAG	test aid (PSPRECOMP_TEST_LEFTOVER_SLOT): polls waited between battles
