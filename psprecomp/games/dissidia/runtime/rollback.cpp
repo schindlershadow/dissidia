@@ -65,7 +65,7 @@ bool dissidia_rbj_journal(bool on);   // rb_journal.cpp: the write journal (exac
 extern void (*g_ge_garbage_probe)(uint32_t call_target);
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp (diagnostic frame tag)
 bool g_rb_tex_event = false;   // hooks_models.cpp: a re-simulated pass called the texture heap (diagnostic PSPRECOMP_ROLLBACK_TEXSWAP_DUMP)
-void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw);
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw, std::vector<uint32_t>* other);
 bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
@@ -151,6 +151,7 @@ namespace chainchk { void check(const char* where, uint32_t frame); void hang();
 void dissidia_heapcheck_one(const uint8_t* rdram, const char* when);
 void render_queue_dump(const char* why);   // psp_render_queue.cpp (diagnostic PSPRECOMP_ROLLBACK_GEQ_DUMP)   // hooks_models.cpp (PSPRECOMP_HEAPCHECK_ONE)
 void dissidia_netplay_ring_capture(uint32_t frame);   // netplay.cpp (WIDE): raw words after a frame's pass, for the dump of a mismatch
+void dissidia_fxlist_check(const char* where);   // (netplay.cpp, diagnostic)
 namespace {
 
 constexpr uint32_t RUNNER = 0x0888245Cu;      // the task-list runner FUN_0888245C(list, mask, value)
@@ -1064,12 +1065,24 @@ uint32_t scan_page(uint32_t p, Mode m, Undo* u) {
     return n;
 }
 // The journal's capture: what the game thread's tasks wrote since the last one goes into u (old bytes from the shadow).
-// Writes by other threads, file reads or live tasks only update the shadow: never undone. A line a live task also wrote
-// is still undone; one an asynchronous writer also wrote stays live, so an undo cannot clobber it.
+// Writes by other threads, file reads or live tasks only update the shadow: never undone. A line the game thread also
+// wrote is still undone, except file data and the sound system's own memory, which stay live.
 uint64_t g_j_lines = 0, g_j_same = 0, g_j_both = 0;
+std::map<uint32_t, uint32_t> g_both_pages;   // (PSPRECOMP_ROLLBACK_BOTHLOG)
 void journal_scan(Undo* u) {
-    static std::vector<uint32_t> game, task, live, draw;
-    dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw);
+    static std::vector<uint32_t> game, task, live, draw, other;
+    static const bool test_share = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDSHARE") != nullptr;   // test: as if the sound thread ended a voice in the last sound slot of every effect handle, in every window
+    if (test_share) for (uint32_t h = 0; h < 64; h++) psp_wmap_mark_line(psp_wmap_other, (0x01A92400u + h * 0x280u + 0x240u) / LINE);
+    dissidia_rbj_take(0x00800000u, OFF_SPAN, &game, &task, &live, &draw, &other);
+    {   // A line of a game object that the sound thread wrote too is undone like one the sound task wrote. When a voice ends,
+        // the sound thread clears the sound slot in its owner, and an effect handle's last slot shares its line with the
+        // effect list's next pointer: kept live, a rollback lost the rest of the list and those effects never ended. File
+        // data and the sound system's own memory stay live.
+        static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDSHARE_OLD") != nullptr;
+        const size_t nt = task.size(), nl = live.size();
+        for (uint32_t l : other) (old || snd_window(l) || l * LINE >> PAGE_SHIFT == 0x0197Du ? live : task).push_back(l);   // (page 0997D: the sound library's voice table)
+        for (auto [v, n] : {std::pair{&task, nt}, std::pair{&live, nl}}) { std::inplace_merge(v->begin(), v->begin() + n, v->end()); v->erase(std::unique(v->begin(), v->end()), v->end()); }
+    }
     if (!pres.empty()) for (uint32_t l : draw) pres[l >> 6] |= 1ull << (l & 63);
     if (g_gstale_n.load(std::memory_order_relaxed)) for (const auto* v : {&game, &task, &live, &draw}) for (uint32_t l : *v) gstale_clear(l);   // (stale GE-list lines: written again)
     if (!g_lcls.empty()) for (uint32_t l : draw) if (l < g_lcls.size()) { g_lcls[l] = 'D'; g_lfr[l] = P_frame(); }   // (diagnostic: a draw-only task wrote it)   // (the scene's draw-only tasks wrote it: presentation, never patched by a resync)
@@ -1092,6 +1105,15 @@ void journal_scan(Undo* u) {
                 std::fprintf(stderr, "[TASKPOOL] %s write to line %08X at frame %u%s (game thread too: %d)\n", pass ? "live-task (sound, frame end, network manager)" : "other-thread / IO", ga, P_frame(), g_resim_on ? " RESIM" : "",
                              static_cast<int>(std::binary_search(game.begin(), game.end(), l)));
         }
+    }
+    static const bool bl = ENV_HOT("PSPRECOMP_ROLLBACK_BOTHLOG") != nullptr;   // diagnostic: the lines the game thread and another thread wrote in one window, with the words that changed
+    if (bl) for (uint32_t l : other) if (std::binary_search(game.begin(), game.end(), l) && eligible(l * LINE >> PAGE_SHIFT)) {
+        g_both_pages[l * LINE >> PAGE_SHIFT]++;
+        static int nl = 0;
+        if (l * LINE - 0x01A92400u >= 0xA000u || nl++ >= 400) continue;   // (the effect handles)
+        std::string o; char b[48];
+        for (uint32_t k = 0; k < LINE; k += 4) { uint32_t x, y; std::memcpy(&x, shadow + l * LINE + k, 4); std::memcpy(&y, g_ram + l * LINE + k, 4); if (x != y) { std::snprintf(b, sizeof b, " +%02X %08X>%08X", k, x, y); o += b; } }
+        std::fprintf(stderr, "[BOTH] frame %u%s line %08X (handle +%03X)%s\n", P_frame(), g_resim_on ? " RESIM" : "", 0x08000000u + l * LINE, (l * LINE - 0x01A92400u) % 0x280u, o.c_str());
     }
     for (uint32_t l : live) snd_learn(l);
     for (uint32_t l : task) snd_learn(l);
@@ -1416,6 +1438,12 @@ bool force_strict_ok(uint32_t frame) {
 void log_stats(const char* why) {
     if (sdiff::on() && std::strstr(why, "over")) sdiff::report(why);
     uint64_t rb, fr, pr; P_stats(&rb, &fr, &pr);
+    if (!g_both_pages.empty()) {
+        std::vector<std::pair<uint32_t, uint32_t>> v; for (auto& [p, n] : g_both_pages) v.push_back({n, p});
+        std::sort(v.rbegin(), v.rend()); std::string o; char b[32];
+        for (size_t i = 0; i < v.size() && i < 40; i++) { std::snprintf(b, sizeof b, " %08X(%u)", 0x08000000u + (v[i].second << PAGE_SHIFT), v[i].first); o += b; }
+        std::fprintf(stderr, "[BOTH] %zu pages:%s\n", v.size(), o.c_str());
+    }
     if (g_jm) std::fprintf(stderr, "[ROLLBACK] journal: %llu undo lines, %llu written with the same bytes, %llu written by the game thread and a live writer in one window\n", (unsigned long long)g_j_lines, (unsigned long long)g_j_same, (unsigned long long)g_j_both);
     std::fprintf(stderr, "[ROLLBACK] %s: %llu frames tracked, undo %.0f B / %.1f lines per frame (hot pages %zu, late-found lines %llu, foreign lines %u), scan %.2f ms/frame; "
                  "%llu predicted frames, %llu rollbacks, %llu frames re-simulated (max depth %llu, %.2f ms per re-simulated frame, restore %.2f ms per rollback), %llu without undo\n",
@@ -2030,7 +2058,9 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     gu_note("live");
     ge_quiesce();
     catch_up_scan();
+    dissidia_fxlist_check("before the undo");
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    dissidia_fxlist_check("after the undo");
     if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
     redo.restored();
@@ -2114,7 +2144,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     }
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
-    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); }   // (the re-simulated heap header words stay: hhw)
+    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); dissidia_fxlist_check("after the sound lines were put back"); }   // (the re-simulated heap header words stay: hhw)
     gu_note("end");
     if (gl) std::fprintf(stderr, "[RBGU] rollback from %u (%zu frames), GU draw/display buffer:%s\n", recs[j].frame, recs.size() - j, gtrace.c_str());
     g_resim_on = false; g_ge_resim = false;
@@ -2828,7 +2858,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     static LiveKeep keep; keep.capture();   // (as a rollback: the presentation and sound lines stay the live frame's)
     ge_quiesce();
     catch_up_scan();
+    dissidia_fxlist_check("before the undo");
     for (size_t i = recs.size(); i-- > j;) apply_undo(recs[i].u);
+    dissidia_fxlist_check("after the undo");
     if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
@@ -2996,7 +3028,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     P_resim_end();
     if (rs_timer_ok) w32(rs_timer + 0x18u, rs_live_dt);
-    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); }   // (the re-simulated heap header words stay: hhw)
+    { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); dissidia_fxlist_check("after the sound lines were put back"); }   // (the re-simulated heap header words stay: hhw)
     g_resim_on = false; g_ge_resim = false;
     dissidia_cam_note_rollback();
     g_ge_stale_seq = ge_interp_current_tag().seq;

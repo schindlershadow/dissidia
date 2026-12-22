@@ -345,7 +345,7 @@ bool dissidia_rbj_journal(bool on) {
 }
 // The lines written since the last call, in [lo, hi): game = the game thread's (state; the live tasks' excluded),
 // Called on the game thread between passes. Line numbers are offset >> 6, ascending in each vector. task = the live
-// tasks' (game thread), live = other threads' and file reads' (asynchronous writers), draw = the scene's draw-only
+// tasks' (game thread), live = file reads', other = the other threads' (the sound thread), draw = the scene's draw-only
 // tasks' (also in game).
 //
 // Line-marked query (render thread, rollback.cpp ge_stale_line): true if a writer marked the line since the journal's
@@ -355,17 +355,16 @@ bool dissidia_rbj_line_marked(uint32_t line) {
     if (!g_jmap || line >= PSP_WMAP_LINES) return false;
     return (g_jmap[line] | g_dmap[line] | g_lmap[line] | psp_wmap_other[line]) != 0;
 }
-void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw) {
+void dissidia_rbj_take(uint32_t lo, uint32_t hi, std::vector<uint32_t>* game, std::vector<uint32_t>* task, std::vector<uint32_t>* live, std::vector<uint32_t>* draw, std::vector<uint32_t>* other) {
     using namespace rbj;
-    game->clear(); task->clear(); live->clear(); draw->clear();
+    game->clear(); task->clear(); live->clear(); draw->clear(); other->clear();
     if (!g_journal) return;
     psp_wmap_take(g_jmap, lo, hi, game, false);
     psp_wmap_take(g_dmap, lo, hi, draw, false);
     if (!draw->empty()) { const size_t n = game->size(); game->insert(game->end(), draw->begin(), draw->end()); std::inplace_merge(game->begin(), game->begin() + n, game->end()); game->erase(std::unique(game->begin(), game->end()), game->end()); }
     psp_wmap_take(g_lmap, lo, hi, task, false);
-    psp_wmap_take(psp_wmap_other, lo, hi, live, true);
+    psp_wmap_take(psp_wmap_other, lo, hi, other, true);
     psp_wmap_take(psp_wmap_io, lo, hi, live, true);
-    std::sort(live->begin(), live->end()); live->erase(std::unique(live->begin(), live->end()), live->end());
 }
 
 // hooks_main.cpp calls it before framerate.cpp and rollback.cpp install their runner hooks: they wrap the native runner.

@@ -1001,6 +1001,34 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
 void install() { if ((g_orig = psp_dispatch_probe_lookup(FREE_FN))) psp_dispatch_register(FREE_FN, hook); else std::fprintf(stderr, "[FXPOOL] free function not found\n"); }
 }  // namespace fxpool
 
+// Diagnostic PSPRECOMP_FXLIST_CHECK=1: every effect holder's list (holders *(0x089D6DC8), next +0x34; head +0x1C, tail
+// +0x20; handle next +0x27C) is walked at each step that can change it; the first breaks are logged with the last good
+// chain. A holder with head 0 and a tail keeps every later effect for ever: the 64 handles run out.
+namespace fxlist {
+bool on() { static const bool v = ENV_HOT("PSPRECOMP_FXLIST_CHECK") != nullptr; return v; }
+struct Good { std::vector<uint32_t> c; const char* where = ""; uint32_t f = 0; bool rs = false, bad = false; }; std::map<uint32_t, Good> g_good;
+std::string chain(const std::vector<uint32_t>& c) { std::string o; char b[40]; for (uint32_t h : c) { std::snprintf(b, sizeof b, " %08X%c", h, dissidia_rb_line_class(h + 0x27Cu)); o += b; } return o; }
+void check(const char* where) {
+    if (!on()) return;
+    const uint32_t g = r32(0x089D6DC8u); static int nl = 0; if (!ok(g)) return;
+    int n = 0;
+    for (uint32_t H = r32(g); ok(H) && n < 64; H = r32(H + 0x34u), n++) {
+        Good now; now.where = where; now.f = dissidia_ttrb_frame(); now.rs = dissidia_rb_resim_active();
+        const uint32_t tail = r32(H + 0x20u); uint32_t last = 0;
+        for (uint32_t h = r32(H + 0x1Cu); ok(h) && now.c.size() < 80; h = r32(h + 0x27Cu)) { now.c.push_back(h); last = h; }
+        now.bad = last != tail;
+        Good& was = g_good[H];
+        if (now.bad && !was.bad && nl++ < 30)
+            std::fprintf(stderr, "[FXLIST] frame %u%s %s: holder %08X broken: tail %08X, chain%s | last good at frame %u%s %s:%s\n", now.f, now.rs ? " RESIM" : "", where, H, tail, chain(now.c).c_str(), was.f, was.rs ? " RESIM" : "", was.where, chain(was.c).c_str());
+        was = now;
+    }
+}
+FuncPtr g_walk = nullptr, g_add = nullptr;
+void walk(uint8_t* rdram, recomp_context* ctx) { check("before the effect step"); g_walk(rdram, ctx); check("after the effect step"); }
+void add(uint8_t* rdram, recomp_context* ctx) { check("before an effect start"); g_add(rdram, ctx); check("after an effect start"); }
+void install() { if (!on()) return; std::fprintf(stderr, "[FXLIST] effect list check on\n"); if ((g_walk = psp_dispatch_probe_lookup(0x088A9C18u))) psp_dispatch_register(0x088A9C18u, walk); if ((g_add = psp_dispatch_probe_lookup(0x088AA4E0u))) psp_dispatch_register(0x088AA4E0u, add); }
+}  // namespace fxlist
+
 // Diagnostic PSPRECOMP_MAGI_SPAWNLOG=1: every FUN_08AD0978(a0 record id, a1 owner) call, the owner's record table
 // (*(owner+0x390)+148: {hdr (+8 count), 0xCC-byte records}) lookup, and the result.
 namespace magilog {
@@ -1065,9 +1093,11 @@ void install() {
 }
 }  // namespace magilog
 
+void dissidia_fxlist_check(const char* where) { fxlist::check(where); }
 void dissidia_netplay_install(uint8_t* rdram) {
     g_ram = rdram;
     fxpool::install();
+    fxlist::install();
     fxcull::install();
     fxrec::install();
     treefree::install();

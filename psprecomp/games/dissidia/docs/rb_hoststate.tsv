@@ -2497,3 +2497,7 @@ g_finwin_won	tagteam.cpp:11714	SAVED	ttser::all
 g_orig_resbook	tagteam.cpp:11943	CONST	trampoline to the original function, set at hook install
 g_xas_none	tagteam.cpp:5039	SAVED	ttser::all
 g_cpu_assist	tagteam.cpp:5067	SAVED	ttser::all
+check:nl	netplay.cpp:1013	DIAG	count of logged breaks (PSPRECOMP_FXLIST_CHECK), log only
+g_add	netplay.cpp:1026	DIAG	original function pointer, set once at install
+g_good	netplay.cpp:1009	DIAG	last good effect lists of the PSPRECOMP_FXLIST_CHECK diagnostic, log only
+g_walk	netplay.cpp:1026	DIAG	original function pointer, set once at install

@@ -2149,3 +2149,13 @@ check `sp_ffa_forfeit_hp0`.
 22 Dec, 1 of 7 (`gate8bd/team/ffa_rb_100_r1`, copy `~/dissidia/rbsolid/emit3`): frame 16036, copy A's pool changes at 16037 and copy B's does not; again at 16187 after the resync. No projectile
 trace in that run either; `desk_emit4.sh` repeats the test with `TTRB_SNAP=1` and `MAGI_SPAWNLOG=1`. Not the cause, checked: the parked body of the player who is out restarts its landing (551) every
 1.2 s and the copies drift apart in it from 128 s on. That needs a body KO'd with HP 1 left (the test's KOLIST); 0 cases in four device logs.
+- 22 Dec, the `emitters` split of the forced free-for-all (emit6 r10, 1 fight in 12), fixed: a voice that ends has the sound thread clear the sound slot in its owner
+  (the sound library's table at 0997DC00: callback 088A3264 + slot address). An effect handle (0x280 bytes, pool `*(0x09B4D434)`) has its last slots in the same 64-byte
+  line as the effect list's next pointer (+0x27C). The journal never undid a line another thread had also written in the window, so after an undo the pointer kept
+  the guessed frame's value: the list ended early, the effects behind the gap were never stepped or freed, the holder's head went to 0 with the tail still set (every later
+  effect of that fighter was linked behind it, unseen), and the pool of 64 ran out ~700 frames later. Now such a line is undone like one the sound TASK shares; file data
+  and the sound system's memory stay live. `PSPRECOMP_ROLLBACK_SNDSHARE_OLD=1` = old, check `mp_rb_fxlist`. Diagnostics: `PSPRECOMP_FXLIST_CHECK=1` (`[FXLIST]`: the
+  first break of each effect list and the step it happened in), `PSPRECOMP_ROLLBACK_BOTHLOG=1` (`[BOTH]`: lines two threads wrote, by page). Fits the CPU Yuna report of
+  21 Dec (attacks run, no effects, no damage), which was never reproduced.
+- The host here shares one graphics card: with more than ~3 online pairs some copies starve (render list 400-1800 ms a frame) and a fight never leaves lock step. A check
+  that needs rollbacks must count them.
