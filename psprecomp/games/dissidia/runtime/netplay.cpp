@@ -132,6 +132,8 @@ void build_names() {
 //
 //     Guest pointers (0x08800000..0x09FFFFFF) are left out (heap addresses follow the local view), as is +0x53C (sound
 //     thread, per machine). PSPRECOMP_NETSYNC_53C=1: compared.
+//   +0x77C / +0x780: oldest / used of the fighter's motion trail ring (+0x76C, FUN_0884BB48; only drawn, FUN_0884B908). A resync leaves the trails
+//     per copy (rollback.cpp trail_word), so they are not compared. PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1: compared.
 uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are hashed
     static const bool w53c = ENV_HOT("PSPRECOMP_NETSYNC_53C") != nullptr;
     if (off == 0x53C && !w53c) return 0;
@@ -148,6 +150,8 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     // with the frame rate and after any re-simulation: never state. PSPRECOMP_NETSYNC_324=1: compared.
     static const bool w324 = ENV_HOT("PSPRECOMP_NETSYNC_324") != nullptr;
     if (off == 0x324 && !w324) return 0;
+    static const bool trail_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_TRAIL_OLD") != nullptr;
+    if ((off == 0x77C || off == 0x780) && !trail_old) return 0;
     switch (off) {
     case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
     case 0x380: return ~0x00200000u;

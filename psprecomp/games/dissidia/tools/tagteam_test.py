@@ -5958,6 +5958,8 @@ def check_mp_rb_fx_block(a, out):
     v.check(served >= 1, 'the serving copy changed a word of an effect arena (%d resyncs)' % served)
     sparks = len(re.findall(r'\[ROLLBACK\] test: serving frame \d+ with the live count of the type 6 sparks', logs))
     v.check(sparks >= 1, 'the serving copy changed a live count of the hit sparks (%d resyncs)' % sparks)   # PSPRECOMP_ROLLBACK_RS_SPARK_OLD=1: resync_invariants fails
+    trail = [len(re.findall(r'\[ROLLBACK\] test: serving frame \d+ with the motion trail word at \w+ changed to \d+ \(%s\)' % k, logs)) for k in ('resync', 'learning')]
+    v.check(all(trail), 'the serving copy changed a motion trail word (%d resyncs, %d learning passes)' % tuple(trail))   # PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1 / PSPRECOMP_ROLLBACK_LEARN_CHECKED_OLD=1: resync_invariants fails
     v.check(any(x >= 1 for x in other) and not patched, 'the player kept its arena lines (setup blocks %s, patched lines %s)' % (other, patched))
     return v.ok, v.lines
 

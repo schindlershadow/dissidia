@@ -29,6 +29,8 @@
 #ifndef _WIN32
 #include <sys/stat.h>   // mkdir for PSPRECOMP_ROLLBACK_HOLDREC (Android too)
 #include <unistd.h>
+#else
+#include <process.h>   // getpid
 #endif
 #include <chrono>
 #if defined(__SSE2__)
@@ -581,10 +583,15 @@ struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
 uint32_t g_hh_id0[2] = {0, 0};   // the effect pool's / sound heap's next handle id when the battle's tracking started (rs_apply fx_block: older blocks were allocated before the fight)
 size_t g_orb_from = ~size_t(0);   // g_sim_ranges[g_orb_from..]: the EX Force sphere ranges (orb_line)
+// The motion trails (FUN_0884BB48): a ring of drawn poses per fighter (header actor +0x76C) and per object of the list *(0x089D4958) +0x24 (header +0x5D8):
+// +8 the entries (0x140 each), +0xC how many, +0x10 oldest, +0x14 used. Only drawn (FUN_0884B908). As with the hit sparks, a count patched over this copy's own
+// entries names trails it does not hold, so entries and counts stay per copy. PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1: patched.
+std::vector<SimRange> g_trail_arr, g_trail_cnt;   // (filled with g_sim_ranges)
+bool trail_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_TRAIL_OLD") != nullptr; return v; }
 const std::vector<SimRange>& sim_ranges() {
     const uint32_t f = P_frame();
     if (f == g_sim_ranges_frame) return g_sim_ranges;
-    g_sim_ranges_frame = f; g_sim_ranges.clear();
+    g_sim_ranges_frame = f; g_sim_ranges.clear(); g_trail_arr.clear(); g_trail_cnt.clear();
     auto okp = [](uint32_t p) { return p >= 0x08800000u && p < 0x0A000000u; };
     auto add = [&](uint32_t p, uint32_t len) { if (okp(p) && len) g_sim_ranges.push_back({p, p + len}); };
     const uint32_t bs = r32(0x089D6A10u);
@@ -595,6 +602,12 @@ const std::vector<SimRange>& sim_ranges() {
     uint32_t xa[16] = {}, xf[16] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16);
     for (int x = 0; x < nx && n < 18; x++) act[n++] = xa[x];
     for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
+    {
+        auto trail = [&](uint32_t h) { const uint32_t e = r32(h + 8u), c = r32(h + 0xCu); g_trail_cnt.push_back({h + 0x10u, h + 0x18u}); if (okp(e) && c && c <= 256u) g_trail_arr.push_back({e, e + c * 0x140u}); };
+        for (int k = 0; k < n; k++) if (okp(act[k])) trail(act[k] + 0x76Cu);
+        const uint32_t L = r32(0x089D4958u); int q = 0;
+        for (uint32_t o = okp(L) ? r32(L + 0x24u) : 0u; okp(o) && q < 64; o = r32(o + 0x5F0u), q++) trail(o + 0x5D8u);
+    }
     // Each slot fighter's camera controller *(actor + 0x5AC) (0x310 B, docs/battle-engine/camera-hud.md 1.1) is
     // simulation state, since a walk is camera-relative (FUN_08B38A0C). It is checked and repaired word by word like
     // the actors (1v1 only, as the hash: netplay.cpp), so its per-viewer byte +0x125 (the on-screen camera) does not
@@ -2258,9 +2271,16 @@ void spark_check(uint32_t f) {   // the live counts against the ring, after a re
     for (uint32_t t = 1; t < 32; t++) for (uint32_t k = 0; k < 2; k++) if (const int c = static_cast<int>(r32(P + 0x2598u + t * 0x14u + k * 4u)); c != cnt[t][k]) {
         std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: spark pool mixed: type %u layer %u counts %d, the ring holds %d\n", f, t, k, c, cnt[t][k]); return; }
 }
+bool trail_line(uint32_t ln) {
+    if (trail_old()) return false;
+    sim_ranges(); const uint32_t a = 0x08000000u + ln * LINE;
+    for (const SimRange& r : g_trail_arr) if (a >= (r.lo & ~(LINE - 1u)) && a < r.hi) return true;
+    return false;
+}
+bool trail_word(uint32_t a) { for (const SimRange& r : g_trail_cnt) if (a >= r.lo && a < r.hi) return true; return false; }
 bool rs_line_out(uint32_t ln) {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
-    if (rs_stack_line(ln) || gelist_line(ln) || spark_line(ln)) return true;
+    if (rs_stack_line(ln) || gelist_line(ln) || spark_line(ln) || (trail_line(ln) && !struct_line(ln))) return true;
     if (!old && struct_line(ln)) return false;
     const bool out = ((rs_diag() & 2) ? false : is_foreign(ln)) || asset(ln) || ((rs_diag() & 4) ? false : pres_line(ln));
     if (out && old && struct_line(ln)) g_rs_struct_out++;   // (the invariant rollback_suite's resync_invariants checks: 0 without the opt-out)
@@ -2462,6 +2482,10 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 auto in_snap = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; return (ln >> 6) < sn.slot.size() && sn.slot[ln >> 6] >= 0; };
                 auto sp = [&](uint32_t a) { return const_cast<uint8_t*>(sn.line((a - 0x08000000u) / LINE)) + (a & (LINE - 1)); };
                 auto sr32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, sp(a), 4); return v; };
+                if (const uint32_t bs = r32(0x089D6A10u), f1 = fxs && is_ptr_word(bs) ? r32(bs + 60u) : 0u; is_ptr_word(f1)) {   // (fighter 1's motion trails: the count in use, or in a learning pass the ring's size, a word the check compares)
+                    const uint32_t c = f1 + (id & NOISE_FLAG ? 0x778u : 0x780u);
+                    if (in_snap(c)) { const uint32_t v = sr32(c) + 1u; std::memcpy(sp(c), &v, 4); std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with the motion trail word at %08X changed to %u (%s)\n", id & ~NOISE_FLAG, c, v, id & NOISE_FLAG ? "learning" : "resync"); }
+                }
                 if (fxs && !(id & NOISE_FLAG)) {
                     uint32_t n = 0, done = 0; const uint32_t b = ::dissidia_model_fxsys_block(&n);
                     for (uint32_t a = b; b && a + 64u <= b + n && !done; a += 64u) {
@@ -2734,6 +2758,17 @@ void guest_pump() {
                     uint16_t wm = 0;
                     if (!struct_line(line) || orb_line(line)) { at += LINE; continue; }
                     for (int w = 0; w < 16; w++) { uint32_t t, m; std::memcpy(&t, &bytes[at + 4 * w], 4); std::memcpy(&m, mine + 4 * w, 4); if (t != m) wm |= static_cast<uint16_t>(1u << w); }
+                    {   // A difference in a fighter word the check compares is no by-design one: the copies were apart in this frame (the checks before and after it agreed).
+                        // Learned, no resync repaired the word again. PSPRECOMP_ROLLBACK_LEARN_CHECKED_OLD=1: learned.
+                        static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_LEARN_CHECKED_OLD") != nullptr;
+                        uint16_t chk = 0; const uint32_t la = 0x08000000u + line * LINE;
+                        for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u) for (uint32_t w = 0; w < 16; w++) if (const uint32_t wa = la + 4u * w; (wm >> w & 1) && wa >= r.lo && wa < r.hi) {
+                            uint32_t t, m; std::memcpy(&t, &bytes[at + 4 * w], 4); std::memcpy(&m, mine + 4 * w, 4);
+                            if (!is_ptr_word(t) && !is_ptr_word(m) && ((t ^ m) & dissidia_netsync_viewer_mask(wa - r.lo))) chk |= static_cast<uint16_t>(1u << w);
+                        }
+                        if (chk) std::fprintf(stderr, "[ROLLBACK] %sby-design learning at frame %u: line %08X words %04X differ and are compared by the check: %s\n", old ? "RSINV " : "", g.f, la, chk, old ? "learned" : "not learned");
+                        if (!old) wm &= static_cast<uint16_t>(~chk);
+                    }
                     if (wm) noise_w[line] |= wm;
                     at += LINE;
                 }
@@ -2901,6 +2936,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     dissidia_fxlist_check("after the undo");
     if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
+    sim_ranges(); std::vector<std::pair<uint32_t, uint32_t>> trails; for (const SimRange& q : g_trail_cnt) { trails.push_back({q.lo, r32(q.lo)}); trails.push_back({q.lo + 4u, r32(q.lo + 4u)}); }   // (this copy's trail counts, compared after the patch)
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0, side_kept = 0;
     const uint32_t em_pool = r32(EMIT_POOL_PTR), em_n = em_pool >= 0x08800000u && em_pool < 0x0A000000u ? r32(em_pool + 0x2680u) : ~0u;   // (this copy's own count of free projectile emitters, before the patch: see the pool below)
     // Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8]) holds one per-viewer byte, +0x125 "this
@@ -3012,6 +3048,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 const bool sptr = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w);
                 const bool bbw = sl_line && theirs_w != mine_w && orb_bb_word(0x08000000u + static_cast<uint32_t>(off + w));   // (the sphere billboard buffer: per copy)
                 if (side >> (w / 4) & 1) { if (theirs_w != mine_w) side_kept++; continue; }
+                if (theirs_w != mine_w && !trail_old() && trail_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;
                 if (bbw && orb_bb_old()) bb_patched++;
                 if (bbw && !orb_bb_old()) { bb_kept++; continue; }
                 if ((ptrw && !sptr) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
@@ -3070,6 +3107,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); fin += t; }
         if (cs_n) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: on-screen camera bytes (+0x125) before [%s] patched [%s] final [%s]%s\n", g.f, bef.c_str(), aft.c_str(), fin.c_str(), camshown_old ? " (RS_CAMSHOWN_OLD: left patched)" : (cs_fixed ? ": kept as this copy had them" : "")); }
     spark_check(g.f);
+    for (const auto& [ta, tv] : trails) if (r32(ta) != tv) { std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: a motion trail count at %08X taken over (%u -> %u), the trails were not\n", g.f, ta, tv, r32(ta)); break; }
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
     if (fx_lines || fx_hdr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %zu handle-heap blocks left whole (%u header lines; blocks: %u allocated before the fight, %u another allocation there (header differs), %u header not compared, %u with a line left whole, %u header line only)\n", g.f, fx_lines + fx_hdr_lines, fx_blocks.size(), fx_hdr_lines, fx_why[4], fx_why[1], fx_why[2], fx_why[3], fx_why[0]);
