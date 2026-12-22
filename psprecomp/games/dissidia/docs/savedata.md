@@ -171,6 +171,24 @@ savetool --key-file key.txt transplant --from BACKUP_DIR --to SAVEDIR --chars 11
 savetool --key-file key.txt verify NEWDIR                              # decrypt + hash check + round trip
 ```
 
+Equipment sets (the menus' A, B and C; 5 per record):
+
+```
+savetool names RAMDUMP names.tsv                                       # item names, once, out of a RAM dump of your own game
+savetool --key-file key.txt --names names.tsv gear SAVEDIR [--chars 11,24]
+savetool --key-file key.txt --names names.tsv history SAVEDATA_BACKUP  # every set that changed from backup to backup
+savetool --key-file key.txt --names names.tsv history OLD_DIR NEW_DIR  # the same for two saves
+savetool --key-file key.txt --names names.tsv restore-gear --from OLD_DIR --to SAVEDIR --sets 11C,24B --out NEWDIR
+SAVETOOL_KEY=.. python3 tools/savetool/test_gear.py build/savetool OLD_DIR NEW_DIR   # self-check on two copies
+```
+
+- `gear` and `history` flag a set that nearly equals another character's and items the save does not own. Both are the
+  marks of a set that was overwritten: the menus only let you equip what you own.
+- `restore-gear` copies the whole set (equipped abilities, gear, assist, costume, summon). An item the target no longer
+  owns is left empty and named. It refuses when an equipped ability sits elsewhere in the target's learned list.
+- Owned items: lists of `{u16 id, u8 count, u8 flags}` sorted by id, equipment at 0xE788 and accessories at 0xF234 from
+  the start of the character table. The names file is game content: do not commit it.
+
 - The save key is **not** in the repo. It is the 16-byte key the game itself hands to the save utility; `--eboot` finds it
   in your own decrypted game image (the one the recompiler already extracts from your disc) by testing candidates against
   your save's hash (about a minute), and `--save-key` stores it so later runs skip the search.
