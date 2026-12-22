@@ -275,6 +275,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | `sp_ffa_ko` | FFA 4, the human is KO'd by a real lethal hit: KO booked within 9 s (no 12 s stall at 0 HP), one kill cam, no acting at HP < 0, he falls, spectating starts while he waits for his tag-in | 50 s |
 | `sp_ffa_tagin` | FFA 4, the human's own tag-in: fast (3.2 s) when the others are out for good, the normal 20 s while others fight; spectating in both | 50 s |
 | `sp_lockhold_combo` | plain 1v1, scripted pad: a plain L hold counts as a hold, L + Square (assist call) does not | 20 s |
+| `sp_lock_tap2` | FFA, scripted pad: exactly two quick L taps lock on to the closest standing enemy (`[LOCKTAP2]` lists the distances); three or five quick taps, one tap, two slow taps, L + Circle twice and one enemy left do not. `--env PSPRECOMP_LOCKHOLD_TAP2_OFF=1` = FAIL | 60 s |
+| `mp_rb_lock_tap2` | the same online: two copies, FFA, rollback, 100 ms lag, both tap L by themselves (`PSPRECOMP_TTLOCK_TEST_LTAP=1`): same choices, 0 NETSYNC mismatches | 4 min |
 | `sp_chase_noslow` | 2v2, forced CPU-vs-CPU chase at 1000 and 30 fps: nobody outside the chase (the human) is slowed while the chase slow motion runs | 3-4 min (1000 fps is slow) |
 | `sp_dlc_look` | the human's DLC outfit (look 4) is LOADED as in a real 1v1 (the `_4P` model entry + the DLC .edat files opened) in 2v2, 3v3, FFA 4 and 3; needs the DLC files (`~/dissidia/ULES01505.zip`) | 50 s |
 

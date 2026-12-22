@@ -1,5 +1,6 @@
 // games/dissidia/runtime/lockhold.cpp - HOLD Lock On (L, ~0.4 s) puts the lock on the EX Core when one is out; with
-// none nothing changes; a tap keeps cycling. Works in every battle mode (1v1 / tag team / FFA, offline and online).
+// none nothing changes; a tap keeps cycling. Exactly TWO quick taps lock on to the closest enemy when more than one stands
+// (PSPRECOMP_LOCKHOLD_TAP2_OFF=1: off). Works in every battle mode (1v1 / tag team / FFA, offline and online).
 //
 // Lock-step safe (online): the decision reads only the fighter's own controller object (actor +0x5A0, filled from the
 // synced pad, see tagteam_net.cpp) and counts the hold in gameplay steps (battle age changes), never the local pad or
@@ -24,6 +25,7 @@ float dissidia_battle_age();                    // framerate.cpp
 uint32_t dissidia_tagteam_battle_gen();          // tagteam.cpp
 void dissidia_tagteam_lockhold_core(uint32_t owner);   // tagteam.cpp: keeps the tag team's lock cycle state in step (selector now on the EX core)
 
+bool dissidia_tagteam_lock_closest(uint32_t owner);   // tagteam.cpp: the lock goes to the closest standing enemy; false = fewer than two of them (or not locked), nothing changed
 bool dissidia_tagteam_human_extra(uint32_t actor);   // tagteam.cpp: a started extra driven by a human (online)
 bool dissidia_tagteam_extra_lpress(uint32_t actor);   // tagteam.cpp: the press of a human-driven extra's L (clears its stale lock override)
 namespace {
@@ -33,6 +35,7 @@ constexpr uint32_t BTN_L = 0x10000u;   // the controller's own held word (+0, a 
 // / Cross / Square in the game's order) pressed while L is down cancels this hold.
 constexpr uint32_t BTN_OTHER = 0x20000u | 0xF000u;
 constexpr float HOLD_AGE = 24.f;   // 0.4 s in battle-age units (1/60 s)
+constexpr float TAP2_AGE = 15.f;   // 0.25 s, from a tap's release to the next press
 
 uint8_t* g_r = nullptr;
 uint32_t rd(uint32_t a) { uint32_t v; std::memcpy(&v, g_r + psp_off(a), 4); return v; }
@@ -52,7 +55,7 @@ uint32_t call2(recomp_context* ctx, uint32_t addr, uint32_t a0, uint32_t a1) {
     return v;
 }
 
-struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; bool ldown = false; };   // ldown: EXTRAL below
+struct Hold { int calls = 0; float last = -1.f, age = 0.f; bool fired = false, swallow = false; uint32_t gen = ~0u; bool ldown = false; float tap_at = 0.f; int taps = 0; };   // ldown: EXTRAL below; taps: quick clean taps in a row, tap_at: age of the last release
 std::map<uint32_t, Hold> g_hold;   // by fighter
 FuncPtr g_orig_lhandler = nullptr;
 constexpr uint32_t LOCK_L_HANDLER = 0x08B3AFD4u;   // the lock block's L toggle, called by the character handler when L is released (a0 = lock block, +248 = its fighter)
@@ -119,9 +122,17 @@ void dissidia_lockhold_tick(uint8_t* rdram, recomp_context* ctx, uint32_t owner)
     // [EXTRAL] A human-driven extra keeps the override look target of its CPU set-up (+252), and retail calls the L
     // toggle only while +252 is 0. So on the press of the extra's L (synced controller word) the override is cleared
     // (tagteam.cpp dissidia_tagteam_extra_lpress) and release handling and lock_mode_hook work as for a seat fighter.
+    const bool was_down = h.ldown;
     { static const bool xl_old = (ENV_HOT("PSPRECOMP_TAGTEAM_EXTRAL_OLD") != nullptr);
       if (!xl_old && down && !h.ldown && dissidia_tagteam_human_extra(owner)) dissidia_tagteam_extra_lpress(owner);
       h.ldown = down; }
+    // Exactly two clean taps (no hold, no other button) with at most TAP2_AGE between them, then no third press for as
+    // long: the closest enemy. A tapped-through cycle (three or more) never jumps; each tap cycles as always meanwhile.
+    if (static const bool t2off = ENV_HOT("PSPRECOMP_LOCKHOLD_TAP2_OFF") != nullptr; !t2off) {
+        const bool late = now - h.tap_at > TAP2_AGE;
+        if (!down && was_down) { h.taps = !h.fired && h.age < HOLD_AGE ? h.taps + 1 : 0; h.tap_at = now; }
+        else if (h.taps && late && !was_down) { const bool two = h.taps == 2 && !down; h.taps = 0; if (two) dissidia_tagteam_lock_closest(owner); }
+    }
     h.calls++;
     // (a gap longer than 4 age units, e.g. a load, counts as one step at most)
     if (down) { if (h.age == 0.f && !h.fired) h.swallow = false; if (!h.fired) h.age += dt < 4.f ? dt : 4.f; } else { h.age = 0.f; h.fired = false; h.calls = 0; }

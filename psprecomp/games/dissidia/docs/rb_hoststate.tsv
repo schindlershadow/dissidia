@@ -1347,6 +1347,7 @@ g_rbt_decided_waits	tagteam_net.cpp:509	DIAG	count of waits at the decided state
 g_age_real	tagteam_net.cpp:513	TRANSIENT	written by dissidia_ttrb_resim_begin (1556) and read by resim_end of the same rollback
 g_ww_short	tagteam_net.cpp:642	DIAG	wait-reason statistics for the [TTWAIT] log
 g_ww_ms	tagteam_net.cpp:642	DIAG	wait-reason timing for the [TTWAIT] log
+g_ww_event	tagteam_net.cpp:642	DIAG	wait-reason timing for the [TTWAIT] log
 g_ww_t	tagteam_net.cpp:642	DIAG	print interval stamp of the [TTWAIT] log
 g_roster_from_set	tagteam_net.cpp:784	SESSION	set when the host's roster arrives (819) before the battle; identifies the host
 g_overhead_style	tagteam_hud.cpp:43	VIEW	HUD overhead panel style handed to the HUD drawer, presentation only
@@ -1975,6 +1976,7 @@ park_referenced:last	tagteam.cpp:4484	DIAG	dedupes a [CORPSE] log line.
 clip_len_hook:n	tagteam.cpp:4637	DIAG	log throttle of a CLIPDBG debug hook.
 lt_hook:nx	tagteam.cpp:4660	DIAG	log throttle of the LOCKTRACE debug hook.
 lt_hook:nl	tagteam.cpp:4666	DIAG	log throttle of the LOCKTRACE debug hook.
+dissidia_tagteam_lock_closest:nl	tagteam.cpp:19764	DIAG	log throttle of [LOCKTAP2]
 lock_mode_hook:c	tagteam.cpp:4736	DIAG	log throttle (c++ < 40) of a [LOCKDEAD] line.
 hud_gauges:init	tagteam.cpp:4844	CONST	lazily built is_auto cache of a constant guest table lookup (stone id -> auto); HUD only.
 g_xg_as_of	tagteam.cpp:4873	SAVED	ttser::all.
