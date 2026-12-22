@@ -2478,3 +2478,5 @@ g_orig_orblist_init	tagteam.cpp:960	CONST	Original function pointer set at insta
 g_orig_drawable	tagteam.cpp:960	CONST	Original function pointer set at install.
 g_orig_orblist_upd	tagteam.cpp:960	CONST	Original function pointer set at install.
 xgauge_step:nl	tagteam.cpp:5073	DIAG	log throttle (nl++ < 40).
+exfx_log:last	tagteam.cpp:6500	DIAG	log: a fighter's last line, printed on a change
+exfx_log:lines	tagteam.cpp:6500	DIAG	log line cap

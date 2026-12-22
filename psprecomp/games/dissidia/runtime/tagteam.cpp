@@ -6568,6 +6568,23 @@ void orblist_init_hook(uint8_t* rdram, recomp_context* ctx) {
     std::fprintf(stderr, "[ORBLIST] pickup list %08X: %u entries at %08X%s\n", L, rd(L + 4u), rd(L + 8u), rd(L + 4u) == kOrbMax ? "" : " (no room: slot fighters only)");
     *ctx = sv;
 }
+// Diagnostic (log): [EXFX] a fighter's EX Force intake range and the effects behind it, whenever they change: 0x53 / 0x56 gauge freeze and its exception, 0x81 range,
+// 0x82 / 0x83 orb / core gain %, 0xEC no intake, 0xEA / 0xEE intake while hit / attacking, 0xFA gain turned into an event.
+void exfx_log(uint32_t arr, uint32_t n) {
+    static std::map<uint32_t, std::string> last; static int lines = 0;
+    if (!g_log || lines >= 200 || g_ctx == nullptr) return;
+    for (uint32_t k = 0; k < n; k++) {
+        const uint32_t ent = arr + kOrbEnt * k, A = rd(ent + 0x38u); if (!ok(A, 0x12D0) || is_rebuilding(A)) continue;
+        const uint32_t h = call(0x08835778u, A); if (!ok(h, 0x5E0)) continue;
+        std::string o; char c[40];
+        for (uint32_t id : {0x53u, 0x56u, 0x81u, 0x82u, 0x83u, 0xEAu, 0xECu, 0xEEu, 0xFAu}) { const uint32_t e = call(0x088BF4CCu, h, id); if (e) { std::snprintf(c, sizeof c, " %02X:%d", id, ok(e, 16) ? static_cast<int16_t>(rdh(e + 4u)) : 0); o += c; } }
+        std::snprintf(c, sizeof c, "char %d block %08X", actor_char(A), h); o = c + o;
+        auto& l = last[A]; if (l == o) continue;
+        l = o; lines++; std::string g;   // (his record's equipment and accessory ids: what the effects come from)
+        if (const uint32_t rec = rd(A + 0x30Cu); ok(rec, 0x778)) { const uint32_t set = rec + 0x10u + 0xC6u * std::min<uint32_t>(g_ram[psp_off(rec + 0x773u)], 2u); for (uint32_t i = 0; i < 14; i++) { std::snprintf(c, sizeof c, "%s%d", i == 4 ? " / " : " ", static_cast<int16_t>(rdh(set + 0x9Au + 2u * i))); g += c; } }
+        std::fprintf(stderr, "[EXFX] t=%.2fs %s %08X %s | range %.1f pull %u | gear%s\n", dissidia_battle_age() / 60.f, role_of(A), A, o.c_str(), static_cast<double>(rdf(ent + 0x10u)), g_ram[psp_off(ent + 0x14u)], g.c_str());
+    }
+}
 void orblist_upd_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AC0CF8(list): every entry's point and range, once per battle frame before the spheres move
     g_ram = rdram; g_ctx = ctx;
     const uint32_t L = static_cast<uint32_t>(ctx->r[4]);
@@ -6586,6 +6603,7 @@ void orblist_upd_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AC0CF8(l
         *ctx = sv;
     }
     g_orig_orblist_upd(rdram, ctx);
+    if (g_log && ok(L, 16) && rd(L + 4u) <= kOrbMax && ok(rd(L + 8u), 72u)) { const recomp_context sv = *ctx; exfx_log(rd(L + 8u), rd(L + 4u)); *ctx = sv; }
 }
 // FUN_08837F6C(actor), the frame's draw list asks it for every actor (its only caller is FUN_088412E4): a fallen
 // fighter parked at (5000, y, 5000) was still posed, skinned and submitted every frame, ~100 draws each for the rest of
