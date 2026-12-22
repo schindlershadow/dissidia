@@ -21744,7 +21744,9 @@ void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, c
 CpuEdits& dissidia_tagteam_cpuedit() { return g_cpuedit; }
 uint8_t dissidia_tagteam_cpu_row_job(int k, const uint8_t cj[4]) { return cpu_row_job_menu_impl(k, cj); }   // CPU row k's job byte, rows 5..: from the host's seed
 bool dissidia_tagteam_cpuedit_all() { const std::vector<NetPlayer> v = group_players(); if (v.size() < 2) return !partypanel_old(); for (const NetPlayer& p : v) if (!p.local && !p.cpuedit) return false; return !partypanel_old(); }
-bool dissidia_tagteam_cpuedit_on() { return !partypanel_old() && budget_on() && dissidia_tagteam_cpuedit_all(); }
+// The host's CPU picks count at every fighter limit and in Free-for-all. PSPRECOMP_TAGTEAM_FFACPUPICK_OLD=1: only from FIGHTERS 3 up.
+bool dissidia_tagteam_ffacpupick_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_FFACPUPICK_OLD") != nullptr; return v; }
+bool dissidia_tagteam_cpuedit_on() { return !partypanel_old() && (budget_on() || !dissidia_tagteam_ffacpupick_old()) && dissidia_tagteam_cpuedit_all(); }
 bool dissidia_tagteam_peer_cpuedit(const uint8_t mac[6]) { for (const NetPlayer& p : group_players()) if (!p.local && std::memcmp(p.mac, mac, 6) == 0) return p.cpuedit; return false; }
 bool dissidia_tagteam_host_mac(uint8_t out[6]) { std::vector<NetPlayer> v = group_players(); const NetPlayer* h = cpu_plan_host(v); if (!h) return false; std::memcpy(out, h->mac, 6); return !h->local; }   // false: none, or this copy hosts
 bool dissidia_tagteam_budget_on() { return budget_on(); }

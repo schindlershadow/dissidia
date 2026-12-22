@@ -53,7 +53,8 @@ struct CpuEdits { uint8_t cap[12] = {}; uint8_t ch[12][5] = {}; uint8_t job[12][
 static_assert(sizeof(CpuEdits) == 132, "CpuEdits rides the side channel and the roster tail as 132 bytes");
 CpuEdits& dissidia_tagteam_cpuedit();          // the menus' table (the host's own, a member's copy of the host's)
 bool dissidia_tagteam_cpuedit_all();           // every other copy in the group knows the edits
-bool dissidia_tagteam_cpuedit_on();            // the edits apply: all of the above and the FIGHTERS team budget (3 and up)
+bool dissidia_tagteam_cpuedit_on();            // the edits apply: all of the above (any FIGHTERS limit)
+bool dissidia_tagteam_ffacpupick_old();        // opt-out: the edits need the FIGHTERS team budget (3 and up)
 bool dissidia_tagteam_peer_cpuedit(const uint8_t mac[6]);   // that player's copy knows them
 bool dissidia_tagteam_host_mac(uint8_t out[6]);             // the room host's MAC; false when there is none or this copy is the host
 int dissidia_tagteam_lobby_fpp(); void dissidia_tagteam_lobby_fpp_step(int dir);   // FIGHTERS per player in the Teams mode (1-5, default 2)

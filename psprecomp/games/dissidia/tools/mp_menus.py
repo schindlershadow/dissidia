@@ -38,6 +38,8 @@ def parser():   # (also mp_fast.walk_fast_n: its free-for-all walk takes every d
     ap.add_argument('--lstick', default='', help='20 Dec (an extra\'s analog walk): "<copy>:<s>:<x>:<y>:<ms>;..." like --rstick, the LEFT stick (walking)')
     ap.add_argument('--rstick', default='', help='19 Dec (#232 desync with the view turned): "<copy>:<s>:<x>:<y>:<ms>;..." - <s> seconds after that copy\'s battle started it holds the RIGHT stick at x,y (0-255, 128 = centre) for <ms> (debug socket A2: the same input as the mouse camera)')
     ap.add_argument('--leave-room', action='store_true', help='20 Dec (two HOSTs): A makes the room and picks the mode, then closes the room (Circle until its matching stops), then searches for a room; the run ends 6 s later')
+    ap.add_argument('--cpu-pick', action='store_true', help='the host picks the first CPU row\'s MAIN and TAG-IN on the players screen with the pad (Triangle = the fighter grid, Triangle in it = the tag-in)')
+    ap.add_argument('--leave-dlg', default='', metavar='SIDE', help='online players screen: this copy presses Circle (our leave dialog), Circle (stay), Right, Circle, Right + Cross (leave); the run ends 12 s later. With --kill: it only opens the dialog and waits 15 s')
     ap.add_argument('--kill', default='', help='20 Dec (a member drops in the Battle Lobby): "<copy>:<regex>" - once the regex shows in copy A\'s log, that copy is killed (SIGKILL, its process group); the run goes on for the other copies')
     ap.add_argument('--press', default='', help='19 Dec (#232, extras feature-complete): "<copy>:<s>:<hex mask>:<ms>[:<shot>];..." - <s> seconds after that copy\'s battle started it holds the buttons <mask> (battle_test BTN bits, e.g. 2200 = R+Circle; a comma list = one after the other, 200,2200 = R then R+Circle) for <ms> each; a screenshot <shot>_<copy> 0.6 s later')
     ap.add_argument('--drive-test', default='', help='18 Dec (#232 fighter role): comma list of copies (A,C): 12 s after its battle started each holds the left stick up 1.5 s (screenshot drive_<copy>_walk), then presses L twice 2 s apart (shots drive_<copy>_lock / _unlock); with PSPRECOMP_TAGTEAM_XVIEWLOG=1 the [XVIEW] lines show the walk and the camera')
@@ -416,6 +418,18 @@ def ffa_flow(a, cs, S, out):
             time.sleep(0.5)
         f.log('%s: event %s -> %s %s' % (c.side, cmd, 'OK' if last[0] else 'ERR', last[1][:120]))
         return last
+    if a.leave_dlg:
+        c = next(x_ for x_ in cs if x_.side == a.leave_dlg); opened = lambda k: (lambda: f.count(c, r'\[LEAVEDLG\] open') >= k)
+        ev(c, 'state'); S.press(c, 'circle', gap=1.0); m.shot(c, out, 'l1_%s_leave' % c.side)
+        if not opened(1)(): f.log('no leave dialog of ours'); time.sleep(2); m.shot(c, out, 'l2_%s_retail' % c.side); return 0
+        if a.kill: time.sleep(15); m.shot(c, out, 'l2_%s_after_kill' % c.side); return 0
+        S.press(c, 'circle', gap=1.0); f.log('STAYED'); n0 = f.count(c, r'ffao field'); S.press(c, 'right', gap=1.0)
+        f.log('players screen input after stay: %s' % ('yes' if f.count(c, r'ffao field') > n0 else 'NO'))
+        S.press(c, 'circle', gap=1.0); S.press(c, 'right', gap=0.6); m.shot(c, out, 'l3_%s_on_leave' % c.side); S.press(c, 'cross', gap=0.3)
+        for k in range(12):
+            for d in cs: m.shot(d, out, 'l4_%s_%02d' % (d.side, k))
+            time.sleep(1.0)
+        return 0
     lobby_first = [False]
     def set_on_stage():   # --on-stage N: the lobby's row ON STAGE (above the four tag rows): Right once = 4 fighters, twice = 3
         want = {4: 'ON STAGE 4 fighters', 3: 'ON STAGE 3 fighters'}[a.on_stage]
@@ -708,6 +722,19 @@ def ffa_flow(a, cs, S, out):
             got = re.findall(r'Teams: CPU team %d -> team ([A-D])' % (k + 1), A.text())
             f.log('CPU team %d: team %s' % (k + 1, got[-1] if got else '?'))
     if a.strength: ev(A, 'strength %d' % a.strength)
+    if a.cpu_pick:
+        h = int((re.findall(r'ffao cursor row id -?\d+ \(\d+ rows, (\d+) humans', A.text()) or ['0'])[-1])
+        for q in (0, 1):
+            if not goto(A, h): raise RuntimeError('no CPU row %d' % h)
+            S.press(A, 'triangle', gap=0.8)
+            if not f.has(A, r'\[CPUEDIT\] fighter grid open: CPU row 0 slot 0'): f.log('no fighter grid on the CPU row'); break
+            if q: S.press(A, 'triangle', gap=0.8)
+            m.shot(A, out, 'cpupick_A_grid%d' % q); done = r'\[CPUEDIT\] CPU row 0 slot %d: ' % q
+            for _ in range(8):   # (a taken fighter stays on the grid: the next one)
+                S.press(A, 'right', gap=0.4); S.press(A, 'cross', gap=0.8)
+                if f.has(A, done): break
+        time.sleep(2.0)
+        for c in cs: m.shot(c, out, 'cpupick_%s_rows' % c.side)
     if a.floor_test:   # the host's FIGHTERS never goes below the biggest team's members
         import socket
         def evh(c, cmd):
