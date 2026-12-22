@@ -104,7 +104,7 @@ jobs:
         run: python3 toolchain/test_relocate_bundle.py
       - name: ISO patch (xdelta) tool tests
         if: matrix.platform == 'linux-x86_64'
-        run: python3 games/dissidia/tools/test_xdelta_mod.py
+        run: python3 games/dissidia/tools/test_xdelta_mod.py && python3 games/dissidia/tools/test_emendatus_check.py
       - name: HD texture pack pin tests
         if: matrix.platform == 'linux-x86_64'
         run: python3 games/dissidia/tools/test_fetch_textures.py

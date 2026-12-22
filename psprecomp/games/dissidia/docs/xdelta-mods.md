@@ -233,12 +233,20 @@ between the two discs in a few sectors, the other disc's MD5 and those sectors).
 
 ## Open issues
 
-Seen with Emendatus 11.18.26 and headless test copies; the causes are not known. None of them comes from rollback: the online hang is the same with
-`PSPRECOMP_ROLLBACK=0` and on builds from before that work.
+Seen with Emendatus 11.18.26 and 12.5.26. The checks `sp_emendatus`, `mp_emendatus_1v1` and `mp_emendatus_2v2` (tools/tagteam_test.py, in the full
+regression) are known failures until the first three are fixed; none of them comes from rollback.
 
-- **A plain online Group Battle (1v1) stays on "Now Loading"** after both players entered the battle. The test copies had no
-  `EMDTExtGameData00` (the mod's second save); whether it also happens with one is not checked.
-- **The setup screen's state reads -1** (`[TTGB] setup screen ... state 4294967295`): code that waits for state 7 / 5 waits forever. The test walks'
-  fighter pick stops there in Tag Team, and in a plain Group Battle unless `MP_PICK_OLD=1`.
-- **The offline fast start stops at Quick Battle's party list**, and the recorded pad walk (`--boot replay`) ends in the Story 000 field.
-- The full regression has no fight with an ISO patch on.
+- **The online fight stays on "Now Loading", and the offline fast start stops at Quick Battle's party list.** The mod replaces the model pool's
+  allocation (EBOOT `0x088667F4`, its own allocator at `0x089CB080`, 0xA80000 bytes at `0x0886671C`), so `alloc_hook` in hooks_models.cpp never sees
+  the 0x780000 request that sets up the fixed layout. Two things follow. The 18.9 MB staging budget stays on: online, a load asks the mod's 4 MB
+  battle heap for all of it, gets nothing and reads the file to address 0 (`sceIoReadAsync(... buf=0x00000000 ...)`; the `alloc(18874368) FAILED`
+  line is missing because of the third issue). And the late file heap lands at `0x10000000`, past the address limit of the hook that drives the fast
+  start (tagteam_menu.cpp). `PSPRECOMP_MODEL_LAYOUT_OLD=1` avoids both.
+- **The setup screen's state reads -1** (`[TTGB] setup screen ... state 4294967295`), so walks that wait for state 7 / 5 wait forever. tagteam_menu.cpp
+  takes the screen's object as valid only below `0x0A000000`; with the mod it is higher (`0x1025A640`, `0x0B5F2D40` with the old layout).
+- **Online fights run without the pad link and rollback** (the game's own exchange, no `[NETLINK] linked`). With an xdelta mod on,
+  `dissidia_xmod_capture` (xdelta_mods.cpp) gives every hook of a function the original that the first one got, so with two or more hooks on one
+  function those in between are never called. retail_trace.cpp cuts out comm_battle.cpp's `handler_hook` this way; other functions with two hooks are hit too.
+- **Automated runs do not load the mod's second save.** With no save list shown (`PSPRECOMP_SAVEDATA_AUTO`), psp_hle_utility.cpp hands the game the
+  chosen name with our `EMDT` prefix still on it, and the mod asks for `EMDTExtEMDTGameData00`. The load fails, the fights run without it.
+- **The recorded pad walk (`fast_start.py --boot replay`) ends in the Story 000 opening** with and without a mod: the recording no longer fits the menus.
