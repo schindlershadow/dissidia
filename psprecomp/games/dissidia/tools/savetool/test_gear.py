@@ -13,17 +13,18 @@ with tempfile.TemporaryDirectory() as t:
     assert changed(new, new) == [], "a save differs from itself"
     sets = changed(old, new); assert sets, "the two saves hold the same sets: nothing to test"
     before = records(new, t); done = 0
-    for n, (c, k) in enumerate(sets):
+    for n, (c, k, whole) in enumerate((c, k, w) for c, k in sets for w in ([], ["--whole"])):
         out = f"{t}/out{n}"
-        r = run("restore-gear", "--from", old, "--to", new, "--sets", c + k, "--out", out)
-        if "learned abilities" in r.stderr: continue            # refused, as it should be
+        r = run("restore-gear", "--from", old, "--to", new, "--sets", c + k, "--out", out, *whole)
+        if "is not learned" in r.stderr: continue            # refused, as it should be
         assert r.returncode == 0, r.stderr
         assert run("verify", out).returncode == 0
         after = records(out, t); i = next(i for i in range(0, len(before), REC) if before[i] == int(c)); a = i + SET0 + SETN * (ord(k) - 65)
-        assert before[:a] == after[:a] and before[a + SETN:] == after[a + SETN:], f"{c}{k}: bytes outside the set changed"
-        if "left empty" not in r.stdout: assert (c, k) not in changed(old, out), f"{c}{k}: not put back"
+        lo, hi = (a, a + SETN) if whole else (a + 0x9A, a + 0xB6)
+        assert before[:lo] == after[:lo] and before[hi:] == after[hi:], f"{c}{k}: bytes outside the set changed"
+        if whole and "left empty" not in r.stdout: assert (c, k) not in changed(old, out), f"{c}{k}: not put back"
         done += 1
     assert done, "every restore was refused"
     assert run("restore-gear", "--from", old, "--to", new, "--sets", "11C", "--out", new).returncode != 0, "wrote over its input"
     assert records(new, t) == before
-print(f"PASS ({done} of {len(sets)} sets put back one by one)")
+print(f"PASS ({done} restores of {len(sets)} sets, gear only and whole)")

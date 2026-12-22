@@ -230,3 +230,15 @@ automatically: with the mod on and no `EMDT` save yet, opening Settings > Saves 
 `xdelta_mod.py layout <US iso> <EU iso>` regenerates `disc_layouts.json` (and records, for each file that differs
 between the two discs in a few sectors, the other disc's MD5 and those sectors). Self-test without game files:
 `python3 -I tools/test_xdelta_mod.py`; cloud sync of a mod's save: `test_cloudsync`.
+
+## Open issues
+
+Seen with Emendatus 11.18.26 and headless test copies; the causes are not known. None of them comes from rollback: the online hang is the same with
+`PSPRECOMP_ROLLBACK=0` and on builds from before that work.
+
+- **A plain online Group Battle (1v1) stays on "Now Loading"** after both players entered the battle. The test copies had no
+  `EMDTExtGameData00` (the mod's second save); whether it also happens with one is not checked.
+- **The setup screen's state reads -1** (`[TTGB] setup screen ... state 4294967295`): code that waits for state 7 / 5 waits forever. The test walks'
+  fighter pick stops there in Tag Team, and in a plain Group Battle unless `MP_PICK_OLD=1`.
+- **The offline fast start stops at Quick Battle's party list**, and the recorded pad walk (`--boot replay`) ends in the Story 000 field.
+- The full regression has no fight with an ISO patch on.

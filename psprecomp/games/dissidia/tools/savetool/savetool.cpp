@@ -7,7 +7,8 @@
 //   savetool names RAMDUMP OUT.tsv               item names out of a RAM dump of your own game (for --names)
 //   savetool gear SAVEDIR [--chars 11,24]        what every character wears, per set
 //   savetool history DIR... [--name GameData00]  every change of a set through a row of saves; DIR may be a SAVEDATA_BACKUP folder
-//   savetool restore-gear --from SRC --to DST --sets 11C[,24B] --out OUT
+//   savetool restore-gear --from SRC --to DST --sets 11C[,24B] --out OUT   (equipment and accessories;
+//            --whole: also the equipped abilities, assist, costume, summon; --keep-filled: an empty slot in SRC keeps DST's item)
 //
 // SAVEDIR = a save folder (ULUS10566GameData00) with PARAM.SFO + DISSIDIA.BIN. The save key is NOT part of this tool:
 // give --key HEX32 | --key-file FILE | --eboot FILE (your decrypted EBOOT, searched for the key) | env SAVETOOL_KEY /
@@ -180,7 +181,8 @@ static int cmd_diff(const KeyOpts& ko, const string& da, const string& db) {
 }
 
 // ---- equipment sets (docs/savedata.md "Equipment sets") ----
-// Record: 5 sets of 0xC6 bytes at +0x10 (the menus show A-C): +0 equipped abilities (indices into the learned list, FF = none),
+// Record: 5 sets of 0xC6 bytes at +0x10 (the menus show A-C): +0 equipped abilities: the low byte of the ability id, FF = none
+// (attack slots 0-89: charId<<8|n, from slot 90 on and for shared attacks 0x40nn),
 // +0x9A 4 equipment ids, +0xA2 10 accessory ids (s16, -1 = empty), +0xB8 assist, costume, summonstone. +0x3EE: 150 learned
 // abilities {u16 id, AP, flags}. The owned items follow the table: lists of {u16 id, u8 count, u8 flags}, sorted by id.
 static constexpr size_t SET0 = 0x10, SETN = 0xC6, GEAR = 0x9A, LEARNED = 0x3EE;
@@ -200,8 +202,11 @@ static string item(int slot, int id) {
 }
 static size_t set_at(int k) { return SET0 + SETN * k; }
 static Gear gear(const uint8_t* r, int k) { Gear g; for (int i = 0; i < NGEAR; i++) { const uint8_t* p = r + set_at(k) + GEAR + 2 * i; g[i] = int16_t(p[0] | p[1] << 8); } return g; }
+static bool learned(const uint8_t* r, int id) {
+    for (int i = 0; i < 150; i++) { const uint8_t* p = r + LEARNED + 6 * i; const int x = p[0] | p[1] << 8; if (x == 0xFFFF) break; if (x == id) return true; } return false;
+}
 static multiset<int> abilities(const uint8_t* r, int k) {   // the ids of the equipped abilities
-    multiset<int> a; for (size_t i = 0; i < GEAR; i++) { const int x = r[set_at(k) + i]; if (x < 150) { const uint8_t* p = r + LEARNED + 6 * x; a.insert(p[0] | p[1] << 8); } } return a;
+    multiset<int> a; for (int i = 0; i < int(GEAR); i++) { const int x = r[set_at(k) + i]; if (x != 0xFF) a.insert(i < 90 && learned(r, r[0] << 8 | x) ? r[0] << 8 | x : 0x4000 | x); } return a;
 }
 // How many of each item the save owns; {accessory, id} -> count. The two lists sit a fixed way behind the character table.
 static bool owned_items(const Save& s, long t, map<pair<bool, int>, int>& own) {
@@ -332,7 +337,7 @@ static int cmd_transplant(const KeyOpts& ko, const string& from, const string& t
     return finish(out, dst, key, to);
 }
 
-static int cmd_restore_gear(const KeyOpts& ko, const string& from, const string& to, const string& sets, const string& out) {
+static int cmd_restore_gear(const KeyOpts& ko, const string& from, const string& to, const string& sets, const string& out, bool whole, bool keep) {
     if (from.empty() || to.empty() || sets.empty() || out.empty()) { fprintf(stderr, "need --from, --to, --sets and --out\n"); return 1; }
     if (out == to || out == from) { fprintf(stderr, "--out must be a new folder (never the input)\n"); return 1; }
     Save src, dst; uint8_t key[16]; bool hk = false; long ts, td;
@@ -344,9 +349,12 @@ static int cmd_restore_gear(const KeyOpts& ko, const string& from, const string&
         p = e + 1; const int k = c - 'A'; int i = -1;
         for (int q = 0; q < NREC; q++) if (rec(dst, td, q)[0] == id && rec(src, ts, q)[0] == id) i = q;
         if (i < 0) { fprintf(stderr, "character id %d not in both saves\n", id); return 1; }
-        const uint8_t* a = rec(src, ts, i); uint8_t* b = &dst.plain[td + i * REC]; const Gear was = gear(b, k), put = gear(a, k);
-        for (size_t q = 0; q < GEAR; q++) { const int x = a[set_at(k) + q]; if (x < 150 && memcmp(a + LEARNED + 6 * x, b + LEARNED + 6 * x, 2)) { fprintf(stderr, "%s %c: the learned abilities of the two saves differ, nothing written\n", nameOf(id), c); return 1; } }
-        memcpy(b + set_at(k), a + set_at(k), SETN);
+        const uint8_t* a = rec(src, ts, i); uint8_t* b = &dst.plain[td + i * REC]; const Gear was = gear(b, k); Gear put = gear(a, k);
+        if (whole) {
+            for (int x : abilities(a, k)) if (!learned(b, x)) { fprintf(stderr, "%s %c: ability %04x is not learned in the target, nothing written\n", nameOf(id), c, x); return 1; }
+            memcpy(b + set_at(k), a + set_at(k), SETN);
+        }
+        for (int q = 0; q < NGEAR; q++) { const int x = keep && put[q] < 0 ? was[q] : put[q]; put[q] = x; b[set_at(k) + GEAR + 2 * q] = uint8_t(x); b[set_at(k) + GEAR + 2 * q + 1] = uint8_t(x >> 8); }
         map<pair<bool, int>, int> used; string gone;
         for (int q = 0; q < NGEAR; q++) if (put[q] >= 0) { const pair<bool, int> w{q >= NEQUIP, put[q]}; auto it = own.find(w); if (++used[w] <= (it == own.end() ? 0 : it->second)) continue;
             gone += (gone.empty() ? "" : ", ") + item(q, put[q]); b[set_at(k) + GEAR + 2 * q] = b[set_at(k) + GEAR + 2 * q + 1] = 0xFF; }
@@ -360,19 +368,19 @@ static void usage() {
     puts("usage: savetool [key options] COMMAND ...\n"
          "  dump SAVEDIR | diff A B | transplant --from BACKUP --to SAVE --chars 11[,28] --out DIR | verify DIR | records DIR OUT.bin (raw records)\n"
          "  gear SAVEDIR [--chars 11,24] | history DIR... [--name GameData00] [--chars ..] (DIR: saves in order, or a SAVEDATA_BACKUP folder)\n"
-         "  restore-gear --from BACKUP --to SAVE --sets 11C[,24B] --out DIR | names RAMDUMP OUT.tsv (then --names OUT.tsv shows item names)\n"
+         "  restore-gear --from BACKUP --to SAVE --sets 11C[,24B] --out DIR [--whole] [--keep-filled] | names RAMDUMP OUT.tsv (then --names OUT.tsv shows item names)\n"
          "key options: --key HEX32 | --key-file FILE | --eboot DECRYPTED_EBOOT [--save-key FILE]\n"
          "  (env SAVETOOL_KEY / SAVETOOL_EBOOT work too). SAVEDIR holds PARAM.SFO and DISSIDIA.BIN. Work on copies.");
 }
 
 int main(int argc, char** argv) {
-    KeyOpts ko; vector<string> pos; string from, to, chars, out, sets, names, name = "GameData00";
+    KeyOpts ko; vector<string> pos; string from, to, chars, out, sets, names, name = "GameData00"; bool whole = false, keep = false;
     for (int i = 1; i < argc; i++) {
         string a = argv[i]; auto nxt = [&]() -> string { return i + 1 < argc ? argv[++i] : string(); };
         if (a == "--key") ko.key = nxt(); else if (a == "--key-file") ko.keyfile = nxt(); else if (a == "--eboot") ko.eboot = nxt();
         else if (a == "--save-key") ko.savekey = nxt(); else if (a == "--from") from = nxt(); else if (a == "--to") to = nxt();
         else if (a == "--chars") chars = nxt(); else if (a == "--out") out = nxt();
-        else if (a == "--sets") sets = nxt(); else if (a == "--names") names = nxt(); else if (a == "--name") name = nxt();
+        else if (a == "--whole") whole = true; else if (a == "--keep-filled") keep = true; else if (a == "--sets") sets = nxt(); else if (a == "--names") names = nxt(); else if (a == "--name") name = nxt();
         else if (a == "-h" || a == "--help") { usage(); return 0; } else pos.push_back(a);
     }
     if (pos.empty()) { usage(); return 1; }
@@ -381,7 +389,7 @@ int main(int argc, char** argv) {
     if (c == "names" && pos.size() == 3) return cmd_names(pos[1], pos[2]);
     if (c == "gear" && pos.size() == 2) return cmd_gear(ko, pos[1], chars);
     if (c == "history" && pos.size() > 1) return cmd_history(ko, {pos.begin() + 1, pos.end()}, name, chars);
-    if (c == "restore-gear") return cmd_restore_gear(ko, from, to, sets, out);
+    if (c == "restore-gear") return cmd_restore_gear(ko, from, to, sets, out, whole, keep);
     if (c == "dump" && pos.size() == 2) return cmd_dump(ko, pos[1]);
     if (c == "diff" && pos.size() == 3) return cmd_diff(ko, pos[1], pos[2]);
     if (c == "records" && pos.size() == 3) return cmd_records(ko, pos[1], pos[2]);

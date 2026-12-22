@@ -101,6 +101,10 @@ restores the old behaviour (read on the UI thread, no cache).
 
 A fight may add EXP, AP and new abilities to a character's record. It may never change his equipment sets or take a learned ability. `runtime/saveguard.cpp` copies them at the battle's setup and puts back what differs before a save and when the battle is left (`[SAVEGUARD] !!!` names the character). Why: rollback-qa.md, "a tag-in's win gave a character another character's gear in the save".
 
+## Nobody wears what the save does not own
+
+`owned_check` in `runtime/saveguard.cpp` takes an equipped item off (all 31 characters, all 5 sets) when the save owns none of it, or fewer than the set wears. It runs before a save is written and once a second outside battles, so gear that came in by a bug, a cheat or an old damaged save never reaches a fight (`[OWNGUARD] !!!` names the character, set and item). With an ISO patch on, an id the game's own item lists do not know is left alone: Emendatus keeps the items it adds in its own save. `PSPRECOMP_OWNGUARD_OLD=1` turns it off.
+
 ## Backups
 
 Every save that is about to be replaced - by a cloud download, by *Use the cloud save* in a conflict, by an import or by a restore - is
@@ -184,8 +188,12 @@ SAVETOOL_KEY=.. python3 tools/savetool/test_gear.py build/savetool OLD_DIR NEW_D
 
 - `gear` and `history` flag a set that nearly equals another character's and items the save does not own. Both are the
   marks of a set that was overwritten: the menus only let you equip what you own.
-- `restore-gear` copies the whole set (equipped abilities, gear, assist, costume, summon). An item the target no longer
-  owns is left empty and named. It refuses when an equipped ability sits elsewhere in the target's learned list.
+- `restore-gear` puts back the equipment and accessories. `--whole` also takes the equipped abilities, assist, costume
+  and summon (it refuses an ability the target has not learned); leave it out when the player changed the abilities since,
+  for example for a mod's new moves. `--keep-filled`: an empty slot in the old set keeps the item worn now. An item the
+  target does not own is left empty and named.
+- Equipped abilities are stored as the low byte of the ability id: attack slots 0-89 `charId << 8 | n`, slots from 90 on
+  `0x40nn`. They do not depend on the order of the learned list.
 - Owned items: lists of `{u16 id, u8 count, u8 flags}` sorted by id, equipment at 0xE788 and accessories at 0xF234 from
   the start of the character table. The names file is game content: do not commit it.
 

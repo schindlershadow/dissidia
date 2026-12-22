@@ -10,6 +10,9 @@
 //   - a battle of our lobby (dissidia_loadout_guard_begin, at its setup) may not change what a character wears: the 5
 //     loadouts and the learned abilities of all 31 records are kept, and put back before a save in that battle and when the battle is left. Only
 //     retail's own changes stay: the accessories the result says wore out (dissidia_loadout_guard_wear) and the summonstone. PSPRECOMP_LOADOUTGUARD_OLD=1: off.
+//   - no character may wear an item the save does not own (owned_check): checked before a save is written and once a second outside battles, in all 5 sets.
+//     The owned items are lists of {u16 id, s8 count, u8 flags} sorted by id. PSPRECOMP_OWNGUARD_OLD=1: off. PSPRECOMP_OWNGUARD_TEST=1: test aid, puts an item with
+//     count 0 on every character, once.
 // PSPRECOMP_SAVEGUARD_TEST=<charId>: test aid, damages that record (level 0 + another character's ability list) right
 // after a load and runs the check.
 #include <cstdint>
@@ -18,10 +21,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result);
 void dissidia_net_records_put_back(uint8_t* rdram, bool release);
+std::vector<std::string> dissidia_xmod_active_dirs();   // xdelta_mods.cpp
 void dissidia_tagteam_intro_unhold(uint8_t* ram);   // tagteam.cpp: the held BANTER INTRO out of the save   // roster.cpp: a received pack's characters as before the pack
 
 namespace {
@@ -63,6 +68,35 @@ void loadout_check(uint8_t* ram) {
         if (n) std::fprintf(stderr, "[SAVEGUARD] !!! the battle changed char %u's loadout in the save (%d values); put back as at the battle's start\n", s[0], n);
     }
 }
+constexpr uint32_t kOwnEquip = kTab + 0xE788u, kOwnAcc = kTab + 0xF234u, kSetEquip = 0x9Au, kIds = 1024u;
+bool owned_list(uint8_t* ram, uint32_t at, int8_t* cnt) {   // counts by id (an id the list lacks: 0, or with an ISO patch on, not ours to judge: Emendatus keeps the items it adds elsewhere); false = the list is not there (no save loaded)
+    std::memset(cnt, dissidia_xmod_active_dirs().empty() ? 0 : 0x7F, kIds); int last = -1, n = 0;
+    for (const uint8_t* p = ram + psp_off(at); n < static_cast<int>(kIds); p += 4, n++) {
+        const int id = p[0] | p[1] << 8; if (id <= last || id >= static_cast<int>(kIds)) break;
+        cnt[id] = static_cast<int8_t>(p[2]); last = id; }
+    return n >= 100;
+}
+void owned_check(uint8_t* ram) {
+    static const bool off = ENV_HOT("PSPRECOMP_OWNGUARD_OLD") != nullptr; static bool test = ENV_HOT("PSPRECOMP_OWNGUARD_TEST") != nullptr;
+    static int8_t cnt[2][kIds];
+    if ((off && !test) || !table_sane(ram) || !owned_list(ram, kOwnEquip, cnt[0]) || !owned_list(ram, kOwnAcc, cnt[1])) return;
+    if (test) { int id = 1; while (id < 590 && cnt[1][id] > 0) id++;
+        for (uint32_t i = 0; i < kChars; i++) { uint8_t* a = rec(ram, i) + kSet0 + kSetAcc; a[0] = static_cast<uint8_t>(id); a[1] = static_cast<uint8_t>(id >> 8); }
+        test = false; std::fprintf(stderr, "[OWNGUARD] TEST: accessory %d (owned %d) on every character\n", id, cnt[1][id]); }
+    int bad = 0;
+    for (uint32_t i = 0; i < kChars; i++) for (uint32_t k = 0; k < kSets; k++) {
+        uint8_t* w = rec(ram, i) + kSet0 + kSetSize * k + kSetEquip;   // 4 equipment, then 10 accessories (s16, -1 = empty)
+        for (int j = 0; j < 14; j++) {
+            const int id = static_cast<int16_t>(w[2 * j] | w[2 * j + 1] << 8); if (id < 0) continue;
+            const int first = j < 4 ? 0 : 4; int same = 1;
+            for (int q = first; q < j; q++) same += (w[2 * q] | w[2 * q + 1] << 8) == id;
+            if (id >= static_cast<int>(kIds) ? !dissidia_xmod_active_dirs().empty() : same <= cnt[j >= 4][id]) continue;
+            bad++; if (off) continue;
+            std::fprintf(stderr, "[OWNGUARD] !!! char %u set %c wore %s %d, which the save does not own: taken off\n", rec(ram, i)[0], 'A' + static_cast<int>(k), j < 4 ? "equipment" : "accessory", id);
+            w[2 * j] = w[2 * j + 1] = 0xFF; }
+    }
+    if (off || ENV_HOT("PSPRECOMP_OWNGUARD_TEST")) { static int said = -1; if (said != bad) std::fprintf(stderr, "[OWNGUARD] %d item(s) not owned%s\n", bad, off ? ", left on" : " taken off"); said = bad; }
+}
 void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t result) {
     static const bool off = ENV_HOT("PSPRECOMP_SAVEGUARD") && ENV_HOT("PSPRECOMP_SAVEGUARD")[0] == '0';
     if (!ram || mode >= 8u) return;
@@ -88,6 +122,7 @@ void hook(uint8_t* ram, uint32_t param, uint32_t mode, bool after, int32_t resul
         return; }
     loadout_check(ram);
     dissidia_net_records_put_back(ram, false);   // a received pack never changes the save (its characters gain nothing in that room)
+    owned_check(ram);
     if (g_snap.size() != kChars * kStride) { take(ram); return; }   // first save without a load seen: nothing to compare with
     check_and_restore(ram);
     take(ram);
@@ -138,7 +173,8 @@ uint32_t dissidia_loadout_hash(uint8_t* ram) {   // all loadouts and learned abi
     return h;
 }
 void dissidia_saveguard_frame(uint8_t* ram) {   // every frame end: the battle overlay (id 1) is gone = the battle was left, the player may change his gear again
-    if (g_loadouts.empty() || ram[psp_off(0x089DD4C0u)] == 1) return;
+    if (ram[psp_off(0x089DD4C0u)] == 1) return;
+    static uint32_t tick = 0; if (g_loadouts.empty()) { if (++tick % 60u == 0) owned_check(ram); return; }
     const uint32_t was = dissidia_loadout_hash(ram); loadout_check(ram);
     std::fprintf(stderr, "[SAVEGUARD] battle left: loadouts and abilities %08X -> %08X\n", was, dissidia_loadout_hash(ram));
     g_loadouts.clear();
