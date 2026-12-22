@@ -1520,7 +1520,6 @@ ffa_result_tick:lg	tagteam.cpp:8986	DIAG	log throttle / debug dump, never read b
 preload_member:last_pre	tagteam.cpp:9593	SESSION	preload_member(): last_pre ages per character, set only together with a preload (a file load = loading barrier the rollback never crosses); per-battle reset
 teamtag_fx:seen	tagteam.cpp:9969	VIEW	teamtag_fx(): dedup of the tag-menu toast/sound per event, written so a re-simulated tick does not repeat it (view/audio only)
 teamtag_view:last_sel	tagteam.cpp:10096	VIEW	teamtag_view(): last cursor selection for the menu cursor sound, audio only
-ko_finish_fall:t0	tagteam.cpp:10385	DIAG	env-gated test aid (inert in normal play), not read by normal battle logic
 teams_audit:gen	tagteam.cpp:10404	DIAG	log throttle / debug dump, never read back into game behaviour
 clock_watch:high_since	tagteam.cpp:10423	DIAG	log throttle / debug dump, never read back into game behaviour
 ko_oneround:ai_gen	tagteam.cpp:10467	DIAG	env-gated test aid (inert in normal play), not read by normal battle logic
@@ -2484,3 +2483,9 @@ g_orig_orblist_upd	tagteam.cpp:960	CONST	Original function pointer set at instal
 xgauge_step:nl	tagteam.cpp:5073	DIAG	log throttle (nl++ < 40).
 exfx_log:last	tagteam.cpp:6500	DIAG	log: a fighter's last line, printed on a change
 exfx_log:lines	tagteam.cpp:6500	DIAG	log line cap
+g_bigmove	tagteam.cpp:18223	DIAG	last position per fighter for the [BIGMOVE] log line, never read by the game
+g_bigmove_gen	tagteam.cpp:18223	DIAG	battle of the [BIGMOVE] log state
+g_bigmove_n	tagteam.cpp:18223	DIAG	[BIGMOVE] line count (log cap)
+g_finwin_gen	tagteam.cpp:11714	SAVED	ttser::all
+g_finwin_won	tagteam.cpp:11714	SAVED	ttser::all
+g_orig_resbook	tagteam.cpp:11943	CONST	trampoline to the original function, set at hook install

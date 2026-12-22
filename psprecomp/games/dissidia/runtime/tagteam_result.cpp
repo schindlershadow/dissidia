@@ -173,7 +173,7 @@ void draw_row(const FfaResRow& r, int i, int n, float t, float a_all) {   // (i 
     else label("Knocked out", 5.2f, x0 + 466.f, y + 31.f, LayerColor{214, 220, 250, a}, 56.f, true);
 }
 
-void draw_screen(const FfaResult& R, float t, float white) {
+void draw_screen(const FfaResult& R, float t, float white, bool waiting = false) {
     g_L.snap_cool_max = 8;   // (a dropped incremental frame: only a few whole frames, not seconds of them)
     g_L.begin(std::max(2, psp_sddialog::output_scale())); g_L.use_pin(1);
     const int n = shown_n(R), n_all = R.n;
@@ -219,7 +219,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
     // the prompt, when it is over
     if (t >= ready_t(n)) {
         const float pa = 0.65f + 0.35f * std::sin(t / 260.f);
-        const std::string k = "Cross:", a = " Continue"; const float w = tw(k + a, 6.6f);
+        const std::string k = waiting ? "" : "Cross:", a = waiting ? "Waiting for the other players" : " Continue"; const float w = tw(k + a, 6.6f);
         g_L.band(240.f - w / 2.f - 12.f, 255.f, 240.f + w / 2.f + 12.f, 269.f, [&](float x, float y) { const float rr = 7.f, cx2 = std::clamp(x, 240.f - w / 2.f - 5.f, 240.f + w / 2.f + 5.f), d = std::sqrt((x - cx2) * (x - cx2) + (y - 262.f) * (y - 262.f)); return LayerColor{22.f, 22.f, 70.f, 0.8f * std::clamp((rr - d) * 2.f, 0.f, 1.f)}; });
         const float kw = g_L.text(k, true, 6.6f, 240.f - w / 2.f, 264.6f, LayerColor{110, 232, 240, pa});
         g_L.text(a, true, 6.6f, 240.f - w / 2.f + kw, 264.6f, LayerColor{255, 255, 255, pa});
@@ -231,6 +231,7 @@ void draw_screen(const FfaResult& R, float t, float white) {
 
 // ---- the state machine ----
 struct State {
+    bool gone = false;           // stage 2: the retail scene under the tally has gone, the white fade runs
     int stage = 0;               // 0 off, 1 the screen (pad swallowed), 2 leaving (the player's Cross is handed to the retail screen under it)
     int phase = 0;
     int64_t t0 = 0, texit = 0;
@@ -302,11 +303,20 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
         draw_screen(g.R, t, 0.f);
         return 0u;
     }
-    // stage 2: white fades over the last picture while the player's Cross reaches the retail screen under it; the way back to the players screen takes the layer over (white to white)
+    // stage 2: the player's Cross reaches the retail result scene under this one, which then waits for the other
+    // players: the tally stays over it until that scene is gone, then white (the way back to the players screen takes the
+    // layer over, white to white). PSPRECOMP_TAGTEAM_RESCOVER_OLD=1: closed after 450 ms, with the retail scene in view.
+    static const bool cover_old = std::getenv("PSPRECOMP_TAGTEAM_RESCOVER_OLD") != nullptr;
+    const bool old_pulse = dissidia_tagteam_inject_old();
+    if (!cover_old && !old_pulse && !g.gone) {
+        const int64_t dt = now_ms() - g.texit;
+        if (dissidia_tagteam_result_phase() && !dissidia_tagteam_post_flow() && dt < 60000) { draw_screen(g.R, timeline(), 0.f, true); return raw; }
+        std::fprintf(stderr, "[FFARES] the retail result scene is gone after %lld ms\n", static_cast<long long>(dt));
+        g.gone = true; g.texit = now_ms();
+    }
     const int64_t dt = now_ms() - g.texit;
     draw_screen(g.R, timeline(), std::min(1.f, static_cast<float>(dt) / 380.f));
-    const bool old_pulse = dissidia_tagteam_inject_old();
-    if (dissidia_tagteam_post_flow() || dt > (old_pulse ? 7000 : 450)) { g.stage = 0; dissidia_tagteam_result_consumed(); std::fprintf(stderr, "[FFARES] result screen closed after %lld ms\n", static_cast<long long>(dt)); return raw; }
+    if (dissidia_tagteam_post_flow() || dt > (old_pulse ? 7000 : 450)) { std::fprintf(stderr, "[FFARES] result screen closed after %lld ms (retail scene %s)\n", static_cast<long long>(dt), dissidia_tagteam_result_phase() ? "still up" : "gone"); g.stage = 0; g.gone = false; dissidia_tagteam_result_consumed(); return raw; }
     if (!old_pulse) return raw;
     dissidia_tagteam_inject_why("FFA result screen: Cross carried to the retail screen (INJECT_OLD)");
     g.pulse++; return (g.pulse % 10) < 3 ? (raw | CROSS) : (raw & ~CROSS);   // (the player's own press, kept going until the retail screen takes it)
