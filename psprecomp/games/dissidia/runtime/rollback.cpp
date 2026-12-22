@@ -29,6 +29,8 @@
 #ifndef _WIN32
 #include <sys/stat.h>   // mkdir for PSPRECOMP_ROLLBACK_HOLDREC (Android too)
 #include <unistd.h>
+#else
+#include <process.h>   // getpid
 #endif
 #include <chrono>
 #if defined(__SSE2__)
