@@ -2509,3 +2509,15 @@ g_orig_grpbook	tagteam.cpp:12033	CONST	trampoline to the original function, set 
 g_orig_grpmore	tagteam.cpp:12033	CONST	trampoline to the original function, set at hook install
 g_test_slot1	tagteam.cpp:678	DIAG	test aid (PSPRECOMP_TEST_LEFTOVER_SLOT): slot 1's character, set at the battle setup
 leftover_unload:waited	tagteam.cpp:8844	DIAG	test aid (PSPRECOMP_TEST_LEFTOVER_SLOT): polls waited between battles
+face_xfer_hook:left	framerate.cpp:2065	DIAG	How many [EYESTUCK] lines may still be printed.
+g_eye_drawing	framerate.cpp:2004	TRANSIENT	Set and cleared around the game's face copy in one draw (eye detector).
+g_eye_rate	framerate.cpp:2005	DIAG	Frame rate at the last change, only printed by [EYESTUCK].
+g_eye_rate_ms	framerate.cpp:2005	DIAG	Time of the last frame rate change, only printed by [EYESTUCK].
+g_eyes	framerate.cpp:2003	DIAG	What the stuck-eye detector saw per model; only decides whether [EYESTUCK] is logged.
+g_orig_face_copy	framerate.cpp:2000	CONST	Original function pointer, set at install.
+g_orig_face_event	framerate.cpp:2000	CONST	Original function pointer, set at install.
+g_orig_face_swap	framerate.cpp:2000	CONST	Original function pointer, set at install.
+g_orig_face_xfer	framerate.cpp:2000	CONST	Original function pointer, set at install.
+g_overhead_chosen	tagteam.cpp:4035	SESSION	The user picked the overhead-bar style (menu), set before the battle; drawing only.
+g_sp_plan	tagteam.cpp:404	SESSION	Offline team battle's fighters from the players screen, set before the battle; not used online.
+on_world_map:on	framerate.cpp:3120	VIEW	Story Mode world map is up: caps the frame rate there, false in every fight.
