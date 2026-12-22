@@ -2159,3 +2159,10 @@ trace in that run either; `desk_emit4.sh` repeats the test with `TTRB_SNAP=1` an
   21 Dec (attacks run, no effects, no damage), which was never reproduced.
 - The host here shares one graphics card: with more than ~3 online pairs some copies starve (render list 400-1800 ms a frame) and a fight never leaves lock step. A check
   that needs rollbacks must count them.
+
+## A garbage page number in a resync (22 Dec, branch review)
+
+A resync lists the memory pages of the other copy by number, and `guest_compare_page` used that number as a table index
+without a check (the serving side did check), so a damaged packet read and wrote outside the tables. A number past the
+end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD=1` = old, check `mp_rb_badpage`
+(the host sends one garbage number: `PSPRECOMP_ROLLBACK_TEST_BADPAGE=1`).

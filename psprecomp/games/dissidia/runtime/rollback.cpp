@@ -2494,8 +2494,9 @@ void host_hash_packet(size_t seq, const Mac& to) {
     auto o = rs_msg(1, g_host.id); p16(o, seq); p16(o, g_host.total);
     const size_t first = seq * PAGES_PER_PACKET, n = std::min(PAGES_PER_PACKET, g_host.snap.pages.size() - first);
     o.push_back(static_cast<uint8_t>(n));
+    static const bool t_bad = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_BADPAGE") != nullptr;   // (tagteam_test mp_rb_badpage: the first page number sent is garbage)
     for (size_t k = 0; k < n; k++) {
-        p32(o, g_host.snap.pages[first + k]);
+        p32(o, t_bad && !seq && !k ? 0x03FFFFF0u : g_host.snap.pages[first + k]);
         for (uint32_t l = 0; l < 64; l++) p16(o, g_host.hashes[(first + k) * 64 + l]);
     }
     P_rs_send(to.data(), o.data(), o.size());
@@ -2619,6 +2620,9 @@ void learn_words_report() {
 }
 void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
     GuestSess& g = g_guest;
+    // the page number comes from the network: one past the end of the RAM read and wrote outside the page tables
+    static const bool pg_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD") != nullptr;
+    if (!pg_old && pg >= g.snap.slot.size()) { static int nl = 0; if (nl++ < 20) std::fprintf(stderr, "[ROLLBACK] resync: page number %08X from the other copy is out of range: ignored\n", pg); return; }
     g.theirs[pg] = h;   // (rs_apply: a handle-heap block header line that was not fetched is equal only if its page was compared, fx_block)
     uint64_t mask = 0;
     for (uint32_t l = 0; l < 64; l++) {
