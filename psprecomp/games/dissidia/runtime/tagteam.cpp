@@ -359,6 +359,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 }  // namespace
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
+void dissidia_loadout_guard_begin(uint8_t* ram); void dissidia_loadout_guard_wear(uint8_t* ram, uint16_t id, uint16_t repl); void dissidia_loadout_guard_test(uint8_t* ram);   // saveguard.cpp
 bool dissidia_tagteam_ownteams_on();   // below
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out, bool log = true);   // below
 int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
@@ -1904,12 +1905,13 @@ void rules_filter_record(uint32_t R) {
     if (g_log) { uint32_t th = 2166136261u; int nz = 0; for (uint32_t i = 0; i < 0x400u; i++) { const uint8_t b = g_ram[psp_off((REC_BASE + 9720u + i))]; th = (th ^ b) * 16777619u; nz += b != 0; }
         std::fprintf(stderr, "[RULES] rule %d (lobby; the battle's own table decides, table %08X, %d bytes set) applied to a made record (char %d): %d bytes changed\n", L[5], th, nz, g_ram[psp_off(R)], n); }
 }
+uint32_t g_made_rec_gen = ~0u;   // the battle a fighter was last made in from a record of ours (record_for)
 uint32_t record_for(uint32_t G, int newChar) {
     struct LookSide { int old; LookSide(uint32_t g) : old(g_look_side_val) { g_look_side_val = (g >= REC_BASE && g < REC_BASE + 2u * 4192u) ? static_cast<int>((g - REC_BASE) / 4192u) : -1; } ~LookSide() { g_look_side_val = old; } } look_side_(G);
     const uint32_t R = record_for_raw(G, newChar);
     if (R == g_rec_scratch && R && g_force_look.gen == g_battle_gen && g_force_look.charId == newChar && g_force_look.side == g_look_side_val) { gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(g_force_look.look); g_force_look.gen = ~0u; }
     else if (R == g_rec_scratch && R && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); lk >= 1 && lk <= 8) gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
-    if (R != G && R == g_rec_scratch && R) rules_filter_record(R);
+    if (R != G && R == g_rec_scratch && R) { rules_filter_record(R); g_made_rec_gen = g_battle_gen; }
     return R;
 }
 
@@ -2317,6 +2319,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) tt_battle_reset();   // nothing of the last battle's simulation state may reach this one (see tt_battle_reset)
     {   // [STAGESEL] (issue #159 "wrong stage when I select it"): the lobby's choice, round 1's records and the id the battle setup really loaded
         uint8_t lb[10] = {0}; const bool have = dissidia_tagteam_lobby_get(lb);
+        if (have) dissidia_loadout_guard_begin(rdram);
         std::fprintf(stderr, "[STAGESEL] chosen (lobby) %s%d, round 1 record byte %u, loaded stage id %d (battle setup word 08B98854, valid %u), source %s\n",
             have ? "" : "none/", have ? int(lb[4]) : -1, rd(0x08C64F58u) & 0xFFu, int(rd(0x08B98854u)), rd(0x089DD4C0u),
             have ? "battle lobby" : "retail round dialog");
@@ -11861,7 +11864,48 @@ void ownerpop_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_ownerpop(rdram, ctx);
 }
+// Retail's result booking FUN_08B08C14 copies the human fighter's match record (actor +0x30C) over his save record and
+// puts back the items the battle rules took from it: one row per SIDE at 0x09B69B10, filled for the side's first
+// fighter. A tag-in is another character (online maybe another player's fighter), so the save got a foreign gear set.
+// With a made fighter in the battle the save's own record is what is booked: retail adds EXP / AP / abilities and
+// worn-out accessories to it. PSPRECOMP_TAGTEAM_SAVEREC_OLD=1: off.
+FuncPtr g_orig_savebook = nullptr;
+void savebook_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t res = static_cast<uint32_t>(ctx->r[4]), bs = rd(0x089D6A10u), side = ok(bs, 0x60) ? rd(bs + 0x54u) : 2u;
+    const uint32_t A = call(0x08889E44u, 0), rec = ok(A, 0x12D0) ? rd(A + 0x30Cu) : 0u;
+    const int ch = ok(rec, 0x778) ? g_ram[psp_off(rec)] : 0;
+    uint32_t sv = 0; for (uint32_t i = 0; i < 31 && ch; i++) if (g_ram[psp_off((0x08BAFC90u + 0x778u * i))] == ch) { sv = 0x08BAFC90u + 0x778u * i; break; }
+    const uint32_t lists = side < 2u ? res + 0x1BD8u * side + 0x298u : 0u, rounds = side < 2u ? std::min<uint32_t>(call(0x08B08BECu, res), 3u) : 0u;   // per round 10 x {item, what it became, bit 0: it wore out}
+    auto book = [&] {
+        ctx->r[4] = res;
+        std::vector<std::pair<uint16_t, uint16_t>> worn;
+        for (uint32_t r = 0; r < rounds; r++) for (uint32_t k = 0; k < 10; k++) { const uint32_t e = lists + 0x948u * r + 6u * k; if (rdh(e + 4u) & 1u) worn.emplace_back(rdh(e), rdh(e + 2u)); }
+        g_orig_savebook(rdram, ctx);
+        for (const auto& w : worn) dissidia_loadout_guard_wear(rdram, w.first, w.second);
+    };
+    if (g_made_rec_gen != g_battle_gen || side > 1u || !sv) { book(); return; }
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_SAVEREC_OLD") != nullptr;
+    const uint32_t set = 0x10u + 0xC6u * std::min<uint32_t>(g_ram[psp_off((sv + 0x773u))], 4u) + 0x9Au;
+    auto gear = [&] { std::string t; for (uint32_t k = 0; k < 14; k++) t += " " + std::to_string(static_cast<int16_t>(rdh(sv + set + 2u * k))); return t; };
+    const std::string was = gear();
+    std::vector<uint8_t> match;
+    if (!off) {
+        match.assign(g_ram + psp_off(rec), g_ram + psp_off(rec) + 0x778u);
+        for (uint32_t r = 0; r < rounds; r++) for (uint32_t k = 0; k < 10; k++) {   // the items he wears in the save; what he does not wear there cannot wear out
+            const uint32_t e = lists + 0x948u * r + 6u * k, own = rdh(sv + set + 8u + 2u * k);
+            if (rdh(e) != own) { wrh(e, own); wrh(e + 2u, 0xFFFFu); wrh(e + 4u, 0u); }
+        }
+        gw_memcpy(g_ram, g_ram + psp_off(rec), g_ram + psp_off(sv), 0x778u);
+        gw_memset(g_ram, g_ram + psp_off((0x09B69B10u + 0x20u * side)), 0xFF, 0x1Eu);
+    }
+    book();
+    if (!match.empty()) gw_memcpy(g_ram, g_ram + psp_off(rec), match.data(), 0x778u);
+    std::fprintf(stderr, "[SAVEREC] char %d booked on side %u: gear in the save before%s | after%s\n", ch, side, was.c_str(), gear().c_str());
+    dissidia_loadout_guard_test(rdram);
+}
 void finish_hooks_install() {
+    if (!g_orig_savebook) { g_orig_savebook = fn(0x08B08C14u); if (g_orig_savebook) psp_dispatch_register(0x08B08C14u, savebook_hook); }
     if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, ownerpop_hook); }
     if (!g_orig_bgmrel) { g_orig_bgmrel = fn(0x089922FCu); if (g_orig_bgmrel) psp_dispatch_register(0x089922FCu, bgmrel_hook); }
     if (!g_orig_finbgm) { g_orig_finbgm = fn(0x08B0998Cu); if (g_orig_finbgm) psp_dispatch_register(0x08B0998Cu, finbgm_hook); }

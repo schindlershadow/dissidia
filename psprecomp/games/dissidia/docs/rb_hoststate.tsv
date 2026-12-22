@@ -122,6 +122,7 @@ g_load_heap_size	tagteam.cpp:1301	CONST	Computed at install.
 g_load_heap_block	tagteam.cpp:1307	CONST	Reserved once at install.
 g_integ	tagteam.cpp:1352	DIAG	Heap-integrity scan memo (env PSPRECOMP_TTLOCK_INTEGRITY); only logs.
 g_leftover_load	tagteam.cpp:1374	SESSION	Teardown copy of loaded-file lists, used between battles.
+g_made_rec_gen	tagteam.cpp:1907	SESSION	battle number of the last made record; read only by the result booking after the battle, which rollback does not re-simulate
 g_rec_scratch	tagteam.cpp:1460	CONST	Scratch guest record address allocated once on first use; never changes afterwards.
 g_rec_cpu_made	tagteam.cpp:1488	TRANSIENT	Reset to false at the start of record_for (~1594) and read right after the call (2088).
 g_match_cache	tagteam.cpp:1489	SAVED	BARRIER: per-battle record cache cleared at setup, filled when CPU records are made at spawn/call-in events.
@@ -222,6 +223,7 @@ g_fnl_orig	tagteam.cpp:11095	CONST	trampoline to the original function, set at h
 g_orig_finbgm	tagteam.cpp:11117	CONST	trampoline to the original function, set at hook install
 g_orig_fadekey	tagteam.cpp:11131	CONST	trampoline to the original function, set at hook install
 g_orig_finstart	tagteam.cpp:11151	CONST	trampoline to the original function, set at hook install
+g_orig_savebook	tagteam.cpp:11870	CONST	trampoline to the original function, set at hook install
 g_orig_overchk	tagteam.cpp:11344	CONST	trampoline to the original function, set at hook install
 g_orig_phasechg	tagteam.cpp:11357	CONST	trampoline to the original function, set at hook install
 g_orig_phasenotify	tagteam.cpp:11370	CONST	trampoline to the original function, set at hook install
@@ -350,6 +352,8 @@ g_overflow_serial	tagteam.cpp:21079	SESSION	matching-group membership of an over
 g_overflow_hi	tagteam.cpp:21095	SESSION	matching-group membership of an overflow room member
 g_ttprof_started_	framerate.cpp:103	DIAG	logging / counters / profiling only, never read for game behaviour
 g_exb_in	framerate.cpp:138	SESSION	set only around exb_ctrl/exb_ui calls when g_ticks!=2; stays false in a rollback fight (inert)
+g_ui_live_calls	framerate.cpp:1642	DIAG	count of live UI updates; compared before / after one loading pass only
+g_ui_forced	framerate.cpp:1643	TRANSIENT	set only around the run-now UI update of a loading pass
 g_exb_t0	framerate.cpp:139	DIAG	logging / counters / profiling only, never read for game behaviour
 g_exb_poll	framerate.cpp:141	SESSION	set only inside the g_ticks!=2 EX Burst polling path; false in a rollback fight (inert)
 g_orig_ui_param	framerate.cpp:142	CONST	original-function pointer looked up at install

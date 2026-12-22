@@ -2093,7 +2093,27 @@ The damage module arrays (`g_afd_*`) had 8 entries for up to 10 extras, so the 9
 
 **Fix.** The list has room for the 10 extras behind the two. `orblist_upd_hook` gives a fighter on the field his entry and takes a fallen one's away (the spheres on their way to him are freed). Every loop runs on the list's count except the intake `FUN_08ABFE70`, which works for exactly two entries, so `orbintake_hook` runs it once per pair on the same scan slices. The stand-ins are off while the list is wide. `PSPRECOMP_TAGTEAM_ORBLIST_OLD=1` = old. Check: `sp_extra_orbs`. The gauge handler arrays (`g_xg_*`) had 8 entries for 10 extras, so the 9th and 10th had no gauges.
 
-**Terra herself: her gear, not a bug.** The Deck's Terra (char 11) was tagged into the SLOT body, so the extras' missing entries never touched her. With the Deck's save she has effects 0x82 -40 ("Together As One", accessory 211: EX Force absorption -40 %, applied once), 0xEC and 0x53 (both from "Side By Side", accessory 212: EX Force Absorption Disabled, EX Gauge Freeze). 0xEC makes her intake range 0 and 0x53 drops every gain. The same three effects are there when she is the first fighter, built by retail alone. `[EXFX]` (TAGTEAM_LOG) lists a fighter's range, EX effects and gear ids whenever they change.
+**Terra herself: gear that was not hers.** The Deck's Terra (char 11) was tagged into the SLOT body, so the extras' missing entries never touched her. Her save record held "Side By Side" (accessory 212: effects 0xEC EX Force Absorption Disabled and 0x53 EX Gauge Freeze) next to "Together As One" (211: 0x82, EX Force absorption -40 %). 0xEC makes her intake range 0 and 0x53 drops every gain. The player never equipped it: our bug put another character's set in the save, see the next section. `[EXFX]` (TAGTEAM_LOG) lists a fighter's range, EX effects and gear ids whenever they change.
+
+### 22 Dec: cut-ins and EX Bursts one frame longer on one copy (ffa_worst)
+
+**Symptom.** `ffa_worst` split about 1 run in 4. Once a summon cut-in ended at frame 716 on A and 717 on B; once a CPU Kain's EX Burst reached stage 8103 a frame later on B (first field: `extras`).
+
+**Root cause.** The UI task `FUN_088D1598` runs in normal passes only (task mask 1). A copy that waits for a late packet sits in the game's loading loop, and a frame delivered there got no UI update: every HUD animation of that copy was one step behind from then on. Some of them decide gameplay. Kain's burst (`FUN_08A47CA8`, `FUN_08A47ADC`) does not end a stage and takes no CPU press while its button icon plays the change animation. Measured with `PSPRECOMP_ROLLBACK_UILOG=1`: 14 such frames on B, 0 to 5 on A, and no other kind of odd pass.
+
+**Fix.** The loading pass runs the UI update for the frame it delivered, as it already did for the step task. `PSPRECOMP_TTRB_LOADUI_OLD=1` = old. Check: `mp_rb_loadui`.
+
+### 22 Dec: a tag-in's win gave a character another character's gear in the save
+
+**Symptom (user).** "have not changed anything on Terra for weeks": her Set C held gear she never had, and the cloud save spread it to every device.
+
+**Root cause.** Battle rules that forbid items (lobby rules 2) make retail strip them from a fighter's record (`FUN_088FB5D0`) and keep them in ONE row per side (0x09B69B10, 0x20 bytes). The row describes the side's first fighter. After the fight `FUN_08B08C14` copies the human fighter's match record over his save record and puts the side's row back into it. With a tag-in the winner is another character than the row's. In the online FFA of 20 Dec 04:07 our own filter for a later tag-in (another player's Tifa) had also overwritten the row, and Terra won: all 14 item ids in her save were that Tifa's.
+
+**Fix, two locks.**
+1. `savebook_hook` (`FUN_08B08C14`): when this battle used a record we made, the booking runs on the save's own record, with nothing to put back from the side's row. EXP and AP are still booked. `[SAVEREC]` shows the gear before and after. `PSPRECOMP_TAGTEAM_SAVEREC_OLD=1` = old.
+2. `saveguard.cpp`: a copy of every character's sets and learned abilities is taken at a lobby battle's setup. Before a save in that battle, and when it is left, any changed set or lost / foreign / lowered ability is put back, whatever wrote it (`[SAVEGUARD] !!!`). AP gains and new abilities stay; an accessory the result says wore out stays gone (or replaced). `PSPRECOMP_LOADOUTGUARD_OLD=1` = off.
+
+Check: `mp_save_loadout`. An offline fast start cannot show the bug: it does not load the lobby's rule table, so nothing is stripped.
 
 ### 21 Dec: the resync's layout guard missed a split
 

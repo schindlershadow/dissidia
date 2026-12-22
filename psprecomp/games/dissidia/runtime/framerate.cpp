@@ -900,6 +900,7 @@ bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
+void dissidia_saveguard_frame(uint8_t* rdram);   // saveguard.cpp
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
 namespace {
@@ -1461,6 +1462,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
+    dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
     dissidia_spectate_frame(battle_running(), g_battle_age);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
@@ -1637,10 +1639,13 @@ bool g_ui_step = true;
 // wait on gameplay misbehave when run every frame. The HUD is still drawn every frame. PSPRECOMP_L30_UI=every: run it
 // every frame with scaled steps.
 FuncPtr g_orig_ui_update = nullptr;
+uint64_t g_ui_live_calls = 0;   // (dissidia_ui_live_calls)
+bool g_ui_forced = false;       // (dissidia_ui_run_between)
 bool l30_ui_every() { static const bool e = [] { const char* v = ENV_HOT("PSPRECOMP_L30_UI"); return v && !std::strcmp(v, "every"); }(); return e; }
 void ui_update_hook(uint8_t* rdram, recomp_context* ctx) {
     { static int n = 0; if (n < 3 && ENV_HOT("PSPRECOMP_ROLLBACK_ATTR")) { const uint32_t t = ::dissidia_rb_cur_task(); if (t) { n++; std::fprintf(stderr, "[ATTR] UI update FUN_088CF550 runs inside root task %08X\n", t); } } }
-    if (l30_active() && !g_l30_logic_now && !l30_ui_every() && !dissidia_rb_resim_active()) return;   // (a rollback's re-simulated frames are gameplay frames: the UI steps once per frame there too)
+    if (l30_active() && !g_l30_logic_now && !l30_ui_every() && !dissidia_rb_resim_active() && !g_ui_forced) return;   // (a rollback's re-simulated frames are gameplay frames: the UI steps once per frame there too)
+    g_ui_live_calls += !dissidia_rb_resim_active();
     g_orig_ui_update(rdram, ctx);
 }
 void ui_param_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -3304,5 +3309,13 @@ void dissidia_pause_host_load(const uint8_t* p, size_t n) {
     for (uint32_t i = 0; i < n32; i++, p += 12) { uint32_t a; float f0, f1; std::memcpy(&a, p, 4); std::memcpy(&f0, p + 4, 4); std::memcpy(&f1, p + 8, 4); g_pauseall_seen[a] = {f0, f1}; }
 }
 
+uint64_t dissidia_ui_live_calls() { return g_ui_live_calls; }   // rollback.cpp: live (not re-simulated) UI updates so far
+// rollback.cpp: a loading pass delivered a frame without the UI task FUN_088D1598 (it runs in normal passes only); run it now
+void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx) {
+    FuncPtr f = psp_dispatch_probe_lookup(0x088D1598u);
+    if (!f) return;
+    recomp_context c = *ctx;
+    g_ui_forced = true; f(rdram, &c); g_ui_forced = false;
+}
 // rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
 bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }

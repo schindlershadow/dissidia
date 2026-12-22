@@ -70,6 +70,8 @@ bool dissidia_rbj_live_task(uint32_t fn);
 uint32_t dissidia_camera_manager();   // camera.cpp
 int dissidia_tagteam_fighters(uint32_t* out, int max);   // tagteam.cpp: every fighter of a tag battle (0 otherwise)
 bool dissidia_step_pending_run(uint8_t* rdram, bool drop);   // framerate.cpp: the step call deferred out of a drawn-only pass (true = it ran now)
+uint64_t dissidia_ui_live_calls();                        // framerate.cpp: live UI updates so far
+void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx);   // framerate.cpp
 uint64_t dissidia_step_live_calls();                      // framerate.cpp: live (not re-simulated) calls of the step task so far
 void dissidia_step_resim(uint8_t* rdram);                   // framerate.cpp: that call again, at the start of a re-simulated pass whose live pass ran it first
 bool dissidia_fight_on();
@@ -3090,6 +3092,20 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "%s\n", b);
         }
     } state_log(ctx);
+    struct UiLog {   // diagnostic PSPRECOMP_ROLLBACK_UILOG=1: the live passes whose UI updates or step calls are not one per delivered frame
+        bool on = false; int m = 0; uint32_t f0 = 0; uint64_t u0 = 0, s0 = 0;
+        UiLog(recomp_context* c) {
+            static const bool lg = ENV_HOT("PSPRECOMP_ROLLBACK_UILOG") != nullptr;
+            if (!lg || g_resim_on || static_cast<uint32_t>(c->r[4]) != ROOT_LIST || !tracking) return;
+            on = true; m = static_cast<int>(c->r[5]); f0 = P_frame(); u0 = dissidia_ui_live_calls(); s0 = dissidia_step_live_calls();
+        }
+        ~UiLog() {
+            if (!on) return;
+            const long long u = static_cast<long long>(dissidia_ui_live_calls() - u0), sc = static_cast<long long>(dissidia_step_live_calls() - s0), f = static_cast<int32_t>(P_frame() - f0);
+            static long long du = 0; du += u - f;
+            if (u != f || sc != f) std::fprintf(stderr, "[UILOG] mask %d l30 %d frame %u +%lld: UI updates %lld, step calls %lld (UI ahead by %lld in all)\n", m, dissidia_l30_pass_bits(), f0, f, u, sc, du);
+        }
+    } ui_log(ctx);
     g_heartbeat++; g_phase = 1;
     // Diagnostic PSPRECOMP_ROLLBACK_LISTCHK=1: the task list this runner call walks (head +4, next +52) is checked for
     // a cycle first; a cycle is logged with every node (+0 function, +40 flags, +52 next) once per list.
@@ -3169,11 +3185,19 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         const uint32_t lf0 = P_frame();
         const bool is_load_pass = static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2;   // (read before the pump: the callee changes the argument registers)
-        const uint64_t steps0 = dissidia_step_live_calls();
+        const uint64_t steps0 = dissidia_step_live_calls(), ui0 = dissidia_ui_live_calls();
         g_orig_pump(rdram, ctx);
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th
         // frames, and the log of the first frame that differs, work for it too). every simulated frame gets one call of
         // the global step / slow-motion task FUN_08864DD8.
+        // The same for the UI update (T_UI, before the step in the list): some HUD animations decide gameplay. Kain's EX
+        // Burst waits for its button icon, a summon cut-in for its banner, so a copy one UI step short ended them a frame
+        // later than the other.
+        static const bool loadui_old = ENV_HOT("PSPRECOMP_TTRB_LOADUI_OLD") != nullptr;
+        if (!loadui_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_ui_live_calls() == ui0) {
+            dissidia_ui_run_between(rdram, ctx);
+            static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its UI update: run now\n", lf0);
+        }
         static const bool loadstep_old = ENV_HOT("PSPRECOMP_TTRB_LOADSTEP_OLD") != nullptr;
         if (!loadstep_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_step_live_calls() == steps0) {
             dissidia_step_run_between(rdram, ctx);

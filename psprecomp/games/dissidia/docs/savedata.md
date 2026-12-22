@@ -97,6 +97,10 @@ does not read the backups again, and `read_save` uses one `stat` instead of two.
 54 backups of 20 saves): UI thread 28 ms -> 0.1 ms, 37 000 -> 16 000 file system calls for the first open. `PSPRECOMP_SAVES_SYNC_OLD=1`
 restores the old behaviour (read on the UI thread, no cache).
 
+## Loadouts are locked during a lobby battle
+
+A fight may add EXP, AP and new abilities to a character's record. It may never change his equipment sets or take a learned ability. `runtime/saveguard.cpp` copies them at the battle's setup and puts back what differs before a save and when the battle is left (`[SAVEGUARD] !!!` names the character). Why: rollback-qa.md, "a tag-in's win gave a character another character's gear in the save".
+
 ## Backups
 
 Every save that is about to be replaced - by a cloud download, by *Use the cloud save* in a conflict, by an import or by a restore - is
