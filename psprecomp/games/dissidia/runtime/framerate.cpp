@@ -107,6 +107,8 @@ void dissidia_ttprof_start();   // ttprof.cpp (PSPRECOMP_TTPROF=<s>, debug)
 void dissidia_ttprof_mark();
 static const bool g_ttprof_started_ = (dissidia_ttprof_start(), true);
 void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
+uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in a tag battle
+uint32_t dissidia_player_actor();   // below
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -492,7 +494,7 @@ uint32_t test_fighter(uint32_t who) {
     if (who >= 2) return static_cast<int>(who - 2) < n ? list[who - 2] : 0u;
     const uint32_t pl = test_player();
     for (int i = 0; i < n; i++) if ((list[i] == pl) == (who == 0)) return list[i];
-    return 0u;
+    const uint32_t lf = who == 0 ? dissidia_player_actor() : 0u; return ok(lf) ? lf : 0u;   // the player's tag-in has another charId than the fighter under test
 }
 void test_describe_fighters() {
     for (int i = 0; i < 4; i++) {
@@ -3041,7 +3043,6 @@ bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.pha
 bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
-uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in an online tag battle
 uint32_t dissidia_player_actor() {
     static uint32_t last = 0;   // sticky: a lookup that fails for a frame keeps the last answer
     // 5 Dec (issue #187, "camera going crazy, not attached to player", online Group Battle): in a lock-step battle BOTH slot fighters have a human brain (+0x54 != 0) on every

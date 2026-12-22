@@ -2403,6 +2403,11 @@ g_tind	netplay.cpp:876	CONST	fxrec: original-function pointer (FUN_08ACF6B4), in
 g_tmenu_req_F	tagteam.cpp:9984	SAVED	Lock-step frame the tag-in was asked in; serialized in ttser::all (z.pod(g_tmenu_req_F)) with g_tmenu_req.
 g_unreg	netplay.cpp:899	CONST	fxrec: original-function pointer (FUN_089418F8), installed only with PSPRECOMP_FXREC_LOG.
 g_unrel	netplay.cpp:883	CONST	fxrec: original-function pointer (FUN_08943C98), installed only with PSPRECOMP_FXREC_LOG.
+g_bank	netplay.cpp:932	CONST	fxrec: original-function pointer (FUN_08943124), installed only with PSPRECOMP_FXREC_LOG.
+g_elem	netplay.cpp:927	CONST	fxrec: original-function pointer (FUN_0894CF98), installed only with PSPRECOMP_FXREC_LOG.
+g_halloc	netplay.cpp:917	CONST	fxrec: original-function pointer (FUN_08971134), installed only with PSPRECOMP_FXREC_LOG.
+halloc:peak	netplay.cpp:919	DIAG	fxrec (PSPRECOMP_FXREC_LOG): highest use per effect heap, read only to print peak lines.
+iupd:fl	netplay.cpp:910	DIAG	fxrec (PSPRECOMP_FXREC_LOG): last hidden / paused flags per effect instance, read only to print changes.
 global_step_hook:lf	framerate.cpp:1282	CONST	Test aid PSPRECOMP_STEP_LOG range start, parsed once from env; log only.
 global_step_hook:lt	framerate.cpp:1282	CONST	Test aid PSPRECOMP_STEP_LOG range end, parsed once from env; log only.
 global_step_hook:parsed	framerate.cpp:1282	CONST	Once-flag of the PSPRECOMP_STEP_LOG env parse.
@@ -2463,3 +2468,8 @@ sample_local:prev_f	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis 
 sample_local:pux	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis x
 sample_local:puy	tagteam_net.cpp:1058	SESSION	sender-side heading hysteresis y
 g_exb_fieldpin	tagteam.cpp:910	SAVED	ttser::all
+g_fxsys_big	hooks_models.cpp:398	CONST	this effect system was made with the bigger tables; set when it is initialised (setup, before the fight), same on every copy
+g_fxsys_block	hooks_models.cpp:398	CONST	the effect system heap block (bump allocated once per process, reused)
+g_orig_fxtab_arrays	hooks_models.cpp:399	CONST	original function pointer, set at install
+g_orig_fxtab_objs	hooks_models.cpp:399	CONST	original function pointer, set at install
+fxbind_hook:nf	hooks_models.cpp:1016	DIAG	log line counter

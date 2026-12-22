@@ -111,6 +111,8 @@ bool g_reserved = false;                      // pool + file heap reserved toget
 // NT models (bodies 8.4 MB on average, up to 16.5 MB; assist models up to 15 MB).
 // PSPRECOMP_MODEL_LAYOUT_OLD=1: the old budget-driven layout.
 bool layout_fixed() { static const bool on = !ENV_HOT("PSPRECOMP_MODEL_LAYOUT_OLD"); return on; }
+// (21 Dec) the tag team heaps that fill with every tag-in (OBJDATA, texture overflow) are sized for 6 players x 5 fighters: GE window B has the room. The other layouts keep the old sizes.
+bool tt_heaps_big() { static const bool on = layout_fixed() && !ENV_HOT("PSPRECOMP_TAGTEAM_NOHIRAM") && !ENV_HOT("PSPRECOMP_TAGTEAM_OBJDATA_OLD"); return on; }
 uint32_t g_staging = layout_fixed() ? kMaxStaging : kRetailStaging;
 // Blocks outside user RAM that hold game state (pool, file heap, OBJDATA, texture overflow): the rollback netcode tracks them (rollback.cpp).
 std::vector<std::pair<uint32_t, uint32_t>> g_rb_track;
@@ -354,7 +356,9 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
 void small_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_tt_pool_extra && !g_od_done && static_cast<uint32_t>(ctx->r[4]) == 0x41000u) {
         g_od_done = true;
-        const uint32_t size = kObjdataTagSize;
+        // (21 Dec, full FFA: load_character(3) at 305 s, four allocs FAILED at 0xC0C90 of 0xC1000 used) every tag-in's files stay here, ~65 KB a character, and most are never released:
+        // room for 6 players x 5 fighters in GE window B, which has 80 MB free. The old size stays for the other layouts. PSPRECOMP_TAGTEAM_OBJDATA_OLD=1: old.
+        const uint32_t size = kObjdataTagSize + (tt_heaps_big() ? 0x200000u : 0u);
         g_od_block = alloc_hi_or_r2(rd256(size), "OBJDATA_TAGTEAM");   // region 2 (the game heap code works there: sp5c run, 17 Nov), region 1 is for the pool and the effect pool
         if (g_od_block) { g_od_size = size; std::fprintf(stderr, "[MODELS] tag team OBJDATA heap %u B at 0x%08X (retail %u B)\n", size, g_od_block, 0x41000u); ctx->r[2] = static_cast<int32_t>(g_od_block); return; }
     }
@@ -387,6 +391,30 @@ uint32_t g_smallobj_block = 0, g_smallobj_size = 0;
 // bigger heap the copies (0x86B0) do not fit (`heap 0x09B90080 alloc(34480) FAILED`, 21 Nov) and a failed copy is a null heap. The TMP block grows by two copies' extra.
 constexpr uint32_t kFieldTmpSize = 0x6B800u, kFieldTmpName = 0x089CA730u;
 uint32_t field_tmp_extra() { return g_smallobj_block ? ((2u * (g_smallobj_size - kSmallObjSize) + 0xFFFu) & ~0xFFFu) : 0u; }
+// 21 Dec (user: Terra's Tornado and Yuna's effects invisible after several tag-ins): every effect pack in the fight puts its textures, animations and models in four tables of
+// 200 / 300 / 700 / 100 entries, sized for two fighters. With the model table full a pack's further models get handle -1 and are never drawn. All four are made 4 times as big
+// (24-32 B an entry, 106 KB more), out of the EFFECT SYSTEM MEMORY heap (FUN_088A5054, 0x60000 B), which is made over a bigger host block. PSPRECOMP_TAGTEAM_FXTABLE_OLD=1: retail.
+constexpr uint32_t kFxSysSize = 0x60000u, kFxSysExtra = 0x20000u, kFxSysName = 0x089CAF0Cu, kFxTableMul = 4u;
+uint32_t g_fxsys_block = 0; bool g_fxsys_big = false;
+FuncPtr g_orig_fxtab_objs = nullptr, g_orig_fxtab_arrays = nullptr;
+bool fx_table_count(uint32_t n) { return n == 200u || n == 300u || n == 700u || n == 100u; }
+uint32_t fx_table_size(uint32_t n) {   // PSPRECOMP_TAGTEAM_TEST_FXTABLE=tex,anm,mdl,4th: test aid, smaller tables (a full one without many tag-ins)
+    static const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FXTABLE"); int c[4];
+    if (e && std::sscanf(e, "%d,%d,%d,%d", &c[0], &c[1], &c[2], &c[3]) == 4) { const int v = c[n == 200u ? 0 : n == 300u ? 1 : n == 700u ? 2 : 3]; if (v > 0 && static_cast<uint32_t>(v) <= n * kFxTableMul) return static_cast<uint32_t>(v); }
+    return n * kFxTableMul;
+}
+void fxtab_objs_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_0899350C(count, size, ctor, 0, dtor, ..) = new T[count]; the four creators are told by their constructor
+    const uint32_t ctor = static_cast<uint32_t>(ctx->r[6]);
+    if (g_fxsys_big && (ctor == 0x08971510u || ctor == 0x089C26C0u || ctor == 0x089C2D48u || ctor == 0x089C2DACu) && fx_table_count(static_cast<uint32_t>(ctx->r[4]))) ctx->r[4] = static_cast<int32_t>(fx_table_size(static_cast<uint32_t>(ctx->r[4])));
+    g_orig_fxtab_objs(rdram, ctx);
+}
+void fxtab_arrays_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089424A4(table, count): only the four creators call it; the count it stores (+0x14) bounds every later loop
+    const uint32_t n = static_cast<uint32_t>(ctx->r[5]), tab = static_cast<uint32_t>(ctx->r[4]);
+    if (g_fxsys_big && fx_table_count(n)) ctx->r[5] = static_cast<int32_t>(fx_table_size(n));
+    g_orig_fxtab_arrays(rdram, ctx);
+    if (g_fxsys_big) std::fprintf(stderr, "[MODELS] tag team: effect table 0x%08X has %u entries (retail %u)%s\n", tab, static_cast<uint32_t>(MEM_W(rdram, tab + 20u)), n,
+                                  MEM_W(rdram, tab + 0u) && MEM_W(rdram, tab + 4u) && MEM_W(rdram, tab + 8u) && MEM_W(rdram, tab + 12u) && MEM_W(rdram, tab + 16u) ? "" : ": ALLOC FAILED");
+}
 void hc_heap_made(const uint8_t* rdram, const recomp_context* ctx);   // below
 void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ENV_HOT("PSPRECOMP_HEAPINIT_LOG")) std::fprintf(stderr, "[HEAPINIT] block %08X size %X name %08X align %X ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), static_cast<uint32_t>(ctx->r[7]), static_cast<uint32_t>(ctx->r[31]));
@@ -406,6 +434,13 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
         if (obj == kModelMgrHeap && !g_modelmgr_block && (g_modelmgr_block = psp_kmem_bump_alloc_named_r2(rd256(kModelMgrSize + kModelMgrExtra), "MODELMGR_TAGTEAM")))
             std::fprintf(stderr, "[MODELS] tag team: the MODEL_MANAGER heap at 0x%08X is made over a %u B host block at 0x%08X\n", obj, kModelMgrSize + kModelMgrExtra, g_modelmgr_block);
         if (obj == kModelMgrHeap && g_modelmgr_block) { ctx->r[4] = static_cast<int32_t>(g_modelmgr_block); ctx->r[5] = static_cast<int32_t>(kModelMgrSize + kModelMgrExtra); }
+    }
+    if (static_cast<uint32_t>(ctx->r[5]) == kFxSysSize && static_cast<uint32_t>(ctx->r[6]) == kFxSysName) {   // (see kFxSysSize; the tables are made in this heap right after)
+        static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FXTABLE_OLD") != nullptr;
+        if (g_tt_pool_extra && !old && !g_fxsys_block && (g_fxsys_block = psp_kmem_bump_alloc_named_r2(rd256(kFxSysSize + kFxSysExtra), "FXSYS_TAGTEAM")))
+            std::fprintf(stderr, "[MODELS] tag team: the effect system heap at 0x%08X is made over a %u B host block at 0x%08X\n", static_cast<uint32_t>(ctx->r[4]), kFxSysSize + kFxSysExtra, g_fxsys_block);
+        g_fxsys_big = g_tt_pool_extra && g_fxsys_block;
+        if (g_fxsys_big) { ctx->r[4] = static_cast<int32_t>(g_fxsys_block); ctx->r[5] = static_cast<int32_t>(kFxSysSize + kFxSysExtra); }
     }
     if (g_smallobj_block && static_cast<uint32_t>(ctx->r[5]) == kFieldTmpSize && static_cast<uint32_t>(ctx->r[6]) == kFieldTmpName) ctx->r[5] = static_cast<int32_t>(kFieldTmpSize + field_tmp_extra());
     if (g_tt_pool_extra && static_cast<uint32_t>(ctx->r[5]) == kSmallObjSize) {
@@ -487,7 +522,7 @@ FuncPtr g_orig_heap_alloc = nullptr;
 // 19 Nov: 2.5 MB -> 768 KB. Peak use seen: 383 KB (desktop vaan3, 10 members), 292 KB (host snd1); the 1.8 MB given back go to the effect pool and the
 // sound heap (hh_bridge). PSPRECOMP_TEXHEAP_OVERFLOW=<bytes> (0x280000 = the old size).
 constexpr uint32_t kVramHeap = 0x04110000u, kVramHeapName = 0x089C93F4u;
-const uint32_t kOverflowSize = [] { const char* e = ENV_HOT("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : 0xC0000u; }();
+const uint32_t kOverflowSize = [] { const char* e = ENV_HOT("PSPRECOMP_TEXHEAP_OVERFLOW"); return e ? static_cast<uint32_t>(std::strtoul(e, nullptr, 0)) & ~0xFFu : tt_heaps_big() ? 0x280000u : 0xC0000u; }();   // (762 of 768 KB used in a full FFA, 21 Dec)
 uint32_t g_ov_block = 0, g_ov_heap = 0;
 FuncPtr g_orig_heap_free = nullptr;
 bool in_overflow(uint32_t p) { return g_ov_heap && p >= g_ov_heap && p < g_ov_heap + kOverflowSize; }
@@ -974,6 +1009,12 @@ FuncPtr g_orig_fxbind = nullptr;
 void fxbind_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t hold = static_cast<uint32_t>(ctx->r[4]); const uint32_t h = static_cast<uint32_t>(MEM_W(rdram, hold + 32u)), old = static_cast<uint32_t>(MEM_W(rdram, hold + 40u));
     g_orig_fxbind(rdram, ctx);
+    // Always logged (21 Dec, open: a CPU Yuna without effects and hits): a pack that is not bound has neither. inst = one of 45 records of 0x68 B at 0x08BFDC74 (+0x64 used, 0 = none free
+    // or bad data), its first word the effect engine's bank (-1 = refused).
+    if (const uint32_t inst = static_cast<uint32_t>(MEM_W(rdram, hold + 40u)); h && (!inst || MEM_W(rdram, inst) == -1)) {
+        int used = 0; for (uint32_t i = 0; i < 45u; i++) used += rdram[psp_off(0x08BFDC74u + 0x68u * i + 100u)] == 1;
+        static int nf = 0; if (nf++ < 100) std::fprintf(stderr, "[FXPOOL] effect pack NOT bound: holder %08X handle %u loading c%d record %08X bank %08X (%d of 45 records used)\n", hold, h, dissidia_tagteam_loading_char(), inst, inst ? static_cast<uint32_t>(MEM_W(rdram, inst)) : 0u, used);
+    }
     if (sndreg_log()) { const int hi = 0; const HhOwner* o = h ? hh_owner(hi, h) : nullptr; static int n = 0;
         if (n++ < 400) std::fprintf(stderr, "[FXBIND] holder %08X pack handle %u (alloc c%d) instance %08X -> %08X%s\n", hold, h, o ? o->ch : -1, old, static_cast<uint32_t>(MEM_W(rdram, hold + 40u)), old ? " (BOUND AGAIN)" : ""); }
 }
@@ -1146,6 +1187,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
                  tag ? tag : "", pu >> 10, g_pool_size >> 10, free_b >> 10, largest >> 10, total >> 10, tu >> 10, g_ov_heap ? kOverflowSize >> 10 : 0u, sf >> 10, sl >> 10, st >> 10);
     { uint32_t be = 0, bu = 0; const uint32_t bh = battle_heap(); heap_used(bh, &be, &bu); if (be) std::fprintf(stderr, "[MEMSUM] %s: battle heap (FIELD::MEMORY 0x%08X) used %u of %u KB\n", tag ? tag : "", bh, bu >> 10, (be - bh) >> 10); }
     { uint32_t se = 0, su = 0; const uint32_t sh = g_smallobj_block ? g_smallobj_block : kSmallObjHeap; heap_used(sh, &se, &su); if (se > sh && se - sh < 0x100000u) std::fprintf(stderr, "[MEMSUM] %s: small object heap (0x%08X) used %u of %u B\n", tag ? tag : "", sh, su, se - sh); }
+    { uint32_t oe = 0, ou = 0; heap_used(g_od_block, &oe, &ou); if (oe > g_od_block) std::fprintf(stderr, "[MEMSUM] %s: character file heap (OBJDATA 0x%08X) used %u of %u B\n", tag ? tag : "", g_od_block, ou, oe - g_od_block); }
     {   // 21 Dec (Deck, 6-fighter FFA: "alloc FAILED" in 0x09944510 at t=464 s, then invisible moves): the persistent manager heaps load_character draws from
         std::string s; for (const uint32_t mh : {g_modelmgr_block ? g_modelmgr_block : kModelMgrHeap, g_smallmgr_block ? g_smallmgr_block : kSmallMgrHeap, 0x099BA640u}) { uint32_t me = 0, mu = 0; heap_used(mh, &me, &mu); if (me > mh && me - mh < 0x400000u) s += " " + std::to_string(mu) + "/" + std::to_string(me - mh); }
         if (!s.empty()) std::fprintf(stderr, "[MEMSUM] %s: manager heaps (MODEL_MANAGER, 16 KB, menu) used/size B:%s\n", tag ? tag : "", s.c_str());
@@ -1197,6 +1239,9 @@ void dissidia_models_install() {
     if ((g_orig_small_alloc = psp_dispatch_probe_lookup(0x088820D8u))) psp_dispatch_register(0x088820D8u, small_alloc_hook);
     if (ENV_HOT("PSPRECOMP_VHEAP_LOG")) { vtrace_install<0>(); vtrace_install<1>(); vtrace_install<2>(); vtrace_install<3>(); }
     if (texheap_log() && (g_orig_mbuild = psp_dispatch_probe_lookup(0x0886A6A4u))) psp_dispatch_register(0x0886A6A4u, mbuild_hook);
+    if ((g_orig_fxtab_objs = psp_dispatch_probe_lookup(0x0899350Cu)) && (g_orig_fxtab_arrays = psp_dispatch_probe_lookup(0x089424A4u))) {   // both or neither
+        psp_dispatch_register(0x0899350Cu, fxtab_objs_hook); psp_dispatch_register(0x089424A4u, fxtab_arrays_hook);
+    }
     psp_dispatch_register(0x0888204Cu, alloc_hook);
     psp_dispatch_register(0x0885C40Cu, heap_init_hook);
     psp_dispatch_register(0x0884417Cu, register_hook);

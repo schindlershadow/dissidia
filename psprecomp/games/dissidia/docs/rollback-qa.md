@@ -2048,3 +2048,39 @@ The name comes only from local wait figures, so there is no protocol change and 
 **Cause.** In camera.cpp `entr_frame`, the warp-in turn had weight 0.85 from its first update, a hard cut. The pose shot's 0.2 s cut-in started at weight 0, which is the game's camera. Every viewer saw this, not only spectators, but a spectator sees the most tag-ins.
 
 **Fix.** The warp-in turn eases in over 0.2 s (12 ticks). The pose shot eases in from the warp-in view: its eye and look-at slide from that view, and its weight rises from 0.85 to 1. `PSPRECOMP_ENTRCAM_WARPEASE_OLD=1` keeps the old cuts. Check: `sp_entrcam_ease` (no look-at step over 12 m between two camera updates during an entrance).
+
+### 21 Dec: no prediction for the rest of an FFA after a slot fighter is out (the Deck under 30 fps)
+
+**Symptom (user, full FFA on 03e1dc46).** With RT off the Deck fell under 30 fps, and the PERF logic time rose from 12.8 to 37 ms through the match.
+
+**Root cause.** A slot fighter who is out for good in an FFA (no tag-in left) stays in `bs+56/60` with HP 0 for the rest of the match. `dissidia_tagteam_rb_finish_near()` read that as "the match-ending finish is near", so every later frame ran in lock step with strict words: no prediction, one frame per round trip. This is the KO mark fault of 11 Dec again in another reason (`finish-near` instead of `ko-mark`).
+
+**Fix.** A dead slot fighter that is in `g_ffa_down` does not count, as long as the finish cannot come from it (`ffa_only_out_bodies()`). `PSPRECOMP_TTRB_FINISH_FFAOUT_OLD=1` = old. Check: `mp_rb_ffaout_predicts`. It needs `PSPRECOMP_TAGTEAM_KOLIST_HP1=2` (HP 0): a KOLIST knock-out leaves 1 HP, which does not show the fault. `mp_ffa_out_predicts` has the same gap, so it covers the KO mark only.
+
+The same log had 2074 `camera foe X -> X` lines: the camera foe code used the slot human, not the fighter this machine drives. That is a separate fault, not the cause of the frame rate. `PSPRECOMP_TAGTEAM_CAMFOE_LOCAL_OLD=1` = old; check `mp_extra_lock_ffa`.
+
+### 21 Dec: the screen "goes crazy" after a late tag-in becomes the local player
+
+**Symptom (user, RP6, 310 s).** White, black or crystal view with only the HUD left, from the moment Firion (a tag-in) became the RP6's fighter. Log: `[LOCALPL]`, then `[CAMNAN]`: SetEye got NaN.
+
+**Root cause.** An extra's camera slot was 4 + its index, and there are 8. Firion was extra number 7, so he asked for slot 11 and got none: his camera had no lock block, and the look-at became NaN.
+
+**Fix.** An extra whose own slot does not exist or is taken gets the first free one of 4-7. `PSPRECOMP_TAGTEAM_CAMSLOT_IDX_OLD=1` = old. Check: `mp_extra_late_camslot` (test aid `PSPRECOMP_TAGTEAM_TEST_CAMSLOT_SKIP`).
+
+The damage module arrays (`g_afd_*`) had 8 entries for up to 10 extras, so the 9th and 10th wrote past the end. They have 10 now.
+
+### 21 Dec: the OBJDATA heap ran full at the last tag-in
+
+**Found** in the same logs: at 305 s, in the load of Firion's files, five allocations in the OBJDATA heap FAILED on the Deck and the RP6 (772 KB, every tag-in's files stay in it). The texture overflow heap was at 722 to 762 of 768 KB.
+
+**Fix.** Both heaps are 2 MB bigger in the tag team's memory layout: about 65 KB and 80 KB per character, for 6 players with 5 fighters each. `PSPRECOMP_TAGTEAM_OBJDATA_OLD=1` = old sizes. Check: `sp_mgrheap_room`. All players need the same build, because the memory layout differs.
+
+### 21 Dec: effect models missing in a crowded match (Terra's Tornado, Yuna's effects)
+
+**Symptom (user, Deck).** Terra's Tornado hits but the wind is not drawn. Reproduced on the PC in a solo FFA when several tag-ins came in before her.
+
+**Root cause.** Effect meshes live in one table of 700 entries (`FUN_08971bec`, engine +0xA0), sized for the retail game's two fighters. `FUN_08943124` binds an effect pack and `FUN_08971d5c` puts its models in the table; when it is full the model's handle is -1, and the draw (`FUN_08955E94`) skips a -1 silently. Sprites, sounds and hits do not use the table, so they go on. Measured: full at 700/700 when Terra's pack was bound, 78 of its 128 models lost; 618/700 and none lost in the run that draws the wind.
+
+**Fix.** In the tag team all four effect tables (textures 200, animations 300, models 700, the fourth 100) are made 4 times as big: `fxtab_objs_hook` / `fxtab_arrays_hook` change the count the four creators pass, and every later loop reads the count stored in the table. The tables come out of the EFFECT SYSTEM MEMORY heap, so that one is made over a 0x20000 B bigger region-2 host block (`FXSYS_TAGTEAM`), which rollback saves. `PSPRECOMP_TAGTEAM_FXTABLE_OLD=1` = retail sizes. Check: `sp_fxtable_room`. All players need the same build.
+
+**How to see it.** `PSPRECOMP_FXREC_LOG=1`: `[FXREC] bank load <file>: tex .. anm .. mdl used/size (file n, lost n) 4th ..`. The same log names failed effect heap allocations (`heap ... ALLOC FAILED`), each element made (`elem`) and an instance's hidden / paused flags (`iflags`).

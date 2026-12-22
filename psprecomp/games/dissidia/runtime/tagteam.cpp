@@ -2660,7 +2660,14 @@ void start_extra(Extra& e) {
                           if (ok(t, 0x12D0) && t != e.actor) { call(SET_FOE, e.actor, t); wr(e.actor + 0x2FCu, t); wr(e.actor + 0x304u, t); } } }
                     // Its own camera: the camera manager steps every lock block in its slot table (8 entries; retail uses 0-3: the slot fighters, the
                     // assists), so the extra's lock block goes into slot 4 + index on every machine (its driver's view shows that slot, view-only).
-                    if (!ENV_HOT("PSPRECOMP_TTLOCK_NOCAMSLOT")) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK); const int cs = 4 + idx;
+                    if (!ENV_HOT("PSPRECOMP_TTLOCK_NOCAMSLOT")) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(e.actor + ACT_LOCKBLK);
+                        // 21 Dec (user, RP6: white / black screen after a late tag-in): 4 + index is past the table from the fifth extra on (the fallen keep their index), so the 8th got no
+                        // camera: his machine showed a lock block the manager never steps (SetEye NaN). Any free slot of 4-7 then (the fallen gave theirs back).
+                        // PSPRECOMP_TAGTEAM_CAMSLOT_IDX_OLD=1: 4 + index only. Test aid PSPRECOMP_TAGTEAM_TEST_CAMSLOT_SKIP=<n>: as if n more extras had come before.
+                        static const bool ci_old = ENV_HOT("PSPRECOMP_TAGTEAM_CAMSLOT_IDX_OLD") != nullptr; static const int ci_skip = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CAMSLOT_SKIP") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CAMSLOT_SKIP")) : 0;
+                        int cs = 4 + idx + ci_skip;
+                        if (!ci_old && mgr && (cs >= 8 || rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs)) != 0u)) for (cs = 4; cs < 8 && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs)) != 0u; cs++) {}
+                        if (cs >= 8) std::fprintf(stderr, "[TTLOCK] extra %d: no free camera slot for lock block %08X\n", idx, lb);
                         if (mgr && cs < 8 && ok(lb, 0x200) && rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs)) == 0u) { wr(mgr + 0x6D0u + 4u * static_cast<uint32_t>(cs), lb); e.camslot = cs; const uint8_t shown = g_ram[psp_off((lb + 0x125u))]; if (shown) gw_b(g_ram, psp_off((lb + 0x125u))) = 0;
                             // the camera players (+0x180 FUN_08B3F034, +0x1E0 FUN_0880FD34, up to +0x2C0) are set up for the slot blocks only at battle setup: copied from the side's slot block, pointers into it relocated (as the chase camera does)
                             const uint32_t lbS = rd(e.slot_actor + ACT_LOCKBLK); int copied = 0;
@@ -8121,6 +8128,7 @@ int cputag_peek(uint32_t a) {
     for (int sd = 0; sd < 2; sd++) { const PartyList pl = read_party(sd); for (int i = 0; i < pl.n; i++) if (pl.ids[i] > 0 && pl.ids[i] < 64) used[pl.ids[i]] = true; }
     for (int k : g_fill_keys) used[k & 63] = true;
     for (const auto& kv : g_cputag) if (kv.second > 0 && kv.second < 64) used[kv.second] = true;
+    if (const char* tc = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUTAG_CHAR"); tc && !used[std::atoi(tc) & 63]) { const int c = std::atoi(tc) & 63; g_cputag[fid] = c; std::fprintf(stderr, "[CPUTAG] test: CPU fighter %08X (fid %d) tag-in %s\n", a, fid, char_label(c, true).c_str()); return c; }   // test aid: the first CPU to ask gets this character
     if (tin == 0 && g_cputag_plan_gen == g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_CPUTAGPLAN_OLD")) {   // 7 Dec: the plan the VS page showed (the same pick on every machine)
         std::vector<NetPlayer> tq; const int hq = static_cast<int>(players_sorted(snap_or_live(tq)).size()); const auto pp = g_cputag_plan.find(std::max(0, ffa_seat_of(a) - hq));
         if (pp != g_cputag_plan.end() && pp->second > 0 && pp->second < 64 && !used[pp->second]) { g_cputag[fid] = pp->second; std::fprintf(stderr, "[CPUTAG] CPU fighter %08X (fid %d, char %d): tag-in %s (the VS page's plan)\n", a, fid, actor_char(a), char_label(pp->second, true).c_str()); return pp->second; }
@@ -12415,7 +12423,7 @@ FuncPtr g_orig_afd424 = nullptr;
 // the slot's opponent panel. A hit the attribution books on an extra (the enemy partner) moved the opponent's panel numbers (BRV down, BREAK shown on the
 // main enemy) while the real damage went to the partner. While such a hit is booked those two steps are skipped (PSPRECOMP_TAGTEAM_HUDNUMBERS=1: keep them).
 uint32_t g_brv_prev[2] = {}; int32_t g_brv_booked[2] = {};   // the slot fighters' real BRV at the last frame end, and the steals booked on their panels since
-std::pair<uint32_t, uint32_t> g_hstate_pairs[10] = {};   // debug HSTATE: (actor, damage handler) of the slots (0, 1) and the extras (2..)
+std::pair<uint32_t, uint32_t> g_hstate_pairs[12] = {};   // debug HSTATE: (actor, damage handler) of the slots (0, 1) and the extras (2..)
 bool g_hudlock_breaking = false;   // our own break report for an extra on the big panel (hudref_hook): not filtered
 bool g_hud_quiet = false; FuncPtr g_orig_hudch1 = nullptr, g_orig_hudch2 = nullptr, g_orig_hudacct = nullptr;
 void hudacct_hook(uint8_t* rdram, recomp_context* ctx) { if (g_hud_quiet) { ctx->r[2] = 0; return; } g_orig_hudacct(rdram, ctx); }
@@ -15167,8 +15175,8 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
 // so the rollback host state (ttser, mask 0x8000) restores them: a rollback across the frame that made them put the guest heap back (blocks free again) while these
 // still pointed at them, the re-simulation made no new copy, the game used freed blocks and libc's heap check spun ("something wrong"; xdev team3 11 Dec, the host
 // at the first rollback 574..577, the extras' modules made at 574).
-uint32_t g_afd_clone_of[8] = {}, g_afd_clone_src[8] = {};
-uint32_t g_afd_mod_of[8] = {}, g_afd_h_of[8] = {}, g_afd_mod_src[8] = {}, g_afd_h_sz[8] = {};
+uint32_t g_afd_clone_of[10] = {}, g_afd_clone_src[10] = {};
+uint32_t g_afd_mod_of[10] = {}, g_afd_h_of[10] = {}, g_afd_mod_src[10] = {}, g_afd_h_sz[10] = {};   // by extra index (g_extra[10]); 8 entries let the 9th and 10th extra write past them
 void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t m = static_cast<uint32_t>(ctx->r[4]);
@@ -15231,11 +15239,11 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_nextra || !ok(m, 0x100)) return;
     const uint32_t slot = rd(m);
     static const int mode = ENV_HOT("PSPRECOMP_TAGTEAM_AFDMODE") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_AFDMODE")) : 8;   // 0 off, 1 module clone, 2 second assist call, 3-7 experiments, 8 own damage module for each extra
-    uint32_t (&clone_of)[8] = g_afd_clone_of; uint32_t (&clone_src)[8] = g_afd_clone_src;
+    uint32_t (&clone_of)[10] = g_afd_clone_of; uint32_t (&clone_src)[10] = g_afd_clone_src;
     // 9 Dec (tt-state-reset): the extras' own damage module / handler copies (mode 8) are per battle. mod_src[i] == m (the slot's module, usually at the same address every battle)
     // kept the last battle's blocks (freed by the teardown) in use, no copy made in the next battle of an app run. PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1: old.
-    static uint32_t afd_gen = ~0u; uint32_t (&afd_mod_of)[8] = g_afd_mod_of; uint32_t (&afd_h_of)[8] = g_afd_h_of; uint32_t (&afd_mod_src)[8] = g_afd_mod_src; uint32_t (&afd_h_sz)[8] = g_afd_h_sz;
-    if (afd_gen != g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { afd_gen = g_battle_gen; for (int q = 0; q < 8; q++) afd_mod_of[q] = afd_h_of[q] = afd_mod_src[q] = afd_h_sz[q] = clone_of[q] = clone_src[q] = 0; }
+    static uint32_t afd_gen = ~0u; uint32_t (&afd_mod_of)[10] = g_afd_mod_of; uint32_t (&afd_h_of)[10] = g_afd_h_of; uint32_t (&afd_mod_src)[10] = g_afd_mod_src; uint32_t (&afd_h_sz)[10] = g_afd_h_sz;
+    if (afd_gen != g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { afd_gen = g_battle_gen; for (int q = 0; q < 10; q++) afd_mod_of[q] = afd_h_of[q] = afd_mod_src[q] = afd_h_sz[q] = clone_of[q] = clone_src[q] = 0; }
     if (mode == 0) return;
     for (int i = 0; i < g_nextra; i++) {
         Extra& e = g_extra[i];
@@ -15279,7 +15287,7 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
             continue;
         }
         if (mode == 8) {   // the extra gets its own copy of the slot's damage handler (owner = the extra) in a copy of the module: the retail damage step then runs for it
-            uint32_t (&mod_of)[8] = afd_mod_of; uint32_t (&h_of)[8] = afd_h_of; uint32_t (&mod_src)[8] = afd_mod_src; uint32_t (&h_sz)[8] = afd_h_sz;
+            uint32_t (&mod_of)[10] = afd_mod_of; uint32_t (&h_of)[10] = afd_h_of; uint32_t (&mod_src)[10] = afd_mod_src; uint32_t (&h_sz)[10] = afd_h_sz;
             g_hstate_pairs[2 + i] = {e.actor, h_of[i]};
             if (!mod_of[i] || mod_src[i] != m) {
                 uint32_t dh = 0;   // the damage handler: vtable 08AE7B50, owner (+16) = the slot fighter
@@ -15360,7 +15368,7 @@ void afd424_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (mode >= 3) {   // modes: 3 kind 0 + pointer shown, 4 every frame, 5 kind 1 no pointer, 6 kind 1 + pointer every frame, 7 kind 1 no pointer every frame (flag-gated otherwise). The extra visits the loop as a second assist: only when its flag word says "hit" (the loop reads actor+0x380 & 0x200), with the slot's assist pointer showing it during the call only
             const uint32_t fl = rd(e.actor + 0x380u);
-            static uint32_t lastfl[8] = {};
+            static uint32_t lastfl[10] = {};
             if (g_log && ((fl ^ lastfl[i]) & 0x600u)) std::fprintf(stderr, "[AFD] t=%.2fs extra %08X flags %08X -> %08X\n", dissidia_battle_age() / 60.0f, e.actor, lastfl[i], fl);
             lastfl[i] = fl;
             if (mode == 4 || mode == 6 || (fl & 0x200u)) {
@@ -18390,7 +18398,8 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_nextra && g_bs && !tt_getenv_("PSPRECOMP_TAGTEAM_NOCAMFOE") && g_chase_cam.empty() && !(g_chase_ctl_now && rd(g_chase_ctl_now) != 0)) {   // (not during a chase: it clears the word and frames the pair itself)  the camera manager keeps the human's foe at mgr+0x8B4: follow the locked enemy
         g_ram = rdram; g_ctx = ctx;
-        const uint32_t mgr = dissidia_camera_manager(), hum = srd(g_bs + 56u + 4u * rd(g_bs + 84u));
+        static const bool cf_old = ENV_HOT("PSPRECOMP_TAGTEAM_CAMFOE_LOCAL_OLD") != nullptr;   // 21 Dec (user's Deck, driving an extra): the slot human's foe was written here every frame, and that was the Deck's own fighter. The camera's foe is the foe of the fighter this machine drives. _OLD=1: the slot human's
+        const uint32_t mgr = dissidia_camera_manager(), hum = cf_old ? srd(g_bs + 56u + 4u * rd(g_bs + 84u)) : cam_local_human();
         static bool armed = false;
         if (mgr && !armed) if (const char* w = tt_getenv_("PSPRECOMP_TAGTEAM_WATCH_CAM")) { armed = true; psp_mem_watch_set(mgr + static_cast<uint32_t>(std::strtoul(w, nullptr, 16))); std::fprintf(stderr, "[TAGTEAM] watching camera mgr %08X + %s\n", mgr, w); }
         if (mgr && ok(hum, 0x12D0)) {
@@ -19316,9 +19325,19 @@ static bool slot_hp0_in(bool ph4) {
     return false;
 }
 bool dissidia_tagteam_slot_hp0() { return slot_hp0_in(true); }   // (also the MISPREDICT_KO test aid's window: both phases, without the opt-out)
+// (21 Dec, user's Deck: logic 12.8 -> 37 ms through a match) A free-for-all slot fighter who is out for good stays in his slot at HP 0 until the match is decided, so from the
+// first one on every copy waited for every word (905 predicted frames at 95 s, 905 at the end). Once his body has left the stage he starts no finish (ffa_held_ko_only). Any
+// other fighter at HP 0 still on the stage, an extra too (his fall can decide the match), keeps the lock step. PSPRECOMP_TTRB_FINISH_FFAOUT_OLD=1: every HP 0 slot holds (old).
+static bool ffa_only_out_bodies() {
+    static const bool old = ENV_HOT("PSPRECOMP_TTRB_FINISH_FFAOUT_OLD") != nullptr;
+    if (old || !ffa_now() || g_decided || g_ffa_down.empty()) return false;
+    for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (ok(a, 0x12D0) && hp_eff(a) <= 0 && (!off_stage(a) || std::find(g_ffa_down.begin(), g_ffa_down.end(), a) == g_ffa_down.end())) return false; }
+    for (int i = 0; i < g_nextra; i++) { const uint32_t a = g_extra[i].actor; if (g_extra[i].started && ok(a, 0x12D0) && hp_eff(a) <= 0 && !off_stage(a)) return false; }
+    return true;
+}
 bool dissidia_tagteam_rb_finish_near() {
     static const bool old = ENV_HOT("PSPRECOMP_TTRB_FINISH_OLD") != nullptr, ph4_old = ENV_HOT("PSPRECOMP_TTRB_FINISH_PH4_OLD") != nullptr;
-    return !old && slot_hp0_in(!ph4_old);
+    return !old && slot_hp0_in(!ph4_old) && !ffa_only_out_bodies();
 }
 // (11 Dec, ffa_rb_100 after the KO-mark fix: split at frame 1343, fighter0 +0x10D8 0 vs 2.0f) A called-in fighter's intro line is host-side work on the sound
 // objects (intro_load / intro_play / intro_free at timers kept in the rollback host state): a re-simulation that crossed the frame replayed it on an intro object that

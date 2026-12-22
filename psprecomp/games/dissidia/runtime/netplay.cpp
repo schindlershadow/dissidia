@@ -907,13 +907,46 @@ void iupd(uint8_t* rdram, recomp_context* ctx) {
     if (it != g_iu.end() && g_live.count(in) && (f > it->second.first + 1 || z != it->second.second))
         std::fprintf(stderr, "[FXREC] f%u%s iupd %08X: last f%u%s, dt %g (t %g)\n", f, dissidia_rb_resim_active() ? " RESIM" : "", in, it->second.first, it->second.second ? " dt0" : "", ctx->f[12], [&] { float t; std::memcpy(&t, g_ram + psp_off(in + 0x15C), 4); return t; }());
     g_iu[in] = {f, z};
+    static std::map<uint32_t, std::pair<uint32_t, uint32_t>> fl; const std::pair<uint32_t, uint32_t> now{r32(in + 8), r32(in + 12)};   // (+10 hidden bits, +12 paused, +14 not visible)
+    if (g_live.count(in)) { auto [k, fresh] = fl.try_emplace(in, now); if (fresh || k->second != now) { k->second = now; std::fprintf(stderr, "[FXREC] f%u%s iflags %08X +8 %08X +C %08X\n", f, dissidia_rb_resim_active() ? " RESIM" : "", in, now.first, now.second); } }
     g_iupd(rdram, ctx);
 }
 FuncPtr g_reg = nullptr, g_unreg = nullptr;   // FUN_08941888 / FUN_089418F8: an effect file relocated (offsets to pointers, +12 bit 0x10000) / back to offsets
 void reg(uint8_t* rdram, recomp_context* ctx) { std::fprintf(stderr, "[FXREC] f%u%s bank reg a0 %08X a1 %08X a2 %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[4], (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], (uint32_t)ctx->r[31]); g_reg(rdram, ctx); }
 void unreg(uint8_t* rdram, recomp_context* ctx) { std::fprintf(stderr, "[FXREC] f%u%s bank unreg a0 %08X a1 %08X a2 %08X ra %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", (uint32_t)ctx->r[4], (uint32_t)ctx->r[5], (uint32_t)ctx->r[6], (uint32_t)ctx->r[31]); g_unreg(rdram, ctx); }
+FuncPtr g_halloc = nullptr;   // FUN_08971134(heap, size, ...): the effect engine's heap (+16 bytes used, +28 block table, +36 its entries); 0 = an effect or one of its elements is dropped without a word
+void halloc(uint8_t* rdram, recomp_context* ctx) {
+    static std::map<uint32_t, uint32_t> peak;
+    const uint32_t h = static_cast<uint32_t>(ctx->r[4]), size = static_cast<uint32_t>(ctx->r[5]), ra = static_cast<uint32_t>(ctx->r[31]); g_halloc(rdram, ctx);
+    const uint32_t used = r32(h + 16), res = static_cast<uint32_t>(ctx->r[2]); uint32_t& pk = peak[h]; const bool grew = used > pk + 16384u; if (grew) pk = used;
+    if (res && !grew) return;
+    uint32_t n = 0; const uint32_t tab = r32(h + 28), cap = r32(h + 36);
+    if (tab >= 0x08800000u && cap < 65536u) for (uint32_t i = 0; i < cap; i++) n += r32(tab + i * 4) != 0;
+    std::fprintf(stderr, "[FXREC] f%u%s heap %08X %s: size %u ra %08X, used %u B (range %08X..%08X), blocks %u of %u\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", h, res ? "peak" : "ALLOC FAILED", size, ra, used, r32(h + 12), r32(h + 8), n, cap);
+}
+FuncPtr g_elem = nullptr;   // FUN_0894CF98(engine, instance, parent element, node): one element of an effect is created (0 = none)
+void elem(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t in = static_cast<uint32_t>(ctx->r[5]), par = static_cast<uint32_t>(ctx->r[6]), node = static_cast<uint32_t>(ctx->r[7]); g_elem(rdram, ctx);
+    std::fprintf(stderr, "[FXREC] f%u%s elem inst %08X node %u parent %08X -> %08X\n", dissidia_ttrb_frame(), dissidia_rb_resim_active() ? " RESIM" : "", in, node, par, static_cast<uint32_t>(ctx->r[2]));
+}
+FuncPtr g_bank = nullptr;   // FUN_08943124(engine, FEP file): an effect file's resources enter the engine's four fixed tables; a full table gives the resource -1 = never drawn
+void bank(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t e = static_cast<uint32_t>(ctx->r[4]), fep = static_cast<uint32_t>(ctx->r[5]); g_bank(rdram, ctx);
+    static const struct { const char* n; uint32_t tab, cnt, refs; } T[4] = {{"tex", 0xA4, 0x20, 0x30}, {"anm", 0x9C, 0x24, 0x38}, {"mdl", 0xA0, 0x22, 0x34}, {"4th", 0xA8, 0x26, 0x3C}};
+    char l[200]; int k = 0; l[0] = 0;
+    if (static_cast<uint32_t>(ctx->r[2])) for (const auto& t : T) {
+        const uint32_t m = r32(e + t.tab), cap = r32(m + 20), ent = r32(m), cntw = r32(fep + (t.cnt & ~3u)), n = (t.cnt & 2) ? cntw >> 16 : cntw & 0xFFFFu, refs = r32(fep + t.refs); uint32_t used = 0, lost = 0;
+        for (uint32_t i = 0; i < cap && i < 8192; i++) used += r32(r32(ent + i * 4)) != 0;
+        for (uint32_t i = 0; i < n; i++) lost += r32(r32(refs + i * 4) + 16) == 0xFFFFFFFFu;
+        k += std::snprintf(l + k, sizeof l - k, " %s %u/%u (file %u, lost %u)", t.n, used, cap, n, lost);
+    }
+    std::fprintf(stderr, "[FXREC] bank load %08X -> %08X:%s\n", fep, static_cast<uint32_t>(ctx->r[2]), l);
+}
 void install() {
     if (!ENV_HOT("PSPRECOMP_FXREC_LOG")) return;
+    if ((g_bank = psp_dispatch_probe_lookup(0x08943124u))) psp_dispatch_register(0x08943124u, bank);
+    if ((g_elem = psp_dispatch_probe_lookup(0x0894CF98u))) psp_dispatch_register(0x0894CF98u, elem);
+    if ((g_halloc = psp_dispatch_probe_lookup(0x08971134u))) psp_dispatch_register(0x08971134u, halloc);
     if ((g_tind = dissidia_ovl_battle_lookup(0x08ACF6B4u))) psp_dispatch_register(0x08ACF6B4u, tind); else std::fprintf(stderr, "[FXREC] 08ACF6B4 not found\n");
     if ((g_rel = psp_dispatch_probe_lookup(0x0894351Cu))) psp_dispatch_register(0x0894351Cu, rel);
     if ((g_unrel = psp_dispatch_probe_lookup(0x08943C98u))) psp_dispatch_register(0x08943C98u, unrel);
