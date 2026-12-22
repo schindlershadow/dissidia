@@ -406,7 +406,20 @@ static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageU
     ii.tiling = VK_IMAGE_TILING_OPTIMAL; ii.usage = usage; ii.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED;
     VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
     Img n;
-    if (vmaCreateImage(g().vma, &ii, &ai, &n.image, &n.alloc, nullptr) != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed\n", w, h, (int)fmt); return false; }
+    // AMD's Windows driver prefers a memory block of its own for every image that can be a render target (all of ours can),
+    // and VMA follows it: 4047 blocks in a match, at the driver's limit of 4096, and new textures failed (white). Small
+    // images share blocks; the big ones (screen-size targets) keep what the driver prefers.
+    static const bool own_old = std::getenv("PSPRECOMP_VK_OWNBLOCK_OLD") != nullptr;
+    static const bool test_own = std::getenv("PSPRECOMP_VK_TEST_OWNBLOCK") != nullptr;   // test aid: as if this driver preferred it too
+    VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
+    if (r == VK_SUCCESS) {
+        VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
+        if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
+        else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
+        if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
+        if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+    }
+    if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = n.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     const bool ds = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
