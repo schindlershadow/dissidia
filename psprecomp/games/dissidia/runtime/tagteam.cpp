@@ -231,6 +231,9 @@ void dissidia_comm_finish_started();   // comm_battle.cpp
 int lobby_rows_now(int dflt);   // below
 int lobby_cpu_rows_live(int humans, bool* ok);   // below
 extern uint32_t g_mem_watch_tag;   // runtime psp_dispatch.cpp: the frame being simulated (tagteam_net.cpp sets it; bit 31 = re-simulated)
+bool dissidia_tagteam_sps_on();   // tagteam_menu.cpp: the offline players screen flow is running
+int dissidia_tagteam_lobby_preset();
+bool dissidia_tagteam_sp_mode();
 namespace {
 bool hudlock_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
@@ -360,6 +363,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
 void dissidia_loadout_guard_begin(uint8_t* ram); void dissidia_loadout_guard_wear(uint8_t* ram, uint16_t id, uint16_t repl); void dissidia_loadout_guard_test(uint8_t* ram);   // saveguard.cpp
+bool dissidia_tagteam_lobby_sp();   // below: the single player lobby
 bool dissidia_tagteam_ownteams_on();   // below
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out, bool log = true);   // below
 int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
@@ -395,6 +399,11 @@ std::string g_shared_teamsw;   // the host's team layout of a Free-for-all of mo
 std::string lobby_teams_wide();   // below (the host's wide layout, PSPRECOMP_TAGTEAM_LOBBY_TEAMS with more than four numbers)
 uint8_t g_shared_teams = 0;   // the host's online Free-for-all team layout (tagteam_teams.h, 0 = every seat his own team); roster version 2 + tail 'M'
 uint8_t g_shared_tagrule = 0; bool g_shared_tagrule_set = false;   // the host's tag-in rules (the lobby's TAG rows) for the battle; roster tail 'G' rule. Before, members read the beacon at the battle's start and got 0 ("menu + KO") while the host had KO only: a desync.
+// The fighters of an offline team battle, from the players screen ([0] = your team; bit i of cpu: its fighter i is a CPU partner). They go into the battle's
+// team records, which retail and the tag code read (read_party), and the CPU partners into the setup screen's row flags (g_sp).
+struct SpPlan { int n[2] = {}; uint8_t ch[2][5] = {}, job[2][5] = {}, cpu = 0; int str = 0; } g_sp_plan;
+bool sp_plan_on();   // below
+void sp_plan_apply();
 uint8_t g_shared_fill = 0;   // the battle lobby's CPU fill, from the host with the roster: 0 = off, else the CPUs' strength (1-9)
 }  // namespace
 void sp_mode_refresh();   // below (battle lobby): single player, the lobby's mode into g_three / g_ffa / g_lob_duel, a Debug / env override wins
@@ -419,6 +428,19 @@ void sp_rows_seen(const uint8_t* rows, int n) {
         g_sp.cpu_mask &= static_cast<uint8_t>(~(1u << i)); g_sp.cfg[i][0] = 5; g_sp.cfg[i][1] = 0; g_sp.cfg[i][2] = 0; g_sp.chars[i] = c;
     }
     g_sp.cpu_mask &= 0x1Eu;   // row 0 is always the player's own
+}
+void sp_plan_apply() {   // before the battle's setup, and whenever the records are read before it (the VS page)
+    if (!sp_plan_on()) return;
+    bool put = false;
+    for (int s = 0; s < 2; s++) {
+        const uint32_t ids = 0x09AFDFD5u + 0x38u * static_cast<uint32_t>(s); uint8_t want[10]; std::memset(want, 0xFF, 10); std::memcpy(want, g_sp_plan.ch[s], static_cast<size_t>(g_sp_plan.n[s])); std::memcpy(want + 5, g_sp_plan.job[s], static_cast<size_t>(g_sp_plan.n[s]));
+        if (g_ram[psp_off((ids - 6u))] == g_sp_plan.n[s] && std::memcmp(g_ram + psp_off(ids), want, 10) == 0) continue;
+        gw_memcpy(g_ram, g_ram + psp_off(ids), want, 10); gw_b(g_ram, psp_off((ids - 6u))) = static_cast<uint8_t>(g_sp_plan.n[s]); put = true;
+    }
+    for (int i = 0; i < 5; i++) { g_sp.chars[i] = i < g_sp_plan.n[0] ? g_sp_plan.ch[0][i] : 0; g_sp.cfg[i][0] = static_cast<uint8_t>(g_sp_plan.str); g_sp.cfg[i][1] = g_sp.cfg[i][2] = 0; }
+    g_sp.cpu_mask = g_sp_plan.cpu & 0x1Eu;
+    if (put) std::fprintf(stderr, "[SPPLAN] team records: yours %d %d %d %d %d (CPU mask %02X) / theirs %d %d %d %d %d, strength %d\n", g_sp.chars[0], g_sp.chars[1], g_sp.chars[2], g_sp.chars[3], g_sp.chars[4], g_sp.cpu_mask,
+                          g_sp_plan.ch[1][0], g_sp_plan.ch[1][1], g_sp_plan.ch[1][2], g_sp_plan.ch[1][3], g_sp_plan.ch[1][4], g_sp_plan.str);
 }
 // The row of a character that is a CPU partner (-1 = not one).
 int sp_cpu_row(int c) { for (int i = 1; i < 5; i++) if (c > 0 && g_sp.chars[i] == c && ((g_sp.cpu_mask >> i) & 1)) return i; return -1; }
@@ -606,7 +628,7 @@ void mp_sync_mode() {
     uint8_t d[kTagNetLenLv];
     uint8_t d0[16][kAdhocGameDataMax]; int lens[16] = {};
     const int n = psp_adhoc_group_game_data(d0, lens, 16);
-    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); }   // out of the group: nothing carries over to the next room
+    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; if (!dissidia_tagteam_sps_on()) { g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); g_me.team = 0xFF; dissidia_tagteam_cpuedit() = CpuEdits{}; } }   // out of the group: nothing carries over to the next room
     static uint8_t last_key[76] = {}; static uint8_t serial = 0;
     uint8_t key[76] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
     std::memcpy(key + 4, g_me.regs, 5); key[9] = g_me.cpu_mask; key[10] = g_me.own_mask;
@@ -2302,6 +2324,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     g_owned.clear(); g_own_ctx = 0;
     leftover_unload_fwd();
     g_ram = rdram; test_adj_patch_fwd();
+    sp_plan_apply();
     // The offline Free-for-all's chosen jobs go into the team records before this setup: retail makes the two slot
     // fighters (P1 and P2's mains) here and initialises them from the records.
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on() && !ENV_HOT("PSPRECOMP_TAGTEAM_JOBSLOT_OLD")) {
@@ -3078,6 +3101,7 @@ PartyList read_party(int side) {
     // parties, so the menu's own copy (what the VS page reads) is the current one.
     static const bool vs_old = ENV_HOT("PSPRECOMP_TAGTEAM_VSRECORDS_OLD") != nullptr;
     const bool pre_battle = g_vs_early || (!vs_old && rd(g_bs + 72) == 0);
+    if (pre_battle) sp_plan_apply();
     if (pre_battle && !vs_old) {
         const uint32_t mids = 0x09AFDFD5u + PARTY_STRIDE * static_cast<uint32_t>(side);
         const int mn = g_ram[psp_off((mids - 6u))];
@@ -3893,7 +3917,8 @@ int cpu_job_battle(int ch) {
 // The menu's line-up: the host's seed (its own or its beacon), the humans' picks of the players screen.
 void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12], int crows) {
     std::memset(main_out, 0, 12); std::memset(tag_out, 0, 12); if (ext_out) std::memset(ext_out, 0, 36); if (cpuplan_old()) return;
-    std::vector<NetPlayer> v = group_players(); const NetPlayer* host = cpu_plan_host(v);
+    std::vector<NetPlayer> v = group_players(); NetPlayer me{}; me.local = true; const NetPlayer* host = cpu_plan_host(v);
+    if (!host && dissidia_tagteam_lobby_sp()) host = &me;   // offline: this copy draws the CPUs, as a room's host does
     if (!host) return;
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
     else if (hp.cpu_seed) { std::memcpy(g_plan_seen.mac, hp.mac, 6); std::memcpy(g_plan_seen.job, hp.cpu_job, 4); g_plan_seen.seed = hp.cpu_seed; g_plan_seen.ok = true; }
@@ -3904,7 +3929,7 @@ void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t 
 // the players screen's job byte of CPU row k (cj: the jobs the screen uses for rows 1-4), the battle's rule (cpu_row_job_from), the host's seed as the screen sees it
 uint8_t cpu_row_job_menu_impl(int k, const uint8_t cj[4]) {
     if (k < 4) return cj[k & 3];
-    std::vector<NetPlayer> v = group_players(); const NetPlayer* host = cpu_plan_host(v); if (!host) return cj[k & 3];
+    std::vector<NetPlayer> v = group_players(); NetPlayer me{}; me.local = true; const NetPlayer* host = cpu_plan_host(v); if (!host && dissidia_tagteam_lobby_sp()) host = &me; if (!host) return cj[k & 3];
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
     return cpu_row_job_from(k, cj, cpu_plan_seed(hp), dissidia_tagteam_cpuedit_all());
 }
@@ -4006,6 +4031,9 @@ bool exb_running();   // below
 // target's is brighter and shows its bravery. View only. 0 = off, 1 = HP bars, 2 = mini panels, 3 = the PPSSPP plugin's
 // HUD (also PSPRECOMP_TAGTEAM_OVERHEAD=1/2/3). With any of them the side panels are not drawn.
 int g_overhead = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_OVERHEAD"); return e ? std::atoi(e) : 0; }();
+// The player picked a style (or off) in Settings: the 3v3 / FFA default leaves it alone.
+bool g_overhead_chosen = false;
+void overhead_choose(int style) { g_overhead = style; g_overhead_chosen = !ENV_HOT("PSPRECOMP_TAGTEAM_OHCHOICE_OLD"); }
 // Separate from the overhead style: g_oh_assist = the bottom ally / other-enemy panels + moved gauges and orbs (the
 // assist bar change), g_hide_ui = hide our side panels. Both default off; the env override and the 3v3 / FFA switches
 // turn them on with the style.
@@ -4013,7 +4041,7 @@ bool g_oh_assist = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST"); 
 bool g_hide_ui = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_HIDE_UI"); if (a) return std::atoi(a) != 0; const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_OVERHEAD"); return e && std::atoi(e) != 0; }();
 // The 3v3 / FFA default turns on the overhead HP bars only; the assist bar change stays the player's own choice
 // (Settings > Debug > Overhead: Assist Bar).
-void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
+void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0 && !g_overhead_chosen) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
     if (g_overhead && g_bs && !exb_running() && intro_done()) {
@@ -9821,7 +9849,7 @@ void group_decided(int loser_team) {
     g_win_team = 1 - loser_team;
     if (g_forfeit_gen == g_battle_gen && !ffa_now() && g_bs) { const uint32_t hs = side_of(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u))); g_forfeit_win_side = static_cast<int>(g_win_team == 0 ? hs : 1u - hs) & 1; g_forfeit_win_gen = g_battle_gen; }   // (kept past the teardown for the spectator RESULT)
     tagteam_hud_clear();   // the falls' notices of the fight: the result screens come now (the job power bars of the deciding fall are made after this)
-    const int rec = loser_team == 0 ? g_human_rec : 1 - g_human_rec;
+    int rec = loser_team == 0 ? g_human_rec : 1 - g_human_rec;
     const uint32_t ids = group_ids(rec); const int cnt = g_ram[psp_off((ids - 6u))];
     if (cnt < 2 || cnt > 8) return;   // not a group battle (1 v 1 setups have one member)
     { const uint32_t t = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(rec); const int lost = g_ram[psp_off(t)], cur = g_ram[psp_off((t + 1u))];
@@ -19294,7 +19322,7 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
     g_snap = v; g_roster_ok = true; g_shared_flags = d[3]; g_shared_fill = static_cast<uint8_t>(d[2] >> 4); g_shared_valid = true;
     // A free-for-all / Teams / 3 v 3 battle turns the overhead HP bars on by default. Members get their rules from this
     // roster, not the lobby step, so the same default is applied here from the host's rules. View only.
-    if ((d[3] & (4 | 8)) && g_overhead == 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_OHMEMBER_OLD")) { g_overhead = 1; std::fprintf(stderr, "[OVERHEAD] host's rules (%s): overhead HP bars on, as on the host\n", (d[3] & 4) ? "free-for-all" : "3 vs 3"); }
+    if ((d[3] & (4 | 8)) && g_overhead == 0 && !g_overhead_chosen && !ENV_HOT("PSPRECOMP_TAGTEAM_OHMEMBER_OLD")) { g_overhead = 1; std::fprintf(stderr, "[OVERHEAD] host's rules (%s): overhead HP bars on, as on the host\n", (d[3] & 4) ? "free-for-all" : "3 vs 3"); }
     g_shared_teams = (n >= 5 + kRosterRec * cnt + 7 && d[5 + kRosterRec * cnt + 5] == 'M') ? d[5 + kRosterRec * cnt + 6] : 0;
     if (g_shared_teams) std::fprintf(stderr, "[TEAMS] host's team layout: %s\n", teams_text(g_shared_teams, 4).c_str());
     g_shared_teamsw.clear();
@@ -20224,12 +20252,13 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_clear_surv; }, +[](bool on) { g_clear_surv = on; }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nOn: an HP attack that knocks out a fighter whose team goes on plays retail's finishing-blow presentation (slow motion and finish camera) in full, then the fight continues with the next fighter. Off: the fight continues at once.",
                                    +[]() { return g_kocam; }, +[](bool on) { g_kocam = on; }, false, false, "Tag Team"});
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_OVERHEAD_CHOICE")) overhead_choose(std::atoi(e));   // test aid: the player's choice in Settings
     psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the enemies' heads\nOn: a thin HP bar over each enemy; the one you are locked on to is brighter and shows its Bravery. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 1; }, +[](bool on) { g_overhead = on ? 1 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 1; }, +[](bool on) { overhead_choose(on ? 1 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead Mini Panels", "Tag team: mini status panels over the enemies' heads\nOn: a small panel (name, Bravery, HP bar and number) over each enemy, see-through; the one you are locked on to is stronger. Replaces the other overhead styles. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 2; }, +[](bool on) { g_overhead = on ? 2 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 2; }, +[](bool on) { overhead_choose(on ? 2 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead PPSSPP HUD", "Tag team: the HUD of the PPSSPP plugin\nOn: half-size panels (face, Bravery, HP) over the enemies' heads, the one you are locked on to stronger(the bottom panels and our side panels are separate options below). Replaces the other overhead styles. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 3; }, +[](bool on) { g_overhead = on ? 3 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 3; }, +[](bool on) { overhead_choose(on ? 3 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead: Assist Bar", "Tag team: the assist bar change (for the overhead HUDs)\nOn: the ally and the other enemy get small panels at the bottom of the screen under the HP bars, the assist gauges move beside the Bravery numbers and the summon orbs above the portrait badges (the PPSSPP plugin's layout). Off: the game's own bottom bar. Works with or without an overhead style. This session only.",
                                    +[]() { return g_oh_assist; }, +[](bool on) { g_oh_assist = on; }, false, false, "Tag Team"});
     if (psp_settings_saved_value("tagteam_lockind") == "0") g_lockind_on = false;
@@ -20292,7 +20321,8 @@ void ffa_test_cfg() {   // test aid PSPRECOMP_TAGTEAM_TEST_FFACFG="<main>,<tag>;
     int i = 0; for (const char* q = e; *q && i < 3; i++) { int m = 0, t = 0, n = 0; if (std::sscanf(q, "%d,%d%n", &m, &t, &n) < 2) break; g_ffa_cfg[i].main = static_cast<uint8_t>(m); g_ffa_cfg[i].tag = static_cast<uint8_t>(t); q += n; if (*q == ';') q++; }
 }
 bool sp_ffa_custom() { if (g_dbg_ffa && ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FFACUSTOM")) { ffa_test_cfg(); return true; }   /* test aid: the lobby's custom FFA (P3 / P4 slots, tag-ins) without the menus */
-    return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
+    return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !dissidia_tagteam_lobby_preset() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
+namespace { bool sp_plan_on() { return g_ram && g_sp_plan.n[0] > 0 && g_sp_plan.n[1] > 0 && lobby_sp() && dissidia_tagteam_lobby_preset(); } }
 void dissidia_tagteam_ffa_get(int i, uint8_t out[4]) { if (i < 0 || i > 2) return; out[0] = g_ffa_cfg[i].on; out[1] = g_ffa_cfg[i].main; out[2] = g_ffa_cfg[i].tag; out[3] = g_ffa_cfg[i].str; }
 void dissidia_tagteam_ffa_set(int i, const uint8_t in[4]) {
     if (i < 0 || i > 2) return;
@@ -20562,6 +20592,16 @@ void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count) {
     for (int i = 0; i < kMaxPlayers; i++) g_ffa_teams_cfg[i] = i < count ? team[i] : static_cast<uint8_t>(i);
     g_ffa_teams_set = true;
 }
+void dissidia_tagteam_sp_plan_set(const int* n, const uint8_t ch[2][5], const uint8_t job[2][5], uint8_t cpu_mask, int strength) {
+    for (int s = 0; s < 2; s++) { g_sp_plan.n[s] = std::clamp(n[s], 0, 5); std::memcpy(g_sp_plan.ch[s], ch[s], 5); std::memcpy(g_sp_plan.job[s], job[s], 5); }
+    g_sp_plan.cpu = cpu_mask; g_sp_plan.str = std::clamp(strength, 1, 9);
+    bool used[64] = {}; for (int s = 0; s < 2; s++) for (int i = 0; i < g_sp_plan.n[s]; i++) used[g_sp_plan.ch[s][i] & 63] = true;
+    for (int s = 0; s < 2; s++) for (int i = 0; i < g_sp_plan.n[s]; i++) if (!g_sp_plan.ch[s][i]) {   // 0 = Random: a fighter nobody has yet
+        std::vector<int> cand; for (int c = 1; c < 64; c++) if (!used[c] && playable_char(c) && info_for_char(c)) cand.push_back(c);
+        if (cand.empty()) for (int c = 1; c <= 22; c++) if (!used[c]) cand.push_back(c);   // (the character table is not loaded: the retail fighters)
+        const int c = cand[static_cast<size_t>(game_rand_impl() & 0x7FFF) % cand.size()]; used[c] = true; g_sp_plan.ch[s][i] = static_cast<uint8_t>(c); }
+}
+int dissidia_tagteam_sp_plan_party(uint8_t mine[5], int* foe) { if (!sp_plan_on()) return 0; std::memcpy(mine, g_sp_plan.ch[0], 5); *foe = g_sp_plan.ch[1][0]; return g_sp_plan.n[0]; }
 void dissidia_tagteam_ffa_p1_set(const uint8_t in[2]) {
     g_ffa_p1[0] = in[0] <= 33 ? in[0] : 0; g_ffa_p1[1] = (in[1] <= 33 || in[1] == 255) ? in[1] : 0; if (g_ffa_p1[0] && g_ffa_p1[1] == g_ffa_p1[0] && !ENV_HOT("PSPRECOMP_TAGTEAM_DUPTEAM_OFF")) g_ffa_p1[1] = 0;
     std::fprintf(stderr, "[FFA] player P1 (you): main %d, tag-in %d\n", g_ffa_p1[0], g_ffa_p1[1]);
@@ -20690,7 +20730,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
     g_ffa_auto = c.mode == 3; g_duel_notag = c.mode == 0;
     g_duel = c.mode == 0;
     g_tagduel = c.mode == 2;
-    if ((g_three || g_ffa) && g_overhead == 0) g_overhead = 1;
+    if ((g_three || g_ffa) && g_overhead == 0 && !g_overhead_chosen) g_overhead = 1;
     g_sp_assist_on = c.assist != 0 || (c.mode == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")); g_exb_lobby = c.exb;   // (FFA: assist always on)
     g_mode_pick = static_cast<uint8_t>(0x80 | per | (per << 2));
     mp_sync_mode();
@@ -20733,7 +20773,8 @@ void sp_mode_refresh() {
         lobby_init_host();
         const LobbyCfg& c = g_lobby;
         if (!forced) {
-            if (c.mode == 3) ffa = 4;
+            if (const int pr = dissidia_tagteam_lobby_preset()) { three = pr == 3 ? 1 : 0; duel = td = pr == 1; }   // the players screen's team modes
+            else if (c.mode == 3) ffa = 4;
             else if (c.mode == 1 && c.size == 1 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) { duel = true; td = true; }   // one fighter a side in ONE battle, the party comes in on a KO (the Tag Duel flow)
             else if (c.mode == 1) three = c.size == 3 ? 1 : 0;
             else { duel = true; nt = c.mode == 0; }   // 1 vs 1 Duel (nt: no tag-ins, retail 1v1) / Tag Duel: one fighter each, the party members tag in when one falls
@@ -20784,7 +20825,7 @@ void dissidia_tagteam_sp_write_round(uint32_t screen) {
             stagepos = static_cast<uint8_t>(pos);
         }
     }
-    const uint8_t tier = sp_ffa_custom() ? static_cast<uint8_t>(g_ffa_cfg[0].str - 1) : p[3];   // free-for-all: P2's strength is round 1's CPU strength
+    const uint8_t tier = sp_ffa_custom() ? static_cast<uint8_t>(g_ffa_cfg[0].str - 1) : sp_plan_on() ? static_cast<uint8_t>(g_sp_plan.str - 1) : p[3];   // free-for-all: P2's strength is round 1's CPU strength
     // The rows of matchups 2..5 kept their own stage (the screen's preview follows the cursor row's stage), so the
     // lobby's stage / rules / judgement go into every round block that has the record's layout.
     static const bool r1only0 = ENV_HOT("PSPRECOMP_TAGTEAM_ROUND1ONLY") != nullptr; const bool r1only = r1only0 || g_round_r1;
@@ -20853,7 +20894,7 @@ uint16_t lobby_cputeams2() {   // CPU rows 5-12: the host's own, or the host's b
 }
 int dissidia_tagteam_cpu_row_team(int k) { LobbyCfg c; if (!lobby_current(c)) return 0; if (k >= 4 && k < 12 && !teams12_old()) return (lobby_cputeams2() >> (2 * (k - 4))) & 3; return (c.teams >> (2 * (k & 3))) & 3; }
 void dissidia_tagteam_cpu_row_team_step(int k, int dir) {
-    if ((!g_me.host && !g_room_host) || k < 0 || k > 11 || (k > 3 && teams12_old())) return;
+    if ((!g_me.host && !g_room_host && !lobby_sp()) || k < 0 || k > 11 || (k > 3 && teams12_old())) return;
     if (k >= 4) { const int sh = 2 * (k - 4), t = (((g_lobby_cputeams2 >> sh) & 3) + (dir < 0 ? 3 : 1)) & 3; g_lobby_cputeams2 = static_cast<uint16_t>((g_lobby_cputeams2 & ~(3u << sh)) | (static_cast<unsigned>(t) << sh)); mp_sync_mode();
         std::fprintf(stderr, "[LOBBY] Teams: CPU team %d -> team %c\n", k + 1, 'A' + t); return; }
     lobby_init_host(); const int t = (((g_lobby.teams >> (2 * k)) & 3) + (dir < 0 ? 3 : 1)) & 3;
@@ -20883,7 +20924,8 @@ int dissidia_tagteam_tagrule_cd_secs(int rule) { static const int k[7] = {10, 5,
 // host's CPU rows fill the free places of each team, everybody on the stage. Lobby byte 5 bits 4-5.
 bool presets_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD") != nullptr; return v; }
 int dissidia_tagteam_lobby_preset() { LobbyCfg c; if (presets_old() || !lobby_current(c) || !c.teamplay || c.mode != 3) return 0; return (c.preset == 1 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) || c.preset == 2 || c.preset == 3 ? c.preset : 0; }
-void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v ? (v == 2 ? "Team 2 vs 2" : "Team 3 vs 3") : "off"); } }
+void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host && !lobby_sp()) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (v) g_cpuedit = CpuEdits{};   // (a preset's CPU rows cannot be edited: none from the mode before)
+    if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); } }
 bool dissidia_tagteam_presets_old() { return presets_old(); }
 int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return c.tagrule & 63; }
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir) {
@@ -20901,7 +20943,7 @@ bool fighters_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_FIGHTERS_
 // machine); 2 without a roster tail.
 int fighters_battle_fpp() { if (fighters_old()) return 2; if (!g_bs) return ffaroster_on() ? dissidia_tagteam_lobby_fpp() : 2; if (g_me.host || g_room_host) return ffa_now() ? dissidia_tagteam_lobby_fpp() : 2; return g_shared_fpp ? g_shared_fpp : 2; }
 int dissidia_tagteam_lobby_fpp() { if (fighters_old()) return 2; LobbyCfg c; if (!lobby_current(c) || c.mode != 3 || !c.teamplay) return 2; return c.fpp ? std::clamp<int>(c.fpp, 1, 5) : 2; }
-void dissidia_tagteam_lobby_fpp_step(int dir) { if ((!g_me.host && !g_room_host) || fighters_old()) return; lobby_init_host(); const int cur = g_lobby.fpp ? std::clamp<int>(g_lobby.fpp, 1, 5) : 2;
+void dissidia_tagteam_lobby_fpp_step(int dir) { if ((!g_me.host && !g_room_host && !lobby_sp()) || fighters_old()) return; lobby_init_host(); const int cur = g_lobby.fpp ? std::clamp<int>(g_lobby.fpp, 1, 5) : 2;
     const int nx = (cur - 1 + (dir > 0 ? 1 : 4)) % 5 + 1; g_lobby.fpp = static_cast<uint8_t>(nx); psp_settings_save_value("tagteam_fpp", std::to_string(nx)); mp_sync_mode();
     std::fprintf(stderr, "[LOBBY] host: FIGHTERS %d per player\n", nx); }
 int dissidia_tagteam_lobby_stagecap() { LobbyCfg c; if (!lobby_current(c) || !c.teamplay) return 0; return c.stagecap == 1 ? 4 : c.stagecap == 2 ? 3 : 0; }
@@ -21787,7 +21829,9 @@ void dissidia_tagteam_team_budget(int m, const int* hn, const int* ht, int nh, c
 CpuEdits& dissidia_tagteam_cpuedit() { return g_cpuedit; }
 uint8_t dissidia_tagteam_cpu_row_job(int k, const uint8_t cj[4]) { return cpu_row_job_menu_impl(k, cj); }   // CPU row k's job byte, rows 5..: from the host's seed
 bool dissidia_tagteam_cpuedit_all() { const std::vector<NetPlayer> v = group_players(); if (v.size() < 2) return !partypanel_old(); for (const NetPlayer& p : v) if (!p.local && !p.cpuedit) return false; return !partypanel_old(); }
-bool dissidia_tagteam_cpuedit_on() { return !partypanel_old() && budget_on() && dissidia_tagteam_cpuedit_all(); }
+// The host's CPU picks count at every fighter limit and in Free-for-all. PSPRECOMP_TAGTEAM_FFACPUPICK_OLD=1: only from FIGHTERS 3 up.
+bool dissidia_tagteam_ffacpupick_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_FFACPUPICK_OLD") != nullptr; return v; }
+bool dissidia_tagteam_cpuedit_on() { return !partypanel_old() && (budget_on() || !dissidia_tagteam_ffacpupick_old()) && dissidia_tagteam_cpuedit_all(); }
 bool dissidia_tagteam_peer_cpuedit(const uint8_t mac[6]) { for (const NetPlayer& p : group_players()) if (!p.local && std::memcmp(p.mac, mac, 6) == 0) return p.cpuedit; return false; }
 bool dissidia_tagteam_host_mac(uint8_t out[6]) { std::vector<NetPlayer> v = group_players(); const NetPlayer* h = cpu_plan_host(v); if (!h) return false; std::memcpy(out, h->mac, 6); return !h->local; }   // false: none, or this copy hosts
 bool dissidia_tagteam_budget_on() { return budget_on(); }

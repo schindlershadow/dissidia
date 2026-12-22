@@ -49,6 +49,7 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
+uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
 #include "psp_ge_draw.h"
@@ -171,6 +172,7 @@ bool g_exact_step = true;
 bool g_logic30 = true;
 bool in_fight();
 bool l30_active();                 // 30 Hz logic is on and the fight is past its intro
+bool on_world_map();               // the Story Mode world map (000 overworld) is up
 uint64_t g_l30_frame = 0;
 bool g_l30_logic_now = true;       // the frame being run is a gameplay frame
 uint64_t g_l30_calls[2][2] = {};   // diagnostic (PSPRECOMP_L30_TIMING): [0 UI update, 1 effect components][0 gameplay, 1 drawn-only frame]
@@ -1405,6 +1407,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
+            if (overlay_id() == 1 && on_world_map()) rate = 30;
         } else if (overlay_id() == 2 && !dissidia_ttnet_running() && (cap == 0 || !net_menu30_old())) {
             // Menus follow the Menu Frame Cap online too (not while the tag team's lock-step runs): nothing in them is
             // lock-stepped.
@@ -1936,6 +1939,7 @@ void fighter_log_frame() {
 //
 // Face textures (FUN_0886E5D0, eyes, mouth): its caller passes trunc(actor step) ticks, which is 0 at 90 / 120 Hz.
 // Above 30 Hz the fraction is carried per model (a0); at 30 Hz the call is untouched.
+void eye_ticks(uint32_t obj, int ticks);   // below
 float g_face_dt = 0.f;        // the last actor step actor_dt_hook returned (the caller truncates it for the face step)
 bool g_face_dt_set = false;
 struct FaceAcc { uint32_t obj; float frac; uint64_t seen; double win_ms; int ticks, changes; uint32_t cells[8]; };
@@ -1986,6 +1990,84 @@ void face_step_hook(uint8_t* rdram, recomp_context* ctx) {
     const int stepped = static_cast<int>(ctx->r[5]);
     g_orig_face_step(rdram, ctx);
     if (g_face_log) face_stats(*slot, stepped);
+    eye_ticks(obj, stepped);
+}
+
+// Stuck eyes (users: a fighter's eyes stay closed, any device, trigger unknown). FUN_0886D618 runs on every draw of a model and
+// copies a face group's cell into the model's texture when +0x44 is set, so what the player sees is checked there: an eye group
+// (0 / 1) that does not blink for 8 s of its own stepping (a frozen actor does not count) logs one [EYESTUCK] line with the layer that failed. Groups are 0x60 bytes at *(obj + 0x84).
+constexpr uint32_t FACE_XFER = 0x0886D618u, FACE_COPY = 0x089A09A8u, FACE_EVENT = 0x08831CECu, FACE_SWAP = 0x0886A54Cu;
+FuncPtr g_orig_face_xfer = nullptr, g_orig_face_copy = nullptr, g_orig_face_event = nullptr, g_orig_face_swap = nullptr;
+struct EyeCopy { uint32_t src = 0, dst = 0; int bpp = 0, sx = 0, sy = 0, w = 0, h = 0, sstride = 0, dx = 0, dy = 0, dstride = 0; };
+struct EyeSeen { uint32_t obj = 0, tab = 0, cell[2] = {}; double change_ms[2] = {}, flag_ms[2] = {-1, -1}, diff_ms[2] = {-1, -1}, hold_ms = -1e9, swap_ms = -1e9, last_ms = 0, check_ms = 0; int ticks[2] = {}, calls = 0; bool told[2] = {}; EyeCopy copy[2]; };
+EyeSeen g_eyes[32];
+uint32_t g_eye_drawing = 0;   // the model FUN_0886D618 is copying for (FACE_COPY)
+int g_eye_rate = 0; double g_eye_rate_ms = -1e9;
+EyeSeen* eye_slot(uint32_t obj, bool make) {
+    EyeSeen* old = &g_eyes[0];
+    for (auto& e : g_eyes) { if (e.obj == obj) return &e; if (e.last_ms < old->last_ms || !e.obj) old = &e; }
+    if (!make) return nullptr;
+    *old = EyeSeen{}; old->obj = obj; old->last_ms = g_play_ms; for (double& c : old->change_ms) c = g_play_ms; return old;
+}
+int s16(uint32_t a) { return static_cast<int16_t>(r32(a & ~3u) >> ((a & 2u) * 8u)); }
+bool eye_blinks(uint32_t g) {   // the group's default pattern shows more than one cell (its steps end with a jump: low bits set)
+    const uint32_t pats = r32(g + 0x58u); const int d = s16(g + 0x50u); if (!ok(pats) || d < 0) return false;
+    const uint32_t st = r32(pats + 4u * static_cast<uint32_t>(d)); if (!ok(st)) return false;
+    const uint32_t first = r32(st) & 0xFFCu; for (uint32_t i = 0; i < 64; i++) { const uint32_t v = r32(st + 4u * i); if (v & 3u) return false; if ((v & 0xFFCu) != first) return true; }
+    return false;
+}
+bool eye_texels_differ(const EyeCopy& c) {
+    if (!c.bpp || !ok(c.src) || c.w <= 0 || c.h <= 0 || c.w > 256 || c.h > 256) return false;
+    for (int y = 0; y < c.h; y++) if (std::memcmp(g_ram + psp_off(c.src + static_cast<uint32_t>(((c.sy + y) * c.sstride + c.sx) * c.bpp)), g_ram + psp_off(c.dst + static_cast<uint32_t>(((c.dy + y) * c.dstride + c.dx) * c.bpp)), static_cast<size_t>(c.w * c.bpp)) != 0) return true;
+    return false;
+}
+void eye_ticks(uint32_t obj, int ticks) { if (EyeSeen* e = eye_slot(obj, false)) { for (int& t : e->ticks) t += ticks; e->calls = ticks > 0 ? 0 : e->calls + 1; } }   // (60 ticks a second)
+void face_copy_hook(uint8_t* rdram, recomp_context* ctx) {   // (psm, sx, sy, w, h, src stride, src, dx, dy | stack: dst stride, dst): sceGuCopyImage
+    if (EyeSeen* e = g_eye_drawing ? eye_slot(g_eye_drawing, false) : nullptr) {
+        const uint32_t groups = r32(e->tab), sp = static_cast<uint32_t>(ctx->r[29]);
+        for (uint32_t i = 0; i < 2; i++) { const uint32_t g = groups + i * 96u; if (s16(g + 0x44u) == 0 || s16(g + 0x2Cu) == 0) continue;
+            EyeCopy c; c.bpp = ctx->r[4] == 3 ? 4 : 2; c.sx = ctx->r[5]; c.sy = ctx->r[6]; c.w = ctx->r[7]; c.h = ctx->r[8]; c.sstride = ctx->r[9]; c.src = static_cast<uint32_t>(ctx->r[10]); c.dx = ctx->r[11]; c.dy = static_cast<int>(r32(sp)); c.dstride = static_cast<int>(r32(sp + 4u)); c.dst = r32(sp + 8u);
+            e->copy[i] = c; break; }   // (the groups are copied in order and the flag is cleared after each: the first one still set is this one)
+    }
+    g_orig_face_copy(rdram, ctx);
+}
+void face_event_hook(uint8_t* rdram, recomp_context* ctx) {   // a script's face_texture event holds a pattern (closed eyes on purpose)
+    if (EyeSeen* e = eye_slot(r32(static_cast<uint32_t>(ctx->r[4]) + 0x394u), false)) e->hold_ms = g_play_ms;
+    g_orig_face_event(rdram, ctx);
+}
+void face_swap_hook(uint8_t* rdram, recomp_context* ctx) {   // the model changes to another form (EX Mode)
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), was = r32(obj + 0x84u);
+    g_orig_face_swap(rdram, ctx);
+    if (r32(obj + 0x84u) != was) if (EyeSeen* e = eye_slot(obj, false)) e->swap_ms = g_play_ms;
+}
+void face_xfer_hook(uint8_t* rdram, recomp_context* ctx) {
+    static const char* test = ENV_HOT("PSPRECOMP_TEST_EYESTUCK");   // test aid: break one layer from 20 s of play on: state | pattern | transfer
+    const uint32_t obj = static_cast<uint32_t>(ctx->r[4]), tab = r32(obj + 0x84u), groups = ok(tab) ? r32(tab) : 0u;
+    if (!ok(groups) || overlay_id() != 1 || g_should_exit.load()) { g_orig_face_xfer(rdram, ctx); return; }
+    EyeSeen& e = *eye_slot(obj, true); const double now = g_play_ms;
+    if (g_eye_rate != g_rate) { g_eye_rate = g_rate; g_eye_rate_ms = now; }
+    const bool fresh = e.tab != tab || now - e.last_ms > 1000.0 || now < e.last_ms || dissidia_rb_battle_phase() != 3;   // (another form, not drawn for a while, a new battle, or not the fight itself: a fighter waiting in the intro is drawn but not animated)
+    e.tab = tab; e.last_ms = now;
+    const uint32_t n = std::min<uint32_t>(r32(tab + 4u), 2u); const bool brk = test && now > 20000.0;
+    if (brk) for (uint32_t i = 0; i < n; i++) { const uint32_t g = groups + i * 96u; const uint16_t two = 2;
+        if (!std::strcmp(test, "state")) std::memcpy(g_ram + psp_off(g + 0x46u), &two, 2);
+        else if (!std::strcmp(test, "pattern")) for (int p = 0; p <= s16(g + 0x48u); p++) { const uint32_t st = r32(r32(g + 0x58u) + 4u * static_cast<uint32_t>(p)); if (p == s16(g + 0x50u) || !ok(st) || (r32(st + 4u) & 3u) == 0) continue; const uint32_t w = static_cast<uint32_t>(p); std::memcpy(g_ram + psp_off(g + 0x24u), &w, 4); break; } }
+    if (!(brk && !std::strcmp(test, "transfer"))) { g_eye_drawing = obj; g_orig_face_xfer(rdram, ctx); g_eye_drawing = 0; }
+    const bool texels = now - e.check_ms > 500.0; if (texels) e.check_ms = now;
+    for (uint32_t i = 0; i < n; i++) {
+        const uint32_t g = groups + i * 96u, cell = r32(g + 0x30u);
+        if (fresh || cell != e.cell[i]) { e.cell[i] = cell; e.change_ms[i] = now; e.ticks[i] = 0; if (fresh) { e.flag_ms[i] = e.diff_ms[i] = -1; e.copy[i] = EyeCopy{}; e.told[i] = false; } }
+        if (now - e.hold_ms < 500.0) { e.change_ms[i] = now; e.ticks[i] = 0; e.flag_ms[i] = e.diff_ms[i] = -1; continue; }
+        if (s16(g + 0x44u) == 0) e.flag_ms[i] = -1; else if (e.flag_ms[i] < 0) e.flag_ms[i] = now;
+        if (texels) { if (!eye_texels_differ(e.copy[i])) e.diff_ms[i] = -1; else if (e.diff_ms[i] < 0) e.diff_ms[i] = now; }
+        const bool lost = e.flag_ms[i] >= 0 && now - e.flag_ms[i] > 2000.0, stale = e.diff_ms[i] >= 0 && now - e.diff_ms[i] > 2000.0;
+        if (e.told[i] || !(lost || stale || (now - e.change_ms[i] > 8000.0 && (e.ticks[i] >= 480 || e.calls > 8 * g_rate))) || !eye_blinks(g)) continue;
+        e.told[i] = true; static int left = 20; if (left-- <= 0) continue;
+        const int st = s16(g + 0x46u), cur = s16(g + 0x4Au), def = s16(g + 0x50u);
+        const char* layer = lost ? "transfer" : stale ? "texture" : (st != 0 && st != 1) ? "state" : cur != def ? "pattern" : e.ticks[i] == 0 ? "ticks" : "wait";
+        std::fprintf(stderr, "[EYESTUCK] obj=%08X group=%u layer=%s want=%d cur=%d default=%d state=%d step=%d left=%d ticks=%d cell=%d,%d fps=%d play=%.0f since: model form %.0f ms, fps change %.0f ms, face event %.0f ms\n",
+                     obj, i, layer, static_cast<int>(r32(g + 0x24u)), cur, def, st, s16(g + 0x4Cu), s16(g + 0x4Eu), e.ticks[i], s16(g + 0x30u), s16(g + 0x32u), g_rate, now, std::min(now - e.swap_ms, 9e8), std::min(now - g_eye_rate_ms, 9e8), std::min(now - e.hold_ms, 9e8));
+    }
 }
 
 int g_actor_log_left = 4000;
@@ -3030,6 +3112,17 @@ bool in_fight() {
     const uint32_t bo = r32(0x089D6A10u);
     return ok(bo) && (r32(bo + 0x38u) || r32(bo + 0x3Cu));
 }
+// The world map runs in slow motion above 30 fps, so the frame rate is held at 30 there. The walker's updates start it (a fight
+// that is still loading has no fighters yet either); it lasts until the map's battle object is gone or gets fighters.
+// PSPRECOMP_FIELD_FPS_OLD=1: the set frame rate.
+bool on_world_map() {
+    static const bool old = ENV_HOT("PSPRECOMP_FIELD_FPS_OLD") != nullptr;
+    static bool on = false;
+    const bool was = on;
+    on = !old && overlay_id() == 1 && ok(r32(0x089D6A10u)) && !in_fight() && (on || battle_running());
+    if (on != was) std::fprintf(stderr, "[FPS] world map: %s\n", on ? "held at 30 fps" : "left");
+    return on;
+}
 bool l30_active() {
     static bool on = false;
     static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
@@ -3155,6 +3248,12 @@ void dissidia_framerate_install(uint8_t* rdram) {
     psp_dispatch_register(ACTOR_DT, actor_dt_hook);
     psp_dispatch_register(CAM_DT, cam_dt_hook);
     if (const char* fs = ENV_HOT("PSPRECOMP_FACE_STEP"); fs && fs[0] == '0') g_face_fix = false;
+    if (!ENV_HOT("PSPRECOMP_EYESTUCK_OFF") && (g_orig_face_xfer = psp_dispatch_probe_lookup(FACE_XFER))) {
+        psp_dispatch_register(FACE_XFER, face_xfer_hook);
+        if ((g_orig_face_copy = psp_dispatch_probe_lookup(FACE_COPY))) psp_dispatch_register(FACE_COPY, face_copy_hook);
+        if ((g_orig_face_event = psp_dispatch_probe_lookup(FACE_EVENT))) psp_dispatch_register(FACE_EVENT, face_event_hook);
+        if ((g_orig_face_swap = psp_dispatch_probe_lookup(FACE_SWAP))) psp_dispatch_register(FACE_SWAP, face_swap_hook);
+    }
     if ((g_face_fix || g_face_log) && (g_orig_face_step = psp_dispatch_probe_lookup(FACE_STEP))) psp_dispatch_register(FACE_STEP, face_step_hook);
     if ((g_orig_exb_pressed = dissidia_ovl_battle_lookup(EXB_PRESSED))) psp_dispatch_register(EXB_PRESSED, exb_pressed_hook);
     if ((g_orig_exb_pressed2 = dissidia_ovl_battle_lookup(EXB_PRESSED2))) psp_dispatch_register(EXB_PRESSED2, exb_pressed2_hook);

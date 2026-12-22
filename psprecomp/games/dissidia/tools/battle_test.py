@@ -229,7 +229,7 @@ def _claim(path):
 
 
 def free_display():
-    for n in range(90, 120):
+    for n in range(90, 300):
         if not os.path.exists('/tmp/.X11-unix/X%d' % n) and not os.path.exists('/tmp/.X%d-lock' % n) and _claim('/tmp/bt_display_%d.lock' % n):
             return n
     raise RuntimeError('no free X display')

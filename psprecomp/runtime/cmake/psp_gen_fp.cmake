@@ -1,6 +1,6 @@
 # Generated-code fingerprint (the "+g" part of the online build id, net_packs.cpp): SHA-256 over "<dir name>/<file>=<sha256>" lines of the generated
 # CODE (batch_*.cpp, dispatch.cpp, mid_entries.cpp, init_array.cpp, funcs.h) of the main output dir and every overlay dir; first 6 hex digits.
-# The overlay dirs are hashed sorted by path, so every build kind (desktop / Deck pipeline order, Android supacc first) gets the same id from the
+# The overlay dirs are hashed sorted by folder name, so every build kind (desktop / Deck pipeline order, Android supacc first) gets the same id from the
 # same code (or devices show different ids). old_order ON: list order (PSPRECOMP_GEN_FP_ORDER_OLD).
 # Script mode (tools/tagteam_test.py build_gen_fp): cmake -DOUT=<output dir> "-DOVL=<a;b;..>" [-DOLD=ON] -P psp_gen_fp.cmake  ->  "GEN_FP=<fp> <n>"
 function(psp_gen_fingerprint out_fp out_n output_dir overlays old_order)
@@ -8,7 +8,18 @@ function(psp_gen_fingerprint out_fp out_n output_dir overlays old_order)
     set(n 0)
     set(ovl ${overlays})
     if(NOT old_order)
-        list(SORT ovl)
+        set(keyed "")
+        foreach(dir ${overlays})
+            get_filename_component(dir "${dir}" ABSOLUTE)
+            get_filename_component(name "${dir}" NAME)
+            list(APPEND keyed "${name}|${dir}")
+        endforeach()
+        list(SORT keyed)
+        set(ovl "")
+        foreach(k ${keyed})
+            string(REGEX REPLACE "^[^|]*[|]" "" dir "${k}")
+            list(APPEND ovl "${dir}")
+        endforeach()
     endif()
     foreach(dir "${output_dir}" ${ovl})
         get_filename_component(dir "${dir}" ABSOLUTE)

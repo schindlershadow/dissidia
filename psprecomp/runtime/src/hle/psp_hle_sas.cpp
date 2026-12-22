@@ -10,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <vector>
 
 // ================================================================
 // SAS (Software Audio Synthesis) voice renderer, modelled on PPSSPP's
@@ -68,6 +69,8 @@ struct SasVoice {
     bool src_end = false;
     uint32_t pcm_pos = 0;
     uint32_t noise_state = 0x12345678;
+    std::vector<uint8_t> at_key_on; bool stale_told = false;   // the VAG bytes at the key-on ([SASSTALE])
+    std::chrono::steady_clock::time_point key_on_t{};
     // resampler
     int32_t s0 = 0, s1 = 0;
     uint32_t frac = 0;          // 16.16
@@ -145,6 +148,7 @@ const int VAG_F[16][2] = {
     {0, 0}, {0, 0}, {0, 0}, {0, 0}};
 
 void vag_restart(SasVoice& v) {
+    v.at_key_on.clear(); v.stale_told = false;
     v.block = 0; v.loop_block = 0;
     v.vs1 = v.vs2 = 0;
     v.buf_pos = 28;
@@ -163,6 +167,18 @@ bool vag_decode_block(uint8_t* rdram, SasVoice& v) {
         if (v.block >= nblocks) { v.src_end = true; return false; }
     }
     const uint8_t* p = guest_ptr(rdram, v.addr + v.block * 16U, 16);
+    // A one-shot plays the bytes it had at its key-on: a load faster than a UMD's can reuse the memory of a sound that still
+    // plays, and the rest of the voice was that file's data, a burst (#18). A looping voice may be streamed: read live.
+    if (const size_t o = size_t(v.block) * 16U; p && o + 16U <= v.at_key_on.size()) {
+        static const bool old = ENV_HOT("PSPRECOMP_SAS_LIVE_OLD") != nullptr;
+        const uint8_t* kept = v.at_key_on.data() + o;
+        if (!v.stale_told && std::memcmp(p, kept, 16) != 0) {
+            v.stale_told = true; static int left = 20;
+            if (left-- > 0) std::fprintf(stderr, "[SASSTALE] voice %d addr=%08x size=%u: block %u was written after the key-on, %lld ms ago (vol %d/%d), now %02x %02x %02x %02x %02x %02x: %s\n", static_cast<int>(&v - g_voices), v.addr, v.size, v.block,
+                                         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - v.key_on_t).count()), v.vol_l, v.vol_r, p[0], p[1], p[2], p[3], p[4], p[5], !old && !v.loop ? "the sample from the key-on plays on" : "the new bytes play");
+        }
+        if (!old && !v.loop) p = kept;
+    }
     if (p == nullptr) { v.src_end = true; return false; }
     int predict = p[0] >> 4;
     int shift = p[0] & 0xF;
@@ -616,6 +632,9 @@ void hle_sceSasSetKeyOn(uint8_t* rdram, recomp_context* ctx) {
         }
         trace_cut("KeyOn", ctx->r[5], *v);
         voice_key_on(*v);
+        v->key_on_t = std::chrono::steady_clock::now();
+        if (v->type == SRC_VAG && !v->noise)
+            if (const uint32_t n = std::min<uint32_t>(v->size, 65536U); const uint8_t* p = guest_ptr(rdram, v->addr, n)) v->at_key_on.assign(p, p + n);
         {   // PSPRECOMP_SAS_TRACE=1: when (ms on the host clock) and from where (return address) a voice is started,
             // so a sound that repeats too fast can be traced to the game code that retriggers it
             using namespace std::chrono;
