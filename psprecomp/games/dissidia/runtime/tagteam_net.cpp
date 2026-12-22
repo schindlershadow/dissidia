@@ -663,6 +663,7 @@ int ts_late_here(const TsPeer& p) { return std::min(p.late_cur, p.late_prev); }
 enum { WR_OWN, WR_ROSTER, WR_PENDING, WR_LOCKSTEP, WR_OUTSIDE, WR_EVENT, WR_INTRO, WR_STRICT, WR_BARRIER, WR_DEPTH, WR_UNHEARD, WR_OTHER, WR_SLIP, WR_N };
 const char* const g_ww_name[WR_N] = {"own-input", "roster", "pending", "lockstep", "outside", "tag-event", "intro-lead", "strict", "barrier", "depth", "unheard", "other", "slip"};
 uint64_t g_ww_held[WR_N] = {}, g_ww_short[WR_N] = {}; double g_ww_ms[WR_N] = {}; int64_t g_ww_t = 0;
+std::map<std::string, std::pair<int, double>> g_ww_event;   // the tag-event waits by condition (rb_unsettled_impl's name): count, ms
 void tt_wait_report() {
     const int64_t t = now_ms();
     if (g_ww_t == 0) { g_ww_t = t; return; }
@@ -670,6 +671,7 @@ void tt_wait_report() {
     g_ww_t = t;
     std::string o; uint64_t any = 0;
     for (int i = 0; i < WR_N; i++) { if (!g_ww_held[i] && !g_ww_short[i]) continue; any++; char b[96]; std::snprintf(b, sizeof b, " %s %llu/%llu/%.0fms", g_ww_name[i], (unsigned long long)g_ww_held[i], (unsigned long long)g_ww_short[i], g_ww_ms[i]); o += b; }
+    if (!g_ww_event.empty()) { o += " | tag-event by cause:"; for (const auto& [w, c] : g_ww_event) { char b[96]; std::snprintf(b, sizeof b, " %s %d/%.0fms", w.empty() ? "?" : w.c_str(), c.first, c.second); o += b; } g_ww_event.clear(); }
     if (any) std::fprintf(stderr, "[TTWAIT] frame %u (held/short/ms, 5 s):%s\n", g_F, o.c_str());
     std::memset(g_ww_held, 0, sizeof g_ww_held); std::memset(g_ww_short, 0, sizeof g_ww_short); for (double& d : g_ww_ms) d = 0;
 }
@@ -1014,6 +1016,8 @@ Word sample_local(recomp_context* ctx) {
         if (neutral) { wr(buf + 4, 0); wr(buf + 8, 0x8080u); }   // buttons up, both stick axes centred
         else if (g_pm_mask) wr(buf + 4, btn & ~g_pm_mask);
     }
+    // test aid PSPRECOMP_TTLOCK_TEST_LTAP=1: this copy taps L twice every 90 frames (every fourth time three times)
+    if (static const bool lt = ENV_HOT("PSPRECOMP_TTLOCK_TEST_LTAP") != nullptr; lt) { const uint32_t k = g_F % 90u; if (k % 6u < 3u && k < (g_F / 90u % 4u == 3u ? 18u : 12u)) wr(buf + 4, rd(buf + 4) | 0x100u); }
     // the analog heading of the stick this word is made from (after the pause menu's neutral, turned by this copy's view as NET_PACK does)
     Word hd = 0;
     // test aid PSPRECOMP_TTLOCK_TEST_WOBBLE=<deg>: a held stick (outside the dead zone) is turned by a different angle in [-deg, +deg] every frame, as a real thumb does
@@ -1297,7 +1301,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
         const Mac late_one = missing;   // the player whose word is not here
         wreason = !rbt ? WR_LOCKSTEP : outside ? WR_OUTSIDE : !settled ? WR_EVENT : intro_lead ? WR_INTRO : (fin_near || intro_due) ? WR_STRICT : !dissidia_rb_predict_ok(g_rb_floor) ? WR_BARRIER
                 : g_F - g_rb_floor >= g_rb_max ? WR_DEPTH : !predictable(g_F) ? WR_UNHEARD : WR_OTHER;
-        struct WaitWhy { int& r; std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitWhy() { g_ww_ms[r] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); } } wait_why_{wreason};
+        struct WaitWhy { int& r; std::chrono::steady_clock::time_point a = std::chrono::steady_clock::now(); ~WaitWhy() { const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - a).count(); g_ww_ms[r] += ms; if (r == WR_EVENT) { auto& e = g_ww_event[dissidia_tagteam_rb_unsettled_why()]; e.first++; e.second += ms; } } } wait_why_{wreason};
         ready = false;
         // A rollback battle waits longer before it answers 'wait': that answer drops the game into its loading loop,
         // whose passes step the simulation differently (see above).

@@ -2145,3 +2145,7 @@ check `sp_ffa_forfeit_hp0`.
 
 `b1221l/suite/ffa_rb_100_r2`, frame 11309, right after CPU Laguna's shot (script 10063) and a rollback on copy B: only `emitters` differs, one resync repaired it. Same signature as
 `fullreg_03e0` r2 (frame 8151). 1 of 3 runs. No projectile trace in that run.
+
+22 Dec, 1 of 7 (`gate8bd/team/ffa_rb_100_r1`, copy `~/dissidia/rbsolid/emit3`): frame 16036, copy A's pool changes at 16037 and copy B's does not; again at 16187 after the resync. No projectile
+trace in that run either; `desk_emit4.sh` repeats the test with `TTRB_SNAP=1` and `MAGI_SPAWNLOG=1`. Not the cause, checked: the parked body of the player who is out restarts its landing (551) every
+1.2 s and the copies drift apart in it from 128 s on. That needs a body KO'd with HP 1 left (the test's KOLIST); 0 cases in four device logs.

@@ -55,6 +55,8 @@
     X(vkCreateFence) \
     X(vkCreateFramebuffer) \
     X(vkCreateGraphicsPipelines) \
+    X(vkCreateImage) \
+    X(vkGetImageMemoryRequirements) \
     X(vkCreateImageView) \
     X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) \

@@ -34,6 +34,31 @@ static std::string g_ms0_path;
 static std::unordered_map<int, PspFileDesc> g_fd_table;
 static int g_next_fd = PSP_FD_BASE;
 
+// A disc file of 256 MB or more (the game's data archive) is read once in the background after it is first opened, so a
+// character loaded in the middle of a match comes from memory: its reads froze the Deck (SD card) for up to 504 ms. The
+// thread rests as long as each read took, so the game's own reads get their share.
+// shortcut: not on Windows (its reads cost 46 ms a match), nor with less than 6 GB of RAM (the cache would push other apps out).
+static void readahead_file(const std::string& path, off_t size) {
+#ifndef _WIN32
+    static std::atomic<bool> begun{false};
+    if (size < (off_t(256) << 20) || std::getenv("PSPRECOMP_READAHEAD_OFF") || begun.exchange(true)) return;
+    if (double(sysconf(_SC_PHYS_PAGES)) * double(sysconf(_SC_PAGESIZE)) < 6e9) return;
+    std::thread([path] {
+        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) return;
+        std::vector<char> b(1u << 20); off_t at = 0; const auto t0 = std::chrono::steady_clock::now();
+        for (;;) {
+            const auto t = std::chrono::steady_clock::now();
+            const ssize_t n = ::pread(fd, b.data(), b.size(), at); if (n <= 0) break;
+            at += n; std::this_thread::sleep_for(std::max<std::chrono::steady_clock::duration>(std::chrono::steady_clock::now() - t, std::chrono::milliseconds(1)));
+        }
+        ::close(fd);
+        std::fprintf(stderr, "[IO] read ahead: %lld MB of %s in %.1f s\n", (long long)(at >> 20), path.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+    }).detach();
+#else
+    (void)path; (void)size;
+#endif
+}
+
 // ---- Pre-registration state ----
 // When sceIoSetAsyncCallback is called with fd=0 (before OpenAsync), the game is pre-registering the callback for the
 // NEXT async operation. On real hardware fd is the async fd that will be opened; here OpenAsync allocates a new fd, so
@@ -372,6 +397,7 @@ static void hle_sceIoOpen(
         sched_yield_point();
         return;
     }
+    if (posix_flags == O_RDONLY) readahead_file(host_path, open_st.st_size);
 
     // Faithful fd-table cap: 64 slots minus 3 reserved on real firmware.
     if (g_fd_table.size() >= static_cast<size_t>(PSP_FD_MAX)) {
