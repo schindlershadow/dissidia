@@ -88,7 +88,8 @@ tail -3 "$OUT/rb_hoststate.log" 2>/dev/null
 
 step tagteam
 run tagteam python3 "$HERE/tagteam_test.py" --work "$WORK" --out "$OUT/tagteam" --baseline --no-xdev $EXT --jobs "$JOBS"
-grep -E "^\s*(PASS|FAIL|KNOWN-FAIL|SKIPPED)" "$OUT/tagteam.log" 2>/dev/null | tail -20
+grep -E "^\s*(PASS|FAIL)" "$OUT/tagteam.log" 2>/dev/null | tail -20
+grep -E "^\s*(KNOWN-FAIL|SKIPPED)" "$OUT/tagteam.log" 2>/dev/null
 
 step rollback
 RBQA_WORK="$WORK" RBQA_RIG="$OUT/rollback_rig" run rollback python3 "$HERE/rollback_suite.py" run --set "$RBSET" --jobs "$JOBS" --out "$OUT/rollback"

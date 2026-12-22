@@ -235,11 +235,14 @@ between the two discs in a few sectors, the other disc's MD5 and those sectors).
 
 - **Memory layout.** Emendatus allocates the model pool itself (EBOOT `0x088667F4`), so `alloc_hook` (hooks_models.cpp) never sees the 0x780000
   request that sets up the fixed layout. The model budget then goes back to the game's own (`[MODELS] the game's own pool request never came`):
-  custom models too big for the mod's 4 MB battle heap do not load with it. Menu objects can be anywhere in main RAM, above `0x0A000000` too.
+  custom models too big for the mod's 4 MB battle heap do not fit (not tested; no warning is logged). Menu objects can be anywhere in main RAM, above `0x0A000000` too.
 - **Several hooks on one function.** `dissidia_xmod_capture` (xdelta_mods.cpp) gives the first hook a wrapper that runs the mod's version of the
   function; each later hook gets the hook before it, as without a mod.
 - **Checks:** `sp_emendatus`, `mp_emendatus_1v1` and `mp_emendatus_2v2` (tools/tagteam_test.py, in the full regression; SKIPPED without a patch).
 
 ## Open issues
 
+- **Tag Team with Emendatus runs out of model memory.** The fight runs and stays in sync, but the mod's pool is 0xA80000 bytes (ours for four
+  fighters is never made): online 2v2 logs 7 failed allocations per copy (`[MODELS] heap 0x09B90000 alloc(1335320) FAILED`, `[FXPOOL] ... FAILED`), and
+  the added fighters' own assists are refused (`[XAS] ... no room`). What it looks like on screen is not checked. `mp_emendatus_2v2` is a known failure for it.
 - **The recorded pad walk (`fast_start.py --boot replay`) ends in the Story 000 opening** with and without a mod: the recording no longer fits the menus.

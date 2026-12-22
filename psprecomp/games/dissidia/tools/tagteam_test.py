@@ -135,6 +135,7 @@ ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --fo
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
+    'mp_emendatus_2v2': 'docs/xdelta-mods.md Open issues',
 }
 
 
@@ -7518,8 +7519,12 @@ def emendatus_setup(a, out, v):
     work = os.path.abspath(a.work)
     env = dict(os.environ, PSPRECOMP_MODS=mods, PSPRECOMP_MS0=ms0, PSPRECOMP_XMOD_IMPORT=patch, SDL_VIDEODRIVER='offscreen', SDL_AUDIODRIVER='dummy', **EMD_ENV)
     with open(os.path.join(out, 'import.log'), 'w') as f:
-        r = subprocess.run([os.path.join(work, 'build', 'psprecomp_runtime')], cwd=work, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=300)
-    if not v.check(r.returncode == 0 and glob.glob(glob.escape(mods) + '/*/mod.json'), '%s installed (rc %d)' % (os.path.basename(patch), r.returncode)):
+        try:
+            rc = subprocess.run([os.path.join(work, 'build', 'psprecomp_runtime')], cwd=work, env=env, stdout=f, stderr=subprocess.STDOUT, timeout=300).returncode
+        except subprocess.TimeoutExpired:
+            rc = -1
+    if not v.check(rc == 0 and glob.glob(glob.escape(mods) + '/*/mod.json'), '%s installed (rc %d)' % (os.path.basename(patch), rc)):
+        shutil.rmtree(mods, ignore_errors=True)
         return None
     return mods, ms0
 
@@ -7529,6 +7534,8 @@ def emendatus_log(v, side, lines):
     v.check(any(re.match(r'\[XMOD\] emendatus\S*: on', l, re.I) for l in lines), '%s: the mod is on' % side)
     bad = [l for l in lines if re.search(r'\[RUN\] game process exited, code 1(32|34|35|36|39)|\[XMOD\] interpreter: .* the call is cut short', l)]
     v.check(not bad, '%s: no crash (%s)' % (side, bad[0][:140] if bad else 'none'))
+    full = [l for l in lines if re.search(r'alloc\(\d+\) FAILED', l)]
+    v.check(not full, '%s: no failed allocation (%d%s)' % (side, len(full), ': ' + full[0][:140] if full else ''))
 
 
 def check_sp_emendatus(a, out):

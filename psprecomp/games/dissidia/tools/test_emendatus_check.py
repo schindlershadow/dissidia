@@ -52,6 +52,12 @@ class EmendatusCheck(unittest.TestCase):
         self.assertFalse(t.rb_1v1_sync(['[NETLINK] frame 900: 66 checks agreed, 3 frames waited, 0 watching'])[0])   # lock step: rollback off
         self.assertFalse(t.rb_1v1_sync([good, '[ROLLBACK] check at frame 310 differs (00000001 here, 00000002 there): asking for a resync'])[0])   # repaired quietly by a resync
 
+    def test_failed_allocation_fails(self):
+        on = '[XMOD] emendatus: on (0 function(s) in 0 module(s))'
+        for bad in ('[MODELS] heap 0x09B90000 alloc(1335320) FAILED (heap end 0x0A610000, used 0xA65A70)', '[FXPOOL] effect pool alloc(1007648) FAILED: pool 7720960 B'):
+            v = t.Verdict(); t.emendatus_log(v, 'A', [on, bad]); self.assertFalse(v.ok, bad)
+        v = t.Verdict(); t.emendatus_log(v, 'A', [on]); self.assertTrue(v.ok)
+
     def test_summary_says_skipped(self):
         self.assertEqual(t.skip_reason(['SKIPPED: no patch']), 'no patch')
         self.assertIsNone(t.skip_reason(['PASS  installed', 'some note']))
