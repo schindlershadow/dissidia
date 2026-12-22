@@ -812,7 +812,7 @@ per writer the lines it wrote, and which lines have more than one writer (`[RBJ]
 **Journal engine (default since 10 Dec; `PSPRECOMP_ROLLBACK_JOURNAL=0` = the shadow-compare engine).** An undo record holds exactly the lines the
 game thread wrote in the pass (pre-images from the shadow); lines other threads and file reads wrote, and the lines of the live tasks (sound
 `FUN_088A1AE4`, frame end `FUN_08883EE8`, network manager `FUN_0890E794`: never re-run) are live, never undone. A line a sim task and a live task
-both wrote is undone; a line the game thread and another thread (the sound thread) wrote is undone too since 22 Dec (`PSPRECOMP_ROLLBACK_SNDSHARE_OLD=1`: kept live), only file data and the sound system's own memory (its windows, page 0997D000) stay live. A re-simulated pass runs every root task but the live
+both wrote is undone; a line the game thread and another thread (the sound thread) wrote is undone too since 22 Dec (`PSPRECOMP_ROLLBACK_SNDSHARE_OLD=1`: kept live), and the sound task no longer makes game objects foreign for good (`PSPRECOMP_ROLLBACK_SNDTASK_OLD=1`), only file data and the sound system's own memory (its windows, page 0997D000) stay live. A re-simulated pass runs every root task but the live
 ones. Nothing is learned, no warm-up. Measured on the desktop (two copies, `mp_fast.py`):
 
 | | journal | shadow compare |

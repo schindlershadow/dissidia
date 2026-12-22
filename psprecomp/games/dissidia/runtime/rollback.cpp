@@ -4007,6 +4007,11 @@ bool in_fighter(uint32_t a) {
 void mark(uint32_t a) {
     if (in_fighter(a)) { static int n = 0; if (n++ < 20 && ENV_HOT("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X is inside a fighter: left to the undo\n", a); return; }
     const uint32_t line = psp_off(a) / rb::LINE;
+    // The same for every other game object: the task clears an ended voice's sound slot in its owner, and an effect
+    // handle's last slot shares its line with the effect list's next pointer. Foreign, that pointer was never put back
+    // again for the rest of the match. The journal sorts such a line per frame (journal_scan).
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_SNDTASK_OLD") != nullptr;
+    if (!old && rb::g_jm && !rb::snd_window(line)) return;
     rb::snd_learn(line);   // (inside the sound windows: kept by LiveKeep too)
     if (!rb::is_foreign(line)) { rb::set_foreign(line); if (marked++ < 200 && ENV_HOT("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task line %08X made foreign\n", a); }
     const uint32_t pg = a & ~(PG - 1u);
@@ -4021,6 +4026,8 @@ void hook(uint8_t* rdram, recomp_context* ctx) {
     if (full) before.assign(g_ram + psp_off(slo), g_ram + psp_off((slo + SL)));
     else { before.resize(pages.size() * PG); for (size_t k = 0; k < pages.size(); k++) std::memcpy(before.data() + k * PG, g_ram + psp_off(pages[k]), PG); }
     orig(rdram, ctx);
+    static const bool test = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_SNDTASK") != nullptr;   // test: as if the task ended a voice in the last sound slot of every effect handle
+    if (test) for (uint32_t h = 0; h < 64; h++) mark(0x09A92400u + h * 0x280u + 0x240u);
     if (full) { for (uint32_t o = 0; o < SL; o += rb::LINE) if (std::memcmp(before.data() + o, g_ram + psp_off((slo + o)), rb::LINE)) mark(slo + o);
         if (calls == 160 && ENV_HOT("PSPRECOMP_ROLLBACK_LOG")) std::fprintf(stderr, "[ROLLBACK] sound task: %zu pages watched after learning\n", pages.size()); }
     else for (size_t k = 0; k < pages.size(); k++) for (uint32_t o = 0; o < PG; o += rb::LINE) if (std::memcmp(before.data() + k * PG + o, g_ram + psp_off((pages[k] + o)), rb::LINE)) mark(pages[k] + o);

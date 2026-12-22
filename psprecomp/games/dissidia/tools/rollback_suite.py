@@ -72,7 +72,7 @@ COUNT = {   # counters: name -> regex
     'rb_wait': re.compile(r'\[NETLINK\] rollback: waiting at frame'),
     'strict_timeout': re.compile(r'\[NETLINK\] strict wait'),
     'drawsync': re.compile(r'DrawSync timeout', re.I),
-    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
+    'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled|a list ran into empty memory)'),
     'ge_garbage': re.compile(r'\[GE\] a list ran into data'),
     'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog|game process exited, code (?:139|134|135|136)\b', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),

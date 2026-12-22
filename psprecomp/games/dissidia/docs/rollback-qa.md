@@ -2157,6 +2157,15 @@ trace in that run either; `desk_emit4.sh` repeats the test with `TTRB_SNAP=1` an
   and the sound system's memory stay live. `PSPRECOMP_ROLLBACK_SNDSHARE_OLD=1` = old, check `mp_rb_fxlist`. Diagnostics: `PSPRECOMP_FXLIST_CHECK=1` (`[FXLIST]`: the
   first break of each effect list and the step it happened in), `PSPRECOMP_ROLLBACK_BOTHLOG=1` (`[BOTH]`: lines two threads wrote, by page). Fits the CPU Yuna report of
   21 Dec (attacks run, no effects, no damage), which was never reproduced.
+- 22 Dec, the second half of that split (emit7 r7, again 1 fight in 12 with the fix above): the sound TASK (FUN_088A1AE4, never re-simulated) clears such a slot too, and
+  `soundtask::mark` (rollback.cpp) made every line the task ever changed outside a fighter foreign: never undone for the rest of the match, only on the copy where it happened.
+  The next pointer of handle 09A96000 was lost that way at frame 8488, the pools differed at 9181. With the journal the task now only makes the sound system's own windows
+  foreign; any other line is sorted per frame (`journal_scan`: undone when the game wrote it in the same window). `PSPRECOMP_ROLLBACK_SNDTASK_OLD=1` = old, check
+  `mp_rb_fxlist_task` (test aid `PSPRECOMP_ROLLBACK_TEST_SNDTASK=1`). In an `[FXLIST]` chain `F` behind a handle is a foreign line.
+- 22 Dec, `[GE] Hit command limit` right after a rollback while Terra changes into or attacks in EX mode (emit6 r2, emit7 r9): zero words are NOPs, so `ge_walk`, which checks a
+  CALL target after a restore, ran out its budget in emptied memory and answered "a list"; the GE then read 16 MB of zeros, three frames in a row. 64 zeros in a row are
+  no list now (that CALL is skipped), and a list that still gets into empty memory is dropped after 16 KB (`[GE] a list ran into empty memory` + the last CALLs / JUMPs;
+  still fails `no_drawsync_timeout`). `PSPRECOMP_GE_ZEROS_OLD=1` = old, check `ge_garbage`. The caller itself was not logged in those two runs.
 - The host here shares one graphics card: with more than ~3 online pairs some copies starve (render list 400-1800 ms a frame) and a fight never leaves lock step. A check
   that needs rollbacks must count them.
 

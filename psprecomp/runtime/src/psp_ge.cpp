@@ -227,11 +227,11 @@ void (*g_ge_garbage_probe)(uint32_t call_target) = nullptr;
 bool (*g_ge_stale_line)(uint32_t pc) = nullptr;
 void (*g_ge_stale_test)(uint32_t addr, int op) = nullptr;   // (the same module: op 1 marks the line of addr stale, 0 = written again; PSPRECOMP_GE_STALE_SELFTEST)
 static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
-static void ge_nav_dump(uint32_t pc) {
+static void ge_nav_dump(uint32_t pc, bool always = false) {
     static int dumps = 0;
     static const int max_dumps = [] { const char* e = ENV_HOT("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
-    if (dumps++ >= max_dumps) return;
-    std::fprintf(stderr, "[GE_NAV] unknown cmd at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", pc);
+    if (!always && dumps++ >= max_dumps) return;
+    std::fprintf(stderr, "[GE_NAV] %s at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", always ? "empty memory" : "unknown cmd", pc);
     for (unsigned i = 0; i < 8; i++) {
         const auto& e = g_nav_ring[(g_nav_n + i) & 7];
         if (e.from || e.to)
@@ -335,6 +335,7 @@ bool ge_draw_dyn_trace_active();
 // garbage (unknown commands and two 1x1 TRANSFERs into main RAM) in a private zeroed copy of the address space.
 // Containment must drop both transfers and end the list at the 3rd unknown command. Logs one [GE_GARBAGE_SELFTEST]
 // line.
+static bool ge_walk_is_list(uint8_t* rdram, uint32_t pc, uint32_t stall, bool calls);
 static void ge_garbage_selftest() {
     static bool done = false; if (done) return; done = true;
     const char* e = ENV_HOT("PSPRECOMP_GE_GARBAGE_SELFTEST"); if (!e || e[0] != '1') return;
@@ -355,6 +356,13 @@ static void ge_garbage_selftest() {
     const bool x1 = r32(D1) == 0xC0FFEE11u, x2 = r32(D2) == 0xC0FFEE11u, ended = r.stopped_pc == L + 4u * 10u;
     std::fprintf(stderr, "[GE_GARBAGE_SELFTEST] transfer after 1 unknown command %s, transfer after 3 %s, list %s (stopped at +0x%X)\n",
         x1 ? "WRITTEN" : "dropped", x2 ? "WRITTEN" : "dropped", ended ? "ended at the 3rd unknown command" : "ran on", r.stopped_pc - L);
+    const uint32_t Z = 0x08900100u; w32(Z, 0x10080000u); w32(Z + 4u, 0x08C00000u);   // BASE, JUMP 0x08C00000: empty memory
+    const GeListResult z = ge_process_display_list(fake, Z, 0);
+    g_dbg_rdram = keep_dbg;
+    w32(0x08C10000u + 32u * 4u, 0x0B000000u);   // 32 NOPs, then RET: a list
+    std::fprintf(stderr, "[GE_ZEROS_SELFTEST] the walk calls empty memory %s and a padded sub-list %s; a list in empty memory %s (after 0x%X bytes)\n",
+        ge_walk_is_list(fake, 0x08C00000u, 0, true) ? "A LIST" : "no list", ge_walk_is_list(fake, 0x08C10000u, 0, true) ? "a list" : "NO LIST",
+        z.stopped_pc - 0x08C00000u <= 0x4000u ? "was dropped" : "RAN ON", z.stopped_pc - 0x08C00000u);
     std::free(fake);
 }
 
@@ -367,12 +375,17 @@ static void ge_garbage_selftest() {
 static constexpr uint32_t GE_KNOWN_CMDS[8] = { 0xFFFDDFF7u, 0xFDCFFDFFu, 0xF9FB3FFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFF3FFFFFu, 0xFFFDFFFFu, 0x00005FFFu };   // (the cases of ge_process_display_list's switch)
 static inline bool ge_cmd_known(uint8_t c) { return (GE_KNOWN_CMDS[c >> 5] >> (c & 31)) & 1u; }
 static uint32_t g_ge_slice_stall = 0;   // (diagnostic: the stall of the slice running now)
-static char g_walk_why = 0; static uint32_t g_walk_at = 0;   // (diagnostic, [GE_WALK_WHY]: where and why the last walk stopped: S stall, R RET/END, F FINISH (old), U unknown, D depth, B budget)
+static char g_walk_why = 0; static uint32_t g_walk_at = 0;   // (diagnostic, [GE_WALK_WHY]: where and why the last walk stopped: S stall, R RET/END, F FINISH (old), U unknown, D depth, B budget, Z zeros)
 static bool ge_walk(uint8_t* rdram, uint32_t pc, uint32_t base, uint32_t off, uint32_t stall, int depth, int& budget, bool calls) {
+    // Zero words are NOPs, so emptied memory walked as a list up to the budget: a model block freed by an EX change kept
+    // being CALLed by the list of before a rollback. 64 of them in a row are no list.
+    static const bool zeros_old = ENV_HOT("PSPRECOMP_GE_ZEROS_OLD") != nullptr;
+    int zeros = 0;
     while (budget-- > 0) {
         g_walk_at = pc;
         if (depth == 0 && stall != 0 && pc >= stall) { g_walk_why = 'S'; return true; }   // (the part of the list the CPU has not written yet)
         const uint32_t w = psp_mem_read<uint32_t>(rdram, pc); const uint8_t c = static_cast<uint8_t>(w >> 24); const uint32_t d = w & 0x00FFFFFFu;
+        if (w != 0) zeros = 0; else if (++zeros >= 64 && !zeros_old) { g_walk_why = 'Z'; return false; }
         if (!ge_cmd_known(c)) { if (c == 0xFF) { pc += 4; continue; } g_walk_why = 'U'; return false; }
         switch (c) {
         case GE_CMD_RET: case GE_CMD_END: g_walk_why = 'R'; return true;
@@ -554,6 +567,7 @@ GeListResult ge_process_display_list(
     // Actually, keep across lists to avoid spam -- only clear on init
 
     uint32_t stale_ln = 0xFFFFFFFFu;   // (g_ge_stale_line: checked once each time the pc enters a 64-byte line)
+    int zeros = 0;
     while (cmd_count < GE_MAX_COMMANDS) {
         g_ge_cur_pc = pc;
         if (g_ge_stale_line && (pc >> 6) != stale_ln) {
@@ -578,6 +592,18 @@ GeListResult ge_process_display_list(
         uint32_t word = psp_mem_read<uint32_t>(rdram, pc);
         uint8_t cmd = static_cast<uint8_t>(word >> 24);
         uint32_t data = word & 0x00FFFFFF;
+
+        // A zero word is a NOP: a list that jumped into empty memory read 16 MB of them up to the command limit (a hitch
+        // each time it was run). 16 KB of zeros are no list: dropped, GE state restored by the guard above.
+        if (word != 0) zeros = 0;
+        else if (++zeros >= 4096) {
+            static const bool old = ENV_HOT("PSPRECOMP_GE_ZEROS_OLD") != nullptr;
+            if (!old) {
+                static int n = 0; if (n++ < 10) { std::fprintf(stderr, "[GE] a list ran into empty memory at pc=0x%08X (list 0x%08X dropped)\n", pc, list_addr); ge_nav_dump(pc, true); }
+                garbage_guard.unk = 3; g_total_lists++;
+                return GeListResult{pc, true, prim_count};
+            }
+        }
 
         // PSPRECOMP_GE_WATCH=<hex addr>: log every change of that guest word as
         // seen at command-fetch time (debug aid: who patches a list word).
