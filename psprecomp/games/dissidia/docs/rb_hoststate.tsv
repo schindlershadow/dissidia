@@ -2501,3 +2501,6 @@ check:nl	netplay.cpp:1013	DIAG	count of logged breaks (PSPRECOMP_FXLIST_CHECK), 
 g_add	netplay.cpp:1026	DIAG	original function pointer, set once at install
 g_good	netplay.cpp:1009	DIAG	last good effect lists of the PSPRECOMP_FXLIST_CHECK diagnostic, log only
 g_walk	netplay.cpp:1026	DIAG	original function pointer, set once at install
+g_emd	hooks_models.cpp:92	SESSION	Set when Emendatus' pool request comes (the model pool is made), never in battle frames.
+g_emd_req	hooks_models.cpp:93	SESSION	True only inside emd_pool_hook's own call (the model pool request), never in battle frames.
+g_orig_soundheap	tagteam.cpp:15032	CONST	Original function pointer, set at install.

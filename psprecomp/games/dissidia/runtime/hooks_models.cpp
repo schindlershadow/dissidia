@@ -59,6 +59,7 @@
 
 std::string dissidia_mods_dir();
 void psp_dump_func_ring(const char*);
+FuncPtr dissidia_xmod_changed_code(uint32_t vaddr);   // xdelta_mods.cpp: runs code a mod added
 extern bool dissidia_roster_enabled();   // roster.cpp
 extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customization, 1 Story Player Select
 extern uint32_t dissidia_menu_heap_size();
@@ -81,7 +82,16 @@ constexpr uint32_t kRetailFile = 0x275800u;  // the "FILE" heap holding the stag
 // smaller. It is served and sized like the Quick Battle one, or a raised budget never reached that load (the file's
 // staging read got a null buffer and the loading screen hung).
 constexpr uint32_t kStoryFile = 0x270800u;
-constexpr bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile; }
+// Emendatus (an ISO patch) asks for a bigger battle heap and effect pool, and for a bigger model pool through a function of its own
+// (EBOOT 0x089CB080). Told by its exact instructions, so no other mod is taken for it.
+constexpr uint32_t kEmdFile = 0x3F5800u, kEmdPool = 0xA80000u, kEmdPoolFn = 0x089CB080u, kEmdFx = 0x75D000u;
+bool emendatus_code(uint8_t* rdram) {
+    return static_cast<uint32_t>(MEM_W(rdram, 0x088667F4u)) == 0x0E272C20u && static_cast<uint32_t>(MEM_W(rdram, 0x0886671Cu)) == 0x3C0500A8u
+        && static_cast<uint32_t>(MEM_W(rdram, 0x088907D0u)) == 0x3C04003Fu;
+}
+bool g_emd = false;        // its pool request came
+bool g_emd_req = false;    // alloc_hook runs for that request
+bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile || (g_emd && n == kEmdFile); }
 constexpr uint32_t kMaxStaging = 0x1200000u;   // ceiling: 18 MiB, i.e. GMOs up to 16 MiB plus headroom. What really fits is decided by the fit check against the host heap (see the header comment); the heap is 24 MiB + region 2
 constexpr uint32_t kRetailMaxGmo = 2280840u;   // largest retail character GMO (p_thr200_1p.gmo)
 constexpr uint32_t kLaterReserve = 4050944u + 0x100000u;   // still to come from the host heap after the pool request: the EFFECT_ALLOCATOR block (4,050,944 B, seen in the boot log) + 1 MiB margin
@@ -244,6 +254,12 @@ void reserve_vheap() {
 
 void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_trace && static_cast<uint32_t>(ctx->r[4]) >= 0x100000u) std::fprintf(stderr, "[MODELS] alloc(%u) in_use=%d\n", (uint32_t)ctx->r[4], (int)g_wm_in_use);
+    // The fixed layout is made at the game's pool request. A patched game (Emendatus) that allocates its pool itself never
+    // makes that request, and its model slots keep their own small heap: the raised budget would not fit there.
+    if (layout_fixed() && !g_reserved && g_wm_block == 0 && g_staging != kRetailStaging && is_file_req(static_cast<uint32_t>(ctx->r[4]))) {
+        std::fprintf(stderr, "[MODELS] the game's own pool request never came (patched game): retail budget\n");
+        g_staging = kRetailStaging;
+    }
     if (is_file_req(static_cast<uint32_t>(ctx->r[4])) && (g_staging != kRetailStaging || g_tt_field) && !g_wm_in_use) {
         uint32_t total = wm_total_for(g_staging);
         if (g_wm_block == 0) {   // budget raised after the pool was requested (no prescan hit): reserve the file heap now
@@ -267,6 +283,8 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
             g_pool_size = fixed_pool;
             g_reserved = true;
             g_tt_pool = g_tt_pool_extra != 0;
+            // Emendatus' own code and data fill main RAM: the file heap takes no more there than the pool the mod would have made
+            if (g_emd_req) g_staging = std::min(g_staging, kEmdPool - (wm_total_for(kRetailStaging) - kRetailStaging));
             g_wm_size = wm_total_for(g_staging);
             g_wm_block = psp_kmem_bump_alloc_named(rd256(g_wm_size), "MODEL_FILE_HEAP");
             if (!g_wm_block) g_wm_block = track(psp_kmem_bump_alloc_xhi(rd256(g_wm_size), "MODEL_FILE_HEAP", true), rd256(g_wm_size));
@@ -333,6 +351,7 @@ void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_pool_block != 0) { g_pool_in_use = true; ctx->r[2] = static_cast<int32_t>(g_pool_block); return; }
     }
     const uint32_t req = static_cast<uint32_t>(ctx->r[4]);
+    if (g_emd_req) { ctx->r[2] = 0; return; }   // no block of ours: emd_pool_hook lets the mod allocate
     if (req == kRetailPool && !g_tt_pool_extra) reserve_vheap();   // (no tag team: no battle heap to go behind)
     g_orig_alloc(rdram, ctx);
     if (g_trace && req >= 0x100000u) std::fprintf(stderr, "[MODELS]   -> 0x%08X\n", (uint32_t)ctx->r[2]);
@@ -453,7 +472,7 @@ void heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_od_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_od_block && static_cast<uint32_t>(ctx->r[5]) == 0x41000u) ctx->r[5] = static_cast<int32_t>(g_od_size);
     if (g_wm_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_wm_block && is_file_req(static_cast<uint32_t>(ctx->r[5])))
         ctx->r[5] = static_cast<int32_t>(g_wm_size);
-    else if (g_pool_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_pool_block && static_cast<uint32_t>(ctx->r[5]) == kRetailPool)
+    else if (g_pool_block != 0 && static_cast<uint32_t>(ctx->r[4]) == g_pool_block && (static_cast<uint32_t>(ctx->r[5]) == kRetailPool || (g_emd && static_cast<uint32_t>(ctx->r[5]) == kEmdPool)))
         ctx->r[5] = static_cast<int32_t>(g_pool_size);
     g_orig_heap_init(rdram, ctx);
 }
@@ -476,6 +495,19 @@ void register_hook(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     g_orig_register(rdram, ctx);
+}
+
+// Emendatus' own pool allocation: answered like the game's pool request, so the mod gets the same memory layout (tag team pool, model budget).
+void emd_pool_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (static_cast<uint32_t>(ctx->r[4]) == kEmdPool && emendatus_code(rdram)) {
+        g_emd = g_emd_req = true;
+        ctx->r[4] = static_cast<int32_t>(kRetailPool);
+        alloc_hook(rdram, ctx);
+        g_emd_req = false;
+        if (ctx->r[2] != 0) { std::fprintf(stderr, "[MODELS] Emendatus' model pool (%u B) made over our %u B block at 0x%08X\n", kEmdPool, g_pool_size, g_pool_block); return; }
+        ctx->r[4] = static_cast<int32_t>(kEmdPool);
+    }
+    if (FuncPtr f = dissidia_xmod_changed_code(kEmdPoolFn)) f(rdram, ctx);
 }
 
 // FUN_0888208C(block): free to the main heap.
@@ -866,9 +898,9 @@ void fx_heap_init_hook(uint8_t* rdram, recomp_context* ctx) {
             return;
         }
     }
-    if (heap == kFxHeap && size == kFxRetail && (g_fx_extra || g_tt_pool_extra)) {
+    if (heap == kFxHeap && (size == kFxRetail || (g_emd && size == kEmdFx)) && (g_fx_extra || g_tt_pool_extra)) {
         uint32_t extra = (g_fx_extra + 0xFFu) & ~0xFFu;
-        const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + kFxMargin;
+        const uint32_t free1 = psp_kmem_free_region(1), keep = dissidia_tagteam_soundheap_pending() + (g_emd ? 0x100000u : kFxMargin);   // (Emendatus loads its code into region 1 later)
         // a big prescanned model's file heap, still to come (reserved at the first file request), keeps its room
         const uint32_t wm_keep = (g_staging != kRetailStaging && g_wm_block == 0) ? rd256(wm_total_for(g_staging)) : 0u;
         if (g_tt_pool_extra && !g_fx_extra_forced) extra = free1 > keep + wm_keep ? (free1 - keep - wm_keep) & ~0xFFu : 0u;   // tag team: fill region 1
@@ -1207,6 +1239,7 @@ void dissidia_models_install() {
         psp_dispatch_register(0x0899350Cu, fxtab_objs_hook); psp_dispatch_register(0x089424A4u, fxtab_arrays_hook);
     }
     psp_dispatch_register(0x0888204Cu, alloc_hook);
+    psp_dispatch_register(kEmdPoolFn, emd_pool_hook);   // (empty space in the game's own EBOOT: nothing else calls it)
     psp_dispatch_register(0x0885C40Cu, heap_init_hook);
     psp_dispatch_register(0x0884417Cu, register_hook);
     psp_dispatch_register(0x0888208Cu, free_hook);

@@ -231,14 +231,17 @@ automatically: with the mod on and no `EMDT` save yet, opening Settings > Saves 
 between the two discs in a few sectors, the other disc's MD5 and those sectors). Self-test without game files:
 `python3 -I tools/test_xdelta_mod.py`; cloud sync of a mod's save: `test_cloudsync`.
 
+## Hooks and memory with a patched game
+
+- **Memory layout.** Emendatus makes the model pool with a function of its own (EBOOT `0x089CB080`, 0xA80000 bytes), and asks for a bigger
+  battle heap (0x3F5800), effect pool (0x75D000) and sound heap (0x5B7000). `emd_pool_hook` (hooks_models.cpp) answers that pool request
+  with our layout, and the hooks of the other three take the mod's sizes too, so Tag Team gets its full pools. The mod is told by its exact instructions:
+  other mods do not get this. The battle heap is capped at 0xA80000 bytes in main RAM, which is a model budget of about 10.8 MB (custom models with the mod: not tested).
+  When a mod replaces the pool request in another way, the budget goes back to the game's own (`[MODELS] the game's own pool request never came`).
+- **Several hooks on one function.** `dissidia_xmod_capture` (xdelta_mods.cpp) gives the first hook a wrapper that runs the mod's version of the
+  function; each later hook gets the hook before it, as without a mod.
+- **Checks:** `sp_emendatus`, `mp_emendatus_1v1`, `mp_emendatus_2v2` and `mp_emendatus_ffa_rb` (tools/tagteam_test.py, in the full regression; SKIPPED without a patch).
+
 ## Open issues
 
-Seen with Emendatus 11.18.26 and headless test copies; the causes are not known. None of them comes from rollback: the online hang is the same with
-`PSPRECOMP_ROLLBACK=0` and on builds from before that work.
-
-- **A plain online Group Battle (1v1) stays on "Now Loading"** after both players entered the battle. The test copies had no
-  `EMDTExtGameData00` (the mod's second save); whether it also happens with one is not checked.
-- **The setup screen's state reads -1** (`[TTGB] setup screen ... state 4294967295`): code that waits for state 7 / 5 waits forever. The test walks'
-  fighter pick stops there in Tag Team, and in a plain Group Battle unless `MP_PICK_OLD=1`.
-- **The offline fast start stops at Quick Battle's party list**, and the recorded pad walk (`--boot replay`) ends in the Story 000 field.
-- The full regression has no fight with an ISO patch on.
+- **The recorded pad walk (`fast_start.py --boot replay`) ends in the Story 000 opening** with and without a mod: the recording no longer fits the menus.
