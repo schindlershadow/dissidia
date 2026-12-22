@@ -4004,6 +4004,9 @@ bool exb_running();   // below
 // target's is brighter and shows its bravery. View only. 0 = off, 1 = HP bars, 2 = mini panels, 3 = the PPSSPP plugin's
 // HUD (also PSPRECOMP_TAGTEAM_OVERHEAD=1/2/3). With any of them the side panels are not drawn.
 int g_overhead = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_OVERHEAD"); return e ? std::atoi(e) : 0; }();
+// The player picked a style (or off) in Settings: the 3v3 / FFA default leaves it alone.
+bool g_overhead_chosen = false;
+void overhead_choose(int style) { g_overhead = style; g_overhead_chosen = !ENV_HOT("PSPRECOMP_TAGTEAM_OHCHOICE_OLD"); }
 // Separate from the overhead style: g_oh_assist = the bottom ally / other-enemy panels + moved gauges and orbs (the
 // assist bar change), g_hide_ui = hide our side panels. Both default off; the env override and the 3v3 / FFA switches
 // turn them on with the style.
@@ -4011,7 +4014,7 @@ bool g_oh_assist = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST"); 
 bool g_hide_ui = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_HIDE_UI"); if (a) return std::atoi(a) != 0; const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_OVERHEAD"); return e && std::atoi(e) != 0; }();
 // The 3v3 / FFA default turns on the overhead HP bars only; the assist bar change stays the player's own choice
 // (Settings > Debug > Overhead: Assist Bar).
-void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
+void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0 && !g_overhead_chosen) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
 void overhead_update() {
     std::vector<TagHudOverhead> bars;
     if (g_overhead && g_bs && !exb_running() && intro_done()) {
@@ -19248,7 +19251,7 @@ bool dissidia_tagteam_roster_adopt(const uint8_t* d, int n) {   // a member: the
     g_snap = v; g_roster_ok = true; g_shared_flags = d[3]; g_shared_fill = static_cast<uint8_t>(d[2] >> 4); g_shared_valid = true;
     // A free-for-all / Teams / 3 v 3 battle turns the overhead HP bars on by default. Members get their rules from this
     // roster, not the lobby step, so the same default is applied here from the host's rules. View only.
-    if ((d[3] & (4 | 8)) && g_overhead == 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_OHMEMBER_OLD")) { g_overhead = 1; std::fprintf(stderr, "[OVERHEAD] host's rules (%s): overhead HP bars on, as on the host\n", (d[3] & 4) ? "free-for-all" : "3 vs 3"); }
+    if ((d[3] & (4 | 8)) && g_overhead == 0 && !g_overhead_chosen && !ENV_HOT("PSPRECOMP_TAGTEAM_OHMEMBER_OLD")) { g_overhead = 1; std::fprintf(stderr, "[OVERHEAD] host's rules (%s): overhead HP bars on, as on the host\n", (d[3] & 4) ? "free-for-all" : "3 vs 3"); }
     g_shared_teams = (n >= 5 + kRosterRec * cnt + 7 && d[5 + kRosterRec * cnt + 5] == 'M') ? d[5 + kRosterRec * cnt + 6] : 0;
     if (g_shared_teams) std::fprintf(stderr, "[TEAMS] host's team layout: %s\n", teams_text(g_shared_teams, 4).c_str());
     g_shared_teamsw.clear();
@@ -20177,12 +20180,13 @@ void dissidia_tagteam_install(uint8_t* rdram) {
                                    +[]() { return g_clear_surv; }, +[](bool on) { g_clear_surv = on; }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"KO Kill Camera", "Tag team: KO kill camera\nOn: an HP attack that knocks out a fighter whose team goes on plays retail's finishing-blow presentation (slow motion and finish camera) in full, then the fight continues with the next fighter. Off: the fight continues at once.",
                                    +[]() { return g_kocam; }, +[](bool on) { g_kocam = on; }, false, false, "Tag Team"});
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_OVERHEAD_CHOICE")) overhead_choose(std::atoi(e));   // test aid: the player's choice in Settings
     psp_settings_add_debug_toggle({"Overhead HP Bars", "Tag team: HP bars over the enemies' heads\nOn: a thin HP bar over each enemy; the one you are locked on to is brighter and shows its Bravery. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 1; }, +[](bool on) { g_overhead = on ? 1 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 1; }, +[](bool on) { overhead_choose(on ? 1 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead Mini Panels", "Tag team: mini status panels over the enemies' heads\nOn: a small panel (name, Bravery, HP bar and number) over each enemy, see-through; the one you are locked on to is stronger. Replaces the other overhead styles. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 2; }, +[](bool on) { g_overhead = on ? 2 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 2; }, +[](bool on) { overhead_choose(on ? 2 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead PPSSPP HUD", "Tag team: the HUD of the PPSSPP plugin\nOn: half-size panels (face, Bravery, HP) over the enemies' heads, the one you are locked on to stronger(the bottom panels and our side panels are separate options below). Replaces the other overhead styles. Only on your screen. This session only.",
-                                   +[]() { return g_overhead == 3; }, +[](bool on) { g_overhead = on ? 3 : 0; }, false, false, "Tag Team"});
+                                   +[]() { return g_overhead == 3; }, +[](bool on) { overhead_choose(on ? 3 : 0); }, false, false, "Tag Team"});
     psp_settings_add_debug_toggle({"Overhead: Assist Bar", "Tag team: the assist bar change (for the overhead HUDs)\nOn: the ally and the other enemy get small panels at the bottom of the screen under the HP bars, the assist gauges move beside the Bravery numbers and the summon orbs above the portrait badges (the PPSSPP plugin's layout). Off: the game's own bottom bar. Works with or without an overhead style. This session only.",
                                    +[]() { return g_oh_assist; }, +[](bool on) { g_oh_assist = on; }, false, false, "Tag Team"});
     if (psp_settings_saved_value("tagteam_lockind") == "0") g_lockind_on = false;
@@ -20643,7 +20647,7 @@ void lobby_apply() {   // the host: the lobby's settings into the switches the b
     g_ffa_auto = c.mode == 3; g_duel_notag = c.mode == 0;
     g_duel = c.mode == 0;
     g_tagduel = c.mode == 2;
-    if ((g_three || g_ffa) && g_overhead == 0) g_overhead = 1;
+    if ((g_three || g_ffa) && g_overhead == 0 && !g_overhead_chosen) g_overhead = 1;
     g_sp_assist_on = c.assist != 0 || (c.mode == 3 && !ENV_HOT("PSPRECOMP_TAGTEAM_FFAASSIST_OLD")); g_exb_lobby = c.exb;   // (FFA: assist always on)
     g_mode_pick = static_cast<uint8_t>(0x80 | per | (per << 2));
     mp_sync_mode();

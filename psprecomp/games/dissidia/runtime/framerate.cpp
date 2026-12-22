@@ -171,6 +171,7 @@ bool g_exact_step = true;
 bool g_logic30 = true;
 bool in_fight();
 bool l30_active();                 // 30 Hz logic is on and the fight is past its intro
+bool on_world_map();               // the Story Mode world map (000 overworld) is up
 uint64_t g_l30_frame = 0;
 bool g_l30_logic_now = true;       // the frame being run is a gameplay frame
 uint64_t g_l30_calls[2][2] = {};   // diagnostic (PSPRECOMP_L30_TIMING): [0 UI update, 1 effect components][0 gameplay, 1 drawn-only frame]
@@ -1405,6 +1406,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_scope_all || overlay_id() == 1) {
             rate = g_target.load(std::memory_order_relaxed);
             if (cap > 0 && cap < rate && !own_rate) rate = cap;   // never above what the slowest player asked for
+            if (overlay_id() == 1 && on_world_map()) rate = 30;
         } else if (overlay_id() == 2 && !dissidia_ttnet_running() && (cap == 0 || !net_menu30_old())) {
             // Menus follow the Menu Frame Cap online too (not while the tag team's lock-step runs): nothing in them is
             // lock-stepped.
@@ -3029,6 +3031,17 @@ namespace {
 bool in_fight() {
     const uint32_t bo = r32(0x089D6A10u);
     return ok(bo) && (r32(bo + 0x38u) || r32(bo + 0x3Cu));
+}
+// The world map runs in slow motion above 30 fps, so the frame rate is held at 30 there. The walker's updates start it (a fight
+// that is still loading has no fighters yet either); it lasts until the map's battle object is gone or gets fighters.
+// PSPRECOMP_FIELD_FPS_OLD=1: the set frame rate.
+bool on_world_map() {
+    static const bool old = ENV_HOT("PSPRECOMP_FIELD_FPS_OLD") != nullptr;
+    static bool on = false;
+    const bool was = on;
+    on = !old && overlay_id() == 1 && ok(r32(0x089D6A10u)) && !in_fight() && (on || battle_running());
+    if (on != was) std::fprintf(stderr, "[FPS] world map: %s\n", on ? "held at 30 fps" : "left");
+    return on;
 }
 bool l30_active() {
     static bool on = false;

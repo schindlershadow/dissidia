@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """field_cam_test.py - the camera on the Story mode world map (Main Scenario 000 overworld): the game's own camera follows the walker, and the right stick turns it.
 
-  field_cam_test.py --work DIR [--out DIR] [--env K=V ...]
+  field_cam_test.py --work DIR [--out DIR] [--fps N] [--walk] [--env K=V ...]
+  --walk: only walk straight for 1.5 s and print how far the game's camera went ("WALK <m>"; tagteam_test.py sp_field_fps compares frame rates)
 
 Regression check `sp_field_camera` of tools/tagteam_test.py (--baseline). Two bugs of v0.1.36 (11 Dec):
   - the right stick did nothing on the world map: camera.cpp's "fight phase only" gate (9 Dec) also held it there (flow phase 0). PSPRECOMP_CAM_STICK_FIELD_OLD=1: FAIL.
@@ -31,6 +32,8 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
     ap.add_argument('--out', default=None)
+    ap.add_argument('--fps', type=int, default=30)
+    ap.add_argument('--walk', action='store_true')
     ap.add_argument('--env', action='append', default=[], metavar='K=V')
     a = ap.parse_args()
     out = os.path.abspath(a.out or os.path.join('/tmp', 'field_cam_%d' % os.getpid()))
@@ -42,7 +45,7 @@ def main():
         env[k] = v
     os.environ['BT_NO_FREEZE'] = '1'
     xp, disp = bt.start_xvfb()
-    g = bt.Game(work, 30, out, disp, bt.free_port(), script=None, extra_env=env)
+    g = bt.Game(work, a.fps, out, disp, bt.free_port(), script=None, extra_env=env)
     lines, ok = [], True
 
     def check(cond, msg):
@@ -74,6 +77,15 @@ def main():
             return 2
         time.sleep(4)
         mark = len(log_text())
+        if a.walk:
+            g.cmd('A 128 0 1500')
+            time.sleep(3.5)
+            eyes = [[float(m.group(5 + i)) for i in range(3)] for m in CAMF.finditer(log_text()[mark:])]
+            if len(eyes) < 20:
+                print('could not run: %d camera updates while walking' % len(eyes))
+                return 2
+            print('WALK %.3f (%d updates)' % (sum((eyes[-1][i] - eyes[0][i]) ** 2 for i in range(3)) ** 0.5, len(eyes)))
+            return 0
         for x, y in ((128, 0), (255, 128), (0, 60)):   # walk against the cliffs (the game's camera pulls in / turns there)
             g.cmd('A %d %d 5000' % (x, y))
             time.sleep(5.3)
