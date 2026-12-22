@@ -240,7 +240,7 @@ between the two discs in a few sectors, the other disc's MD5 and those sectors).
   When a mod replaces the pool request in another way, the budget goes back to the game's own (`[MODELS] the game's own pool request never came`).
 - **Several hooks on one function.** `dissidia_xmod_capture` (xdelta_mods.cpp) gives the first hook a wrapper that runs the mod's version of the
   function; each later hook gets the hook before it, as without a mod.
-- **Checks:** `sp_emendatus`, `mp_emendatus_1v1` and `mp_emendatus_2v2` (tools/tagteam_test.py, in the full regression; SKIPPED without a patch).
+- **Checks:** `sp_emendatus`, `mp_emendatus_1v1`, `mp_emendatus_2v2` and `mp_emendatus_ffa_rb` (tools/tagteam_test.py, in the full regression; SKIPPED without a patch).
 
 ## Open issues
 

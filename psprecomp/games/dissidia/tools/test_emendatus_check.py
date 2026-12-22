@@ -34,7 +34,7 @@ class EmendatusCheck(unittest.TestCase):
         self.assertEqual(os.path.basename(t.emendatus_patch(self.dir)), 'Emendatus12.5.26.xdelta')
 
     def skipped(self):
-        for check in (t.check_sp_emendatus, t.check_mp_emendatus_1v1, t.check_mp_emendatus_2v2):
+        for check in (t.check_sp_emendatus, t.check_mp_emendatus_1v1, t.check_mp_emendatus_2v2, t.check_mp_emendatus_ffa_rb):
             ok, lines = check(self.args, os.path.join(self.dir, 'out'))
             self.assertTrue(ok and lines[0].startswith('SKIPPED'), (check.__name__, lines))
 
@@ -51,6 +51,14 @@ class EmendatusCheck(unittest.TestCase):
         self.assertFalse(t.rb_1v1_sync([])[0])   # linked, but nothing was ever compared
         self.assertFalse(t.rb_1v1_sync(['[NETLINK] frame 900: 66 checks agreed, 3 frames waited, 0 watching'])[0])   # lock step: rollback off
         self.assertFalse(t.rb_1v1_sync([good, '[ROLLBACK] check at frame 310 differs (00000001 here, 00000002 there): asking for a resync'])[0])   # repaired quietly by a resync
+
+    def test_group_sync(self):
+        good = '[ROLLBACK] running: 1800 frames tracked, undo 9 B / 2.0 lines per frame, scan 0.35 ms/frame; 1700 predicted frames, 140 rollbacks, 700 frames re-simulated (max depth 6, 2.0 ms)'
+        self.assertTrue(t.rb_group_sync([good])[0])
+        self.assertFalse(t.rb_group_sync([])[0])   # lock step: rollback off
+        self.assertFalse(t.rb_group_sync([good.replace('140 rollbacks', '0 rollbacks')])[0])   # on, but never used
+        self.assertFalse(t.rb_group_sync([good, '[ROLLBACK] check at frame 1192 differs with 02:91:34:e4:07:c0: asking the host for a resync'])[0])   # repaired quietly by a resync
+        self.assertFalse(t.rb_group_sync([good, '[TTLOCK] frame 88 delivered in lock step outside a root pass'])[0])
 
     def test_failed_allocation_fails(self):
         on = '[XMOD] emendatus: on (0 function(s) in 0 module(s))'
