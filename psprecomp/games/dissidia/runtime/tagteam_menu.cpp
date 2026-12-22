@@ -4033,8 +4033,14 @@ void sps_remember() {
     FfaoRow rows[16]; uint8_t L[10]; int n = 0, h = 0; const int own = sps_own(rows, L, &n, &h); if (own < 0) return; const FfaoRow& r = rows[own];
     g_sps_keep.main = r.main; g_sps_keep.tag = r.tag; g_sps_keep.job = r.job; g_sps_keep.job_tag = r.job_tag; for (int q = 0; q < 3; q++) { g_sps_keep.x[q] = r.x[q]; g_sps_keep.xj[q] = r.xj[q]; }
 }
+void sps_no_plan() { const int no[2] = {0, 0}; const uint8_t none[2][5] = {}; dissidia_tagteam_sp_plan_set(no, none, none, 0, 0); }
+void sps_end() {   // the offline flow is over: nothing of it reaches an online room or another battle
+    if (!g_sps_on) return;
+    g_sps_on = false; sps_no_plan(); dissidia_tagteam_cpuedit() = CpuEdits{}; g_ce = CeState{}; dissidia_tagteam_set_my_team(-1);
+    std::fprintf(stderr, "[SPSHARED] the offline flow is over: team, CPU picks and battle plan cleared\n");
+}
 void sps_back() {   // Circle: the Mode Select again
-    sps_remember(); g_sps_on = false; g_ms_pre = false; g_dlg_mode = 5; g_ms_first = true; g_ffa_flow = false; g_ffa_then_lobby = false; play_se(nullptr, nullptr, 1);
+    sps_remember(); sps_end(); g_ms_pre = false; g_dlg_mode = 5; g_ms_first = true; g_ffa_flow = false; g_ffa_then_lobby = false; play_se(nullptr, nullptr, 1);
     std::fprintf(stderr, "[SPSHARED] Circle: back to the Mode Select\n");
 }
 void sps_pick(int field) {   // the game's Player Select for one of your fighters (1 MAIN, 3 TAG-IN, 7..9 3RD..5TH)
@@ -4045,11 +4051,11 @@ void sps_done(const FfaoRow* rows, int n, int humans, const uint8_t* L) {
     sps_remember(); const int own = ce_own(rows, n), str = std::clamp<int>(L[3], 1, 9); if (own < 0) return; const FfaoRow& me = rows[own];
     play_se(nullptr, nullptr, 2);
     if (!dissidia_tagteam_lobby_preset()) {   // the Free-for-all: you and up to three CPUs into its slots, then the Battle Lobby starts it
-        const int no[2] = {0, 0}; const uint8_t none[2][5] = {}; dissidia_tagteam_sp_plan_set(no, none, none, 0, 0);
+        sps_no_plan();
         const uint8_t p1[2] = {static_cast<uint8_t>(me.main), static_cast<uint8_t>(me.tag ? me.tag : 255)}; dissidia_tagteam_ffa_p1_set(p1);
         dissidia_tagteam_ffa_job_set(0, 0, me.job); dissidia_tagteam_ffa_job_set(0, 1, me.job_tag);
         for (int k = 0; k < 3; k++) { const bool on = humans + k < n; const FfaoRow r = on ? rows[humans + k] : FfaoRow{};
-            const uint8_t sl[4] = {static_cast<uint8_t>(on), static_cast<uint8_t>(r.main), static_cast<uint8_t>(r.tag ? r.tag : 255), static_cast<uint8_t>(str)}; dissidia_tagteam_ffa_set(k, sl);
+            const uint8_t sl[4] = {static_cast<uint8_t>(on), static_cast<uint8_t>(r.main), static_cast<uint8_t>(r.tag ? r.tag : r.main ? 255 : 0), static_cast<uint8_t>(str)}; dissidia_tagteam_ffa_set(k, sl);
             dissidia_tagteam_ffa_job_set(k + 1, 0, r.job); dissidia_tagteam_ffa_job_set(k + 1, 1, r.job_tag); }
         g_dlg_mode = 2; g_lob_row = 0; std::fprintf(stderr, "[SPSHARED] Done: the Battle Lobby\n"); return;
     }
@@ -4087,7 +4093,7 @@ bool sps_return() {   // back on the Battle Mode list from Player Select (g_ps_p
                              if (own >= 0 && rows[own].tag == g_ps_pick) dissidia_tagteam_ffa_pick(true, -1); }   // the new MAIN leaves the place it had
             if (slot <= 1) { dissidia_tagteam_ffa_pick(slot == 1, g_ps_pick); dissidia_tagteam_ffa_look_set(0, slot + 1, g_ps_look); } else dissidia_tagteam_ffa_pick_x(slot - 2, g_ps_pick); }
         std::fprintf(stderr, "[SPSHARED] back from Player Select: field %d = %d%s\n", f, g_ps_pick, taken ? " (already on the team: refused)" : "");
-    } else if (g_trip_post) { sps_remember(); std::fprintf(stderr, "[SPSHARED] back from the battle: picks main %d tag %d\n", g_sps_keep.main, g_sps_keep.tag); }
+    } else if (g_trip_post) { sps_no_plan(); ffao_draw_cpu_jobs(); sps_remember(); std::fprintf(stderr, "[SPSHARED] back from the battle: picks main %d tag %d\n", g_sps_keep.main, g_sps_keep.tag); }
     else std::fprintf(stderr, "[SPSHARED] back from Player Select: field %d, no pick\n", f);
     return true;
 }
@@ -4319,7 +4325,7 @@ uint32_t dissidia_tagteam_menu_pad(uint32_t raw) {
 }
 // The mode select (menu_settings.cpp calls these from the start menu's updates): the screen after choosing Tag Team Battle.
 uint32_t dissidia_tagteam_raw_pad() { return g_raw_pad.load(std::memory_order_relaxed); }   // the pad before the dialogs took it
-void dissidia_tagteam_modesel_open() { g_sps_on = false; g_ms_first = true; g_dlg_mode = 5; g_dlg_open = true; }
+void dissidia_tagteam_modesel_open() { sps_end(); g_ms_first = true; g_dlg_mode = 5; g_dlg_open = true; }
 bool dissidia_tagteam_modesel_active() { return g_dlg_open.load() && (g_dlg_mode == 5 || g_ms_pre); }
 int dissidia_tagteam_modesel_frame(uint8_t* rdram, recomp_context* ctx, bool online) {
     if (g_ms_pre && spshared_on() && g_dlg_mode != 2) return sps_frame();

@@ -363,6 +363,7 @@ uint8_t g_mode_pick = 0;     // the host's fighters-per-side choice (encoded as 
 void dissidia_tagteam_lobby_encode(uint8_t out[8]);   // the battle lobby (below): the host's settings as beacon bytes 40-47
 bool dissidia_tagteam_lobby_get(uint8_t out[10]);   // (defined below, global)
 void dissidia_loadout_guard_begin(uint8_t* ram); void dissidia_loadout_guard_wear(uint8_t* ram, uint16_t id, uint16_t repl); void dissidia_loadout_guard_test(uint8_t* ram);   // saveguard.cpp
+bool dissidia_tagteam_lobby_sp();   // below: the single player lobby
 bool dissidia_tagteam_ownteams_on();   // below
 bool dissidia_tagteam_teamplay_seat_teams(int nseat, int* out, bool log = true);   // below
 int dissidia_tagteam_lobby_size();   // below: the lobby's size byte (the Free-for-all's team count 3 / 4)
@@ -627,7 +628,7 @@ void mp_sync_mode() {
     uint8_t d[kTagNetLenLv];
     uint8_t d0[16][kAdhocGameDataMax]; int lens[16] = {};
     const int n = psp_adhoc_group_game_data(d0, lens, 16);
-    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; if (!dissidia_tagteam_sps_on()) { g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); } }   // out of the group: nothing carries over to the next room
+    if (n == 0 && !psp_adhoc_in_session()) { g_me.n = 0; std::memset(g_me.regs, 0, sizeof g_me.regs); g_me.cpu_mask = 0; g_me.own_mask = 0; g_me.bp_n = 0; g_mode_pick = 0; g_me.party = -1; g_me.host = false; if (!dissidia_tagteam_sps_on()) { g_me.pick_main = g_me.pick_tag = 0; std::memset(g_me.xp, 0, 3); std::memset(g_me.xj, 0, 3); g_me.team = 0xFF; dissidia_tagteam_cpuedit() = CpuEdits{}; } }   // out of the group: nothing carries over to the next room
     static uint8_t last_key[76] = {}; static uint8_t serial = 0;
     uint8_t key[76] = {static_cast<uint8_t>(g_me.party & 0xFF), static_cast<uint8_t>(g_me.host), g_me.host ? g_mode_pick : static_cast<uint8_t>(0), static_cast<uint8_t>(g_me.n)};
     std::memcpy(key + 4, g_me.regs, 5); key[9] = g_me.cpu_mask; key[10] = g_me.own_mask;
@@ -3916,7 +3917,8 @@ int cpu_job_battle(int ch) {
 // The menu's line-up: the host's seed (its own or its beacon), the humans' picks of the players screen.
 void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t tag_out[12], uint8_t ext_out[3][12], int crows) {
     std::memset(main_out, 0, 12); std::memset(tag_out, 0, 12); if (ext_out) std::memset(ext_out, 0, 36); if (cpuplan_old()) return;
-    std::vector<NetPlayer> v = group_players(); const NetPlayer* host = cpu_plan_host(v);
+    std::vector<NetPlayer> v = group_players(); NetPlayer me{}; me.local = true; const NetPlayer* host = cpu_plan_host(v);
+    if (!host && dissidia_tagteam_lobby_sp()) host = &me;   // offline: this copy draws the CPUs, as a room's host does
     if (!host) return;
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
     else if (hp.cpu_seed) { std::memcpy(g_plan_seen.mac, hp.mac, 6); std::memcpy(g_plan_seen.job, hp.cpu_job, 4); g_plan_seen.seed = hp.cpu_seed; g_plan_seen.ok = true; }
@@ -3927,7 +3929,7 @@ void cpu_plan_menu_impl(const int* chars, int nc, uint8_t main_out[12], uint8_t 
 // the players screen's job byte of CPU row k (cj: the jobs the screen uses for rows 1-4), the battle's rule (cpu_row_job_from), the host's seed as the screen sees it
 uint8_t cpu_row_job_menu_impl(int k, const uint8_t cj[4]) {
     if (k < 4) return cj[k & 3];
-    std::vector<NetPlayer> v = group_players(); const NetPlayer* host = cpu_plan_host(v); if (!host) return cj[k & 3];
+    std::vector<NetPlayer> v = group_players(); NetPlayer me{}; me.local = true; const NetPlayer* host = cpu_plan_host(v); if (!host && dissidia_tagteam_lobby_sp()) host = &me; if (!host) return cj[k & 3];
     NetPlayer hp = *host; if (hp.local) { std::memcpy(hp.cpu_job, g_me.cpu_job, 4); hp.cpu_seed = g_me.cpu_seed; }
     return cpu_row_job_from(k, cj, cpu_plan_seed(hp), dissidia_tagteam_cpuedit_all());
 }
@@ -20922,7 +20924,8 @@ int dissidia_tagteam_tagrule_cd_secs(int rule) { static const int k[7] = {10, 5,
 // host's CPU rows fill the free places of each team, everybody on the stage. Lobby byte 5 bits 4-5.
 bool presets_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_TEAMSPRESET_OLD") != nullptr; return v; }
 int dissidia_tagteam_lobby_preset() { LobbyCfg c; if (presets_old() || !lobby_current(c) || !c.teamplay || c.mode != 3) return 0; return (c.preset == 1 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONEVONE_OLD")) || c.preset == 2 || c.preset == 3 ? c.preset : 0; }
-void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host && !lobby_sp()) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); } }
+void dissidia_tagteam_lobby_preset_set(int p) { if (!g_me.host && !g_room_host && !lobby_sp()) return; lobby_init_host(); const uint8_t v = static_cast<uint8_t>(p >= 1 && p <= 3 ? p : 0); if (v) g_cpuedit = CpuEdits{};   // (a preset's CPU rows cannot be edited: none from the mode before)
+    if (g_lobby.preset != v) { g_lobby.preset = v; std::fprintf(stderr, "[LOBBY] Teams preset: %s\n", v == 1 ? "Team 1 vs 1" : v == 2 ? "Team 2 vs 2" : v == 3 ? "Team 3 vs 3" : "off"); } }
 bool dissidia_tagteam_presets_old() { return presets_old(); }
 int dissidia_tagteam_lobby_tagrule() { LobbyCfg c; if (!lobby_current(c) || (!c.teamplay && ffatag_old())) return 0; return c.tagrule & 63; }
 void dissidia_tagteam_lobby_tagrule_step(int which, int dir) {

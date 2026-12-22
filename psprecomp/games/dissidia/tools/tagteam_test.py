@@ -3157,7 +3157,7 @@ def check_sp_sas_keyon(a, out):
     return v.ok, v.lines
 
 
-SPS_CASES = {   # sp_shared_<case>: sps_menus.py arguments; fighters 15 / 3 are picked for you, the CPUs stay on Random
+SPS_CASES = {   # sp_shared_<case>: sps_menus.py arguments; fighters 15 / 3 are picked for you, in the Free-for-all 20 for the first CPU, the other CPUs are drawn
     '1v1': (['--mode', '1v1', '--fight', '30', '--env', 'PSPRECOMP_TAGTEAM_KOLIST=human:14', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'], 2, 2),
     '2v2': (['--mode', '2v2', '--fight', '10', '--forfeit'], 4, 4),
     '3v3': (['--mode', '3v3', '--fight', '10'], 5, 5),
@@ -3172,7 +3172,7 @@ def check_sp_shared(a, out, case):
     pick: the game's Player Select fills the field it was opened for. circle: back to the Mode Select, no leave dialog. PSPRECOMP_TAGTEAM_SPSHARED_OLD=1 (--env) fails all."""
     v = Verdict()
     args, mine, foes = SPS_CASES[case]
-    ev = 'tt.char main 15' + (';tt.char tag 3' if case != 'pick' else '')
+    ev = 'tt.char main 15' + (';tt.char tag 3' if case != 'pick' else '') + (';tt.cpu set 0 0 20 -1' if case == 'ffa' else '')
     args = list(args); env = args[args.index('--env') + 1:] if '--env' in args else []; args = args[:args.index('--env')] if '--env' in args else args
     o = os.path.join(out, 'run')
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sps_menus.py'), o, '--work', os.path.abspath(a.work), '--ev', ev] + args + ['--env'] + env + list(a.env_extra),
@@ -3188,6 +3188,9 @@ def check_sp_shared(a, out, case):
         fl = [c for t in teams for c in t]
         v.check(bool(fl) and 0 not in fl and len(set(fl)) == len(fl), 'no fighter twice, none missing (%s)' % fl)
         v.check(any('[FIGHTER] gt=' in l for l in L), 'the fight runs')
+    if case == 'ffa':
+        cf = [tuple(int(x) for x in m) for m in (re.findall(r'P[234][^\n]*?main (\d+), tag-in (\d+)', '\n'.join(l for l in L if '[FFA]' in l)))][-3:]
+        v.check(len(cf) == 3 and cf[0][0] == 20 and all(m and 0 < t < 64 for m, t in cf), 'the CPU you picked fights and every CPU has a fighter and a tag-in (%s)' % cf)
     if case == '1v1':
         v.check(any('slot call-in:' in l for l in L), 'the KO brings the tag-in into the slot')
     if '--forfeit' in args:
@@ -3196,6 +3199,7 @@ def check_sp_shared(a, out, case):
         v.check(any(re.search(r'back from Player Select: field 3 = [1-9]\d*$', l.rstrip()) for l in L), 'Player Select fills the TAG-IN it was opened for')
     if case == 'circle':
         i = next((k for k, l in enumerate(L) if '[SPSHARED] Circle: back to the Mode Select' in l), None)
+        v.check(any('[ONLINEMS] Teams: my team -> -' in l for l in L) and any('the offline flow is over' in l for l in L), 'the offline team, CPU picks and plan are cleared (else an online 1 vs 1 joined later cannot start)')
         v.check(i is not None and any('[MODESEL] open: cursor on Team 2 vs 2' in l for l in L[i:]), 'Circle opens the Mode Select on the mode it came from')
     return v.ok, v.lines
 
