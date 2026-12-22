@@ -212,10 +212,10 @@ static inline float data_to_float(uint32_t data) {
 // Diagnostic ring of the last CALL/JUMP transfers, dumped on the first unknown
 // command so a list that ran off the end of a sub-list (e.g. into vertex data) can
 // be traced back to the CALL that entered it.
-static struct { uint32_t from, to; char kind; int depth; } g_nav_ring[8];
+static struct { uint32_t from, to; char kind; int depth; } g_nav_ring[32];
 static unsigned g_nav_n = 0;
 static inline void ge_nav_note(uint32_t from, uint32_t to, char kind, int depth) {
-    auto& e = g_nav_ring[g_nav_n++ & 7];
+    auto& e = g_nav_ring[g_nav_n++ & 31];
     e.from = from; e.to = to; e.kind = kind; e.depth = depth;
 }
 // Diagnostic hook for the game module (rollback: who last wrote the lines a garbage list was entered from): called with the last CALL target before the first
@@ -226,14 +226,14 @@ void (*g_ge_garbage_probe)(uint32_t call_target) = nullptr;
 // its CALLs can point into re-laid-out blocks. nullptr = none.
 bool (*g_ge_stale_line)(uint32_t pc) = nullptr;
 void (*g_ge_stale_test)(uint32_t addr, int op) = nullptr;   // (the same module: op 1 marks the line of addr stale, 0 = written again; PSPRECOMP_GE_STALE_SELFTEST)
-static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 8; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 7]; if (e.kind == 'C') return e.to; } return 0; }
-static void ge_nav_dump(uint32_t pc, bool always = false) {
+static uint32_t ge_nav_last_call() { for (unsigned i = 0; i < 32; i++) { const auto& e = g_nav_ring[(g_nav_n - 1u - i) & 31]; if (e.kind == 'C') return e.to; } return 0; }
+static void ge_nav_dump(uint32_t pc, const char* always = nullptr) {
     static int dumps = 0;
     static const int max_dumps = [] { const char* e = ENV_HOT("PSPRECOMP_GE_NAV_MAX"); return e ? std::atoi(e) : 4; }();   // PSPRECOMP_GE_NAV_MAX=n: n dumps (default 4; the boot uses them up)
     if (!always && dumps++ >= max_dumps) return;
-    std::fprintf(stderr, "[GE_NAV] %s at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", always ? "empty memory" : "unknown cmd", pc);
-    for (unsigned i = 0; i < 8; i++) {
-        const auto& e = g_nav_ring[(g_nav_n + i) & 7];
+    std::fprintf(stderr, "[GE_NAV] %s at pc=0x%08X; last CALL/JUMP transfers (oldest first):\n", always ? always : "unknown cmd", pc);
+    for (unsigned i = 0; i < 32; i++) {
+        const auto& e = g_nav_ring[(g_nav_n + i) & 31];
         if (e.from || e.to)
             std::fprintf(stderr, "[GE_NAV]   %c at=0x%08X -> 0x%08X depth=%d\n", e.kind, e.from, e.to, e.depth);
     }
@@ -599,7 +599,7 @@ GeListResult ge_process_display_list(
         else if (++zeros >= 4096) {
             static const bool old = ENV_HOT("PSPRECOMP_GE_ZEROS_OLD") != nullptr;
             if (!old) {
-                static int n = 0; if (n++ < 10) { std::fprintf(stderr, "[GE] a list ran into empty memory at pc=0x%08X (list 0x%08X dropped)\n", pc, list_addr); ge_nav_dump(pc, true); }
+                static int n = 0; if (n++ < 10) { std::fprintf(stderr, "[GE] a list ran into empty memory at pc=0x%08X (list 0x%08X dropped)\n", pc, list_addr); ge_nav_dump(pc, "empty memory"); }
                 garbage_guard.unk = 3; g_total_lists++;
                 return GeListResult{pc, true, prim_count};
             }
@@ -1506,6 +1506,7 @@ GeListResult ge_process_display_list(
             "[GE] Hit command limit (%d) without END "
             "at pc=0x%08X\n",
             GE_MAX_COMMANDS, pc);
+        if (n_limit <= 3) ge_nav_dump(pc, "command limit");   // (a list that loops: the jumps it goes round)
         g_total_lists++;
         return GeListResult{pc, true, prim_count};   // (dropped: see RET with empty stack)
     }

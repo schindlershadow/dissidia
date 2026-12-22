@@ -696,6 +696,7 @@ std::vector<std::pair<uint32_t, uint32_t>> g_last_undo;
 std::vector<uint32_t> g_glob_snap; uint32_t g_glob_snap_for = 0;   // debug GLOBDIFF: globals (0x08800000..0x08C40000) before the last extra constructor
 int g_nextra = 0;
 uint32_t g_bs = 0;
+int g_test_slot1 = 0;   // PSPRECOMP_TEST_LEFTOVER_SLOT: slot 1's character at the battle setup (he may be gone at the teardown)
 bool ffatag_old();   // (the plain Free-for-all's tag-in menu, below)
 bool on_fighter_list(uint32_t a, std::string* chain = nullptr);   // below (dtor_hook)
 void fighter_list_ensure(uint32_t a, const char* who);
@@ -2408,6 +2409,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_log) std::fprintf(stderr, "[TAGTEAM] setup bs=%08X mode=%u slots %08X %08X human slot %u (chars %d %d; records %u/%u, matchup block %u/%u)\n", bs, mode, a0, a1, human, ok(a0, 0x12D0) ? actor_char(a0) : -1, ok(a1, 0x12D0) ? actor_char(a1) : -1,
         g_ram[psp_off((bs + 0x13C21u - 6u))], g_ram[psp_off((bs + 0x13C21u + 0x38u - 6u))], g_ram[psp_off((0x09AFDFB0u + 0x25u - 6u))], g_ram[psp_off((0x09AFDFB0u + 0x25u + 0x38u - 6u))]);
+    g_test_slot1 = ok(a1, 0x12D0) ? actor_char(a1) : 0;
     if (rec_jobs_old()) ffa_rec_jobs();
     if (ffa_now() && !comms_battle() && ffa_sp_jobs_on()) {   // the offline FFA's chosen jobs into the team records (the game's own fighters / powers read them) and the character -> job map
         if (g_char_job_gen != g_battle_gen) { g_char_job_gen = g_battle_gen; g_char_job.clear(); }
@@ -7639,6 +7641,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
             g_sweep_due = false;   // (replaced by the per-actor sweep in dissidia_tagteam_after_free)
         }
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOLEFTOVER")) for (const auto& kv : g_own_load) g_leftover_load[kv.first] = kv.second;
+        if (ENV_HOT("PSPRECOMP_TEST_LEFTOVER_SLOT")) { const int c = g_test_slot1; if (const uint32_t info = info_for_char(c)) { g_leftover_load[c] = {rdh(info), rdh(info + 4u)}; std::fprintf(stderr, "[UNLOAD] TEST_LEFTOVER_SLOT: slot 1's char %d counts as a leftover\n", c); } }   // test aid, see leftover_unload
         xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
         g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_entrant = 0; g_cycs.clear();
         g_banner_until = 0; g_banner_text.clear(); tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0;   // nothing of this battle's announcements reaches the next one
@@ -8863,12 +8866,38 @@ void leftover_unload(bool force = false) {
     if (g_leftover_load.empty() || g_bs) return;
     // Not once the menu overlay is in. The next battle's setup releases them first (leftover_unload_fwd, forced).
     if (!force && rd(0x089DD4C0u) == 2u && !ENV_HOT("PSPRECOMP_TAGTEAM_MENULEFTOVER")) { static bool told = false; if (!told) { told = true; std::fprintf(stderr, "[UNLOAD] %zu leftover character(s) kept until the next battle's setup (the menu is loaded)\n", g_leftover_load.size()); } return; }
+    if (ENV_HOT("PSPRECOMP_TEST_LEFTOVER_SLOT") && !force) {   // test aid: the release comes only once the new battle has loaded a file of a leftover's id (a fast disk)
+        const uint32_t mgr = rd(FILE_MGR_PTR); static int waited = 0; bool in = false;
+        if (ok(mgr, 0x10)) for (const auto& kv : g_leftover_load) for (const uint32_t id : kv.second) if (call(FILE_FIND, mgr, id)) in = true;
+        if (!in && ++waited < 1800) return;
+        waited = 0;
+    }
     static int quiet = 0; if (!force && ++quiet < 20) return; quiet = 0;   // a third of a second after the teardown started (the fighters of the old battle are destroyed by then)
     std::map<int, std::vector<uint32_t>> left; left.swap(g_leftover_load);
     if (g_log) files_state_dump("before the leftover unload");
     for (auto& kv : left) { g_own_load[kv.first] = kv.second; unload_character(kv.first); g_own_load.erase(kv.first); }
     g_vbank_released.clear(); g_fx_released.clear(); g_fx_holder.clear();
     if (g_log) files_state_dump("after the leftover unload");
+}
+// FUN_0884417C(file manager, id, ...): the one place a file object is made. An id the game makes a NEW object for is no
+// leftover of the last battle any more: the release above comes a fixed 20 frames after the menu is gone, while the next
+// battle's own files load at the disk's speed, so on a fast machine it freed a slot fighter's fresh file (22 Dec: the
+// Deck's slot 1 became Cloud, table entry 0; the other copies had Onion Knight; no resync can mend that).
+// PSPRECOMP_TAGTEAM_LEFTNEW_OLD=1: off.
+FuncPtr g_orig_filemake = nullptr;
+void filemake_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram;
+    const uint32_t id = static_cast<uint32_t>(ctx->r[5]) & 0xFFFFu;
+    if (!g_leftover_load.empty() && !ENV_HOT("PSPRECOMP_TAGTEAM_LEFTNEW_OLD")) {
+        const uint32_t mgr = static_cast<uint32_t>(ctx->r[4]); bool have = false;
+        for (uint32_t o = ok(mgr, 0x10) ? rd(mgr + 8u) : 0u, n = 0; ok(o, 0xF0) && n < 4096; o = rd(o + 232u), n++) if (ok(rd(o), 8) && rdh(rd(o)) == id) { have = true; break; }
+        if (!have) for (auto it = g_leftover_load.begin(); it != g_leftover_load.end();) {
+            const auto& v = it->second; if (std::find(v.begin(), v.end(), id) == v.end()) { ++it; continue; }
+            std::fprintf(stderr, "[UNLOAD] file id %u is loaded anew for the next battle: no leftover of char %d any more\n", id, it->first);
+            it = g_leftover_load.erase(it);   // (all his files: FUN_08844C14 loads the companions with the main file)
+        }
+    }
+    g_orig_filemake(rdram, ctx);
 }
 // FUN_08844520(file manager, id) for an id with no object: FILE_FIND gives 0 and the function goes on with object 0 -
 // either a halfword decrement at address 226 or, with that word below 1, the whole release FUN_08846628(0): frees and
@@ -9819,15 +9848,6 @@ void group_decided(int loser_team) {
     if (g_forfeit_gen == g_battle_gen && !ffa_now() && g_bs) { const uint32_t hs = side_of(srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u))); g_forfeit_win_side = static_cast<int>(g_win_team == 0 ? hs : 1u - hs) & 1; g_forfeit_win_gen = g_battle_gen; }   // (kept past the teardown for the spectator RESULT)
     tagteam_hud_clear();   // the falls' notices of the fight: the result screens come now (the job power bars of the deciding fall are made after this)
     int rec = loser_team == 0 ? g_human_rec : 1 - g_human_rec;
-    // In an FFA retail books its own two-sided outcome, which on the machine of a player alone in his party can be a win although he lost: the other party
-    // then had members left and only his copy went on to "Round 2" (its players waited for it for ever). So the party that has members left is the one
-    // written off, and both parties are down to their last member before the booking: whichever side retail books, the match is over on every copy.
-    if (static const bool lone_old = ENV_HOT("PSPRECOMP_TAGTEAM_GROUPLONE_OLD") != nullptr; ffa_now() && !lone_old) {
-        auto members = [](int r) { return static_cast<int>(g_ram[psp_off((group_ids(r) - 6u))]); };
-        if (members(rec) < 2 && members(1 - rec) >= 2) { rec = 1 - rec; loser_team = 1 - loser_team; if (g_log) std::fprintf(stderr, "[TAGTEAM] group battle: the losing side has one member, record %d (%d members) is written off instead\n", rec, members(rec)); }
-        const int wc = members(1 - rec); const uint32_t wt = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(1 - rec);
-        if (wc >= 2 && wc <= 8 && g_ram[psp_off(wt)] < wc - 1) gw_b(g_ram, psp_off(wt)) = static_cast<uint8_t>(wc - 1);
-    }
     const uint32_t ids = group_ids(rec); const int cnt = g_ram[psp_off((ids - 6u))];
     if (cnt < 2 || cnt > 8) return;   // not a group battle (1 v 1 setups have one member)
     { const uint32_t t = 0x08B82204u + 0x295u + 0xDu * static_cast<uint32_t>(rec); const int lost = g_ram[psp_off(t)], cur = g_ram[psp_off((t + 1u))];
@@ -12031,7 +12051,24 @@ void resbook_hook(uint8_t* rdram, recomp_context* ctx) {
     g_orig_resbook(rdram, ctx);
     gw_b(g_ram, psp_off(lv)) = was;
 }
+// FUN_0891BDFC(base, record) = "the other record still has members" and FUN_0891C7E8(base, winner record, ...) = the round's
+// booking: the finish passes the side of the winner's actor. After finwin_fix that is the last fighter standing, whose
+// side can be the one group_decided booked as beaten (this machine's player is out, the winner is an extra of his side):
+// the other record then had members left and the game went on to "round 2" instead of the result. The winner record is the
+// one group_decided settled. PSPRECOMP_TAGTEAM_FINBOOK_OLD=1: off.
+FuncPtr g_orig_grpmore = nullptr, g_orig_grpbook = nullptr;
+void grp_winner_rec(recomp_context* ctx, const char* what) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FINBOOK_OLD") != nullptr;
+    if (old || g_win_team < 0 || g_finwin_gen != g_battle_gen || static_cast<uint32_t>(ctx->r[31]) < 0x08B00000u || (ctx->r[5] & ~1)) return;   // (only the finish in the battle overlay)
+    const int rec = rec_of_team(g_win_team);
+    if (rec != ctx->r[5]) std::fprintf(stderr, "[FINWIN] %s: winner record %d -> %d (the match is decided for it)\n", what, ctx->r[5], rec);
+    ctx->r[5] = rec;
+}
+void grpmore_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; grp_winner_rec(ctx, "another round?"); g_orig_grpmore(rdram, ctx); }
+void grpbook_hook(uint8_t* rdram, recomp_context* ctx) { g_ram = rdram; grp_winner_rec(ctx, "round booking"); g_orig_grpbook(rdram, ctx); }
 void finish_hooks_install() {
+    if (!g_orig_grpmore) { g_orig_grpmore = fn(0x0891BDFCu); if (g_orig_grpmore) psp_dispatch_register(0x0891BDFCu, grpmore_hook); }
+    if (!g_orig_grpbook) { g_orig_grpbook = fn(0x0891C7E8u); if (g_orig_grpbook) psp_dispatch_register(0x0891C7E8u, grpbook_hook); }
     if (!g_orig_resbook) { g_orig_resbook = fn(0x08B0AD88u); if (g_orig_resbook) psp_dispatch_register(0x08B0AD88u, resbook_hook); }
     if (!g_orig_savebook) { g_orig_savebook = fn(0x08B08C14u); if (g_orig_savebook) psp_dispatch_register(0x08B08C14u, savebook_hook); }
     if (!g_orig_ownerpop && !ENV_HOT("PSPRECOMP_LINKQUEUE_OLD")) { g_orig_ownerpop = fn(0x08B13314u); if (g_orig_ownerpop) psp_dispatch_register(0x08B13314u, ownerpop_hook); }
@@ -20192,6 +20229,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     fnlog_install(); finish_hooks_install();
     if (ENV_HOT("PSPRECOMP_TAGTEAM_ENDLOG")) install_end_log(std::make_integer_sequence<int, 16>{});
     g_orig_rel1 = psp_dispatch_probe_lookup(0x0886CAA0u); g_orig_rel2 = psp_dispatch_probe_lookup(0x0886A140u);
+    if (!g_orig_filemake) { g_orig_filemake = fn(0x0884417Cu); if (g_orig_filemake) psp_dispatch_register(0x0884417Cu, filemake_hook); }
     if (!g_orig_fileunload) { g_orig_fileunload = fn(0x08844520u); if (g_orig_fileunload) psp_dispatch_register(0x08844520u, fileunload_hook); }
     if (g_orig_rel1 && g_orig_rel2) { psp_dispatch_register(0x0886CAA0u, rel1_hook); psp_dispatch_register(0x0886A140u, rel2_hook); }
     psp_settings_add_debug_toggle({"Tag Team (2v2)", "Tag team battle (test override)\nOn: every battle (Quick Battle, Group Battle too, not only Battle Mode / Communications > Tag Team Battle) is a tag battle, as a developer override; default off. Normally the Tag Team Battle menu entries and their Battle Lobby decide.\nOn: the next battle adds a partner for you and a second fighter to the CPU's team (2 v 2), L cycles the lock between the two enemies.\nAffects the next battle that starts.",

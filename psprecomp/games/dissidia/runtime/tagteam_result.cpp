@@ -12,6 +12,7 @@
 #include "hle/psp_hle_io.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "recomp.h"
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -241,6 +242,7 @@ struct State {
     size_t next_cue = 0;
     std::vector<uint32_t> pending;                  // requests for the next frame hook (it has a CPU context)
     uint32_t prev = 0; int pulse = 0;
+    uint32_t barriers = 0;       // online ready barriers started before the Cross that left the screen (~0u: the retail scene took it)
 } g;
 FuncPtr g_orig_req = nullptr;
 float timeline() { return static_cast<float>(now_ms() - g.t0); }
@@ -273,7 +275,18 @@ const dissidia::GimImage* dissidia_user_icon(int n) {
     return im.g.w > 0 ? &im.g : nullptr;
 }
 
-bool dissidia_tagteam_result_active() { return g.stage != 0; }
+// The players screen is back after the battle (tagteam_menu.cpp). It takes the whole pad, so the state machine below did not run any more: it stayed in
+// stage 2 and drew the tally again when that screen was left (22 Dec, user). Closed for good here. PSPRECOMP_TAGTEAM_RESBACK_OLD=1: off.
+static std::atomic<bool> g_players_back{false};
+bool dissidia_tagteam_result_active() { return g.stage != 0 && !g_players_back.load(std::memory_order_relaxed); }
+void dissidia_tagteam_result_players_back() {
+    static const bool old = std::getenv("PSPRECOMP_TAGTEAM_RESBACK_OLD") != nullptr;
+    if (old || g.stage == 0) return;
+    dissidia_tagteam_result_consumed(); g_players_back.store(true, std::memory_order_relaxed);
+    std::fprintf(stderr, "[FFARES] the players screen is back: the result screen is closed\n");
+}
+uint32_t dissidia_own_session_barriers();   // own_session.cpp
+bool psp_adhoc_in_session();
 bool dissidia_tagteam_result_mute_scene(uint32_t ra) { return g.stage != 0 && ra >= 0x08B543D0u && ra < 0x08B57700u; }
 
 void dissidia_tagteam_result_install(FuncPtr orig_request) { g_orig_req = orig_request; }
@@ -282,6 +295,7 @@ bool dissidia_tagteam_inject_old(); void dissidia_tagteam_inject_why(const char*
 uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
     constexpr uint32_t CROSS = 0x4000u;
     const uint32_t edge = raw & ~g.prev; g.prev = raw;
+    if (g_players_back.exchange(false, std::memory_order_relaxed)) { g.stage = 0; g.gone = false; }
     if (g.stage == 0) {
         const int ph = dissidia_tagteam_result_phase();
         if (!ph || !dissidia_tagteam_ffa_result(&g.R) || g.R.n < 2) return raw;
@@ -297,7 +311,7 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
                 g.t0 -= static_cast<int64_t>(ready_t(n) - t);
                 t = timeline(); while (g.next_cue < g.cues.size() && g.cues[g.next_cue].first <= t) { if (g.cues[g.next_cue].second == 400005u) g.pending.push_back(400005u); g.next_cue++; }
                 std::fprintf(stderr, "[FFARES] Cross: the counting is shown at once\n");
-            } else { g.stage = 2; g.texit = now_ms(); g.pulse = 0; g.pending.push_back(10001u); std::fprintf(stderr, "[FFARES] Cross: the result screen is left (the retail screen under it goes on)\n"); }
+            } else { g.stage = 2; g.texit = now_ms(); g.pulse = 0; g.barriers = dissidia_own_session_barriers(); g.pending.push_back(10001u); std::fprintf(stderr, "[FFARES] Cross: the result screen is left (the retail screen under it goes on)\n"); }
         }
         while (g.next_cue < g.cues.size() && g.cues[g.next_cue].first <= t) { g.pending.push_back(g.cues[g.next_cue].second); g.next_cue++; }
         draw_screen(g.R, t, 0.f);
@@ -310,7 +324,17 @@ uint32_t dissidia_tagteam_result_pad(uint32_t raw) {
     const bool old_pulse = dissidia_tagteam_inject_old();
     if (!cover_old && !old_pulse && !g.gone) {
         const int64_t dt = now_ms() - g.texit;
-        if (dissidia_tagteam_result_phase() && !dissidia_tagteam_post_flow() && dt < 60000) { draw_screen(g.R, timeline(), 0.f, true); return raw; }
+        if (dissidia_tagteam_result_phase() && !dissidia_tagteam_post_flow() && dt < 60000) {
+            draw_screen(g.R, timeline(), 0.f, true);
+            // The retail scene ignores a Cross while its own (hidden) count still runs, and the others waited for a player who had pressed long ago (22 Dec,
+            // user): the press is repeated until the scene takes it (its ready barrier starts). PSPRECOMP_TAGTEAM_RESPRESS_OLD=1: handed on once.
+            static const bool press_old = std::getenv("PSPRECOMP_TAGTEAM_RESPRESS_OLD") != nullptr;
+            if (g.barriers == ~0u || !psp_adhoc_in_session()) return raw;
+            if (dissidia_own_session_barriers() != g.barriers) { g.barriers = ~0u; std::fprintf(stderr, "[FFARES] the retail result scene took the Cross after %lld ms\n", static_cast<long long>(dt)); return raw; }
+            if (press_old || dt < 250) return raw;
+            dissidia_tagteam_inject_why("FFA result screen: the player's Cross repeated until the retail scene takes it");
+            return (g.pulse++ % 12) < 4 ? (raw | CROSS) : (raw & ~CROSS);
+        }
         std::fprintf(stderr, "[FFARES] the retail result scene is gone after %lld ms\n", static_cast<long long>(dt));
         g.gone = true; g.texit = now_ms();
     }

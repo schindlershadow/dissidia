@@ -115,14 +115,16 @@ def pick_old():
     return os.environ.get('MP_PICK_OLD') == '1'
 
 
-def pick_plain(S, cs, timeout=40.0):
+def pick_plain(S, cs, timeout=40.0, rights=None):
     """The plain Group Battle's pick (20 Dec): it logs no player row, so each press is timed by the copy's `[TTGB] setup screen` state lines (the list 7, Player
     Select / its YES dialog 5): on the list a Cross opens Player Select (repeated after 2 s while the list stays), in it a Cross every second (the character,
     then YES) until the copy is back on the list. The old three Crosses at fixed gaps lost one on the desktop display (that copy stayed on "Play as this
-    character?" and the battle never started). A copy whose log has no state line (an older build) gets the old gaps. MP_PICK_OLD=1: the old gaps."""
+    character?" and the battle never started). A copy whose log has no state line (an older build) gets the old gaps. MP_PICK_OLD=1: the old gaps.
+    rights[side]: that many Rights once in Player Select (a rematch: the cursor starts on the last pick, which is greyed out and takes no Cross)."""
     import xdev_test as x
     sc = S.m.SCALE
-    st = {c.side: {'last': 0.0, 'seen5': False, 'done': False} for c in cs}
+    st = {c.side: {'last': 0.0, 'seen5': False, 'done': False, 'n': 0} for c in cs}
+    rights = rights or {}
     t0 = time.time()
     end = t0 + timeout * sc
     while time.time() < end:
@@ -142,11 +144,19 @@ def pick_plain(S, cs, timeout=40.0):
                 continue
             if g[2] == 5:
                 k['seen5'] = True
+                k['back'] = 0.0
                 if now - k['last'] > 1.0 * sc:
+                    if rights.get(c.side) and k['n'] % 5 == 0:   # (again after five Crosses that did nothing: a slow device drops a press)
+                        time.sleep(0.4 * sc)   # (the picker's first frames drop presses)
+                        S.press(c, *(['right'] * rights[c.side]), gap=0.3)
+                    k['n'] += 1
                     S.press(c, 'cross', gap=0.05)
-                    k['last'] = now
+                    k['last'] = time.time()
             elif g[2] == 7:
                 if k['seen5']:
+                    k['back'] = k.get('back') or now
+                    if now - k['back'] < 2.5 * sc:   # (a slow device takes the last Cross late: it opens Player Select again)
+                        continue
                     k['done'] = True
                     log('%s: fighter picked' % c.side)
                 elif now - k['last'] > 2.0 * sc:

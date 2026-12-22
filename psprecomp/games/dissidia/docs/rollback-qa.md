@@ -41,7 +41,7 @@ Sets: `smoke` (3 runs in parallel, ~6 min), `determinism`, `net`, `fault`, `mode
 | determinism | `det_force_barrier` | `FORCE_BARRIER`: roll back across every loading barrier with unchanged pads |
 | net | `net_0 / 50 / 100 / 150 / 250 / jit / reorder`, `net_30v60_100` | SIMLAG `{0,0,0} {50,10,0} {100,20,2} {150,40,5} {250,60,10} {100,80,0} {20,120,0}` (jitter above the delay reorders packets), 90 s |
 | soak | `soak_10min` | 10 min of random pads, lag step every 40 s through the lag file |
-| fault | `fault_corrupt_300`, `_20_load`, `fault_corrupt_pad_300`, `_lag` | forced desync (`ROLLBACK_CORRUPT[_PAD]`, also during the fight-start loads): must be detected and repaired by a resync |
+| fault | `fault_corrupt_300`, `_20_load`, `_emit`, `fault_corrupt_pad_300`, `_lag` | forced desync (`ROLLBACK_CORRUPT[_PAD\|_EMIT]`, also during the fight-start loads): must be detected and repaired by a resync |
 | fault | `fault_loss_burst`, `fault_stall5`, `fault_peer_leaves`, `fault_fps_mix_30v120`, `fault_rb_off_one` | 100 % loss bursts, copy B SIGSTOPped for 5 s, B killed mid-fight, 30 vs 120 fps, `ROLLBACK=0` on one side only |
 | modes | `mode_rb0_0/100` | 1-on-1 `ROLLBACK=0` baselines |
 | modes | `tag2_rb_*`, `tag2_rb0_*` | tag team 2 vs 2 with two humans through `mp_diverge.py` (line-up / banter / NETSYNC / result compare; KOs and call-ins come from its KO list), rollback on and off |
@@ -851,6 +851,27 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
 10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
 
 Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; details in testing.md "Known issues"):
+- **A split of the projectile emitters was never repaired (22 Dec, fault_corrupt_20_load r2 twice).** The check's `emitters` value hashes the ORDER of the emitter pool
+  `*(0x089D4918)` (free stack +0x2600, count +0x2680, list head / tail 0x09AFB890), but those words are pointers: the line hash blanked them, so the lines counted as equal
+  and were never asked for, and a patch would have left them whole. The projectiles' random seed 0x09AFB898 shares the list head's line, which by-design learning had taken
+  out. Seen in the dumps: every slot free on both copies, free order `..2,3,1` against `..1,2,3`, seed 0C880383 against 21307089, "still differs" for the rest of the fight.
+  Now both are checked structures: with the same emitters in use on both copies the host's order is taken over, else this copy's order (and its count) stays until a later
+  resync; the seed is always the host's. Log `projectile emitters: .. order taken over from the host`. Opt-out `PSPRECOMP_ROLLBACK_RS_EMIT_OLD=1`; suite scenario
+  `fault_corrupt_emit` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_EMIT=<frame>`) fails with it. `PSPRECOMP_ROLLBACK_RS_DUMP` now takes `%p` (one folder per copy).
+- **A repair mixed the effect objects again (22 Dec; regression of 292a652e, 21 Dec).** That commit gave the effect system heap its own 0x80000 B host block, out of the effect
+  pool whose setup blocks a resync keeps per copy (fx_block, 12 Dec). From then on every resync patched 200-3500 words of other effects' objects there, and of the effect handles
+  (`*(0x09B4D434)`: 64 x 0x280). An effect mixed that way never ended, and a projectile that lives while its effect plays never did: 7 emitters stayed in use for 600+ frames on
+  the repaired copy (fault_corrupt_20_load, `emitters` differs until the end). Both are setup blocks of the rule now (`dissidia_model_fxsys_block`). Opt-out
+  `PSPRECOMP_ROLLBACK_RS_FXBLOCK_OLD=1`, check `mp_rb_fx_block`; its test aid had found nothing to change since that commit and now serves a changed word of this block.
+- **A display list that never ends, or runs into vertex data, some frames after a repair (22 Dec).** The hit sparks (`*(0x089D4D80)` = 0x08BA4FA0: ring of 150 x 0x40, live counts per
+  type at +0x2598 + 0x14 * type + 4 * layer) were patched line by line: entries with another settings pointer stayed, the others and the counts became the host's. The draw
+  (FUN_0884D9B4) reserves list room by the count and writes what the ring holds. Dump: counts 6 / 10, ring 9 / 7, one sprite written over the commands behind. Only drawn, so
+  each copy keeps its pool. After every resync the counts are checked against the ring (`RSINV .. spark pool mixed`, fails `resync_invariants`). Opt-out
+  `PSPRECOMP_ROLLBACK_RS_SPARK_OLD=1`, check `mp_rb_fx_block`. `PSPRECOMP_ROLLBACK_GEPROBE_RAM=<prefix>` (with `ROLLBACK_WATCHDOG=1`) writes the guest RAM at the first bad list.
+- A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
+  the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
+  `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.
+- `[GE] Hit command limit` now logs the last 32 CALLs / JUMPs (`[GE_NAV] command limit`): a list that loops shows the jumps it goes round.
 - **2v2 `fighter0.block300` split at frames 751-755** (2 of 5 internet runs, while slot 0 was rebuilt for the next member): the ground step `FUN_0883B470` copies the floor query's attributes into
   actor +0x3C4..+0x3C7, and the query (`FUN_088976E4`) leaves its stack struct untouched on a miss (the rebuilding fighter stands at (0,0,0) with no floor), so every machine stored its own stack
   leftovers. The struct is now cleared first (`framerate.cpp` `floorq_hook`, `PSPRECOMP_FLOORQ_CLEAR_OLD=1` = old). Check: `mp_rb_floorq_miss`. Found with the new `PSPRECOMP_NETSYNC_RING=1`

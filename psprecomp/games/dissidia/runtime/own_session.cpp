@@ -10,6 +10,7 @@
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
+#include <atomic>
 #include <algorithm>
 #include <chrono>
 #include <array>
@@ -241,8 +242,10 @@ static bool ownx_tick(uint8_t* rd, recomp_context* ctx, uint32_t root) {
 namespace {
 struct Barrier { bool on = false; uint32_t root = 0, frames = 0, n = 0; std::set<Mac> ready; int64_t linger_until = 0; };
 Barrier g_b;
+std::atomic<uint32_t> g_barriers{0};   // barriers started so far (the result screen: the retail scene under it has taken the Cross)
 int64_t now_ms() { return static_cast<int64_t>(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
 }
+uint32_t dissidia_own_session_barriers() { return g_barriers.load(std::memory_order_relaxed); }
 static bool barrier_own(uint32_t root) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_OLD") != nullptr; return !old && g_x.done && g_x.root == root && !stale_x(); }
 static void barrier_packets() {
     uint8_t src[6], buf[16]; int n;
@@ -285,6 +288,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
                 w32(root + 0x1690, 0x12345u); std::memcpy(g_ram + psp_off((root + 0x168C)), &t, 4); std::memset(g_ram + psp_off((root + 0x1694)), 0, 0x40);
                 w32(root + 0x16D4, 0); w32(root + 0x1658, 9);
                 const uint32_t n = g_b.n + 1; g_b = Barrier{}; g_b.on = true; g_b.root = root; g_b.n = n;
+                g_barriers.store(n, std::memory_order_relaxed);
                 std::fprintf(stderr, "[OWNSESSION] ready barrier %u on our channel (retail's state 9 skipped), timer %.0f\n", n, t);
             });
             psp_dispatch_register(0x08908628u, [](uint8_t* rd, recomp_context* ctx) {   // barrier tick

@@ -645,7 +645,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   - Two fixes from it, so the own-room code only acts when there are overflow members:
     - the member id in the join is used only then: the other paths expect seat numbers in the party lists;
     - "fewer room members than humans" now compares with `psp_adhoc_group_size()`. `total` counts CPU seats.
-  - mp_ffa_own_session's round-2 failure: a player alone in his party could book a win although he lost, so only his copy went on to "Round 2". `group_decided()` (tagteam.cpp) now writes off the party that has members left, on every copy. Fixed (`PSPRECOMP_TAGTEAM_GROUPLONE_OLD`, check `mp_ffa_rematch_lone`).
+  - mp_ffa_own_session's round-2 failure: the round was booked for the wrong side (tag-team.md "The round's booking"; fixed, `PSPRECOMP_TAGTEAM_FINBOOK_OLD`, checks `mp_ffa_leftnew`, `mp_ffa_rematch_lone`).
   - mp_room_overflow PASS again (ro6).
 - **16 Dec, hidden Party Select quick win (FASTPS, `PSPRECOMP_TAGTEAM_FASTPS_OLD`).** Before, each copy posted its own type-1 join to the host one at a time. Once all were placed, retail waited out a 10 s countdown before the room locked, which is why the "loading" screen sat there ~5 s.
   - Now the game host (member id 0) posts the type-1 joins for every unplaced room member at once ({id, id&1}). As soon as the result code says all are placed (0), it posts the type-3 lock (no 10 s countdown). The other copies post no join of their own.

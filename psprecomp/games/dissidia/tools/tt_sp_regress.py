@@ -162,7 +162,7 @@ def main():
     first = text[:cut] if cut is not None else text
     second = text[cut:] if cut is not None else []
     # --- outfits decided once per match
-    lp = [re.search(r'\[LOOKPLAN\] t=\S+ side (\d+) char (\d+)', l) for l in second if '[LOOKPLAN]' in l]
+    lp = [re.search(r'\[LOOKPLAN\] t=\S+ (?:side|seat) (\d+) char (\d+)', l) for l in second if '[LOOKPLAN]' in l]
     keys = [(m[1], m[2]) for m in lp if m]
     lines.append('outfit decisions of the 2v2: %s' % (', '.join('side %s char %s' % k for k in keys) or 'none'))
     check(keys and len(keys) == len(set(keys)), 'every (side, character) outfit is decided once for the match ([LOOKPLAN]; %d decisions, %d distinct)' % (len(keys), len(set(keys))))
