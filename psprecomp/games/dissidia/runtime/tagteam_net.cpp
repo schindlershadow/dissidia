@@ -201,7 +201,7 @@ void orb_watch(uint32_t frame, char kind, bool end) {
       if (ok(base, 4) && cnt > 0 && cnt <= 2048u && ok(base, cnt * 0x74u)) for (uint32_t i = 0; i < cnt; i++) { const uint32_t st = rd(base + i * 0x74u + 4u) & 0xFFFFu; hist[st < 8 ? st : 0]++; }
       for (int k = 1; k < 8; k++) { char n[8]; std::snprintf(n, sizeof n, "st%d", k); addv(n, hist[k]); } }
     { const uint32_t fe = mgr + 0x1B8u, fb = rd(fe + 8u), fn = rd(fe + 4u); addv("fents", fn);
-      if (ok(fb, 4) && fn > 0 && fn <= 4u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
+      if (ok(fb, 4) && fn > 0 && fn <= 12u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
         const uint32_t e = fb + i * 0x48u; char n[24];
         for (uint32_t o = 0; o < 0x48u; o += 4) { std::snprintf(n, sizeof n, "e%u+%02X", i, o); add(n, e + o); }
         const uint32_t f = rd(e + 0x38u);
@@ -256,7 +256,7 @@ void orb_digest(uint32_t frame, char kind) {
     // +0x14 core flag, +0x38 fighter): [ORBF] f<frame> <kind> <index> <fighter> x y z range flag14
     if (kind != 'd' && frame >= dlo && frame <= dhi) {
         const uint32_t fe = mgr + 0x1B8u, fb = rd(fe + 8u), fn = rd(fe + 4u);
-        if (ok(fb, 4) && fn > 0 && fn <= 8u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
+        if (ok(fb, 4) && fn > 0 && fn <= 12u && ok(fb, fn * 0x48u)) for (uint32_t i = 0; i < fn; i++) {
             const uint32_t e = fb + i * 0x48u;
             std::fprintf(stderr, "[ORBF] f%u %c %u %08X %08X %08X %08X %08X %02X\n", frame, kind, i, rd(e + 0x38u), rd(e + 4u), rd(e + 8u), rd(e + 0xCu), rd(e + 0x10u), rd(e + 0x14u) & 0xFFu);
         }

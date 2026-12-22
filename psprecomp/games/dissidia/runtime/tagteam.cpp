@@ -957,6 +957,8 @@ void sbreak_guard(uint32_t a, uint32_t h) {
 }
 FuncPtr g_orig_hpstep = nullptr; void hpstep_hook(uint8_t* rdram, recomp_context* ctx);
 FuncPtr g_orig_corepick = nullptr; void corepick_hook(uint8_t* rdram, recomp_context* ctx);
+FuncPtr g_orig_drawable = nullptr; void drawable_hook(uint8_t* rdram, recomp_context* ctx);
+FuncPtr g_orig_orblist_init = nullptr, g_orig_orblist_upd = nullptr, g_orig_orbintake = nullptr; void orblist_init_hook(uint8_t* rdram, recomp_context* ctx); void orblist_upd_hook(uint8_t* rdram, recomp_context* ctx); void orbintake_hook(uint8_t* rdram, recomp_context* ctx);
 // The battle controller FUN_08886C88(C), once per frame: per side k (0/1) it runs the module C+4k and these handlers of that side's slot fighter:
 // C+8 FUN_08AECE14, C+16 FUN_08AEFBBC (BRV regen), C+24 the damage handler (FUN_08AE090C/09C4/0AB0), C+32 the EX gauge handler (vt 08AECBA8,
 // FUN_08AEBF10: passive gain, EX core points, EX Mode drain of status +0x18), C+40 the assist gauge machine (FUN_08AED330: status +0x1C),
@@ -2474,6 +2476,11 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!g_orig_bctl) { g_orig_bctl = fn(0x08886C88u); if (g_orig_bctl) psp_dispatch_register(0x08886C88u, bctl_hook); }
     if (!g_orig_extick && ENV_HOT("PSPRECOMP_TAGTEAM_EXTICKLOG")) { g_orig_extick = fn(0x08AEBF10u); if (g_orig_extick) psp_dispatch_register(0x08AEBF10u, extick_log_hook); }
     if (!g_orig_corepick && !ENV_HOT("PSPRECOMP_TAGTEAM_NOEXTRACORE")) { g_orig_corepick = fn(0x08AC27DCu); if (g_orig_corepick) psp_dispatch_register(0x08AC27DCu, corepick_hook); }
+    if (!g_orig_drawable && !ENV_HOT("PSPRECOMP_TAGTEAM_PARKDRAW_OLD")) { g_orig_drawable = fn(0x08837F6Cu); if (g_orig_drawable) psp_dispatch_register(0x08837F6Cu, drawable_hook); }
+    if (!g_orig_orblist_init && !ENV_HOT("PSPRECOMP_TAGTEAM_ORBLIST_OLD")) {
+        g_orig_orblist_init = fn(0x08AC0BACu); g_orig_orblist_upd = fn(0x08AC0CF8u); g_orig_orbintake = fn(0x08ABFE70u);
+        if (g_orig_orblist_init && g_orig_orblist_upd && g_orig_orbintake) { psp_dispatch_register(0x08AC0BACu, orblist_init_hook); psp_dispatch_register(0x08AC0CF8u, orblist_upd_hook); psp_dispatch_register(0x08ABFE70u, orbintake_hook); }
+    }
     if (!g_orig_tick) { g_orig_tick = fn(BRAIN_TICK); if (g_orig_tick) psp_dispatch_register(BRAIN_TICK, tick_hook); else std::fprintf(stderr, "[TAGTEAM] brain tick not found\n"); }
     // In a lock-step battle "the human" (bs+84) is the local player and differs per machine (a spectator has 0): the extras plan (2v1 / 1v2:
     // which side gets the second fighter) is made for side 0 as "the human's" on every machine, so all make the same fighters.
@@ -5017,21 +5024,22 @@ void hud_gauges(TagHudFighter& f, uint32_t a) {
 // tick converts the count with retail's table, 30 EX per orb at the start). The extras have no entry, so their hits released nothing for them. Until the
 // entry is reproduced, each hit an extra books (its module step) adds PSPRECOMP_TAGTEAM_XORBS orbs (default 5, about what a slot fighter's hit brings in the host runs) to its counter; the tick converts them the
 // retail way. Battle state only. XORBS=0 turns it off.
+bool orblist_wide();   // below: the extras are in the game's own pickup list, the spheres of their hits fly to them
 void xgauge_hit_orbs(const Extra& e, uint32_t victim) {
     static const int n = ENV_HOT("PSPRECOMP_TAGTEAM_XORBS") ? std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_XORBS")) : 5;
-    if (n <= 0 || ENV_HOT("PSPRECOMP_TAGTEAM_NOXGAUGE") || !victim || !ok(e.actor, 0x12D0) || !xfoes(victim, e.actor)) return;   // (FFA: every other fighter is a foe)
+    if (n <= 0 || orblist_wide() || ENV_HOT("PSPRECOMP_TAGTEAM_NOXGAUGE") || !victim || !ok(e.actor, 0x12D0) || !xfoes(victim, e.actor)) return;   // (FFA: every other fighter is a foe)
     const uint32_t a = psp_off((e.actor + 0x10CAu)); const uint16_t c = static_cast<uint16_t>(g_ram[a] | (g_ram[a + 1] << 8)) + static_cast<uint16_t>(n);
     gw_b(g_ram, a) = static_cast<uint8_t>(c & 0xFF); gw_b(g_ram, a + 1) = static_cast<uint8_t>(c >> 8);
 }
 uint32_t g_bctl_k(uint32_t m) { if (!ok(g_bctl, 0x60)) return 2u; for (uint32_t k = 0; k < 2; k++) if (rd(g_bctl + 4u * k) == m) return k; return 2u; }
-uint32_t g_xg_ex_of[8] = {}, g_xg_as_of[8] = {}, g_xg_for_mod[8] = {}; uint32_t g_xg_gen = ~0u;   // (xgauge_step's guest heap copies: a rollback frees them in the guest, ttser::all)
+uint32_t g_xg_ex_of[10] = {}, g_xg_as_of[10] = {}, g_xg_for_mod[10] = {}; uint32_t g_xg_gen = ~0u;   // (xgauge_step's guest heap copies: a rollback frees them in the guest, ttser::all)
 void xgauge_step(int i, const Extra& e, uint32_t m, uint32_t mod, uint32_t hdl) {
     TtStep tt_step_("xgauge_step");
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOXGAUGE") != nullptr;
-    if (off || i < 0 || i >= 8 || !ok(mod, 0x200) || !ok(hdl, 0x20) || !ok(e.actor, 0x12D0)) return;
+    if (off || i < 0 || i >= 10 || !ok(mod, 0x200) || !ok(hdl, 0x20) || !ok(e.actor, 0x12D0)) return;   // (10 = g_extra; 8 until 21 Dec: the 9th and 10th extra had no gauges)
     auto& ex_of = g_xg_ex_of; auto& as_of = g_xg_as_of; auto& for_mod = g_xg_for_mod; auto& xg_gen = g_xg_gen;
     // 9 Dec: per battle. The module copy's address can repeat in the next battle (the heap is laid out the same): for_mod[i] == mod then kept the last battle's (freed) handler blocks.
-    if (xg_gen != g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { xg_gen = g_battle_gen; for (int q = 0; q < 8; q++) ex_of[q] = as_of[q] = for_mod[q] = 0; }
+    if (xg_gen != g_battle_gen && !ENV_HOT("PSPRECOMP_TAGTEAM_BATTLERESET_OLD")) { xg_gen = g_battle_gen; for (int q = 0; q < 10; q++) ex_of[q] = as_of[q] = for_mod[q] = 0; }
     const uint32_t k = g_bctl_k(m);
     if (for_mod[i] != mod) {   // a new module copy (new battle / new slot module): new handler copies from the slot's own
         ex_of[i] = as_of[i] = 0; for_mod[i] = mod;
@@ -5056,12 +5064,16 @@ void xgauge_step(int i, const Extra& e, uint32_t m, uint32_t mod, uint32_t hdl) 
     float oth0[12] = {}; uint32_t oth[12] = {}; int no = 0;   // every OTHER fighter's assist gauge: our copies of the handlers must only touch the extra's own
     { auto snap = [&](uint32_t x) { if (x != e.actor && no < 12 && ok(x, 0x12D0)) { const uint32_t sx = rd(x + 0x52Cu); if (ok(sx, 0x40) && sx != st) { oth[no] = x; oth0[no++] = rdf(sx + 0x1Cu); } } };
       if (g_bs) { snap(srd(g_bs + 56u)); snap(srd(g_bs + 60u)); } for (int q = 0; q < g_nextra; q++) snap(g_extra[q].actor); }
+    if (const uint32_t orbs = rdh(e.actor + 0x10CAu); g_log && orbs) { static int no_ = 0; if (no_++ < 200) std::fprintf(stderr, "[ORBLIST] t=%.2fs %s %08X char %d credited %u EX Force\n", dissidia_battle_age() / 60.f, role_of(e.actor), e.actor, actor_char(e.actor), orbs); }
     call(0x08AEBF10u, ex_of[i], mod);
     call(0x08AED330u, as_of[i], mod);
     for (int q = 0; q < no; q++) { const uint32_t sx = rd(oth[q] + 0x52Cu); const float nv = ok(sx, 0x40) ? rdf(sx + 0x1Cu) : oth0[q]; if (nv != oth0[q]) { std::fprintf(stderr, "[AGAUGE] t=%.2fs !! xgauge_step of %s %08X changed %s %08X's assist gauge %.0f -> %.0f (restored)\n", dissidia_battle_age() / 60.0f, role_of(e.actor), e.actor, role_of(oth[q]), oth[q], static_cast<double>(oth0[q]), static_cast<double>(nv)); if (ok(sx, 0x40) && !ENV_HOT("PSPRECOMP_TAGTEAM_AGAUGE_NOGUARD")) wrf(sx + 0x1Cu, oth0[q]); } }
-    if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_XGAUGELOG")) { static int c[8] = {}; if ((c[i]++ % 300) == 0) { std::fprintf(stderr, "[XGAUGE] t=%.1fs %s tick: EX %.0f assist %.0f | assist machine", dissidia_battle_age() / 60.f, role_of(e.actor), static_cast<double>(rdf(st + 0x18u)), static_cast<double>(rdf(st + 0x1Cu))); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(as_of[i] + o)); std::fprintf(stderr, " | slot's"); const uint32_t k = g_bctl_k(m); if (k < 2) { const uint32_t sa = rd(g_bctl + 40u + 4u * k); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(sa + o)); } std::fprintf(stderr, "\n"); } }
+    if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_XGAUGELOG")) { static int c[10] = {}; if ((c[i]++ % 300) == 0) { std::fprintf(stderr, "[XGAUGE] t=%.1fs %s tick: EX %.0f assist %.0f | assist machine", dissidia_battle_age() / 60.f, role_of(e.actor), static_cast<double>(rdf(st + 0x18u)), static_cast<double>(rdf(st + 0x1Cu))); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(as_of[i] + o)); std::fprintf(stderr, " | slot's"); const uint32_t k = g_bctl_k(m); if (k < 2) { const uint32_t sa = rd(g_bctl + 40u + 4u * k); for (uint32_t o = 0; o < 0x30u; o += 4) std::fprintf(stderr, " %X:%08X", o, rd(sa + o)); } std::fprintf(stderr, "\n"); } }
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     if (g_ram[psp_off((e.actor + 0x12A4u))] == 1u && g_log) std::fprintf(stderr, "[XGAUGE] t=%.2fs %s %08X EX core points %d applied: EX %.0f -> %.0f\n", dissidia_battle_age() / 60.f, role_of(e.actor), e.actor, static_cast<int16_t>(rd(e.actor + 0x10C8u) & 0xFFFFu), static_cast<double>(ex0), static_cast<double>(rdf(st + 0x18u)));
+    if (g_log && ex0 < 10000.f && rdf(st + 0x18u) == ex0 && (g_ram[psp_off((e.actor + 0x12A4u))] == 1u || rdh(e.actor + 0x10CAu))) {   // why a gain did not land: FUN_08AEC1EC drops it with effect 0x53 (no 0x56), turns it into event 0x13 with 0xFA
+        static int nl = 0; const uint32_t h = call(0x08835778u, e.actor); auto has = [&](uint32_t id) { return call(0x088BF4CCu, h, id) != 0u; };
+        if (nl++ < 40) std::fprintf(stderr, "[XGAUGE] t=%.2fs %s %08X char %d: a gain of %u orbs did not land: effects 0x53 %d 0x56 %d 0xFA %d (block %08X)\n", dissidia_battle_age() / 60.f, role_of(e.actor), e.actor, actor_char(e.actor), rdh(e.actor + 0x10CAu), has(0x53u), has(0x56u), has(0xFAu), h); }
     gw_b(g_ram, psp_off((e.actor + 0x12A4u))) = 0;                        // FUN_08B33374: the core flag lasts one frame
     gw_b(g_ram, psp_off((e.actor + 0x10CAu))) = 0; gw_b(g_ram, psp_off((e.actor + 0x10CBu))) = 0;   // FUN_08B3339C: the orb counter
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_XGAUGELOG")) { const float ex1 = rdf(st + 0x18u), as1 = rdf(st + 0x1Cu); if (std::fabs(ex1 - ex0) >= 1.f || std::fabs(as1 - as0) >= 1.f) { static int n = 0; if (n++ < 3000) std::fprintf(stderr, "[XGAUGE] t=%.2fs %s EX %.0f -> %.0f assist %.0f -> %.0f exmode %u\n", dissidia_battle_age() / 60.f, role_of(e.actor), static_cast<double>(ex0), static_cast<double>(ex1), static_cast<double>(as0), static_cast<double>(as1), (g_ram[psp_off((e.actor + 1458u))] >> 2) & 1u); } }
@@ -5888,7 +5900,7 @@ void bh_orphans(const char* tag) {   // debug (PSPRECOMP_BH_REPORT=<rebuild coun
 bool extra_copy_of(uint32_t A, uint32_t addr) {
     const auto m = g_extra_mod.find(A), h = g_extra_hdl.find(A); if (!addr || m == g_extra_mod.end() || h == g_extra_hdl.end()) return false;
     if (addr == m->second || addr == h->second) return true;
-    for (int i = 0; i < 8; i++) if (g_xg_for_mod[i] == m->second && (addr == g_xg_ex_of[i] || addr == g_xg_as_of[i])) return true;
+    for (int i = 0; i < 10; i++) if (g_xg_for_mod[i] == m->second && (addr == g_xg_ex_of[i] || addr == g_xg_as_of[i])) return true;
     return false;
 }
 bool xcopy_free_old() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XCOPYFREE_OLD") != nullptr; return old; }
@@ -6629,6 +6641,72 @@ void exb_debug_start() {
     }
 }
 
+// The extras in the game's own EX Force / EX Core pickup list (21 Dec, user: a tag-in can't pick up EX orbs). The CRYSTAL_MANAGER *(0x08ABBDF8) keeps one
+// 72-byte entry per fighter in the list at +0x1B8 (+4 count, +8 array: +0 made, +4 point, +0x10 intake range, +0x14 "pull all", +0x18 / +0x24 the spheres
+// flying to it, +0x30 effect, +0x38 fighter). FUN_08AC0BAC makes it before the battle for the two slot fighters, so no sphere ever flew to an extra. The
+// array now has room for the extras (behind the two); each update gives a fighter on the field his entry and takes a fallen one's away. Every loop over the
+// list runs on its count, except the intake FUN_08ABFE70, which works for exactly two entries: it is run once per pair, on the same scan slices.
+// PSPRECOMP_TAGTEAM_ORBLIST_OLD=1: the two slot fighters only (extras: 5 orbs per hit booked, xgauge_hit_orbs, and a core pass of their own).
+constexpr uint32_t kOrbEnt = 72u, kOrbMax = 12u;   // 2 slot fighters + g_extra
+uint32_t orblist() { const uint32_t mgr = rd(0x08ABBDF8u); return ok(mgr, 0x200) ? mgr + 0x1B8u : 0u; }
+bool orblist_wide() { const uint32_t L = g_orig_orblist_init ? orblist() : 0u; return L && rd(L + 4u) == kOrbMax; }
+void orblist_init_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t L = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_orblist_init(rdram, ctx);
+    if (ctx->r[2] != 0 || !ok(L, 16) || rd(L + 4u) != 2u) return;
+    const recomp_context sv = *ctx;
+    const uint32_t old = rd(L + 8u), a = call(0x08ABB808u, kOrbMax * kOrbEnt);
+    if (ok(a, kOrbMax * kOrbEnt)) {
+        for (uint32_t o = 0; o < kOrbMax * kOrbEnt; o += 4) wr(a + o, o < 2u * kOrbEnt ? rd(old + o) : 0u);   // (no sphere is out yet: nothing points into the old array)
+        wr(L + 8u, a); wr(L + 4u, kOrbMax); call(0x08ABB85Cu, old);
+    }
+    std::fprintf(stderr, "[ORBLIST] pickup list %08X: %u entries at %08X%s\n", L, rd(L + 4u), rd(L + 8u), rd(L + 4u) == kOrbMax ? "" : " (no room: slot fighters only)");
+    *ctx = sv;
+}
+void orblist_upd_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AC0CF8(list): every entry's point and range, once per battle frame before the spheres move
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t L = static_cast<uint32_t>(ctx->r[4]);
+    if (ok(L, 16) && rd(L + 4u) == kOrbMax) {
+        const recomp_context sv = *ctx;
+        const uint32_t arr = rd(L + 8u), pool = L - 0x1B8u + 0xDCu;
+        for (uint32_t k = 2; k < kOrbMax; k++) {
+            const uint32_t ent = arr + kOrbEnt * k; const int i = static_cast<int>(k) - 2;
+            const uint32_t A = i < g_nextra ? g_extra[i].actor : 0u;
+            const bool on = A && g_extra[i].started && ok(A, 0x12D0) && !is_rebuilding(A) && alive(A);
+            if (rd(ent + 0x38u) == (on ? A : 0u)) continue;
+            for (uint32_t h : {0x18u, 0x24u}) for (uint32_t p = rd(ent + h), n = 0; ok(p, 0x74) && n < 2048u; n++) { const uint32_t nx = rd(p + 0x18u); call(0x08ABC71Cu, p, pool + 0x1Cu); p = nx; }   // the spheres on their way to him are gone (as FUN_08ABF104 returns arrived ones)
+            for (uint32_t o = 0; o < kOrbEnt; o += 4) wr(ent + o, 0u);   // (his intake effect hangs on his body and goes with it)
+            if (on) call(0x08AC0478u, ent, A, rd(arr + 0x3Cu), rd(arr + 0x40u));
+        }
+        *ctx = sv;
+    }
+    g_orig_orblist_upd(rdram, ctx);
+}
+// FUN_08837F6C(actor), the frame's draw list asks it for every actor (its only caller is FUN_088412E4): a fallen fighter parked at (5000, y, 5000) was still posed, skinned and
+// submitted every frame, ~100 draws each for the rest of the battle (21 Dec, user: the Deck at 45 fps with every enemy dead). A tag-in is alive again before he is placed.
+void drawable_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t A = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_drawable(rdram, ctx);
+    g_ram = rdram; g_ctx = ctx;
+    if (ctx->r[2] != 0 && g_bs && ok(A, 0x12D0) && std::fabs(rdf(A + 0x80u)) >= 1000.f && std::fabs(rdf(A + 0x88u)) >= 1000.f && ok(rd(A + 0x52Cu), 0x40) && !alive(A)) ctx->r[2] = 0;
+}
+void orbintake_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08ABFE70(pool): the free spheres in a fighter's range start flying to him
+    g_ram = rdram; g_ctx = ctx;
+    const uint32_t P = static_cast<uint32_t>(ctx->r[4]), C = ok(P, 0x80) ? rd(P + 0x14u) : 0u;
+    if (!ok(C, 16) || rd(C + 4u) != kOrbMax) { g_orig_orbintake(rdram, ctx); return; }
+    const recomp_context sv = *ctx;
+    const uint32_t arr = rd(C + 8u), cur[3] = {rd(P + 0x70u), rd(P + 0x74u), rd(P + 0x78u)};   // the scan slices of the three distance buckets: the same for every pair
+    wr(C + 4u, 2u);
+    for (uint32_t q = 1; q <= kOrbMax / 2u; q++) {   // the extras' pairs, then the slot fighters' (last: theirs sorts the spheres into the buckets, as before)
+        const uint32_t pair = arr + 2u * kOrbEnt * (q % (kOrbMax / 2u));
+        if (q < kOrbMax / 2u && !rd(pair + 0x38u) && !rd(pair + kOrbEnt + 0x38u)) continue;
+        for (uint32_t c = 0; c < 3; c++) wr(P + 0x70u + 4u * c, cur[c]);
+        wr(C + 8u, pair); *ctx = sv; g_orig_orbintake(rdram, ctx);
+    }
+    wr(C + 8u, arr); wr(C + 4u, kOrbMax);
+}
+
 // EX cores. FUN_08AC27DC(mgr) is the core manager's update: for each entry of its player list (container *(mgr+36): +4 count, +8 array, 72-byte entries,
 // entry +56 = the fighter; only the two slot fighters are registered) it tests every core that is out (state +16 == 2, 224-byte entries at *(mgr+48)) against
 // the fighter's collision object (+1128) with FUN_0883EA64; a touch runs FUN_08AC1610 (core -> state 5, effect) and FUN_08B33384(fighter, points) (EX points
@@ -6639,7 +6717,7 @@ void corepick_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t mgr = static_cast<uint32_t>(ctx->r[4]), sp0 = static_cast<uint32_t>(ctx->r[29]);
     g_orig_corepick(rdram, ctx);
-    if (!g_bs || !g_nextra || !ok(mgr, 0x80)) return;
+    if (!g_bs || !g_nextra || !ok(mgr, 0x80) || orblist_wide()) return;   // (wide list: retail's pass had the extras in it)
     const uint32_t C = rd(mgr + 36u); if (!ok(C, 0x20)) return;
     const uint32_t n = rd(C + 4u), arr = rd(C + 8u); if (!n || n > 8 || !ok(arr, n * 72u)) return;
     static uint32_t logged = 0, said = 0;
@@ -11526,8 +11604,18 @@ void fadekey2_hook(uint8_t* rdram, recomp_context* ctx) {
 // is set / cleared HERE, so a stale flag never touches the match-ending finish). A fallen fighter with live HP is a forfeit: full retail.
 FuncPtr g_orig_finstart = nullptr;
 // Is the lethal HP a slot fighter has just taken a mid-battle KO (the match goes on)? Used by the finish start and by the sound stops of the phase change (0888B21C), which run before it.
+uint32_t slot_forfeits(uint32_t* k_out = nullptr) {   // a pad-driven slot fighter with live HP and retail's forfeit bit ([FFAFORFEIT], ffa_held_ko_only), 0 = none
+    const uint32_t m0 = rd(0x089CA0B0u), m1 = rd(0x089CA0B4u);
+    for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k);
+        if (ok(a, 0x12D0) && hp_eff(a) > 0 && pad_driven(a) && ((rd(a + 0x388u) & m0) || (rd(a + 0x38Cu) & m1))) { if (k_out) *k_out = k; return a; } }
+    return 0;
+}
+// (21 Dec, sp_battle_reset: a Free-for-all never ended) A forfeit is no mid-battle KO, also with a fallen slot fighter at HP 0 waiting for his tag-in: he was taken for the victim, the
+// finish was undone and the battle stood still. PSPRECOMP_TAGTEAM_FORFEITMID_OLD=1: old.
 bool mid_ko_now(uint32_t* who_out = nullptr) {
     bool mid = false; uint32_t who = 0;
+    static const bool fm_old = ENV_HOT("PSPRECOMP_TAGTEAM_FORFEITMID_OLD") != nullptr;
+    if (!fm_old && g_bs && slot_forfeits()) { if (who_out) *who_out = 0; return false; }
     if (g_oneround && g_tagin && g_bs && tag_flow() && g_kocam && !ENV_HOT("PSPRECOMP_TAGTEAM_FULLFINISH") && !std::getenv("PSPRECOMP_TAGTEAM_KOHOLD")) {
         for (uint32_t k = 0; k < 2; k++) {
             const uint32_t S = srd(g_bs + 56u + 4u * k); if (!ok(S, 0x12D0) || hp_eff(S) > 0) continue;
@@ -11613,11 +11701,9 @@ bool ffa_held_ko_only() {
     // request every frame (phase stays 3, battle clock frozen, the forfeit never reached the KO flow's forfeit decision). A pad-driven slot fighter with live HP and that bit = a forfeit: the
     // guard stands down, retail's finish runs, the KO flow books the forfeit as before. Battle state only. PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD=1: old (the hang).
     static const bool ffold = ENV_HOT("PSPRECOMP_TAGTEAM_FFAFORFEIT_OLD") != nullptr;
-    if (!ffold) { const uint32_t m0 = rd(0x089CA0B0u), m1 = rd(0x089CA0B4u);
-        if (m0 | m1) for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k);
-            if (!ok(a, 0x12D0) || hp_eff(a) <= 0 || !pad_driven(a) || !((rd(a + 0x388u) & m0) || (rd(a + 0x38Cu) & m1))) continue;
-            static uint32_t lg = ~0u; if (g_log && lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[FFAFORFEIT] t=%.2fs slot %u %08X (hp %d) carries retail's forfeit bit (+388 %08X +38C %08X, masks %08X %08X): the held-KO guard stands down, the finish runs\n", dissidia_battle_age() / 60.0f, k, a, hp_eff(a), rd(a + 0x388u), rd(a + 0x38Cu), m0, m1); }
-            return false; } }
+    if (uint32_t k = 0; const uint32_t a = ffold ? 0u : slot_forfeits(&k)) {
+        static uint32_t lg = ~0u; if (g_log && lg != g_battle_gen) { lg = g_battle_gen; std::fprintf(stderr, "[FFAFORFEIT] t=%.2fs slot %u %08X (hp %d) carries retail's forfeit bit (+388 %08X +38C %08X, masks %08X %08X): the held-KO guard stands down, the finish runs\n", dissidia_battle_age() / 60.0f, k, a, hp_eff(a), rd(a + 0x388u), rd(a + 0x38Cu), rd(0x089CA0B0u), rd(0x089CA0B4u)); }
+        return false; }
     if (!(ffa_now() && !g_ffa_down.empty()) && (pairold || (g_slot_callin.empty() && g_rebuild.empty() && g_kd_held.empty() && g_kc_shown.empty() && g_ko_swap_at.empty()))) return false;
     bool any = false;
     for (uint32_t k = 0; k < 2; k++) { const uint32_t a = srd(g_bs + 56u + 4u * k); if (!ok(a, 0x12D0) || !(hp_eff(a) <= 0 || ko_state(a))) continue;

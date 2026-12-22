@@ -627,7 +627,7 @@ const std::vector<SimRange>& sim_ranges() {
         const uint32_t pool = mgr + 0xDCu, base = r32(pool + 8u), cnt = r32(pool + 4u);
         if (cnt > 0 && cnt <= 2048u) add(base, cnt * 0x74u);
         const uint32_t fb = r32(mgr + 0x1C0u), fn = r32(mgr + 0x1BCu);
-        if (fn > 0 && fn <= 4u) add(fb, fn * 0x48u);
+        if (fn > 0 && fn <= 12u) add(fb, fn * 0x48u);   // (12: the tag team's extras too, orblist_init_hook)
         const uint32_t cb = r32(mgr + 0x19Cu), cn = r32(mgr + 0x198u);
         if (cn > 0 && cn <= 16u) add(cb, cn * 0xE0u);
     }
@@ -2408,6 +2408,7 @@ struct HostSess {
     uint32_t needs_in = 0, data_out = 0, hashes_out = 0, pumps = 0; double t_start = 0;
 } g_host;
 struct GuestSess {
+    std::vector<uint32_t> row_line; std::set<uint32_t> peek;   // rs_layout_split: the lines of this copy's fighters' +0x2F8 words; those of them fetched only to be looked at, never patched
     bool on = false, learn = false, ready = false; uint32_t id = 0, f = 0;
     double t0 = 0, last_rx = 0, last_req = 0, last_need = 0, last_data = 0, last_hash = 0;
     std::vector<std::pair<uint32_t, uint64_t>> ask_q;   // NEED entries still to be sent (a few packets a pass)
@@ -2607,6 +2608,20 @@ const char* rs_over_load(uint32_t f) {
     if (!nocross && load_barrier > f && !load_cross_ok()) return "dropped (a file load ran after its frame: rewinding over it is not safe; asking again from a newer frame)";
     return nullptr;
 }
+uint32_t rs_layout_split();   // below
+bool rs_peek_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUTPEEK_OLD") != nullptr; return v; }
+bool rs_row_ptr(uint32_t v) { return v >= 0x09AFEE60u && v < 0x09AFEE60u + 1170u * 0x44u && (v - 0x09AFEE60u) % 0x44u == 0; }   // a row of the object table
+void rs_row_lines() {   // (rs_layout_split)
+    static const bool off = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
+    if (off || !P_tt() || g_guest.learn) return;
+    uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
+    for (int i = 0; i < n; i++) {
+        const uint32_t at = f[i] + 0x2F8u - 0x08000000u, line = at / LINE;
+        if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size() || g_guest.snap.slot[line >> 6] < 0) continue;
+        uint32_t mine; std::memcpy(&mine, g_guest.snap.line(line) + at % LINE, 4);
+        if (rs_row_ptr(mine)) g_guest.row_line.push_back(line);
+    }
+}
 void guest_start(uint32_t id) {
     // (11 Dec, xdev team2: both members fetched 128 / 453 line groups of frame 1379 for 0.7 / 1.1 s, then dropped it at the rewind: a load ran at frame 1380.)
     // Known before anything is asked: dropped at once. PSPRECOMP_ROLLBACK_RS_LATEDROP=1: found at the rewind, as before.
@@ -2619,6 +2634,7 @@ void guest_start(uint32_t id) {
     std::vector<uint32_t> pages = hot;
     std::sort(pages.begin(), pages.end());
     if (learning || !build_snap(g_guest.f, pages, g_guest.snap)) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: no undo record that far back (oldest %u)%s\n", g_guest.f, recs.empty() ? 0 : recs.front().frame, learning ? " (still learning)" : ""); g_guest.on = false; P_rs_finish(0xFFFFFFFFu, false); }
+    else rs_row_lines();
 }
 // A page of the other copy's hashes arrived: which of its lines differ from this copy's state after the frame? (learning pass: those are the by-design ones)
 // (diagnostic, PSPRECOMP_ROLLBACK_LEARN_WORDS=1) a learning pass also fetches the differing lines and logs which words differ (the fighters' blocks by offset)
@@ -2667,8 +2683,11 @@ void guest_compare_page(uint32_t pg, const std::array<uint16_t, 64>& h) {
             if (!g.learn || sl || learn_words()) mask |= 1ull << l;   // (a learning pass fetches the checked structures' lines: their by-design words)
         }
     }
+    static const bool test_skip = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_ROWSKIP") != nullptr;   // (tagteam_test mp_rb_layout_split: these lines never count as differing, as when nobody wrote them in the fight)
+    if (test_skip) for (uint32_t line : g.row_line) if (line >> 6 == pg) mask &= ~(1ull << (line & 63));
     uint64_t part = 0; int c = 0;
     auto add = [&](uint64_t pm) { g.need[{pg, pm}]; g.ask_q.push_back({pg, pm}); g.left++; };
+    if (!rs_peek_old()) for (uint32_t line : g.row_line) if (line >> 6 == pg && !(mask >> (line & 63) & 1) && g.peek.insert(line).second) add(1ull << (line & 63));
     for (uint32_t l = 0; l < 64; l++) if (mask >> l & 1) { part |= 1ull << l; st.rs_diff_lines++; if (++c == LINES_PER_DATA) { add(part); part = 0; c = 0; } }
     if (part) add(part);
 }
@@ -2739,7 +2758,7 @@ void guest_pump() {
                 std::fprintf(stderr, "\n");
             }
             guest_end(true, "done");
-        } else if (!g.need.size()) guest_end(true, "the hot pages agree (nothing to patch)");
+        } else if (g.need.size() == g.peek.size() && !rs_layout_split()) guest_end(true, "the hot pages agree (nothing to patch)");
         else g.ready = true;
         return;
     }
@@ -2849,16 +2868,20 @@ void rs_reset() { g_host = HostSess{}; g_guest = GuestSess{}; g_rs_layout_split 
 // menus, then a white screen (Deck) or a crash in the allocator (RP6). A fighter's word +0x2F8 points at his row of the object table (0x09AFEE60, 1170 rows of 0x44, the same
 // address on every copy). Where this copy has a fighter and the host's memory has no such pointer, the host's fighters live elsewhere: the resync is not taken, and no other
 // one is asked for in this battle. Returns the fighter, or 0. PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD=1: patched as before.
+// (21 Dec, second fix) The word is written once, when the fighter is made, so a resync mostly left its line out ("neither copy wrote it in the fight") and the host's word was
+// never looked at. rs_row_lines(): those lines are always fetched, to look at only; a fighter's page the host does not send at all is a split too (a live fighter's page is
+// written every frame). PSPRECOMP_ROLLBACK_RS_LAYOUTPEEK_OLD=1: only what the resync fetched anyway.
 uint32_t rs_layout_split() {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LAYOUT_OLD") != nullptr;
     if (old || !P_tt()) return 0;
-    auto row = [](uint32_t v) { return v >= 0x09AFEE60u && v < 0x09AFEE60u + 1170u * 0x44u && (v - 0x09AFEE60u) % 0x44u == 0; };
+    auto row = rs_row_ptr;
     uint32_t f[16]; const int n = dissidia_tagteam_fighters(f, 14);
     for (int i = 0; i < n; i++) {
         const uint32_t at = f[i] + 0x2F8u, line = (at - 0x08000000u) / LINE, in = (at - 0x08000000u) % LINE;
         if (!is_ptr_word(f[i]) || (line >> 6) >= g_guest.snap.slot.size()) continue;
         uint32_t mine; std::memcpy(&mine, g_guest.snap.line(line) + in, 4);
         if (!row(mine)) continue;   // (made after that frame)
+        if (!rs_peek_old() && !g_guest.theirs.count(line >> 6) && std::find(g_guest.row_line.begin(), g_guest.row_line.end(), line) != g_guest.row_line.end()) return f[i];
         for (auto& [k, bytes] : g_guest.need) {
             if (k.first != line / 64 || !(k.second >> (line & 63) & 1)) continue;
             const size_t o = static_cast<size_t>(__builtin_popcountll(k.second & ((1ull << (line & 63)) - 1))) * LINE + in;
@@ -2933,7 +2956,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
-    for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size()) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
+    for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size() && !g.peek.count(k.first * 64 + l)) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
     auto blk_of = [&](uint32_t a) -> HBlk* {
         auto it = std::upper_bound(hb.begin(), hb.end(), a, [](uint32_t v, const HBlk& b) { return v < b.hdr; });
         if (it == hb.begin()) return nullptr;
@@ -2965,6 +2988,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
         size_t at = 0;
         for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) {
             const size_t off = (static_cast<size_t>(k.first) * 64 + l) * LINE;
+            if (g.peek.count(static_cast<uint32_t>(off / LINE))) { at += LINE; continue; }   // (rs_layout_split's look only)
             bool any = false;
             const uint16_t nw = noise_words(static_cast<uint32_t>(off / LINE));
             const bool sl_line = struct_line(static_cast<uint32_t>(off / LINE));

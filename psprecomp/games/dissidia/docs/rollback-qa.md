@@ -2084,3 +2084,44 @@ The damage module arrays (`g_afd_*`) had 8 entries for up to 10 extras, so the 9
 **Fix.** In the tag team all four effect tables (textures 200, animations 300, models 700, the fourth 100) are made 4 times as big: `fxtab_objs_hook` / `fxtab_arrays_hook` change the count the four creators pass, and every later loop reads the count stored in the table. The tables come out of the EFFECT SYSTEM MEMORY heap, so that one is made over a 0x20000 B bigger region-2 host block (`FXSYS_TAGTEAM`), which rollback saves. `PSPRECOMP_TAGTEAM_FXTABLE_OLD=1` = retail sizes. Check: `sp_fxtable_room`. All players need the same build.
 
 **How to see it.** `PSPRECOMP_FXREC_LOG=1`: `[FXREC] bank load <file>: tex .. anm .. mdl used/size (file n, lost n) 4th ..`. The same log names failed effect heap allocations (`heap ... ALLOC FAILED`), each element made (`elem`) and an instance's hidden / paused flags (`iflags`).
+
+### 21 Dec: a tag-in could not pick up EX orbs
+
+**Symptom (user, Deck).** Terra (a tag-in) could not pick up EX orbs, and an EX core gave her no gauge. The first fighter and an enemy did gain.
+
+**Orbs: root cause.** The CRYSTAL_MANAGER `*(0x08ABBDF8)` has one 72-byte entry per fighter in its list at +0x1B8 (made before the battle by `FUN_08AC0BAC`): the two slot fighters. No sphere ever flew to an extra. The extras only got a stand-in: 5 orbs per hit they landed (`xgauge_hit_orbs`) and a core pass of their own.
+
+**Fix.** The list has room for the 10 extras behind the two. `orblist_upd_hook` gives a fighter on the field his entry and takes a fallen one's away (the spheres on their way to him are freed). Every loop runs on the list's count except the intake `FUN_08ABFE70`, which works for exactly two entries, so `orbintake_hook` runs it once per pair on the same scan slices. The stand-ins are off while the list is wide. `PSPRECOMP_TAGTEAM_ORBLIST_OLD=1` = old. Check: `sp_extra_orbs`. The gauge handler arrays (`g_xg_*`) had 8 entries for 10 extras, so the 9th and 10th had no gauges.
+
+**Core without gauge: the gear, as far as the logs tell.** The Deck's log of an earlier match has her taking a core with "EX 0 -> 0" and no bravery gain. The game does that for effect 0x53, "EX Gauge Freeze: EX Gauge does not increase at all" (an accessory, item 212, together with 0xEC "EX Force Absorption Disabled"). In 367 saved runs only CPU fighters with rolled gear ever got nothing from a core; Kain and Laguna gained 1075 of 1075 times. Not confirmed on the Deck's save. The log now says it: `[XGAUGE] ... a gain of N orbs did not land: effects 0x53 ..`.
+
+### 21 Dec: the resync's layout guard missed a split
+
+**Symptom.** `mp_rb_layout_split` failed about 1 run in 5: a copy whose fighters sit at other addresses took the host's memory and hung after the fight.
+
+**Root cause.** `rs_layout_split()` looks at each fighter's +0x2F8 word in the fetched lines. That word is written once, when the fighter is made, so the resync's rule "neither copy wrote this line in the fight" mostly left it out and there was nothing to look at.
+
+**Fix.** Those lines are always fetched, to look at only (never patched), and a fighter's page the host does not send counts as a split. `PSPRECOMP_ROLLBACK_RS_LAYOUTPEEK_OLD=1` = old. The check now sets `PSPRECOMP_ROLLBACK_TEST_ROWSKIP=1` on copy B, which makes the miss happen every time.
+
+### 21 Dec: fallen fighters were still drawn (Deck at 45 fps with every enemy dead)
+
+User: "performance still isnt great, was getting 45 fps towards the end on deck even after all enemies were dead". A Deck log of an earlier match shows the render list at ~12 ms a
+frame from 50 s to 860 s, whoever was standing; a 90 Hz frame has 11.1 ms, so every second refresh was missed.
+
+Cause: a fallen fighter is parked at (5000, y, 5000) for the rest of the battle, but the game's draw list (FUN_088412E4, one test per actor: FUN_08837F6C) has no distance test. He
+was posed, skinned and submitted every frame, ~120 draws each.
+
+Fix: `drawable_hook` answers "not drawn" for a fighter who is out and parked. Opt-out `PSPRECOMP_TAGTEAM_PARKDRAW_OLD=1`. Measured on the host with two parked: 622 -> 382 draws a frame,
+the same as a 1v1. Check `sp_parked_draw`. Not measured on the Deck yet.
+
+### 21 Dec: a forfeit never ended the Free-for-all (fallen CPU at HP 0)
+
+`sp_battle_reset` hung once: the CPU slot fighter had died to a real hit at 17 s and waited for his tag-in when the player forfeited at 45 s. `mid_ko_now` takes any slot fighter at
+HP <= 0 for the victim of a mid-battle KO, so the forfeit's finish was played as one more KO of him and undone. The older check `sp_ffa_forfeit_held` could not see it: its KO aid
+leaves him at 1 HP. Fix: a pad-driven slot fighter with live HP and retail's forfeit bit (`slot_forfeits`) means no mid-battle KO. Opt-out `PSPRECOMP_TAGTEAM_FORFEITMID_OLD=1`,
+check `sp_ffa_forfeit_hp0`.
+
+### 21 Dec: ffa_rb_100 split on `emitters` again (open)
+
+`b1221l/suite/ffa_rb_100_r2`, frame 11309, right after CPU Laguna's shot (script 10063) and a rollback on copy B: only `emitters` differs, one resync repaired it. Same signature as
+`fullreg_03e0` r2 (frame 8151). 1 of 3 runs. No projectile trace in that run.

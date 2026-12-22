@@ -2473,3 +2473,8 @@ g_fxsys_block	hooks_models.cpp:398	CONST	the effect system heap block (bump allo
 g_orig_fxtab_arrays	hooks_models.cpp:399	CONST	original function pointer, set at install
 g_orig_fxtab_objs	hooks_models.cpp:399	CONST	original function pointer, set at install
 fxbind_hook:nf	hooks_models.cpp:1016	DIAG	log line counter
+g_orig_orbintake	tagteam.cpp:960	CONST	Original function pointer set at install.
+g_orig_orblist_init	tagteam.cpp:960	CONST	Original function pointer set at install.
+g_orig_drawable	tagteam.cpp:960	CONST	Original function pointer set at install.
+g_orig_orblist_upd	tagteam.cpp:960	CONST	Original function pointer set at install.
+xgauge_step:nl	tagteam.cpp:5073	DIAG	log throttle (nl++ < 40).
