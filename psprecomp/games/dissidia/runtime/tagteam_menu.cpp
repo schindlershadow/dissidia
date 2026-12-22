@@ -273,7 +273,7 @@ void play_se(uint8_t* rdram, recomp_context* ctx, int id) {
 uint32_t g_sp_screen_last_fwd();
 void sp_back_direct(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t screen = g_sp_screen_last_fwd(); FuncPtr f = ovl_menu_lookup(0x08AAB8B4u);
-    if (!(screen >= 0x08800000u && screen < 0x0A000000u) || !f) {   // no press as a fallback
+    if (!okp(screen) || !f) {   // no press as a fallback
         if (dissidia_tagteam_inject_old()) g_inject_circle.store(6, std::memory_order_relaxed);
         else std::fprintf(stderr, "[TTLOBBY] back from the setup screen: screen pointer %08X / teardown function invalid, nothing done (no press injected)\n", screen);
         return;
@@ -531,7 +531,7 @@ void lobby_change(int r, int dir, uint8_t* L) {
     case 9: {   // every CPU at once: CPU fill, the CPU partners, the free-for-all players, (single player) the enemy rounds' STRENGTH
         g_all_str = std::clamp(g_all_str + dir, 1, 9); L[3] = static_cast<uint8_t>(g_all_str);
         const bool sp = dissidia_tagteam_lobby_sp(); dissidia_tagteam_all_cpu_strength(g_all_str, sp);
-        if (sp && g_sp_screen_last >= 0x08800000u && g_sp_screen_last < 0x0A000000u && !ENV_HOT("PSPRECOMP_TAGTEAM_ALLCPU_NOENEMY"))
+        if (sp && okp(g_sp_screen_last) && !ENV_HOT("PSPRECOMP_TAGTEAM_ALLCPU_NOENEMY"))
             for (uint32_t i = 0; i < 5; i++) { uint8_t& t = g_ram[psp_off((g_sp_screen_last + 0xA5Bu + 0x16DCu * i))]; if (t <= 8) t = static_cast<uint8_t>(g_all_str - 1); }
         break;
     }
@@ -1285,7 +1285,7 @@ void ffa_screen(uint8_t* rdram, recomp_context* ctx, uint32_t pressed) {
         }
         if (g_ffa_flow && !grid_main && g_ffa_field <= 2) {   // the game's own character grid (CPU Select) for every fighter field; its 1st pick comes back
             g_hop_slot = g_ffa_slot; g_hop_field = g_ffa_field;
-            if (g_sp_screen_last >= 0x08800000u && g_sp_screen_last < 0x0A000000u) for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, psp_off((g_sp_screen_last + 0x8B4u + k))) = 0;   // CPU Select starts empty: its 1st pick is the answer
+            if (okp(g_sp_screen_last)) for (uint32_t k = 0; k < 40u; k++) gw_b(g_ram, psp_off((g_sp_screen_last + 0x8B4u + k))) = 0;   // CPU Select starts empty: its 1st pick is the answer
             if (g_ms_pre) {   // still in the Mode Select: let retail's screens come now (Party Select first; P2..P4: one scripted Cross on it, then CPU Select is the player's)
                 g_ms_pre = false; g_ms_hop = true; g_dlg_open = false; g_dlg_mode = 0; g_ffa_then_lobby = false; g_ffa_flow = false; play_se(rdram, ctx, 2);
                 std::fprintf(stderr, "[FFA] players screen (Mode Select): P%d %s -> the game's %s\n", g_ffa_slot + 1, g_ffa_field == 1 ? "main" : "tag-in", "character select");
@@ -1887,7 +1887,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     // by it (a fixed gap lost a Cross on the slower desktop display: one copy stayed on "Play as this character?")
     { static uint32_t pc = ~0u, pr = ~0u, ps = ~0u; static int pser = -1;
       if (const int ser = psp_adhoc_matching_serial(); ser != pser) { pser = ser; pc = pr = ps = ~0u; }
-      const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 0xFFFFFFFFu;
+      const uint32_t col = r32(screen + SCR_COLUMN), rw = r32(screen + SCR_ROW), M = r32(screen + SCR_M), st = okp(M) ? r32(M + 4u) : 0xFFFFFFFFu;
       if (col != pc || rw != pr || st != ps) { pc = col; pr = rw; ps = st; std::fprintf(stderr, "[TTGB] setup screen %08X: column %u row %u state %u\n", screen, col, rw, st); } }
     if (!dissidia_tagteam_group_on()) return;
     if (ENV_HOT("PSPRECOMP_TTMENUS_ROWDUMP")) {   // debug: the party row table (58 bytes per party) and the registered rows, when they change
@@ -1913,7 +1913,7 @@ void setup_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_tagteam_gb_setup_frame(r32(screen + SCR_COLUMN) == 0u ? static_cast<int>(r32(screen + SCR_ROW)) : -1);
     if (dissidia_tagteam_add_cpu_pending()) {   // "Add CPU": Player Select was opened for the new row; if it closes without a row (Circle) nothing stays pending
         static bool seen = false; static int calm = 0;
-        const uint32_t M = r32(screen + SCR_M), st = (M >= 0x08800000u && M < 0x0A000000u) ? r32(M + 4u) : 7u;
+        const uint32_t M = r32(screen + SCR_M), st = okp(M) ? r32(M + 4u) : 7u;
         if (st != 7u) { seen = true; calm = 0; } else if (seen && ++calm > 20) { dissidia_tagteam_add_cpu_request(false); seen = false; calm = 0; std::fprintf(stderr, "[TTCPU] Add CPU: Player Select was closed without a character\n"); }
     }
     if (g_ffao_own.load(std::memory_order_relaxed)) return;   // the online Free-for-all players screen is drawn over the setup screen
@@ -1946,7 +1946,7 @@ void sp_dlg_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_sp_dlg(rdram, ctx);
     if (!dissidia_tagteam_sp_tag_on()) return;
-    const uint32_t M = r32(screen + SCR_M); if (M < 0x08800000u || M >= 0x0A000000u) return;
+    const uint32_t M = r32(screen + SCR_M); if (!okp(M)) return;
     const uint32_t round = r32(M + 1444u); const int row = static_cast<int>(r32(M + 1488u));
     static const bool r1rows = ENV_HOT("PSPRECOMP_TAGTEAM_R1ROWS") || ENV_HOT("PSPRECOMP_TAGTEAM_SPLOBBY_OFF");
     g_sp_dlg_ran = true; g_sp_hide_round = round >= (r1rows ? 1u : 0u) && round < 5u ? static_cast<int>(round) : -1;
@@ -1961,7 +1961,7 @@ void sp_dump(uint32_t screen) {   // debug (PSPRECOMP_TTSP_CURDUMP=1): small wor
     static std::vector<uint32_t> prev, prevm; static uint32_t prev_scr = 0;
     const uint32_t M = r32(screen + SCR_M);
     std::vector<uint32_t> now(0x8000 / 4), nowm(0x800 / 4, 0); std::memcpy(now.data(), g_ram + psp_off(screen), 0x8000);
-    if (M >= 0x08800000u && M < 0x0A000000u) std::memcpy(nowm.data(), g_ram + psp_off(M), 0x800);
+    if (okp(M)) std::memcpy(nowm.data(), g_ram + psp_off(M), 0x800);
     if (prev_scr == screen && prev.size() == now.size()) {
         std::string out; char b[48];
         for (size_t i = 0; i < now.size(); i++) if (now[i] != prev[i] && now[i] < 16 && prev[i] < 16) { std::snprintf(b, sizeof b, " +%zX:%u>%u", i * 4, prev[i], now[i]); out += b; }
@@ -2154,7 +2154,7 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
     const uint32_t pressed = dir_repeat(b, b & ~g_prev_buttons, g_dlg_open && g_dlg_mode >= 1 && g_dlg_mode <= 4);
     g_prev_buttons = b;
     const uint32_t M = r32(screen + SCR_M);
-    const bool mok = M >= 0x08800000u && M < 0x0A000000u;
+    const bool mok = okp(M);
     const uint32_t state = mok ? r32(M + 4u) : 0xFFFFFFFFu;
     static const uint32_t kListState = ENV_HOT("PSPRECOMP_TTSP_LISTSTATE") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_TTSP_LISTSTATE"))) : 2u;   // M + 4: 2 = the matchup list, 3 / 4 = the round dialog opening / open (seen with PSPRECOMP_TTSP_CURDUMP)
     const bool list = mok && state == kListState;   // the matchup list has the cursor (not the round dialog, Player Select, ...)
@@ -2164,7 +2164,7 @@ void sp_draw(uint8_t* rdram, recomp_context* ctx, uint32_t screen, bool hide) {
         std::fprintf(stderr, "[TTSP] setup screen: %d rows (%d %d %d %d %d), state %u, cursor row %d\n", n, rows[0], rows[1], rows[2], rows[3], rows[4], state, row); } }
     if (ENV_HOT("PSPRECOMP_TTSP_GNODES")) {   // debug: the group struct's type-5 commands (CPU side) while the screen runs
         static std::string prev; const uint32_t base = r32(0x089D8508u); std::string cur; char bb[64];
-        if (base >= 0x08800000u && base < 0x0A000000u) for (int i = 0; i < 10; i++) for (int j = 0; j < 23; j++) {
+        if (okp(base)) for (int i = 0; i < 10; i++) for (int j = 0; j < 23; j++) {
             const uint32_t c = base + 104u + 744u * uint32_t(i) + 0x20u * uint32_t(j); uint16_t t; std::memcpy(&t, g_ram + psp_off(c), 2);
             if (t == 5 || t == 0) { std::snprintf(bb, sizeof bb, " n%d.%d t%u:", i, j, t); cur += bb; for (int k = 0; k < 8; k++) { std::snprintf(bb, sizeof bb, "%d,", int(int8_t(g_ram[psp_off((c + 0x10u + k))]))); cur += bb; } }
         }
@@ -4420,7 +4420,7 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
         psp_dispatch_register(0x08AA9350u, [](uint8_t* rdram, recomp_context* ctx) {
             if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08AA9350u)) f(rdram, ctx); return; }
             const uint32_t M = r32(static_cast<uint32_t>(ctx->r[4]) + 31996u);
-            const bool fake = dissidia_tagteam_sp_mode() && M >= 0x08800000u && M < 0x0A000000u && r32(M + 1444u) == 5u;
+            const bool fake = dissidia_tagteam_sp_mode() && okp(M) && r32(M + 1444u) == 5u;
             if (fake) w32(M + 1444u, 4u);
             g_orig_preview(rdram, ctx);
             if (fake) w32(M + 1444u, 5u);

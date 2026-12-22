@@ -135,9 +135,6 @@ ONLINE_EXT = [  # release-only online checks (EXTENDED names, mp_diverge.py --fo
 ]
 
 KNOWN_FAIL = {   # check name -> why it is expected to fail (a TODO in docs/tag-team.md): the summary labels it KNOWN FAIL and it does not fail the run; empty once fixed
-    'sp_emendatus': 'docs/xdelta-mods.md Open issues',
-    'mp_emendatus_1v1': 'docs/xdelta-mods.md Open issues',
-    'mp_emendatus_2v2': 'docs/xdelta-mods.md Open issues',
 }
 
 
@@ -7540,8 +7537,9 @@ def check_sp_emendatus(a, out):
     s = emendatus_setup(a, out, v)
     if not s:
         return v.ok, v.lines
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '1v1', ['PSPRECOMP_MODS=' + s[0]] + a.env_extra, 20, extra=('--save-dir', s[1]), penv=EMD_ENV)])[0])
+    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), '1v1', ['PSPRECOMP_MODS=' + s[0], 'PSPRECOMP_SD_TRACE=1'] + a.env_extra, 20, extra=('--save-dir', s[1]), penv=EMD_ENV)])[0])
     emendatus_log(v, 'offline', lines)
+    v.check(any(re.search(r"mode=0 dir='\w{9}EMDTExtGameData00'", l) for l in lines), "the mod asks for its second save by the right name")
     v.check(any('[TEST] battle started' in l for l in lines), 'the battle started')
     t = max([int(m[1]) / 1000 for m in (re.search(r'\[TEST\] quit at gt=(\d+)', l) for l in lines) if m], default=0)
     v.check(t >= 15, 'the fight ran (%.1f s)' % t)

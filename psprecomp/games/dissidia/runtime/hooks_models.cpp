@@ -244,6 +244,12 @@ void reserve_vheap() {
 
 void alloc_hook(uint8_t* rdram, recomp_context* ctx) {
     if (g_trace && static_cast<uint32_t>(ctx->r[4]) >= 0x100000u) std::fprintf(stderr, "[MODELS] alloc(%u) in_use=%d\n", (uint32_t)ctx->r[4], (int)g_wm_in_use);
+    // The fixed layout is made at the game's pool request. A patched game (Emendatus) that allocates its pool itself never
+    // makes that request, and its model slots keep their own small heap: the raised budget would not fit there.
+    if (layout_fixed() && !g_reserved && g_wm_block == 0 && g_staging != kRetailStaging && is_file_req(static_cast<uint32_t>(ctx->r[4]))) {
+        std::fprintf(stderr, "[MODELS] the game's own pool request never came (patched game): retail budget\n");
+        g_staging = kRetailStaging;
+    }
     if (is_file_req(static_cast<uint32_t>(ctx->r[4])) && (g_staging != kRetailStaging || g_tt_field) && !g_wm_in_use) {
         uint32_t total = wm_total_for(g_staging);
         if (g_wm_block == 0) {   // budget raised after the pool was requested (no prescan hit): reserve the file heap now

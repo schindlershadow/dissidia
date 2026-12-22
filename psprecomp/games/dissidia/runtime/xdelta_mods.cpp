@@ -972,7 +972,8 @@ FuncPtr dissidia_xmod_capture(int m, uint32_t vaddr, FuncPtr f) {
     if (!fn_of(m, vaddr, &fs, &fz) || fs != vaddr) return f;
     std::lock_guard<std::mutex> lk(g_wrap_mu);
     auto it = g_captured[m].find(fs);
-    if (it != g_captured[m].end()) return g_thunks[it->second];
+    // a second hook on the function: `f` is the first one by now, and it already calls the wrapper
+    if (it != g_captured[m].end()) return f == g_slot[it->second].orig ? g_thunks[it->second] : f;
     const int i = g_nslots.fetch_add(1);
     if (i >= kSlots) return f;
     g_slot[i] = {fs, fz, m, f, fs};

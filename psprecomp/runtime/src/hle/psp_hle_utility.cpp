@@ -2479,8 +2479,11 @@ static void savedata_complete(UtilityDialogState& dlg, uint8_t* rdram) {
             // No list shown (PSPRECOMP_SAVEDATA_AUTO): the PSP still copies the chosen name back into the request, and
             // code reads it (an xdelta mod derives its own save's name from it, docs/xdelta-mods.md)
             const std::string dn = sd_resolve_dirname(rdram, dlg.param_addr, mode);
-            if (dn.size() > 9 && dn.find('*') == std::string::npos)
-                sd_put_str(rdram, dlg.param_addr + SD_SAVENAME, dn.substr(9), 20);
+            if (dn.size() > 9 && dn.find('*') == std::string::npos) {
+                std::string slot = dn.substr(9);
+                if (sd_slot_is_ns(slot)) slot = slot.substr(g_sd_ns.size());   // (the game never sees the folder's mod tag)
+                sd_put_str(rdram, dlg.param_addr + SD_SAVENAME, slot, 20);
+            }
         }
     }
     psp_mem_write<int32_t>(

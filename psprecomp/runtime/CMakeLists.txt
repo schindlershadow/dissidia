@@ -934,7 +934,7 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
         target_compile_definitions(test_vk_glsl PRIVATE PSPVK_SHADER_LIST_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../android/shaders")
         add_test(NAME vk_glsl_tests COMMAND test_vk_glsl)
         add_executable(vk_spirv_tool tests/vk_spirv_tool.cpp src/vk/psp_vk_glsl.cpp)
-        target_include_directories(vk_spirv_tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src /usr/include/glslang)
+        target_include_directories(vk_spirv_tool PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include /usr/include/glslang)
         target_link_libraries(vk_spirv_tool PRIVATE glslang SPIRV MachineIndependent GenericCodeGen OSDependent
             glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools pthread)
         add_executable(test_vk_fx tests/test_vk_fx.cpp src/vk/psp_vk_glsl.cpp src/psp_fx_manifest.cpp)
