@@ -868,6 +868,16 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   (FUN_0884D9B4) reserves list room by the count and writes what the ring holds. Dump: counts 6 / 10, ring 9 / 7, one sprite written over the commands behind. Only drawn, so
   each copy keeps its pool. After every resync the counts are checked against the ring (`RSINV .. spark pool mixed`, fails `resync_invariants`). Opt-out
   `PSPRECOMP_ROLLBACK_RS_SPARK_OLD=1`, check `mp_rb_fx_block`. `PSPRECOMP_ROLLBACK_GEPROBE_RAM=<prefix>` (with `ROLLBACK_WATCHDOG=1`) writes the guest RAM at the first bad list.
+- **A fighter's motion trail count stayed apart after every repair (22 Dec, `fault_corrupt_20_load` r2 of emit13).** From frame 2500 on every resync ended with
+  `fighter1.block700` different and nothing else. The logged block hashes, inverted, give one word: fighter +0x780, 1 here and 9 on the host: how many entries of
+  the fighter's motion trail ring are in use (header +0x76C, FUN_0884BB48; only drawn, FUN_0884B908). Two causes. (1) The trails are per copy like the hit sparks,
+  but their counts were compared and patched: the counts and the entries stay per copy now and are not compared (`trail_word`, netplay.cpp `viewer_mask`;
+  `PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1`). (2) By-design learning recorded any word that differed in its frame, also one the check compares, and no resync patches a
+  learned word: such a fighter word is not learned any more (`PSPRECOMP_ROLLBACK_LEARN_CHECKED_OLD=1`). That (2) hid this very word is likely, not proven: the
+  log names the line's page, not the word. Check `mp_rb_fx_block` fails with either opt-out.
+- **Known limit: a repair can need several rounds after wrong input under lag** (`fault_corrupt_pad_lag` r0 of emit13, 1 of 4): all five repairs matched every
+  compared value, and the copies parted again in the frames after the first ones (another attack script), so 16.5 s instead of the 10 s limit. Some state that is
+  neither compared nor repaired still steers a fighter; not found. Only seen with injected wrong input.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.
