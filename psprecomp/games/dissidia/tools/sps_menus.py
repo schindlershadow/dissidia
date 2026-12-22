@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Offline Tag Team through the real menus (title > save > Battle Mode > Tag Team Battle > Mode Select > players screen), one copy, no GPU.
-  sps_menus.py OUT --mode 1v1|2v2|3v3|ffa [--ev 'tt.char main 15;tt.done;...'] [--pick main|tag|3] [--fight S] [--forfeit] [--circle] [--env K=V ...] [--shots]
+  sps_menus.py OUT --mode 1v1|2v2|3v3|ffa [--ev 'tt.char main 15;tt.done;...'] [--pick main|tag|3] [--fight S] [--forfeit] [--pauses N] [--circle] [--env K=V ...] [--shots]
 --ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order. --pick: that field's real Player Select, Cross on the fighter under the
 cursor, YES. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 Prints one line per step; the log is OUT/run_30.log (tagteam_test.py sp_shared_* read it)."""
@@ -16,7 +16,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
     ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--fight', type=float, default=0)
-    ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
+    ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
     ap.add_argument('--env', nargs='*', default=[])
     a = ap.parse_args()
     menu_shots.WORK = os.path.abspath(a.work); out = os.path.abspath(a.out)
@@ -83,7 +83,10 @@ def main():
             end = time.time() + 90   # the VS page (NEXT), the intro
             while time.time() < end and not re.search(r'\[FIGHTER\]', open(g.log, errors='replace').read()):
                 g.press('cross'); time.sleep(1.5)
-            say('fighting' if time.time() < end else 'NOT SEEN: a fighter line'); time.sleep(a.fight); shot('battle')
+            say('fighting' if time.time() < end else 'NOT SEEN: a fighter line')
+            for _ in range(a.pauses):   # 3 s paused, 6 s of fight
+                g.press('start'); time.sleep(3.0); g.press('start'); time.sleep(6.0)
+            time.sleep(a.fight); shot('battle')
             if a.forfeit:
                 for k in range(4):   # pause > Forfeit > YES; a lost press: again
                     for b in ('start', 'down', 'down', 'cross', 'left', 'cross'):

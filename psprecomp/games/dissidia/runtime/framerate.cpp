@@ -49,6 +49,7 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
+uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
 #include "psp_ge_draw.h"
@@ -2045,7 +2046,7 @@ void face_xfer_hook(uint8_t* rdram, recomp_context* ctx) {
     if (!ok(groups) || overlay_id() != 1 || g_should_exit.load()) { g_orig_face_xfer(rdram, ctx); return; }
     EyeSeen& e = *eye_slot(obj, true); const double now = g_play_ms;
     if (g_eye_rate != g_rate) { g_eye_rate = g_rate; g_eye_rate_ms = now; }
-    const bool fresh = e.tab != tab || now - e.last_ms > 1000.0 || now < e.last_ms;   // (another form, not drawn for a while, or a new battle)
+    const bool fresh = e.tab != tab || now - e.last_ms > 1000.0 || now < e.last_ms || dissidia_rb_battle_phase() != 3;   // (another form, not drawn for a while, a new battle, or not the fight itself: a fighter waiting in the intro is drawn but not animated)
     e.tab = tab; e.last_ms = now;
     const uint32_t n = std::min<uint32_t>(r32(tab + 4u), 2u); const bool brk = test && now > 20000.0;
     if (brk) for (uint32_t i = 0; i < n; i++) { const uint32_t g = groups + i * 96u; const uint16_t two = 2;

@@ -4,6 +4,7 @@
   eye_sweep.py --work DIR --out DIR [--only NAME,..] [--chars 0-32] [--seconds 60] [--jobs 4]
 
 Without --chars it runs the trigger cases below; with it, one fight per character (the player attacks, enters EX Mode, bursts, summons).
+Pausing: sps_menus.py --pauses (the script's clock stops in the pause menu).
 Prints one row per fight: the number of [EYESTUCK] lines and the first one."""
 import argparse
 import concurrent.futures
@@ -28,13 +29,11 @@ def mash(sec, start=5000):
 
 
 def cases(sec):
-    end = sec * 1000
     c = {'fps_%s' % f: ('plain', f, [], mash(sec)) for f in (30, 60, 90, 120, 1000)}
     c.update({
         'idle': ('plain', 60, [], []),
         'logic30_off': ('plain', 60, ['PSPRECOMP_LOGIC30=0'], mash(sec)),
         'exburst': ('plain', 60, [], mash(sec) + ['%d exburst %s' % (t, w) for t, w in ((12000, 'player'), (30000, 'cpu'), (45000, 'player'))]),
-        'pause': ('plain', 60, [], [x for t in range(8000, end - 4000, 9000) for x in ('%d tap START' % t, '%d tap START' % (t + 3000))]),
         'ko': ('plain', 60, ['PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10'], mash(sec)),
         'tag_2v2': ('2v2', 60, [], mash(sec)),
         'tag_ko': ('2v2', 60, ['PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10'], mash(sec)),
@@ -57,8 +56,9 @@ def run(a, name, mode, fps, env, script, extra=()):
     r = subprocess.run(cmd, capture_output=True, text=True)
     lg = os.path.join(out, 'run_%d.log' % fps)
     hits = [l.strip() for l in open(lg, errors='replace') if '[EYESTUCK]' in l] if os.path.exists(lg) else []
-    if r.returncode:
+    if r.returncode and not (os.path.exists(lg) and '[FIGHTER] gt=' in open(lg, errors='replace').read()):
         return name, -1, (r.stdout + r.stderr)[-200:].replace('\n', ' ')
+    # (a fight that ends before the script's `quit` stops the game clock: the run times out, its lines still count)
     return name, len(hits), hits[0] if hits else ''
 
 
