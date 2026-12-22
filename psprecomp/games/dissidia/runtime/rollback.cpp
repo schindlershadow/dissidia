@@ -50,6 +50,7 @@
 #include <vector>
 #include "psp_scheduler.h"
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks();   // hooks_models.cpp
+uint32_t dissidia_model_fxsys_block(uint32_t* size);
 void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the HOLDREC diagnostic)
 void dissidia_orb_digest(uint32_t frame, char kind);
 void dissidia_orb_pass_end(uint32_t frame, char kind);   // tagteam_net.cpp (PSPRECOMP_ORBDIG=2)
@@ -569,6 +570,13 @@ uint16_t noise_words(uint32_t line) { auto it = noise_w.find(line); return it ==
 // (referee.md: combat 0x130, 0x10, bravery/HP 0x18, assists / EX 0x308, gauge 0x10, assist-gauge machine 0x2C, EX Force
 // 0xDC, time limit 0x14, 0x18, HP-only 0x19C; the judges +0x50 / +0x54 are left out: their size is not known), the tag
 // battle's extras (actor + status).
+constexpr uint32_t EMIT_POOL_PTR = 0x089D4918u, EMIT_LIST = 0x09AFB890u;   // projectile emitters (netplay.cpp `emitters`)
+bool rs_emit_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_EMIT_OLD") != nullptr; return v; }
+bool emit_order_word(uint32_t a) {   // a word of the free stack, the list head or tail
+    if (rs_emit_old()) return false;
+    const uint32_t P = r32(EMIT_POOL_PTR);
+    return (P && a >= P + 0x2600u && a < P + 0x2680u) || a == EMIT_LIST || a == EMIT_LIST + 4u;
+}
 struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
 uint32_t g_hh_id0[2] = {0, 0};   // the effect pool's / sound heap's next handle id when the battle's tracking started (rs_apply fx_block: older blocks were allocated before the fight)
@@ -604,6 +612,8 @@ const std::vector<SimRange>& sim_ranges() {
     //
     // So they are checked structures, patched word by word, pointers included. By-design learning skips them: free
     // slots hold per-copy leftovers. The billboard buffer +0xB4..+0xD3 stays out.
+    // The projectile emitters' free stack + count and list head / tail + random seed (rs_apply takes them over).
+    if (const uint32_t P = r32(EMIT_POOL_PTR); !rs_emit_old() && okp(P)) { add(P + 0x2600u, 0x84u); add(EMIT_LIST, 0xCu); }
     static const bool orbs_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_ORBS_OLD") != nullptr;
     const uint32_t mgr = r32(0x08ABBDF8u);
     const size_t orb_from = g_sim_ranges.size();
@@ -1366,6 +1376,10 @@ void apply_undo(const Undo& u) {
 // Diagnostic (PSPRECOMP_ROLLBACK_WATCHDOG): a GE list ran into data after a CALL to `t` (psp_ge.cpp g_ge_garbage_probe): how its lines were last written / undone.
 void ge_garbage_probe(uint32_t t) {
     if (g_lcls.empty() || !t) return;
+    if (static bool dumped = false; !dumped) if (const char* p = ENV_HOT("PSPRECOMP_ROLLBACK_GEPROBE_RAM")) {   // (<prefix>: the guest RAM, 0x08800000..0x10000000, at the first bad list -> <prefix><pid>.bin)
+        dumped = true; const std::string fn = p + std::to_string(::getpid()) + ".bin";
+        if (FILE* f = std::fopen(fn.c_str(), "wb")) { std::fwrite(g_ram + 0x00800000u, 1, 0x07800000u, f); std::fclose(f); std::fprintf(stderr, "[GEPROBE] guest RAM written to %s at frame %u\n", fn.c_str(), P_frame()); }
+    }
     const bool around = t & 1u; t &= ~1u;   // (bit 0: the lines around a list's first unknown command, the first unknown at line 4)
     const uint32_t base = psp_off(t) & ~(LINE - 1u);
     std::fprintf(stderr, around ? "[GEPROBE] lines around the first unknown command, from %08X," : "[GEPROBE] CALL target %08X at frame %u%s (line: class / last change frame / last undo frame / flags; class p=pass R=re-sim g=gap w=wait l=load d=drawn D=draw task o=other thread/IO T=live task):", t, P_frame(), g_resim_on ? " RESIM" : "");
@@ -2226,9 +2240,27 @@ uint64_t g_rs_struct_out = 0;
 // presentation lines, 8 lines neither copy wrote (bisects which left-out memory a split after a repaired resync comes
 // from; not for play)
 unsigned rs_diag() { static const unsigned m = ENV_HOT("PSPRECOMP_ROLLBACK_RS_DIAG") ? static_cast<unsigned>(std::strtoul(ENV_HOT("PSPRECOMP_ROLLBACK_RS_DIAG"), nullptr, 0)) : 0u; return m; }
+// The battle's hit sparks (*(0x089D4D80) = 0x08BA4FA0): a ring of 150 x 0x40 (+0x34 time left, +0x38 / +0x39 type and layer, +0x3C the type's settings), +0x2580
+// used, +0x2584 oldest, +0x2588 next, then 32 types x 0x14 (+0x258C: two textures, two live counts), +0x2810 the settings. Only drawn (FUN_0884D9B4). A resync
+// left the entries whose settings pointer differed and patched the others and the counts: the draw reserves list room by the count and writes what the ring
+// holds, over the commands behind it (garbage, or a list that never ends). Each copy keeps its own pool. PSPRECOMP_ROLLBACK_RS_SPARK_OLD=1: patched.
+constexpr uint32_t SPARK_PTR = 0x089D4D80u, SPARK_N = 150u;
+bool spark_line(uint32_t ln) {
+    static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_SPARK_OLD") != nullptr;
+    const uint32_t P = r32(SPARK_PTR), a = 0x08000000u + ln * LINE;
+    return !old && P >= 0x08800000u && P < 0x0A000000u && a + LINE > P && a < P + 0x2814u;
+}
+void spark_check(uint32_t f) {   // the live counts against the ring, after a resync (rollback_suite resync_invariants)
+    const uint32_t P = r32(SPARK_PTR); if (P < 0x08800000u || P >= 0x0A000000u) return;
+    const uint32_t n = r32(P + 0x2580u), h = r32(P + 0x2584u); if (n > SPARK_N || h >= SPARK_N) { std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: spark pool: %u used, oldest %u\n", f, n, h); return; }
+    int cnt[32][2] = {};
+    for (uint32_t i = 0; i < n; i++) { const uint8_t* e = g_ram + psp_off(P + (h + i) % SPARK_N * 0x40u); if (e[0x38] < 32 && e[0x39] < 2) cnt[e[0x38]][e[0x39]]++; }
+    for (uint32_t t = 1; t < 32; t++) for (uint32_t k = 0; k < 2; k++) if (const int c = static_cast<int>(r32(P + 0x2598u + t * 0x14u + k * 4u)); c != cnt[t][k]) {
+        std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: spark pool mixed: type %u layer %u counts %d, the ring holds %d\n", f, t, k, c, cnt[t][k]); return; }
+}
 bool rs_line_out(uint32_t ln) {
     static const bool old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_STRUCT_FOREIGN_OLD") != nullptr;
-    if (rs_stack_line(ln) || gelist_line(ln)) return true;
+    if (rs_stack_line(ln) || gelist_line(ln) || spark_line(ln)) return true;
     if (!old && struct_line(ln)) return false;
     const bool out = ((rs_diag() & 2) ? false : is_foreign(ln)) || asset(ln) || ((rs_diag() & 4) ? false : pres_line(ln));
     if (out && old && struct_line(ln)) g_rs_struct_out++;   // (the invariant rollback_suite's resync_invariants checks: 0 without the opt-out)
@@ -2254,14 +2286,14 @@ bool struct_viewer_word(uint32_t a) {
     for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) return dissidia_netsync_viewer_mask(a - r.lo) != ~0u;
     return false;
 }
-bool sptr_ok(uint32_t a, uint32_t mine, uint32_t theirs) { return !sptr_old() && shared_ptr(mine) && shared_ptr(theirs) && !struct_viewer_word(a); }
+bool sptr_ok(uint32_t a, uint32_t mine, uint32_t theirs) { return !emit_order_word(a) && !sptr_old() && shared_ptr(mine) && shared_ptr(theirs) && !struct_viewer_word(a); }
 uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
     if (sptr_old()) return line_hash(p);
     const uint32_t a0 = 0x08000000u + line * 64u;
     uint32_t h = 2166136261u;
     for (int i = 0; i < 64; i += 4) {
         uint32_t w; std::memcpy(&w, p + i, 4);
-        if (is_ptr_word(w) && !(shared_ptr(w) && !struct_viewer_word(a0 + i))) w = 0;
+        if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i))) w = 0;
         for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; }
     }
     const uint16_t r = static_cast<uint16_t>(h ^ (h >> 16));
@@ -2278,7 +2310,11 @@ void rs_dump(const char* who, uint32_t f, const std::vector<uint32_t>& pages, co
     static int n = 0;
     if (!dir || n >= 12) return;
     n++;
-    char path[512]; std::snprintf(path, sizeof path, "%s/rsdump_%s_%u.bin", dir, who, f);
+    std::string dp = dir; if (const auto q = dp.find("%p"); q != std::string::npos) dp.replace(q, 2, std::to_string(::getpid()));   // ("%p" = the process id: several copies, one setting; the folder must exist but for its last part)
+#ifndef _WIN32
+    ::mkdir(dp.c_str(), 0755);
+#endif
+    char path[512]; std::snprintf(path, sizeof path, "%s/rsdump_%s_%u.bin", dp.c_str(), who, f);
     FILE* fp = std::fopen(path, "wb"); if (!fp) return;
     for (uint32_t pg : pages) {
         std::fwrite(&pg, 4, 1, fp); std::fwrite(mem(pg, ctx), 1, 4096, fp);
@@ -2418,7 +2454,7 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 }
             }
             {   // PSPRECOMP_ROLLBACK_TEST_FXSERVE=1: in the served state (this snapshot, not the game's memory) the
-                // first snapshot line of a used effect pool block allocated before the fight (an arena) with a
+                // first snapshot line of the effect system heap (the setup's arena, dissidia_model_fxsys_block) with a
                 // non-pointer word gets that word changed (^ 1): the other copy's object at that address, as when the
                 // copies sub-allocated their effects in another order
                 static const bool fxs = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_FXSERVE") != nullptr;
@@ -2427,23 +2463,21 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 auto sp = [&](uint32_t a) { return const_cast<uint8_t*>(sn.line((a - 0x08000000u) / LINE)) + (a & (LINE - 1)); };
                 auto sr32 = [&](uint32_t a) { uint32_t v; std::memcpy(&v, sp(a), 4); return v; };
                 if (fxs && !(id & NOISE_FLAG)) {
-                    uint32_t n = 0, done = 0;
-                    for (uint32_t b = sr32(0x09B4D420u + 12u); b && n < 200000u && !done; ++n, b = sr32(b + 16u)) {
-                        if ((b & 0x3Fu) || !is_ptr_word(b)) break;
-                        const uint32_t sz = sr32(b + 4u), e = b + 64u + sz;
-                        if ((b < 0x0B800000u && e > 0x0B810000u) || !sr32(b + 8u) || !g_hh_id0[0] || sr32(b) >= g_hh_id0[0]) continue;
-                        for (uint32_t a = b + 64u; a + 64u <= e && !done; a += 64u) {
-                            if (!in_snap(a)) { a = ((a + 4096u) & ~4095u) - 64u; continue; }   // (the next page)
-                            const uint32_t ln = (a - 0x08000000u) / LINE;
-                            bool ptrs = false; for (uint32_t w = 0; w < 64u; w += 4) ptrs |= is_ptr_word(sr32(a + w));
-                            if (ptrs || rs_line_out(ln) || noise_bit(ln) || struct_line(ln)) continue;   // (a line the player compares and the line rules patch)
-                            for (uint32_t w = 0; w < 64u; w += 4) {
-                                const uint32_t v = sr32(a + w);
-                                if (!v || is_ptr_word(v) || is_ptr_word(v ^ 1u)) continue;
-                                const uint32_t nv = v ^ 1u; std::memcpy(sp(a + w), &nv, 4); done = a + w;
-                                break;
-                            }
+                    uint32_t n = 0, done = 0; const uint32_t b = ::dissidia_model_fxsys_block(&n);
+                    for (uint32_t a = b; b && a + 64u <= b + n && !done; a += 64u) {
+                        if (!in_snap(a)) { a = ((a + 4096u) & ~4095u) - 64u; continue; }   // (the next page)
+                        const uint32_t ln = (a - 0x08000000u) / LINE;
+                        bool ptrs = false; for (uint32_t w = 0; w < 64u; w += 4) ptrs |= is_ptr_word(sr32(a + w));
+                        if (ptrs || rs_line_out(ln) || noise_bit(ln) || struct_line(ln) || !fight_written(ln)) continue;   // (a line the player compares and the line rules patch)
+                        for (uint32_t w = 0; w < 64u; w += 4) {
+                            const uint32_t v = sr32(a + w);
+                            if (!v || is_ptr_word(v) || is_ptr_word(v ^ 1u)) continue;
+                            const uint32_t nv = v ^ 1u; std::memcpy(sp(a + w), &nv, 4); done = a + w;
+                            break;
                         }
+                    }
+                    if (const uint32_t c = r32(SPARK_PTR) + 0x2598u + 6u * 0x14u; c >= 0x08800000u && c < 0x0A000000u && in_snap(c)) {   // (and one live count of the hit sparks, as when the copies hold different sparks)
+                        const uint32_t v = sr32(c) + 1u; std::memcpy(sp(c), &v, 4); std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with the live count of the type 6 sparks at %08X changed to %u\n", id & ~NOISE_FLAG, c, v);
                     }
                     if (done) std::fprintf(stderr, "[ROLLBACK] test: serving frame %u with a word of the setup's effect pool block changed at %08X\n", id & ~NOISE_FLAG, done);
                     else std::fprintf(stderr, "[ROLLBACK] test: serving frame %u: no effect pool block to change\n", id & ~NOISE_FLAG);
@@ -2867,7 +2901,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     dissidia_fxlist_check("after the undo");
     if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
-    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0;
+    uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0, side_kept = 0;
+    const uint32_t em_pool = r32(EMIT_POOL_PTR), em_n = em_pool >= 0x08800000u && em_pool < 0x0A000000u ? r32(em_pool + 0x2680u) : ~0u;   // (this copy's own count of free projectile emitters, before the patch: see the pool below)
     // Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8]) holds one per-viewer byte, +0x125 "this
     // is the on-screen camera" (docs/battle-engine/camera-hud.md 1.1). A resync keeps these bytes as this copy had them
     // (the netplay hash leaves them out too), or this player's camera would stop following its fighter.
@@ -2896,6 +2931,11 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             hb.push_back({b, e, -1, 0, static_cast<int8_t>(hi)});
         }
     }
+    // The effect system heap (the effect objects) was such a setup block until it got its own host block (292a652e), out of the walk above; the effect handles
+    // (*(0x09B4D434): 64 x 0x280, free stack +0xA000, count +0xA100) name those objects. Mixed, an effect never ended, and a projectile that lives while its
+    // effect plays never did either.
+    if (uint32_t n = 0, b = ::dissidia_model_fxsys_block(&n); b) hb.push_back({b, b + n, 1, 4, 0});
+    if (const uint32_t b = r32(0x09B4D434u); b >= 0x08800000u && b < 0x0A000000u) hb.push_back({b & ~63u, b + 0xA104u, 1, 4, 0});
     std::sort(hb.begin(), hb.end(), [](const HBlk& x, const HBlk& y) { return x.hdr < y.hdr; });
     std::unordered_map<uint32_t, const uint8_t*> tl;   // line -> the host's bytes
     for (auto& [k, bytes] : g.need) { size_t at = 0; for (uint32_t l = 0; l < 64; l++) if (k.second >> l & 1) { if (at + LINE <= bytes.size() && !g.peek.count(k.first * 64 + l)) tl[k.first * 64 + l] = &bytes[at]; at += LINE; } }
@@ -2955,11 +2995,23 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 }
                 if (ptr_diff && other) mixed_lines++;
             }
+            // A checked line can hold words beside its structure: the next heap block's header with its size, the neighbour's data. They follow the rule above on their own:
+            // all kept when a pointer among them differs or the line would not be patched but for the structure. PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1: patched one by one.
+            uint16_t side = 0;
+            if (static const bool side_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_SIDE_OLD") != nullptr; sl_line && !side_old) {
+                const uint32_t la = 0x08000000u + static_cast<uint32_t>(off), ln = static_cast<uint32_t>(off / LINE);
+                side = 0xFFFFu;
+                for (const SimRange& q : sim_ranges()) if (la + 64u > q.lo && la < q.hi) for (uint32_t w = 0; w < 16; w++) if (la + 4u * w + 4u > q.lo && la + 4u * w < q.hi) side &= static_cast<uint16_t>(~(1u << w));
+                bool keep = is_foreign(ln) || asset(ln) || pres_line(ln);
+                for (int w = 0; side && !keep && w < 64; w += 4) if (side >> (w / 4) & 1) { uint32_t t, m; std::memcpy(&t, &bytes[at + w], 4); std::memcpy(&m, g_ram + off + w, 4); keep = t != m && (is_ptr_word(t) || is_ptr_word(m)); }
+                if (!keep) side = 0;
+            }
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
                 const bool ptrw = is_ptr_word(theirs_w) || is_ptr_word(mine_w);
                 const bool sptr = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w);
                 const bool bbw = sl_line && theirs_w != mine_w && orb_bb_word(0x08000000u + static_cast<uint32_t>(off + w));   // (the sphere billboard buffer: per copy)
+                if (side >> (w / 4) & 1) { if (theirs_w != mine_w) side_kept++; continue; }
                 if (bbw && orb_bb_old()) bb_patched++;
                 if (bbw && !orb_bb_old()) { bb_kept++; continue; }
                 if ((ptrw && !sptr) || theirs_w == mine_w || (nw >> (w / 4) & 1)) {
@@ -2979,18 +3031,52 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             at += LINE;
         }
     }
+    {   // The projectile emitters' pool (MAGIC_2, *(0x089D4918): 32 x 0x130, free stack +0x2600, count +0x2680; active list
+        // 0x09AFB890 / tail +4, next +0x120). NETSYNC checks its order, but its words are pointers, so the rules above leave
+        // its lines whole and a split there was never repaired: the next projectile took another slot on this copy and the
+        // hits parted. When the same emitters are in use on both copies, only the order differs and the host's is taken
+        // over. Otherwise it waits: a live emitter's bullets are this copy's own objects.
+        constexpr uint32_t N = 32u, SZ = 0x130u, LIST = EMIT_LIST;
+        auto theirs = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; auto it = tl.find(ln); if (it == tl.end()) return r32(a); uint32_t v; std::memcpy(&v, it->second + (a & 63u), 4); return v; };
+        auto put = [&](uint32_t a, uint32_t v) { if (r32(a) == v) return 0; const size_t o = psp_off(a); std::memcpy(g_ram + o, &v, 4); std::memcpy(shadow + o, &v, 4); h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); return 1; };
+        const uint32_t P = em_pool, n = em_n;
+        if (!rs_emit_old() && !g.learn && n <= N && theirs(EMIT_POOL_PTR) == P) {
+            const uint32_t tn = theirs(P + 0x2680u);
+            auto slot = [&](uint32_t e) { return e >= P && e < P + N * SZ && (e - P) % SZ == 0; };
+            std::vector<uint32_t> tf, mf, ta, ma; bool ok = tn == n;
+            for (uint32_t i = 0; i < std::min(tn, N); i++) tf.push_back(theirs(P + 0x2600u + 4u * i));
+            for (uint32_t i = 0; i < n; i++) mf.push_back(r32(P + 0x2600u + 4u * i));
+            for (uint32_t e = theirs(LIST); slot(e) && ta.size() < N; e = theirs(e + 0x120u)) ta.push_back(e);
+            for (uint32_t e = r32(LIST); slot(e) && ma.size() < N; e = r32(e + 0x120u)) ma.push_back(e);
+            for (uint32_t e : tf) ok = ok && slot(e);
+            auto same = [](std::vector<uint32_t> x, std::vector<uint32_t> y) { std::sort(x.begin(), x.end()); std::sort(y.begin(), y.end()); return x == y; };
+            const bool differs = tn != n || tf != mf || ta != ma;
+            ok = ok && same(tf, mf) && same(ta, ma);
+            if (ok && differs) {
+                for (uint32_t i = 0; i < n; i++) put(P + 0x2600u + 4u * i, tf[i]);
+                for (size_t i = 0; i < ta.size(); i++) put(ta[i] + 0x120u, i + 1 < ta.size() ? ta[i + 1] : 0u);
+                put(LIST, ta.empty() ? 0u : ta.front()); put(LIST + 4u, ta.empty() ? 0u : ta.back());
+            }
+            put(P + 0x2680u, n);   // (the count is a plain word the loop above patches alone: it must match this copy's own stack)
+            const uint32_t seed = r32(LIST + 8u), tseed = theirs(LIST + 8u);   // (the projectiles' random numbers share the list head's line: left whole with it when the head differs)
+            put(LIST + 8u, tseed);
+            if (differs || seed != tseed) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: projectile emitters: %u free here, %u there, %zu / %zu in use, order %s; random seed %s\n", g.f, n, tn, ma.size(), ta.size(), !differs ? "equal" : ok ? "taken over from the host" : "left (other emitters in use here)", seed == tseed ? "equal" : "taken over");
+        }
+    }
     {   uint32_t cs_fixed = 0;   // (the per-viewer on-screen camera bytes, see cs_addr)
         std::string bef, aft, fin;
         for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(cs_val[q])); bef += t; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); aft += t; }
         if (!camshown_old) for (int q = 0; q < cs_n; q++) { const size_t o = psp_off(cs_addr[q]); if (g_ram[o] != cs_val[q]) { g_ram[o] = cs_val[q]; shadow[o] = cs_val[q]; h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); cs_fixed++; } }
         for (int q = 0; q < cs_n; q++) { char t[8]; std::snprintf(t, sizeof t, "%s%u", q ? " " : "", static_cast<unsigned>(g_ram[psp_off(cs_addr[q])])); fin += t; }
         if (cs_n) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: on-screen camera bytes (+0x125) before [%s] patched [%s] final [%s]%s\n", g.f, bef.c_str(), aft.c_str(), fin.c_str(), camshown_old ? " (RS_CAMSHOWN_OLD: left patched)" : (cs_fixed ? ": kept as this copy had them" : "")); }
+    spark_check(g.f);
     st.rs_applied += applied;
     if (mixed_lines) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines patched beside differing pointer words (mixed records)\n", g.f, mixed_lines);
     if (fx_lines || fx_hdr_lines) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing lines of %zu handle-heap blocks left whole (%u header lines; blocks: %u allocated before the fight, %u another allocation there (header differs), %u header not compared, %u with a line left whole, %u header line only)\n", g.f, fx_lines + fx_hdr_lines, fx_blocks.size(), fx_hdr_lines, fx_why[4], fx_why[1], fx_why[2], fx_why[3], fx_why[0]);
     { int shown = 0; for (const HBlk& b : hb) if (fx_blocks.count(b.hdr) && shown++ < 6) std::fprintf(stderr, "[ROLLBACK]     handle-heap block %08X..%08X id %u flags %08X (%s)\n", b.hdr, b.end, r32(b.hdr), r32(b.hdr + 8u), b.why == 4 ? "allocated before the fight" : b.why == 1 ? "header differs" : b.why == 2 ? "header not compared" : b.why == 3 ? "a line left whole" : "header line"); }
     if (fx_mixed) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u lines of handle-heap blocks patched that hold another copy's objects (allocated before the fight, or the header differs)\n", g.f, fx_mixed);
     if (bb_patched) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u EX sphere billboard buffer words patched (index / vertex counts: per copy)\n", g.f, bb_patched);
+    if (side_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u differing words beside a checked structure kept (another object's)\n", g.f, side_kept);
     if (bb_kept) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u EX sphere billboard buffer words kept (per copy)\n", g.f, bb_kept);
     {   // the patched state of frame f against the host's check of that frame: equal = the resync repaired every
         // checked value and a later split comes from memory the resync does not touch (the re-simulation reads it);
@@ -3468,6 +3554,19 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const uint32_t cf = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT"))) : 0xFFFFFFFFu;
         static const uint32_t cn = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_N") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_N"))) : 40u;   // (frames)
         if (frame >= cf && frame < cf + cn && !P_rs_host()) { const uint32_t a = r32(0x089D6A10u + 0) ? r32(r32(0x089D6A10u) + 56) : 0; if (a) { float x; std::memcpy(&x, g_ram + psp_off(a) + 0x80, 4); x += 0.25f; std::memcpy(g_ram + psp_off(a) + 0x80, &x, 4); std::fprintf(stderr, "[ROLLBACK] test: fighter 0 moved by 0.25 on this copy at frame %u\n", frame); } }
+    }
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_EMIT=<frame>: for 10 frames the copies keep the two next free projectile emitters in opposite order, the guest with another random seed
+        static const uint32_t ef = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_EMIT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_EMIT"))) : 0xFFFFFFFFu;
+        if (frame >= ef && frame < ef + 10u) if (const uint32_t P = r32(EMIT_POOL_PTR); P) {
+            for (uint32_t a : {P + 0x2600u, P + 0x2680u, EMIT_LIST}) if (const uint32_t pg = psp_off(a) >> PAGE_SHIFT; !is_hot[pg]) mark_hot(pg, false);   // (both copies: as after the first projectile)
+            const uint32_t n = r32(P + 0x2680u), at = P + 0x2600u + 4u * (n - 2u);
+            // (the host keeps the pair falling, the guest rising: they differ whatever order the fight left them in)
+            if (n >= 2u && n <= 32u && (r32(at) > r32(at + 4u)) != P_rs_host()) {
+                const uint32_t w[2] = {r32(at + 4u), r32(at)}, seed = r32(0x09AFB898u) + 1u;
+                std::memcpy(g_ram + psp_off(at), w, 8); if (!P_rs_host()) std::memcpy(g_ram + psp_off(0x09AFB898u), &seed, 4);
+                std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_EMIT: the next two projectile emitters swapped on this copy at frame %u\n", frame);
+            }
+        }
     }
     {   static const uint32_t rf = ENV_HOT("PSPRECOMP_ROLLBACK_RESYNC_AT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_RESYNC_AT"))) : 0xFFFFFFFFu;   // test: a resync with nothing wrong (how much memory differs by design)
         if (frame == rf) P_rs_request(frame - 6); }

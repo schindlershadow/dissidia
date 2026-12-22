@@ -1247,5 +1247,6 @@ void dissidia_models_install() {
 
 // rollback.cpp: the blocks outside user RAM to track (guest address, size)
 const std::vector<std::pair<uint32_t, uint32_t>>& dissidia_model_rb_blocks() { return g_rb_track; }
+uint32_t dissidia_model_fxsys_block(uint32_t* size) { *size = kFxSysSize + kFxSysExtra; return g_fxsys_block; }   // the effect system heap's host block, 0 = none
 bool dissidia_model_layout_fixed() { return layout_fixed(); }
 void dissidia_model_rb_track(uint32_t a, uint32_t n) { track(a, n); }

@@ -5716,6 +5716,8 @@ def check_mp_rb_fx_block(a, out):
     other = [int(x) for x in re.findall(r'handle-heap blocks left whole \(\d+ header lines; blocks: (\d+) allocated before the fight', logs)]
     patched = [int(x) for x in re.findall(r'RSINV resync from frame \d+: (\d+) lines of handle-heap blocks patched', logs)]
     v.check(served >= 1, 'the serving copy changed a word of an effect arena (%d resyncs)' % served)
+    sparks = len(re.findall(r'\[ROLLBACK\] test: serving frame \d+ with the live count of the type 6 sparks', logs))
+    v.check(sparks >= 1, 'the serving copy changed a live count of the hit sparks (%d resyncs)' % sparks)   # PSPRECOMP_ROLLBACK_RS_SPARK_OLD=1: resync_invariants fails
     v.check(any(x >= 1 for x in other) and not patched, 'the player kept its arena lines (setup blocks %s, patched lines %s)' % (other, patched))
     return v.ok, v.lines
 
