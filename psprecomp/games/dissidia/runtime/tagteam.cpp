@@ -5024,7 +5024,7 @@ void xgauge_step(int i, const Extra& e, uint32_t m, uint32_t mod, uint32_t hdl) 
 // FUN_08B0165C), standing in as master of its side's slot. PSPRECOMP_TAGTEAM_XASSIST=0: off.
 // PSPRECOMP_TAGTEAM_XASSIST_LOAD=0: never load the member's own assist files.
 struct XAs {
-    uint32_t assist = 0, mgr = 0, ctl = 0; int ach = -1, acost = 0, master_char = 0; uint32_t fid = 0, row = 0; bool ready = false, fallback = false, loaded_here = false, forced = false;   // forced (Assist Off, round 8): the assist FILE OF THE PARTNER'S OWN CHARACTER, used for the call that replaces the caller's assist
+    uint32_t assist = 0, mgr = 0, ctl = 0; int ach = -1, acost = 0, master_char = 0; uint32_t fid = 0, row = 0; bool ready = false, fallback = false, loaded_here = false, forced = false, no_file = false;   // no_file: xas_no_file; forced (Assist Off, round 8): the assist FILE OF THE PARTNER'S OWN CHARACTER, used for the call that replaces the caller's assist
     std::vector<std::pair<uint32_t, uint32_t>> undo; float born = 0.f, down_since = -1.f; std::vector<uint32_t> own_ids;
 };
 std::map<uint32_t, XAs> g_xas;                       // extra actor -> its assist
@@ -5033,6 +5033,14 @@ std::map<uint32_t, std::vector<uint32_t>> g_xas_files;   // assist file id -> th
 struct XAsDead { uint32_t actor = 0, ctl = 0, mgr = 0; float at = 0.f; uint32_t fid = 0; };
 std::vector<XAsDead> g_xas_dead;                     // destroyed assists whose actor block is freed a little later
 float g_xas_try[10] = {}; uint32_t g_xas_try_gen = ~0u;   // xas_frame: an extra's last assist spawn try (battle age), per battle
+// A fighter without an assist pick, in a battle whose slots have no assist file either, can get none. The try was
+// repeated every 2 s all battle long, each with 8 frames of no prediction before it (xas_due): every copy waited for
+// every word in a seventh of the frames. So that answer is kept until the fighter or the slots' assist files change.
+int g_xas_none[10] = {};
+int32_t xas_slot_file(uint32_t k) { static const bool none = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_NOSLOTFILE") != nullptr; return none ? -1 : static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); }   // (test aid: as if no slot fighter had an assist)
+int xas_none_key(int c) { int n = 0; for (uint32_t k = 0; k < 2; k++) if (xas_slot_file(k) > 0) n++; return 1 + 4 * c + n; }   // (a count: the two words are per machine, swapped on the other side's)
+bool xas_no_file(int i, uint32_t actor) { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_XASNONE_OLD") != nullptr; return !old && g_xas_try_gen == g_battle_gen && g_xas_none[i] == xas_none_key(actor_char(actor)); }
+float xas_retry(int i) { return g_xas_none[i] == -1 ? 600.f : 120.f; }   // -1: his own file found no room and no slot has one (room can come back: every 10 s)
 std::vector<std::pair<float, uint32_t>> g_xas_unload_q;   // (battle age, assist file id) whose files are released once no assist uses them
 uint32_t g_amgr = 0;                                 // retail's assist manager object (seen by actl_hook)
 struct TdX { int sd = -1, ch = 0; XAs x; float tried = -1e9f; };
@@ -5052,7 +5060,19 @@ bool ao8_on() { static const char* e = ENV_HOT("PSPRECOMP_TTCAM_ASSISTMOVE"); re
 void ao8_dump_assist(uint32_t X, uint32_t P);
 void ao8_tick();   // (log: the assist's and the partner's move tables)
 uint32_t xas_any(uint32_t extra) { auto it = g_xas.find(extra); return (it != g_xas.end() && ok(it->second.assist, 0x12D0)) ? it->second.assist : 0u; }
-bool assist_off_now();
+bool assist_off_now(); bool is_cpu_extra(uint32_t a); bool foes(uint32_t a, uint32_t b);
+// A CPU fighter's random assist. The game's CPU record builder gives none, so a CPU borrowed a player's assist or had
+// none at all. `seed` must be the same on every copy. Nobody on the stage, and not the fighter himself. 0 = none.
+bool cpu_assist_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_CPUASSIST_OLD") != nullptr; return !old; }
+uint8_t g_cpu_assist[64] = {};   // character -> the assist he drew: he keeps it all match, also when the assist is made again
+int cpu_assist_pick(uint32_t seed, int self) {
+    bool used[64] = {}; if (self > 0 && self < 64) used[self] = true;
+    if (g_bs) { uint32_t f[6]; const int n = all_fighters(f); for (int i = 0; i < n; i++) { const int c = actor_char(f[i]); if (c > 0 && c < 64) used[c] = true; } }
+    std::vector<int> v; for (int c = 1; c <= 32; c++) if (!used[c] && playable_char(c) && static_cast<int32_t>(call(0x088FB934u, static_cast<uint32_t>(c), 1u, 1u)) > 0) v.push_back(c);
+    if (v.empty()) return 0;
+    uint32_t h = seed ^ (static_cast<uint32_t>(self) * 2654435761u); h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 13;
+    return v[h % v.size()];
+}
 // The assist character (+ costume) of a member: his matchup record (CPU members) else the character data's byte +35 (low 6 bits char, high 2 bits costume), as FUN_088FA11C copies it.
 void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle uses only the character data: the same on every machine)
     ach = -1; acost = 0; const int c = actor_char(actor); if (c <= 0) return;
@@ -5064,8 +5084,12 @@ void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle
     if (!pick_old && comms_battle()) { const uint8_t* d = nullptr; int who = -1;
         if (owner_record(REC_BASE, c, &d, &who) || owner_record(REC_BASE + 4192u, c, &d, &who)) { const uint32_t set = d[0x773] <= 4 ? d[0x773] : 0u, o = 0x10u + 0xC6u * set + 0xB8u;
             const int a = d[o]; if (a > 0 && a <= 0x3F) { ach = a; acost = d[o + 1u]; if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): its driver's own assist pick char %d costume %d (party data record, set %u)\n", actor, c, ach, acost, set); return; } } }
-    const uint32_t st = call(0x088BBD8Cu, static_cast<uint32_t>(c));
+    const bool cpu = cpu_assist_on() && is_cpu_extra(actor);
+    const uint32_t st = cpu && (comms_battle() || foes(actor, srd(g_bs + 56u + 4u * rd(g_bs + 84u)))) ? 0u : call(0x088BBD8Cu, static_cast<uint32_t>(c));   // (a CPU enemy does not take the assist this machine's save has for his character)
     if (ok(st, 0x40)) { const uint32_t b = g_ram[psp_off((st + 35u))]; ach = (b & 0x3Fu) ? static_cast<int>(b & 0x3Fu) : -1; acost = static_cast<int>(b >> 6); }
+    if (cpu && ach <= 0 && c < 64 && !g_cpu_assist[c]) g_cpu_assist[c] = static_cast<uint8_t>(cpu_assist_pick(rd(0x09AF84D0u), c));
+    if (cpu && ach <= 0 && c < 64 && g_cpu_assist[c]) { ach = g_cpu_assist[c]; acost = 1;   // (the battle's rand() word, read only: the same on every copy, a spawn runs only in a confirmed frame)
+        if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): CPU fighter, random assist char %d\n", actor, c, ach); }
 }
 void xas_unlink_files(uint32_t fid) {
     auto f = g_xas_files.find(fid); if (f == g_xas_files.end()) return;
@@ -5114,13 +5138,13 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     if (!have && x.forced) { std::fprintf(stderr, "[XAS] extra %08X (char %d): its own assist file %d is not available: no assist move (round 7 attack)\n", owner, x.master_char, id); return false; }
     if (!have) {   // the slot's retail assist character (its files are loaded by the loading screen)
         int32_t rid = -1;
-        for (uint32_t k : {side, side ^ 1u}) { const int32_t r = static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); if (r > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(r))) { rid = r; break; } }
+        for (uint32_t k : {side, side ^ 1u}) { const int32_t r = xas_slot_file(k); if (r > 0 && call(FILE_FIND, fm, static_cast<uint32_t>(r))) { rid = r; break; } }
         // Retail fills bs+2032 per LOCAL slot (the 1P / 2P costume pair of the same assist character, rows 09B0FBB8 /
         // 09B0FBFC), so "this side's file" differs per machine. Online the lowest loaded file of both sides is taken,
         // the same pick everywhere.
         if (rid > 0 && comms_battle() && !ENV_HOT("PSPRECOMP_TAGTEAM_XASFILE_OLD"))
-            for (uint32_t k = 0; k < 2; k++) { const int32_t r = static_cast<int32_t>(rd(g_bs + 2032u + 4u * k)); if (r > 0 && r < rid && call(FILE_FIND, fm, static_cast<uint32_t>(r))) rid = r; }
-        if (rid <= 0) { if (g_log) std::fprintf(stderr, "[XAS] extra %08X: no assist file to use\n", owner); return false; }
+            for (uint32_t k = 0; k < 2; k++) { const int32_t r = xas_slot_file(k); if (r > 0 && r < rid && call(FILE_FIND, fm, static_cast<uint32_t>(r))) rid = r; }
+        if (rid <= 0) { if (g_log) std::fprintf(stderr, "[XAS] extra %08X: no assist file to use\n", owner); x.no_file = true; return false; }
         if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): assist char %d (file %d) not available, using the retail assist file %d\n", owner, x.master_char, x.ach, id, rid);
         id = rid; x.fallback = true; own.clear(); x.loaded_here = false;
     }
@@ -5206,7 +5230,7 @@ bool xas_spawn(int idx, bool forced = false) {
         if (ok(row, 0x44) && g_ram[psp_off((row + 6u))] == static_cast<uint32_t>(x.master_char)) { c = g_ram[psp_off((row + 7u))]; how = "its model's entry"; }
         if (const char* oc = ENV_HOT("PSPRECOMP_TTCAM_AO8COSTUME")) { c = std::atoi(oc); how = "env"; }
         x.acost = c; std::fprintf(stderr, "[XAS] extra %08X (char %d): forced assist costume %d (%s, info row %08X)\n", e.actor, x.master_char, c, how, row); }
-    if (!xas_build(x, e.actor, side, e.foe)) return false;
+    if (!xas_build(x, e.actor, side, e.foe)) { if (x.no_file && idx < 10) g_xas_none[idx] = x.ach > 0 ? -1 : xas_none_key(x.master_char); return false; }
     g_xas[e.actor] = x;
     return true;
 }
@@ -5315,9 +5339,9 @@ void xas_frame() {
                 if (age - sk_t[i] >= 300.f) { sk_t[i] = age; std::fprintf(stderr, "[XAS] t=%.1fs extra %08X: xas_spawn skipped (%s)\n", age / 60.f, e.actor, (off && !ao8_on()) ? "assist move off" : !alive(e.actor) ? "dead" : is_down(e.actor) ? "down" : "exb running"); } }
             continue; }
         float* last_try = g_xas_try;
-        if (g_xas_try_gen != g_battle_gen) { g_xas_try_gen = g_battle_gen; for (float& t : g_xas_try) t = -1e9f; }   // per battle: the battle age restarts at 0, so a stale try time from the last battle blocked every spawn until the age passed it
-        if (age - last_try[i] < 120.f) continue; last_try[i] = age;
-        xas_spawn(i, off);
+        if (g_xas_try_gen != g_battle_gen) { g_xas_try_gen = g_battle_gen; for (float& t : g_xas_try) t = -1e9f; for (int& n : g_xas_none) n = 0; }   // per battle: the battle age restarts at 0, so a stale try time from the last battle blocked every spawn until the age passed it
+        if (age - last_try[i] < xas_retry(i) || xas_no_file(i, e.actor)) continue; last_try[i] = age;
+        if (xas_spawn(i, off)) break;   // one per frame: each may load its files (the next one is due in the next frame)
     }
 }
 // Rollback (tag provider): an assist change (spawn, ready, release, the released block's free, a file unload) is due
@@ -5342,7 +5366,8 @@ bool xas_due(float age, float lead) {
             continue;
         }
         if ((off && !ao8_on()) || age / 60.f < 4.0f || !alive(e.actor) || is_down(e.actor) || exb_running()) continue;
-        if (g_xas_try_gen != g_battle_gen || t - g_xas_try[i] >= 120.f) return true;
+        if (xas_no_file(i, e.actor)) continue;
+        if (g_xas_try_gen != g_battle_gen || t - g_xas_try[i] >= xas_retry(i)) return true;
     }
     return false;
 }
@@ -10025,7 +10050,7 @@ void reset_battle_state() {
     g_rebuild_count = 0;
     TtStep tt_step_("reset_battle_state");
     xas_reset(false);
-    g_match_cache.clear(); g_comms_cache.clear(); g_sp_cache.clear(); g_sp_char_str.clear(); g_rec_cpu_made = false;
+    g_match_cache.clear(); g_comms_cache.clear(); g_sp_cache.clear(); g_sp_char_str.clear(); g_rec_cpu_made = false; std::memset(g_cpu_assist, 0, sizeof g_cpu_assist);
     for (Extra& x : g_extra) x = Extra();
     g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear();
     g_down.clear(); reset_ko_state(); g_ko_mark.clear(); g_entrant = 0; g_cycs.clear(); g_late_q.clear(); g_late_load.clear();
@@ -19483,7 +19508,7 @@ template <class S> void all(S& z) {
     if (m & 0x1) { z.pod(g_kw_pend_since); z.pod(g_kw_last_age); z.pod(g_kw_rs); z.pod(g_kw_idle); z.pod(g_st_hold); z.pod(g_st_hold_t); z.pod(g_st_hold_bs); }
     if (m & 0x2) { z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin); }
     if (m & 0x4) { z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); }
-    if (m & 0x8) { z.pod(g_xas_try); z.pod(g_xas_try_gen); z.vec(g_xas_dead); z.vec(g_xas_unload_q); z.map(g_xas_refs); }
+    if (m & 0x8) { z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.vec(g_xas_dead); z.vec(g_xas_unload_q); z.map(g_xas_refs); }
     if (m & 0x10) { z.pod(g_hits); z.pod(g_nhits); z.pod(g_hits2); z.pod(g_nhits2); }
     if (m & 0x20) { z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot); z.pod(g_chase_int); }
     if (m & 0x40) { z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); }
@@ -19568,7 +19593,7 @@ template <class S> void battle(S& z) {
     z.pod(g_kcr_cg); z.pod(g_kcr_since); z.pod(g_kcr_saw4); z.pod(g_kcr_mid_t); z.pod(g_lock_press_t); z.map(g_lg_given_up); z.map(g_lg_tried); z.map(g_lg_seen_locked);
     z.map(g_lg_relock_t); z.map(g_lg_ov_t); z.pod(g_lg_gen); z.pod(g_kw_pend_since); z.pod(g_kw_last_age); z.pod(g_kw_rs); z.pod(g_kw_idle); z.pod(g_st_hold);
     z.pod(g_st_hold_t); z.pod(g_st_hold_bs); z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin);
-    z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_hits); z.pod(g_nhits);
+    z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.pod(g_hits); z.pod(g_nhits);
     z.pod(g_hits2); z.pod(g_nhits2); z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot);
     z.pod(g_chase_int); z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
     z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen);

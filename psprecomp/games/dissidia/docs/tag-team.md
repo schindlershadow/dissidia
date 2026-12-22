@@ -1202,6 +1202,12 @@ an assist); default ON. Code: `tagteam.cpp`, block "Own assists for extras" (`xa
   model pool has >= 3.2 MB and the effect pool a 1.5 MB hole, the assist files (`row +0` and `row +4`) are loaded (`LOAD_FILE_GROUP`, own staging heap, as `load_character`; an assist costs about
   0.7 MB model pool, 0.3 MB effect pool, 0.1 MB sound heap); a failed effect pack allocation releases them again. No room / no files: the slot's retail assist file (bs+2032+4k) is used
   (a second actor on those files, log `[retail assist file]`). `PSPRECOMP_TAGTEAM_XASSIST_LOAD=0` never loads (always reuse).
+  **CPU fighters (22 Dec, user): a random assist.** Online the character data is this machine's save, and the records the CPU builder makes have no assist, so a CPU borrowed a slot's assist or had none.
+  A CPU extra now draws one (`cpu_assist_pick`: a playable character who has an assist file and is not on the stage; the battle's rand() word as the seed, read only, so every copy draws the same) and
+  keeps it all match (`g_cpu_assist`, in `ttser::all`). An offline CPU ally keeps the pick in the save; the CPU in a main slot keeps the one the game gives him; Assist Off still wins.
+  `PSPRECOMP_TAGTEAM_CPUASSIST_OLD=1`: as before.
+- **No assist to be had** (22 Dec): the spawn was tried again every 2 s all match, each try with 8 frames nobody predicts (`xas_due`), about one frame in 7. A fighter without a pick, with no slot assist file,
+  is now asked once (again only when his character or the slots' files change; every 10 s when only the room was missing). `PSPRECOMP_TAGTEAM_XASNONE_OLD=1`: every 2 s. One assist is made per frame.
 - **Assist manager**: per extra a 0x60-byte copy (`FUN_08B01558` init, byte +0 and the seed copied from retail's, seen by `actl_hook` = `FUN_08B031AC`'s argument). Every battle frame, from the
   extra's module step (right after `xgauge_step`, battle state only): `bs + 56 + 4k = extra`, the other slot word 0, `FUN_08B01924(copy)` (sets +0x12AC "may call"), `FUN_08B0165C(copy)` (request
   from the +0x5B6 bits -> `FUN_08B031AC` plays the call), the words restored. k = the slot index of the extra's slot fighter. The manager reads its master from `*(0x089D6A10) + 56 + 4k`

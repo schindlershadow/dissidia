@@ -2491,3 +2491,5 @@ g_bigmove_n	tagteam.cpp:18223	DIAG	[BIGMOVE] line count (log cap)
 g_finwin_gen	tagteam.cpp:11714	SAVED	ttser::all
 g_finwin_won	tagteam.cpp:11714	SAVED	ttser::all
 g_orig_resbook	tagteam.cpp:11943	CONST	trampoline to the original function, set at hook install
+g_xas_none	tagteam.cpp:5039	SAVED	ttser::all
+g_cpu_assist	tagteam.cpp:5067	SAVED	ttser::all
