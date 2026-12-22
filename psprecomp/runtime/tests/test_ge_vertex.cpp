@@ -11,7 +11,10 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <vector>
+#include "psp_memory.h"
 
 // psp_ge_vertex.cpp asks the draw module whether a frame trace is armed; the test links only the vertex decoder.
 bool ge_draw_frame_trace_on() { return false; }
@@ -339,7 +342,29 @@ static void test_spline_rejects_bad_counts() {
     if (ge_spline_tessellate(trail_cps(3), 4, 3, 3, 3, 1, 4, g, &nu, &nv)) { failures++; std::fprintf(stderr, "FAIL: spline with 3 rows accepted\n"); }
 }
 
+// A display list left over from an undone frame can point the indices at anything. A 32-bit index of 0xFFFFFFFF wrapped the
+// vertex count to 0, passed the RAM check and the decoder read 60 GB past RAM. PSPRECOMP_GE_IDXWRAP_OLD=1 brings the crash back.
+static void test_wild_index_is_refused() {
+    uint8_t* ram = static_cast<uint8_t*>(std::calloc(PSP_MEM_SIZE, 1));
+    if (!ram) { std::fprintf(stderr, "FAIL: no memory for the test RAM\n"); failures++; return; }
+    GeState s;
+    s.reset();
+    s.vertex_type = (3u << 7) | (3u << 9) | (3u << 11);   // float position, one float weight, 32-bit indices
+    s.vertex_addr = 0x08900000u;
+    s.index_addr = 0x08A00000u;
+    for (int count : {3, 600}) {   // 600: also the decode cache's path
+        std::vector<GeGpuVertex> out((size_t)count);
+        std::memset(ram + psp_off(s.index_addr), 0, (size_t)count * 4);
+        ASSERT_NEAR(ge_decode_vertices_gpu(ram, s, count, out.data()), 1, "good indices are drawn");
+        const uint32_t bad = 0xFFFFFFFFu;
+        std::memcpy(ram + psp_off(s.index_addr) + 4, &bad, 4);
+        ASSERT_NEAR(ge_decode_vertices_gpu(ram, s, count, out.data()), 0, "a wild index is refused");
+    }
+    std::free(ram);
+}
+
 int main() {
+    test_wild_index_is_refused();
     test_through_textured_normalizes();
     test_through_untextured_unchanged();
     test_through_scale_offset_then_normalize();

@@ -280,6 +280,12 @@ template <int WT> bool pc_pick_pos(int pos, int col, const PcCtx& c, DecodedVert
 #endif
 }  // namespace
 
+// Vertices a draw reaches up to: 64-bit, a garbage 32-bit index of 0xFFFFFFFF wrapped to 0 and passed the RAM check (a segfault).
+static uint64_t vtx_end(uint32_t max_idx) {
+    static const bool old = std::getenv("PSPRECOMP_GE_IDXWRAP_OLD") != nullptr;
+    return old ? (uint64_t)(uint32_t)(max_idx + 1) : (uint64_t)max_idx + 1;
+}
+
 #if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
 namespace {
 // True when the fast kernel decoded the draw into `out` (formats it has no kernel for, through mode and out-of-range guest memory: false, the reference loop runs).
@@ -302,7 +308,7 @@ bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const
             if (v > max_idx) max_idx = v;
         }
     }
-    if (!range_ok(state.vertex_addr, uint64_t(max_idx + 1) * uint64_t(L.stride))) return false;
+    if (!range_ok(state.vertex_addr, vtx_end(max_idx) * uint64_t(L.stride))) return false;
     const int wn = std::min(L.wcount, 8);
     PcCtx c;
     c.vb = rdram + psp_off(state.vertex_addr);
@@ -1490,7 +1496,7 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     if (stride <= 0) return nullptr;
     auto in_ram = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
     uint64_t h = 0xCBF29CE484222325ull;
-    uint32_t nverts = (uint32_t)count;
+    uint64_t nverts = (uint64_t)count;
     if (idx_type != GE_VTYPE_IDX_NONE) {
         const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
         if (!in_ram(state.index_addr, (uint64_t)count * isz)) return nullptr;
@@ -1500,9 +1506,9 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
         if (isz == 2) { for (int i = 0; i < count; i++) { uint16_t v; std::memcpy(&v, ip + i * 2, 2); mx = std::max<uint32_t>(mx, v); } }
         else if (isz == 1) { for (int i = 0; i < count; i++) mx = std::max<uint32_t>(mx, ip[i]); }
         else { for (int i = 0; i < count; i++) { uint32_t v; std::memcpy(&v, ip + i * 4, 4); mx = std::max(mx, v); } }
-        nverts = mx + 1;
+        nverts = vtx_end(mx);
     }
-    if (!in_ram(state.vertex_addr, (uint64_t)nverts * stride)) return nullptr;
+    if (!in_ram(state.vertex_addr, nverts * stride)) return nullptr;
     h = hash_bytes(rdram + psp_off(state.vertex_addr), (size_t)nverts * stride, h);
     const DecodeKey key{state.vertex_addr, idx_type != GE_VTYPE_IDX_NONE ? state.index_addr : 0u, vtype,
                         state.material_ambient, state.material_alpha, count, h};
@@ -1593,7 +1599,7 @@ static bool decode_vertices_gpu_uncached(
             if (v > max_idx) max_idx = v;
         }
     }
-    if (!range_ok(state.vertex_addr, (uint64_t)(max_idx + 1) * stride)) return false;
+    if (!range_ok(state.vertex_addr, vtx_end(max_idx) * stride)) return false;
     const uint8_t* vb = rdram + psp_off(state.vertex_addr);
 
     const int wn = std::min(L.wcount, 8);

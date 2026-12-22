@@ -74,7 +74,7 @@ COUNT = {   # counters: name -> regex
     'drawsync': re.compile(r'DrawSync timeout', re.I),
     'ge_limit': re.compile(r'\[GE\] (Hit command limit|list .*stalled)'),
     'ge_garbage': re.compile(r'\[GE\] a list ran into data'),
-    'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog', re.I),
+    'crash': re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation fault|abort\(\)|0xCDCDCDCD|unhandled exception|backtrace watchdog|game process exited, code (?:139|134|135|136)\b', re.I),
     'oos_toast': re.compile(r'Out of sync with another player|still out of sync'),
     'gave_up': re.compile(r'GAVE UP'),
     'resync_dropped': re.compile(r'\[ROLLBACK\] resync[^\n]*dropped'),
@@ -94,7 +94,7 @@ COUNT = {   # counters: name -> regex
 
 
 PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync', '[KOCAM]')   # ([KOCAM]: kofin, the match-ending finish)
-CRASHKW = re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation|abort\(\)|0xCDCDCDCD|DrawSync timeout|unhandled exception|backtrace watchdog')
+CRASHKW = re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation|abort\(\)|0xCDCDCDCD|DrawSync timeout|unhandled exception|backtrace watchdog|game process exited, code (?:139|134|135|136)\b')
 
 
 class Tail:
