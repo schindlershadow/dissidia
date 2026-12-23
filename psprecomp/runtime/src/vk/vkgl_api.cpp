@@ -451,7 +451,7 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
 }
 void shutdown() { if (g_active) { core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
-void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear) { if (g_active) mirror_begin(fbo, src, dst, clear); }
+void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(fbo, src, dst, clear, times, depth); }
 unsigned long long mirror_runs() { return mirror_epoch(); }
 void mirror_off() { if (g_active) mirror_end(); }
 void mirror_flush() { if (g_active) mirror_run(); }

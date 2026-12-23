@@ -1639,6 +1639,7 @@ struct Batch {
     bool fx_timed = false;   // FX shader override batch, GPU-timed (PSPRECOMP_FX_SHADER_LOG=2)
     bool through = false;    // 2D (through-mode) vertices: never a source of HDR highlights (glow_draw)
     bool fxl = false;        // an effects draw: also drawn into the screen-space effects layer (fxl_*)
+    int shine = 0;           // > 0: a stage piece that shines in HDR, times its own light (psp_stage_shine)
     float refl = 0.f;        // > 0: a reflective surface (material byte / 255): its triangles go to the reflectivity mask (g_rml_tris)
     GLuint persist_vao = 0;  // != 0: one draw from a resident vertex buffer (gpu_vcache): no staging, no upload
     size_t persist_n = 0;
@@ -1812,7 +1813,7 @@ static bool glow_ensure(int ti) {
 }
 // Before the current batch is issued: true = it is also noted for the glow layer (see above; the caller ends that with
 // vkgl::mirror_off). `through`: a 2D draw.
-static bool glow_note(int ti, bool through) {
+static bool glow_note(int ti, bool through, int shine) {
     if (ti < 0) return false;
     if (!psp_hdr_highlights_live()) { g_glow[ti].used = false; return false; }
     if (!is_main_key(g_targets[ti].key) || (glc::cmask & 7) == 0) return false;
@@ -1828,6 +1829,11 @@ static bool glow_note(int ti, bool through) {
         if (add) s = glc::bsrc;
         else if (d == GL_ONE) return false;
     }
+    if (shine && glc::depth_en == 1) {   // without a depth test it would shine through what is drawn over it later
+        if (!glc::blend_en || glc::bsrc != GL_SRC_ALPHA) s = GL_ONE;
+        else s = GL_SRC_ALPHA;
+        d = GL_ONE; add = true;
+    } else shine = 1;
     GlowLayer& L = g_glow[ti];
     // A draw that writes its depth needs no note: the noted light is tested against the finished depth buffer, so what is behind it is
     // gone anyway. (Not "blending off": the game draws its opaque models with alpha blending on. Noting those cost the RP6 a third of its speed.) Only light that was drawn without a depth test, or was replayed already (a depth clear in the
@@ -1838,7 +1844,8 @@ static bool glow_note(int ti, bool through) {
     if (!L.used) L.untested = false;
     if (!add && glc::depth_en == 1 && glc::dmask == 1 && !L.untested && L.runs == vkgl::mirror_runs()) return false;
     if (add && !(glc::depth_en == 1 && glc::dfunc != GL_ALWAYS)) L.untested = true;
-    vkgl::mirror_to(L.fbo, s, d, !L.used);
+    // 2D draws cover without a depth test: a later HUD quad writes nearer depth where it is transparent too, which left the portrait uncovered.
+    vkgl::mirror_to(L.fbo, s, d, !L.used, shine, !through);
     if (!L.used) L.runs = vkgl::mirror_runs();   // after mirror_to: it may replay another target's notes
     L.used = true;
     g_glow_draws++;
@@ -1906,6 +1913,8 @@ static void flush_batch() {
     const bool fxl_draw = g_batch.fxl;
     g_batch.fxl = false;
     const bool through = g_batch.through;
+    const int shine = g_batch.shine;
+    g_batch.shine = 0;
     g_batch.refl = 0.f;
     const size_t persist_n = g_batch.persist_n;
     const GLuint persist_vao = g_batch.persist_vao;
@@ -1985,7 +1994,7 @@ static void flush_batch() {
                     if (single) glDrawArrays(m, first, static_cast<GLsizei>(n));
                     else glMultiDrawArrays(m, g_batch.firsts.data(), g_batch.counts.data(), static_cast<GLsizei>(nseg));
                 };
-                const bool glow = glow_note(g_current_target, through);
+                const bool glow = glow_note(g_current_target, through, shine);
                 issue();
 #if defined(PSPRECOMP_HAVE_VKGL)
                 if (glow) vkgl::mirror_off();
@@ -2282,6 +2291,14 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
     g_batch.through = ge_vtype_through(state.vertex_type);
     psp_prof::batches++;
     apply_gl_pipeline(rdram, state, prim_type, fbo_tex, xf != nullptr);
+    if (!g_batch.through && state.texture_enable && !fbo_tex && psp_hdr_highlights_live() && !ge_vtype_weight(state.vertex_type)) {
+        g_batch.shine = psp_stage_shine(ge_texture_bound_hash(), state.vertex_type);
+        static const bool lg = ENV_HOT("PSPRECOMP_SHINE_LOG") != nullptr;   // each stage piece once, to fill the `shine` lines (stage_shine.py)
+        static std::unordered_set<uint64_t> seen;
+        if (lg && ge_texture_bound_hash() && seen.insert(uint64_t(ge_texture_bound_hash()) << 32 | state.vertex_type).second)
+            std::fprintf(stderr, "[SHINE] stage %d piece %08x %08x depth=%d blend=%X\n", psp_stage_id(), ge_texture_bound_hash(), state.vertex_type, state.depth_test_enable ? 1 : 0,
+                         state.alpha_blend_enable ? (unsigned)state.blend_mode : 0xFFFFu);
+    }
     g_batch.refl = g_rml_flag && state.texture_enable && !fbo_tex ? ge_texture_bound_refl() : 0.f;
     if (g_rml_flag && state.texture_enable && !fbo_tex) {   // PSPRECOMP_REFL_LOG=1: each surface texture once, to fill reflectivity.txt
         static const bool lg = ENV_HOT("PSPRECOMP_REFL_LOG") != nullptr;

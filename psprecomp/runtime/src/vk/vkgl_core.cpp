@@ -1414,17 +1414,17 @@ struct MirrorDraw {
     uint32_t first_seg, nseg;
 };
 struct Mirror {
-    bool on = false, clear = false;
-    GLuint fbo = 0; GLenum src = 0, dst = 0;
+    bool on = false, clear = false, depth = true;
+    GLuint fbo = 0; GLenum src = 0, dst = 0; int times = 1;
     std::vector<MirrorDraw> draws;
     std::vector<VkMultiDrawInfoEXT> segs;
 };
 static Mirror g_mirror;
-void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear) {
+void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth) {
     Mirror& m = g_mirror;
     if (m.fbo != fbo) { mirror_run(); m.fbo = fbo; }
     if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
-    m.src = src; m.dst = dst; m.on = true;
+    m.src = src; m.dst = dst; m.times = times; m.depth = depth; m.on = true;
 }
 void mirror_end() { g_mirror.on = false; }
 uint64_t mirror_epoch() { return g_mirror_epoch; }
@@ -1741,7 +1741,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             PipeKey mk = k;
             mk.rp = (uint64_t)(uintptr_t)get_rp(mt.color->fmt, VK_FORMAT_UNDEFINED, mt.depth->fmt);
             mk.ncolor = 1; mk.cmask = 15;
-            mk.flags = (uint8_t)((k.flags & ~2) | 8 | 32);
+            mk.flags = (uint8_t)((k.flags & ~(g_mirror.depth ? 2 : 3)) | 8 | 32);
             // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
             if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
             if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
@@ -1766,7 +1766,8 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 d.nb = nb;
                 for (int i = 0; i < nb; i++) { d.vb[i] = vbufs[i]; d.vb_gl[i] = vbuf_gl[i] == ~0u ? 0 : vbuf_gl[i]; }
                 d.first_seg = (uint32_t)g_mirror.segs.size();
-                for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) g_mirror.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
+                for (int n = 0; n < g_mirror.times; n++)
+                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) g_mirror.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
                 d.nseg = (uint32_t)g_mirror.segs.size() - d.first_seg;
                 g_mirror.draws.push_back(d);
             }

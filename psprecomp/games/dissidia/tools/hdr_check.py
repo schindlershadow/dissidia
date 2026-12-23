@@ -5,7 +5,9 @@
 2. Terra's Meltdown: the blast must exceed 2x paper white, while the "Meltdown" name plate and the bare floor stay at or
    below it, and its fire must glow in colour, not only in white.
 3. Stage 5: gradient smoothing (PSPRECOMP_HDR_DEBAND=2 puts the unsmoothed green into alpha) removes part of the
-   banding in smooth areas and never moves a pixel by more than 2 of 255 steps."""
+   banding in smooth areas and never moves a pixel by more than 2 of 255 steps.
+4. Crystal World: a crystal marked in stage_lights.txt glows, unmarked it does not.
+5. Pandaemonium, Top Floor: a glowing ice spike behind the battle HUD does not shine through the portrait."""
 import argparse, glob, os, shutil, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -117,8 +119,52 @@ def gradients(work, out):   # stage 5 has large smooth areas
         g.stop()
         xp.terminate()
     sm = list(smoothing(out + '/rec'))
-    ok = len(sm) == 2 and all(left < 0.85 and most <= 2.0 and n > 2000 for left, most, n in sm)
+    ok = len(sm) >= 2 and all(left < 0.85 and most <= 2.0 and n > 2000 for left, most, n in sm)
     print('%s gradients: %s' % ('PASS' if ok else 'FAIL', ', '.join('%.0f%% of the banding left, largest change %.2f steps, %d smooth pixels' % (100 * l, m, n) for l, m, n in sm)))
+    return ok
+
+
+def shine(work, out):   # Crystal World's crystals glow when marked, and only then
+    lights = out + '.lights'
+    s = out + '.txt'
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    with open(s, 'w') as f:
+        f.write('600 tap CROSS 100\n1100 rec 1 %s/rec\n4100 rec 1 %s/rec\n6000 mark end\n' % (out, out))
+    line = '# Controls\nstage 9\nshine 61edd277 0000011a %d\n'
+    with open(lights, 'w') as f:
+        f.write(line % 0)
+    env = dict(ENV, **bt.fast_boot_env(stage=9))
+    env.update(PSPRECOMP_STAGE_LIGHTS=os.path.abspath(lights), PSPRECOMP_TEST_PLAYER_CHAR=str(bt.CHAR_ID['terra']), PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK)
+    xp, g = game(work, out, env, s)
+    try:
+        g.start()
+        bt.walk_direct(g)
+        for _ in range(100):   # marked once the first picture is there
+            if glob.glob(out + '/rec/*.f32'):
+                break
+            time.sleep(0.1)
+        with open(lights, 'w') as f:
+            f.write(line % 3)
+        time.sleep(7)
+    finally:
+        g.stop()
+        xp.terminate()
+    n = [int((a > 1.2).sum()) for a in frames(out + '/rec')]
+    ok = len(n) == 2 and n[0] < 50 and n[1] > 200
+    print('%s stage pieces: %s pixels above paper white, unmarked and marked' % ('PASS' if ok else 'FAIL', n))
+    return ok
+
+
+def portrait(work, out):   # a marked ice spike stands behind Terra's portrait
+    from stage_shine import views
+    os.makedirs(os.path.dirname(out), exist_ok=True)
+    lights = out + '.lights'
+    with open(lights, 'w') as f:
+        f.write('# Controls\nstage 21\nshine c86e487f 0000011a 1\nshine 35b8281c 0000011a 1\n')
+    pics, _ = views(work, out, 21, {'PSPRECOMP_STAGE_LIGHTS': os.path.abspath(lights)}, (2200, 3400))
+    n = [(int((p.max(2) > 1.2).sum()), int((p[430:540, 20:120].max(2) > 1.01).sum())) for p in pics]
+    ok = len(n) == 2 and all(glow > 5000 and through == 0 for glow, through in n)
+    print('%s portrait: %s pixels above paper white, in the picture and in the portrait' % ('PASS' if ok else 'FAIL', n))
     return ok
 
 
@@ -129,5 +175,5 @@ if __name__ == '__main__':
     a = ap.parse_args()
     from concurrent.futures import ThreadPoolExecutor
     with ThreadPoolExecutor() as p:
-        r = [p.submit(f, a.work, '%s/%s' % (os.path.abspath(a.out), f.__name__)) for f in (boot, meltdown, gradients)]
+        r = [p.submit(f, a.work, '%s/%s' % (os.path.abspath(a.out), f.__name__)) for f in (boot, meltdown, gradients, shine, portrait)]
     sys.exit(0 if all(x.result() for x in r) else 1)

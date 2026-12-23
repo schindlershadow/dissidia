@@ -204,7 +204,7 @@ bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
 void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
 void clear(GLbitfield mask);
-void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear);   // see vkgl.h
+void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth);   // see vkgl.h
 void mirror_end();
 uint64_t mirror_epoch();
 void mirror_run();
