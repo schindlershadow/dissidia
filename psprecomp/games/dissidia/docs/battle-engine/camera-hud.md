@@ -146,7 +146,7 @@ Static object `09AEEFB0`, 0x24 bytes (another object starts at `09AEEFD4`). Ever
 
 | Offset | Meaning |
 |---|---|
-| +0 | state: 0 idle, 1 start, 2 dash (slow motion 0.05), 4 / 5 attack and dodge prompt (0.133), 6 hit plays out, 7 / 8 ending |
+| +0 | state: 0 idle, 1 start, 2 dash (slow motion 0.05 once the attacker's script is 800..816), 4 / 5 attack and dodge prompt (0.133), 6 hit plays out, 7 / 8 ending. A chase started before the fight runs (battle phase below 3) stays in state 1 until it does |
 | +4 / +8 | reversal count (over 4 ends the chase) / byte: the opponent was blown away |
 | +0xC / +0x10 | prompt effect handle / prompt UI handle: made for the LOCAL player only, so they differ per copy online |
 | +0x14 / +0x18 | timers: by the global step `089D5EAC` / by the frame timer `*(089D69E0)+0x18` |
@@ -168,7 +168,7 @@ Global state a chase also uses, so two controllers would share it:
 * **Break records**: the update waits while `FUN_08ADFDDC` reports a break on either fighter's SIDE.
 * **Camera foe word** `camera manager + 0x8B4` (last start wins). The chase shot itself lives in each fighter's own lock block.
 
-Per fighter, so safe with two chases: actor `+0x5B1` bit 0x80, `+900`, `+0x538`, clock factor `+0x1250`, lock block mode and `+281`.
+Per fighter, so safe with two chases: actor `+0x5B1` bit 0x80 (not only a chase: `FUN_08A3EB70`, the EX Burst start, ends the chase and then sets the same bit on the burst's two fighters), `+900`, `+0x538`, clock factor `+0x1250`, lock block mode and `+281`.
 
 ### Pad / stick (EBOOT) [L: input.cpp]
 | Address | Fact |

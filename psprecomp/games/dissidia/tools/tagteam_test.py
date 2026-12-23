@@ -955,8 +955,11 @@ def check_entrcam_ease(a, out):
 
 CHASE_FULL = 5   # the attack and dodge prompt: as far as one chase gets on 290da947 before it ends (states 7, 8)
 CHASE2_OLD = 'PSPRECOMP_TAGTEAM_CHASE2_OLD=1'
-CHASE2_ENV = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_FORCECHASE=slot1', 'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=slot0', 'PSPRECOMP_TAGTEAM_FORCECHASE_NOGATE=1',
+CHASE2_ENV = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_TEST_HEAL=1', 'PSPRECOMP_TAGTEAM_FORCECHASE=slot1', 'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=slot0', 'PSPRECOMP_TAGTEAM_FORCECHASE_NOGATE=1',
               'PSPRECOMP_TAGTEAM_FORCECHASE_AT=16,22,28,34', 'PSPRECOMP_TAGTEAM_FORCECHAIN=16.2,22.2,28.2,34.2']
+
+
+CHASE3_ENV = ['PSPRECOMP_TAGTEAM_FORCECHASE_AT=24,30,36', 'PSPRECOMP_TAGTEAM_FORCECHAIN=24.2,24.4,30.2,30.4,36.2,36.4']   # three pairs (3v3; its entrance scenes end near 19 s)
 
 
 def chase2_runs(lines):
@@ -969,8 +972,12 @@ def chase2_runs(lines):
             c = cur.get(k)
             if c and c['t1'] is None and set(c['pair']) == set(pair):
                 continue
+            if c and c['t1'] is None: c['t1'] = float(m[2])   # (ended and the controller taken again within one frame: no state line in between)
             cur[k] = {'k': k, 't0': float(m[2]), 't1': None, 'top': 0, 'pair': pair}
             out.append(cur[k])
+        m = re.search(r'\[CHASE2\] pull k=(\d) t=([\d.]+)s', l)
+        if m and int(m[1]) in cur and cur[int(m[1])]['t1'] is None:
+            cur[int(m[1])]['t1'] = float(m[2])
         m = re.search(r'\[CHASE2\] state k=(\d) t=([\d.]+)s (\d+) -> (\d+)', l)
         if m and int(m[1]) in cur:
             c = cur[int(m[1])]
@@ -995,9 +1002,9 @@ def moves_after(lines, x, t):
     return sum(1 for l in lines if '[HOMING]' in l and x in l and float(re.search(r't=([\d.]+)s', l).group(1)) > t)
 
 
-def chase2_fights(a, out, v, mode='2v2', env=(), n=3, seconds=40, fps=(120, 30, 120), **kw):
+def chase2_fights(a, out, v, mode='2v2', env=(), n=3, seconds=40, fps=(120, 30, 120), each=(), **kw):
     """n CPU fights in parallel with forced chase pairs (CHASE2_ENV); checks what must hold in every one of them. Returns [(lines, runs, overlaps)]."""
-    logs = fast_wait([fast_run(a, os.path.join(out, 'run%d' % i), mode, CHASE2_ENV + list(env) + a.env_extra, seconds, fps=fps[i % len(fps)], penv={'BT_NO_FREEZE': '1'}, **kw) for i in range(n)])
+    logs = fast_wait([fast_run(a, os.path.join(out, 'run%d' % i), mode, CHASE2_ENV + list(env) + list(each[i] if each else ()) + a.env_extra, seconds, fps=fps[i % len(fps)], penv={'BT_NO_FREEZE': '1'}, **kw) for i in range(n)])
     res = []
     for i, log in enumerate(logs):
         lines = log_lines(log)
@@ -1027,6 +1034,288 @@ def check_chase_two(a, out):
         for x, y, o in ov[:1]:
             still.update({f: moves_after(lines, f, max(x['t1'] or 0, y['t1'] or 0)) for f in x['pair'] + y['pair']})
     v.check(still and all(still.values()), 'all four start moves after their first two chases (%s)' % still)
+    return v.ok, v.lines
+
+
+def chase2_events(what, frames, extra=None, env=(), seconds=50, **kw):
+    """A check: PSPRECOMP_TAGTEAM_CHASE2_EVENT=<what> to chase 0 and to chase 1, each `frames` after both run. extra(v, lines, event) adds the event's own assertions;
+    event = {t, k, own (pair), other (pair), end (when the event's chase ended), oend (the other's)}."""
+    def check(a, out):
+        v = Verdict()
+        each = [['PSPRECOMP_TAGTEAM_CHASE2_EVENT=%s:%d:%d' % (what, k, f)] for f in frames for k in (0, 1)]
+        res = chase2_fights(a, out, v, env=['PSPRECOMP_TAGTEAM_CHASECHK=1'] + list(env), n=len(each), each=each, seconds=seconds, **kw)
+        for i, (lines, runs, ov) in enumerate(res):
+            m = next((m for m in (re.search(r'\[CHASE2EV\] t=([\d.]+)s %s k=(\d): \S+ (\S+) -> \S+ (\S+), the other chase \S+ (\S+) -> \S+ (\S+)' % what, l) for l in lines) if m), None)
+            if not v.check(m, 'fight %d: the event happened (%s)' % (i, each[i][0].split('=')[1])):
+                continue
+            ev = {'t': float(m[1]), 'k': int(m[2]), 'own': (m[3], m[4]), 'other': (m[5], m[6]), 'fight': i, 'runs': runs}
+            at = {c['k']: c for c in runs if c['t0'] <= ev['t'] and (c['t1'] is None or c['t1'] >= ev['t'])}
+            ev['end'], ev['oend'] = [(at.get(k) or {}).get('t1') for k in (ev['k'], 1 - ev['k'])]
+            v.note('fight %d: %s at %.2f s on chase %d: it ends at %s, the other at %s' % (i, what, ev['t'], ev['k'], ev['end'], ev['oend']))
+            v.check(all(e is not None and e - ev['t'] <= 10 for e in (ev['end'], ev['oend'])), 'fight %d: both chases are over within 10 s' % i)
+            down = {x for l in lines for x in re.findall(r'\[(?:TAGKO|KO)[^\]]*\].*?([0-9A-F]{8})', l)} | ({ev['own'][1]} if what == 'ko' else set())
+            mv = {f: moves_after(lines, f, max(ev['end'] or 0, ev['oend'] or 0)) for f in ev['own'] + ev['other'] if f not in down}
+            v.check(mv and all(mv.values()), 'fight %d: everyone still standing starts moves afterwards (%s)' % (i, mv))
+            if extra: extra(v, lines, ev)
+        return v.ok, v.lines
+    check.__doc__ = "(issue #227) Two chases at once, then %s in one of them (chase 0 and chase 1 in turn)." % what
+    return check
+
+
+def ev_only_own(v, lines, ev, within=0.3):   # the event's chase ends, the other one goes on
+    v.check(ev['end'] is not None and ev['end'] - ev['t'] < within, "fight %d: the event's chase ends within %.1f s" % (ev['fight'], within))
+    v.check(ev['oend'] is not None and ev['oend'] - ev['t'] > 0.3, 'fight %d: the other chase goes on' % ev['fight'])
+
+
+def ev_ko(v, lines, ev):   # (a KO does not cut a chase short in retail: its own hit, or the end of its wait, ends it)
+    ev_only_own(v, lines, ev, 4)
+
+
+def ev_both_end(v, lines, ev):
+    v.check(all(e is not None and e - ev['t'] < 0.3 for e in (ev['end'], ev['oend'])), 'fight %d: both chases end (retail ends a chase at an EX Burst)' % ev['fight'])
+
+
+def ev_both_go_on(v, lines, ev):
+    v.check(all(e is not None and e - ev['t'] > 0.3 for e in (ev['end'], ev['oend'])), 'fight %d: neither chase is cut short' % ev['fight'])
+
+
+def ev_pull(v, lines, ev):
+    new = [c for c in ev['runs'] if ev['t'] - 0.02 <= c['t0'] <= ev['t'] + 0.1 and ev['own'][0] in c['pair']]
+    v.check(new and set(new[0]['pair']) & set(ev['other']), 'fight %d: the puller starts a chase with a fighter of the other one (%s)' % (ev['fight'], new[:1]))
+    v.check(sum(1 for l in lines if '[CHASE2] pull' in l) >= 2, 'fight %d: both old chases ended first' % ev['fight'])
+    left = moves_after(lines, ev['own'][1], ev['t'])
+    first = min([float(re.search(r't=([\d.]+)s', l)[1]) for l in lines if '[HOMING]' in l and ev['own'][1] in l and float(re.search(r't=([\d.]+)s', l)[1]) > ev['t']], default=1e9)
+    v.check(left and first - ev['t'] < 4, 'fight %d: the partner left behind moves soon (%.1f s)' % (ev['fight'], first - ev['t']))
+
+
+def check_chase_two_third(mode, extra_env=(), third=True):
+    def check(a, out):
+        v = Verdict()
+        logs = fast_wait([fast_run(a, os.path.join(out, 'run%d' % i), mode, [e for e in CHASE2_ENV if 'FORCECHAIN' not in e] + ['PSPRECOMP_TAGTEAM_FORCECHAIN=16.2,16.4,22.2,22.4,28.2,28.4'] + list(extra_env) + a.env_extra, 45, fps=f, penv={'BT_NO_FREEZE': '1'}) for i, f in enumerate((120, 30))])
+        for i, log in enumerate(logs):
+            lines = log_lines(log); runs = chase2_runs(lines); ov = chase2_overlaps(runs)
+            v.note('fight %d: %d chases, %d overlaps' % (i, len(runs), len(ov)))
+            v.check(any(o >= 0.5 for _, _, o in ov), 'fight %d: two chases run at once' % i)
+            tri = max([min(x['t1'] or 1e9, y['t1'] or 1e9, z['t1'] or 1e9) - max(x['t0'], y['t0'], z['t0']) for x in runs for y in runs for z in runs if (x['k'], y['k'], z['k']) == (0, 1, 2)] or [0])
+            if third: v.check(tri >= 0.3, 'fight %d: all six fighters are in a chase, three at once (%.2f s)' % (i, tri))
+            v.check(not [l for l in lines if '[CHASESTEAL]' in l], 'fight %d: no chase start is refused' % i)
+            v.check(not [l for l in lines if 'RECOVERY' in l or 'running too long' in l], 'fight %d: nobody left behind in a chase' % i)
+        return v.ok, v.lines
+    check.__doc__ = "(issue #227) Two chases at once in %s%s." % (mode, ': all six fighters in three at once, no start refused' if third else '')
+    return check
+
+
+check_chase_two_ko = chase2_events('ko', (20,), ev_ko)
+check_chase_two_hit = chase2_events('hit', (20,), ev_only_own)
+check_chase_two_exburst = chase2_events('exburst', (20,), ev_both_end, seconds=75)
+check_chase_two_assist = chase2_events('assist', (20,), ev_both_go_on)
+check_chase_two_break = chase2_events('break', (10,))
+check_chase_two_pull = chase2_events('pull', (20,), ev_pull)
+check_chase_two_tagin = chase2_events('ko', (20,), ev_ko, env=['PSPRECOMP_TAGTEAM_TEST_TAGIN=5', 'PSPRECOMP_TAGTEAM_TEST_TAGIN_CPU=1'])
+
+
+def mp_chase(mode='team2', env=(), env_a=(), env_b=(), want=None, secs=45):
+    """A two-copy check with two forced chases (CHASE2_ENV on both copies; A 30 fps, B 120 fps, different saves). want(v, logs) adds assertions; without it no frame may differ."""
+    def check(a, out):
+        v = Verdict()
+        lock = mp_slot()
+        if not lock:
+            v.check(False, 'no free port slot')
+            return v.ok, v.lines
+        here = os.path.dirname(os.path.abspath(__file__))
+        cmd = [sys.executable, os.path.join(here, 'mp_diverge.py'), '--work', os.path.abspath(a.work), '--mode', mode, '--net', 'lan', '--slow', 'none', '--kolist', 'none', '--lpress', 'none', '--secs', str(secs), '--min-frames', '300']
+        if env_b: cmd += ['--env-b', ' '.join(env_b)]
+        cmd += ['--slot', str(lock[0]), '--out', out, '--env', ' '.join(CHASE2_ENV + list(env) + list(a.env_extra))]
+        if env_a: cmd += ['--env-a', ' '.join(env_a)]
+        r = subprocess.run(cmd, capture_output=True, text=True, env=dict(os.environ, MPD_ALLOW_RESYNC='1') if want else None)
+        lock[1].close()
+        logs = {c: log_lines(os.path.join(out, 'run_%s.log' % c)) for c in 'AB'}
+        for c in 'AB':
+            ns = [re.match(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in logs[c]]
+            ns = [(int(m[1]), int(m[2])) for m in ns if m]
+            v.check(ns and ns[-1][0] >= 300, 'copy %s compared frames (%s)' % (c, ns[-1:]))
+            if not want:
+                v.check(ns and ns[-1][1] == 0, 'copy %s: no frame differs' % c)
+            runs = chase2_runs(logs[c]); ov = chase2_overlaps(runs)
+            v.note('copy %s: %d chases; %s' % (c, len(runs), ', '.join('%.1f s: %.2f s at once, states %d / %d' % (max(x['t0'], y['t0']), o, x['top'], y['top']) for x, y, o in ov)))
+            v.check(sum(o >= 0.3 for _, _, o in ov) >= 2 and any(max(x['top'], y['top']) >= CHASE_FULL for x, y, _ in ov), 'copy %s: chases run side by side, and one of them in full' % c)
+            bad = [l.strip()[:160] for l in logs[c] if 'RECOVERY' in l or 'running too long' in l]
+            v.check(not bad, 'copy %s: nobody left behind in a chase (%s)' % (c, bad[:1]))
+        blk = [next((re.search(r'(0x[0-9A-F]+)-\S+ .*TAGTEAM_CHASE2', l)[1] for l in logs[c] if re.search(r'0x[0-9A-F]+-\S+ .*TAGTEAM_CHASE2', l)), None) for c in 'AB']
+        v.check(blk[0] and blk[0] == blk[1], 'the second controller has the same address on both copies (%s)' % blk)
+        if want: want(v, logs)
+        return v.ok, v.lines
+    check.__doc__ = "(issue #227) Two chases at once online: %s %s." % (mode, ' '.join(list(env) + ['A:' + e for e in env_a] + ['B:' + e for e in env_b]))
+    return check
+
+
+def want_chase_sig(v, logs):
+    v.check(any('CHASE2EV' in l and 'perturb' in l for l in logs['A']), 'copy A changed a word of its second controller')
+    hit = [l.strip()[:200] for c in 'AB' for l in logs[c] if 'chase' in l and ('differ' in l or 'mismatch' in l)]
+    v.check(hit, 'the desync check names the field "chase" (%s)' % hit[:1])
+
+
+def want_chase_repair(v, logs):
+    """One word of the second controller differs once: one repair, then the copies agree again (the last 'so far' lines add no mismatch)."""
+    v.check(any('CHASE2EV' in l and 'perturb' in l for l in logs['B']), 'copy B changed a word of its second controller')
+    done = [l.strip()[:160] for c in 'AB' for l in logs[c] if re.search(r'resync from the state after frame \d+: done', l)]
+    v.check(done, 'the copies were repaired (%d; %s)' % (len(done), done[:1]))
+    for c in 'AB':
+        ns = [(int(m[1]), int(m[2])) for m in (re.match(r'\[NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in logs[c]) if m]
+        v.check(len(ns) >= 3 and ns[-1][1] == ns[-2][1] and ns[-1][0] > ns[-2][0], 'copy %s: no new mismatch at the end (%s)' % (c, ns[-3:]))
+
+
+def check_1v1_chase_same(a, out):
+    """(issue #227) 1v1 online stays as it was: rollback_suite.py's det_force7_30 (random pads, real chases, a forced rollback every 7 frames), copy B with PSPRECOMP_TAGTEAM_CHASE2_OLD=1, copy A without.
+    The suite run passes (no frame differs) and chases ran."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(['PSPRECOMP_SPECTATE_CHASE_COMPARE=1'] + a.env_extra), RBQA_ENV_B=CHASE2_OLD)
+    r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'det_force7_30', '--repeats', '1', '--jobs', '1', '--out', out], capture_output=True, text=True, env=env)
+    lock[1].close()
+    txt = r.stdout + r.stderr
+    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+det_force7_30 r0.*', txt)
+    v.check(m and m[1] == 'PASS', 'the suite run passes (%s)' % (m[0][:200] if m else 'no result: ' + txt[-200:].replace('\n', ' | ')))
+    for c in 'AB':
+        n = sum('the game starts a chase' in l for l in log_lines(os.path.join(out, 'det_force7_30_r0', 'run_%s.log' % c)))
+        v.check(n >= 1, 'copy %s: real chases ran (%d)' % (c, n))
+    return v.ok, v.lines
+
+
+def check_mp_chase_two_prompt(a, out):
+    """(issue #227) Three people in a Free-for-all, copy C's person drives an extra (mp_extra_driver's set-up), two forced chases: every copy shows the prompts of its own person's chase and no other's,
+    C's included, and no frame differs."""
+    v = Verdict()
+    lock = mp_slot()
+    if not lock:
+        v.check(False, 'no free port slot')
+        return v.ok, v.lines
+    env = ' '.join(['PSPRECOMP_CLOUD=0'] + CHASE2_ENV + list(a.env_extra))
+    try:
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
+                        '--secs', '45', '--slot', str(lock[0]), '--out', out, '--env', env], capture_output=True, text=True, timeout=900)
+    except subprocess.TimeoutExpired:
+        v.note('mp_menus timed out')
+    lock[1].close()
+    for c in 'ABC':
+        lines = log_lines(os.path.join(out, 'run_%s.log' % c))
+        ns = [int(m[1]) for m in (re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l) for l in lines) if m]
+        v.check(ns and ns[-1] == 0, 'copy %s: no frame differs (%s)' % (c, ns[-1:]))
+        v.check(any(o >= 0.3 for _, _, o in chase2_overlaps(chase2_runs(lines))), 'copy %s: two chases ran at once' % c)
+        on = [(int(m[1]), m[2], int(m[3])) for m in (re.search(r'\[CHASE2\] prompt k=(\d) t=\S+ on, viewer (\S+) \S+ in chase (-?\d)', l) for l in lines) if m]
+        v.check(on, 'copy %s: its person saw a prompt (%d, as %s)' % (c, len(on), sorted({r for _, r, _ in on})))
+        v.check(all(k == mine for k, _, mine in on), 'copy %s: only its own chase shows one (%s)' % (c, [x for x in on if x[0] != x[2]][:2]))
+        if c == 'C':
+            v.check(all(r.startswith('extra') for _, r, _ in on), 'copy C\'s person is on an extra')
+    return v.ok, v.lines
+
+
+TTRB = ['PSPRECOMP_ROLLBACK=1', 'PSPRECOMP_TTROLLBACK=1', 'PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1']
+check_mp_chase_two_lan = mp_chase()
+check_mp_chase_two_ffa = mp_chase('ffa')
+check_mp_chase_two_sig = mp_chase(env_a=['PSPRECOMP_TAGTEAM_CHASE2_EVENT=perturb:1:20'], want=want_chase_sig)
+check_mp_rb_chase_two = mp_chase(env=TTRB + ['PSPRECOMP_ROLLBACK_FORCE=5'])
+check_mp_rb_chase_two_repair = mp_chase(env=TTRB, env_b=['PSPRECOMP_TAGTEAM_CHASE2_EVENT=perturb:1:20'], want=want_chase_repair)
+check_mp_rb_chase_two_ffa = mp_chase('ffa', env=TTRB + ['PSPRECOMP_ROLLBACK_FORCE=5'])
+
+
+def check_chase_two_slow(a, out, mode='2v2', env=()):
+    """(issue #227) Slow motion with two chases at once (sp_chase_two's fights, at 30, 120 and 1000 fps; [CHSTEP] rows): every chaser's step is the one its own chase's
+    retail code asked for ([CHASE2] rate; rows within 0.12 s of a change are left out), nobody outside a chase is slowed, one chase's end does not lift the other's slow motion, the effects' own step (2.0)
+    stays until the last chase ends, and there is never more than one prompt. PSPRECOMP_TAGTEAM_CHASE2_OLD=1 (--env) fails it."""
+    v = Verdict()
+    fps = (30, 120, 1000)
+    res = chase2_fights(a, out, v, mode, env=['PSPRECOMP_TAGTEAM_CHASESTEPLOG=1'] + list(env), fps=fps)
+    rx = re.compile(r'\[CHSTEP\] t=([\d.]+)s (\w+) (\S+) chase \S+\s+step ([\d.]+) \(game ([\d.]+)\) clk ([\d.]+) ch1 ([\d.]+) state (\d+) .* k=(-?\d) G ([\d.]+) other ([\d.]+) fx (-?[\d.]+) prompts (\d)')
+    tot = {'in': 0, 'two': 0, 'out': 0, 'kept': 0}
+    wrong, slowed, fxoff, prompts = [], [], [], 0
+    for (lines, runs, ov), f in zip(res, fps):
+        change, rate = {}, {0: 2.0, 1: 2.0, 2: 2.0}
+        for l in lines:
+            m = re.search(r'\[CHASE2\] (?:state|start) k=(\d) t=([\d.]+)s', l)
+            if m:
+                change[int(m[1])] = float(m[2])
+            m = re.search(r'\[CHASE2\] rate k=(\d) t=([\d.]+)s \S+ -> ([\d.]+)', l)
+            if m:
+                change[int(m[1])], rate[int(m[1])] = float(m[2]), float(m[3])
+            m = rx.search(l)
+            if not m:
+                continue
+            t, step, clk, ch1, k, other, fx = float(m[1]), float(m[4]), float(m[6]), float(m[7]), int(m[9]), float(m[11]), float(m[12])
+            prompts = max(prompts, int(m[13]))
+            both = any(max(x['t0'], y['t0']) < t < min(x['t1'] or 1e9, y['t1'] or 1e9) for x, y, _ in ov)
+            if fx != 2.0 and both:
+                fxoff.append(l.strip()[:120])
+            if any(abs(t - c) < 0.12 for c in change.values()) or clk == 0 or other < 1.99 or (ch1 > 1.99 and float(m[10]) < 1.99):   # (a hit pause: everybody's step)
+                continue
+            # what the step should be over the global step the row was made from (the global step carries the slower chase's rate)
+            want = (rate[k] if k >= 0 else 2.0) / min(rate.values())
+            G = float(m[10])
+            ok_ = G > 0 and abs(step / (G * clk) / want - 1) < 0.02 and abs(G / min(rate.values()) - 1) < 0.02
+            tot['in' if k >= 0 else 'out'] += 1
+            tot['two'] += both and k >= 0
+            tot['kept'] += k >= 0 and ch1 < 1.0 and any(c['t1'] and c['k'] != k and c['t1'] < t < c['t1'] + 1 for c in runs)
+            if not ok_:
+                (wrong if k >= 0 else slowed).append('%d fps: %s' % (f, l.strip()[:200]))
+    v.note('rows %s' % tot)
+    v.check(tot['two'] >= 100 and tot['out'] >= 20, 'enough rows while two chases ran')
+    v.check(len(wrong) <= tot['in'] * 0.002, "each chaser's step is its own chase's (%d of %d wrong; %s)" % (len(wrong), tot['in'], wrong[:2]))
+    v.check(len(slowed) <= tot['out'] * 0.002, 'nobody outside is slowed (%d of %d; %s)' % (len(slowed), tot['out'], slowed[:2]))
+    v.check(tot['kept'] > 0, 'the first end does not lift the second slow motion (%d slow rows within 1 s of the other end)' % tot['kept'])
+    v.check(not fxoff, 'the effects keep their own step while a chase runs (%d rows; %s)' % (len(fxoff), fxoff[:1]))
+    v.check(prompts <= 1, 'never two prompts at once (%d)' % prompts)
+    return v.ok, v.lines
+
+
+def check_chase_two_everyone(a, out):
+    """(issue #227) "Chase slow: Everyone (retail)" (CHASESLOW=1) with two chases at once: every fighter, in a chase or not, steps at the slower of the two chases' speeds."""
+    v = Verdict()
+    res = chase2_fights(a, out, v, env=['PSPRECOMP_TAGTEAM_CHASESTEPLOG=1', 'PSPRECOMP_TAGTEAM_CHASESLOW=1'], n=2)
+    n, slow, wrong = 0, 0, []
+    for lines, runs, ov in res:
+        change = {0: -9, 1: -9}
+        for l in lines:
+            m = re.search(r'\[CHASE2\] (?:state|start|rate) k=(\d) t=([\d.]+)s', l)
+            if m: change[int(m[1])] = float(m[2])
+            m = re.search(r'\[CHSTEP\] t=([\d.]+)s (\w+) (\S+) chase \S+\s+step ([\d.]+) \(game [\d.]+\) clk ([\d.]+) .* G ([\d.]+) ', l)
+            if not m: continue
+            t, step, clk, G = float(m[1]), float(m[4]), float(m[5]), float(m[6])
+            if clk == 0 or G == 0 or any(abs(t - c) < 0.12 for c in change.values()) or not any(max(x['t0'], y['t0']) < t < min(x['t1'] or 1e9, y['t1'] or 1e9) for x, y, _ in ov): continue
+            n += 1; slow += G < 1
+            if abs(step / (G * clk) - 1) > 0.02: wrong.append(l.strip()[:200])
+    v.check(n >= 100 and slow >= 20, 'enough rows while two chases ran (%d, %d of them in slow motion)' % (n, slow))
+    v.check(len(wrong) <= n * 0.002, 'every fighter steps at the battle\'s one speed (%d of %d wrong; %s)' % (len(wrong), n, wrong[:2]))
+    return v.ok, v.lines
+
+
+def check_chase_two_cam(a, out):
+    """(issue #227) The camera with two chases at once: the human in the first chase, in the second one, and (3v3) outside both ([CHASE2CAM] rows). The view is always the human's own fighter's camera
+    controller; in a chase it is in that chase's shot (+281 on) and the camera's foe word never names a fighter of the other chase; outside both it stays the normal camera."""
+    v = Verdict()
+    base = [e for e in CHASE2_ENV if 'FORCECHASE=' not in e and 'FORCECHASE_FOE=' not in e]
+    ex = ['PSPRECOMP_TAGTEAM_FORCECHASE=enemy2', 'PSPRECOMP_TAGTEAM_FORCECHASE_FOE=own2']
+    late = [e.replace('AT=16,22,28,34', 'AT=24,30,36').replace('FORCECHAIN=16.2,22.2,28.2,34.2', 'FORCECHAIN=24.2,30.2,36.2') for e in base]   # (3v3: the entrance scenes last until ~19 s)
+    cases = [('first', '2v2', CHASE2_ENV), ('second', '2v2', base + ex), ('outside', '3v3', late + ex + ['PSPRECOMP_TAGTEAM_FORCECHAIN_NOHUMAN=1'])]
+    logs = fast_wait([fast_run(a, os.path.join(out, c), m, env + a.env_extra, 40, fps=30, penv={'BT_NO_FREEZE': '1'}) for c, m, env in cases])
+    rx = re.compile(r'\[CHASE2CAM\] t=([\d.]+)s viewer (\w+) (\w+) k=(-?\d) partner (\w+) shown (\w+) foe (\w+) mode (\d+) flag (\d+) running (\d)')
+    for (c, m, env), log in zip(cases, logs):
+        lines = log_lines(log)
+        ov = chase2_overlaps(chase2_runs(lines))
+        rows = [r for r in map(rx.search, lines) if r and int(r[10]) == 3]
+        want = {'first': '0', 'second': '1', 'outside': '-1'}[c]
+        mine = [r for r in rows if r[4] == want]
+        v.note('%s: %d overlaps, %d rows with both running, %d with the human there, modes %s' % (c, len(ov), len(rows), len(mine), sorted(set(r[8] for r in mine))))
+        if not v.check(mine, 'the human is %s while two chases run' % {'first': 'in the first chase', 'second': 'in the second chase', 'outside': 'outside both'}[c]):
+            continue
+        v.check(all(r[6] == r[3] for r in rows), "%s: the view is always the human's own camera" % c)
+        if want != '-1':
+            v.check(any(r[9] == '1' for r in mine), '%s: it is in the chase shot' % c)
+            v.check(all(r[7] in ('00000000', r[5]) for r in mine), "%s: the camera's foe is never a fighter of the other chase (%s)" % (c, [r[0][:150] for r in mine if r[7] not in ('00000000', r[5])][:1]))
+        else:
+            v.check(all(r[9] == '0' for r in mine), '%s: the normal camera (%s)' % (c, [r[0][:150] for r in mine if r[9] != '0'][:1]))
     return v.ok, v.lines
 
 
@@ -8212,7 +8501,7 @@ def run_check(a, name, out):
         return r.returncode == 0, lines
     if name == 'sp_3v3_extras':
         return check_3v3_extras(a, out)
-    ext = {'mp_no_partyselect': check_mp_no_partyselect, 'mp_own_confirm': check_mp_own_confirm, 'sp_rt_memo': check_sp_rt_memo, 'mp_ffa_leftnew': check_mp_ffa_leftnew, 'mp_ffa_tallyback': check_mp_ffa_tallyback, 'sp_sas_keyon': check_sp_sas_keyon, **{'sp_shared_' + c: (lambda a, out, c=c: check_sp_shared(a, out, c)) for c in SPS_CASES}, 'mp_ffa_rematch_lone': check_mp_ffa_rematch_lone, 'sp_eyestuck_detect': check_sp_eyestuck_detect, 'mp_room_title': check_mp_room_title, 'mp_ffa_cpu_pick': check_mp_ffa_cpu_pick, 'mp_leave_dialog': check_mp_leave_dialog, 'sp_field_fps': check_sp_field_fps, 'sp_overhead_choice': check_sp_overhead_choice, 'sp_emendatus': check_sp_emendatus, 'mp_emendatus_1v1': check_mp_emendatus_1v1, 'mp_emendatus_2v2': check_mp_emendatus_2v2, 'mp_emendatus_ffa_rb': check_mp_emendatus_ffa_rb, 'mp_rb_badpage': check_mp_rb_badpage, 'mp_rb_fxlist': check_mp_rb_fxlist, 'mp_rb_fxlist_task': check_mp_rb_fxlist_task, 'sp_cam_jump': check_sp_cam_jump, 'sp_spawn_scan': check_sp_spawn_scan, 'sp_capture_wake': check_sp_capture_wake, 'sp_ffa_finwinner': check_ffa_finwinner, 'sp_ffa_lockpark': check_ffa_lockpark, 'sp_lock_tap2': check_lock_tap2, 'mp_rb_xas_nofile': check_mp_rb_xas_nofile, 'mp_rb_cpu_assist': check_mp_rb_cpu_assist, 'sp_cpu_assist': check_sp_cpu_assist, 'sp_tex_blocks': check_sp_tex_blocks, 'sp_readahead': check_sp_readahead, 'mp_rb_lock_tap2': check_mp_rb_lock_tap2, 'sp_parked_draw': check_parked_draw, 'sp_extra_orbs': check_extra_orbs, 'mp_rb_ffaout_predicts': check_mp_rb_ffaout_predicts, 'mp_extra_late_camslot': check_mp_extra_late_camslot, 'mp_rb_layout_split': check_mp_rb_layout_split, 'win_pread': check_win_pread, 'sp_ffa_vshold': check_ffa_vshold, 'mp_oppinfo_rules': check_mp_oppinfo_rules, 'sp_excore_ring': check_sp_excore_ring, 'sp_excore_light': check_sp_excore_light, 'sp_job_bonus': check_sp_job_bonus, 'sp_job_slot': check_sp_job_slot, 'mp_jobs_online': check_mp_jobs_online, 'mp_cpu_jobs12': check_mp_cpu_jobs12, 'mp_cpu_pool': check_mp_cpu_pool, 'mp_cpu_jobs_mixed': check_mp_cpu_jobs_mixed, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_short_intro': check_mp_short_intro, 'mp_banter_host': check_mp_banter_host, 'mp_room_host_leave': check_mp_room_host_leave, 'mp_link_lost_dialog': check_mp_link_lost_dialog, 'mp_hud_sprites': check_mp_hud_sprites, 'mp_extra_analog': check_mp_extra_analog, 'mp_rb_analog_wobble': check_mp_rb_analog_wobble, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'build_gen_fp': check_build_gen_fp, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa3_cards': check_mp_ffa3_cards, 'mp_ffa3_samechar': check_mp_ffa3_samechar, 'mp_net_sidefill': check_mp_net_sidefill, 'mp_extra_hud': check_mp_extra_hud, 'mp_rb_gewalk': check_mp_rb_gewalk, 'mp_ffa_tagin_level': check_mp_ffa_tagin_level, 'mp_ffa_tagin_level_ko': lambda a, o: check_mp_ffa_tagin_level(a, o, ko=True), 'mp_extra_level': check_mp_extra_level, 'mp_ffa_five': check_mp_ffa_five, 'mp_ffa_tagin_mateside': check_mp_ffa_tagin_mateside, 'mp_ffa_ownitem': check_mp_ffa_ownitem, 'mp_save_loadout': check_mp_save_loadout, 'sp_own_gear': check_sp_own_gear, 'mp_rb_loadui': check_mp_rb_loadui, 'mp_pack3_corec': check_mp_pack3_corec, 'mp_newroom_fresh_host': check_mp_newroom_fresh_host, 'mp_ffa_mirror': check_mp_ffa_mirror, 'mp_ffa_tagmenu': check_mp_ffa_tagmenu, 'mp_ffa_bench_return': check_mp_ffa_bench_return, 'mp_rb_tagin_guessed': check_mp_rb_tagin_guessed, 'mp_rb_rebuild_guessed': check_mp_rb_rebuild_guessed, 'mp_rb_bshot_rec': check_mp_rb_bshot_rec, 'mp_rb_brkdrop_view': check_mp_rb_brkdrop_view, 'mp_rb_fxcull': check_mp_rb_fxcull, 'mp_rb_force_strict': check_mp_rb_force_strict, 'mp_soak_ffa3': check_mp_soak_ffa3, 'mp_soak_teams10': check_mp_soak_teams10, 'mp_fxpool_fifo': check_mp_fxpool_fifo, 'mp_heaphdr': check_mp_heaphdr, 'mp_tagin_camera': check_mp_tagin_camera, 'mp_rb_start_stall': check_mp_rb_start_stall, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_own_start': check_mp_own_start, 'mp_own_records': check_mp_own_records, 'mp_ffa_own_session': check_mp_ffa_own_session, 'mp_ffa_own_pick': check_mp_ffa_own_pick, 'mp_ffa_pick_race': check_mp_ffa_pick_race, 'mp_extra_driver': check_mp_extra_driver, 'mp_six_fighters': check_mp_six_fighters, 'mp_extra_ko': check_mp_extra_ko, 'mp_rotate_callin': check_mp_rotate_callin, 'mp_extra_assist': check_mp_extra_assist, 'mp_extra_summon': check_mp_extra_summon, 'mp_extra_exburst': check_mp_extra_exburst, 'mp_teams_lockcycle': check_mp_teams_lockcycle, 'mp_teams_rstick_hit': check_mp_teams_rstick_hit, 'sp_paradigm_label': check_sp_paradigm_label, 'mp_extra_ko_rb': check_mp_extra_ko_rb, 'mp_ffa6_teams': check_mp_ffa6_teams, 'mp_teams_mode': check_mp_teams_mode, 'mp_teams_result': check_mp_teams_result, 'mp_rotate_teams': check_mp_rotate_teams, 'mp_rotate_humans': check_mp_rotate_humans, 'mp_tag_menu': check_mp_tag_menu, 'mp_tag_menu_players': check_mp_tag_menu_players, 'mp_tag_menu_all': check_mp_tag_menu_all, 'mp_tag_keeplock': check_mp_tag_keeplock, 'mp_tag_back': check_mp_tag_back, 'mp_team1v1': check_mp_team1v1, 'mp_team1v1_xrec': check_mp_team1v1_xrec, 'mp_team1v1_xrec_saves': check_mp_team1v1_xrec_saves, 'mp_team1v1_xrec_rp6': check_mp_team1v1_xrec_rp6, 'mp_team1v1_xrec_tagmenu': check_mp_team1v1_xrec_tagmenu, 'mp_team1v1_readylag': check_mp_team1v1_readylag, 'mp_team1v1_teamlock': check_mp_team1v1_teamlock, 'sp_team1v1': check_sp_team1v1, 'sp_modesel_last': check_sp_modesel_last, 'mp_tag_rules': check_mp_tag_rules, 'mp_tag_neutral': check_mp_tag_neutral, 'mp_tag_cpu_extra': check_mp_tag_cpu_extra, 'mp_teams12': check_mp_teams12, 'mp_cpu_lineup': check_mp_cpu_lineup, 'mp_team_preset': check_mp_team_preset, 'mp_room_overflow': check_mp_room_overflow, 'mp_ptp_reopen': check_mp_ptp_reopen, 'mp_room_12': check_mp_room_12, 'mp_fighters_pp': check_mp_fighters_pp, 'mp_party_panel': check_mp_party_panel, 'mp_proper_menu': check_mp_proper_menu, 'mp_room_16': check_mp_room_16, 'mp_xpick_race': check_mp_xpick_race, 'mp_teams_pick_race': check_mp_teams_pick_race, 'mp_order32': check_mp_order32, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_hud_hold': check_sp_hud_hold, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_chase_two': check_chase_two, 'sp_swap_tracks': check_swap_tracks, 'sp_ffa6_teams': check_ffa6_teams, 'sp_oob_stale': check_oob_stale, 'sp_floor_moved': check_floor_moved, 'sp_mgrheap_room': check_mgrheap_room, 'sp_fxtable_room': check_fxtable_room, 'sp_tex_reuse': check_tex_reuse, 'mp_snd_prelink': check_snd_prelink, 'sp_entrcam_ease': check_entrcam_ease, 'sp_pause_hitstop': check_pause_hitstop, 'sp_gfx_freed': check_gfx_freed, 'sp_tagin_xcopies': check_tagin_xcopies, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_exb_outsider_floor': check_sp_exb_outsider_floor, 'sp_regnum_dei': check_sp_regnum_dei, 'sp_exb_field_view': check_sp_exb_field_view, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_spread_hud': check_sp_spread_hud, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_age_resim': check_mp_rb_age_resim, 'mp_rb_tt_hostexact': check_mp_rb_tt_hostexact, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_adjlv_ownrow': check_mp_adjlv_ownrow, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_ffa_nav': check_mp_ffa_nav, 'mp_teams_nav': check_mp_teams_nav, 'mp_teams_nav_member': check_mp_teams_nav_member, 'mp_teams_mirror': check_mp_teams_mirror, 'mp_job_drawer': check_mp_job_drawer, 'mp_menu_cache': check_mp_menu_cache, 'mp_menu_late': check_mp_menu_late, 'mp_net_menu_fps': check_mp_net_menu_fps, 'mp_menu_gpu': check_mp_menu_gpu, 'mp_lobby_first': check_mp_lobby_first, 'mp_oppinfo_pages': check_mp_oppinfo_pages, 'mp_oppinfo_late': check_mp_oppinfo_late, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_out_lastwords': check_mp_rb_out_lastwords, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_firstwait': check_mp_rb_firstwait, 'mp_rb_summon_tt': check_mp_rb_summon_tt, 'mp_rb_scenewait': check_mp_rb_scenewait, 'mp_rb_loadstep': check_mp_rb_loadstep, 'mp_rb_loadstep90': check_mp_rb_loadstep90, 'getenv_hot': check_getenv_hot, 'mp_net_slowhost': check_mp_net_slowhost, 'mp_net_slowhost_ls': lambda a, o: check_mp_net_slowhost(a, o, rb=False), 'mp_direct_lanpref': check_mp_direct_lanpref, 'mp_rb_agree': check_mp_rb_agree, 'mp_rb_agree_slow': check_mp_rb_agree_slow, 'mp_rb_rebuild_slow': check_mp_rb_rebuild_slow, 'mp_rb_midfin': check_mp_rb_midfin, 'mp_rb_xas_hold': check_mp_rb_xas_hold, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'debug_threads': check_debug_threads, 'ge_stale': check_ge_stale}
+    ext = {'mp_no_partyselect': check_mp_no_partyselect, 'mp_own_confirm': check_mp_own_confirm, 'sp_rt_memo': check_sp_rt_memo, 'mp_ffa_leftnew': check_mp_ffa_leftnew, 'mp_ffa_tallyback': check_mp_ffa_tallyback, 'sp_sas_keyon': check_sp_sas_keyon, **{'sp_shared_' + c: (lambda a, out, c=c: check_sp_shared(a, out, c)) for c in SPS_CASES}, 'mp_ffa_rematch_lone': check_mp_ffa_rematch_lone, 'sp_eyestuck_detect': check_sp_eyestuck_detect, 'mp_room_title': check_mp_room_title, 'mp_ffa_cpu_pick': check_mp_ffa_cpu_pick, 'mp_leave_dialog': check_mp_leave_dialog, 'sp_field_fps': check_sp_field_fps, 'sp_overhead_choice': check_sp_overhead_choice, 'sp_emendatus': check_sp_emendatus, 'mp_emendatus_1v1': check_mp_emendatus_1v1, 'mp_emendatus_2v2': check_mp_emendatus_2v2, 'mp_emendatus_ffa_rb': check_mp_emendatus_ffa_rb, 'mp_rb_badpage': check_mp_rb_badpage, 'mp_rb_fxlist': check_mp_rb_fxlist, 'mp_rb_fxlist_task': check_mp_rb_fxlist_task, 'sp_cam_jump': check_sp_cam_jump, 'sp_spawn_scan': check_sp_spawn_scan, 'sp_capture_wake': check_sp_capture_wake, 'sp_ffa_finwinner': check_ffa_finwinner, 'sp_ffa_lockpark': check_ffa_lockpark, 'sp_lock_tap2': check_lock_tap2, 'mp_rb_xas_nofile': check_mp_rb_xas_nofile, 'mp_rb_cpu_assist': check_mp_rb_cpu_assist, 'sp_cpu_assist': check_sp_cpu_assist, 'sp_tex_blocks': check_sp_tex_blocks, 'sp_readahead': check_sp_readahead, 'mp_rb_lock_tap2': check_mp_rb_lock_tap2, 'sp_parked_draw': check_parked_draw, 'sp_extra_orbs': check_extra_orbs, 'mp_rb_ffaout_predicts': check_mp_rb_ffaout_predicts, 'mp_extra_late_camslot': check_mp_extra_late_camslot, 'mp_rb_layout_split': check_mp_rb_layout_split, 'win_pread': check_win_pread, 'sp_ffa_vshold': check_ffa_vshold, 'mp_oppinfo_rules': check_mp_oppinfo_rules, 'sp_excore_ring': check_sp_excore_ring, 'sp_excore_light': check_sp_excore_light, 'sp_job_bonus': check_sp_job_bonus, 'sp_job_slot': check_sp_job_slot, 'mp_jobs_online': check_mp_jobs_online, 'mp_cpu_jobs12': check_mp_cpu_jobs12, 'mp_cpu_pool': check_mp_cpu_pool, 'mp_cpu_jobs_mixed': check_mp_cpu_jobs_mixed, 'sp_trap_after_finish': check_trap_after_finish, 'sp_ffa_dupteam': check_ffa_dupteam, 'sp_group_regress': check_sp_group_regress, 'mp_team_lobby': check_mp_team_lobby, 'mp_view_settings': check_mp_view_settings, 'mp_analog_walk': check_mp_analog_walk, 'mp_short_intro': check_mp_short_intro, 'mp_banter_host': check_mp_banter_host, 'mp_room_host_leave': check_mp_room_host_leave, 'mp_link_lost_dialog': check_mp_link_lost_dialog, 'mp_hud_sprites': check_mp_hud_sprites, 'mp_extra_analog': check_mp_extra_analog, 'mp_rb_analog_wobble': check_mp_rb_analog_wobble, 'mp_ko_decided': check_mp_ko_decided, 'build_fresh': check_build_fresh, 'build_gen_fp': check_build_gen_fp, 'mp_ffa_cpu_damage': check_mp_ffa_cpu_damage, 'mp_ffa_group_picks': check_mp_ffa_group_picks, 'mp_ffa_concurrent_picks': check_mp_ffa_concurrent_picks, 'mp_ffa3_cards': check_mp_ffa3_cards, 'mp_ffa3_samechar': check_mp_ffa3_samechar, 'mp_net_sidefill': check_mp_net_sidefill, 'mp_extra_hud': check_mp_extra_hud, 'mp_rb_gewalk': check_mp_rb_gewalk, 'mp_ffa_tagin_level': check_mp_ffa_tagin_level, 'mp_ffa_tagin_level_ko': lambda a, o: check_mp_ffa_tagin_level(a, o, ko=True), 'mp_extra_level': check_mp_extra_level, 'mp_ffa_five': check_mp_ffa_five, 'mp_ffa_tagin_mateside': check_mp_ffa_tagin_mateside, 'mp_ffa_ownitem': check_mp_ffa_ownitem, 'mp_save_loadout': check_mp_save_loadout, 'sp_own_gear': check_sp_own_gear, 'mp_rb_loadui': check_mp_rb_loadui, 'mp_pack3_corec': check_mp_pack3_corec, 'mp_newroom_fresh_host': check_mp_newroom_fresh_host, 'mp_ffa_mirror': check_mp_ffa_mirror, 'mp_ffa_tagmenu': check_mp_ffa_tagmenu, 'mp_ffa_bench_return': check_mp_ffa_bench_return, 'mp_rb_tagin_guessed': check_mp_rb_tagin_guessed, 'mp_rb_rebuild_guessed': check_mp_rb_rebuild_guessed, 'mp_rb_bshot_rec': check_mp_rb_bshot_rec, 'mp_rb_brkdrop_view': check_mp_rb_brkdrop_view, 'mp_rb_fxcull': check_mp_rb_fxcull, 'mp_rb_force_strict': check_mp_rb_force_strict, 'mp_soak_ffa3': check_mp_soak_ffa3, 'mp_soak_teams10': check_mp_soak_teams10, 'mp_fxpool_fifo': check_mp_fxpool_fifo, 'mp_heaphdr': check_mp_heaphdr, 'mp_tagin_camera': check_mp_tagin_camera, 'mp_rb_start_stall': check_mp_rb_start_stall, 'mp_ffa_own_tagin': check_mp_ffa_own_tagin, 'mp_own_start': check_mp_own_start, 'mp_own_records': check_mp_own_records, 'mp_ffa_own_session': check_mp_ffa_own_session, 'mp_ffa_own_pick': check_mp_ffa_own_pick, 'mp_ffa_pick_race': check_mp_ffa_pick_race, 'mp_extra_driver': check_mp_extra_driver, 'mp_six_fighters': check_mp_six_fighters, 'mp_extra_ko': check_mp_extra_ko, 'mp_rotate_callin': check_mp_rotate_callin, 'mp_extra_assist': check_mp_extra_assist, 'mp_extra_summon': check_mp_extra_summon, 'mp_extra_exburst': check_mp_extra_exburst, 'mp_teams_lockcycle': check_mp_teams_lockcycle, 'mp_teams_rstick_hit': check_mp_teams_rstick_hit, 'sp_paradigm_label': check_sp_paradigm_label, 'mp_extra_ko_rb': check_mp_extra_ko_rb, 'mp_ffa6_teams': check_mp_ffa6_teams, 'mp_teams_mode': check_mp_teams_mode, 'mp_teams_result': check_mp_teams_result, 'mp_rotate_teams': check_mp_rotate_teams, 'mp_rotate_humans': check_mp_rotate_humans, 'mp_tag_menu': check_mp_tag_menu, 'mp_tag_menu_players': check_mp_tag_menu_players, 'mp_tag_menu_all': check_mp_tag_menu_all, 'mp_tag_keeplock': check_mp_tag_keeplock, 'mp_tag_back': check_mp_tag_back, 'mp_team1v1': check_mp_team1v1, 'mp_team1v1_xrec': check_mp_team1v1_xrec, 'mp_team1v1_xrec_saves': check_mp_team1v1_xrec_saves, 'mp_team1v1_xrec_rp6': check_mp_team1v1_xrec_rp6, 'mp_team1v1_xrec_tagmenu': check_mp_team1v1_xrec_tagmenu, 'mp_team1v1_readylag': check_mp_team1v1_readylag, 'mp_team1v1_teamlock': check_mp_team1v1_teamlock, 'sp_team1v1': check_sp_team1v1, 'sp_modesel_last': check_sp_modesel_last, 'mp_tag_rules': check_mp_tag_rules, 'mp_tag_neutral': check_mp_tag_neutral, 'mp_tag_cpu_extra': check_mp_tag_cpu_extra, 'mp_teams12': check_mp_teams12, 'mp_cpu_lineup': check_mp_cpu_lineup, 'mp_team_preset': check_mp_team_preset, 'mp_room_overflow': check_mp_room_overflow, 'mp_ptp_reopen': check_mp_ptp_reopen, 'mp_room_12': check_mp_room_12, 'mp_fighters_pp': check_mp_fighters_pp, 'mp_party_panel': check_mp_party_panel, 'mp_proper_menu': check_mp_proper_menu, 'mp_room_16': check_mp_room_16, 'mp_xpick_race': check_mp_xpick_race, 'mp_teams_pick_race': check_mp_teams_pick_race, 'mp_order32': check_mp_order32, 'sp_ffa_ko': check_ffa_ko, 'sp_ffa_ko_hud': check_ffa_ko_hud, 'sp_wide_hp_bar': check_wide_hp_bar, 'sp_ffa_tagin': check_ffa_tagin, 'sp_ffa_finpark': check_ffa_finpark, 'sp_lockhold_combo': check_lockhold_combo, 'sp_chase_noslow': check_chase_noslow, 'sp_hud_hold': check_sp_hud_hold, 'sp_chase_real': check_chase_real, 'sp_chase_steal': check_chase_steal, 'sp_chase_two': check_chase_two, 'sp_swap_tracks': check_swap_tracks, 'sp_chase_two_everyone': check_chase_two_everyone, 'sp_chase_two_slow': check_chase_two_slow, 'mp_chase_two_lan': check_mp_chase_two_lan, 'mp_chase_two_ffa': check_mp_chase_two_ffa, 'mp_chase_two_sig': check_mp_chase_two_sig, 'mp_chase_two_prompt': check_mp_chase_two_prompt, 'mp_1v1_chase_same': check_1v1_chase_same, 'mp_rb_chase_two': check_mp_rb_chase_two, 'mp_rb_chase_two_repair': check_mp_rb_chase_two_repair, 'mp_rb_chase_two_ffa': check_mp_rb_chase_two_ffa, 'sp_chase_three_slow': lambda a, o: check_chase_two_slow(a, o, '3v3', CHASE3_ENV), 'sp_chase_two_ko': check_chase_two_ko, 'sp_chase_two_hit': check_chase_two_hit, 'sp_chase_two_exburst': check_chase_two_exburst, 'sp_chase_two_assist': check_chase_two_assist, 'sp_chase_two_break': check_chase_two_break, 'sp_chase_two_pull': check_chase_two_pull, 'sp_chase_two_tagin': check_chase_two_tagin, 'sp_chase_two_3v3': check_chase_two_third('3v3'), 'sp_chase_two_ffa': check_chase_two_third('ffa4', third=False), 'sp_chase_two_ffa6': check_chase_two_third('3v3', ['PSPRECOMP_TAGTEAM_FFA=6']), 'sp_chase_two_cam': check_chase_two_cam, 'sp_ffa6_teams': check_ffa6_teams, 'sp_oob_stale': check_oob_stale, 'sp_floor_moved': check_floor_moved, 'sp_mgrheap_room': check_mgrheap_room, 'sp_fxtable_room': check_fxtable_room, 'sp_tex_reuse': check_tex_reuse, 'mp_snd_prelink': check_snd_prelink, 'sp_entrcam_ease': check_entrcam_ease, 'sp_pause_hitstop': check_pause_hitstop, 'sp_gfx_freed': check_gfx_freed, 'sp_tagin_xcopies': check_tagin_xcopies, 'sp_dlg_swallow': check_dlg_swallow, 'sp_clkwatch': check_clkwatch, 'sp_dlc_look': check_dlc_look, 'sp_ffa_mirror_tagin': check_ffa_mirror_tagin, 'sp_exb_outsider_floor': check_sp_exb_outsider_floor, 'sp_regnum_dei': check_sp_regnum_dei, 'sp_exb_field_view': check_sp_exb_field_view, 'sp_brkstop_dead': check_sp_brkstop_dead, 'mp_room_stuck': check_mp_room_stuck, 'sp_ffa_park_callin': check_ffa_park_callin, 'mp_link_cycle': check_mp_link_cycle, 'sp_vig_wide': check_vig_wide, 'sp_spread_hud': check_sp_spread_hud, 'sp_ffa_jobs': check_ffa_jobs, 'mp_team_stale_ffa': check_mp_team_stale_ffa, 'sp_cpu_downed_target': check_cpu_downed_target, 'mp_watch_ko_rollback': check_mp_watch_ko_rollback, 'mp_watch_ko_lockstep': check_mp_watch_ko_lockstep, 'mp_rb_cutin': check_mp_rb_cutin, 'mp_rb_hold_guess': check_mp_rb_hold_guess, 'mp_rb_age_resim': check_mp_rb_age_resim, 'mp_rb_tt_hostexact': check_mp_rb_tt_hostexact, 'mp_rb_summon_mixed': check_mp_rb_summon_mixed, 'mp_rb_crystal_stop': check_mp_rb_crystal_stop, 'mp_rb_orb_resync': check_mp_rb_orb_resync, 'mp_rb_hold_lag': check_mp_rb_hold_lag, 'mp_rb_orb_billboard': check_mp_rb_orb_billboard, 'mp_rb_fx_block': check_mp_rb_fx_block, 'mp_rb_ts_lead': check_mp_rb_ts_lead, 'mp_rb_ts_start': check_mp_rb_ts_start, 'mp_rb_hpb_frame': check_mp_rb_hpb_frame, 'mp_rb_textpool': check_mp_rb_textpool, 'mp_rb_late_start': check_mp_rb_late_start, 'mp_rb_resync_over_load': check_mp_rb_resync_over_load, 'mp_adjlv_owner': check_mp_adjlv_owner, 'mp_adjlv_ownrow': check_mp_adjlv_ownrow, 'mp_ttdrv_roster': check_mp_ttdrv_roster, 'mp_ffa_stage_row': check_mp_ffa_stage_row, 'mp_ffa_dup_pick': check_mp_ffa_dup_pick, 'mp_ffa_nav': check_mp_ffa_nav, 'mp_teams_nav': check_mp_teams_nav, 'mp_teams_nav_member': check_mp_teams_nav_member, 'mp_teams_mirror': check_mp_teams_mirror, 'mp_job_drawer': check_mp_job_drawer, 'mp_menu_cache': check_mp_menu_cache, 'mp_menu_late': check_mp_menu_late, 'mp_net_menu_fps': check_mp_net_menu_fps, 'mp_menu_gpu': check_mp_menu_gpu, 'mp_lobby_first': check_mp_lobby_first, 'mp_oppinfo_pages': check_mp_oppinfo_pages, 'mp_oppinfo_late': check_mp_oppinfo_late, 'mp_extra_lock_ffa': check_mp_extra_lock_ffa, 'mp_extra_lock_2v2': check_mp_extra_lock_2v2, 'mp_ffa_onlook': check_mp_ffa_onlook, 'sp_rumble': check_sp_rumble, 'mp_rb_ground_guess': check_mp_rb_ground_guess, 'mp_ffa_pending_tagin': check_mp_ffa_pending_tagin, 'mp_rb_floorq_miss': check_mp_rb_floorq_miss, 'mp_ffa_out_predicts': check_mp_ffa_out_predicts, 'mp_rb_out_lastwords': check_mp_rb_out_lastwords, 'mp_rb_intro_replay': check_mp_rb_intro_replay, 'mp_rb_finish_ph4': check_mp_rb_finish_ph4, 'mp_rb_loadresim_tt': check_mp_rb_loadresim_tt, 'mp_rb_firstwait': check_mp_rb_firstwait, 'mp_rb_summon_tt': check_mp_rb_summon_tt, 'mp_rb_scenewait': check_mp_rb_scenewait, 'mp_rb_loadstep': check_mp_rb_loadstep, 'mp_rb_loadstep90': check_mp_rb_loadstep90, 'getenv_hot': check_getenv_hot, 'mp_net_slowhost': check_mp_net_slowhost, 'mp_net_slowhost_ls': lambda a, o: check_mp_net_slowhost(a, o, rb=False), 'mp_direct_lanpref': check_mp_direct_lanpref, 'mp_rb_agree': check_mp_rb_agree, 'mp_rb_agree_slow': check_mp_rb_agree_slow, 'mp_rb_rebuild_slow': check_mp_rb_rebuild_slow, 'mp_rb_midfin': check_mp_rb_midfin, 'mp_rb_xas_hold': check_mp_rb_xas_hold, 'mp_rb_loadresim_l30': check_mp_rb_loadresim_l30, 'mp_rb_resync_camshown': check_mp_rb_resync_camshown, 'mp_rb_event_delay': check_mp_rb_event_delay, 'mp_rb_stale_barrier': check_mp_rb_stale_barrier, 'mp_adjtbl_ignored': check_mp_adjtbl_ignored, 'mp_rb_peer_left_ko': check_mp_rb_peer_left_ko, 'mp_rb_lockhold_journal': check_mp_rb_lockhold_journal, 'sp_no_human_fill': check_sp_no_human_fill, 'sp_xas_keep': check_sp_xas_keep, 'ge_garbage': check_ge_garbage, 'malloc_threshold': check_malloc_threshold, 'debug_threads': check_debug_threads, 'ge_stale': check_ge_stale}
     if name in ext:
         ok, lines = ext[name](a, out)
         if not ok and name in KNOWN_FAIL:   # a documented, not yet fixed bug: labelled in the summary, does not fail the run
@@ -8269,7 +8558,7 @@ def main():
     a.env_extra = a.env
     out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='tagteam_test_'))
     os.makedirs(out, exist_ok=True)
-    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'sp_cpu_assist', 'sp_tex_blocks', 'sp_ffa_finwinner', 'sp_ffa_lockpark', 'sp_lock_tap2', 'build_fresh', 'build_gen_fp', 'sp_own_gear', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_parked_draw', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_ffa_forfeit_hp0', 'sp_field_camera', 'sp_job_bonus', 'sp_job_slot', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_swap_tracks', 'sp_chase_two', 'sp_ffa6_teams', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'sp_exb_outsider_floor', 'sp_regnum_dei', 'sp_exb_field_view', 'sp_team1v1', 'sp_modesel_last', 'sp_spread_hud', 'sp_paradigm_label', 'sp_mgrheap_room', 'sp_fxtable_room', 'sp_extra_orbs', 'sp_tex_reuse', 'sp_entrcam_ease', 'sp_pause_hitstop', 'sp_gfx_freed', 'sp_tagin_xcopies', 'ge_garbage', 'malloc_threshold', 'debug_threads', 'ge_stale', 'sp_emendatus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_emendatus_1v1', 'mp_emendatus_2v2', 'mp_emendatus_ffa_rb', 'mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa3_cards', 'mp_ffa3_samechar', 'mp_net_sidefill', 'mp_extra_hud', 'mp_rb_gewalk', 'mp_rb_analog_wobble', 'mp_short_intro', 'mp_banter_host', 'mp_room_host_leave', 'mp_link_lost_dialog', 'mp_hud_sprites', 'mp_extra_analog', 'mp_ffa_tagin_level', 'mp_ffa_tagin_level_ko', 'mp_ffa_tagin_mateside', 'mp_ffa_five', 'mp_extra_level', 'mp_ffa_ownitem', 'mp_pack3_corec', 'mp_newroom_fresh_host', 'mp_ffa_mirror', 'mp_ffa_tagmenu', 'mp_rb_tagin_guessed', 'mp_rb_rebuild_guessed', 'mp_rb_bshot_rec', 'mp_rb_brkdrop_view', 'mp_rb_fxcull', 'mp_rb_fxlist', 'mp_rb_fxlist_task', 'mp_rb_force_strict', 'mp_tagin_camera', 'mp_rb_start_stall', 'mp_soak_ffa3', 'mp_soak_teams10', 'mp_fxpool_fifo', 'mp_heaphdr', 'mp_ffa_own_tagin', 'mp_own_start', 'mp_own_records', 'mp_ffa_own_session', 'mp_ffa_leftnew', 'mp_ffa_tallyback', 'mp_ffa_own_pick', 'mp_ffa_pick_race', 'mp_teams_pick_race', 'mp_extra_driver', 'mp_six_fighters', 'mp_extra_ko', 'mp_extra_ko_rb', 'mp_rotate_callin', 'mp_extra_assist', 'mp_extra_summon', 'mp_extra_exburst', 'mp_teams_lockcycle', 'mp_teams_rstick_hit', 'mp_ffa6_teams', 'mp_teams_mode', 'mp_teams_result', 'mp_rotate_teams', 'mp_rotate_humans', 'mp_tag_menu', 'mp_tag_menu_players', 'mp_tag_menu_all', 'mp_tag_keeplock', 'mp_tag_back', 'mp_team1v1', 'mp_team1v1_xrec', 'mp_team1v1_xrec_saves', 'mp_team1v1_readylag', 'mp_team1v1_teamlock', 'mp_tag_rules', 'mp_tag_neutral', 'mp_tag_cpu_extra', 'mp_teams12', 'mp_cpu_lineup', 'mp_jobs_online', 'mp_cpu_jobs12', 'mp_cpu_pool', 'mp_cpu_jobs_mixed', 'mp_party_panel', 'mp_proper_menu', 'mp_team_preset', 'mp_room_overflow', 'mp_ptp_reopen', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_adjlv_ownrow', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_out_lastwords', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_firstwait', 'mp_rb_summon_tt', 'mp_rb_scenewait', 'mp_rb_loadstep', 'mp_rb_loadstep90', 'getenv_hot', 'mp_net_slowhost', 'mp_net_slowhost_ls', 'mp_direct_lanpref', 'mp_rb_agree', 'mp_rb_agree_slow', 'mp_rb_rebuild_slow', 'mp_rb_midfin', 'mp_rb_xas_hold', 'mp_rb_badpage', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_snd_prelink', 'mp_rb_age_resim', 'mp_rb_tt_hostexact', 'mp_ttdrv_roster', 'mp_ffa_stage_row', 'mp_ffa_dup_pick', 'mp_ffa_nav', 'mp_teams_nav', 'mp_teams_nav_member', 'mp_teams_mirror', 'mp_job_drawer', 'mp_menu_cache', 'mp_menu_late', 'mp_menu_gpu', 'mp_net_menu_fps', 'mp_lobby_first', 'mp_oppinfo_pages', 'mp_oppinfo_late', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
+    names = a.only.split(',') if a.only else ['sp_tag'] + (['sp_plain', 'sp_cpu_assist', 'sp_tex_blocks', 'sp_ffa_finwinner', 'sp_ffa_lockpark', 'sp_lock_tap2', 'build_fresh', 'build_gen_fp', 'sp_own_gear', 'sp_ffa_banter_order', 'sp_battle_reset', 'sp_parked_draw', 'sp_trap_after_finish', 'sp_ffa_dupteam', 'sp_group_regress', 'sp_ffa_park_callin', 'sp_ffa_forfeit_held', 'sp_ffa_forfeit_hp0', 'sp_field_camera', 'sp_job_bonus', 'sp_job_slot', 'sp_ffa_jobs', 'sp_cpu_downed_target', 'sp_no_human_fill', 'sp_xas_keep', 'sp_ffa_ko_hud', 'sp_wide_hp_bar', 'sp_ffa_finpark', 'sp_chase_real', 'sp_chase_steal', 'sp_swap_tracks', 'sp_chase_two', 'sp_chase_two_slow', 'sp_chase_two_cam', 'sp_ffa6_teams', 'sp_dlg_swallow', 'sp_clkwatch', 'sp_brkstop_dead', 'sp_rumble', 'sp_exb_outsider_floor', 'sp_regnum_dei', 'sp_exb_field_view', 'sp_team1v1', 'sp_modesel_last', 'sp_spread_hud', 'sp_paradigm_label', 'sp_mgrheap_room', 'sp_fxtable_room', 'sp_extra_orbs', 'sp_tex_reuse', 'sp_entrcam_ease', 'sp_pause_hitstop', 'sp_gfx_freed', 'sp_tagin_xcopies', 'ge_garbage', 'malloc_threshold', 'debug_threads', 'ge_stale', 'sp_emendatus'] + ([] if a.no_online else [n for n, _ in ONLINE] + ['mp_emendatus_1v1', 'mp_emendatus_2v2', 'mp_emendatus_ffa_rb', 'mp_ffa_cpu_damage', 'mp_room_stuck', 'mp_ffa_group_picks', 'mp_ffa_concurrent_picks', 'mp_ffa3_cards', 'mp_ffa3_samechar', 'mp_net_sidefill', 'mp_extra_hud', 'mp_rb_gewalk', 'mp_rb_analog_wobble', 'mp_short_intro', 'mp_banter_host', 'mp_room_host_leave', 'mp_link_lost_dialog', 'mp_hud_sprites', 'mp_extra_analog', 'mp_ffa_tagin_level', 'mp_ffa_tagin_level_ko', 'mp_ffa_tagin_mateside', 'mp_ffa_five', 'mp_extra_level', 'mp_ffa_ownitem', 'mp_pack3_corec', 'mp_newroom_fresh_host', 'mp_ffa_mirror', 'mp_ffa_tagmenu', 'mp_rb_tagin_guessed', 'mp_rb_rebuild_guessed', 'mp_rb_bshot_rec', 'mp_rb_brkdrop_view', 'mp_rb_fxcull', 'mp_rb_fxlist', 'mp_rb_fxlist_task', 'mp_rb_force_strict', 'mp_tagin_camera', 'mp_rb_start_stall', 'mp_soak_ffa3', 'mp_soak_teams10', 'mp_fxpool_fifo', 'mp_heaphdr', 'mp_ffa_own_tagin', 'mp_own_start', 'mp_own_records', 'mp_ffa_own_session', 'mp_ffa_leftnew', 'mp_ffa_tallyback', 'mp_ffa_own_pick', 'mp_ffa_pick_race', 'mp_teams_pick_race', 'mp_extra_driver', 'mp_six_fighters', 'mp_extra_ko', 'mp_extra_ko_rb', 'mp_rotate_callin', 'mp_extra_assist', 'mp_extra_summon', 'mp_extra_exburst', 'mp_teams_lockcycle', 'mp_teams_rstick_hit', 'mp_ffa6_teams', 'mp_teams_mode', 'mp_teams_result', 'mp_rotate_teams', 'mp_rotate_humans', 'mp_tag_menu', 'mp_tag_menu_players', 'mp_tag_menu_all', 'mp_tag_keeplock', 'mp_tag_back', 'mp_team1v1', 'mp_team1v1_xrec', 'mp_team1v1_xrec_saves', 'mp_team1v1_readylag', 'mp_team1v1_teamlock', 'mp_tag_rules', 'mp_tag_neutral', 'mp_tag_cpu_extra', 'mp_teams12', 'mp_cpu_lineup', 'mp_jobs_online', 'mp_cpu_jobs12', 'mp_cpu_pool', 'mp_cpu_jobs_mixed', 'mp_party_panel', 'mp_proper_menu', 'mp_team_preset', 'mp_room_overflow', 'mp_ptp_reopen', 'mp_team_lobby', 'mp_view_settings', 'mp_analog_walk', 'mp_ko_decided', 'mp_team_stale_ffa', 'mp_watch_ko_rollback', 'mp_watch_ko_lockstep', 'mp_rb_cutin', 'mp_rb_hold_guess', 'mp_rb_summon_mixed', 'mp_rb_crystal_stop', 'mp_rb_orb_resync', 'mp_rb_hold_lag', 'mp_rb_orb_billboard', 'mp_rb_fx_block', 'mp_rb_ts_lead', 'mp_rb_ts_start', 'mp_rb_hpb_frame', 'mp_rb_textpool', 'mp_rb_late_start', 'mp_rb_resync_over_load', 'mp_adjlv_owner', 'mp_adjlv_ownrow', 'mp_rb_ground_guess', 'mp_ffa_pending_tagin', 'mp_rb_floorq_miss', 'mp_ffa_out_predicts', 'mp_rb_out_lastwords', 'mp_rb_intro_replay', 'mp_rb_finish_ph4', 'mp_rb_loadresim_tt', 'mp_rb_firstwait', 'mp_rb_summon_tt', 'mp_rb_scenewait', 'mp_rb_loadstep', 'mp_rb_loadstep90', 'getenv_hot', 'mp_net_slowhost', 'mp_net_slowhost_ls', 'mp_direct_lanpref', 'mp_rb_agree', 'mp_rb_agree_slow', 'mp_rb_rebuild_slow', 'mp_rb_midfin', 'mp_rb_xas_hold', 'mp_rb_badpage', 'mp_rb_loadresim_l30', 'mp_rb_resync_camshown', 'mp_rb_event_delay', 'mp_rb_stale_barrier', 'mp_adjtbl_ignored', 'mp_rb_peer_left_ko', 'mp_rb_lockhold_journal', 'mp_snd_prelink', 'mp_rb_age_resim', 'mp_rb_tt_hostexact', 'mp_ttdrv_roster', 'mp_ffa_stage_row', 'mp_ffa_dup_pick', 'mp_ffa_nav', 'mp_teams_nav', 'mp_teams_nav_member', 'mp_teams_mirror', 'mp_job_drawer', 'mp_menu_cache', 'mp_menu_late', 'mp_menu_gpu', 'mp_net_menu_fps', 'mp_lobby_first', 'mp_oppinfo_pages', 'mp_oppinfo_late', 'mp_extra_lock_ffa', 'mp_extra_lock_2v2', 'mp_ffa_onlook']) if a.baseline else [])
     if a.extended and not a.only:
         names += [n for n in EXTENDED if n not in names]
     results = {}

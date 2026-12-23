@@ -128,6 +128,7 @@ void dissidia_ttrb_host_save(std::vector<uint8_t>* out);       // host-side scal
 void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4);   // tagteam.cpp
+int dissidia_tagteam_chase_ranges(uint32_t out[14]);   // tagteam.cpp
 const char* dissidia_state_name(int i);
 bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* vals);
 uint32_t dissidia_netsync_viewer_mask(uint32_t off);   // netplay.cpp
@@ -602,6 +603,8 @@ const std::vector<SimRange>& sim_ranges() {
     uint32_t xa[16] = {}, xf[16] = {}; const int nx = ::dissidia_tagteam_extra_actors(xa, xf, x4 ? 4 : 16);
     for (int x = 0; x < nx && n < 18; x++) act[n++] = xa[x];
     for (int k = 0; k < n; k++) if (okp(act[k])) { add(act[k], 0x12D0u); add(r32(act[k] + 0x52Cu), 0x2Cu); }
+    // The chase controllers of a tag battle (not through add(): ours are above 0x0A000000)
+    uint32_t cr[14]; for (int k = 0, m = ::dissidia_tagteam_chase_ranges(cr); k < m; k++) g_sim_ranges.push_back({cr[2 * k], cr[2 * k + 1]});
     {
         auto trail = [&](uint32_t h) { const uint32_t e = r32(h + 8u), c = r32(h + 0xCu); g_trail_cnt.push_back({h + 0x10u, h + 0x18u}); if (okp(e) && c && c <= 256u) g_trail_arr.push_back({e, e + c * 0x140u}); };
         for (int k = 0; k < n; k++) if (okp(act[k])) trail(act[k] + 0x76Cu);

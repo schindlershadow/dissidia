@@ -1256,6 +1256,7 @@ bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v);   // rollback.cpp: the filter a re-simulated pass's original pass ran the battle scene list with
 bool dissidia_rb_in_root_pass();   // rollback.cpp
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
+uint32_t dissidia_tt_chase_words(); void dissidia_tt_chase_latch();   // tagteam.cpp: the chases' slow-motion rates, latched with the step
 void dissidia_rb_gap_undoable(uint32_t addr, uint32_t len);   // rollback.cpp
 namespace {
 // Rollback (30 Hz logic above 30 fps): a gameplay frame's step is computed at the end of the drawn-only frame before
@@ -1284,6 +1285,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     if (dissidia_rb_gap_pass()) {   // the real step call in a drawn-only pass: what it writes is simulation state (rollback.cpp g_gapundo): the step line and the slow-motion object
         dissidia_rb_gap_undoable(FRAME_STEP & ~63u, 64);
         const uint32_t sm = r32(SLOWMO_PTR); if (ok(sm)) dissidia_rb_gap_undoable(sm, 0x40);
+        if (const uint32_t cw = dissidia_tt_chase_words()) dissidia_rb_gap_undoable(cw, 0xA0);
     }
     const float cur = rdf(timer + 0x18u);
     wrf(timer + 0x18u, nx);
@@ -1625,6 +1627,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
 // value (+0), also subtracted from its time left (+4) each frame, in units where a 30 Hz frame is 2.0. So the value is
 // scaled by ticks / 2 for the update, then put back, or slow motion runs too fast above 30 fps.
 void slowmo_frame_hook(uint8_t* rdram, recomp_context* ctx) {
+    dissidia_tt_chase_latch();
     const uint32_t obj = r32(SLOWMO_PTR);
     if (g_ticks == 2.0f || !ok(obj) || dissidia_rb_resim_active()) { g_orig_slowmo(rdram, ctx); return; }   // (a re-simulated frame is a 30 Hz gameplay frame: no per-machine tick scaling)
     const float was = rdf(obj);

@@ -125,7 +125,7 @@ Base vtable is 0x089C7C78.
 | 0x10CC | h | side | C |
 | 0x10CE | h | summon uses | C |
 | 0x10D0 | w | use-event / revive flag | G |
-| 0x1108 | ptr | partner (kind 0) / master (kind 1) | C |
+| 0x1108 | ptr | partner (kind 0) / master (kind 1); in Assist-Off fights a slot fighter's partner is a full fighter, so a walk to the owner stops at a fighter | C |
 | 0x110C | f | scale | G |
 | 0x1114 | | fighter-list link | C |
 | 0x1120 | ptr | component (`FUN_08A62288` / `FUN_08A6307C`) | C |
