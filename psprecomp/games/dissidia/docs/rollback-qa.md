@@ -925,6 +925,7 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
      compared, the ordinary line repair makes such an object solid again (checked: collision; not checked: how it is drawn).
      Suite scenario `fault_corrupt_stage` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_STAGE=<frame>`; the opt-out failed 1 of 2: it passes when the host wrote those pages itself). New messages: every player needs the same build.
   Repairs after frame 440 of `fault_corrupt_300`: 2 of 20 runs before cause 2 was fixed, 0 of 39 after. (Count only `resync from the state`; `by-design differences learned` lines are routine.)
+  On 7db59a30 `fault_corrupt_pad_lag` held after its one repair in 24 of 24 runs (desktop; 4 failed `no_memory_growth` only, 31-41 MB/min on one copy): the older "parts long after a repair" item is closed.
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
   drawn from the gameplay random word 0x09AF84D0, which had parted (66 draws) between 247 s and 487 s; the Deck's player was out and watching by then. Who drew is not known: a two-copy test
   of 64 s showed the same draws. Every delivered frame of a tag battle now starts the word from the match seed (0x09AFDE48) and the frame number, so a drift lasts one frame at most
