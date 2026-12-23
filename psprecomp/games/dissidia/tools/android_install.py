@@ -83,7 +83,7 @@ def main():
             continue
         print("Copying %s ..." % name, flush=True)
         p = subprocess.Popen(adb + ["exec-in", "tar xf - -C %s" % device_dir], stdin=subprocess.PIPE)
-        with tarfile.open(fileobj=p.stdin, mode="w|") as t:
+        with tarfile.open(fileobj=p.stdin, mode="w|", dereference=True) as t:
             t.add(src, arcname=name)
         p.stdin.close()
         if p.wait() != 0:

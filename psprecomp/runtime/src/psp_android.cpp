@@ -108,7 +108,8 @@ __attribute__((constructor(101))) static void early_env() {
     if (FILE* f = std::fopen("/proc/self/cmdline", "r")) { if (!std::fgets(pkg, sizeof pkg, f)) std::strcpy(pkg, "org.psprecomp.game"); std::fclose(f); }
 #ifdef PSPRECOMP_OPENXR   // the VR app's defaults; env.txt and saved settings still win
     for (const auto& kv : {std::pair<const char*, const char*>{"PSPRECOMP_XR", "1"}, {"PSPRECOMP_RENDERER", "vulkan"}, {"PSPRECOMP_VR_NOCULL", "1"},
-                           {"PSPRECOMP_RENDER_SCALE", "3"}, {"PSPRECOMP_TOUCH", "0"}, {"PSPRECOMP_PAD_BACKGROUND", "1"}, {"PSPRECOMP_VK_NO_RT", "1"}})
+                           {"PSPRECOMP_RENDER_SCALE", "3"}, {"PSPRECOMP_TOUCH", "0"}, {"PSPRECOMP_PAD_BACKGROUND", "1"}, {"PSPRECOMP_VK_NO_RT", "1"},
+                           {"SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x2833/0x0160"}})   // Quest also shows the Touch controllers as a gamepad: psp_xr.cpp reads them
         setenv(kv.first, kv.second, 0);
 #endif
     const std::string game = pick_workdir(std::string("/sdcard/Android/data/") + pkg + "/files/game");
