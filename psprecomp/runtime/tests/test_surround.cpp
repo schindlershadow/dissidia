@@ -72,6 +72,19 @@ int main() {
         for (float x : g) p += x * x;
         check(near(p, 1) && near(g[LFE], 0), "same loudness from every direction");
     }
+
+    auto bass = [](double hz) {   // peak of the bass channel for a full tone, after it settled
+        float s = 0, p = 0;
+        for (int i = 0; i < kRate; i++) {
+            const int x = int(20000 * std::sin(6.2831853 * hz * i / kRate));
+            const float y = psp_surround_bass(s, x, x);
+            if (i > kRate / 2) p = std::max(p, std::fabs(y));
+        }
+        return p;
+    };
+    check(bass(30) > 9000 && bass(30) <= 10000, "bass: a low tone passes at half level");
+    check(bass(80) > 6000 && bass(80) < 8000, "bass: about 3 dB down at 80 Hz");
+    check(bass(1000) < 1000, "bass: 1 kHz is mostly gone");
     if (!fails) std::printf("surround: all passed\n");
     return fails != 0;
 }

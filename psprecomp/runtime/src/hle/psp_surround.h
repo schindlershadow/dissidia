@@ -17,3 +17,9 @@ inline void psp_surround_gains(float angle, float g[SPK_COUNT]) {
     g[ring[i].ch] = std::cos(t);
     g[ring[i + 1].ch] = std::sin(t);
 }
+
+/// The bass speaker's signal: both channels mixed, one low pass at 80 Hz (44100 Hz samples), at half level. `state` carries between samples.
+inline float psp_surround_bass(float& state, int l, int r) {
+    state += (0.5f * float(l + r) - state) * 0.0113f;
+    return state * 0.5f;
+}

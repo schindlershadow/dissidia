@@ -6,6 +6,7 @@
 #include <chrono>
 #include <condition_variable>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -105,7 +106,9 @@ void RC_CCONV on_event(const rc_client_event_t* e, rc_client_t*) {
         break;
     case RC_CLIENT_EVENT_DISCONNECTED: notify("RetroAchievements: no connection, unlocks are waiting"); break;
     case RC_CLIENT_EVENT_RECONNECTED: notify("RetroAchievements: connected again, unlocks were sent"); break;
-    default: std::fprintf(stderr, "[ACH] event %u\n", e->type); break;
+    default:
+        if (const char* v = std::getenv("PSPRECOMP_ACH_LOG"); v && *v && *v != '0') std::fprintf(stderr, "[ACH] event %u\n", e->type);
+        break;
     }
 }
 

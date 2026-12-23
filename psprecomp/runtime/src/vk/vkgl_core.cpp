@@ -3,6 +3,7 @@
 #include "psp_env_hot.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
+#include "vkgl_memfit.h"
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
@@ -274,15 +275,14 @@ static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
     if (vkCreateImage(g().dev, &ii, nullptr, &n.image) != VK_SUCCESS) { n.image = VK_NULL_HANDLE; return false; }
     VkMemoryRequirements rq{};
     vkGetImageMemoryRequirements(g().dev, n.image, &rq);
-    size_t best = g_kept.size();
-    VkDeviceSize best_size = 0;
-    for (size_t i = 0; i < g_kept.size(); i++) {
+    std::vector<VkglKept> kept;
+    for (VmaAllocation k : g_kept) {
         VmaAllocationInfo a{};
-        vmaGetAllocationInfo(g().vma, g_kept[i], &a);
-        if (a.size < rq.size || a.size > rq.size * 32 || a.offset % rq.alignment || !(rq.memoryTypeBits >> a.memoryType & 1)) continue;
-        if (best == g_kept.size() || a.size < best_size) { best = i; best_size = a.size; }
+        vmaGetAllocationInfo(g().vma, k, &a);
+        kept.push_back({a.size, a.offset, a.memoryType});
     }
-    if (best < g_kept.size()) { n.alloc = g_kept[best]; g_kept.erase(g_kept.begin() + long(best)); }
+    const int best = vkgl_best_fit(kept, rq.size, rq.alignment, rq.memoryTypeBits);
+    if (best >= 0) { n.alloc = g_kept[size_t(best)]; g_kept.erase(g_kept.begin() + best); }
     else {
         rq.size += rq.size / 4;
         VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;

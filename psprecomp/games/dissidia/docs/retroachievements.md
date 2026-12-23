@@ -40,6 +40,6 @@ Texture packs, character models, widescreen, frame rate and the other picture se
 | Option | Effect |
 |---|---|
 | `PSPRECOMP_ACHIEVEMENTS=0` | off (the saved setting `achievements=0\|1` wins) |
-| `PSPRECOMP_ACH_LOG=1` | log achievement frames per second every 5 s (60 at full game speed) |
+| `PSPRECOMP_ACH_LOG=1` | log achievement frames per second every 5 s (60 at full game speed); also the events that show no message |
 
 Test: `ctest -R achievements` (a fake server: login, unlock, pause, log out while a request runs, no connection, hash, frame count).

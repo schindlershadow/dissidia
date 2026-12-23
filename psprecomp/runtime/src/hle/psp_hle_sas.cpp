@@ -460,11 +460,10 @@ void host_mix(uint32_t off, const int32_t* l, const int32_t* r, int frames) {
             o[1] = clamp16(clamp16(r[i]) + qr);
             continue;
         }
-        g_bass += (0.5f * float(l[i] + r[i]) - g_bass) * 0.0113f;   // one pole at 80 Hz
         o[SPK_FL] = clamp16(l[i] + g_spk[SPK_FL][i] + ql);
         o[SPK_FR] = clamp16(r[i] + g_spk[SPK_FR][i] + qr);
         o[SPK_FC] = clamp16(g_spk[SPK_FC][i]);
-        o[SPK_LFE] = clamp16(int32_t(g_bass * 0.5f));
+        o[SPK_LFE] = clamp16(int32_t(psp_surround_bass(g_bass, l[i], r[i])));
         o[SPK_BL] = clamp16(g_spk[SPK_BL][i] + ql * 7 / 10);
         o[SPK_BR] = clamp16(g_spk[SPK_BR][i] + qr * 7 / 10);
     }

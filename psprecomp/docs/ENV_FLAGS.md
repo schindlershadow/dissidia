@@ -380,4 +380,4 @@ See games/dissidia/docs/controllers.md.
 | Variable | Where | Values | What |
 |---|---|---|---|
 | `PSPRECOMP_ACHIEVEMENTS` | `src/main.cpp` | `0` = off | RetroAchievements client (the saved setting `achievements` wins) |
-| `PSPRECOMP_ACH_LOG` | `games/dissidia/runtime/achievements.cpp` | `1` | Log achievement frames per second every 5 s (60 at full game speed) |
+| `PSPRECOMP_ACH_LOG` | `games/dissidia/runtime/achievements.cpp` | `1` | Log achievement frames per second every 5 s (60 at full game speed); also the events that show no message |
