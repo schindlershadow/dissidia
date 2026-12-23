@@ -302,17 +302,16 @@ int main(int argc, char* argv[]) {
     }
     psp_io_init(disc0_path);
     psp_spectate_cfg::set_saves_root(psp_io_ms0_host_path() + "/PSP/SAVEDATA");   // the spectator identity sidecar lives with the save
-    psp_cloud_glue_boot(disc0_path ? disc0_path : "./disc0", psp_io_ms0_host_path());   // cloud sync: start-up sync in the background
-
-    {   // RetroAchievements: nothing is sent until the player has logged in (Settings > System)
+    {   // RetroAchievements: nothing is sent until the player has logged in (Settings > System). Before cloud sync, which may bring a login
         namespace fs = std::filesystem;
         const char* sp = std::getenv("PSPRECOMP_SETTINGS");
         const char* on = std::getenv("PSPRECOMP_ACHIEVEMENTS");
         psp_ach::Config c;
+        std::error_code ec;
         c.rdram = rdram;
-        c.key_path = (fs::path(sp && *sp ? sp : "settings.ini").parent_path() / "retroachievements.key").string();
-        c.sfo_path = (fs::path(disc0_path) / "PSP_GAME" / "PARAM.SFO").string();
-        c.eboot_path = (fs::absolute(disc0_path).lexically_normal().parent_path() / "EBOOT.enc.bin").string();
+        c.key_path = (fs::path(sp && *sp ? sp : "settings.ini").parent_path() / "retroachievements.key").u8string();   // UTF-8 whatever the system's code page
+        c.sfo_path = (fs::path(disc0_path) / "PSP_GAME" / "PARAM.SFO").u8string();
+        c.eboot_path = (fs::absolute(disc0_path, ec).lexically_normal().parent_path() / "EBOOT.enc.bin").u8string();
         c.version = psp_release_version();
         c.transport = [](const std::string& url, const std::string& post, const std::string& agent) {
             psp_http::Request q;
@@ -330,6 +329,7 @@ int main(int argc, char* argv[]) {
         psp_ach::set_enabled(!(on && on[0] == '0'));
         psp_ach::init(c);
     }
+    psp_cloud_glue_boot(disc0_path ? disc0_path : "./disc0", psp_io_ms0_host_path());   // cloud sync: start-up sync in the background
 
     // 3c. Initialize HLE subsystem — overrides dispatch entries for
     //     237 import stubs with HLE implementations

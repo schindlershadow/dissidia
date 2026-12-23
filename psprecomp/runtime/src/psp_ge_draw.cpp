@@ -6998,7 +6998,8 @@ static void dynamic_scale_tick() {
     using Clock = std::chrono::steady_clock;
     static const double cycle = [] { const char* e = std::getenv("PSPRECOMP_TEST_RS_CYCLE"); return e ? std::atof(e) : 0.0; }();   // tests: a new scale every so many seconds, up and down in 0.1x steps
     static bool active = false;
-    static int warm = 0, frames = 0, step = 0;
+    static int warm = 0, frames = 0, step = 0, seen = 0;
+    static float ready_for = 0;   // the chosen scale the target memory was prepared for
     static DynRes d;
     static Clock::time_point t0 = Clock::now(), shown{};
     static float slowest = 0;
@@ -7010,12 +7011,17 @@ static void dynamic_scale_tick() {
     if (on != active) {
         active = on;
         d = DynRes{};
-        warm = on ? 2 : 0;
+        warm = 0; ready_for = 0; seen = 0;
         vkgl::keep_images(on);
         restart();
     }
     if (!on) { if (g_rs != g_rs_full) set_live_scale(g_rs_full); return; }
-    // One step down and back up as the battle loads: two sets of memory for the targets, so a later switch needs none.
+    // One step down and back up a second into the battle (its intro) and after the player changed the scale: two sets of memory for
+    // every target the battle uses, so a later switch needs none. Not earlier: targets made afterwards would use that memory up.
+    if (ready_for != g_rs_full && g_dyn_fps > 0) {
+        if (++seen < 60) { restart(); return; }
+        ready_for = g_rs_full; seen = 0; warm = 2;
+    }
     if (warm > 0) { set_live_scale(warm-- == 2 ? g_rs_full - 0.1f : g_rs_full); restart(); return; }
     if (g_dyn_fps < 0) { restart(); return; }
     frames++;

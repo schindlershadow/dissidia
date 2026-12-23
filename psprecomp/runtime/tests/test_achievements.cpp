@@ -29,10 +29,11 @@ static bool has(const std::string& s, const char* t) { return s.find(t) != std::
 struct Server {
     std::mutex mu;
     std::vector<std::string> posts, agents;
-    std::atomic<bool> down{false}, bad_password{false}; std::string dead_token;   // a token the site no longer takes
+    std::atomic<bool> down{false}, busy{false}, bad_password{false}; std::string dead_token;   // a token the site no longer takes
     Http operator()(const std::string&, const std::string& post, const std::string& agent) {
         { std::lock_guard<std::mutex> l(mu); posts.push_back(post); agents.push_back(agent); }
         if (down) return {0, ""};
+        if (busy) return {503, "<html><title>503 Service Temporarily Unavailable</title></html>"};
         auto is = [&](const char* r) { return post.find(std::string("r=") + r) != std::string::npos; };
         if (is("login2")) {
             if (!dead_token.empty() && has(post, ("t=" + dead_token).c_str())) return {401, R"({"Success":false,"Error":"Invalid token","Code":"invalid_credentials"})"};
@@ -108,6 +109,16 @@ int main() {
     CHECK(srv.posts.empty());
     CHECK(status() == "Not logged in");
 
+    // a first login without a connection: nothing saved to try again with, so it says so instead of trying every frame
+    c.retry_s = 0;
+    init(c);
+    srv.down = true;
+    login("player", "hunter2");
+    CHECK(wait_for([] { return has(status(), "No connection"); }));
+    for (int i = 0; i < 3; i++) frame(1.f, nullptr);
+    CHECK(status() == "Not logged in");
+    srv.down = false;
+
     // a wrong password: a readable error, no key file
     srv.bad_password = true;
     login("player", "hunter2");
@@ -123,6 +134,15 @@ int main() {
     CHECK((fs::status(c.key_path).permissions() & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
 #endif
     CHECK(srv.count("r=achievementsets&u=player&t=TOKEN123&m=e80b5017098950fc58aad83c8c14978e") == 1);
+
+    // the site is in maintenance while the game starts: tried again, not given up for the session
+    srv.busy = true;
+    init(c);
+    CHECK(wait_for([] { return has(status(), "No connection"); }));
+    srv.busy = false;
+    frame(1.f, nullptr);
+    c.retry_s = 60;   // (for the next init)
+    CHECK(wait_for([] { return has(status(), "0 of 1"); }));
 
     // paused: the condition is met but not looked at, and the status says why
     for (int i = 0; i < 5; i++) frame(1.f, nullptr);

@@ -225,13 +225,14 @@ static VkCommandBuffer new_cb(Frame& f) {
     vkBeginCommandBuffer(cb, &bi);
     return cb;
 }
+static bool g_untimed = false;   // the next main command buffer gets no GPU time stamps
 static VkCommandBuffer main_cb() {
     Frame& f = fr();
     if (!f.main_open) {
         f.main = new_cb(f);
         f.main_open = true;
         if (f.pp && g().passprof && f.pp_labels.empty()) { vkCmdResetQueryPool(f.main, f.pp, 0, kPpMax); pp_mark(f.main, "other"); }
-        if (f.ts && f.ts_pairs < kTsPairs) {
+        if (f.ts && f.ts_pairs < kTsPairs && !g_untimed) {
             vkCmdResetQueryPool(f.main, f.ts, (uint32_t)f.ts_pairs * 2, 2);
             vkCmdWriteTimestamp(f.main, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.ts, (uint32_t)f.ts_pairs * 2);
             f.ts_open = true;
@@ -267,7 +268,7 @@ void core_keep_images(bool on) {
     g_keep_images = on;
     if (!on) { for (VmaAllocation k : g_kept) vmaFreeMemory(g().vma, k); g_kept.clear(); }
 }
-// A render target in the smallest kept memory that fits, else in new memory with a quarter to spare (one 0.1x step up needs up to
+// A render target in the smallest kept memory that fits (a tiny one does not take a huge block), else in new memory with a quarter to spare (one 0.1x step up needs up to
 // 21 % more). False: nothing made, the caller takes the normal way.
 static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
     if (vkCreateImage(g().dev, &ii, nullptr, &n.image) != VK_SUCCESS) { n.image = VK_NULL_HANDLE; return false; }
@@ -278,7 +279,7 @@ static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
     for (size_t i = 0; i < g_kept.size(); i++) {
         VmaAllocationInfo a{};
         vmaGetAllocationInfo(g().vma, g_kept[i], &a);
-        if (a.size < rq.size || a.offset % rq.alignment || !(rq.memoryTypeBits >> a.memoryType & 1)) continue;
+        if (a.size < rq.size || a.size > rq.size * 32 || a.offset % rq.alignment || !(rq.memoryTypeBits >> a.memoryType & 1)) continue;
         if (best == g_kept.size() || a.size < best_size) { best = i; best_size = a.size; }
     }
     if (best < g_kept.size()) { n.alloc = g_kept[best]; g_kept.erase(g_kept.begin() + long(best)); }
@@ -2425,7 +2426,12 @@ void core_swap() {
         finish();
         return;
     }
+    // The frame's own work goes first, without waiting for the window's image. Only the copy into it waits, and it is not timed: with
+    // vertical sync that wait is most of a refresh and would read as GPU load (dynamic resolution, the performance overlay).
+    flush();
+    g_untimed = true;
     VkCommandBuffer cb = main_cb();
+    g_untimed = false;
     Img& src = gl.fb0_color;
     barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     src.used_serial = gl.serial;

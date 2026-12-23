@@ -19,6 +19,7 @@ struct Config {
     std::string version;                           // "vX.Y.Z" for a release, anything else = a development build
     Transport transport;                           // blocking; called on the worker thread
     std::function<void(const std::string&)> notify;   // a short message for the player; any thread
+    int retry_s = 60;   // seconds until the next try after a lost connection
 };
 
 void init(const Config& c);       // logs in with a saved token

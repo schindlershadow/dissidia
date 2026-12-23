@@ -25,7 +25,6 @@ namespace psp_ach {
 namespace {
 
 constexpr uint32_t kRamSize = 64u << 20;
-constexpr auto kRetry = std::chrono::seconds(60);
 using Clock = std::chrono::steady_clock;
 
 enum class State { LoggedOut, LoggingIn, Loading, Ready, Offline, Failed };
@@ -143,15 +142,18 @@ void write_key(const std::string& path, const Key& k) {
     if (ec) std::fprintf(stderr, "[ACH] cannot save the login: %s\n", ec.message().c_str());
 }
 
+bool refused_login(int result) { return result == RC_INVALID_CREDENTIALS || result == RC_EXPIRED_TOKEN || result == RC_ACCESS_DENIED; }
+
+// Everything but a refused login is tried again: a site in maintenance answers too, with an error page.
 void failed(int result, const char* error) {   // under g_mu
-    if (result == RC_NO_RESPONSE) {
+    if (!refused_login(result)) {
         g_state = State::Offline;
-        g_retry_at = Clock::now() + kRetry;
+        g_retry_at = Clock::now() + std::chrono::seconds(g_cfg.retry_s);
     } else {
         g_state = State::Failed;
         g_error = error && *error ? error : "Login failed";
     }
-    std::fprintf(stderr, "[ACH] %s\n", g_state == State::Offline ? "no connection" : g_error.c_str());
+    std::fprintf(stderr, "[ACH] %s%s\n", g_state == State::Offline ? "no connection, trying again later: " : "", error ? error : "");
 }
 
 void RC_CCONV on_loaded(int result, const char* error, rc_client_t* c, void*) {
@@ -176,8 +178,7 @@ void RC_CCONV on_login(int result, const char* error, rc_client_t* c, void* type
         Key k;
         read_key(g_cfg.key_path, &k);
         if (result != RC_OK) {
-            const bool refused = result == RC_INVALID_CREDENTIALS || result == RC_EXPIRED_TOKEN || result == RC_ACCESS_DENIED;
-            if (typed == nullptr && refused && k.ok()) { k.mark = "refused"; write_key(g_cfg.key_path, k); }
+            if (typed == nullptr && refused_login(result) && k.ok()) { k.mark = "refused"; write_key(g_cfg.key_path, k); }
             failed(result, error);
             return;
         }
@@ -404,7 +405,11 @@ void frame(float ticks, const char* paused) {
         if (g_state != State::Ready && !retry) { g_acc = 0; return; }
         if (g_paused != (paused ? paused : "")) g_paused = paused ? paused : "";
     }
-    if (retry) { begin_login("", ""); return; }
+    if (retry) {
+        if (logged_in()) begin_login("", "");
+        else let_go(State::LoggedOut);   // a first login that never got through: the password was not kept
+        return;
+    }
     const int due = paused ? 0 : frames_due(g_acc, 0);
     if (!due) rc_client_idle(c);
     for (int i = 0; i < due; i++) rc_client_do_frame(c);

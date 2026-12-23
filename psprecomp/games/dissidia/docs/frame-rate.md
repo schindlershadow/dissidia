@@ -407,12 +407,15 @@ Fix (`face_step_hook`, on by default, `PSPRECOMP_FACE_STEP=0` turns it off): abo
 ## Dynamic resolution
 Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
 little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
-- Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
+- Range: 1x (480 x 272) up to Render Scale (In Game).
+- Rate to hold (`psp_dynres_goal`): the cap (online: the slowest player's), at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
   Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
 - Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
   the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
 - The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
-  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip as the battle loads prepares it.
+  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip a second into the battle (its
+  intro), and after a change of Render Scale, prepares it. The kept memory is limited to 1 GB, so 8x and up with HDR Scene may still hitch.
+- GPU time leaves out the copy to the window (`core_swap`): with vertical sync that copy waits for the screen and read as load.
 - Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
-- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (6.4x) with it on.
+- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (5.8x to 6.4x) with it on.
   Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.
