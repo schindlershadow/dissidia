@@ -62,4 +62,4 @@ Retail: Enter Battle posts status bits (FUN_08AB5790 -> type 0x12) and waits in 
 ### Task 4: Close-out
 
 - [x] **Step 1:** `own-session.md`: the retail pieces that remain and why (setup app as host of Player Select, connect handshake if kept); drop done items from the TODO doc.
-- [ ] **Step 2:** The full FFA / Teams set, unit tests, one plain Group Battle. Expected: PASS.
+- [x] **Step 2:** The full FFA / Teams set, unit tests, one plain Group Battle. Expected: PASS.
