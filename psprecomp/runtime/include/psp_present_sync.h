@@ -2,17 +2,24 @@
 //
 // The game paces itself (the simulated vblank in psp_hle_display.cpp); this decides how a finished frame reaches the
 // screen. Off: present at once (lowest latency, may tear outside a compositor). On: wait for the display (Vulkan FIFO,
-// GL swap interval -1 / 1), which on a VRR display lets the refresh follow the game.
+// GL swap interval -1 / 1), which on a VRR display lets the refresh follow the game. VRR: like On, but a late frame is
+// shown at once (Vulkan FIFO_RELAXED) and an unlocked battle stays just under the display's rate: at that rate VRR stops
+// working and frames queue up.
 //
-// PSPRECOMP_VSYNC=0|1 (unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu.
+// PSPRECOMP_VSYNC=0|1|2 (2 = VRR, unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu.
 // PSPRECOMP_PRESENT_STATS=1 logs present-to-present timing every 5 s ([PRESENT_STATS]).
 #pragma once
 #include <SDL.h>
 
-/// 1 when vertical sync is wanted (the setting / PSPRECOMP_VSYNC), 0 when not.
+/// The setting / PSPRECOMP_VSYNC: 0 off, 1 on, 2 VRR.
 int psp_vsync_wanted();
 /// Change it while running (settings menu): applied by the presenting thread at the next swap.
-void psp_vsync_set(int on);
+void psp_vsync_set(int mode);
+
+/// The VRR frame rate cap for a display of `hz`: a little under it (0.28 ms per frame). 0 = no cap (unknown rate).
+inline int psp_vrr_cap_for(int hz) { return hz <= 0 ? 0 : int(hz - hz * hz / 3600.0); }
+/// The cap for the display the window is on, 0 when not in VRR mode. Any thread.
+int psp_present_cap_fps();
 /// Apply the current choice to a GL context (call on the GL thread; the Vulkan backend reads psp_vsync_wanted()).
 void psp_vsync_apply_gl();
 

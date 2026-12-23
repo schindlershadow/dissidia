@@ -26,12 +26,15 @@ namespace {
 
 int env_vsync() {
     const char* e = std::getenv("PSPRECOMP_VSYNC");
+    if (e && !std::strcmp(e, "2")) return 2;
     return (e && *e && std::strcmp(e, "0") != 0) ? 1 : 0;   // unset or "0": off
 }
 
 std::atomic<int> g_vsync{-1};        // -1: not read from the environment yet
 std::atomic<int> g_vsync_applied{-1};// what the presenting thread last applied (GL swap interval / Vulkan swapchain)
 std::atomic<int> g_target_fps{0};
+std::atomic<int> g_cap_fps{0};       // VRR: the unlocked battle's frame rate cap
+const char* const kVsyncName[3] = {"off", "on", "VRR"};
 
 // ---- present timing statistics (PSPRECOMP_PRESENT_STATS=1)
 using Clock = std::chrono::steady_clock;
@@ -53,7 +56,7 @@ void stats_report(Clock::time_point now) {
     std::fprintf(stderr, "[PRESENT_STATS] %zu presents in %.1f s: mean %.2f ms, sd %.2f, median %.2f, p99 %.2f, max %.2f, "
                  "uneven %d; vsync %s, target %d fps\n",
                  s.size(), std::chrono::duration<double>(now - g_window_t0).count(), mean, sd, med, p99, s.back(), uneven,
-                 g_vsync_applied.load() == 1 ? "on" : "off", tf);
+                 kVsyncName[std::clamp(g_vsync_applied.load(), 0, 2)], tf);
     g_iv.clear();
     g_window_t0 = now;
 }
@@ -103,9 +106,27 @@ int psp_vsync_wanted() {
     return v;
 }
 
-void psp_vsync_set(int on) {
-    on = on ? 1 : 0;
-    if (g_vsync.exchange(on) != on) std::fprintf(stderr, "[PRESENT] vertical sync %s (applied at the next frame)\n", on ? "on" : "off");
+void psp_vsync_set(int mode) {
+    mode = std::clamp(mode, 0, 2);
+    if (g_vsync.exchange(mode) != mode) std::fprintf(stderr, "[PRESENT] vertical sync %s (applied at the next frame)\n", kVsyncName[mode]);
+}
+
+int psp_present_cap_fps() { return g_cap_fps.load(std::memory_order_relaxed); }
+
+// Once a second (the window can move to another display, the display can change its rate) and when the choice changes.
+static void update_cap(SDL_Window* w, int mode) {
+    static Clock::time_point last{};
+    static int last_mode = -1;
+    const auto now = Clock::now();
+    if (mode == last_mode && now - last < std::chrono::seconds(1)) return;
+    last = now; last_mode = mode;
+    SDL_DisplayMode dm{};
+    if (mode == 2 && w) {   // the display's current mode: the window's own is the one it would use in full screen
+        const int di = SDL_GetWindowDisplayIndex(w);
+        if (di < 0 || SDL_GetCurrentDisplayMode(di, &dm) != 0) dm.refresh_rate = 0;
+    }
+    const int cap = psp_vrr_cap_for(dm.refresh_rate);
+    if (g_cap_fps.exchange(cap) != cap) std::fprintf(stderr, "[PRESENT] VRR: display %d Hz, unlocked battles capped at %d fps (0 = no cap)\n", dm.refresh_rate, cap);
 }
 
 void psp_vsync_apply_gl() {
@@ -119,7 +140,7 @@ void psp_vsync_apply_gl() {
         SDL_GL_SetSwapInterval(0);
     }
     g_vsync_applied.store(on);
-    std::fprintf(stderr, "[PRESENT] GL swap interval %d (vertical sync %s)\n", got, on ? "on" : "off");
+    std::fprintf(stderr, "[PRESENT] GL swap interval %d (vertical sync %s)\n", got, kVsyncName[on]);
 }
 
 void psp_present_set_target_fps(int fps) { g_target_fps.store(fps); }
@@ -135,10 +156,9 @@ void psp_present_before_swap(SDL_Window* w) {
 #endif
         psp_vsync_apply_gl();
     }
+    update_cap(w, want);
 #ifdef __ANDROID__
     android_frame_rate(w);
-#else
-    (void)w;
 #endif
 }
 
