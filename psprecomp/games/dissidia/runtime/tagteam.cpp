@@ -152,6 +152,7 @@ uint32_t dissidia_netplay_ls_frame();   // netplay.cpp: the last delivered lock-
 // frame on every copy (the age counts from when the battle started running on THAT machine, a frame or two apart on a loaded host: a 1-frame split that is no game bug)
 std::string g_ko_inject_who; float g_ko_inject_t = -1.f;   // test aid (vb-b) PSPRECOMP_TAGTEAM_KO_ON_SUMMON=<side>:<s>: a KOLIST entry added when that side's summon starts
 static float kolist_now() { static const bool ls = ENV_HOT("PSPRECOMP_TAGTEAM_KOLIST_LSFRAME") != nullptr; if (ls) { const uint32_t f = dissidia_netplay_ls_frame(); if (f) return static_cast<float>(f) / 30.0f; } return dissidia_battle_age() / 60.0f; }
+bool dissidia_rb_battle_live();   // rollback.cpp: an online 1v1's fight runs
 float dissidia_logic_tick_len();   // framerate.cpp: 1/60 s per game logic frame (2 at 30 Hz)
 uint32_t dissidia_player_actor();   // framerate.cpp
 bool dissidia_hud_gen(uint32_t* gen);   // framerate.cpp: the gameplay frame (interpolation gen) the frame that just ran belongs to
@@ -238,7 +239,7 @@ namespace {
 bool hudlock_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
 uint32_t g_chase_ctl_now = 0;   // the chase controller of the running chase (FUN_08AB6348 a0), 0 before the first
-// Two chases at once (issue #227): retail's controller is k = 0; k = 1 is a second one with the same layout in our own guest block. Below at "Two chases at once".
+// Several chases at once (issue #227): retail's controller is k = 0; k = 1, 2 are ours, with the same layout, in our own guest block. Below at "Several chases at once".
 constexpr int CHASE_N = 3; uint32_t g_chase_b = 0;   // six fighters on stage = three pairs
 uint32_t chase_ctl(int k); bool chase_on(int k); bool chase_any(); int chase_of(uint32_t actor); bool chase_pair_any();
 uint32_t srd(uint32_t a);   // a slot table word (bs+56/60) as retail set it: the real slot fighter while a chase lends the entry to an extra
@@ -13002,7 +13003,7 @@ void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
         if (g_log) std::fprintf(stderr, "[CHASE]   after: mode %u flag281 %u\n", rd(lb + 264u), rd(lb + 281u) & 0xFFu);
     }
 }
-// CHASESTEAL: retail has one chase controller (09AEEFB0), so a chase start by a different pair while a chase runs is
+// CHASESTEAL (1v1, and tag battles with PSPRECOMP_TAGTEAM_CHASE2_OLD=1): retail has one chase controller (09AEEFB0), so a chase start by a different pair while a chase runs is
 // refused and the running one keeps it (a reversal by the same two still goes through). The refused attacker's own
 // follow-up (FUN_08B35018 / FUN_08B333F0 in FUN_08B3526C) still runs. Battle state only (the same on every machine).
 bool chase_steal_refused(uint32_t ctl, uint32_t att, uint32_t opp) {
@@ -13181,6 +13182,24 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
     chase_pair_start(ck, att, opp);
     chase_camera(att, opp);   // before the chase sets up its camera modes (a chase chained from a running one keeps the borrowed block)
     g_orig_chase(rdram, ctx);
+}
+// Test aid PSPRECOMP_FORCECHASE_1V1=<s>: in an online 1v1 with rollback a chase starts every <s> seconds through the hooked start, the attackers in turn. In the chase
+// controller's per-frame task (simulation, so a re-simulated frame does the same), by the delivered frame (set before a re-simulated pass, unlike the net object's own): no state of its own.
+FuncPtr g_next_chtask = nullptr;
+void force_1v1_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (other_overlay(0x08AB5534u, rdram, ctx)) return;
+    static const uint32_t every = static_cast<uint32_t>(30.0 * std::atof(ENV_HOT("PSPRECOMP_FORCECHASE_1V1")));
+    const uint32_t F = dissidia_netplay_ls_frame(), bs = rd(0x089D6A10u), ctl = rd(0x08AB6738u);
+    if (!g_bs && every && F && F % every == 0 && dissidia_rb_battle_live() && ok(bs, 0x60) && ok(ctl, 0x40) && rd(ctl) == 0) {
+        const uint32_t n = F / every, a = srd(bs + 56u + 4u * (n & 1u)), foe = srd(bs + 56u + 4u * (~n & 1u));
+        if (ok(a, 0x12D0) && ok(foe, 0x12D0) && alive(a) && alive(foe)) {
+            const recomp_context saved = *ctx; ctx->r[29] = static_cast<int32_t>(static_cast<uint32_t>(ctx->r[29]) - 0x100u);
+            ctx->r[4] = static_cast<int32_t>(ctl); ctx->r[5] = static_cast<int32_t>(a); ctx->r[6] = static_cast<int32_t>(foe); ctx->r[7] = 0;
+            chase_hook(rdram, ctx); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a);
+            *ctx = saved;
+        }
+    }
+    g_next_chtask(rdram, ctx);
 }
 // HUD follows the lock-on (PSPRECOMP_TAGTEAM_HUDLOCK=1, experiment): FUN_089E95B0(side) is the HUD's fighter getter
 // (HP, max HP, BRV, name / info via actor+0x5A4). For the side opposite the human it returns the locked-on enemy when
@@ -20447,6 +20466,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_accui && !ENV_HOT("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
     if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
     chase2_install();
+    if (tt_getenv_("PSPRECOMP_FORCECHASE_1V1") && !g_next_chtask) { g_next_chtask = g_orig_chtask ? chase_task_hook : fn(0x08AB5534u); if (g_next_chtask) psp_dispatch_register(0x08AB5534u, force_1v1_hook); }
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};
         for (int i = 0; i < 4; ++i) if ((g_orig_clkw[i] = fn(kClkW[i]))) psp_dispatch_register(kClkW[i], h[i]); if (ENV_HOT("PSPRECOMP_TAGTEAM_CLKLOG")) std::fprintf(stderr, "[CLKSET] hooked %d writers\n", 4);
         if ((g_orig_clkch = fn(0x08B34CB0u))) psp_dispatch_register(0x08B34CB0u, clkch_hook); }

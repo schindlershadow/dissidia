@@ -265,7 +265,7 @@ int collect(uint32_t* v) {
     { static const bool cold = ENV_HOT("PSPRECOMP_NETSYNC_CAMCTL_OLD") != nullptr;
       const bool on = !cold && !dissidia_ttnet_running() && ok(battle);
       for (int f = 0; f < 2; f++) { const uint32_t a = on ? r32(battle + 56 + 4 * f) : 0; v[k++] = ok(a) ? fnv_plain(r32(a + ACT_LOCKBLK), CAMCTL_LEN, true) : 0; } }
-    v[k++] = dissidia_tagteam_chase_sig();   // both chase controllers (issue #227), 0 outside a tag battle
+    v[k++] = dissidia_tagteam_chase_sig();   // every chase controller (issue #227), 0 outside a tag battle
     const bool w = wide_on();
     if (!w) return k;   // (the wide fields are sent only when asked for: both players set PSPRECOMP_NETSYNC_WIDE=1)
     // the finish (battle phase bs+72 >= 4) is presented per viewer (its machine's +0x0C differs, the winner / loser
