@@ -44,6 +44,7 @@ Short guides next to the tools, and the full reference here:
 - [formats.md](formats.md): disc layout, PACKAGE.BIN / PACKAGE_INFO.BIN, per-character files, effects (FEP), weapons.
 - [spawned-objects.md](spawned-objects.md): the `wpnp` table and the objects `hold_prop` / `summon_object` spawn (Gilgamesh's swords, Yuna's aeons).
 - [effects.md](effects.md): how the game draws effects (placement, timing, colour and blending, every component), and corrections to the FEP notes.
+- [stage-light-sources.md](stage-light-sources.md): lamps, crystals, lava and lasers of every stage with texture hash and position, for ray-traced lights and HDR.
 - [audio.md](audio.md): extra BGM tracks, voice banks.
 - [related-projects.md](related-projects.md): other Dissidia 012 projects (VCKing101's port, DissidiaDecompProject, RecompLauncher), credited, and what is worth taking from them.
 - [research/vcking101/](research/vcking101/README.md): VCKing101's six research notes (pad module, battle camera, movesets and their format, character assets, roster and save), MIT, with how their addresses map to ours.

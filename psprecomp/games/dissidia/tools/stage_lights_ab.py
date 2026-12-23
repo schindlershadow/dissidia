@@ -4,9 +4,9 @@ stage, only stage_lights.txt changes between the two pictures. Needs a GPU with 
   stage_lights_ab.py --work W --out O --stages 9,16 --lights NEW.txt [--before OLD.txt]   sheet per stage: before | after, a row per view
   stage_lights_ab.py --work W --out O --stages 9 --lights NEW.txt --fps                   the same + frames/s and GPU ms, 3 alternating pairs
 Without --before the left side is the lights the game ships with. A lights file may hold several stages. --views FILE: one view per line
-(`<stage> <eye x y z> <target x y z> [zoom]`, or `<stage> home <x> <z>`: the game's own camera with the fighters put there), else four views
+(`<stage> <eye x y z> <target x y z> [zoom]`, or `<stage> home <x> <z> [y]`: the game's own camera with the fighters put there), else four views
 around the fighters. The game leaves out what its own camera does not see, glowing pieces too: judge those with `home` views. --rt 0: ray tracing off (nothing may change)."""
-import argparse, math, os, re, statistics, sys, time
+import argparse, glob, math, os, re, statistics, sys, time
 from concurrent.futures import ThreadPoolExecutor
 os.environ.setdefault('BT_WINDOW', '1280x720')
 os.environ.setdefault('BT_RENDER_SCALE', '3')
@@ -15,7 +15,7 @@ import numpy as np
 from PIL import Image, ImageDraw
 import battle_test as bt
 
-ENV = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1', 'SDL_AUDIODRIVER': 'dummy',
+ENV = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1', 'PSPRECOMP_NO_PADS': '1', 'PSPRECOMP_TEST_NO_AI': '1', 'SDL_AUDIODRIVER': 'dummy',
        'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_VK_PASSPROF': '1', 'PSPRECOMP_GLOW_LOG': '1'}
 HELP = '# Controls: written by stage_lights_ab.py\n'   # without this word the game rewrites the file with its help text
 
@@ -29,6 +29,8 @@ def around(p, q):
 def stage(a, sid):
     out = os.path.join(a.out, 'run%d' % sid)
     os.makedirs(out, exist_ok=True)
+    for f in glob.glob(out + '/run_*.log') + glob.glob(out + '/go*[0-9]'):
+        os.remove(f)   # an earlier run's marks would be taken for this one's
     live, script = out + '/lights.txt', out + '/script.txt'
 
     def use(path):
@@ -41,7 +43,9 @@ def stage(a, sid):
         f.write('600 tap CROSS 100\n1000 waitidle 6000\n+0 home 3.0\n+500 where\n+0 mark ready\n+0 batch %s/go0\n' % out)
     env = dict(ENV, **bt.fast_boot_env(stage=sid))
     env.update(PSPRECOMP_STAGE_LIGHTS=live, PSPRECOMP_TEST_PLAYER_CHAR=str(bt.CHAR_ID['terra']), PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK,
-               PSPRECOMP_VK_RT=str(a.rt), PSPRECOMP_CONTACT_SHADOWS='3', PSPRECOMP_FPS='240')
+               PSPRECOMP_CONTACT_SHADOWS='3', PSPRECOMP_FPS='240')
+    if a.rt:
+        env['PSPRECOMP_VK_RT'] = str(a.rt)   # off = not set, as the settings menu does it (with 0 the game crashes, testing.md)
     env.update(e.split('=', 1) for e in a.env)
     xp, disp = bt.start_xvfb()
     g = bt.Game(os.path.abspath(os.path.expanduser(a.work)), 240, out, disp, bt.free_port(), script=script, extra_env=env)
@@ -72,11 +76,11 @@ def stage(a, sid):
             g.cmd('DCAM LOOK ' + ' '.join('%.4f' % x for x in v))
             time.sleep(0.6)
 
-        def home(x, z):
+        def home(*at):   # x z [y]
             nonlocal n_go
             g.cmd('DCAM 0')
             with open(out + '/go.tmp', 'w') as f:
-                f.write('+0 home 3.0 %g %g\n+1500 where\n+0 mark placed%d\n+0 batch %s/go%d\n' % (x, z, n_go, out, n_go + 1))
+                f.write('+0 home 3.0 %s\n+1500 where\n+0 mark placed%d\n+0 batch %s/go%d\n' % (' '.join('%g' % v for v in at), n_go, out, n_go + 1))
             os.replace(out + '/go.tmp', '%s/go%d' % (out, n_go))
             g.wait_log('mark placed%d' % n_go, 20)
             n_go += 1
@@ -95,11 +99,11 @@ def stage(a, sid):
             after[i] = picture('after', i)
         for i, v in enumerate(views):
             if v[0] == 'home':
-                use(a.before)
+                use(a.lights)   # first, so that the pieces it marks are known when the camera has turned away from them
                 home(*v[1:])
-                before[i] = picture('before', i)
-                use(a.lights)
                 after[i] = picture('after', i)
+                use(a.before)
+                before[i] = picture('before', i)
         times = {'before': [], 'after': []}
         for _ in range(3 if a.fps else 0):
             for side, path in (('before', a.before), ('after', a.lights)):

@@ -4596,8 +4596,10 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         s.n_fx_lights = s.rt_ready ? fx_blob_lights(i, s.fx_lights, g_fx_light_limit.load()) : 0;
         s.n_glow_lights = 0;
         if (s.rt_ready) {
-            static int seen[GE_MAX_TARGETS]; const int marks = psp_stage_glow_version();   // another stage, or edited marks: start over
-            if (seen[i] != marks) { seen[i] = marks; g_glow_set[i].clear(); }
+            static int seen[GE_MAX_TARGETS]; const int marks = psp_stage_glow_version();
+            if ((seen[i] ^ marks) & 255) g_glow_set[i].clear();   // another stage
+            else if (seen[i] != marks) g_glow_set[i].remark([](uint64_t kind, float* spec) { return psp_stage_glow_find(uint32_t(kind >> 32), uint32_t(kind), spec); });
+            seen[i] = marks;
             float pp[3];
             for (const auto& g : g_glow_set[i].end_scene(s.proj, s.view, psp_player_pos(pp) ? pp : nullptr, kMaxGlowLights)) {
                 float* f = s.glow_lights[s.n_glow_lights++];

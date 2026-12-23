@@ -72,6 +72,14 @@ int main() {
         const auto l = g.end_scene(PROJ, AHEAD, nullptr, 12);
         CHECK(l.size() == 1 && l[0].spec[1] == 0.f && l[0].spec[3] == 5.f);
     }
+    {   // the lights file is edited: a piece off screen keeps its light with the new values, an unmarked one loses it
+        PspGlowSet g;
+        for (int i = 0; i < 10; ++i) { put(g, 1, quad(0, 0, -10)); put(g, 2, quad(5, 0, -10), 2); g.end_scene(PROJ, AHEAD, nullptr, 12); }
+        CHECK(g.end_scene(PROJ, TURNED, nullptr, 12).size() == 2);
+        g.remark([](uint64_t kind, float* spec) { if (kind != 1) return false; spec[4] = 3.f; return true; });
+        const auto l = g.end_scene(PROJ, TURNED, nullptr, 12);
+        CHECK(l.size() == 1 && l[0].p[0] < 1.f && l[0].spec[4] == 3.f);
+    }
     if (!failures) std::printf("glow_set: ok\n");
     return failures != 0;
 }

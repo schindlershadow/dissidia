@@ -2,6 +2,7 @@
 #pragma once
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -18,6 +19,8 @@ public:
     /// The scene is complete: its lights, at most `max`, the nearest to `player` (may be null). A piece that was drawn steadily keeps its light
     /// while it is outside the view (the game culls it there) and loses it once it is in view and no longer drawn (broken).
     std::vector<Light> end_scene(const float proj[16], const float view[12], const float* player, size_t max);
+    /// The marks were edited: `find(kind, spec)` gives a kind's values now, false = no longer marked.
+    void remark(const std::function<bool(uint64_t kind, float* spec)>& find);
     void clear() { draws_.clear(); objects_.clear(); lit_.clear(); dirty_ = false; }
 
 private:

@@ -51,6 +51,11 @@ const std::vector<PspGlowSet::Part>& PspGlowSet::draw(uint64_t key, uint64_t kin
     return d.parts;
 }
 
+void PspGlowSet::remark(const std::function<bool(uint64_t, float*)>& find) {
+    for (auto it = draws_.begin(); it != draws_.end();) if (find(it->second.kind, it->second.spec)) ++it; else it = draws_.erase(it);
+    dirty_ = true;
+}
+
 void PspGlowSet::group() {
     struct Item { const Draw* d; const Part* p; uint64_t id; };
     std::vector<Item> v;

@@ -98,7 +98,7 @@ static void lights_load_file() {
         if (std::strstr(line, "# Controls")) has_help = true;
         int id; StageLight l;
         if (std::sscanf(line, "stage %d", &id) == 1) { stage = id; g_light_file[stage]; }
-        else if (stage >= 0 && std::sscanf(line, "light %f %f %f %f %f %f %f %f", &l.p[0], &l.p[1], &l.p[2], &l.c[0], &l.c[1], &l.c[2], &l.radius, &l.intensity) == 8)
+        else if (stage >= 0 && std::sscanf(line, "light %f %f %f %f %f %f %f %f %f", &l.p[0], &l.p[1], &l.p[2], &l.c[0], &l.c[1], &l.c[2], &l.radius, &l.intensity, &l.clear) >= 8)
             g_light_file[stage].push_back(l);
         else { unsigned h, vt; StageGlow g;
             if (stage >= 0 && std::sscanf(line, "glow %x %x %f %f %f %f %f", &h, &vt, &g.c[0], &g.c[1], &g.c[2], &g.radius, &g.intensity) == 7) { g.hash = h; g.vt = vt; g_glow_file[stage].push_back(g); } }
@@ -112,7 +112,8 @@ static void lights_save_file() {
     std::fputs(
         "# Stage lights (read while the game runs; edits here apply within a second, in-game edits are written here).\n"
         "# stage <id>                                         the stage the lights below belong to (Pandaemonium = 1)\n"
-        "# light <x> <y> <z> <r> <g> <b> <radius> <intensity> world position, colour 0..1, reach (the light fades to 0 there), brightness\n"
+        "# light <x> <y> <z> <r> <g> <b> <radius> <intensity> [clear]  world position, colour 0..1, reach (the light fades to 0 there), brightness,\n"
+        "#                                                    and how near to the light things throw no shadow (the lamp it sits in; default 0)\n"
         "# Lights are omnidirectional points with ray-traced shadows; they need Ray-Traced Shadows on.\n"
         "#\n"
         "# Controls (in the game window):\n"
@@ -134,7 +135,7 @@ static void lights_save_file() {
     for (const auto& id : ids) {
         std::fprintf(f, "stage %d\n", id.first);
         auto li = g_light_file.find(id.first);
-        if (li != g_light_file.end()) for (const StageLight& l : li->second) std::fprintf(f, "light %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f\n", l.p[0], l.p[1], l.p[2], l.c[0], l.c[1], l.c[2], l.radius, l.intensity);
+        if (li != g_light_file.end()) for (const StageLight& l : li->second) std::fprintf(f, "light %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f %.1f\n", l.p[0], l.p[1], l.p[2], l.c[0], l.c[1], l.c[2], l.radius, l.intensity, l.clear);
         auto gi = g_glow_file.find(id.first);
         if (gi != g_glow_file.end()) for (const StageGlow& g : gi->second) std::fprintf(f, "glow %08x %08x %.2f %.2f %.2f %.1f %.2f\n", g.hash, g.vt, g.c[0], g.c[1], g.c[2], g.radius, g.intensity);
     }
@@ -152,6 +153,17 @@ static const StageLight k_builtin_stage1[] = {   // Pandaemonium
     {{3.55f, 2.28f, -28.05f}, {0.40f, 0.37f, 0.50f}, 24.6f, 1.50f},
     {{11.13f, 11.19f, -39.38f}, {1.00f, 0.40f, 0.90f}, 31.4f, 1.50f},
     {{-35.60f, 15.58f, -24.77f}, {1.00f, 0.40f, 0.90f}, 80.0f, 1.50f},
+};
+static const StageLight k_builtin_stage3[] = {   // World of Darkness: laser lines, floor openings, cyan plates
+    {{5.70f, 1.80f, 1.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{5.70f, 1.80f, 13.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-5.70f, 1.80f, 1.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-5.70f, 1.80f, 13.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-1.50f, 0.60f, -6.00f}, {0.30f, 0.85f, 0.80f}, 8.0f, 0.80f},
+    {{-1.50f, 0.60f, 2.00f}, {0.30f, 0.85f, 0.80f}, 8.0f, 0.80f},
+    {{-10.20f, 20.60f, 10.00f}, {0.10f, 0.83f, 0.92f}, 9.0f, 1.00f},
+    {{-21.80f, 20.60f, 10.00f}, {0.10f, 0.83f, 0.92f}, 9.0f, 1.00f},
+    {{0.00f, -11.40f, -28.00f}, {0.30f, 0.80f, 0.80f}, 9.0f, 1.00f},
 };
 static const StageLight k_builtin_stage6[] = {
     {{-14.06f, 32.84f, 27.00f}, {1.00f, 0.90f, 0.80f}, 20.0f, 3.50f},
@@ -184,15 +196,39 @@ static const StageLight k_builtin_stage8[] = {
     {{12.72f, 13.70f, -27.61f}, {1.00f, 0.90f, 0.80f}, 100.0f, 1.50f},
     {{-7.75f, 13.15f, -28.84f}, {1.00f, 0.90f, 0.80f}, 100.0f, 1.50f},
 };
-static const StageLight k_builtin_stage9[] = {   // Crystal World
-    {{0.38f, 13.53f, -40.27f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
+static const StageLight k_builtin_stage9[] = {   // Crystal World: the sky crystal
+    {{0.38f, 13.53f, -40.27f}, {1.00f, 0.90f, 0.80f}, 200.0f, 0.60f},
 };
-static const StageLight k_builtin_stage10[] = {
+static const StageLight k_builtin_stage10[] = {   // Dream's End: lava below the platform, light strips in the walkway
     {{-16.32f, 35.87f, 99.65f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
-    {{5.31f, -20.38f, 18.80f}, {1.00f, 0.90f, 0.80f}, 400.0f, 1.50f},
+    {{0.00f, -26.00f, 16.00f}, {1.00f, 0.55f, 0.24f}, 60.0f, 1.60f},
+    {{30.00f, -26.00f, 42.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{-30.00f, -26.00f, 42.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{30.00f, -26.00f, -10.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{-30.00f, -26.00f, -10.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{3.80f, 0.60f, -16.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{-3.80f, 0.60f, -16.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{3.80f, 0.60f, -30.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{-3.80f, 0.60f, -30.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
 };
-static const StageLight k_builtin_stage15[] = {   // Empyreal Paradox
-    {{0.08f, 3.98f, -0.18f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
+static const StageLight k_builtin_stage15[] = {   // Empyreal Paradox: the centre; `clear` keeps something invisible next to it from throwing a shadow
+    {{0.08f, 3.98f, -0.18f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.00f, 3.0f},
+};
+static const StageLight k_builtin_stage16[] = {   // Sky Fortress Bahamut: the red floor panels, the orange rails, the wall lamps
+    {{4.00f, 0.70f, 4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{-4.00f, 0.70f, 4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{4.00f, 0.70f, -4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{-4.00f, 0.70f, -4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{12.30f, 1.10f, 4.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-12.30f, 1.10f, 4.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{12.30f, 1.10f, 18.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-12.30f, 1.10f, 18.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{23.00f, 1.10f, -14.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-23.00f, 1.10f, -14.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{13.80f, 3.80f, 32.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{-13.80f, 3.80f, 32.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{13.80f, 3.80f, 46.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{-13.80f, 3.80f, 46.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
 };
 static const StageLight k_builtin_stage18[] = {
     {{19.98f, 7.62f, -19.23f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
@@ -210,12 +246,14 @@ static const StageLight k_builtin_stage18[] = {
 static const std::vector<StageLight>* builtin_lights(int id) {
     static const std::map<int, std::vector<StageLight>> t = {
         {1, std::vector<StageLight>(std::begin(k_builtin_stage1), std::end(k_builtin_stage1))},
+        {3, std::vector<StageLight>(std::begin(k_builtin_stage3), std::end(k_builtin_stage3))},
         {6, std::vector<StageLight>(std::begin(k_builtin_stage6), std::end(k_builtin_stage6))},
         {7, std::vector<StageLight>(std::begin(k_builtin_stage7), std::end(k_builtin_stage7))},
         {8, std::vector<StageLight>(std::begin(k_builtin_stage8), std::end(k_builtin_stage8))},
         {9, std::vector<StageLight>(std::begin(k_builtin_stage9), std::end(k_builtin_stage9))},
         {10, std::vector<StageLight>(std::begin(k_builtin_stage10), std::end(k_builtin_stage10))},
         {15, std::vector<StageLight>(std::begin(k_builtin_stage15), std::end(k_builtin_stage15))},
+        {16, std::vector<StageLight>(std::begin(k_builtin_stage16), std::end(k_builtin_stage16))},
         {18, std::vector<StageLight>(std::begin(k_builtin_stage18), std::end(k_builtin_stage18))},
     };
     const auto it = t.find(id);
@@ -224,12 +262,16 @@ static const std::vector<StageLight>* builtin_lights(int id) {
 // Glowing pieces that ship with the game (marked in game with G); `glow` lines for a stage in stage_lights.txt replace them.
 static const std::vector<StageGlow>* builtin_glows(int id) {
     static const std::map<int, std::vector<StageGlow>> t = {
-        {9, {   // Crystal World
-            {0x61edd277u, 0x0000011au, {1.00f, 0.74f, 0.62f}, 10.0f, 1.50f},
+        {9, {   // Crystal World: the bodies of the tall and the flat glowing crystals
+            {0x1bca4469u, 0x0000011au, {1.00f, 0.62f, 0.42f}, 12.0f, 1.30f},
+            {0xae1d6a3au, 0x0000011au, {1.00f, 0.62f, 0.42f}, 11.0f, 1.00f},
         }},
-        {15, {   // Empyreal Paradox
-            {0x8466d0a3u, 0x0000011au, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
+        {15, {   // Empyreal Paradox: the crystals
             {0xe22c8d4cu, 0x00000299u, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
+        }},
+        {21, {   // Pandaemonium, Top Floor: ice clusters, ice cones
+            {0x35b8281cu, 0x0000011au, {0.55f, 0.72f, 1.00f}, 18.0f, 1.50f},
+            {0xc86e487fu, 0x0000011au, {0.55f, 0.72f, 1.00f}, 12.0f, 1.20f},
         }},
     };
     const auto it = t.find(id);
@@ -1228,7 +1270,12 @@ const char* const k_rt_lights = R"GLSL(
         vec3 alb = texture(u_color, v_uv).rgb;
         // an attack's flash lights dark surfaces too (the scene colour is the albedo here, and a dark floor took almost nothing): effect lights
         // see at least u_fx_alb
-        o_refl.rgb += (alb * acc + max(alb, vec3(u_fx_alb)) * acc_fx) * fd * u_lscale;
+        // The scene colour is already lit: on a bright surface the stage's lights only get the room left up to white (a dark one takes them
+        // nearly in full), or they burn it out.
+        vec3 add = alb * acc;
+        float room = max(1.0 - max(alb.r, max(alb.g, alb.b)), 0.0);
+        add *= room / max(room + max(add.r, max(add.g, add.b)), 1e-3);
+        o_refl.rgb += (add + max(alb, vec3(u_fx_alb)) * acc_fx) * fd * u_lscale;
     }
     o_refl.rgb += mk * u_lscale;
     if (u_fmask_dbg != 0 && u_fmask != 0 && fighter_at(v_uv)) o_refl = vec4(0.9, 0.0, 0.9, 0.85);   // debug (PSPRECOMP_FMASK_DEBUG): the pixels marked as fighter
