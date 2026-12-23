@@ -265,6 +265,12 @@ RetailRows retail_rows(const Bytes& b) {
     return out;
 }
 
+std::string row_code(const std::array<uint8_t, 0x44>& row) {
+    std::string c;
+    for (size_t i = 38; i < 44; i++) c += char(std::tolower(row[i]));
+    return c;
+}
+
 Bytes skin_row_file(const std::array<uint8_t, 0x44>& retail, int row, int costume, const std::string& code, bool assist) {
     Bytes b(kRowFile, 0);
     b[0] = 12; b[4] = 1;
@@ -286,8 +292,7 @@ std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, 
     for (const Skin& s : skins_list(mods_dir)) {
         const auto row = rows.find(s.fighter);
         if (!s.on() || row == rows.end()) continue;
-        std::string code;   // "P_SEV100_1P" -> "sev100"
-        for (size_t i = 38; i < 44; i++) code += char(std::tolower(row->second[i]));
+        const std::string code = row_code(row->second);
         const fs::path dir = base / s.id;
         const std::string name = "p_" + code + "_" + char(std::tolower(costume_char(s.costume))) + "p", first = "obj/p_" + code + "_1p";
         // the first time: the disc's travel, and its .cosx next to the model (without one the fighter has no voice)
