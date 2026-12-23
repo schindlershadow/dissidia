@@ -2,10 +2,8 @@
 //
 // A small SDL2 program (Linux and Windows) that drives the install of a release on the player's machine: pick the game file,
 // pick a folder, then run the steps in install.cpp (extract the disc, translate the game, compile it with the bundled
-// toolchain) while showing progress, and finally start the game. It draws with the runtime's own menu renderer
-// (psp_sddialog::render_menu / KeyboardDialog from src/hle/psp_savedata_dialog.cpp: the settings-menu look, here in its
-// generic theme because the game's art is only available after the disc has been read) and is operated with the keyboard or a
-// game controller. See docs/installer.md.
+// toolchain) while showing progress, and finally start the game. The pages (App::*_page) are drawn by ui_view.cpp / ui_gfx.cpp in the
+// Android setup app's look and are used with the mouse, the keyboard or a game controller. See docs/installer.md.
 //
 //   psprecomp_setup                          the wizard
 //   psprecomp_setup --play [DIR]             start the installed game (the remembered install, or DIR) and exit
@@ -19,7 +17,8 @@
 //   psprecomp_setup --import-saves SAVEDATA --dir DIR  copy Dissidia 012 saves into an install (an install step; no window)
 //   psprecomp_setup --root DIR               use DIR as the release folder instead of this program's folder
 //   psprecomp_setup --report "TEXT" [--dir DIR] [--report-step "WHAT FAILED"]   send a "Report an issue" without a window (tests; PSPRECOMP_REPORT_URL picks the service)
-//   psprecomp_setup --screenshots OUTDIR     write PPM images of the pages (documentation / look checks) and exit
+//   psprecomp_setup --screenshots OUTDIR [--shot-size WxH]... [--shot-only TEXT]   write PNG images of every page and state (look checks; no
+//                                            window) and exit; 1 when a text did not fit. Several sizes: one folder each. TEXT: part of the names.
 #define SDL_MAIN_HANDLED   // keep the plain main() on Windows (see SDL_SetMainReady below)
 #include <SDL.h>
 #ifdef _WIN32
@@ -37,10 +36,11 @@
 #include <memory>
 #include <string>
 #include <functional>
+#include <future>
+#include <map>
 #include <vector>
 #include <thread>
 
-#include "../runtime/src/hle/psp_savedata_dialog.h"
 #include "../runtime/src/hle/psp_savemgr.h"
 #include "../runtime/include/psp_report.h"
 #include "../games/dissidia/runtime/dlc_import.h"
@@ -50,71 +50,15 @@
 #include "../runtime/include/psp_app_icon_installer.h"   // the wizard has its own icon, not the game's
 #include "proc.h"
 #include "payload.h"
+#include "ui_view.h"
+#include "third_party/miniz.h"
 #include "third_party/portable-file-dialogs.h"
 
 namespace fs = std::filesystem;
-using psp_sddialog::Canvas;
-using psp_sddialog::MenuRow;
 
 namespace {
 
-constexpr int SCALE = 2;   // canvas scale: 960x544 window by default
-
-// PSP pad bits (what the dialog code speaks).
-using namespace psp_sddialog;
-constexpr uint32_t BTN_START = 0x0008, BTN_TRIANGLE = 0x1000, BTN_SQUARE = 0x8000;
-
 int64_t now_ms() { return (int64_t)SDL_GetTicks64(); }
-
-// -------------------------------------------------------------------------------------------------------------- input
-struct Input {
-    uint32_t held = 0, prev = 0, pad_held = 0;   // pad_held: controller only (the on-screen keyboard gets typed text from the keyboard)
-    int64_t next_repeat = 0;
-    uint32_t pressed = 0;   // newly pressed this frame, plus d-pad repeats
-
-    void update(SDL_GameController* pad) {
-        uint32_t kb = 0, pd = 0;
-        const Uint8* k = SDL_GetKeyboardState(nullptr);
-        if (k[SDL_SCANCODE_UP]) kb |= BTN_UP;
-        if (k[SDL_SCANCODE_DOWN]) kb |= BTN_DOWN;
-        if (k[SDL_SCANCODE_LEFT]) kb |= BTN_LEFT;
-        if (k[SDL_SCANCODE_RIGHT]) kb |= BTN_RIGHT;
-        if (k[SDL_SCANCODE_RETURN] || k[SDL_SCANCODE_KP_ENTER] || k[SDL_SCANCODE_SPACE]) kb |= BTN_CROSS;
-        if (k[SDL_SCANCODE_ESCAPE] || k[SDL_SCANCODE_BACKSPACE]) kb |= BTN_CIRCLE;
-        if (k[SDL_SCANCODE_PAGEUP]) kb |= BTN_LTRIGGER;
-        if (k[SDL_SCANCODE_PAGEDOWN]) kb |= BTN_RTRIGGER;
-        if (pad) {
-            auto bt = [&](SDL_GameControllerButton x) { return SDL_GameControllerGetButton(pad, x) != 0; };
-            if (bt(SDL_CONTROLLER_BUTTON_DPAD_UP)) pd |= BTN_UP;
-            if (bt(SDL_CONTROLLER_BUTTON_DPAD_DOWN)) pd |= BTN_DOWN;
-            if (bt(SDL_CONTROLLER_BUTTON_DPAD_LEFT)) pd |= BTN_LEFT;
-            if (bt(SDL_CONTROLLER_BUTTON_DPAD_RIGHT)) pd |= BTN_RIGHT;
-            if (bt(SDL_CONTROLLER_BUTTON_A)) pd |= BTN_CROSS;
-            if (bt(SDL_CONTROLLER_BUTTON_B)) pd |= BTN_CIRCLE;
-            if (bt(SDL_CONTROLLER_BUTTON_Y)) pd |= BTN_TRIANGLE;
-            if (bt(SDL_CONTROLLER_BUTTON_X)) pd |= BTN_SQUARE;
-            if (bt(SDL_CONTROLLER_BUTTON_START)) pd |= BTN_START;
-            if (bt(SDL_CONTROLLER_BUTTON_LEFTSHOULDER)) pd |= BTN_LTRIGGER;
-            if (bt(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)) pd |= BTN_RTRIGGER;
-            const int dz = 16000;
-            int ly = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTY);
-            int lx = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_LEFTX);
-            if (ly < -dz) pd |= BTN_UP;
-            if (ly > dz) pd |= BTN_DOWN;
-            if (lx < -dz) pd |= BTN_LEFT;
-            if (lx > dz) pd |= BTN_RIGHT;
-        }
-        pad_held = pd;
-        uint32_t b = kb | pd;
-        held = b;
-        pressed = b & ~prev;
-        const uint32_t dirs = BTN_UP | BTN_DOWN | BTN_LEFT | BTN_RIGHT;
-        int64_t t = now_ms();
-        if (pressed & dirs) next_repeat = t + 380;
-        else if ((b & dirs) && t >= next_repeat) { pressed |= b & dirs; next_repeat = t + 70; }
-        prev = b;
-    }
-};
 
 // ----------------------------------------------------------------------------------------------------- file browser
 struct Entry {
@@ -159,16 +103,11 @@ std::string human_size(uintmax_t n) {
     return b;
 }
 
-std::string shorten_left(const std::string& s, size_t n) {
-    return s.size() <= n ? s : "..." + s.substr(s.size() - (n - 3));
-}
-
 struct Browser {
     bool want_dir = false;
     std::vector<std::string> exts = {".iso", ".cso"};   // the file endings listed (an extra's file: its ExtraDisc::patterns)
     fs::path cur;
     std::vector<Entry> list;
-    int sel = 0;
 
     void open(const fs::path& start, bool dirs_only) {
         want_dir = dirs_only;
@@ -185,7 +124,6 @@ struct Browser {
 
     void refresh() {
         list.clear();
-        sel = 0;
         std::error_code ec;
         if (want_dir) {
             Entry u; u.use_here = true; u.name = "Use this folder"; u.path = cur.string();
@@ -194,7 +132,7 @@ struct Browser {
             list.push_back(t);
         }
         fs::path parent = cur.parent_path();
-        if (!cur.empty() && parent != cur) { Entry u; u.up = true; u.dir = true; u.name = ".. (up)"; u.path = parent.string(); list.push_back(u); }
+        if (!cur.empty() && parent != cur) { Entry u; u.up = true; u.dir = true; u.name = "Up one folder"; u.path = parent.string(); list.push_back(u); }
 #ifdef _WIN32
         else {   // at a drive root: offer the other drives
             for (char d = 'A'; d <= 'Z'; d++) {
@@ -229,20 +167,26 @@ struct Browser {
 };
 
 // -------------------------------------------------------------------------------------------------------------- app
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Done, Failed, Checking, UpdateAvail, Message, Report, ReportText, Interrupted, ResetConfirm, UninstallConfirm, DiscNeeded };
+constexpr bool kShowAndroid = false;   // the Android version's options are hidden on PC for now; true brings them back
+
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Log, Done, Failed, Checking, Working, UpdateAvail, Message, Report, ReportText, UninstallConfirm, DiscNeeded };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
 struct App {
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
-    SDL_Texture* tex = nullptr;
-    SDL_GameController* pad = nullptr;
-    Canvas canvas{SCALE};
-    psp_sddialog::SettingsView view;   // the same screen as the game's Settings menu (sidebar, list, description panel)
-    bool view_opened = false;
-    Input in;
+    ui::View v;
+    ui::Page cur;             // the page on screen (refresh() builds it from the state below)
+    int sel = 0;              // the focused card
     bool quit = false, dirty = true;
+    bool moved = true, going_back = false;       // the page changed since the last refresh
+    std::string want_focus;                      // the title of the card to focus on the next page
+    std::map<std::string, std::string> last_focus;   // page key -> the card that had the focus there
+    int64_t guard_until = 0;  // a page that came by itself (the build ended): a press meant for the page before is ignored until then
+    bool reduced = false;     // reduced motion (kept in ui.ini)
+    std::string ui_file, version_text, try_file;   // try_file: see make_renderer
+    int frames = 0;
 
     setup::Layout layout;
     setup::State state;
@@ -250,30 +194,38 @@ struct App {
     std::string layout_problem;
 
     Screen screen = Screen::Welcome;
-    int sel = 0;
     Browser br;
-    KeyboardDialog osk;
-    std::string iso, workdir, iso_name;
+    ui::TextField field;
+    std::string iso, workdir;
     setup::Options opt = [] { setup::Options o; o.steam = true; return o; }();   // Add to Steam starts switched on
     std::vector<psp_savemgr::Source> save_sources;   // PPSSPP / memory sticks that hold Dissidia 012 saves (found when Options opens)
     bool save_sources_scanned = false;
+    std::map<std::string, size_t> save_counts;
+    size_t save_count(const std::string& path) {
+        auto it = save_counts.find(path);
+        return it != save_counts.end() ? it->second : save_counts[path] = psp_savemgr::scan(path, true, true).size();
+    }
     std::vector<dissidia_dlc::Source> dlc_sources;   // PPSSPP / memory sticks that hold Dissidia 012's DLC (found with the saves)
-    bool rebuild_only = false;
-    bool android_inst = false;   // the running plan is the Android device install
-    bool updating = false;
+    std::string kind = "install";   // the running (or last) plan: install, rebuild, update, extras, steam, disc, android
+    bool installing() const { return kind == "install"; }
+    bool had_android = false;       // install.ini's choice, kept in the file while the option is hidden (kShowAndroid)
+    void save_state() {
+        setup::State s = state;
+        if (!kShowAndroid) s.options.android = had_android;
+        setup::save_state(state_file, s);
+    }
 
     // update check (game/tools/update.py check)
     setup::Proc check_proc;
     setup::Proc notes_proc;       // release_notes.py of the offered update (fetches the GitHub release notes by itself)
     std::string notes_text;       // its output: "# vX" headings, "• " items; "" = none (yet)
     setup::UpdateInfo upd;
+    std::string upd_line;         // the answer upd was read from (kept for an interrupted update)
+    enum { NotChecked, Newest, Found } check_state = NotChecked;
     bool checking = false, manual_check = false, launch_mode = false;
     std::string shortcut_note;
     int64_t check_start = 0;
     std::string check_result;
-    std::string msg_title, msg_text;
-    Screen msg_back = Screen::Welcome;   // where the Message page's OK goes (then back to Welcome for the next message)
-    Pick msg_pick = Pick::Iso;           // msg_back PickInfo: the file to choose again
 
     // native (system) file dialogs; the built-in browser is the fallback
     std::unique_ptr<pfd::open_file> file_dlg;
@@ -312,7 +264,7 @@ struct App {
     // Included mods with an update whose disc image could not be found (their tool printed "NEED_DISC <extra key> ..."; docs/installer.md
     // "Included mods"): the DiscNeeded page asks for disc_keys.front()'s disc, the pick re-runs that extra's install with it, then the next key.
     // disc_note: why the page opened (shown on it).
-    bool disc_refresh = false, disc_skip = false, play_after_msg = false;
+    bool disc_refresh = false, disc_skip = false;
     std::vector<std::string> disc_keys;
     std::string disc_note;
     void note_need_disc(const std::string& text) {   // collects the extra keys of every NEED_DISC line in text
@@ -324,371 +276,65 @@ struct App {
         }
     }
 
-    // Every page is drawn by the game's Settings screen renderer. The extras' rows come from the shared list (setup/extras.cpp, also the
-    // Android app's), then the desktop's own options.
-    enum OptKind { OR_EXTRA, OR_UPDATES, OR_ANDROID, OR_SAVES, OR_DLC, OR_STEAM, OR_FOLDER, OR_START, OR_BACK };
-    struct OptRow {
-        OptKind kind;
-        std::string extra;   // OR_EXTRA: its key
-        bool operator==(const OptRow& o) const { return kind == o.kind && extra == o.extra; }
-    };
     std::string step_note;      // what an optional step (Steam) reported, shown at the end
     bool extras_mode = false;   // the Options page opened from "Change extras" on an installed game: only the extras, applied without a rebuild
-    bool extras_run = false;    // the running plan is such an apply
-    std::vector<OptRow> option_rows() const {
-        std::vector<OptRow> r;
-        for (const setup::Extra& e : setup::extras()) {
-            if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
-            if (!e.parent.empty() && !(opt.on(e.parent) && (e.feature.empty() || setup::feature_available(layout, e.feature)))) continue;   // a sub-choice, while its switch is on
-            r.push_back({OR_EXTRA, e.key});
-        }
-        r.push_back({OR_ANDROID, ""});
-        r.push_back({OR_SAVES, ""});
-        r.push_back({OR_DLC, ""});
-        r.push_back({OR_STEAM, ""});
-        if (!extras_mode) {
-            r.push_back({OR_UPDATES, ""});
-            r.push_back({OR_FOLDER, ""});
-        }
-        r.push_back({OR_START, ""});
-        r.push_back({OR_BACK, ""});
-        return r;
-    }
-    void go_options(OptRow focus = {OR_START, ""}) {   // the Options page with `focus` selected
-        std::vector<OptRow> r = option_rows();
-        int i = 0;
-        for (size_t k = 0; k < r.size(); k++) if (r[k] == focus) i = (int)k;
-        go(Screen::Options, i);
-    }
 
-    // "Report an issue" (psp_report.cpp, the game's code): the description is typed with the on-screen keyboard (host keyboard or pad)
+    // "Report an issue" (psp_report.cpp, the game's code)
     std::string rep_text;                 // what the player typed
     Screen rep_back = Screen::Welcome;    // where Back goes
-    bool rep_sent = false;                // a report went out (the status row shows its result)
+    bool rep_sent = false;                // a report went out (rep_status says how it ended)
     bool rep_working = false;
-    std::string rep_value;                // the Status row's short value: "Issue #N opened" / "Not sent"
+    std::string rep_value, rep_url;       // "Issue #N opened" and its address
     std::string rep_failed_step;          // the step that failed (Failed page), put into the report
     std::string rep_status;               // last status line
-    std::string marker_path;              // exists while an install runs: found at the next start = the last run did not end
+    std::string marker_path;              // exists while an install runs (found at the next start = the last run did not end), with what it needs to go on
 
     // build
     setup::Proc proc;
     std::vector<setup::Step> plan;
     setup::Progress prog;
+    std::vector<int64_t> step_ms;         // how long the finished steps took
+    int64_t step_start = 0;
+    ui::LogBuf logbuf;
     bool building = false;
-    std::string fail_msg;
-    int64_t last_draw = 0;
+    std::string fail_msg, fail_kind, fail_title;
+    bool failed_play = false;             // the game did not start (Try again starts it again)
 
     bool installed() const { return setup::game_installed(state.workdir); }
 
-    void go(Screen s, int select = 0) {
-        screen = s; sel = select; dirty = true;
-        view.rows_changed();
+    void go(Screen s, const std::string& focus = "") {
+        if (s == Screen::TypePath || s == Screen::ReportText) SDL_StartTextInput(); else SDL_StopTextInput();
+        screen = s;
+        want_focus = focus;
+        moved = dirty = true;
+        going_back = false;
+    }
+    void back(Screen s) { go(s); going_back = true; }   // to a page the player came from: its focus is where it was
+    void surprise() { guard_until = now_ms() + 400; }
+
+    static bool native_ok() { return pfd::settings::available(); }
+    static std::string clock_text(int64_t ms) {
+        char b[24];
+        std::snprintf(b, sizeof b, "%d:%02d", (int)(ms / 60000), (int)(ms / 1000 % 60));
+        return b;
     }
 
-    // ---- page content ----
-    struct Page {
-        std::string title, tab;
-        std::vector<MenuRow> rows;
-        std::vector<std::string> tabs;   // more than one: drawn as the tab strip, tab_active the shown one
-        int tab_active = 0;
-    };
-
-    static MenuRow row(const std::string& label, const std::string& help = "", const std::string& value = "") {
-        MenuRow r; r.label = label; r.help = help; r.value = value; return r;
+    // ---- something short that must not freeze the window ----
+    std::string work_eyebrow, work_title, work_body;
+    std::future<void> work;
+    std::function<void()> work_done;
+    void run_work(const char* eyebrow, const char* title, const char* body, std::function<void()> fn, std::function<void()> done) {
+        work_eyebrow = eyebrow; work_title = title; work_body = body;
+        work_done = std::move(done);
+        work = std::async(std::launch::async, std::move(fn));
+        go(Screen::Working);
     }
-
-    bool native_ok() const { return pfd::settings::available(); }
-
-    MenuRow toggle_row(const std::string& label, const std::string& help, bool on, bool available) {
-        MenuRow r = row(label, available ? help : help + " (Not in this release yet.)", available ? (on ? "On" : "Off") : "Not yet");
-        r.can_dec = r.can_inc = available;
-        return r;
-    }
-
-    // An extra's row: On / Off, or its choices (the help text is the selected choice's, e.g. the texture pack's credits).
-    MenuRow extra_row(const setup::Extra& e) {
-        const bool available = e.feature.empty() || setup::feature_available(layout, e.feature);
-        if (e.choices.empty()) return toggle_row(e.title, e.help, opt.on(e.key), available);
-        MenuRow r = row(e.title, e.help, "");
-        r.can_dec = r.can_inc = available;
-        const std::string v = opt.get(e.key);
-        for (auto& c : e.choices)
-            if (c.value == v) { r.value = c.label; r.help = (e.help.empty() ? "" : e.help + " ") + c.help; }
-        return r;
-    }
-
-    Page page() {
-        Page p;
-        switch (screen) {
-        case Screen::Welcome: {
-            p.title = "DISSIDIA 012 SETUP";
-            if (!layout_problem.empty()) {
-                p.tab = "Problem";
-                p.rows = {row("Quit", layout_problem), row("Report an issue", "Send a report about this problem to the developer.")};
-            }
-            else if (installed()) {
-                p.tab = "Installed";
-                p.rows = {row("Play", "Start the game."),
-                          row("Change extras", "Turn the HD textures, the Japanese voices or the Android version on or off, or pick another texture pack, without rebuilding the game."),
-                          row("Add to Steam", "Adds the game to your Steam library as a non-Steam game. Steam closes for a moment and starts again.", setup::feature_available(layout, "steam") ? "" : "Not yet"),
-                          row("Check for updates", "Look for a newer release of the game files (not available yet)."),
-                          row("Rebuild the game", "Compile the game again from your extracted files. Use this if the game does not start."),
-                          row("Install again", "Pick a game file and install from scratch (your saves are kept)."),
-                          row("Reset game settings", "Puts every game option back to its default and removes downloaded GPU drivers. Use this if a setting stops the game from starting. Saves, game files and texture packs are kept."),
-                          row("Report an issue", "Tell the developer what went wrong. You see exactly what is sent before it goes."),
-                          row("Uninstall", "Remove the game and everything it and this program created on this computer: the install folder, settings, logs, caches, texture packs, mods, menu entries, shortcuts and the Steam entry. You choose what happens to your saves first."),
-                          row("Quit")};
-            } else {
-                p.tab = "Welcome";
-                p.rows = {row("Install the game",
-                              "Builds the game on this computer from your own copy of Dissidia 012 (EU or US, ISO or CSO). "
-                              "Nothing from the game is downloaded or shipped with this program. It takes a while."
-#ifdef __APPLE__
-                              " The Mac version is an untested ALPHA: it may not build or run. It needs the Xcode Command Line Tools "
-                              "(run  xcode-select --install  in Terminal first). Please report what happens."
-#endif
-                              ),
-                          row("Report an issue", "Tell the developer what went wrong. You see exactly what is sent before it goes."),
-                          row("Quit")};
-            }
-            break;
-        }
-        case Screen::PickInfo: {
-            const std::string how = "A file dialog opens next: browse to the file and open it. The program only reads it.";
-            if (const setup::Extra* e = pick == Pick::Disc ? picked_extra() : nullptr) {   // an extra's second disc (setup/extras.cpp)
-                p.title = upper(e->disc.page_title);
-                p.tab = e->disc.eyebrow;
-                p.rows = {row(e->disc.what, e->disc.what_help, e->disc.exts), row(e->disc.valid, e->disc.valid_help, e->disc.valid_short),
-                          row("Choose the file", how), row("Back")};
-            } else {
-                p.title = "YOUR GAME FILE";
-                p.tab = "Step 1";
-                p.rows = {row("A Dissidia 012 disc image", "The game is built from your own copy of the PSP game Dissidia 012 [duodecim] Final Fantasy, as a disc image file: a .iso or a .cso (compressed ISO) of the whole disc. Nothing from the game is downloaded or shipped with this app.", ".iso or .cso"),
-                          row("Valid: EU or US release", "The European release (ULES-01505, also the PSN version) and the US release (ULUS-10566) work. It must be Dissidia 012, not an archive: unpack .zip / .7z first.", "EU / US"),
-                          row("Choose the file", how),
-                          row("Back")};
-            }
-            break;
-        }
-        case Screen::Waiting:
-            p.title = pick == Pick::Dir ? "CHOOSE A FOLDER" : pick == Pick::Disc && picked_extra() ? "CHOOSE: " + upper(picked_extra()->disc.page_title) : "CHOOSE YOUR GAME FILE";
-            p.tab = "Waiting";
-            p.rows = {row("Use the simple browser instead", "A file window opened. Pick the file there, or press here to browse inside this program."),
-                      row("Back")};
-            break;
-        case Screen::PickIso:
-        case Screen::PickUndub:
-        case Screen::BrowseDir: {
-            bool dirs = screen == Screen::BrowseDir;
-            p.title = dirs ? "CHOOSE A FOLDER" : screen == Screen::PickUndub && picked_extra() ? "CHOOSE: " + upper(picked_extra()->disc.page_title) : "CHOOSE YOUR GAME FILE";
-            p.tab = shorten_left(br.cur.string(), 36);
-            int total = (int)br.list.size();
-            int top = std::max(0, std::min(sel - MENU_ROWS / 2, total - MENU_ROWS));
-            for (int i = top; i < std::min(total, top + MENU_ROWS); i++) {
-                const Entry& e = br.list[(size_t)i];
-                MenuRow r = row(e.name, e.use_here ? e.path : e.up ? "Go up one folder" : e.dir ? "Open this folder" :
-                                       e.type_path ? "Type the folder's path with the keyboard" : e.path, e.info);
-                p.rows.push_back(r);
-            }
-            if (p.rows.empty()) p.rows.push_back(row(dirs ? "(empty)" : "No .iso or .cso files here", "Go up with Back, or open another folder."));
-            break;
-        }
-        case Screen::TypePath:
-            break;   // drawn by the keyboard dialog
-        case Screen::InstallDir: {
-            p.title = "WHERE TO INSTALL";
-            p.tab = "Folder";
-            long long free = setup::free_space(workdir);
-            std::string help = "The game's files and your saves go in this folder.";
-            if (free >= 0) help += " Free space there: " + human_size((uintmax_t)free) + "; about " + human_size((uintmax_t)setup::kNeededBytes) + " are needed.";
-            if (free >= 0 && free < setup::kNeededBytes) help += " NOT ENOUGH FREE SPACE: pick another folder.";
-            MenuRow r0 = row("Install here", help, shorten_left(workdir, 34));
-            p.rows = {r0, row("Choose another folder...", "Pick a different place for the installation. Now: " + workdir),
-                      row("Use the suggested folder", "Go back to " + setup::default_install_dir()), row("Back", "Pick a different game file.")};
-            break;
-        }
-        case Screen::Options: {
-            p.title = "OPTIONS";
-            bool an = setup::feature_available(layout, "android");
-            if (!save_sources_scanned) {
-                save_sources = psp_savemgr::detect_sources(true);
-                dlc_sources = dissidia_dlc::detect();
-                if (opt.import_dlc.empty() && !dlc_sources.empty()) opt.import_dlc = dlc_sources[0].path;   // found: import it unless the player turns it off
-                save_sources_scanned = true;
-            }
-            for (OptRow k : option_rows()) {
-                switch (k.kind) {
-                case OR_EXTRA:
-                    if (const setup::Extra* e = setup::find_extra(k.extra)) p.rows.push_back(extra_row(*e));
-                    break;
-                case OR_UPDATES:
-                    p.rows.push_back(toggle_row("Check for updates", "Look for new releases when the app starts (changeable later in the game's settings.ini).", opt.check_updates, true));
-                    break;
-                case OR_ANDROID:
-                    p.rows.push_back(toggle_row("Android version", "Also builds the Android version (an APK for phones and handhelds, 64-bit ARM). Needs a one-time download of Google's Android NDK (about 0.7 GB; by turning this on you accept its license, developer.android.com/studio/terms) and some extra minutes. Afterwards you can install it on a connected device from the last page.", opt.android, an));
-                    break;
-                case OR_SAVES: {
-                    MenuRow sv = row("Import saves", "", "None found");
-                    if (!save_sources.empty()) {
-                        sv.help = "Copies your Dissidia 012 saves from PPSSPP or a memory stick into the game, whatever their region. The originals are not changed. You can also do this later in the game (Triangle in the save list).";
-                        sv.value = "Off";
-                        for (auto& src : save_sources)
-                            if (src.path == opt.import_saves) sv.value = src.label + " (" + std::to_string(psp_savemgr::scan(src.path, true, true).size()) + ")";
-                        sv.can_dec = sv.can_inc = true;
-                    } else sv.help = "No PPSSPP or memory stick saves of Dissidia 012 were found. You can import saves later in the game (Triangle in the save list).";
-                    p.rows.push_back(sv);
-                    break;
-                }
-                case OR_DLC: {
-                    MenuRow dl = row("Import DLC", "", "None found");
-                    if (!dlc_sources.empty()) {
-                        dl.help = "Copies Dissidia 012's downloadable content (extra costumes, music, Aerith's unlock) from PPSSPP or a PSP memory stick into the game as a mod, whatever the region. The originals are not changed. Settings > Mods in the game turns it on and off, and installs it later from a folder or a zip.";
-                        dl.value = "Off";
-                        for (auto& src : dlc_sources)
-                            if (src.path == opt.import_dlc) dl.value = src.label + " (" + std::to_string(src.files) + " files)";
-                        dl.can_dec = dl.can_inc = true;
-                    } else dl.help = "No PPSSPP or memory stick with Dissidia 012's DLC was found. You can install it later in the game: Settings > Mods > Install DLC (from a folder or a zip).";
-                    p.rows.push_back(dl);
-                    break;
-                }
-                case OR_STEAM:
-                    p.rows.push_back(toggle_row("Add to Steam", "Adds the game to your Steam library as a non-Steam game, so it starts from Steam (and Big Picture / Steam Deck). Steam closes for a moment and starts again.", opt.steam, setup::feature_available(layout, "steam")));
-                    break;
-                case OR_FOLDER:
-                    p.rows.push_back(row("Install folder", "The game's files and your saves go here. Press Confirm to pick another folder.", shorten_left(workdir, 34)));
-                    break;
-                case OR_START:
-                    if (extras_mode) p.rows.push_back(row("Apply changes", "Downloads or adds the extras you turned on and removes the HD textures if you turned them off. The game is not rebuilt. Turning the Japanese voices off keeps the files already added."));
-                    else p.rows.push_back(row("Start installing", "Reads " + shorten_left(iso, 40) + " and builds the game in " + shorten_left(workdir, 34) +
-                                                                ". You can cancel and continue later."));
-                    break;
-                case OR_BACK:
-                    p.rows.push_back(row("Back"));
-                    break;
-                }
-            }
-            break;
-        }
-        case Screen::Build: {
-            p.title = android_inst ? "ON YOUR DEVICE" : updating ? "UPDATING" : rebuild_only ? "REBUILDING" : "INSTALLING";
-            char pc[16];
-            std::snprintf(pc, sizeof pc, "%d%%", (int)(prog.fraction * 100 + 0.5));
-            p.tab = pc;   // shown in the header after the title
-            int64_t t = now_ms();
-            std::string stage = prog.stage.empty() ? "Starting..." : prog.stage;
-            std::string steps = plan.size() > 1 ? " (" + std::to_string(prog.step + 1) + "/" + std::to_string(plan.size()) + ")" : "";
-            p.rows = {row(stage + steps, "", pc),
-                      row(prog.detail.empty() ? "Working..." : prog.detail, "", setup::elapsed_text(prog, t)),
-                      row(setup::eta_text(prog, t), ""),
-                      row("Cancel")};
-            if (sel > 3) sel = 3;
-            break;
-        }
-        case Screen::Checking:
-            p.title = "CHECKING FOR UPDATES";
-            p.tab = "Please wait";
-            p.rows = {row("Looking for a newer version...", "Contacts the release page. This does not send anything about you or your game."),
-                      row(launch_mode ? "Skip and play" : "Skip")};
-            break;
-        case Screen::UpdateAvail: {
-            p.title = "UPDATE AVAILABLE";
-            std::string help;
-            if (!upd.game_part()) {   // installer only (update.py --components): the game stays as it is
-                p.tab = "Installer " + upd.installer;
-                help = "A new version of this installer (" + upd.installer + ") is available. The game stays at version " + upd.current +
-                       ". Download size: " + human_size((uintmax_t)upd.size) + ". It is used the next time you open the installer.";
-            } else {
-                p.tab = upd.version;
-                help = "Version " + upd.version + " is available (you have " + upd.current + ")" +
-                       (upd.installer_part() ? ", with a new installer (" + upd.installer + ")" : std::string()) + ". Download size: " +
-                       human_size((uintmax_t)upd.size) + ".";
-                help += upd.rebuild ? " The game has to be built again afterwards, as at installation." :
-                        upd.relink ? " The game is relinked afterwards (a short step)." : " Only program files change.";
-            }
-            p.rows = {row("Update now", help), row(launch_mode ? "Not now: play" : "Not now", "You can update later from the start screen."),
-                      row("What's new", "Shows the release notes of this version before you update.")};
-            break;
-        }
-        case Screen::ResetConfirm:
-            p.title = "RESET GAME SETTINGS";
-            p.tab = "Confirm";
-            p.rows = {row("Reset settings", "Deletes settings.ini and the downloaded GPU drivers in " + cur_workdir() + ". Saves, game files and texture packs stay."), row("Cancel", "Go back without changing anything.")};
-            break;
-        case Screen::UninstallConfirm: {
-            p.title = "UNINSTALL";
-            p.tab = "Confirm";
-            std::string what;
-            for (const std::string& t : setup::uninstall_targets(cur_workdir())) { std::error_code ec; if (std::filesystem::exists(std::filesystem::symlink_status(t, ec))) what += (what.empty() ? "" : ", ") + shorten_left(t, 40); }
-            p.rows = {row("Keep my saves, remove the rest", "Removes the game and everything it created, except the saves in " + cur_workdir() + "/ms0 (that folder stays). Removes: " + what),
-                      row("Export my saves, then remove everything", "Copies the saves to " + export_dir() + "/Dissidia012-saves first (nothing is removed if that fails), then removes: " + what),
-                      row("Remove everything, saves too", "Removes the saves as well. This cannot be undone. Removes: " + what),
-                      row("Cancel", "Go back without changing anything.")};
-            break;
-        }
-        case Screen::DiscNeeded: {   // the texts come from the extra (setup/extras.cpp), like the pick pages
-            const setup::Extra* e = disc_keys.empty() ? nullptr : setup::find_extra(disc_keys.front());
-            const std::string name = e ? e->title : std::string("An included mod"), disc = e ? e->disc.page_title : std::string("disc image");
-            p.title = "MOD UPDATE";
-            p.tab = name;
-            const std::string why = disc_note.empty() ? name + " has an update in this release." : disc_note;
-            p.rows = {row(disc + " not found", why + " The update is made from your own " + disc + ", and it was not found where " + name +
-                                                   " was installed from, nor in or under the folder of your Dissidia 012 disc."),
-                      row("Choose the " + disc, (e ? e->disc.what_help + " " : std::string()) + "Its place is remembered for the next updates."),
-                      row(launch_mode ? "Not now: play" : "Not now", "Keeps the older version of " + name + ". Online, players with the newer version "
-                                                                      "may not receive it from you. You are asked again next time.")};
-            break;
-        }
-        case Screen::Message:
-            p.title = msg_title;
-            p.tab = "Info";
-            for (const auto& pa : paragraphs(msg_text)) if (paragraphs(msg_text).size() > 1) p.rows.push_back(row(pa.first, pa.second));
-            p.rows.push_back(row("OK", paragraphs(msg_text).size() > 1 ? std::string("Close this.") : msg_text));
-            break;
-        case Screen::Done:
-            p.title = "ALL DONE";
-            p.tab = "Finished";
-            p.rows = {row("Play now", "Start the game.")};
-            if (setup::android_build_exists(cur_workdir()))
-                p.rows.push_back(row("Install on an Android device", "The Android version is built: " + cur_workdir() + "/android/dissidia.apk. This installs it on a device connected with USB or wireless debugging (adb in your PATH) and copies the game files to it. Or install the APK by hand and copy the folders (see docs/android.md)."));
-            p.rows.push_back(row("Quit", (shortcut_note.empty() ? std::string() : shortcut_note + ". ") + "The game can also be started with this program any time."));
-            break;
-        case Screen::Interrupted:
-            p.title = "LAST RUN STOPPED";
-            p.tab = "Report";
-            p.rows = {row("Report an issue", "The last install did not finish: the program was closed or crashed while it ran. Send the install log to the developer so it can be fixed."),
-                      row("Continue")};
-            break;
-        case Screen::Report: {
-            p.title = "REPORT AN ISSUE";
-            p.tab = "Send";
-            const std::string d = rep_text.empty() ? std::string("(not written yet)") : shorten_left(rep_text, 34);
-            p.rows = {row("What went wrong", "Describe the problem in a few words (what you did, what you expected, what happened). Select to type it with the keyboard.", d),
-                      row("Files that will be sent", report_files_help()),
-                      row("Send the report", "Sends the report to the developer's issue tracker on GitHub, then opens the new issue in your browser. Nothing is sent before you choose this."),
-                      row("Status", rep_status.empty() ? std::string("Nothing is sent until you choose Send the report.") : rep_status, rep_working ? "Sending..." : rep_sent ? rep_value : ""),
-                      row("Back")};
-            if (!rep_working && !rep_sent) p.rows[3].value = "";
-            break;
-        }
-        case Screen::ReportText:
-            break;
-        case Screen::Failed:
-            p.title = "NOT FINISHED";
-            p.tab = "Stopped";
-            for (const auto& pa : paragraphs(fail_msg)) p.rows.push_back(row(pa.first, pa.second, pa.first == "What happened" ? fail_title : ""));
-            p.rows.push_back(row("Try again", "Runs the steps again; what is already done is kept."));
-            p.rows.push_back(
-                      row("Report an issue", "Send the log and what failed to the developer. You see what is sent first."));
-            if (can_open_log()) {
-                p.rows.push_back(row("Open setup.log", "The log of this install: every step's output and why it stopped. " + log_path));
-                p.rows.push_back(row("Show setup.log in its folder", "Opens the install folder with setup.log selected, e.g. to send the file. " + log_path));
-            }
-            p.rows.push_back(row("Back to the start"));
-            p.rows.push_back(row("Quit"));
-            break;
-        }
-        return p;
+    void pump_work() {
+        if (!work.valid() || work.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        work.get();
+        surprise();
+        auto done = std::move(work_done);
+        done();
     }
 
     // ---- Report an issue ----
@@ -721,7 +367,7 @@ struct App {
         pr.space_dir = wd.empty() ? setup::home_dir() : wd;
         std::error_code ec;
         if (!fs::exists(pr.space_dir, ec)) pr.space_dir = setup::home_dir();
-        pr.facts.push_back({"installer_screen", std::to_string((int)screen)});
+        pr.facts.push_back({"installer_screen", cur.key});
 #ifdef _WIN32
         pr.facts.push_back({"installer_platform", "windows"});
 #elif defined(__APPLE__)
@@ -734,37 +380,37 @@ struct App {
     }
     std::string report_files_help() {
         report_configure();
-        std::string s = "Sent: your description, the installer's version, OS, CPU, memory and free space, which step failed, and ";
+        std::string s = "Your description, the installer's version, OS, CPU, memory, free space, which step failed";
         for (const auto& f : psp_report::preview(false)) {
             if (f.name == "report.json") continue;
-            s += f.name + ", ";
+            s += ", " + f.name;
         }
-        s += "(your user name and home folder are replaced by ~). Never sent: your disc image, cloud.ini, saves.";
-        return s;
+        return s + ". Your user name and home folder are replaced by ~. Never sent: your disc image, cloud.ini, saves.";
     }
-    void begin_report(Screen back) {
-        rep_back = back;
+    void begin_report(Screen from) {
+        rep_back = from;
         rep_sent = rep_working = false;
         rep_status.clear();
-        go(Screen::Report, 0);
+        rep_url.clear();
+        go(Screen::Report);
     }
     void send_report() {
         if (rep_working) return;
-        if (rep_text.empty() && rep_failed_step.empty()) { rep_status = "Write a few words about what went wrong first (What went wrong)."; dirty = true; return; }
+        if (rep_text.empty() && rep_failed_step.empty()) { edit_text(Screen::ReportText, rep_text, "The build stops at 40 percent..."); return; }
         report_configure();
         psp_report::Params p;
         p.description = rep_text;
         if (!rep_failed_step.empty()) p.description += (rep_text.empty() ? "" : "\n\n") + std::string("Failed: ") + rep_failed_step;
-        p.title = "Installer: " + (rep_text.empty() ? rep_failed_step : rep_text.substr(0, 70));
+        p.title = "Installer: " + (rep_text.empty() ? rep_failed_step : ui::prefix(rep_text, 70));
         p.include_dump = false;
         if (!rep_failed_step.empty()) p.extra.push_back({"failure", rep_failed_step});
         if (!prog.stage.empty()) p.extra.push_back({"last_step", prog.stage});
         if (!prog.last_line.empty()) p.extra.push_back({"last_line", prog.last_line});
-        if (!psp_report::start(p)) { rep_status = "A report is already being sent."; dirty = true; return; }
+        dirty = true;
+        if (!psp_report::start(p)) { rep_status = "A report is already being sent."; return; }
         rep_working = true;
         rep_sent = false;
         rep_status = "Collecting the report...";
-        dirty = true;
     }
     void pump_report() {
         if (!rep_working) return;
@@ -774,30 +420,79 @@ struct App {
         rep_working = false;
         rep_sent = true;
         rep_status = st.text;
-        rep_value = st.state == psp_report::Status::Done ? st.text : "Not sent";
-        sel = 3;   // the Status row, whose help says what happened (and where the zip was saved when it did not go)
         if (st.state == psp_report::Status::Done) {
+            rep_value = st.text;
+            rep_url = st.issue_url;
             std::fprintf(stderr, "[REPORT] %s %s\n", st.text.c_str(), st.issue_url.c_str());
             rep_text.clear();   // sent: the next report starts empty (a failed one keeps the text for a retry)
             const char* no = std::getenv("PSPRECOMP_REPORT_NO_OPEN");
             if (!(no && no[0] == '1')) SDL_OpenURL(st.issue_url.c_str());
-            rep_status = st.text + ". Your browser opens it: " + st.issue_url;
         }
-        log_line("report: " + rep_status);
-        dirty = true;
-    }
-    void marker(bool on) {
-        if (marker_path.empty()) return;
-        if (on) { if (FILE* f = std::fopen(marker_path.c_str(), "wb")) { std::fputs("install running\n", f); std::fclose(f); } }
-        else { std::error_code ec; fs::remove(marker_path, ec); }
+        log_line("report: " + rep_status + (rep_url.empty() ? "" : " " + rep_url));
+        if (screen == Screen::Report) go(Screen::Report, rep_url.empty() ? "Send the report" : "Done");
     }
 
-    bool can_open_log() const {   // a desktop with a setup.log to show (Android: the app's storage, not reachable from here)
+    // ---- the marker of a running install: what Resume needs ----
+    std::string pending_file() const { return marker_path + ".ini"; }
+    void marker(bool on) {
+        if (marker_path.empty()) return;
         std::error_code ec;
-        return !log_path.empty() && std::filesystem::is_regular_file(log_path, ec);
+        if (!on) { fs::remove(marker_path, ec); fs::remove(pending_file(), ec); return; }
+        setup::State p;
+        p.workdir = installing() ? workdir : state.workdir; p.iso = installing() ? iso : state.iso; p.version = state.version; p.options = kind == "update" || kind == "rebuild" ? state.options : opt;
+        setup::save_state(pending_file(), p);
+        if (FILE* f = std::fopen(marker_path.c_str(), "wb")) {
+            std::fprintf(f, "install running\nkind=%s\nsteam=%d\nsaves=%s\ndlc=%s\nupdate=%s\n", kind.c_str(), opt.steam ? 1 : 0, opt.import_saves.c_str(), opt.import_dlc.c_str(), upd_line.c_str());
+            std::fclose(f);
+        }
+    }
+    // The last install never reached its end (the program was closed or crashed, power loss): offer to go on.
+    void ask_interrupted() {
+        std::map<std::string, std::string> m;
+        {
+            std::ifstream f(marker_path);
+            for (std::string l; std::getline(f, l);) { const size_t e = l.find('='); if (e != std::string::npos) m[l.substr(0, e)] = l.substr(e + 1); }
+        }
+        const setup::State p = setup::load_state(pending_file());
+        marker(false);
+        const std::string k = m["kind"];
+        const std::string wd = p.workdir.empty() ? state.workdir : p.workdir;
+        if (!wd.empty()) load_log((fs::path(wd) / "setup.log").string());
+        std::function<void()> resume;
+        if (k == "install" && !p.workdir.empty() && !p.iso.empty()) resume = [this, p, m] {
+            iso = p.iso; workdir = p.workdir; opt = p.options;
+            opt.steam = m.count("steam") && m.at("steam") == "1"; opt.import_saves = m.at("saves"); opt.import_dlc = m.at("dlc");
+            screen = Screen::Welcome;
+            start_install_or_ask();
+        };
+        else if (k == "rebuild" && installed()) resume = [this] { opt = state.options; start_plan(true); };
+        else if (k == "update" && installed()) resume = [this, m] {
+            upd_line = m.at("update"); upd = setup::parse_update_line(upd_line);
+            if (upd.available) { opt = state.options; start_plan(false, true); } else begin_check(true);
+        };
+        else if (k == "extras" && installed()) resume = [this, p, m] {
+            opt = p.options; opt.steam = m.count("steam") && m.at("steam") == "1"; opt.import_saves = m.at("saves"); opt.import_dlc = m.at("dlc");
+            extras_mode = true; workdir = state.workdir;
+            start_install_or_ask();
+        };
+        Dialog d;
+        d.key = "interrupted";
+        d.title = k == "update" ? "The last update did not finish" : k == "extras" || k == "disc" ? "The last change did not finish" : "The last build did not finish";
+        d.body = "It was stopped before it was done." + std::string(resume ? " Resume continues where it stopped; finished work is kept." : "");
+        d.icon = ui::Icon::Refresh;
+        d.back = [this] { back(Screen::Welcome); start_checks(); };
+        if (resume) d.cards.push_back(button(ui::Icon::Refresh, k == "update" ? "Resume the update" : k == "extras" ? "Resume" : "Resume the build", resume, ui::Style::Primary));
+        if (k == "install") d.cards.push_back(button(ui::Icon::Disc, "Start over", [this, p] { if (!p.workdir.empty()) workdir = p.workdir; begin_pick(Pick::Iso, Screen::Welcome); }));
+        d.cards.push_back(button(ui::Icon::Bug, "Report an issue", [this] { rep_failed_step = "The last run did not finish: the program was closed or crashed while it worked."; begin_report(Screen::Welcome); }));
+        d.cards.push_back(button(ui::Icon::Close, "Not now", d.back));
+        ask(d);
+    }
+
+    bool can_open_log() const {
+        std::error_code ec;
+        return !log_path.empty() && fs::is_regular_file(log_path, ec);
     }
     std::string cur_workdir() const { return !state.workdir.empty() ? state.workdir : workdir; }
-    bool quit_after_msg = false;   // the uninstall's summary: the program closes after it
     // Where Uninstall exports the saves: Documents, else the home folder.
     static std::string export_dir() {
         std::error_code ec;
@@ -813,51 +508,100 @@ struct App {
         if (!r.failed.empty()) { t += "\n\nCould not remove (delete by hand):"; for (const auto& f : r.failed) t += "\n" + f; }
         return t + "\n\nThis program closes now.";
     }
-    bool is_browser() const { return screen == Screen::PickIso || screen == Screen::PickUndub || screen == Screen::BrowseDir; }
-    int row_count() { return is_browser() ? (int)br.list.size() : (int)page().rows.size(); }
+
+    void run_uninstall(int mode) {   // 0 keep the saves, 1 copy them out first, 2 remove them too
+        setup::UninstallOptions uo;
+        uo.keep_saves = mode == 0;
+        if (mode == 1) uo.export_saves_to = export_dir();
+        auto r = std::make_shared<setup::UninstallResult>();
+        run_work("Uninstall", "Removing the game", "This takes a moment.", [this, r, uo] { *r = setup::uninstall(layout, cur_workdir(), uo); }, [this, r] {
+            const bool ok = r->error.empty();
+            if (ok) { state = setup::State(); workdir.clear(); check_state = NotChecked; }
+            message(ok ? "The game was removed" : "Uninstall stopped", uninstall_summary(*r), Screen::Welcome, [this, ok] { if (ok) quit = true; else back(Screen::UninstallConfirm); }, !ok || !r->failed.empty());
+        });
+    }
+    void ask_reset() {
+        Dialog d;
+        d.key = "reset"; d.title = "Reset game settings?"; d.icon = ui::Icon::Refresh;
+        d.body = "All game options go back to default. Downloaded GPU drivers are removed too (use this if one stops the game from starting). Saves, game files and texture packs are kept.";
+        d.focus = "Cancel";
+        d.back = [this] { back(Screen::Welcome); };
+        d.cards = {button(ui::Icon::Refresh, "Reset", [this] {
+                       bool ok = true;
+                       const std::string t = setup::reset_game_settings(cur_workdir(), &ok);
+                       message(ok ? "Settings reset" : "Could not reset", t, Screen::Welcome, !ok);
+                   }, ui::Style::Danger),
+                   button(ui::Icon::Close, "Cancel", d.back)};
+        ask(d);
+    }
+    // "Cancel the build?"; closing: the window was closed while it runs.
+    void ask_cancel(bool closing) {
+        if (screen == Screen::Message && dlg.key == "cancel") { if (closing) quit = true; return; }   // closed a second time
+        Dialog d;
+        d.key = "cancel"; d.title = closing ? "Stop and close?" : "Cancel the build?"; d.icon = ui::Icon::Warn;
+        d.body = "Work done so far is kept; you can continue later.";
+        const Screen from = screen == Screen::Log ? Screen::Log : Screen::Build;
+        d.under = from;
+        d.back = [this, from] { back(from); };
+        d.cards = {button(ui::Icon::Build, "Keep building", d.back, ui::Style::Primary), button(ui::Icon::Close, closing ? "Stop and close" : "Yes, cancel", [this, closing] {
+            if (closing) { quit = true; return; }
+            proc.kill();
+            building = false;
+            fail("The installation was cancelled.", 0, true);
+        }, ui::Style::Danger)};
+        ask(d);
+    }
+    void retry() {
+        if (failed_play) { failed_play = false; play(); }
+        else if (plan.empty()) back(Screen::Welcome);
+        else restart_plan();
+    }
 
     // ---- actions ----
     void start_plan(bool rebuild, bool update = false, bool android_install = false, bool extras = false) {
-        extras_run = extras;
         step_note.clear();
-        rebuild_only = rebuild || update || android_install || extras;
-        updating = update;
-        android_inst = android_install;
+        if (extras) { if (kind != "steam" && kind != "disc") kind = "extras"; }   // the plan was made by the caller
+        else kind = android_install ? "android" : update ? "update" : rebuild ? "rebuild" : "install";
         const setup::Options& o = (rebuild || update) ? state.options : opt;
-        if (extras) {}   // plan already built by start_extras()
-        else
         if (android_install) plan = setup::plan_android_install(layout, cur_workdir());
-        else if (update) plan = setup::plan_update(layout, state.workdir, o, upd, state.iso);
-        else plan = rebuild ? setup::plan_rebuild(layout, state.workdir, o) : setup::plan_install(layout, iso, workdir, o);
-        log_open((rebuild || update || extras) ? state.workdir : workdir);
+        else if (update) {
+            plan = setup::plan_update(layout, state.workdir, o, upd, state.iso);
+            if (!installed()) { plan.resize(1); plan[0].weight = 1; plan[0].base = 0; }   // no game yet: only the program files
+        } else if (!extras) plan = rebuild ? setup::plan_rebuild(layout, state.workdir, o) : setup::plan_install(layout, iso, workdir, o);
+        restart_plan();
+    }
+    void restart_plan() {
+        const std::string dir = installing() ? workdir : state.workdir;
+        log_open(dir.empty() ? fs::path(marker_path).parent_path().string() : dir);
+        logbuf.clear();
+        tail_lines.clear();
         rep_failed_step.clear();
+        disc_keys.clear();
+        failed_play = false;
         marker(true);
         prog = setup::Progress();
         prog.stage = plan[0].label;
         prog.explain = plan[0].explain;
-        prog.step = 0;
         prog.start_ms = now_ms();
+        step_ms.clear();
         building = true;
+        go(Screen::Build, "Bigger log");
         start_step();
-        go(Screen::Build, 3);
     }
 
-
     void start_step() {
-        if (!proc.start(plan[(size_t)prog.step].argv, plan[(size_t)prog.step].env, "")) {
-            fail("Could not start: " + proc.error());
-            return;
-        }
+        step_start = now_ms();
+        if (!proc.start(plan[(size_t)prog.step].argv, plan[(size_t)prog.step].env, "")) fail("Could not start: " + proc.error());
     }
 
     // setup.log in the install folder: every build line plus the failure reason (the wizard has no console on Windows)
     FILE* logf = nullptr;
-    std::string log_path;   // setup.log of this run (the failure page opens it)
+    std::string log_path;   // setup.log of this run (the log and failure pages open it)
     void log_open(const std::string& dir) {
         if (logf) { std::fclose(logf); logf = nullptr; }
         std::error_code ec;
-        std::filesystem::create_directories(dir, ec);
-        log_path = (std::filesystem::path(dir) / "setup.log").string();
+        fs::create_directories(dir, ec);
+        log_path = (fs::path(dir) / "setup.log").string();
         logf = std::fopen(log_path.c_str(), "ab");
         if (logf) { std::fprintf(logf, "\n===== psprecomp_setup run =====\n"); std::fflush(logf); }
     }
@@ -865,111 +609,139 @@ struct App {
     void log_line(const std::string& l) {
         tail_lines.push_back(l);
         if (tail_lines.size() > 40) tail_lines.pop_front();
+        logbuf.push(l);
         if (logf) { std::fprintf(logf, "%s\n", l.c_str()); std::fflush(logf); }
     }
+    void load_log(const std::string& path) {   // an earlier run's setup.log, for the log page
+        std::ifstream f(path);
+        if (!f) return;
+        log_path = path;
+        logbuf.clear();
+        for (std::string l; std::getline(f, l);) logbuf.push(l);
+    }
+    Screen log_back = Screen::Build;
+    void open_log(Screen from) {
+        log_back = from;
+        go(Screen::Log);
+    }
+    void show_log_file() {
+        if (logf) std::fflush(logf);
+        std::string err;
+        const Screen from = screen;
+        if (!setup::open_on_desktop(log_path, true, &err)) message("Could not open the folder", err + ".\n\nThe file is " + log_path, from, true);
+    }
 
-    void fail(const std::string& msg, int code = 0) {
-        log_line("FAILED: " + msg);
-        building = false;
-        marker(false);
+    void fail(const std::string& msg, int code = 0, bool cancelled = false) {
         setup::FailureCtx fc;
+        for (const std::string& t : tail_lines) fc.tail += t + "\n";
+        building = false;
+        if (!(cancelled && installing())) marker(false);   // a cancelled install can go on at the next start
         fc.step = prog.step >= 0 && prog.step < (int)plan.size() ? plan[(size_t)prog.step].label : "";
         fc.stage = prog.stage;
         fc.error = prog.error.empty() ? msg : prog.error;
-        for (const std::string& t : tail_lines) fc.tail += t + "\n";
         fc.workdir = cur_workdir();
         fc.exit_code = code;
+        fc.cancelled = cancelled;
         const setup::Failure f = setup::explain_failure(fc);
+        const std::deque<std::string> shown = tail_lines;   // the page shows the tool's last lines, not these two
+        log_line("FAILED: " + msg);
         log_line("Reason (" + f.kind + "): " + f.why);
+        tail_lines = shown;
         fail_msg = f.text();
         fail_kind = f.kind;
         fail_title = f.title();
         rep_failed_step = (prog.stage.empty() ? std::string() : prog.stage + ": ") + msg;
-        go(Screen::Failed, paragraphs(fail_msg).size() > 1 ? 1 : 0);   // on the "Why" row
+        if (!cancelled) surprise();
+        go(Screen::Failed);
     }
-    std::string fail_kind, fail_title;
 
     void pump_build() {
         std::string line;
+        const int64_t until = now_ms() + 12;   // a flood of output must not hold up the window
+        bool more = false;
         while (proc.read_line(line)) {
             std::fprintf(stderr, "%s\n", line.c_str());
             log_line(line);
             if (line.compare(0, 10, "NEED_DISC ") == 0) note_need_disc(line);
             setup::feed_line(prog, plan, line, now_ms());
             dirty = true;
+            if (now_ms() > until) { more = true; break; }
         }
-        bool step_over = building && !proc.busy();
-        int code = 0;
-        if (step_over) code = proc.exit_code();
-        if (step_over) {
-            const bool opt_step = prog.step < (int)plan.size() && plan[(size_t)prog.step].optional;
-            if (code != 0 || !prog.error.empty()) {
-                if (opt_step) {   // e.g. no Steam installed: told at the end, the install itself is fine
-                    std::string why = prog.error.empty() ? prog.last_line : prog.error;
-                    const std::string lbl = plan[(size_t)prog.step].label;
-                    step_note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why)
-                                                                       : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
-                    log_line("optional step failed: " + step_note);
-                    prog.error.clear();
-                } else {
-                    fail(prog.error.empty() ? "A step failed (exit code " + std::to_string(code) + "); see setup.log in the install folder." : prog.error + ".", code);
-                    return;
-                }
-            } else if (opt_step) step_note = "The game was added to your Steam library.";
-            prog.fraction = std::max(prog.fraction, setup::step_done_fraction(plan, prog.step));
-            if (prog.step + 1 < (int)plan.size()) {
-                prog.step++;
-                prog.stage = plan[(size_t)prog.step].label;
-                prog.explain = plan[(size_t)prog.step].explain;
-                prog.detail.clear();
-                prog.last_line.clear();
-                prog.sub = 0;
-                prog.compile_i = prog.compile_n = 0;
-                start_step();
-            } else {
-                building = false;
-                marker(false);
-                if (!rebuild_only) {
-                    state.workdir = workdir;
-                    state.iso = iso;
-                    state.version = "dev";
-                    state.options = opt;
-                    state.options.clear_actions();   // an added texture pack is done: the switch is off again next time
-                    write_settings();
-                }
-                if (extras_run) { state.options = opt; state.options.clear_discs(); state.options.steam = false; opt.steam = false; }
-                setup::save_state(state_file, state);
-                if (!rebuild_only) {
-                    std::string where, serr;
-                    if (setup::create_shortcut(workdir, layout.root, &where, &serr)) shortcut_note = "A menu entry was added: " + where;
-                    else shortcut_note = "No menu entry (" + serr + ")";
-                    setup::create_installer_shortcut(&serr);
-                    if (!step_note.empty()) shortcut_note += ". " + step_note;
-                    if (!auto_disc_note.empty()) shortcut_note += ". " + auto_disc_note;
-                }
-                if (extras_run && disc_refresh) {   // the mod rebuilt from the disc picked on the DiscNeeded page
-                    disc_refresh = false;
-                    extras_mode = false;
-                    const setup::Extra* e = disc_keys.empty() ? nullptr : setup::find_extra(disc_keys.front());
-                    if (!disc_keys.empty()) disc_keys.erase(disc_keys.begin());
-                    if (!disc_keys.empty()) { disc_note.clear(); go(Screen::DiscNeeded, 1); return; }   // the next included mod that needs its disc
-                    msg_title = "MOD UPDATED";
-                    msg_text = (e ? e->title : std::string("The mod")) + " is up to date.";
-                    play_after_msg = launch_mode;
-                    go(Screen::Message);
-                } else if (extras_run) {
-                    extras_mode = false;
-                    msg_title = "DONE";
-                    msg_text = (step_note.empty() ? std::string("The extras are in place.") : step_note);
-                    go(Screen::Message);
-                } else if (updating && !disc_keys.empty()) {   // the app is updated, an included mod could not be: ask for its disc now
-                    const setup::Extra* e = setup::find_extra(disc_keys.front());
-                    disc_note = "The app is updated, but " + (e ? e->title : std::string("an included mod")) + " could not be updated with it.";
-                    go(Screen::DiscNeeded, 1);
-                } else go(Screen::Done);
+        if (more || !building || proc.busy()) return;
+        const int code = proc.exit_code();
+        const bool opt_step = prog.step < (int)plan.size() && plan[(size_t)prog.step].optional;
+        if (code != 0 || !prog.error.empty()) {
+            if (!opt_step) {
+                fail(prog.error.empty() ? "A step failed (exit code " + std::to_string(code) + "); see setup.log in the install folder." : prog.error + ".", code);
+                return;
             }
-            dirty = true;
+            // e.g. no Steam installed: told at the end, the install itself is fine
+            const std::string why = prog.error.empty() ? prog.last_line : prog.error, lbl = plan[(size_t)prog.step].label;
+            step_note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why) : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
+            log_line("optional step failed: " + step_note);
+            prog.error.clear();
+        } else if (opt_step && plan[(size_t)prog.step].label.find("Steam") != std::string::npos) step_note = "The game was added to your Steam library.";
+        prog.fraction = std::max(prog.fraction, setup::step_done_fraction(plan, prog.step));
+        step_ms.push_back(now_ms() - step_start);
+        dirty = true;
+        if (prog.step + 1 < (int)plan.size()) {
+            prog.step++;
+            prog.stage = plan[(size_t)prog.step].label;
+            prog.explain = plan[(size_t)prog.step].explain;
+            prog.detail.clear();
+            prog.last_line.clear();
+            prog.sub = 0;
+            prog.compile_i = prog.compile_n = 0;
+            start_step();
+            return;
         }
+        finish_plan();
+    }
+
+    void finish_plan() {
+        building = false;
+        marker(false);
+        surprise();
+        shortcut_note.clear();
+        if (installing()) {
+            state.workdir = workdir;
+            state.iso = iso;
+            state.version = "dev";
+            state.options = opt;
+            state.options.clear_actions();   // an added texture pack is done: the switch is off again next time
+            write_settings();
+        }
+        const bool extras_run = kind == "extras" || kind == "steam" || kind == "disc";
+        if (extras_run) { state.options = opt; state.options.clear_discs(); state.options.steam = false; opt.steam = false; }
+        save_state();
+        if (installing()) {
+            std::string where, serr;
+            if (setup::create_shortcut(workdir, layout.root, &where, &serr)) shortcut_note = "A menu entry was added";
+            else shortcut_note = "No menu entry (" + serr + ")";
+            setup::create_installer_shortcut(&serr);
+            if (!step_note.empty()) shortcut_note += ". " + step_note;
+            if (!auto_disc_note.empty()) shortcut_note += ". " + auto_disc_note;
+            while (!shortcut_note.empty() && shortcut_note.back() == '.') shortcut_note.pop_back();
+        }
+        if (kind == "update") {
+            check_state = Newest;
+            upd = setup::UpdateInfo();
+            version_text = "v" + release_version(layout.root);
+        }
+        if (kind == "disc") {   // the mod rebuilt from the disc picked on the DiscNeeded page
+            disc_refresh = extras_mode = false;
+            const setup::Extra* e = disc_todo.empty() ? nullptr : setup::find_extra(disc_todo.front());
+            if (!disc_todo.empty()) disc_todo.erase(disc_todo.begin());
+            if (!disc_todo.empty()) { disc_keys = disc_todo; disc_note.clear(); go(Screen::DiscNeeded); return; }   // the next included mod that needs its disc
+            message("Mod updated", (e ? e->title : std::string("The mod")) + " is up to date.", Screen::Welcome, [this] { if (launch_mode) play(); else back(Screen::Welcome); });
+        } else if (extras_run) {
+            extras_mode = false;
+            message("Done", step_note.empty() ? "The extras are in place." : step_note, Screen::Welcome, step_note.rfind("Not added", 0) == 0);
+        } else if (kind == "update" && !disc_keys.empty()) {   // the app is updated, an included mod could not be: ask for its disc now
+            const setup::Extra* e = setup::find_extra(disc_keys.front());
+            disc_note = "The app is updated, but " + (e ? e->title : std::string("an included mod")) + " could not be updated with it.";
+            go(Screen::DiscNeeded);
+        } else go(Screen::Done);
     }
 
     void write_settings() {
@@ -988,76 +760,90 @@ struct App {
     }
 
     // ---- update check ----
+    // At the start of the program: with the game installed and the check on, look for an update. --launch waits for the answer and plays;
+    // the wizard shows it on the start page when it is there.
+    void start_checks() {
+        if (!installed() || !layout_problem.empty()) return;
+        if (setup::update_check_enabled(state.workdir)) begin_check(false);
+        else if (launch_mode) play();
+    }
     void begin_check(bool manual) {
         if (!layout_problem.empty()) { go(Screen::Welcome); return; }
         manual_check = manual;
+        if (manual || launch_mode) go(Screen::Checking);
+        dirty = true;
+        if (checking) return;   // already running: its answer counts for both
         check_result.clear();
-        if (!check_proc.start(setup::update_check_argv(layout), {{"PYTHONUNBUFFERED", "1"}}, "")) {
-            finish_check(setup::UpdateInfo());
-            return;
-        }
         checking = true;
         check_start = now_ms();
-        go(Screen::Checking);
-    }
-
-    void finish_check(const setup::UpdateInfo& u) {
-        checking = false;
-        upd = u;
-        if (u.available) {
-            notes_text.clear();
-            notes_proc.start(setup::release_notes_argv(layout, u.current, u.version), {{"PYTHONUNBUFFERED", "1"}}, "");
-            go(Screen::UpdateAvail);
-            return;
+        if (!check_proc.start(setup::update_check_argv(layout), {{"PYTHONUNBUFFERED", "1"}}, "")) {
+            check_result = "ERROR " + check_proc.error();
+            finish_check();
         }
-        if (manual_check) {
-            msg_title = "UPDATES";
-            msg_text = u.error.empty() ? "You have the newest version." : "Could not check for updates: " + u.error;
-            go(Screen::Message);
-        } else if (launch_mode) play();
-        else go(Screen::Welcome);
     }
-
-
+    void finish_check() {
+        checking = false;
+        dirty = true;
+        const bool waiting = screen == Screen::Checking;
+        upd = setup::parse_update_line(check_result);
+        upd_line = check_result;
+        check_state = upd.available ? Found : upd.error.empty() ? Newest : NotChecked;
+        if (upd.available) {
+            notes_text.clear();
+            notes_proc.start(setup::release_notes_argv(layout, upd.current, upd.version), {{"PYTHONUNBUFFERED", "1"}}, "");
+        }
+        if (!waiting) return;   // the start page shows it
+        surprise();
+        if (upd.available) go(Screen::UpdateAvail);
+        else if (manual_check)
+            message("Updates", upd.error.empty() ? "You have the newest version." : "Could not check for updates: " + upd.error, Screen::Welcome, !upd.error.empty());
+        else if (launch_mode) play();
+        else back(Screen::Welcome);
+    }
+    void skip_check() {
+        if (checking) check_proc.kill();
+        checking = false;
+        if (launch_mode && !manual_check) play(); else back(Screen::Welcome);
+    }
     void pump_notes() {
         std::string line;
-        while (notes_proc.read_line(line)) notes_text += (notes_text.empty() ? "" : "\n") + line;
+        const bool was = notes_proc.busy();
+        while (notes_proc.read_line(line)) { notes_text += (notes_text.empty() ? "" : "\n") + line; dirty = true; }
+        if (was != notes_proc.busy()) dirty = true;
     }
-
     void pump_check() {
         std::string line;
-        while (check_proc.read_line(line)) {
+        while (check_proc.read_line(line))
             if (line.compare(0, 6, "UPDATE") == 0 || line.compare(0, 8, "NOUPDATE") == 0 || line.compare(0, 5, "ERROR") == 0) check_result = line;
-        }
-        if (checking && (!check_proc.busy() || now_ms() - check_start > 15000)) {
-            if (check_proc.busy()) { check_proc.kill(); check_result = "ERROR timed out"; }
-            finish_check(setup::parse_update_line(check_result));
-        }
+        if (check_proc.busy() && now_ms() - check_start <= 15000) return;
+        if (check_proc.busy()) { check_proc.kill(); check_result = "ERROR timed out"; }
+        finish_check();
     }
 
+    // Starts the game and closes this window. An older install of an included mod is brought up to date before every start
+    // (docs/installer.md "Included mods"); one that needs its disc again is asked for, not skipped silently.
     void play() {
-        std::string err;
-        {   // an older install of an included mod is brought up to date before every start (docs/installer.md "Included mods")
-            const std::string wd = state.workdir.empty() ? workdir : state.workdir;
-            if (!disc_skip) {
-                const std::string notes = setup::migrate_included_mods(layout, wd, state.iso);
-                if (!notes.empty()) std::fprintf(stderr, "%s", notes.c_str());
-                disc_keys.clear();
-                note_need_disc(notes);
-                if (!disc_keys.empty()) {   // an update that needs its disc again: ask, do not start silently
-                    if (logf == nullptr) log_open(wd);
-                    log_line(notes);
-                    disc_note.clear();
-                    go(Screen::DiscNeeded, 1);
-                    return;
-                }
+        const std::string wd = state.workdir.empty() ? workdir : state.workdir;
+        auto notes = std::make_shared<std::string>();
+        run_work("Dissidia 012", "Starting the game", "One moment.", [this, wd, notes, near_disc = state.iso, skip = disc_skip] { if (!skip) *notes = setup::migrate_included_mods(layout, wd, near_disc); }, [this, wd, notes] {
+            if (!notes->empty()) std::fprintf(stderr, "%s", notes->c_str());
+            disc_keys.clear();
+            note_need_disc(*notes);
+            if (!disc_keys.empty()) {
+                if (logf == nullptr) log_open(wd);
+                log_line(*notes);
+                disc_note.clear();
+                kind = "disc";
+                go(Screen::DiscNeeded);
+                return;
             }
-        }
-        if (!setup::launch_game(state.workdir.empty() ? workdir : state.workdir, &err)) {
+            std::string err;
+            if (setup::launch_game(wd, &err)) { quit = true; return; }
+            plan.clear();
+            prog = setup::Progress();
             fail(err);
-            return;
-        }
-        quit = true;
+            failed_play = true;
+        });
     }
 
     // ---- picking files and folders: the system dialog when there is one, else (or on request) the built-in browser ----
@@ -1070,39 +856,43 @@ struct App {
         return fs::is_directory(dl, ec) ? dl : fs::path(setup::home_dir());
     }
 
-    void begin_pick(Pick k, Screen back, bool explained = false) {
+    void begin_pick(Pick k, Screen from, bool explained = false) {
         pick = k;
-        before_pick = back;
-        if ((k == Pick::Iso || k == Pick::Disc) && !explained) { go(Screen::PickInfo, 0); return; }   // first say what to pick and what is valid
-        if (native_ok()) {
-            std::string start = pick_start(k).string();
+        before_pick = from;
+        if ((k == Pick::Iso || k == Pick::Disc) && !explained) { go(Screen::PickInfo); return; }   // first say what to pick and what is valid
+        if (!native_ok()) { open_browser(); return; }
+        const std::string start = pick_start(k).string();
 #ifdef _WIN32
-            pfd::last_error().clear();
+        pfd::last_error().clear();
 #endif
-            log_line(std::string("native dialog: opening the ") + (k == Pick::Dir ? "folder" : "file") + " chooser, start " + start);
-            if (k == Pick::Dir) dir_dlg = std::make_unique<pfd::select_folder>("Choose the install folder", start);
-            else {
-                const setup::Extra* x = k == Pick::Disc ? picked_extra() : nullptr;
-                std::string pat;   // e.g. "*.zip *.ZIP *.7z *.7Z": the extra's file types (a disc image by default)
-                for (const std::string& ext : x ? x->disc.patterns : std::vector<std::string>{".iso", ".cso"}) {
-                    std::string up = ext;
-                    for (char& ch : up) ch = (char)std::toupper((unsigned char)ch);
-                    pat += (pat.empty() ? "*" : " *") + ext + " *" + up;
-                }
-                file_dlg = std::make_unique<pfd::open_file>(x ? "Choose: " + x->disc.page_title : std::string("Choose your Dissidia 012 disc image"), start,
-                                                            std::vector<std::string>{x ? x->disc.filter_name : std::string("PSP disc images"), pat, "All files", "*"});
-            }
-            go(Screen::Waiting);
-        } else {
-            open_browser();
+        log_line(std::string("native dialog: opening the ") + (k == Pick::Dir ? "folder" : "file") + " chooser, start " + start);
+        if (k == Pick::Dir) dir_dlg = std::make_unique<pfd::select_folder>("Choose the install folder", start);
+        else {
+            const setup::Extra* x = k == Pick::Disc ? picked_extra() : nullptr;
+            std::string pat;   // e.g. "*.zip *.ZIP *.7z *.7Z": the extra's file types (a disc image by default)
+            for (const std::string& ext : x ? x->disc.patterns : std::vector<std::string>{".iso", ".cso"}) pat += (pat.empty() ? "*" : " *") + ext + " *" + upper(ext);
+            file_dlg = std::make_unique<pfd::open_file>(x ? "Choose: " + x->disc.page_title : std::string("Choose your Dissidia 012 disc image"), start,
+                                                        std::vector<std::string>{x ? x->disc.filter_name : std::string("PSP disc images"), pat, "All files", "*"});
         }
+        go(Screen::Waiting);
     }
+    Screen pick_page() const { return pick == Pick::Dir ? before_pick : Screen::PickInfo; }   // where a cancelled choice returns to
 
     void open_browser() {
         drop_dialogs();
         br.exts = pick == Pick::Disc && picked_extra() ? picked_extra()->disc.patterns : std::vector<std::string>{".iso", ".cso"};
         br.open(pick_start(pick), pick == Pick::Dir);
         go(pick == Pick::Dir ? Screen::BrowseDir : pick == Pick::Disc ? Screen::PickUndub : Screen::PickIso);
+    }
+    void open_entry(const Entry& e) {
+        if (e.type_path) edit_text(Screen::TypePath, br.cur.string(), "/path/to/a/folder");
+        else if (e.dir) {
+            const std::string came_from = e.up ? br.cur.filename().string() + "/" : "";
+            br.cur = e.path;
+            br.refresh();
+            want_focus = came_from;
+            dirty = true;
+        } else picked(e.path);
     }
 
     // A picked folder gets its own subfolder (Dissidia012), unless it already is / holds that install.
@@ -1115,71 +905,69 @@ struct App {
     }
 
     void picked(const std::string& path) {   // a chosen file (or folder when pick == Dir)
-        std::error_code ec;
         if (pick == Pick::Dir) {
             workdir = install_folder_in(path);
-            if (before_pick == Screen::Options) go(Screen::Options, 0); else go(Screen::InstallDir);
+            if (before_pick == Screen::Options) back(Screen::Options); else go(Screen::InstallDir);
         } else if (pick == Pick::Disc) {
             const setup::Extra* e = picked_extra();
             const std::string why = e && e->disc.check ? e->disc.check(path) : "";   // the right game, before anything is installed with it
             if (!why.empty()) {
                 if (e) opt.set(e->disc.key, "");
-                msg_title = e && e->disc.patterns.front() == ".iso" ? "WRONG DISC" : "WRONG FILE";
-                msg_text = why;
-                msg_back = Screen::PickInfo;   // OK: choose that file again (msg_pick, pick_extra)
-                msg_pick = pick;
-                go(Screen::Message);
+                Dialog d;
+                d.title = e && e->disc.patterns.front() == ".iso" ? "Wrong disc" : "Wrong file";
+                d.key = "wrong"; d.body = why; d.icon = ui::Icon::Warn; d.under = Screen::PickInfo;
+                d.back = [this] { back(before_pick); };
+                d.cards = {button(ui::Icon::Folder, "Choose another file", [this] { back(Screen::PickInfo); }, ui::Style::Primary), button(ui::Icon::Back, "Back", d.back)};
+                ask(d);
                 return;
             }
             if (e) opt.set(e->disc.key, path);
             if (disc_refresh) { start_disc_refresh(path); return; }
-            go_options();
+            go(Screen::Options);
             start_install_or_ask();
         } else {
             iso = path;
+            if (workdir.empty()) workdir = !state.workdir.empty() ? state.workdir : setup::default_install_dir();
             if (setup::undub_disc_problem(path).empty()) {   // a Dissidia 012 without the English voices (undub / Japanese)
-                msg_title = "UNDUBBED DISC";
-                msg_text = "This game file has other voice data than the retail EU / US disc (an undub or Japanese release). The install goes ahead, "
-                           "but mods that change voice data are not installed, and some things may not work. Choose OK to continue.";
-                msg_back = Screen::InstallDir;
-                if (workdir.empty()) workdir = !state.workdir.empty() ? state.workdir : setup::default_install_dir();
-                go(Screen::Message);
+                Dialog d;
+                d.key = "undub"; d.title = "Undubbed disc"; d.icon = ui::Icon::Warn; d.under = Screen::PickInfo;
+                d.body = "This game file has other voice data than the retail EU / US disc (an undub or Japanese release). The install works, "
+                         "but mods that change voice data are not installed, and some things may not work.";
+                d.back = [this] { back(Screen::PickInfo); };
+                d.cards = {button(ui::Icon::Check, "Continue", [this] { go(Screen::InstallDir); }, ui::Style::Primary), button(ui::Icon::Folder, "Choose another file", d.back)};
+                ask(d);
                 return;
             }
-            if (workdir.empty()) workdir = !state.workdir.empty() ? state.workdir : setup::default_install_dir();
             go(Screen::InstallDir);
         }
     }
 
     void poll_native() {
         reap_dialogs();
+        std::string r;
+        const bool dir = !file_dlg;
         if (file_dlg && file_dlg->ready(0)) {
-            auto r = file_dlg->result();
+            auto f = file_dlg->result();
             file_dlg.reset();
-            if (r.empty() && dialog_failed("file chooser")) return;
-            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r[0]); picked(r[0]); }
+            if (!f.empty()) r = f[0];
         } else if (dir_dlg && dir_dlg->ready(0)) {
-            std::string r = dir_dlg->result();
+            r = dir_dlg->result();
             dir_dlg.reset();
-            if (r.empty() && dialog_failed("folder chooser")) return;
-            if (r.empty()) go(before_pick); else { log_line("native dialog: picked " + r); picked(r); }
-        }
+        } else return;
+        if (win) SDL_RaiseWindow(win);
+        if (!r.empty()) { log_line("native dialog: picked " + r); picked(r); }
+        else if (!dialog_failed(dir ? "folder chooser" : "file chooser")) back(pick_page());
     }
 
     // A native dialog that returned nothing because it could not open (not because the user cancelled): log why and
-    // fall back to the built-in browser, or for the install folder to a text field to type / paste the path.
+    // fall back to the built-in browser.
     bool dialog_failed(const char* what) {
 #ifdef _WIN32
         std::string why = pfd::last_error();
         pfd::last_error().clear();
         if (why.empty()) return false;
         log_line(std::string("native dialog: the ") + what + " could not open: " + why + "; using the built-in one");
-        if (pick == Pick::Dir) {
-            open_browser();
-            osk.begin(u"Folder path", u"", 200, true);
-            psp_sddialog::osk_set_active(true);
-            go(Screen::TypePath);
-        } else open_browser();
+        open_browser();
         return true;
 #else
         (void)what;
@@ -1189,14 +977,16 @@ struct App {
 
     // DiscNeeded: "Not now". The game starts with the older moves (launch), or the finished update's page comes next.
     void skip_disc() {
+        const bool after_update = kind == "update";
         disc_refresh = false;
         disc_skip = true;   // not asked again in this run
         disc_keys.clear();
-        if (launch_mode) play(); else go(updating ? Screen::Done : Screen::Welcome);
+        if (launch_mode || !after_update) play(); else go(Screen::Done);
     }
 
     // The disc picked on the DiscNeeded page: that extra's own install step with it (no rebuild; the tool records the path in its
     // mod.json source_disc, so the next updates find it by themselves).
+    std::vector<std::string> disc_todo;   // the keys still to do while such a step runs
     void start_disc_refresh(const std::string& path) {
         workdir = state.workdir;
         setup::Options prev = state.options;
@@ -1208,15 +998,17 @@ struct App {
         o.set(e->disc.key, path);
         extras_mode = true;
         plan = setup::plan_extras(layout, workdir, prev, o);
-        if (plan.empty()) { disc_refresh = false; extras_mode = false; go(Screen::Welcome); return; }
+        if (plan.empty()) { disc_refresh = extras_mode = false; go(Screen::Welcome); return; }
+        disc_todo = disc_keys;
+        kind = "disc";
         start_plan(false, false, false, true);
     }
 
     void begin_steam() {   // only the Steam shortcut, for the installed game
-        if (!setup::feature_available(layout, "steam")) { msg_title = "STEAM"; msg_text = "This release cannot add the game to Steam yet."; go(Screen::Message); return; }
         workdir = state.workdir;
-        extras_mode = true;   // (the end page then returns to the start page)
+        opt = state.options;
         plan = setup::plan_steam(layout, workdir);
+        kind = "steam";
         start_plan(false, false, false, true);
     }
 
@@ -1224,8 +1016,8 @@ struct App {
         extras_mode = true;
         workdir = state.workdir;
         opt = state.options;
-        opt.clear_discs();   // a saved path (or Android descriptor) from the install is no longer valid
-        go_options(setup::extras().empty() ? OptRow{OR_START, ""} : OptRow{OR_EXTRA, setup::extras()[0].key});
+        opt.clear_discs();   // a saved path from the install is no longer valid
+        go(Screen::Options, setup::extras().empty() ? "" : setup::extras()[0].title);
     }
 
     // Applies the extras that differ from what is installed: no rebuild.
@@ -1236,13 +1028,12 @@ struct App {
         plan = setup::plan_extras(layout, workdir, prev, o);   // removes what was turned off, adds what was turned on (setup/extras.cpp)
         if (plan.empty()) {
             state.options = opt; state.options.clear_discs();
-            setup::save_state(state_file, state);
+            save_state();
             extras_mode = false;
-            msg_title = "EXTRAS";
-            msg_text = "Nothing needed to be added: the extras you chose are already in place.";
-            go(Screen::Message);
+            message("Extras", "Nothing needed to be added: the extras you chose are already in place.", Screen::Welcome);
             return;
         }
+        kind = "extras";
         start_plan(false, false, false, true);
     }
 
@@ -1268,10 +1059,14 @@ struct App {
         const std::string dir = extras_mode ? cur_workdir() : workdir;
         const std::string why = setup::space_problem(dir, setup::needed_bytes(false, dir, opt, extras_mode), false);
         if (why.empty()) return true;
-        msg_title = "NOT ENOUGH SPACE";
-        msg_text = why;
-        msg_back = Screen::Options;
-        go(Screen::Message, 1);   // on the "Why" row
+        std::string body;
+        for (const auto& p : paragraphs(why)) body += (body.empty() ? "" : "\n\n") + p.second;
+        Dialog d;
+        d.key = "space"; d.title = "Not enough space"; d.body = body; d.icon = ui::Icon::Warn; d.mood = ui::Mood::Danger; d.under = Screen::Options;
+        d.back = [this] { back(Screen::Options); };
+        if (!extras_mode) d.cards.push_back(button(ui::Icon::Folder, "Choose another folder", [this] { begin_pick(Pick::Dir, Screen::Options); }, ui::Style::Primary));
+        d.cards.push_back(button(ui::Icon::Back, "Back", d.back));
+        ask(d);
         return false;
     }
 
@@ -1283,587 +1078,1002 @@ struct App {
         if (extras_mode) { start_extras(); return; }
         std::error_code ec;
         fs::create_directories(workdir, ec);
-        if (ec) { fail("Cannot create " + workdir + ": " + ec.message()); return; }
+        if (ec) {
+            message("Cannot use this folder", "Cannot create " + workdir + ": " + ec.message() + ".\n\nChoose a folder you can write to.", Screen::InstallDir, true);
+            return;
+        }
         start_plan(false);
     }
 
-    void toggle_option(OptRow k, int dir = 1) {
-        switch (k.kind) {
-        case OR_EXTRA:
-            if (const setup::Extra* e = setup::find_extra(k.extra)) {
-                if (!e->feature.empty() && !setup::feature_available(layout, e->feature)) break;
-                if (e->choices.empty()) {
-                    opt.set(e->key, opt.on(e->key) ? "0" : "1");
-                    if (!opt.on(e->key) && !e->disc.key.empty()) opt.set(e->disc.key, "");   // its disc is picked again when turned on
-                } else {   // the next / previous choice
-                    size_t i = 0, n = e->choices.size();
-                    while (i < n && e->choices[i].value != opt.get(e->key)) i++;
-                    i = i >= n ? 0 : (i + n + (dir < 0 ? n - 1 : 1)) % n;
-                    opt.set(e->key, e->choices[i].value);
-                }
-            }
-            break;
-        case OR_UPDATES: opt.check_updates = !opt.check_updates; break;
-        case OR_ANDROID: if (setup::feature_available(layout, "android")) opt.android = !opt.android; break;
-        case OR_STEAM: if (setup::feature_available(layout, "steam")) opt.steam = !opt.steam; break;
-        case OR_SAVES: {   // Off -> each detected source -> Off
-            size_t i = 0;
-            if (!opt.import_saves.empty()) { while (i < save_sources.size() && save_sources[i].path != opt.import_saves) i++; i++; }
-            opt.import_saves = i < save_sources.size() ? save_sources[i].path : "";
-            if (save_sources.empty()) opt.import_saves.clear();
-            break;
+    void toggle_extra(const setup::Extra& e, int dir) {
+        dirty = true;
+        if (e.choices.empty()) {
+            opt.set(e.key, opt.on(e.key) ? "0" : "1");
+            if (!opt.on(e.key) && !e.disc.key.empty()) opt.set(e.disc.key, "");   // its disc is picked again when turned on
+            return;
         }
-        case OR_DLC: {   // Off -> each detected source -> Off
-            size_t i = 0;
-            if (!opt.import_dlc.empty()) { while (i < dlc_sources.size() && dlc_sources[i].path != opt.import_dlc) i++; i++; }
-            opt.import_dlc = i < dlc_sources.size() ? dlc_sources[i].path : "";
-            if (dlc_sources.empty()) opt.import_dlc.clear();
-            break;
+        size_t i = 0;   // the next / previous choice
+        const size_t n = e.choices.size();
+        while (i < n && e.choices[i].value != opt.get(e.key)) i++;
+        opt.set(e.key, e.choices[i >= n ? 0 : (i + n + (dir < 0 ? n - 1 : 1)) % n].value);
+    }
+
+    // ---- text entry ----
+    void edit_text(Screen s, const std::string& text, const std::string& placeholder) {
+        field = ui::TextField();
+        field.max = s == Screen::TypePath ? 200 : 300;
+        field.placeholder = placeholder;
+        field.insert(text);
+        go(s, "Done");
+    }
+    void text_done() {
+        std::string t = field.text;
+        if (screen == Screen::ReportText) { rep_text = t; go(Screen::Report, "Send the report"); return; }
+        while (!t.empty() && t.back() == ' ') t.pop_back();
+        std::error_code ec;
+        if (t.empty()) back(Screen::BrowseDir);
+        else if (fs::is_directory(fs::u8path(t), ec)) { br.open(fs::u8path(t), true); go(Screen::BrowseDir); }
+        else if (!fs::u8path(t).is_absolute()) message("Not a full path", "Type the whole path, from the drive or the root folder on.", Screen::BrowseDir, true);
+        else { workdir = t; go(Screen::InstallDir); }
+    }
+    // Pastes the clipboard into the text field (Ctrl+V, Shift+Insert, right-click). The path field drops the quotes and
+    // blanks around it that Explorer's "Copy as path" adds.
+    void paste_clipboard() {
+        char* c = SDL_GetClipboardText();
+        if (!c) return;
+        std::string t = c;
+        SDL_free(c);
+        if (screen == Screen::TypePath) {
+            t = t.substr(0, t.find_last_not_of(" \t\r\n\"") + 1);
+            t.erase(0, std::min(t.size(), t.find_first_not_of(" \t\r\n\"")));
+            t = t.substr(0, t.find_first_of("\r\n"));   // one line only
+            field.text.clear();
+            field.caret = 0;
         }
-        default: break;
-        }
+        for (char& ch : t) if (ch == '\n' || ch == '\t') ch = ' ';
+        field.insert(t);
         dirty = true;
     }
 
-    OptRow option_at(int i) const {
-        std::vector<OptRow> r = option_rows();
-        return i >= 0 && i < (int)r.size() ? r[(size_t)i] : OptRow{OR_BACK, ""};
-    }
-
-    void confirm() {
-        switch (screen) {
-        case Screen::Welcome:
-            if (!layout_problem.empty()) { if (sel == 1) begin_report(Screen::Welcome); else quit = true; break; }
-            if (installed()) {
-                switch (sel) {
-                case 0: play(); break;
-                case 1: begin_extras(); break;
-                case 2: begin_steam(); break;
-                case 3: begin_check(true); break;
-                case 4: opt = state.options; start_plan(true); break;
-                case 5: begin_pick(Pick::Iso, Screen::Welcome); break;
-                case 6: go(Screen::ResetConfirm); break;
-                case 7: begin_report(Screen::Welcome); break;
-                case 8: go(Screen::UninstallConfirm); break;
-                default: quit = true;
-                }
-            } else if (sel == 0) {
-                if (workdir.empty()) workdir = setup::default_install_dir();
-                begin_pick(Pick::Iso, Screen::Welcome);
-            } else if (sel == 1) begin_report(Screen::Welcome);
-            else quit = true;
-            break;
-        case Screen::PickInfo:
-            if (sel == 2) begin_pick(pick, before_pick, true);
-            else if (sel == 3) go(before_pick);
-            break;
-        case Screen::Waiting:
-            if (sel == 0) open_browser();
-            else { drop_dialogs(); go(before_pick); }
-            break;
-        case Screen::PickIso:
-        case Screen::PickUndub:
-        case Screen::BrowseDir: {
-            if (br.list.empty()) break;
-            Entry e = br.list[(size_t)sel];
-            if (e.type_path) {
-                osk.begin(u"Folder path", u"", 200, true);
-                psp_sddialog::osk_set_active(true);
-                go(Screen::TypePath);
-            } else if (e.use_here) {
-                picked(e.path);
-            } else if (e.dir) {
-                br.cur = e.path;
-                br.refresh();
-                sel = 0;
-                dirty = true;
-            } else {
-                picked(e.path);
-            }
-            break;
-        }
-        case Screen::InstallDir:
-            if (sel == 0) go_options();
-            else if (sel == 1) begin_pick(Pick::Dir, Screen::InstallDir);
-            else if (sel == 2) { workdir = setup::default_install_dir(); dirty = true; sel = 0; }
-            else begin_pick(Pick::Iso, Screen::Welcome);
-            break;
-        case Screen::Options: {
-            OptRow k = option_at(sel);
-            if (k.kind == OR_START) start_install_or_ask();
-            else if (k.kind == OR_BACK) cancel();
-            else if (k.kind == OR_FOLDER) { begin_pick(Pick::Dir, Screen::Options); }
-            else toggle_option(k);
-            break;
-        }
-        case Screen::Build:
-            if (sel == 3) {
-                proc.kill();
-                building = false;
-                fail("The installation was cancelled.");
-            }
-            break;
-        case Screen::Checking:
-            if (checking) check_proc.kill();
-            checking = false;
-            if (launch_mode) play(); else go(Screen::Welcome);
-            break;
-        case Screen::UpdateAvail:
-            if (sel == 0) { opt = state.options; start_plan(false, true); }
-            else if (sel == 2) {
-                pump_notes();
-                msg_title = "WHAT'S NEW";
-                msg_text = notes_text.empty() ? "Release notes are not available (offline, or not loaded yet). They are at https://github.com/schindlershadow/dissidia/releases" : notes_text;
-                for (size_t i; (i = msg_text.find("\n\n")) != std::string::npos;) msg_text.replace(i, 2, "\n");   // one paragraph: the message page shows it as one text
-                msg_back = Screen::UpdateAvail;
-                go(Screen::Message);
-            }
-            else if (launch_mode) play();
-            else go(Screen::Welcome);
-            break;
-        case Screen::UninstallConfirm:
-            if (sel <= 2) {
-                setup::UninstallOptions uo;
-                uo.keep_saves = sel == 0;
-                if (sel == 1) uo.export_saves_to = export_dir();
-                const setup::UninstallResult ur = setup::uninstall(layout, cur_workdir(), uo);
-                msg_title = "UNINSTALL";
-                msg_text = uninstall_summary(ur);
-                if (ur.error.empty()) { state = setup::State(); workdir.clear(); quit_after_msg = true; }
-                go(Screen::Message);
-            } else go(Screen::Welcome);
-            break;
-        case Screen::ResetConfirm:
-            if (sel == 0) {
-                bool ok = true;
-                msg_text = setup::reset_game_settings(cur_workdir(), &ok);
-                msg_title = "RESET GAME SETTINGS";
-                go(Screen::Message);
-            } else go(Screen::Welcome);
-            break;
-        case Screen::Message: {
-            if (quit_after_msg) { quit = true; break; }
-            if (play_after_msg) { play_after_msg = false; play(); break; }
-            const Screen back = msg_back;
-            msg_back = Screen::Welcome;
-            if (back == Screen::PickInfo) begin_pick(msg_pick, disc_refresh ? Screen::DiscNeeded : Screen::Options); else go(back);
-            break;
-        }
-        case Screen::Done:
-            if (sel == 0) play();
-            else if (sel == 1 && setup::android_build_exists(cur_workdir())) start_plan(false, false, true);
-            else quit = true;
-            break;
-        case Screen::Failed: {
-            const int np = (int)paragraphs(fail_msg).size();   // the reason rows come first
-            if (sel < np) break;
-            sel -= np;
-            const int extra = can_open_log() ? 2 : 0;   // rows 2 and 3: open setup.log / show it in its folder (row 1: Report an issue)
-            if (sel == 0) { if (!plan.empty()) start_plan(rebuild_only && !updating && !android_inst, updating, android_inst); else go(Screen::Welcome); }
-            else if (sel == 1) begin_report(Screen::Failed);
-            else if (sel <= extra + 1) {
-                if (logf) std::fflush(logf);
-                std::string err;
-                if (!setup::open_on_desktop(log_path, sel == 3, &err)) {
-                    msg_title = "SETUP LOG";
-                    msg_text = "Could not open it (" + err + "). The file is " + log_path;
-                    msg_back = Screen::Failed;
-                    go(Screen::Message);
-                }
-            }
-            else if (sel == extra + 2) go(Screen::Welcome);
-            else quit = true;
-            break;
-        }
-        case Screen::Interrupted:
-            if (sel == 0) begin_report(Screen::Welcome); else go(Screen::Welcome);
-            break;
-        case Screen::DiscNeeded:
-            if (sel == 1 && !disc_keys.empty()) { disc_refresh = true; pick_extra = disc_keys.front(); opt = state.options; opt.clear_discs(); begin_pick(Pick::Disc, Screen::DiscNeeded); }
-            else if (sel == 2) skip_disc();
-            break;
-        case Screen::Report:
-            if (sel == 0) {
-                osk.begin(u"What went wrong", std::u16string(rep_text.begin(), rep_text.end()), 300, true);
-                psp_sddialog::osk_set_active(true);
-                go(Screen::ReportText);
-            } else if (sel == 2) send_report();
-            else if (sel == 4) { if (!rep_working) go(rep_back); }
-            break;
-        case Screen::ReportText:
-        case Screen::TypePath:
-            break;
-        }
-    }
-
+    // Esc, B, the arrow at the top, the mouse's back button
     void cancel() {
         switch (screen) {
-        case Screen::Waiting:
-            drop_dialogs();
-            go(before_pick);
-            break;
-        case Screen::PickIso:
-            go(Screen::Welcome);
-            break;
-        case Screen::PickUndub:
-            go_options();
-            break;
-        case Screen::PickInfo:
-            go(before_pick);
-            break;
-        case Screen::BrowseDir:
-            go(Screen::InstallDir);
-            break;
-        case Screen::InstallDir:
-            go(Screen::Welcome);
-            break;
-        case Screen::Options:
-            if (extras_mode) { extras_mode = false; go(Screen::Welcome); } else go(Screen::InstallDir);
-            break;
-        case Screen::Welcome:
-        case Screen::Done:
-            quit = true;
-            break;
-        case Screen::Failed:
+        case Screen::Waiting: drop_dialogs(); back(pick_page()); break;
+        case Screen::PickIso: case Screen::PickUndub: back(Screen::PickInfo); break;
+        case Screen::PickInfo: disc_refresh = disc_refresh && before_pick != Screen::DiscNeeded; back(before_pick); break;
+        case Screen::BrowseDir: back(before_pick); break;
+        case Screen::TypePath: back(Screen::BrowseDir); break;
+        case Screen::ReportText: back(Screen::Report); break;
+        case Screen::InstallDir: pick = Pick::Iso; before_pick = Screen::Welcome; back(Screen::PickInfo); break;
+        case Screen::Options: if (extras_mode) { extras_mode = false; back(Screen::Welcome); } else back(Screen::InstallDir); break;
+        case Screen::Build: ask_cancel(false); break;
+        case Screen::Log: back(log_back == Screen::Build && !building ? Screen::Welcome : log_back); break;
+        case Screen::Checking: skip_check(); break;
+        case Screen::Message: if (dlg.back) dlg.back(); break;
+        case Screen::Failed: extras_mode = false; back(Screen::Welcome); break;
+        case Screen::UpdateAvail: if (launch_mode) play(); else back(Screen::Welcome); break;
+        case Screen::DiscNeeded: if (kind == "disc" && !launch_mode) back(Screen::Welcome); else skip_disc(); break;
+        case Screen::Report: if (!rep_working) back(rep_back); break;
+        case Screen::UninstallConfirm: back(Screen::Welcome); break;
+        case Screen::Welcome: case Screen::Done: quit = true; break;
+        case Screen::Working: break;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------------------------- pages
+    // One function per page fills in a ui::Page: texts, cards and what each card does. How they look and move is ui_view.cpp's.
+    // How to add one: docs/installer.md "The wizard's look".
+    static ui::Card card(ui::Icon icon, const std::string& title, const std::string& summary, std::function<void()> act, ui::Style style = ui::Style::Normal) {
+        ui::Card c;
+        c.icon = icon; c.title = title; c.summary = summary; c.act = std::move(act); c.style = style;
+        return c;
+    }
+    static ui::Card info(ui::Icon icon, const std::string& title, const std::string& text) { return card(icon, title, text, nullptr, ui::Style::Info); }
+    static ui::Card primary(ui::Icon icon, const std::string& title, const std::string& summary, std::function<void()> act) {
+        ui::Card c = card(icon, title, summary, std::move(act), ui::Style::Primary);
+        c.pulse = true;
+        return c;
+    }
+    static ui::Card button(ui::Icon icon, const std::string& title, std::function<void()> act, ui::Style style = ui::Style::Quiet, int cols = 1) {
+        ui::Card c = card(icon, title, "", std::move(act), style);
+        c.kind = ui::Kind::Button; c.cols = cols;
+        return c;
+    }
+    static void head(ui::Page& p, const std::string& eyebrow, const std::string& title, const std::string& body) { p.eyebrow = upper(eyebrow); p.title = title; p.body = body; }
+
+    // A question or message over the page it is about.
+    struct Dialog {
+        std::string key, title, body;
+        ui::Icon icon = ui::Icon::Info;
+        ui::Mood mood = ui::Mood::Crystal;
+        std::vector<ui::Card> cards;
+        std::string focus;              // the title of the card that has the focus first ("" = the first one)
+        std::function<void()> back;     // Esc / B
+        Screen under = Screen::Welcome;
+    } dlg;
+    void ask(Dialog d) {
+        dlg = std::move(d);
+        go(Screen::Message, dlg.focus);
+    }
+    // One message with OK. `then`: what OK (and Esc) does; `under`: the page behind it.
+    void message(const std::string& title, const std::string& body, Screen under, std::function<void()> then, bool bad = false) {
+        Dialog d;
+        d.key = "msg " + title; d.title = title; d.body = body; d.under = under;
+        d.icon = bad ? ui::Icon::Warn : ui::Icon::Check;
+        d.back = then;
+        d.cards = {button(ui::Icon::Check, "OK", then, ui::Style::Primary)};
+        ask(d);
+    }
+    void message(const std::string& title, const std::string& body, Screen back_to, bool bad = false) { message(title, body, back_to, [this, back_to] { back(back_to); }, bad); }
+
+    // One line for a card out of an extra's help (the panel on the left has all of it): the first sentence, without what is in brackets,
+    // and only its first part when it is still long.
+    static std::string first_sentence(std::string s) {
+        for (size_t i = s.find(". "); i != std::string::npos; i = s.find(". ", i + 1))
+            if (i < 3 || (s.compare(i - 3, 3, "e.g") && s.compare(i - 3, 3, "i.e"))) { s.resize(i + 1); break; }
+        const size_t most = 66;
+        for (size_t a; s.size() > most && (a = s.find(" (")) != std::string::npos;) { const size_t b = s.find(')', a); if (b == std::string::npos) break; s.erase(a, b + 1 - a); }
+        for (const char* mark : {": ", ", "}) {
+            const size_t a = s.find(mark);
+            if (s.size() > most && a != std::string::npos && a > 24) s = s.substr(0, a) + ".";
+        }
+        return s;
+    }
+    static std::string shorten(const std::string& s, size_t most) {   // a long path or file name loses its middle
+        const std::vector<int> c = ui::code_points(s);
+        if (c.size() <= most) return s;
+        std::string o = ui::prefix(s, most * 2 / 5) + "...";
+        for (size_t i = c.size() - (most - most * 2 / 5 - 3); i < c.size(); i++) o += ui::utf8(c[i]);
+        return o;
+    }
+
+    ui::Page page_for(Screen s) {
+        ui::Page p;
+        p.version = version_text;
+        switch (s) {
+        case Screen::Welcome: home_page(p); break;
+        case Screen::PickInfo: pick_info_page(p); break;
+        case Screen::Waiting: waiting_page(p); break;
+        case Screen::PickIso: case Screen::PickUndub: case Screen::BrowseDir: browser_page(p); break;
+        case Screen::TypePath: text_page(p, "Simple browser", "Type a folder path", "Type or paste the folder where the game goes. It is created when it does not exist."); break;
+        case Screen::ReportText: text_page(p, "Report an issue", "What went wrong?", "A few words are enough: what you did, what you expected, what happened."); break;
+        case Screen::InstallDir: folder_page(p); break;
+        case Screen::Options: options_page(p); break;
+        case Screen::Build: build_page(p); break;
+        case Screen::Log: log_page(p); break;
+        case Screen::Done: done_page(p); break;
+        case Screen::Failed: failed_page(p); break;
+        case Screen::Checking: case Screen::Working: busy_page(p, s); break;
+        case Screen::UpdateAvail: update_page(p); break;
         case Screen::Message: {
-            if (quit_after_msg) { quit = true; break; }
-            if (play_after_msg) { play_after_msg = false; play(); break; }
-            const Screen back = msg_back;
-            msg_back = Screen::Welcome;
-            if (back == Screen::PickInfo) begin_pick(msg_pick, disc_refresh ? Screen::DiscNeeded : Screen::Options); else go(back);
+            p.key = dlg.key; p.title = dlg.title; p.body = dlg.body; p.dialog_icon = dlg.icon; p.mood = dlg.mood; p.cards = dlg.cards;
+            p.under = std::make_shared<ui::Page>(page_for(dlg.under));
+            add_hints(*p.under, dlg.under);
             break;
         }
-        case Screen::UpdateAvail:
-            if (launch_mode) play(); else go(Screen::Welcome);
-            break;
-        case Screen::DiscNeeded:
-            skip_disc();
-            break;
-        case Screen::Report:
-            if (!rep_working) go(rep_back);
-            break;
-        case Screen::Interrupted:
-        case Screen::ResetConfirm:
-        case Screen::UninstallConfirm:
-            go(Screen::Welcome);
-            break;
-        default:
-            break;
+        case Screen::Report: report_page(p); break;
+        case Screen::UninstallConfirm: uninstall_page(p); break;
+        case Screen::DiscNeeded: disc_needed_page(p); break;
         }
+        return p;
     }
 
-    void adjust(int dir) {
-        if (screen == Screen::Options) {
-            OptRow k = option_at(sel);
-            if (k.kind != OR_START && k.kind != OR_BACK && k.kind != OR_FOLDER) toggle_option(k, dir);
+    void home_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "home";
+        const ui::Card report = card(Icon::Bug, "Report an issue", "Tell the developer what went wrong. You see what is sent first.", [this] { begin_report(Screen::Welcome); });
+        const auto leave = [this] { quit = true; };
+        if (!layout_problem.empty()) {
+            head(p, "Setup", "Something is missing", layout_problem);
+            p.hero = ui::Hero::Failed; p.mood = ui::Mood::Danger; p.level = .2f;
+            p.cards = {report, button(Icon::Quit, "Quit", leave)};
+            return;
         }
+        ui::Card check = card(Icon::Download, "Check for updates", "Looks for a newer version on GitHub.", [this] { begin_check(true); });
+        check.value = checking ? "Checking..." : check_state == Found ? "" : check_state == Newest ? "Up to date" : "";
+        if (check_state == Found) {
+            check = primary(Icon::Download, "Update available", upd.game_part() ? "Version " + upd.version + ". You have " + upd.current + "." : "A new version of this installer: " + upd.installer + ".",
+                            [this] { go(Screen::UpdateAvail); });
+        }
+        if (installed()) {
+            head(p, "Installed", "Dissidia 012", "Ready to play. Your saves and settings stay when you update, change extras or build again.");
+            p.hero = ui::Hero::Done; p.mood = ui::Mood::Gold; p.level = 1;
+            p.footer = state.workdir;
+            ui::Card play_card = primary(Icon::Play, "Play", "Start the game.", [this] { play(); });
+            play_card.pulse = check_state != Found;
+            p.cards = {play_card};
+            if (check_state == Found) p.cards.push_back(check);
+            p.cards.push_back(card(Icon::Sliders, "Change extras", "HD textures, Japanese voices, other moves. No rebuild needed.", [this] { begin_extras(); }));
+            if (check_state != Found) p.cards.push_back(check);
+            const bool steam = setup::feature_available(layout, "steam");
+            ui::Card st = card(Icon::Pad, "Add to Steam", "Adds the game to your Steam library. Steam restarts for a moment.", [this] { begin_steam(); });
+            st.enabled = steam;
+            if (!steam) st.value = "Not yet";
+            p.cards.push_back(st);
+            auto small = [&](Icon i, const char* t, const char* detail, std::function<void()> act, ui::Style style = ui::Style::Quiet) {
+                ui::Card c = card(i, t, "", std::move(act), style);
+                c.cols = 2; c.detail = detail;
+                p.cards.push_back(c);
+                return p.cards.size() - 1;
+            };
+            const size_t first = small(Icon::Build, "Rebuild the game", "Compiles the game again from your extracted files. Use this if the game does not start.", [this] { opt = state.options; start_plan(true); });
+            p.cards[first].section = "MAINTENANCE";
+            small(Icon::Disc, "Install again", "Pick your game file and install from scratch. Your saves are kept.", [this] { begin_pick(Pick::Iso, Screen::Welcome); });
+            small(Icon::Refresh, "Reset game settings", "Sets every game option back to default. Use this if a setting stops the game from starting.", [this] { ask_reset(); });
+            small(Icon::Bug, "Report an issue", "Tell the developer what went wrong. You see what is sent first.", [this] { begin_report(Screen::Welcome); });
+            small(Icon::Close, "Uninstall", "Removes the game and its files. You choose what happens to your saves.", [this] { go(Screen::UninstallConfirm); }, ui::Style::Danger);
+            small(Icon::Quit, "Quit", "The game can be started from the menu entry or from here.", leave);
+            return;
+        }
+        std::string body = "Builds the game on this computer from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded.";
+#ifdef __APPLE__
+        body += "\n\nThe Mac version is an untested ALPHA: it may not build or run. It needs the Xcode Command Line Tools (run  xcode-select --install  in Terminal first). Please report what happens.";
+#endif
+        head(p, "Welcome", "Dissidia 012", body);
+        p.hero = ui::Hero::Fill; p.level = .12f;
+        p.cards = {primary(Icon::Install, "Install the game", "It takes a while. You can keep using the computer.", [this] {
+                       if (workdir.empty()) workdir = setup::default_install_dir();
+                       begin_pick(Pick::Iso, Screen::Welcome);
+                   }),
+                   check, report, button(Icon::Quit, "Quit", leave)};
     }
 
-    // ---- touch (Android): a tap on a row picks it, a tap on the title bar goes back, a vertical drag moves the selection ----
-    bool touching = false;
-    float touch_x0 = 0, touch_y0 = 0, touch_x = 0, touch_y = 0;   // design units (480x272)
-    bool touch_moved = false;
-    float drag_accum = 0;
-    int64_t touch_t0 = 0;
-
-    bool to_design(float nx, float ny, float& dx, float& dy) {
-        int w = 0, h = 0;
-        SDL_GetWindowSize(win, &w, &h);
-        float lx = 0, ly = 0;
-        SDL_RenderWindowToLogical(ren, (int)(nx * (float)w), (int)(ny * (float)h), &lx, &ly);
-        dx = lx / (float)SCALE;
-        dy = ly / (float)SCALE;
-        return true;
+    void pick_info_page(ui::Page& p) {
+        using ui::Icon;
+        const setup::Extra* e = pick == Pick::Disc ? picked_extra() : nullptr;
+        p.key = "pick " + (e ? e->key : std::string("iso"));
+        p.back = p.big_crystal = true;
+        const std::string how = "A file window opens next. Your file is only read, never uploaded.";
+        if (e) {   // an extra's second disc (setup/extras.cpp)
+            head(p, e->disc.eyebrow, e->disc.page_title, how);
+            p.cards = {info(ui::icon_named(e->icon), e->disc.what + " (" + e->disc.exts + ")", e->disc.what_help), info(Icon::Check, e->disc.valid, e->disc.valid_help)};
+        } else {
+            head(p, "Step 1", "Your game file", how);
+            p.cards = {info(Icon::Disc, "A Dissidia 012 disc image", "Your own copy of Dissidia 012 [duodecim] Final Fantasy as .iso or .cso (the whole disc)."),
+                       info(Icon::Check, "Valid: EU or US release", "EU (ULES-01505, also the PSN version) or US (ULUS-10566). Unpack .zip / .7z first.")};
+        }
+        p.cards.push_back(primary(Icon::Folder, "Choose the file", native_ok() ? "Opens a file window." : "Opens the file list.", [this] { begin_pick(pick, before_pick, true); }));
     }
 
-    void touch_event(const SDL_Event& ev) {
-        float dx, dy;
-        to_design(ev.tfinger.x, ev.tfinger.y, dx, dy);
-        if (ev.type == SDL_FINGERDOWN) {
-            touching = true; touch_moved = false; drag_accum = 0; touch_t0 = now_ms();
-            touch_x0 = touch_x = dx; touch_y0 = touch_y = dy;
-        } else if (ev.type == SDL_FINGERMOTION && touching) {
-            drag_accum += dy - touch_y;
-            touch_x = dx; touch_y = dy;
-            if (std::abs(dy - touch_y0) > 10 || std::abs(dx - touch_x0) > 10) touch_moved = true;
-            if (screen != Screen::TypePath && screen != Screen::ReportText && screen != Screen::Build) {
-                const float step = 22;   // design units of drag per row
-                int n = row_count();
-                while (drag_accum > step) { sel = n ? std::max(0, sel - 1) : 0; drag_accum -= step; dirty = true; }   // finger down = list moves down = earlier rows
-                while (drag_accum < -step) { sel = n ? std::min(n - 1, sel + 1) : 0; drag_accum += step; dirty = true; }
+    void waiting_page(ui::Page& p) {
+        p.key = "waiting";
+        p.layout = ui::Layout::Center; p.hero = ui::Hero::Spin; p.back = true;
+        const bool dir = pick == Pick::Dir;
+        head(p, dir ? "Choose a folder" : "Choose a file", "Waiting for your choice", std::string("Pick the ") + (dir ? "folder" : "file") + " in the window that opened. It may be behind this one.");
+        p.cards = {card(ui::Icon::Folder, "Use the simple browser instead", "Browse inside this program.", [this] { open_browser(); })};
+    }
+
+    void browser_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "browser " + br.cur.string();
+        p.back = p.compact = p.details = p.big_crystal = true;
+        const bool dirs = br.want_dir;
+        const std::string leaf = br.cur.filename().empty() ? br.cur.string() : br.cur.filename().string();
+        head(p, dirs ? "Choose a folder" : pick == Pick::Disc && picked_extra() ? picked_extra()->disc.page_title : std::string("Choose your game file"), leaf, "");
+        p.body = shorten(br.cur.string(), 80);
+        bool any = false;
+        std::string first;   // where the focus starts: the first file, or the first folder when a folder is wanted
+        for (const Entry& e : br.list) {
+            ui::Card c = card(e.up ? Icon::Up : e.type_path ? Icon::Pen : e.dir ? Icon::Folder : Icon::Disc, e.name, "", [this, e] { open_entry(e); });
+            c.value = e.info;
+            if (first.empty() && !e.up && !e.type_path && !e.use_here && e.dir == dirs) first = e.name;
+            if (!e.dir && !e.type_path && !e.use_here) any = true;
+            if (e.use_here) {
+                c = primary(Icon::Check, "Use this folder", install_folder_in(e.path), [this, e] { open_entry(e); });
+                c.pinned = true;
+                p.cards.push_back(c);
+                continue;
             }
-        } else if (ev.type == SDL_FINGERUP && touching) {
-            touching = false;
-            if (touch_moved) {   // a flick keeps the list going: rows = speed (design units per ms) * a factor
-                int64_t dt = std::max<int64_t>(1, now_ms() - touch_t0);
-                float v = (dy - touch_y0) / (float)dt;
-                int extra = std::abs(v) < 0.3f ? 0 : (int)std::max(-120.f, std::min(120.f, -v * 90.f));   // only a quick flick
-                if (std::abs(extra) > 2 && screen != Screen::TypePath && screen != Screen::ReportText && screen != Screen::Build) {
-                    int n = row_count();
-                    sel = n ? std::max(0, std::min(n - 1, sel + extra)) : 0;
-                    dirty = true;
-                }
-                return;
+            if (e.dir && !e.up && c.title.size() > 1 && c.title.back() == '/') c.title.pop_back();
+            p.cards.insert(p.cards.end() - (!p.cards.empty() && p.cards.back().pinned ? 1 : 0), c);
+        }
+        if (moved && !going_back && want_focus.empty()) want_focus = first;
+        if (!want_focus.empty() && want_focus.back() == '/') want_focus.pop_back();
+        if (!dirs && !any) {
+            std::string l;
+            for (const std::string& x : br.exts) l += (l.empty() ? "" : " or ") + x;
+            p.cards.push_back(info(Icon::Info, "No " + l + " files here", "Go up, or open another folder."));
+        }
+    }
+
+    void text_page(ui::Page& p, const char* eyebrow, const char* title, const char* body) {
+        p.key = screen == Screen::TypePath ? "type path" : "type report";
+        p.layout = ui::Layout::Text; p.back = true; p.field = &field;
+        head(p, eyebrow, title, body);
+        p.cards = {button(ui::Icon::Check, "Done", [this] { text_done(); }, ui::Style::Primary, 2), button(ui::Icon::Close, "Cancel", [this] { cancel(); }, ui::Style::Quiet, 2)};
+    }
+
+    void folder_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "folder";
+        p.back = p.big_crystal = true;
+        head(p, "Step 2", "Where to install", "The game's files and your saves go in this folder.");
+        const long long free = setup::free_space(workdir);
+        const bool full = free >= 0 && free < setup::kNeededBytes;
+        p.cards = {info(full ? Icon::Warn : Icon::Storage, full ? "Not enough free space" : "Free space",
+                        free < 0 ? "About " + human_size((uintmax_t)setup::kNeededBytes) + " are needed." :
+                        human_size((uintmax_t)free) + " free there. About " + human_size((uintmax_t)setup::kNeededBytes) + " are needed" + (full ? ": pick a folder on another drive." : ".")),
+                   primary(Icon::Install, "Install here", workdir, [this] { go(Screen::Options); }),
+                   card(Icon::Folder, "Choose another folder", "Pick a different place for the installation.", [this] { begin_pick(Pick::Dir, Screen::InstallDir); })};
+        if (workdir != setup::default_install_dir())
+            p.cards.push_back(card(Icon::Refresh, "Use the suggested folder", setup::default_install_dir(), [this] { workdir = setup::default_install_dir(); focus_next("Install here"); }));
+        p.footer = iso.empty() ? "" : "Game file: " + fs::path(iso).filename().string();
+    }
+
+    // The extras' rows come from the shared list (setup/extras.cpp, also the Android app's), then the desktop's own options.
+    void options_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = extras_mode ? "extras" : "options";
+        p.back = p.compact = p.details = p.big_crystal = true;
+        if (extras_mode) head(p, "Installed game", "Change extras", "Turn extras on or off without a rebuild. Extras from a second disc keep their files when off.");
+        else head(p, "Step 3", "Options", (iso.empty() ? std::string() : "Game file: " + fs::path(iso).filename().string() + ". ") + "Extras can be changed later without building again.");
+        if (!save_sources_scanned) {
+            save_sources = psp_savemgr::detect_sources(true);
+            dlc_sources = dissidia_dlc::detect();
+            if (opt.import_dlc.empty() && !dlc_sources.empty()) opt.import_dlc = dlc_sources[0].path;   // found: import it unless the player turns it off
+            save_sources_scanned = true;
+        }
+        std::string section = "EXTRAS";
+        auto add = [&](ui::Card c, const std::string& detail) {
+            c.detail = detail;
+            if (c.summary.empty()) c.summary = first_sentence(detail);
+            c.section.swap(section);
+            section.clear();
+            p.cards.push_back(c);
+        };
+        for (const setup::Extra& e : setup::extras()) {
+            if (!e.desktop || !setup::extra_problem(e).empty()) continue;   // e.g. the ASTC pack on a PC that failed its check
+            const bool available = e.feature.empty() || setup::feature_available(layout, e.feature);
+            if (!e.parent.empty() && !(opt.on(e.parent) && available)) continue;   // a sub-choice, while its switch is on
+            ui::Card c = card(ui::icon_named(e.icon), e.title, "", [this, &e] { toggle_extra(e, 1); });
+            c.adjust = [this, &e](int d) { toggle_extra(e, d); };
+            c.enabled = available;
+            c.indent = e.parent.empty() ? 0.f : 28.f;
+            std::string help = e.help;
+            if (e.choices.empty()) { c.kind = ui::Kind::Toggle; c.on = available && opt.on(e.key); }
+            else {
+                c.kind = ui::Kind::Choice;
+                for (const auto& ch : e.choices) if (ch.value == opt.get(e.key)) { c.value = ch.label; help += (help.empty() ? "" : " ") + ch.help; }
             }
-            if (screen == Screen::TypePath || screen == Screen::ReportText) return;
-            tap(dx, dy);
+            if (!available) c.summary = "Not in this release yet.";
+            else if (!e.disc.key.empty()) {
+                const std::string have = opt.get(e.disc.key);
+                c.note = !have.empty() ? "Uses " + shorten(fs::path(have).filename().string(), e.need_bytes > 0 ? 27 : 42) : e.disc.patterns.front() == ".iso" ? "Needs a second disc image" : "You choose the file next";
+            }
+            if (e.need_bytes > 0) c.note += (c.note.empty() ? "Needs about " : "  \xC2\xB7  needs ") + human_size((uintmax_t)e.need_bytes);
+            add(c, help);
         }
+        section = extras_mode ? "MORE" : "YOUR GAME";
+        if (kShowAndroid) {
+            ui::Card c = card(Icon::Install, "Android version", "", [this] { opt.android = !opt.android; changed(); });
+            c.kind = ui::Kind::Toggle; c.enabled = setup::feature_available(layout, "android"); c.on = opt.android;
+            add(c, "Also builds the Android version (an APK for phones and handhelds, 64-bit ARM). Needs a one-time download of Google's Android NDK (about 0.7 GB; by turning this on you accept its license, "
+                   "developer.android.com/studio/terms) and some extra minutes.");
+        }
+        auto source = [&](Icon icon, const char* title, std::vector<std::pair<std::string, std::string>> from /* path, label */, std::string* value, const char* none, const char* help) {
+            ui::Card c = card(icon, title, "", nullptr);
+            if (from.empty()) { c.enabled = false; c.value = "None found"; c.summary = none; add(c, none); return; }
+            c.summary = "From PPSSPP or a memory stick. The originals are not changed.";
+            from.push_back({"", "Off"});
+            c.kind = ui::Kind::Choice;
+            c.adjust = [this, from, value](int d) {
+                size_t i = 0;
+                while (i < from.size() && from[i].first != *value) i++;
+                *value = from[(i + from.size() + (size_t)(d < 0 ? from.size() - 1 : 1)) % from.size()].first;
+                changed();
+            };
+            c.act = [f = c.adjust] { f(1); };
+            c.value = "Off";
+            for (const auto& s : from) if (s.first == *value) c.value = s.second;
+            add(c, help);
+        };
+        std::vector<std::pair<std::string, std::string>> from;
+        for (const auto& s : save_sources) from.push_back({s.path, s.label + " (" + std::to_string(save_count(s.path)) + ")"});
+        source(Icon::Save, "Import saves", from, &opt.import_saves, "You can import them later in the game.",
+               "Copies your Dissidia 012 saves from PPSSPP or a memory stick into the game, whatever their region. The originals are not changed. You can also do this later in the game (Triangle in the save list).");
+        from.clear();
+        for (const auto& s : dlc_sources) from.push_back({s.path, s.label + " (" + std::to_string(s.files) + " files)"});
+        source(Icon::Download, "Import DLC", from, &opt.import_dlc, "You can add it later: Settings > Mods in the game.",
+               "Copies Dissidia 012's downloadable content (extra costumes, music, Aerith's unlock) from PPSSPP or a PSP memory stick into the game as a mod, whatever the region. The originals are not changed. Settings > Mods in the game "
+               "turns it on and off, and installs it later from a folder or a zip.");
+        {
+            ui::Card c = card(Icon::Pad, "Add to Steam", "", [this] { opt.steam = !opt.steam; changed(); });
+            c.kind = ui::Kind::Toggle; c.enabled = setup::feature_available(layout, "steam"); c.on = c.enabled && opt.steam;
+            add(c, "Adds the game to your Steam library, so it starts from Steam, Big Picture and the Steam Deck. Steam closes for a moment and starts again.");
+        }
+        if (!extras_mode) {
+            ui::Card c = card(Icon::Refresh, "Check for updates", "", [this] { opt.check_updates = !opt.check_updates; changed(); });
+            c.kind = ui::Kind::Toggle; c.on = opt.check_updates;
+            add(c, "Looks for a newer version at every start. You can change it later in the game's settings.");
+            ui::Card f = card(Icon::Folder, "Install folder", workdir, [this] { begin_pick(Pick::Dir, Screen::Options); });
+            add(f, "The game's files and your saves go here: " + workdir);
+        }
+        // the start button stays in view under the list
+        const std::string dir = extras_mode ? cur_workdir() : workdir;
+        const long long need = setup::needed_bytes(false, dir, opt, extras_mode), free = setup::free_space(dir);
+        std::string room;
+        if (free >= 0 && need > 0) room = free < need ? "Not enough space: about " + human_size((uintmax_t)need) + " needed, " + human_size((uintmax_t)free) + " free." :
+                                                       "Needs about " + human_size((uintmax_t)need) + ". " + human_size((uintmax_t)free) + " free.";
+        ui::Card start = primary(extras_mode ? Icon::Check : Icon::Build, extras_mode ? "Apply changes" : "Start building",
+                                 extras_mode && need <= 0 ? std::string("The game is not rebuilt.") : room, [this] { start_install_or_ask(); });
+        start.pinned = true;
+        start.detail = extras_mode ? std::string("Adds the extras you turned on and removes the HD textures if you turned them off. The game is not rebuilt.")
+                                   : "Reads your game file and builds the game in " + workdir + ". You can cancel and continue later.";
+        p.cards.push_back(start);
     }
 
-    // ---- mouse (desktop): hover picks the row under the pointer (and shows a hand), ONE left click acts at once (on press), right click goes back ----
-    // Hit-test against what the settings renderer drew (its geometry is in the same 480x272 design units).
-    // Returns 0 = nothing, 1 = the Back / Close button, 2 = a row (row_idx = its index in the page / browser list).
-    int hit(float dx, float dy, const psp_sddialog::SetGeom::Row** row, int* row_idx) {
-        const psp_sddialog::SetGeom& G = view.geom();
-        if (G.back.w > 0 && G.back.has(dx, dy)) return 1;
-        int top = 0;
-        if (is_browser()) {   // page() lists only the visible window of the browser's entries
-            int total = (int)br.list.size();
-            top = std::max(0, std::min(sel - MENU_ROWS / 2, total - MENU_ROWS));
+    std::string run_title() const {
+        return kind == "update" ? "Updating" : kind == "rebuild" ? "Building the game" : kind == "steam" ? "Adding to Steam" : kind == "extras" || kind == "disc" ? "Adding extras" : "Building the game";
+    }
+    void build_page(ui::Page& p) {
+        p.key = "build";
+        p.layout = ui::Layout::Side; p.progress = true; p.hero = ui::Hero::Fill;
+        const int64_t t = now_ms();
+        head(p, run_title(), prog.stage.empty() ? "Starting" : prog.stage, prog.explain.empty() ? std::string("Work that is done is kept.") : prog.explain);
+        if (prog.compile_n > 0 && prog.compile_i > 0) p.body += " " + std::to_string(prog.compile_i) + " of " + std::to_string(prog.compile_n) + " files done.";
+        else if (prog.detail.rfind("Downloading: ", 0) == 0) p.body += " " + prog.detail + " done.";
+        p.level = (float)prog.fraction;
+        p.percent = std::to_string((int)(prog.fraction * 100)) + "%";
+        p.eta = setup::eta_text(prog, t);
+        p.elapsed = setup::elapsed_text(prog, t);
+        const int n = (int)plan.size();
+        p.step = prog.step;
+        p.step_text = n > 1 ? "Step " + std::to_string(prog.step + 1) + " of " + std::to_string(n) : "";
+        for (int i = 0; i < n; i++) {
+            const setup::Step& s = plan[(size_t)i];
+            p.weights.push_back((float)s.weight);
+            ui::StepRow r;
+            r.name = s.label;
+            r.state = i < prog.step ? 2 : i == prog.step ? 1 : 0;
+            const float part = s.weight > 0 ? (float)((prog.fraction - s.base) / s.weight) : 0.f;
+            if (i == prog.step) { p.step_part = ui::clamp01(part); r.note = std::to_string((int)(p.step_part * 100)) + "%"; }
+            else if (i < (int)step_ms.size() && i < prog.step) r.note = clock_text(step_ms[(size_t)i]);
+            if (n > 1) p.steps.push_back(r);
         }
-        for (const auto& r : G.rows) {
-            if (!r.r.has(dx, dy)) continue;
-            *row = &r; *row_idx = top + r.idx;
-            return 2;
-        }
-        return 0;
+        p.log = &logbuf; p.log_title = "BUILD LOG"; p.live = true;
+        p.footer = "The window can be minimised: the build goes on.";
+        p.cards = {button(ui::Icon::Close, "Cancel", [this] { ask_cancel(false); }, ui::Style::Danger, 2), button(ui::Icon::Log, "Bigger log", [this] { open_log(Screen::Build); }, ui::Style::Normal, 2)};
+        p.cards[1].pulse = false;
     }
 
-    void tap(float dx, float dy) {
-        const psp_sddialog::SetGeom::Row* r = nullptr;
-        int idx = 0;
-        int h = hit(dx, dy, &r, &idx);
-        if (h == 1) { cancel(); return; }
-        if (h != 2) return;
-        sel = idx;
+    void log_page(ui::Page& p) {
+        p.key = "log";
+        p.layout = ui::Layout::Panel; p.back = true;
+        p.log = &logbuf; p.live = building;
+        p.log_title = building ? upper(run_title()) + "  \xC2\xB7  " + std::to_string((int)(prog.fraction * 100)) + "%" : "BUILD LOG";
+        p.footer = log_path;
+        p.cards = {button(ui::Icon::Back, building ? "Smaller log" : "Back", [this] { cancel(); }, ui::Style::Quiet, 2)};
+        if (can_open_log()) p.cards.push_back(button(ui::Icon::Folder, "Show the file", [this] { show_log_file(); }, ui::Style::Quiet, 2));
+    }
+
+    void done_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "done";
+        p.hero = ui::Hero::Done; p.mood = ui::Mood::Gold; p.level = 1;
+        const bool game = installed();
+        head(p, "Finished", kind == "update" ? "Updated" : "All done",
+             !game ? "The new version is in place. Close this window and open the installer again to use it." :
+             kind == "update" && upd.installer_part() ? "The new version is in place. The new installer is used the next time you open it." :
+             kind == "update" ? "The new version is in place. Your saves and settings were kept." : "The game is built and ready to play.");
+        if (!shortcut_note.empty()) p.body += "\n\n" + shortcut_note + ".";
+        if (game) p.cards.push_back(primary(Icon::Play, "Play now", "Start the game.", [this] { play(); }));
+        if (kShowAndroid && setup::android_build_exists(cur_workdir()))
+            p.cards.push_back(card(Icon::Install, "Install on an Android device", "Installs " + cur_workdir() + "/android/dissidia.apk on a device connected with adb and copies the game files to it.",
+                                   [this] { start_plan(false, false, true); }));
+        p.cards.push_back(card(Icon::Log, "View the build log", "Everything the installer did, step by step.", [this] { open_log(Screen::Done); }));
+        if (game) p.cards.push_back(card(Icon::Back, "Back to the start", "Change extras, updates and maintenance.", [this] { go(Screen::Welcome); }));
+        p.cards.push_back(button(Icon::Quit, "Quit", [this] { quit = true; }));
+    }
+
+    void failed_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "failed";
+        const bool cancelled = fail_kind == "cancelled";
+        p.hero = cancelled ? ui::Hero::Fill : ui::Hero::Failed; p.mood = cancelled ? ui::Mood::Crystal : ui::Mood::Danger;
+        p.level = std::max(.12f, (float)prog.fraction);
+        p.back = true;
+        const auto parts = paragraphs(fail_msg);
+        head(p, "Stopped", fail_title.empty() ? "Not finished" : fail_title, parts[0].second);
+        for (size_t i = 1; i < parts.size(); i++) p.cards.push_back(info(parts[i].first == "Why" ? Icon::Info : Icon::Check, parts[i].first, parts[i].second));
+        if (!cancelled) for (size_t i = tail_lines.size() > 5 ? tail_lines.size() - 5 : 0; i < tail_lines.size(); i++) p.tail.push_back(tail_lines[i]);
+        const bool file = kind == "install" && (fail_kind == "iso" || fail_kind == "damaged" || fail_kind == "version");   // the same file would fail again
+        if (file) p.cards.push_back(primary(Icon::Disc, "Choose another file", "Your folder and options are kept.", [this] { begin_pick(Pick::Iso, Screen::Welcome); }));
+        ui::Card again = primary(Icon::Refresh, cancelled ? "Continue" : "Try again", cancelled ? "Goes on where it stopped." : "Runs the same steps again; finished work is kept.", [this] { retry(); });
+        if (file) { again.style = ui::Style::Normal; again.pulse = false; }
+        p.cards.push_back(again);
+        if (!cancelled) p.cards.push_back(card(Icon::Bug, "Report an issue", "Tell the developer what went wrong. You see what is sent first.", [this] { begin_report(Screen::Failed); }));
+        p.cards.push_back(button(Icon::Log, "View the log", [this] { open_log(Screen::Failed); }, ui::Style::Quiet, 3));
+        p.cards.push_back(button(Icon::Folder, "Show the file", [this] { show_log_file(); }, ui::Style::Quiet, 3));
+        p.cards.back().enabled = can_open_log();
+        p.cards.push_back(button(Icon::Quit, "Quit", [this] { quit = true; }, ui::Style::Quiet, 3));
+    }
+
+    void busy_page(ui::Page& p, Screen s) {   // something short runs: the update check, starting the game, uninstalling
+        p.key = s == Screen::Checking ? "checking" : "working";
+        p.layout = ui::Layout::Center; p.hero = ui::Hero::Spin;
+        if (s == Screen::Checking) {
+            head(p, "Updates", "Checking for updates", "Looking for a newer version. Nothing about you is sent.");
+            p.cards = {button(launch_mode ? ui::Icon::Play : ui::Icon::Close, launch_mode ? "Skip and play" : "Skip", [this] { skip_check(); })};
+        } else head(p, work_eyebrow, work_title, work_body);
+    }
+
+    void update_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "update";
+        p.layout = ui::Layout::Side; p.hero = ui::Hero::Fill; p.level = .5f; p.back = true;
+        std::string body;
+        if (!upd.game_part()) body = "The game stays at version " + upd.current + ". The new installer is used the next time you open it.";   // installer only (update.py --components)
+        else {
+            body = "You have " + upd.current + ". Your saves and settings are kept.";
+            body += upd.rebuild && installed() ? " The game is built again afterwards, as at installation." : upd.relink && installed() ? " A short build step follows." : " Only program files change.";
+        }
+        head(p, "Update available", upd.game_part() ? "Version " + upd.version : "Installer " + upd.installer, body);
+        ui::Card now = primary(Icon::Download, "Update now", "Download: " + human_size((uintmax_t)upd.size) + (upd.game_part() && upd.installer_part() ? ", with a new installer (" + upd.installer + ")" : std::string()) + ".",
+                               [this] { opt = state.options; start_plan(false, true); });
+        p.cards = {now, card(launch_mode ? Icon::Play : Icon::Close, launch_mode ? "Not now: play" : "Not now", launch_mode ? "Starts the game. You are asked again next time." : "You can update later from the start page.", [this] { cancel(); })};
+        p.log_title = "WHAT'S NEW";
+        p.notes = !notes_text.empty() ? notes_text : notes_proc.busy() ? "Loading the release notes..." : "The release notes could not be loaded.\nThey are at https://github.com/schindlershadow/dissidia/releases";
+    }
+
+    void report_page(ui::Page& p) {
+        using ui::Icon;
+        const bool sent = rep_sent && !rep_url.empty();
+        p.key = "report";
+        p.big_crystal = !sent; p.back = !rep_working;
+        if (sent) { p.hero = ui::Hero::Done; p.mood = ui::Mood::Gold; }
+        head(p, "Report an issue", sent ? "Sent" : "What went wrong?", sent ? "Thank you. The issue is open in your browser; answers appear there." : "Describe the problem, look at what is sent, then send it. Nothing is sent before you choose it.");
+        if (!sent) {
+            ui::Card c = card(Icon::Pen, rep_text.empty() ? "Describe the problem" : "Your description", rep_text.empty() ? "What you did, what you expected, what happened." : "\"" + rep_text + "\"",
+                              [this] { edit_text(Screen::ReportText, rep_text, "The build stops at 40 percent..."); });
+            c.enabled = !rep_working;
+            p.cards.push_back(c);
+            p.cards.push_back(info(Icon::Info, "What is sent", report_files_help()));
+        }
+        if (!rep_status.empty()) p.cards.push_back(info(sent ? Icon::Check : rep_working ? Icon::Up : Icon::Warn, sent ? rep_value : rep_working ? "Sending" : "Not sent", sent ? rep_url : rep_status));
+        if (sent) p.cards.push_back(primary(Icon::File, "Open the issue again", "Opens it in your browser.", [this] { SDL_OpenURL(rep_url.c_str()); }));
+        else if (!rep_working) {
+            ui::Card c = primary(Icon::Up, "Send the report", "Sends it and opens the issue in your browser.", [this] { send_report(); });
+            c.pulse = !rep_text.empty() || !rep_failed_step.empty();
+            p.cards.push_back(c);
+        }
+        p.cards.push_back(button(Icon::Back, sent ? "Done" : "Back", [this] { cancel(); }));
+        p.cards.back().enabled = !rep_working;
+    }
+
+    void uninstall_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "uninstall";
+        p.mood = ui::Mood::Danger; p.back = p.big_crystal = true;
+        head(p, "Uninstall", "Remove the game", "Removes the game and everything it and this program created on this computer: settings, logs, caches, texture packs, mods, menu entries and the Steam entry. What should happen to your saves?");
+        std::string what;
+        for (const std::string& t : setup::uninstall_targets(cur_workdir())) { std::error_code ec; if (fs::exists(fs::symlink_status(t, ec))) what += (what.empty() ? "" : "\n") + t; }
+        p.cards = {card(Icon::Save, "Keep my saves", "Removes the rest. The saves stay in " + cur_workdir() + "/ms0.", [this] { run_uninstall(0); }),
+                   card(Icon::Folder, "Copy my saves, then remove everything", "The copy goes to " + export_dir() + "/Dissidia012-saves. If it fails, nothing is removed.", [this] { run_uninstall(1); }),
+                   card(Icon::Close, "Remove everything, saves too", "This cannot be undone.", [this] {
+                       Dialog d;
+                       d.key = "sure"; d.title = "Remove your saves too?"; d.body = "Every Dissidia 012 save in " + cur_workdir() + " is deleted. This cannot be undone."; d.icon = Icon::Warn; d.mood = ui::Mood::Danger;
+                       d.under = Screen::UninstallConfirm;
+                       d.back = [this] { back(Screen::UninstallConfirm); };
+                       d.cards = {button(Icon::Back, "Keep them", d.back, ui::Style::Primary), button(Icon::Close, "Yes, remove everything", [this] { run_uninstall(2); }, ui::Style::Danger)};
+                       ask(d);
+                   }, ui::Style::Danger),
+                   button(Icon::Back, "Cancel", [this] { cancel(); })};
+        p.cards.push_back(info(Icon::Info, "What is removed", what.empty() ? "Nothing was found." : what));
+    }
+
+    void disc_needed_page(ui::Page& p) {   // the texts come from the extra (setup/extras.cpp), like the pick pages
+        using ui::Icon;
+        const setup::Extra* e = disc_keys.empty() ? nullptr : setup::find_extra(disc_keys.front());
+        const std::string name = e ? e->title : std::string("An included mod"), disc = e ? e->disc.page_title : std::string("disc image");
+        p.key = "disc needed " + name;
+        p.back = p.big_crystal = true;
+        head(p, "Mod update", name, disc_note.empty() ? name + " has an update in this release." : disc_note);
+        p.cards = {info(Icon::Warn, disc + " not found", "The update is made from your own " + disc + ". It was not found where " + name + " was installed from, nor in or under the folder of your Dissidia 012 disc."),
+                   primary(Icon::Disc, "Choose the " + disc, (e ? e->disc.what_help + " " : std::string()) + "Its place is remembered for the next updates.", [this] {
+                       if (disc_keys.empty()) return;
+                       disc_refresh = true; pick_extra = disc_keys.front(); opt = state.options; opt.clear_discs();
+                       begin_pick(Pick::Disc, Screen::DiscNeeded);
+                   }),
+                   card(launch_mode || kind == "disc" ? Icon::Play : Icon::Close, launch_mode || kind == "disc" ? "Not now: play" : "Not now", "Keeps the older version. Online, players with the newer one may not receive it from you. You are asked again next time.", [this] { skip_disc(); })};
+    }
+
+    // ---- the key hints at the bottom ----
+    void add_hints(ui::Page& p, Screen s) {
+        auto h = [&](const char* key, char pad, const std::string& what, std::function<void()> act = nullptr, int sym = 0) { p.hints.push_back({key, pad, what, std::move(act), sym}); };
+        if (p.field) {
+            h("", 'A', "Type"); h("", 'X', "Delete"); h("", 'Y', "Space"); h("", 'S', "Done"); h("", 'B', "Cancel");
+            h("Ctrl+V", 0, "Paste", [this] { paste_clipboard(); }); h("Enter", 0, "Done", [this] { text_done(); }); h("Esc", 0, "Cancel", [this] { cancel(); });
+            return;
+        }
+        int n = 0;
+        bool adjust = false;
+        for (int i = 0; i < (int)p.cards.size(); i++) { n += ui::View::can_focus(p, i); adjust = adjust || (ui::View::can_focus(p, i) && p.cards[(size_t)i].kind != ui::Kind::Action && p.cards[(size_t)i].kind != ui::Kind::Button); }
+        if (n > 1) h("ud", 'd', "Move");
+        if (adjust) h("lr", 'd', "Change");
+        if (n) h("Enter", 'A', "Choose", [this] { activate(); });
+        if (s == Screen::Options) h("Ctrl+Enter", 'S', extras_mode ? "Apply" : "Start building", [this] { start_install_or_ask(); });
+        if (s == Screen::BrowseDir) h("Ctrl+Enter", 'S', "Use this folder", [this] { picked(br.cur.string()); });
+        if (s == Screen::Build) h("L", 'Y', "Bigger log", [this] { open_log(Screen::Build); }, SDLK_l);
+        if (s == Screen::Failed) {
+            h("L", 'X', "View the log", [this] { open_log(Screen::Failed); }, SDLK_l);
+            if (fail_kind != "cancelled") h("R", 'Y', "Report", [this] { begin_report(Screen::Failed); }, SDLK_r);
+        }
+        if (s == Screen::Log && can_open_log()) h("O", 'X', "Show the file", [this] { show_log_file(); }, SDLK_o);
+        if (s == Screen::Welcome || s == Screen::Done) {
+            h("M", 'V', reduced ? "Motion: off" : "Motion: on", [this] { set_reduced(!reduced); }, SDLK_m);
+            h("F11", 0, "Fullscreen", [this] { toggle_fullscreen(); });
+        }
+        if (s != Screen::Welcome && s != Screen::Done && s != Screen::Working && !(s == Screen::Report && rep_working))
+            h("Esc", 'B', s == Screen::Build ? "Cancel" : s == Screen::Checking ? "Skip" : s == Screen::UpdateAvail && launch_mode ? "Play" : "Back", [this] { cancel(); });
+    }
+
+    // Builds the current page again and keeps the focus on the same card.
+    void refresh() {
+        const std::string key = cur.key, title = sel >= 0 && sel < (int)cur.cards.size() ? cur.cards[(size_t)sel].title : "";
+        if (!key.empty()) last_focus[key] = title;
+        cur = page_for(screen);
+        add_hints(cur, screen);
+        auto find = [&](const std::string& t) { for (int i = 0; i < (int)cur.cards.size(); i++) if (!t.empty() && cur.cards[(size_t)i].title == t && ui::View::can_focus(cur, i)) return i; return -1; };
+        int s = -1;
+        if (moved || cur.key != key) {
+            s = find(want_focus);
+            if (s < 0 && going_back) s = find(last_focus[cur.key]);
+            for (int i = 0; s < 0 && i < (int)cur.cards.size(); i++) if (cur.cards[(size_t)i].style == ui::Style::Primary && ui::View::can_focus(cur, i)) s = i;
+            if (s < 0) s = ui::View::first_focus(cur);
+            v.reveal();
+        } else {
+            s = find(!want_focus.empty() ? want_focus : title);
+            if (s < 0) s = ui::View::can_focus(cur, sel) ? sel : ui::View::first_focus(cur);
+            if (s != sel) v.reveal();
+        }
+        sel = s;
+        moved = going_back = dirty = false;
+        want_focus.clear();
+    }
+    void changed() { dirty = true; }
+    void focus_next(const std::string& title) { want_focus = title; dirty = true; }
+
+    // ---------------------------------------------------------------------------------------------------------------- input
+    std::vector<SDL_GameController*> pads;
+    int press = -1;                      // the card a mouse button or finger went down on
+    ui::Hit press_hit;
+    bool scroll_drag = false, touching = false, touch_moved = false, rehover = false;
+    float down_x = 0, down_y = 0, last_y = 0;
+    int64_t flash_until = 0;             // a key press shows the card pressed for a moment
+    int rep_dx = 0, rep_dy = 0;          // the held direction of a controller
+    int64_t rep_at = 0;
+    SDL_Cursor *hand = nullptr, *arrow = nullptr;
+
+    void set_pad(bool on, SDL_JoystickID id = -1) {
+        if (on && id >= 0) {
+            const SDL_GameControllerType t = SDL_GameControllerGetType(SDL_GameControllerFromInstanceID(id));
+            v.ps_pad = t == SDL_CONTROLLER_TYPE_PS3 || t == SDL_CONTROLLER_TYPE_PS4 || t == SDL_CONTROLLER_TYPE_PS5;
+        }
+        if (on == v.pad) return;
+        v.pad = on;
         dirty = true;
-        if (r->dec.w > 0 && r->dec.has(dx, dy)) adjust(-1);
-        else if (r->inc.w > 0 && r->inc.has(dx, dy)) adjust(+1);
-        else confirm();
+    }
+    void set_reduced(bool on) {
+        reduced = on;
+        v.still = on || v.g.software;
+        if (FILE* f = std::fopen(ui_file.c_str(), "wb")) { std::fprintf(f, "motion=%d\n", on ? 0 : 1); std::fclose(f); }
+        dirty = true;
+    }
+    void toggle_fullscreen() {
+        if (win) SDL_SetWindowFullscreen(win, SDL_GetWindowFlags(win) & SDL_WINDOW_FULLSCREEN_DESKTOP ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
+        dirty = true;
     }
 
-    SDL_Cursor* cur_hand = nullptr;
-    SDL_Cursor* cur_arrow = nullptr;
-    bool cur_is_hand = false;
-    void set_hand(bool on) {
-        if (on == cur_is_hand) return;
-        cur_is_hand = on;
-        if (!cur_hand) { cur_hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND); cur_arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW); }
-        if (SDL_Cursor* c = on ? cur_hand : cur_arrow) SDL_SetCursor(c);
+    // Runs what a card or hint does. The page may be replaced while it runs, so the function is copied first.
+    static void run(std::function<void()> f) { if (f) f(); }
+    void activate() {
+        if (now_ms() < guard_until || !ui::View::can_focus(cur, sel)) return;
+        v.pressed = sel;
+        flash_until = now_ms() + 90;
+        run(cur.cards[(size_t)sel].act);
+    }
+    void adjust(int dir) {
+        if (!ui::View::can_focus(cur, sel)) return;
+        const ui::Card& c = cur.cards[(size_t)sel];
+        if (c.adjust) { auto f = c.adjust; f(dir); }
+        else if (c.kind == ui::Kind::Toggle && c.on == (dir < 0)) run(c.act);   // left = off, right = on
+    }
+    void focus(int i) {
+        rehover = false;
+        if (i != sel) { sel = i; dirty_draw = true; }
+        v.reveal();
+    }
+    bool dirty_draw = true;   // draw again (the page itself did not change)
+    void step(int dx, int dy) {
+        if (cur.field && v.pad) { osk_step(dx, dy); return; }
+        const int next = v.move(cur, sel, dx, dy);
+        if (dx && next == sel) { adjust(dx); return; }
+        if (dy && cur.log) { v.scroll(cur, (float)dy * 54, true); dirty_draw = true; return; }
+        focus(next);
+    }
+    void page_step(int dir) {
+        if (v.has_panel(cur)) { v.scroll(cur, (float)dir * 360, true); dirty_draw = true; return; }
+        int s = sel;
+        for (int i = 0; i < 8; i++) { const int n = v.move(cur, s, 0, dir); if ((n - s) * dir <= 0) break; s = n; }
+        focus(s);
+    }
+    void to_end(bool end) {
+        if (v.has_panel(cur)) { v.scroll_to(cur, end); dirty_draw = true; return; }
+        int s = -1;
+        for (int i = 0; i < (int)cur.cards.size(); i++) if (ui::View::can_focus(cur, i) && (s < 0 || end)) s = i;
+        if (s >= 0) focus(s);
     }
 
-    bool mouse_to_design(int mx, int my, float& dx, float& dy) {
-        // SDL already maps mouse events into the renderer's logical (960x544) space (SDL_RenderSetLogicalSize): any window size / HiDPI
-        // scale / letterbox arrives as canvas pixels. (Mapping again with SDL_RenderWindowToLogical would be off at every size but 960x544.)
-        dx = (float)mx / (float)SCALE;
-        dy = (float)my / (float)SCALE;
-        return true;
-    }
-
-    // Pastes the clipboard into the text field (Ctrl+V, Shift+Insert, right-click). The path field drops the quotes and
-    // blanks around it that Explorer's "Copy as path" adds; the keyboard only takes printable ASCII, as typed text does.
-    void paste_clipboard() {
-        char* t = SDL_GetClipboardText();
-        if (!t) return;
-        std::string v = t;
-        SDL_free(t);
-        if (screen == Screen::TypePath) {
-            auto trim = [&](const char* set) { size_t a = v.find_first_not_of(set), b = v.find_last_not_of(set); v = a == std::string::npos ? "" : v.substr(a, b - a + 1); };
-            trim(" \t\r\n\"");
-            trim(" \t\r\n");
-            const size_t nl = v.find_first_of("\r\n");
-            if (nl != std::string::npos) v.resize(nl);   // one line only
+    // the on-screen keyboard (controller and touch): four rows of ten keys and a row of five
+    void osk_step(int dx, int dy) {
+        static const int col[5] = {0, 1, 4, 7, 8}, key_at[10] = {0, 1, 2, 2, 2, 2, 2, 3, 4, 4};
+        const bool low = field.key >= ui::KEY_SHIFT;
+        int row = low ? 4 : field.key / 10, c = low ? field.key - ui::KEY_SHIFT : field.key % 10;
+        if (dx) c = low ? (c + 5 + dx) % 5 : (c + 10 + dx) % 10;
+        if (dy) {
+            const int wide = low ? col[c] : c;
+            row = (row + 5 + dy) % 5;
+            c = row == 4 ? key_at[wide] : wide;
         }
-        for (unsigned char c : v) if (c >= 0x20 && c < 0x7F) psp_sddialog::osk_push_key(c);
+        field.key = row == 4 ? ui::KEY_SHIFT + c : row * 10 + c;
+        dirty_draw = true;
+    }
+    void osk_press(int k) {
+        dirty_draw = true;
+        if (k == ui::KEY_SHIFT) field.shift = !field.shift;
+        else if (k == ui::KEY_SYMBOLS) field.symbols = !field.symbols;
+        else if (k == ui::KEY_BACK) field.backspace();
+        else if (k == ui::KEY_DONE) text_done();
+        else { field.insert(ui::key_text(field, k)); if (k < ui::KEY_SHIFT) field.shift = false; }
     }
 
-    void mouse_event(const SDL_Event& ev) {
-        if (ev.type == SDL_MOUSEMOTION ? ev.motion.which == SDL_TOUCH_MOUSEID : ev.type == SDL_MOUSEWHEEL ? ev.wheel.which == SDL_TOUCH_MOUSEID : ev.button.which == SDL_TOUCH_MOUSEID) return;   // touch has its own path
-        if (ev.type == SDL_MOUSEWHEEL) {
-            if (screen == Screen::TypePath || screen == Screen::ReportText) return;
-            int n = row_count();
-            int step = ev.wheel.y > 0 ? -1 : ev.wheel.y < 0 ? 1 : 0;
-            if (n && step) { sel = std::max(0, std::min(n - 1, sel + step)); dirty = true; }
+    void pad_button(int b) {
+        if (cur.field) {
+            switch (b) {
+            case SDL_CONTROLLER_BUTTON_A: osk_press(field.key); return;
+            case SDL_CONTROLLER_BUTTON_X: osk_press(ui::KEY_BACK); return;
+            case SDL_CONTROLLER_BUTTON_Y: osk_press(ui::KEY_SPACE); return;
+            case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: case SDL_CONTROLLER_BUTTON_LEFTSTICK: osk_press(ui::KEY_SHIFT); return;
+            case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: osk_press(ui::KEY_SYMBOLS); return;
+            case SDL_CONTROLLER_BUTTON_START: text_done(); return;
+            case SDL_CONTROLLER_BUTTON_B: cancel(); return;
+            }
             return;
         }
-        if (screen == Screen::TypePath || screen == Screen::ReportText) {   // the on-screen keyboard: click its keys (or type on the host keyboard)
-            if (ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_RIGHT) {   // right-click pastes (Esc goes back)
-                paste_clipboard();
-                dirty = true;
+        if (now_ms() < guard_until) return;
+        const char h = b == SDL_CONTROLLER_BUTTON_A ? 'A' : b == SDL_CONTROLLER_BUTTON_B ? 'B' : b == SDL_CONTROLLER_BUTTON_X ? 'X' : b == SDL_CONTROLLER_BUTTON_Y ? 'Y' : b == SDL_CONTROLLER_BUTTON_START ? 'S' : b == SDL_CONTROLLER_BUTTON_BACK ? 'V' : 0;
+        if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) page_step(-1);
+        else if (b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) page_step(1);
+        else if (h) for (const ui::Hint& k : cur.hints) if (k.pad == h && k.act) { run(k.act); return; }
+        if (b == SDL_CONTROLLER_BUTTON_START && screen != Screen::Options) activate();
+    }
+    bool pads_held() {   // held directions repeat; the right stick scrolls. True while something is held.
+        int dx = 0, dy = 0, scroll = 0;
+        for (SDL_GameController* p : pads) {
+            const int lim = 16000;
+            const int x = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_LEFTX), y = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_LEFTY), r = SDL_GameControllerGetAxis(p, SDL_CONTROLLER_AXIS_RIGHTY);
+            if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_UP) || y < -lim) dy = -1;
+            if (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_DOWN) || y > lim) dy = 1;
+            if (!dy && (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_LEFT) || x < -lim)) dx = -1;
+            if (!dy && (SDL_GameControllerGetButton(p, SDL_CONTROLLER_BUTTON_DPAD_RIGHT) || x > lim)) dx = 1;
+            if (std::abs(r) > 8000) scroll = r;
+        }
+        const int64_t t = now_ms();
+        if (scroll) { set_pad(true); v.scroll(cur, (float)scroll / 32768 * 14, v.has_panel(cur)); dirty_draw = true; }
+        if (dx != rep_dx || dy != rep_dy) {
+            rep_dx = dx; rep_dy = dy; rep_at = t + 380;
+            if (dx || dy) { set_pad(true); if (dirty) refresh(); step(dx, dy); }
+        } else if ((dx || dy) && t >= rep_at) {
+            rep_at = t + 75;
+            if (dy || cur.field) step(dx, dy);   // left / right do not run through a switch
+        }
+        return dx || dy || scroll;
+    }
+
+    void key(const SDL_Keysym& k, bool repeat) {
+        const bool ctrl = k.mod & (KMOD_CTRL | KMOD_GUI), alt = k.mod & KMOD_ALT;
+        if (k.sym == SDLK_F11 || (k.sym == SDLK_RETURN && alt)) { if (!repeat) toggle_fullscreen(); return; }
+        if (k.sym != SDLK_LSHIFT && k.sym != SDLK_RSHIFT && k.sym != SDLK_LCTRL && k.sym != SDLK_RCTRL && k.sym != SDLK_LALT && k.sym != SDLK_RALT) set_pad(false);
+        const bool enter = k.sym == SDLK_RETURN || k.sym == SDLK_KP_ENTER;
+        if (cur.field) {
+            dirty_draw = true;
+            switch (k.sym) {
+            case SDLK_BACKSPACE: field.backspace(); return;
+            case SDLK_DELETE: field.del(); return;
+            case SDLK_LEFT: field.left(); return;
+            case SDLK_RIGHT: field.right(); return;
+            case SDLK_HOME: field.caret = 0; return;
+            case SDLK_END: field.caret = field.text.size(); return;
+            case SDLK_v: if (ctrl) paste_clipboard(); return;
+            case SDLK_INSERT: if (k.mod & KMOD_SHIFT) paste_clipboard(); return;
+            case SDLK_SPACE: return;   // typed
+            case SDLK_ESCAPE: cancel(); return;
+            default: break;
+            }
+        }
+        if (enter && ctrl) for (const ui::Hint& h : cur.hints) if (h.key == "Ctrl+Enter") { if (!repeat) run(h.act); return; }
+        if (enter || k.sym == SDLK_SPACE) { if (!repeat) activate(); return; }
+        if (now_ms() < guard_until && !repeat && k.sym == SDLK_ESCAPE) return;
+        switch (k.sym) {
+        case SDLK_UP: step(0, -1); return;
+        case SDLK_DOWN: step(0, 1); return;
+        case SDLK_LEFT: if (!repeat) step(-1, 0); return;
+        case SDLK_RIGHT: if (!repeat) step(1, 0); return;
+        case SDLK_PAGEUP: page_step(-1); return;
+        case SDLK_PAGEDOWN: page_step(1); return;
+        case SDLK_HOME: to_end(false); return;
+        case SDLK_END: to_end(true); return;
+        case SDLK_TAB: {
+            const int d = k.mod & KMOD_SHIFT ? -1 : 1, n = (int)cur.cards.size();
+            for (int i = 1; i <= n; i++) { const int j = ((sel + d * i) % n + n) % n; if (ui::View::can_focus(cur, j)) { focus(j); break; } }
+            return;
+        }
+        case SDLK_ESCAPE: case SDLK_BACKSPACE: case SDLK_AC_BACK: if (!repeat) cancel(); return;
+        default: break;
+        }
+        if (!repeat && !ctrl && !alt) for (const ui::Hint& h : cur.hints) if (h.sym == k.sym && h.act) { run(h.act); return; }
+    }
+
+    // window coordinates -> pixels (they differ with display scaling on some systems)
+    void to_pixels(int x, int y, float& px, float& py) const {
+        int w = 1, h = 1, ow = 1, oh = 1;
+        SDL_GetWindowSize(win, &w, &h);
+        SDL_GetRendererOutputSize(ren, &ow, &oh);
+        px = (float)x * (float)ow / (float)std::max(1, w);
+        py = (float)y * (float)oh / (float)std::max(1, h);
+    }
+    void hover(bool take_focus) {
+        const ui::Hit h = v.hit(v.mx, v.my);
+        const bool card = h.what == ui::Hit::CardAt || h.what == ui::Hit::Less || h.what == ui::Hit::More;
+        const bool live = card && ui::View::can_focus(cur, h.index);
+        if (live && take_focus && h.index != sel) { sel = h.index; dirty_draw = true; }
+        if (h.what == ui::Hit::KeyAt && field.key != h.index) { field.key = h.index; dirty_draw = true; }
+        if (!hand) { hand = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_HAND); arrow = SDL_CreateSystemCursor(SDL_SYSTEM_CURSOR_ARROW); }
+        SDL_Cursor* c = live || h.what == ui::Hit::Back || h.what == ui::Hit::HintAt || h.what == ui::Hit::Live || h.what == ui::Hit::KeyAt ? hand : arrow;
+        if (c && c != SDL_GetCursor()) SDL_SetCursor(c);
+    }
+    static bool same(const ui::Hit& a, const ui::Hit& b) { return a.what == b.what && a.index == b.index; }
+    void click(const ui::Hit& h) {
+        if (now_ms() < guard_until) return;
+        switch (h.what) {
+        case ui::Hit::CardAt: if (ui::View::can_focus(cur, h.index)) { sel = h.index; run(cur.cards[(size_t)sel].act); } break;
+        case ui::Hit::Less: case ui::Hit::More: if (ui::View::can_focus(cur, h.index)) { sel = h.index; adjust(h.what == ui::Hit::Less ? -1 : 1); } break;
+        case ui::Hit::Back: cancel(); break;
+        case ui::Hit::HintAt: run(cur.hints[(size_t)h.index].act); break;
+        case ui::Hit::Live: v.scroll_to(cur, true); break;
+        default: break;
+        }
+    }
+    void mouse(const SDL_Event& ev) {
+        dirty_draw = true;
+        if (ev.type == SDL_MOUSEWHEEL) {
+            const bool panel = v.has_panel(cur) && v.pointer_over_panel(v.mx, v.my);
+            float y = ev.wheel.preciseY;
+            if (ev.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) y = -y;
+            if (v.scroll(cur, -y * (panel ? 72.f : 88.f), panel)) rehover = true;
+            return;
+        }
+        const bool touch = ev.type == SDL_MOUSEMOTION ? ev.motion.which == SDL_TOUCH_MOUSEID : ev.button.which == SDL_TOUCH_MOUSEID;
+        float x, y;
+        to_pixels(ev.type == SDL_MOUSEMOTION ? ev.motion.x : ev.button.x, ev.type == SDL_MOUSEMOTION ? ev.motion.y : ev.button.y, x, y);
+        if (ev.type == SDL_MOUSEMOTION) {
+            if (!touch && std::fabs(x - v.mx) + std::fabs(y - v.my) > 0) set_pad(false);
+            v.mx = x; v.my = y;
+            if (scroll_drag) { v.drag_scroll(cur, y); return; }
+            if (touching) {   // a finger that moves scrolls the page under it
+                if (std::fabs(y - down_y) > 10 * v.g.u) { touch_moved = true; v.pressed = press = -1; }
+                if (touch_moved) v.scroll(cur, (last_y - y) / v.g.u, v.pointer_over_panel(down_x, down_y));
+                last_y = y;
                 return;
             }
-            if (ev.type == SDL_MOUSEWHEEL) return;
-            float kx, ky;
-            const bool mv = ev.type == SDL_MOUSEMOTION;
-            mouse_to_design(mv ? ev.motion.x : ev.button.x, mv ? ev.motion.y : ev.button.y, kx, ky);
-            const bool click = ev.type == SDL_MOUSEBUTTONDOWN && ev.button.button == SDL_BUTTON_LEFT;
-            if (!mv && !click) return;
-            const bool over = osk.pointer(kx, ky, click);
-            if (mv) set_hand(over);
-            dirty = true;
+            rehover = false;
+            hover(true);
+            if (press >= 0) v.pressed = same(v.hit(x, y), press_hit) ? press : -1;
             return;
         }
-        float dx, dy;
-        const int mx = ev.type == SDL_MOUSEMOTION ? ev.motion.x : ev.button.x, my = ev.type == SDL_MOUSEMOTION ? ev.motion.y : ev.button.y;
-        mouse_to_design(mx, my, dx, dy);
-        const psp_sddialog::SetGeom::Row* r = nullptr;
-        int idx = 0;
-        int h = hit(dx, dy, &r, &idx);
-        if (ev.type == SDL_MOUSEMOTION) {
-            bool hand = h == 1;
-            if (h == 2) {
-                Page pg = page();
-                int pi = is_browser() ? r->idx : idx;   // page() rows are the visible window for the browser
-                bool dead = pi >= 0 && pi < (int)pg.rows.size() && pg.rows[pi].disabled;
-                hand = !dead && !(screen == Screen::Build && idx < 3);   // the progress / info lines are not buttons
-                if (idx != sel && !dead) { sel = idx; dirty = true; }
-            }
-            set_hand(hand);
-        } else if (ev.type == SDL_MOUSEBUTTONDOWN) {
-            if (ev.button.button == SDL_BUTTON_LEFT) tap(dx, dy);
-            else if (ev.button.button == SDL_BUTTON_RIGHT && screen != Screen::Welcome) cancel();
+        v.mx = x; v.my = y;
+        if (ev.type == SDL_MOUSEBUTTONDOWN) {
+            if (ev.button.button == SDL_BUTTON_X1 || (ev.button.button == SDL_BUTTON_RIGHT && !cur.field)) { if (screen != Screen::Welcome && screen != Screen::Done) cancel(); return; }
+            if (ev.button.button == SDL_BUTTON_RIGHT) { paste_clipboard(); return; }
+            if (ev.button.button != SDL_BUTTON_LEFT) return;
+            set_pad(touch && cur.field);   // a finger types on the on-screen keyboard
+            touching = touch; touch_moved = false;
+            down_x = x; down_y = last_y = y;
+            hover(true);
+            press_hit = v.hit(x, y);
+            if (press_hit.what == ui::Hit::Scroll) { scroll_drag = true; v.drag_scroll(cur, y); return; }
+            if (press_hit.what == ui::Hit::KeyAt) { osk_press(press_hit.index); return; }
+            press = press_hit.what == ui::Hit::CardAt || press_hit.what == ui::Hit::Less || press_hit.what == ui::Hit::More ? press_hit.index : -1;
+            v.pressed = ui::View::can_focus(cur, press) ? press : -1;
+        } else if (ev.type == SDL_MOUSEBUTTONUP && ev.button.button == SDL_BUTTON_LEFT) {
+            const bool act = !scroll_drag && !touch_moved && press_hit.what != ui::Hit::None && same(v.hit(x, y), press_hit);
+            const ui::Hit h = press_hit;
+            scroll_drag = touching = false;
+            press = v.pressed = -1;
+            press_hit = {};
+            if (touch) v.mx = v.my = -1;   // no hover after a finger
+            if (act) click(h);
         }
     }
 
-    void update_input() {
-        in.update(pad);
-        if (screen == Screen::ReportText) {
-            auto r = osk.update(in.pad_held, now_ms());
-            dirty = true;
-            if (r == psp_sddialog::Result::Selected) {
-                psp_sddialog::osk_set_active(false);
-                rep_text = utf8_of(osk.text());
-                go(Screen::Report, 2);   // on to Send
-            }
-            return;
-        }
-        if (screen == Screen::TypePath) {
-            auto r = osk.update(in.pad_held, now_ms());
-            dirty = true;
-            if (r == psp_sddialog::Result::Selected) {
-                psp_sddialog::osk_set_active(false);
-                std::string u8;
-                for (char16_t c : osk.text()) {   // BMP only: enough for paths typed on a keyboard
-                    if (c < 0x80) u8 += (char)c;
-                    else if (c < 0x800) { u8 += (char)(0xC0 | (c >> 6)); u8 += (char)(0x80 | (c & 0x3F)); }
-                    else { u8 += (char)(0xE0 | (c >> 12)); u8 += (char)(0x80 | ((c >> 6) & 0x3F)); u8 += (char)(0x80 | (c & 0x3F)); }
-                }
-                std::error_code ec;
-                if (!u8.empty() && fs::is_directory(u8, ec)) { br.open(u8, true); go(Screen::BrowseDir); }
-                else if (!u8.empty()) { workdir = u8; go(Screen::InstallDir); }
-                else go(Screen::BrowseDir);
-            }
-            return;
-        }
-        uint32_t p = in.pressed;
-        if (!p) return;
-        int n = row_count();
-        if (p & BTN_UP) { sel = n ? (sel + n - 1) % n : 0; dirty = true; }
-        if (p & BTN_DOWN) { sel = n ? (sel + 1) % n : 0; dirty = true; }
-        if (p & BTN_LEFT) adjust(-1);
-        if (p & BTN_RIGHT) adjust(+1);
-        if (p & BTN_CROSS) confirm();
-        if (p & BTN_CIRCLE) cancel();
-        if (is_browser()) {
-            if (p & BTN_LTRIGGER) { sel = std::max(0, sel - MENU_ROWS); dirty = true; }
-            if (p & BTN_RTRIGGER) { sel = std::min(n - 1, sel + MENU_ROWS); dirty = true; }
+    void event(const SDL_Event& ev) {
+        if (dirty) refresh();   // what is pressed belongs to the page as it is now
+        switch (ev.type) {
+        case SDL_QUIT:
+            if (building) { if (screen == Screen::Message && dlg.key != "cancel") dlg.key = ""; ask_cancel(true); }
+            else quit = true;
+            break;
+        case SDL_CONTROLLERDEVICEADDED:
+            if (SDL_GameController* p = SDL_GameControllerOpen(ev.cdevice.which)) if (std::find(pads.begin(), pads.end(), p) == pads.end()) pads.push_back(p);
+            break;
+        case SDL_CONTROLLERDEVICEREMOVED:
+            for (size_t i = 0; i < pads.size(); i++) if (ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(pads[i]))) { SDL_GameControllerClose(pads[i]); pads.erase(pads.begin() + (long)i); break; }
+            if (pads.empty()) set_pad(false);
+            break;
+        case SDL_CONTROLLERBUTTONDOWN: set_pad(true, ev.cbutton.which); pad_button(ev.cbutton.button); break;
+        case SDL_MOUSEMOTION: case SDL_MOUSEBUTTONDOWN: case SDL_MOUSEBUTTONUP: case SDL_MOUSEWHEEL: mouse(ev); break;
+        case SDL_KEYDOWN: key(ev.key.keysym, ev.key.repeat != 0); break;
+        case SDL_TEXTINPUT: if (cur.field) { field.insert(ev.text.text); dirty_draw = true; } break;
+        case SDL_RENDER_TARGETS_RESET: case SDL_RENDER_DEVICE_RESET: v.g.reset_atlas(); v.lost_textures(); dirty_draw = true; break;
+        case SDL_WINDOWEVENT:
+            if (ev.window.event == SDL_WINDOWEVENT_LEAVE) { v.mx = v.my = -1; }
+            dirty_draw = true;
+            break;
         }
     }
 
-    static std::string utf8_of(const std::u16string& t) {
-        std::string u8;
-        for (char16_t c : t) {
-            if (c < 0x80) u8 += (char)c;
-            else if (c < 0x800) { u8 += (char)(0xC0 | (c >> 6)); u8 += (char)(0x80 | (c & 0x3F)); }
-            else { u8 += (char)(0xE0 | (c >> 12)); u8 += (char)(0x80 | ((c >> 6) & 0x3F)); u8 += (char)(0x80 | (c & 0x3F)); }
-        }
-        return u8;
-    }
-
-    static std::string nice(const std::string& up) {   // "WHERE TO INSTALL" -> "Where to install"
-        std::string r;
-        for (size_t k = 0; k < up.size(); k++) r += k == 0 ? up[k] : (char)std::tolower((unsigned char)up[k]);
-        return r;
-    }
-
-    // The page as a SetScene for the settings renderer. Rows: no value = an action; On / Off = a toggle; arrows = a choice; the progress rows are info lines.
-    psp_sddialog::SetScene make_scene(const Page& pg, int vis) {
-        using psp_sddialog::SetKind;
-        psp_sddialog::SetScene sc;
-        sc.title = "Setup";
-        sc.brand = "Dissidia 012 Setup";
-        // no sidebar: the page's status (a percentage, the folder being browsed, "Built") goes into the header after the title
-        sc.crumbs.push_back(nice(pg.title));
-        if (!pg.tab.empty() && screen != Screen::Options) sc.crumbs.push_back(is_browser() ? shorten_left(pg.tab, 40) : pg.tab);
-        sc.hide_side = true;
-        sc.cats.push_back({"Setup", 7});
-        const bool progress = screen == Screen::Build;
-        int id = 0;
-        for (const MenuRow& m : pg.rows) {
-            psp_sddialog::SetRow r;
-            r.id = id++ % psp_sddialog::SET_MAX_IDS;
-            r.label = m.label;
-            r.value = m.value;
-            r.disabled = m.disabled;
-            r.can_dec = m.can_dec; r.can_inc = m.can_inc;
-            r.help = m.help.empty() ? std::string() : m.label + "\n" + m.help;
-            if (progress) r.help = (prog.stage.empty() ? std::string("Working") : prog.stage) + "\n" + (prog.explain.empty() ? std::string("Cancelling stops the install; starting it again continues where it stopped.") : prog.explain);   // the same text whichever row is selected
-            if (m.value == "On" || m.value == "Off") { r.kind = SetKind::Toggle; r.on = m.value == "On"; }
-            else if (m.can_dec || m.can_inc) r.kind = SetKind::Choice;
-            else if (progress && r.id == 0) { r.kind = SetKind::Progress; r.progress = (float)prog.fraction; }
-            else if (progress && r.id < 3) r.kind = SetKind::Info;
-            else if (m.value.empty()) r.kind = SetKind::Action;
-            else r.kind = SetKind::Info;
-            sc.rows.push_back(r);
-        }
-        sc.sel = std::min(vis, std::max(0, (int)pg.rows.size() - 1));
-        sc.in_sub = screen != Screen::Welcome;   // Back goes up one step
-        sc.device = 1;
-        sc.confirm_cross = true;
-        return sc;
-    }
-
-    void render_page() {
-        canvas.clear(0xFF000000);
-        if (screen == Screen::TypePath || screen == Screen::ReportText) {
-            osk.render(canvas);
-            return;
-        }
-        Page pg = page();
-        int vis = sel;
-        if (is_browser()) {
-            int total = (int)br.list.size();
-            int top = std::max(0, std::min(sel - MENU_ROWS / 2, total - MENU_ROWS));
-            vis = sel - top;
-        }
-        if (!view_opened) { view.set_open(true); view_opened = true; }
-        view.render(canvas, make_scene(pg, vis), (double)now_ms());
-        if (view.animating()) dirty = true;   // keep drawing while something moves
-    }
-
-    void present() {
-        render_page();
-        SDL_UpdateTexture(tex, nullptr, canvas.px.data(), canvas.w * 4);
-        SDL_RenderClear(ren);
-        SDL_RenderCopy(ren, tex, nullptr, nullptr);
+    // ------------------------------------------------------------------------------------------------------------- the window
+    void draw(int64_t t) {
+        if (dirty) refresh();
+        if (flash_until && t >= flash_until) { flash_until = 0; if (press < 0) v.pressed = -1; }
+        int w = 0, h = 0, ow = 0, oh = 0;
+        SDL_GetWindowSize(win, &w, &h);
+        SDL_GetRendererOutputSize(ren, &ow, &oh);
+        v.dpi = w > 0 ? std::max(1.f, (float)ow / (float)w) : 1.f;
+        dirty_draw = false;
+        v.render(cur, sel, (double)t);
+        if (rehover && v.mx >= 0) hover(true);
         SDL_RenderPresent(ren);
+        if (++frames == 3 && !v.g.software) { std::error_code ec; fs::remove(try_file, ec); }
+    }
+    void loop() {
+        int64_t last_draw = 0, last_second = 0, shown_at = now_ms() + (launch_mode ? 400 : 0);
+        bool shown = false;
+        while (!quit) {
+            const Uint32 fl = SDL_GetWindowFlags(win);
+            const bool visible = shown && !(fl & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)), focused = fl & SDL_WINDOW_INPUT_FOCUS;
+            const bool busy = building || checking || work.valid() || rep_working || dialogs_pending() || notes_proc.busy();
+            // How often to draw: 60 a second for changes, 30 for the slow motion of the background, 10 in the background, else only when something changed.
+            const bool draws = dirty || dirty_draw || v.animating || flash_until;
+            const int64_t gap = draws ? (focused || dirty || dirty_draw ? 16 : 100) : v.still ? -1 : focused ? 33 : 100;
+            int64_t t = now_ms();
+            int64_t wait = visible && gap >= 0 ? std::max<int64_t>(0, last_draw + gap - t) : 500;
+            if (busy || !shown) wait = std::min<int64_t>(wait, 25);
+            if (rep_dx || rep_dy) wait = std::min<int64_t>(wait, 12);
+            SDL_Event ev;
+            if (SDL_WaitEventTimeout(&ev, (int)wait)) do event(ev); while (!quit && SDL_PollEvent(&ev));
+            if (quit) break;
+            poll_native();
+            pump_report();
+            pump_notes();
+            if (checking) pump_check();
+            if (building) pump_build();
+            pump_work();
+            if (pads_held() && !quit) wait = 0;
+            if (quit) break;
+            t = now_ms();
+            if (building && t - last_second >= 1000) { last_second = t; dirty = true; }   // the clock
+            if (!shown) {   // started by the game's shortcut: a window only when it takes a moment or there is something to decide
+                if (t < shown_at && launch_mode && (screen == Screen::Checking || screen == Screen::Working)) continue;
+                SDL_ShowWindow(win);
+                shown = true;
+                dirty = true;
+            }
+            const bool now_draws = dirty || dirty_draw || v.animating || flash_until, vis = !(SDL_GetWindowFlags(win) & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN));
+            if (vis && (now_draws || !v.still) && t - last_draw >= (now_draws ? 14 : gap)) { draw(t); last_draw = t; }
+        }
     }
 };
-
-void write_ppm(const Canvas& c, const std::string& path) {
-    FILE* f = std::fopen(path.c_str(), "wb");
-    if (!f) return;
-    std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
-    std::vector<unsigned char> row((size_t)c.w * 3);
-    for (int y = 0; y < c.h; y++) {
-        for (int x = 0; x < c.w; x++) {
-            uint32_t v = c.px[(size_t)y * c.w + x];
-            row[(size_t)x * 3] = v & 0xFF; row[(size_t)x * 3 + 1] = (v >> 8) & 0xFF; row[(size_t)x * 3 + 2] = (v >> 16) & 0xFF;
-        }
-        std::fwrite(row.data(), 1, row.size(), f);
-    }
-    std::fclose(f);
-}
 
 int run_headless(const setup::Layout& l, const std::string& iso, const std::string& dir, const std::string& saves, const std::string& dlc,
                  const std::vector<std::pair<std::string, std::string>>& extras) {
@@ -1981,55 +2191,338 @@ static int import_dlc_cli(const std::string& from, const std::string& workdir) {
     return r.ok ? 0 : 1;
 }
 
-// Unpacks the bundled release, with a small window that only shows a progress bar (title carries the text).
+// --screenshots: every page and state as PNG, without a window (SDL's software renderer on a picture in memory).
+static bool write_png(SDL_Surface* s, const std::string& path) {
+    std::vector<unsigned char> rgb((size_t)s->w * (size_t)s->h * 3);
+    for (int y = 0; y < s->h; y++) for (int x = 0; x < s->w; x++) {
+        const uint32_t p = ((const uint32_t*)((const char*)s->pixels + y * s->pitch))[x];
+        unsigned char* o = &rgb[((size_t)y * (size_t)s->w + (size_t)x) * 3];
+        o[0] = (unsigned char)(p >> 16); o[1] = (unsigned char)(p >> 8); o[2] = (unsigned char)p;
+    }
+    size_t n = 0;
+    void* png = tdefl_write_image_to_png_file_in_memory_ex(rgb.data(), s->w, s->h, 3, &n, 1, MZ_FALSE);
+    FILE* f = png ? std::fopen(path.c_str(), "wb") : nullptr;
+    const bool ok = f && std::fwrite(png, 1, n, f) == n;
+    if (f) std::fclose(f);
+    mz_free(png);
+    return ok;
+}
+
+static int run_screenshots(App& app, const std::string& out, std::vector<std::pair<int, int>> sizes, const std::string& only) {
+    std::error_code ec;
+    fs::create_directories(out + "/game", ec);
+    { std::ofstream(out + "/game/features.ini") << "hd_textures=1\njp_audio=1\nd1_moves=1\nandroid=1\nsteam=1\n"; }
+    fs::create_directories(out + "/browse/Dissidia 012 (Europe)", ec);
+    for (const char* d : {"Music", "Saves", "A folder with a rather long name that does not end where one expects it to end, but goes on for a while"}) fs::create_directories(out + "/browse/" + d, ec);
+    { std::ofstream(out + "/browse/Dissidia 012 (Europe).iso") << std::string(3000, ' '); std::ofstream(out + "/browse/Dissidia 012 undub.cso") << std::string(2000, ' '); }
+    if (sizes.empty()) sizes = {{1280, 720}};
+    app.layout.game_dir = out + "/game";
+    app.layout_problem.clear();
+    app.version_text = "v1.1.0";
+    app.save_sources_scanned = true;
+    app.v.still = true;
+    int n = 0, bad = 0;
+    SDL_Surface* surf = nullptr;
+    std::string dir;
+    auto shot = [&](const char* name, int sel = -1) {
+        if (!only.empty() && std::string(name).find(only) == std::string::npos) return;
+        app.refresh();
+        if (sel >= 0) app.sel = sel;
+        app.v.g.cut.clear();
+        app.v.reveal();
+        app.v.settle();
+        app.v.render(app.cur, app.sel, 1000);
+        for (const std::string& t : app.v.g.cut) { std::printf("cut text on %s/%s: %s\n", dir.c_str(), name, t.c_str()); bad++; }
+        if (!write_png(surf, dir + "/" + name + ".png")) { std::printf("cannot write %s/%s.png\n", dir.c_str(), name); bad++; }
+        n++;
+    };
+    const App::Dialog none;
+    for (const auto& size : sizes) {
+        surf = SDL_CreateRGBSurfaceWithFormat(0, size.first, size.second, 32, SDL_PIXELFORMAT_ARGB8888);
+        SDL_Renderer* r = surf ? SDL_CreateSoftwareRenderer(surf) : nullptr;
+        app.v.renderer_gone();
+        std::string err;
+        if (!r || !app.v.g.init(r, &err)) { std::fprintf(stderr, "cannot draw: %s\n", err.c_str()); return 1; }
+        dir = sizes.size() > 1 ? out + "/" + std::to_string(size.first) + "x" + std::to_string(size.second) : out;
+        fs::create_directories(dir, ec);
+        app.state = setup::State();
+        app.workdir = "/home/player/Games/Dissidia012";
+        app.iso = "/home/player/Downloads/Dissidia 012 (Europe).iso";
+        app.opt = setup::Options();
+        app.opt.steam = true;
+        app.opt.set("hd_textures", "1");
+        app.save_sources.clear();
+        app.dlc_sources.clear();
+        app.kind = "install";
+        app.v.pad = false;
+        app.upd = setup::UpdateInfo();
+        app.check_state = App::NotChecked;
+        app.rep_text.clear(); app.rep_status.clear(); app.rep_url.clear(); app.rep_sent = false; app.rep_failed_step.clear();
+        app.disc_keys.clear(); app.disc_note.clear();
+        app.logbuf.clear(); app.tail_lines.clear(); app.log_path.clear(); app.shortcut_note.clear(); app.notes_text.clear();
+        app.launch_mode = false;
+
+        app.go(Screen::Welcome); shot("01_home");
+        app.layout_problem = "The release folder is not complete: toolchain/bin/python3 is missing. Unpack the whole download again.";
+        app.go(Screen::Welcome); shot("01b_home_problem");
+        app.layout_problem.clear();
+        // an installed game: the files game_installed() looks for
+        const std::string inst = out + "/Games/Dissidia012";
+        fs::create_directories(fs::path(setup::game_binary(inst)).parent_path(), ec);
+        { std::ofstream(setup::game_binary(inst)) << "x"; }
+        app.state.workdir = inst;
+        if (app.installed()) {
+            app.check_state = App::Newest;
+            app.go(Screen::Welcome); shot("02_installed");
+            shot("02b_installed_focus", (int)app.cur.cards.size() - 6);
+            shot("02c_installed_uninstall", (int)app.cur.cards.size() - 2);
+            app.checking = true; app.go(Screen::Welcome); shot("02d_installed_checking"); app.checking = false;
+            app.upd.available = true; app.upd.version = "0.1.41"; app.upd.current = "0.1.40"; app.upd.size = 88 << 20; app.upd.rebuild = true;
+            app.check_state = App::Found;
+            app.go(Screen::Welcome); shot("02e_installed_update");
+            app.v.pad = true; app.go(Screen::Welcome); shot("02f_installed_controller"); app.v.pad = false;
+        } else { std::printf("the installed pages are missing: %s is not taken for an install\n", inst.c_str()); bad++; }
+        app.pick = Pick::Iso; app.go(Screen::PickInfo); shot("03_pick_info");
+        app.go(Screen::Waiting); shot("03b_waiting");
+        app.br.exts = {".iso", ".cso"};
+        app.br.open(out + "/browse", false); app.go(Screen::PickIso); shot("03c_browser");
+        app.br.open(out + "/browse/Music", false); app.go(Screen::PickIso); shot("03d_browser_empty");
+        app.br.cur = "/home/player/PSP"; app.br.list.resize(1);
+        for (int i = 1; i <= 60; i++) { Entry e; e.name = "Game " + std::to_string(i) + ".iso"; e.info = "1.4 GB"; app.br.list.push_back(e); }
+        app.go(Screen::PickIso, "Game 31.iso"); shot("03e_browser_long");
+        for (const setup::Extra& e : setup::extras()) if (e.desktop && !e.disc.key.empty()) { app.pick = Pick::Disc; app.pick_extra = e.key; app.go(Screen::PickInfo); shot(("04_pick_" + e.key).c_str()); }
+        app.pick_extra = "d1_moves"; app.before_pick = Screen::Options;
+        {
+            App::Dialog d;
+            d.key = "wrong"; d.title = "Wrong disc"; d.icon = ui::Icon::Warn; d.under = Screen::PickInfo;
+            d.body = "This is Dissidia 012, DISSIDIA duodecim FINAL FANTASY (ULUS10566). The moves come from the first game: pick your Dissidia Final Fantasy (2008, USA, ULUS-10437) disc image instead.";
+            d.cards = {App::button(ui::Icon::Folder, "Choose another file", nullptr, ui::Style::Primary), App::button(ui::Icon::Back, "Back", nullptr)};
+            app.ask(d); shot("04b_wrong_disc");
+        }
+        app.pick = Pick::Iso;
+        app.go(Screen::InstallDir); shot("05_folder");
+        app.br.open(out + "/browse", true); app.pick = Pick::Dir; app.go(Screen::BrowseDir); shot("05b_folder_browser"); app.pick = Pick::Iso;
+        app.field = ui::TextField(); app.field.max = 200; app.field.insert("/home/player/Games");
+        app.go(Screen::TypePath); shot("05c_type_path");
+        app.v.pad = true; app.go(Screen::TypePath); shot("05d_type_path_controller"); app.v.pad = false;
+        const std::string keep = app.workdir;
+        app.workdir = "/home/player/A place far away/with a long path/that has many parts/and still goes on/until nobody can read it/Dissidia012";
+        app.go(Screen::InstallDir); shot("05e_folder_long");
+        app.workdir = keep;
+        app.go(Screen::Options); shot("06_options");
+        for (int i = 0; i < (int)app.cur.cards.size(); i++) if (ui::View::can_focus(app.cur, i)) shot(("06_options_focus" + std::to_string(i)).c_str(), i);
+        app.opt.set("jp_audio", "1"); app.opt.set("undub_iso", "/home/player/Downloads/Dissidia 012 undub (a very long file name that needs a cut).iso"); app.opt.set("texture_add", "1");
+        app.save_sources.push_back({"PPSSPP", "/home/player/.config/ppsspp/PSP/SAVEDATA"}); app.save_counts["/home/player/.config/ppsspp/PSP/SAVEDATA"] = 12; app.opt.import_saves = "/home/player/.config/ppsspp/PSP/SAVEDATA";
+        app.go(Screen::Options, "Import saves"); shot("06b_options_more");
+        app.v.pad = true; app.go(Screen::Options, "Japanese voices (undub)"); shot("06c_options_controller"); app.v.pad = false;
+        app.opt.set("hd_textures", "0"); app.go(Screen::Options); shot("06d_options_no_textures"); app.opt.set("hd_textures", "1");
+        app.extras_mode = true; app.go(Screen::Options); shot("07_extras"); app.extras_mode = false;
+        app.message("Extras", "Nothing needed to be added: the extras you chose are already in place.", Screen::Welcome); shot("07b_message");
+        {
+            App::Dialog d;
+            d.key = "space"; d.title = "Not enough space"; d.icon = ui::Icon::Warn; d.mood = ui::Mood::Danger; d.under = Screen::Options;
+            for (const auto& p : paragraphs(setup::space_problem(inst, setup::free_space(inst) + (3LL << 30), false))) d.body += (d.body.empty() ? "" : "\n\n") + p.second;
+            d.cards = {App::button(ui::Icon::Folder, "Choose another folder", nullptr, ui::Style::Primary), App::button(ui::Icon::Back, "Back", nullptr)};
+            app.ask(d); shot("07c_no_space");
+        }
+
+        app.plan = setup::plan_install(app.layout, app.iso, inst, app.opt);
+        app.prog = setup::Progress();
+        app.prog.stage = app.plan[0].label; app.prog.explain = app.plan[0].explain; app.prog.start_ms = now_ms() - 1000;
+        app.step_ms.clear();
+        app.go(Screen::Build, "Bigger log"); shot("08_build_start");
+        app.prog.step = 1; app.prog.stage = "Compiling the game"; app.prog.fraction = app.plan[1].base + app.plan[1].weight * .47;
+        app.prog.explain = "Turns the translated code into a program. This is the long part.";
+        app.prog.start_ms = now_ms() - 7 * 60 * 1000 - 12000; app.prog.compile_i = 183; app.prog.compile_n = 474; app.prog.compile_start_ms = now_ms() - 4 * 60 * 1000;
+        app.step_ms = {48000};
+        app.logbuf.push("[psp-build] STEP 3/5 Compiling the game");
+        app.logbuf.push("$ cmake --build build --parallel 18");
+        for (int i = 100; i <= 183; i++) {
+            if (i == 160) app.logbuf.push("generated/batch_0061.cpp:20414:9: warning: unused label 'L_0890A3C4' [-Wunused-label] and a line that is long enough to need a second row in the panel, whatever its width is");
+            app.logbuf.push("[" + std::to_string(i) + "/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0" + std::to_string(i) + ".cpp.o");
+        }
+        app.building = true;
+        app.go(Screen::Build, "Bigger log"); shot("08b_build");
+        app.go(Screen::Log); shot("08c_log");
+        app.go(Screen::Build); app.refresh(); app.ask_cancel(false); shot("08d_cancel");
+        app.building = false;
+        app.shortcut_note = "A menu entry was added. The game was added to your Steam library";
+        app.go(Screen::Done); shot("09_done");
+        const std::string shown = app.state.workdir;
+        const std::vector<std::string> tail = {"[181/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0181.cpp.o", "[182/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0182.cpp.o", "generated/batch_0183.cpp:1:1: error: CacheCheckFailed",
+                                               "error: unable to write: No space left on device", "[psp-build] ERROR compiling failed (exit code 1)"};
+        auto failure = [&](const char* name, const char* error, int code = 1, bool cancelled = false, const char* stage = "Compiling the game") {
+            setup::FailureCtx fc;
+            fc.step = "Building the game"; fc.stage = stage; fc.workdir = keep; fc.error = error; fc.exit_code = code; fc.cancelled = cancelled;
+            const setup::Failure f = setup::explain_failure(fc);
+            app.fail_msg = f.text(); app.fail_title = f.title(); app.fail_kind = f.kind;
+            app.tail_lines.assign(tail.begin(), tail.end());
+            app.go(Screen::Failed); shot(name);
+        };
+        app.log_path = out + "/game/features.ini";   // a file to offer
+        failure("10_failed_space", "compiling failed:\n/work/output/generated/batch_0000.cpp:1:1: error: CacheCheckFailed");
+        failure("10b_failed_iso", "not a 2048-byte-sector ISO 9660 image (no 'CD001' at sector 16)", 1, false, "Reading your game file");
+        failure("10c_failed_compile", "compiling failed: generated/batch_0070.cpp:1234:5: error: boom");
+        failure("10d_failed_memory", "A step failed (exit code -1).", -1);
+        failure("10e_cancelled", "The installation was cancelled.", 0, true);
+        app.go(Screen::Failed, "View the log"); shot("10f_failed_focus");
+        app.log_path.clear();
+        app.go(Screen::Checking); shot("11_checking");
+        app.launch_mode = true; app.go(Screen::Checking); shot("11b_launch_checking");
+        app.work_eyebrow = "Dissidia 012"; app.work_title = "Starting the game"; app.work_body = "One moment."; app.go(Screen::Working); shot("11c_launch_starting");
+        app.upd.available = true; app.upd.version = "0.1.41"; app.upd.current = "0.1.40"; app.upd.size = 88 << 20; app.upd.rebuild = true;
+        app.notes_text = "# v0.1.41\n\xE2\x80\xA2 Online battles start faster.\n\xE2\x80\xA2 The settings menu keeps its place when you come back to it from a page further down, which it did not do before on wide screens.\n\xE2\x80\xA2 Fixed a crash in the arcade.\n"
+                         "# v0.1.40\n\xE2\x80\xA2 The first version with the new installer.";
+        app.go(Screen::UpdateAvail); shot("11d_launch_update");
+        app.launch_mode = false;
+        app.upd.parts = "installer"; app.upd.installer = "1.2.0"; app.notes_text.clear();
+        app.go(Screen::UpdateAvail); shot("11e_update_installer");
+        app.upd.parts.clear();
+        app.message("Updates", "You have the newest version.", Screen::Welcome); shot("11f_newest");
+        app.kind = "update"; app.shortcut_note.clear(); app.go(Screen::Done); shot("11g_updated"); app.kind = "install";
+        app.disc_keys = {"d1_moves"}; app.go(Screen::DiscNeeded); shot("12_disc_needed");
+        app.go(Screen::Report); shot("13_report_empty");
+        app.rep_text = "The compile step stops at 40 percent and the window closes. I tried it three times, once with a different folder on another drive, and it always ends at the same file.";
+        app.rep_failed_step = "Compiling the game: A step failed (exit code 1)";
+        app.go(Screen::Report); shot("13b_report");
+        app.rep_working = true; app.rep_status = "Uploading the report (45%)"; app.go(Screen::Report); shot("13c_report_sending"); app.rep_working = false;
+        app.rep_status = "The report could not be sent: no connection. A copy is saved at /home/player/.local/share/psprecomp/setup/reports/report-20261222.zip"; app.go(Screen::Report); shot("13d_report_failed");
+        app.rep_sent = true; app.rep_value = "Issue #144 opened"; app.rep_url = "https://github.com/schindlershadow/dissidia/issues/144"; app.go(Screen::Report); shot("13e_report_sent");
+        app.field = ui::TextField(); app.field.placeholder = "The build stops at 40 percent..."; app.go(Screen::ReportText); shot("13f_report_text_empty");
+        app.field.insert(app.rep_text); app.go(Screen::ReportText); shot("13g_report_text");
+        app.v.pad = true; app.field.shift = true; app.go(Screen::ReportText); shot("13h_report_text_controller"); app.v.pad = false;
+        app.marker_path = out + "/game/install.running"; app.kind = "install"; app.marker(true); app.go(Screen::Welcome); app.ask_interrupted(); shot("14_interrupted"); app.marker_path.clear();
+        app.go(Screen::Welcome); app.ask_reset(); shot("15_reset");
+        app.go(Screen::UninstallConfirm); shot("16_uninstall");
+        app.v.small = true; app.v.renderer_gone();
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surf);
+        surf = SDL_CreateRGBSurfaceWithFormat(0, 1120, 340, 32, SDL_PIXELFORMAT_ARGB8888);   // the first-start window, at 200 %
+        r = surf ? SDL_CreateSoftwareRenderer(surf) : nullptr;
+        if (r && app.v.g.init(r, &err)) shot("17_unpacking"); else bad++;
+        app.v.small = false;
+        app.v.renderer_gone();
+        SDL_DestroyRenderer(r);
+        SDL_FreeSurface(surf);
+    }
+    for (const char* d : {"/game", "/browse", "/Games"}) fs::remove_all(out + d, ec);
+    std::printf("%d screenshots in %s\n", n, out.c_str());
+    if (bad) std::printf("%d problems\n", bad);
+    return bad ? 1 : 0;
+}
+
+// ---- windows and renderers ----
+static void set_icon(SDL_Window* win) {
+    if (SDL_Surface* ic = SDL_CreateRGBSurfaceWithFormatFrom((void*)k_app_icon_rgba, k_app_icon_w, k_app_icon_h, 32, k_app_icon_w * 4, SDL_PIXELFORMAT_RGBA32)) {
+        SDL_SetWindowIcon(win, ic);
+        SDL_FreeSurface(ic);
+    }
+}
+// Before SDL_Init: real pixels on scaled displays, and Wayland when there is one (as the game does, runtime/src/psp_event_loop.cpp).
+static void video_hints() {
+#ifdef _WIN32
+    SDL_SetHint(SDL_HINT_WINDOWS_DPI_SCALING, "1");
+#elif !defined(__APPLE__)
+    if (std::getenv("WAYLAND_DISPLAY") && !std::getenv("SDL_VIDEODRIVER") && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) SDL_SetHint(SDL_HINT_VIDEODRIVER, "wayland,x11");
+#endif
+    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");   // the click that focuses the window also acts
+    SDL_SetHint(SDL_HINT_VIDEO_ALLOW_SCREENSAVER, "1");
+    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
+}
+// An accelerated renderer, else SDL's software one. A driver can also crash the program: `try_file` exists from here until the first
+// pictures are on screen (renderer_works), so a start that finds it uses the software renderer, for a week. SDL_RENDER_DRIVER=software forces it.
+static SDL_Renderer* make_renderer(SDL_Window* win, const std::string& try_file) {
+    std::error_code ec;
+    const char* forced = SDL_getenv("SDL_RENDER_DRIVER");
+    const bool crashed = fs::exists(try_file, ec) && fs::file_time_type::clock::now() - fs::last_write_time(try_file, ec) < std::chrono::hours(24 * 7);
+    SDL_Renderer* r = nullptr;
+    if (forced) r = SDL_CreateRenderer(win, -1, std::strcmp(forced, "software") ? SDL_RENDERER_PRESENTVSYNC : SDL_RENDERER_SOFTWARE);
+    else if (!crashed) {
+        { std::ofstream(try_file) << "starting\n"; }
+        r = SDL_CreateRenderer(win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
+        SDL_RendererInfo info;
+        if (r && SDL_GetRendererInfo(r, &info) == 0 && std::strncmp(info.name, "opengl", 6) == 0) {   // OpenGL without a GPU (llvmpipe) is slower than SDL's own and keeps every core busy
+            typedef const unsigned char* (SDLCALL * GetString)(unsigned);
+            const GetString get = (GetString)SDL_GL_GetProcAddress("glGetString");
+            const char* gpu = get ? (const char*)get(0x1F01 /* GL_RENDERER */) : nullptr;
+            const std::string g = gpu ? lower(gpu) : "";
+            for (const char* soft : {"llvmpipe", "softpipe", "swrast", "swiftshader", "software", "gdi generic"})
+                if (r && g.find(soft) != std::string::npos) { SDL_DestroyRenderer(r); r = nullptr; }
+        }
+    }
+    if (!r) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    return r;
+}
+static void renderer_works(const std::string& try_file, bool software) {
+    std::error_code ec;
+    if (!software) fs::remove(try_file, ec);
+}
+static bool system_wants_no_motion() {
+#ifdef _WIN32
+    BOOL on = TRUE;
+    return SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &on, 0) && !on;
+#else
+    return false;
+#endif
+}
+static std::string pref_dir() {
+    char* p = SDL_GetPrefPath("psprecomp", "setup");
+    const std::string s = p ? p : "./";
+    SDL_free(p);
+    return s;
+}
+
+// Unpacks the bundled release, with a small window that shows how far it is.
 static std::string unpack_payload_with_window(const std::filesystem::path& exe, const setup::Payload& pl,
                                               const std::filesystem::path& dest, bool quiet) {
     if (std::filesystem::exists(dest / ".payload-ok")) return "";
     SDL_Window* win = nullptr;
     SDL_Renderer* ren = nullptr;
+    ui::View view;
+    video_hints();
+    const std::string try_file = pref_dir() + "render.try";
     if (!quiet && SDL_Init(SDL_INIT_VIDEO) == 0) {
-        win = SDL_CreateWindow("Dissidia Recomp: unpacking (first start only)", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 520, 70, 0);
+        win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 560, 170, SDL_WINDOW_ALLOW_HIGHDPI);
         if (win) {
-            if (SDL_Surface* ic = SDL_CreateRGBSurfaceWithFormatFrom((void*)k_app_icon_rgba, k_app_icon_w, k_app_icon_h, 32, k_app_icon_w * 4, SDL_PIXELFORMAT_RGBA32)) {
-                SDL_SetWindowIcon(win, ic);
-                SDL_FreeSurface(ic);
-            }
-            ren = SDL_CreateRenderer(win, -1, 0);
+            set_icon(win);
+            ren = make_renderer(win, try_file);
+            std::string e;
+            if (ren && !view.g.init(ren, &e)) { SDL_DestroyRenderer(ren); ren = nullptr; }
+            view.still = view.g.software;
         }
     }
-    int last = -1;
+    int last = -1, frames = 0;
+    int64_t drawn = 0;
     std::string err = setup::extract_payload(exe, pl, dest, [&](double f) {
-        int pct = (int)(f * 100);
-        if (pct == last) return true;
-        last = pct;
-        if (quiet) { std::fprintf(stderr, "\runpacking %d%%", pct); if (pct == 100) std::fprintf(stderr, "\n"); }
-        if (win) {
+        const int pct = (int)(f * 100);
+        const int64_t t = now_ms();
+        if (quiet && pct != last) { std::fprintf(stderr, "\runpacking %d%%", pct); if (pct == 100) std::fprintf(stderr, "\n"); }
+        if (win && (pct != last || (!view.still && t - drawn >= 40))) {
             SDL_Event ev;
             while (SDL_PollEvent(&ev)) {}
-            std::string t = "Dissidia Recomp: unpacking (first start only) " + std::to_string(pct) + "%";
-            SDL_SetWindowTitle(win, t.c_str());
+            if (pct != last) SDL_SetWindowTitle(win, ("Dissidia Recomp: preparing " + std::to_string(pct) + "%").c_str());
             if (ren) {
-                SDL_SetRenderDrawColor(ren, 30, 30, 30, 255);
-                SDL_RenderClear(ren);
-                SDL_Rect bg{20, 25, 480, 20}, fg{20, 25, (int)(480 * f), 20};
-                SDL_SetRenderDrawColor(ren, 70, 70, 70, 255);
-                SDL_RenderFillRect(ren, &bg);
-                SDL_SetRenderDrawColor(ren, 90, 170, 255, 255);
-                SDL_RenderFillRect(ren, &fg);
+                view.small_window("Preparing", "Unpacking the build tools. This happens once.", (float)f, (double)t);
                 SDL_RenderPresent(ren);
+                if (++frames == 3) renderer_works(try_file, view.g.software);
             }
+            drawn = t;
         }
+        last = pct;
         return true;
     });
+    if (frames) renderer_works(try_file, view.g.software);
+    view.renderer_gone();
     if (ren) SDL_DestroyRenderer(ren);
     if (win) SDL_DestroyWindow(win);
     return err;
 }
 
-
 int main(int argc, char** argv) {
     attach_parent_console();
     std::string root, iso, dir, play_dir, shots, import_from, saves_from, import_dlc_from, dlc_from;
+    std::vector<std::pair<int, int>> shot_sizes;
+    std::string shot_only;
     bool autostart = false;
     bool headless = false, play = false, launch = false;
     std::string unpack_to, report_text, report_step, migrated_from, uninstall_mode;
@@ -2073,6 +2566,14 @@ int main(int argc, char** argv) {
         else if (a == "--report-step") next(report_step);
         else if (a == "--launch") launch = true;
         else if (a == "--screenshots") next(shots);
+        else if (a == "--shot-only") next(shot_only);
+        else if (a == "--shot-size") {
+            std::string z;
+            int w = 0, h = 0;
+            next(z);
+            if (std::sscanf(z.c_str(), "%dx%d", &w, &h) != 2 || w < 320 || h < 180 || w > 7680 || h > 4320) { std::fprintf(stderr, "--shot-size needs WIDTHxHEIGHT\n"); return 2; }
+            shot_sizes.push_back({w, h});
+        }
         else if (a == "--play") { play = true; if (i + 1 < argc && argv[i + 1][0] != '-') play_dir = argv[++i]; }
         else { std::fprintf(stderr, "unknown option %s\n(see the header of setup_main.cpp)\n", a.c_str()); return 2; }
     }
@@ -2179,6 +2680,8 @@ int main(int argc, char** argv) {
         return setup::launch_game(wd, &err) ? 0 : (std::fprintf(stderr, "%s\n", err.c_str()), 1);
     }
 
+    video_hints();
+    if (!shots.empty()) SDL_SetHint(SDL_HINT_VIDEODRIVER, "dummy");   // no window
     if (SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMECONTROLLER | SDL_INIT_TIMER) != 0) {
         std::fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
         return 1;
@@ -2220,185 +2723,60 @@ int main(int argc, char** argv) {
     app.workdir = state.workdir;
     app.iso = state.iso;
     app.opt = state.options;
+    app.had_android = state.options.android;
+    if (!kShowAndroid) app.opt.android = app.state.options.android = false;   // no switch on screen: do not build it unseen (install.ini keeps the choice)
+    if (state.workdir.empty()) app.opt.steam = true;   // Add to Steam starts switched on
     app.launch_mode = launch;
+    app.version_text = "v" + App::release_version(layout.root);
+    app.v.g.software = false;
+    app.ui_file = pref2 + "ui.ini";
+    {
+        std::ifstream f(app.ui_file);
+        std::string l;
+        app.reduced = std::getline(f, l) ? l == "motion=0" : system_wants_no_motion();
+    }
+    if (!shots.empty()) { const int rc = run_screenshots(app, shots, shot_sizes, shot_only); SDL_Quit(); return rc; }
     app.marker_path = pref2 + "install.running";
-    if (shots.empty() && fs::exists(app.marker_path)) {   // the last install never reached its end (killed, crashed, power loss)
-        app.marker(false);
-        if (app.layout_problem.empty()) app.go(Screen::Interrupted);
-    }
 
-    if (!shots.empty()) {   // look check without a window
-        std::error_code ec;
-        fs::create_directories(shots + "/game", ec);
-        if (FILE* f = std::fopen((shots + "/game/features.ini").c_str(), "wb")) { std::fputs("hd_textures=1\njp_audio=1\nd1_moves=1\nandroid=1\nsteam=1\n", f); std::fclose(f); }
-        app.layout.game_dir = shots + "/game";
-        app.workdir = "/home/player/Games/Dissidia012";
-        app.iso = "/home/player/Downloads/Dissidia 012 (Europe).iso";
-        app.opt.set("hd_textures", "1");
-        app.br.open(setup::home_dir(), false);
-        int n = 0;
-        auto shot = [&](const char* name) { for (int f = 0; f < 90; f++) { app.render_page(); if (!app.view.animating()) break; SDL_Delay(16); } app.render_page(); write_ppm(app.canvas, shots + "/" + name + ".ppm"); n++; };
-        app.layout_problem.clear();
-        app.go(Screen::Welcome); shot("1_welcome");
-        app.pick = Pick::Iso; app.go(Screen::Waiting); shot("2_waiting");
-        app.go(Screen::PickIso); shot("2b_pick_iso");
-        app.pick = Pick::Iso; app.go(Screen::PickInfo, 0); shot("2c_pick_info");
-        app.pick = Pick::Disc; app.pick_extra = "jp_audio"; app.go(Screen::PickInfo, 0); shot("2d_pick_info_undub");
-        app.pick_extra = "d1_moves"; app.go(Screen::PickInfo, 0); shot("2e_pick_info_d1");
-        app.disc_keys = {"d1_moves"}; app.go(Screen::DiscNeeded, 1); shot("2g_disc_needed");
-        app.msg_title = "WRONG DISC";   // a refused pick (setup::d1_disc_problem's words for a Dissidia 012 image)
-        app.msg_text = "This is Dissidia 012, DISSIDIA duodecim FINAL FANTASY (ULUS10566). The moves come from the first game: pick your "
-                       "Dissidia Final Fantasy (2008, USA, ULUS-10437) disc image instead.";
-        app.go(Screen::Message, 0); shot("2f_refused_d1");
-        app.pick = Pick::Iso;
-        app.go(Screen::InstallDir); shot("3_install_dir");
-        app.go(Screen::Options, 0); shot("4_options");
-        app.opt.set("texture_add", "1"); app.go(Screen::Options, 1); shot("4b_options_pack");
-        app.extras_mode = true; app.go(Screen::Options, 0); shot("4c_options_extras"); app.extras_mode = false;
-        app.opt.set("hd_textures", "0"); app.go(Screen::Options, 0); shot("4d_options_nopack");
-        app.opt.set("hd_textures", "1"); app.opt.set("texture_add", "0");
-        setup::Options o; o.android = true; o.set("hd_textures", "1"); o.set("jp_audio", "1"); o.set("undub_iso", "/x.iso");
-        app.plan = setup::plan_install(app.layout, app.iso, app.workdir, o);
-        app.prog.step = 1; app.prog.stage = "Compiling the game"; app.prog.fraction = 0.42;
-        app.prog.explain = "Compiles about 470 source files with the bundled compiler. This is the long part.";
-        app.prog.detail = "Compiled 183 of 474: batch_0165.cpp";
-        app.prog.start_ms = (long long)now_ms() - 7 * 60 * 1000; app.prog.compile_i = 183; app.prog.compile_n = 474; app.prog.compile_start_ms = (long long)now_ms() - 4 * 60 * 1000;
-        app.go(Screen::Build, 3); shot("5_build");
-        app.go(Screen::Done); shot("6_done");
-        app.fail_msg = "A step failed (exit code 1); see setup.log in the install folder.";
-        app.log_path = (std::filesystem::path(shots) / "setup.log").string();   // a log to offer (the rows need the file)
-        { std::ofstream(app.log_path) << "example\n"; }
-        app.go(Screen::Failed, 1); shot("7_failed");
-        {   // the reasons the installer gives (the same text a real failure shows)
-            setup::FailureCtx fc; fc.step = "Building the game"; fc.stage = "Compiling the game"; fc.workdir = app.workdir;
-            fc.error = "compiling failed:\n/work/output/generated/batch_0000.cpp:1:1: error: CacheCheckFailed";
-            { auto ff = setup::explain_failure(fc); app.fail_msg = ff.text(); app.fail_title = ff.title(); } app.go(Screen::Failed, 0); shot("7b_failed_space");
-            fc.step = "Reading your game file"; fc.stage = ""; fc.error = "not a 2048-byte-sector ISO 9660 image (no 'CD001' at sector 16)";
-            { auto ff = setup::explain_failure(fc); app.fail_msg = ff.text(); app.fail_title = ff.title(); } app.go(Screen::Failed, 0); shot("7c_failed_iso");
-            fc.step = "Building the game"; fc.stage = "Compiling the game"; fc.error = "compiling failed: generated/batch_0070.cpp:1234:5: error: boom"; fc.tail = "";
-            { auto ff = setup::explain_failure(fc); app.fail_msg = ff.text(); app.fail_title = ff.title(); } app.go(Screen::Failed, 0); shot("7d_failed_compile");
-            fc.error = "A step failed (exit code -1)."; fc.exit_code = -1;
-            { auto ff = setup::explain_failure(fc); app.fail_msg = ff.text(); app.fail_title = ff.title(); } app.go(Screen::Failed, 0); shot("7e_failed_memory");
-            app.msg_title = "NOT ENOUGH SPACE";
-            app.msg_text = setup::space_problem(app.workdir, 1LL << 60, false);
-            app.go(Screen::Message, 0); shot("7f_not_enough_space");
-        }
-        { std::error_code ec; std::filesystem::remove(app.log_path, ec); }
-        app.osk.begin(u"Folder path", u"/home/player", 200, true);
-        app.go(Screen::TypePath); shot("8_type_path");
-        app.rep_text = "The compile step stops at 40 percent and the window closes";
-        app.rep_failed_step = "Compiling the game: A step failed (exit code 1)";
-        app.go(Screen::Report, 2); shot("9_report");
-        app.rep_sent = true; app.rep_value = "Issue #144 opened"; app.rep_status = "Issue #144 opened. Your browser opens it: https://github.com/schindlershadow/dissidia/issues/144";
-        app.go(Screen::Report, 3); shot("9b_report_sent");
-        app.osk.begin(u"What went wrong", u"The compile step stops", 300, true);
-        app.go(Screen::ReportText); shot("9c_report_text");
-        app.go(Screen::Interrupted); shot("9d_interrupted");
-        std::printf("%d screenshots in %s\n", n, shots.c_str());
-        SDL_Quit();
-        return 0;
-    }
-
-    SDL_SetHint(SDL_HINT_MOUSE_FOCUS_CLICKTHROUGH, "1");   // the click that focuses the window also acts
-    app.win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, 480 * SCALE, 272 * SCALE,
-                               SDL_WINDOW_SHOWN | SDL_WINDOW_RESIZABLE);
+    // two thirds of the screen, 16:9, at least 1280x720 where that fits
+    SDL_Rect area{0, 0, 1280, 800};
+    SDL_GetDisplayUsableBounds(0, &area);
+    const int most_w = std::max(640, area.w - 32), most_h = std::max(360, area.h - 64);
+    int w = std::max(1280, area.w * 2 / 3);
+    w = std::min(w, std::min(most_w, most_h * 16 / 9));
+    app.win = SDL_CreateWindow("Dissidia Recomp", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, w, w * 9 / 16, SDL_WINDOW_HIDDEN | SDL_WINDOW_RESIZABLE | SDL_WINDOW_ALLOW_HIGHDPI);
     if (!app.win) { std::fprintf(stderr, "cannot create a window: %s\n", SDL_GetError()); return 1; }
-    if (SDL_Surface* ic = SDL_CreateRGBSurfaceWithFormatFrom((void*)k_app_icon_rgba, k_app_icon_w, k_app_icon_h, 32, k_app_icon_w * 4, SDL_PIXELFORMAT_RGBA32)) {
-        SDL_SetWindowIcon(app.win, ic);
-        SDL_FreeSurface(ic);
+    SDL_SetWindowMinimumSize(app.win, std::min(960, w), std::min(540, w * 9 / 16));
+    set_icon(app.win);
+    const std::string try_file = pref2 + "render.try";
+    std::string gerr;
+    app.ren = make_renderer(app.win, try_file);
+    if (app.ren && !app.v.g.init(app.ren, &gerr)) { SDL_DestroyRenderer(app.ren); app.ren = SDL_CreateRenderer(app.win, -1, SDL_RENDERER_SOFTWARE); if (app.ren && !app.v.g.init(app.ren, &gerr)) app.ren = nullptr; }
+    if (!app.ren) {
+        const std::string why = "Cannot draw the window: " + (gerr.empty() ? std::string(SDL_GetError()) : gerr);
+        std::fprintf(stderr, "%s\n", why.c_str());
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Dissidia Recomp", why.c_str(), nullptr);
+        return 1;
     }
-    app.ren = SDL_CreateRenderer(app.win, -1, SDL_RENDERER_ACCELERATED | SDL_RENDERER_PRESENTVSYNC);
-    if (!app.ren) app.ren = SDL_CreateRenderer(app.win, -1, SDL_RENDERER_SOFTWARE);
-    if (!app.ren) { std::fprintf(stderr, "cannot create a renderer: %s\n", SDL_GetError()); return 1; }
-    SDL_SetHint(SDL_HINT_RENDER_SCALE_QUALITY, "linear");
-    SDL_RenderSetLogicalSize(app.ren, 480 * SCALE, 272 * SCALE);
-    app.tex = SDL_CreateTexture(app.ren, SDL_PIXELFORMAT_ABGR8888, SDL_TEXTUREACCESS_STREAMING, app.canvas.w, app.canvas.h);
-    for (int i = 0; i < SDL_NumJoysticks(); i++)
-        if (SDL_IsGameController(i) && (app.pad = SDL_GameControllerOpen(i))) break;
-    SDL_StartTextInput();
+    app.v.still = app.reduced || app.v.g.software;
+    app.try_file = try_file;
+    { SDL_RendererInfo info; if (SDL_GetRendererInfo(app.ren, &info) == 0) std::fprintf(stderr, "[setup] drawing with %s\n", info.name); }
     if (autostart && !iso.empty() && !dir.empty()) { app.iso = iso; app.workdir = dir; app.start_install_or_ask(); }
-    if (app.installed() && app.layout_problem.empty()) {
-        if (setup::update_check_enabled(app.state.workdir)) app.begin_check(false);
-        else if (launch) app.play();
-    }
+    else if (fs::exists(app.marker_path) && app.layout_problem.empty()) app.ask_interrupted();
+    else app.start_checks();
 
-    while (!app.quit) {
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            switch (ev.type) {
-            case SDL_QUIT:
-                if (app.building) { app.proc.kill(); app.marker(false); }
-                app.quit = true;
-                break;
-            case SDL_CONTROLLERDEVICEADDED:
-                if (!app.pad) app.pad = SDL_GameControllerOpen(ev.cdevice.which);
-                break;
-            case SDL_CONTROLLERDEVICEREMOVED:
-                if (app.pad && ev.cdevice.which == SDL_JoystickInstanceID(SDL_GameControllerGetJoystick(app.pad))) {
-                    SDL_GameControllerClose(app.pad);
-                    app.pad = nullptr;
-                }
-                break;
-            case SDL_FINGERDOWN:
-            case SDL_FINGERMOTION:
-            case SDL_FINGERUP:
-                app.touch_event(ev);
-                break;
-            case SDL_MOUSEMOTION:
-            case SDL_MOUSEBUTTONDOWN:
-            case SDL_MOUSEWHEEL:
-                app.mouse_event(ev);
-                break;
-            case SDL_TEXTINPUT:
-                if (app.screen == Screen::TypePath || app.screen == Screen::ReportText)
-                    for (const unsigned char* c = (const unsigned char*)ev.text.text; *c; c++)
-                        if (*c >= 0x20 && *c < 0x7F) psp_sddialog::osk_push_key(*c);
-                break;
-            case SDL_KEYDOWN:
-                if (ev.key.keysym.sym == SDLK_AC_BACK) {   // Android's back button
-                    if (app.building) { app.sel = 3; app.confirm(); } else app.cancel();
-                } else if (ev.key.keysym.sym == SDLK_F11 || (ev.key.keysym.sym == SDLK_RETURN && (ev.key.keysym.mod & KMOD_ALT))) {
-                    bool fs_on = SDL_GetWindowFlags(app.win) & SDL_WINDOW_FULLSCREEN_DESKTOP;
-                    SDL_SetWindowFullscreen(app.win, fs_on ? 0 : SDL_WINDOW_FULLSCREEN_DESKTOP);
-                } else if (app.screen == Screen::TypePath || app.screen == Screen::ReportText) {
-                    if ((ev.key.keysym.sym == SDLK_v && (ev.key.keysym.mod & KMOD_CTRL)) || (ev.key.keysym.sym == SDLK_INSERT && (ev.key.keysym.mod & KMOD_SHIFT))) { app.paste_clipboard(); app.dirty = true; }
-                    else if (ev.key.keysym.sym == SDLK_BACKSPACE) psp_sddialog::osk_push_key(8);
-                    else if (ev.key.keysym.sym == SDLK_RETURN) psp_sddialog::osk_push_key(13);
-                    else if (ev.key.keysym.sym == SDLK_ESCAPE) {
-                        psp_sddialog::osk_set_active(false);
-                        if (app.screen == Screen::ReportText) app.go(Screen::Report, 0); else app.go(Screen::BrowseDir);
-                    }
-                }
-                break;
-            case SDL_WINDOWEVENT:
-                app.dirty = true;
-                break;
-            }
-        }
-        app.poll_native();
-        app.pump_report();
-        app.pump_notes();
-        if (app.checking) app.pump_check();
-        if (app.building) app.pump_build();
-        app.update_input();
-        int64_t t = now_ms();
-        if (app.dirty || ((app.building || app.rep_working) && t - app.last_draw > 250)) {
-            app.dirty = false;   // before drawing: the settings view asks for the next frame while it animates
-            app.present();
-            app.last_draw = t;
-        }
-        SDL_Delay(8);
-    }
-    if (app.building) app.proc.kill();
+    app.loop();
+
+    if (app.building) app.proc.kill();   // the marker stays: the next start offers to go on
     app.drop_dialogs();
     if (app.dialogs_pending()) {
         // A native dialog is still open. Destroying a pfd dialog waits for it to close, so leave without running destructors.
         for (int i = 0; i < 25 && !app.dlg_graveyard.empty(); i++) { app.reap_dialogs(); SDL_Delay(20); }
         if (!app.dlg_graveyard.empty()) { std::fflush(nullptr); std::_Exit(0); }
     }
-    if (app.tex) SDL_DestroyTexture(app.tex);
-    if (app.ren) SDL_DestroyRenderer(app.ren);
-    if (app.win) SDL_DestroyWindow(app.win);
+    app.v.renderer_gone();
+    SDL_DestroyRenderer(app.ren);
+    SDL_DestroyWindow(app.win);
     SDL_Quit();
     return 0;
 }

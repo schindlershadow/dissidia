@@ -55,10 +55,10 @@ set_source_files_properties(${RT}/src/psp_astc.cpp PROPERTIES COMPILE_DEFINITION
 add_executable(psprecomp_setup
     setup_main.cpp install.cpp extras.cpp proc.cpp payload.cpp third_party/miniz.c
     ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/runtime/dlc_import.cpp
-    ${RT}/src/hle/psp_savedata_dialog.cpp ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp
+    ${RT}/src/hle/psp_savemgr.cpp ${RT}/src/hle/psp_savebackup.cpp ${RT}/src/hle/psp_savedata_crypto.cpp
     ${RT}/src/psp_report.cpp ${RT}/src/hle/psp_http.cpp ${CACERT_CPP}
     ${RT}/src/psp_astc.cpp ${ASTCENC_SOURCES}
-    ${FONTS_CPP})
+    ${UI_SOURCES})
 set_source_files_properties(${RT}/src/psp_report.cpp PROPERTIES COMPILE_DEFINITIONS "PSP_REPORT_STANDALONE")
 target_include_directories(psprecomp_setup PRIVATE ${RT}/include ${RT}/src ${RT}/src/hle)
 target_link_libraries(psprecomp_setup PRIVATE ZLIB::ZLIB)
