@@ -99,6 +99,13 @@ int main() {
         CHECK(psp_dynres_goal(60, 1, 0, 0) == 60);       // refresh rate not known
         CHECK(psp_dynres_goal(1000, 1, 0, 0) == 0);
     }
+    {   // the cap to hold is the player's own, also online against a slower player, unless the fight itself runs slower for everybody
+        CHECK(psp_dynres_cap(120, 120) == 120);
+        CHECK(psp_dynres_cap(120, 60) == 60);
+        CHECK(psp_dynres_cap(1000, 240) == 1000);   // Unlocked runs as 240
+        CHECK(psp_dynres_cap(1000, 60) == 60);
+        CHECK(psp_dynres_cap(60, 0) == 60);         // rate in effect not known
+    }
     if (!fails) std::printf("dynres: all passed\n");
     return fails != 0;
 }

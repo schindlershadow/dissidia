@@ -5306,8 +5306,7 @@ void psp_settings_tick() {
         }
     }
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
-    int cap = g_fps.get ? g_fps.get() : 30;
-    if (const int group = psp_adhoc_group_fps_cap(); group > 0) cap = std::min(cap, group);   // online: the slowest player's rate
+    const int cap = psp_dynres_cap(g_fps.get ? g_fps.get() : 30, g_fps.now ? g_fps.now() : 0);
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps())));
     if (!g_open.load()) return;
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back

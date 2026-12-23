@@ -32,6 +32,10 @@ inline float psp_dynres_update(DynRes& d, float max_rs, float gpu_ms, float fram
     return d.rs;
 }
 
+// The cap that counts: the player's own (1000 = Unlocked, which runs as 240), lower only where the fight itself runs slower
+// (tag team rollback runs at the slowest player's rate). now 0 = not known.
+inline int psp_dynres_cap(int cap, int now) { return now > 0 && now < std::min(cap, 240) ? now : cap; }
+
 // The frame rate to hold: the player's battle frame cap (1000 = Unlocked), at most what the screen can show with vertical sync
 // (0 off, 1 on, 2 VRR). refresh 0 = not known, vrr_cap 0 = none. 0 = nothing to hold (Unlocked without vertical sync).
 inline int psp_dynres_goal(int cap, int vsync, int refresh, int vrr_cap) {
