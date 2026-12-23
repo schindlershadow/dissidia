@@ -3359,7 +3359,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     });
     { const char* v = ENV_HOT("PSPRECOMP_MENU_FPS"); if (v && *v) g_menu_fps = std::clamp(std::atoi(v), 30, kUnlocked); }
     psp_settings_set_frame_rate_hook({k_rates, static_cast<int>(std::size(k_rates)), fps_get, fps_set,
-                                      +[]() { return g_menu_fps.load(); }, +[](int fps) { g_menu_fps = fps; }, +[]() { return int(psp_perfline::logic_hz.load(std::memory_order_relaxed)); }});
+                                      +[]() { return g_menu_fps.load(); }, +[](int fps) { g_menu_fps = fps; }});
     psp_adhoc_set_local_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     psp_present_set_target_fps(g_target.load() == kUnlocked ? 240 : g_target.load());
     std::fprintf(stderr, "[FPS] frame rate %d (battle logic; scope %s)\n", g_target.load(), g_scope_all ? "all" : "battle");

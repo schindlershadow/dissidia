@@ -29,7 +29,6 @@ struct PspFrameRateHook {
     void (*set)(int fps);
     int (*menu_get)() = nullptr;        // optional: the game's own menus have their own cap (Display > Menu Frame Cap, same choices as `rates`, saved as menu_fps)
     void (*menu_set)(int fps) = nullptr;
-    int (*now)() = nullptr;             // optional: the rate in effect (an online fight can run below the player's choice)
 };
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook);
 
