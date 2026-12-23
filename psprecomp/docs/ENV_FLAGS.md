@@ -367,3 +367,10 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 
 See games/dissidia/docs/controllers.md.
+
+## RetroAchievements
+
+| Variable | Where | Values | What |
+|---|---|---|---|
+| `PSPRECOMP_ACHIEVEMENTS` | `src/main.cpp` | `0` = off | RetroAchievements client (the saved setting `achievements` wins) |
+| `PSPRECOMP_ACH_LOG` | `games/dissidia/runtime/achievements.cpp` | `1` | Log achievement frames per second every 5 s (60 at full game speed) |

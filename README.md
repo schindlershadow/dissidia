@@ -66,6 +66,7 @@ Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
 - Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
 - Japanese voices, in the movies too, from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
+- [RetroAchievements](psprecomp/games/dissidia/docs/retroachievements.md) in casual mode, with your own account
 - Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))
 - An in-game settings menu, from the title screen, the start menu or the battle pause menu
   ([settings](psprecomp/games/dissidia/docs/settings-menu.md))
@@ -185,7 +186,7 @@ The same list is in the game under Settings > System > Credits, and each setting
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
   [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)
   (Apache-2.0), [Vulkan Memory Allocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) (MIT), [glad](https://github.com/Dav1dde/glad),
-  [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, MIT), [XZ Embedded](https://tukaani.org/xz/embedded.html)
+  [QR Code generator](https://www.nayuki.io/page/qr-code-generator-library) (Project Nayuki, MIT), [rcheevos](https://github.com/RetroAchievements/rcheevos) (MIT), [XZ Embedded](https://tukaani.org/xz/embedded.html)
   (0BSD), the Mozilla CA bundle (MPL-2.0), [SDL_GameControllerDB](https://github.com/mdqinc/SDL_GameControllerDB) (zlib); in the setup
   [miniz](https://github.com/richgel999/miniz) (MIT), [portable-file-dialogs](https://github.com/samhocevar/portable-file-dialogs) (WTFPL),
   [OpenSSL](https://openssl.org) (Apache-2.0, in pspdecrypt), and on Android [zig](https://ziglang.org), [python-build-standalone](https://github.com/astral-sh/python-build-standalone)

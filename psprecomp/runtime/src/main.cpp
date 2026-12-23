@@ -38,6 +38,10 @@ std::string psp_release_version();
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_discord.h"
+#include "psp_achievements.h"
+#include "psp_ge_draw.h"
+#include "hle/psp_http.h"
+#include <filesystem>
 #include "hle/psp_cloud_boot.h"
 #include "psp_vfpu.h"  // vfpu_init_context — VFPU prefix reset default
 
@@ -299,6 +303,33 @@ int main(int argc, char* argv[]) {
     psp_io_init(disc0_path);
     psp_spectate_cfg::set_saves_root(psp_io_ms0_host_path() + "/PSP/SAVEDATA");   // the spectator identity sidecar lives with the save
     psp_cloud_glue_boot(disc0_path ? disc0_path : "./disc0", psp_io_ms0_host_path());   // cloud sync: start-up sync in the background
+
+    {   // RetroAchievements: nothing is sent until the player has logged in (Settings > System)
+        namespace fs = std::filesystem;
+        const char* sp = std::getenv("PSPRECOMP_SETTINGS");
+        const char* on = std::getenv("PSPRECOMP_ACHIEVEMENTS");
+        psp_ach::Config c;
+        c.rdram = rdram;
+        c.key_path = (fs::path(sp && *sp ? sp : "settings.ini").parent_path() / "retroachievements.key").string();
+        c.sfo_path = (fs::path(disc0_path) / "PSP_GAME" / "PARAM.SFO").string();
+        c.eboot_path = (fs::absolute(disc0_path).lexically_normal().parent_path() / "EBOOT.enc.bin").string();
+        c.version = psp_release_version();
+        c.transport = [](const std::string& url, const std::string& post, const std::string& agent) {
+            psp_http::Request q;
+            q.url = url;
+            q.headers = {{"User-Agent", agent}};
+            if (!post.empty()) {
+                q.method = "POST";
+                q.headers.push_back({"Content-Type", "application/x-www-form-urlencoded"});
+                q.body.assign(post.begin(), post.end());
+            }
+            const psp_http::Response a = psp_http::perform(q);
+            return psp_ach::Http{a.status, a.text()};
+        };
+        c.notify = [](const std::string& text) { ge_draw_toast(text.c_str(), 5000); };
+        psp_ach::set_enabled(!(on && on[0] == '0'));
+        psp_ach::init(c);
+    }
 
     // 3c. Initialize HLE subsystem — overrides dispatch entries for
     //     237 import stubs with HLE implementations
@@ -609,6 +640,7 @@ int main(int argc, char* argv[]) {
     ge_shutdown();                sd_step("ge");
     psp_cloud_glue_shutdown();    sd_step("cloud");   // lets a running upload finish
     psp_discord::stop();          sd_step("discord");
+    psp_ach::shutdown();          sd_step("achievements");
     psp_runtime_shutdown();       sd_step("runtime");
 
     // Game threads that did not stop within the scheduler's 2 s join (blocked in a wait that never sees the exit flag)

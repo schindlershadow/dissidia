@@ -17,6 +17,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [replay-fidelity.md](replay-fidelity.md): why Battle Replays drifted, the walk data kept next to them, what cannot be replayed.
 - [savedata.md](savedata.md): saves between regions: `savemgr` list / import / export; `savetool` to repair a damaged character record.
 - [cloud-sync.md](cloud-sync.md): saves between devices through a folder, WebDAV or Google Drive.
+- [retroachievements.md](retroachievements.md): RetroAchievements (login, when achievements pause, how it works).
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
 - [controllers.md](controllers.md): controllers, keyboard and mouse.
 - [training.md](training.md): Training mode options.

@@ -30,6 +30,7 @@
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
+#include "psp_achievements.h"
 #include "psp_spectate_cfg.h"
 #include "psp_rank_notify.h"
 #include "psp_report.h"
@@ -259,7 +260,7 @@ int fsr_level() {   // the level nearest to the current setting
     return best;
 }
 enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -290,7 +291,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -500,12 +501,12 @@ struct Edit {
     bool shift = false, symbols = false;
 } g_edit;
 const char* edit_label() {
-    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname"};
+    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname", "Spectator Server", "Recovery Code", "User Name", "Password"};
     if (g_edit.field == 7) { static std::string t; psp_saves::TextAsk a; g_saves.text(&a); t = a.title; return t.c_str(); }
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90, 63, 127};
     return m[g_edit.field];
 }
 
@@ -573,6 +574,7 @@ static void setenv_bg(bool on) {   // the saved choice also lives in the environ
 #endif
 }
 std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
+std::string g_ach_user, g_ach_pass;   // fields 15, 16 (System > RetroAchievements)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
@@ -583,6 +585,8 @@ std::string& edit_target() {
     case 12: return g_pro.nick;
     case 13: g_spec_server_edit = psp_spectate_cfg::server(); return g_spec_server_edit;
     case 14: return g_spec_recover_edit;
+    case 15: return g_ach_user;
+    case 16: return g_ach_pass;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -636,6 +640,13 @@ void edit_commit() {
     edit_end();
     if (field == 11 || field == 12) { net_apply(); build_rows(); }
     else if (fld == 14) { psp_spectate_cfg::recover_async(v); g_spec_recover_edit.clear(); }
+    else if (fld == 16) {   // the password goes to the login and nowhere else
+        psp_ach::login(g_ach_user, v);
+        std::fill(g_ach_pass.begin(), g_ach_pass.end(), '\0'); g_ach_pass.clear();
+        g_edit.buf.clear();
+        build_rows();
+    }
+    else if (fld == 15) build_rows();
     else if (fld == 13) { psp_spectate_cfg::set_server(v); save("spectate_server", v); }
     else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
@@ -1602,6 +1613,35 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Discord Rich Presence\nShows the mode, fighters and stage you are playing on your Discord profile. Needs the Discord desktop app running.";
             break;
         }
+        case ROW_ACH_ON: {
+            const bool on = psp_ach::enabled();
+            m.label = "RetroAchievements";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "RetroAchievements\nEarn this game's achievements from retroachievements.org with your account there. Casual mode only: the site's rule for games like this one. "
+                     "Achievements pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods. Nothing is sent before you log in. Saved.";
+            break;
+        }
+        case ROW_ACH_USER:
+            m.label = "User Name";
+            m.value = g_ach_user.empty() ? "not set" : tail_fit(g_ach_user, 30);
+            m.help = "RetroAchievements user name\nPress Cross to type it, then enter the password below.";
+            break;
+        case ROW_ACH_PASS:
+            m.label = "Password";
+            m.value = g_ach_user.empty() ? "enter the user name first" : "enter to log in";
+            m.disabled = g_ach_user.empty();
+            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved; the game keeps a login token in retroachievements.key next to settings.ini.";
+            break;
+        case ROW_ACH_LOGOUT:
+            m.label = "Log Out";
+            m.help = "Log out of RetroAchievements\nPress Cross: this device forgets the login. Earned achievements stay on your account.";
+            break;
+        case ROW_ACH_STATUS:
+            m.label = "Status";
+            m.value = psp_ach::status();
+            m.help = "RetroAchievements status\nUnlocks made without a connection are sent when it is back, as long as the game stays open.";
+            break;
         case ROW_SPEC_ON: {
             const bool on = psp_spectate_cfg::enabled();
             m.label = "Share My Online Matches";
@@ -1865,6 +1905,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_SERVER: m.label = "Connection"; break;
         case ROW_SEC_PRO: m.label = "PPSSPP Compatible"; break;
         case ROW_SEC_DISCORD: m.label = "Discord"; break;
+        case ROW_SEC_ACH: m.label = "RetroAchievements"; break;
         case ROW_SEC_SPECTATE: m.label = "Spectator Site"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
@@ -2353,18 +2394,18 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
     case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: return K::Submenu;
     case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
-    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_ACH_USER: case ROW_ACH_PASS: return K::Text;
+    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_ACH_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
 }
@@ -2941,6 +2982,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
     case ROW_DISCORD: apply_discord(d > 0); break;
+    case ROW_ACH_ON: psp_ach::set_enabled(d > 0); save("achievements", d > 0 ? "1" : "0"); build_rows(); break;
     case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); if (d > 0) psp_spectate_cfg::register_async(); break;
     case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
     case ROW_SPEC_RANK: { const int m = std::clamp(psp_spectate_cfg::rank_mode() + d, 0, 2); psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
@@ -3048,7 +3090,7 @@ void change(int d) {   // left / right on the selected row
         save("net_input_delay", std::to_string(v));
         break;
     }
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: break;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: case ROW_ACH_USER: case ROW_ACH_PASS: case ROW_ACH_LOGOUT: case ROW_ACH_STATUS: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
     case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
     case ROW_REP_CRASHASK: g_crash_ask = d > 0; save("crash_report_ask", g_crash_ask ? "1" : "0"); break;
@@ -3467,6 +3509,12 @@ void build_rows() {
         add(ROW_VOLUME); add(ROW_MUTE_BG);
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); if (!g_credits.empty()) add(ROW_CREDITS_PAGE); add(ROW_RESET_DEFAULTS);
+        add(ROW_SEC_ACH); add(ROW_ACH_ON);
+        if (psp_ach::enabled()) {
+            if (psp_ach::logged_in()) add(ROW_ACH_LOGOUT);
+            else { add(ROW_ACH_USER); add(ROW_ACH_PASS); }
+            add(ROW_ACH_STATUS);
+        }
         add(ROW_SEC_SESSION); add(ROW_QUIT);
         break;
     case PAGE_VIB:
@@ -3662,6 +3710,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     write_file("*", "defaults");
     if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
     psp_vsync_set(1);
+    psp_ach::set_enabled(true);
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
 }
@@ -4382,6 +4431,11 @@ void confirm_row() {
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
+    case ROW_ACH_ON: change(psp_ach::enabled() ? -1 : 1); return;
+    case ROW_ACH_USER: edit_begin(15); return;
+    case ROW_ACH_PASS: if (!g_ach_user.empty()) edit_begin(16); return;
+    case ROW_ACH_LOGOUT: psp_ach::logout(); build_rows(); break;
+    case ROW_ACH_STATUS: break;
     case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); if (on) psp_spectate_cfg::register_async(); break; }
     case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
     case ROW_SPEC_RANK: { const int m = (psp_spectate_cfg::rank_mode() + 1) % 3; psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
@@ -4830,6 +4884,7 @@ void psp_settings_load_early() {
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
     if ((it = g_saved.find("texture_pack_at")) != g_saved.end()) put("PSPRECOMP_TEXPACK_AT", it->second);
+    if ((it = g_saved.find("achievements")) != g_saved.end()) put("PSPRECOMP_ACHIEVEMENTS", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("discord")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_DISCORD", it->second);
     if ((it = g_saved.find("spectate")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE", it->second);
     if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
@@ -5288,6 +5343,14 @@ void psp_settings_tick() {
         const std::string ds = psp_discord::status();
         if (g_discord_status != ds) { g_discord_status = ds; g_dirty = true; }
     }
+    if (page_id() == PAGE_SYSTEM && !g_edit.active && t >= g_status_next) {   // a login finishes on its own thread: the rows and the status follow
+        g_status_next = t + 500;
+        static std::string shown; static bool shown_in = false;
+        const std::string st = psp_ach::status();
+        const bool in = psp_ach::logged_in();
+        if (in != shown_in) { shown_in = in; build_rows(); g_dirty = true; }
+        if (st != shown) { shown = st; g_dirty = true; }
+    }
     if (page_id() == PAGE_GPU && !g_edit.active) {   // the list / download run on a worker thread
         if (!g_gpu_list_asked) { g_gpu_list_asked = true; psp_gpu::refresh(); }   // load the live list the first time the page is seen
         const psp_gpu::Status st = psp_gpu::status();
@@ -5415,7 +5478,7 @@ void psp_settings_tick() {
         sc.kb.active = true;
         sc.kb.title = edit_label();
         sc.kb.text = g_edit.buf;
-        sc.kb.secret = g_edit.field == 6;
+        sc.kb.secret = g_edit.field == 6 || g_edit.field == 16;
         sc.kb.shift = g_edit.shift; sc.kb.symbols = g_edit.symbols;
         sc.kb.row = g_edit.row; sc.kb.col = g_edit.col;
     }
