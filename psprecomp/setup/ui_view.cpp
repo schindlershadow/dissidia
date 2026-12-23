@@ -32,7 +32,7 @@ std::string key_text(const TextField& f, int k) {
 }
 
 // -------------------------------------------------------------------------------------------------------------- helpers
-float View::near(float& v, float goal, float seconds) {
+float View::toward(float& v, float goal, float seconds) {
     if (still || snap || std::fabs(goal - v) < .002f) { v = goal; return v; }
     v += (goal - v) * (1 - std::exp(-dt / seconds));
     animating = true;
@@ -94,9 +94,9 @@ void View::backdrop(const Page& p) {
         mood = m == mood ? want : m;
         animating = true;
     }
-    near(crystal_a, b.big_crystal ? 1.f : 0.f, .2f);
-    near(cx, goal_x, .18f);
-    near(cy, goal_y, .18f);
+    toward(crystal_a, b.big_crystal ? 1.f : 0.f, .2f);
+    toward(cx, goal_x, .18f);
+    toward(cy, goal_y, .18f);
     if (!still) energy += dt * (b.progress ? .06f : .012f);
     if (!g.software) { sky(); return; }
     // Without a GPU the sky is drawn once and kept: it is most of a frame's cost.
@@ -318,10 +318,10 @@ void View::draw_card(const Page& p, int i, Rect r, bool focus, bool live_page) {
     Anim& an = anims[p.key + "|" + std::to_string(i)];
     if (!an.seen) { an.seen = true; an.on = c.on ? 1.f : 0.f; an.focus = 0; }
     const float was = an.focus;
-    near(an.focus, focus ? 1.f : 0.f, .06f);
+    toward(an.focus, focus ? 1.f : 0.f, .06f);
     if (focus && was < .02f && !still && !snap) an.shine = -.2f;
-    near(an.on, c.on ? 1.f : 0.f, .06f);
-    near(an.press, live_page && pressed == i ? 1.f : 0.f, .035f);
+    toward(an.on, c.on ? 1.f : 0.f, .06f);
+    toward(an.press, live_page && pressed == i ? 1.f : 0.f, .035f);
     if (an.shine < 1.2f) { an.shine += dt / .6f * 1.4f; animating = true; }
     const float ga = g.ga, F = an.focus, glow = std::max(F, c.pulse && !still ? .22f + .22f * std::sin(t * 1.75f) : 0.f);
     if (!c.enabled) g.ga *= .5f;
@@ -401,7 +401,7 @@ void View::draw_list(const Page& p, int sel, float x, float w, float y0, float y
             list_goal = std::max(list_goal, b.r.y + b.r.h + 10 - room);
         }
         list_goal = std::max(0.f, std::min(list_goal, list_max));
-        near(list_y, list_goal, .07f);
+        toward(list_y, list_goal, .07f);
         list_at = {U(x - 14), U(y0), U(w + 28), U(room)};
     }
     const float sy = live_page && scrolls ? list_y : 0;
@@ -525,7 +525,7 @@ void View::track(const Page& p, float x, float y, float w) {   // the plan as se
     float total = 0;
     for (float k : p.weights) total += std::max(.02f, k);
     const float gap = 4, room = w - gap * (float)(p.weights.size() - 1);
-    near(step_part, p.step_part, .25f);
+    toward(step_part, p.step_part, .25f);
     for (size_t i = 0; i < p.weights.size(); i++) {
         const float s = room * std::max(.02f, p.weights[i]) / total, f = (int)i < p.step ? 1 : (int)i == p.step ? step_part : 0;
         const float q = std::min(4.f, s / 2);
@@ -601,7 +601,7 @@ void View::build_rows(const Page& p, float w) {   // w: units inside the panel
             do {
                 std::string q;
                 size_t n = std::min(cp.size(), i + (size_t)cols - (i ? 2 : 0));
-                if (n < cp.size()) for (size_t k = n; k > i + (size_t)cols * 2 / 3; k--) if (cp[k - 1] == ' ') { n = k; break; }   // between words when there is a space near the end
+                if (n < cp.size()) for (size_t k = n; k > i + (size_t)cols * 2 / 3; k--) if (cp[k - 1] == ' ' || cp[k - 1] == '/') { n = k; break; }   // between words when there is a space near the end
                 for (; i < n; i++) q += utf8(cp[i]);
                 rows.push_back({q, c, MONO, rows.empty() || n <= (size_t)cols ? 0.f : 16.f});
             } while (i < cp.size());
@@ -622,6 +622,12 @@ void View::build_rows(const Page& p, float w) {   // w: units inside the panel
         if (l[0] == '#' && hash != std::string::npos) {
             if (!rows.empty() && !rows.back().text.empty()) rows.push_back({"", TEXT, BODY, 0});
             for (const std::string& q : g.wrap(BOLD, 15, l.substr(l.find_first_not_of("# ") == std::string::npos ? hash : l.find_first_not_of("# ")), U(w))) rows.push_back({q, GOLD, BOLD, 0});
+            continue;
+        }
+        const auto is_item = [&](size_t at) { for (const char* m : {"\xE2\x80\xA2 ", "- ", "* "}) if (p.notes.compare(at, std::strlen(m), m) == 0) return true; return false; };
+        if (a < p.notes.size() && !is_item(a - l.size() - 1) && is_item(a)) {   // a line over a list is its heading
+            if (rows.size() > 1 && !rows.back().text.empty() && !(rows.back().font == BOLD && rows.back().color == GOLD)) rows.push_back({"", TEXT, BODY, 0});
+            for (const std::string& q : g.wrap(BOLD, 15, l, U(w))) rows.push_back({q, GOLD_LIGHT, BOLD, 0});
             continue;
         }
         bool item = false;
@@ -645,7 +651,7 @@ void View::draw_panel(const Page& p, Rect k, bool live_page) {
         panel_max = std::max(0.f, total - room);
         if (p.log && stick) panel_y = panel_goal = panel_max;
         panel_goal = std::max(0.f, std::min(panel_goal, panel_max));
-        near(panel_y, panel_goal, .06f);
+        toward(panel_y, panel_goal, .06f);
         if (live_page) panel_at = {U(k.x), U(k.y), U(k.w), U(k.h)};
     }
     g.push_clip({U(k.x + 4), U(y0), U(k.w - 8), U(room)});
@@ -900,14 +906,16 @@ void View::draw_page(const Page& p, int sel, bool live_page) {
 }
 
 void View::render(const Page& p, int sel, double now_ms) {
-    if (small) { small_window("Preparing", "Unpacking the build tools. This happens once.", .42f, now_ms); return; }
+    if (mini) { small_window("Preparing", "Unpacking the build tools. This happens once.", .42f, now_ms); return; }
     dt = last > 0 ? (float)std::min(.1, (now_ms - last) / 1000) : .016f;
     last = now_ms;
     if (!still) t += dt;
     animating = false;
+    bool turned = false;   // to another page
     int w = 0, h = 0;
     SDL_GetRendererOutputSize(g.r, &w, &h);
     if (p.key != page_key) {
+        turned = true;
         const bool dialog = p.under && p.under->key == page_key, closed = old_page.under && old_page.under->key == p.key;
         const auto it = std::find(trail.begin(), trail.end(), p.key);
         forward = it == trail.end();
@@ -930,7 +938,7 @@ void View::render(const Page& p, int sel, double now_ms) {
         back_at = live_at = field_at = list_at = panel_at = bar_at = Rect{};
         grid(p);
         const Page& face = p.under ? *p.under : p;
-        near(level, face.hero == Hero::Done ? 1.f : face.level, .3f);
+        toward(level, face.hero == Hero::Done ? 1.f : face.level, .3f);
         if (dry) g.push_clip({0, 0, 1, 1}); else backdrop(p);
         if (!dry && old_t < .1f && !old_page.key.empty()) {   // the page before fades out
             const float ct = change_t;
@@ -944,7 +952,7 @@ void View::render(const Page& p, int sel, double now_ms) {
         if (dry) g.pop_clip();
         g.flush();
     };
-    if (fresh || snap) {   // the first frame knows no positions yet (where the light is, how far a list scrolls)
+    if (fresh || snap || (still && turned)) {   // the first frame knows no positions yet (where the light is, how far a list scrolls)
         const bool s = snap;
         snap = true;
         frame_once(true);

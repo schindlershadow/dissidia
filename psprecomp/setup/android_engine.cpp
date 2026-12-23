@@ -414,6 +414,7 @@ JNI(jstring, startStep)(JNIEnv* e, jclass, jint i) {
     g_prog.last_line.clear();
     g_prog.error.clear();
     g_prog.sub = 0;
+    g_prog.subs = 1;
     g_prog.compile_i = g_prog.compile_n = 0;
     if (!g_plan[(size_t)i].downloads.empty()) return jstr(e, "");
     if (!g_proc.start(g_plan[(size_t)i].argv, g_plan[(size_t)i].env, "")) return jstr(e, g_proc.error().empty() ? "cannot start the step" : g_proc.error());

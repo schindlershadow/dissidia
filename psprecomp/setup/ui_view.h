@@ -123,7 +123,7 @@ public:
     void render(const Page& p, int sel, double now_ms);
     void lost_textures() { still_key.clear(); }   // the renderer reset
     void renderer_gone();     // before the renderer is destroyed; g.init() starts again with another one
-    bool small = false;       // --screenshots: draw the first-start window instead of the page
+    bool mini = false;        // --screenshots: draw the first-start window instead of the page
     void settle();            // the next frame shows everything at rest
     Hit hit(float x, float y) const;   // pixels of the last frame
     // The card the focus goes to from `sel` (dx, dy: one of -1 / 0 / +1); `sel` when there is none in that direction.
@@ -170,7 +170,7 @@ private:
     float side = 64, left_w = 0, right_x = 0, right_w = 0, top = 64, bottom = 0, wu = 0, hu = 0;   // units
     float goal_x = .235f, goal_y = .42f;
     float U(float x) const { return x * g.u; }
-    float near(float& v, float goal, float seconds);
+    float toward(float& v, float goal, float seconds);
     void grid(const Page& p);
     float card_height(const Page& p, const Card& c, float w);
     std::vector<Box> place(const Page& p, float w, float* total, float* pinned);

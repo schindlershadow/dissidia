@@ -153,7 +153,8 @@ bool update_check_enabled(const std::string& workdir);
 
 struct Progress {
     int step = 0;                       // index into the plan
-    int sub = 0;                        // psp_build.py phase (0..4) within the build step
+    int sub = 0;                        // psp_build.py phase (0..4) within the build step; another tool's "[tag] STEP i/n"
+    int subs = 1;                       // that tool's n
     double fraction = 0;                // overall 0..1
     std::string stage;                  // e.g. "Compiling the game"
     std::string explain;                // what the stage does

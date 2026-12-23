@@ -606,10 +606,21 @@ struct App {
         if (logf) { std::fprintf(logf, "\n===== psprecomp_setup run =====\n"); std::fflush(logf); }
     }
     std::deque<std::string> tail_lines;   // the last output lines (the failure reason looks at them)
+    void show_line(const std::string& l) {   // the log panel; the file keeps every line as it is
+        if (l.find("] PROGRESS ") != std::string::npos || l.rfind("PROGRESS ", 0) == 0) return;   // the numbers behind the bar
+        const char* mark = "] Building CXX object ";
+        const size_t a = l.find(mark);
+        if (a == std::string::npos) { logbuf.push(l); return; }
+        const size_t slash = l.find("/generated/");   // [13/419] Compiling battle/generated/batch_0075.cpp
+        const size_t from = slash != std::string::npos && slash > 0 ? l.rfind('/', slash - 1) : l.rfind('/');
+        std::string file = l.substr(from == std::string::npos || from < a ? a + std::strlen(mark) : from + 1);
+        if (file.size() > 2 && file.compare(file.size() - 2, 2, ".o") == 0) file.resize(file.size() - 2);
+        logbuf.push(l.substr(0, a + 2) + "Compiling " + file);
+    }
     void log_line(const std::string& l) {
         tail_lines.push_back(l);
         if (tail_lines.size() > 40) tail_lines.pop_front();
-        logbuf.push(l);
+        show_line(l);
         if (logf) { std::fprintf(logf, "%s\n", l.c_str()); std::fflush(logf); }
     }
     void load_log(const std::string& path) {   // an earlier run's setup.log, for the log page
@@ -617,7 +628,7 @@ struct App {
         if (!f) return;
         log_path = path;
         logbuf.clear();
-        for (std::string l; std::getline(f, l);) logbuf.push(l);
+        for (std::string l; std::getline(f, l);) show_line(l);
     }
     Screen log_back = Screen::Build;
     void open_log(Screen from) {
@@ -676,7 +687,9 @@ struct App {
                 return;
             }
             // e.g. no Steam installed: told at the end, the install itself is fine
-            const std::string why = prog.error.empty() ? prog.last_line : prog.error, lbl = plan[(size_t)prog.step].label;
+            const std::string lbl = plan[(size_t)prog.step].label;
+            std::string why = prog.error.empty() ? prog.last_line : prog.error;
+            if (why.rfind("error: ", 0) == 0) why.erase(0, 7);
             step_note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why) : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
             log_line("optional step failed: " + step_note);
             prog.error.clear();
@@ -691,6 +704,7 @@ struct App {
             prog.detail.clear();
             prog.last_line.clear();
             prog.sub = 0;
+            prog.subs = 1;
             prog.compile_i = prog.compile_n = 0;
             start_step();
             return;
@@ -1290,19 +1304,19 @@ struct App {
             st.enabled = steam;
             if (!steam) st.value = "Not yet";
             p.cards.push_back(st);
-            auto small = [&](Icon i, const char* t, const char* detail, std::function<void()> act, ui::Style style = ui::Style::Quiet) {
+            auto tile = [&](Icon i, const char* t, const char* detail, std::function<void()> act, ui::Style style = ui::Style::Quiet) {
                 ui::Card c = card(i, t, "", std::move(act), style);
                 c.cols = 2; c.detail = detail;
                 p.cards.push_back(c);
                 return p.cards.size() - 1;
             };
-            const size_t first = small(Icon::Build, "Rebuild the game", "Compiles the game again from your extracted files. Use this if the game does not start.", [this] { opt = state.options; start_plan(true); });
+            const size_t first = tile(Icon::Build, "Rebuild the game", "Compiles the game again from your extracted files. Use this if the game does not start.", [this] { opt = state.options; start_plan(true); });
             p.cards[first].section = "MAINTENANCE";
-            small(Icon::Disc, "Install again", "Pick your game file and install from scratch. Your saves are kept.", [this] { begin_pick(Pick::Iso, Screen::Welcome); });
-            small(Icon::Refresh, "Reset game settings", "Sets every game option back to default. Use this if a setting stops the game from starting.", [this] { ask_reset(); });
-            small(Icon::Bug, "Report an issue", "Tell the developer what went wrong. You see what is sent first.", [this] { begin_report(Screen::Welcome); });
-            small(Icon::Close, "Uninstall", "Removes the game and its files. You choose what happens to your saves.", [this] { go(Screen::UninstallConfirm); }, ui::Style::Danger);
-            small(Icon::Quit, "Quit", "The game can be started from the menu entry or from here.", leave);
+            tile(Icon::Disc, "Install again", "Pick your game file and install from scratch. Your saves are kept.", [this] { begin_pick(Pick::Iso, Screen::Welcome); });
+            tile(Icon::Refresh, "Reset game settings", "Sets every game option back to default. Use this if a setting stops the game from starting.", [this] { ask_reset(); });
+            tile(Icon::Bug, "Report an issue", "Tell the developer what went wrong. You see what is sent first.", [this] { begin_report(Screen::Welcome); });
+            tile(Icon::Close, "Uninstall", "Removes the game and its files. You choose what happens to your saves.", [this] { go(Screen::UninstallConfirm); }, ui::Style::Danger);
+            tile(Icon::Quit, "Quit", "The game can be started from the menu entry or from here.", leave);
             return;
         }
         std::string body = "Builds the game on this computer from your own Dissidia 012 disc image (EU or US). Nothing of the game is downloaded.";
@@ -1367,7 +1381,8 @@ struct App {
             if (e.dir && !e.up && c.title.size() > 1 && c.title.back() == '/') c.title.pop_back();
             p.cards.insert(p.cards.end() - (!p.cards.empty() && p.cards.back().pinned ? 1 : 0), c);
         }
-        if (moved && !going_back && want_focus.empty()) want_focus = first;
+        if (first.empty()) for (const Entry& e : br.list) if (first.empty() && e.dir && !e.up) first = e.name;
+        if ((moved || cur.key != p.key) && !going_back && want_focus.empty()) want_focus = first;
         if (!want_focus.empty() && want_focus.back() == '/') want_focus.pop_back();
         if (!dirs && !any) {
             std::string l;
@@ -1440,7 +1455,7 @@ struct App {
                 const std::string have = opt.get(e.disc.key);
                 c.note = !have.empty() ? "Uses " + shorten(fs::path(have).filename().string(), e.need_bytes > 0 ? 27 : 42) : e.disc.patterns.front() == ".iso" ? "Needs a second disc image" : "You choose the file next";
             }
-            if (e.need_bytes > 0) c.note += (c.note.empty() ? "Needs about " : "  \xC2\xB7  needs ") + human_size((uintmax_t)e.need_bytes);
+            if (e.need_bytes > 0) c.note += (c.note.empty() ? "Needs about " : "  \xC2\xB7  ") + human_size((uintmax_t)e.need_bytes) + " of space";
             add(c, help);
         }
         section = extras_mode ? "MORE" : "YOUR GAME";
@@ -1453,7 +1468,7 @@ struct App {
         auto source = [&](Icon icon, const char* title, std::vector<std::pair<std::string, std::string>> from /* path, label */, std::string* value, const char* none, const char* help) {
             ui::Card c = card(icon, title, "", nullptr);
             if (from.empty()) { c.enabled = false; c.value = "None found"; c.summary = none; add(c, none); return; }
-            c.summary = "From PPSSPP or a memory stick. The originals are not changed.";
+            c.summary = "From PPSSPP or a memory stick.";
             from.push_back({"", "Off"});
             c.kind = ui::Kind::Choice;
             c.adjust = [this, from, value](int d) {
@@ -1509,7 +1524,7 @@ struct App {
         p.key = "build";
         p.layout = ui::Layout::Side; p.progress = true; p.hero = ui::Hero::Fill;
         const int64_t t = now_ms();
-        head(p, run_title(), prog.stage.empty() ? "Starting" : prog.stage, prog.explain.empty() ? std::string("Work that is done is kept.") : prog.explain);
+        head(p, run_title(), prog.stage.empty() ? "Starting" : prog.stage.substr(0, std::min(prog.stage.find(" ("), prog.stage.find(": "))), prog.explain.empty() ? std::string("Work that is done is kept.") : prog.explain);
         if (prog.compile_n > 0 && prog.compile_i > 0) p.body += " " + std::to_string(prog.compile_i) + " of " + std::to_string(prog.compile_n) + " files done.";
         else if (prog.detail.rfind("Downloading: ", 0) == 0) p.body += " " + prog.detail + " done.";
         p.level = (float)prog.fraction;
@@ -1700,7 +1715,7 @@ struct App {
         }
         if (s == Screen::Log && can_open_log()) h("O", 'X', "Show the file", [this] { show_log_file(); }, SDLK_o);
         if (s == Screen::Welcome || s == Screen::Done) {
-            h("M", 'V', reduced ? "Motion: off" : "Motion: on", [this] { set_reduced(!reduced); }, SDLK_m);
+            if (!v.g.software) h("M", 'V', reduced ? "Motion: off" : "Motion: on", [this] { set_reduced(!reduced); }, SDLK_m);
             h("F11", 0, "Fullscreen", [this] { toggle_fullscreen(); });
         }
         if (s != Screen::Welcome && s != Screen::Done && s != Screen::Working && !(s == Screen::Report && rep_working))
@@ -1957,7 +1972,8 @@ struct App {
         float x, y;
         to_pixels(ev.type == SDL_MOUSEMOTION ? ev.motion.x : ev.button.x, ev.type == SDL_MOUSEMOTION ? ev.motion.y : ev.button.y, x, y);
         if (ev.type == SDL_MOUSEMOTION) {
-            if (!touch && std::fabs(x - v.mx) + std::fabs(y - v.my) > 0) set_pad(false);
+            const bool entered = v.mx < 0;   // the pointer was already there when the window or page came up: it takes no focus until it moves
+            if (!touch && !entered && std::fabs(x - v.mx) + std::fabs(y - v.my) > 0) set_pad(false);
             v.mx = x; v.my = y;
             if (scroll_drag) { v.drag_scroll(cur, y); return; }
             if (touching) {   // a finger that moves scrolls the page under it
@@ -1967,7 +1983,7 @@ struct App {
                 return;
             }
             rehover = false;
-            hover(true);
+            hover(!entered);
             if (press >= 0) v.pressed = same(v.hit(x, y), press_hit) ? press : -1;
             return;
         }
@@ -2339,7 +2355,7 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.logbuf.push("$ cmake --build build --parallel 18");
         for (int i = 100; i <= 183; i++) {
             if (i == 160) app.logbuf.push("generated/batch_0061.cpp:20414:9: warning: unused label 'L_0890A3C4' [-Wunused-label] and a line that is long enough to need a second row in the panel, whatever its width is");
-            app.logbuf.push("[" + std::to_string(i) + "/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0" + std::to_string(i) + ".cpp.o");
+            app.show_line("[" + std::to_string(i) + "/474] Building CXX object CMakeFiles/dissidia.dir/generated/batch_0" + std::to_string(i) + ".cpp.o");
         }
         app.building = true;
         app.go(Screen::Build, "Bigger log"); shot("08b_build");
@@ -2394,13 +2410,13 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.marker_path = out + "/game/install.running"; app.kind = "install"; app.marker(true); app.go(Screen::Welcome); app.ask_interrupted(); shot("14_interrupted"); app.marker_path.clear();
         app.go(Screen::Welcome); app.ask_reset(); shot("15_reset");
         app.go(Screen::UninstallConfirm); shot("16_uninstall");
-        app.v.small = true; app.v.renderer_gone();
+        app.v.mini = true; app.v.renderer_gone();
         SDL_DestroyRenderer(r);
         SDL_FreeSurface(surf);
         surf = SDL_CreateRGBSurfaceWithFormat(0, 1120, 340, 32, SDL_PIXELFORMAT_ARGB8888);   // the first-start window, at 200 %
         r = surf ? SDL_CreateSoftwareRenderer(surf) : nullptr;
         if (r && app.v.g.init(r, &err)) shot("17_unpacking"); else bad++;
-        app.v.small = false;
+        app.v.mini = false;
         app.v.renderer_gone();
         SDL_DestroyRenderer(r);
         SDL_FreeSurface(surf);

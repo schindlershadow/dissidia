@@ -368,11 +368,22 @@ std::vector<std::string> Gfx::wrap(int f, float size, const std::string& s, floa
         if (ww > w) {   // wider than a whole line (a path): fill the line, then break inside it
             float x = ln.empty() ? 0 : ln_w + space;
             if (!ln.empty()) ln += ' ';
+            size_t from = ln.size(), cut_at = std::string::npos;   // after the last / or \ of the word in this line
             for (int cp : code_points(word)) {
                 const float a = glyph(f, size_px(size), cp, 0).adv;
-                if (x + a > w && !ln.empty()) { out.push_back(ln); ln.clear(); x = 0; }
+                if (x + a > w && !ln.empty()) {
+                    std::string rest;
+                    if (cut_at != std::string::npos && cut_at < ln.size()) { rest = ln.substr(cut_at); ln.resize(cut_at); }
+                    else if (cut_at == std::string::npos && from > 0) { rest = ln.substr(from); ln.resize(from - 1); }   // no folder fits behind the text: it starts on the next line
+                    out.push_back(ln);
+                    ln = rest;
+                    x = width(f, size, ln);
+                    from = 0;
+                    cut_at = std::string::npos;
+                }
                 ln += utf8(cp);
                 x += a;
+                if ((cp == '/' || cp == '\\') && ln.size() - from > 1) cut_at = ln.size();
             }
             ln_w = x;
         } else if (!ln.empty() && ln_w + space + ww > w) { out.push_back(ln); ln = word; ln_w = ww; }
