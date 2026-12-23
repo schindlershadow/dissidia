@@ -153,7 +153,11 @@ uint32_t viewer_mask(uint32_t off) {   // bits of the word at `off` that are has
     static const bool trail_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_TRAIL_OLD") != nullptr;
     if ((off == 0x77C || off == 0x780) && !trail_old) return 0;
     switch (off) {
-    case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0x5B0: case 0xD00: case 0xD08: case 0x1078: return 0;
+    case 0x2F8: case 0x490: case 0x4A4: case 0x510: case 0x514: case 0xD00: case 0xD08: case 0x1078: return 0;
+    case 0x5B0: {   // 32 gameplay flags (locked on, jump, EX Mode, controls locked ..), per viewer are only bit 2 (this copy's player) and bit 31 (outside this copy's camera view). PSPRECOMP_ROLLBACK_RS_FLAGS_OLD=1: not compared.
+        static const bool f_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_FLAGS_OLD") != nullptr;
+        return f_old ? 0 : ~0x80000004u;
+    }
     case 0x380: return ~0x00200000u;
     case 0x388: return ~0x20000000u;
     default: {

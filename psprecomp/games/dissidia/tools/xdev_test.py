@@ -43,6 +43,10 @@ if __name__ == '__main__':   # (mp_fast imports xdev_test: the same module, so i
     sys.modules.setdefault('xdev_test', sys.modules[__name__])
 
 HOST_IP = os.environ.get('XDEV_HOST_IP', '192.168.2.130')
+def relay_addr(port):   # XDEV_SERVER=<host:port>: another relay than this host's, for a device outside this network (the RP6 on mobile data)
+    return os.environ.get('XDEV_SERVER') or '%s:%d' % (HOST_IP, port)
+
+
 SSH = ['ssh', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=6', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=6']
 WINDIR = 'C:/Users/Schindler/xdev'
 TARGETS = {'desktop': {'ssh': 'schindler@192.168.2.131', 'os': 'linux', 'cores': 12},
@@ -384,7 +388,7 @@ def pick_neg_env(binary, kind='auto'):
 def run_pair(a, name, out, work, slot, relay_port):
     kv = lambda s: dict(x.split('=', 1) for x in s.split() if '=' in x)
     room = 'xdev%d_%d' % (slot, os.getpid())
-    server = '%s:%d' % (HOST_IP, relay_port)
+    server = relay_addr(relay_port)
     neg_env, neg_kind = pick_neg_env(binary_of(work), a.neg_kind) if a.neg else ('', '')
     base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1',
             'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': server, 'PSPRECOMP_ADHOC_ROOM': room, **kv(a.env)}
@@ -889,7 +893,7 @@ def run_all(a, names, out, work, slot, relay_port):
     ko = {'PSPRECOMP_NETLINK_TEST_KO': str(a.plain_ko), 'PSPRECOMP_NETLINK_TEST_KO_SLOT': 'alt', 'PSPRECOMP_NET_LINK_LOG': '1'} if plain else \
          {'PSPRECOMP_TAGTEAM_KOLIST': d.KOLIST[a.mode], 'PSPRECOMP_TAGTEAM_KOLIST_NAT': '1', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME': '1'}
     base = {'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_TAGTEAM_LOG': '1', **ko,
-            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': '%s:%d' % (HOST_IP, relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **({'PSPRECOMP_TTMENUS_TEST': '1'} if ffa_menu else {}), **kv(a.env)}
+            'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'internet', 'PSPRECOMP_ADHOC_SERVER': relay_addr(relay_port), 'PSPRECOMP_ADHOC_ROOM': room, 'MP_FPS': '30', 'MP_RS': '1', **({'PSPRECOMP_TTMENUS_TEST': '1'} if ffa_menu else {}), **kv(a.env)}
     cs = []
     for i, n in enumerate([None] + names):
         side = SIDES[i]

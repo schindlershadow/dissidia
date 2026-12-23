@@ -1074,6 +1074,14 @@ void write_pad(recomp_context* ctx, uint32_t slot, Word w, int stream = -1) {
 void reseed_fx(uint32_t f) {
     static const bool off = ENV_HOT("PSPRECOMP_TTLOCK_FXRNG_OFF") != nullptr;
     if (off) return;
+    // The gameplay LCG gets drawn from per view as well (23 Dec: 66 draws apart after 480 s on the copy of a player who was out and watched), and nothing brought it
+    // together again. Each delivered frame starts it from the match's seed (0x09AFDE48, in the host's table, never written in the fight) and the frame number.
+    // PSPRECOMP_TTLOCK_SIMRNG_OLD=1: it runs on. Test: PSPRECOMP_TEST_TT_RNGDRAW=<frame>: this copy draws once more there.
+    static const bool sim_old = ENV_HOT("PSPRECOMP_TTLOCK_SIMRNG_OLD") != nullptr;
+    static const uint32_t extra = ENV_HOT("PSPRECOMP_TEST_TT_RNGDRAW") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_TEST_TT_RNGDRAW"))) : 0xFFFFFFFFu;
+    if (!sim_old) { uint32_t s = (rd(0x09AFDE48u) ^ 0x6A09E667u) + f * 2654435761u; s ^= s >> 15; s *= 0x2C1B3C6Du; s ^= s >> 12; s *= 0x297A2D39u; s ^= s >> 15; wr(0x09AF84D0u, s); }
+    if (f % 300 == 0) std::fprintf(stderr, "[TTRNG] frame %u starts with the random word %08X\n", f, rd(0x09AF84D0u));
+    if (f == extra) wr(0x09AF84D0u, rd(0x09AF84D0u) * 0x343FDu + 0x269EC3u);
     uint32_t h = (rd(0x09AF84D0u) ^ 0x9E3779B9u) + f * 2654435761u; h ^= h >> 15; h *= 0x2C1B3C6Du; h ^= h >> 12; h *= 0x297A2D39u; h ^= h >> 15; wr(0x09AFB89Cu, h);
 }
 
@@ -1788,7 +1796,8 @@ uint32_t dissidia_ttrb_noguess_frame() { return g_noguess_F; }
 // Were all frames a..b (b - a < 64) delivered with guesses allowed? (unknown frames: no)
 bool dissidia_ttrb_guessable(uint32_t a, uint32_t b) { if (b < a || b - a >= 64) return false; for (uint32_t f = a; f <= b; f++) if (g_noguess_ring[f & 63] != f) return false; return true; }
 // The copies are known to be split: a check differed with the host within the last second (checks run every 10 frames), or a resync is due or running.
-bool dissidia_ttrb_rs_split() { return g_rs_frame != 0xFFFFFFFFu || g_rs_busy || now_ms() - g_mm_host_ms < 1000; }
+bool dissidia_ttrb_rs_mismatch() { return now_ms() - g_mm_host_ms < 1000; }   // a check differed with the host just now
+bool dissidia_ttrb_rs_split() { return g_rs_frame != 0xFFFFFFFFu || g_rs_busy || dissidia_ttrb_rs_mismatch(); }
 void dissidia_ttrb_rs_request(uint32_t frame) { if (!dissidia_tagteam_roster_host() && g_rs_frame == 0xFFFFFFFFu && !g_rs_busy) g_rs_frame = frame; }
 void dissidia_ttrb_rs_send(const uint8_t* to, const uint8_t* data, size_t len) {
     if (len + 3 > 0x1000) return;
