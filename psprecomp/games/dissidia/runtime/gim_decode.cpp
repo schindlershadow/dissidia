@@ -86,7 +86,7 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
     if (!bpp) return fail("unsupported pixel format");
     const size_t rowb = (size_t(im.w) * size_t(bpp) + 7) / 8;
     const size_t pitch = im.order ? (rowb + 15) / 16 * 16 : rowb;
-    const size_t need = pitch * size_t(im.h);
+    const size_t need = pitch * (im.order ? (size_t(im.h) + 7) / 8 * 8 : size_t(im.h));   // a swizzled picture is stored in whole 8-row blocks
     if (im.data + need > n) return fail("image data truncated");
     // Linear rows (undo the PSP swizzle when set).
     std::vector<uint8_t> lin(pitch * size_t(im.h));
@@ -101,7 +101,7 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
                     if (y < im.h) std::memcpy(&lin[size_t(y) * pitch + bx * 16], src + i, 16);
                 }
     } else {
-        std::memcpy(lin.data(), d + im.data, need);
+        std::memcpy(lin.data(), d + im.data, lin.size());
     }
     std::vector<uint32_t> pal;
     if (im.fmt >= 4) {

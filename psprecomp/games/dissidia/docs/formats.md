@@ -49,6 +49,17 @@ Each array is followed directly by other data, so there's no room to append in p
 ### DLC route
 DissDlcToolkit (github.com/adriangl/DissDlcToolkit) builds costume DLC: 9 DLC costume slots per character and 255 player/assist object slots. Its files are `dlc/obj/dlc_NNNoe.bin` plus the GMO/GIM, packaged as .edat.
 
+- A row file `dlc/obj/dlc_NNNoe.bin` (NNN 001..255) is u32 12, u32 1 and one 0x44-byte object table row with id 703 + NNN; the row's slot byte is NNN again. Official costumes use rows 1..54 and costume 4. Costumes 4..12 are named `_4P`..`_9P`, `_AP`..`_CP`; Player Select shows them as "DLC 1".."DLC 9" and skips those without a row. Row type 16 is a player row too (Prishe).
+- Its four attachment ids point at rows of fighter 0 (`G_ATT_...`), the weapons a costume brings along.
+- `.exex` (EX aura colours): u32 version, u32 count, then count x 80 bytes.
+- `.cosx` of a costume carries the voice; without one the fighter is silent.
+
+### Hit volumes (objx section 5)
+A 16-byte header, then 32-byte records: u32 group, u8 kind, u8 shape, u16 bone, 3 floats offset, float y offset, float radius 1, float radius 2. The bone is an **index** into the model's bones (0x4000 = the root), read from the model that is drawn: `FUN_08812664` places each volume with `FUN_088369A4`, the one place collision reads a bone matrix. So a costume with other body proportions has its hit volumes in other places. The disc's second and third costumes have them exactly where the first has them (within 0.001 units, every fighter).
+
+### Costume packs: what a model may change
+Movement over the ground comes from the root bone's translation curves in the GMO, so a costume with other curves travels differently. `runtime/skin_model.cpp` puts the disc's curves into a pack's model; it also refuses a model with a broken structure. Of the 665 player costumes in three large packs 10 are damaged and 655 pass; all 655 then loaded and fought without a freeze. After that correction 318 of the 655 have every hit volume within 0.05 units of the disc's, 265 have at least one more than 1 unit away.
+
 ## Dissidia 012: character effects (effe) format notes
 
 > Early notes (15–16 Oct, from the first look at the EU disc). Later sections and docs supersede them where they disagree.
