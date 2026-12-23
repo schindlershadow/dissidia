@@ -128,6 +128,13 @@ swap interval 0). Also Settings > Display > Vertical Sync (saved as `vsync=0|1`,
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 
+### `PSPRECOMP_DYNAMIC_RES`
+On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
+chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
+Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
+changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.
+On a virtual display (Xvfb) with the NVIDIA driver the present call waits for the GPU; measure there with `PSPRECOMP_VK_NO_PRESENT=1`.
+
 ### `PSPRECOMP_DISC0`
 - **Read in:** `runtime/src/main.cpp`
 - **Type:** env (path string).
@@ -351,7 +358,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp` | fraction of a vblank period, default `0.5`; `0` = off | Above 60 Hz a frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
-| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time; harmless, no measurable gain on the RP6. |
+| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight takes up to four times the target; not in menus and loads. A fight stuck at half the rate also keeps the presenting thread busy for some frames (`PspFrameKick`). |
 
 
 ## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)

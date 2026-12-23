@@ -401,3 +401,16 @@ Not measured: the air chain at 60 / 120 Hz, other fighters (their first update s
 The face texture animation (`FUN_0886E5D0`: the GMO TexAnm groups, eyes and mouth, and the `face_texture` event 0x0214) is stepped by its only caller, the actor update `FUN_0883C2E8`, with `trunc(actor step)` whole ticks: 2 per update at 30 Hz, 1 at 60 Hz, **0 at 90 / 120 Hz** (step 0.67 / 0.5).
 Above 60 Hz faces then only moved on the rare update with a whole-tick step (a move's first update): a blink that had closed the eyes stayed closed (cutscenes have no move starts, so for good), pattern switches waited, and a model could keep showing a wrong cell.
 Fix (`face_step_hook`, on by default, `PSPRECOMP_FACE_STEP=0` turns it off): above 30 Hz the fraction is carried per model and the face steps whole ticks as they add up (every 2nd update at 120 Hz), 2 ticks per 33 ms at every rate. 30 Hz is unchanged. `PSPRECOMP_FACE_LOG=1` logs, per model and 5 s of play time, the ticks stepped (60 per second at every rate) and how often an eye / mouth cell changed (`[FACESTAT]`).
+
+## Dynamic resolution
+Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
+little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
+- Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);
+  Unlocked without vertical sync has nothing to hold and stays at the chosen scale.
+- Every half second (`psp_dynres_update`): lower when frames are late and the GPU needs over 80 % of a frame, at once if the rate is far off, else on
+  the second look. Raise after 3 s with room; the pause doubles (up to 60 s) each time a rise had to be taken back. A slow CPU changes nothing.
+- The switch happens right after a shown frame (`dynamic_scale_tick`). New targets are placed in memory kept from the old ones
+  (`core_keep_images`), because new GPU memory cost up to 30 ms. One round trip as the battle loads prepares it.
+- Text keeps the chosen scale (`ge_draw_chosen_scale`), so a switch does not redraw it.
+- Measured on a GTX 1660 SUPER, 60 fps cap, no presenting: 8x with SSR, SSAO and FXAA ran at 50 fps with it off and at a steady 60 (6.4x) with it on.
+  Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.

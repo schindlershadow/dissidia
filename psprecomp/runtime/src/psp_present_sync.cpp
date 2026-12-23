@@ -32,6 +32,7 @@ int env_vsync() {
 std::atomic<int> g_vsync{-1};        // -1: not read from the environment yet
 std::atomic<int> g_vsync_applied{-1};// what the presenting thread last applied (GL swap interval / Vulkan swapchain)
 std::atomic<int> g_target_fps{0};
+std::atomic<int> g_refresh{0};       // the display's refresh rate
 
 // ---- present timing statistics (PSPRECOMP_PRESENT_STATS=1)
 using Clock = std::chrono::steady_clock;
@@ -124,7 +125,22 @@ void psp_vsync_apply_gl() {
 
 void psp_present_set_target_fps(int fps) { g_target_fps.store(fps); }
 
+int psp_present_refresh_hz() { return g_refresh.load(std::memory_order_relaxed); }
+
+// Once a second: the window can move to another display, the display can change its rate.
+static void update_refresh(SDL_Window* w) {
+    static Clock::time_point last{};
+    const auto now = Clock::now();
+    if (now - last < std::chrono::seconds(1)) return;
+    last = now;
+    SDL_DisplayMode dm{};
+    const int di = w ? SDL_GetWindowDisplayIndex(w) : -1;
+    if (di < 0 || SDL_GetCurrentDisplayMode(di, &dm) != 0) dm.refresh_rate = 0;
+    g_refresh.store(dm.refresh_rate);
+}
+
 void psp_present_before_swap(SDL_Window* w) {
+    update_refresh(w);
     const int want = psp_vsync_wanted();
     if (g_vsync_applied.load() != want) {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -137,8 +153,6 @@ void psp_present_before_swap(SDL_Window* w) {
     }
 #ifdef __ANDROID__
     android_frame_rate(w);
-#else
-    (void)w;
 #endif
 }
 

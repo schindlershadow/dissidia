@@ -1,6 +1,8 @@
 #include "psp_par_copy.h"
 #include "psp_startup.h"
 #include "psp_env_hot.h"
+#include "vk/vkgl.h"
+#include "psp_dynres.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
@@ -78,6 +80,7 @@ struct GeTarget {
     GLuint depth_rb = 0;
     GLuint ab_fbo = 0, ab_tex = 0, ab_depth = 0;   // PSPRECOMP_GE_AB twin (legacy-path shadow)
     uint64_t last_use = 0;     // LRU stamp (monotonic counter)
+    bool screen = false;       // shown on screen: follows the render scale
     float rs = 1;              // this target is (w480*rs) x (272*rs), rounded (rs_px): g_rs for the buffers shown on screen, 1 for the others
     int w480 = 480;            // width in PSP pixels: 480, or wider for a displayed buffer when widescreen is on
     int h272 = 272;            // height in PSP pixels: 272, or taller for a displayed buffer on a tall window (see g_tall_px)
@@ -85,6 +88,7 @@ struct GeTarget {
 };
 
 // Render scale (PSPRECOMP_RENDER_SCALE, 1..16 or auto; default 2): targets are 480*g_rs x 272*g_rs.
+static float g_rs_full = 1;   // the player's choice; g_rs is lower while dynamic resolution holds the frame rate
 static float g_rs = 1;   // 1, 1.5, 2, 3 ...
 // Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
 static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
@@ -904,6 +908,7 @@ static GLenum map_prim_type(int prim_type) {
 static constexpr int PSP_FB_WIDTH = 480;
 static constexpr int PSP_FB_HEIGHT = 272;
 float ge_draw_render_scale() { return g_rs; }
+float ge_draw_chosen_scale() { return g_rs_full; }
 
 // Compute the PSP viewport scale/offset and depth range as GL viewport / depth range for the live state. The math is in
 // the pure ge_compute_viewport_depth (tests/test_ge_viewport.cpp); callers issue the GL calls.
@@ -946,7 +951,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
 
     glGenTextures(1, &t.color_tex);
     glBindTexture(GL_TEXTURE_2D, t.color_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs, h272 * rs, 0,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rs_px(w480, rs), rs_px(h272, rs), 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -958,7 +963,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     // Depth + 8-bit stencil: the GE stencil buffer is the framebuffer's alpha
     // channel (STENCILTEST / STENCILOP), emulated with a real GL stencil
     // buffer next to the colour alpha (see apply_gl_pipeline_impl).
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w480 * rs, h272 * rs);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, rs_px(w480, rs), rs_px(h272, rs));
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                               GL_RENDERBUFFER, t.depth_rb);
     if (g_ab) {
@@ -966,14 +971,14 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
         glBindFramebuffer(GL_FRAMEBUFFER, t.ab_fbo);
         glGenTextures(1, &t.ab_tex);
         glBindTexture(GL_TEXTURE_2D, t.ab_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs, h272 * rs, 0,
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, rs_px(w480, rs), rs_px(h272, rs), 0,
                      GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t.ab_tex, 0);
         glGenRenderbuffers(1, &t.ab_depth);
         glBindRenderbuffer(GL_RENDERBUFFER, t.ab_depth);
-        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w480 * rs, h272 * rs);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, rs_px(w480, rs), rs_px(h272, rs));
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, t.ab_depth);
         glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
         glDepthMask(GL_TRUE);
@@ -1012,6 +1017,7 @@ static void mark_main_key(uint32_t key) {
     }
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
+        if (t.fbo && t.key == key) t.screen = true;
         if (!t.fbo || t.key != key || (t.rs == g_rs && t.w480 == g_wide_px && t.h272 == g_tall_px)) continue;
         flush_batch();
         GeTarget n = make_target(key, g_rs, g_wide_px, g_tall_px);
@@ -1027,6 +1033,7 @@ static void mark_main_key(uint32_t key) {
         glDeleteTextures(1, &t.color_tex);
         glDeleteRenderbuffers(1, &t.depth_rb);
         n.last_use = t.last_use;
+        n.screen = true;
         t = n;
         glBindFramebuffer(GL_FRAMEBUFFER, i == g_current_target ? t.fbo : (g_current_target >= 0 ? g_targets[g_current_target].fbo : 0));
         glc::invalidate();
@@ -1068,6 +1075,7 @@ static int acquire_target(uint32_t key) {
     }
     const bool mainbuf = is_main_key(key);
     g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
+    g_targets[slot].screen = mainbuf;
     std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%gx, %d px wide)\n",
                  key, slot, g_targets[slot].rs, g_targets[slot].w480);
     return slot;
@@ -1448,12 +1456,14 @@ struct KeyBuf {
     inline void f(float v) { uint32_t b; std::memcpy(&b, &v, 4); w[n++] = b; }
     inline void a(const float* p, int c) { std::memcpy(&w[n], p, (size_t)c * 4); n += c; }
     uint64_t h = 0;   // nonzero after seal(): 64-bit hash of w[0..n), a pure function of the contents (copies keep it). Different hashes = different keys, so the 2 KB memcmp only runs on a hash match.
+    uint64_t rest = 0;   // the hash without w[0], the primitive mode
     inline void seal() {
-        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 0;
+        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 1;
         for (; i + 2 <= n; i += 2) { uint64_t v; std::memcpy(&v, &w[i], 8); x = (x ^ v) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
         if (i < n) { x = (x ^ w[i]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
-        h = x ? x : 1;
+        rest = x; seal_mode();
     }
+    inline void seal_mode() { uint64_t x = (rest ^ w[0]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; h = x ? x : 1; }   // only w[0] is new
     bool operator==(const KeyBuf& o) const {
         if (id && id == o.id) return true;
         if (n != o.n) return false;
@@ -2730,6 +2740,7 @@ void ge_draw_init() {
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
         while (g_rs > 1 && (480 * g_rs > maxtex || 272 * g_rs > maxtex)) g_rs = g_rs > 2 ? g_rs - 1 : 1;
     }
+    g_rs_full = g_rs;
     if (g_rs > 1) {
         // Keep 1-pixel PSP lines/points the same visual size (best effort:
         // core profiles may clamp wide lines to 1).
@@ -7152,6 +7163,58 @@ static void present_flash(const PresentRect& pr) {
 // non-black picture (the publisher logo) or 60 s. Overlays drawn after it stay visible. The check reads back a 64x36
 // copy only while the splash is up.
 static bool g_startup_splash = true;
+// Dynamic resolution. The scale changes right after a finished frame was shown, so no display list is half drawn and the game
+// thread is not touched. Vulkan only (GL has no GPU times here, and new targets cost a hitch).
+static bool set_live_scale(float n);
+static float g_dyn_fps = 0;
+void ge_draw_dynamic_scale(float fps) { g_dyn_fps = fps; }
+static void dynamic_scale_tick() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    using Clock = std::chrono::steady_clock;
+    static const double cycle = [] { const char* e = std::getenv("PSPRECOMP_TEST_RS_CYCLE"); return e ? std::atof(e) : 0.0; }();   // tests: a new scale every so many seconds, up and down in 0.1x steps
+    static bool active = false;
+    static int warm = 0, frames = 0, step = 0, seen = 0;
+    static float ready_for = 0;   // the chosen scale the target memory was prepared for
+    static DynRes d;
+    static Clock::time_point t0 = Clock::now(), shown{};
+    static float slowest = 0;
+    const auto now = Clock::now();
+    const float iv = std::chrono::duration<float, std::milli>(now - shown).count();
+    shown = now;
+    auto restart = [&] { frames = 0; slowest = 0; t0 = Clock::now(); vkgl::take_gpu_ms(); };
+    const bool on = g_dyn_fps != 0 && g_rs_full > 1 && !g_ab && vkgl::active();
+    if (on != active) {
+        active = on;
+        d = DynRes{};
+        warm = 0; ready_for = 0; seen = 0;
+        vkgl::keep_images(on);
+        restart();
+    }
+    if (!on) { if (g_rs != g_rs_full) set_live_scale(g_rs_full); return; }
+    // One step down and back up a second into the battle (its intro) and after the player changed the scale: two sets of memory for
+    // every target the battle uses, so a later switch needs none. Not earlier: targets made afterwards would use that memory up.
+    if (ready_for != g_rs_full && g_dyn_fps > 0) {
+        if (++seen < 60) { restart(); return; }
+        ready_for = g_rs_full; seen = 0; warm = 2;
+    }
+    if (warm > 0) { set_live_scale(warm-- == 2 ? g_rs_full - 0.1f : g_rs_full); restart(); return; }
+    if (g_dyn_fps < 0) { restart(); return; }
+    frames++;
+    slowest = std::max(slowest, iv);
+    const double s = std::chrono::duration<double>(now - t0).count();
+    if (s < (cycle > 0 ? cycle : 0.5)) return;
+    const float gpu = float(vkgl::take_gpu_ms()), frame = float(s * 1000 / frames);
+    float n;
+    if (cycle > 0) { static const float k[] = {0.9f, 0.5f, 0.7f, 0.3f, 1.f}; n = std::max(1.f, std::round(g_rs_full * k[step++ % 5] * 10) / 10); }
+    else {
+        if (d.rs != g_rs) { d = DynRes{}; d.rs = g_rs; d.last = std::chrono::duration<double>(now.time_since_epoch()).count(); }
+        n = psp_dynres_update(d, g_rs_full, gpu, frame, 1000 / g_dyn_fps, std::chrono::duration<double>(now.time_since_epoch()).count());
+    }
+    if (cycle > 0 || n != g_rs) std::fprintf(stderr, "[DYNRES] %gx -> %gx: gpu %.1f ms, frame %.2f ms (slowest %.2f), goal %.0f fps\n", g_rs, n, gpu, frame, slowest, g_dyn_fps);
+    if (n != g_rs) set_live_scale(n);
+    restart();
+#endif
+}
 static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     if (!g_startup_splash) return;
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
@@ -7808,7 +7871,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     const PresentRect cpr = band_rect(pr);
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
-    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs_full), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -7939,6 +8002,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     g_present_dirty = false;
     g_last_present = std::chrono::steady_clock::now();
+    if (!std::strcmp(why, "flip")) dynamic_scale_tick();
 }
 
 
@@ -8217,6 +8281,11 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
 // FBO object, so a captured background is not lost. Scratch copies are rebuilt lazily. Call while paused (no display
 // list mid-way). Refused when the A/B shadow targets are on.
 bool ge_draw_set_render_scale(float n) {
+    if (!set_live_scale(n)) return false;
+    g_rs_full = g_rs;
+    return true;
+}
+static bool set_live_scale(float n) {
     GLint maxtex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
     n = n < 1 ? 1 : n > 16 ? 16 : n;
@@ -8234,7 +8303,7 @@ bool ge_draw_set_render_scale(float n) {
     int resized = 0;
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
-        if (!t.fbo || t.rs != g_rs) continue;   // the 1x buffers of the blur chain stay as they are
+        if (!t.fbo || !t.screen) continue;   // the 1x buffers of the blur chain stay as they are
         const int ow = rs_px(t.w480, t.rs), oh = rs_px(t.h272, t.rs), nw = rs_px(t.w480, n), nh = rs_px(t.h272, n);
         GLuint tex = 0, rb = 0;
         glGenTextures(1, &tex);
@@ -8282,7 +8351,7 @@ void ge_draw_present_overlay_now() {
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
     const PresentRect pr = present_layout(window), cpr = band_rect(pr);
-    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs_full), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
