@@ -21349,6 +21349,22 @@ void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx) {
     if (oid != me) return;
     for (int k = 0; k < h->bp_n; k++) { call(0x088F6D80u, static_cast<uint32_t>(cp), static_cast<uint32_t>(k), h->bp_regs[k], 0); std::fprintf(stderr, "[TTBP] table block party %d row %d = char %d built here\n", cp, k, h->bp_regs[k]); }
 }
+// Retail's Enter Battle step FUN_08AB78E8 builds the record rows its own member id owns. An overflow member's rows carry
+// 10 + k, an id his game does not know: they went out empty and every machine made his fighter from its own save. They
+// are built here with the same functions, before the step.
+void dissidia_tagteam_ovf_rows(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OVFREC_OLD") != nullptr;
+    g_ram = rdram; g_ctx = ctx;
+    if (old || !dissidia_tagteam_overflow_member()) return;
+    const int me = room_my_id(); if (me < 10) return;
+    const uint32_t fn = (rd(rd(0x089D8140u) + 0x1Cu) & 1u) ? 0x088F6D80u : 0x088F6A58u;   // (retail's choice: the online flag)
+    for (int p = 0; p < 2; p++) for (int r = 0; r < 5; r++) {
+        const uint8_t* e = g_ram + psp_off(rrow(p, r)); const uint8_t ch = e[1], job = e[2];
+        if (e[0] != me || ch == 0 || ch > 0x3F) continue;
+        call(fn, static_cast<uint32_t>(p), static_cast<uint32_t>(r), ch, static_cast<uint32_t>(static_cast<int8_t>(job)));
+        std::fprintf(stderr, "[OWNROOM] my record row: party %d row %d = char %d built here\n", p, r, ch);
+    }
+}
 
 // ---- the pre-battle VS page's line-up (docs/tag-team.md "Batch thirty-six") ----
 namespace {

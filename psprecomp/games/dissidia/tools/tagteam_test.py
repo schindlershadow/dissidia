@@ -3420,6 +3420,7 @@ def check_mp_room_overflow(a, out):
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
         v.check(any('[TTLOCK] start' in l for l in lines), 'copy %s: in the battle' % side)
+        v.check(not any('NO owner record' in l for l in lines), "copy %s: every player's fighter comes from its owner's record (PSPRECOMP_TAGTEAM_OVFREC_OLD=1 fails it)" % side)
         t = [re.search(r'\[TEAMS\] (\d+) players, 2 teams: ([\d,]+)', l) for l in lines]; t = [m for m in t if m]
         lay[side] = t[-1].group(2) if t else None
         nm = [re.search(r'NETSYNC\] so far: frames compared (\d+), mismatched (\d+)', l) for l in lines]; nm = [m for m in nm if m]
