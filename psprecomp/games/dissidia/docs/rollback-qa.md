@@ -875,12 +875,15 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   `PSPRECOMP_ROLLBACK_RS_TRAIL_OLD=1`). (2) By-design learning recorded any word that differed in its frame, also one the check compares, and no resync patches a
   learned word: such a fighter word is not learned any more (`PSPRECOMP_ROLLBACK_LEARN_CHECKED_OLD=1`). That (2) hid this very word is likely, not proven: the
   log names the line's page, not the word. Check `mp_rb_fx_block` fails with either opt-out.
-- **Leftover damage learned as by-design after a repair (22 Dec, `fault_corrupt_learn`, 3 of 13 runs on 372fc005 code).** The second by-design learning waited only until the
-  newest check agreed. A repair can leave differences outside the checked values, and in a frozen fight (a cut-in: the battle clock stands, the check hash stays the same) the
-  checks agree without testing them. Learned at frame 593 / 503 / 653 between two repairs, 11 to 70 lines stayed different from then on, no repair touched them, and the
-  copies parted again after every one. Learning now waits for 120 frames in which the battle clock moved since the copies were last split (`g_settled`, log
-  `by-design learning at frame N postponed: only X of 120 running frames`). `PSPRECOMP_ROLLBACK_LEARN_SETTLE_OLD=1` = old, logged as `RSINV`: `fault_corrupt_learn` fails
-  `resync_invariants` with it.
+- **Learning right after a repair (22 Dec, hardening; it does NOT explain the endless splits below).** The second by-design learning waited only until the newest check agreed. In a
+  frozen fight (the battle clock stands, the check hash stays the same) the checks agree without testing anything, so a repair's leftovers could be learned and then be skipped by
+  later repairs. Learning now waits for 120 frames in which the battle clock moved since the copies were last split (`g_settled`, log `by-design learning at frame N
+  postponed: only X of 120 running frames`). `PSPRECOMP_ROLLBACK_LEARN_SETTLE_OLD=1` = old, logged as `RSINV`, which is what makes `fault_corrupt_learn` fail with it: all
+  4 opt-out runs did recover. The lines first blamed (09D2C000 / 09D2D000 in `N differing lines hold learned by-design words`) are EX Force sphere lines: that message
+  counts them, but a repair does patch them.
+- **OPEN: a split that comes back after every repair** (22 Dec, `fault_corrupt_learn` 3 of 13 before the change above, 0 of 10 after; `fault_corrupt_pad_lag` 2 of 12 after it, one of them never
+  recovered in 90 s). Every repair ends with all checked values equal; the first value to part again is mostly one fighter's EX gauge, 30 apart = one EX Force sphere
+  taken on one copy only (`padlag1` r5), else a camera controller. Something neither compared nor repaired still differs.
 - **Known limit: a repair can need several rounds after wrong input under lag** (`fault_corrupt_pad_lag` r0 of emit13, 1 of 4): all five repairs matched every
   compared value, and the copies parted again in the frames after the first ones (another attack script), so 16.5 s instead of the 10 s limit. Some state that is
   neither compared nor repaired still steers a fighter; not found. Only seen with injected wrong input.
