@@ -888,8 +888,34 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   each of the three examined repairs that split again and was equal after each of the three that held. Now they are hashed, and taken from the host when the character file is at the same address
   on both copies (`MOVE_PTR`, `MOVE_BASE`). Log `N state / move pointers of the fighters taken over`. Opt-out `PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD=1` (logs `RSINV`); suite scenario
   `fault_corrupt_move` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_MOVE=<frame>` with `RESYNC_AT`) fails with it.
-- **OPEN: one value parts long after a repair that held** (22 Dec, 2 of 20 `fault_corrupt_300` runs before +0x3A4 was repaired). `fighter0.block1000` at frame 2970, 40 s after the last repair,
-  never settled before the run ended (desktop `mp_oth` r0); `fighter0.assist_gauge` 30 apart at frame 630, repaired by the next resync (`c300` r16). Cause not known.
+- **The fighters' flag word was neither compared nor repaired (22 Dec).** Actor +0x5B0 holds 32 flags (locked on, jump, controls locked, EX Mode ..). NETSYNC left the whole word out because of one
+  per-viewer bit, so it was learned as a by-design difference and a repair skipped it: in all 18 recorded `fault_corrupt_pad_lag` runs a fighter's flags were still wrong after the first repair (host 10030,
+  guest 10674), and most early repeats of the split followed from that. +0x380 / +0x388 could be learned away the same way. Per viewer are only bit 2 (this copy's player) and bit 31 (outside this
+  copy's camera view, a frustum test in 0x08B00000's round intro); `viewer_mask` now compares the other 30, and `rs_apply` takes the shared bits of the three words from the host and keeps our own
+  (`FLAG_WORD`). Log `N flag words of the fighters taken over`. **The check's hash changed: every device needs the same build.** Opt-out `PSPRECOMP_ROLLBACK_RS_FLAGS_OLD=1` (logs `RSINV`);
+  `fault_corrupt_move` flips bit 30 too and fails with it. Two test-only faults were found on the way: the button memory of the two logical pads (0x08C15C50,
+  2 x 0x50) was not repaired in 1v1 (`LOGICAL_PADS`, opt-out `PSPRECOMP_ROLLBACK_RS_PAD_OLD=1`), and `CORRUPT_PAD` went on corrupting the replay of a repair. Neither was the cause of the next entry.
+- **The rare split after a repair: the fighter's animated model (23 Dec, `fault_corrupt_pad_lag`, seed 7 split again in 3 of 3 runs).** Right after the repair every compared value and all fighter data
+  were equal, and in the first replayed frame the fighter moved with a dash the host did not have. The root bone moves a fighter (`FUN_0882F784`), and it comes from the model
+  `*(*(*(actor+0x394)+0x84)+8)`: its current motion (+0x2A, s16) and blend time (+0x2C) are set only when a motion starts (`FUN_0886AB1C`). The motion rows were patched, but the header's line is
+  also written by draw-only tasks, counts as presentation and was never sent: host motion 5 (idle), guest still 63 (dash). The two words are checked structure now (`fighter_gmo` in `sim_ranges`);
+  when the host's model lies at another address, the motion is set from the repaired motion player (actor +0x164, time +0x1A8), without the rest of a blend. Seed 7: 3 of 3 PASS with one repair;
+  opt-out `PSPRECOMP_ROLLBACK_RS_MOTION_OLD=1` (logs `RSINV`) 3 of 3 FAIL. Then 24 of 24 other seeds held after one repair
+  (before: about 1 in 10 split again). One of them failed `rb_resim_stepped` only: the check judged a held fight by the hash, which holds the flag words now; it goes by the battle clock in 1v1 too.
+  Probably also the cause of the older open entry "one value parts some time after a repair that held" (`assist_gauge` or `emitters` first, 22 Dec): not proven. **Still open:** in 20 runs of `fault_corrupt_300` on fb5910f7 (23 Dec) all passed, but r18 (seed 19) parted 10 frames after three repairs in a row (370, 430, 490: `fighter0.pos.y` / `body.y` and the camera controls first; fighter 0 stood still in height here and rose on the host), then held. 3 reruns of seed 19 were clean, so it depends on timing.
+  Diagnostics: `PSPRECOMP_ROLLBACK_RS_PATH=<first>-<last>` with `RS_DUMP` (both copies' memory in the replayed frames), `PSPRECOMP_ROLLBACK_RS_WATCH=<hex offset>` (who writes that word of the
+  second fighter from the repair on).
+- **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
+  drawn from the gameplay random word 0x09AF84D0, which had parted (66 draws) between 247 s and 487 s; the Deck's player was out and watching by then. Who drew is not known: a two-copy test
+  of 64 s showed the same draws. Every delivered frame of a tag battle now starts the word from the match seed (0x09AFDE48) and the frame number, so a drift lasts one frame at most
+  (`PSPRECOMP_TTLOCK_SIMRNG_OLD=1`), and the assist comes from the match seed itself (`PSPRECOMP_TAGTEAM_CPUASSIST_RAND_OLD=1`). Check `mp_rb_cpu_assist`.
+  Repair: 14 attempts gave up after 10 s with 14,000 to 23,000 line groups asked for. By-design differences were learned only at the start of the fight; a fighter that tags in loads its model
+  later, at an address that may differ per copy. They are learned again 150 frames after each load now, with 30 s for a slow link; a pass is dropped when a check differs, and tried again up to 3
+  times. Opt-out `PSPRECOMP_ROLLBACK_RELEARN_OLD=1`. Measured on two copies: 3,700 differing lines before a tag-in,
+  46,900 after it in one run of six. Check `mp_rb_relearn`. On the RP6 over mobile data (round trip 115 ms, jitter 77 ms, 23 Dec): a repair
+  after the tag-ins took 1.2 s with 54 line groups, and a 10,900 frame free-for-all ended with 0 mismatches. A real split made on the RP6 (`PSPRECOMP_ROLLBACK_CORRUPT=1650`, 40 frames)
+  was repaired in 1.8 s with 82 line groups, and the rest of the fault in 1.2 s. The opt-out was not measured on the device (that run stopped in the lobby). `xdev_test.py` with `XDEV_SERVER=<relay host:port>` runs such a test
+  with a device outside this network.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.

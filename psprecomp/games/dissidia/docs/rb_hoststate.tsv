@@ -2521,3 +2521,6 @@ g_orig_face_xfer	framerate.cpp:2000	CONST	Original function pointer, set at inst
 g_overhead_chosen	tagteam.cpp:4035	SESSION	The user picked the overhead-bar style (menu), set before the battle; drawing only.
 g_sp_plan	tagteam.cpp:404	SESSION	Offline team battle's fighters from the players screen, set before the battle; not used online.
 on_world_map:on	framerate.cpp:3120	VIEW	Story Mode world map is up: caps the frame rate there, false in every fight.
+g_orig_finpose	tagteam.cpp:11832	CONST	trampoline to the original function, set at hook install
+g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only by the results pose (finpose_hook), after the lock-step has stood down
+g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last

@@ -62,6 +62,7 @@ void ge_draw_record_frames(int n, const char* dir);   // psp_ge_draw.cpp (the DE
 float dissidia_camera_turn();   // camera.cpp
 bool dissidia_rb_predict_ok(uint32_t floor);           // rollback.cpp: the warm-up is over and no loading barrier is ahead of the confirmed frames: the handler may predict
 bool dissidia_rb_ready();                                   // rollback.cpp: tracking, warm-up over
+bool dissidia_rb_repaired();                               // rollback.cpp: a resync was applied (ends the CORRUPT_PAD test aid)
 bool dissidia_rb_battle_live();                             // rollback.cpp: battle phase 3 (the intro is over)
 uint32_t dissidia_rb_battle_phase();                       // rollback.cpp: bs+72 (3 the fight, 4+ its finish)
 void dissidia_rb_note_barrier(uint32_t frame);           // rollback.cpp: nothing is predicted before / re-simulated across this frame
@@ -724,7 +725,7 @@ bool compare_checks(recomp_context* ctx, uint32_t net, std::map<uint32_t, uint32
                 if (shot) last = it->first;
             }
             g_rs_theirs_hash[it->first] = t->second; while (g_rs_theirs_hash.size() > 16) g_rs_theirs_hash.erase(g_rs_theirs_hash.begin());
-            if (g_link.rs_attempts++ < 12) send_vals(it->first);   // (never ends the battle: a resync that fails is tried again later, quietly)
+            if (g_link.rs_attempts++ < 60) send_vals(it->first);   // (never ends the battle: a resync that fails is tried again later, quietly)
             if (ask) g_link.rs_frame = from_frame;
             theirs.erase(t);
             it = mine.erase(it);
@@ -763,7 +764,7 @@ Pad rb_own_pad(uint32_t frame) {
     Pad p = g_link.mine[frame];
     // PSPRECOMP_ROLLBACK_CORRUPT_PAD_N=<frames> (default 1) holds the other pad that long; each frame is logged.
     static const uint32_t cpn = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_PAD_N") ? static_cast<uint32_t>(std::max(1, std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_PAD_N")))) : 1u;
-    if (frame >= g_corrupt_frame && frame < g_corrupt_frame + cpn && g_link.local == 1) {
+    if (frame >= g_corrupt_frame && frame < g_corrupt_frame + cpn && g_link.local == 1 && !dissidia_rb_repaired()) {   // (not in the repair's re-simulation: it would inject the fault again)
         p.buttons |= 0x4000u | 0x8000u; p.lx = 255; p.ly = 0;
         static uint32_t last = 0xFFFFFFFFu; if (frame != last) { last = frame; std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_PAD: this copy plays another pad than it sent at frame %u\n", frame); }
     }

@@ -5128,9 +5128,13 @@ void xas_choice(uint32_t actor, int& ach, int& acost) {   // (a lock-step battle
     const bool cpu = cpu_assist_on() && is_cpu_extra(actor);
     const uint32_t st = cpu && (comms_battle() || foes(actor, srd(g_bs + 56u + 4u * rd(g_bs + 84u)))) ? 0u : call(0x088BBD8Cu, static_cast<uint32_t>(c));   // (a CPU enemy does not take the assist this machine's save has for his character)
     if (ok(st, 0x40)) { const uint32_t b = g_ram[psp_off((st + 35u))]; ach = (b & 0x3Fu) ? static_cast<int>(b & 0x3Fu) : -1; acost = static_cast<int>(b >> 6); }
-    if (cpu && ach <= 0 && c < 64 && !g_cpu_assist[c]) g_cpu_assist[c] = static_cast<uint8_t>(cpu_assist_pick(rd(0x09AF84D0u), c));
-    if (cpu && ach <= 0 && c < 64 && g_cpu_assist[c]) { ach = g_cpu_assist[c]; acost = 1;   // (the battle's rand() word, read only: the same on every copy, a spawn runs only in a confirmed frame)
-        if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): CPU fighter, random assist char %d\n", actor, c, ach); }
+    // The match's seed word (first word of the live rule block, sent with the host's table, not written in the fight). The rand() word was used before: it can
+    // part between the copies long before a check sees it, and a late tag-in then got another assist on one copy. PSPRECOMP_TAGTEAM_CPUASSIST_RAND_OLD=1: old.
+    static const bool rand_old = ENV_HOT("PSPRECOMP_TAGTEAM_CPUASSIST_RAND_OLD") != nullptr;
+    const uint32_t seed = rd(rand_old ? 0x09AF84D0u : 0x09AFDE48u);
+    if (cpu && ach <= 0 && c < 64 && !g_cpu_assist[c]) g_cpu_assist[c] = static_cast<uint8_t>(cpu_assist_pick(seed, c));
+    if (cpu && ach <= 0 && c < 64 && g_cpu_assist[c]) { ach = g_cpu_assist[c]; acost = 1;
+        if (g_log) std::fprintf(stderr, "[XAS] extra %08X (char %d): CPU fighter, random assist char %d (seed %08X)\n", actor, c, ach, seed); }
 }
 void xas_unlink_files(uint32_t fid) {
     auto f = g_xas_files.find(fid); if (f == g_xas_files.end()) return;
@@ -11840,6 +11844,38 @@ bool finwin_local_won(uint32_t winner) {   // this machine's player: the fighter
     if (const uint32_t lf = dissidia_tagteam_local_fighter()) return fighter_team(lf) == fighter_team(winner);
     return !comms_battle() && ok(ffa_human(), 0x12D0) && fighter_team(ffa_human()) == fighter_team(winner);
 }
+// The results pose: FUN_08B0A090(machine) puts the winner (+0x20) or, on a machine whose player lost (+0xC = 0), the loser
+// (+0x24) on the stage's pose spot and programs the camera of THAT fighter's lock block. The screen shows the block with
+// the shown mark (+0x125), retail's own slot fighter: with extras the last loser is often somebody else's fighter, and the
+// screen stayed on the parked body's camera (grey void). A player who lost sees his own last fighter fall, and the mark
+// goes to the block of the fighter in the pose. View only: the lock-step has stood down (the machines pose different
+// fighters in retail too). PSPRECOMP_TAGTEAM_FINPOSE_OLD=1: off.
+uint32_t g_own_last = 0, g_own_last_gen = ~0u;   // the fighter this machine's player drove last in this battle (local_player_mark)
+FuncPtr g_orig_finpose = nullptr;
+void finpose_hook(uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; g_ctx = ctx;
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FINPOSE_OLD") != nullptr;
+    const uint32_t mach = static_cast<uint32_t>(ctx->r[4]), mgr = dissidia_camera_manager();
+    if (old || !g_bs || !g_nextra || !ok(mach, 0x40)) { g_orig_finpose(rdram, ctx); return; }
+    const bool won = g_ram[psp_off((mach + 0xCu))] == 1; const uint32_t at = mach + (won ? 0x20u : 0x24u), was = rd(at);
+    const uint32_t own = comms_battle() ? (g_own_last_gen == g_battle_gen ? g_own_last : 0u) : ffa_human();
+    uint32_t f[8]; const int n = all_fighters(f);
+    if (!won && own != was && std::find(f, f + n, own) != f + n && !alive(own)) {
+        for (size_t i = 0; i < g_park.size(); i++) if (g_park[i].first == own) { g_park.erase(g_park.begin() + static_cast<long>(i)); break; }
+        wr(at, own);
+    }
+    const uint32_t who = rd(at);
+    g_orig_finpose(rdram, ctx);
+    const uint32_t lb = ok(who, 0x12D0) ? rd(who + ACT_LOCKBLK) : 0u;
+    int slot = -1;
+    if (mgr && ok(lb, 0x310)) {
+        for (uint32_t k = 0; k < 8 && slot < 0; k++) if (rd(mgr + 0x6D0u + 4u * k) == lb) slot = static_cast<int>(k);
+        for (uint32_t k = 4; k < 8 && slot < 0; k++) if (!rd(mgr + 0x6D0u + 4u * k)) { wr(mgr + 0x6D0u + 4u * k, lb); slot = static_cast<int>(k); if (Extra* e = extra_of(who)) e->camslot = slot; }
+        if (slot >= 0) for (uint32_t k = 0; k < 8; k++) { const uint32_t b = rd(mgr + 0x6D0u + 4u * k); if (ok(b, 0x310)) gw_b(g_ram, psp_off((b + 0x125u))) = b == lb ? 1u : 0u; }
+    }
+    std::fprintf(stderr, "[FINPOSE] t=%.2fs results pose (%s): %s %08X (char %d)%s at (%.1f,%.1f,%.1f), camera slot %d\n", dissidia_battle_age() / 60.0f, won ? "won" : "lost", role_of(who), who, actor_char(who),
+                 who != was ? ", this player's own fighter" : "", rdf(who + 0x80u), rdf(who + 0x84u), rdf(who + 0x88u), slot);
+}
 void finstart_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     if (ffa_held_ko_only()) { g_kofskip_age = dissidia_battle_age(); ctx->r[2] = 0; return; }
@@ -12100,6 +12136,7 @@ void finish_hooks_install() {
     if (!g_orig_overchk) { g_orig_overchk = fn(0x0888696Cu); if (g_orig_overchk) psp_dispatch_register(0x0888696Cu, overchk_hook); }
     if (!g_orig_phasechg) { g_orig_phasechg = fn(0x0888B21Cu); if (g_orig_phasechg) psp_dispatch_register(0x0888B21Cu, phasechg_hook); }
     if (!g_orig_finstart) { g_orig_finstart = fn(0x08B09D88u); if (g_orig_finstart) psp_dispatch_register(0x08B09D88u, finstart_hook); }
+    if (!g_orig_finpose) { g_orig_finpose = fn(0x08B0A090u); if (g_orig_finpose) psp_dispatch_register(0x08B0A090u, finpose_hook); }
     if (!g_orig_td1) { g_orig_td1 = fn(0x08ACBEC4u); g_orig_td2 = fn(0x08ACF964u); g_orig_td3 = fn(0x08AC4934u); if (g_orig_td1 && g_orig_td2 && g_orig_td3) { psp_dispatch_register(0x08ACBEC4u, td1_hook); psp_dispatch_register(0x08ACF964u, td2_hook); psp_dispatch_register(0x08AC4934u, td3_hook); } else g_orig_td1 = nullptr; }
     if (!g_orig_sndlist) { g_orig_sndlist = fn(0x08895FE4u); if (g_orig_sndlist) psp_dispatch_register(0x08895FE4u, sndlist_hook); }
     if (!g_orig_bgmfade) { g_orig_bgmfade = fn(0x0889F264u); if (g_orig_bgmfade) psp_dispatch_register(0x0889F264u, bgmfade_hook); }
@@ -13144,7 +13181,7 @@ void slowclr_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A620B0(manag
     g_orig_slowclr(rdram, ctx);
     if (mine) if (const float o = chase_slowest(g_chase_upd, false); o < 2.0f) { wrf(mg + 8u, o); g_ctx = ctx; call(0x08A621E8u, mg); }
 }
-// The prompt tests FUN_08AB5264 / FUN_08AB5330 look at the local player whatever chase the controller runs: only the controller of the local player's chase asks them (in none: a running one, so no prompt).
+// The prompt tests FUN_08AB5264 / FUN_08AB5330 look at the local player whatever chase the controller runs: only the controller of the local player's chase asks them (in none: a running one; they read the local player's own state, so he gets only his own "chase now" prompt).
 int chase_prompt_owner() {
     uint32_t a = dissidia_tagteam_local_fighter(); if (!a) a = srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u));
     for (int k = 0; k < CHASE_N; k++) if (chase_has(k, a)) return k;
@@ -18590,6 +18627,7 @@ void local_player_mark(uint32_t me) {
     // undone every frame.
     uint32_t& last_me = g_lpm_last_me; uint32_t& last_gen = g_lpm_gen;
     if (last_gen != g_battle_gen) { last_gen = g_battle_gen; last_me = 0; }
+    if (ok(me, 0x12D0)) { g_own_last = me; g_own_last_gen = g_battle_gen; }
     // This machine's extra is out for good (me = 0 after it drove one): the mark goes back to retail's owner, the slot
     // fighter of bs+0x54, so the machine spectates and does not stay on the parked body's camera.
     static const bool ko_old = ENV_HOT("PSPRECOMP_TAGTEAM_LOCALPL_KO_OLD") != nullptr;
@@ -18695,6 +18733,14 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (g_bs && !want_actor) if (const char* tf = tt_getenv_("PSPRECOMP_TAGTEAM_TESTFOLLOW")) { int xi = 0; float ts = 0.f;
             if (std::sscanf(tf, "%d:%f", &xi, &ts) == 2 && dissidia_battle_age() >= ts * 60.f && xi >= 0 && xi < g_nextra && g_extra[xi].started && ok(g_extra[xi].actor, 0x12D0)) want_actor = g_extra[xi].actor; }
         if (g_bs && !want_actor) { g_ram = rdram; g_spec_view = ffa_spectate_target(); if (g_spec_view) { want_actor = g_spec_view; want = -1; } { { tagteam_hud_spectate(g_spec_view ? "Spectating " + char_label(actor_char(g_spec_view), true) + " - L: next" : std::string()); } } } else if (!g_bs) g_spec_view = 0;   // (ffa-spectate; online too: the slot camera of the out body is replaced by the chase view, view only)
+        // The watched fighter is in a chase: his own chase shot (his camera slot, view only, as for an EX Burst above); a fighter without a slot keeps the follow view. PSPRECOMP_TAGTEAM_SPECCHASE_OLD=1: always the follow view.
+        static const bool specchase_old = tt_getenv_("PSPRECOMP_TAGTEAM_SPECCHASE_OLD") != nullptr;
+        if (g_bs && g_spec_view && want_actor == g_spec_view && !specchase_old && chase_of(g_spec_view) >= 0) { const uint32_t mgr = dissidia_camera_manager(), lb = rd(g_spec_view + ACT_LOCKBLK);
+            for (int s = 0; s < 8 && mgr && lb; s++) if (rd(mgr + 0x6D0u + 4u * static_cast<uint32_t>(s)) == lb) { want = s; want_actor = 0; break; } }
+        if (g_log && g_spec_view) { static uint32_t key[2] = {}; const uint32_t k[2] = {g_spec_view, static_cast<uint32_t>(chase_of(g_spec_view) + 1) * 16u + static_cast<uint32_t>(want + 1)}; static int n = 0;
+            if (std::memcmp(k, key, sizeof k) || (chase_of(g_spec_view) >= 0 && n++ % 10 == 0)) { std::memcpy(key, k, sizeof k); const uint32_t foe = rd(g_spec_view + 0x300u); const float* E = g_dissidia_shown_eye; const float* T = g_dissidia_shown_tgt;
+                std::fprintf(stderr, "[SPECCHASE] t=%.2fs watching %s %08X in chase %d, camera slot %d: eye %.1f,%.1f,%.1f at %.1f,%.1f,%.1f; he is at %.1f,%.1f,%.1f, his foe at %.1f,%.1f,%.1f\n", dissidia_battle_age() / 60.0f, role_of(g_spec_view), g_spec_view, chase_of(g_spec_view), want,
+                             E[0], E[1], E[2], T[0], T[1], T[2], rdf(g_spec_view + 0x80u), rdf(g_spec_view + 0x84u), rdf(g_spec_view + 0x88u), ok(foe, 0x12D0) ? rdf(foe + 0x80u) : 0.f, ok(foe, 0x12D0) ? rdf(foe + 0x84u) : 0.f, ok(foe, 0x12D0) ? rdf(foe + 0x88u) : 0.f); } }
         if (want_actor != shown_actor) { shown_actor = want_actor; dissidia_camera_set_view_follow(want_actor); std::fprintf(stderr, "[TTLOCK] view: %s%08X\n", want_actor ? "chase camera on the extra this machine drives, " : "chase camera off, ", want_actor); }
         if (want != shown) { shown = want; dissidia_camera_set_view_slot(want < 0 ? -1 : want); if (want > -3) std::fprintf(stderr, "[TTLOCK] view: camera slot %d (%s)\n", want, want < 0 ? "the game's own" : "the fighter this machine drives"); }
         // [XVIEW]: every 10 ticks, the fighter this machine drives, its camera controller, the camera shown and the
