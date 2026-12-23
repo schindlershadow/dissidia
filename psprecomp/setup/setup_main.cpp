@@ -454,24 +454,24 @@ struct App {
             for (std::string l; std::getline(f, l);) { const size_t e = l.find('='); if (e != std::string::npos) m[l.substr(0, e)] = l.substr(e + 1); }
         }
         const setup::State p = setup::load_state(pending_file());
-        marker(false);
-        const std::string k = m["kind"];
+        const std::string k = m["kind"], saves = m["saves"], dlc = m["dlc"], update = m["update"];   // a file cut off by a power loss has not all of them
+        const bool steam = m["steam"] == "1";
         const std::string wd = p.workdir.empty() ? state.workdir : p.workdir;
         if (!wd.empty()) load_log((fs::path(wd) / "setup.log").string());
         std::function<void()> resume;
-        if (k == "install" && !p.workdir.empty() && !p.iso.empty()) resume = [this, p, m] {
+        if (k == "install" && !p.workdir.empty() && !p.iso.empty()) resume = [this, p, steam, saves, dlc] {
             iso = p.iso; workdir = p.workdir; opt = p.options;
-            opt.steam = m.count("steam") && m.at("steam") == "1"; opt.import_saves = m.at("saves"); opt.import_dlc = m.at("dlc");
+            opt.steam = steam; opt.import_saves = saves; opt.import_dlc = dlc;
             screen = Screen::Welcome;
             start_install_or_ask();
         };
         else if (k == "rebuild" && installed()) resume = [this] { opt = state.options; start_plan(true); };
-        else if (k == "update" && installed()) resume = [this, m] {
-            upd_line = m.at("update"); upd = setup::parse_update_line(upd_line);
+        else if (k == "update" && installed()) resume = [this, update] {
+            upd_line = update; upd = setup::parse_update_line(upd_line);
             if (upd.available) { opt = state.options; start_plan(false, true); } else begin_check(true);
         };
-        else if (k == "extras" && installed()) resume = [this, p, m] {
-            opt = p.options; opt.steam = m.count("steam") && m.at("steam") == "1"; opt.import_saves = m.at("saves"); opt.import_dlc = m.at("dlc");
+        else if (k == "extras" && installed()) resume = [this, p, steam, saves, dlc] {
+            opt = p.options; opt.steam = steam; opt.import_saves = saves; opt.import_dlc = dlc;
             extras_mode = true; workdir = state.workdir;
             start_install_or_ask();
         };
@@ -480,9 +480,9 @@ struct App {
         d.title = k == "update" ? "The last update did not finish" : k == "extras" || k == "disc" ? "The last change did not finish" : "The last build did not finish";
         d.body = "It was stopped before it was done." + std::string(resume ? " Resume continues where it stopped; finished work is kept." : "");
         d.icon = ui::Icon::Refresh;
-        d.back = [this] { back(Screen::Welcome); start_checks(); };
-        if (resume) d.cards.push_back(button(ui::Icon::Refresh, k == "update" ? "Resume the update" : k == "extras" ? "Resume" : "Resume the build", resume, ui::Style::Primary));
-        if (k == "install") d.cards.push_back(button(ui::Icon::Disc, "Start over", [this, p] { if (!p.workdir.empty()) workdir = p.workdir; begin_pick(Pick::Iso, Screen::Welcome); }));
+        d.back = [this] { marker(false); back(Screen::Welcome); start_checks(); };   // the marker goes with an answer: closing the window here asks again
+        if (resume) d.cards.push_back(button(ui::Icon::Refresh, k == "update" ? "Resume the update" : k == "extras" ? "Resume" : "Resume the build", [this, resume] { marker(false); resume(); }, ui::Style::Primary));
+        if (k == "install") d.cards.push_back(button(ui::Icon::Disc, "Start over", [this, p] { marker(false); if (!p.workdir.empty()) workdir = p.workdir; begin_pick(Pick::Iso, Screen::Welcome); }));
         d.cards.push_back(button(ui::Icon::Bug, "Report an issue", [this] { rep_failed_step = "The last run did not finish: the program was closed or crashed while it worked."; begin_report(Screen::Welcome); }));
         d.cards.push_back(button(ui::Icon::Close, "Not now", d.back));
         ask(d);
@@ -614,7 +614,7 @@ struct App {
         const size_t slash = l.find("/generated/");   // [13/419] Compiling battle/generated/batch_0075.cpp
         const size_t from = slash != std::string::npos && slash > 0 ? l.rfind('/', slash - 1) : l.rfind('/');
         std::string file = l.substr(from == std::string::npos || from < a ? a + std::strlen(mark) : from + 1);
-        if (file.size() > 2 && file.compare(file.size() - 2, 2, ".o") == 0) file.resize(file.size() - 2);
+        for (const std::string end : {".o", ".obj"}) if (file.size() > end.size() && file.compare(file.size() - end.size(), end.size(), end) == 0) file.resize(file.size() - end.size());
         logbuf.push(l.substr(0, a + 2) + "Compiling " + file);
     }
     void log_line(const std::string& l) {
@@ -2116,6 +2116,8 @@ int run_headless(const setup::Layout& l, const std::string& iso, const std::stri
     }
     for (size_t i = 0; i < plan.size(); i++) {
         prog.step = (int)i;
+        prog.sub = 0;
+        prog.subs = 1;
         std::printf("== %s\n", plan[i].label.c_str());
         setup::Proc p;
         if (!p.start(plan[i].argv, plan[i].env, "")) { std::fprintf(stderr, "error: %s\n", p.error().c_str()); why_failed(i, 0, "Could not start: " + p.error()); return 1; }
