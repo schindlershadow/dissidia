@@ -33,14 +33,16 @@ void set_eyes(const Eyes& e);    // the poses for everything drawn from now on
 const Eyes& eyes_now();
 void show(const Eyes& e);        // the poses the picture being shown was drawn with (its layer is submitted with them)
 const Eyes& eyes_shown();
-/// Where a flat panel straight ahead lies in this eye's picture: x0, y0, x1, y1 in -1..1.
-void overlay_rect(int eye, float out[4]);
+void panel_metres(float* w, float* h);   // size of the flat panel in the player's room
 /// Arena view: turn around the fight (degrees), move nearer (< 1) or further, and the left stick as the game's own camera needs it.
 void orbit(float degrees, float distance);
 void turn_stick(float* x, float* y);
+void set_menu(bool open);         // the game module: a menu is open over the fight (pause)
+bool menu_open();
 bool scene_drawn();              // a fight was drawn in the last half second
 const Config& config();
 inline int eyes() { return mode() == Mode::Off ? 1 : 2; }
+inline int window_eyes() { return headset() ? 1 : eyes(); }   // pictures in the window; with a headset the "window" is the flat panel
 
 /// Head pose for the display list about to be drawn (PSPRECOMP_VR_HEAD, PSPRECOMP_VR_HEAD_SWAY).
 void begin_list();

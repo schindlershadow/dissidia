@@ -129,7 +129,8 @@ struct Globals {
     uint64_t n_submit = 0;
     float ts_period = 1.0f;
     bool no_present = false;
-    Img xr_mid;                       // headset: the picture the right way up, before the copy into the OpenXR image
+    Img xr_mid[2];                    // headset: the scene / the panel the right way up, before the copy into the OpenXR image
+    GLuint xr_scene = 0;              // set_xr_scene
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -1633,6 +1634,11 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     k.cull = s.cull_mode == GL_BACK ? 0 : s.cull_mode == GL_FRONT ? 1 : 2;
     k.bsrc_rgb = (uint8_t)bfactor(s.bl.src_rgb); k.bdst_rgb = (uint8_t)bfactor(s.bl.dst_rgb);
     k.bsrc_a = (uint8_t)bfactor(s.bl.src_a); k.bdst_a = (uint8_t)bfactor(s.bl.dst_a);
+#ifdef PSPRECOMP_OPENXR
+    if (s.draw_fbo == 0 && s.blend && s.bl.src_rgb == GL_SRC_ALPHA && psp_xr::active()) {   // the panel lies over the scene: its alpha must say how much of the scene it covers
+        k.bsrc_a = (uint8_t)bfactor(GL_ONE); k.bdst_a = (uint8_t)bfactor(s.bl.dst_rgb == GL_ONE ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
+    }
+#endif
     k.beq_rgb = (uint8_t)bop(s.bl.eq_rgb); k.beq_a = (uint8_t)bop(s.bl.eq_a);
     Vao* vao = get_vao(s.vao);
     VkBuffer vbufs[kMaxAttribs]; VkDeviceSize voffs[kMaxAttribs] = {};
@@ -2031,7 +2037,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     else gl.ctx.set_hdr_auto();
 #ifdef PSPRECOMP_OPENXR
     if (o.xr && !psp_xr::create_session(gl.ctx.instance(), gl.ctx.physical(), gl.dev, gl.ctx.queue_family(), err)) { core_shutdown(); return false; }
-    if (o.xr) { psp_xr::eye_size(&dw, &dh); dw *= 2; }
+    if (o.xr) psp_xr::panel_size(&dw, &dh);
     else
 #endif
     if (!gl.ctx.create_swapchain(dw, dh, vsync, err)) { core_shutdown(); return false; }
@@ -2263,7 +2269,7 @@ void core_drawable_query(SDL_Window* window, int* w, int* h) {
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(window, &dw, &dh);
 #ifdef PSPRECOMP_OPENXR
-    if (psp_xr::active()) { psp_xr::eye_size(&dw, &dh); dw *= 2; }
+    if (psp_xr::active()) psp_xr::panel_size(&dw, &dh);
 #endif
     if (G && dw > 0 && dh > 0 && (dw != G->fb0_w || dh != G->fb0_h)) {
         end_pass();
@@ -2362,6 +2368,42 @@ bool core_device_info(DeviceInfo* out) {
 int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
+#ifdef PSPRECOMP_OPENXR
+void set_xr_scene(unsigned tex) { if (G) G->xr_scene = tex; }
+// The blit turns the picture the right way up; the copy keeps the sRGB values as they are.
+static void xr_copy(Img& src, psp_xr::Layer l) {
+    Img& mid = G->xr_mid[l];
+    if (psp_xr::size_changes(l, src.w, src.h)) vkDeviceWaitIdle(G->dev);
+    VkImage out = psp_xr::acquire(l, src.w, src.h);
+    if (!out) return;
+    VkCommandBuffer cb = main_cb();
+    if (mid.valid() && (mid.w != src.w || mid.h != src.h)) { defer_destroy(mid); mid = Img{}; }
+    if (!mid.valid()) create_img(mid, VK_FORMAT_R8G8B8A8_UNORM, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    const VkImageLayout was = src.layout;
+    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    src.used_serial = mid.used_serial = G->serial;
+    VkImageBlit bl{};
+    bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};
+    bl.dstOffsets[1] = {mid.w, mid.h, 1};
+    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    if (was != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cb, src, was);
+    barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.image = out; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkImageCopy cp{}; cp.srcSubresource = cp.dstSubresource = bl.srcSubresource; cp.extent = {uint32_t(mid.w), uint32_t(mid.h), 1};
+    vkCmdCopyImage(cb, mid.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+    b.oldLayout = b.newLayout; b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+#else
+void set_xr_scene(unsigned) {}
+#endif
+
 void core_swap() {
     Globals& gl = *G;
     { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
@@ -2375,29 +2417,10 @@ void core_swap() {
     if (hdr_display_changed()) g_hdr_dirty = true;
 #ifdef PSPRECOMP_OPENXR
     if (psp_xr::active()) {
-        if (VkImage out = psp_xr::acquire()) {
-            VkCommandBuffer cb = main_cb();
-            Img& src = gl.fb0_color; Img& mid = gl.xr_mid;   // the blit turns the picture the right way up; the copy keeps the sRGB values as they are
-            if (!mid.valid()) create_img(mid, VK_FORMAT_R8G8B8A8_UNORM, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
-            barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-            src.used_serial = mid.used_serial = gl.serial;
-            VkImageBlit bl{};
-            bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-            bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};
-            bl.dstOffsets[1] = {mid.w, mid.h, 1};
-            vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
-            barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-            b.image = out; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-            VkImageCopy cp{}; cp.srcSubresource = cp.dstSubresource = bl.srcSubresource; cp.extent = {uint32_t(mid.w), uint32_t(mid.h), 1};
-            vkCmdCopyImage(cb, mid.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
-            b.oldLayout = b.newLayout; b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
-            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-        }
+        Tex* st = gl.xr_scene ? get_tex(gl.xr_scene) : nullptr;
+        if (st && st->img.valid()) xr_copy(st->img, psp_xr::SCENE);
+        xr_copy(gl.fb0_color, psp_xr::PANEL);
+        gl.xr_scene = 0;
         submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
         f.end_serial = gl.serial - 1;
         f.fence_pending = true;

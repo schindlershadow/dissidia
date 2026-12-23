@@ -4767,7 +4767,8 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
-    if (g_saved.empty()) return;
+    const float env_menu = std::getenv("PSPRECOMP_MENU_RENDER_SCALE") ? rs_parse(std::getenv("PSPRECOMP_MENU_RENDER_SCALE")) : 0.f;   // the VR app's default: menus sharper than fights
+    if (g_saved.empty() && env_menu <= 0) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
         psp_plat::setenv_(var, v.c_str());
@@ -4798,7 +4799,7 @@ void psp_settings_load_early() {
         if (!env_auto || saved_game > 0 || saved_menu > 0) {
             const float fallback = envn > 0 ? envn : 2.f;
             const float game = saved_game > 0 ? saved_game : fallback;
-            const float menu = saved_menu > 0 ? saved_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
+            const float menu = saved_menu > 0 ? saved_menu : env_menu > 0 ? env_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
             g_rs_game = std::min(game, float(k_max_rs)); g_rs_menu = std::min(menu, float(k_max_rs));
             put("PSPRECOMP_RENDER_SCALE", rs_text(g_rs_menu));
         } else g_rs_split = false;

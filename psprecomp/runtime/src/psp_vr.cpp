@@ -52,6 +52,9 @@ const Eyes& eyes_now() { return g_eyes; }
 void show(const Eyes& e) { g_shown = e.valid ? e : g_eyes; }
 const Eyes& eyes_shown() { return g_shown; }
 void orbit(float degrees, float distance) { g_yaw += degrees * kRad; g_near = std::clamp(g_near * distance, 0.25, 2.0); }
+static std::atomic<bool> g_menu{false};
+void set_menu(bool open) { g_menu = open; }
+bool menu_open() { return g_menu; }
 bool scene_drawn() { return std::chrono::steady_clock::now() - g_scene_t < std::chrono::milliseconds(500); }
 void turn_stick(float* x, float* y) {
     if (mode() != Mode::Arena || !g_stage_ok || !scene_drawn()) return;
@@ -132,15 +135,8 @@ void headset_matrix(const Eye& e, double scale, const float proj[16], double out
     mul(p, v, out);
 }
 
-void overlay_rect(int eye, float out[4]) {
-    const Eyes& s = g_shown.valid ? g_shown : g_eyes;
-    const Eye& e = s.eye[eye];
-    double ipd = 0; for (int i = 0; i < 3; i++) ipd += (s.eye[1].pos[i] - s.eye[0].pos[i]) * (s.eye[1].pos[i] - s.eye[0].pos[i]);
-    const double d = config().panel_dist, off = (eye ? -0.5 : 0.5) * std::sqrt(ipd) / d;
-    const double h = config().panel_fill * std::tan(22.5 * kRad), w = h * 480.0 / 272.0;
-    const double l = std::tan(e.fov[0]), r = std::tan(e.fov[1]), u = std::tan(e.fov[2]), b = std::tan(e.fov[3]);
-    out[0] = static_cast<float>((2 * (off - w) - l - r) / (r - l)); out[2] = static_cast<float>((2 * (off + w) - l - r) / (r - l));
-    out[1] = static_cast<float>((-2 * h - u - b) / (u - b)); out[3] = static_cast<float>((2 * h - u - b) / (u - b));
+void panel_metres(float* w, float* h) {
+    *h = static_cast<float>(2 * config().panel_fill * config().panel_dist * std::tan(22.5 * kRad)); *w = *h * 480.f / 272.f;
 }
 
 void scene_matrix(const Config& c, int eye, const double head[16], const double* stage, const float proj[16], float out[16]) {
@@ -214,7 +210,7 @@ void set_camera(const float view43[12]) {
         double c[3], ext = 0, jump = 0;
         for (int i = 0; i < 3; i++) { c[i] = 0.5 * (g_lo[i] + g_hi[i]); ext += (g_hi[i] - g_lo[i]) * (g_hi[i] - g_lo[i]); jump += (c[i] - g_anchor[i]) * (c[i] - g_anchor[i]); }
         c[1] += 1.0;
-        const double want = std::clamp(8.0 + 1.1 * std::sqrt(ext), 10.0, 40.0);
+        const double want = std::clamp(4.0 + 0.5 * std::sqrt(ext), 6.0, 24.0);
         if (!g_anchor_ok || jump > 60.0 * 60.0) {   // a new fight: start behind the game's camera
             std::copy(c, c + 3, g_anchor); g_dist = want; g_yaw = g_cam_yaw; g_anchor_ok = true;
         }

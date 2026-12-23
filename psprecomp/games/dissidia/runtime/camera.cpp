@@ -928,7 +928,7 @@ void dissidia_camera_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
-    if ((psp_vr::mode() != psp_vr::Mode::Off || std::getenv("PSPRECOMP_XR")) && std::getenv("PSPRECOMP_VR_NOCULL") && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
+    if ((psp_vr::mode() != psp_vr::Mode::Off || std::getenv("PSPRECOMP_XR")) && std::atoi(std::getenv("PSPRECOMP_VR_NOCULL") ? std::getenv("PSPRECOMP_VR_NOCULL") : "0") && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
         psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }

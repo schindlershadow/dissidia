@@ -1,6 +1,7 @@
 // OpenXR headset output (issue #132). See psp_xr.h and docs/VR.md. The loader is opened at run time, like Vulkan's.
 #include "psp_xr.h"
 #include "psp_ge_draw.h"
+#include "psp_settings.h"
 #include "psp_vr.h"
 #include <SDL.h>
 #ifdef __ANDROID__
@@ -23,7 +24,7 @@
 #define XR_FUNCS(X) \
     X(xrDestroyInstance) X(xrGetInstanceProperties) X(xrGetSystem) X(xrGetSystemProperties) X(xrEnumerateViewConfigurationViews) \
     X(xrCreateSession) X(xrBeginSession) X(xrEndSession) X(xrPollEvent) X(xrCreateReferenceSpace) X(xrEnumerateSwapchainFormats) \
-    X(xrCreateSwapchain) X(xrEnumerateSwapchainImages) X(xrAcquireSwapchainImage) X(xrWaitSwapchainImage) X(xrReleaseSwapchainImage) \
+    X(xrCreateSwapchain) X(xrDestroySwapchain) X(xrEnumerateSwapchainImages) X(xrAcquireSwapchainImage) X(xrWaitSwapchainImage) X(xrReleaseSwapchainImage) \
     X(xrWaitFrame) X(xrBeginFrame) X(xrEndFrame) X(xrLocateViews) X(xrStringToPath) X(xrCreateActionSet) X(xrCreateAction) \
     X(xrSuggestInteractionProfileBindings) X(xrAttachSessionActionSets) X(xrSyncActions) X(xrGetActionStateBoolean) \
     X(xrGetActionStateFloat) X(xrGetActionStateVector2f) X(xrGetVulkanGraphicsRequirements2KHR) X(xrCreateVulkanInstanceKHR) \
@@ -31,6 +32,7 @@
 
 namespace psp_xr {
 namespace {
+using clk = std::chrono::steady_clock;
 PFN_xrGetInstanceProcAddr xrGetInstanceProcAddr = nullptr;
 PFN_xrCreateInstance xrCreateInstance = nullptr;
 PFN_xrEnumerateInstanceExtensionProperties xrEnumerateInstanceExtensionProperties = nullptr;
@@ -42,11 +44,13 @@ XrInstance g_inst = XR_NULL_HANDLE;
 XrSystemId g_sys = XR_NULL_SYSTEM_ID;
 XrSession g_ses = XR_NULL_HANDLE;
 XrSpace g_local = XR_NULL_HANDLE;
-XrSwapchain g_chain = XR_NULL_HANDLE;
-std::vector<XrSwapchainImageVulkan2KHR> g_imgs;
-int g_w = 0, g_h = 0;                       // one eye
-bool g_running = false, g_begun = false, g_have_image = false;
+struct Chain { XrSwapchain h = XR_NULL_HANDLE; std::vector<XrSwapchainImageVulkan2KHR> imgs; int w = 0, h_px = 0; bool filled = false; };
+Chain g_chain[2];                           // SCENE, PANEL
+bool g_running = false, g_begun = false;
 XrFrameState g_fs{XR_TYPE_FRAME_STATE};
+
+double g_ms_image = 0, g_ms_end = 0, g_ms_pad = 0;   // for the [XR] line: waiting for an image, handing the frame over, controllers
+struct Timed { double& t; clk::time_point a = clk::now(); ~Timed() { t += std::chrono::duration<double, std::milli>(clk::now() - a).count(); } };
 
 bool ok(XrResult r, const char* what) {
     if (XR_FAILED(r)) std::fprintf(stderr, "[XR] %s failed (%d)\n", what, int(r));
@@ -137,10 +141,13 @@ void read_controllers() {
             return;
         }
     }
-    static bool view_was = false;
-    const bool view = act_bool(A_RCLICK);
-    if (view && !view_was) switch_view();
-    view_was = view;
+    {   // held for half a second: a thumb steering hard clicks the stick by accident
+        static clk::time_point since; static bool down = false, done = false;
+        const bool view = act_bool(A_RCLICK);
+        if (view && !down) { since = clk::now(); done = false; }
+        down = view;
+        if (view && !done && clk::now() - since > std::chrono::milliseconds(500)) { done = true; switch_view(); }
+    }
     {   // PSPRECOMP_XR_TEST_SWITCH=<seconds>: switches the view on its own, for a simulated headset without controllers
         static const int every = std::getenv("PSPRECOMP_XR_TEST_SWITCH") ? std::atoi(std::getenv("PSPRECOMP_XR_TEST_SWITCH")) : 0;
         static auto t = std::chrono::steady_clock::now();
@@ -148,7 +155,7 @@ void read_controllers() {
     }
 
     XrVector2f l = act_stick(A_LSTICK), rs = act_stick(A_RSTICK);
-    const bool lg = act_pressed(A_LGRIP), rg = act_pressed(A_RGRIP), fight = psp_vr::scene_drawn();
+    const bool lg = act_pressed(A_LGRIP), rg = act_pressed(A_RGRIP), fight = psp_vr::scene_drawn() && !psp_vr::menu_open() && !psp_settings_menu_open();
     uint32_t b = 0;
     auto set = [&](SDL_GameControllerButton k, bool on) { if (on) b |= 1u << k; };
     if (lg || !fight) {   // menus, and in a fight with the left grip held: the left stick is the D-pad
@@ -206,7 +213,7 @@ template <class F> bool load(const char* name, F& f, XrInstance inst) {
 }  // namespace
 
 bool active() { return g_ses != XR_NULL_HANDLE; }
-void eye_size(int* w, int* h) { *w = g_w; *h = g_h; }
+void panel_size(int* w, int* h) { *w = 1440; *h = 816; }   // 3x: about what the panel covers on a Quest 3
 
 bool start(std::string* err) {
     auto fail = [&](const std::string& m) { *err = m; if (g_inst) { xrDestroyInstance(g_inst); g_inst = XR_NULL_HANDLE; } return false; };
@@ -238,6 +245,9 @@ bool start(std::string* err) {
         return false;
     };
     const bool perf = want(XR_EXT_PERFORMANCE_SETTINGS_EXTENSION_NAME);
+#ifdef __ANDROID__
+    want(XR_KHR_ANDROID_THREAD_SETTINGS_EXTENSION_NAME);
+#endif
     std::strcpy(ci.applicationInfo.applicationName, "Dissidia 012 VR");
     std::strcpy(ci.applicationInfo.engineName, "psprecomp");
     ci.applicationInfo.apiVersion = XR_API_VERSION_1_0;
@@ -253,16 +263,11 @@ bool start(std::string* err) {
     XrViewConfigurationView v[2] = {{XR_TYPE_VIEW_CONFIGURATION_VIEW}, {XR_TYPE_VIEW_CONFIGURATION_VIEW}};
     r = xrEnumerateViewConfigurationViews(g_inst, g_sys, XR_VIEW_CONFIGURATION_TYPE_PRIMARY_STEREO, 2, &n, v);
     if (XR_FAILED(r)) return fail("no stereo views (" + std::to_string(int(r)) + ")");
-    g_w = int(v[0].recommendedImageRectWidth); g_h = int(v[0].recommendedImageRectHeight);
-    if (const char* e = std::getenv("PSPRECOMP_XR_SIZE")) {   // WxH per eye instead of what the headset asks for
-        int w = 0, h = 0;
-        if (std::sscanf(e, "%dx%d", &w, &h) == 2 && w >= 64 && h >= 64) { g_w = std::min(w, int(v[0].maxImageRectWidth)); g_h = std::min(h, int(v[0].maxImageRectHeight)); }
-    }
     XrGraphicsRequirementsVulkan2KHR req{XR_TYPE_GRAPHICS_REQUIREMENTS_VULKAN2_KHR};
     if (XR_FAILED(xrGetVulkanGraphicsRequirements2KHR(g_inst, g_sys, &req))) return fail("xrGetVulkanGraphicsRequirements2KHR failed");
     XrInstanceProperties ip{XR_TYPE_INSTANCE_PROPERTIES}; xrGetInstanceProperties(g_inst, &ip);
     XrSystemProperties sp{XR_TYPE_SYSTEM_PROPERTIES}; xrGetSystemProperties(g_inst, g_sys, &sp);
-    std::fprintf(stderr, "[XR] runtime %s, headset %s, %dx%d per eye%s\n", ip.runtimeName, sp.systemName, g_w, g_h, perf ? ", performance levels" : "");
+    std::fprintf(stderr, "[XR] runtime %s, headset %s, wants %ux%u per eye%s\n", ip.runtimeName, sp.systemName, v[0].recommendedImageRectWidth, v[0].recommendedImageRectHeight, perf ? ", performance levels" : "");
     return true;
 }
 
@@ -294,64 +299,88 @@ bool create_session(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, uint32
     // The picture holds sRGB-encoded values, so the image is an sRGB one filled by a raw copy (vkgl_core.cpp).
     uint32_t n = 0; xrEnumerateSwapchainFormats(g_ses, 0, &n, nullptr);
     std::vector<int64_t> f(n); xrEnumerateSwapchainFormats(g_ses, n, &n, f.data());
-    XrSwapchainCreateInfo sc{XR_TYPE_SWAPCHAIN_CREATE_INFO};
-    sc.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
-    sc.format = VK_FORMAT_R8G8B8A8_SRGB; sc.sampleCount = 1; sc.width = uint32_t(g_w) * 2; sc.height = uint32_t(g_h); sc.faceCount = sc.arraySize = sc.mipCount = 1;
     const bool has_fmt = std::find(f.begin(), f.end(), int64_t(VK_FORMAT_R8G8B8A8_SRGB)) != f.end();
-    if (!has_fmt || !ok(xrCreateReferenceSpace(g_ses, &ri, &g_local), "xrCreateReferenceSpace") || !ok(xrCreateSwapchain(g_ses, &sc, &g_chain), "xrCreateSwapchain") || !make_actions()) {
+    if (!has_fmt || !ok(xrCreateReferenceSpace(g_ses, &ri, &g_local), "xrCreateReferenceSpace") || !make_actions()) {
         *err = has_fmt ? "could not set up the headset session" : "the headset has no RGBA8 sRGB images"; return false;
     }
-    xrEnumerateSwapchainImages(g_chain, 0, &n, nullptr);
-    g_imgs.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
-    xrEnumerateSwapchainImages(g_chain, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(g_imgs.data()));
     PFN_xrPerfSettingsSetPerformanceLevelEXT level = nullptr;
     if (load("xrPerfSettingsSetPerformanceLevelEXT", level, g_inst)) {
-        level(g_ses, XR_PERF_SETTINGS_DOMAIN_CPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
-        level(g_ses, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT);
+        const char* b = std::getenv("PSPRECOMP_XR_BOOST");
+        const XrPerfSettingsLevelEXT l = b && b[0] == '1' ? XR_PERF_SETTINGS_LEVEL_BOOST_EXT : XR_PERF_SETTINGS_LEVEL_SUSTAINED_HIGH_EXT;
+        ok(level(g_ses, XR_PERF_SETTINGS_DOMAIN_CPU_EXT, l), "CPU level");
+        ok(level(g_ses, XR_PERF_SETTINGS_DOMAIN_GPU_EXT, l), "GPU level");
     }
+#ifdef __ANDROID__
+    PFN_xrSetAndroidApplicationThreadKHR set_thread = nullptr;   // this is the render thread: a fast core and a high priority
+    if (load("xrSetAndroidApplicationThreadKHR", set_thread, g_inst)) ok(set_thread(g_ses, XR_ANDROID_THREAD_TYPE_RENDERER_MAIN_KHR, uint32_t(gettid())), "xrSetAndroidApplicationThreadKHR");
+#endif
     const char* v = std::getenv("PSPRECOMP_XR_VIEW");
     psp_vr::start_headset(v && v[0] == '2' ? psp_vr::Mode::Arena : psp_vr::Mode::GameCamera);
     return true;
 }
 
-VkImage acquire() {
+bool size_changes(Layer l, int w, int h) { return g_chain[l].h && (g_chain[l].w != w || g_chain[l].h_px != h); }
+
+VkImage acquire(Layer l, int w, int h) {
     if (!g_begun || !g_fs.shouldRender) return VK_NULL_HANDLE;
+    Chain& c = g_chain[l];
+    if (size_changes(l, w, h)) { xrDestroySwapchain(c.h); c = Chain{}; }
+    if (!c.h) {
+        XrSwapchainCreateInfo sc{XR_TYPE_SWAPCHAIN_CREATE_INFO};
+        sc.usageFlags = XR_SWAPCHAIN_USAGE_COLOR_ATTACHMENT_BIT | XR_SWAPCHAIN_USAGE_TRANSFER_DST_BIT | XR_SWAPCHAIN_USAGE_SAMPLED_BIT;
+        sc.format = VK_FORMAT_R8G8B8A8_SRGB; sc.sampleCount = 1; sc.width = uint32_t(w); sc.height = uint32_t(h); sc.faceCount = sc.arraySize = sc.mipCount = 1;
+        if (!ok(xrCreateSwapchain(g_ses, &sc, &c.h), "xrCreateSwapchain")) { c = Chain{}; return VK_NULL_HANDLE; }
+        c.w = w; c.h_px = h;
+        uint32_t n = 0; xrEnumerateSwapchainImages(c.h, 0, &n, nullptr);
+        c.imgs.assign(n, {XR_TYPE_SWAPCHAIN_IMAGE_VULKAN2_KHR});
+        xrEnumerateSwapchainImages(c.h, n, &n, reinterpret_cast<XrSwapchainImageBaseHeader*>(c.imgs.data()));
+        std::fprintf(stderr, "[XR] %s pictures %dx%d\n", l == SCENE ? "scene" : "panel", w, h);
+    }
+    Timed tm{g_ms_image};
     uint32_t i = 0;
     XrSwapchainImageAcquireInfo ai{XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO};
-    if (!ok(xrAcquireSwapchainImage(g_chain, &ai, &i), "xrAcquireSwapchainImage")) return VK_NULL_HANDLE;
+    if (!ok(xrAcquireSwapchainImage(c.h, &ai, &i), "xrAcquireSwapchainImage")) return VK_NULL_HANDLE;
     XrSwapchainImageWaitInfo wi{XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO}; wi.timeout = XR_INFINITE_DURATION;
-    if (!ok(xrWaitSwapchainImage(g_chain, &wi), "xrWaitSwapchainImage")) return VK_NULL_HANDLE;
-    g_have_image = true;
-    return g_imgs[i].image;
+    if (!ok(xrWaitSwapchainImage(c.h, &wi), "xrWaitSwapchainImage")) return VK_NULL_HANDLE;
+    c.filled = true;
+    return c.imgs[i].image;
 }
 
 void end_frame() {
     if (!g_begun) return;
     g_begun = false;
     const psp_vr::Eyes& s = psp_vr::eyes_shown();
+    Chain &sc = g_chain[SCENE], &pc = g_chain[PANEL];
     XrCompositionLayerProjectionView pv[2];
     for (int e = 0; e < 2; e++) {
         pv[e] = {XR_TYPE_COMPOSITION_LAYER_PROJECTION_VIEW};
         const psp_vr::Eye& y = s.eye[e];
         pv[e].pose = {{y.quat[0], y.quat[1], y.quat[2], y.quat[3]}, {y.pos[0], y.pos[1], y.pos[2]}};
         pv[e].fov = {y.fov[0], y.fov[1], y.fov[2], y.fov[3]};
-        pv[e].subImage.swapchain = g_chain;
-        pv[e].subImage.imageRect = {{e * g_w, 0}, {g_w, g_h}};
+        pv[e].subImage.swapchain = sc.h;
+        pv[e].subImage.imageRect = {{e * sc.w / 2, 0}, {sc.w / 2, sc.h_px}};
     }
     XrCompositionLayerProjection layer{XR_TYPE_COMPOSITION_LAYER_PROJECTION}; layer.space = g_local; layer.viewCount = 2; layer.views = pv;
-    const XrCompositionLayerBaseHeader* layers[1] = {reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer)};
-    const bool show = g_have_image && s.valid;
-    if (g_have_image) { XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO}; ok(xrReleaseSwapchainImage(g_chain, &ri), "xrReleaseSwapchainImage"); g_have_image = false; }
+    // The panel stands in the room, so it does not follow the head; over a fight it is see-through (premultiplied alpha).
+    XrCompositionLayerQuad quad{XR_TYPE_COMPOSITION_LAYER_QUAD}; quad.space = g_local; quad.eyeVisibility = XR_EYE_VISIBILITY_BOTH;
+    if (sc.filled) quad.layerFlags = XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT;
+    quad.subImage.swapchain = pc.h; quad.subImage.imageRect = {{0, 0}, {pc.w, pc.h_px}};
+    quad.pose.orientation.w = 1.f; quad.pose.position.z = -psp_vr::config().panel_dist;
+    psp_vr::panel_metres(&quad.size.width, &quad.size.height);
+    const XrCompositionLayerBaseHeader* layers[2]; uint32_t n = 0;
+    if (sc.filled && s.valid) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
+    if (pc.filled) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+    for (Chain& c : g_chain) if (c.filled) { XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO}; ok(xrReleaseSwapchainImage(c.h, &ri), "xrReleaseSwapchainImage"); c.filled = false; }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
-    ei.displayTime = g_fs.predictedDisplayTime; ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount = show ? 1 : 0; ei.layers = layers;
+    ei.displayTime = g_fs.predictedDisplayTime; ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount = n; ei.layers = layers;
+    Timed tm{g_ms_end};
     ok(xrEndFrame(g_ses, &ei), "xrEndFrame");
 }
 
 void next_frame() {
-    using clk = std::chrono::steady_clock;
     poll_events();
     if (!g_running) { SDL_Delay(20); return; }   // headset off or another app in front: do not spin
-    read_controllers();
+    { Timed tm{g_ms_pad}; read_controllers(); }
     static clk::time_point last = clk::now(), t0 = last; static int frames = 0; static double work = 0;   // one [XR] line every 5 s
     const auto before = clk::now();
     work += std::chrono::duration<double, std::milli>(before - last).count();
@@ -361,7 +390,8 @@ void next_frame() {
     last = clk::now();
     if (++frames && last - t0 > std::chrono::seconds(5)) {
         const double s = std::chrono::duration<double>(last - t0).count();
-        std::fprintf(stderr, "[XR] %.1f frames/s of %.0f, %.1f ms work per frame, view %d\n", frames / s, 1e9 / std::max<double>(1, double(g_fs.predictedDisplayPeriod)), work / frames, int(psp_vr::mode()));
+        std::fprintf(stderr, "[XR] %.1f frames/s of %.0f, %.1f ms work per frame (image %.1f, end %.1f, controllers %.1f), view %d\n", frames / s, 1e9 / std::max<double>(1, double(g_fs.predictedDisplayPeriod)), work / frames, g_ms_image / frames, g_ms_end / frames, g_ms_pad / frames, int(psp_vr::mode()));
+        g_ms_image = g_ms_end = g_ms_pad = 0;
         t0 = last; frames = 0; work = 0;
     }
     XrFrameBeginInfo bi{XR_TYPE_FRAME_BEGIN_INFO};

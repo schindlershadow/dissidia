@@ -316,13 +316,15 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_WORLD_SCALE` | default 1 | Arena view: size of the arena. |
 | `PSPRECOMP_VR_HEAD` | `yaw,pitch,x,y,z` | A fixed head pose (degrees, metres). |
 | `PSPRECOMP_VR_HEAD_SWAY` | degrees | The head turns left and right by this much, by wall clock. |
-| `PSPRECOMP_VR_NOCULL` | presence | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
+| `PSPRECOMP_VR_NOCULL` | `1` | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
 | `PSPRECOMP_XR` | `1` | Use a headset through OpenXR (`vk/psp_xr.cpp`; Vulkan renderer, builds with `PSPRECOMP_OPENXR_INCLUDE` only). No headset: a message, then the window. On by default in the VR app. |
 | `PSPRECOMP_XR_VIEW` | `1` / `2`, default 1 | The view a headset starts with. |
-| `PSPRECOMP_XR_SIZE` | `WxH` | Picture size per eye instead of the headset's recommended one. |
+| `PSPRECOMP_XR_BOOST` | `1` | Asks the headset for its highest performance level (made no difference on a Quest 3). |
+| `PSPRECOMP_VR_TWO_PASS` | presence | Draws each eye on its own instead of both in one instanced draw (`psp_ge_shader.cpp`). |
+| `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`); the VR app sets 3. |
 | `PSPRECOMP_XR_LOADER` | path | The OpenXR loader library to open. |
 | `PSPRECOMP_XR_TEST_SWITCH` | seconds | Test aid: switches the view on its own. |
-| `PSPRECOMP_VR_LOG` | presence | Every 120th picture: how each batch was placed (`psp_ge_draw.cpp`). |
+| `PSPRECOMP_VR_LOG` | presence | Every 120th picture: how each batch was placed, and each 2D draw of a fight (`psp_ge_draw.cpp`). |
 
 ## Where each flag is referenced
 

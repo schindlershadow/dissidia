@@ -75,6 +75,7 @@ void ge_texture_want_ids(bool on);   // psp_ge_texture.h (needs GL types)
 #include <cstring>
 #include <fstream>
 #include <map>
+#include "psp_vr.h"
 #include <string>
 #include <sstream>
 #include <string>
@@ -1485,6 +1486,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (overlay_id() != 1) in_battle = false;
         else if (g_battle_age > 0.f) in_battle = true;
         if (in_battle) ge_draw_note_scene_view();
+        psp_vr::set_menu(in_battle && (g_hud_pause_hold || !in_fight()));   // VR: the left stick is the D-pad there
         // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters
         // move again (its bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX
         // Burst (its prompts, gauge and dial are drawn over the HUD's rows and belong together).

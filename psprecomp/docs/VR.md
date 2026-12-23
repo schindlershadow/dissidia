@@ -27,8 +27,8 @@ It starts from the headset's app list, under Unknown Sources.
 
 | Controller | Does |
 |---|---|
-| **Click the right stick** | Switches the view: 1 game camera, 2 arena |
-| Left stick | Moves in a fight, D-pad in menus. In a fight with the left grip held: D-pad |
+| **Hold the right stick down** for half a second | Switches the view: 1 game camera, 2 arena |
+| Left stick | Moves in a fight, D-pad in menus, the pause menu and our settings. In a fight with the left grip held: D-pad |
 | Right stick | View 1: the game's camera. View 2: left / right turns around the fight in 30 degree steps, up / down goes nearer / further |
 | A, B, X, Y | Cross, Circle, Square, Triangle |
 | Left / right trigger | L / R |
@@ -37,13 +37,27 @@ It starts from the headset's app list, under Unknown Sources.
 
 Holding the Meta button recentres. Flags go in `Android/data/org.psprecomp.vr/files/game/env.txt`; the log is `last_run.log` there, with one `[XR]` line every 5 seconds (frames per second and time per frame).
 
+**Two layers.** The headset gets two pictures. *Scene*: the fight, both eyes side by side, at the In Game render scale. *Panel*: a flat 1440x816 picture that stands in the room 4 m ahead; menus and videos fill it, and in a fight it is see-through and holds the game's HUD, the pause menu and our own menus and messages. For the rest of the runtime the panel is "the window", so overlays need no VR code. The game's 2D is told apart per draw (`vr_kind`) and drawn into its own picture with coverage in alpha (`vr_hud_issue`, `psp_ge_draw.cpp`).
+
 **How it works.** `runtime/src/vk/psp_xr.cpp` makes the Vulkan device through OpenXR, waits in `xrWaitFrame` where the window would wait for vertical sync, and gives `psp_vr` each eye's pose and field of view. Every render target remembers the pose it was drawn with, and the picture is submitted with that one, so the headset can correct a late frame. Touch controllers act as a virtual SDL gamepad. Both views keep the horizon level: the game camera gives place and heading, the head gives the rest. In view 2 the left stick is turned to match where the viewer stands.
 
 **Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>`; empty (default) leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
 
-**Checked** on Linux with Monado's simulated, moving headset: boot, menus, settings, fights in both views, switching in a fight. **Not checked:** anything on a Quest or other Android device, the controllers, speed, comfort.
+**Measured on a Quest 3** (72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
 
-**Known limits.** The render scale is 3 to be safe on speed, and the 480x272 shape is stretched over a nearly square eye picture, so it is soft vertically (try 4 in the settings). Our own menus and messages follow the head instead of staying in place. The faults listed at the end apply too.
+| Build | Frames/s | GPU ms |
+|---|---|---|
+| First version, each eye drawn on its own | 41-46 | 21.7 |
+| Both eyes in one instanced draw | 51-53 | 17.8 |
+| ... and two layers instead of one 3360x1760 picture | 60-68 | 13.8-15.2 |
+| the same at render scale 1.5 | 65-67 | 14.0 |
+| the same at render scale 3 | 50-55 | 17.5 |
+
+Below 2x nothing is gained: the render thread then needs 13.4 ms by itself, about 10.5 ms of it for turning the game's display list into draws. That is the next thing to make faster. The highest performance level (`PSPRECOMP_XR_BOOST`), the game's stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: 2x in fights, 3x in menus.
+
+**Checked** in Monado's simulated headset: boot, menus, settings, fights in both views. On the Quest: start, title screen, both views in a CPU fight.
+
+**Known limits.** The 480x272 shape is stretched over a nearly square eye picture, so a fight is soft vertically. The lock-on ring and lens flares are 2D and lie on the panel, not at the fighter or the light. The panel is always in front, also when a fighter comes nearer than 4 m.
 
 ## The two views
 
