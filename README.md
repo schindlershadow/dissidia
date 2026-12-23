@@ -65,6 +65,7 @@ Full video: [![Dissidia 012 2v2 Tag Team](https://youtu.be/7bOgYl0NlL4?t=50)
   Android ([controllers](psprecomp/games/dissidia/docs/controllers.md), [Steam Deck](psprecomp/games/dissidia/docs/steamdeck.md))
 - Cloud save sync between devices through a folder, WebDAV or Google Drive ([cloud sync](psprecomp/games/dissidia/docs/cloud-sync.md))
 - Saves from any region (US, EU or JP) work with any disc ([savedata](psprecomp/games/dissidia/docs/savedata.md))
+- 5.1 surround sound: battle sounds come from where they happen ([audio](psprecomp/games/dissidia/docs/audio.md))
 - Japanese voices, in the movies too, from an undub disc ([audio](psprecomp/games/dissidia/docs/audio.md))
 - [RetroAchievements](psprecomp/games/dissidia/docs/retroachievements.md) in casual mode, with your own account
 - Discord Rich Presence ([discord](psprecomp/games/dissidia/docs/discord.md))

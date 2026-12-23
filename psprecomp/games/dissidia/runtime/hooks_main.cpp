@@ -28,6 +28,7 @@ float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+void dissidia_sound3d_install();   // sound3d.cpp
 void dissidia_register_reflectivity();   // refl_materials.cpp
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -371,6 +372,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
     dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
     dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)
+    dissidia_sound3d_install();    // directions for 5.1 speakers (sound3d.cpp)
     psp_dispatch_register(0x089E0A88u, dissidia_menu_flag_cb<4>);
     psp_dispatch_register(0x089E0AA4u, dissidia_menu_flag_cb<2>);
     dissidia_index_install();    // package-index buffer relocation (hooks_index.cpp); before the first build

@@ -1,9 +1,26 @@
-# Audio: BGM and voices
+# Audio: reverb, 5.1, BGM and voices
 
-Adding music tracks and working with character voice banks.
+Sound output, adding music tracks and working with character voice banks.
 
+- [Reverb and 5.1 speakers](#reverb-and-51-speakers)
 - [Extra BGM tracks](#extra-bgm-tracks)
 - [Dissidia 012 voice banks](#dissidia-012-voice-banks)
+
+## Reverb and 5.1 speakers
+
+Settings > System: **Speakers** (`speakers=auto|2|6`, default auto) and **Reverb** (`reverb=1|0`, default on). Both change only what the
+host plays (`host_mix` in `runtime/src/hle/psp_hle_sas.cpp`); the buffer the game gets back is the same, so rollback and replays are not affected.
+
+- **Reverb** (`runtime/src/hle/psp_reverb.h`): the console's reverb, written from the public [PlayStation sound documentation](https://psx-spx.consoledev.net/soundprocessingunitspu/).
+  A battle asks for type 4 (hall), then 5 (space).
+- **Auto** opens six channels when the system's default output has six or more (`SDL_GetDefaultAudioInfo`), else two.
+- **5.1**: music and sounds without a position stay in front left / right, sounds with a position go to the speakers around their direction
+  (`psp_surround.h`), the bass channel gets the mix below 80 Hz, the rear pair also carries the reverb.
+- **Directions** (`runtime/sound3d.cpp`): `FUN_088A3554(sound)` updates one sound per tick and reduces its place to left / right.
+  Sound: position +0, flags +0x34 (0x20 = panned), source object +0x50 (vtable `0x089CAC90` = a mixer voice, its number at +8).
+  Listener, at `*(0x089D6C88)`: position +0x14, velocity +0x20, right +0x2C, back +0x38, up +0x44 (the camera's axes).
+- **Test:** `PSPRECOMP_AUDIO_DUMP=file` records what is played (six channels wide in 5.1, order FL FR FC LFE BL BR) with `mute_unfocused=0`;
+  `PSPRECOMP_SOUND3D_LOG=1` logs each sound's direction.
 
 ## Extra BGM tracks
 

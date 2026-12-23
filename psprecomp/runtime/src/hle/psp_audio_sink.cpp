@@ -22,8 +22,11 @@ constexpr int SINK_RATE = 44100;
 // Drop (rather than grow) beyond ~0.5 s of backlog per source.
 constexpr size_t MAX_BACKLOG_FRAMES = SINK_RATE / 2;
 
+std::atomic<int> g_channels{2};       // of the open device; changes under g_mtx
+std::atomic<int> g_speakers{0};       // the setting
+
 struct Source {
-    std::vector<int16_t> fifo;  // interleaved stereo
+    std::vector<int16_t> fifo;  // interleaved, g_channels wide
     size_t head = 0;            // read offset in int16 units
     // A source only starts draining once `prime` frames are queued (and keeps
     // draining until it runs dry), so a producer that is a little bursty
@@ -39,7 +42,7 @@ struct Source {
     uint64_t wait_us = 0, waits = 0, wait_timeouts = 0;
     int64_t push_gap_max_us = 0;
     size_t fill_min = SIZE_MAX, fill_max = 0;
-    size_t frames_queued() const { return (fifo.size() - head) / 2; }
+    size_t frames_queued() const { return (fifo.size() - head) / size_t(g_channels); }
 };
 
 std::atomic<bool> g_mute_unfocused{true};    // settings "mute_unfocused" (default on): silence while the game window has no focus
@@ -88,7 +91,8 @@ void print_stats_locked() {
 
 void mix(int16_t* out, int frames) {
     static std::vector<int32_t> acc;
-    acc.assign(static_cast<size_t>(frames) * 2, 0);
+    const size_t w = size_t(g_channels);
+    acc.assign(static_cast<size_t>(frames) * w, 0);
     const auto now = Clock::now();
     {
         std::lock_guard<std::mutex> lk(g_mtx);
@@ -103,8 +107,8 @@ void mix(int16_t* out, int frames) {
             }
             size_t n = std::min(avail, static_cast<size_t>(frames));
             if (g_stats) { s.fill_min = std::min(s.fill_min, avail); s.fill_max = std::max(s.fill_max, avail); }
-            for (size_t i = 0; i < n * 2; i++) acc[i] += s.fifo[s.head + i];
-            s.head += n * 2;
+            for (size_t i = 0; i < n * w; i++) acc[i] += s.fifo[s.head + i];
+            s.head += n * w;
             if (n < static_cast<size_t>(frames)) {
                 // Ran dry. It is an underrun only if the producer is still
                 // live (pushed within the last 100 ms), not a sound that ended.
@@ -129,9 +133,9 @@ void mix(int16_t* out, int frames) {
         out[i] = static_cast<int16_t>(v);
     }
     const int mv = g_master_vol.load(std::memory_order_relaxed);
-    if (mv < 100) psp_audio_apply_gain(out, static_cast<size_t>(frames) * 2, mv);
+    if (mv < 100) psp_audio_apply_gain(out, acc.size(), mv);
     if (g_mute_unfocused.load(std::memory_order_relaxed) && !g_window_focused.load(std::memory_order_relaxed))
-        std::fill(out, out + static_cast<size_t>(frames) * 2, int16_t(0));   // (the queues above were still consumed: playback stays in step)
+        std::fill(out, out + acc.size(), int16_t(0));   // (the queues above were still consumed: playback stays in step)
     if (clipped) g_clip_frames++;
 }
 
@@ -151,14 +155,15 @@ int psp_audio_master_volume() { return g_master_vol.load(); }
 namespace {
 
 void SDLCALL audio_cb(void*, Uint8* stream, int len) {
-    int frames = len / 4;
+    const int w = g_channels;
+    int frames = len / (2 * w);
     int16_t* out = reinterpret_cast<int16_t*>(stream);
     const auto t0 = Clock::now();
     mix(out, frames);
     if (g_dump) {
-        std::fwrite(out, 4, static_cast<size_t>(frames), g_dump);
+        std::fwrite(out, size_t(2 * w), static_cast<size_t>(frames), g_dump);
         g_dump_frames += static_cast<uint64_t>(frames);
-        for (int i = 0; i < frames * 2; i++) if (out[i]) { g_dump_nonzero++; }
+        for (int i = 0; i < frames * w; i++) if (out[i]) { g_dump_nonzero++; }
     }
     g_cb_count++;
     if (g_cb_last.time_since_epoch().count()) {
@@ -181,12 +186,24 @@ bool open_device() {
     SDL_AudioSpec want{}, have{};
     want.freq = SINK_RATE;
     want.format = AUDIO_S16SYS;
-    want.channels = 2;
+    int ch = g_speakers;
+    if (ch == 0) {
+        char* name = nullptr;
+        SDL_AudioSpec dev{};
+        ch = SDL_GetDefaultAudioInfo(&name, &dev, 0) == 0 && dev.channels >= 6 ? 6 : 2;
+        SDL_free(name);
+    }
+    {
+        std::lock_guard<std::mutex> lk(g_mtx);
+        for (Source& s : g_src) { s.fifo.clear(); s.head = 0; s.primed = false; }
+        g_channels = ch;
+    }
+    want.channels = Uint8(ch);
     want.samples = static_cast<Uint16>(g_dev_samples);
     want.callback = audio_cb;
     g_dev = SDL_OpenAudioDevice(nullptr, 0, &want, &have, 0);
     if (!g_dev) return false;
-    if (have.freq != SINK_RATE || have.format != AUDIO_S16SYS || have.channels != 2) {
+    if (have.freq != SINK_RATE || have.format != AUDIO_S16SYS || have.channels != ch) {
         // Never expect this (allowed_changes = 0 makes SDL convert), but be safe.
         SDL_CloseAudioDevice(g_dev);
         g_dev = 0;
@@ -207,6 +224,7 @@ void init_sink() {
         if (!g_dump) std::fprintf(stderr, "[AUDIO] cannot open PSPRECOMP_AUDIO_DUMP=%s\n", dump);
     }
     bool ok = SDL_InitSubSystem(SDL_INIT_AUDIO) == 0 && open_device();
+    if (!ok && g_channels == 6) { g_speakers = 2; ok = open_device(); }
     if (!ok) {
         std::fprintf(stderr, "[AUDIO] SDL audio unavailable (%s); retrying with the dummy driver\n", SDL_GetError());
         SDL_QuitSubSystem(SDL_INIT_AUDIO);
@@ -219,12 +237,24 @@ void init_sink() {
         return;
     }
     g_stat_last = Clock::now();
-    std::fprintf(stderr, "[AUDIO] sink open: driver=%s%s dev_samples=%d lat_ms=%d%s\n",
-                 SDL_GetCurrentAudioDriver(), g_dump ? " (dumping)" : "", g_dev_samples,
+    std::fprintf(stderr, "[AUDIO] sink open: driver=%s%s channels=%d dev_samples=%d lat_ms=%d%s\n",
+                 SDL_GetCurrentAudioDriver(), g_dump ? " (dumping)" : "", g_channels.load(), g_dev_samples,
                  g_lat_ms, g_stats ? " stats=on" : "");
 }
 
 }  // namespace
+
+int psp_audio_channels() { return g_channels; }
+int psp_audio_speakers() { return g_speakers; }
+void psp_audio_set_speakers(int mode) {
+    mode = mode == 2 || mode == 6 ? mode : 0;
+    if (g_speakers.exchange(mode) == mode || !g_dev) return;   // (not open yet: the first sound opens it with this)
+    SDL_CloseAudioDevice(g_dev);
+    g_dev = 0;
+    if (!open_device() && mode == 6) { g_speakers = 2; open_device(); }
+    if (!g_dev) std::fprintf(stderr, "[AUDIO] could not reopen the device: %s\n", SDL_GetError());
+    std::fprintf(stderr, "[AUDIO] speakers %d: %d channels\n", mode, g_channels.load());
+}
 
 void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, int volL, int volR) {
     if (!pcm || frames <= 0 || source < 0 || source >= PSP_AUDIO_SRC_COUNT) return;
@@ -245,7 +275,8 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
     s.pushed_frames += static_cast<uint64_t>(frames);
     if (s.frames_queued() + static_cast<size_t>(frames) > MAX_BACKLOG_FRAMES) { s.overruns++; return; }
     size_t base = s.fifo.size();
-    s.fifo.resize(base + static_cast<size_t>(frames) * 2);
+    const int w = g_channels;
+    s.fifo.resize(base + static_cast<size_t>(frames) * size_t(w));
     static const bool chk = ENV_HOT("PSPRECOMP_AUDIOCHK") != nullptr;   // debug: one line per second per source: pushes, peak after volume, last volume (headless has no device)
     struct Chk { uint64_t pushes = 0; int peak = 0, vl = 0, vr = 0; };
     static Chk ck[PSP_AUDIO_SRC_COUNT]; static Clock::time_point ck_t{};
@@ -260,9 +291,12 @@ void psp_audio_push(int source, const int16_t* pcm, int frames, int channels, in
     for (int i = 0; i < frames; i++) {
         int l, r;
         if (channels == 1) { l = r = pcm[i]; }
-        else { l = pcm[i * 2]; r = pcm[i * 2 + 1]; }
-        s.fifo[base + i * 2]     = static_cast<int16_t>((l * volL) >> 15);
-        s.fifo[base + i * 2 + 1] = static_cast<int16_t>((r * volR) >> 15);
+        else { l = pcm[i * channels]; r = pcm[i * channels + 1]; }
+        int16_t* o = &s.fifo[base + size_t(i) * size_t(w)];
+        o[0] = static_cast<int16_t>((l * volL) >> 15);
+        o[1] = static_cast<int16_t>((r * volR) >> 15);
+        for (int c = 2; c < w; c++)   // (a stereo grain on 5.1 speakers: the front pair)
+            o[c] = channels == w ? static_cast<int16_t>((pcm[i * channels + c] * (c == 4 ? volL : c == 5 ? volR : (volL + volR) / 2)) >> 15) : int16_t(0);
     }
 }
 

@@ -459,7 +459,7 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
     Results (rd0 / rw0 / rw1, forced FFA): (1) the sound pool's free list (`0999D954`, `0999DF68`, `09B4CF9C`, class FS/T: the live sound task frees
     nodes, never undone) and the fighter's sound handle `+0xCF4` (DC/T); (2) the camera matrices `08C10EB0..`, `08C11500..`, `0BD17Bxx` (P/R, from the
     second replayed pass on: the replayed pass's camera update ran with our hooks' real-time state), read mostly by `FUN_08940ccc` (callers
-    0x088A60B8..0x088A61E0, the 3D sound next to the sound task), `FUN_0885e860` via `FUN_08866ba8`, `FUN_0886aed0` <- `FUN_088317cc` <- `FUN_088419ec`,
+    0x088A60B8..0x088A61E0, drawing set-up), `FUN_0885e860` via `FUN_08866ba8`, `FUN_0886aed0` <- `FUN_088317cc` <- `FUN_088419ec`,
     `FUN_08821dcc`; (3) the pad slots (an artefact: the first pass's copy is taken before the pump writes the frame's pad, a replay writes it before).
     Every kind also differs between in-sync lock-step copies, so none is shown to split by itself.
   - **Camera hooks ruled out causally:** `nc0`, 4 forced FFA runs with `PSPRECOMP_CAM_FREE=0` + `PSPRECOMP_ROLLBACK_CAM_SMOOTH_MS=0`: 4 of 4 split

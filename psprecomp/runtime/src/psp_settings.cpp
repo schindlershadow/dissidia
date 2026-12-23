@@ -260,7 +260,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -1286,6 +1286,22 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = std::to_string(v) + "%";
             m.can_dec = v > 0; m.can_inc = v < 100;
             m.help = "Master volume\nThe loudness of all game audio. 100% is the original.";
+            break;
+        }
+        case ROW_SPEAKERS: {
+            const int s = psp_audio_speakers();
+            m.label = "Speakers";
+            m.value = s == 6 ? "5.1 Surround" : s == 2 ? "Stereo" : psp_audio_channels() == 6 ? "Auto (5.1)" : "Auto (Stereo)";
+            m.can_dec = s != 0; m.can_inc = s != 6;
+            m.help = "Speakers\nAuto: 5.1 surround when the system's sound output is set to 5.1 or more, else stereo. In 5.1 the music plays in front and battle sounds come from where they happen, behind you too. Choose 5.1 only with such speakers: on others it can lose sounds. Applies at once. Saved.";
+            break;
+        }
+        case ROW_REVERB: {
+            const bool on = psp_audio_reverb();
+            m.label = "Reverb";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Reverb\nThe echo of a large hall on sounds in a battle, as on the PSP. Saved.";
             break;
         }
         case ROW_MUTE_BG: {
@@ -2404,7 +2420,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -3173,6 +3189,15 @@ void change(int d) {   // left / right on the selected row
     case ROW_TALL:
         if ((d > 0) != psp_touch_tall_enabled()) { psp_touch_set_tall_enabled(d > 0); save("tall_screen", d > 0 ? "1" : "0"); }
         break;
+    case ROW_SPEAKERS: {
+        static const int modes[3] = {0, 2, 6};
+        const int i = psp_audio_speakers() == 6 ? 2 : psp_audio_speakers() == 2 ? 1 : 0, n = std::clamp(i + (d > 0 ? 1 : -1), 0, 2);
+        if (n != i) { psp_audio_set_speakers(modes[n]); save("speakers", n == 0 ? "auto" : std::to_string(modes[n])); }
+        break;
+    }
+    case ROW_REVERB:
+        if ((d > 0) != psp_audio_reverb()) { psp_audio_set_reverb(d > 0); save("reverb", d > 0 ? "1" : "0"); }
+        break;
     case ROW_MUTE_BG:
         if ((d > 0) != psp_audio_mute_unfocused()) { psp_audio_set_mute_unfocused(d > 0); save("mute_unfocused", d > 0 ? "1" : "0"); }
         break;
@@ -3517,7 +3542,7 @@ void build_rows() {
     }
     default:   // PAGE_SYSTEM
         add(ROW_SEC_GAME);
-        add(ROW_VOLUME); add(ROW_MUTE_BG);
+        add(ROW_VOLUME); add(ROW_SPEAKERS); add(ROW_REVERB); add(ROW_MUTE_BG);
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); if (!g_credits.empty()) add(ROW_CREDITS_PAGE); add(ROW_RESET_DEFAULTS);
         add(ROW_SEC_ACH); add(ROW_ACH_ON);
@@ -3721,6 +3746,8 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     write_file("*", "defaults");
     if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
     psp_vsync_set_auto();
+    psp_audio_set_speakers(0);
+    psp_audio_set_reverb(true);
     psp_ach::set_enabled(true);
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
@@ -4523,6 +4550,8 @@ void confirm_row() {
     case ROW_RING: change((g_ring_next >= 0 ? g_ring_next : ge_draw_ring_mode()) ? -1 : 1); return;
     case ROW_SOFT: change(ge_soft_focus() ? -1 : 1); return;
     case ROW_BLOOM: change(ge_draw_bloom() ? -1 : 1); return;
+    case ROW_SPEAKERS: if (psp_audio_speakers() != 6) change(1); else { psp_audio_set_speakers(0); save("speakers", "auto"); } return;
+    case ROW_REVERB: change(psp_audio_reverb() ? -1 : 1); return;
     case ROW_MUTE_BG: change(psp_audio_mute_unfocused() ? -1 : 1); return;
     case ROW_TALL: change(psp_touch_tall_enabled() ? -1 : 1); return;
     case ROW_WIDE_HUD: change(wide_hud_pos() >= 2 ? -2 : 1); return;
@@ -4838,6 +4867,8 @@ void psp_settings_load_early() {
             else put(("PSPRECOMP_" + kv.first.substr(4)).c_str(), kv.second);
         }
     if (auto vit = g_saved.find("volume"); vit != g_saved.end()) { psp_audio_set_master_volume(std::atoi(vit->second.c_str())); applied += " volume=" + std::to_string(psp_audio_master_volume()); }
+    if (auto sit = g_saved.find("speakers"); sit != g_saved.end()) psp_audio_set_speakers(std::atoi(sit->second.c_str()));
+    if (auto rit = g_saved.find("reverb"); rit != g_saved.end()) psp_audio_set_reverb(rit->second != "0");
     if (auto mit = g_saved.find("mute_unfocused"); mit != g_saved.end()) psp_audio_set_mute_unfocused(mit->second != "0");
     auto it = g_saved.find("display");
     if (it != g_saved.end() && it->second == "fullscreen") put("PSPRECOMP_FULLSCREEN", "1");
