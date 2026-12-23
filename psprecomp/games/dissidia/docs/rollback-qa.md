@@ -902,7 +902,7 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   when the host's model lies at another address, the motion is set from the repaired motion player (actor +0x164, time +0x1A8), without the rest of a blend. Seed 7: 3 of 3 PASS with one repair;
   opt-out `PSPRECOMP_ROLLBACK_RS_MOTION_OLD=1` (logs `RSINV`) 3 of 3 FAIL. Then 24 of 24 other seeds held after one repair
   (before: about 1 in 10 split again). One of them failed `rb_resim_stepped` only: the check judged a held fight by the hash, which holds the flag words now; it goes by the battle clock in 1v1 too.
-  Probably also the cause of the older open entry "one value parts some time after a repair that held" (`assist_gauge` or `emitters` first, 22 Dec): not proven, but not seen again in the 24 runs.
+  Probably also the cause of the older open entry "one value parts some time after a repair that held" (`assist_gauge` or `emitters` first, 22 Dec): not proven. **Still open:** in 20 runs of `fault_corrupt_300` on fb5910f7 (23 Dec) all passed, but r18 (seed 19) parted 10 frames after three repairs in a row (370, 430, 490: `fighter0.pos.y` / `body.y` and the camera controls first; fighter 0 stood still in height here and rose on the host), then held. 3 reruns of seed 19 were clean, so it depends on timing.
   Diagnostics: `PSPRECOMP_ROLLBACK_RS_PATH=<first>-<last>` with `RS_DUMP` (both copies' memory in the replayed frames), `PSPRECOMP_ROLLBACK_RS_WATCH=<hex offset>` (who writes that word of the
   second fighter from the repair on).
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
