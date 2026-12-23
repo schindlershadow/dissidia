@@ -45,8 +45,10 @@ function parseGMO(u8, slot = 0) {
   const animM = models.find(m => m.children.some(c => c.type === 0x0B));
   const meshMs = models.filter(m => m.children.some(c => c.type === 0x05));   // model slots (Cecil: Dark Knight / Paladin)
   const meshM = meshMs[slot] || meshMs[0] || models[models.length - 1];
+  /** the game's own named records (chunk 0xf1: a name, then 32-bit values at the end) -> { NAME: offset of the first value } ; the last of a name wins except in `each` */
+  const marks = (cs, each) => { const r = {}; for (const c of cs) if ((c.type & 0x7fff) === 0xf1 && c.plen >= 8) { let s = '', i = c.p; for (; i < c.p + c.plen && u8[i]; i++) s += String.fromCharCode(u8[i]); const at = c.p + ((i - c.p + 4) & ~3); r[s] = at; if (each) each(s, at, c.p + c.plen); } return r; };
   const bonesOf = (m) => m.children.filter(c => c.type === 4).map(b => {
-    const bone = { name: b.name, parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], drawPart: -1, blend: [], offsets: [] };
+    const bone = { name: b.name, after: 'AFTERDRAW' in marks(b.children), parent: -1, t: [0, 0, 0], r: [0, 0, 0, 1], s: [1, 1, 1], drawPart: -1, blend: [], offsets: [] };
     for (const c of b.children) {
       const p = c.p;
       if (c.type === 0x8041) bone.parent = refIndex(u32(p));
@@ -67,10 +69,16 @@ function parseGMO(u8, slot = 0) {
     if (sel === 0x180) { posOff = [f32(c.p + 4), f32(c.p + 8), f32(c.p + 12)]; posScl = [f32(c.p + 16), f32(c.p + 20), f32(c.p + 24)]; }
     else if (sel === 3) { uvOff = [f32(c.p + 4), f32(c.p + 8)]; uvScl = [f32(c.p + 12), f32(c.p + 16)]; }
   }
+  const env = { fog: null, clear: null, scroll: [] };   // a map's own look: fog { rgb, near, far }, the colour behind everything, texture scroll speeds [u, v] per 1/60 s by number (a mesh names its number)
+  marks(meshM.children, (k, p, end) => {
+    if (k === 'UVSCROLL' && end - p >= 12) env.scroll[u32(p)] = [f32(p + 4), f32(p + 8)];
+    else if (k === 'FOG' && end - p >= 12) env.fog = { rgb: [u8[p], u8[p + 1], u8[p + 2]], near: f32(p + 4), far: f32(p + 8) };
+    else if (k === 'CLEARCOLOR' && end - p >= 4) env.clear = [u8[p], u8[p + 1], u8[p + 2]];
+  });
   const parts = meshM.children.filter(c => c.type === 5).map(p => {
     const arrays = p.children.filter(c => c.type === 7).map(a => ({ word: u32(a.p), count: u32(a.p + 4), data: a.p + 16, name: a.name }));
     const meshes = p.children.filter(c => c.type === 6).map(m => {
-      const mesh = { material: -1, subset: [], draws: [] };
+      const mk = marks(m.children), mesh = { material: -1, scroll: mk.UVSCROLL ? u32(mk.UVSCROLL) : -1, alphaRef: mk.ALPHAREF ? u32(mk.ALPHAREF) & 255 : -1, subset: [], draws: [] };
       for (const c of m.children) {
         if (c.type === 0x8061) mesh.material = refIndex(u32(c.p));
         else if (c.type === 0x8062) { const n = u32(c.p); for (let i = 0; i < n; i++) mesh.subset.push(u32(c.p + 4 + i * 4)); }
@@ -114,7 +122,7 @@ function parseGMO(u8, slot = 0) {
     }
     return mo;
   }) : [];
-  return { slots: meshMs.length, u8, dv, bones, animBones, parts, textures, materials, motions, posOff, posScl, uvOff, uvScl };
+  return { slots: meshMs.length, u8, dv, bones, animBones, parts, textures, materials, motions, posOff, posScl, uvOff, uvScl, env };
 }
 
 function evalCurve(c, f) {

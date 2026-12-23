@@ -40,6 +40,52 @@ Table offsets in the header:
 
 `f_` models: motions `_010A` / `_011A` / `_000A` = break, `_020A` = appear. They borrow the map GMO's textures.
 
+### Which table a fight uses
+
+A stage has up to two tables with the same points and conditions but other start flags (and some other types): a **normal fight loads `<stage>01_fobj.fobx`, an Omega fight `<stage>00_fobj.fobx`**.
+Stages without a `01` file (1, 8, 10, 15, 18-21) use `00` for both, `two05` uses `two00`'s, and stage 5 (`fiv00`) starts from its `01` table in both.
+The archive's other tables (`02`.., `ev`) are the story maps'.
+
+The start state is the table's raw "starts removed" flag, less the points whose condition hangs on something that is not there. The rest of a condition only counts once something changes.
+Read from the running game (one u32 per point, all 34 entries of the stage list): **normal fights match on every point of every stage**, except stage 17 below.
+Omega fights match too, apart from what their gimmick does in the first second: stage 1 (`floor_01` goes, `danger_01` / `dangerbox_01` come), stage 5 (`offpartsD1_02`, `offpartsE2_03` come), stage 16 (`sky00_01` goes).
+
+Stage 17's `A_sky_01`, `B_doom_01` and `C_add_01` are flagged gone in both kinds of fight, and the game draws them all the time. Why was not found; the viewer keeps them by name.
+
+## How a stage is drawn
+
+From the GE state of every draw on every stage (Dec 2026).
+
+* Order = the GMO's bone order, depth test "greater or equal", so of two surfaces at one height the later one wins. A bone with `AFTERDRAW` is drawn in a later pass.
+* The sky and the far ground **stand still in the world and share their depth with the stage** (they do not follow the camera). Edge of Madness' distant swords are sunk into that ground.
+* Colour = texture x vertex colour x ambient x 2, no lights, multiplied in screen (gamma) space. Ambient is 0x80, so the factor is 1; some attacks lower it.
+* Alpha test: > 4, or the mesh's `ALPHAREF`.
+
+Material chunk `0x8081` {state, on}:
+
+| State | Meaning | In the material's name |
+|---|---|---|
+| 1 | fog | `_F` |
+| 3 | back faces culled; off = two-sided | `_D` |
+| 5 | depth write; off comes with blend `0x8094` {0, 6, 1} = light added on top | `_A0` |
+
+Everything else uses normal alpha blending with depth write on.
+
+Named records (chunk `0xF1`):
+
+| Record | On | Content |
+|---|---|---|
+| `FOG` | model | rgba bytes, near, far. The game puts exactly these into the fog registers |
+| `CLEARCOLOR` | model | the colour behind everything |
+| `UVSCROLL` | model | number, du, dv per 1/60 s |
+| `UVSCROLL` | mesh | the number of the speed it uses. `FUN_089B538C` sets a speed, Omega gimmicks change them |
+| `UVPATTERNR` | model | flip-book texture, only `two00` (the viewer does not play it) |
+| `BLUR` | model | the full-screen glow: the picture is copied, blurred and added on top, fighters included (the viewer does not do it, so the real picture is brighter) |
+| `DISABLE_SEMITRAN(S)` | bone | this part does not fade when it is between the camera and the fighters |
+| `PRIORITY`, `KIND`, `SYSTEMn`, `GLOW` | | no reader found |
+
+Our own native port does not draw fog, so its pictures show far scenery clearer than a PSP would.
+
 ## State at run time
 
 Manager `0x08B632A0` (created flag `0x08B63290`): +0x34 valid, +0x38 number of points, +0x3C pointer to one u32 per point (0 = gone), +0x110 actor list.
@@ -57,10 +103,10 @@ Because of the propagation a broken pillar takes the rails and ledges that hang 
 
 ### Crystal World's 115 crystals (read from the running game, Dec 2026)
 
-All 115 carry "starts removed" and "comes back" (5 s), and still a fight does not start empty:
+In the Omega table (`nin00`) all 115 carry "starts removed" and "comes back" (5 s); the normal one (`nin01`) has other flags:
 
-* **Normal fight:** always the same 39 are there, `hardCrystal_C_01..34` and `softCrystal_B_02..06` (the points of object types 2 and 5). Broken ones **stay broken**
-  (one stayed gone for 33 s until the fight ended; in recording 134 five broke, none twice). What picks the two types was not found in the code.
+* **Normal fight:** always the same 39 are there, `hardCrystal_C_01..34` and `softCrystal_B_02..06` (in the normal table: not removed, no timer). Broken ones **stay broken**
+  (one stayed gone for 33 s until the fight ended; in recording 134 five broke, none twice).
 * **Omega fight:** none at the start. `FUN_08B547A4` makes them grow around the fighters, `08B549DC` takes the farthest away once there are enough, and broken ones can come again.
 * The floors `scbXXon` hang on their crystals. The `off` floors `scb04off`, `scb040506off` and `scb06off` are there from the load on in both, although their condition says otherwise:
   conditions are only looked at when a point changes. In an Omega fight they go when their crystals first grow.
@@ -81,7 +127,4 @@ All 115 carry "starts removed" and "comes back" (5 s), and still a fight does no
 
 The publisher sends the point flags as `STAGE_STATE` (0x20, `docs/SPECTATOR_PROTOCOL.md`). Older recordings lack it; there the viewer
 works the state out from the breaks' sounds and objects, the timers and the fighters' positions, so a switch can be slightly off.
-An Omega Crystal World is told by a crystal breaking that a normal fight does not have. Which crystals have grown is unknown there, so all are drawn.
-
-Checked against the running game (start of the fight, every point): stages 3, 8, 9 and 21 match, Omega World of Darkness too. Omega Pandaemonium (1) starts with `danger_01` and
-`dangerbox_01` there and `floor_01` gone; the viewer has that only from newer recordings.
+Normal or Omega fight is told by the start state (newer recordings), else by a part breaking that only one of them has, a World of Darkness switch or the floors the fighters stood on; unclear counts as normal. Which crystals have grown is unknown there, so all are drawn.

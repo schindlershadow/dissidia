@@ -27,14 +27,16 @@ function layerOf(c, i) {
 }
 /** the stage point (stagelayout.js) a bone belongs to: the nearest bone up the chain named INS_<point> / DES_<point>, -1 = always there */
 export function pointOfBone(c, i, layout) { for (; i >= 0; i = c.bones[i].parent) { const m = /^(?:INS|DES)_(.+)$/.exec(c.bones[i].name), k = m ? layout.index.get(m[1]) : null; if (k != null) return k; } return -1; }
-/** material flags from the GMO material chunk: 0x8081 {5} = alpha ("A0"), 0x8081 {3} = two sided */
+/** Material flags from the GMO material chunk. 0x8081 {state, on}: 1 = the map's fog ("F"), 3 = back-face culling, 5 = depth writing. alpha ("A0", 45 of the discs' 663 stage materials): state 5 off, always with blend function
+ *  0x8094 {0, 6, 1} = ADDED onto the scene (source alpha, one); every other material blends normally by texture alpha x vertex alpha and writes depth. two ("D"): state 3 off, seen from both sides */
 function matFlags(c, m) {
-  let alpha = false;
-  for (const p of m.props || []) if (p.type === 0x8081 && p.len >= 4 && c.dv.getUint32(p.off, true) === 5) alpha = true;
-  return { alpha };
+  let alpha = false, two = false, fog = false;
+  for (const p of m.props || []) if (p.type === 0x8081 && p.len >= 8) { const k = c.dv.getUint32(p.off, true), on = c.dv.getUint32(p.off + 4, true); if (k === 1) fog = !!on; else if (k === 5) alpha = !on; else if (k === 3) two = !on; }
+  return { alpha, two, fog };
 }
 
-/** Decode the GMO into render groups. Returns { groups:[{layer, mat, pos, uv, col, idx, alpha}], bounds, tris } */
+/** Decode the GMO into render groups. Returns { groups:[{layer, tex, pos, uv, col, al, idx, alphaFlag, two, order}], bounds, tris }; al = vertex alpha (null: all 1), order = the
+ *  game's drawing order (a floor with holes lies on the lava drawn before it, at the same height) */
 export async function buildStageData(c, { onProgress, parts = null, tagOwner = false, layout = null } = {}) {   // layout: every triangle also gets its stage point (g.own)
     // tagOwner (generator tools): groups are also split by the root bone's name (g.owner)
   const W = boneWorlds(c), dv = c.dv, out = new Map(), min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]; let tris = 0;
@@ -49,8 +51,8 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
     for (const mesh of part.meshes) {
       const subset = owner.blend.length && !mesh.subset.length ? owner.blend.map((_, i) => i) : mesh.subset;
       for (const dc of mesh.draws) {
-        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (glow ? '|glow' : '') + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
-        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], own: [], ...(tagOwner ? { al: [], owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
+        const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, { alpha: alphaFlag, two, fog } = mt ? matFlags(c, mt) : { alpha: false, two: false, fog: false }, key = layer + '|' + mesh.material + '|' + mesh.scroll + '|' + mesh.alphaRef + '|' + owner.after + (glow ? '|glow' : '') + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
+        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, two, fog, glow, scroll: (c.env && c.env.scroll[mesh.scroll]) || null, alphaRef: mesh.alphaRef, after: owner.after, order: out.size, pos: [], uv: [], col: [], al: [], idx: [], own: [], ...(tagOwner ? { owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
         const bk = dc.array + '|' + key;
         if (!(bk in base)) {
           base[bk] = g.pos.length / 3;
@@ -70,7 +72,7 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
               w.forEach((wt, j) => { if (wt > 0 && j < subset.length && owner.offsets[subset[j]]) { M.copy(W[owner.blend[subset[j]]]).multiply(new THREE.Matrix4().set(...owner.offsets[subset[j]]).transpose()); tmp.add(v.clone().applyMatrix4(M).multiplyScalar(wt)); tot += wt; } });
               if (tot > 0) v.copy(tmp.multiplyScalar(1 / tot)); else v.applyMatrix4(World);
             } else v.applyMatrix4(World);
-            g.pos.push(v.x, v.y, v.z); g.uv.push(uv[0], uv[1]); g.col.push(col[0], col[1], col[2]); if (g.al) g.al.push(al);
+            g.pos.push(v.x, v.y, v.z); g.uv.push(uv[0], uv[1]); g.col.push(col[0], col[1], col[2]); g.al.push(al);
           }
         }
         const b0 = base[bk], I = g.idx;
@@ -90,9 +92,10 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
     if (!g.idx.length) continue;
     for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], g.pos[i + k]); max[k] = Math.max(max[k], g.pos[i + k]); }
     tris += g.idx.length / 3;
-    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone, al: g.al } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, ...(layout ? { own: new Int16Array(g.own) } : {}), pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
+    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, two: g.two, fog: g.fog, glow: g.glow, scroll: g.scroll, alphaRef: g.alphaRef, after: g.after, order: g.order, al: g.al.some((a) => a < .99) ? new Float32Array(g.al) : null, ...(layout ? { own: new Int16Array(g.own) } : {}), pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
-  return { groups, bounds: { min, max }, tris };
+  groups.sort((a, b) => a.after - b.after || a.order - b.order).forEach((g, i) => { g.order = i; });   // AFTERDRAW parts come in a pass of their own, after the rest
+  return { groups, bounds: { min, max }, tris, env: c.env };
 }
 
 /** The index list of a group without the triangles of the points in `gone` (the same list when nothing of it is gone) */
@@ -105,13 +108,13 @@ export function visibleIndex(g, gone, idx = g.idx, own = g.own) {
 export function placeGroups(data, places, texBase) {
   const v = new THREE.Vector3();
   return data.groups.map((g) => {
-    const n = g.pos.length / 3, N = places.length, pos = new Float32Array(g.pos.length * N), uv = new Float32Array(g.uv.length * N), col = new Float32Array(g.col.length * N), idx = new Uint32Array(g.idx.length * N), own = new Int16Array(g.idx.length / 3 * N);
+    const n = g.pos.length / 3, N = places.length, pos = new Float32Array(g.pos.length * N), uv = new Float32Array(g.uv.length * N), col = new Float32Array(g.col.length * N), idx = new Uint32Array(g.idx.length * N), own = new Int16Array(g.idx.length / 3 * N), al = g.al && new Float32Array(g.al.length * N);
     places.forEach(({ point, m }, k) => {
       for (let i = 0; i < n; i++) v.fromArray(g.pos, i * 3).applyMatrix4(m).toArray(pos, (k * n + i) * 3);
-      uv.set(g.uv, k * g.uv.length); col.set(g.col, k * g.col.length); own.fill(point, k * g.idx.length / 3, (k + 1) * g.idx.length / 3);
+      uv.set(g.uv, k * g.uv.length); if (al) al.set(g.al, k * g.al.length); col.set(g.col, k * g.col.length); own.fill(point, k * g.idx.length / 3, (k + 1) * g.idx.length / 3);
       for (let i = 0; i < g.idx.length; i++) idx[k * g.idx.length + i] = g.idx[i] + k * n;
     });
-    return { layer: g.layer, tex: g.tex < 0 ? -1 : g.tex + texBase, alphaFlag: g.alphaFlag, glow: g.glow, own, pos, uv, col, idx };
+    return { layer: g.layer, tex: g.tex < 0 ? -1 : g.tex + texBase, alphaFlag: g.alphaFlag, two: g.two, fog: g.fog, glow: g.glow, scroll: g.scroll, alphaRef: g.alphaRef, after: g.after, order: g.order, al, own, pos, uv, col, idx };
   });
 }
 

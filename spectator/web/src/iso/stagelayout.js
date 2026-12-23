@@ -44,26 +44,43 @@ export function parseFobx(u8) {
 
 const REMOVED = 2, MODEL = 1;
 export class StageLayout {
-  /** masters: names of the points that switch a whole layout; grown: test for the names of the regrowing parts a NORMAL fight starts with (see `crystals`) */
-  constructor(points, fobx, masters = [], grown = null) {
-    this.points = points; this.fobx = fobx; this.grown = grown; this.index = new Map(); points.forEach((p, i) => { if (!this.index.has(p.name)) this.index.set(p.name, i); });
-    this.rows = new Map(fobx.rows.map((r) => [r.point, r]));
+  /** fobx: the Omega fight's table (<stage>00_fobj); normal: the normal fight's (<stage>01_fobj, the same points and conditions, other start flags and types), null when the stage has only one.
+   *  masters: names of the points that switch a whole layout; drawn: test for the names of parts the game draws although their flag says gone */
+  constructor(points, fobx, masters = [], normal = null, drawn = null) {
+    this.points = points; this.fobx = fobx; this.normal = normal; this.index = new Map(); points.forEach((p, i) => { if (!this.index.has(p.name)) this.index.set(p.name, i); });
+    this.rows = new Map(fobx.rows.map((r) => [r.point, r])); this.normalRows = normal ? new Map(normal.rows.map((r) => [r.point, r])) : this.rows;
+    this.drawn = new Set(drawn ? points.map((p, i) => i).filter((i) => drawn(points[i].name)) : []);
     const by = new Map(); for (const c of fobx.conds) { const k = c.target.join(); if (!by.has(k)) by.set(k, [c.target, []]); by.get(k)[1].push(c); } this.targets = [...by.values()];
     this.phases = masters.map((n) => this.index.get(n)).filter((i) => i != null);   // the points that switch a whole layout (World of Darkness), in the game's phase order
   }
-  /** Crystal World's crystals all start removed. A normal fight has a fixed set of them, which stays broken once broken; in an Omega fight the stage itself makes them grow (and grow back) around the fighters. */
+  row(i, omega) { return (omega ? this.rows : this.normalRows).get(i); }
+  startsGone(i, omega) { const r = this.row(i, omega); return !!r && !!(r.flags & REMOVED); }
+  /** Omega Crystal World: every crystal starts removed and grows (and grows back) around the fighters; a normal fight has a fixed set of them, which stays broken once broken */
   growing(i) { const r = this.rows.get(i); return !!r && !!(r.flags & REMOVED) && r.regrow > 0; }
-  /** a break of this point can only happen in an Omega fight */
-  omegaOnly(i) { return !!this.grown && this.growing(i) && !this.grown(this.points[i].name); }
+  /** a break of this point can only happen in an Omega fight / in a normal one: the other starts without it (parts that come during a fight, a stump, do not count) */
+  tells(i) { const o = this.startsGone(i, true), n = this.startsGone(i, false); return !this.normal ? 0 : n && (!o || this.growing(i)) ? 1 : o && !n && !this.growing(i) ? -1 : 0; }
   /** seconds after which a broken point is back, 0 = never */
-  regrow(i, omega = false) { const r = this.rows.get(i); return r && (omega || !this.grown || !this.growing(i)) ? r.regrow : 0; }
+  regrow(i, omega = false) { const r = this.row(i, omega); return r ? r.regrow : 0; }
   members(ref) { return ref[0] === 1 ? this.fobx.groups[ref[1]] || [] : [ref[1]]; }
   /** object model id (objentry) of a point, -1 none; `always` = it stands for the map's own part all the time, else it only plays the break */
-  model(i) { const r = this.rows.get(i), t = r && r.type >= 0 ? this.fobx.types[r.type] : null; return { obj: t ? t.obj : -1, always: !!(r && r.flags & MODEL), breaks: t ? t.breaks : 0 }; }
-  /** Set of the points that are not there: broken = Set of point indices that were destroyed, phase = index into `phases`, omega = an Omega fight (crystals) */
+  model(i) {
+    const of = (r, f) => { const t = r && r.type >= 0 ? f.types[r.type] : null; return { obj: t ? t.obj : -1, always: !!(r && r.flags & MODEL), breaks: t ? t.breaks : 0 }; };
+    const n = of(this.normalRows.get(i), this.normal || this.fobx), o = of(this.rows.get(i), this.fobx); return n.obj < 0 || (o.always && !n.always && o.obj >= 0) ? o : n;
+  }
+  /** Set of the points that are not there: broken = Set of point indices that were destroyed, phase = index into `phases`, omega = an Omega fight */
   hidden(broken = new Set(), phase = 0, omega = false) {
-    // (an old recording of an Omega fight does not say which crystals have grown: all are shown, so that nobody stands on air)
-    const gone = new Set(), start = new Set(this.fobx.rows.filter((r) => r.flags & REMOVED && !(r.regrow > 0 && (omega || !this.omegaOnly(r.point)))).map((r) => r.point)), driven = new Set();
+    // A fight starts with the table's flags, less what hangs on a part that is not there. Otherwise the conditions are only looked at when something changes: what they say about the untouched stage does not
+    // count, only what a change makes of them (read from the running game, every stage).
+    const gone = new Set(); for (const i of this.rows.keys()) if (this.startsGone(i, omega) && !(omega && this.growing(i))) gone.add(i);   // (an old recording of an Omega fight does not say which crystals have grown: all are shown, so that nobody stands on air)
+    for (let more = true; more;) { more = false; for (const [target, cs] of this.targets) if (!cs.some((c) => c.on.every((q) => this.members(q).every((i) => !gone.has(i))))) for (const t of this.members(target)) if (!gone.has(t)) { gone.add(t); more = true; } }
+    this.phases.forEach((p, k) => { if (k === phase) gone.delete(p); else gone.add(p); });
+    if (broken.size || phase) { const was = this.settle(new Set(), 0, omega), now = this.settle(broken, phase, omega); for (let i = 0; i < this.points.length; i++) if (was.has(i) !== now.has(i)) { if (now.has(i)) gone.add(i); else gone.delete(i); } }
+    for (const b of broken) gone.add(b); for (const i of this.drawn) gone.delete(i);
+    return gone;
+  }
+  /** the same with every pair and condition worked through */
+  settle(broken, phase, omega) {
+    const gone = new Set(), start = [...this.rows.keys()].filter((i) => this.startsGone(i, omega) && !(omega && this.growing(i))), driven = new Set();
     for (const c of this.fobx.conds) this.members(c.target).forEach((t) => driven.add(t));
     for (const i of start) if (!driven.has(i)) gone.add(i);
     this.phases.forEach((p, k) => { if (k === phase) gone.delete(p); else gone.add(p); });
@@ -72,12 +89,10 @@ export class StageLayout {
     const forced = new Set([...gone].filter((i) => !driven.has(i) || broken.has(i)));
     for (const [a, b] of this.fobx.pairs) for (const [x, y] of [[a, b], [b, a]]) { const X = this.members(x); if (X.some((i) => broken.has(i)) && X.every((i) => gone.has(i))) for (const i of this.members(y)) if (!broken.has(i)) { gone.delete(i); forced.delete(i); } }
     // conditions: the target is there while, in any of its entries, all of `on` are and none of `off` is
-    // (the game looks at them only when something changes: Crystal World's "off" floors, there from the load on, stay in a normal fight, where no crystal ever comes)
-    const still = !!this.grown && !omega;
     for (let pass = 0; pass < 8; pass++) {
       let moved = false;
       for (const [target, cs] of this.targets) {
-        const ok = cs.some((c) => c.on.every((r) => this.members(r).every((i) => !gone.has(i))) && (still || c.off.every((r) => this.members(r).every((i) => gone.has(i)))));
+        const ok = cs.some((c) => c.on.every((r) => this.members(r).every((i) => !gone.has(i))) && c.off.every((r) => this.members(r).every((i) => gone.has(i))));
         for (const t of this.members(target)) { const want = !ok || forced.has(t); if (want !== gone.has(t)) { if (want) gone.add(t); else gone.delete(t); moved = true; } }
       }
       if (!moved) break;
@@ -87,7 +102,7 @@ export class StageLayout {
   /** the same from the game's own list (StageTracker.stateAt); null when it is not this stage's. Points the object table does not know keep the start state */
   hiddenBy(state) {
     if (!state || state.n !== this.points.length) return null; const gone = this.hidden();
-    for (const i of this.rows.keys()) if (state.has(i)) gone.delete(i); else gone.add(i);
+    for (const i of this.rows.keys()) if (state.has(i) || this.drawn.has(i)) gone.delete(i); else gone.add(i);
     return gone;
   }
   /** the point a break at x, y, z (game coordinates) belongs to, or -1 */
@@ -98,10 +113,11 @@ export class StageLayout {
   }
 }
 
-const GROWN = { nin00: (n) => /^hardCrystal_C_|^softCrystal_B_0[2-6]$/.test(n) };   // read from the running game (STAGE_STATE at the start of four normal fights)
 const PHASES = { thr00: ['B_normal_02', 'C_near_03', 'D_far_04'] };
+const ONE_TABLE = new Set(['fiv00']);   // its Omega fight starts from the normal table as well
+const DRAWN = { thn00: (n) => /^(A_sky|B_doom|C_add)_01$/.test(n) };   // Order's Sanctuary's sky and walls: flagged gone from the start, and on screen all the time in the running game
 /** the layout of a stage from its map/<name>.id and map/maparc_<name>_1.mpk (or null) */
 export function readStageLayout(name, id, mpk) {
-  const fobx = mpkMember(mpk, name + '_fobj.fobx') || mpkMember(mpk, (n) => /^\w{5}_fobj\.fobx$/.test(n));   // (two05 uses two00's; <stage>ev_ / 01 / 02 .. are the story maps' variants)
-  return id && fobx ? new StageLayout(parseStageId(id), parseFobx(fobx), PHASES[name], GROWN[name]) : null;
+  const fobx = mpkMember(mpk, name + '_fobj.fobx') || mpkMember(mpk, (n) => /^\w{5}_fobj\.fobx$/.test(n)), nm = name.endsWith('00') ? mpkMember(mpk, name.slice(0, 3) + '01_fobj.fobx') : null;   // (two05 uses two00's; the archive's other tables, 02 .. and ev, are the story maps')
+  return id && fobx ? new StageLayout(parseStageId(id), parseFobx(ONE_TABLE.has(name) && nm || fobx), PHASES[name], nm && parseFobx(nm), DRAWN[name]) : null;
 }

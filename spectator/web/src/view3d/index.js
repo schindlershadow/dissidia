@@ -105,7 +105,7 @@ class Viewer3D {
       if (my !== this._stageTok || this.disposed) { rs.dispose(); return; }
       this.removeStage(); this.real = rs; this.scene.add(rs.main); this.skyScene = new THREE.Scene(); if (rs.hasSky) this.skyScene.add(rs.sky);
       this.arena.group.visible = false; this.savedFog = this.savedFog || this.scene.fog; this.scene.fog = null;
-      this.skyScene.background = rs.skyColor ? rs.skyColor.clone().multiplyScalar(0.9) : new THREE.Color(0x0a0c14); this.savedBg = this.savedBg || this.scene.background; this.scene.background = null;
+      this.skyScene.background = rs.clearColor ? new THREE.Color().setRGB(...rs.clearColor.map((v) => v / 255), THREE.SRGBColorSpace) : new THREE.Color(0x0a0c14); this.savedBg = this.savedBg || this.scene.background; this.scene.background = null;
       if (this.platforms) this.platforms.visible = false;
       this.cam.far = 2000; this.cam.near = 0.2; this.cam.updateProjectionMatrix();
       this.stage.dataset.realstage = 'on'; this.stage.dataset.stagecalls = String(rs.calls); this.setStageStatus('info', 'Stage from your disc: ' + (this._detail === 'lite' ? 'reduced' : 'full') + ' detail'); clearTimeout(this._stTimer); this._stTimer = setTimeout(() => { const el = this.stage.querySelector('.stage-status[data-kind=info]'); if (el) el.remove(); }, 2600);
@@ -542,7 +542,7 @@ class Viewer3D {
     const cam = this.pipCam || (this.pipCam = new THREE.PerspectiveCamera(30, 1, .05, 400)); cam.aspect = rc.w / rc.h; cam.near = .05; cam.far = this.cam.far; cam.updateProjectionMatrix();
     const sh = this.introShot(bs, cam.aspect, 1); if (!sh) return; cam.position.copy(sh.pos); cam.quaternion.copy(sh.quat); cam.fov = sh.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
     const y = this.h - rc.y - rc.h; r.autoClear = false; r.setScissorTest(true); r.setViewport(rc.x, y, rc.w, rc.h); r.setScissor(rc.x, y, rc.w, rc.h); r.clear();
-    if (this.real && this.skyScene) { r.render(this.skyScene, cam); r.clearDepth(); }
+    if (this.real && this.skyScene) { r.render(this.skyScene, cam); }   // (its depth stays: the far ground covers what is sunk into it)
     r.render(this.scene, cam); r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.autoClear = true;
   }
   draw() {
@@ -551,7 +551,7 @@ class Viewer3D {
   }
   draw0() {
     if (this._own || this._dark || this._field) { const r = this.renderer, S = this.scene, bg = S.background, fog = S.fog; S.background = S.fog = null; r.autoClear = false; r.clear(); r.render(this._bscene, this.cam); if (this._glass) this._glass.draw(r, this.cam.aspect); r.clearDepth(); r.render(S, this.cam); r.autoClear = true; S.background = bg; S.fog = fog; return; }
-    if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.clearDepth(); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky is its own pass (it never covers the stage)
+    if (this.real && this.skyScene) { const r = this.renderer; r.autoClear = false; r.clear(); r.render(this.skyScene, this.cam); r.render(this.scene, this.cam); r.autoClear = true; }   // the far sky and ground first, their depth stays: the stage's far parts are sunk into them
     else this.renderer.render(this.scene, this.cam);
   }
   updateParticles(dt) {

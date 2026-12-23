@@ -9,7 +9,7 @@ const names = (L, gone) => [...gone].map((i) => L.points[i].name).sort().join();
 const pt = (name, x) => ({ name, pos: [x, 0, 0], rot: [0, 0, 0], scale: [1, 1, 1] }), row = (point, flags = 0, regrow = 0) => ({ point, type: 0, flags, regrow });
 // a pillar and its stump (either / or), a crystal that grows back, a rail that needs the pillar
 const L = new StageLayout([pt('pillar', 0), pt('stump', 0.001), pt('crystal', 10), pt('rail', 20), pt('extra', 30)],
-  { types: [{ obj: 1, breaks: 1 }], rows: [row(0), row(1, 2), row(2, 0, 5), row(3, 2), row(4, 2)], groups: [[0]], pairs: [[[0, 0], [0, 1]]], conds: [{ target: [0, 3], on: [[1, 0]], off: [] }] });
+  { types: [{ obj: 1, breaks: 1 }], rows: [row(0), row(1, 2), row(2, 0, 5), row(3), row(4, 2)], groups: [[0]], pairs: [[[0, 0], [0, 1]]], conds: [{ target: [0, 3], on: [[1, 0]], off: [] }] });
 ok(names(L, L.hidden()) === 'extra,stump', 'start: the stump and the extra layout are out, the tied rail is in');
 ok(names(L, L.hidden(new Set([0]))) === 'extra,pillar,rail', 'pillar broken: its stump comes, the rail goes');
 const frame = (t, ents, ev = [], fighters = []) => ({ t, f: t * 30, ents, ev, fighters }), obj = (x) => ({ kind: 6, type: 1000, x, y: 0, z: 0 });
@@ -18,10 +18,13 @@ let T = new StageTime({ groups: [] }, L); const at = (t) => { T.set(log, t); ret
 ok(at(1) === 'extra,stump' && at(2.5) === 'crystal,extra,stump' && at(7.5) === 'crystal,extra,stump' && at(8.5) === 'extra,stump' && at(2.5) === 'crystal,extra,stump', 'a crystal breaks, grows back after 5 s, and seeking back breaks it again');
 ok(log.breaks.length === 1, 'one break while the actor stands there');
 // Crystal World: a fixed set of crystals in a normal fight, which stays broken; one that only an Omega fight has tells that all of them can be there and grow back
-{ const C = new StageLayout([pt('base', 0), pt('more', 10)], { types: [{ obj: 1, breaks: 1 }], rows: [row(0, 2, 5), row(1, 2, 5)], groups: [], pairs: [], conds: [] }, [], (n) => n === 'base');
+{ const C = new StageLayout([pt('base', 0), pt('more', 10)], { types: [{ obj: 1, breaks: 1 }], rows: [row(0, 2, 5), row(1, 2, 5)], groups: [], pairs: [], conds: [] }, [], { types: [{ obj: 1, breaks: 1 }], rows: [row(0), row(1, 2)], groups: [], pairs: [], conds: [] });
   const play = (x, t) => { const l = new StageTracker(); [frame(1, []), frame(2, [obj(x)]), frame(3, []), frame(30, [])].forEach((f) => l.push(f, { stage: 9 })); const q = new StageTime({ groups: [] }, C); q.set(l, t); return names(C, q.gone); };
   ok(names(C, C.hidden()) === 'more' && play(0, 2.5) === 'base,more' && play(0, 29) === 'base,more', 'normal Crystal World: only its own crystals, and a broken one stays broken');
   ok(play(10, 2.5) === 'more' && play(10, 29) === '', 'Omega Crystal World: told by the crystal that broke, it grows back'); }
+// a normal fight starts from its own table, an Omega fight from the other; a part's untouched conditions do not change the start
+{ const t = [{ obj: 1, breaks: 1 }], c = [{ target: [0, 1], on: [[0, 0]], off: [] }], tab = (rows) => ({ types: t, rows, groups: [], pairs: [], conds: c }), N = new StageLayout([pt('wall', 0), pt('late', 5), pt('sky', 9)], tab([row(0), row(1), row(2, 2)]), [], tab([row(0), row(1, 2), row(2, 2)]), (n) => n === 'sky');
+  ok(names(N, N.hidden()) === 'late' && names(N, N.hidden(new Set(), 0, true)) === '', 'the normal and the Omega table give their own start, and a part the game always draws stays'); ok(names(N, N.hidden(new Set([0]))) === 'late,wall' && names(N, N.hidden(new Set([0]), 0, true)) === 'late,wall', 'a break takes what hangs on it along'); }
 // the game's own list wins over what was derived
 const bits = (a) => { let s = ''; for (let k = 0; k < Math.ceil(a.length / 6); k++) { let v = 0; for (let j = 0; j < 6; j++) if (a[k * 6 + j]) v |= 1 << j; s += String.fromCharCode(48 + v); } return s; };
 const wire = { q: 1, t: 60, k: 'stage_state', a: 255, b: 0, v: 5, x: bits([0, 1, 1, 0, 1]) }, ev = fromWireEvent(wire);
@@ -43,5 +46,10 @@ if (process.env.ISO) {
     if (id === 3) { const P = layout.phases; ok(P.length === 3 && P.every((p, k) => [0, 1, 2].every((ph) => layout.hidden(new Set(), ph).has(p) === (ph !== k))), 'World of Darkness: exactly one of its three layouts stands in each phase');
       const shown = [0, 1, 2].map((ph) => { const g = layout.hidden(new Set(), ph); return data.groups.map((q) => visibleIndex(q, g).length).join(); }); ok(new Set(shown).size === 3, 'and the three look different'); }
   }
+}
+if (process.env.ISO) {   // how Edge of Madness is drawn: the fog of the map, glow added on top, moving surfaces, and distant swords that reach below the far ground
+  const { loadStageData } = await import('../src/iso/stageload.js'), { data } = await loadStageData(11), e = data.env;
+  ok(e.fog && e.fog.far === 350 && e.fog.near === 20 && e.clear, 'Edge of Madness: fog and clear colour come from the map'); ok(data.groups.some((g) => g.alphaFlag) && data.groups.some((g) => g.scroll && e.scroll.includes(g.scroll)), 'it has added light and scrolling surfaces with a speed of their own');
+  ok(data.groups.every((g, i) => !i || g.order >= data.groups[i - 1].order), 'parts are in the order the game draws them');
 }
 console.log(bad ? bad + ' FAILED' : 'all fine'); process.exit(bad ? 1 : 0);

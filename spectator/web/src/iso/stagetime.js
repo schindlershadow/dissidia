@@ -25,11 +25,21 @@ export class StageTime {
     const score = [1, 2].map((ph) => { const g = this.layout.hidden(new Set(), ph); return w.stands.filter(([x, y, z]) => { const f = floorBelow(this.data, x, z, y, g); return f != null && Math.abs(f - y) < .4; }).length; });
     const phase = score[0] === score[1] ? (w.apart < 10 ? 1 : 2) : score[0] > score[1] ? 1 : 2; this.phases.set(w, { n: w.stands.length, phase }); return phase;
   }
+  /** Omega fight or normal one? The game's own list matches one start exactly; else a switch, a break of a part only one of them has, or the floors the fighters stood on. Unclear = normal */
+  isOmega(log) {
+    const L = this.layout, key = [log.states.length > 0, log.warps.length > 0, log.breaks.length, log.spots.length >> 3].join(); if (key === this._ok) return this._om; this._ok = key;
+    if (log.warps.length) return (this._om = true); if (!L.normal) return (this._om = false);
+    const st = log.states[0], two = [L.hidden(), L.hidden(new Set(), 0, true)];
+    if (st && st.n === L.points.length) { const g = L.hiddenBy(log.stateAt(st.t)), miss = two.map((h) => { let n = 0; for (const i of L.rows.keys()) n += g.has(i) !== h.has(i); return n; }); return (this._om = miss[1] < miss[0] || (miss[0] > 0 && [...L.rows.keys()].every((i) => !L.growing(i) || g.has(i)) && [...L.rows.keys()].some((i) => L.growing(i)))); }
+    let v = 0; for (const b of log.breaks) if (b.point >= 0) v += L.tells(b.point) * 3;
+    const on = (h) => log.spots.filter(([x, y, z]) => { const f = floorBelow(this.data, x, z, y, h); return f != null && Math.abs(f - y) < .4; }).length;
+    if ([...two[0]].join() !== [...two[1]].join()) v += on(two[1]) - on(two[0]); return (this._om = v > 2);
+  }
   /** the state at time t -> true when `gone` changed. `acts`: point -> the break being played */
   set(log, t) {
     if (!this.layout) return false; const L = this.layout, broken = new Set(); this.acts = new Map();
     for (const b of log.breaks) if (b.point === undefined) b.point = L.at(b.x, b.y, b.z);
-    const omega = log.breaks.some((b) => b.point >= 0 && L.omegaOnly(b.point));   // a crystal broke that a normal fight does not have
+    const omega = this.isOmega(log);
     for (const b of log.breaksAt(t)) {
       if (b.point < 0) continue;
       const back = L.regrow(b.point, omega); if (back && t > b.t1 + back) continue; broken.add(b.point); if (!this.acts.has(b.point)) this.acts.set(b.point, b);
