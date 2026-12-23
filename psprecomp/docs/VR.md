@@ -49,7 +49,7 @@ Holding the Meta button recentres. Flags go in `Android/data/org.psprecomp.vr/fi
 
 **Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>`; empty (default) leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
 
-**Measured on a Quest 3, before culling and the taller pictures** (not measured since; 72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
+**Measured on a Quest 3** (72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
 
 | Build | Frames/s | GPU ms |
 |---|---|---|
@@ -58,8 +58,13 @@ Holding the Meta button recentres. Flags go in `Android/data/org.psprecomp.vr/fi
 | ... and two layers instead of one 3360x1760 picture | 60-68 | 13.8-15.2 |
 | the same at render scale 1.5 | 65-67 | 14.0 |
 | the same at render scale 3 | 50-55 | 17.5 |
+| ... with twice the rows, no culling | 55 | 17.1 |
+| ... and culling (now) | 60-68 | 13.8-15.2 |
+| the same at render scale 1.5 | 69 | 12.9 |
 
-Below 2x nothing is gained: the render thread then needs 13.4 ms by itself, about 10.5 ms of it for turning the game's display list into draws. That is the next thing to make faster. The highest performance level (`PSPRECOMP_XR_BOOST`), the game's stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: 2x in fights, 3x in menus.
+The rows below "two layers" and above "twice the rows" are from before the taller pictures.
+
+The render thread needs about 10 ms for turning the game's display list into draws. Culling happens late in that work, so it saves graphics time but hardly any of this; that is the next thing to make faster. The highest performance level (`PSPRECOMP_XR_BOOST`), the game's own stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: 2x in fights, 3x in menus.
 
 **Checked** in Monado's simulated headset: boot, menus, settings, fights in both views. On the Quest: start, title screen, both views in a CPU fight.
 
