@@ -1662,8 +1662,8 @@ struct App {
         head(p, "Uninstall", "Remove the game", "Removes the game and everything it and this program created on this computer: settings, logs, caches, texture packs, mods, menu entries and the Steam entry. What should happen to your saves?");
         std::string what;
         for (const std::string& t : setup::uninstall_targets(cur_workdir())) { std::error_code ec; if (fs::exists(fs::symlink_status(t, ec))) what += (what.empty() ? "" : "\n") + t; }
-        p.cards = {card(Icon::Save, "Keep my saves", "Removes the rest. The saves stay in " + cur_workdir() + "/ms0.", [this] { run_uninstall(0); }),
-                   card(Icon::Folder, "Copy my saves, then remove everything", "The copy goes to " + export_dir() + "/Dissidia012-saves. If it fails, nothing is removed.", [this] { run_uninstall(1); }),
+        p.cards = {card(Icon::Save, "Keep my saves", "Removes the rest. The saves stay in " + (fs::path(cur_workdir()) / "ms0").string() + ".", [this] { run_uninstall(0); }),
+                   card(Icon::Folder, "Copy my saves, then remove everything", "The copy goes to " + (fs::path(export_dir()) / "Dissidia012-saves").string() + ". If it fails, nothing is removed.", [this] { run_uninstall(1); }),
                    card(Icon::Close, "Remove everything, saves too", "This cannot be undone.", [this] {
                        Dialog d;
                        d.key = "sure"; d.title = "Remove your saves too?"; d.body = "Every Dissidia 012 save in " + cur_workdir() + " is deleted. This cannot be undone."; d.icon = Icon::Warn; d.mood = ui::Mood::Danger;
