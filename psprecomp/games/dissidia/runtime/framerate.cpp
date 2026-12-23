@@ -411,9 +411,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "shot") {   // shot <path>: save a screenshot (TGA) of the picture shown at this game time (renderer comparisons)
             std::string path; ss >> path;
             ev.push_back({t, 6, 0, 0, path});
-        } else if (cmd == "gauge") {   // gauge <side> <0..10000>: set a side's assist gauge (side 0 / 1 = the controller table order of the HUD)
+        } else if (cmd == "gauge" || cmd == "assist") {   // gauge / assist <side> <0..10000>: set a side's EX (+0x18) / assist (+0x1C) gauge (side 0 / 1 = the controller table order of the HUD)
             unsigned side = 1; double v = 0; ss >> side >> v;
-            ev.push_back({t, 5, side, 0, std::to_string(v)});
+            ev.push_back({t, 5, side, cmd == "assist" ? 1u : 0u, std::to_string(v)});
         } else if (cmd == "exburst") {   // exburst [who]: start the EX Burst (controller FUN_08A3EB70) of a fighter without the EX gauge / trigger
             std::string who = "player"; ss >> who;
             ev.push_back({t, 7, 0, who == "cpu" ? 1u : (who == "player" ? 0u : 2u + static_cast<uint32_t>(std::atoi(who.c_str()))), ""});
@@ -789,8 +789,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (e.kind == 6) { const bool ok = ge_draw_capture_screenshot(e.text.c_str(), 10000); std::fprintf(stderr, "[TEST] gt=%.0f shot %s: %s\n", g_gt_ms, e.text.c_str(), ok ? "saved" : "FAILED"); }
         else if (e.kind == 5) {
             const uint32_t ga = assist_gauge_addr(static_cast<int>(e.a));
-            if (ga) wrf(ga, static_cast<float>(std::atof(e.text.c_str())));
-            std::fprintf(stderr, "[TEST] gt=%.0f gauge side %u = %s (%s)\n", g_gt_ms, e.a, e.text.c_str(), ga ? "set" : "no gauge");
+            if (ga) wrf(ga + 4u * e.b, static_cast<float>(std::atof(e.text.c_str())));
+            std::fprintf(stderr, "[TEST] gt=%.0f %s side %u = %s (%s)\n", g_gt_ms, e.b ? "assist" : "gauge", e.a, e.text.c_str(), ga ? "set" : "no gauge");
         }
         else if (e.kind == 8) {
             const uint32_t a = test_fighter(e.b);
@@ -907,6 +907,7 @@ uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
+void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running);   // touch_moves.cpp
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
 void dissidia_achievements_frame(float ticks);   // achievements.cpp
 void dissidia_saveguard_frame(uint8_t* rdram);   // saveguard.cpp
@@ -1476,6 +1477,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
+    if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
+        const uint32_t mgr = r32(UI_MGR_PTR);
+        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !(ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0));
+    }
     dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
         int idle = 1 << 20; uint32_t tf[4] = {}; for (int i = 0; i < 4; i++) if (g_fighters[i] && g_tick - g_fighter_seen[i] < 3600) { tf[i] = g_fighters[i]; idle = std::min<int>(idle, static_cast<int>(g_tick - g_fighter_seen[i])); }

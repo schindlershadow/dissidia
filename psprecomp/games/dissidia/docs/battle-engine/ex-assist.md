@@ -410,7 +410,7 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 
 ### 4.3 Can the fighter do it now? (read only, for a display) [C unless marked]
 
-These tests look at the fighter without the pad. Read from the decompiled code; not yet compared with a running fight.
+These tests look at the fighter without the pad and write nothing (all of guest memory compared around the calls, 5400 frames, 3 fighters). `runtime/touch_moves.cpp` uses them for the touch buttons. Compared with scripted presses in 1v1 fights: a dodge or dash offered started 74 of 74 times; the BRV assist appeared at 5000 and not at 4900, HP only at 10000 (the idle drain takes it below within a frame or two).
 
 | Move | True when |
 |---|---|
@@ -419,7 +419,7 @@ These tests look at the fighter without the pad. Read from the decompiled code; 
 | Brave assist (kind 1) | `+0x12AC` and `FUN_08B3418C`: gauge (status `+0x1C`) >= 5000 |
 | HP assist (kind 2) | `+0x12AC` and `FUN_08B341E8`: gauge >= 10000 |
 | EX Mode | `FUN_08B337A0`: gauge (status `+0x18`) >= 10000, not in EX Mode, no EX Burst (`*(0x08A405E0)+0x278 == 0`), no cinematic lock |
-| EX move | in EX Mode (`+0x5B2 & 4`), `+0x5B7 & 2` clear, `FUN_08B33544` (`+0x195 & 2` set, `+0x5B4 & 2` clear) |
+| EX move | in EX Mode (`+0x5B2 & 4`), `+0x5B7 & 2` clear, chrp (`*(+0x2F8)`) `+8 & 4` clear, and `FUN_08B2FAEC` (free to act, or a block just started) or `FUN_08B33544` (inside a move: `+0x195 & 2` set, `+0x5B4 & 2` clear) |
 
 ---------------------------------------------------------------------------------------------------------------
 
