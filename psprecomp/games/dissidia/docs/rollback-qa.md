@@ -881,12 +881,15 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   postponed: only X of 120 running frames`). `PSPRECOMP_ROLLBACK_LEARN_SETTLE_OLD=1` = old, logged as `RSINV`, which is what makes `fault_corrupt_learn` fail with it: all
   4 opt-out runs did recover. The lines first blamed (09D2C000 / 09D2D000 in `N differing lines hold learned by-design words`) are EX Force sphere lines: that message
   counts them, but a repair does patch them.
-- **OPEN: a split that comes back after every repair** (22 Dec, `fault_corrupt_learn` 3 of 13 before the change above, 0 of 10 after; `fault_corrupt_pad_lag` 2 of 12 after it, one of them never
-  recovered in 90 s). Every repair ends with all checked values equal; the first value to part again is mostly one fighter's EX gauge, 30 apart = one EX Force sphere
-  taken on one copy only (`padlag1` r5), else a camera controller. Something neither compared nor repaired still differs.
-- **Known limit: a repair can need several rounds after wrong input under lag** (`fault_corrupt_pad_lag` r0 of emit13, 1 of 4): all five repairs matched every
-  compared value, and the copies parted again in the frames after the first ones (another attack script), so 16.5 s instead of the 10 s limit. Some state that is
-  neither compared nor repaired still steers a fighter; not found. Only seen with injected wrong input.
+- **A split that came back after every repair (22 Dec, `fault_corrupt_pad_lag` 3 of 24 runs, `fault_corrupt_300` r16 of `c300`).** Every repair ended with all compared values equal and the
+  copies parted again at once. A dump of both copies after each repair (`PSPRECOMP_ROLLBACK_RS_DUMP`) shows why: the host's move number and motion time were patched, but not the pointers that go
+  with them: the state object (+0x3A4, a row of the fixed table 0x09AEECE0: idle, run, attack ..), the move row (+0x17C), the motion track (+0x1C4) and the attack records (+0x101C / +0x1020 /
+  +0x1024). `shared_ptr()` took them for private heap pointers (the table and the character files lie in tracked memory), so the hash blanked them and the patch skipped them. +0x3A4 differed after
+  each of the three examined repairs that split again and was equal after each of the three that held. Now they are hashed, and taken from the host when the character file is at the same address
+  on both copies (`MOVE_PTR`, `MOVE_BASE`). Log `N state / move pointers of the fighters taken over`. Opt-out `PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD=1` (logs `RSINV`); suite scenario
+  `fault_corrupt_move` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_MOVE=<frame>` with `RESYNC_AT`) fails with it.
+- **OPEN: one value parts long after a repair that held** (22 Dec, 2 of 20 `fault_corrupt_300` runs before +0x3A4 was repaired). `fighter0.block1000` at frame 2970, 40 s after the last repair,
+  never settled before the run ended (desktop `mp_oth` r0); `fighter0.assist_gauge` 30 apart at frame 630, repaired by the next resync (`c300` r16). Cause not known.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.

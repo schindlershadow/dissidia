@@ -2308,13 +2308,22 @@ bool struct_viewer_word(uint32_t a) {
     return false;
 }
 bool sptr_ok(uint32_t a, uint32_t mine, uint32_t theirs) { return !emit_order_word(a) && !sptr_old() && shared_ptr(mine) && shared_ptr(theirs) && !struct_viewer_word(a); }
+// What a fighter is doing: its state object (+0x3A4, a row of the fixed table 0x09AEECE0) and its place in its own character file:
+// the current move row (+0x17C), the motion track (+0x1C4), the running, second and last attack records (+0x101C, +0x1020, +0x1024).
+// shared_ptr() takes them for private heap pointers. Left as they were, a repaired fighter had the host's move number and time but
+// was in its own old state and motion, and split again at once. Hashed here, patched in rs_apply when both copies have the file at the same address (MOVE_BASE).
+constexpr uint32_t MOVE_PTR[] = {0x17Cu, 0x1C4u, 0x3A4u, 0x101Cu, 0x1020u, 0x1024u}, MOVE_BASE[] = {0x178u, 0x1C0u, 0x3A0u};
+bool move_ptr_word(uint32_t a) {
+    for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) { for (uint32_t o : MOVE_PTR) if (a - r.lo == o) return true; for (uint32_t o : MOVE_BASE) if (a - r.lo == o) return true; return false; }
+    return false;
+}
 uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
     if (sptr_old()) return line_hash(p);
     const uint32_t a0 = 0x08000000u + line * 64u;
     uint32_t h = 2166136261u;
     for (int i = 0; i < 64; i += 4) {
         uint32_t w; std::memcpy(&w, p + i, 4);
-        if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i))) w = 0;
+        if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i)) && !move_ptr_word(a0 + i)) w = 0;
         for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; }
     }
     const uint16_t r = static_cast<uint16_t>(h ^ (h >> 16));
@@ -3069,14 +3078,29 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             at += LINE;
         }
     }
+    auto theirs = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; auto it = tl.find(ln); if (it == tl.end()) return r32(a); uint32_t v; std::memcpy(&v, it->second + (a & 63u), 4); return v; };
+    auto put = [&](uint32_t a, uint32_t v) { if (r32(a) == v) return 0; const size_t o = psp_off(a); std::memcpy(g_ram + o, &v, 4); std::memcpy(shadow + o, &v, 4); h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); return 1; };
+    {   // the fighters' states and places in their character files (MOVE_PTR)
+        static const bool mp_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD") != nullptr;
+        uint32_t taken = 0, left = 0, moved = 0, at = 0;
+        if (!g.learn && !sptr_old()) for (const SimRange& q : sim_ranges()) if (q.hi - q.lo == 0x12D0u) {
+            bool same = true; for (uint32_t o : MOVE_BASE) same = same && theirs(q.lo + o) == r32(q.lo + o);
+            for (uint32_t o : MOVE_PTR) {
+                if (theirs(q.lo + o) == r32(q.lo + o)) continue;
+                if (!same) moved++;
+                else if (mp_old) { left++; at = q.lo + o; }
+                else taken += put(q.lo + o, theirs(q.lo + o));
+            }
+        }
+        if (taken || moved) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u state / move pointers of the fighters taken over, %u left (character file at another address here)\n", g.f, taken, moved);
+        if (left) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u state / move pointers of the fighters still differ (last %08X)\n", g.f, left, at);
+    }
     {   // The projectile emitters' pool (MAGIC_2, *(0x089D4918): 32 x 0x130, free stack +0x2600, count +0x2680; active list
         // 0x09AFB890 / tail +4, next +0x120). NETSYNC checks its order, but its words are pointers, so the rules above leave
         // its lines whole and a split there was never repaired: the next projectile took another slot on this copy and the
         // hits parted. When the same emitters are in use on both copies, only the order differs and the host's is taken
         // over. Otherwise it waits: a live emitter's bullets are this copy's own objects.
         constexpr uint32_t N = 32u, SZ = 0x130u, LIST = EMIT_LIST;
-        auto theirs = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; auto it = tl.find(ln); if (it == tl.end()) return r32(a); uint32_t v; std::memcpy(&v, it->second + (a & 63u), 4); return v; };
-        auto put = [&](uint32_t a, uint32_t v) { if (r32(a) == v) return 0; const size_t o = psp_off(a); std::memcpy(g_ram + o, &v, 4); std::memcpy(shadow + o, &v, 4); h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); return 1; };
         const uint32_t P = em_pool, n = em_n;
         if (!rs_emit_old() && !g.learn && n <= N && theirs(EMIT_POOL_PTR) == P) {
             const uint32_t tn = theirs(P + 0x2680u);
@@ -3593,6 +3617,14 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         static const uint32_t cf = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT"))) : 0xFFFFFFFFu;
         static const uint32_t cn = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_N") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_N"))) : 40u;   // (frames)
         if (frame >= cf && frame < cf + cn && !P_rs_host()) { const uint32_t a = r32(0x089D6A10u + 0) ? r32(r32(0x089D6A10u) + 56) : 0; if (a) { float x; std::memcpy(&x, g_ram + psp_off(a) + 0x80, 4); x += 0.25f; std::memcpy(g_ram + psp_off(a) + 0x80, &x, 4); std::fprintf(stderr, "[ROLLBACK] test: fighter 0 moved by 0.25 on this copy at frame %u\n", frame); } }
+    }
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_MOVE=<frame>: for 3 frames the guest's fighter 0 has another move row than the host's (repaired with RESYNC_AT=<frame + 8>)
+        static const uint32_t mf = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_MOVE") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_MOVE"))) : 0xFFFFFFFFu;
+        static uint32_t was = 0;
+        if (frame >= mf && frame < mf + 3u && !P_rs_host()) if (const uint32_t bs = r32(0x089D6A10u), a = bs ? r32(bs + 56) : 0; a) {
+            const uint32_t row = r32(a + 0x17Cu), base = r32(a + 0x178u);
+            if (row != was && row > base + 16u) { was = row - 8u; std::memcpy(g_ram + psp_off(a + 0x17Cu), &was, 4); std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_MOVE: fighter 0's move row %08X -> %08X on this copy at frame %u\n", row, was, frame); }
+        }
     }
     {   // test: PSPRECOMP_ROLLBACK_CORRUPT_EMIT=<frame>: for 10 frames the copies keep the two next free projectile emitters in opposite order, the guest with another random seed
         static const uint32_t ef = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_EMIT") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_EMIT"))) : 0xFFFFFFFFu;
