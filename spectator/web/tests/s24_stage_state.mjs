@@ -17,6 +17,11 @@ let log = new StageTracker(); [frame(1, []), frame(2, [obj(10)]), frame(3, [obj(
 let T = new StageTime({ groups: [] }, L); const at = (t) => { T.set(log, t); return names(L, T.gone); };
 ok(at(1) === 'extra,stump' && at(2.5) === 'crystal,extra,stump' && at(7.5) === 'crystal,extra,stump' && at(8.5) === 'extra,stump' && at(2.5) === 'crystal,extra,stump', 'a crystal breaks, grows back after 5 s, and seeking back breaks it again');
 ok(log.breaks.length === 1, 'one break while the actor stands there');
+// Crystal World: a fixed set of crystals in a normal fight, which stays broken; one that only an Omega fight has tells that all of them can be there and grow back
+{ const C = new StageLayout([pt('base', 0), pt('more', 10)], { types: [{ obj: 1, breaks: 1 }], rows: [row(0, 2, 5), row(1, 2, 5)], groups: [], pairs: [], conds: [] }, [], (n) => n === 'base');
+  const play = (x, t) => { const l = new StageTracker(); [frame(1, []), frame(2, [obj(x)]), frame(3, []), frame(30, [])].forEach((f) => l.push(f, { stage: 9 })); const q = new StageTime({ groups: [] }, C); q.set(l, t); return names(C, q.gone); };
+  ok(names(C, C.hidden()) === 'more' && play(0, 2.5) === 'base,more' && play(0, 29) === 'base,more', 'normal Crystal World: only its own crystals, and a broken one stays broken');
+  ok(play(10, 2.5) === 'more' && play(10, 29) === '', 'Omega Crystal World: told by the crystal that broke, it grows back'); }
 // the game's own list wins over what was derived
 const bits = (a) => { let s = ''; for (let k = 0; k < Math.ceil(a.length / 6); k++) { let v = 0; for (let j = 0; j < 6; j++) if (a[k * 6 + j]) v |= 1 << j; s += String.fromCharCode(48 + v); } return s; };
 const wire = { q: 1, t: 60, k: 'stage_state', a: 255, b: 0, v: 5, x: bits([0, 1, 1, 0, 1]) }, ev = fromWireEvent(wire);

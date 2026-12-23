@@ -28,12 +28,14 @@ export class StageTime {
   /** the state at time t -> true when `gone` changed. `acts`: point -> the break being played */
   set(log, t) {
     if (!this.layout) return false; const L = this.layout, broken = new Set(); this.acts = new Map();
+    for (const b of log.breaks) if (b.point === undefined) b.point = L.at(b.x, b.y, b.z);
+    const omega = log.breaks.some((b) => b.point >= 0 && L.omegaOnly(b.point));   // a crystal broke that a normal fight does not have
     for (const b of log.breaksAt(t)) {
-      if (b.point === undefined) b.point = L.at(b.x, b.y, b.z); if (b.point < 0) continue;
-      const back = L.regrow(b.point); if (back && t > b.t1 + back) continue; broken.add(b.point); if (!this.acts.has(b.point)) this.acts.set(b.point, b);
+      if (b.point < 0) continue;
+      const back = L.regrow(b.point, omega); if (back && t > b.t1 + back) continue; broken.add(b.point); if (!this.acts.has(b.point)) this.acts.set(b.point, b);
     }
     const st = log.stateAt(t), own = !!st && st.n === L.points.length, phase = own || !L.phases.length ? 0 : this.phaseAt(log, log.warpsAt(t));
-    const key = own ? st.bits : phase + ':' + [...broken].sort((a, b) => a - b).join(); if (key === this.key) return false;
-    this.key = key; this.gone = own ? L.hiddenBy(st) : L.hidden(broken, phase); return true;
+    const key = own ? st.bits : phase + (omega ? 'o:' : ':') + [...broken].sort((a, b) => a - b).join(); if (key === this.key) return false;
+    this.key = key; this.gone = own ? L.hiddenBy(st) : L.hidden(broken, phase, omega); return true;
   }
 }

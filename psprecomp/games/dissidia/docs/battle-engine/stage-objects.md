@@ -54,7 +54,16 @@ Manager `0x08B632A0` (created flag `0x08B63290`): +0x34 valid, +0x38 number of p
 | `FUN_0881A3C8` / `0881A410` | sets without propagation / reads |
 
 Because of the propagation a broken pillar takes the rails and ledges that hang on it along (Planet's Core).
-Only Crystal World brings parts back: 115 crystals, each 5 s after it broke.
+
+### Crystal World's 115 crystals (read from the running game, Dec 2026)
+
+All 115 carry "starts removed" and "comes back" (5 s), and still a fight does not start empty:
+
+* **Normal fight:** always the same 39 are there, `hardCrystal_C_01..34` and `softCrystal_B_02..06` (the points of object types 2 and 5). Broken ones **stay broken**
+  (one stayed gone for 33 s until the fight ended; in recording 134 five broke, none twice). What picks the two types was not found in the code.
+* **Omega fight:** none at the start. `FUN_08B547A4` makes them grow around the fighters, `08B549DC` takes the farthest away once there are enough, and broken ones can come again.
+* The floors `scbXXon` hang on their crystals. The `off` floors `scb04off`, `scb040506off` and `scb06off` are there from the load on in both, although their condition says otherwise:
+  conditions are only looked at when a point changes. In an Omega fight they go when their crystals first grow.
 
 ## Omega stages
 
@@ -72,3 +81,7 @@ Only Crystal World brings parts back: 115 crystals, each 5 s after it broke.
 
 The publisher sends the point flags as `STAGE_STATE` (0x20, `docs/SPECTATOR_PROTOCOL.md`). Older recordings lack it; there the viewer
 works the state out from the breaks' sounds and objects, the timers and the fighters' positions, so a switch can be slightly off.
+An Omega Crystal World is told by a crystal breaking that a normal fight does not have. Which crystals have grown is unknown there, so all are drawn.
+
+Checked against the running game (start of the fight, every point): stages 3, 8, 9 and 21 match, Omega World of Darkness too. Omega Pandaemonium (1) starts with `danger_01` and
+`dangerbox_01` there and `floor_01` gone; the viewer has that only from newer recordings.
