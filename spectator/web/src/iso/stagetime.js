@@ -27,7 +27,7 @@ export class StageTime {
   }
   /** Omega fight or normal one? The game's own list matches one start exactly; else a switch, a break of a part only one of them has, or the floors the fighters stood on. Unclear = normal */
   isOmega(log) {
-    const L = this.layout, key = [log.states.length > 0, log.warps.length > 0, log.breaks.length, log.spots.length >> 3].join(); if (key === this._ok) return this._om; this._ok = key;
+    const L = this.layout, key = [log.states.length > 0, log.warps.length > 0, log.breaks.length, log.spots.length >> 3].join(); if (log === this._olog && key === this._ok) return this._om; this._olog = log; this._ok = key;   // (the 2D map keeps this object for the next match on the stage)
     if (log.warps.length) return (this._om = true); if (!L.normal) return (this._om = false);
     const st = log.states[0], two = [L.hidden(), L.hidden(new Set(), 0, true)];
     if (st && st.n === L.points.length) { const g = L.hiddenBy(log.stateAt(st.t)), miss = two.map((h) => { let n = 0; for (const i of L.rows.keys()) n += g.has(i) !== h.has(i); return n; }); return (this._om = miss[1] < miss[0] || (miss[0] > 0 && [...L.rows.keys()].every((i) => !L.growing(i) || g.has(i)) && [...L.rows.keys()].some((i) => L.growing(i)))); }

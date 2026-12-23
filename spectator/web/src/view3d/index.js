@@ -66,6 +66,7 @@ class Viewer3D {
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
+    this.unStage = onDisc(() => { if (isoState.ready && !isoState.busy) this.ensureStage(); });   // the same disc picked again over an old saved copy: its stage may have lacked files
     this.unDisc = onDisc(() => this._bstages.forEach((p, k) => { if (p.got === null) this._bstages.delete(k); }));   // a backdrop a saved copy lacked: try again with the disc
     this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this._loadingStage = false; this.ensureStage(true); } });   // a change reloads the stage in the new mode at once
     this.canvas.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; });
@@ -96,8 +97,8 @@ class Viewer3D {
     if (!isoState.ready) { if (!this.real) { this.stage.dataset.realstage = 'off'; if (isoState.error) this.setStageStatus('error', 'Error: ' + isoState.error.slice(0, 120)); else this.setStageStatus(null); } return; }   // no disc: nothing to say, the generated arena is the look
     if (!stageModelAvailable(id)) { if (!this.real) { this.stage.dataset.realstage = 'nodisc'; this.setStageStatus('warn', 'Stage not on disc'); } return; }
     if (!this.bo) { if (!this.real) { this.stage.dataset.realstage = 'failed'; this.setStageStatus('warn', 'Stage not on disc: no floor data for stage ' + id); } return; }
-    if ((this.real || this._loadingStage) && !force) return;
-    this._loadingStage = true;
+    if ((this.real || this._loadingStage) && !force && this._stageDisc === isoState.serial) return;
+    this._loadingStage = true; this._stageDisc = isoState.serial;
     const my = ++this._stageTok; this._stageTok = my;
     const bar = this.progressBar(); this.stage.dataset.realstage = 'loading'; this.stage.dataset.detail = this._detail; this.setStageStatus('busy', 'Loading stage… (' + (this._detail === 'lite' ? 'reduced' : 'full') + ')');
     try {
@@ -242,7 +243,7 @@ class Viewer3D {
     s.mesh.count = s.N;
   }
   setCamera(mode, slot = 0) {
-    this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free';
+    this.mode = mode; this.focus = slot; this.controls.enabled = mode === 'free'; this._freeWas = null;
     if (mode !== 'free') return; this.controls.target.copy(this.look);
     if (this._own) { this.freeAtBurst(4, 12); this.cam.fov = this.baseFov; this.cam.near = this._near; this.cam.updateProjectionMatrix(); }   // (a burst's own shot has its own lens and does not move `look`)
     this.controls.update();
@@ -480,6 +481,7 @@ class Viewer3D {
   /** the middle of a fighter's body (the animation carries it away from where the fighter stands) */
   bodyAt(i) { const fi = this.fighters[i], rig = fi.kind === 'iso' ? fi.rig.active() : null, b = rig ? rig.view.bones[rig.boneIndex('root')] : null; if (!b) return this.chest(i); fi.group.updateMatrixWorld(true); return b.getWorldPosition(new THREE.Vector3()); }
   burstCamera(s, dt) {
+    if (this.cam.view && this.cam.view.enabled) this.cam.clearViewOffset();   // (left from an intro close-up the viewer jumped away from)
     const w = this._own || this._dark, fi = this.fighters[w.a], st = s.fighters[w.a], full = fxLevel() === 'full', rig = this._own && fi.rig.active(), mine = full && rig ? burstShot(rig, this.discfx.bank(fi.f.charId), rig.mi, st.mt * 2) : null, shot = mine || (full && rig ? this.promptStage(w, s) : null); this._shot = shot; const half = (f) => Math.tan(f * Math.PI / 360);
     const fov = shot ? fitFov(shot.fov, this.cam.aspect) : this.baseFov; const near = shot ? .01 : this._near; if (this.cam.fov !== fov || this.cam.near !== near) { this.cam.fov = fov; this.cam.near = near; this.cam.updateProjectionMatrix(); }   // (some effects sit 4 cm in front of the lens)
     if (shot) { shot.screen = [half(fov) * this.cam.aspect / (half(shot.fov) * GAME_ASPECT), half(fov) / half(shot.fov)];   // what is stuck to the screen covers the viewer's picture whatever its shape
@@ -524,12 +526,19 @@ class Viewer3D {
     this._ls = s; this._cine = s.cine || null;
     this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t), (i) => !!this.discfx && this.discfx.owns(i)), this.cam);
     this.updateParticles(dt);
-    if (this.mode === 'free') { this.controls.update(); this._ishot = null; this.introCamera(); } else if (this._own || this._dark) this.burstCamera(s, dt); else { this.frameCamera(s, dt); this.introCamera(); } if (this.discfx) this.discfx.screen = this.mode !== 'free' && this._own && this._shot ? this._shot.screen : null;
+    if (this.mode === 'free') this.freeCamera(vic); else if (this._own || this._dark) this.burstCamera(s, dt); else { this.frameCamera(s, dt); this.introCamera(); } if (this.discfx) this.discfx.screen = this.mode !== 'free' && this._own && this._shot ? this._shot.screen : null;
     if (this.discfx) { if (vic) this.discfx.list = []; this.discfx.draw(this.cam); }
     this.mfx3.group.visible = this.sparks.pts.visible = this.shards.mesh.visible = !vic; if (vic) this.lockRing.visible = false;   // nothing of the fight is left in the victory scene
     this.renderer.info.reset();
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
     this.draw();
+  }
+  /** the free camera; the victory scene borrows it for the game's shot (the winner stands on the stage's finish spot, which the viewer may not be looking at) and gives it back */
+  freeCamera(vic) {
+    const sh = vic ? this.introShot(vic, this.cam.aspect, vic.vis || 1) : null, c = this.controls; this._ishot = sh;
+    if (sh && !this._freeWas) { this._freeWas = [this.cam.position.clone(), c.target.clone()]; c.enabled = false; }
+    if (!sh) { if (this._freeWas) { this.cam.position.copy(this._freeWas[0]); c.target.copy(this._freeWas[1]); this._freeWas = null; c.enabled = true; } c.update(); }
+    this.introCamera();
   }
   /** the intro camera itself: exactly the game's picture between the letterbox bars; afterwards the lens goes back with the blend to the fight camera */
   introCamera() {
@@ -565,7 +574,7 @@ class Viewer3D {
     if (live || this._sh) { q.mesh.instanceMatrix.needsUpdate = true; this._sh = live; }
   }
   dispose() {
-    this.disposed = true; if (this._glass) this._glass.dispose(); if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unDisc(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
+    this.disposed = true; if (this._glass) this._glass.dispose(); if (this.darkSky) this.darkSky.dispose(); if (this.fieldGrid) this.fieldGrid.dispose(); this._bstages.forEach((p) => p.then((b) => b && b.dispose())); if (this.session) this.session.burstSpace = 'stage'; this._ro.disconnect(); this.unIso(); this.unStage(); this.unDisc(); this.unSet && this.unSet(); this.removeStage(); this.fighters.forEach((fi) => { fi.rig && fi.rig.dispose && fi.rig.dispose(); if (fi.cache) fi.cache.forEach((p) => p.then((x) => { if (x.rig !== fi.rig && x.rig.dispose) x.rig.dispose(); }).catch(() => {})); });
     this.mfx3.dispose(); if (this.discfx) this.discfx.dispose(); this.entLayer.dispose(); this.controls.dispose(); this.arena.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.canvas.remove(); this.tags.remove();
   }
 }

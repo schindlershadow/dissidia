@@ -3,6 +3,7 @@
 // (per stage id, per page session); nothing is stored or uploaded.
 import * as THREE from 'three';
 import { loadStageData } from './stageload.js';
+import { onDisc } from './state.js';
 import { visibleIndex } from './stagemodel.js';
 import { StageTime } from './stagetime.js';
 
@@ -16,6 +17,7 @@ export function stageMap(stageId, { bo = null, px = MAP_MAX_PX, onProgress } = {
   return cache.get(key);
 }
 export const dropStageMaps = () => cache.clear();
+onDisc(dropStageMaps);
 
 const TINT_VS = (sh) => sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
 async function render(stageId, bo, px, onProgress) {

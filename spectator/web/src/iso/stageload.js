@@ -2,6 +2,7 @@
 import { ISO, isoHas, isoGet } from './isofs.js';
 import { parseGMO } from './gmo.js';
 import { loadLayout, StageObjects } from './stageobjects.js';
+import { onDisc } from './state.js';
 import { STAGE_MAP, buildStageData, decodeTextures } from './stagemodel.js';
 
 const cache = new Map();
@@ -20,3 +21,4 @@ export function loadStageData(stageId, onProgress = () => {}) {
   return cache.get(stageId);
 }
 export const dropStageCache = () => cache.clear();
+onDisc(dropStageCache);   // (a disc picked over a saved copy may hold files the copy lacked)

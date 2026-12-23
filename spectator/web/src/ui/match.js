@@ -44,8 +44,7 @@ export function livePage(root, id) {
         document.title = `${m.match.fighters.map((f) => f.name || '').filter(Boolean).slice(0, 2).join(' vs ') || 'Live match'} - Dissidia 012 Spectator`;
       } else if (m.type === 'frame' && session) session.push(m.frame);
       else if (m.type === 'end' && session) {
-        session.endSeen = true; view.match.result = m.result;
-        view.noResult = !m.result || (m.result.winner < 0 && !(m.result.stats && m.result.stats.length));
+        session.endSeen = true; view.gotResult(m.result, !m.result || (m.result.winner < 0 && !(m.result.stats && m.result.stats.length)));
         if (stop) { stop(); stop = null; }                              // the match is over: no reconnect loop
         endTimer = setTimeout(() => view && view.showEnd(), 3000);        // the end screen even if the clock never reaches the last frame
         let tries = 0; pollIv = setInterval(async () => {                // once the server has stored it, "Watch replay" opens the stored match

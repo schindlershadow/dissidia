@@ -13,7 +13,7 @@ import { drawMovePrims } from './movefx2d.js';
 import { fxLevel as curFxLevel, settings, onSettings } from '../settings.js';
 import { knobs } from '../quality.js';
 import { loadBlockout } from '../blockout_data.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { stageModelAvailable } from '../iso/stageavail.js';
 
 /** the name tag over a fighter: the player (with their icon), or the character for a CPU */
@@ -32,7 +32,7 @@ export class Viewer2D {
     this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []); this.mfx = new MoveFxPlayer(match); this._ls = null; this._cine = null; this.session = null;
     this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
     loadBlockout(match.stage).then((b) => { if (this.disposed) return; this.bo = b; if (b) { this.R = Math.max(14, b.radius * 1.1); stage.dataset.map2d = this.map ? 'real' : 'blockout'; } this.loadMap(); });
-    this._isoKey = isoState.ready ? isoState.name : ''; this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : ''; if (k !== this._isoKey) { this._isoKey = k; this.map = null; this.loadMap(); } });
+    this.unIso = onDisc(() => { if (!isoState.busy) { this.map = null; this.loadMap(); } });
     this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this.loadMap(); } });   // a change swaps the map at once
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this.bindInput();

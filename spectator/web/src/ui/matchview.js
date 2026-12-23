@@ -264,24 +264,33 @@ export class MatchView {
     const cam = !!(v && v.kind === '3d' && v.setBanterShot), fid = hero, fx = h('div', { class: 'victory-fx' + (cam ? '' : ' flat') }, h('div', { class: 'vf-glow', 'aria-hidden': 'true' }), h('div', { class: 'vf-title' }, h('b', null, 'Victory'), h('span', null, charName(charIdAt(this.match, hero, last.t)))));
     this.stage.append(fx); this.stage.classList.add('victory');
     let len = cam ? VICTORY_LEN : 3.4; const t0 = performance.now(), spot = cam && v.finishSpot ? v.finishSpot(last.f) : null, stop = this.audio && this.audio.victory ? this.audio.victory(charIdAt(this.match, fid, last.t), cam, last.f, (end) => { len = Math.max(len, end + 0.6); }) : null;
-    const skip = (e) => { if (performance.now() - t0 > 400 && (e.type !== 'keydown' || ['Enter', ' ', 'Escape'].includes(e.key))) finish(); };
+    const skip = (e) => {   // (a key is taken here before onKey(), which would start the replay again; the camera bar's buttons are clicks inside the stage)
+      if (e.type === 'keydown') { if (!['Enter', ' ', 'Escape'].includes(e.key) || /INPUT|SELECT|TEXTAREA/.test(e.target && e.target.tagName)) return; e.preventDefault(); e.stopImmediatePropagation(); } else if (e.target.closest('button, a, select, .cambar')) return;
+      if (performance.now() - t0 > 400) finish();
+    };
     const finish = () => {
-      if (!this._vic && !this._vicOn) return; this._vicOn = false; cancelAnimationFrame(this._vic); this._vic = 0; this.stage.removeEventListener('click', skip); removeEventListener('keydown', skip); this.endVictory = null; fx.remove(); this.stage.classList.remove('victory');
+      if (!this._vic && !this._vicOn) return; this._vicOn = false; cancelAnimationFrame(this._vic); this._vic = 0; this.stage.removeEventListener('click', skip); removeEventListener('keydown', skip, true); this.endVictory = null; fx.remove(); this.stage.classList.remove('victory');
       if (stop) stop(); if (cam && this.viewer === v) v.setBanterShot(null); if (!this.disposed && this.resultShown) this.showResult();
     };
     const step = (now) => {
-      this._vic = 0; if (this.disposed) return finish(); const t = (now - t0) / 1000, wait = this.mode === 'live' && !this.match.result && t < 60;   // (live: the scene stays until the result has arrived)
+      this._vic = 0; if (this.disposed) return finish(); const t = (now - t0) / 1000, wait = this.mode === 'live' && !this.match.result && !this.noResult && t < 60;   // (live: the scene stays until the result has arrived, or none will come)
       if (t >= len && !wait) return finish();
       if (cam) v.setBanterShot({ fid, t, mode: 'full', cut: 'win', cam: VICTORY_CAM, vis: 1, shift: 0, victory: true, spot });
       this._vic = requestAnimationFrame(step);
     };
-    this._vicOn = true; this.endVictory = () => { this.resultShown = false; finish(); }; this.stage.addEventListener('click', skip); addEventListener('keydown', skip); this._vic = requestAnimationFrame(step);
+    this._vicOn = true; this.endVictory = () => { this.resultShown = false; finish(); }; this.stage.addEventListener('click', skip); addEventListener('keydown', skip, true); this._vic = requestAnimationFrame(step);
   }
   showResult() {
     const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult,
       onReplay: () => { el.remove(); this.startLocalReplay(); }, replayHref: this.storedId ? '#/match/' + encodeURIComponent(this.storedId) : '' });
+    if (this.endEl) this.endEl.remove(); this.endEl = el; this._endHad = !!this.match.result;
     this.stage.append(el); const b = el.querySelector('.btn'); if (b) b.focus({ preventScroll: true });
     if (this.fx) this.fx.burst({ x: this.fx.w / 2, y: this.fx.h * 0.3 }, 60, { col: ['#fff6c8', '#ffd86a', '#9fd0ff'], speed: 380, size: 8, life: 2.2, type: 'shard', g: 160 });
+  }
+  /** live: the match is over on the server; an end screen that was up before the result came is made again */
+  gotResult(result, noResult) {
+    this.match.result = result; this.noResult = noResult;
+    if (result && this.endEl && this.endEl.isConnected && !this._endHad) this.showResult();
   }
   startLocalReplay() {
     const s = this.session; this.resultShown = false;

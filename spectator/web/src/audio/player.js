@@ -132,6 +132,7 @@ export class MatchAudio {
   }
   /** keep the right player running (called every poll) */
   musicSync(run) {
+    if (this.scene) { if (this.ambient) { this.ambient.stop(); this.ambient = null; } return; }   // the victory scene has its own music
     const src = this.musicSource(), p = musicPick(), failed = src === 'bundled' && this.iso && !p.startsWith('cc:') && this.bgmFail.size > 0;
     if (this.note) this.note(failed ? 'Your disc\'s music could not be loaded: playing a bundled track. Pick the ISO again to fix it.' : '');
     if (src !== 'disc' && (this.bgm || this.bgmLoading >= 0)) this.stopBgm();
@@ -156,7 +157,7 @@ export class MatchAudio {
   }
   /** (re)establish the music for the clock: after the first gesture, a seek, a disc being loaded, speed back to 1 */
   resync() {
-    if (this.disposed || !live()) return;
+    if (this.disposed || !live() || this.scene) return;
     if (!this.iso) preloadSfx();
     if (this.iso && (this.hasSnd() || this.discPick() != null)) { this.bgmWant = this.wanted(); if (this.musicSource() === 'disc') this.startBgm(); }
     this.musicSync(!this.s.paused);

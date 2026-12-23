@@ -31,6 +31,7 @@ export function deriveEvents(prev, cur, n, exact = {}) {   // exact.hp / exact.b
 const TWIN_KEYS = { ko: 'dst', exOn: 'src', exOff: 'src', tagIn: 'src' };   // real events whose derived twin is looked for (kind -> the field naming the fighter)
 
 const FINISH = 3;   // seconds shown after the deciding KO (the kill camera's slow motion); then the game's result scenes begin
+const BURST_START = 6;   // the winner can start an EX Burst on the beaten foe until the game's own scene begins, 5.6 to 6 s after the KO
 const SINK = 12, ASSIST_STILL = 1.5, ASSIST_CALL = 1, ASSIST_ENTER = 1.1, ASSIST_FALL = 101;   // a one-tick drop (m) that is a teleport, not a fall; how long an old stream's assist may stand perfectly still before it counts as gone
 
 /** Fighters the game has put away without the stream saying "tagged out" get `hidden` (the viewers do not draw them; the HUD is not told): teleported straight down under the stage (an EX Burst's bystanders,
@@ -115,10 +116,12 @@ export class Session {
     const teams = [...new Set(T.map((x) => x.team))], lost = teams.filter((t) => T.every((x, i) => x.team !== t || down(i))); if (!lost.length || lost.length < teams.length - 1) return null;
     const lastOf = (test) => { for (let i = this.eventLog.length - 1; i >= 0; i--) if (test(this.eventLog[i])) return this.eventLog[i]; return null; };
     const ko = lastOf((e) => e.k === 'ko' && lost.includes((T[e.dst] || {}).team)); if (!ko) return null;
-    const be = lastOf((e) => e.k === 'exBurstEnd'), w = this.bursts[this.bursts.length - 1], mine = w && w.t0 < ko.t + FINISH && (w.t1 == null || w.t1 > ko.t);
+    // somebody of the beaten side stood after that KO: it did not decide the fight (he left, or his connection was lost)
+    for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t > ko.t + 1; i--) if (this.frames[i].fighters.some((x, k) => T[k] && lost.includes(T[k].team) && !x.out && !x.ko && x.hp > 0)) return null;
+    const be = lastOf((e) => e.k === 'exBurstEnd'), w = this.bursts[this.bursts.length - 1], mine = w && w.t0 < ko.t + BURST_START && (w.t1 == null || w.t1 > ko.t);
     if (mine && w.t1 == null && live) return null; const t = mine ? w.t1 ?? f.t : be && be.t > ko.t && be.t < ko.t + 12 ? be.t : ko.t;
     if (live && !this.eventLog.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on && e.t >= ko.t - 0.2)) return null;
-    const alive = teams.filter((x) => !lost.includes(x)); return { t, end: t + FINISH, winner: alive.length === 1 ? alive[0] : -1, by: ko.src };
+    const alive = teams.filter((x) => !lost.includes(x)); return { t, end: t + FINISH, ko: ko.t, winner: alive.length === 1 ? alive[0] : -1, by: ko.src };
   }
   /** a loaded recording: leave out everything after the finish */
   trim() {
@@ -132,7 +135,8 @@ export class Session {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
     if (this.live && this.decided && frame.t > this.decided.end) {   // the result scenes; a fighter of the beaten side who stands again means that it went on
-      if (!frame.fighters.some((x, i) => (this.match.fighters[i] || {}).team !== this.decided.winner && !x.out && !x.ko && x.hp > 0)) return;
+      const late = frame.t < this.decided.ko + BURST_START && (frame.fighters.some((x) => x.exBurst && !x.out) || frame.ev.some((e) => e.k === 'exBurst'));   // or the winner starts a burst after all
+      if (!late && !frame.fighters.some((x, i) => (this.match.fighters[i] || {}).team !== this.decided.winner && !x.out && !x.ko && x.hp > 0)) return;
       this.decided = null;
     }
     if (!last) { let lead = 0; for (const e of frame.ev) if (e.k === 'banter' && e.kindId === 0 && e.ago > lead) lead = e.ago; this._tMin = lead > 0 ? frame.t - Math.min(20, lead / 30) : null; }
