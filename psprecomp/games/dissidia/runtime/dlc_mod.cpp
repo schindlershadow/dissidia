@@ -5,6 +5,10 @@
 // region's folder name; with all DLC folders off, none are found. Without any DLC folder, hand-copied files are found
 // case-insensitively. Changes apply at next start.
 #include "dlc_import.h"
+#include "ability_merge.h"
+#include "gim_decode.h"
+#include "package_mods.h"
+#include "skins.h"
 #include "psp_env_hot.h"
 
 #include "hle/psp_hle_io.h"
@@ -17,6 +21,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -30,6 +35,7 @@ namespace fs = std::filesystem;
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
 bool dissidia_retail_gate();       // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no mod folders
+const char* dissidia_fighter_name(int id);   // save_summary.cpp
 
 namespace {
 
@@ -46,6 +52,7 @@ struct DlcState {
     // on, e.g. Bartz's Dissidia 1 moves). Used only where the player has that DLC file (a DLC mod folder that is on, or
     // a memory stick copy); otherwise players without the DLC would get it and desync online.
     std::map<std::string, std::string> overrides;
+    std::map<std::string, std::string> skins;      // the made-up DLC files of the skins that are on (skins.h)
 };
 std::mutex g_mu;
 DlcState g_st;
@@ -76,12 +83,25 @@ bool json_off(const std::string& js) {
     return js.compare(v, 5, "false") == 0;
 }
 
+// The skins that are on, as DLC files. A skin's first time takes about 0.1 s (its model gets the disc's travel): done right after an install, else here.
+std::map<std::string, std::string> skin_files() {
+    const std::string data = psp_path_to_host("disc0:/PSP_GAME/USRDIR/DATA");
+    const auto disc = [&](const std::string& asset, dissidia_skins::Bytes* out) { return dissidia::read_asset(data, "", asset, out); };
+    dissidia_skins::Bytes main;
+    if (!disc("general_archive/main/main.bin", &main)) return {};
+    return dissidia_skins::skins_dlc_files(dissidia_mods_dir(), dissidia_skins::retail_rows(dissidia::main_bin_objentry(main)), disc);
+}
+
 void build_state() {
     g_st = DlcState();
     g_st.built = true;
     if (dissidia_retail_gate()) return;
     const fs::path mods = fs::u8path(dissidia_mods_dir());
     std::error_code ec;
+    if (fs::is_directory(mods / dissidia_skins::kFolder, ec)) {
+        g_st.skins = skin_files();
+        std::fprintf(stderr, "[SKINS] %zu file(s) of added skins\n", g_st.skins.size());
+    }
     std::vector<fs::path> dirs;
     for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
@@ -147,6 +167,7 @@ std::string remap_ms_path(const std::string& host) {
     {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_st.built) build_state();
+        if (const auto s = g_st.skins.find(name); s != g_st.skins.end()) return s->second;
         if (const auto o = g_st.overrides.find(name); o != g_st.overrides.end()) ov = o->second;
     }
     const std::string base = resolve_owned(host, ms0, slash, name);
@@ -195,19 +216,22 @@ struct Prog {
 
 std::string import_any(const std::string& src, const std::string& mods) {
     std::error_code ec;
-    std::string folder = src, tmp;
+    std::string folder = src, tmp, pack;
     if (fs::is_regular_file(fs::u8path(src), ec)) {
         // No check of the file name: Android's picker hands over a copy named ".picked/picked.archive"; extract() knows an archive by its content.
         tmp = mods + "/.dlc_unpack";
         fs::remove_all(fs::u8path(tmp), ec);
         g_prog.set("Unpacking the archive ...");
-        const std::string err = psp_savearchive::extract(src, tmp);
+        const std::string err = psp_savearchive::extract(src, tmp, 4ull << 30);   // (a costume pack unpacks to about 1 GB)
         if (!err.empty()) { fs::remove_all(fs::u8path(tmp), ec); return "Not installed: " + err; }
         folder = tmp;
+        pack = fs::u8path(src).stem().u8string();
+        if (pack.empty() || pack == "picked") pack = "Costume pack";
     }
     g_prog.set("Copying the DLC files ...");
-    const dissidia_dlc::Result r = dissidia_dlc::import_folder(folder, mods);
+    const dissidia_dlc::Result r = dissidia_dlc::import_folder(folder, mods, pack);
     if (!tmp.empty()) fs::remove_all(fs::u8path(tmp), ec);
+    if (r.text.find(" skin") != std::string::npos) { g_prog.set("Preparing the skins ..."); skin_files(); }
     return r.text;
 }
 
@@ -231,6 +255,50 @@ void import_status(unsigned* revision, bool* busy, std::string* text) {
     if (revision) *revision = g_prog.revision;
     if (busy) *busy = g_prog.busy.load();
     if (text) *text = g_prog.text;
+}
+
+// ---- Mods > Skins: the skins of the installed costume packs, by fighter (skins.h) -------------------------------------
+
+std::vector<dissidia_skins::Skin> g_skins;   // settings thread
+bool g_skins_read = false;
+unsigned g_skins_rev = 0;                    // the import seen last
+std::vector<uint8_t> g_skin_fighters;        // the groups
+
+const std::vector<dissidia_skins::Skin>& skins_now() {
+    unsigned rev; bool busy;
+    import_status(&rev, &busy, nullptr);
+    if (!g_skins_read || (!busy && rev != g_skins_rev)) { g_skins = dissidia_skins::skins_list(dissidia_mods_dir()); g_skins_read = true; g_skins_rev = rev; }
+    return g_skins;
+}
+std::vector<std::string> skin_groups() {
+    std::vector<std::string> v;
+    g_skin_fighters.clear();
+    for (const auto& s : skins_now()) if (g_skin_fighters.empty() || g_skin_fighters.back() != s.fighter) { g_skin_fighters.push_back(s.fighter); v.push_back(dissidia_fighter_name(s.fighter)); }
+    return v;
+}
+std::vector<PspModPick> skin_items(size_t group) {
+    std::vector<PspModPick> v;
+    std::map<std::string, int> n;
+    for (const auto& s : skins_now()) {
+        if (group >= g_skin_fighters.size() || s.fighter != g_skin_fighters[group]) continue;
+        PspModPick p;
+        p.id = s.id; p.name = (s.pack.empty() ? std::string("Costume pack") : s.pack) + " " + std::to_string(++n[s.pack]); p.on = s.on();
+        p.note = (s.on() ? "On: Player Select shows it as LOOK: DLC " + std::to_string(s.costume - 3) + " (Square) the next time the game starts. " : "Off. ") +
+                 (s.assist ? "Also as an assist." : "As an assist the fighter keeps the usual look.") + " Up to 8 skins per fighter can be on.";
+        v.push_back(std::move(p));
+    }
+    return v;
+}
+bool skin_pick_on(const std::string& id, bool on, std::string* why) { g_skins_read = false; return dissidia_skins::skin_set_on(dissidia_mods_dir(), id, on, why); }
+bool skin_pick_remove(const std::string& id) { g_skins_read = false; return dissidia_skins::skin_delete(dissidia_mods_dir(), id); }
+std::shared_ptr<const PspModPicture> skin_picture(const std::string& id) {
+    const std::string b = read_text(fs::u8path(dissidia_mods_dir()) / dissidia_skins::kFolder / id / "face.gim");
+    dissidia::GimImage g;
+    if (b.empty() || !dissidia::gim_decode(reinterpret_cast<const uint8_t*>(b.data()), b.size(), 0, &g)) return nullptr;
+    auto p = std::make_shared<PspModPicture>();
+    p->w = g.w; p->h = g.h; p->rgba.resize(g.rgba.size() * 4);
+    std::memcpy(p->rgba.data(), g.rgba.data(), p->rgba.size());
+    return p;
 }
 
 }  // namespace
@@ -264,6 +332,13 @@ void dissidia_dlc_register_installers() {
     };
     psp_settings_add_mod_installer(zip);
     psp_settings_add_mod_installer(folder);
+    static const PspModPicks skins = {
+        "Skins",
+        "Skins\nThe costumes of the packs you installed, by fighter. They are added to the fighter's own costumes; up to 8 per fighter can be on. "
+        "A pack is installed like DLC: Install / Remove Mods > Install DLC. Changes take effect the next time the game starts.",
+        "Fighter", skin_groups, skin_items, skin_pick_on, skin_pick_remove, skin_picture,
+    };
+    psp_settings_set_mod_picks(skins);
     // PSPRECOMP_DLC_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
     if (const char* p = ENV_HOT("PSPRECOMP_DLC_IMPORT")) {
         if (p[0] && start_import(p)) {

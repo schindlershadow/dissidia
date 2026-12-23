@@ -17,8 +17,9 @@ bool looks_like_archive(const std::string& file_name);   // by the name: .zip .7
 
 // Unpacks `archive` into the (new or empty) folder `dest`. Entries that would land outside `dest` (absolute paths,
 // "..") are refused, as are archives over the limits (save archives are small). "" on success, else an error text.
-std::string extract(const std::string& archive, const std::string& dest);
 constexpr unsigned long long kMaxTotal = 512ull << 20;   // bytes unpacked
+// `max_total`: another limit (game content instead of saves). A .zip is read entry by entry, so its own size does not matter.
+std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total = kMaxTotal);
 constexpr int kMaxEntries = 20000;
 
 // Writes a .zip of the folders `dirs` (each stored under its own folder name, files only, one level). "" on success.

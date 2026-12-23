@@ -166,3 +166,18 @@ its assist use the mod's model; the other side gets the retail one. It works on 
   both fighters drawn. `PSPRECOMP_FIND_LOG=1` logs every package lookup with its caller.
 
 Game modules add such saved on/off rows to the Mods page with `psp_settings_add_mod_option` (`psp_settings.h`).
+
+## Skins: costume packs beside each other
+
+A costume pack made for the PSP game reuses the official DLC's rows and file names, so two packs replace each other. *Install DLC* takes such a pack apart (`runtime/skins.cpp`): files identical to the official DLC (hash table `dlc_official.inc`) are installed as the DLC, every other player costume becomes a **skin** in
+
+`mods/skins/<id>/{skin.json, model.gmo, assist.gmo, aura.exex, face.gim}`
+
+with id = the first 16 hex digits of the model's SHA-256, so the same skin in two packs is kept once. Music and unknown files are left out and counted; damaged models are left out and named.
+
+- **On and off**: Settings > Mods > Skins, by fighter, with the skin's battle picture. Up to 8 per fighter are on (costumes 5..12; 4 stays the official DLC's) and 195 rows in all, a skin with an assist model taking two (rows 55..249; 1..54 are official, 250..255 are for online matches). New skins are switched on in turns over the fighters until the rows run out. Changes apply at the next start.
+- **At start** the skins that are on are shown to the game as more DLC: `dlc_mod.cpp` answers the memory stick look-ups with made-up row files (`mods/skins/.rows`) and the skins' files. The row is a copy of the disc's first costume, so only model, aura and picture differ. The first time, the model gets the disc's travel ([formats.md](formats.md)) and the disc's `.cosx` is put next to it.
+- **Extra weapon rows** of a pack are not used: such a skin shows the fighter's usual weapon (18 of the 665 costumes looked at).
+- A costume number without a row (a skin that was switched off or deleted) falls back to the first costume.
+- When two fighters of the same character need different outfits, the game picks from the disc's and the official DLC's only: the other machines of an online match may not have a skin.
+- Skins are off in PPSSPP-compatible play with Extras off.

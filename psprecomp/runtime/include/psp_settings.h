@@ -13,9 +13,11 @@
 // psp_settings_request_open() from a game module's menu entry. PSPRECOMP_SETTINGS_MENU=0 disables it.
 #pragma once
 
-#include <cstdint>
 #include <atomic>
+#include <cstdint>
+#include <memory>
 #include <string>
+#include <vector>
 
 union SDL_Event;
 
@@ -92,6 +94,21 @@ struct PspModOption {
     const char* key;
     bool def = false;
 };
+/// A game module's page under Mods with things in groups, each switched on and off (costumes by fighter ...), with a picture. Called on the
+/// settings thread; a change applies at the next start.
+struct PspModPicture { std::vector<uint8_t> rgba; int w = 0, h = 0; };
+struct PspModPick { std::string id, name, note; bool on = false; };   // `note`: one more line of help
+struct PspModPicks {
+    const char* label;                                           // the row on the Mods page, and the page's title
+    const char* help;
+    const char* group_label;                                     // "Fighter"
+    std::vector<std::string> (*groups)();                        // none: the row is not shown
+    std::vector<PspModPick> (*items)(size_t group);
+    bool (*set_on)(const std::string& id, bool on, std::string* why);
+    bool (*remove)(const std::string& id);
+    std::shared_ptr<const PspModPicture> (*picture)(const std::string& id);   // may be null
+};
+void psp_settings_set_mod_picks(const PspModPicks& picks);
 void psp_settings_add_mod_option(const PspModOption& opt);
 bool psp_mod_option_on(const PspModOption& opt);
 

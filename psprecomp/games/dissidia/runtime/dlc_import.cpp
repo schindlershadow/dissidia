@@ -1,5 +1,6 @@
 // dlc_import.cpp - see dlc_import.h.
 #include "dlc_import.h"
+#include "skins.h"
 
 #include "../../../runtime/src/hle/psp_savemgr.h"
 
@@ -122,11 +123,11 @@ std::vector<Source> detect() {
     return out;
 }
 
-Result import_folder(const std::string& src, const std::string& mods_dir) {
+Result import_folder(const std::string& src, const std::string& mods_dir, std::string pack) {
     Result r;
     std::error_code ec;
     if (src.empty() || !fs::is_directory(fs::u8path(src), ec)) { r.text = "Not installed: that is not a folder."; return r; }
-    const std::vector<std::string> files = collect(src);
+    std::vector<std::string> files = collect(src);
     if (files.empty()) {
         // a save (a <disc id>GameData.. folder with PARAM.SFO / DISSIDIA.BIN) picked by mistake: say where saves go
         for (auto it = fs::recursive_directory_iterator(fs::u8path(src), ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
@@ -138,6 +139,16 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
         }
         r.text = "Not installed: no DLC files found. Dissidia 012's DLC is a folder of files named like eac7bf53.edat (PSP/GAME/ULUS10566 on a memory stick or in PPSSPP).";
         return r;
+    }
+    if (pack.empty()) pack = fs::u8path(src).filename().u8string();
+    const dissidia_skins::Import skins = dissidia_skins::skins_import(files, pack, mods_dir);
+    std::string skins_text;
+    if (skins.skins || skins.damaged) {
+        skins_text = skins.text() + " Choose which are on in Settings > Mods > Skins.";
+        for (const std::string& n : skins.damaged_names) skins_text += (&n == &skins.damaged_names[0] ? "\nDamaged: " : ", ") + n;
+        r.files = skins.added;
+        if (skins.official.empty() || !skins.error.empty()) { r.ok = skins.error.empty(); r.text = skins_text + (r.ok && skins.added ? "\nTakes effect the next time the game starts." : ""); return r; }
+        files = skins.official;   // the official DLC in the same folder: installed as itself
     }
     const fs::path mod = fs::u8path(mods_dir) / kModFolder, dir = mod / "dlc";
     fs::create_directories(dir, ec);
@@ -175,8 +186,8 @@ Result import_folder(const std::string& src, const std::string& mods_dir) {
         o << total << " DLC file" << (total == 1 ? "" : "s") << " (" << (total_bytes >> 20) << " MB)\n";
     }
     r.ok = true;
-    r.files = done;
-    r.text = "Installed " + std::to_string(done) + " DLC file" + (done == 1 ? "" : "s") + " (" + std::to_string(r.bytes >> 20) + " MB) as the mod Dissidia 012 DLC." + coverage(dir) + " Takes effect the next time the game starts.";
+    r.files += done;
+    r.text = (skins_text.empty() ? "" : skins_text + "\n") + "Installed " + std::to_string(done) + " DLC file" + (done == 1 ? "" : "s") + " (" + std::to_string(r.bytes >> 20) + " MB) as the mod Dissidia 012 DLC." + coverage(dir) + " Takes effect the next time the game starts.";
     return r;
 }
 

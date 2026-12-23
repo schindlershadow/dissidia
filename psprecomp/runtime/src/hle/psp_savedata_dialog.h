@@ -216,6 +216,8 @@ struct SetRow {
     bool on = false;            // Toggle
     float progress = 0.f;       // Progress: 0..1
     int steps = 0, cur = 0;     // Slider: number of positions (>= 2) and the current one
+    std::shared_ptr<const std::vector<uint8_t>> pic;   // a picture at the right of the description (RGBA8, pic_w x pic_h)
+    int pic_w = 0, pic_h = 0;
     bool selectable() const { return kind != SetKind::Header; }
 };
 constexpr int SET_MAX_IDS = 1024;
