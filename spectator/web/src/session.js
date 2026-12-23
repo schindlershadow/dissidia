@@ -1,8 +1,10 @@
 // Playback of one match: a frame buffer, a clock, interpolation and event dispatch. Used for live (clock follows the newest frame
 // minus a jitter delay), replays (seekable, variable speed) and local replay files.
-import { initChars, growChars, noteCharEvent, noteFirstHp, syncChars } from './chartrack.js';
+import { initChars, growChars, noteCharEvent, noteFirstHp, syncChars, charIdAt } from './chartrack.js';
 import { annotateKos } from './fx/multiko.js';
 import { blankState } from './protocol.js';
+import { ShotTracker } from './fx/shots.js';
+import { RunTracker } from './fx/runs.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
@@ -45,13 +47,15 @@ export function markHidden(prev, cur, burst) {   // `burst`: the open EX Burst w
   if (cur.ev.some((e) => e.k === 'tagIn')) cur.ev = cur.ev.filter((e) => !(e.k === 'tagIn' && cur.fighters[e.src] && cur.fighters[e.src].dead));
 }
 
+const inBurst = (f) => f.script >= 8000 && f.script < 8600;   // (8600: back on the stage)
 export class Session {
   constructor(match, { live = false, delay = 0.4 } = {}) {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     initChars(match); this.charListeners = new Set();
     this.assists = new Map(); this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false;   // chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
+    this.shots = new ShotTracker(); this.spawns = new ShotTracker([3]); this.runs = new RunTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
+    this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.fields = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.burstSpace = 'stage';   // burstSpace: where the two fighters of a burst are shown, 'stage' = where the fight was, 'own' = in the burst's own space (the viewer draws its backdrop). chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the
    * others stay). A window runs from exBurst to exBurstEnd (or the burster leaving its 8xxx scripts); `pre` keeps both
@@ -60,18 +64,31 @@ export class Session {
     for (const e of frame.ev) {
       if (e.k === 'exBurst' && e.src >= 0 && e.dst >= 0 && !this.bursts.some((w) => w.t1 == null && w.a === e.src)) {
         const ref = last || frame, A = ref.fighters[e.src], B = ref.fighters[e.dst], vf = frame.fighters[e.dst];
-        this.bursts.push({ a: e.src, b: e.dst, t0: frame.t, t1: null, y: ref.fighters.map((x) => x.y), pre: A && B ? { a: { x: A.x, y: A.y, z: A.z }, b: { x: B.x, y: B.y, z: B.z } } : null, hp0: ref.fighters[e.dst] ? ref.fighters[e.dst].hp : (vf ? vf.hp : 0), hits: 0, name: '', everScript: false });
+        this.bursts.push({ a: e.src, b: e.dst, t0: frame.t, t1: null, y: ref.fighters.map((x) => x.y), pre: A && B ? { a: { x: A.x, y: A.y, z: A.z }, b: { x: B.x, y: B.y, z: B.z } } : null, hp0: ref.fighters[e.dst] ? ref.fighters[e.dst].hp : (vf ? vf.hp : 0), hits: 0, name: '', everScript: false, scripts: [] });
       } else if (e.k === 'exBurstEnd') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src); if (w) w.t1 = frame.t; }
       else if (e.k === 'hpMove') { const w = this.bursts.find((x) => x.t1 == null && x.a === e.src && !x.name && frame.t - x.t0 < 6); if (w) w.name = e.name; }
     }
+    if (!last || frame.t - last.t > .1) frame.fighters.forEach((f, i) => {   // the stream starts (or goes on after a lost connection) in the middle of a burst: its start event is gone
+      if (!inBurst(f) || (last && last.fighters[i] && inBurst(last.fighters[i])) || this.bursts.some((w) => w.t1 == null)) return; const near = (x, k) => k !== i && !x.out && Math.hypot(x.x, x.z) < 40 && this.match.fighters[k].team !== this.match.fighters[i].team;
+      const at = frame.fighters.map((x, k) => (near(x, k) ? Math.hypot(x.x, x.z) : Infinity)), b = at.indexOf(Math.min(...at)); if (at[b] < Infinity) this.bursts.push({ a: i, b, t0: frame.t, t1: null, y: frame.fighters.map((x) => x.y), pre: null, hp0: frame.fighters[b].hp, hits: 0, name: '', everScript: false, scripts: [] });
+    });
     for (const w of this.bursts) {
       if (w.t1 != null) continue; const f = frame.fighters[w.a]; if (!f) continue;
-      const inB = f.script >= 8000 && f.script < 9000; if (inB) w.everScript = true;
+      const inB = f.script >= 8000 && f.script < 9000; if (inB) { w.everScript = true; const L = w.scripts, l = L[L.length - 1]; if (!l || l.script !== f.script || f.mt < l.mt) L.push({ script: f.script, t: frame.t, mt: f.mt }); else l.mt = f.mt; } if (w.own0 == null && inBurst(f) && Math.hypot(f.x, f.z) < 3) w.own0 = frame.t;   // moved to the burst's own space (some ticks after the start)
+      if (w.own0 != null && inB) (w.ys ||= {})[f.script] = Math.min(w.ys[f.script] ?? Infinity, f.y);   // his height in each script (its first ticks jump about)
       if ((w.everScript && !inB) || frame.t - w.t0 > 30) w.t1 = frame.t;
     }
+    // Feral Chaos (32): his first burst (Regnum Dei) ends in about 20 s of normal fighting on his own field at the origin, until his second one (Nexus Ultimus)
+    const lw = this.bursts[this.bursts.length - 1], at0 = (i) => { const x = frame.fighters[i]; return x && !x.out && Math.hypot(x.x, x.z) < 40; }, back = (i) => frame.fighters[i].script === 8600;
+    for (const g of this.fields) if (g.t1 == null && (lw.t0 > g.t0 || !at0(g.a) || !at0(g.b) || back(g.a) || frame.t - g.t0 > 40)) g.t1 = frame.t;
+    if (lw && lw.t1 === frame.t && lw.own0 != null && lw.scripts.length && charIdAt(this.match, lw.a, frame.t) === 32 && !lw.scripts.some((x) => x.script >= 8102 && x.script <= 8500 || x.script === 8600) && at0(lw.a) && at0(lw.b) && !back(lw.a)) this.fields.push({ a: lw.a, b: lw.b, t0: frame.t, t1: null });
   }
   /** the burst window holding time t (or null) */
   burstAt(t) { for (let i = this.bursts.length - 1; i >= 0; i--) { const w = this.bursts[i]; if (t >= w.t0 && (w.t1 == null || t < w.t1)) return w; } return null; }
+  /** the burst whose two fighters stand in its own space at time t (or null) */
+  ownBurst(t) { const w = this.bursts.length ? this.burstAt(t) : null; return w && w.own0 != null && t >= w.own0 ? w : null; }
+  /** Feral Chaos' battlefield at time t: { a: he, b: his victim } fight around the origin, away from the others (or null) */
+  fieldAt(t) { return this.fields.find((g) => t >= g.t0 && (g.t1 == null || t < g.t1)) || null; }
   on(f) { this.listeners.add(f); return () => this.listeners.delete(f); }
   /** `fn(fid, charId)` whenever the character on a slot changes with the clock (tag-in, KO replacement, a seek across one). The match's fighters (charId / hpMax) already hold the new values. */
   onChar(fn) { this.charListeners.add(fn); return () => this.charListeners.delete(fn); }
@@ -100,7 +117,7 @@ export class Session {
     annotateKos(frame.ev, this.eventLog, frame.t);   // multi-kills (fx/multiko.js)
     this.trackBursts(last, frame);
     markHidden(last, frame, this.bursts.find((w) => w.t1 == null));
-    this.frames.push(frame);
+    this.frames.push(frame); this.shots.push(frame, this.match); this.spawns.push(frame, this.match); this.runs.push(frame, this.match);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }
     frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
@@ -139,7 +156,7 @@ export class Session {
     for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
   }
   load(frames) {
-    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map();
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map(); this.shots.reset(); this.spawns.reset(); this.runs.reset();
     for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
     frames.forEach((f) => this.push(f));
     this.started = true; this.clock = this.tMin; this.cursor = 0; this.syncChars(true);
@@ -194,33 +211,48 @@ export class Session {
     const a = fr[i], b = fr[Math.min(i + 1, fr.length - 1)], k = b === a ? 0 : (t - a.t) / (b.t - a.t);
     return this._cur(a, b, Math.min(1, Math.max(0, k)));
   }
+  /** the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept) */
+  _burstPlace(w, A, B, t) {
+    if (this.burstSpace === 'own' && this.ownBurst(t) === w) { const script = this.frames[Math.max(0, this.indexAt(t))].fighters[w.a].script, ring = charIdAt(this.match, w.a, t) === 29 && script > 8100 && script < 8109; if (A && !ring) { A.x = A.z = A.yaw = 0; A.y = (w.ys && w.ys[script]) ?? A.y; } return; }   // the burster stands over the origin (the game moves Prishe round her ring of orbs), the victim where the stream has them
+    if (!A || !B) return; const own = this.ownBurst(t) === w, far = (p) => Math.hypot(p.x, p.z) > 14;
+    const moved = w.pre && Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b));
+    if (moved) { const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, y0 = Math.min(w.pre.a.y, w.pre.b.y); for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; } }
+    if ((moved || own) && Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
+  }
+  /** hits and BRV damage of a burst until time t, and which camera cut it is at (a new one per script, and every 2.6 s of a long one) */
+  _burstCount(w, t) {
+    let hits = 0, brv = 0; for (let i = this.eventLog.length - 1; i >= 0; i--) { const e = this.eventLog[i]; if (e.t < w.t0) break; if (e.t <= t && e.k === 'hit' && e.src === w.a && e.dst === w.b) { hits++; if (e.kind !== 'hp') brv += e.amount || 0; } }
+    let cut = 0, from = w.t0; w.scripts.forEach((s, i) => { if (s.t <= t) { cut = i; from = s.t; } }); return { hits, brv, cut: cut + Math.floor((t - from) / 2.6) };
+  }
+  _rootOf(a, b, k, i) {
+    const s = a.fighters[i], n = b.fighters[i], kk = Math.hypot(n.x - s.x, n.z - s.z) > 30 || n.out !== s.out || this.ownBurst(a.t) !== this.ownBurst(b.t) ? 0 : k;   // teleports (tag in, hand-over) do not slide
+    return { x: lerp(s.x, n.x, kk), y: lerp(s.y, n.y, kk), z: lerp(s.z, n.z, kk), yaw: lerpAngle(s.yaw, n.yaw, kk) };
+  }
+  /** where fighter i is drawn at time t: {x, y, z, yaw}, like sample() but without its buffer (effects ask for many past moments per frame) */
+  rootAt(i, t) {
+    const fr = this.frames; if (!fr.length) return null;
+    const j = Math.max(0, this.indexAt(t)), a = fr[j], b = fr[Math.min(j + 1, fr.length - 1)], k = b === a ? 0 : Math.min(1, Math.max(0, (t - a.t) / (b.t - a.t)));
+    if (!a.fighters[i]) return null; const r = this._rootOf(a, b, k, i), w = this.burstAt(t);
+    if (w && (i === w.a || i === w.b)) { const o = this._rootOf(a, b, k, i === w.a ? w.b : w.a); if (i === w.a) this._burstPlace(w, r, o, t); else this._burstPlace(w, o, r, t); }
+    return r;
+  }
   _cur(a, b, k) {
     if (!this._buf || this._buf.fighters.length !== a.fighters.length) this._buf = { fighters: a.fighters.map(() => ({})), timer: 0, t: 0, f: 0 };
     const o = this._buf; { const ea = a.ents || [], eb = b.ents || []; o.ents = ea.map((x) => { const y = k > 0 ? eb.find((z) => z.id === x.id) : null; return y ? { ...x, x: lerp(x.x, y.x, k), y: lerp(x.y, y.y, k), z: lerp(x.z, y.z, k), yaw: lerpAngle(x.yaw, y.yaw, k), pitch: lerp(x.pitch, y.pitch, k) } : x; }); }
     o.timer = a.timer; o.t = lerp(a.t, b.t, k); o.f = a.f; o.k = k;
     a.fighters.forEach((s, i) => {
       const n = b.fighters[i], d = o.fighters[i];
-      const jump = Math.hypot(n.x - s.x, n.z - s.z) > 30 || n.out !== s.out;          // teleports (tag in, hand-over) do not slide
-      const kk = jump ? 0 : k;
-      d.x = lerp(s.x, n.x, kk); d.y = lerp(s.y, n.y, kk); d.z = lerp(s.z, n.z, kk); d.yaw = lerpAngle(s.yaw, n.yaw, kk);
+      Object.assign(d, this._rootOf(a, b, k, i));
       d.hp = lerp(s.hp, n.hp, k); d.brv = lerp(s.brv, n.brv, k); d.assist = s.assist < 0 || n.assist < 0 ? s.assist : lerp(s.assist, n.assist, k); d.ex = lerp(s.ex, n.ex, k);
-      d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out || !!s.hidden; d.hidden = !!s.hidden; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
+      d.script = s.script; d.motion = s.motion; d.mt = s.mt + (n.script === s.script && n.motion === s.motion && !s.frozen ? (n.mt - s.mt) * k : 0); d.air = s.air; d.down = s.down; d.broken = s.broken; d.exMode = s.exMode; d.form = s.form; d.exBurst = s.exBurst; d.summon = s.summon; d.assistOn = s.assistOn; d.out = s.out || !!s.hidden; d.hidden = !!s.hidden; d.guard = s.guard; d.ko = s.ko; d.frozen = s.frozen; d.target = s.target;
     });
     const w = this.burstAt(o.t); o.cine = null;
     if (w) {
       const A = o.fighters[w.a], B = o.fighters[w.b];
-      if (w.pre && A && B) {   // the burst space is around the origin: show the two fighters where the fight was (offsets and facing kept)
-        const cx = (w.pre.a.x + w.pre.b.x) / 2, cz = (w.pre.a.z + w.pre.b.z) / 2, far = (p) => Math.hypot(p.x, p.z) > 14;
-        if (Math.hypot(A.x, A.z) < 12 && Math.hypot(B.x, B.z) < 12 && (far(w.pre.a) || far(w.pre.b))) {
-          const y0 = Math.min(w.pre.a.y, w.pre.b.y);
-          for (const f of [A, B]) { f.x += cx; f.z += cz; f.y = y0; }
-          if (Math.hypot(A.x - B.x, A.z - B.z) < 1.4) { B.x = A.x + Math.sin(A.yaw) * 2.1; B.z = A.z + Math.cos(A.yaw) * 2.1; }   // the retail motions carry them apart; without them the two stand on one spot: face to face
-        }
-      }
+      this._burstPlace(w, A, B, o.t);
       const sc = A ? A.script : 0, dur = o.t - w.t0, phase = sc >= 8600 ? 3 : sc >= 8500 ? 2 : sc >= 8100 ? 1 : 0;
-      const prog = phase === 3 ? 1 : Math.min(phase === 2 ? .97 : .9, Math.max(phase === 2 ? .88 : 0, dur / 13));
       const ease = Math.min(1, dur / .35, w.t1 != null ? (w.t1 - o.t) / .5 : 1);
-      o.cine = { gt: o.t, a: w.a, b: w.b, t0: w.t0, t1: w.t1, phase, prog, k: Math.max(0, ease), dmg: Math.max(0, w.hp0 - (B ? B.hp : w.hp0)), name: w.name, w };
+      o.cine = { gt: o.t, a: w.a, b: w.b, t0: w.t0, t1: w.t1, phase, k: Math.max(0, ease), ...this._burstCount(w, o.t), dmg: Math.max(0, w.hp0 - (B ? B.hp : w.hp0)), name: w.name, w };
     }
     return o;
   }
