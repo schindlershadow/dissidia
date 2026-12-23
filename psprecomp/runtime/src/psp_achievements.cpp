@@ -110,18 +110,33 @@ void RC_CCONV on_event(const rc_client_event_t* e, rc_client_t*) {
     }
 }
 
-bool read_key(const std::string& path, std::string* user, std::string* token) {
-    std::ifstream f(fs::u8path(path), std::ios::binary);
-    return std::getline(f, *user) && std::getline(f, *token) && !user->empty() && !token->empty();
+// The login file: user, token and a mark, one per line. Empty first lines = logged out on purpose (cloud sync leaves that alone).
+struct Key {
+    std::string user, token;
+    std::string mark;   // "new" = typed here and not in the cloud yet, "refused" = the site no longer takes the token
+    bool ok() const { return !user.empty() && !token.empty(); }
+    bool usable() const { return ok() && mark != "refused"; }
+    std::string text() const { return user + "\n" + token + "\n"; }
+};
+
+bool parse_key(std::istream& f, Key* k) {
+    if (!std::getline(f, k->user) || !std::getline(f, k->token)) return false;
+    std::getline(f, k->mark);
+    return true;
 }
 
-void write_key(const std::string& path, const std::string& user, const std::string& token) {
+bool read_key(const std::string& path, Key* k) {   // false = no file
+    std::ifstream f(fs::u8path(path), std::ios::binary);
+    return parse_key(f, k);
+}
+
+void write_key(const std::string& path, const Key& k) {
     const fs::path p = fs::u8path(path), tmp = fs::u8path(path + ".tmp");
     std::error_code ec;
     {
         std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
         fs::permissions(tmp, fs::perms::owner_read | fs::perms::owner_write, fs::perm_options::replace, ec);   // before the token is in it
-        f << user << '\n' << token << '\n';
+        f << k.text() << k.mark << '\n';
         if (!f.flush()) { std::fprintf(stderr, "[ACH] cannot save the login\n"); return; }
     }
     fs::rename(tmp, p, ec);
@@ -154,12 +169,22 @@ void RC_CCONV on_loaded(int result, const char* error, rc_client_t* c, void*) {
     notify("RetroAchievements: " + std::to_string(s.num_unlocked_achievements) + " of " + std::to_string(s.num_core_achievements) + " earned");
 }
 
-void RC_CCONV on_login(int result, const char* error, rc_client_t* c, void*) {
+void RC_CCONV on_login(int result, const char* error, rc_client_t* c, void* typed) {   // typed: with a password, not the saved token
     std::string sfo, eboot;
     {
         std::lock_guard<std::mutex> l(g_mu);
-        if (result != RC_OK) { failed(result, error); return; }
-        if (const rc_client_user_t* u = rc_client_get_user_info(c)) write_key(g_cfg.key_path, u->username, u->token);
+        Key k;
+        read_key(g_cfg.key_path, &k);
+        if (result != RC_OK) {
+            const bool refused = result == RC_INVALID_CREDENTIALS || result == RC_EXPIRED_TOKEN || result == RC_ACCESS_DENIED;
+            if (typed == nullptr && refused && k.ok()) { k.mark = "refused"; write_key(g_cfg.key_path, k); }
+            failed(result, error);
+            return;
+        }
+        if (const rc_client_user_t* u = rc_client_get_user_info(c)) {
+            const std::string mark = typed || (k.mark == "new") ? "new" : "";
+            write_key(g_cfg.key_path, {u->username, u->token, mark});
+        }
         sfo = g_cfg.sfo_path; eboot = g_cfg.eboot_path;
         g_state = State::Loading;
     }
@@ -205,7 +230,11 @@ void begin_login(const std::string& user, const std::string& password) {
     {
         std::lock_guard<std::mutex> l(g_mu);
         if (!g_enabled || !g_cfg.transport) return;
-        if (password.empty() && !read_key(g_cfg.key_path, &u, &token)) return;
+        if (password.empty()) {
+            Key k;
+            if (!read_key(g_cfg.key_path, &k) || !k.ok()) return;
+            u = k.user; token = k.token;
+        }
         w->transport = g_cfg.transport;
         version = g_cfg.version;
     }
@@ -223,7 +252,7 @@ void begin_login(const std::string& user, const std::string& password) {
     std::thread(work, w).detach();   // (shutdown waits for it, but not for a request that hangs)
     { std::lock_guard<std::mutex> l(g_mu); g_session = w; }
     if (password.empty()) rc_client_begin_login_with_token(c, u.c_str(), token.c_str(), on_login, nullptr);
-    else rc_client_begin_login_with_password(c, u.c_str(), password.c_str(), on_login, nullptr);
+    else rc_client_begin_login_with_password(c, u.c_str(), password.c_str(), on_login, c);
 }
 
 }  // namespace
@@ -285,14 +314,47 @@ void logout() {
     std::lock_guard<std::mutex> run(g_run);
     let_go(State::LoggedOut);
     std::lock_guard<std::mutex> l(g_mu);
-    std::error_code ec;
-    fs::remove(fs::u8path(g_cfg.key_path), ec);
+    write_key(g_cfg.key_path, {});
 }
 
 bool logged_in() {
-    std::string u, t;
+    Key k;
     std::lock_guard<std::mutex> l(g_mu);
-    return read_key(g_cfg.key_path, &u, &t);
+    return read_key(g_cfg.key_path, &k) && k.usable();
+}
+
+std::string key_export(bool* fresh) {
+    Key k;
+    std::lock_guard<std::mutex> l(g_mu);
+    read_key(g_cfg.key_path, &k);
+    *fresh = k.usable() && k.mark == "new";
+    return k.usable() ? k.text() : "";
+}
+
+void key_exported(const std::string& sent) {
+    Key k;
+    std::lock_guard<std::mutex> l(g_mu);
+    if (!read_key(g_cfg.key_path, &k) || k.mark != "new" || k.text() != sent) return;
+    k.mark.clear();
+    write_key(g_cfg.key_path, k);
+}
+
+bool key_import(const std::string& text) {
+    Key in, k;
+    std::istringstream f(text);
+    if (text.size() > 512 || !parse_key(f, &in) || !in.ok()) return false;
+    for (unsigned char ch : in.user + in.token) if (ch <= ' ' || ch == 0x7F) return false;
+    in.mark.clear();
+    std::lock_guard<std::mutex> run(g_run);
+    {
+        std::lock_guard<std::mutex> l(g_mu);
+        if (g_cfg.key_path.empty()) return false;
+        if (read_key(g_cfg.key_path, &k) && (k.mark != "refused" || k.token == in.token)) return false;
+        write_key(g_cfg.key_path, in);
+    }
+    std::fprintf(stderr, "[ACH] login taken from cloud sync\n");
+    begin_login("", "");
+    return true;
 }
 
 void set_enabled(bool on) {

@@ -25,7 +25,12 @@ void init(const Config& c);       // logs in with a saved token
 void shutdown();
 void login(const std::string& user, const std::string& password);
 void logout();                    // forgets the token
-bool logged_in();                 // a token is saved
+bool logged_in();                 // a token is saved and the site has not refused it
+
+// Cloud sync (hle/psp_cloud_service.cpp) carries the login ("user\ntoken\n") to the player's other devices.
+std::string key_export(bool* fresh);          // "" = no login here. fresh: typed on this device and not in the cloud yet
+void key_exported(const std::string& sent);   // it is in the cloud now
+bool key_import(const std::string& text);     // taken only without a login here, or when the site refused ours; not after a log out
 void set_enabled(bool on);
 bool enabled();
 std::string status();             // one line for the settings menu

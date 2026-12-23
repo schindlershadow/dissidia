@@ -24,15 +24,18 @@ static std::string slurp(const fs::path& p) {
 }
 static void put(const fs::path& p, const std::string& s) { std::ofstream(p, std::ios::binary) << s; }
 
+static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
+
 struct Server {
     std::mutex mu;
     std::vector<std::string> posts, agents;
-    std::atomic<bool> down{false}, bad_password{false};
+    std::atomic<bool> down{false}, bad_password{false}; std::string dead_token;   // a token the site no longer takes
     Http operator()(const std::string&, const std::string& post, const std::string& agent) {
         { std::lock_guard<std::mutex> l(mu); posts.push_back(post); agents.push_back(agent); }
         if (down) return {0, ""};
         auto is = [&](const char* r) { return post.find(std::string("r=") + r) != std::string::npos; };
         if (is("login2")) {
+            if (!dead_token.empty() && has(post, ("t=" + dead_token).c_str())) return {401, R"({"Success":false,"Error":"Invalid token","Code":"invalid_credentials"})"};
             if (bad_password) return {401, R"({"Success":false,"Error":"Invalid user/password combination. Please try again","Code":"invalid_credentials"})"};
             return {200, R"({"Success":true,"User":"player","Token":"TOKEN123","Score":0,"SoftcoreScore":0,"Messages":0})"};
         }
@@ -55,8 +58,6 @@ template <class F> static bool wait_for(F f) {
     for (int i = 0; i < 300; i++) { if (f()) return true; std::this_thread::sleep_for(std::chrono::milliseconds(10)); }
     return false;
 }
-static bool has(const std::string& s, const char* t) { return s.find(t) != std::string::npos; }
-
 static void test_game_time() {
     float a = 0; int n = 0;
     for (float t : {2.f, 0.f, 0.f, 0.f}) n += frames_due(a, t);          // 30 Hz logic drawn at 120 fps
@@ -166,7 +167,45 @@ int main() {
     const int nt = toast_count("");
     logout();
     std::this_thread::sleep_for(std::chrono::milliseconds(400));
-    CHECK(status() == "Not logged in" && toast_count("") == nt && !fs::exists(c.key_path));
+    CHECK(status() == "Not logged in" && toast_count("") == nt && !logged_in() && !has(slurp(c.key_path), "TOKEN123"));
+    shutdown();
+
+    // cloud sync. Logged out here: the cloud's login does not come back by itself, and there is nothing to send
+    c.transport = [&](const std::string& u, const std::string& p, const std::string& a) { return srv(u, p, a); };
+    init(c);
+    bool fresh = true;
+    CHECK(key_export(&fresh).empty() && !fresh);
+    CHECK(!key_import("player\nTOKEN123\n") && !logged_in());
+    // a login typed here is new until it was sent, across a restart too
+    login("player", "hunter2");
+    CHECK(wait_for([] { return has(status(), "0 of 1"); }));
+    const std::string mine = key_export(&fresh);
+    CHECK(mine == "player\nTOKEN123\n" && fresh);
+    shutdown(); init(c);
+    CHECK(wait_for([] { return has(status(), "0 of 1"); }));
+    CHECK(key_export(&fresh) == mine && fresh);
+    key_exported("player\nOTHER\n"); key_export(&fresh); CHECK(fresh);   // (another login was typed while the old one was on its way)
+    key_exported(mine); CHECK(key_export(&fresh) == mine && !fresh);
+    CHECK(!key_import("other\nTOKEN9\n") && key_export(&fresh) == mine);   // a working login is never replaced
+    shutdown();
+    // the site refuses the token (password changed): asks for a login again, does not send it, takes another one from the cloud
+    srv.dead_token = "TOKEN123";
+    init(c);
+    CHECK(wait_for([] { return has(status(), "Invalid token"); }));
+    CHECK(!logged_in() && key_export(&fresh).empty());
+    CHECK(!key_import(mine));                                             // the same dead one
+    srv.dead_token = "none";
+    CHECK(key_import("player\nTOKEN456\n"));
+    CHECK(wait_for([] { return has(status(), "0 of 1"); }) && logged_in());
+    CHECK(srv.count("t=TOKEN456") >= 1);
+    shutdown();
+    // a new device takes it; damaged files are not taken
+    fs::remove(c.key_path);
+    init(c);
+    for (const char* bad : {"", "player", "player\n", "\nTOKEN\n", "a b\x01\nTOKEN\n"}) CHECK(!key_import(bad));
+    CHECK(key_import(mine) && logged_in());
+    CHECK(wait_for([] { return has(status(), "0 of 1"); }));
+    key_export(&fresh); CHECK(!fresh);                                    // came from the cloud: nothing to send
     shutdown();
 
     // an unknown disc

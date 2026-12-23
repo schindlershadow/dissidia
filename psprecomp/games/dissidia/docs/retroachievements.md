@@ -6,6 +6,10 @@ The game can earn its [RetroAchievements](https://retroachievements.org/game/351
 - **Login.** Enter your user name, then your password. The password is used once and never stored; the login token the site answers with is
   kept in `retroachievements.key` next to `settings.ini` (readable by you only) and never goes into a problem report. There is no way to
   earn achievements without an account: every request to the site needs one.
+- **All your devices.** With [cloud sync](cloud-sync.md) on, one login is enough: the user name and token (never the password) travel as
+  `retroachievements-login.key` in the cloud folder, and a device without a login takes them at its next start or Sync Now. A login you type
+  later replaces the one in the cloud. If the site refuses the token (you changed your password), log in again on one device. Logging out
+  only counts for that device and stays that way; the copy in the cloud stays for the others (delete the file there to remove it).
 - **Casual only.** Their rules do not allow hardcore mode for a recompilation, so it cannot be turned on.
 - **The Status row** shows how many achievements you have, or why they do not run now.
 - **No connection.** An unlock made offline is sent when the connection is back, as long as the game stays open.

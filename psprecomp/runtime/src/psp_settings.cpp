@@ -1631,7 +1631,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Password";
             m.value = g_ach_user.empty() ? "enter the user name first" : "enter to log in";
             m.disabled = g_ach_user.empty();
-            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved; the game keeps a login token in retroachievements.key next to settings.ini.";
+            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved; the game keeps a login token in retroachievements.key next to settings.ini. With cloud sync on, your other devices are logged in too.";
             break;
         case ROW_ACH_LOGOUT:
             m.label = "Log Out";
