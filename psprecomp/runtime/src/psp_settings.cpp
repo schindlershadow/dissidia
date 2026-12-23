@@ -2008,8 +2008,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Vertical Sync";
             m.value = v == 2 ? "VRR" : v ? "On" : "Off";
             m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen with the battle frame cap on Unlocked; "
-                     "stays just under the screen's rate for the lowest delay without tearing. "
+            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen; the battle stays just under the "
+                     "screen's rate for the lowest delay without tearing. "
                      "Off: the lowest delay, but the picture can tear.";
             break;
         }

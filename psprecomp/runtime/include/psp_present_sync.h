@@ -3,7 +3,7 @@
 // The game paces itself (the simulated vblank in psp_hle_display.cpp); this decides how a finished frame reaches the
 // screen. Off: present at once (lowest latency, may tear outside a compositor). On: wait for the display (Vulkan FIFO,
 // GL swap interval -1 / 1), which on a VRR display lets the refresh follow the game. VRR: like On, but a late frame is
-// shown at once (Vulkan FIFO_RELAXED) and an unlocked battle stays just under the display's rate: at that rate VRR stops
+// shown at once (Vulkan FIFO_RELAXED) and a battle above the display's rate stays just under the display's rate: at that rate VRR stops
 // working and frames queue up.
 //
 // PSPRECOMP_VSYNC=0|1|2 (2 = VRR, unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu.

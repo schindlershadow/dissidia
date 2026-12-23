@@ -979,6 +979,9 @@ bug and is not. Measured on a 3440x1440 175 Hz VRR monitor (GNOME 50 Wayland, VR
 (FIFO) 6.67 ms, standard deviation 0.14-0.63, at most 2 uneven frames. On a fixed 175 Hz refresh FIFO would put 150 fps frames on a
 5.71 ms grid (5.7 / 11.4 ms); even 6.67 ms frames mean the refresh followed the game. Both modes show a single 20-26 ms frame every
 few seconds: that comes from the game side, not from presenting.
+A test script turns the clock pacing off, and with it Unlocked and the VRR cap: set `PSPRECOMP_L30_PACE=clock` to measure them.
+If FIFO hitches to 20-26 ms many times a second, check the desktop first: `vkcube --c 1750 --present_mode 2 --wsi wayland` takes 10 s
+at 175 Hz on a healthy one (it took 40 s on a desktop whose graphics driver and window manager had been updated without a restart).
 
 ## Building the Android APK on this host
 No desktop needed. One-time setup (done 14 Nov, ~2.7 GB under `~/dissidia/android_vk` and `~/dissidia/android_local`):

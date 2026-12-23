@@ -1455,7 +1455,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (g_logic_step > 0.f) g_logic_tick++;
         g_fx_period = rate / 30;
-        psp_display_set_unlocked(unlocked_cfg && g_unlock_ok && rate == 240 && l30_active() && l30_clock_paced() && !g_scope_all);
+        const int vrr_cap = psp_present_cap_fps();   // VRR: a cap above what the display can show runs like Unlocked, just under its rate
+        psp_display_set_unlocked(((unlocked_cfg && rate == 240) || (vrr_cap > 0 && rate > vrr_cap)) && g_unlock_ok && l30_active() && l30_clock_paced() && !g_scope_all);
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
