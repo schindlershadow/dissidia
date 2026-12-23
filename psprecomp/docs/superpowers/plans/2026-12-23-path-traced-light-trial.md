@@ -56,4 +56,4 @@
 
 - [x] **Step 1:** GPU ms with and without, using the method in `settings-costs.md`, at 2x on the desktop.
 - [x] **Step 2:** Give the user split pictures of the three stages plus a moving clip.
-- [ ] **Step 3:** The user decides. Go needs both: the user prefers it on at least two stages, and it costs 1.5 ms or less on the RX 7900 GRE. Go: plan the settings row and quality levels. No-go: remove the code, and keep the numbers and reasons in `VULKAN_PORT.md`.
+- [x] **Step 3:** Decided: no player setting, kept as a debug option (the difference is hard to see). The rule was: Go needs both: the user prefers it on at least two stages, and it costs 1.5 ms or less on the RX 7900 GRE. Go: plan the settings row and quality levels. No-go: remove the code, and keep the numbers and reasons in `VULKAN_PORT.md`.

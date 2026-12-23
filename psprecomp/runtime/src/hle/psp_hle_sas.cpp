@@ -117,6 +117,8 @@ PspReverb g_reverb;
 int32_t g_rev_vol_l = 0, g_rev_vol_r = 0;   // 0x1000 = 1.0
 bool g_rev_wet = false;
 std::atomic<bool> g_reverb_on{true};        // the player's setting
+int g_rev_type = -1;                        // what the guest asked for
+int (*g_place_reverb)() = nullptr;          // the game layer's choice instead
 int32_t g_send_l[SAS_GRAIN_MAX], g_send_r[SAS_GRAIN_MAX];
 int32_t g_spk[SPK_COUNT][SAS_GRAIN_MAX];    // the voices with a direction, by speaker (5.1 only)
 struct HostMix { uint32_t off = 0; int frames = 0, channels = 0; std::vector<int16_t> pcm; } g_host;
@@ -439,7 +441,11 @@ int16_t clamp16(int32_t x) {
 void host_mix(uint32_t off, const int32_t* l, const int32_t* r, int frames) {
     g_host.frames = 0;
     const int ch = psp_audio_channels();
-    const bool wet_on = g_reverb_on && g_rev_wet;
+    const int type = g_place_reverb ? g_place_reverb() : g_rev_type;
+    static int logged = -2;
+    if (type != logged) std::fprintf(stderr, "[SAS] reverb: type %d plays, the game asked for %d\n", logged = type, g_rev_type);
+    g_reverb.set_type(type);
+    const bool wet_on = g_reverb_on && g_rev_wet && type >= 0;
     if (ch == 2 && !wet_on) return;   // the guest's own buffer is all there is
     int32_t wl[SAS_GRAIN_MAX], wr[SAS_GRAIN_MAX];
     g_reverb.process(g_send_l, g_send_r, wl, wr, frames);
@@ -726,7 +732,7 @@ void hle_sceSasSetKeyOff(uint8_t* rdram, recomp_context* ctx) {
 void hle_sceSasRevType(uint8_t* rdram, recomp_context* ctx) {   // (core=a0, type=a1)
     std::lock_guard<std::mutex> lock(g_sas_mtx);
     std::fprintf(stderr, "[SAS] reverb type %d\n", ctx->r[5]);
-    g_reverb.set_type(ctx->r[5]);
+    g_rev_type = ctx->r[5];
     ctx->r[2] = SCE_OK;
     (void)rdram;
 }
@@ -873,6 +879,7 @@ void psp_sas_set_direction(int voice, float angle) {
 
 void psp_audio_set_reverb(bool on) { g_reverb_on = on; }
 bool psp_audio_reverb() { return g_reverb_on; }
+void psp_audio_set_place_reverb(int (*type)()) { g_place_reverb = type; }
 
 // ---- Registration ----
 

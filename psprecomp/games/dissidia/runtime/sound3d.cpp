@@ -9,6 +9,8 @@
 #include "recomp.h"
 #include "hle/psp_audio_sink.h"
 #include "hle/psp_hle.h"
+#include "psp_screenfx.h"
+#include "stage_echo.h"
 
 static FuncPtr g_update;   // FUN_088a3554(sound): volume, pan and doppler of one sound, every tick
 
@@ -38,5 +40,6 @@ static void h_update(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void dissidia_sound3d_install() {
+    psp_audio_set_place_reverb([] { return dissidia_stage_echo(psp_stage_id()); });
     if ((g_update = psp_dispatch_probe_lookup(0x088A3554u))) psp_dispatch_register(0x088A3554u, h_update);
 }

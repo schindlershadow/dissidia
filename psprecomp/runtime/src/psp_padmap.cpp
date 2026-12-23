@@ -139,7 +139,7 @@ void save_keys_locked() {
 
 bool key_reserved(SDL_Keycode k) {
     switch (k) {
-    case SDLK_UNKNOWN: case SDLK_ESCAPE: case SDLK_F1: case SDLK_F6: case SDLK_F7: case SDLK_F8: case SDLK_F9: case SDLK_F10: case SDLK_F11: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
+    case SDLK_UNKNOWN: case SDLK_ESCAPE: case SDLK_F1: case SDLK_F6: case SDLK_F7: case SDLK_F8: case SDLK_F9: case SDLK_F11: case SDLK_PAGEUP: case SDLK_PAGEDOWN:
     case SDLK_LALT: case SDLK_RALT: case SDLK_LGUI: case SDLK_RGUI: case SDLK_LCTRL: case SDLK_RCTRL: case SDLK_AC_BACK: return true;
     default: return false;
     }

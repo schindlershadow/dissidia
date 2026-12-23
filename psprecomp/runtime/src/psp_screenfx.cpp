@@ -506,7 +506,6 @@ bool psp_rt_gi_enabled() {
     if (v < 0) { const char* e = std::getenv("PSPRECOMP_RT_GI"); v = e && e[0] == '1' ? 1 : 0; g_rt_gi.store(v); }
     return v != 0;
 }
-void psp_rt_gi_set_enabled(bool on) { g_rt_gi.store(on ? 1 : 0); }
 static std::atomic<int> g_rt_refl_fx{-1};
 bool psp_rt_refl_fx_enabled() {
     int v = g_rt_refl_fx.load();

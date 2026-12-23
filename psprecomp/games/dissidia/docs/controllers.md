@@ -30,7 +30,7 @@ it now. Press Cross (confirm, or click / touch the row): a dialog asks for the b
 - **Cannot lock anybody out.** The settings menu never uses the layouts: it reads the raw SDL buttons (A / B / Start / L / R / D-pad) and the standard keys
   (arrows, X / Enter, Z / Backspace, Q / E, Esc / F1), and the Guide button or L3 + R3 always open and close it. The capture dialog ends by itself after 8 s
   with nothing changed, Esc / F1 / Android Back / the Guide button / a click or touch on Cancel end it at once, a pad's Back button also ends a key
-  capture, Esc / F1 / F6-F11 / Alt / Ctrl / Win cannot be bound. Mouse and touch drive the whole page like every settings page.
+  capture, Esc / F1 / F11 / F6-F9 / Alt / Ctrl / Win cannot be bound. Mouse and touch drive the whole page like every settings page.
 - Test Controls (Controls > Test Controls) shows each button's action from the controller's own layout.
 
 ## What the game logs

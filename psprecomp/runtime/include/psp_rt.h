@@ -61,8 +61,7 @@ void psp_rt_refl_fx_set_enabled(bool on);
 inline bool psp_rt_refl_active() { return psp_rt_available() && psp_rt_refl_enabled(); }
 /// Either ray-traced effect is on: the draw path captures this frame's triangles.
 void psp_rt_request_dump();   // F9: log every 3D draw of the next frame ([RTDUMP] lines on stderr)
-/// Trial, no settings row: one bounce of ray-traced indirect light (F10 on / off, or PSPRECOMP_RT_GI=1 at start).
+/// Debug option, off by default: one bounce of ray-traced indirect light (PSPRECOMP_RT_GI=1).
 bool psp_rt_gi_enabled();
-void psp_rt_gi_set_enabled(bool on);
 inline bool psp_rt_gi_active() { return psp_rt_available() && psp_rt_gi_enabled(); }
 inline bool psp_rt_scene_wanted() { return psp_rt_available() && (psp_rt_enabled() || psp_rt_refl_enabled() || psp_rt_gi_enabled()); }

@@ -54,7 +54,9 @@ Decisions (2026-11-11): Vulkan is a **selectable backend alongside GL** (GL stay
 parity); targets **desktop (Linux/Windows/Deck) and Android**; user GLSL FX shaders keep working by **compiling GLSL to
 SPIR-V at load time**. macOS (MoltenVK) is out of scope for now.
 
-### Trial: one bounce of ray-traced light (F10 on / off, or `PSPRECOMP_RT_GI=1` at start; no settings row)
+### Trial: one bounce of ray-traced light (off; Debug > Developer options > Effects, or `PSPRECOMP_RT_GI=1`)
+
+Not a player setting: in the picture the difference is hard to see.
 
 One cosine-weighted ray per half-resolution pixel against the shadow / reflection scene (`k_fs_gi` in `psp_screenfx_glsl.h`): the on-screen colour where the hit is
 visible, else the triangle's flat colour x sun; a miss reads the sky map. Averaged over frames (90 % history, dropped on a camera cut, a new stage or a depth change over 5 %),

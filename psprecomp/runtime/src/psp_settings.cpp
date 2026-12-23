@@ -1301,7 +1301,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Reverb";
             m.value = on ? "On" : "Off";
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Reverb\nThe echo of a large hall on sounds in a battle, as on the PSP. Saved.";
+            m.help = "Reverb\nThe echo of closed places, such as Pandaemonium or the Phantom Train. Open places have none. Saved.";
             break;
         }
         case ROW_MUTE_BG: {

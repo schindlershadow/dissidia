@@ -721,13 +721,6 @@ static void handle_sdl_event(const SDL_Event& ev) {
             }
             if (what >= 0 && !psp_settings_menu_open() && psp_stage_light_input(what, down)) return;
         }
-        if (down && k == SDLK_F10) {   // the light trial (psp_rt.h) on / off
-            const bool ok = psp_rt_available(), on = ok && !psp_rt_gi_enabled();
-            if (ok) psp_rt_gi_set_enabled(on);
-            ge_draw_toast(!ok ? "Ray-traced light: not available on this graphics card or renderer" : on ? "Ray-traced light: ON" : "Ray-traced light: OFF", 1500);
-            std::fprintf(stderr, "[GI] %s (F10)\n", !ok ? "not available" : on ? "on" : "off");
-            return;
-        }
         if (down && k == SDLK_F9) {
             // RT scene debugging: log the next frame's draws and save a full-resolution screenshot of the same moment (rtdump_N.tga)
             static int seq = 0;

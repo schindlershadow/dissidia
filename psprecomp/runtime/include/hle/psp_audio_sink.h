@@ -56,6 +56,8 @@ int psp_audio_channels();
 // The console's reverb (settings key "reverb", default on).
 void psp_audio_set_reverb(bool on);
 bool psp_audio_reverb();
+// The game layer picks the reverb type for the place the game is in (-1 = none) instead of the guest's __sceSasRevType.
+void psp_audio_set_place_reverb(int (*type)());
 
 // The direction of a sound voice round the listener, for 5.1 speakers: radians, 0 ahead, +pi/2 right, pi behind. A new
 // sound in the voice starts without one.

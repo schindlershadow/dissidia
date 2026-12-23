@@ -12,7 +12,10 @@ Settings > System: **Speakers** (`speakers=auto|2|6`, default auto) and **Reverb
 host plays (`host_mix` in `runtime/src/hle/psp_hle_sas.cpp`); the buffer the game gets back is the same, so rollback and replays are not affected.
 
 - **Reverb** (`runtime/src/hle/psp_reverb.h`): the console's reverb, written from the public [PlayStation sound documentation](https://psx-spx.consoledev.net/soundprocessingunitspu/).
-  A battle asks for type 4 (hall), then 5 (space).
+  The game's own choice does not fit the place: hall at full level in the menus, then the same large-space echo (type 5, level 0.2-0.25) on every
+  stage, open or closed (`map_sound_param.bin` in `map/maparc_<stage>_3.mpk`: rows of 0x28 bytes, type at +0x20, level at +0x24). So `runtime/stage_echo.h`
+  picks the type by stage: closed stages keep the game's echo, the Phantom Train gets a small room, open stages, menus and scenes have none. Level and
+  each sound's share stay the game's. Test: `tests/test_stage_echo.cpp`.
 - **Auto** opens six channels when the system's default output has six or more (`SDL_GetDefaultAudioInfo`), else two.
 - **5.1**: music and sounds without a position stay in front left / right, sounds with a position go to the speakers around their direction
   (`psp_surround.h`), the bass channel gets the mix below 80 Hz, the rear pair also carries the reverb.
