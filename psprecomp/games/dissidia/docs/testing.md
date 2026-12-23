@@ -982,6 +982,9 @@ few seconds: that comes from the game side, not from presenting.
 A test script turns the clock pacing off, and with it Unlocked and the VRR cap: set `PSPRECOMP_L30_PACE=clock` to measure them.
 If FIFO hitches to 20-26 ms many times a second, check the desktop first: `vkcube --c 1750 --present_mode 2 --wsi wayland` takes 10 s
 at 175 Hz on a healthy one (it took 40 s on a desktop whose graphics driver and window manager had been updated without a restart).
+Below the display's rate the game never waits for the screen, so `[PRESENT_STATS]` looks even with and without VRR. Proof of VRR is the
+display's own refresh: on Windows time `D3DKMTWaitForVerticalBlankEvent` next to the game (165 Hz laptop, 90 fps cap: 91 refreshes a second
+with VRR, 165 without).
 
 ## Building the Android APK on this host
 No desktop needed. One-time setup (done 14 Nov, ~2.7 GB under `~/dissidia/android_vk` and `~/dissidia/android_local`):

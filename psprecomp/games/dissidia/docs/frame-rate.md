@@ -54,7 +54,7 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   frame cap of ours (VRR displays: as fast as they go); off = as fast as possible (tearing). On a phone, turn Vertical Sync on to
   save battery. **VRR** (third choice, `vsync=2`) is On with a cap a little under the display's rate
   (`psp_vrr_cap_for`, `runtime/include/psp_present_sync.h`): at the display's own maximum VRR stops working and frames queue up,
-  which adds delay. The cap follows the display the window is on and acts on Unlocked and on frame caps above it (a 180 to 240 cap on a 175 Hz display). Android is asked for the highest display refresh rate (as with 240).
+  which adds delay. The cap follows the display the window is on and acts on Unlocked and on frame caps above it (a 180 to 240 cap on a 175 Hz display). On Windows it needs the window at the screen's real size: `main.cpp` declares display scaling support (`SDL_WINDOWS_DPI_AWARENESS`). Android is asked for the highest display refresh rate (as with 240).
 - Menus, movies, loading, the pre-fight screens and everything outside the fight keep the normal pacing (menus 30), as does a
   fight with 30 Hz logic off or a test pacing by frame count: there Unlocked is plain 240 fps.
 - Online: an Unlocked player advertises 240 (like a 240 fps player): everyone above 30 keeps their own rate with 30 Hz logic, the

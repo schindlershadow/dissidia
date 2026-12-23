@@ -94,6 +94,7 @@ extern RECOMP_FUNC void entry(uint8_t* rdram, recomp_context* ctx);
 /// - Event loop runs AFTER module_start returns (module_start spawns threads)
 
 #include "psp_x86_level.h"
+#include "psp_platform.h"
 #if defined(__GLIBC__)
 #include <malloc.h>
 #include <cstdio>
@@ -199,6 +200,11 @@ int main(int argc, char* argv[]) {
     psp_memlog_start();
 #endif
     SDL_SetMainReady();
+#ifdef _WIN32
+    // Without it Windows stretches our window when display scaling is above 100 %: a blurry picture, and no VRR (that needs the
+    // game's own picture on the screen). SDL reads it when its video starts, which the settings / Vulkan checks can do first.
+    if (!std::getenv("SDL_WINDOWS_DPI_AWARENESS")) psp_plat::setenv_("SDL_WINDOWS_DPI_AWARENESS", "permonitorv2");
+#endif
 #ifdef __ANDROID__
     psp_android_init();
 #endif
