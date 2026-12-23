@@ -2466,7 +2466,10 @@ static SDL_Renderer* make_renderer(SDL_Window* win, const std::string& try_file)
                 if (r && g.find(soft) != std::string::npos) { SDL_DestroyRenderer(r); r = nullptr; }
         }
     }
-    if (!r) r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    if (!r) {
+        if (!crashed) fs::remove(try_file, ec);   // no GPU, but no crash either: look again next time
+        r = SDL_CreateRenderer(win, -1, SDL_RENDERER_SOFTWARE);
+    }
     return r;
 }
 static void renderer_works(const std::string& try_file, bool software) {
