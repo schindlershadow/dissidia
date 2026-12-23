@@ -86,12 +86,13 @@ try {
   await p.context().close();
   // 5. Game ISO popup: phone size (always explains), "Not now" closes, desktop shows it once only
   p = await page(env, { w: 390, h: 760, mobile: true }); await p.goto(env.url); await p.waitForSelector('.mcard');
-  await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help');
+  await p.click('button[aria-label=Settings]'); await p.click('.gear-tools #iso-btn'); await p.waitForSelector('#iso-help');
   ok((await p.$eval('#iso-help', (e) => e.textContent)).includes('Nothing is uploaded'), 'ISO popup explains privacy (phone)');
   ok(!!(await p.$('#iso-choose')) && !!(await p.$('#iso-notnow')), 'ISO popup has Choose file + Not now');
   await shot(p, '12_iso_popup_phone');
   await p.click('#iso-notnow'); ok(!(await p.$('#iso-help')), 'Not now closes the popup');
-  await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
+  if (!(await p.isVisible('.gear-tools #iso-btn'))) await p.click('button[aria-label=Settings]');
+  await p.click('.gear-tools #iso-btn'); await p.waitForSelector('#iso-help'); ok(true, 'popup shows again on phones'); await p.context().close();
   p = await page(env); await p.goto(env.url); await p.waitForSelector('.mcard');
   await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help'); await shot(p, '12_iso_popup_desktop');
   await p.click('#iso-notnow');

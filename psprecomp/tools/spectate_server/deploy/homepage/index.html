@@ -96,7 +96,7 @@ footer button{font:inherit;color:inherit;background:none;border:0;padding:0;curs
 <p class="intro">A native port of <em>Dissidia 012 Duodecim Final Fantasy</em> for PC, Linux, Steam Deck and Android. Bring your own ISO.</p>
 <div class="live" id="live" hidden><i></i><span id="livetxt"></span></div>
 <nav>
-<a class="btn main" href="/watch/">Watch live battles<small>live and past online matches, rankings</small></a>
+<a class="btn main" href="/watch/"><span id="watchtxt">Watch battles</span><small>live and past online matches, rankings</small></a>
 <a class="btn" href="https://github.com/schindlershadow/dissidia/releases/latest">Download<small>latest release for PC, Linux and Android</small></a>
 <a class="btn" href="https://github.com/schindlershadow/dissidia">GitHub project</a>
 <a class="btn" href="https://schindlershadow.com">schindlershadow.com</a>
@@ -173,7 +173,7 @@ document.getElementById('discforget').onclick=function(){try{localStorage.setIte
 // optional live counter: silently stays hidden when the spectator server does not answer
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
 function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){
-var n=(j.matches||[]).length;el.hidden=false;el.className='live'+(n?' on':'');
+var n=(j.matches||[]).length;el.hidden=false;el.className='live'+(n?' on':'');document.getElementById('watchtxt').textContent=n?'Watch live battles':'Watch battles';
 tx.innerHTML=n?'<b>'+n+'</b> '+(n==1?'battle':'battles')+' live now':'No battles live right now'}).catch(function(){el.hidden=true})}
 tick();setInterval(function(){if(!document.hidden)tick()},30000)})();
 // anonymous page count + load time (the viewer's analytics, spectate_server analytics.py): no cookies, nothing kept here; off with Do Not Track /

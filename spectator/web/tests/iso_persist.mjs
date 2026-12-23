@@ -26,7 +26,7 @@ try {
   ok(await p.evaluate(() => window.__spectator.isoState.ready), 'disc loaded once');
   await p.reload(); await isoReady(p);
   ok(await p.evaluate(() => window.__spectator.isoState.via) === 'handle', 'after a reload the saved handle loads the disc without picking');
-  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded from last visit', 'header says the disc was loaded from the last visit');
+  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded', 'header says the disc is loaded');
   await p.evaluate(async () => { const r = await navigator.storage.getDirectory(); await r.removeEntry('picked.iso'); });
   await p.click('.tools #iso-btn').catch(() => {});
   await p.context().close();

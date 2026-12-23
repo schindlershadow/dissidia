@@ -1,16 +1,16 @@
 import { h, fmtClock, fmtAgo, fmtNum, icon } from './dom.js';
-import { charName, charInitial, modeName, stageName, teamColor } from '../protocol.js';
+import { charName, modeName, stageName, fighterColor } from '../protocol.js';
 
 import { iconEl } from '../charicon.js';
-import { stageArt, playerIcon, seriesLogo, stripArt, playerBits } from '../art.js';
-/** the face badge: the disc's HUD portrait or, without a disc, the initials (charicon.js), following the slot's current character */
-export const monogram = (f) => h('span', { class: 'mono-c', style: { '--tc': teamColor(f.team) }, 'data-char': f.charId, 'aria-hidden': 'true' }, iconEl(() => [f.charId, f.costume], 'ci', true));
-export const faceIcon = (charId, costume = 1) => iconEl(() => [charId, costume], 'ci ci-s', false);
+import { stageArt, playerIcon, stripArt, playerBits } from '../art.js';
+/** the face badge: the disc's HUD portrait or, without a disc, the initials (charicon.js), following the slot's current character; in the colour (--tc) of the plate it sits in */
+export const monogram = (f) => h('span', { class: 'mono-c', 'data-char': f.charId, 'aria-hidden': 'true' }, iconEl(() => [f.charId, f.costume], 'ci', true));
+export const faceIcon = (charId, costume = 1) => { const e = iconEl(() => [charId, costume], 'ci ci-s', true); e.setAttribute('aria-hidden', 'true'); return e; };
 export const playerLabel = (f) => f.human && f.player ? f.player : 'CPU';
 
 /** the "versus" strip of a live card: the eyes of each side's first fighter, the later sides mirrored so that they face the first */
 function versus(m) {
-  const parts = sidesOf(m).slice(0, 4).map((s, i) => { const el = stripArt(s.fs[0].charId); if (el) { el.style.setProperty('--tc', teamColor(s.team)); if (i % 2) el.classList.add('flip'); } return el; });
+  const parts = sidesOf(m).slice(0, 4).map((s, i) => { const el = stripArt(s.fs[0].charId); if (el) { el.style.setProperty('--tc', fighterColor(m, s.fs[0])); if (i % 2) el.classList.add('flip'); } return el; });
   if (parts.length < 2 || !parts.some(Boolean)) return null;
   // two sides face each other across "VS"; three or four stand in a 2 x 2 block (in one row the strips would be too small to see)
   const many = parts.length > 2;
@@ -21,7 +21,7 @@ function versus(m) {
 export function matchCard(m) {
   const rows = m.fighters.map((f, i) => {
     const hpb = h('i'), brb = h('i'), hpn = h('span', { class: 'mc-n hp', 'data-k': 'hp' }, '-'), brn = h('span', { class: 'mc-n brv', 'data-k': 'brv' }, '-');
-    const row = h('div', { class: 'mc-row', style: { '--tc': teamColor(f.team) } },
+    const row = h('div', { class: 'mc-row', style: { '--tc': fighterColor(m, f) } },
       h('span', { class: 'mc-tc' }),
       h('div', { class: 'mc-who' }, faceIcon(f.charId, f.costume), h('b', null, charName(f.charId)), h('small', null, playerIcon(f.picon), playerLabel(f))),
       h('div', { class: 'mini-g' }, h('div', { class: 'mini-bar', title: 'HP' }, hpb), h('div', { class: 'mini-bar b', title: 'BRV' }, brb)),
@@ -60,18 +60,24 @@ export function sidesOf(m) {
   return [...by.entries()].map(([team, fs]) => ({ team, fs, win: m.result && m.result.winner === team }));
 }
 
-/** History row. */
-export function matchRow(m) {
-  const sides = sidesOf(m);
-  const el = h('a', { class: 'plate link-plate hrow', href: `#/match/${encodeURIComponent(m.id)}` },
+const outcome = (m, team) => (!m.result ? '' : m.result.winner < 0 ? 'Draw' : m.result.winner === team ? 'Win' : 'Loss');
+
+/** History row. `me` = the player whose page it is on ({name}): their side comes first, with the result, the change of their rating and the name they used then. */
+export function matchRow(m, me = null) {
+  const sides = sidesOf(m), n = m.fighters.length;
+  // the server says which side was theirs; an older one does not: then the name decides
+  const mine = me ? m.fighters.filter((f) => f.human && (m.mySlot != null && m.mySlot >= 0 ? f.pid === m.mySlot : f.player === me.name)) : [];
+  if (mine.length) sides.sort((a, b) => (b.team === mine[0].team) - (a.team === mine[0].team));
+  const res = mine.length ? outcome(m, mine[0].team) : m.mySlot >= 0 ? 'Watched' : '', d = m.ratingDelta;
+  const who = (f) => (!f.human ? null : !mine.includes(f) ? h('small', null, ' ', ...playerBits(f)) : f.player && f.player !== me.name ? h('small', null, ` as ${f.player}`) : null);
+  return h('a', { class: 'plate link-plate hrow' + (me ? ' mine' : ''), href: `#/match/${encodeURIComponent(m.id)}` },
     h('div', { class: 'plate-in' },
-      h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), m.mode === 'group' && m.roomSize ? h('small', { class: 'room-n', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, ` · room of ${m.roomSize}`) : null, h('br'), fmtAgo(m.startedAt)),
-      h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}`)),
-      h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': teamColor(s.team) } },
-        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), s.fs.length <= 3 ? seriesLogo(f.charId) : null), f.human ? h('small', { style: { color: 'var(--dim)' } }, ' ', ...playerBits(f)) : null]).flat()))),
-      h('div', { class: 'when' }, `${m.fighters.length} fighters`),
-      h('span', { class: 'btn small' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
-  return el;
+      me ? h('div', { class: 'h-res', 'data-res': res }, h('b', null, res), d != null ? h('small', { title: 'Change of the rating' }, `${d < 0 ? '\u2212' : '+'}${Math.abs(d).toFixed(1)}`) : null) : null,
+      h('div', { class: 'when h-mode' }, h('b', null, modeName(m.mode)), m.mode === 'group' && m.roomSize ? h('small', { class: 'room-n', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, ` · room of ${m.roomSize}`) : null, h('br'), fmtAgo(m.startedAt)),
+      h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}${n > 2 ? ` · ${n} fighters` : ''}`)),
+      h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': fighterColor(m, s.fs[0]) } },
+        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), who(f)]).flat()))),
+      h('span', { class: 'btn small h-go' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
 }
 export const emptyState = (title, text) => h('div', { class: 'plate' }, h('div', { class: 'plate-in empty' }, h('b', null, title), text));
 export const spinner = (t = 'Loading') => h('div', { class: 'empty', role: 'status' }, h('b', null, t + '...'));

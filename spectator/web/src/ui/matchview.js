@@ -40,7 +40,7 @@ export class MatchView {
     matchIntro(this.stage, this.frame, match);
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
-    this.title = h('div', { class: 'page-head' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
+    this.title = h('div', { class: 'page-head mt' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
       h('p', { class: 'sub-fighters' }, ...fighterLine(match)),
       match.mode === 'group' ? h('p', { class: 'sub-room' }, `Group Battle room of ${match.roomSize || '?'}`, match.watchers && match.watchers.length ? ` · watching: ${match.watchers.join(', ')}` : '') : null)));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
@@ -58,7 +58,7 @@ export class MatchView {
     this.buildCamBar();
     this.unChar = this.session.onChar((i, ch, jump) => { if (this.fighterSel && this.fighterSel.options[i]) this.fighterSel.options[i].textContent = charName(ch); if (this.viewer && this.viewer.charChanged) this.viewer.charChanged(i, ch, jump); });   // chartrack.js: a tag-in / replacement changed the slot's character
     this.mountViewer(use3D() ? '3d' : '2d');
-    this.initPhoneFit();
+    this.initFit(); this.initPhoneFit();
     this.keys = (e) => this.onKey(e); addEventListener('keydown', this.keys);
     document.addEventListener('visibilitychange', this._vis = () => this.syncWake());
     this.raf = requestAnimationFrame((t) => this.loop(t));
@@ -107,6 +107,13 @@ export class MatchView {
     this._cro = new ResizeObserver(() => this.updateCompact()); this._cro.observe(this.stage); this.updateCompact();
     for (const ev of ['pointermove', 'pointerdown', 'keydown', 'touchstart']) this.frame.addEventListener(ev, () => this.poke(), { passive: true });
   }
+  /** The stage gets the height that is really left in the window: what is above it (header, disc banner, title) and a replay's controls below it change, so they are measured (--player-top, match.css) */
+  initFit() {
+    this.fitTop = () => { if (this.disposed || this.fsOn) return; const top = this.frame.getBoundingClientRect().top + scrollY; this.wrap.style.setProperty('--player-top', Math.ceil(top + (this.bar ? this.bar.offsetHeight + 14 : 0) + 12) + 'px'); };
+    this._fro = new ResizeObserver(this.fitTop);
+    for (const e of [document.querySelector('header.top'), document.getElementById('iso-banner'), this.title, this.bar]) if (e) this._fro.observe(e);
+    this.fitTop();
+  }
   /** Phones: the whole player must be on screen. --fit-h (css) = the visible viewport minus the sticky header
    * (visualViewport: the moving browser bars), the frame is scrolled to the top of the page on mount / rotation, and
    * turning to landscape (or tapping play / fullscreen) goes fullscreen.
@@ -115,7 +122,7 @@ export class MatchView {
     this.coarse = matchMedia('(pointer: coarse)').matches; if (!this.coarse) return;
     const root = document.documentElement, vv = window.visualViewport;
     this.fit = () => {
-      if (this.disposed) return; const hdr = document.querySelector('header.top'), vh = (vv ? vv.height : innerHeight), hh = hdr ? hdr.getBoundingClientRect().height : 0;
+      if (this.disposed) return; const hdr = document.querySelector('header.top'), vh = (vv ? vv.height : innerHeight), hh = hdr ? hdr.getBoundingClientRect().height + (parseFloat(getComputedStyle(hdr).top) || 0) : 0;   // (its first row scrolls away: sticky at a negative top)
       root.style.setProperty('--fit-h', Math.max(160, Math.floor(vh - hh - 6)) + 'px'); root.style.setProperty('--hdr-h', Math.ceil(hh) + 'px');
     };
     this.fit(); if (vv) vv.addEventListener('resize', this.fit); addEventListener('resize', this.fit);
@@ -154,7 +161,7 @@ export class MatchView {
     this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
     if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
     else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null); } }
-    this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
+    this.fitTop(); this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
     requestAnimationFrame(() => { this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize(); });
   }
   refreshCamBar() {
@@ -187,12 +194,12 @@ export class MatchView {
     this.seekEl = h('div', { class: 'seek', role: 'slider', tabindex: '0', 'aria-label': 'Seek', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, this.track, this.fill, this.knob);
     this.marks = h('div'); this.seekEl.append(this.marks);
     const seekTo = (ev) => { const r = this.seekEl.getBoundingClientRect(); const k = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); s.seek(s.t0 + k * (s.duration - s.t0)); };
-    let dragging = false;
-    this.seekEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.mk')) return; dragging = true; this.seekEl.setPointerCapture(ev.pointerId); seekTo(ev); });
-    this.seekEl.addEventListener('pointermove', (ev) => { if (dragging) seekTo(ev); });
-    this.seekEl.addEventListener('pointerup', () => { dragging = false; });
+    let dragging = false, from = null;   // (a press on a marker jumps to it, a drag that starts on one still seeks)
+    this.seekEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.mk')) { from = ev.clientX; return; } dragging = true; this.seekEl.setPointerCapture(ev.pointerId); seekTo(ev); });
+    this.seekEl.addEventListener('pointermove', (ev) => { if (from != null && Math.abs(ev.clientX - from) > 5) { from = null; dragging = true; this.seekEl.setPointerCapture(ev.pointerId); } if (dragging) seekTo(ev); });
+    for (const k of ['pointerup', 'pointercancel', 'pointerleave']) this.seekEl.addEventListener(k, () => { from = null; if (k !== 'pointerleave') dragging = false; });
     this.seekEl.addEventListener('keydown', (ev) => { const d = ev.key === 'ArrowRight' ? 5 : ev.key === 'ArrowLeft' ? -5 : ev.key === 'Home' ? -1e9 : ev.key === 'End' ? 1e9 : 0; if (d) { ev.preventDefault(); ev.stopPropagation(); s.seek(s.clock + d); } });
-    const save = h('button', { class: 'btn small', type: 'button', onclick: () => this.saveReplay(), html: icon.save }, h('span', { class: 'lbl' }, ' Save'));
+    const save = h('button', { class: 'btn small', type: 'button', 'aria-label': 'Save replay', onclick: () => this.saveReplay(), html: icon.save }, h('span', { class: 'lbl' }, ' Save'));
     this.restartBtn = h('button', { class: 'btn small', type: 'button', onclick: () => { s.paused = false; s.ended = false; s.seek(s.tMin); this.syncPlay(); } }, 'Restart');
     const legend = h('div', { class: 'legend', role: 'list', 'aria-label': 'Timeline marker legend' }, ['ko', 'brvBreak', 'exOn', 'exBurst', 'summon', 'assist', 'tagIn', 'wallRush'].map((k) => h('span', { class: 'mk ' + k, role: 'listitem', title: MARK_HINT[k], style: { '--c': MARK_COLOR[k] } }, MARK_LABEL[k])));
     this.bar = h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: 0 } }, h('div', { class: 'rbar' }, h('div', { class: 'ctrls' }, this.playBtn, this.stepBtn, this.speedSel, this.restartBtn), this.seekEl, h('div', { class: 'ctrls' }, this.tcode, save)), legend));
@@ -281,7 +288,7 @@ export class MatchView {
     this._vicOn = true; this.endVictory = () => { this.resultShown = false; finish(); }; this.stage.addEventListener('click', skip); addEventListener('keydown', skip, true); this._vic = requestAnimationFrame(step);
   }
   showResult() {
-    const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult,
+    const el = buildEnd(this.match, this.match.result, { events: this.session.eventLog, noResult: this.noResult, replay: this.mode === 'replay' && !this.wasLive,
       onReplay: () => { el.remove(); this.startLocalReplay(); }, replayHref: this.storedId ? '#/match/' + encodeURIComponent(this.storedId) : '' });
     if (this.endEl) this.endEl.remove(); this.endEl = el; this._endHad = !!this.match.result;
     this.stage.append(el); const b = el.querySelector('.btn'); if (b) b.focus({ preventScroll: true });
@@ -294,11 +301,11 @@ export class MatchView {
   }
   startLocalReplay() {
     const s = this.session; this.resultShown = false;
-    if (this.mode === 'live') { this.mode = 'replay'; s.live = false; s.trim(); this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); if (this.log) this.log.modeChanged(); }
+    if (this.mode === 'live') { this.mode = 'replay'; this.wasLive = true; s.live = false; s.trim(); this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); this._fro.observe(this.bar); if (this.log) this.log.modeChanged(); }
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {
-    this.disposed = true; if (this.endVictory) this.endVictory(); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
+    this.disposed = true; this._fro.disconnect(); if (this.endVictory) this.endVictory(); if (this.coarse) { const vv = window.visualViewport; if (vv) vv.removeEventListener('resize', this.fit); removeEventListener('resize', this.fit); removeEventListener('orientationchange', this._rot); if (screen.orientation && screen.orientation.removeEventListener) screen.orientation.removeEventListener('change', this._rot); document.documentElement.classList.remove('pfs-lock'); } this.syncWake(); document.removeEventListener('visibilitychange', this._vis); cancelAnimationFrame(this.raf); removeEventListener('keydown', this.keys); document.removeEventListener('fullscreenchange', this._fs); removeEventListener('resize', this._rs); removeEventListener('orientationchange', this._rs); this._cro && this._cro.disconnect(); clearTimeout(this._idle); document.documentElement.classList.remove('pfs-lock');
     this.audio.dispose(); this.music.dispose(); if (this.details) this.details.dispose(); if (this.banter) this.banter.dispose(); this.unsubSettings(); if (this.unChar) this.unChar(); if (this.viewer) this.viewer.dispose(); if (this.fx) this.fx.dispose();
   }
 }

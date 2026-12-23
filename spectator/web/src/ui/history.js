@@ -13,17 +13,19 @@ export function historyPage(root, params) {
   const LIM = 12;
   const opt = (v, l) => h('option', { value: v }, l);
   const sel = (key, label, opts) => { const s = h('select', { 'aria-label': label }, opts); s.value = state[key]; s.addEventListener('change', () => { state[key] = s.value; state.offset = 0; load(true); }); return h('label', { class: 'field' }, h('span', null, label), s); };
+  const filters = h('div', { class: 'filters', role: 'search', id: 'filters' }), filtBtn = h('button', { class: 'btn filt-btn', type: 'button', 'aria-expanded': 'false', 'aria-controls': 'filters', onclick: () => filtBtn.setAttribute('aria-expanded', String(filters.classList.toggle('open'))) });   // (phones: the filters are folded behind it)
+  const countFilters = () => { const n = Object.keys(q0()).length; filtBtn.textContent = n ? `Filters (${n})` : 'Filters'; filtBtn.classList.toggle('on', n > 0); };
   const player = h('input', { type: 'search', placeholder: 'Any player', 'aria-label': 'Player', value: state.player });
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
   const list = h('div', { class: 'rows' }, spinner()), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Chronicle'), h('h1', null, 'Match History'), h('p', null, 'Every finished battle, with a full replay.'))),
-    h('div', { class: 'filters', role: 'search' },
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Chronicle'), h('h1', null, 'Match History'), h('p', null, 'Every finished battle, with a full replay.'))), filtBtn, filters, pill, list, pager);
+  filters.append(
       sel('mode', 'Mode', [opt('', 'All modes'), ...Object.entries(MODES).map(([k, v]) => opt(k, v.name))]),
       sel('char', 'Character', [opt('', 'Any character'), ...Object.keys(CHARS).map(Number).sort((a, b) => charName(a).localeCompare(charName(b))).map((i) => opt(i, charName(i)))]),
       sel('stage', 'Stage', [opt('', 'Any stage'), ...Object.entries(STAGES).map(([k, v]) => opt(k, v))]),
       sel('event', 'Event', [opt('', 'Any event'), ...EVENTS.map(([k, l]) => opt(k, l))]),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
-      h('label', { class: 'field' }, h('span', null, 'Player'), player)), pill, list, pager);
+      h('label', { class: 'field' }, h('span', null, 'Player'), player));
   const bg = backdrop(root);
   let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list
   const q0 = () => { const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v; return q; };
@@ -43,7 +45,7 @@ export function historyPage(root, params) {
   async function load(push, silent) {
     if (push) { held.length = 0; pill.hidden = true; }
     bg.set(state.char ? [+state.char] : []);   // the filtered fighter, else random ones
-    const q = q0();
+    const q = q0(); countFilters();
     if (push) history.replaceState(null, '', '#/history' + (Object.keys(q).length ? '?' + new URLSearchParams(q) : ''));
     q.offset = state.offset; q.limit = LIM;
     try {

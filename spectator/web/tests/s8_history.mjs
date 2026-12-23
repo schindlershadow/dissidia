@@ -41,6 +41,7 @@ try {
   // the event filter: only battles with that event, kept in the address; no Finish filter (this game has no time up)
   const total = () => p.$eval('.pager', (e) => parseInt(e.textContent.replace('Prev', ''), 10)), all = await total();
   ok(!(await p.$('select[aria-label="Finish"]')), 'no Finish filter');
+  ok(!(await p.isVisible('select[aria-label="Event"]')), 'phone: the filters are folded'); await p.click('.filt-btn');
   await p.selectOption('select[aria-label="Event"]', 'exb_start'); await p.waitForFunction((n) => parseInt(document.querySelector('.pager').textContent.replace('Prev', ''), 10) !== n, all);
   const want = await p.evaluate(async (port) => (await fetch(`http://127.0.0.1:${port}/api/matches?limit=500`).then((r) => r.json())).matches.filter((m) => m.event_kinds.includes('exb_start')).length, env.mockPort);
   ok(await total() === want && want > 0 && want < all, `EX Burst filter: ${want} of ${all} battles`); ok(/event=exb_start/.test(p.url()), 'the filter is in the address');

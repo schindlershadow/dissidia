@@ -36,7 +36,7 @@ export const CHARS = {
 const modNames = new Map();
 export const charName = (id) => (CHARS[id] ? CHARS[id][0] : modNames.get(id) || (id > 33 ? 'Modded fighter' : id ? 'Fighter ' + id : 'Unknown fighter'));   // 0: the game had not named it yet
 export const charCode = (id) => (CHARS[id] ? CHARS[id][1] : null);
-export const charInitial = (id) => charName(id).replace(/^(The|Warrior of) /, '').slice(0, 2);
+export const charInitial = (id) => charName(id).replace(/^The /, '').replace(/^(.).* of (.).*/, '$1$2').slice(0, 2);   // Warrior of Light WL, Cloud of Darkness CD
 
 import { STAGES, stageName } from './stages.js';
 export { STAGES, stageName };
@@ -110,7 +110,7 @@ export function fromWireMatch(w) {
     const name = p.char_name || '';
     { const id = pick(p, 'char_id', 'char', 'charId') | 0; if (name && !CHARS[id]) modNames.set(id, name); }
     return {
-      slot: pick(p, 'fid') ?? i, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
+      slot: pick(p, 'fid') ?? i, pid: human && owner != null ? owner : -1, name: p.name || (pl && pl.name) || '', player: p.player || (pl && pl.name) || (human ? p.name || '' : ''), team: pick(p, 'team') | 0,
       charId: pick(p, 'char_id', 'char', 'charId') | 0, costume: pick(p, 'costume') ?? 1, role: p.role | 0, charName: name,
       hpMax: pick(p, 'hp_max', 'hpMax') || 1000, brvMax: pick(p, 'brv_base', 'brvMax') || 1000, human: !!human, order: pick(p, 'party_pos', 'order') | 0, picon: (pl && pl.icon) || p.picon || 0,
       build: p.build || null,   // level, stats, equipment, accessories, summonstone, assist (ui/details.js)
@@ -124,7 +124,7 @@ export function fromWireMatch(w) {
   return {
     id: String(pick(w, 'id', 'match_id', 'm')), mode, stage: pick(w, 'stage', 'stage_id') | 0, startedAt, endedAt: pick(w, 'endedAt') || (startedAt && dur ? startedAt + dur * 1000 : 0),
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
-    active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
+    active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, ratingDelta: w.rating_delta, others: w.others, link: w.link || null,
     // the room's members who drove no fighter (a Group Battle's watchers): named on the match page and the cards
     eventKinds: w.event_kinds || [],
     details: w.details || null,   // rules + Judgement (ui/details.js)
@@ -262,7 +262,7 @@ export const API = {
   history: (q) => dq('/api/matches?' + new URLSearchParams(q)),
   match: (id) => `/api/matches/${encodeURIComponent(id)}`,
   replay: (id) => `/api/matches/${encodeURIComponent(id)}/replay`,
-  player: (name) => `/api/players/${encodeURIComponent(name)}`,
+  player: (name, recent) => `/api/players/${encodeURIComponent(name)}?recent=${recent}`,
   players: (q) => '/api/players?' + new URLSearchParams(q),
   liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
   ws: (id) => `/ws/live/${encodeURIComponent(id)}`,   // by key: debug matches are reachable, just unlisted
@@ -279,7 +279,7 @@ async function getJSON1(p) {
   const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);          // never hang forever
   try {
     const r = await fetch(abs(p), { headers: { accept: 'application/json' }, signal: ctl.signal });
-    if (!r.ok) throw new Error(`The server answered HTTP ${r.status}`);
+    if (!r.ok) throw Object.assign(new Error(`The server answered HTTP ${r.status}`), { status: r.status });
     return await r.json();
   } catch (e) { throw e.name === 'AbortError' ? new Error('The server did not answer in time') : e; } finally { clearTimeout(t); }
 }
@@ -303,8 +303,10 @@ export async function liveState(id) {
 export const listLive = async () => (await getJSON(API.live())).matches.map(fromWireMatch);
 export const listHistory = async (q = {}) => { const r = await getJSON(API.history(q)); return { total: r.total, matches: r.matches.map(fromWireMatch) }; };
 export const getMatch = async (id) => fromWireMatch(await getJSON(API.match(id)));
-export const getPlayer = async (name) => { const r = await getJSON(API.player(name)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
+export const getPlayer = async (name, recent = 12) => { const r = await getJSON(API.player(name, recent)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
 export const listPlayers = async (q = {}) => getJSON(API.players(q));          // {players, total, ranked, min_rated}
+/** the rating as shown: the server's score starts at 0 and can fall below it, so it is shown from 25 up (same order, never negative) */
+export const showRating = (score) => Math.max(0, score + 25).toFixed(1);
 export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Style ' + c);
 export async function getReplay(id) { return parseReplay(await getJSON(API.replay(id))); }
 

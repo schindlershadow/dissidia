@@ -774,6 +774,16 @@ class T(unittest.TestCase):
         self.assertEqual(sorted(S.player_chars(info, end, 0)), [(5, 2), (11, 1), (24, 255)])
         self.assertEqual(S.player_chars(info, end, 1), [])
 
+    def test_z5d_rating_change_and_character_results(self):
+        import ranking as R
+        rec = lambda i, win, a, b: {"id": i, "key": "k%d" % i, "started": i, "finished": True, "win": win, "players": [
+            {"pid": 0, "team": 0, "pub": "A", "placement": 0, "chars": [[a, 1]]}, {"pid": 1, "team": 1, "pub": "B", "placement": 0, "chars": [[b, 1]]}]}
+        e = R.compute([rec(1, 0, 3, 5), rec(2, 1, 3, 5), rec(3, 0, 4, 5), rec(4, 255, 4, 5)], lambda p: p)
+        self.assertEqual(e["A"]["char_wl"], {"3": [1, 1], "4": [1, 0]}); self.assertEqual(e["B"]["char_wl"], {"5": [1, 2]})
+        for x in e.values():     # the changes add up to the score (a new player starts at 0)
+            self.assertEqual(sorted(x["deltas"]), ["k1", "k2", "k3", "k4"]); self.assertAlmostEqual(sum(x["deltas"].values()), x["score"], places=6)
+        self.assertGreater(e["A"]["deltas"]["k1"], 0); self.assertLess(e["B"]["deltas"]["k3"], e["A"]["deltas"]["k3"])
+
     def test_z5b_event_dedupe_across_publishers(self):
         sys.path.insert(0, os.path.join(HERE, "spectate_server"))
         import spectate_server as SS
@@ -988,7 +998,13 @@ class TResume(unittest.TestCase):
             players = s.j("/api/players")[1]["players"]
             self.assertTrue(players)
             for p in players:
-                self.assertNotIn(old, [m["id"] for m in s.j("/api/players/" + p["id"])[1]["recent"]])
+                d = s.j("/api/players/" + p["id"])[1]
+                self.assertNotIn(old, [m["id"] for m in d["recent"]])
+                self.assertEqual(d["recent_total"], len(d["recent"]))
+                for m in d["recent"]:     # which side was this player's: a member of the match who drove a fighter
+                    self.assertIn(m["my_slot"], [f["owner"] for f in m["fighters"]])
+                self.assertEqual(len(s.j("/api/players/%s?recent=1" % p["id"])[1]["recent"]), 1)
+                self.assertEqual(s.j("/api/players/%s?recent=x" % p["id"])[0], 200)
         finally: s.stop()
 
     def test_admin_mark_debug_moves_old_matches(self):

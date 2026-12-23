@@ -1,7 +1,7 @@
 // On phones the whole match player is inside the visible viewport (portrait + landscape, live and replay), after load and after a rotation; rotating to landscape goes fullscreen.
 import { start, page, shot } from './lib2.mjs';
 const env = await start(); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
-const rect = (p) => p.evaluate(() => { const r = document.querySelector('.stage-frame').getBoundingClientRect(), hh = document.querySelector('header.top').getBoundingClientRect().height, fs = document.querySelector('.stage-frame').classList.contains('fs-on');
+const rect = (p) => p.evaluate(() => { const r = document.querySelector('.stage-frame').getBoundingClientRect(), hh = document.querySelector('header.top').getBoundingClientRect().bottom, fs = document.querySelector('.stage-frame').classList.contains('fs-on');
   return { t: r.top, b: r.bottom, l: r.left, r: r.right, w: innerWidth, h: (window.visualViewport || { height: innerHeight }).height, hh, fs }; });
 const inside = (r) => (r.fs ? r.t >= -1 : r.t >= r.hh - 2) && r.b <= r.h + 1 && r.l >= -1 && r.r <= r.w + 1;
 try {

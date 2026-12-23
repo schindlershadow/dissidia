@@ -6,7 +6,8 @@
 //    then a pull back to the fight camera; tag-in lines get a picture-in-picture. Lines retail does not play
 //    (`unplayed`) come first (lines.js layoutLines). Streams without BANTER events get nothing: no line is invented.
 import { h } from '../ui/dom.js';
-import { charName } from '../protocol.js';
+import { charName, fighterColor } from '../protocol.js';
+import { langOf, LANG_NAME } from './lang.js';
 import { collectLines, introOf, lineAt, lineLength, layoutLines, introShots, INTRO_OWN, INTRO_WIDE, INTRO_CLOSE, INTRO_CUT, OPEN, PIP_MAX, INTRO_TAIL } from './lines.js';
 import { loadLine } from './voice.js';
 import { playPcm, audible, live } from '../audio/engine.js';
@@ -55,13 +56,14 @@ export class BanterLayer {
   stopVoice() { if (this.voice) { try { this.voice.stop(); } catch (e) { /* ended */ } this.voice = null; } this.voiceKey = ''; }
   restoreShot() { const v = this.mv.viewer; if (this.shotKey && v && v.setBanterShot) v.setBanterShot(null); this.shotKey = ''; this.el.classList.remove('cine3d'); this.mv.stage.classList.remove('banter-cine'); this.pip.hidden = true; this.bubble.classList.remove('under-pip'); }
   restoreCam() { this.restoreShot(); const mv = this.mv; if (this.camFid !== -2 && mv.viewer && mv.viewer.setCamera) { mv.viewer.setCamera(mv.cam, mv.focus); } this.camFid = -2; }
-  who(fid, charId) { const f = this.mv.match.fighters[fid]; return { name: charId ? charName(charId) : f ? charName(f.charId) : '', team: f ? this.mv.match.teams[f.team] : null }; }   // (the line's own character: a tag-in's body keeps the header's slot character)
+  who(fid, charId) { const f = this.mv.match.fighters[fid]; return { name: charId ? charName(charId) : f ? charName(f.charId) : '', color: f ? fighterColor(this.mv.match, f) : '#f6dc8c' }; }   // (the line's own character: a tag-in's body keeps the header's slot character)
   show(line, kind) {
     const key = line ? line.line + '@' + line.ts.toFixed(2) + kind : ''; if (key === this.shownKey) return; this.shownKey = key;
     this.plate.hidden = this.bubble.hidden = true; this.el.classList.remove('intro-on');
     if (!line) return;
     const w = this.who(line.src, line.charId), box = kind === 'intro' ? this.plate : this.bubble;
-    box.querySelector('.bn-name').textContent = w.name; box.querySelector('.bn-text').textContent = line.text || ''; box.style.setProperty('--c', w.team ? w.team.color : '#f6dc8c');
+    box.querySelector('.bn-name').textContent = w.name; const tx = box.querySelector('.bn-text'), lg = langOf(line.text || ''); tx.textContent = line.text || ''; if (lg) tx.lang = lg; else tx.removeAttribute('lang');
+    if (lg && lg !== 'en') tx.append(h('small', { class: 'bn-lang', lang: 'en', title: 'The text comes from the player\'s game, in its language' }, LANG_NAME[lg])); box.style.setProperty('--c', w.color);
     box.classList.toggle('no-text', !line.text); box.hidden = false; if (kind === 'intro') this.el.classList.add('intro-on');
     this.stats.shown.push((kind === 'intro' ? 'intro:' : 'enter:') + w.name + ':' + (line.text || '')); if (this.stats.shown.length > 30) this.stats.shown.shift();
   }
@@ -89,7 +91,7 @@ export class BanterLayer {
     const shot = { fid: l.src, t: camT, poseT: at, cam: id, mode, cut: l.line + '@' + l.ts0.toFixed(2) + ':' + id, shift: mode === 'full' ? (BAR_BOTTOM - BAR_TOP) / 2 : 0, vis: mode === 'full' ? 1 - BAR_TOP - BAR_BOTTOM : 1, anim: l.anim || null, rect: null };
     if (mode === 'pip') {
       const w = Math.round(Math.max(150, Math.min(W * .3, 320))), hp = Math.round(w * .8), x = 12, y = Math.round(Math.max(12, H * .1));; /* top left: the plates are at the bottom, the clock in the middle */ shot.rect = { x, y, w, h: hp };
-      Object.assign(this.pip.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: hp + 'px' }); const w0 = this.who(l.src, l.charId); this.pip.style.setProperty('--c', w0.team ? w0.team.color : '#f6dc8c'); this.pip.hidden = false;
+      Object.assign(this.pip.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: hp + 'px' }); const w0 = this.who(l.src, l.charId); this.pip.style.setProperty('--c', w0.color); this.pip.hidden = false;
       Object.assign(this.bubble.style, { left: x + w / 2 + 'px', top: y + hp - 6 + 'px', maxWidth: w - 12 + 'px' }); this.bubble.classList.add('under-pip');
     } else { this.pip.hidden = true; this.bubble.classList.remove('under-pip'); }
     v.setBanterShot(shot); const key = mode + l.src; if (this.shotKey !== key) { this.shotKey = key; this.stats.shots = (this.stats.shots || 0) + 1; }

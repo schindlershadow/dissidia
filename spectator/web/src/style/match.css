@@ -2,11 +2,15 @@
 /* the player runs from one edge of the window to the other; everything around it keeps the page's column */
 main:has(> .match-wrap, > #det > .match-wrap) { max-width: none; padding: 12px 0 70px; }
 main:has(> .match-wrap, > #det > .match-wrap) > :not(.match-wrap, #det), #det:has(> .match-wrap) > :not(.match-wrap), .match-wrap > :not(.stage-frame, .sr-only) { width: min(100% - 40px, 1440px); margin-inline: auto; box-sizing: border-box; }
-main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; margin-inline: max(20px, calc(50% - 720px)); }
-.match-wrap:has(.rbar) { --player-top: 256px; } #det > .match-wrap:has(.rbar) { --player-top: 304px; }   /* (a replay's controls stay in view below the picture) */
+/* one line above the picture: the way back, the battle, who fought */
+.page-head.mt { justify-content: flex-start; align-items: center; flex-wrap: nowrap; gap: 14px; margin-bottom: 10px; }
+.mt > .btn { flex: none; } .btn + #det { margin-top: 14px; }
+.mt .mt-head > div { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 16px; }
+.mt h1 { font-size: clamp(1rem, 1.7vw, 1.45rem); line-height: 1.25; } .mt p { margin: 0; } .mt .stage-art { width: 60px; height: 40px; }
 .match-wrap { display: grid; gap: 14px; }
 .stage-frame { width: 100%; margin: 0 auto; position: relative; background: linear-gradient(135deg, var(--gold-1), var(--gold-3) 40%, var(--gold-2) 70%, var(--gold-4)); padding: 2px; clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); }
-.stage { position: relative; height: clamp(300px, 56.25vw, calc(100dvh - var(--player-top, 180px))); background: #050722; clip-path: polygon(21px 0, 100% 0, 100% calc(100% - 21px), calc(100% - 21px) 100%, 0 100%, 0 21px); overflow: hidden; container-type: inline-size; width: 100%; }
+.stage { position: relative; height: clamp(300px, 56.25vw, calc(100dvh - var(--player-top, 180px)));   /* --player-top: matchview.js initFit() */
+  background: #050722; clip-path: polygon(21px 0, 100% 0, 100% calc(100% - 21px), calc(100% - 21px) 100%, 0 100%, 0 21px); overflow: hidden; container-type: inline-size; width: 100%; }
 .stage canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .stage.fs { max-height: none; }
 .stage .layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -16,6 +20,8 @@ main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; mar
 .badge-state { position: absolute; left: 14px; bottom: 12px; display: flex; gap: 8px; align-items: center; z-index: 5; }
 .cambar { position: absolute; right: 12px; bottom: 10px; display: flex; gap: 6px; z-index: 8; pointer-events: auto; flex-wrap: wrap; justify-content: flex-end; }
 .cambar .btn { min-height: 34px; padding: 7px 11px; font-size: .62rem; }
+/* two teams: the plates have the lower corners, the buttons the upper right one */
+.stage:not(.compact):has(> .hud:not(.hud-ffa)) .cambar { top: 10px; bottom: auto; }
 .notice { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 9; text-align: center; pointer-events: none; }
 .notice b { font: 700 1rem var(--font-display); letter-spacing: .3em; color: var(--gold-1); text-transform: uppercase; display: block; }
 .notice small { color: var(--mist); }
@@ -85,22 +91,23 @@ main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; mar
 /* ------------------------------------------------------------------ replay bar */
 .rbar { display: grid; grid-template-columns: auto 1fr auto; gap: 12px; align-items: center; padding: 10px 14px; }
 .rbar .ctrls { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
-.seek { position: relative; height: 44px; min-width: 0; cursor: pointer; touch-action: none; }
-.seek .track { position: absolute; left: 0; right: 0; top: 19px; height: 6px; background: rgba(255,255,255,.12); clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
-.seek .fill { position: absolute; left: 0; top: 19px; height: 6px; background: linear-gradient(90deg, #3a72e0, var(--crystal), var(--gold-1)); pointer-events: none; }
-.seek .knob { position: absolute; top: 12px; width: 14px; height: 20px; margin-left: -7px; background: linear-gradient(180deg, var(--gold-0), var(--gold-3)); clip-path: polygon(50% 0, 100% 30%, 100% 100%, 0 100%, 0 30%); filter: drop-shadow(0 0 6px rgba(255,214,106,.8)); pointer-events: none; }
-.seek .mk { position: absolute; top: 4px; width: 14px; height: 14px; margin-left: -7px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; color: var(--c); }
+.seek { position: relative; height: 52px; min-width: 0; cursor: pointer; touch-action: none; }
+.seek .track { position: absolute; left: 0; right: 0; top: 23px; height: 6px; background: rgba(255,255,255,.12); clip-path: polygon(3px 0, 100% 0, calc(100% - 3px) 100%, 0 100%); }
+.seek .fill { position: absolute; left: 0; top: 23px; height: 6px; background: linear-gradient(90deg, #3a72e0, var(--crystal), var(--gold-1)); pointer-events: none; }
+.seek .knob { position: absolute; top: 16px; width: 14px; height: 20px; margin-left: -7px; background: linear-gradient(180deg, var(--gold-0), var(--gold-3)); clip-path: polygon(50% 0, 100% 30%, 100% 100%, 0 100%, 0 30%); filter: drop-shadow(0 0 6px rgba(255,214,106,.8)); pointer-events: none; }
+.seek .mk { position: absolute; top: 0; width: 24px; height: 24px; margin-left: -12px; padding: 0; border: 0; background: none; cursor: pointer; display: grid; place-items: center; color: var(--c); }
 .seek .mk::before { content: ''; width: 8px; height: 8px; background: var(--c); transform: rotate(45deg); box-shadow: 0 0 6px var(--c); }
 .seek .mk:hover::before, .seek .mk:focus-visible::before { transform: rotate(45deg) scale(1.6); }
 /* marker colours come from MARK_COLOR (matchview.js) as --c */
 .seek .mk.exBurst::before, .legend .exBurst::before { transform: rotate(45deg) scale(1.15); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); width: 12px; height: 12px; box-shadow: none; }
 .legend .exBurst::before { transform: none; margin-right: 5px; }
-.seek .mk.mk-low { top: 26px; }
+.seek .mk.mk-low { top: 28px; }
 .tcode { font: 700 .85rem var(--font-display); letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--gold-0); white-space: nowrap; }
 .rbar select { background: #0b1140; color: var(--white); border: 1px solid rgba(217,180,90,.5); padding: 6px 8px; font: 700 .72rem var(--font-display); min-height: 34px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--mist); font-size: .85rem; padding: 0 16px 10px; }
 .legend span::before { content: ''; display: inline-block; width: 8px; height: 8px; background: var(--c); transform: rotate(45deg); margin-right: 6px; }
-@media (max-width: 700px) { .rbar { grid-template-columns: 1fr; } }
+/* phones: the seek bar first, right under the picture; play and speed, then the time and Save, below it */
+@media (max-width: 700px) { .rbar { grid-template-columns: 1fr; gap: 6px; } .rbar .seek { order: -1; } .rbar .ctrls:last-child { justify-content: space-between; } .rbar .btn, .rbar select { min-height: 40px; } }
 
 /* ------------------------------------------------------------------ effects layer */
 .fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; z-index: 7; }
@@ -178,11 +185,23 @@ main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; mar
   .result .sub { margin: 2px 0 6px; letter-spacing: .3em; }
   .result .result-in { width: 98%; }
   .result .plate-in { padding: 4px !important; }
-  .result table.end-tally { margin: 2px auto; font-size: clamp(9px, 1.9cqw, 14px); }
+  .result table.end-tally { margin: 2px auto; font-size: clamp(12px, 1.9cqw, 14px); }
   .result table.end-tally th, .result table.end-tally td { padding: .3em .25em; letter-spacing: 0; }
-  .result table.end-tally th { font-size: .82em; }
+  .result table.end-tally th { font-size: .92em; }
   .result table.end-tally .face, .result table.end-tally img { max-width: 2em; max-height: 2em; }
-  .result .acts { margin-top: 8px; } .result .acts .btn { padding: 6px 12px; min-height: 32px; }
+  .result .acts { margin-top: 8px; } .result .acts .btn { padding: 6px 12px; min-height: 40px; }
+}
+/* a phone: one block per fighter instead of a table of ten columns; the three numbers that decide a fight are big, counts of 0 are left out */
+@container (max-width: 640px) {
+  .result table.end-tally thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+  .result table.end-tally, .result table.end-tally tbody { display: block; }
+  .result table.end-tally tr { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 14px; padding: 7px 10px 9px; text-align: left; }
+  .result table.end-tally tr + tr { border-top: 1px solid rgba(217,180,90,.35); }
+  .result table.end-tally td { padding: 0; border: 0; } .result tr.win td:first-child { box-shadow: none; } .result table.end-tally tr.win { box-shadow: inset 3px 0 0 var(--gold-1); }
+  .result table.end-tally td.e-place { font: 700 1.05rem var(--font-display); color: var(--gold-1); } .result table.end-tally td.e-who { flex: 1 1 calc(100% - 60px); font-size: 1.1rem; font-weight: 700; }
+  .result table.end-tally td.num { text-align: left; font-size: .92rem; color: var(--white); white-space: nowrap; } .result table.end-tally td.zero { display: none; }
+  .result table.end-tally td.num[data-l]::before { content: attr(data-l) ' '; color: var(--mist); }
+  .result table.end-tally td.main { flex: 1 1 26%; font-size: 1.4rem; font-weight: 700; line-height: 1.15; } .result table.end-tally td.main[data-l]::before { display: block; font-size: .82rem; font-weight: 400; }
 }
 
 /* ------------------------------------------------------------------ phones: tall stage, compact two-column HUD */
@@ -199,7 +218,7 @@ main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; mar
   .fx-card { width: 28cqw; } .fx-card .cn { font-size: 3cqw; } .fx-card .cs { font-size: 1.8cqw; } .fx-assist b { font-size: 3.4cqw; } .fx-assist small { font-size: 1.8cqw; }
   .fx-burst .txt b { font-size: 13cqw; } .fx-burst .txt span { font-size: 3.4cqw; }
   .fx-num { font-size: 4.2cqw; } .fx-tag { font-size: 3cqw; }
-  .result h2 { font-size: 3rem; } .result table { font-size: .8rem; }
+  
 }
 
 /* ---- retail-style HUD (colours of the in-game tag-team HUD, tagteam_hud.cpp): BRV number big and white (blue = normal, red-orange flashing = broken, gold = above base),
@@ -345,6 +364,7 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 @media (pointer: coarse) {
   @media (min-width: 701px) { .stage-frame:not(.fs-on) .stage { height: min(56.25vw, var(--fit-h, 100dvh)); } }
   .stage-frame:not(.fs-on) .stage { max-height: var(--fit-h, none); }
+  @media (max-width: 700px) and (orientation: portrait) { .match-wrap:has(.rbar) .stage-frame:not(.fs-on) .stage { max-height: calc(var(--fit-h, 100dvh) - 124px); } }   /* a replay: its seek bar and buttons fit under the picture */
 }
 
 /* music picker (under the match log) */
@@ -400,3 +420,11 @@ i.md-ic { background: rgba(255,255,255,.07); width: 14px; height: 14px; margin: 
   font-size: .86rem; line-height: 1.3; display: grid; gap: 3px; pointer-events: none; }
 .md-tip > b { color: var(--gold-0); } .md-tip-k { color: var(--dim); font-size: .78rem; } .md-tip-st { color: var(--gold-1); font-variant-numeric: tabular-nums; }
 .md-job .md-item, .md-job .md-acc-list { flex: 1; min-width: 0; }
+
+/* phones: the battle's name gets the width, the way back keeps its arrow; Save keeps its word */
+@media (max-width: 600px) {
+  .mt .bk { display: none; } .mt > .btn { min-width: 44px; min-height: 44px; justify-content: center; }
+  .mt h1 { font-size: .92rem; letter-spacing: .04em; } .page-head.mt { gap: 10px; }
+}
+.rbar .btn .lbl { display: inline; } .stage.compact .cambar .btn { min-width: 40px; min-height: 40px; justify-content: center; }
+@container (min-width: 641px) { .e-who { text-align: left; white-space: nowrap; } }

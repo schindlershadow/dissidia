@@ -1080,8 +1080,15 @@ class Server:
             if idx is None:
                 await self.reply(w, 404, {"error": "unknown player"}); return True
             e = rk["order"][idx]
-            rows = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], 12)
-            await self.reply(w, 200, dict(self.player_json(e, idx), recent=[self.row_header(r) for r in rows]), head=head); return True
+            try: n = max(1, min(500, int(q.get("recent", 12))))
+            except ValueError: n = 12
+            rows, total = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], n)
+            recent = []
+            for r, slot in rows:
+                x = self.row_header(r); x["my_slot"] = slot; d = e["deltas"].get(r["key"])
+                if d is not None: x["rating_delta"] = round(d, 2)
+                recent.append(x)
+            await self.reply(w, 200, dict(self.player_json(e, idx), char_wl=e["char_wl"], min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total), head=head); return True
         if path.startswith("/api/matches/"):
             parts = path[len("/api/matches/"):].split("/")
             try: mid = int(parts[0])

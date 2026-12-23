@@ -1,6 +1,6 @@
 // The end-of-match screen (live and replay) and the standalone "this match has finished" page: winner banner, per-fighter tally, buttons.
 import { h, fmtClock } from './dom.js';
-import { charName, modeName, teamColor } from '../protocol.js';
+import { charName, modeName, fighterColor, hasRealTeams } from '../protocol.js';
 import { faceIcon } from './common.js';
 import { playerTag, winLettering, rankLettering } from '../art.js';
 
@@ -23,30 +23,33 @@ export function tally(match, result, events = []) {
 }
 const ord = (n) => n + (n === 1 ? 'st' : n === 2 ? 'nd' : n === 3 ? 'rd' : 'th');
 
-/** opts: { onReplay, replayHref, noResult, saved: 'yes'|'no'|'unknown', events, backHref } */
+/** opts: { onReplay, replayHref, noResult, saved: 'yes'|'no'|'unknown', events, replay (the end of a stored replay) } */
 export function buildEnd(match, result, opts = {}) {
   const noResult = opts.noResult || !result || (result.winner < 0 && !(result.stats && result.stats.length));
   const win = result ? result.winner : -1, team = match.teams[win];
   const rows = noResult ? [] : tally(match, result, opts.events || []), planned = (result && result.planned) || [];
-  const names = match.fighters.filter((f) => f.team === win).map((f) => charName(f.charId)).join(' & ');
+  const won = match.fighters.filter((f) => f.team === win), named = (f) => charName(f.charId) + (f.human && f.player ? ` (${f.player})` : '');
+  const winner = !won.length ? 'No winner' : hasRealTeams(match) ? `${team ? team.name + ': ' : ''}${won.map((f) => charName(f.charId)).join(' & ')}` : `${won.map(named).join(' & ')} wins`;
+  // `l` = the column's name: on a narrow stage every fighter is a block of labelled values, and a count of 0 is left out there
+  const num = (l, v, cls = '') => h('td', { class: 'num ' + cls + (v === 0 && !cls ? ' zero' : ''), 'data-l': l }, v);
   const th = (t) => h('th', { style: { textAlign: 'right' } }, t);
   const body = noResult ? h('p', { class: 'end-note' }, 'The match ended. The result was not received (a player may have left or lost connection).')
     : h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px', overflowX: 'auto' } }, h('table', { class: 'data end-tally' },
       h('thead', null, h('tr', null, h('th', null, 'Place'), h('th', null, 'Fighter'), ['KOs', 'BRV dealt', 'HP dealt', 'Breaks', 'EX bursts', 'Summons', 'Assists', 'Time alive'].map(th))),
       h('tbody', null, [...rows].sort((a, b) => a.place - b.place || a.i - b.i).flatMap((r) => [h('tr', { class: (r.f.team === win ? 'win' : '') + (r.entered ? '' : ' dim') },
-        h('td', null, rankLettering(r.place, ord(r.place))), h('td', { style: { color: teamColor(r.f.team) } }, faceIcon(r.f.charId, r.f.costume), charName(r.f.charId), r.f.human && r.f.player ? [' ', playerTag(r.f)] : null),
-        h('td', { class: 'num' }, r.kills), h('td', { class: 'num' }, r.brv), h('td', { class: 'num' }, r.hp), h('td', { class: 'num' }, r.breaks), h('td', { class: 'num' }, r.ex),
-        h('td', { class: 'num' }, r.summons), h('td', { class: 'num' }, r.assists), h('td', { class: 'num' }, r.entered ? (r.ko ? fmtClock(r.alive) : 'survived') : 'did not enter')),
-        ...planned.filter((q) => q.slot === r.f.slot).map((q) => h('tr', { class: 'dim planned' }, h('td', null, ''), h('td', { style: { color: teamColor(r.f.team) } }, '+ ' + charName(q.charId) + ' (partner)'),
+        h('td', { class: 'e-place' }, rankLettering(r.place, ord(r.place))), h('td', { class: 'e-who', style: { color: fighterColor(match, r.f) } }, faceIcon(r.f.charId, r.f.costume), charName(r.f.charId), r.f.human && r.f.player ? [' ', playerTag(r.f)] : null),
+        num('KOs', r.kills, 'main'), num('BRV dealt', r.brv, 'main'), num('HP dealt', r.hp, 'main'), num('Breaks', r.breaks), num('EX bursts', r.ex),
+        num('Summons', r.summons), num('Assists', r.assists), num('Time alive', r.entered ? (r.ko ? fmtClock(r.alive) : 'survived') : 'did not enter')),
+        ...planned.filter((q) => q.slot === r.f.slot).map((q) => h('tr', { class: 'dim planned' }, h('td', null, ''), h('td', { class: 'e-who', style: { color: fighterColor(match, r.f) } }, '+ ' + charName(q.charId) + ' (partner)'),
           h('td', { class: 'num', colspan: 7 }, 'did not enter'), h('td', null, '')))])))));
   const acts = h('div', { class: 'acts' });
   if (opts.replayHref) acts.append(h('a', { class: 'btn primary', id: 'end-replay', href: opts.replayHref }, 'Watch replay'));
-  else if (opts.onReplay) acts.append(h('button', { class: 'btn primary', id: 'end-replay', type: 'button', onclick: opts.onReplay }, 'Watch replay'));
-  acts.append(h('a', { class: 'btn', id: 'end-back', href: opts.backHref || '#/' }, 'Back to live battles'));
+  else if (opts.onReplay) acts.append(h('button', { class: 'btn primary', id: 'end-replay', type: 'button', onclick: opts.onReplay }, opts.replay ? 'Watch again' : 'Watch replay'));
+  acts.append(h('a', { class: 'btn', id: 'end-back', href: opts.replay ? '#/history' : '#/' }, opts.replay ? 'Back to history' : 'Back to live battles'));
   const note = opts.saved === 'no' ? h('p', { class: 'end-note', id: 'end-unsaved' }, "This match has ended and wasn't saved (too short, or deleted).") : null;
   return h('div', { class: 'result', role: 'dialog', 'aria-label': 'Match result', id: 'end-screen' }, h('div', { class: 'result-in' },
     h('div', { class: 'sub' }, `${modeName(match.mode)}${result && result.reason === 'time' ? ' - time up' : ''}${opts.finished ? ' - finished' : ''}`),
     h('h2', null, noResult ? 'MATCH ENDED' : win >= 0 ? winLettering() : 'DRAW'),
-    noResult ? null : h('div', { class: 'sub', id: 'end-winner', style: { color: team ? team.color : 'var(--crystal)' } }, win >= 0 ? `${team ? team.name + ': ' : ''}${names}` : 'No winner'),
+    noResult ? null : h('div', { class: 'sub', id: 'end-winner', style: { color: won.length ? fighterColor(match, won[0]) : 'var(--crystal)' } }, winner),
     body, note, acts));
 }

@@ -1,9 +1,9 @@
 // "My matches": sign in (one-time code from the game, or the recovery code), then delete / anonymise own data, rotate the game's token.
 import { h } from './dom.js';
-import { apiJSON, fromWireMatch, modeName, stageName, charName, teamColor } from '../protocol.js';
+import { apiJSON, fromWireMatch, modeName, stageName, charName, fighterColor, showRating } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
-import { stageArt, playerIcon, backdrop, seriesLogo } from '../art.js';
+import { stageArt, playerIcon, backdrop } from '../art.js';
 import { faceIcon } from './common.js';
 import { cardLine } from './players.js';
 
@@ -36,7 +36,7 @@ export function mePage(root, params) {
   let alive = true, linkNote = '';
   const box = h('div', { class: 'me' }, spinner());
   const bg = backdrop(root);
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Privacy'), h('h1', null, 'My matches'),
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Your data'), h('h1', null, 'My matches'),
     h('p', null, 'Battles you shared from your game. You can remove your data from any of them.'))), box);
   const show = (...kids) => { if (alive) box.replaceChildren(...kids); };
 
@@ -64,7 +64,7 @@ export function mePage(root, params) {
       catch (e) { err.textContent = e.status === 429 ? 'Too many attempts. Try again later.' : 'That recovery code is not valid.'; }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    show(h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px' } },
+    show(h('div', { class: 'plate me-signin' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px' } },
       h('h2', null, 'Sign in'),
       h('p', null, 'In the game open Settings, Network, Spectator and choose "Manage my matches on the web". It shows a link and a QR code that sign you in here for ten minutes, once.'),
       h('p', null, 'No game at hand? Enter the recovery code you were shown when the game registered.'),
@@ -93,7 +93,7 @@ export function mePage(root, params) {
       const row = h('div', { class: 'plate me-row', 'data-id': m.id }, h('div', { class: 'plate-in' },
         h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
         h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), fmtClock(m.duration || 0))),
-        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), seriesLogo(f.charId))])))),
+        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': fighterColor(m, m.fighters.find((f) => f.team === t)) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId))])))),
         h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(m.id)}` }, h('span', null, 'Replay')),
         h('button', { class: 'btn small', type: 'button', 'data-act': 'delete', onclick: () => { if (!host.querySelector('.me-confirm')) confirmBar(text, 'Delete', async () => { await apiJSON('/api/me/matches/' + encodeURIComponent(m.id), { method: 'DELETE' }); refresh(); }, host); } }, h('span', null, 'Delete')),
         host));
@@ -127,7 +127,7 @@ export function mePage(root, params) {
     const eraseHost = h('div', { class: 'me-actions' });
     const who = h('div', { class: 'plate', id: 'me-player' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
       h('h2', null, 'Your player'),
-      pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
+      pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + showRating(pl.rating.score) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
       pl ? cardLine(pl) : null,
       h('h3', null, 'Discord'),
       h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. Your installs on other devices join this player when they report the same account.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),

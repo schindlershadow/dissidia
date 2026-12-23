@@ -65,7 +65,8 @@ try {
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
   p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.$eval('.idle', (e) => e.hidden), 'live cards have the stage picture; no quiet panel while matches are live'); await p.context().close();
   // the series logos, versus strips, match intro, name tags and result lettering
-  p = await open('#/history'); await p.waitForSelector('.hrow .series img'); ok(true, 'history: series logos'); await p.context().close();
+  p = await open('#/history'); await p.waitForSelector('.hrow .stage-art'); ok(!(await p.$('.hrow .series')), 'history: stage pictures, no series logos in the rows');
+  await p.goto('about:blank'); await p.goto(env.url + '#/players'); await p.click('.prow'); await p.waitForSelector('table.data .series img'); ok(true, 'player page: series logos next to the most played characters'); await p.context().close();
   p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(await p.$$eval('.bg-art img', (e) => e.length) === 2, 'live page: versus strips, and two random portraits behind it');
   for (const w of [1920, 1280, 1000, 901]) {
     await p.setViewportSize({ width: w, height: 900 });

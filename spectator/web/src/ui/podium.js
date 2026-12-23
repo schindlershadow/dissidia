@@ -2,6 +2,7 @@
 // character and costume: the real model with the viewer's ISO, else a stand-in (else a crystal). Capped for phones (30
 // fps, only while visible). `solo`: one gold pedestal. Reduced motion: one still frame.
 import * as THREE from 'three';
+import { crystalPoint } from '../view3d/crystal.js';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import { createIsoRig, rigAvailable } from '../iso/rigs.js';
 import { isoState } from '../iso/state.js';
@@ -119,7 +120,7 @@ export function createPodium(host, { onReady, solo } = {}) {
   for (let i = 0; i < ns; i++) sd.push({ a: i / ns * 6.283, r: 3.4 + (i % 3) * 0.7, y: 1.2 + (i * 0.37) % 3.2, s: 0.7 + (i % 4) * 0.35 }); scene.add(shards);
   const nsp = mobile ? 40 : 90, sp = new Float32Array(nsp * 3), spd = new Float32Array(nsp);
   for (let i = 0; i < nsp; i++) { sp[i * 3] = (Math.random() - 0.5) * 7; sp[i * 3 + 1] = Math.random() * 4.5; sp[i * 3 + 2] = (Math.random() - 0.5) * 3 - 0.5; spd[i] = 0.2 + Math.random() * 0.4; }
-  const sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xffe9a0, size: 0.06, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(sparks);
+  const sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xffe9a0, map: crystalPoint(), size: 0.1, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(sparks);
 
   // figures --------------------------------------------------------------------------------------------------------------------------
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v3 = new THREE.Vector3(), one = new THREE.Vector3();

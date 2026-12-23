@@ -17,7 +17,7 @@ export function buildShell(root, { onReplayFile }) {
     fileIn.value = '';
   });
   const isoBtn = h('button', { class: 'btn small', type: 'button', id: 'iso-btn', 'data-t0': 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.', title: 'Show real models from your own Dissidia 012 ISO. The file stays in your browser.' }, h('span', { html: icon.file }), h('span', { class: 'lbl' }, 'Game ISO'));
-  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? ((isoState.musicMissing || isoState.banterMissing) ? (isoState.musicMissing ? (isoState.banterMissing ? 'Music and voices missing' : 'Music missing') : 'Battle voices missing') + ': pick the ISO again' : isoState.lastVisit ? 'Disc loaded from last visit' : 'ISO loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
+  const refreshIso = () => { isoBtn.classList.toggle('on', !!isoState.ready); isoBtn.querySelector('.lbl').textContent = isoState.progress >= 0 ? `Saving ${Math.round(isoState.progress * 100)}%` : isoState.ready ? ((isoState.musicMissing || isoState.banterMissing) ? (isoState.musicMissing ? (isoState.banterMissing ? 'Music and voices missing' : 'Music missing') : 'Battle voices missing') + ': pick the ISO again' : 'Disc loaded') : isoState.busy ? 'Reading...' : 'Game ISO'; isoBtn.title = isoState.extractStatus || (isoState.extractBytes ? `Saved in this browser: ${(isoState.extractBytes / 1048576).toFixed(0)} MB` : isoBtn.dataset.t0 || ''); };
   const choose = async () => { try { await pickIso(); } catch (e) { if (e.name !== 'AbortError') alert(e.message); } };
   const offerKeep = (file) => {
     const status = h('p', { id: 'iso-keep-status', 'aria-live': 'polite' });
@@ -70,8 +70,9 @@ export function buildShell(root, { onReplayFile }) {
   const refreshSaved = () => { savedBtn.hidden = !(isoState.saved && !isoState.ready); if (!savedBtn.hidden) savedBtn.title = 'Use your saved disc (' + isoState.saved.name + ')'; forget.hidden = !(isoState.via || isoState.saved || isoState.extractBytes); forget.textContent = isoState.extractBytes ? `Forget saved disc (${(isoState.extractBytes / 1048576).toFixed(0)} MB)` : 'Forget saved disc'; };
   isoState.on(refreshIso); isoState.on(refreshSaved); refreshIso(); refreshSaved();
   const sel = (key, opts) => { const s = h('select', { 'aria-label': key }, opts.map(([v, l]) => h('option', { value: v }, l))); s.value = settings()[key]; s.addEventListener('change', () => set({ [key]: s.value })); return s; };
-  const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings', style: { position: 'absolute', right: '16px', top: '58px', width: '300px', zIndex: 40 } },
-    h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
+  const gearTools = h('div', { class: 'gear-tools' });   // narrow screens: the header's buttons, with their names
+  const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings' },
+    h('div', { class: 'plate-in' }, gearTools,
       h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
       h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
       h('label', { class: 'field', title: 'Full: the real stage from your own disc. Reduced: the same stage with fewer things (no added glow, fewer see-through parts, no moving surfaces, far scenery trimmed). Simple: the generated stage, nothing from the disc is drawn (fastest). Changes apply at once, in 3D and 2D.' }, h('span', null, 'Stage detail'), sel('stageDetail', [['full', 'Full (your disc)'], ['lite', 'Reduced (faster)'], ['simple', 'Simple (generated, fastest)']])),
@@ -92,12 +93,15 @@ export function buildShell(root, { onReplayFile }) {
   const closeGear = () => { if (!gear.hidden) { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } };
   document.addEventListener('pointerdown', (e) => { if (!gear.hidden && !gear.contains(e.target) && !gearBtn.contains(e.target)) closeGear(); }, true);
   addEventListener('hashchange', closeGear);
+  const toolBtns = [bellButton(), savedBtn, isoBtn,
+    h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.open }), h('span', { class: 'lbl' }, 'Open replay'))];
+  const tools = h('div', { class: 'tools' }, gearBtn);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
     h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),
-    h('div', { class: 'tools' }, bellButton(), savedBtn, isoBtn,
-      h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.save }), h('span', { class: 'lbl' }, 'Open replay')),
-      gearBtn), fileIn), gear);
+    tools, fileIn), gear);
+  const narrow = matchMedia('(max-width: 900px)'), place = () => { if (narrow.matches) gearTools.append(...toolBtns); else tools.prepend(...toolBtns); };
+  narrow.addEventListener('change', place); place();
   const main = h('main', { id: 'main', tabindex: '-1' });
   const foot = h('footer', { class: 'foot' }, 'Fan-made viewer \u00b7 ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));
   // s7: no disc loaded = reduced experience: a slim banner under the header (never over a match). Shown only after the saved disc had its chance to load; hidden the moment a disc is ready.

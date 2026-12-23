@@ -79,10 +79,11 @@ def match_teams(m, key):
 def compute(records, resolve, min_rated=MIN_RATED):
     """records: iterable of MINIMAL rating records {id, started, win, finished, players:[{pid, team, pub, placement, chars:[[char, costume]]}]}
     (no names, no replay data: see store.rating_records) in any order; sorted here by (started, id). resolve(pub) -> entity id.
-    Returns {entity: stats}: {id, mu, sigma, score, rated, matches, wins, losses, draws, chars{char: n}, costumes{"char:costume": n}, last, rank, ranked}."""
+    Returns {entity: stats}: {id, mu, sigma, score, rated, matches, wins, losses, draws, chars{char: n}, char_wl{char: [wins, losses]}, costumes{"char:costume": n},
+    deltas{match key: change of the score}, last, rank, ranked}."""
     ent = {}
     def get(k):
-        return ent.setdefault(k, {"id": k, "mu": MU0, "sigma": SIGMA0, "rated": 0, "matches": 0, "wins": 0, "losses": 0, "draws": 0, "chars": {}, "costumes": {}, "last": 0.0, "name": ""})
+        return ent.setdefault(k, {"id": k, "mu": MU0, "sigma": SIGMA0, "rated": 0, "matches": 0, "wins": 0, "losses": 0, "draws": 0, "chars": {}, "char_wl": {}, "costumes": {}, "deltas": {}, "last": 0.0, "name": ""})
     for m in sorted(records, key=lambda m: (m["started"], m["id"])):
         key = lambda p: (resolve(p["pub"]) if p.get("pub") else None)
         # ---- stats: finished matches with >= 2 humans (unfinished ones count nowhere, not even in "matches")
@@ -99,6 +100,7 @@ def compute(records, resolve, min_rated=MIN_RATED):
                 else: e["losses"] += 1
                 for ch, co in p.get("chars", []):
                     e["chars"][str(ch)] = e["chars"].get(str(ch), 0) + 1
+                    if win != 255: e["char_wl"].setdefault(str(ch), [0, 0])[0 if p["team"] == win else 1] += 1
                     if co != 255: ck = "%d:%d" % (ch, co); e["costumes"][ck] = e["costumes"].get(ck, 0) + 1
         # ---- rating
         mt = match_teams(m, key)
@@ -119,7 +121,8 @@ def compute(records, resolve, min_rated=MIN_RATED):
         for ks, nt in zip(tk, new):
             for k, (mu, sg) in zip(ks, nt):
                 if isinstance(k, tuple): continue
-                e = get(k); e["mu"], e["sigma"] = mu, sg; e["rated"] += 1
+                e = get(k); e["deltas"][m.get("key")] = score((mu, sg)) - score((e["mu"], e["sigma"]))
+                e["mu"], e["sigma"] = mu, sg; e["rated"] += 1
     for e in ent.values(): e["score"] = score((e["mu"], e["sigma"]))
     rank_list = sorted((e for e in ent.values() if e["rated"] >= min_rated), key=lambda e: (-e["score"], e["id"]))
     for i, e in enumerate(rank_list): e["rank"] = i + 1
