@@ -132,7 +132,7 @@ void pzz(Buf& b, int64_t v) { pvar(b, (uint64_t(v) << 1) ^ uint64_t(v >> 63)); }
 void pstr(Buf& b, const std::string& s, size_t max = 255) { const size_t n = std::min(s.size(), max); p8(b, uint32_t(n)); b.insert(b.end(), s.begin(), s.begin() + n); }
 
 // ================= shared state =================
-enum { MAXF = 16, MAXEV = 16, RING = 256 };
+enum { MAXF = 16, MAXEV = 28, RING = 256 };
 
 // ---- the game's own break state (read only) ----
 // Retail keeps a fighter's break in its damage handler (vtable 0x08AE7B50, owner +16, state +8): 3 = break reaction
@@ -149,7 +149,7 @@ uint32_t find_handler(uint32_t a) {
     return 0;
 }
 enum Ev : uint8_t { E_BRV_BREAK = 1, E_BRV_HIT, E_HP_HIT, E_KO, E_EX_START, E_EX_END, E_EXB_START, E_EXB_END, E_SUMMON, E_ASSIST, E_TAG_IN, E_TAG_OUT, E_WALL, E_CHASE, E_CORE, E_TRAP,
-                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT, E_BANTER_ANIM };
+                    E_LEFT, E_PAUSE, E_LOW_HP, E_LOCK, E_START, E_END, E_HP_MOVE, E_SE, E_VOICE, E_BGM, E_MOVE, E_CHASE_END, E_BANTER, E_BANTER_TEXT, E_BANTER_ANIM, E_STAGE_STATE };
 enum Fl : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_EXB = 16, F_SUMMON = 32, F_ASSIST = 64, F_OUT = 128, F_SPEC = 256, F_AIR = 512, F_FROZEN = 1024, F_INVULN = 2048, F_LOCAL = 4096, F_CPU = 8192, F_FORM = 16384 };
 
 inline bool blown_script(uint16_t sc) { return sc == 700 || sc == 701 || sc == 750 || sc == 751; }   // the victim's blow-away scripts (CHASE)
@@ -233,7 +233,7 @@ std::vector<Player> players_sorted_list() {
 // Read only. FUN_088A24D4(1, cue, category, 0) is the one sound-request function (1 = effect, 2 = voice; cue = 100 x
 // bank + slot). Callers that know the fighter are wrapped to set g_snd_actor; others carry emitter 0xFF.
 //
-// collect_tick drops repeats within 2 ticks and caps 4 SE and 3 voices per tick. PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs
+// collect_tick drops repeats within 2 ticks and caps 8 SE and 4 voices per tick (an EX Burst starts six at once). PSPRECOMP_SPECTATE_AUDIO_TEST=1 logs
 // [SPECAUDIO] offline.
 std::atomic<bool> g_live{false};   // g_live: a match is being published
 std::atomic<int> g_viewers{0};     // people watching it on the site right now (the server's ACK)
@@ -577,7 +577,7 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
 struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, human = 0; uint8_t mac[6] = {}; int ch = 0, costume = 0xFF; uint16_t hp_max = 0, brv_base = 0; bool slot = false; };
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
-    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
+    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0, burst_hold = 0;
     int nf = 0; uint16_t joined = 0 /* fids that joined mid-match, not yet announced */; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
@@ -752,8 +752,9 @@ bool snap_bullet(uint32_t b, EntSnap& o) {
     const float sz = rdf(b + 0xB8u); o.scale = std::isfinite(sz) ? uint8_t(std::max(0.f, std::min(255.f, sz * 32.f))) : 0;
     return true;
 }
-// an assist actor that is out: it idles on script 1 (or none) while dismissed, left wherever its last attack ended
-bool assist_out(uint32_t a) { return r8(a + 0x542u) == 1 && int16_t(r32(a + 0x180u) & 0xFFFFu) > 1; }
+// an assist actor that is out. The leave step (FUN_08B01CEC) hides it and sets the parked bit, a call clears it; its script and place stay those of its last attack
+constexpr uint32_t ASSIST_PARKED = 0x1000u;   // actor+0x388
+bool assist_out(uint32_t a) { return r8(a + 0x542u) == 1 && !(r32(a + 0x388u) & ASSIST_PARKED) && int16_t(r32(a + 0x180u) & 0xFFFFu) > 1; }
 // An actor of another kind: assist (1), summoned object (3), EX core (6), anything else the battle holds.
 bool snap_actor_obj(uint32_t a, EntSnap& o) {
     const uint8_t kind = r8(a + 0x542u); if (kind == 0) return false;
@@ -905,7 +906,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
     g_nban.store(0); g_nchreq.store(0); g_live.store(true);
-    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
+    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.burst_hold = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
@@ -1164,7 +1165,7 @@ void collect_tick(Cur& c, uint32_t tick) {
                 if (r.actor) for (int j = 0; j < c.nf; j++) if (c.fi[j].actor == r.actor) fid = j;
                 if (r.kind <= 2) {
                     bool dup = false; for (auto& q : seen) if (q.tick && q.kind == r.kind && q.cue == r.cue && q.fid == fid && tick - q.tick <= 2) dup = true;
-                    if (dup || (r.kind == 1 && nse >= 4) || (r.kind == 2 && nvo >= 3) || e.nev >= MAXEV) continue;
+                    if (dup || (r.kind == 1 && nse >= 8) || (r.kind == 2 && nvo >= 4) || e.nev >= MAXEV) continue;
                     seen[sn++ % 24] = {r.kind, r.cue, fid, tick}; (r.kind == 1 ? nse : nvo)++;
                     push_ev(e, r.kind == 1 ? E_SE : E_VOICE, fid, 0xFF, int32_t(r.cue), tick);
                 } else bgm_dirty = true;   // a start / stop: one state event below
@@ -1178,6 +1179,20 @@ void collect_tick(Cur& c, uint32_t tick) {
                 push_ev(e, E_BGM, 0xFF, bid >= 0 ? 1 : 0, int32_t(bid >= 0 ? (uint32_t(bid) | (std::min<uint32_t>(el, 200000u) << 10)) : 0u), tick); bgm_last = tick;
             }
             g_nsnd.store(0);
+        }
+        {   // which parts of the stage are there (docs/battle-engine/stage-objects.md): the game's own flag per stage point, at the match start, on every change (a break, a regrown crystal, an Omega stage's switch) and every 5 s
+            static uint8_t was[192]; static uint32_t was_n = 0, last = 0;
+            if (c.last_tick == 0xFFFFFFFFu) was_n = 0;
+            const uint32_t man = 0x08B632A0u, n = r8(0x08B63290u) && r8(man + 0x34) ? r32(man + 0x38) : 0, at = n ? r32(man + 0x3C) : 0;
+            if (n && n <= sizeof was && ok(at) && ok(at + n * 4 - 1) && e.nev < MAXEV) {
+                uint8_t now[192]; for (uint32_t i = 0; i < n; i++) now[i] = r32(at + i * 4) != 0;
+                if (n != was_n || tick - last >= 150 || std::memcmp(now, was, n)) {
+                    push_ev(e, E_STAGE_STATE, 0xFF, 0, int32_t(n), tick);
+                    EvRec& r = e.ev[e.nev - 1]; r.nx = uint8_t((n + 5) / 6);   // 6 points per character, '0' + bits, point 0 in the lowest bit
+                    for (uint32_t k = 0; k < r.nx; k++) { uint8_t v = 0; for (uint32_t j = 0; j < 6 && k * 6 + j < n; j++) v |= uint8_t(now[k * 6 + j] << j); r.name[k] = char('0' + v); }
+                    std::memcpy(was, now, n); was_n = n; last = tick;
+                }
+            }
         }
         for (int i = 0; i < c.nf; i++) if (c.brv_acc[i] && tick - c.brv_last[i] >= 3) { push_ev(e, E_BRV_HIT, i, c.brv_att[i], int32_t(c.brv_acc[i]), tick); c.brv_acc[i] = 0; }
         if (exb_run != c.exb_prev) {
@@ -1496,6 +1511,8 @@ void dissidia_spectate_frame(bool running, float age) {
     if (!fight) { if (++c.off_frames > 45) end_match(c, c.decided_frames > 0 ? 1 : (psp_adhoc_group_size() < c.group_size ? 3 : 2)); return; }
     c.off_frames = 0;
     if (dissidia_tagteam_decided()) c.decided_frames = std::max(c.decided_frames, 1) + 1;
+    // a burst the winner starts on the beaten foe is part of the fight: the 5 s count from its end (60 s at most)
+    if (c.exb_prev && c.decided_frames > 1 && ++c.burst_hold < 1800) c.decided_frames = 1;
     if (c.decided_frames > 150) { end_match(c, 1); return; }
     if (!running) return;   // paused / cut-in: the state does not move
     const uint32_t tick = uint32_t(age / 2.f);

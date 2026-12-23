@@ -78,7 +78,7 @@ def main():
     os.environ.setdefault("BT_GPU", "1")
     if os.environ["BT_GPU"] == "1" and "BT_EGL_VENDOR" not in os.environ and os.path.exists("/usr/share/glvnd/egl_vendor.d/50_mesa.json") and os.environ.get("BT_NVIDIA") != "1":
         os.environ["BT_EGL_VENDOR"] = "/usr/share/glvnd/egl_vendor.d/50_mesa.json"   # (the NVIDIA vendor file needs a loaded driver; Mesa's is always there)
-    srv = TS.Srv(min_store_frames=30, idle_timeout_s=20); out = tempfile.mkdtemp(prefix="banter_out_"); fails = []
+    srv = TS.Srv(min_store_frames=30, idle_timeout_s=20, store_cpu_matches=True); out = tempfile.mkdtemp(prefix="banter_out_"); fails = []
     srvenv = ["PSPRECOMP_SPECTATE_BANTER_TEST=1", "PSPRECOMP_SPECTATE_OFFLINE=1", "PSPRECOMP_SPECTATE_DEBUG=1", "PSPRECOMP_SPECTATE_SERVER=127.0.0.1:%d" % srv.udp, "PSPRECOMP_SPECTATE_HTTP=http://127.0.0.1:%d" % srv.http,
               "PSPRECOMP_SPECTATE_ID=" + os.path.join(out, "spec_id")] + a.env.split()
     cmd = [sys.executable, os.path.join(HERE, "fast_start.py"), a.mode, "--work", a.work, "--out", out, "--seconds", str(a.seconds), "--strength", a.strength,
