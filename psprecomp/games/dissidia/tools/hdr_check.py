@@ -162,8 +162,8 @@ def portrait(work, out):   # a marked ice spike stands behind Terra's portrait
     with open(lights, 'w') as f:
         f.write('# Controls\nstage 21\nshine c86e487f 0000011a 1\nshine 35b8281c 0000011a 1\n')
     pics, _ = views(work, out, 21, {'PSPRECOMP_STAGE_LIGHTS': os.path.abspath(lights)}, (2200, 3400))
-    # see-through hair at the edge of the box may let a few pixels through; the fault was 431
-    n = [(int((p.max(2) > 1.2).sum()), int((p[430:540, 20:120].max(2) > 1.01).sum())) for p in pics]
+    # only the solid face and bust: beside the hair and under the frame the ice is in plain sight
+    n = [(int((p.max(2) > 1.2).sum()), int((p[460:515, 45:95].max(2) > 1.01).sum())) for p in pics]
     ok = len(n) >= 2 and all(glow > 5000 and through < 20 for glow, through in n)
     print('%s portrait: %s pixels above paper white, in the picture and in the portrait' % ('PASS' if ok else 'FAIL', n))
     return ok

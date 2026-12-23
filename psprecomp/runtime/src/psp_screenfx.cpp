@@ -259,7 +259,8 @@ static const std::vector<StageShine>* builtin_shines(int id) {
               {0x2968c471u, 0x11au, 2}, {0xb866d92bu, 0x11au, 2}, {0x2b44749bu, 0x11au, 2}, {0x2b44749bu, 0x99u, 2}, {0x60baef74u, 0x99u, 2},      // energy lines,
               {0x7469c119u, 0x11au, 2}}},                                                                                                       // wall lamps
         {18, {{0x77b09fc7u, 0x11au, 2}}},   // Phantom Train: ceiling lamps
-        {21, {{0xedec06b1u, 0x11au, 2}, {0xce7bfde2u, 0x11au, 2}}},   // Pandaemonium, Top Floor: galaxies
+        {21, {{0xedec06b1u, 0x11au, 2}, {0xce7bfde2u, 0x11au, 2}, {0x7f4c5635u, 0x11au, 2}, {0x33547faau, 0x11au, 2},
+              {0x8cd63785u, 0x11au, 2}, {0x5e99cf00u, 0x11au, 2}}},   // Pandaemonium, Top Floor: galaxies and nebulae
     };
     const auto it = t.find(id);
     return it == t.end() ? nullptr : &it->second;

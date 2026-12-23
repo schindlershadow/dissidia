@@ -49,10 +49,16 @@ The HDR strengths are the ones in `builtin_shines`.
 | 21 | ice clusters | 35b8281c | 011a | 0.78 0.83 1.00 | - | none |
 | 21 | yellow galaxy in the sky | edec06b1 | 011a | 1.00 0.96 0.80 | 2 | none |
 | 21 | white galaxy in the sky | ce7bfde2 | 011a | 1.00 0.94 0.88 | 2 | none |
+| 21 | blue spiral galaxy in the sky | 7f4c5635 | 011a | 0.87 0.94 1.00 | 2 | none |
+| 21 | pale spiral galaxy in the sky | 33547faa | 011a | 0.86 0.96 1.00 | 2 | none |
+| 21 | small cyan and red nebula in the sky | 8cd63785 | 011a | 0.95 0.97 1.00 | 2 | none |
+| 21 | red nebula with a white core in the sky | 5e99cf00 | 011a | 1.00 0.83 0.91 | 2 | none |
 
 No light source found by the survey on 0 Old Chaos Shrine, 5 The Rift, 6 Kefka's Tower, 7 Planet's Core, 8 Ultimecia's Castle, 12 Order's Sanctuary,
 19 M.S. Prima Vista and 20 Crystal Tower (6, 7 and 8 do have placed lights). The survey saw each stage from the start position only, so a source elsewhere or in a
-stage's second form (Planet's Core changes form in a fight) can be missing. Not surveyed: 11 Edge of Madness (`org00`, only an Omega entry loads it) and 2 (`two05`, no list entry); 13 and 14
+stage's second form (Planet's Core changes form in a fight) can be missing. It also skipped textures with
+less than 2 % bright pixels, so a small bright core elsewhere can be missing (that is how four of the sky pieces on 21 were missed at first; `stage_shine.py` now lists from 0.2 %,
+the other stages were not surveyed again). The yellow galaxy on 21 was never in view from the start position, so its glow is not confirmed by a picture. Not surveyed: 11 Edge of Madness (`org00`, only an Omega entry loads it) and 2 (`two05`, no list entry); 13 and 14
 do not exist. Omega entries load the same maps, so they are covered.
 
 **To find the rest without playing:** the whole stage is on the disc as `map/<name>.gmo` (names per stage id: [spectator.md](spectator.md), "Stage ids and names"), with all textures and

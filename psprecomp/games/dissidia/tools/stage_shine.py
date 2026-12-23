@@ -50,7 +50,7 @@ def survey(work, out, stage):
         im = Image.open(f).convert('RGBA')
         a = np.asarray(im).astype(float) / 255
         bright = float(((a[..., :3].max(2) > 0.7) & (a[..., 3] > 0.3)).mean())
-        if bright > 0.02:
+        if bright > 0.002:   # low: a galaxy with a small bright core is under 1 % of its texture
             rows.append((bright, hsh, vt, blend, im))
     rows.sort(key=lambda r: -r[0])
     sheet = Image.new('RGB', (1920, 272 + 150 * ((len(rows) + 11) // 12)), (40, 40, 40))
