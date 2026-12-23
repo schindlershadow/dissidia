@@ -11,8 +11,12 @@ import { musicPick, onMusicPick } from './musicpick.js';
 import { preloadSfx } from './samples.js';
 import { alerts, onSoundChange } from '../alerts.js';
 import { chasePlausible } from '../fx/chase.js';
+import { loadFxBank } from '../iso/fxbank.js';
+import { charCode } from '../protocol.js';
+import { victoryLine, LINE_AT } from './victoryline.js';
+import { loadLine } from '../banter/voice.js';
 
-const MAX_SE = 20, MAX_VOICES = 12;
+const MAX_SE = 32, MAX_VOICES = 12, LATE = 1.5, AHEAD = 8;   // LATE / AHEAD: seconds
 
 export class MatchAudio {
   /** opts: session, match, mode ('live' | 'replay'), viewer: () => viewer (project(slot)), stage: () => element */
@@ -32,7 +36,7 @@ export class MatchAudio {
   /* ---------------------------------------------------------- events */
   onEvent(e) {
     if (this.disposed) return;
-    if (e.k === '_seek') { this.stopAll(); this.resync(); return; }
+    if (e.k === '_seek') { this.aheadAt = null; this.stopAll(); this.resync(); return; }
     if (e.k === 'snd') { this.sawSnd = true; const c = stats.snd || (stats.snd = { se: 0, voice: 0, bgm: 0 }); c[e.kind]++; this.onSnd(e); return; }   // stats.snd: sound events that reached the player (tests)
     if (!live()) return;
     if (this.s.clock - (e.t ?? this.s.clock) > 0.4 || this.rateOff(true)) return;
@@ -76,20 +80,30 @@ export class MatchAudio {
   async onSnd(e) {
     if (!live()) return;
     if (e.kind === 'bgm') { this.bgmEvent(e); return; }
-    if (!this.iso || this.rateOff(true) || this.s.clock - e.t > 0.4) return;
+    if (!this.iso || this.rateOff(true) || this.s.clock - e.t > LATE) return;
     if (!audible(e.kind)) return;
     const clip = await loadCue(e.cue); if (!clip || this.disposed || !live()) return;
-    if (this.s.clock - e.t > 0.6 || this.s.paused) return;            // the decode took too long: the moment has passed
+    // the first use of a sound waits for the disc, and the start of an EX Burst also for its scene: a late sound comes in where it would be by now, one that is nearly over is left out
+    const late = this.s.clock - e.t, secs = clip.pcm.length / clip.rate; if (late < -0.2 || late > LATE || this.s.paused || (late > 0.4 && secs - late < 0.25)) return;
+    const offset = late > 0.15 ? late : 0;
     const pan = this.panOf(e.src), gain = Math.min(1.2, clip.volume / 100 * (e.src < 0 ? 0.85 : 1) * this.distGain(e.src));
     if (e.kind === 'voice') {
       if (this.voices.size >= MAX_VOICES) return;           // (a line is never cut off by a newer one: KO / death voices play complete)
-      const src = playPcm('voice', clip.pcm, clip.rate, { pan, gain, onend: () => this.voices.delete(src) });
+      const src = playPcm('voice', clip.pcm, clip.rate, { pan, gain, offset, onend: () => this.voices.delete(src) });
       if (src) { this.voices.set(src, e.src); note('voice', 'iso', String(e.cue)); }
     } else {
       if (this.se.size >= MAX_SE) return;
-      const src = playPcm('sfx', clip.pcm, clip.rate, { pan, gain, onend: () => this.se.delete(src) });
+      const src = playPcm('sfx', clip.pcm, clip.rate, { pan, gain, offset, onend: () => this.se.delete(src) });
       if (src) { this.se.add(src); note('se', 'iso', String(e.cue)); }
     }
+  }
+
+  /** read and decode the sounds of the next seconds before they are due (a live match: whatever has arrived, plus the common and the fighters' banks, which hold what a burst starts with) */
+  fetchAhead() {
+    if (!this.iso || this.rateOff(true)) return; const f = this.s.frames, c = this.s.clock;
+    if (!this.warmed) { this.warmed = true; for (const q of [100078, 100099, 100100]) loadCue(q); }
+    let i = Math.max(this.s.cursor, this.aheadAt && this.aheadAt.t > c ? f.indexOf(this.aheadAt) + 1 : 0), n = 0;
+    for (; i < f.length && f[i].t < c + AHEAD && n < 12; i++) { for (const e of f[i].ev) if (e.k === 'snd' && e.kind !== 'bgm' && audible(e.kind)) { loadCue(e.cue); n++; } this.aheadAt = f[i]; }
   }
 
   /* ---------------------------------------------------------- music */
@@ -118,6 +132,7 @@ export class MatchAudio {
   }
   /** keep the right player running (called every poll) */
   musicSync(run) {
+    if (this.scene) { if (this.ambient) { this.ambient.stop(); this.ambient = null; } return; }   // the victory scene has its own music
     const src = this.musicSource(), p = musicPick(), failed = src === 'bundled' && this.iso && !p.startsWith('cc:') && this.bgmFail.size > 0;
     if (this.note) this.note(failed ? 'Your disc\'s music could not be loaded: playing a bundled track. Pick the ISO again to fix it.' : '');
     if (src !== 'disc' && (this.bgm || this.bgmLoading >= 0)) this.stopBgm();
@@ -142,7 +157,7 @@ export class MatchAudio {
   }
   /** (re)establish the music for the clock: after the first gesture, a seek, a disc being loaded, speed back to 1 */
   resync() {
-    if (this.disposed || !live()) return;
+    if (this.disposed || !live() || this.scene) return;
     if (!this.iso) preloadSfx();
     if (this.iso && (this.hasSnd() || this.discPick() != null)) { this.bgmWant = this.wanted(); if (this.musicSource() === 'disc') this.startBgm(); }
     this.musicSync(!this.s.paused);
@@ -157,13 +172,33 @@ export class MatchAudio {
   /* ---------------------------------------------------------- pause / speed / hidden tab */
   poll() {
     if (this.disposed) return; const c = contextOf(); if (!c || !live()) return;
-    const state = this.s.paused || document.hidden ? 'hold' : 'run';
+    const state = (this.s.paused && !this.scene) || document.hidden ? 'hold' : 'run';
     if (state !== this.lastState) {
       this.lastState = state;
       if (state === 'hold') c.suspend().catch(() => {}); else { c.resume().catch(() => {}); }
     }
-    this.musicSync(state === 'run');
+    this.musicSync(state === 'run'); this.fetchAhead();
     if (this.s.ended && this.bgm) this.stopBgm();
+  }
+  /** the victory scene's own sound: the win music of the character's side (tracks 63 heroes, 64 villains) and, with the real scene, what his victory pose plays; then he speaks
+   * his victory line. seed picks the line, onLine(end) tells when it is over (seconds into the scene). Returns stop(). */
+  victory(charId, scene, seed = 0, onLine = null) {
+    let off = false; const on = [], timers = []; this.scene = true; this.stopBgm(); this.stopAll(); const c = contextOf(); if (c && c.state === 'suspended') { flushSounds(); c.resume().catch(() => {}); } this.lastState = 'run';
+    const start = (kind, p, rate, o) => { if (off || this.disposed) return; const src = playPcm(kind, p, rate, o); if (src) { on.push(src); note(kind === 'sfx' ? 'se' : kind, 'iso', o.what); } };
+    if (live() && this.iso) {
+      const code = charCode(charId) || '';
+      if (audible('music') && musicPick() !== 'off') loadBgm(/^\D+2/.test(code) ? 64 : 63).then((t) => t && start('music', t.channels, t.rate, { gain: 0.9, what: t.file }));
+      const s0 = performance.now(), at = scene ? LINE_AT : 0.6;
+      victoryLine(charId, seed).then((l) => l && loadLine(l.stem).then((q) => {
+        if (!q || off || !audible('voice')) return; const wait = Math.max(0, at - (performance.now() - s0) / 1000); if (onLine) onLine((performance.now() - s0) / 1000 + wait + q.seconds);
+        timers.push(setTimeout(() => start('voice', q.channels, q.rate, { gain: l.volume / 100, what: l.stem }), wait * 1000));
+      }));
+      if (scene) loadFxBank(charId).then((b) => {
+        const tl = b && b.timelines.get(b.map.get(1200)), t0 = performance.now(); if (!tl || off) return;
+        for (const e of tl.keyed) if (e.op === 0x303 || e.op === 0x315) { const kind = e.op === 0x315 ? 'voice' : 'sfx', clip = loadCue(e.args[0]); timers.push(setTimeout(() => clip.then((q) => q && audible(kind === 'voice' ? 'voice' : 'se') && start(kind, q.pcm, q.rate, { gain: q.volume / 100, what: e.args[0] })), Math.max(0, e.frame * 1000 / 60 - (performance.now() - t0)))); }
+      });
+    } else if (live()) synth('end');
+    return () => { off = true; this.scene = false; timers.forEach(clearTimeout); for (const x of on) try { x.stop(); } catch (e) { /* ended */ } };
   }
   dispose() {
     this.disposed = true; clearInterval(this.iv); this.un.forEach((f) => f()); document.removeEventListener('click', this.ui, true);

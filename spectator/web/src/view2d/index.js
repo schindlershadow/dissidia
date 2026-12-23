@@ -1,4 +1,5 @@
 // 2D top-down viewer: Canvas 2D, always available (no WebGL needed). Same interface as the 3D viewer.
+import { isStageObject } from '../fx/stagestate.js';
 import { fighterColor, charName, charInitial } from '../protocol.js';
 import { playerBits } from '../art.js';
 import { iconFor, wireIsoIcons } from '../charicon.js';
@@ -12,7 +13,7 @@ import { drawMovePrims } from './movefx2d.js';
 import { fxLevel as curFxLevel, settings, onSettings } from '../settings.js';
 import { knobs } from '../quality.js';
 import { loadBlockout } from '../blockout_data.js';
-import { isoState } from '../iso/state.js';
+import { isoState, onDisc } from '../iso/state.js';
 import { stageModelAvailable } from '../iso/stageavail.js';
 
 /** the name tag over a fighter: the player (with their icon), or the character for a CPU */
@@ -31,7 +32,7 @@ export class Viewer2D {
     this.pos = match.fighters.map(() => ({ x: 0, y: 0 })); this.t = 0; this.trail = match.fighters.map(() => []); this.mfx = new MoveFxPlayer(match); this._ls = null; this._cine = null; this.session = null;
     this.bo = null; this.map = null; this._mapTok = 0; stage.dataset.map2d = 'arena';
     loadBlockout(match.stage).then((b) => { if (this.disposed) return; this.bo = b; if (b) { this.R = Math.max(14, b.radius * 1.1); stage.dataset.map2d = this.map ? 'real' : 'blockout'; } this.loadMap(); });
-    this._isoKey = isoState.ready ? isoState.name : ''; this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : ''; if (k !== this._isoKey) { this._isoKey = k; this.map = null; this.loadMap(); } });
+    this.unIso = onDisc(() => { if (!isoState.busy) { this.map = null; this.loadMap(); } });
     this._detail = settings().stageDetail; this.unSet = onSettings((st) => { if (st.stageDetail !== this._detail) { this._detail = st.stageDetail; this.loadMap(); } });   // a change swaps the map at once
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this.bindInput();
@@ -88,7 +89,7 @@ export class Viewer2D {
   }
   recentHp(i, t) { const log = this.session && this.session.eventLog; if (!log) return null; for (let k = log.length - 1; k >= 0 && k > log.length - 400; k--) { const e = log[k]; if (e.k === 'hpMove' && e.src === i && t - e.t >= 0 && t - e.t < 5) return e.name; } return null; }
   render(s, dt, session) {
-    if (!s) return; this.t += dt; if (session) this.session = session; this._ls = s; this._cine = s.cine || null;
+    if (!s) return; this.t += dt; if (session) this.session = session; if (this.map && this.session && this.session.stageLog) this.map.setTime(this.session.stageLog, s.t); this._ls = s; this._cine = s.cine || null;
     const c = this.ctx, W = this.w, H = this.h, pal = this.pal, active = s.fighters.map((f, i) => (f.out ? -1 : i)).filter((i) => i >= 0);
     // camera
     let maxR = 0; active.forEach((i) => { maxR = Math.max(maxR, Math.hypot(s.fighters[i].x, s.fighters[i].z)); }); if (maxR > this.R * 0.92) this.R = maxR * 1.1;
@@ -162,8 +163,9 @@ export class Viewer2D {
       if (tg && !tg.out && !tg.ko && me.target !== fi0) { const q = this.toScreen(tg.x, tg.z), r = Math.max(14, 1.25 * this.scale()); c.save(); c.translate(q.x, q.y); c.rotate(this.t * .8); c.strokeStyle = '#ff6a5a'; c.shadowColor = '#ff3a2a'; c.shadowBlur = 8; c.lineWidth = 2.5; c.beginPath(); c.arc(0, 0, r, 0, 7); c.stroke(); c.lineWidth = 1.2; c.beginPath(); c.arc(0, 0, r * 1.22, 0, 7); c.stroke(); c.lineWidth = 3; for (let k = 0; k < 4; k++) { c.rotate(Math.PI / 2); c.beginPath(); c.moveTo(r * .7, -r * .2); c.lineTo(r * .7, r * .2); c.moveTo(r * 1.3, -r * .18); c.lineTo(r * 1.3, r * .18); c.stroke(); } c.restore(); } }
     // objects: projectiles as glowing dots with a short trail, summons as rings, assists as translucent discs, cores as diamonds
     { const base = this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0, trails = this.etrail || (this.etrail = new Map()), live = new Set();
-      for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535) && x.kind !== 7 && !(x.kind === 4 && x.x === 0 && x.y === 0 && x.z === 0) && Math.abs(x.x) < 400 && Math.abs(x.z) < 400).slice(0, 32)) {
-        live.add(e.id); const q = this.toScreen(e.x, e.z), st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, entSize(e) * this.scale() * .9);
+      for (const e of (s.ents || []).filter((x) => !(x.kind === 6 && x.type === 65535) && !isStageObject(x) && x.kind !== 7 && !(x.kind === 4 && x.x === 0 && x.y === 0 && x.z === 0) && Math.abs(x.x) < 400 && Math.abs(x.z) < 400).slice(0, 32)) {
+        const st = entStyle(e, e.owner >= 0 && this.match.fighters[e.owner] ? this.match.fighters[e.owner].charId : 0); if (!st || (e.type === 65535 && e.kind <= EK.BEAM && !trails.has(e.id))) continue;
+        live.add(e.id); const q = this.toScreen(e.x, e.z), lift = Math.min(40, Math.max(0, e.y - base) * this.scale() * .35), r = Math.max(4, Math.min(1.2, entSize(e, st)) * this.scale() * .9);
         let tr = trails.get(e.id); if (!tr) trails.set(e.id, tr = []); tr.push([q.x, q.y - lift]); if (tr.length > 12) tr.shift();
         c.save(); c.globalCompositeOperation = 'lighter';
         if (e.kind === EK.BULLET || e.kind === EK.BEAM) {

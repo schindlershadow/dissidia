@@ -126,6 +126,7 @@ export function fromWireMatch(w) {
     live: !!w.live, viewers: w.viewers | 0, rules, limit: rules.time || 0, fighters, teams, result: normResult(w.result, fighters), summary: w.summary || null,
     active: w.active || 1, duration: dur, fps: TICK_HZ, snap: w.snap || null, mySlot: w.my_slot, others: w.others, link: w.link || null,
     // the room's members who drove no fighter (a Group Battle's watchers): named on the match page and the cards
+    eventKinds: w.event_kinds || [],
     details: w.details || null,   // rules + Judgement (ui/details.js)
     watchers: players.filter((p) => p.name && !(w.fighters || []).some((f) => pick(f, 'owner', 'pid') === p.pid)).map((p) => p.name), roomSize: players.length,
   };
@@ -148,7 +149,7 @@ export function normResult(r, fighters = []) {
     planned: (r.planned || []).map((q) => ({ slot: q.fid ?? q.slot, charId: q.char_id ?? q.charId })),   // planned partners that never entered (optional RESULT trailer)
   };
 }
-const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move', 27: 'brv_move', 28: 'chase_end', 29: 'banter', 30: 'banter_text', 31: 'banter_anim' };
+const EVENT_NAMES = { 1: 'brv_break', 2: 'brv_hit', 3: 'hp_hit', 4: 'ko', 5: 'ex_mode_start', 6: 'ex_mode_end', 7: 'exb_start', 8: 'exb_end', 9: 'summon', 10: 'assist_call', 11: 'tag_in', 12: 'tag_out', 13: 'wall_rush', 14: 'chase', 15: 'ex_core_pickup', 16: 'stage_trap', 17: 'player_left', 18: 'pause', 19: 'low_hp', 20: 'lock_on', 21: 'match_start', 22: 'match_end', 23: 'hp_move', 27: 'brv_move', 28: 'chase_end', 29: 'banter', 30: 'banter_text', 31: 'banter_anim', 32: 'stage_state' };
 const fid = (v) => (v == null || v === 255 || v === 0xFF ? -1 : v);
 export function fromWireEvent(e) {
   const k = typeof e.k === 'number' ? EVENT_NAMES[e.k] : e.k, f = e.t ?? e.f ?? 0, a = fid(e.a), b = fid(e.b), v = e.v ?? 0;
@@ -168,13 +169,14 @@ export function fromWireEvent(e) {
     case 'chase': return v === 0 ? { ...base, k: 'chase', src: a, dst: b } : null;
     case 'ex_core_pickup': return { ...base, k: 'exCore', src: a };
     case 'match_end': return { ...base, k: 'end', winner: e.a === 255 ? -1 : e.a };
-    case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
+    case 'hp_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32).replace(/(\w)[?](?=\w)/g, '$1’') : ''; return name ? { ...base, k: 'hpMove', src: a, name } : null; }   // no name, no banner
     case 'brv_move': { const name = typeof e.x === 'string' ? e.x.trim().slice(0, 32) : ''; return name ? { ...base, k: 'brvMove', src: a, name, ability: v & 0xFFFF, type: (v >>> 16) & 0xFF } : null; }   // attack start: the move's name from the player's own game data (type 0 brave, 1 HP)
     case 'chase_end': return { ...base, k: 'chaseEnd', src: a, dst: b, why: v | 0 };   // the chase of a -> b is over (0 petered out, 1 victim KO, 2 attacker KO / out, 3 another attacker took over); optional, newer clients
     case 'exb_end': return { ...base, k: 'exBurstEnd', src: a, dst: b, done: v === 1 };
     case 'banter': return typeof e.x === 'string' && e.x ? { ...base, k: 'banter', src: a, kindId: e.b & 1, charId: (e.b >> 1) & 63, unplayed: !!(e.b & 128), line: e.x.trim().slice(0, 32), ago: Math.max(0, v | 0), text: '' } : null;   // a streamed intro / tag-in voice line (optional, newer clients); `ago` ticks before the event's tick
     case 'banter_text': return typeof e.x === 'string' ? { ...base, k: 'banterText', src: a, idx: e.b | 0, ago: Math.max(0, v | 0), part: e.x } : null;   // a chunk (<= 32 bytes) of the line's caption; merged into the banter event by mergeBanter
     case 'banter_anim': { const m = typeof e.x === 'string' ? e.x.split(',').map((n) => parseInt(n, 10)) : []; return Number.isFinite(m[0]) ? { ...base, k: 'banterAnim', src: a, ago: Math.max(0, v | 0), script: m[0], motion: Number.isFinite(m[1]) ? m[1] : -1 } : null; }   // the speaker's intro pose (game script id, motion id) when the line began (optional, newer clients); merged into the banter event
+    case 'stage_state': return typeof e.x === 'string' && v > 0 && e.x.length === Math.ceil(v / 6) ? { ...base, k: 'stageState', n: v, bits: e.x } : null;   // which stage points are there (optional, newer clients): 6 per character, '0' + bits
     default: return audioFromWire(k, e, base, a, b, v);   // se / voice / bgm (audio/events.js); tag_out, exb_end, lock_on, pause, low_hp ... are not effects here
   }
 }
@@ -245,6 +247,7 @@ export function toWireEvent(e) {
     case 'brvMove': return { ...o('brv_move', e.src, -1, (e.ability || 0) | ((e.type || 0) << 16)), x: e.name };
     case 'chaseEnd': return o('chase_end', e.src, e.dst, e.why | 0);
     case 'exBurstEnd': return o('exb_end', e.src, e.dst, e.done ? 1 : 0);
+    case 'stageState': return { ...o('stage_state', -1, 0, e.n), x: e.bits };
     default: return audioToWire(e, o);
   }
 }

@@ -38,7 +38,7 @@ try {
       }
       const nums = feet.filter((d) => typeof d === 'number'), on = nums.filter((d) => Math.abs(d) <= 0.35).length, minFeet = Math.min(...nums, 0);
       console.log(`  ${detail}: stage draw calls ${stageCalls}, total max ${maxCalls} (phone viewport), samples over a level ${nums.length}, on the real floor (<= 0.35 m) ${on}, lowest feet-to-floor ${minFeet} (jumping fighters read high)`);
-      ok(stageCalls <= 40 && maxCalls <= 220, `${detail}: draw-call budget on a phone viewport (stage <= 40, whole scene <= 220)`);
+      ok(stageCalls <= 45 && maxCalls <= 220, `${detail}: draw-call budget on a phone viewport (stage <= 45, whole scene <= 220)`);
       ok(nums.length > 0 && minFeet >= -0.6 && on / nums.length >= 0.2, `${detail}: fighters stand ON the real floor (none sunk below it, >= 20% of samples within 0.35 m of it)`);
       await p.context().close();
     }

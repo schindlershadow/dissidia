@@ -10,7 +10,7 @@ import { saveHandle, loadHandle, opfsFile, opfsAvailable, forgetSaved } from './
 import { storeOpen, extractAll, enableLazy, storeClear, storeSize, extractSupported } from './extract.js';
 const subs = new Set(), LS = 'dissidia-disc';
 export const isoState = {
-  ready: false, restored: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, musicMissing: false, banterMissing: false, extractBytes: 0, extractStatus: '', partial: false,   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
+  serial: 0, ready: false, restored: false, busy: false, name: '', error: '', saved: null, progress: -1, via: '', lastVisit: false, musicMissing: false, banterMissing: false, extractBytes: 0, extractStatus: '', partial: false,   // saved = { name, kind: 'handle' } when a remembered disc exists but is not loaded
   on(f) { subs.add(f); return () => subs.delete(f); },
   emit() { subs.forEach((f) => f(this)); },
 };
@@ -27,7 +27,7 @@ async function discId(file) {   // a short id: size + a hash of the volume descr
 }
 export async function useIsoFile(file) {
   isoState.busy = true; isoState.error = ''; isoState.musicMissing = false; isoState.banterMissing = false; isoState.emit();
-  try { await isoOpen(file); isoState.ready = true; isoState.name = file.name; isoState.lastVisit = false; lsSet({ name: file.name, size: file.size, id: await discId(file) }); }
+  try { await isoOpen(file); isoState.serial++; isoState.ready = true; isoState.name = file.name; isoState.lastVisit = false; lsSet({ name: file.name, size: file.size, id: await discId(file) }); }
   catch (e) { isoState.ready = false; isoState.error = e.message; throw e; }
   finally { isoState.busy = false; isoState.emit(); }
 }
@@ -74,7 +74,8 @@ async function restoreIso1() {
       isoState.saved = { name: hd.name, kind: 'handle', hd }; isoState.emit(); armFirstClick(); return;
     }
     // the extracted archive: no prompt at all
-    let st = await storeOpen();
+    if (ISO.file) return;   // the viewer was faster and picked a disc: what is on file now is the copy being made of it
+    let st = await storeOpen(); if (ISO.file) return;
     if (st) { isoOpenStore(st); ISO.store = st; isoState.ready = true; isoState.name = st.disc && st.disc.name || 'saved disc'; isoState.via = 'extract'; isoState.lastVisit = true; isoState.extractBytes = storeSize(); isoState.partial = !st.complete; isoState.emit(); return; }
     // a legacy whole-ISO copy: extract what is needed, then delete the copy
     const f = await opfsFile();

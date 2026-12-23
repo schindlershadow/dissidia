@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { Session } from '../session.js';
+import { finishBurst } from '../fx/burstfinish.js';
 import { subscribeLive, getMatch, liveState } from '../protocol.js';
 import { buildEnd } from './endscreen.js';
 import { MatchView } from './matchview.js';
@@ -43,8 +44,7 @@ export function livePage(root, id) {
         document.title = `${m.match.fighters.map((f) => f.name || '').filter(Boolean).slice(0, 2).join(' vs ') || 'Live match'} - Dissidia 012 Spectator`;
       } else if (m.type === 'frame' && session) session.push(m.frame);
       else if (m.type === 'end' && session) {
-        session.endSeen = true; view.match.result = m.result;
-        view.noResult = !m.result || (m.result.winner < 0 && !(m.result.stats && m.result.stats.length));
+        session.endSeen = true; view.gotResult(m.result, !m.result || (m.result.winner < 0 && !(m.result.stats && m.result.stats.length)));
         if (stop) { stop(); stop = null; }                              // the match is over: no reconnect loop
         endTimer = setTimeout(() => view && view.showEnd(), 3000);        // the end screen even if the clock never reaches the last frame
         let tries = 0; pollIv = setInterval(async () => {                // once the server has stored it, "Watch replay" opens the stored match
@@ -64,9 +64,12 @@ export function filePage(root) {
   const f = memory.file;
   if (!f) { root.append(emptyState('No replay loaded', 'Use "Open replay" in the header to choose a saved replay file.')); return; }
   document.title = `${f.name} - Dissidia 012 Spectator`;
-  const session = new Session(f.match); session.load(f.frames);
-  const view = new MatchView(root, { match: f.match, session, mode: 'replay' });
-  return () => view.dispose();
+  let view = null, dead = false;
+  finishBurst(f.match, f.frames).catch(() => f.frames).then((frames) => {
+    if (dead) return; const session = new Session(f.match); session.load(frames);
+    view = new MatchView(root, { match: f.match, session, mode: 'replay' });
+  });
+  return () => { dead = true; view && view.dispose(); };
 }
 
 export { getMatch };

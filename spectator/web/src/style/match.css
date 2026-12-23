@@ -1,7 +1,12 @@
 /* ------------------------------------------------------------------ match stage */
+/* the player runs from one edge of the window to the other; everything around it keeps the page's column */
+main:has(> .match-wrap, > #det > .match-wrap) { max-width: none; padding: 12px 0 70px; }
+main:has(> .match-wrap, > #det > .match-wrap) > :not(.match-wrap, #det), #det:has(> .match-wrap) > :not(.match-wrap), .match-wrap > :not(.stage-frame, .sr-only) { width: min(100% - 40px, 1440px); margin-inline: auto; box-sizing: border-box; }
+main:has(> #det > .match-wrap) > a.btn { display: block; width: max-content; margin-inline: max(20px, calc(50% - 720px)); }
+.match-wrap:has(.rbar) { --player-top: 256px; } #det > .match-wrap:has(.rbar) { --player-top: 304px; }   /* (a replay's controls stay in view below the picture) */
 .match-wrap { display: grid; gap: 14px; }
-.stage-frame { width: min(100%, calc((100vh - 230px) * 16 / 9)); min-width: min(100%, 320px); margin: 0 auto; position: relative; background: linear-gradient(135deg, var(--gold-1), var(--gold-3) 40%, var(--gold-2) 70%, var(--gold-4)); padding: 2px; clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); }
-.stage { position: relative; aspect-ratio: 16 / 9; background: #050722; clip-path: polygon(21px 0, 100% 0, 100% calc(100% - 21px), calc(100% - 21px) 100%, 0 100%, 0 21px); overflow: hidden; container-type: inline-size; width: 100%; }
+.stage-frame { width: 100%; margin: 0 auto; position: relative; background: linear-gradient(135deg, var(--gold-1), var(--gold-3) 40%, var(--gold-2) 70%, var(--gold-4)); padding: 2px; clip-path: polygon(22px 0, 100% 0, 100% calc(100% - 22px), calc(100% - 22px) 100%, 0 100%, 0 22px); }
+.stage { position: relative; height: clamp(300px, 56.25vw, calc(100dvh - var(--player-top, 180px))); background: #050722; clip-path: polygon(21px 0, 100% 0, 100% calc(100% - 21px), calc(100% - 21px) 100%, 0 100%, 0 21px); overflow: hidden; container-type: inline-size; width: 100%; }
 .stage canvas.view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; touch-action: none; }
 .stage.fs { max-height: none; }
 .stage .layer { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
@@ -17,7 +22,8 @@
 .banner-sub { font-size: .9rem; color: var(--mist); }
 
 /* ------------------------------------------------------------------ HUD (in-game style) */
-.hud { position: absolute; inset: 0; pointer-events: none; z-index: 4; font-size: calc(10px + .45cqw); }
+.hud { position: absolute; inset: calc(var(--bars, 0) * 9%) 0;   /* (out from behind the EX Burst's black bars) */
+  pointer-events: none; z-index: 4; font-size: calc(10px + .45cqw); }
 .hud-col.t1 .fplate { clip-path: polygon(0 0, calc(100% - 12px) 0, 100% 12px, 100% 100%, 12px 100%, 0 calc(100% - 12px)); }
 .hud-col.t1 .fp-id, .hud-col.t1 .fp-brv, .hud-col.t1 .fp-hp, .hud-col.t1 .fp-ex { flex-direction: row-reverse; }
 .hud-col.t1 .gauge { transform-origin: right; } .hud-col.t1 .gauge i { transform-origin: right; }
@@ -182,7 +188,7 @@
 /* ------------------------------------------------------------------ phones: tall stage, compact two-column HUD */
 @media (max-width: 700px) {
   .stage-frame { width: 100%; }
-  .stage { aspect-ratio: 3 / 4; }
+  .stage { height: auto; aspect-ratio: 3 / 4; }
   .hud-clock b { font-size: 1.5em; }
   .fplate { padding: .45em .6em; gap: .15em; } .fplate .fp-brv, .fplate .fp-hp { gap: .35em; }
   .fp-id .mono-c, .fp-names small, .fp-ex, .max, .assist:not(.mk), .tag { display: none; }
@@ -226,7 +232,7 @@
 html.pfs-lock, html.pfs-lock body { overflow: hidden; overscroll-behavior: none; }
 .stage-frame.fs-on { position: fixed; inset: 0; width: 100vw; height: 100vh; height: 100dvh; max-width: none; min-width: 0; margin: 0; padding: 0; clip-path: none; z-index: 1000; background: #050722; }
 .stage-frame.fs-on:fullscreen { width: 100%; height: 100%; }
-.stage-frame.fs-on .stage { aspect-ratio: auto; width: 100%; height: 100%; clip-path: none; }
+.stage-frame.fs-on .stage { max-height: none; aspect-ratio: auto; width: 100%; height: 100%; clip-path: none; }
 .stage-frame.fs-on .cambar { position: absolute; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: max(8px, env(safe-area-inset-bottom)); z-index: 30; justify-content: flex-end; transition: opacity .25s; }
 .stage-frame.fs-on .hud { padding: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left); box-sizing: border-box; }
 .stage-frame.fs-on .fs-bar { position: absolute; left: max(8px, env(safe-area-inset-left)); right: max(8px, env(safe-area-inset-right)); bottom: calc(max(8px, env(safe-area-inset-bottom)) + 46px); z-index: 29; background: rgba(8,10,34,.82); clip-path: none; transition: opacity .25s; }
@@ -305,7 +311,7 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 @media (max-width: 700px) { .fx-dmg { font-size: clamp(14px, 4cqw, 24px); } .fx-dmg.brv { font-size: clamp(11px, 3cqw, 16px); } .fx-dmg .d-who { font-size: .62em; } }
 
 /* ------------------------------------------------------------------ event log under the viewer (ui/eventlog.js) */
-.lg { width: min(100%, calc((100vh - 230px) * 16 / 9)); min-width: min(100%, 320px); margin: 0 auto; }
+.lg { margin: 0 auto; }
 .lg-in { padding: 0 !important; }
 .lg-toggle { all: unset; box-sizing: border-box; width: 100%; display: flex; align-items: center; gap: 10px; padding: 9px 14px; cursor: pointer; font: 700 .78rem var(--font-display); letter-spacing: .14em; text-transform: uppercase; color: var(--gold-1); }
 .lg-toggle:focus-visible { outline: 2px solid var(--crystal); outline-offset: -2px; }
@@ -337,7 +343,7 @@ table.end-tally tr.dim td { opacity: .45; font-style: italic; }
 
 /* phones: the whole player fits the visible viewport (--fit-h is set by matchview.js: visual viewport height minus the sticky header); aspect-ratio keeps the shape, max-height letterboxes it */
 @media (pointer: coarse) {
-  .stage-frame:not(.fs-on) { width: min(100%, calc(var(--fit-h, 100dvh) * 16 / 9)); }
+  @media (min-width: 701px) { .stage-frame:not(.fs-on) .stage { height: min(56.25vw, var(--fit-h, 100dvh)); } }
   .stage-frame:not(.fs-on) .stage { max-height: var(--fit-h, none); }
 }
 

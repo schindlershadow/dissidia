@@ -6,6 +6,7 @@
 //             are kept as triangles (`ramps`, base64 Int16 x10 cm) on levels of their own (`ramp: true`, grouped by 2.5 m of height), their footprint is also written as boxes (2D map / camera).
 //   rails   : meshes whose bone is named grind* (the game's grind rails, Planet's Core): the tube's centre line (BFS rings of the welded mesh), radius.
 //             Also meshes with >= 12 grinding samples (script 210 / 212, RIDES=<dir of replay exports>) within 0.5 m of their centre line: stage 6 handrail*, 8 DES_08 polySurface1123, 16 DES_12 polySurface7065-68 (measured).
+//             RAILS=keep leaves the rails of the present file (they need many recordings with grinding; without those they would be lost).
 //   walls   : near vertical faces >= 2.5 m tall inside the playfield, merged into segments (x0 z0 x1 z1 ylo yhi), drawn as faint outlines.
 //   probe   : the game's own movement sweep: every collision floor height on a 2 m grid. Adds the floors the
 //             map has no upward faces for (Crystal World: an invisible ground at y -16.6 under the whole arena, fighters stand on it); a deep pit / death floor (pit < base - 8) is not added.
@@ -13,7 +14,8 @@
 import fs from 'node:fs'; import path from 'node:path'; import { fileURLToPath } from 'node:url';
 import { isoOpen, isoGet, isoHas } from '../src/iso/isofs.js';
 import { parseGMO } from '../src/iso/gmo.js';
-import { buildStageData } from '../src/iso/stagemodel.js';
+import { buildStageData, visibleIndex } from '../src/iso/stagemodel.js';
+import { loadLayout, StageObjects } from '../src/iso/stageobjects.js';
 import { STAGE_MAP } from '../src/stages.js';
 const here = path.dirname(fileURLToPath(import.meta.url)), out = process.env.OUT || path.join(here, '..', 'public', 'stages');   // OUT=<dir> writes elsewhere (tests)
 if (!process.env.ISO) { console.error('Set ISO=<your disc>'); process.exit(2); }
@@ -81,7 +83,8 @@ function b64(i16) { return Buffer.from(i16.buffer, i16.byteOffset, i16.byteLengt
 const RIDE_SAMPLES = await rideSamples();
 for (const id of ids) {
   const name = STAGE_MAP[id]; if (!name || !isoHas(`map/${name}.gmo`)) { console.log('stage', id, 'no map'); continue; }
-  const data = await buildStageData(parseGMO(await isoGet(`map/${name}.gmo`)), { tagOwner: true });
+  const gmo = parseGMO(await isoGet(`map/${name}.gmo`)), lay = await loadLayout(name), data = await buildStageData(gmo, { tagOwner: true, layout: lay && lay.layout });
+  if (lay) { await (await StageObjects.load(gmo, lay)).bake(data, []); const gone = lay.layout.hidden(); for (const g of data.groups) { g.idx = visibleIndex(g, gone); delete g.own; } data.groups = data.groups.filter((g) => g.idx.length); }   // what stands at the start of a match: no other layouts, no broken halves
   const roi = ROI[id], rb = roi ? roi.bounds : null, mx = rb ? (rb[2] - rb[0]) * .3 + 10 : 0, mz = rb ? (rb[3] - rb[1]) * .3 + 10 : 0;
   const yLo = roi ? (roi.ymin != null ? roi.ymin : roi.base - 40) : -1e9, yHi = roi ? roi.base + 70 : 1e9;
   const inRoi = (x, z) => !rb || (x >= rb[0] - mx && x <= rb[2] + mx && z >= rb[1] - mz && z <= rb[3] + mz);
@@ -148,10 +151,10 @@ for (const id of ids) {
   }
   for (const t of flat) addTri(t[0], t[1], t[2], t[3], t[4], t[5], t[6], t[7], t[8]);
 
-  // observed floors (OBSERVED=0 turns it off): standing spots of the replays in RIDES. Where no map surface or probe
+  // observed floors (only with OBSERVED=1; not needed since every part of a map is read, and they blur the heights): standing spots of the replays in RIDES. Where no map surface or probe
   // floor is near, they become floors of something the static map lacks (moving platforms: stage 5 parts*, stage 19),
   // drawn as dim plates like the probe's.
-  let obsN = 0; if (process.env.OBSERVED !== '0') for (const k of standing.get(id) || []) { const [qx, qy, qz] = k.split(',').map((v) => +v / 2), i = Math.floor(qx - gx0), j = Math.floor(qz - gz0); if (i >= 0 && j >= 0 && i < W && j < H && qy >= yLo && qy <= yHi) { for (let r = 0; r < 4; r++) { sc.push(j * W + i); sy.push(qy); sk.push(1); } obsN++; } }
+  let obsN = 0; if (process.env.OBSERVED === '1') for (const k of standing.get(id) || []) { const [qx, qy, qz] = k.split(',').map((v) => +v / 2), i = Math.floor(qx - gx0), j = Math.floor(qz - gz0); if (i >= 0 && j >= 0 && i < W && j < H && qy >= yLo && qy <= yHi) { for (let r = 0; r < 4; r++) { sc.push(j * W + i); sy.push(qy); sk.push(1); } obsN++; } }
   // levels: height peaks (0.1 m bins, window +-LVL_TOL), each takes every sample within the window; stop below MIN_AREA_M2 of samples
   const N = sy.length, alive = new Uint8Array(N).fill(1), minS = MIN_AREA_M2 / (SS * SS), levelsRaw = [];
   let yMin = 1e9, yMax = -1e9; for (const v of sy) { if (v < yMin) yMin = v; if (v > yMax) yMax = v; }
@@ -206,7 +209,7 @@ for (const id of ids) {
   const pick = (f) => { const c = flatLv.filter(f); return c.length ? c.reduce((a, b) => (b.area > a.area ? b : a), c[0]) : null; };
   const main = pick((l) => sy0.some((v) => Math.abs(l.y - v) <= 3)) || (roi && roi.base != null && pick((l) => Math.abs(l.y - roi.base) <= 14)) || pick(() => true);
   const walls = [...wallSeg.values()].filter((w) => w.a > 4).sort((a, b) => b.a - a.a).slice(0, 700).map((w) => [q1(w.x0), q1(w.z0), q1(w.x1), q1(w.z1), q1(w.y0), q1(w.y1)]);
-  const rl = rails(data, id, RIDE_SAMPLES);
+  const kept = path.join(here, '..', 'public', 'stages', id + '.json'), rl = process.env.RAILS === 'keep' && fs.existsSync(kept) ? JSON.parse(fs.readFileSync(kept, 'utf8')).rails || [] : rails(data, id, RIDE_SAMPLES);
   const oldS = roi || null;
   for (const l of outLevels) delete l.area;
   const json = { id, step: CS, centre: [Math.round((bx0 + bx1) / 2), Math.round((bz0 + bz1) / 2)], radius: Math.round(Math.max(bx1 - bx0, bz1 - bz0) / 2), bounds: [bx0, bz0, bx1, bz1], base: main.y, floor: main.y, pit: Math.round(minY),

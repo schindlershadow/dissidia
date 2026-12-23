@@ -1,0 +1,49 @@
+// The game's own EX Burst camera: a bone of the burster's animation is the eye (it looks down -Z, +Y up) and its Z scale is the vertical field of view.
+import * as THREE from 'three';
+import { CHARS } from '../protocol.js';
+import { isoHas } from '../iso/isofs.js';
+import { createObjectRig } from '../iso/rigs.js';
+import { INTRO_OWN, INTRO_WIDE, INTRO_CLOSE, VICTORY_CAM } from '../banter/lines.js';
+const CAM_EVENT = 0x030C, BONES = ['camera_include', 'camera2_include'];
+export const GAME_ASPECT = 480 / 272;
+const S = new THREE.Vector3();
+function boneShot(rig, name, mi, tick) {
+  const i = rig.boneIndex(name); if (i < 0) return null; const pos = new THREE.Vector3(), quat = new THREE.Quaternion();
+  rig.poseAt(mi, tick / 2)[i].decompose(pos, quat, S); const fov = Math.abs(S.z); return fov > 1.001 && fov < 170 ? { pos, quat, fov } : null;   // (a scale of 1 = the bone is not a camera now)
+}
+/** the shot a script's animation asks for at timeline tick `tick`, relative to the burster: {pos, quat, fov, preset}, or null (the script uses the normal camera) */
+export function burstShot(rig, bank, motion, tick) {
+  const tl = bank && bank.timelines.get(motion); if (!tl || !rig.c.motions[motion]) return null;
+  let ev = null; for (const e of tl.ranged) if (e.op === CAM_EVENT && e.start <= tick && e.end >= tick) ev = e; if (!ev) return null;
+  const k = ev.args[1] === 1 ? 1 : 0, s = boneShot(rig, BONES[k], motion, tick) || boneShot(rig, BONES[1 - k], motion, tick); return s && { ...s, preset: ev.args[0] };
+}
+/** whether a script's motion brings its own shots */
+export const ownShots = (bank, script) => { const tl = bank && bank.timelines.get(bank.map.get(script)); return !!tl && tl.ranged.some((e) => e.op === CAM_EVENT); };
+const PROMPT_CAM = 10000, objs = new Map();
+/** a character's camera object `d_<code>` ({rig, shot(id) -> {rig, mi, len} or null}); null for who has none */
+function loadCamObject(charId) {
+  const stem = 'd_' + (CHARS[charId] || [])[1]; if (!isoHas(`obj/${stem}.gmo`) || !isoHas(`obj/${stem}.objx`)) return Promise.resolve(null);
+  if (!objs.has(charId)) objs.set(charId, createObjectRig(stem).then((rig) => ({ rig, shot: (id) => { const mi = rig.motionOf(id, -1), m = mi == null ? null : rig.c.motions[mi]; return m ? { rig, mi, len: (m.end - m.start) * 2 } : null; } })).catch((e) => { objs.delete(charId); throw e; }));
+  return objs.get(charId);
+}
+/** the camera of a character's button prompts, which bring no shots of their own: animation 10000 of the camera object */
+export const loadPromptCam = (charId) => loadCamObject(charId).then((o) => o && o.shot(PROMPT_CAM));
+/** the cameras of the battle intro (banter/lines.js names them) */
+export const loadIntroCam = (charId) => loadCamObject(charId).then((o) => o && { [INTRO_OWN]: o.shot(INTRO_OWN), [INTRO_WIDE]: o.shot(INTRO_WIDE), [INTRO_CLOSE]: o.shot(INTRO_CLOSE), [VICTORY_CAM]: o.shot(VICTORY_CAM) });
+// without the disc, or for a character whose camera object is not on it: the same angles, a little wider, for a fighter 1.8 m tall. [eye, look-at, fov]
+const PLAIN = { [INTRO_OWN]: [[-1.7, 1.77, 2.33], [0, 1.3, 0], 30], [INTRO_WIDE]: [[1.9, .35, 2.1], [0, 1, 0], 50], [INTRO_CLOSE]: [[1.35, .85, 1.8], [.05, 1.35, 0], 36], [VICTORY_CAM]: [[.9, 1.5, 3], [0, 1.1, 0], 40] };
+/** shot `id` at `tick`, relative to the speaker (he looks along +z): {pos, quat, fov} */
+export function introCamShot(cam, id, tick, height = 1.8) {
+  const c = cam && cam[id], own = c && boneShot(c.rig, BONES[0], c.mi, Math.min(Math.max(0, tick), c.len)); if (own) return own;
+  const [e, l, fov] = PLAIN[id], k = height / 1.8, pos = new THREE.Vector3(...e).multiplyScalar(k);
+  return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, new THREE.Vector3(...l).multiplyScalar(k), new THREE.Vector3(0, 1, 0))), fov };
+}
+/** its shot `tick` ticks after the prompts began, relative to the middle of the burst's own floor */
+export const promptShot = (cam, tick) => boneShot(cam.rig, BONES[0], cam.mi, Math.min(Math.max(0, tick), cam.len));
+/** vertical field of view (degrees) that shows the game's whole picture on a screen of this aspect: unchanged on wide screens, wider on tall ones */
+export const fitFov = (fov, aspect) => (aspect >= GAME_ASPECT ? fov : Math.min(150, 2 * Math.atan(Math.tan(fov * Math.PI / 360) * GAME_ASPECT / aspect) * 180 / Math.PI));
+/** the camera for moments without an authored shot, and the steady one of reduced motion: both bodies from the side */
+export function pairShot(a, b, aspect) {
+  const dx = b.x - a.x, dz = b.z - a.z, sep = Math.hypot(dx, dz), side = sep > .3 ? Math.atan2(dz, dx) + Math.PI / 2 : Math.PI, look = new THREE.Vector3().addVectors(a, b).multiplyScalar(.5);
+  const d = Math.max(5.5, a.distanceTo(b) * 1.1 + 4) * Math.max(1, 1.2 / aspect); return { look, pos: new THREE.Vector3(look.x + Math.cos(side) * d, look.y + d * .12, look.z + Math.sin(side) * d) };
+}

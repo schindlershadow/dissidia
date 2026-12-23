@@ -1,6 +1,7 @@
 import { h, fmtNum, fmtClock } from './dom.js';
 import { getReplay, charName } from '../protocol.js';
 import { Session } from '../session.js';
+import { finishBurst } from '../fx/burstfinish.js';
 import { MatchView } from './matchview.js';
 import { emptyState, spinner } from './common.js';
 
@@ -9,7 +10,7 @@ export function detailPage(root, id) {
   document.title = 'Replay - Dissidia 012 Spectator';
   root.append(h('a', { class: 'btn small', href: '#/history', style: { marginBottom: '14px' } }, 'History'), h('div', { id: 'det' }, spinner('Loading replay')));
   let view = null, dead = false;
-  getReplay(id).then(({ match, frames }) => {
+  getReplay(id).then(async ({ match, frames }) => { frames = await finishBurst(match, frames).catch(() => frames);
     if (dead) return;
     const holder = root.querySelector('#det'); holder.replaceChildren();
     const session = new Session(match); session.load(frames);
