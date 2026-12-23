@@ -20,14 +20,32 @@ struct Config {
     float head[5] = {};          // test pose: yaw, pitch (degrees), x, y, z (metres)
 };
 
-Mode mode();                     // read once from the environment
+// One eye as OpenXR gives it: where it is in the player's room (metres, y up, -z ahead) and how far it sees.
+struct Eye { float pos[3] = {0, 0, 0}, quat[4] = {0, 0, 0, 1}, fov[4] = {-0.8f, 0.8f, 0.8f, -0.8f}; };   // quat x y z w; angles left right up down
+struct Eyes { Eye eye[2]; bool valid = false; };
+
+Mode mode();                     // PSPRECOMP_VR_SBS, or the headset's view (toggle_view)
+/// A headset is connected (psp_xr.cpp): its eyes replace the made-up ones and both views keep the horizon level.
+void start_headset(Mode first);
+bool headset();
+void toggle_view();
+void set_eyes(const Eyes& e);    // the poses for everything drawn from now on
+const Eyes& eyes_now();
+void show(const Eyes& e);        // the poses the picture being shown was drawn with (its layer is submitted with them)
+const Eyes& eyes_shown();
+/// Where a flat panel straight ahead lies in this eye's picture: x0, y0, x1, y1 in -1..1.
+void overlay_rect(int eye, float out[4]);
+/// Arena view: turn around the fight (degrees), move nearer (< 1) or further, and the left stick as the game's own camera needs it.
+void orbit(float degrees, float distance);
+void turn_stick(float* x, float* y);
+bool scene_drawn();              // a fight was drawn in the last half second
 const Config& config();
 inline int eyes() { return mode() == Mode::Off ? 1 : 2; }
 
 /// Head pose for the display list about to be drawn (PSPRECOMP_VR_HEAD, PSPRECOMP_VR_HEAD_SWAY).
 void begin_list();
 
-/// Arena view: the main camera of this frame and what the fighters cover, both in world space.
+/// The main camera of this frame and what the fighters cover, both in world space.
 void set_camera(const float view43[12]);
 void note_fighter(const float pos[3]);
 
@@ -42,5 +60,6 @@ bool invert(const double m[16], double out[16]);
 void scene_matrix(const Config& c, int eye, const double head[16], const double* stage_from_view, const float proj[16], float out[16]);
 void panel_matrix(const Config& c, int eye, const double head[16], const float vp[4], float out[16]);
 void head_matrix(const float pose[5], double out[16]);   // viewer space -> head space
+void headset_matrix(const Eye& e, double scale, const float proj[16], double out[16]);   // room -> this eye's clip space
 
 }  // namespace psp_vr

@@ -21,6 +21,7 @@ struct ContextOptions {
     int  device_index = -1;           // PSPRECOMP_VK_DEVICE=<index|name substring>; -1 = best (discrete first)
     std::string device_name;          // substring match, wins over device_index when non-empty
     SDL_Window* window = nullptr;     // null = headless (no surface, no swapchain)
+    bool xr = false;                  // the headset's OpenXR runtime makes the instance and device (psp_xr.h)
     bool want_ray_query = false;      // enable VK_KHR_ray_query + acceleration structure when the device has them
 };
 

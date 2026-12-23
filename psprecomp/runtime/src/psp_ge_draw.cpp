@@ -80,6 +80,7 @@ struct GeTarget {
     float rs = 1;              // this target is (w480*rs) x (272*rs), rounded (rs_px): g_rs for the buffers shown on screen, 1 for the others
     int w480 = 480;            // width in PSP pixels: 480, or wider for a displayed buffer when widescreen is on
     int h272 = 272;            // height in PSP pixels: 272, or taller for a displayed buffer on a tall window (see g_tall_px)
+    psp_vr::Eyes vr_eyes;      // headset: the head pose it was drawn with
     bool mip_dirty = true;     // drawn into since its mipmaps were last built (see ge_draw_find_target_texture)
 };
 
@@ -1692,7 +1693,7 @@ static psp_vr::Kind vr_kind(const GeState& st, GLuint fbo_tex, const std::vector
 // Arena view: this frame's camera (the first opaque full-screen 3D draw) and where the fighters are.
 static uint32_t g_vr_cam_frame = ~0u;
 static void vr_note_draw(const GeState& st) {
-    if (psp_vr::mode() != psp_vr::Mode::Arena || !st.depth_test_enable || st.depth_write_disable) return;
+    if ((psp_vr::mode() != psp_vr::Mode::Arena && !psp_vr::headset()) || !st.depth_test_enable || st.depth_write_disable) return;
     if (ge_vtype_weight(st.vertex_type) != 0) {
         const float* w = st.world_matrix; const float* b = st.bone_matrix;
         float p[3];
@@ -1712,6 +1713,7 @@ static void vr_begin_batch(const GeState& st, psp_vr::Kind kind, GLuint fbo_tex)
 }
 // The batch's viewport is for one whole picture; each eye has its own half of the target.
 template <class F> static void vr_issue(F&& issue) {
+    if (psp_vr::headset() && g_current_target >= 0) g_targets[g_current_target].vr_eyes = psp_vr::eyes_now();
     const int W = rs_px(cur_w480(), cur_rs()), H = rs_px(cur_h272(), cur_rs());
     int v[4]; std::memcpy(v, glc::vp, sizeof v);
     float map[4] = {1.f, 0.f, 1.f, 0.f};
@@ -5811,7 +5813,7 @@ static PresentRect present_layout(SDL_Window* window) {
     if (dw == cw && dh == ch && pw == cpw && tall == ctall && ph == cph) return cached;
     cw = dw; ch = dh; cpw = pw; ctall = tall; cph = ph;
     const char* st = ENV_HOT("PSPRECOMP_STRETCH");
-    const bool stretch = st && st[0] && st[0] != '0';
+    const bool stretch = (st && st[0] && st[0] != '0') || psp_vr::headset();   // (a headset's picture has the shape of the eye's view, not the game's)
     const char* fl = ENV_HOT("PSPRECOMP_FILTER");
     std::string filter = fl ? fl : "";
     if (filter.empty() && env_on("PSPRECOMP_INTEGER_SCALE")) filter = "integer-scale";
@@ -7776,8 +7778,20 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
     const PresentRect pr = present_layout(window);
+    if (psp_vr::headset()) {
+        psp_vr::Eyes e;
+        for (const GeTarget& t : g_targets) if (t.fbo == fbo) e = t.vr_eyes;
+        psp_vr::show(e);
+    }
     // Widescreen: the dialog / settings overlays are 480x272 canvases; they go in the middle of the picture
-    auto eye_rect = [&](int eye) { PresentRect r = pr; const int n = psp_vr::eyes(), w = (pr.x1 - pr.x0) / n; r.x0 += eye * w; r.x1 = r.x0 + w; return n == 1 ? pr : r; };
+    auto eye_rect = [&](int eye) { PresentRect r = pr; const int n = psp_vr::eyes(), w = (pr.x1 - pr.x0) / n; r.x0 += eye * w; r.x1 = r.x0 + w;
+        if (psp_vr::headset()) {   // our own menus and messages: a flat panel straight ahead
+            float o[4]; psp_vr::overlay_rect(eye, o);
+            const int h = pr.y1 - pr.y0; const PresentRect b = r;
+            r.x0 = b.x0 + int((o[0] + 1) * 0.5f * w); r.x1 = b.x0 + int((o[2] + 1) * 0.5f * w);
+            r.y0 = b.y0 + int((o[1] + 1) * 0.5f * h); r.y1 = b.y0 + int((o[3] + 1) * 0.5f * h);
+        }
+        return n == 1 ? pr : r; };
     const PresentRect cpr = band_rect(eye_rect(0));
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
@@ -7963,7 +7977,7 @@ static void ab_compare_all() {
 // Widescreen: the width the displayed buffers should have for the current window (480 when it is off or the window is
 // not wider than 16:9), and the (re)allocation of the displayed buffers when that changes.
 static int wide_px_for_window() {
-    if (!wide_on()) return 480;
+    if (!wide_on() || psp_vr::headset()) return 480;
     SDL_Window* w = psp_get_sdl_window();
     if (!w) return g_wide_px;
     int dw = 0, dh = 0;

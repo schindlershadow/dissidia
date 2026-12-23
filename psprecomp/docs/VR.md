@@ -13,6 +13,38 @@ Left half = left eye. Other flags: [ENV_FLAGS.md](ENV_FLAGS.md) "Stereo prototyp
 (`PSPRECOMP_VCLOCK=1 PSPRECOMP_L30_PACE=frames PSPRECOMP_FRAME_DUMP=<dir>,1500,1`), 402 of 412 distinct pictures were bit for bit those of a base build. The other 10 are in the
 intro shots, where two runs of the base build differ from each other too. Compare against several base runs: the game does not repeat itself exactly.
 
+## Quest 3 test app (standalone)
+
+A first native build, made only to choose between the two views. It is its own app (`org.psprecomp.vr`, "Dissidia 012 VR"), so the normal Android game stays as it is.
+
+Install, with the headset in developer mode and connected by USB (`<work folder>` holds `disc0/` and `ms0/`):
+
+```
+python3 games/dissidia/tools/android_install.py <work folder> --apk dissidia-vr-quest3.apk --package org.psprecomp.vr --only disc0,ms0
+```
+
+It starts from the headset's app list, under Unknown Sources.
+
+| Controller | Does |
+|---|---|
+| **Click the right stick** | Switches the view: 1 game camera, 2 arena |
+| Left stick | Moves in a fight, D-pad in menus. In a fight with the left grip held: D-pad |
+| Right stick | View 1: the game's camera. View 2: left / right turns around the fight in 30 degree steps, up / down goes nearer / further |
+| A, B, X, Y | Cross, Circle, Square, Triangle |
+| Left / right trigger | L / R |
+| Menu button, click the left stick | Start, Select |
+| Both grips | Our settings menu (render scale, performance overlay) |
+
+Holding the Meta button recentres. Flags go in `Android/data/org.psprecomp.vr/files/game/env.txt`; the log is `last_run.log` there, with one `[XR]` line every 5 seconds (frames per second and time per frame).
+
+**How it works.** `runtime/src/vk/psp_xr.cpp` makes the Vulkan device through OpenXR, waits in `xrWaitFrame` where the window would wait for vertical sync, and gives `psp_vr` each eye's pose and field of view. Every render target remembers the pose it was drawn with, and the picture is submitted with that one, so the headset can correct a late frame. Touch controllers act as a virtual SDL gamepad. Both views keep the horizon level: the game camera gives place and heading, the head gives the rest. In view 2 the left stick is turned to match where the viewer stands.
+
+**Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>`; empty (default) leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
+
+**Checked** on Linux with Monado's simulated, moving headset: boot, menus, settings, fights in both views, switching in a fight. **Not checked:** anything on a Quest or other Android device, the controllers, speed, comfort.
+
+**Known limits.** The render scale is 3 to be safe on speed, and the 480x272 shape is stretched over a nearly square eye picture, so it is soft vertically (try 4 in the settings). Our own menus and messages follow the head instead of staying in place. The faults listed at the end apply too.
+
 ## The two views
 
 | | 1. Game camera in stereo | 2. Arena in front of you |
@@ -71,7 +103,7 @@ Effects are riskier: out of view some are *paused*, which changes how long they 
 Proposal: no shake in VR, a short fade at cuts, and cinematics on a big flat screen by default with "immersive" as an option.
 
 **7. OpenXR.** Through `XR_KHR_vulkan_enable2` on the Vulkan renderer only: the runtime creates our instance and device (`vk/psp_vk_context.cpp`), gives us swapchain images, and paces frames (`xrWaitFrame`, `xrBeginFrame`, `xrEndFrame`).
-Quest standalone, Windows and Linux; not the OpenGL path. Dependency: the OpenXR loader (Apache-2.0), behind the CMake option `PSPRECOMP_OPENXR`, default OFF: no loader, no code, no manifest change. The queue must not be used by another thread during begin / end frame and swapchain acquire / release.
+Quest standalone, Windows and Linux; not the OpenGL path. Dependency: the OpenXR loader (Apache-2.0), behind the CMake option `PSPRECOMP_OPENXR_INCLUDE`, default empty: no loader, no code, no manifest change. The queue must not be used by another thread during begin / end frame and swapchain acquire / release.
 
 ## Hard, uncertain, or needs the headset
 

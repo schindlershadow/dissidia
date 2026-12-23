@@ -305,7 +305,7 @@ compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
 
 ### Stereo prototype (issue #132, [VR.md](VR.md))
 
-All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect without `PSPRECOMP_VR_SBS`.
+All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect without `PSPRECOMP_VR_SBS` or `PSPRECOMP_XR`.
 
 | Flag | Value | Effect |
 |------|-------|--------|
@@ -317,6 +317,11 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_HEAD` | `yaw,pitch,x,y,z` | A fixed head pose (degrees, metres). |
 | `PSPRECOMP_VR_HEAD_SWAY` | degrees | The head turns left and right by this much, by wall clock. |
 | `PSPRECOMP_VR_NOCULL` | presence | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
+| `PSPRECOMP_XR` | `1` | Use a headset through OpenXR (`vk/psp_xr.cpp`; Vulkan renderer, builds with `PSPRECOMP_OPENXR_INCLUDE` only). No headset: a message, then the window. On by default in the VR app. |
+| `PSPRECOMP_XR_VIEW` | `1` / `2`, default 1 | The view a headset starts with. |
+| `PSPRECOMP_XR_SIZE` | `WxH` | Picture size per eye instead of the headset's recommended one. |
+| `PSPRECOMP_XR_LOADER` | path | The OpenXR loader library to open. |
+| `PSPRECOMP_XR_TEST_SWITCH` | seconds | Test aid: switches the view on its own. |
 | `PSPRECOMP_VR_LOG` | presence | Every 120th picture: how each batch was placed (`psp_ge_draw.cpp`). |
 
 ## Where each flag is referenced

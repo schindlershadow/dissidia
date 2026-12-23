@@ -3,6 +3,9 @@
 #include "psp_env_hot.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
+#ifdef PSPRECOMP_OPENXR
+#include "psp_xr.h"
+#endif
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
@@ -126,6 +129,7 @@ struct Globals {
     uint64_t n_submit = 0;
     float ts_period = 1.0f;
     bool no_present = false;
+    Img xr_mid;                       // headset: the picture the right way up, before the copy into the OpenXR image
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -2008,6 +2012,13 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     o.want_ray_query = !ENV_HOT("PSPRECOMP_VK_NO_RT");
     gl.validation = o.validation;
     if (const char* d = ENV_HOT("PSPRECOMP_VK_DEVICE")) { if (*d >= '0' && *d <= '9') o.device_index = std::atoi(d); else o.device_name = d; }
+#ifdef PSPRECOMP_OPENXR
+    if (const char* x = ENV_HOT("PSPRECOMP_XR"); x && x[0] == '1') {
+        std::string xerr;
+        if (psp_xr::start(&xerr)) { o.xr = true; o.window = nullptr; o.want_ray_query = false; }
+        else std::fprintf(stderr, "[XR] %s: the game runs in its window\n", xerr.c_str());
+    }
+#endif
     if (!gl.ctx.init(o, err)) { delete G; G = nullptr; return false; }
     gl.dev = gl.ctx.device();
     gl.vma = (VmaAllocator)gl.ctx.allocator();
@@ -2015,6 +2026,11 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     SDL_Vulkan_GetDrawableSize(w, &dw, &dh);
     if (const char* he = ENV_HOT("PSPRECOMP_HDR"); he && he[0]) gl.ctx.set_hdr_wanted(he[0] != '0');
     else gl.ctx.set_hdr_auto();
+#ifdef PSPRECOMP_OPENXR
+    if (o.xr && !psp_xr::create_session(gl.ctx.instance(), gl.ctx.physical(), gl.dev, gl.ctx.queue_family(), err)) { core_shutdown(); return false; }
+    if (o.xr) { psp_xr::eye_size(&dw, &dh); dw *= 2; }
+    else
+#endif
     if (!gl.ctx.create_swapchain(dw, dh, vsync, err)) { core_shutdown(); return false; }
     gl.ts_period = gl.ctx.props().limits.timestampPeriod;
     gl.passprof_env = ENV_HOT("PSPRECOMP_VK_PASSPROF") != nullptr;
@@ -2243,6 +2259,9 @@ void core_drawable(int* w, int* h) { if (G) { *w = G->fb0_w; *h = G->fb0_h; } }
 void core_drawable_query(SDL_Window* window, int* w, int* h) {
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(window, &dw, &dh);
+#ifdef PSPRECOMP_OPENXR
+    if (psp_xr::active()) { psp_xr::eye_size(&dw, &dh); dw *= 2; }
+#endif
     if (G && dw > 0 && dh > 0 && (dw != G->fb0_w || dh != G->fb0_h)) {
         end_pass();
         create_fb0(dw, dh);
@@ -2351,6 +2370,43 @@ void core_swap() {
     SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
     Frame& f = fr();
     if (hdr_display_changed()) g_hdr_dirty = true;
+#ifdef PSPRECOMP_OPENXR
+    if (psp_xr::active()) {
+        if (VkImage out = psp_xr::acquire()) {
+            VkCommandBuffer cb = main_cb();
+            Img& src = gl.fb0_color; Img& mid = gl.xr_mid;   // the blit turns the picture the right way up; the copy keeps the sRGB values as they are
+            if (!mid.valid()) create_img(mid, VK_FORMAT_R8G8B8A8_UNORM, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+            barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+            src.used_serial = mid.used_serial = gl.serial;
+            VkImageBlit bl{};
+            bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+            bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};
+            bl.dstOffsets[1] = {mid.w, mid.h, 1};
+            vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+            barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+            VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+            b.image = out; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+            b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+            b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+            VkImageCopy cp{}; cp.srcSubresource = cp.dstSubresource = bl.srcSubresource; cp.extent = {uint32_t(mid.w), uint32_t(mid.h), 1};
+            vkCmdCopyImage(cb, mid.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+            b.oldLayout = b.newLayout; b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
+            vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+        }
+        submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
+        f.end_serial = gl.serial - 1;
+        f.fence_pending = true;
+        psp_xr::end_frame();
+        psp_perfline::count_present();
+        log_stats();
+        gl.cur = (gl.cur + 1) % kFrames;
+        frame_begin(gl.cur);
+        psp_xr::next_frame();
+        return;
+    }
+#endif
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
         vkDeviceWaitIdle(gl.dev);

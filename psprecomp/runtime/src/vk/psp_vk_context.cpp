@@ -1,4 +1,7 @@
 #include "psp_vk_context.h"
+#ifdef PSPRECOMP_OPENXR
+#include "psp_xr.h"
+#endif
 #include "psp_env_hot.h"
 #include <SDL.h>
 #include "../../include/psp_perfline.h"
@@ -75,7 +78,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     ici.pApplicationInfo = &ai;
     ici.enabledLayerCount = (uint32_t)layers.size(); ici.ppEnabledLayerNames = layers.data();
     ici.enabledExtensionCount = (uint32_t)iext.size(); ici.ppEnabledExtensionNames = iext.data();
+#ifdef PSPRECOMP_OPENXR
+    VkResult r = opt.xr ? psp_xr::create_instance(&ici, &instance_) : vkCreateInstance(&ici, nullptr, &instance_);
+#else
     VkResult r = vkCreateInstance(&ici, nullptr, &instance_);
+#endif
     if (r != VK_SUCCESS) return fail("vkCreateInstance failed", r);
     load_instance(instance_);
     if (dbg) {
@@ -91,6 +98,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     // Pick a device: has a graphics queue (+ present support when windowed), then name/index, then discrete > integrated > other.
     uint32_t nd = 0; vkEnumeratePhysicalDevices(instance_, &nd, nullptr);
     std::vector<VkPhysicalDevice> devs(nd); vkEnumeratePhysicalDevices(instance_, &nd, devs.data());
+#ifdef PSPRECOMP_OPENXR
+    if (opt.xr) devs.assign(1, psp_xr::physical_device(instance_));
+    if (!devs.empty() && !devs[0]) devs.clear();
+    nd = uint32_t(devs.size());
+#endif
     int best = -1, best_score = -1; uint32_t best_q = 0;
     for (uint32_t i = 0; i < nd; i++) {
         VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(devs[i], &p);
@@ -167,7 +179,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     if (ray_query_) {
         *tail = &f12; f12.pNext = &asf; asf.pNext = &rqf; rqf.pNext = nullptr;
     }
+#ifdef PSPRECOMP_OPENXR
+    r = opt.xr ? psp_xr::create_device(phys_, &di, &dev_) : vkCreateDevice(phys_, &di, nullptr, &dev_);
+#else
     r = vkCreateDevice(phys_, &di, nullptr, &dev_);
+#endif
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed", r);
     load_device(dev_);
     if (meta) set_metadata_ = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_, "vkSetHdrMetadataEXT");

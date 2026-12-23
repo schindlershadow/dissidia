@@ -104,7 +104,14 @@ static void hide_from_gallery(const std::string& game) {
     if (FILE* f = std::fopen(nm.c_str(), "wb")) std::fclose(f);
 }
 __attribute__((constructor(101))) static void early_env() {
-    const std::string game = pick_workdir("/sdcard/Android/data/org.psprecomp.game/files/game");
+    char pkg[128] = "org.psprecomp.game";   // the process is named after the package (the VR build has its own)
+    if (FILE* f = std::fopen("/proc/self/cmdline", "r")) { if (!std::fgets(pkg, sizeof pkg, f)) std::strcpy(pkg, "org.psprecomp.game"); std::fclose(f); }
+#ifdef PSPRECOMP_OPENXR   // the VR app's defaults; env.txt and saved settings still win
+    for (const auto& kv : {std::pair<const char*, const char*>{"PSPRECOMP_XR", "1"}, {"PSPRECOMP_RENDERER", "vulkan"}, {"PSPRECOMP_VR_NOCULL", "1"},
+                           {"PSPRECOMP_RENDER_SCALE", "3"}, {"PSPRECOMP_TOUCH", "0"}, {"PSPRECOMP_PAD_BACKGROUND", "1"}, {"PSPRECOMP_VK_NO_RT", "1"}})
+        setenv(kv.first, kv.second, 0);
+#endif
+    const std::string game = pick_workdir(std::string("/sdcard/Android/data/") + pkg + "/files/game");
     load_env_file(game);
     hide_from_gallery(game);
 }
