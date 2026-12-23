@@ -1529,7 +1529,7 @@ struct App {
         else if (prog.detail.rfind("Downloading: ", 0) == 0) p.body += " " + prog.detail + " done.";
         p.level = (float)prog.fraction;
         p.percent = std::to_string((int)(prog.fraction * 100)) + "%";
-        p.eta = setup::eta_text(prog, t);
+        p.eta = kind == "update" && prog.step == 0 && plan.size() > 1 ? "Time left: known when the build starts" : setup::eta_text(prog, t);   // the download says nothing about the build
         p.elapsed = setup::elapsed_text(prog, t);
         const int n = (int)plan.size();
         p.step = prog.step;
