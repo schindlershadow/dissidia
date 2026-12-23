@@ -105,7 +105,7 @@ ONLINE = [  # name, mp_diverge.py arguments (the slow copy alternates between ho
     ('mp_div_team3_internet', ['--mode', 'team3', '--net', 'internet', '--slow', 'a']),
     ('mp_div_ffa_lan', ['--mode', 'ffa', '--net', 'lan', '--slow', 'a']),
     ('mp_pack_bartz_internet', ['--same', '--mode', 'team2', '--net', 'internet', '--pack']),
-    ('mp_div_fps90_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'a', '--fps-a', '120', '--fps-b', '90']),   # every copy above 30 fps (one copy at 30 makes the group run at 30), an uneven-step rate (90) against 120: the fighters' first update took each machine's own frame step
+    ('mp_div_fps90_internet', ['--mode', 'team2', '--net', 'internet', '--slow', 'a', '--fps-a', '120', '--fps-b', '90']),   # an uneven-step rate (90) against 120: the fighters' first update took each machine's own frame step
     ('mp_div_unlocked_lan', ['--mode', 'team2', '--net', 'lan', '--slow', 'b', '--fps-a', '90', '--fps-b', '1000']),   # 1000 = the Unlocked setting
     ('mp_div_ffa_internet', ['--mode', 'ffa', '--net', 'internet', '--slow', 'b']),
 ]
@@ -7113,8 +7113,8 @@ def check_mp_rb_loadresim_l30(a, out):
     """13 Dec (RP6 vs Pixel FFA F9: the Pixel, 30 Hz logic at 240 fps, "RESIM STEPPED NOTHING: frames 505..512", then 40+ resyncs and heavy lag): a rollback taken
     in the loading loop on a drawn-only displayed frame re-simulated every pass as drawn-only (the scene-list hook turned the playing filter (1, 1) into (4, 4); its
     30 Hz gate had no re-simulation exemption, unlike the global step / slow-motion / UI gates). mp_rb_loadresim_tt stalls B, so the 30 fps copy A waits, where
-    30 Hz logic is off. Here A (120 fps) stalls 4 s at lock-step frame 600 (PSPRECOMP_TTRB_TEST_STALL, A only), B runs at 240 fps (30 Hz logic; a tag battle with
-    a 30 fps player runs everyone at 30, so A must be above 30 too) and takes its loading-loop
+    30 Hz logic is off. Here A (120 fps) stalls 4 s at lock-step frame 600 (PSPRECOMP_TTRB_TEST_STALL, A only), B runs at 240 fps (30 Hz logic; when written, a tag battle with
+    a 30 fps player ran everyone at 30, so A is above 30 too) and takes its loading-loop
     rollbacks on drawn-only frames only (test aid PSPRECOMP_ROLLBACK_TEST_M2_DRAWN=1, B only). Passes when B took such a rollback, no re-simulation stepped
     nothing and NETSYNC has 0 mismatches on both copies. PSPRECOMP_L30_RESIM_DRAWN_OLD=1 (--env) makes it fail (RESIM STEPPED NOTHING on B)."""
     v = Verdict()

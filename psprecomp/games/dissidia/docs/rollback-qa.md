@@ -911,9 +911,20 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   array the host's word is now taken unless it is a heap pointer that no sphere of this copy holds (`sphere_word`). Log `N words of the EX Force spheres taken over`. The repair hashes of those lines changed:
   same build on every device. Opt-out `PSPRECOMP_ROLLBACK_RS_ORBWORD_OLD=1` (logs `RSINV`); suite scenario `fault_corrupt_orb` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_ORB=<frame>` with `RESYNC_AT`) fails with it
   (3 of 3). With the fix `fault_corrupt_300` passed 40 of 40 and no run split again within 10 frames of a repair.
-  **Open, minor:** in 4 of those 40 runs a fighter's `pos.x` / `pos.z` drifted slightly 60 to 1100 frames after a repair that held and was repaired again (1 to 4 times). Injected fault only.
+  In 4 of those 40 runs a fighter's `pos.x` / `pos.z` drifted slightly 60 to 1100 frames after a repair that held and was repaired again (1 to 4 times). Injected fault only (fixed, next entry).
   **Known limit:** when a projectile is in flight on the host at the repaired frame and not on the guest (`projectile emitters: .. order left`), its hit is missing in the replay and the copies part again within
   10 frames. The repair after the projectile's end holds, 2 to 4 s later (r17, r35). A live projectile points to each copy's own effect and collision objects, so it is not copied.
+- **Small position and gauge drifts some seconds after a repair (fixed 23 Dec).** Two causes, found with full memory recordings of both copies
+  (`RS_DUMP` + `RS_PATH=365-940`, `fault_corrupt_300`):
+  1. *The EX Force spheres' random word 0x09B6B824 was never repaired* (pointers in its line; and one random value in ten looks like a pointer). Later spheres flew
+     differently and were picked up on another frame. The three random words of the simulation are now checked words, copied as plain numbers.
+     Opt-out `PSPRECOMP_ROLLBACK_RS_RNGWORD_OLD=1` (`RSINV`, suite `fault_corrupt_orb`).
+  2. *A page only the guest had written was never compared*: the host sends hashes for its own written pages. A wall the guest broke in its wrong timeline stayed broken
+     there, and seconds later one fighter hit it on the host and ran through it on the guest. The guest now asks for the hashes of those pages (messages 10 / 11,
+     `PSPRECOMP_ROLLBACK_RS_OWNPAGES_OLD=1` = old). With them
+     compared, the ordinary line repair makes such an object solid again (checked: collision; not checked: how it is drawn).
+     Suite scenario `fault_corrupt_stage` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_STAGE=<frame>`; the opt-out failed 1 of 2: it passes when the host wrote those pages itself). New messages: every player needs the same build.
+  Repairs after frame 440 of `fault_corrupt_300`: 2 of 20 runs before cause 2 was fixed, 0 of 39 after. (Count only `resync from the state`; `by-design differences learned` lines are routine.)
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
   drawn from the gameplay random word 0x09AF84D0, which had parted (66 draws) between 247 s and 487 s; the Deck's player was out and watching by then. Who drew is not known: a two-copy test
   of 64 s showed the same draws. Every delivered frame of a tag battle now starts the word from the match seed (0x09AFDE48) and the frame number, so a drift lasts one frame at most
@@ -999,7 +1010,7 @@ Fix: a re-simulated pass is never drawn-only (both the drawn-only gate and the h
 nothing in a tag battle, its fighter pointer `0x089D6A10` is empty there).
 
 Checks on the host (a869b6d9 + the fps fix): `mp_rb_loadresim_l30` PASS, with `PSPRECOMP_L30_RESIM_DRAWN_OLD=1` FAIL ("RESIM STEPPED NOTHING: frames 600..607",
-57 mismatched frames, the Pixel's symptom). It needs both copies above 30 fps: in a tag battle one 30 fps player runs everyone at 30 (the mixed-rate rule is 1-on-1
+57 mismatched frames, the Pixel's symptom). It needs both copies above 30 fps: in a tag battle one 30 fps player ran everyone at 30 until 23 Dec (the mixed-rate rule was 1-on-1
 only), so with A at 30 the first version never had 30 Hz logic on. `mp_rb_resync_camshown` PASS, with `PSPRECOMP_ROLLBACK_RS_CAMSHOWN_OLD=1` FAIL (B's own byte
 patched 1 -> 0).
 

@@ -128,6 +128,7 @@ void dissidia_ttrb_host_save(std::vector<uint8_t>* out);       // host-side scal
 void dissidia_ttrb_host_load(const std::vector<uint8_t>& in);
 int dissidia_state_values(uint32_t* v, int max);   // netplay.cpp
 int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max = 4);   // tagteam.cpp
+uint32_t dissidia_tt_chase_words();
 int dissidia_tagteam_chase_ranges(uint32_t out[14]);   // tagteam.cpp
 const char* dissidia_state_name(int i);
 bool dissidia_comm_rs_theirs(uint32_t f, uint32_t* hash, std::vector<uint32_t>* vals);
@@ -606,6 +607,12 @@ uint32_t fighter_gmo(uint32_t act) {
     p = r32(p + 8u); if (!is_ptr_word(p) || (p & 3u)) return 0;
     const uint32_t rows = r32(p + 0x1Cu); return is_ptr_word(rows) ? p : 0;
 }
+// The random words of the simulation: the fight's, the projectiles' (beside their list) and the EX Force spheres' (FUN_08AC3C54: a sphere's launch and the
+// start of its homing). A repair left the spheres' word as it was (pointers in its line), so every later sphere flew another way on the repaired copy and
+// was picked up on another frame; and one value in ten looks like a pointer, which the repair does not take over. PSPRECOMP_ROLLBACK_RS_RNGWORD_OLD=1: old.
+constexpr uint32_t ORB_RNG = 0x09B6B824u, SIM_RNG = 0x09AF84D0u;
+bool rs_rngword_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_RNGWORD_OLD") != nullptr; return v; }
+bool random_word(uint32_t a) { return (a == ORB_RNG || a == SIM_RNG || a == EMIT_LIST + 8u) && !rs_rngword_old(); }
 const std::vector<SimRange>& sim_ranges() {
     const uint32_t f = P_frame();
     if (f == g_sim_ranges_frame) return g_sim_ranges;
@@ -651,6 +658,7 @@ const std::vector<SimRange>& sim_ranges() {
     // slots hold per-copy leftovers. The billboard buffer +0xB4..+0xD3 stays out.
     // The projectile emitters' free stack + count and list head / tail + random seed (rs_apply takes them over).
     if (const uint32_t P = r32(EMIT_POOL_PTR); !rs_emit_old() && okp(P)) { add(P + 0x2600u, 0x84u); add(EMIT_LIST, 0xCu); }
+    if (!rs_rngword_old()) add(SIM_RNG, 4u);
     static const bool orbs_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_ORBS_OLD") != nullptr;
     const uint32_t mgr = r32(0x08ABBDF8u);
     const size_t orb_from = g_sim_ranges.size();
@@ -663,6 +671,7 @@ const std::vector<SimRange>& sim_ranges() {
         if (fn > 0 && fn <= 12u) add(fb, fn * 0x48u);   // (12: the tag team's extras too, orblist_init_hook)
         const uint32_t cb = r32(mgr + 0x19Cu), cn = r32(mgr + 0x198u);
         if (cn > 0 && cn <= 16u) add(cb, cn * 0xE0u);
+        if (!rs_rngword_old()) add(ORB_RNG, 4u);
     }
     return g_sim_ranges;
 }
@@ -2258,7 +2267,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
 // without rewinding; the first sends line hashes, the second requests differing lines, patches and re-simulates. The
 // pad exchange goes on, so a bad path only makes the resync give up.
 //
-// Messages (<= ~450 B): 0 REQ, 1 HASH, 2 NEED, 3 DATA, 4 DONE, 5 ABORT (6 VALS: pad link). id = frame (+ NOISE_FLAG
+// Messages (<= ~450 B): 0 REQ, 1 HASH, 2 NEED, 3 DATA, 4 DONE, 5 ABORT (6 VALS, 7 FULL: pad link), 10 PAGES, 11 OWN (8: page digest). id = frame (+ NOISE_FLAG
 // when learning).
 // A guest pointer in a line is a heap layout, which differs between the copies by design (each allocates for its own view): the words that hold one are left out of the hash and never copied
 // (the rest of the line, the floats and counters beside it, are state: the first versions skipped such lines whole and a repair left them different).
@@ -2364,7 +2373,8 @@ uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
     uint32_t h = 2166136261u;
     for (int i = 0; i < 64; i += 4) {
         uint32_t w; std::memcpy(&w, p + i, 4);
-        if (is_ptr_word(w) && !rs_orbword_old() && sphere_word(a0 + i)) { if (!shared_ptr(w)) w = 1u; }   // (a heap pointer: not equal to a number or to nothing)
+        if (random_word(a0 + i)) {}
+        else if (is_ptr_word(w) && !rs_orbword_old() && sphere_word(a0 + i)) { if (!shared_ptr(w)) w = 1u; }   // (a heap pointer: not equal to a number or to nothing)
         else if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i)) && !move_ptr_word(a0 + i)) w = 0;
         for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; }
     }
@@ -2496,6 +2506,7 @@ struct GuestSess {
     uint32_t uw_patched = 0;   // (opt-out: differing lines neither copy wrote, patched anyway)
     uint32_t skip_unwritten = 0; std::map<uint32_t, uint32_t> skip_uw_pages;   // (differing lines neither copy wrote in the fight: per-copy, left as they are)
     uint32_t skip_noise = 0; std::map<uint32_t, uint32_t> skip_pages;   // (diagnostic) differing lines left out as learned by-design differences
+    std::set<uint32_t> own; bool own_set = false; int own_tries = 0; double last_own = 0; uint32_t own_n = 0;   // pages only this copy has written, their hashes still to come
     bool nak = false;          // the host answered NAK / ABORT (it holds no session for this player)
 } g_guest;
 bool g_rs_layout_split = false;   // this battle's fighters are at other addresses on the host (rs_layout_split): no resync can repair it
@@ -2504,6 +2515,16 @@ bool leave_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_LEAVE_OL
 std::vector<uint8_t> rs_msg(uint8_t kind, uint32_t id) { std::vector<uint8_t> o{kind}; p32(o, id); return o; }
 
 void host_end(const char* why) { if (g_host.on) std::fprintf(stderr, "[ROLLBACK] resync (serving frame %u to %zu player(s)): %s (%u hash packets, %u NEED entries in, %u line packets out; %u root passes in %.0f ms)\n", g_host.id & ~NOISE_FLAG, g_host.peers.size(), why, g_host.hashes_out, g_host.needs_in, g_host.data_out, g_host.pumps, now_ms() - g_host.t_start); g_host = HostSess{}; }
+// A page this copy has not written, asked for by a player that has: as it was after frame f (the undo records hold it if it was written since).
+void snap_add(Snap& s, uint32_t f, uint32_t pg) {
+    const size_t at = s.data.size(), j = rec_after(f) == recs.size() ? 0 : rec_after(f);
+    s.slot[pg] = static_cast<int32_t>(at / 4096); s.data.resize(at + 4096);
+    std::memcpy(s.data.data() + at, g_ram + (static_cast<size_t>(pg) << PAGE_SHIFT), 4096);
+    for (size_t r = recs.size(); r-- > j;) {
+        const Undo& u = recs[r].u; size_t b = u.b.size();
+        for (size_t i = u.r.size(); i-- > 0;) { const auto [off, len] = u.r[i]; b -= len; for (uint32_t k = 0; k < len; k += LINE) if ((off + k) >> PAGE_SHIFT == pg) std::memcpy(s.data.data() + at + ((off + k) & 4095u), u.b.data() + b + k, LINE); }
+    }
+}
 // `from` = who sent it (the tag provider's MAC; the pad link has one peer: zeros).
 void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
     const uint32_t id = g32(&m[1]);
@@ -2604,6 +2625,17 @@ void host_message(const std::vector<uint8_t>& m, const uint8_t* from) {
                 pe.out.push_back(std::move(o));
                 st.rs_lines += __builtin_popcountll(mask);
             }
+        } else if (m[0] == 10 && m.size() >= 6) {   // PAGES: pages only that player has written in the fight -> their hashes (OWN)
+            const uint32_t n = std::min<uint32_t>(m[5], static_cast<uint32_t>((m.size() - 6) / 4));
+            for (uint32_t k = 0; k < n; k += PAGES_PER_PACKET) {
+                auto o = rs_msg(11, id); const uint32_t c = std::min<uint32_t>(PAGES_PER_PACKET, n - k); o.push_back(static_cast<uint8_t>(c));
+                for (uint32_t q = 0; q < c; q++) {
+                    const uint32_t pg = g32(&m[6 + 4 * (k + q)]); const bool ok = pg < g_host.snap.slot.size() && eligible(pg);
+                    if (ok && g_host.snap.slot[pg] < 0) snap_add(g_host.snap, id & ~NOISE_FLAG, pg);
+                    p32(o, pg); for (uint32_t l = 0; l < 64; l++) p16(o, !ok || rs_line_out(pg * 64 + l) ? 0u : served_hash(g_host.snap.line(pg * 64 + l), pg * 64 + l));
+                }
+                pe.out.push_back(std::move(o));
+            }
         } else if (m[0] == 6) {   // LEAVE: this player dropped the resync (its own checks ruled it out): the session goes on for the others, or ends
             g_host.peers.erase(who);
             if (g_host.peers.empty()) host_end("the player(s) dropped it");
@@ -2657,7 +2689,7 @@ void guest_end(bool ok, const char* why) {
     const bool learn = g_guest.learn;
     const uint32_t f = g_guest.f;
     if (!learn || !ok) {
-        std::fprintf(stderr, "[ROLLBACK] %s from the state after frame %u: %s in %.0f ms (%zu line groups asked for, %u answers in of %u asked; %u of %u hash packets in; %u root passes)\n", learn ? "by-design differences learned" : "resync", f, why, now_ms() - g_guest.t0, g_guest.need.size(), g_guest.data_in, g_guest.asked, g_guest.hash_in, (unsigned)g_guest.total, g_guest.passes);
+        std::fprintf(stderr, "[ROLLBACK] %s from the state after frame %u: %s in %.0f ms (%zu line groups asked for, %u answers in of %u asked; %u of %u hash packets in; %u root passes; %u pages only this copy wrote)\n", learn ? "by-design differences learned" : "resync", f, why, now_ms() - g_guest.t0, g_guest.need.size(), g_guest.data_in, g_guest.asked, g_guest.hash_in, (unsigned)g_guest.total, g_guest.passes, g_guest.own_n);
         if (g_guest.need.size() > 500) {   // where a large request lies, by MB of guest memory
             std::map<uint32_t, uint32_t> mb; for (auto& [k, v] : g_guest.need) mb[k.first >> 8] += __builtin_popcountll(k.second);
             std::fprintf(stderr, "[ROLLBACK]   lines asked for by MB:"); for (auto& [m, c] : mb) if (c >= 64) std::fprintf(stderr, " %08X(%u)", 0x08000000u + (m << 20), c); std::fprintf(stderr, "\n");
@@ -2791,6 +2823,12 @@ void guest_message(const std::vector<uint8_t>& m) {
                 guest_compare_page(g32(q), h);   // (asks for the differing lines right away: the data starts while the other hashes are still coming)
             }
         }
+    } else if (m[0] == 11 && m.size() >= 6 && m.size() >= 6 + m[5] * 132u) {
+        for (uint32_t k = 0; k < m[5]; k++) {
+            const uint8_t* q = &m[6 + k * 132]; if (!g.own.erase(g32(q))) continue;
+            std::array<uint16_t, 64> h; for (int l = 0; l < 64; l++) h[l] = g16(q + 4 + 2 * l);
+            guest_compare_page(g32(q), h);
+        }
     } else if (m[0] == 3 && m.size() >= 17) {
         const uint32_t pg = g32(&m[5]); const uint64_t mask = g64(&m[9]);
         auto it = g.need.find({pg, mask});
@@ -2817,7 +2855,20 @@ void guest_pump() {
         P_rs_send(nullptr, o.data(), o.size());
         g.last_req = t;
     }
-    if (all_hashes && !g.left && g.ask_q.empty()) {
+    // The host sends the hashes of the pages it has written itself. A page only this copy has written (in its own wrong timeline) was never compared,
+    // so what it holds stayed wrong: a broken wall, a random word. Asked for by number. PSPRECOMP_ROLLBACK_RS_OWNPAGES_OLD=1: old.
+    static const bool own_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_OWNPAGES_OLD") != nullptr;
+    if (all_hashes && !g.own_set) {
+        g.own_set = true;
+        if (!own_old) for (uint32_t pg : g.snap.pages) if (!g.theirs.count(pg)) for (uint32_t l = 0; l < 64; l++) if (fight_written(pg * 64 + l) && !rs_line_out(pg * 64 + l)) { g.own.insert(pg); break; }
+        g.own_n = static_cast<uint32_t>(g.own.size());
+    }
+    if (!g.own.empty() && t - g.last_own > 350) {
+        if (g.own_tries++ >= 9) { std::fprintf(stderr, "[ROLLBACK] resync from frame %u: %zu pages only this copy has written: no answer, left as they are\n", g.f, g.own.size()); g.own.clear(); }
+        for (auto it = g.own.begin(); it != g.own.end();) { auto o = rs_msg(10, g.id); o.push_back(0); for (; it != g.own.end() && o[5] < 99; ++it) { p32(o, *it); o[5]++; } P_rs_send(nullptr, o.data(), o.size()); }
+        g.last_own = t;
+    }
+    if (all_hashes && g.own.empty() && !g.left && g.ask_q.empty()) {
         if (g.learn) {
             for (uint32_t line : g.learned) set_noise(line);
             uint32_t c = 0; for (uint64_t w : noise) c += __builtin_popcountll(w);
@@ -2950,7 +3001,7 @@ void rs_service() {
     while (guard-- > 0 && P_rs_poll(&m, from)) {
         if (m.size() < 5) continue;
         if (m[0] == 8) { pd_message(m); continue; }
-        if (m[0] == 0 || m[0] == 2 || m[0] == 4 || m[0] == 6) { if (host) host_message(m, from); }
+        if (m[0] == 0 || m[0] == 2 || m[0] == 4 || m[0] == 6 || m[0] == 10) { if (host) host_message(m, from); }
         else if (g_guest.on && !host) guest_message(m);
     }
     if (!P_tt()) pd_pump(dissidia_comm_rb_floor());
@@ -3120,7 +3171,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             }
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
-                const bool ptrw = is_ptr_word(theirs_w) || is_ptr_word(mine_w);
+                const bool ptrw = (is_ptr_word(theirs_w) || is_ptr_word(mine_w)) && !random_word(0x08000000u + static_cast<uint32_t>(off + w));
                 const bool sph = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sphere_word(0x08000000u + static_cast<uint32_t>(off + w)) && (shared_ptr(theirs_w) || sph_ptr.count(theirs_w)) && !(shared_ptr(mine_w) && shared_ptr(theirs_w));
                 if (sph) { if (rs_orbword_old()) sph_left++; else sph_taken++; }
                 const bool sptr = (sph && !rs_orbword_old()) || (ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w));
@@ -3149,6 +3200,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     auto theirs = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; auto it = tl.find(ln); if (it == tl.end()) return r32(a); uint32_t v; std::memcpy(&v, it->second + (a & 63u), 4); return v; };
     auto put = [&](uint32_t a, uint32_t v) { if (r32(a) == v) return 0; const size_t o = psp_off(a); std::memcpy(g_ram + o, &v, 4); std::memcpy(shadow + o, &v, 4); h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); return 1; };
+    if (const uint32_t cb = g.learn ? 0u : ::dissidia_tt_chase_words()) for (uint32_t o = 0; o < 12u; o += 4u) put(cb + 0x90u + o, r32(cb + 0x80u + o));   // (dissidia_tt_chase_latch: the chase rates the next step is made from)
     if (sph_taken) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u words of the EX Force spheres taken over that looked like pointers on one copy\n", g.f, sph_taken);
     if (sph_left) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u words of the EX Force spheres left wrong (they look like pointers on one copy)\n", g.f, sph_left);
     {   // the fighters' states and places in their character files (MOVE_PTR)
@@ -3171,6 +3223,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             if (rs_flags_old()) { fl_left++; at = q.lo + o; } else fl += put(q.lo + o, m ^ d);
         }
         if (!g.learn && !P_tt()) { uint32_t pw = 0; for (uint32_t w = LOGICAL_PADS; w < LOGICAL_PADS + 0xA0u; w += 4u) pw += r32(w) != theirs(w); if (pw) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u words of the logical pads still differ\n", g.f, pw); }
+        if (!g.learn && r32(ORB_RNG) != theirs(ORB_RNG)) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: the EX Force spheres' random word still differs (%08X, %08X there)\n", g.f, r32(ORB_RNG), theirs(ORB_RNG));
         if (fl) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u flag words of the fighters taken over (all but the per-viewer bits)\n", g.f, fl);
         if (fl_left) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u flag words of the fighters still differ (last %08X)\n", g.f, fl_left, at);
         // The models' motions: the player's (repaired above) is the host's. A model at another address than the host's got nothing useful from its lines, so
@@ -3742,11 +3795,28 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (row != was && row > base + 16u) { was = row - 8u; std::memcpy(g_ram + psp_off(a + 0x17Cu), &was, 4); std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_MOVE: fighter 0's move row %08X -> %08X on this copy at frame %u\n", row, was, frame); }
         }
     }
-    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_ORB=<frame>: the guest's first 16 EX Force spheres get a direction (+0x3C, +0x40) that looks like a pointer, as from leftover heap data (repaired with RESYNC_AT=<frame + 8>)
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_STAGE=<frame>: up to 8 solid breakable stage objects are switched off on the guest only, as by a hit in its own wrong timeline; 150 frames later they must be solid again
+        static const uint32_t sf = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_STAGE") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_STAGE"))) : 0xFFFFFFFFu;
+        static std::vector<uint32_t> off;   // the collision records' flag words (0x4C per object, +0x24 bit 0 = solid)
+        const uint32_t W = 0x09AEF8D8u, hd = r32(W + 0x58u), rec = r32(W + 0x70u), cnt = is_ptr_word(hd) ? r32(hd + 0x14u) : 0u, st_n = r32(0x08B632D8u), st_a = r32(0x08B632DCu);
+        if (frame == sf && !P_rs_host() && is_ptr_word(rec) && is_ptr_word(st_a)) {
+            off.clear();
+            for (uint32_t i = 0; i < std::min(cnt, st_n) && off.size() < 8; i++) if (const uint32_t fl = rec + i * 0x4Cu + 0x24u; r32(st_a + 4u * i) == 1u && (r32(fl) & 1u)) {
+                recomp_context c = *ctx; c.r[4] = static_cast<int32_t>(W); c.r[5] = static_cast<int32_t>(i); c.r[6] = 0; c.r[7] = 1; RECOMP_LOOKUP(0x088981B4u)(rdram, &c); off.push_back(fl); }
+            std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_STAGE: %zu of %u stage objects switched off on this copy at frame %u\n", off.size(), cnt, frame);
+        }
+        if (sf != 0xFFFFFFFFu && frame == sf + 150u && !off.empty()) {
+            uint32_t bad = 0; for (uint32_t fl : off) bad += !(r32(fl) & 1u);
+            std::fprintf(stderr, "[ROLLBACK] %stest: CORRUPT_STAGE: %u of %zu switched-off stage objects still off at frame %u\n", bad ? "RSINV " : "", bad, off.size(), frame);
+        }
+    }
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_ORB=<frame>: the guest's first 16 EX Force spheres get a direction (+0x3C, +0x40) that looks like a pointer, as from leftover heap data, and the spheres a random word that looks like one (repaired with RESYNC_AT=<frame + 8>)
         static const uint32_t of = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_ORB") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_ORB"))) : 0xFFFFFFFFu;
         if (frame == of && !P_rs_host()) if (sim_ranges(); g_sph.hi >= g_sph.lo + 16u * 0x74u && g_sph.lo) {
             const uint32_t junk[2] = {0x1B5D21EFu, 0x0F210FF1u};
             for (uint32_t i = 0; i < 16u; i++) std::memcpy(g_ram + psp_off(g_sph.lo + i * 0x74u + 0x3Cu), junk, 8);
+            const uint32_t rng = 0x146E0034u; std::memcpy(g_ram + psp_off(ORB_RNG), &rng, 4);
+            for (uint32_t a : {ORB_RNG, g_sph.lo}) if (const uint32_t pg = psp_off(a) >> PAGE_SHIFT; !is_hot[pg]) mark_hot(pg, false);
             std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_ORB: 16 EX Force spheres with leftover data on this copy at frame %u\n", frame);
         }
     }

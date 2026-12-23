@@ -48,7 +48,6 @@
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
-bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
@@ -1395,11 +1394,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // which is exactly what a rollback's re-simulation runs, and forced rollbacks at 120 fps leave the checked
         // state identical (VERIFY 0 of all frames): the drawn-only passes do not change it.
         static const bool mixed30 = [] { const char* v = ENV_HOT("PSPRECOMP_NET_MIXED30"); return !(v && v[0] == '0'); }();
-        // Tag team lock-step: players keep their own rates too. With tag rollback configured, tag battles keep the
-        // slowest rate (mixed rates split the copies there); PSPRECOMP_NET_MIXED30_TAG=1 forces own rates, =0 the
-        // slowest rate.
-        static const char* mt_env = ENV_HOT("PSPRECOMP_NET_MIXED30_TAG");
-        const bool mixed30_tag = mt_env ? mt_env[0] != '0' : !dissidia_ttnet_rollback_cfg();
+        // Tag battles too, with and without rollback. PSPRECOMP_NET_MIXED30_TAG=0: the slowest rate for all there.
+        static const bool mixed30_tag = [] { const char* v = ENV_HOT("PSPRECOMP_NET_MIXED30_TAG"); return !(v && v[0] == '0'); }();
         const bool mixed_ok = mixed30 && (mixed30_tag || !dissidia_ttnet_running());
         const bool own_rate = (cap > 30 || (mixed_ok && cap >= 30)) && g_logic30 && !same_fps && g_target.load(std::memory_order_relaxed) > 30;
         note_negotiated_rate(cap, own_rate);

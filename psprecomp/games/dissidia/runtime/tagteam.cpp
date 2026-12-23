@@ -14073,7 +14073,14 @@ uint32_t dissidia_tagteam_chase_sig() {
         for (uint32_t o : {0u, 4u, 0x14u, 0x18u}) mix(rd(c + o));
         mix(rd(c + 8u) & 0xFFu);
         for (uint32_t o : {28u, 32u}) { const uint32_t a = rd(c + o); int i = 0; while (i < nf && f[i] != a) i++; mix(0x100u + static_cast<uint32_t>(i)); } }
-    for (uint32_t o = CHASE_RATE; o < CHASE_BLK; o += 4u) mix(rd(g_chase_b + o));
+    // The rates without their latched copies: those are taken over with the global step, which a 30 fps copy computes before this check and a faster one after it (its drawn-only
+    // passes put it off), so the copies of a mixed-rate match differed in them for a frame at every change. PSPRECOMP_TAGTEAM_CHASELATCH_OLD=1: compared.
+    static const bool latch_old = ENV_HOT("PSPRECOMP_TAGTEAM_CHASELATCH_OLD") != nullptr;
+    for (uint32_t o = CHASE_RATE; o < (latch_old ? CHASE_BLK : CHASE_LATCH); o += 4u) mix(rd(g_chase_b + o));
+    static const bool lg = ENV_HOT("PSPRECOMP_TAGTEAM_CHASESIGLOG") != nullptr;   // diagnostic: what the field was made from ([CHASESIG], every frame of a chase)
+    if (lg && chase_any()) { std::string t; char b[160]; for (int k = 0; k < CHASE_N; k++) if (chase_on(k)) { const uint32_t c = chase_ctl(k); std::snprintf(b, sizeof b, " k%d %X %X %X %08X %08X pair %08X %08X", k, rd(c), rd(c + 4u), rd(c + 8u) & 0xFFu, rd(c + 0x14u), rd(c + 0x18u), rd(c + 28u), rd(c + 32u)); t += b; }
+        t += " |"; for (int i = 0; i < nf; i++) { std::snprintf(b, sizeof b, " %08X", f[i]); t += b; } t += " |"; for (uint32_t o = CHASE_RATE; o < CHASE_BLK; o += 4u) { std::snprintf(b, sizeof b, " %08X", rd(g_chase_b + o)); t += b; }
+        std::fprintf(stderr, "[CHASESIG] %08X%s\n", h, t.c_str()); }
     return h;
 }
 // rollback.cpp sim_ranges: the words of every controller a repair takes over (lo, hi pairs; not the prompt handles +0xC / +0x10), and the rates. 0 outside a tag battle.
@@ -14081,7 +14088,7 @@ int dissidia_tagteam_chase_ranges(uint32_t out[14]) {
     if (!chase2_live() || !g_chase_ctl_now) return 0;
     int n = 0;
     for (int k = 0; k < CHASE_N; k++) { const uint32_t c = chase_ctl(k); out[n++] = c; out[n++] = c + 0xCu; out[n++] = c + 0x14u; out[n++] = c + 0x24u; }
-    out[n++] = g_chase_b + CHASE_RATE; out[n++] = g_chase_b + CHASE_BLK;
+    out[n++] = g_chase_b + CHASE_RATE; out[n++] = g_chase_b + CHASE_LATCH;   // (the latched copies follow from these, rs_apply)
     return n / 2;
 }
 uint32_t dissidia_tt_chase_words() { return chase2_live() && g_chase_ctl_now ? g_chase_b : 0u; }
