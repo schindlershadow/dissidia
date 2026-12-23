@@ -620,6 +620,9 @@ void main() {
         vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 tx = normalize(cross(up, n)), ty = cross(n, tx);
         float occ = 0.0;
+        // A fighter's layered hair cards darken each other to black at the outline (NT Lightning): a fighter gets no
+        // occlusion from fighters, as with the contact shadow. Sharp: like the stage.
+        bool self_ao = u_fmask != 0 && u_char_mode != 2 && fighter_at(v_uv);
         for (int i = 0; i < u_n_ao; ++i) {
             float t = (float(i) + 0.5) / float(u_n_ao);
             float a = noise * 6.2831853 + float(i) * 2.39996323;
@@ -632,7 +635,7 @@ void main() {
             vec2 uv2 = cl.xy / cl.w * 0.5 + 0.5;
             if (uv2.x < 0.0 || uv2.x > 1.0 || uv2.y < 0.0 || uv2.y > 1.0) continue;
             float wd2 = wd_at(uv2);
-            if (is_far(wd2)) continue;
+            if (is_far(wd2) || (self_ao && fighter_at(uv2))) continue;
             float dq = length(vpos(uv2, wd2)), ds = length(S);
             if (ds - dq > 0.02 * rad) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
         }
@@ -1737,7 +1740,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     // 0a: the reflectivity mask into the alpha of the half-resolution colour copy (k_fs_mask)
     // (it also marks where fighters are, material byte 1, when their shadows on themselves are left out: psp_ge_draw.cpp fighter_capture)
     const bool refl_mask = sr && sc.refl_table;
-    const bool fmask_want = cs > 0 && sc.fighters;
+    const bool fmask_want = (cs > 0 || ao > 0) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
     const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
     const bool fmask = fmask_want && have_mask;
