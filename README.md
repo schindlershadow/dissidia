@@ -39,7 +39,7 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 ## Features
 
 **Graphics and performance**
-- High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
+- High frame rates: any multiple of 30 up to 240, or Unlocked (the default, with VRR on screens that support it, else VSync), with game logic, menus and EX Burst timing kept correct ([frame rate](psprecomp/games/dissidia/docs/frame-rate.md))
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))

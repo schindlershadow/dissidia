@@ -358,7 +358,7 @@ float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
-bool g_dynres = false;                 // Dynamic Resolution
+bool g_dynres = true;                  // Dynamic Resolution
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -2008,8 +2008,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Vertical Sync";
             m.value = v == 2 ? "VRR" : v ? "On" : "Off";
             m.can_dec = v > 0; m.can_inc = v < 2;
-            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen; the battle stays just under the "
-                     "screen's rate for the lowest delay without tearing. "
+            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen, needs Display on Fullscreen; the battle "
+                     "stays just under the screen's rate for the lowest delay without tearing. "
                      "Off: the lowest delay, but the picture can tear.";
             break;
         }
@@ -3720,7 +3720,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     }
     write_file("*", "defaults");
     if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
-    psp_vsync_set(1);
+    psp_vsync_set_auto();
     psp_ach::set_enabled(true);
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
@@ -4814,7 +4814,11 @@ void psp_settings_load_early() {
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
-    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
+    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "auto");   // default: VRR or On by the display (a saved vsync value below wins)
+    if (!std::getenv("PSPRECOMP_FULLSCREEN") && !std::getenv("PSPRECOMP_BORDERLESS") && !std::getenv("PSPRECOMP_WINDOW") && !std::getenv("PSPRECOMP_SCALE"))
+        psp_plat::setenv_("PSPRECOMP_FULLSCREEN", "1");   // default: full screen (a saved display value below wins)
+    if (auto dr = g_saved.find("dynamic_res"); dr != g_saved.end()) psp_plat::setenv_("PSPRECOMP_DYNAMIC_RES", dr->second == "0" ? "0" : "1");
+    { const char* dr = std::getenv("PSPRECOMP_DYNAMIC_RES"); g_dynres = !(dr && !std::strcmp(dr, "0")); }   // default: on
     {   // Rollback netcode: 1-on-1 by default (PSPRECOMP_ROLLBACK=1; the tag / FFA switches 0), All modes = all three 1, Off = all three 0; the environment wins
         const char* env_rb = std::getenv("PSPRECOMP_ROLLBACK");   // (PSPRECOMP_ROLLBACK=0 in the environment = off everywhere: the tag / FFA switches follow it)
         const int mode = (env_rb && env_rb[0] == '0') ? 0 : rollback_setting();
@@ -4943,8 +4947,6 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
     if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
-    if ((it = g_saved.find("dynamic_res")) != g_saved.end()) put("PSPRECOMP_DYNAMIC_RES", it->second == "1" ? "1" : "0");
-    { const char* e = std::getenv("PSPRECOMP_DYNAMIC_RES"); g_dynres = e && !std::strcmp(e, "1"); }
     if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1" || it->second == "2")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("ge_ring")) != g_saved.end() && (it->second == "map" || it->second == "sub"))

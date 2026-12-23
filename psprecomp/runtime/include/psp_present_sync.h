@@ -6,7 +6,8 @@
 // shown at once (Vulkan FIFO_RELAXED) and a battle above the display's rate stays just under the display's rate: at that rate VRR stops
 // working and frames queue up.
 //
-// PSPRECOMP_VSYNC=0|1|2 (2 = VRR, unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu.
+// PSPRECOMP_VSYNC=0|1|2|auto (2 = VRR, unset = off on desktops; Android sets 1), saved as `vsync` by the settings menu, which
+// starts with auto: VRR while the window is full screen on a display whose EDID says it can (psp_edid.h), else On.
 // PSPRECOMP_PRESENT_STATS=1 logs present-to-present timing every 5 s ([PRESENT_STATS]).
 #pragma once
 #include <SDL.h>
@@ -15,6 +16,8 @@
 int psp_vsync_wanted();
 /// Change it while running (settings menu): applied by the presenting thread at the next swap.
 void psp_vsync_set(int mode);
+/// Back to the default: VRR in full screen on a capable display, else On.
+void psp_vsync_set_auto();
 
 /// The VRR frame rate cap for a display of `hz`: a little under it (0.28 ms per frame). 0 = no cap (unknown rate).
 inline int psp_vrr_cap_for(int hz) { return hz <= 0 ? 0 : int(hz - hz * hz / 3600.0); }

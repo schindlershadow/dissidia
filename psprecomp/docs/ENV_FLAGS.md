@@ -124,13 +124,13 @@ backend is not built in or no device is usable the runtime stops at start-up (se
 swap interval -1 where the driver offers adaptive sync, else 1), so the picture never tears, and on a variable refresh rate display
 (FreeSync, G-Sync, HDMI VRR) the refresh follows the game's frame rate. With `0` frames are shown at once (Vulkan IMMEDIATE / MAILBOX, GL
 swap interval 0). `2` = VRR: like `1`, but a late frame is shown at once (Vulkan FIFO_RELAXED where the driver has it) and an Unlocked
-battle is capped just under the display's refresh rate (59 at 60 Hz, 116 at 120, 138 at 144, 224 at 240). Also Settings > Display > Vertical Sync (saved as `vsync=0|1|2`, changes at the next frame, wins over this variable).
+battle is capped just under the display's refresh rate (59 at 60 Hz, 116 at 120, 138 at 144, 224 at 240). Also Settings > Display > Vertical Sync (saved as `vsync=0|1|2`; unset there = `auto`: VRR in fullscreen on a display whose EDID reports it, else `1`; changes at the next frame, wins over this variable).
 `runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 
 ### `PSPRECOMP_DYNAMIC_RES`
-`1` = on, else off (default). Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
+On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
 chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
 Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
 changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.

@@ -108,6 +108,7 @@ class Game:
         if not os.environ.get('BT_ALLOW_SAVE'):   # tests never write save data (utility writes / deletes, save manager, cloud are blocked in the runtime)
             env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
+        env.setdefault('PSPRECOMP_DYNAMIC_RES', '0')   # pictures and GPU times at the asked render scale
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
         if gpu_headless():
             env.update(gpu_env())
