@@ -900,7 +900,8 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   `*(*(*(actor+0x394)+0x84)+8)`: its current motion (+0x2A, s16) and blend time (+0x2C) are set only when a motion starts (`FUN_0886AB1C`). The motion rows were patched, but the header's line is
   also written by draw-only tasks, counts as presentation and was never sent: host motion 5 (idle), guest still 63 (dash). The two words are checked structure now (`fighter_gmo` in `sim_ranges`);
   when the host's model lies at another address, the motion is set from the repaired motion player (actor +0x164, time +0x1A8), without the rest of a blend. Seed 7: 3 of 3 PASS with one repair;
-  opt-out `PSPRECOMP_ROLLBACK_RS_MOTION_OLD=1` (logs `RSINV`) 3 of 3 FAIL. MANY_HERE
+  opt-out `PSPRECOMP_ROLLBACK_RS_MOTION_OLD=1` (logs `RSINV`) 3 of 3 FAIL. Then 24 of 24 other seeds held after one repair
+  (before: about 1 in 10 split again). One of them failed `rb_resim_stepped` only: the check judged a held fight by the hash, which holds the flag words now; it goes by the battle clock in 1v1 too.
   Diagnostics: `PSPRECOMP_ROLLBACK_RS_PATH=<first>-<last>` with `RS_DUMP` (both copies' memory in the replayed frames), `PSPRECOMP_ROLLBACK_RS_WATCH=<hex offset>` (who writes that word of the
   second fighter from the repair on).
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
@@ -909,7 +910,8 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   (`PSPRECOMP_TTLOCK_SIMRNG_OLD=1`), and the assist comes from the match seed itself (`PSPRECOMP_TAGTEAM_CPUASSIST_RAND_OLD=1`). Check `mp_rb_cpu_assist`.
   Repair: 14 attempts gave up after 10 s with 14,000 to 23,000 line groups asked for. By-design differences were learned only at the start of the fight; a fighter that tags in loads its model
   later, at an address that may differ per copy. They are learned again 150 frames after each load now, with 30 s for a slow link; a pass is dropped when a check differs, and tried again up to 3
-  times. Opt-out `PSPRECOMP_ROLLBACK_RELEARN_OLD=1`. RELEARN_HERE
+  times. Opt-out `PSPRECOMP_ROLLBACK_RELEARN_OLD=1`. Measured on two copies: 3,700 differing lines before a tag-in,
+  46,900 after it in one run of six. Check `mp_rb_relearn`.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.
