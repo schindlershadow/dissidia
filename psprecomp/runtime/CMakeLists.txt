@@ -271,6 +271,7 @@ set(RUNTIME_SOURCES
     src/psp_event_loop.cpp
     src/psp_rumble.cpp
     src/psp_debug_cam.cpp
+    src/psp_vr.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
@@ -834,6 +835,11 @@ target_compile_options(test_ge_viewport PRIVATE
 )
 
 add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
+
+# Eye matrices of the stereo prototype (issue #132). Pure math.
+add_executable(test_vr tests/test_vr.cpp src/psp_vr.cpp)
+target_include_directories(test_vr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME vr_tests COMMAND test_vr)
 
 # GE list FIFO unit test: stall / resume bookkeeping in psp_render_queue.cpp,
 # with the GE interpreter, presenter and scheduler stubbed -- no SDL2/GL.

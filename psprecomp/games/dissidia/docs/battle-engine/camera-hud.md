@@ -74,6 +74,18 @@ Free: +0x00/+0x04 P min/max, +0x08 P speed, +0x0C height gain, +0x14..0x1C yaw s
 * **Distance/height/FOV [C]:** free P 3..6 m (rows 4/7, 5/8, 6/6), lock D 2..5 m (row 4: 6..10); base height 0.7 m; fov 50 deg default (runtime narrows to 21..26 for banter shots). Frame aspect constant `0x3FE1E1E2` = 1.7647 (480/272) in reticle projection.
 * **Runtime touch points:** `camera.cpp` wraps `FUN_08B3CA24` (once per frame; mgr pointer capture) and EBOOT `FUN_0885EAA8` (rotate eye about target by stick offset), reads `FUN_08B3B280(actor+0x5AC)` for "locked", writes fov at camera object +0xC0 (`apply_fov`); frame-rate code knows the camera update runs on gameplay frames only; input path reads logical mask bits `0x02000000..0x10000000` in `FUN_08B3F7F4` (free) / `FUN_08B40290` (lock). Tag team: `LOCK_SET`, `LOCK_MODE`, `LOCK_OTHER`, `TARGET_REFRESH`.
 
+### 2.1 What the camera hides (culling) [C, read from the recompiled code for issue #132]
+
+Three separate tests decide what is drawn; none of them is the camera manager itself.
+
+* **Stage objects:** task `MAP::CullingTask` = `FUN_088935CC` (registered at `0x08893C3C`, name string `0x089CA7F0`). Map object `*(0x089D6AC8)`: `+0x74` stage model, `+0x6B8` array of 80-byte box records, `+0x6BC` their count.
+  It builds the planes from the render camera (`*(0x089D5EC0)+0x7E0` / `+0x720`, `FUN_0889E7A0`), then `FUN_08894B64(planes, boxes, 1, count)` tests every oriented box (centre `+0x00`, three half axes `+0x10/+0x20/+0x30`) against five planes. Record `+0x40` = 0: never seen, else tested; `+0x44` = result (1 = seen), `+0x4C` = the model's node index.
+  The result goes into the node's hide bit: node table `model+0x108`, 12 bytes per node, flag word `+8`, bit `0x20000` = switched off by something else (left alone), `FUN_0886BB44(model, node, hide, children, latch)` writes the rest. Drawing only.
+* **Effects:** `FUN_088A6DA0(handle, view)`, a sphere per playing effect. Out of view hides it and, for some kinds, **pauses** it, so this one changes how long an effect lives (rollback-qa.md, `fxcull`; online battles always report "in view").
+* **Fighters:** `FUN_08B0FD08` puts "outside the camera" of the two slot fighters in bit 0x80 of actor `+0x5B3`. At least one event op reads it (the particle spawner, ../archive/event-ops/I.md: it does nothing while the bit is set), so it is not only drawing.
+
+The sphere test both of the last two use is `FUN_08882CBC(planes, centre, mask, f12 = radius)`: six 16-byte planes, `mask` bit i = test plane i, 1 = in view. Its third caller is the lock-on ring (`FUN_08B41BDC`).
+
 ## 3. HUD
 
 ### 3.1 Manager object (`bs+0x7A4`, 0x1D28 B) [C]

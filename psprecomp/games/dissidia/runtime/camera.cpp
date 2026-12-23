@@ -40,6 +40,7 @@
 #include "hle/psp_hle.h"
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
+#include "psp_vr.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -873,6 +874,16 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     g_orig_seteye(rdram, ctx);
 }
 
+// Stereo prototype (psp_vr.h, docs/VR.md): the stage's cull test FUN_08894B64(planes, boxes, 1, count) sets +68 of every
+// 80-byte box record to "seen by the game's camera". PSPRECOMP_VR_NOCULL=1: all of them, for a viewer who looks elsewhere.
+// Drawing only: MAP::CullingTask turns the flag into the stage nodes' show / hide bit.
+FuncPtr g_orig_stagecull = nullptr;
+void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t boxes = static_cast<uint32_t>(ctx->r[5]); const int n = ctx->r[7];
+    g_orig_stagecull(rdram, ctx);
+    for (int i = 0; i < n; i++) MEM_W_WRITE(rdram, boxes + 80 * i + 68, 1);
+}
+
 }  // namespace
 
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
@@ -917,6 +928,8 @@ void dissidia_camera_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
+    if (psp_vr::mode() != psp_vr::Mode::Off && std::getenv("PSPRECOMP_VR_NOCULL") && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
+        psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if (!g_free) { std::fprintf(stderr, "[CAM] analogue camera disabled (PSPRECOMP_CAM_FREE=0): the right stick does not turn the view\n"); return; }
     std::fprintf(stderr, "[CAM] analogue camera installed (sens %.2f%s, pitch %.0f..%.0f deg, recenter %.1fs)\n",

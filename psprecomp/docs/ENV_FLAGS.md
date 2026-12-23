@@ -303,6 +303,22 @@ compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
 `games/dissidia/docs/watch-mode.md`, the `PSPRECOMP_REPLAY_*` flags in `games/dissidia/docs/battle-replay.md`, and
 `PSPRECOMP_SPECTATE_*` in `games/dissidia/docs/spectator.md`.
 
+### Stereo prototype (issue #132, [VR.md](VR.md))
+
+All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect without `PSPRECOMP_VR_SBS`.
+
+| Flag | Value | Effect |
+|------|-------|--------|
+| `PSPRECOMP_VR_SBS` | `1` / `2` | Both eyes side by side: `1` the game's camera, `2` the arena in front of the viewer. Unset: off. |
+| `PSPRECOMP_VR_IPD` | metres, default 0.064 | Eye distance. |
+| `PSPRECOMP_VR_SCREEN_DIST` | metres, default 6 | Distance at which both eyes see the same place on a monitor; `0` = parallel, as a headset wants. |
+| `PSPRECOMP_VR_PANEL_DIST` | metres, default 4 | Distance of the HUD / menu panel. |
+| `PSPRECOMP_VR_WORLD_SCALE` | default 1 | Arena view: size of the arena. |
+| `PSPRECOMP_VR_HEAD` | `yaw,pitch,x,y,z` | A fixed head pose (degrees, metres). |
+| `PSPRECOMP_VR_HEAD_SWAY` | degrees | The head turns left and right by this much, by wall clock. |
+| `PSPRECOMP_VR_NOCULL` | presence | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
+| `PSPRECOMP_VR_LOG` | presence | Every 120th picture: how each batch was placed (`psp_ge_draw.cpp`). |
+
 ## Where each flag is referenced
 
 Consolidated `PSPRECOMP_*` flags discovered in-tree so contributors do not have to grep the codebase.

@@ -10,6 +10,7 @@
 #include "hle/psp_hle_adhoc.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
+#include "psp_vr.h"
 #include "psp_rt.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
@@ -86,6 +87,8 @@ struct GeTarget {
 static float g_rs = 1;   // 1, 1.5, 2, 3 ...
 // Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
 static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
+// Physical width of a render target `v` PSP pixels wide: both eyes side by side in the stereo prototype (psp_vr.h).
+static inline int tgt_px(int v, float s) { return rs_px(v, s) * psp_vr::eyes(); }
 static GeTarget g_targets[GE_MAX_TARGETS];
 // Only the buffers that reach the screen are rendered at the render scale; other targets (the glow / bloom blur chain)
 // stay at PSP resolution, or the game's fixed blur steps leave a ghosted copy at high scales.
@@ -299,7 +302,7 @@ static GLuint feedback_snapshot(int* w, int* h) {
     if (!g_fb_snapshot_on.load()) return 0;
     flush_batch();
     const float rs = cur_rs();
-    const int W = rs_px(cur_w480(), rs), H = rs_px(cur_h272(), rs);
+    const int W = tgt_px(cur_w480(), rs), H = rs_px(cur_h272(), rs);
     ScratchEntry* se = nullptr;
     for (auto& e : g_scratch) if (e.tex && e.w == W && e.h == H) { se = &e; break; }
     if (!se) {
@@ -944,7 +947,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
 
     glGenTextures(1, &t.color_tex);
     glBindTexture(GL_TEXTURE_2D, t.color_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs, h272 * rs, 0,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs * psp_vr::eyes(), h272 * rs, 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -956,7 +959,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     // Depth + 8-bit stencil: the GE stencil buffer is the framebuffer's alpha
     // channel (STENCILTEST / STENCILOP), emulated with a real GL stencil
     // buffer next to the colour alpha (see apply_gl_pipeline_impl).
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w480 * rs, h272 * rs);
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w480 * rs * psp_vr::eyes(), h272 * rs);
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                               GL_RENDERBUFFER, t.depth_rb);
     if (g_ab) {
@@ -1018,7 +1021,7 @@ static void mark_main_key(uint32_t key) {
         const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         if (sc) glDisable(GL_SCISSOR_TEST);
         // the PSP's 480x272 band (the top rows of a tall buffer) of the old buffer into the band of the new one
-        glBlitFramebuffer(0, rs_px(band_b(t.h272), t.rs), rs_px(t.w480, t.rs), rs_px(band_b(t.h272) + 272, t.rs), 0, rs_px(band_b(n.h272), n.rs), rs_px(n.w480, n.rs), rs_px(band_b(n.h272) + 272, n.rs),
+        glBlitFramebuffer(0, rs_px(band_b(t.h272), t.rs), tgt_px(t.w480, t.rs), rs_px(band_b(t.h272) + 272, t.rs), 0, rs_px(band_b(n.h272), n.rs), tgt_px(n.w480, n.rs), rs_px(band_b(n.h272) + 272, n.rs),
                           GL_COLOR_BUFFER_BIT, GL_LINEAR);
         if (sc) glEnable(GL_SCISSOR_TEST);
         glDeleteFramebuffers(1, &t.fbo);
@@ -1659,8 +1662,77 @@ struct Batch {
     float refl = 0.f;        // > 0: a reflective surface (material byte / 255): its triangles go to the reflectivity mask (g_rml_tris)
     GLuint persist_vao = 0;  // != 0: one draw from a resident vertex buffer (gpu_vcache): no staging, no upload
     size_t persist_n = 0;
+    psp_vr::Kind vr_kind = psp_vr::Kind::Screen;   // stereo prototype: how the batch is placed for each eye
+    float vr_proj[16] = {};
+    bool vr_3d = false, vr_fbtex = false;
 };
 static Batch g_batch;
+
+// ---- Stereo prototype (psp_vr.h, issue #132) ----
+static bool rect_covers_screen(const std::vector<PackedVertex>& v) {
+    float x0 = 9.f, y0 = 9.f, x1 = -9.f, y1 = -9.f;
+    for (const auto& p : v) { x0 = std::min(x0, p.pos[0]); x1 = std::max(x1, p.pos[0]); y0 = std::min(y0, p.pos[1]); y1 = std::max(y1, p.pos[1]); }
+    return x0 <= -0.99f && x1 >= 0.99f && y0 <= -0.99f && y1 >= 0.99f;
+}
+// How this draw is placed: 2D that covers the picture without a picture of its own (fades, the glow add-back) and all of
+// the blur chain stay as they are in each eye; the 3D of a fight is the world; the rest (HUD, menus, videos, model
+// previews) goes on the flat panel. packed: the CPU-transformed vertices (null for a GPU-transformed draw).
+static psp_vr::Kind vr_kind(const GeState& st, GLuint fbo_tex, const std::vector<PackedVertex>* packed) {
+    using psp_vr::Kind;
+    if (g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return Kind::Screen;
+    const bool full = packed && rect_covers_screen(*packed);
+    const uint32_t note = g_scene_note.load(std::memory_order_relaxed);
+    const bool fight = note && static_cast<int32_t>(g_present_count - note) < 10;   // (the note is one present ahead)
+    if (ge_vtype_through(st.vertex_type)) return fbo_tex || (full && (fight || !st.texture_enable)) ? Kind::Screen : Kind::Panel;
+    if (!fight) return Kind::Panel;
+    const GeViewportDepth vp = compute_state_viewport_depth(st);
+    const bool persp = st.proj_matrix[11] != 0.0f;
+    return persp && vp.x <= 0 && vp.x + vp.w >= 480 && vp.y <= 0 && vp.y + vp.h >= 272 ? Kind::Scene : Kind::Panel;
+}
+// Arena view: this frame's camera (the first opaque full-screen 3D draw) and where the fighters are.
+static uint32_t g_vr_cam_frame = ~0u;
+static void vr_note_draw(const GeState& st) {
+    if (psp_vr::mode() != psp_vr::Mode::Arena || !st.depth_test_enable || st.depth_write_disable) return;
+    if (ge_vtype_weight(st.vertex_type) != 0) {
+        const float* w = st.world_matrix; const float* b = st.bone_matrix;
+        float p[3];
+        for (int j = 0; j < 3; j++) p[j] = b[9] * w[j] + b[10] * w[3 + j] + b[11] * w[6 + j] + w[9 + j];
+        psp_vr::note_fighter(p);
+    } else if (g_vr_cam_frame != g_present_count) {
+        g_vr_cam_frame = g_present_count;
+        psp_vr::set_camera(st.view_matrix);
+    }
+}
+static void vr_begin_batch(const GeState& st, psp_vr::Kind kind, GLuint fbo_tex) {
+    g_batch.vr_kind = kind;
+    g_batch.vr_3d = !ge_vtype_through(st.vertex_type);
+    g_batch.vr_fbtex = fbo_tex != 0 && st.texture_enable;
+    std::memcpy(g_batch.vr_proj, st.proj_matrix, sizeof g_batch.vr_proj);
+    if (const float wx = draw_wide_x(st); wx != 1.0f) for (int c = 0; c < 4; c++) g_batch.vr_proj[c * 4] *= wx;
+}
+// The batch's viewport is for one whole picture; each eye has its own half of the target.
+template <class F> static void vr_issue(F&& issue) {
+    const int W = rs_px(cur_w480(), cur_rs()), H = rs_px(cur_h272(), cur_rs());
+    int v[4]; std::memcpy(v, glc::vp, sizeof v);
+    float map[4] = {1.f, 0.f, 1.f, 0.f};
+    if (g_batch.vr_kind == psp_vr::Kind::Panel && g_batch.vr_3d) {   // a partial viewport becomes a part of the panel
+        map[0] = float(v[2]) / W; map[1] = float(2 * v[0] + v[2]) / W - 1.f;
+        map[2] = float(v[3]) / H; map[3] = float(2 * v[1] + v[3]) / H - 1.f;
+        v[0] = v[1] = 0; v[2] = W; v[3] = H;
+    }
+    for (int eye = 0; eye < 2; eye++) {
+        float m[16];
+        psp_vr::eye_matrix(g_batch.vr_kind, eye, g_batch.vr_proj, map, m);
+        static const bool dbg = std::getenv("PSPRECOMP_VR_LOG") != nullptr;   // one present in 120: every batch's kind and first matrix
+        if (dbg && eye == 1 && g_present_count % 120 == 0)
+            std::fprintf(stderr, "[VRB] p%u kind=%d 3d=%d fbtex=%d vp=%d,%d,%d,%d proj=%.3f,%.3f,%.4f,%.3f,%.3f m=%.3f,%.3f,%.4f,%.4f/%.4f,%.4f,%.4f,%.4f/w%.3f,%.3f,%.3f,%.3f\n", g_present_count, int(g_batch.vr_kind), g_batch.vr_3d, g_batch.vr_fbtex,
+                         v[0], v[1], v[2], v[3], g_batch.vr_proj[0], g_batch.vr_proj[5], g_batch.vr_proj[10], g_batch.vr_proj[11], g_batch.vr_proj[14], m[0], m[5], m[10], m[15], m[4], m[8], m[12], m[13], m[3], m[7], m[11], m[15]);
+        ge_shader_set_eye(m, g_batch.vr_kind == psp_vr::Kind::Scene, g_batch.vr_fbtex ? 0.5f : 1.f, g_batch.vr_fbtex ? 0.5f * eye : 0.f);
+        glViewport(v[0] + eye * W, v[1], v[2], v[3]);
+        issue();
+    }
+    glc::vp[0] = glc::vp[1] = glc::vp[2] = glc::vp[3] = -1;   // changed behind the cache
+}
 static GLuint g_copy_buf_bound = 0;
 
 // ---- PSPRECOMP_GE_VERIFY: GPU vertex stage vs the CPU reference path ----
@@ -2020,14 +2092,16 @@ static void flush_batch() {
                     if (single) glDrawArrays(m, first, static_cast<GLsizei>(n));
                     else glMultiDrawArrays(m, g_batch.firsts.data(), g_batch.counts.data(), static_cast<GLsizei>(nseg));
                 };
-                const bool glow = glow_note(g_current_target, through, shine);
-                issue();
+                const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+                const bool glow = !vr && glow_note(g_current_target, through, shine);
+                if (vr) vr_issue(issue);
+                else issue();
 #if defined(PSPRECOMP_HAVE_VKGL)
                 if (glow) vkgl::mirror_off();
 #else
                 (void)glow;
 #endif
-                if (fxl_draw && g_current_target >= 0 && glc::bsrc && glc::bdst) {
+                if (fxl_draw && !vr && g_current_target >= 0 && glc::bsrc && glc::bdst) {
                     // The same draw again into the effects layer: the game's blend for colour; alpha = coverage (additive: unchanged).
                     const GLenum s = glc::bsrc, d = glc::bdst;
                     const bool add = d == GL_ONE;
@@ -2264,7 +2338,7 @@ void ge_draw_set_fx_shaders(bool on) {
 // the bound texture's pack id is in the manifest, then apply its blend/depth.
 static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
     if (g_fx_on < 0) g_fx_on = psp_fx_want_ids() ? 1 : 0;
-    if (!g_fx_live.load(std::memory_order_relaxed)) return;
+    if (!g_fx_live.load(std::memory_order_relaxed) || psp_vr::mode() != psp_vr::Mode::Off) return;   // (their own programs have no eye matrix)
     if (!g_fx_on || !state.texture_enable || fbo_tex) return;
     const uint64_t id = ge_texture_bound_pack_id();
     if (!id) return;
@@ -2524,8 +2598,12 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
+        const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+        const psp_vr::Kind vkind = vr ? vr_kind(state, fbo_tex, nullptr) : psp_vr::Kind::Screen;
+        if (vr) { if (vkind == psp_vr::Kind::Scene) vr_note_draw(state); if (g_batch.active && g_batch.vr_kind != vkind) flush_batch(); }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+        if (vr) vr_begin_batch(state, vkind, fbo_tex);
         // PSPRECOMP_FEP_LOG (psp_fep_log.h): the size / position this draw really has in the world; the batch's
         // texture is bound now, so its pack id is this draw's.
         static const bool fep_log = psp_fep_log_on();
@@ -2555,6 +2633,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                 flush_batch();                                   // its own batch: the one before it is drawn first
                 ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? vb.vao : vb.vao_plain, mode, 0,
                              rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+                if (vr) vr_begin_batch(state, vkind, fbo_tex);
                 g_batch.persist_vao = path == 2 ? vb.vao : vb.vao_plain;
                 g_batch.persist_n = (size_t)n;
                 flush_batch();
@@ -2669,7 +2748,11 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     }
     const KeyBuf& key = kc.key2d;
     if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && ring_draw(rdram, state, fbo_tex)) return;   // a piece of the game's crosshair
+    const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+    const psp_vr::Kind vkind = vr ? vr_kind(state, fbo_tex, &packed) : psp_vr::Kind::Screen;
+    if (vr && g_batch.active && g_batch.vr_kind != vkind) flush_batch();
     ensure_batch(key, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, nullptr);
+    if (vr) vr_begin_batch(state, vkind, fbo_tex);
     std::memcpy(stage_reserve(g_s2d, pn), packed.data(), pn * sizeof(PackedVertex));
     g_batch.firsts.push_back(static_cast<GLint>(g_s2d.stage_n));
     g_batch.counts.push_back(static_cast<GLsizei>(pn));
@@ -3007,6 +3090,7 @@ void ge_draw_begin_list() {
     // Bind the FBO for the list's current render-target address (FRAMEBUFPTR). Geometry and clears in this list now
     // target the per-address FBO, so a clear to address X cannot wipe geometry on address Y.
     ge_draw_select_target(ge_get_state().framebuf_ptr);
+    if (psp_vr::mode() != psp_vr::Mode::Off) psp_vr::begin_list();
     if (int a = g_dyn_armed.exchange(0)) g_dyn_trace_n.store(a);
     if (g_dyn_trace_n.load() > 0)
         std::fprintf(stderr, "[DT] ---- BEGIN_LIST fb=0x%08X\n", ge_get_state().framebuf_ptr);
@@ -4879,7 +4963,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         { static int fl = 0; if (psp_rt_refl_active() && fl++ % 600 == 0) std::fprintf(stderr, "[RT] effects layer: %zu triangles\n", g_rt_fx_tris[i].size() / 9); }
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
-        psp_screenfx_run(t.fbo, t.color_tex, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
+        psp_screenfx_run(t.fbo, t.color_tex, tgt_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
         g_rml_tris[i].clear(); g_rml_fighters[i] = false;
         glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         glc::invalidate();
@@ -5718,7 +5802,7 @@ static int g_present_w480 = 480;   // width (PSP pixels) of the picture being sh
 static int g_present_h272 = 272;   // height (PSP pixels): 272, or taller on a tall window (g_tall_px)
 static PresentRect present_layout(SDL_Window* window) {
     static int cw = -1, ch = -1, cpw = -1, ctall = -1, cph = -1;
-    const int pw = g_present_w480, ph = g_present_h272;
+    const int pw = g_present_w480 * psp_vr::eyes(), ph = g_present_h272;
     static PresentRect cached{0, 0, 480, 272, GL_NEAREST, false};
     int dw = 0, dh = 0;
     psp_gl_drawable_size(window, &dw, &dh);
@@ -7693,7 +7777,8 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     g_present_h272 = h272_of_fbo(fbo);
     const PresentRect pr = present_layout(window);
     // Widescreen: the dialog / settings overlays are 480x272 canvases; they go in the middle of the picture
-    const PresentRect cpr = band_rect(pr);
+    auto eye_rect = [&](int eye) { PresentRect r = pr; const int n = psp_vr::eyes(), w = (pr.x1 - pr.x0) / n; r.x0 += eye * w; r.x1 = r.x0 + w; return n == 1 ? pr : r; };
+    const PresentRect cpr = band_rect(eye_rect(0));
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
     psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
@@ -7721,10 +7806,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     if (!(fl && fl[0]) && env_on("PSPRECOMP_INTEGER_SCALE")) {
         // Integer-scale presentation: crisp only when source and output differ by a whole factor (up or down).
         // Otherwise (e.g. a 2x target on a 3x output) bilinear avoids uneven pixels.
-        const int sw = rs_px(spw, srs), ow = pr.x1 - pr.x0;
+        const int sw = tgt_px(spw, srs), ow = pr.x1 - pr.x0;
         const bool whole = (ow >= sw) ? (ow % sw == 0) : (sw % ow == 0);
         pf = whole ? GL_NEAREST : GL_LINEAR;
-    } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != rs_px(spw, srs)) {
+    } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != tgt_px(spw, srs)) {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -7762,7 +7847,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             else if (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo) src_tex = g_targets[i].ab_tex;
         }
         if (src_tex) {
-            post_done = psp_post_draw(src_tex, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
+            post_done = psp_post_draw(src_tex, tgt_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
             if (post_done) {
                 int dw = 0, dh = 0;
                 psp_gl_drawable_size(window, &dw, &dh);
@@ -7774,7 +7859,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         }
     }
     if (!post_done)
-    glBlitFramebuffer(0, 0, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1,
+    glBlitFramebuffer(0, 0, tgt_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1,
                       GL_COLOR_BUFFER_BIT, pf);
     perf_note_present();
     vb_frame_end();
@@ -7792,10 +7877,13 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         }
         present_game_layer_copies(src_tex, spw, h272_of_fbo(fbo), cpr);
     }
-    present_game_layer(cpr, pr);
+    for (int eye = 0; eye < psp_vr::eyes(); eye++) present_game_layer(band_rect(eye_rect(eye)), eye_rect(eye));
     present_startup_splash(fbo, spw * srs, h272_of_fbo(fbo) * srs);
-    if (std::strcmp(why, "menu") != 0) { present_game_overlay(cpr); present_perf_hud(pr); present_fps_counter(pr); present_toast(pr); present_fx_overlay(cpr); present_net_icons(pr); present_flash(pr); }
-    present_dialog_overlay(cpr, pr);
+    for (int eye = 0; eye < psp_vr::eyes(); eye++) {   // our own layers: once, or once per eye in the stereo prototype
+        const PresentRect epr = eye_rect(eye), ecpr = band_rect(epr);
+        if (std::strcmp(why, "menu") != 0) { present_game_overlay(ecpr); present_perf_hud(epr); present_fps_counter(epr); present_toast(epr); present_fx_overlay(ecpr); present_net_icons(epr); present_flash(epr); }
+        present_dialog_overlay(ecpr, epr);
+    }
     if (psp_touch_enabled() && (!psp_settings_menu_open() || psp_touch_editing() || psp_settings_test_open())) {   // on-screen controls over the whole window (hidden while the settings menu is open: it takes touches itself) (own program/VAO: the GE's cached GL state is reset after)
         int tw = 0, th = 0;
         psp_gl_drawable_size(window, &tw, &th);
@@ -8123,7 +8211,7 @@ bool ge_draw_set_render_scale(float n) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
         if (!t.fbo || t.rs != g_rs) continue;   // the 1x buffers of the blur chain stay as they are
-        const int ow = rs_px(t.w480, t.rs), oh = rs_px(t.h272, t.rs), nw = rs_px(t.w480, n), nh = rs_px(t.h272, n);
+        const int ow = tgt_px(t.w480, t.rs), oh = rs_px(t.h272, t.rs), nw = tgt_px(t.w480, n), nh = rs_px(t.h272, n);
         GLuint tex = 0, rb = 0;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);

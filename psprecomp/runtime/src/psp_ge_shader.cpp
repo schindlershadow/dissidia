@@ -5,8 +5,10 @@
 
 #include "psp_gl.h"
 #include "psp_ge_shader_src.h"
+#include "psp_vr.h"
 #include <cstdio>
 #include <cstring>
+#include <string>
 
 // ---- Shader source ----
 
@@ -86,10 +88,34 @@ static GLuint compile_shader_n(GLenum type, const char* const* srcs, int n) {
 
 // ---- Public API ----
 
+// Stereo prototype (psp_vr.h): the same shaders plus the eye's matrix and its half of a render target read as a texture.
+// Built from the shared source at run time, so that source (the key of Android's compiled shaders) stays as it is.
+static GLint g_u_eye = -1, g_u_eye_scene = -1, g_u_eye_tex = -1;
+static std::string vr_vertex_src() {
+    std::string s = k_vertex_shader_src;
+    s.replace(s.find("void main()"), 11, "void ge_main()");
+    return s + "\nuniform mat4 u_eye;\nuniform float u_eye_scene;\nvoid main() { ge_main(); vec4 p = gl_Position; if (u_eye_scene > 0.5) p.z = 1.0; gl_Position = u_eye * p; }\n";
+}
+static std::string vr_fragment_src() {
+    std::string s = k_fragment_shader_src;
+    s.insert(s.find("vec4 tex = texture(u_texture, tc);"), "tc.x = tc.x * u_eye_tex.x + u_eye_tex.y;\n        ");
+    s.insert(s.find("void main()"), "uniform vec2 u_eye_tex;\n");
+    return s;
+}
+void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex_offset) {
+    const float sc = scene ? 1.f : 0.f;
+    if (u_changed(g_u_eye_scene, &sc, sizeof sc)) glUniform1f(g_u_eye_scene, sc);
+    if (u_changed(g_u_eye, m, 16 * sizeof(float))) glUniformMatrix4fv(g_u_eye, 1, GL_FALSE, m);
+    const float t[2] = {tex_scale, tex_offset};
+    if (u_changed(g_u_eye_tex, t, sizeof t)) glUniform2f(g_u_eye_tex, t[0], t[1]);
+}
+
 void ge_shader_init() {
-    const char* const vsrc[2] = {k_vertex_version, k_vertex_shader_src};
+    const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+    const std::string vr_vs = vr ? vr_vertex_src() : std::string(), vr_fs = vr ? vr_fragment_src() : std::string();
+    const char* const vsrc[2] = {k_vertex_version, vr ? vr_vs.c_str() : k_vertex_shader_src};
     GLuint vert = compile_shader_n(GL_VERTEX_SHADER, vsrc, 2);
-    const char* const fsrc[2] = {k_vertex_version, k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
+    const char* const fsrc[2] = {k_vertex_version, vr ? vr_fs.c_str() : k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
     GLuint frag = compile_shader_n(GL_FRAGMENT_SHADER, fsrc, 2);
 
     if (!vert || !frag) {
@@ -128,6 +154,7 @@ void ge_shader_init() {
 
     if (g_program) {
         ge_shader_query_locations(g_program, &g_uniforms);
+        g_u_eye = glGetUniformLocation(g_program, "u_eye"); g_u_eye_scene = glGetUniformLocation(g_program, "u_eye_scene"); g_u_eye_tex = glGetUniformLocation(g_program, "u_eye_tex");
         ge_shader_invalidate_cache();
 
         std::fprintf(stderr,
