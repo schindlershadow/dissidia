@@ -1197,7 +1197,7 @@ saw a real chase start (spectate.cpp's hook had replaced ours).
 
 **Fix.** While a chase runs, a chase start by a different pair is refused in `chase_hook` (`chase_steal_refused`): the running chase keeps the controller and ends as retail
 ends it. A reversal (the same two fighters) still goes through. The refused attacker's follow-up in `FUN_08B3526C` (`FUN_08B35018` / `FUN_08B333F0`) still runs: its hit plays out
-without a chase. Log `[CHASESTEAL] ... refused`. Battle state only. Opt-out `PSPRECOMP_TAGTEAM_CHASESTEAL_OLD=1`. Two chases at once (a second controller) is a GitHub issue.
+without a chase. Log `[CHASESTEAL] ... refused`. Battle state only. Opt-out `PSPRECOMP_TAGTEAM_CHASESTEAL_OLD=1`. Two chases at once (a second controller) is issue #227; every user of the controller is listed in battle-engine/camera-hud.md "Chase (wall rush) controller".
 
 **Check.** `sp_chase_steal` (baseline): 2v2, CPUs fighting, `FORCECHASE=slot1 FORCECHASE_FOE=slot0 FORCECHASE_AT=10` + `FORCECHAIN=10.4` (FORCECHAIN now goes through the same
 refusal). Fix: the start is refused, no recovery, the first chase ends on its own, both extras keep starting moves (3 and 4 in the next 19 s); old: the extras' chase takes

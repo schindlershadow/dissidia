@@ -141,6 +141,35 @@ Retail facts collected from runtime notes. Tags: [L] = from the repo doc named; 
 * State machine `FUN_08AB58A4`; it checks the chaser's script (`FUN_08AB518C`: script 800..816) in some states and the opponent hardly at all (retail has two fighters only). Start `FUN_08AB6348` sets actor `+1457` bit 0x80 on both fighters.
 * End: `FUN_08AB54E4(ctl)` stops the camera resource `ctl+16` and calls `FUN_08AB564C` = give both fighters' lock blocks back with `FUN_08B3AF54` (block `+281` chase-camera flag off, camera player stopped, lock mode back to the saved `+272`, flags `+900` 0x2000 / 0x4000 off); `ctl+0 = 0`. `FUN_08AB564C` also clears, for `ctl+28 / +32`: actor `+1457` bit 0x80, `+900` bit 0x8000, `+1336`, and speed factor (actor `+0x1250`, put back to 1.0 by `FUN_08B34CB0(actor, 0, 1.0f)`).
 
+#### Every user of the controller (issue #227; decompile and generated code agree)
+Static object `09AEEFB0`, 0x24 bytes (another object starts at `09AEEFD4`). Every method takes it in a0; only the callers below read the pointer `0x08AB6738`.
+
+| Offset | Meaning |
+|---|---|
+| +0 | state: 0 idle, 1 start, 2 dash (slow motion 0.05), 4 / 5 attack and dodge prompt (0.133), 6 hit plays out, 7 / 8 ending |
+| +4 / +8 | reversal count (over 4 ends the chase) / byte: the opponent was blown away |
+| +0xC / +0x10 | prompt effect handle / prompt UI handle: made for the LOCAL player only, so they differ per copy online |
+| +0x14 / +0x18 | timers: by the global step `089D5EAC` / by the frame timer `*(089D69E0)+0x18` |
+| +0x1C / +0x20 | attacker / opponent |
+
+| Reader of the pointer | Use |
+|---|---|
+| `FUN_08AB55E8`, `FUN_0888C4C8` / `FUN_0888DFA4` | clear at task creation and set-up (`08AB54C0`) / clear the pair at teardown (`08AB54D8`); the shutdown code writes 0 to the pointer |
+| `FUN_08AB5534` | the per-frame task -> update `FUN_08AB58A4` |
+| `FUN_08B3526C` (two sites) | starts a chase -> `FUN_08AB6348(ctl, attacker, opponent, reversal)`; the update itself calls it for a reversal |
+| `FUN_0888B21C` (two sites), `FUN_08A3EB70` | phase change / EX Burst start -> end `FUN_08AB54E4` |
+| `FUN_08A7F154`, `FUN_08AA141C` (CPU AI), `FUN_08B02784` (assist call), `FUN_08B3362C` (assist-chase window), `FUN_08B5CFA8` (stage effect) | "does a chase run?" (`08AB5558`) |
+| `FUN_08B3A5BC` | calls `08AB5564`, a pure script test (800..816) that ignores the controller |
+
+Global state a chase also uses, so two controllers would share it:
+* **Slow-motion channel 1** of the manager `*(0x08A62280)`: set by `FUN_08A62020`, cleared by `FUN_08A620B0`. The last writer wins and either chase's end clears it for both. The product of the channels reaches `089D5EAC` a frame late.
+* **Effect step** `*(0x089D6D80)+0x128`: 2.0 at the start, -1 at the end.
+* **Prompt tests** `FUN_08AB5264` / `FUN_08AB5330`: they look at the local player (`FUN_08842164`) and run even while the controller is idle, so a second controller would show the prompt and play its sound (0x186EF) twice.
+* **Break records**: the update waits while `FUN_08ADFDDC` reports a break on either fighter's SIDE.
+* **Camera foe word** `camera manager + 0x8B4` (last start wins). The chase shot itself lives in each fighter's own lock block.
+
+Per fighter, so safe with two chases: actor `+0x5B1` bit 0x80, `+900`, `+0x538`, clock factor `+0x1250`, lock block mode and `+281`.
+
 ### Pad / stick (EBOOT) [L: input.cpp]
 | Address | Fact |
 |---|---|
