@@ -442,6 +442,10 @@ Screenshots clamp at SDR white, so an HDR fault never shows in one: use the `.f3
 **Metadata.** With `VK_EXT_hdr_metadata`, scRGB and HDR10 swapchains tell the display the peak and paper white in use (`Context::set_hdr_metadata`, sent again when either
 changes), so a TV need not dim the picture for light the game never sends.
 
+**One set per display.** Paper white, peak, highlights and colour are saved as `hdr_paper@<display>=...` (`psp_hdr_store.h`, `hdr_display_tick` in `psp_settings.cpp`). The name comes from SDL, under gamescope from the
+screen's EDID (a docked Deck). Values without a display (older files) go to the first HDR display seen; others start with the launch options or the defaults. HDR Output is one setting for all. Android and unnamed displays use the
+plain keys. `PSPRECOMP_HDR_TEST_DISPLAY=<file>` takes the name from a file.
+
 **Panel headroom (encoding 3, Android).** Android raises the screen's brightness for HDR windows only on some phones. On a panel that reports an HDR
 peak below 600 nits (Retroid Pocket 6: 420) an scRGB window is only dimmer and duller. There the swapchain stays SDR (10 bits when offered), the game window asks for full brightness
 (`org.psprecomp.game.Backlight`, `WindowManager.LayoutParams.screenBrightness`), and the final pass draws ordinary white at the brightness the user has set (read once a second,

@@ -352,6 +352,7 @@ int Context::hdr_peak() const {
     return hdr_asked_ ? hdr_display_now().peak : 0;
 #endif
 }
+std::string Context::hdr_display_id() const { return hdr_display_now().id; }
 int Context::hdr_white() const { return hdr_asked_ ? hdr_display_now().white : 0; }
 
 void Context::set_hdr_metadata(int peak, int paper) {

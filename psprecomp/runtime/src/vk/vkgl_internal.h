@@ -168,6 +168,7 @@ bool core_hdr_supported();
 bool core_hdr_wanted();
 int core_hdr_peak();
 int core_hdr_white();
+std::string core_hdr_display_id();
 bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
 bool core_take_perf(PerfSample* out);

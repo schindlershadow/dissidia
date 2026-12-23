@@ -2235,6 +2235,7 @@ static bool g_hdr_dirty = false;
 static bool g_vsync_dirty = false;   // vertical sync switched in the settings: new present mode (psp_present_sync.cpp)
 void core_set_vsync(bool v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
 void core_set_hdr(bool on) { if (!G) return; G->ctx.set_hdr_wanted(on); g_hdr_dirty = true; }
+std::string core_hdr_display_id() { return G ? G->ctx.hdr_display_id() : std::string(); }
 int core_hdr_white() { return G ? G->ctx.hdr_white() : 0; }
 int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }

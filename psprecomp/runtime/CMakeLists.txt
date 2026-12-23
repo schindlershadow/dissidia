@@ -918,6 +918,9 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
     target_include_directories(test_hdr_display PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} ${PSP_VULKAN_INCLUDE_DIR})
     target_link_libraries(test_hdr_display PRIVATE PkgConfig::SDL2)
     add_test(NAME hdr_display COMMAND test_hdr_display)
+    add_executable(test_hdr_store tests/test_hdr_store.cpp)
+    target_include_directories(test_hdr_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_test(NAME hdr_store COMMAND test_hdr_store)
 endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).

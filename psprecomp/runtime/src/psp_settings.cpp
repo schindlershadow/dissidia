@@ -10,6 +10,7 @@
 #include "psp_runtime.h"
 #include "psp_event_loop.h"
 #include "psp_ge_draw.h"
+#include "psp_hdr_store.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
 #include "psp_rt.h"
@@ -97,6 +98,14 @@ void read_file() {
     }
 }
 void write_file(const char* key, const std::string& value);
+std::string g_hdr_disp;         // the display the HDR settings belong to now (hdr_display_tick); empty = unknown, one set for all
+std::string g_hdr_disp_name;    // the same, to show
+const char* const k_hdr_env[4] = {"PSPRECOMP_HDR_PAPER", "PSPRECOMP_HDR_PEAK", "PSPRECOMP_HDR_BOOST", "PSPRECOMP_HDR_GAMUT"};   // as k_hdr_keys
+std::string g_hdr_launch[4];    // the launch options' values, for displays without saved ones
+void hdr_help(std::string& help) {   // "Saved." at the end of a row's text: say for which display
+    if (!g_hdr_disp.empty() && help.size() > 6 && help.compare(help.size() - 6, 6, "Saved.") == 0) help.replace(help.size() - 6, 6, "Saved for this display (" + g_hdr_disp_name + ").");
+}
+std::string hdr_key(const char* key) { return g_hdr_disp.empty() ? key : std::string(key) + "@" + g_hdr_disp; }
 bool keep_logs_on() { auto it = g_saved.find("keep_logs"); return it != g_saved.end() && it->second == "1"; }   // Debug > Keep All Logs
 int chord_level() { const int ms = psp_ctrl_chord_ms(); return ms <= 0 ? 0 : ms <= 90 ? 1 : 2; }   // Controls > Button Chord Window: Off / Short (70 ms) / Medium (110 ms)
 void save(const char* key, const std::string& value) {
@@ -2108,6 +2117,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = live && v > 0; m.can_inc = live && v < 4;
             m.help = panel ? "HDR colour is not needed on this screen: its HDR mode keeps the screen's own colours." : !live ? "HDR colour only applies while HDR Output is on (see the HDR Output row for why it may be unavailable)."
                            : "HDR colour (PSPRECOMP_HDR_GAMUT)\nA wide-gamut screen (OLED) stretches ordinary SDR colour to its own primaries, but shows HDR content as plain sRGB, which looks drained next to SDR. This stretches the colours towards Display-P3 by the chosen amount (Max goes past it, for phones whose SDR mode is very vivid). Off is plain sRGB. Saved.";
+            hdr_help(m.help);
             break;
         }
         case ROW_HDR_BOOST: {
@@ -2120,6 +2130,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = live && v > 0; m.can_inc = live && v < 3;
             m.help = !live ? "HDR highlights only apply while HDR Output is on (see the HDR Output row for why it may be unavailable)."
                            : "HDR highlights (PSPRECOMP_HDR_BOOST)\nHow far glowing effects (spells, beams, sparks) rise above paper white where the original picture clips them to white, up to the peak brightness. Text, menus and white skies are never lifted. Off shows the picture at plain SDR brightness. Saved.";
+            hdr_help(m.help);
             break;
         }
         case ROW_HDR_PEAK: case ROW_HDR_PAPER: {
@@ -2134,6 +2145,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = live && !locked && !autop; m.can_inc = live && !locked && (autop || v < (pk ? 4000 : 1000));
             m.help = !live ? "HDR peak brightness and paper white only apply while HDR Output is on (see the HDR Output row for why it may be unavailable)." : locked ? "HDR peak brightness\nWhat this screen reports. The game runs it at full brightness for HDR, so highlights go up to its maximum by themselves." : pk ? "HDR peak brightness (PSPRECOMP_HDR_PEAK)\nThe brightest level highlights reach, in nits. Auto uses what your display reports (1000 if it reports nothing). In the test picture, raise it only until the diamond in the middle patch vanishes: above that, bright effects look flat. Saved."
                         : "HDR paper white (PSPRECOMP_HDR_PAPER)\nHow bright ordinary white (the HUD, menus, a plain SDR picture) is shown, in nits. Auto follows your system's own white (203, the broadcast reference, if it does not say). Raise it in a bright room: the left patch of the test picture is this white. The higher it is, the less room is left for glowing effects. Saved.";
+            hdr_help(m.help);
             break;
         }
         case ROW_SSAO: case ROW_CONTACT: case ROW_SSR: {
@@ -3147,26 +3159,26 @@ void change(int d) {   // left / right on the selected row
     case ROW_HDR_GAMUT: {
         if (!psp_hdr_available() || !psp_hdr_wanted() || psp_hdr_encoding() == 3) break;
         const int v = std::min(4, std::max(0, psp_hdr_gamut() + d));
-        if (v != psp_hdr_gamut()) { psp_hdr_set_gamut(v); save("hdr_gamut", std::to_string(v)); }
+        if (v != psp_hdr_gamut()) { psp_hdr_set_gamut(v); save(hdr_key("hdr_gamut").c_str(), std::to_string(v)); }
         break;
     }
     case ROW_HDR_BOOST: {
         if (!psp_hdr_available() || !psp_hdr_wanted()) break;
         const int v = std::min(3, std::max(0, psp_hdr_boost() + d));
-        if (v != psp_hdr_boost()) { psp_hdr_set_boost(v); save("hdr_boost", std::to_string(v)); }
+        if (v != psp_hdr_boost()) { psp_hdr_set_boost(v); save(hdr_key("hdr_boost").c_str(), std::to_string(v)); }
         break;
     }
     case ROW_HDR_PEAK: {
         if (!psp_hdr_available() || !psp_hdr_wanted()) break;
         if (psp_hdr_encoding() == 3) break;
         const int was = psp_hdr_peak_auto() ? 300 : psp_hdr_peak(), v = std::min(4000, std::max(300, was + d * 100));   // 300 = Auto
-        if (v != was) { psp_hdr_set_peak(v < 400 ? 0 : v); save("hdr_peak", v < 400 ? "0" : std::to_string(v)); }
+        if (v != was) { psp_hdr_set_peak(v < 400 ? 0 : v); save(hdr_key("hdr_peak").c_str(), v < 400 ? "0" : std::to_string(v)); }
         break;
     }
     case ROW_HDR_PAPER: {
         if (!psp_hdr_available() || !psp_hdr_wanted()) break;
         const int was = psp_hdr_paper_auto() ? 70 : psp_hdr_paper(), v = std::min(1000, std::max(70, was + d * 10));   // 70 = Auto
-        if (v != was) { psp_hdr_set_paper(v < 80 ? 0 : v); save("hdr_paper", v < 80 ? "0" : std::to_string(v)); }
+        if (v != was) { psp_hdr_set_paper(v < 80 ? 0 : v); save(hdr_key("hdr_paper").c_str(), v < 80 ? "0" : std::to_string(v)); }
         break;
     }
     case ROW_SSAO: {
@@ -4719,6 +4731,7 @@ void psp_settings_load_early() {
     e = ENV_HOT("PSPRECOMP_SWAP_AB");
     g_confirm_cross = !(e && e[0] && e[0] != '0');
     read_file();
+    for (int i = 0; i < 4; i++) { const char* e = std::getenv(k_hdr_env[i]); g_hdr_launch[i] = e ? e : ""; }
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
@@ -5056,8 +5069,37 @@ static void apply_default_frame_rate() {
     g_fps.set(g_fps.rates[g_fps.count - 1]);
 }
 
+// HDR settings per display (psp_hdr_store.h): when the game is on another display than before, that display's values apply.
+static void hdr_display_tick() {
+#ifndef __ANDROID__
+    static int64_t next = 0;
+    if (now_ms() < next) return;
+    next = now_ms() + 1000;
+    if (!psp_hdr_encoding()) return;
+    std::string name = g_psp_hdr.display_id ? g_psp_hdr.display_id() : "";
+    if (name.empty() && win()) if (const char* n = SDL_GetDisplayName(std::max(0, SDL_GetWindowDisplayIndex(win())))) name = n;
+    static const char* test = ENV_HOT("PSPRECOMP_HDR_TEST_DISPLAY");   // a file with the name to use (tests)
+    if (test) { std::ifstream f(test); name.clear(); std::getline(f, name); }
+    const std::string id = hdr_display_key(name);
+    if (id.empty() || id == g_hdr_disp) return;
+    g_hdr_disp = id; g_hdr_disp_name = name;
+    if (hdr_adopt(g_saved, id)) write_file("hdr display", id);
+    void (*const set[4])(int) = {psp_hdr_set_paper, psp_hdr_set_peak, psp_hdr_set_boost, psp_hdr_set_gamut};
+    static const int dflt[4] = {0, 0, 1, 2};   // Auto, Auto, Low, Medium
+    for (int i = 0; i < 4; i++) {
+        const auto it = g_saved.find(hdr_key(k_hdr_keys[i]));
+        const std::string& v = it != g_saved.end() ? it->second : g_hdr_launch[i];
+        set[i](v.empty() ? dflt[i] : std::atoi(v.c_str()));
+    }
+    g_dirty = true;
+    std::fprintf(stderr, "[HDR] display \"%s\": paper %d%s, peak %d%s, highlights %d, colour %d\n", id.c_str(), psp_hdr_paper(), psp_hdr_paper_auto() ? " (auto)" : "",
+                 psp_hdr_peak(), psp_hdr_peak_auto() ? " (auto)" : "", psp_hdr_boost(), psp_hdr_gamut());
+#endif
+}
+
 void psp_settings_tick() {
     apply_default_frame_rate();
+    hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown
     report_tick();

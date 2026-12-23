@@ -41,6 +41,18 @@ int edid_hdr_peak(const uint8_t* e, size_t n) {
     return 0;
 }
 
+std::string edid_id(const uint8_t* e, size_t n) {
+    if (n < 128 || e[1] != 0xFF) return "";
+    const int m = e[8] << 8 | e[9];
+    char s[24];
+    std::snprintf(s, sizeof s, "%c%c%c %02X%02X", '@' + (m >> 10 & 31), '@' + (m >> 5 & 31), '@' + (m & 31), e[11], e[10]);
+    std::string r = s;
+    for (size_t d = 54; d <= 108; d += 18)   // the descriptor that holds the name
+        if (!e[d] && !e[d + 1] && e[d + 3] == 0xFC) { r += ' '; for (size_t i = d + 5; i < d + 18 && e[i] >= ' '; i++) r += static_cast<char>(e[i]); }
+    while (r.back() == ' ') r.pop_back();
+    return r;
+}
+
 #if defined(_WIN32)
 // The brightness Windows shows SDR content at ("SDR content brightness"), of the first display with advanced colour on; 0 = unknown.
 static int windows_sdr_white() {
@@ -158,15 +170,16 @@ void on_scale(void*, void*, int32_t) {}
 void on_name(void* u, void*, const char* n) { static_cast<Out*>(u)->name = n; }
 void on_description(void*, void*, const char*) {}
 
-int file_peak(const char* path) {
+int file_peak(const char* path, std::string* id = nullptr) {
     uint8_t b[1024];
     FILE* f = std::fopen(path, "rb");
     const size_t n = f ? std::fread(b, 1, sizeof b, f) : 0;
     if (f) std::fclose(f);
+    if (id) *id = edid_id(b, n);
     return edid_hdr_peak(b, n);
 }
 // The peak in the EDID of the connector (Wayland's "DP-1"; empty = any that is in use) on any graphics card.
-int connector_peak(std::string name) {
+int connector_peak(std::string name, std::string* id = nullptr) {
     if (name.compare(0, 5, "HDMI-") == 0 && name.compare(0, 7, "HDMI-A-") != 0) name.insert(5, "A-");   // GNOME drops the kernel's "A"
     glob_t g{};
     int peak = 0;
@@ -175,7 +188,7 @@ int connector_peak(std::string name) {
             const std::string d = g.gl_pathv[i];
             char en[16] = "enabled";   // a sleeping screen counts as not in use, so ask only when any connector would do
             if (FILE* f = name.empty() ? std::fopen((d + "/enabled").c_str(), "r") : nullptr) { if (!std::fgets(en, sizeof en, f)) en[0] = 0; std::fclose(f); }
-            if (!std::strncmp(en, "enabled", 7)) peak = file_peak((d + "/edid").c_str());
+            if (!std::strncmp(en, "enabled", 7)) peak = file_peak((d + "/edid").c_str(), id);
         }
     globfree(&g);
     return peak;
@@ -225,10 +238,10 @@ HdrDisplay hdr_display() {   // one caller at a time (hdr_display_now)
     HdrDisplay r;
     if (std::getenv("GAMESCOPE_WAYLAND_DISPLAY")) {   // gamescope's Vulkan layer offers HDR formats only while its output is in HDR
         const char* e = std::getenv("GAMESCOPE_PATCHED_EDID_FILE");   // its corrected EDID: the Deck OLED's own one says 604 nits, this one 1015
-        const int p = e ? file_peak(e) : 0;
+        const int p = e ? file_peak(e, &r.id) : 0;
         const Gamescope g = gamescope_props();
         if (g.hdr == 0) return r;
-        r.add(p ? p : connector_peak(""));
+        r.add(p ? p : connector_peak("", r.id.empty() ? &r.id : nullptr));
         r.white = g.white > 0 ? static_cast<int>(g.white) : 0;
         return r;
     }

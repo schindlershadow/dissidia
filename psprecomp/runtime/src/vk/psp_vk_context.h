@@ -64,6 +64,7 @@ public:
     bool hdr_wanted() const { return hdr_wanted_; }
     bool hdr_supported() const { return hdr_supported_; }   // as of the last create_swapchain
     int hdr_peak() const;    // the display's peak in nits, 0 = unknown
+    std::string hdr_display_id() const;   // HdrDisplay::id
     int hdr_white() const;   // HdrDisplay::white
     void set_hdr_metadata(int peak, int paper);   // tells the display how bright the picture gets (scRGB / HDR10 only); cheap when nothing changed
     const std::string& hdr_reason() const { return hdr_reason_; }
@@ -104,6 +105,7 @@ bool vulkan_available(std::string* why);
 struct HdrDisplay {
     bool on = false;   // a display of the desktop is in HDR mode now
     int peak = 0;      // its peak brightness in nits, 0 = unknown. With several HDR displays the lowest: too high a value clips the highlights
+    std::string id;    // gamescope only: maker, product and name of the screen (SDL sees gamescope's own virtual one there)
     int white = 0;     // nits to send for ordinary white so that it looks like the system's own, 0 = unknown
     void add(int p) { peak = !on || !peak ? p : p && p < peak ? p : peak; on = true; }
 };
@@ -112,5 +114,6 @@ HdrDisplay hdr_display_now();       // the last answer; the first call asks, and
 bool hdr_display_changed();         // HDR mode went on or off since the last call: the swapchain's formats are out of date
 void hdr_display_stop();
 int edid_hdr_peak(const uint8_t* edid, size_t n);
+std::string edid_id(const uint8_t* edid, size_t n);   // "VLV 3003 ANX7530 U"; empty = not an EDID
 
 }  // namespace pspvk

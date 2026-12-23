@@ -13,6 +13,10 @@ int main() {
     auto check = [&](const char* what, int got, int want) { if (got != want) { std::printf("FAIL %s: %d, want %d\n", what, got, want); bad++; } };
     check("peak", pspvk::edid_hdr_peak(e.data(), e.size()), 1015);
     check("cut short", pspvk::edid_hdr_peak(e.data(), 200), 0);
+    e[1] = 0xFF; e[8] = 0x59; e[9] = 0x96; e[10] = 0x03; e[11] = 0x30;   // maker "VLV", product 0x3003
+    e[57] = 0xFC; const char nm[] = "ANX7530 U\n"; for (int i = 0; nm[i]; i++) e[59 + i] = static_cast<uint8_t>(nm[i]);
+    check("id", pspvk::edid_id(e.data(), e.size()) == "VLV 3003 ANX7530 U", 1);
+    check("id cut short", pspvk::edid_id(e.data(), 100).empty(), 1);
     x[11] = 0; check("no value", pspvk::edid_hdr_peak(e.data(), e.size()), 0);
     x[2] = 255; for (int i = 4; i < 128; i++) x[i] = 0xFF; check("garbage", pspvk::edid_hdr_peak(e.data(), e.size()), 0);
     pspvk::HdrDisplay d; d.add(0); d.add(1000); d.add(456); d.add(0); check("lowest known", d.peak, 456);
