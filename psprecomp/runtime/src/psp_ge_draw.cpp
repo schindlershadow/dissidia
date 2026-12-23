@@ -3014,6 +3014,29 @@ bool ip_cut(const float* a, const float* b) {   // the camera moved more than 3 
 
 void ge_interp_set_frame(const GeInterpTag& tag) { std::lock_guard<std::mutex> lk(g_ip_set_mu); g_ip_set = tag; }
 GeInterpTag ge_interp_current_tag() { std::lock_guard<std::mutex> lk(g_ip_set_mu); return g_ip_set; }
+// The draw of the gameplay frame before that this one continues. Copies of one mesh share their key and are told apart by their order only, which shifts when one
+// enters or leaves the view: every later copy then met its neighbour (user, 23 Dec: Pandaemonium's floating crystals stood still for a gameplay frame while the camera
+// turned). So a copy that is not where the one of its order was is looked for by place: the same place first, then its order, then the nearest.
+constexpr uint64_t kIpOcc = 0x9E3779B97F4A7C15ull;
+static bool ip_pair_old() { static const bool o = ENV_HOT("PSPRECOMP_INTERP_PAIR_OLD") != nullptr; return o; }
+static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64_t lkey, const IpMats& cur, bool skinned) {
+    const IpMats* o = g_ip_prev.find(key);
+    if (!o) o = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
+    if (skinned || ip_pair_old() || (o && std::memcmp(o->w, cur.w, sizeof cur.w) == 0)) return o;   // (skinned: the place is in the bones)
+    const IpMats* near = nullptr; float nd = 9.0f;   // 3 m, as ip_far
+    for (const uint64_t b : {base, lbase}) {
+        uint64_t j = 0;
+        for (; j < 64; j++) {   // shortcut: the first 64 copies, more when a stage repeats a mesh more often
+            const IpMats* m = g_ip_prev.find(b ^ (j * kIpOcc));
+            if (!m) break;
+            if (std::memcmp(m->w, cur.w, sizeof cur.w) == 0) return m;
+            const float dx = m->w[9] - cur.w[9], dy = m->w[10] - cur.w[10], dz = m->w[11] - cur.w[11], d = dx * dx + dy * dy + dz * dz;
+            if (d < nd) { nd = d; near = m; }
+        }
+        if (j) break;
+    }
+    return o && !ip_far(o->w, cur.w) ? o : near ? near : o;
+}
 static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the drawn (blended) position of the biggest skinned draw and the camera; 2 = also the lists' tags and one stage draw's live / previous / blended view
     static const int l = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && e[0] ? std::max(1, std::atoi(e)) : 0; }();
     return l;
@@ -3024,7 +3047,7 @@ void ge_interp_list_tag(const GeInterpTag& tag) {
 }
 
 // Swap the draw's matrices for interpolated ones (restored by the caller); false = drawn as issued.
-struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, noprev = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxprims = 0;
+struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, viewonly = 0, noprev = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxprims = 0;
     int scount = -1; float s_live[3] = {}, s_prev[3] = {}, s_blend[3] = {}; uint32_t s_key = 0; int s_how = 0; bool s_rec = false; };   // trace 2: the biggest unskinned 3D draw (stage): eye of its live / previous / blended view
 std::unordered_map<uint64_t, uint64_t> g_ip_vhash_prev, g_ip_vhash_cur;   // diagnostic (PSPRECOMP_INTERP_LOG): vertex bytes per draw key on gameplay frames
 uint8_t* g_ip_rdram = nullptr;
@@ -3050,10 +3073,20 @@ bool ip_screen(const float* w, const float* v, const float* p, const float* b, f
     return true;
 }
 static IpStat g_ip_stat;
+// A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
+struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
+IpView g_ip_view;
+static bool ip_apply_view(GeState& st, const IpMats& cur, IpMats* saved) {
+    if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
+    *saved = cur;
+    std::memcpy(st.view_matrix, g_ip_view.v1, sizeof cur.v); std::memcpy(st.proj_matrix, g_ip_view.p1, sizeof cur.p);
+    g_ge_state_gen++; g_ip_stat.viewonly++;
+    return true;
+}
 static void ip_stat_flush() {
     static int left = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? std::atoi(e) : 0; }();
-    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
-        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
+    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far (%d of both with the blended camera), %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
+        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.viewonly, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
     static const bool trace = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
     if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f draws %d blended %d nomatch %d noprev %d 2d %d\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
         0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.noprev, g_ip_stat.flat);
@@ -3159,16 +3192,16 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * 0x9E3779B97F4A7C15ull);
-    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * kIpOcc);
+    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * kIpOcc);
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
+    const IpMats* pvp = g_ip_have ? ip_pair(base, lbase, key, lkey, cur, (st.vertex_type & 0x1C000u) != 0) : nullptr;
     if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
-        const IpMats* q = g_ip_have ? g_ip_prev.find(key) : nullptr; if (!q && g_ip_have) q = g_ip_prev.find(lkey);
-        if (q) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
+        if (const IpMats* q = pvp) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
         g_ip_cur.put(key, lkey, cur);
     }
     static const bool diag = ENV_HOT("PSPRECOMP_INTERP_LOG") != nullptr;
@@ -3189,18 +3222,15 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
     }
     if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    const IpMats* pvp = g_ip_prev.find(key);
-    const bool exact = pvp != nullptr;
-    if (!pvp) pvp = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
-    if (!pvp) { g_ip_stat.nomatch++; return false; }
+    if (!pvp) { g_ip_stat.nomatch++; return ip_apply_view(st, cur, saved); }
     const IpMats& pv = *pvp;
-    if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
+    if (stage_tr) { g_ip_stat.s_how = pvp == g_ip_prev.find(key) ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
     if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
         static int lg = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
         if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
             std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
                 pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
-        g_ip_stat.cut_n++; return false; }
+        g_ip_stat.cut_n++; return !ip_cut(pv.v, cur.v) && ip_apply_view(st, cur, saved); }
     g_ip_stat.applied++;
     *saved = cur;
     if (st.vertex_type & 0x1C000u) {   // a skinned draw (fighter): its root on screen, newest and blended (for following 2D draws)
@@ -3217,6 +3247,8 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
+    g_ip_view.seq = g_ip_seq; std::memcpy(g_ip_view.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_view.p0, cur.p, sizeof cur.p);
+    std::memcpy(g_ip_view.v1, st.view_matrix, sizeof cur.v); std::memcpy(g_ip_view.p1, st.proj_matrix, sizeof cur.p);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
     // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a
     // scroll: the same change as on the two gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking
