@@ -246,6 +246,11 @@ set(PSP_XZ_SOURCES
 set_source_files_properties(${PSP_XZ_SOURCES} PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64;XZ_DEC_ANY_CHECK" COMPILE_OPTIONS "-w")
 set_source_files_properties(src/psp_vcdiff.cpp PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64")
 
+# rcheevos: the RetroAchievements client (src/psp_achievements.cpp; MIT, third_party/rcheevos/LICENSE)
+file(GLOB PSP_RCHEEVOS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src/*.c ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src/*/*.c)
+set_source_files_properties(${PSP_RCHEEVOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
+
 # ARM astc-encoder, decompress-only: decodes the phone texture pack's .astc files (src/psp_astc.cpp, issue #145; Apache-2.0,
 # third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
 file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
@@ -259,6 +264,7 @@ endif()
 
 set(RUNTIME_SOURCES
     ${PSP_XZ_SOURCES}
+    ${PSP_RCHEEVOS_SOURCES} src/psp_achievements.cpp
     ${PSP_ASTCENC_SOURCES}
     src/psp_vcdiff.cpp
     src/psp_file_dialog.cpp
@@ -682,6 +688,10 @@ add_executable(test_present_sync tests/test_present_sync.cpp)
 target_include_directories(test_present_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_present_sync PRIVATE PkgConfig::SDL2)
 add_test(NAME present_sync COMMAND test_present_sync)
+add_executable(test_achievements tests/test_achievements.cpp src/psp_achievements.cpp ${PSP_RCHEEVOS_SOURCES})
+target_include_directories(test_achievements PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_achievements PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME achievements COMMAND test_achievements)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)

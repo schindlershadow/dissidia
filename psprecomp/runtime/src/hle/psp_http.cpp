@@ -356,8 +356,8 @@ Response once(const Request& rq, const Url& u) {
     const bool v6 = u.host.find(':') != std::string::npos;
     std::string head = rq.method + " " + u.path + " HTTP/1.1\r\nHost: " + (v6 ? "[" + u.host + "]" : u.host) +
                        (dflt ? "" : ":" + std::to_string(u.port)) +
-                       "\r\nUser-Agent: psprecomp-cloudsync\r\nAccept-Encoding: identity\r\nConnection: close\r\n";
-    bool has_len = false;
+                       "\r\nAccept-Encoding: identity\r\nConnection: close\r\n";
+    bool has_len = false, has_agent = false;
     for (auto& h : rq.headers) {
         if (h.first.find_first_of("\r\n") != std::string::npos || h.second.find_first_of("\r\n") != std::string::npos) {
             out.error = "bad header";
@@ -366,8 +366,10 @@ Response once(const Request& rq, const Url& u) {
         const std::string ln = lower(h.first);
         if (ln == "host" || ln == "connection") continue;
         if (ln == "content-length") has_len = true;
+        if (ln == "user-agent") has_agent = true;
         head += h.first + ": " + h.second + "\r\n";
     }
+    if (!has_agent) head += "User-Agent: psprecomp-cloudsync\r\n";
     if (!has_len && (!rq.body.empty() || rq.method == "POST" || rq.method == "PUT"))
         head += "Content-Length: " + std::to_string(rq.body.size()) + "\r\n";
     head += "\r\n";

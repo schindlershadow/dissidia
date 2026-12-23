@@ -61,6 +61,9 @@ int main(int argc, char** argv) {
         r = perform(p);
         CHECK(r.ok() && r.text() == "{\"a\":1}" && r.header("X-Method") == "POST" && r.header("x-auth") == "Bearer abc" &&
               r.header("X-Type") == "application/json");
+        CHECK(r.header("X-Agents") == "psprecomp-cloudsync");
+        p.headers.push_back({"User-Agent", "Mine/1.0"});
+        CHECK(perform(p).header("X-Agents") == "Mine/1.0");   // the caller's replaces ours: sent once
         p.method = "PUT"; p.body.assign(100000, 'z');
         r = perform(p);
         CHECK(r.ok() && r.body.size() == 100000 && r.header("X-Method") == "PUT");
