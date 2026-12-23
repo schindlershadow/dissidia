@@ -27,6 +27,7 @@
 #include "hle/psp_saves_page.h"
 #include "hle/psp_conflict_view.h"
 #include "psp_file_dialog.h"
+#include "psp_dynres.h"
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
@@ -37,6 +38,7 @@
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
 #include "psp_file_dialog.h"
+#include "psp_dynres.h"
 
 #include <SDL.h>
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -259,7 +261,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -357,6 +359,7 @@ float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
+bool g_dynres = false;                 // Dynamic Resolution
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -1222,6 +1225,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             char hb[256];
             std::snprintf(hb, sizeof hb, "Internal 3D resolution\nCurrently %d x %d (%gx the PSP's 480 x 272). Used %s. Higher is sharper and costs more GPU time. 2x suits most devices; 1.5x saves GPU time on phones and handhelds.", pw, ph, n, menu ? "in the menus and everywhere outside a battle" : "while a battle is running");
             m.help = hb;
+            break;
+        }
+        case ROW_DYNRES: {
+            const bool vk = renderer_vulkan_at_start(), on = vk && g_dynres;
+            m.label = "Dynamic Resolution";
+            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = vk && !on;
+            m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
             break;
         }
         case ROW_WIDE: {
@@ -2394,7 +2405,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -2464,7 +2475,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_SCALE: case ROW_SCALE_MENU: { const float n = r == ROW_SCALE_MENU ? g_rs_menu : g_rs_game; return lv(n <= 1 ? 0 : n < 2 ? 1 : n == 2 ? 2 : 4); }
     case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
     case ROW_WIDE: return lv(0);
-    case ROW_FPSCOUNT: return lv(0);
+    case ROW_DYNRES: case ROW_FPSCOUNT: return lv(0);
     case ROW_FPS_MENUS: return lv(0);
     case ROW_PERF: return lv(0);
     case ROW_KEEPLOGS: return lv(0);
@@ -3109,6 +3120,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_REPLAYS: if (g_cloud.replays != (d > 0)) { g_cloud.replays = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
     case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_RESTORE: break;
+    case ROW_DYNRES: if (renderer_vulkan_at_start()) { g_dynres = d > 0; save("dynamic_res", d > 0 ? "1" : "0"); } break;
     case ROW_VSYNC:
         if (const int v = std::clamp(psp_vsync_wanted() + (d > 0 ? 1 : -1), 0, 2); v != psp_vsync_wanted()) {
             psp_vsync_set(v);
@@ -3351,7 +3363,7 @@ void build_rows() {
         add(ROW_FPSCOUNT);
         break;
     case PAGE_GRAPHICS:
-        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
+        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
         add(ROW_SEC_TEX);   // packs: switch, install one from a file, delete
@@ -4501,6 +4513,7 @@ void confirm_row() {
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
+    case ROW_DYNRES: change(g_dynres ? -1 : 1); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
     case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save("menu_fps", std::to_string(g_fps.rates[0])); } return; }
     case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
@@ -4931,6 +4944,8 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
     if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
+    if ((it = g_saved.find("dynamic_res")) != g_saved.end()) put("PSPRECOMP_DYNAMIC_RES", it->second == "1" ? "1" : "0");
+    { const char* e = std::getenv("PSPRECOMP_DYNAMIC_RES"); g_dynres = e && !std::strcmp(e, "1"); }
     if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1" || it->second == "2")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("ge_ring")) != g_saved.end() && (it->second == "map" || it->second == "sub"))
@@ -5284,13 +5299,15 @@ void psp_settings_tick() {
     }
     {   // menu <-> in-game render scale: the game module reports the context; the targets are resized while the game thread is parked
         const float want = desired_rs();
-        if (g_rs_split && !g_pending_rs.load() && want != g_rs_requested && want != ge_draw_render_scale()) { g_pending_rs = want; }
+        if (g_rs_split && !g_pending_rs.load() && want != g_rs_requested && want != ge_draw_chosen_scale()) { g_pending_rs = want; }
         g_rs_requested = want;
         if (!g_open.load() && g_pending_rs.load() && g_parked.load() > 0) {
             if (!ge_draw_set_render_scale(g_pending_rs.load())) std::fprintf(stderr, "[SETTINGS] render scale change refused (PSPRECOMP_GE_AB is on)\n");
             g_pending_rs = 0;
         }
     }
+    const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
+    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(g_fps.get ? g_fps.get() : 30, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps())));
     if (!g_open.load()) return;
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back
         std::fprintf(stderr, "[SETTINGS] closing: multiplayer session started\n");

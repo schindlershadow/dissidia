@@ -129,6 +129,13 @@ battle is capped just under the display's refresh rate (59 at 60 Hz, 116 at 120,
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 
+### `PSPRECOMP_DYNAMIC_RES`
+`1` = on, else off (default). Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
+chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
+Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
+changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.
+On a virtual display (Xvfb) with the NVIDIA driver the present call waits for the GPU; measure there with `PSPRECOMP_VK_NO_PRESENT=1`.
+
 ### `PSPRECOMP_DISC0`
 - **Read in:** `runtime/src/main.cpp`
 - **Type:** env (path string).

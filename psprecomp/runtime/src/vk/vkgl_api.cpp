@@ -426,6 +426,8 @@ bool active() { return g_active; }
 bool device_info(DeviceInfo* out) { return g_active && core_device_info(out); }
 bool astc_ldr(unsigned gl_format) { return g_active && astc_supported((GLenum)gl_format); }
 void set_profile(bool on) { if (g_active) core_set_profile(on); }
+void keep_images(bool on) { if (g_active) core_keep_images(on); }
+double take_gpu_ms() { return g_active ? core_take_gpu_ms() : -1; }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
 bool init(SDL_Window* window, int vsync, std::string* err) {

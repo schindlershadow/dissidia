@@ -111,6 +111,10 @@ int ge_draw_tall_rows();
 /// Change the render scale live (settings menu): resizes every render target,
 /// keeping its picture. Main (GL) thread, game paused. False if refused.
 bool ge_draw_set_render_scale(float n);
+float ge_draw_chosen_scale();          // the last scale set that way; the live one (ge_draw_render_scale) is lower while dynamic resolution holds the frame rate
+/// Dynamic resolution (psp_dynres.h), main thread, call every tick: hold this frame rate by lowering the live scale, switched right
+/// after a shown frame. 0 = off (back to the chosen scale), < 0 = keep the scale and do not measure (game paused).
+void ge_draw_dynamic_scale(float fps);
 
 /// Settings menu, Debug page (main/GL thread, game paused; not saved).
 /// GPU sync mode, as PSPRECOMP_GE_SYNC: 0 off, 1 glFinish per batch, 2 per

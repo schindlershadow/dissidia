@@ -56,6 +56,11 @@ struct PerfSample {
 };
 void set_profile(bool on);
 bool take_perf(PerfSample* out);
+/// Dynamic resolution. keep_images(true): the memory of deleted render targets is kept for new ones of any size (at most 1 GB), so
+/// a render scale switch needs no new memory. take_gpu_ms(): GPU time per frame, averaged since its last call;
+/// -1 = none measured. Call both on the GL thread.
+void keep_images(bool on);
+double take_gpu_ms();
 /// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
 /// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
 /// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().

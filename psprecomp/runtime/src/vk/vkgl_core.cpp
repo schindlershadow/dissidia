@@ -116,6 +116,7 @@ struct Globals {
     uint64_t clears_folded = 0, passes = 0;   // glClear turned into a load op / render passes begun
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
+    double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
     double ov_gpu_sum = 0; uint64_t ov_gpu_n = 0;                       // the overlay's own GPU-time window (core_take_perf)
     std::unordered_map<std::string, std::pair<double, uint64_t>> ov_pp;  // pass label -> (ms, count) for the overlay
     std::atomic<bool> want_prof{false};                                    // overlay on: record the per-pass profile
@@ -244,7 +245,54 @@ static void destroy_buffer_now(Buffer& b) {
     if (b.buf) vmaDestroyBuffer(g().vma, b.buf, b.alloc);
     b = Buffer{};
 }
+// Dynamic resolution (core_keep_images): getting memory for a large render target can take the driver over 10 ms, a visible hitch
+// at every scale switch. So while it is on, the memory of deleted render targets is kept and new ones of any size are placed in
+// it. Only targets the GPU is done with get here. Oldest first; over the limit they go.
+static bool g_keep_images = false;
+static std::vector<VmaAllocation> g_kept;
+static constexpr VkDeviceSize kKeepBytes = VkDeviceSize(1024) << 20;
+static VkDeviceSize alloc_size(VmaAllocation a) { VmaAllocationInfo i{}; vmaGetAllocationInfo(g().vma, a, &i); return i.size; }
+static void free_img(Img& im);
 static void destroy_img_now(Img& im) {
+    if (g_keep_images && im.shared_mem && im.alloc) {
+        g_kept.push_back(im.alloc);
+        im.alloc = nullptr;   // free_img leaves the memory alone
+        VkDeviceSize sum = 0;
+        for (VmaAllocation k : g_kept) sum += alloc_size(k);
+        while (sum > kKeepBytes) { sum -= alloc_size(g_kept.front()); vmaFreeMemory(g().vma, g_kept.front()); g_kept.erase(g_kept.begin()); }
+    }
+    free_img(im);
+}
+void core_keep_images(bool on) {
+    g_keep_images = on;
+    if (!on) { for (VmaAllocation k : g_kept) vmaFreeMemory(g().vma, k); g_kept.clear(); }
+}
+// A render target in the smallest kept memory that fits, else in new memory with a quarter to spare (one 0.1x step up needs up to
+// 21 % more). False: nothing made, the caller takes the normal way.
+static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
+    if (vkCreateImage(g().dev, &ii, nullptr, &n.image) != VK_SUCCESS) { n.image = VK_NULL_HANDLE; return false; }
+    VkMemoryRequirements rq{};
+    vkGetImageMemoryRequirements(g().dev, n.image, &rq);
+    size_t best = g_kept.size();
+    VkDeviceSize best_size = 0;
+    for (size_t i = 0; i < g_kept.size(); i++) {
+        VmaAllocationInfo a{};
+        vmaGetAllocationInfo(g().vma, g_kept[i], &a);
+        if (a.size < rq.size || a.offset % rq.alignment || !(rq.memoryTypeBits >> a.memoryType & 1)) continue;
+        if (best == g_kept.size() || a.size < best_size) { best = i; best_size = a.size; }
+    }
+    if (best < g_kept.size()) { n.alloc = g_kept[best]; g_kept.erase(g_kept.begin() + long(best)); }
+    else {
+        rq.size += rq.size / 4;
+        VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+        if (vmaAllocateMemory(g().vma, &rq, &ai, &n.alloc, nullptr) != VK_SUCCESS) n.alloc = nullptr;
+    }
+    if (n.alloc && vmaBindImageMemory(g().vma, n.alloc, n.image) == VK_SUCCESS) { n.shared_mem = true; return true; }
+    vmaDestroyImage(g().vma, n.image, n.alloc);
+    n = Img{};
+    return false;
+}
+static void free_img(Img& im) {
     if (im.att_view && im.att_view != im.view) vkDestroyImageView(g().dev, im.att_view, nullptr);
     if (im.view) vkDestroyImageView(g().dev, im.view, nullptr);
     if (im.image) vmaDestroyImage(g().vma, im.image, im.alloc);
@@ -285,6 +333,8 @@ static void frame_begin(int i) {
             g().gpu_ms_n++;
             g().ov_gpu_sum += ns * g().ts_period * 1e-6;
             g().ov_gpu_n++;
+            g().dr_gpu_sum += ns * g().ts_period * 1e-6;
+            g().dr_gpu_n++;
         }
     }
     if (f.pp && f.pp_labels.size() > 1) {
@@ -401,7 +451,7 @@ static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
     im.layout = nl;
 }
 
-static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool target = false) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = fmt; ii.extent = {(uint32_t)w, (uint32_t)h, 1};
     ii.mipLevels = (uint32_t)levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -413,15 +463,17 @@ static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageU
     // images share blocks; the big ones (screen-size targets) keep what the driver prefers.
     static const bool own_old = std::getenv("PSPRECOMP_VK_OWNBLOCK_OLD") != nullptr;
     static const bool test_own = std::getenv("PSPRECOMP_VK_TEST_OWNBLOCK") != nullptr;   // test aid: as if this driver preferred it too
-    VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
-    if (r == VK_SUCCESS) {
-        VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
-        if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
-        else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
-        if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
-        if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+    if (!(target && g_keep_images && create_shared_img(ii, n))) {
+        VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
+        if (r == VK_SUCCESS) {
+            VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
+            if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
+            else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
+            if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
+            if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+        }
+        if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     }
-    if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = n.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     const bool ds = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
@@ -619,8 +671,8 @@ void tex_image(GLuint id, int level, GLenum ifmt, int w, int h, GLenum fmt, GLen
             defer_destroy(t->img);
             t->img = Img{};
             const bool ok = fi.depth
-                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
-                : create_img(t->img, fi.vk, w, h, mip_count(w, h), kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, !data)
+                : create_img(t->img, fi.vk, w, h, mip_count(w, h), kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, !data);
             if (!ok) return;
         }
         t->ifmt = ifmt;
@@ -728,8 +780,8 @@ void rbo_storage(GLuint id, GLenum ifmt, int w, int h) {
     defer_destroy(r->img);
     r->img = Img{};
     r->ifmt = ifmt;
-    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
-    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, true);
+    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
 }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -1388,7 +1440,7 @@ static Img* snapshot_of(Img& src) {
     if (!sn.valid() || sn.w != src.w || sn.h != src.h || sn.fmt != src.fmt) {
         defer_destroy(sn);
         sn = Img{};
-        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
     }
     g_end_reason = "feedback"; end_pass();
     VkCommandBuffer cb = main_cb();
@@ -2143,6 +2195,7 @@ void core_shutdown() {
     hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
     if (gl.dev) vkDeviceWaitIdle(gl.dev);
+    core_keep_images(false);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);
     if (gl.set2_layout) vkDestroyDescriptorSetLayout(gl.dev, gl.set2_layout, nullptr);
@@ -2248,6 +2301,12 @@ int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
+double core_take_gpu_ms() {
+    if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
+    const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);
+    G->dr_gpu_sum = 0; G->dr_gpu_n = 0;
+    return ms;
+}
 bool core_take_perf(PerfSample* out) {
     if (!G || !out || !G->ts_period) return false;
     Globals& gl = *G;

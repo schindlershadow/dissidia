@@ -10,6 +10,8 @@
 
 **Spec:** `../specs/2026-12-23-graphics-and-achievements-findings.md` (Dynamic resolution)
 
+> **As built:** the prepared target sets (`ge_draw_prepare_scales` / `ge_draw_swap_scale`) were replaced by reusing the memory of old targets in vkgl, which allows any 0.1x step. The goal is a steady rate at the player's frame cap.
+
 ## Global Constraints
 - Paths are relative to `psprecomp/`. Off by default; Vulkan only (OpenGL has no GPU timer here; the row says so).
 - The saved Render Scale is the maximum and is never overwritten. The minimum is 1x.

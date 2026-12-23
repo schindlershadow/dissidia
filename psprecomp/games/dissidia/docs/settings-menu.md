@@ -190,4 +190,5 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
 
 - System > **Reset to Default Settings** (asks Reset / Keep, Keep pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame rate Unlocked and VSync on at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: frame rate Unlocked, VSync on.
 - Display > **Vertical Sync**: Off / On / VRR (`vsync=0|1|2`); VRR is described in [frame-rate.md](frame-rate.md).
+- Graphics > **Dynamic Resolution**: Off / On (`dynamic_res=0|1`, off by default, needs Vulkan): holds the Battle Frame Cap by lowering the live scale in a battle, never above Render Scale (In Game); see [frame-rate.md](frame-rate.md) "Dynamic resolution".
 - System > **RetroAchievements**: On / Off (`achievements=0|1`), user name, password, log out, status: [retroachievements.md](retroachievements.md).

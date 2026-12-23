@@ -27,6 +27,7 @@ struct Img {
     int w = 0, h = 0, levels = 1, valid_levels = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bool shared_mem = false;         // its memory can be given to another image (dynamic resolution)
     uint64_t used_serial = 0;        // submission serial of the last command stream use
     uint64_t gen = 0;                // unique per created image (framebuffers compare it; handles can be reused)
     bool valid() const { return image != VK_NULL_HANDLE; }
@@ -172,6 +173,8 @@ int core_hdr_white();
 std::string core_hdr_display_id();
 bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
+void core_keep_images(bool on);
+double core_take_gpu_ms();
 bool core_take_perf(PerfSample* out);
 int core_hdr_encoding();
 const char* core_hdr_reason();

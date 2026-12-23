@@ -20,6 +20,8 @@ void psp_vsync_set(int mode);
 inline int psp_vrr_cap_for(int hz) { return hz <= 0 ? 0 : int(hz - hz * hz / 3600.0); }
 /// The cap for the display the window is on, 0 when not in VRR mode. Any thread.
 int psp_present_cap_fps();
+/// Refresh rate of the display the window is on (looked up once a second), 0 = not known. Any thread.
+int psp_present_refresh_hz();
 /// Apply the current choice to a GL context (call on the GL thread; the Vulkan backend reads psp_vsync_wanted()).
 void psp_vsync_apply_gl();
 

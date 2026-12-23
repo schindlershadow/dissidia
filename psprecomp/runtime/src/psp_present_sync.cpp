@@ -34,6 +34,7 @@ std::atomic<int> g_vsync{-1};        // -1: not read from the environment yet
 std::atomic<int> g_vsync_applied{-1};// what the presenting thread last applied (GL swap interval / Vulkan swapchain)
 std::atomic<int> g_target_fps{0};
 std::atomic<int> g_cap_fps{0};       // VRR: the unlocked battle's frame rate cap
+std::atomic<int> g_refresh{0};       // the display's refresh rate
 const char* const kVsyncName[3] = {"off", "on", "VRR"};
 
 // ---- present timing statistics (PSPRECOMP_PRESENT_STATS=1)
@@ -111,6 +112,7 @@ void psp_vsync_set(int mode) {
     if (g_vsync.exchange(mode) != mode) std::fprintf(stderr, "[PRESENT] vertical sync %s (applied at the next frame)\n", kVsyncName[mode]);
 }
 
+int psp_present_refresh_hz() { return g_refresh.load(std::memory_order_relaxed); }
 int psp_present_cap_fps() { return g_cap_fps.load(std::memory_order_relaxed); }
 
 // Once a second (the window can move to another display, the display can change its rate) and when the choice changes.
@@ -121,11 +123,12 @@ static void update_cap(SDL_Window* w, int mode) {
     if (mode == last_mode && now - last < std::chrono::seconds(1)) return;
     last = now; last_mode = mode;
     SDL_DisplayMode dm{};
-    if (mode == 2 && w) {   // the display's current mode: the window's own is the one it would use in full screen
+    if (w) {   // the display's current mode: the window's own is the one it would use in full screen
         const int di = SDL_GetWindowDisplayIndex(w);
         if (di < 0 || SDL_GetCurrentDisplayMode(di, &dm) != 0) dm.refresh_rate = 0;
     }
-    const int cap = psp_vrr_cap_for(dm.refresh_rate);
+    const int cap = mode == 2 ? psp_vrr_cap_for(dm.refresh_rate) : 0;
+    g_refresh.store(dm.refresh_rate);
     if (g_cap_fps.exchange(cap) != cap) std::fprintf(stderr, "[PRESENT] VRR: display %d Hz, unlocked battles capped at %d fps (0 = no cap)\n", dm.refresh_rate, cap);
 }
 
