@@ -1953,11 +1953,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Quit\nCloses the game.";
             break;
         case ROW_VSYNC: {
-            const bool on = psp_vsync_wanted() != 0;
+            const int v = psp_vsync_wanted();
             m.label = "Vertical Sync";
-            m.value = on ? "On" : "Off"; m.toggle = true;
-            m.can_dec = on; m.can_inc = !on;
-            m.help = "Vertical sync\nOn: no tearing; with a variable refresh rate screen the picture stays smooth at any frame rate. "
+            m.value = v == 2 ? "VRR" : v ? "On" : "Off";
+            m.can_dec = v > 0; m.can_inc = v < 2;
+            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen with the battle frame cap on Unlocked; "
+                     "stays just under the screen's rate for the lowest delay without tearing. "
                      "Off: the lowest delay, but the picture can tear.";
             break;
         }
@@ -3067,9 +3068,9 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
     case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_RESTORE: break;
     case ROW_VSYNC:
-        if ((d > 0) != (psp_vsync_wanted() != 0)) {
-            psp_vsync_set(d > 0);
-            save("vsync", d > 0 ? "1" : "0");
+        if (const int v = std::clamp(psp_vsync_wanted() + (d > 0 ? 1 : -1), 0, 2); v != psp_vsync_wanted()) {
+            psp_vsync_set(v);
+            save("vsync", std::to_string(v));
         }
         break;
     case ROW_FPS_MENUS: {
@@ -3660,7 +3661,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     }
     write_file("*", "defaults");
     if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
-    psp_vsync_set(true);
+    psp_vsync_set(1);
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
 }
@@ -4448,7 +4449,7 @@ void confirm_row() {
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
     case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save("menu_fps", std::to_string(g_fps.rates[0])); } return; }
-    case ROW_VSYNC: change(psp_vsync_wanted() ? -1 : 1); return;
+    case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
     case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
     case ROW_FX: change(ge_draw_fx_shaders() ? -1 : 1); return;
@@ -4875,7 +4876,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
     if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
-    if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_VSYNC", it->second);
+    if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1" || it->second == "2")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("ge_ring")) != g_saved.end() && (it->second == "map" || it->second == "sub"))
         put("PSPRECOMP_GE_RING", it->second);

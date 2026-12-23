@@ -363,7 +363,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "fxlights") {   // fxlights <0|1>: lights from glowing effects off / on (psp_fx_lights_set), for an A/B of the same trial in one run
             int v = 1; ss >> v;
             ev.push_back({t, 16, static_cast<uint32_t>(v), 0, "", rel});
-        } else if (cmd == "vsync") {   // vsync <0|1>: vertical sync off / on while running (psp_vsync_set), for pacing A/B in one run
+        } else if (cmd == "vsync") {   // vsync <0|1|2>: vertical sync off / on / VRR while running (psp_vsync_set), for pacing A/B in one run
             int v = 1; ss >> v;
             ev.push_back({t, 30, static_cast<uint32_t>(v), 0, "", rel});
         } else if (cmd == "train") {   // train <option row> <value>: set a Training option as the options panel would (0 CPU ACTION: 0 normal 1 stand 2 guard)
@@ -700,7 +700,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             g_injected_ranalog_deadline_ms.store(e.b == 0x8080u ? 0 : INT64_MAX, std::memory_order_relaxed);
             continue;
         }
-        if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
+        if (e.kind == 30) { psp_vsync_set(int(e.a)); continue; }
         if (e.kind == 41) {
             for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = i ? test_fighter(1) : test_player())
                 std::fprintf(stderr, "[TEST] where %u %.4f %.4f %.4f\n", i, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u));

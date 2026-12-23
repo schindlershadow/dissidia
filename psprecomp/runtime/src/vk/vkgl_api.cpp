@@ -428,7 +428,7 @@ bool astc_ldr(unsigned gl_format) { return g_active && astc_supported((GLenum)gl
 void set_profile(bool on) { if (g_active) core_set_profile(on); }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
-bool init(SDL_Window* window, bool vsync, std::string* err) {
+bool init(SDL_Window* window, int vsync, std::string* err) {
     if (!core_init(window, vsync, err)) return false;
     install();
     g_active = true;
@@ -456,7 +456,7 @@ unsigned long long mirror_runs() { return mirror_epoch(); }
 void mirror_off() { if (g_active) mirror_end(); }
 void mirror_flush() { if (g_active) mirror_run(); }
 void mirror_drop(unsigned fbo) { if (g_active) mirror_forget(fbo); }
-void set_swap_interval(bool vsync) { core_set_vsync(vsync); }
+void set_swap_interval(int vsync) { core_set_vsync(vsync); }
 void drawable_size(SDL_Window* window, int* w, int* h) { core_drawable_query(window, w, h); }
 
 }  // namespace vkgl

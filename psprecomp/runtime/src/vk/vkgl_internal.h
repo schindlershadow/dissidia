@@ -157,7 +157,7 @@ struct FmtInfo { VkFormat vk; int bpp; bool depth; };
 bool fmt_for_internal(GLenum ifmt, FmtInfo* out);
 
 // object tables (names are indices; 0 is "none")
-bool core_init(SDL_Window* w, bool vsync, std::string* err);
+bool core_init(SDL_Window* w, int vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
@@ -177,7 +177,7 @@ int core_hdr_encoding();
 const char* core_hdr_reason();
 const char* rt_unavailable_reason();
 void core_swap();
-void core_set_vsync(bool v);
+void core_set_vsync(int v);
 void core_drawable(int* w, int* h);
 void core_drawable_query(SDL_Window* window, int* w, int* h);   // current window size; resizes the default framebuffer
 

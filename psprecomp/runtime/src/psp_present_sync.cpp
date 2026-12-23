@@ -150,7 +150,7 @@ void psp_present_before_swap(SDL_Window* w) {
     if (g_vsync_applied.load() != want) {
 #if defined(PSPRECOMP_HAVE_VKGL)
         if (vkgl::active()) {
-            vkgl::set_swap_interval(want != 0);   // new swapchain (present mode) at this swap
+            vkgl::set_swap_interval(want);   // new swapchain (present mode) at this swap
             g_vsync_applied.store(want);
         } else
 #endif

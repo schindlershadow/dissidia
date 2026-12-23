@@ -1223,7 +1223,7 @@ int psp_runtime_init_sdl() {
 #endif
     if (use_vk) {
         std::string verr;
-        bool vk_ok = vkgl::init(g_window, psp_vsync_wanted() != 0, &verr);
+        bool vk_ok = vkgl::init(g_window, psp_vsync_wanted(), &verr);
         psp_startup_mark(vk_ok ? "Vulkan device and swapchain up" : "Vulkan init failed");
         if (vk_ok) {
             // A driver that starts without an error and then draws garbage (a broken custom or vendor driver) is caught by a known-picture test.
