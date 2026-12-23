@@ -1778,6 +1778,28 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
               tb += " | parties"; for (uint32_t k = 0; k < 12; k++) { int16_t v; std::memcpy(&v, g_ram + psp_off((0x09B6DF08u + 0x118u + 2 * k)), 2); std::snprintf(t, sizeof t, " %d", v); tb += t; }
               std::fprintf(stderr, "[OWNROOM] Party Select result code %u arg %u; room table ids%s\n", c, ar, tb.c_str()); }
           if (g_ffao_t > 0.f && !cd) { cd = true; std::fprintf(stderr, "[OWNROOM] Party Select countdown running (%.0f)\n", g_ffao_t); } }
+        // #231: nobody joins a party. Once the member table is complete (result code 6, the screen's input state) every
+        // copy fills what retail's joins, lock and format dialog would leave behind, the same on every machine: member k in
+        // party list k & 1, the party record's header from the room record's level (row 0, Tournament). Then it leaves as
+        // the format screens do (exit result 1, screen 12). No message is sent.
+        static const bool ownparty_old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNPARTY_OLD") != nullptr;
+        const uint32_t app = static_cast<uint32_t>(ctx->r[5]), lob = okp(app) ? r32(app + 0x238u) : 0u;
+        if (FuncPtr go = ovl_menu_lookup(0x08A79E68u); !ownparty_old && go && okp(lob) && r32(sc + 0x228u) == 1u && r32(0x09B6EEF0u) == 6u) {
+            const uint32_t rt = 0x09B6DF08u; int16_t list[2][6]; int n = 0; for (auto& l : list) { std::fill(l, l + 5, int16_t(-1)); l[5] = 0; }
+            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((rt + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10) continue; int16_t* l = list[id & 1]; l[l[5]++] = id; n++; }
+            if (n >= 2) {
+                gw_memcpy(g_ram, g_ram + psp_off((rt + 0x118u)), list, sizeof list);
+                int16_t lv; std::memcpy(&lv, g_ram + psp_off((lob + 0x228u + 0x962u)), 2);
+                const uint8_t head[6] = {0, 0, static_cast<uint8_t>(lv >= 0 ? 1 : 0), 7, 0, static_cast<uint8_t>(lv)};
+                gw_memcpy(g_ram, g_ram + psp_off(0x09B6E050u), head, sizeof head);
+                w32(app + 0x274u, 1u);
+                const recomp_context save = *ctx; ctx->r[4] = static_cast<int32_t>(app + 0x1B0u); ctx->r[5] = 12; go(rdram, ctx); *ctx = save;
+                std::string o2; for (int p = 0; p < 2; p++) { o2 += p ? " B:" : "A:"; for (int k = 0; k < list[p][5]; k++) o2 += " " + std::to_string(list[p][k]); }
+                std::fprintf(stderr, "[OWNPARTY] %d members placed from the member table (%s; level %d), Party Select skipped\n", n, o2.c_str(), lv);
+                w32(sc + 0x228u, 2u);   // the screen's waiting state: this runs once
+            }
+            o(rdram, ctx); return;
+        }
         bool all_placed = false; int mem = 0;
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) {
             const uint32_t rt = 0x09B6DF08u;
