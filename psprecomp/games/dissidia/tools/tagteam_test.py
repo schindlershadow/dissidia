@@ -7267,12 +7267,12 @@ def check_mp_rb_cpu_assist(a, out):
 
 def check_mp_rb_relearn(a, out):
     """23 Dec (user, RP6 on mobile: the Deck split and 14 repairs in a row gave up after 10 s): what differs between the copies by design was learned at the start of the fight only, and a fighter that
-    tags in later loads its model, maybe at another address: up to 23,000 line groups asked for. Two copies (_mp_ffa_pair), tag-ins at 30 s and 36 s, a repair from frame 1650 with nothing wrong
-    (RESYNC_AT). Passes when B learns once more after the tag-ins, the repair is done and NETSYNC is 0. PSPRECOMP_ROLLBACK_RELEARN_OLD=1 (--env) fails it."""
-    v = Verdict(); got = _mp_ffa_pair(a, out, ['PSPRECOMP_TAGTEAM_KOLIST=slot1:30,extra0:36', 'PSPRECOMP_ROLLBACK_RESYNC_AT=1650'], secs='80')
+    tags in later loads its model, maybe at another address: up to 23,000 line groups asked for. Two copies (_mp_ffa_pair), tag-ins at 30 s and 36 s, a repair from frame 2100 with nothing wrong
+    (RESYNC_AT; the tag-ins' file loads reach frame 1693, and a repair never rewinds over one). Passes when B learns once more after the tag-ins, the repair is done and NETSYNC is 0. PSPRECOMP_ROLLBACK_RELEARN_OLD=1 (--env) fails it."""
+    v = Verdict(); got = _mp_ffa_pair(a, out, ['PSPRECOMP_TAGTEAM_KOLIST=slot1:30,extra0:36', 'PSPRECOMP_ROLLBACK_RESYNC_AT=2100'], secs='80')
     lf = [int(m.group(1)) for l in got['B'] for m in [re.search(r'by-design differences learned from the state after frame (\d+): done', l)] if m]
-    v.check(any(1000 < f < 1650 for f in lf), 'B learns again after the tag-ins (learned at %s)' % lf)
-    rs = [l for l in got['B'] if re.search(r'resync from the state after frame 1[67]\d\d: done', l)]
+    v.check(any(1000 < f < 2100 for f in lf), 'B learns again after the tag-ins (learned at %s)' % lf)
+    rs = [l for l in got['B'] if re.search(r'resync from the state after frame 2[01]\d\d: done', l)]
     v.check(len(rs) == 1, 'the repair is done (%s)' % (rs[0].strip()[-190:] if rs else [l.strip()[:160] for l in got['B'] if 'resync from the state' in l][:3]))
     for side in 'AB':
         _netsync0(v, side, got[side])

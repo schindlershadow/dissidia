@@ -902,9 +902,18 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   when the host's model lies at another address, the motion is set from the repaired motion player (actor +0x164, time +0x1A8), without the rest of a blend. Seed 7: 3 of 3 PASS with one repair;
   opt-out `PSPRECOMP_ROLLBACK_RS_MOTION_OLD=1` (logs `RSINV`) 3 of 3 FAIL. Then 24 of 24 other seeds held after one repair
   (before: about 1 in 10 split again). One of them failed `rb_resim_stepped` only: the check judged a held fight by the hash, which holds the flag words now; it goes by the battle clock in 1v1 too.
-  Probably also the cause of the older open entry "one value parts some time after a repair that held" (`assist_gauge` or `emitters` first, 22 Dec): not proven. **Still open:** in 20 runs of `fault_corrupt_300` on fb5910f7 (23 Dec) all passed, but r18 (seed 19) parted 10 frames after three repairs in a row (370, 430, 490: `fighter0.pos.y` / `body.y` and the camera controls first; fighter 0 stood still in height here and rose on the host), then held. 3 reruns of seed 19 were clean, so it depends on timing.
+  Probably also the cause of the older open entry "one value parts some time after a repair that held" (`assist_gauge` or `emitters` first, 22 Dec): not proven. See the next entry.
   Diagnostics: `PSPRECOMP_ROLLBACK_RS_PATH=<first>-<last>` with `RS_DUMP` (both copies' memory in the replayed frames), `PSPRECOMP_ROLLBACK_RS_WATCH=<hex offset>` (who writes that word of the
   second fighter from the repair on).
+- **Repairs that never ended: leftover data in the EX Force spheres (23 Dec, `fault_corrupt_300`, 40 runs with `RS_DUMP`: 1 failed, 2 split again for a while).** A new sphere slot holds what the heap had
+  there before, on each copy something else. When such a word looked like a pointer, the rule "a pointer on either side stays" kept it: 5 spheres of the guest had a wrong speed and direction
+  (+0x34..+0x44, +0x50) at every repair from frame 600 to 1640, were collected at other times, and the copies parted after nearly every repair (`assist_gauge` first, then the fighters). In the sphere
+  array the host's word is now taken unless it is a heap pointer that no sphere of this copy holds (`sphere_word`). Log `N words of the EX Force spheres taken over`. The repair hashes of those lines changed:
+  same build on every device. Opt-out `PSPRECOMP_ROLLBACK_RS_ORBWORD_OLD=1` (logs `RSINV`); suite scenario `fault_corrupt_orb` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_ORB=<frame>` with `RESYNC_AT`) fails with it
+  (3 of 3). With the fix `fault_corrupt_300` passed 40 of 40 and no run split again within 10 frames of a repair.
+  **Open, minor:** in 4 of those 40 runs a fighter's `pos.x` / `pos.z` drifted slightly 60 to 1100 frames after a repair that held and was repaired again (1 to 4 times). Injected fault only.
+  **Known limit:** when a projectile is in flight on the host at the repaired frame and not on the guest (`projectile emitters: .. order left`), its hit is missing in the replay and the copies part again within
+  10 frames. The repair after the projectile's end holds, 2 to 4 s later (r17, r35). A live projectile points to each copy's own effect and collision objects, so it is not copied.
 - **A mobile match that could not be repaired (23 Dec, Deck + laptop + RP6 on mobile data).** Split: a CPU fighter that tagged in at 487 s drew assist 7 on the Deck and 9 on the others. The assist was
   drawn from the gameplay random word 0x09AF84D0, which had parted (66 draws) between 247 s and 487 s; the Deck's player was out and watching by then. Who drew is not known: a two-copy test
   of 64 s showed the same draws. Every delivered frame of a tag battle now starts the word from the match seed (0x09AFDE48) and the frame number, so a drift lasts one frame at most

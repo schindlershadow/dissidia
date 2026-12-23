@@ -585,6 +585,7 @@ bool emit_order_word(uint32_t a) {   // a word of the free stack, the list head 
 struct SimRange { uint32_t lo, hi; };
 std::vector<SimRange> g_sim_ranges; uint32_t g_sim_ranges_frame = 0xFFFFFFFEu;
 uint32_t g_hh_id0[2] = {0, 0};   // the effect pool's / sound heap's next handle id when the battle's tracking started (rs_apply fx_block: older blocks were allocated before the fight)
+SimRange g_sph{0, 0};   // the EX Force sphere array (sphere_word)
 size_t g_orb_from = ~size_t(0);   // g_sim_ranges[g_orb_from..]: the EX Force sphere ranges (orb_line)
 // The motion trails (FUN_0884BB48): a ring of drawn poses per fighter (header actor +0x76C) and per object of the list *(0x089D4958) +0x24 (header +0x5D8):
 // +8 the entries (0x140 each), +0xC how many, +0x10 oldest, +0x14 used. Only drawn (FUN_0884B908). As with the hit sparks, a count patched over this copy's own
@@ -608,7 +609,7 @@ uint32_t fighter_gmo(uint32_t act) {
 const std::vector<SimRange>& sim_ranges() {
     const uint32_t f = P_frame();
     if (f == g_sim_ranges_frame) return g_sim_ranges;
-    g_sim_ranges_frame = f; g_sim_ranges.clear(); g_trail_arr.clear(); g_trail_cnt.clear();
+    g_sim_ranges_frame = f; g_sph = {0, 0}; g_sim_ranges.clear(); g_trail_arr.clear(); g_trail_cnt.clear();
     auto okp = [](uint32_t p) { return p >= 0x08800000u && p < 0x0A000000u; };
     auto add = [&](uint32_t p, uint32_t len) { if (okp(p) && len) g_sim_ranges.push_back({p, p + len}); };
     const uint32_t bs = r32(0x089D6A10u);
@@ -657,7 +658,7 @@ const std::vector<SimRange>& sim_ranges() {
     if (!orbs_old && okp(mgr)) {
         add(mgr, 0xB4u); add(mgr + 0xD4u, 0x1C4u - 0xD4u);   // (+0xB4..+0xD3: the billboard buffer, orb_bb_word)
         const uint32_t pool = mgr + 0xDCu, base = r32(pool + 8u), cnt = r32(pool + 4u);
-        if (cnt > 0 && cnt <= 2048u) add(base, cnt * 0x74u);
+        if (cnt > 0 && cnt <= 2048u) { add(base, cnt * 0x74u); if (okp(base)) g_sph = {base, base + cnt * 0x74u}; }
         const uint32_t fb = r32(mgr + 0x1C0u), fn = r32(mgr + 0x1BCu);
         if (fn > 0 && fn <= 12u) add(fb, fn * 0x48u);   // (12: the tag team's extras too, orblist_init_hook)
         const uint32_t cb = r32(mgr + 0x19Cu), cn = r32(mgr + 0x198u);
@@ -2332,6 +2333,12 @@ bool struct_viewer_word(uint32_t a) {
     for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) return dissidia_netsync_viewer_mask(a - r.lo) != ~0u;
     return false;
 }
+// A word of the sphere array. A slot not used yet holds what the heap had there before, on each copy something else, and any of it can look like a
+// pointer. The rule "a word that is a pointer on either side stays" then kept that in a live sphere's speed, direction and draw data for the rest of the
+// fight: it flew and was collected otherwise, and the copies parted again and again (assist_gauge first). So the host's word is taken unless it is
+// a heap pointer that no sphere of this copy holds. PSPRECOMP_ROLLBACK_RS_ORBWORD_OLD=1: old.
+bool rs_orbword_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_ORBWORD_OLD") != nullptr; return v; }
+bool sphere_word(uint32_t a) { sim_ranges(); return a >= g_sph.lo && a < g_sph.hi; }
 bool sptr_ok(uint32_t a, uint32_t mine, uint32_t theirs) { return !emit_order_word(a) && !sptr_old() && shared_ptr(mine) && shared_ptr(theirs) && !struct_viewer_word(a); }
 // What a fighter is doing: its state object (+0x3A4, a row of the fixed table 0x09AEECE0) and its place in its own character file:
 // the current move row (+0x17C), the motion track (+0x1C4), the running, second and last attack records (+0x101C, +0x1020, +0x1024).
@@ -2357,7 +2364,8 @@ uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {
     uint32_t h = 2166136261u;
     for (int i = 0; i < 64; i += 4) {
         uint32_t w; std::memcpy(&w, p + i, 4);
-        if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i)) && !move_ptr_word(a0 + i)) w = 0;
+        if (is_ptr_word(w) && !rs_orbword_old() && sphere_word(a0 + i)) { if (!shared_ptr(w)) w = 1u; }   // (a heap pointer: not equal to a number or to nothing)
+        else if (is_ptr_word(w) && !emit_order_word(a0 + i) && !(shared_ptr(w) && !struct_viewer_word(a0 + i)) && !move_ptr_word(a0 + i)) w = 0;
         for (int k = 0; k < 4; k++) { h ^= (w >> (8 * k)) & 0xFFu; h *= 16777619u; }
     }
     const uint16_t r = static_cast<uint16_t>(h ^ (h >> 16));
@@ -3003,6 +3011,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     if (!hhw::old() && recs[j].hh_ok) hhw::write(recs[j].hh);   // (the heap header words with the undo: hhw)
     chainchk::check("after the undo", recs[j].frame);
     sim_ranges(); std::vector<std::pair<uint32_t, uint32_t>> trails; for (const SimRange& q : g_trail_cnt) { trails.push_back({q.lo, r32(q.lo)}); trails.push_back({q.lo + 4u, r32(q.lo + 4u)}); }   // (this copy's trail counts, compared after the patch)
+    std::set<uint32_t> sph_ptr; if (!g.learn) for (uint32_t a = g_sph.lo; a < g_sph.hi; a += 4u) if (const uint32_t v = r32(a); !shared_ptr(v)) sph_ptr.insert(v);   // (heap pointers this copy's spheres hold: sphere_word)
+    uint32_t sph_taken = 0, sph_left = 0;
     uint32_t applied = 0, ptr_lines = 0, mixed_lines = 0, bb_kept = 0, bb_patched = 0, side_kept = 0;
     const uint32_t em_pool = r32(EMIT_POOL_PTR), em_n = em_pool >= 0x08800000u && em_pool < 0x0A000000u ? r32(em_pool + 0x2680u) : ~0u;   // (this copy's own count of free projectile emitters, before the patch: see the pool below)
     // Every fighter's camera controller (camera manager *0x08B3D6B8 +0x6D0[8]) holds one per-viewer byte, +0x125 "this
@@ -3111,7 +3121,9 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
             for (int w = 0; w < 64; w += 4) {   // word by word: the pointer words (the host's or ours) and the learned by-design words stay as they are
                 uint32_t theirs_w, mine_w; std::memcpy(&theirs_w, &bytes[at + w], 4); std::memcpy(&mine_w, g_ram + off + w, 4);
                 const bool ptrw = is_ptr_word(theirs_w) || is_ptr_word(mine_w);
-                const bool sptr = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w);
+                const bool sph = ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sphere_word(0x08000000u + static_cast<uint32_t>(off + w)) && (shared_ptr(theirs_w) || sph_ptr.count(theirs_w)) && !(shared_ptr(mine_w) && shared_ptr(theirs_w));
+                if (sph) { if (rs_orbword_old()) sph_left++; else sph_taken++; }
+                const bool sptr = (sph && !rs_orbword_old()) || (ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w));
                 const bool bbw = sl_line && theirs_w != mine_w && orb_bb_word(0x08000000u + static_cast<uint32_t>(off + w));   // (the sphere billboard buffer: per copy)
                 if (side >> (w / 4) & 1) { if (theirs_w != mine_w) side_kept++; continue; }
                 if (theirs_w != mine_w && sl_line && !rs_flags_old() && flag_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;   // (by bits, below)
@@ -3137,6 +3149,8 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
     }
     auto theirs = [&](uint32_t a) { const uint32_t ln = (a - 0x08000000u) / LINE; auto it = tl.find(ln); if (it == tl.end()) return r32(a); uint32_t v; std::memcpy(&v, it->second + (a & 63u), 4); return v; };
     auto put = [&](uint32_t a, uint32_t v) { if (r32(a) == v) return 0; const size_t o = psp_off(a); std::memcpy(g_ram + o, &v, 4); std::memcpy(shadow + o, &v, 4); h_set(static_cast<uint32_t>(o / LINE), shadow + (o / LINE) * LINE); return 1; };
+    if (sph_taken) std::fprintf(stderr, "[ROLLBACK]   resync from frame %u: %u words of the EX Force spheres taken over that looked like pointers on one copy\n", g.f, sph_taken);
+    if (sph_left) std::fprintf(stderr, "[ROLLBACK] RSINV resync from frame %u: %u words of the EX Force spheres left wrong (they look like pointers on one copy)\n", g.f, sph_left);
     {   // the fighters' states and places in their character files (MOVE_PTR)
         static const bool mp_old = ENV_HOT("PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD") != nullptr;
         uint32_t taken = 0, left = 0, moved = 0, at = 0;
@@ -3726,6 +3740,14 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             const uint32_t row = r32(a + 0x17Cu), base = r32(a + 0x178u);
             if (frame == mf) { const uint32_t fw = r32(a + 0x5B0u) ^ 0x40000000u; std::memcpy(g_ram + psp_off(a + 0x5B0u), &fw, 4); }
             if (row != was && row > base + 16u) { was = row - 8u; std::memcpy(g_ram + psp_off(a + 0x17Cu), &was, 4); std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_MOVE: fighter 0's move row %08X -> %08X on this copy at frame %u\n", row, was, frame); }
+        }
+    }
+    {   // test: PSPRECOMP_ROLLBACK_CORRUPT_ORB=<frame>: the guest's first 16 EX Force spheres get a direction (+0x3C, +0x40) that looks like a pointer, as from leftover heap data (repaired with RESYNC_AT=<frame + 8>)
+        static const uint32_t of = ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_ORB") ? static_cast<uint32_t>(std::atoi(ENV_HOT("PSPRECOMP_ROLLBACK_CORRUPT_ORB"))) : 0xFFFFFFFFu;
+        if (frame == of && !P_rs_host()) if (sim_ranges(); g_sph.hi >= g_sph.lo + 16u * 0x74u && g_sph.lo) {
+            const uint32_t junk[2] = {0x1B5D21EFu, 0x0F210FF1u};
+            for (uint32_t i = 0; i < 16u; i++) std::memcpy(g_ram + psp_off(g_sph.lo + i * 0x74u + 0x3Cu), junk, 8);
+            std::fprintf(stderr, "[ROLLBACK] test: CORRUPT_ORB: 16 EX Force spheres with leftover data on this copy at frame %u\n", frame);
         }
     }
     {   // test: PSPRECOMP_ROLLBACK_CORRUPT_EMIT=<frame>: for 10 frames the copies keep the two next free projectile emitters in opposite order, the guest with another random seed

@@ -1103,17 +1103,29 @@ g_brv_booked	tagteam.cpp:12015	SAVED	ttser::all
 g_orig_hudch1	tagteam.cpp:12018	CONST	original-function pointer looked up once at hook install
 g_orig_hudch2	tagteam.cpp:12018	CONST	original-function pointer looked up once at hook install
 g_chase_cam	tagteam.cpp:12031	SAVED	restored by ttser::all
-g_cpair	tagteam.cpp:12114	SAVED	restored by ttser::all
-g_cpair_ctl	tagteam.cpp:12114	SAVED	restored by ttser::all
-g_cpair_gen	tagteam.cpp:12114	SAVED	restored by ttser::all
-g_cpair_t0	tagteam.cpp:12114	SAVED	restored by ttser::all
+chase_interrupt_step:last	tagteam.cpp:13015	DIAG	last printed [CHASE2CAM] state (log only)
+g_ch	tagteam.cpp:12736	SAVED	restored by ttser::all
+g_chase_G	tagteam.cpp:13151	TRANSIENT	set and reset around one controller update (chase_update_hook)
+g_chase_aid	tagteam.cpp:12738	SAVED	restored by ttser::all
+g_chase_b	tagteam.cpp:243	CONST	address of our chase block, allocated once at hook install; its memory is tracked guest RAM
+g_chase_own_end	tagteam.cpp:12979	TRANSIENT	set and reset around our own chase end call
+g_chase_upd	tagteam.cpp:13150	TRANSIENT	the controller whose retail code runs now, reset when it returns (ChaseUpd)
+g_next_chtask	tagteam.cpp:13225	CONST	trampoline to the original function, set at hook install
+g_orig_chend	tagteam.cpp:13109	CONST	trampoline to the original function, set at hook install
+g_orig_chfin	tagteam.cpp:13164	CONST	trampoline to the original function, set at hook install
+g_orig_chpair	tagteam.cpp:13109	CONST	trampoline to the original function, set at hook install
+g_orig_chprompt	tagteam.cpp:13164	CONST	trampoline to the original function, set at hook install
+g_orig_chrd	tagteam.cpp:13142	CONST	trampoline to the original function, set at hook install
+g_orig_chtask	tagteam.cpp:13109	CONST	trampoline to the original function, set at hook install
+g_orig_chupd	tagteam.cpp:13164	CONST	trampoline to the original function, set at hook install
+g_orig_chzero	tagteam.cpp:13109	CONST	trampoline to the original function, set at hook install
+g_orig_slowclr	tagteam.cpp:13164	CONST	trampoline to the original function, set at hook install
 g_chase_ctl	tagteam.cpp:12321	SAVED	restored by ttser::all
 g_chase_att	tagteam.cpp:12321	SAVED	restored by ttser::all
 g_chase_opp	tagteam.cpp:12321	SAVED	restored by ttser::all
 g_chase_t0	tagteam.cpp:12321	SAVED	restored by ttser::all
 g_chase_shots_until	tagteam.cpp:12321	SAVED	restored by ttser::all
 g_chase_next_shot	tagteam.cpp:12321	SAVED	restored by ttser::all
-g_chase_int	tagteam.cpp:12332	SAVED	restored by ttser::all
 g_chase_touched	tagteam.cpp:12333	SAVED	restored by ttser::all
 g_chase_touched_gen	tagteam.cpp:12333	SAVED	restored by ttser::all
 g_xrev_t0	tagteam.cpp:13166	SAVED	restored by ttser::all
@@ -1661,9 +1673,6 @@ dissidia_tagteam_frame:last	tagteam.cpp:17866	DIAG	log throttle / change-detect 
 dissidia_tagteam_frame:done	tagteam.cpp:17889	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dissidia_tagteam_frame:armed	tagteam.cpp:17899	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
 dissidia_tagteam_frame:done_gen	tagteam.cpp:17930	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-dissidia_tagteam_frame:last_open	tagteam.cpp:17970	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
-dissidia_tagteam_frame:blown_since	tagteam.cpp:17980	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
-dissidia_tagteam_frame:nxt	tagteam.cpp:17984	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
 dissidia_tagteam_frame:gen	tagteam.cpp:18013	CONST	test aid / debug env switch (PSPRECOMP_*), unset in normal play; latch only
 dissidia_tagteam_frame:nx	tagteam.cpp:18030	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dissidia_tagteam_frame:done_bs	tagteam.cpp:18036	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic

@@ -65,7 +65,7 @@ EV = [   # (kind, regex): lines that become timestamped events
 COUNT = {   # counters: name -> regex
     'verify': re.compile(r'\[ROLLBACK\] VERIFY:'),
     'forced_barrier': re.compile(r'test: forced rollback from frame'),
-    'corrupt_applied': re.compile(r'test: fighter 0 moved|test: CORRUPT_PAD: this copy plays another pad|test: CORRUPT_(EMIT|MOVE): '),
+    'corrupt_applied': re.compile(r'test: fighter 0 moved|test: CORRUPT_PAD: this copy plays another pad|test: CORRUPT_(EMIT|MOVE|ORB): '),
     'tt_outside': re.compile(r'\[TTLOCK\] frame \d+ delivered in lock step outside a root pass'),   # a tag rollback frame given out from the game's loading loop
     'rsinv': re.compile(r'\[ROLLBACK\] RSINV '),   # a resync broke one of its rules (only the _OLD opt-outs log these): learned while split, patched unwritten / mixed lines, left a checked structure out
     'wait_other': re.compile(r'waiting for the other player'),
@@ -338,8 +338,8 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
         if any(k in e for k in ('PSPRECOMP_ROLLBACK_CORRUPT', 'PSPRECOMP_ROLLBACK_CORRUPT_PAD', 'PSPRECOMP_ROLLBACK_CORRUPT_EMIT') for e in (sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {}))):
           C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "fighter 0 moved" / "CORRUPT_PAD" (else the injection frame is before the tracked battle)'))
         C.append(ck('fault_detected', M['divergences'] >= 1, M['divergences'], '>=1', 'a silent desync would show no differing check'))
-    if 'PSPRECOMP_ROLLBACK_CORRUPT_MOVE' in sc.get('env', {}):
-        C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "CORRUPT_MOVE"'))
+    if any(k in sc.get('env', {}) for k in ('PSPRECOMP_ROLLBACK_CORRUPT_MOVE', 'PSPRECOMP_ROLLBACK_CORRUPT_ORB')):
+        C.append(ck('corrupt_applied', cnt['corrupt_applied'] >= 1, cnt['corrupt_applied'], '>=1', 'the test hook logged "CORRUPT_MOVE" / "CORRUPT_ORB"'))
     if not rb_off:
         C.append(ck('resync_invariants', cnt['rsinv'] == 0, cnt['rsinv'], 0, '[ROLLBACK] RSINV lines: by-design learning while split, unwritten / mixed lines patched, checked structures not served'))
     if exp != 'rb_off_one':
@@ -527,6 +527,9 @@ def scenarios():
     # The guest's fighter kept its own state / move pointers after a repair and split again (22 Dec, fault_corrupt_pad_lag).
     # PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD=1 fails it (resync_invariants).
     L.append(S('fault_corrupt_move', 'fault', ['fault', 'all'], 'CORRUPT_MOVE=400: the move row of fighter 0 differs on B: a resync must take over the host\'s', secs=75, rss_from=40, env={'PSPRECOMP_ROLLBACK_CORRUPT_MOVE': '400', 'PSPRECOMP_ROLLBACK_RESYNC_AT': '408'}, expect='orb'))
+    # Leftover heap data in a sphere slot that looks like a pointer was never repaired (23 Dec, fault_corrupt_300: 15 repairs in a row split again).
+    # PSPRECOMP_ROLLBACK_RS_ORBWORD_OLD=1 fails it (resync_invariants).
+    L.append(S('fault_corrupt_orb', 'fault', ['fault', 'all'], 'CORRUPT_ORB=1092: 16 EX Force spheres of B hold leftover data: a resync must take over the host\'s', secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_CORRUPT_ORB': '1092', 'PSPRECOMP_ROLLBACK_RESYNC_AT': '1100'}, expect='orb'))
     L.append(S('fault_loss_burst', 'fault', ['fault', 'all'], 'two 100% loss bursts of 1.5 s and 3 s on both directions at 100,20,0', secs=75, simlag='100,20,0',
                timeline=[[25, 'lag', '100,20,100'], [26.5, 'lag', '100,20,0'], [45, 'lag', '100,20,100'], [48, 'lag', '100,20,0']], windows=[[25, 29.5], [45, 51]]))
     L.append(S('fault_stall5', 'fault', ['fault', 'all'], 'copy B frozen (SIGSTOP) for 5 s mid-fight', secs=75, timeline=[[25, 'stop', 'B:5']], windows=[[25, 33]]))
