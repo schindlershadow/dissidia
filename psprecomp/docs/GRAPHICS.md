@@ -432,6 +432,11 @@ test and light already replayed). "Opaque" cannot be told from the blend state, 
 Cost on the Retroid Pocket 6 in a battle with effects, HDR off = 109 fps: 72 when every later draw was noted, 89 without the depth writers, 100 with
 the layer in R11G11B10F instead of RGBA16F (Android only; PC keeps the finer format).
 
+**Stage pieces.** Lamps, crystals and the like are drawn opaque and would stay at paper white. The pieces in `builtin_shines` (`psp_screenfx.cpp`; texture hash + vertex
+format, 1..4 times their own light) add to the highlight layer as well. `shine <hash> <vertex format> <0..4>` lines in `stage_lights.txt` replace a stage's
+built-in ones, live. Only depth-tested 3D pieces count. The list and how it was found: `games/dissidia/docs/stage-light-sources.md`. 2D draws cover the layer without a depth test:
+a later HUD quad writes nearer depth where it is transparent, which left the portrait uncovered.
+
 **Final pass** (`lift` in `psp_post.cpp`). `amt = strength x smoothstep(0.45, 1, brightest SDR channel) x (1 - exp(-2.5 x max(light - 0.6, 0)))`, strength 0 /
 0.35 / 0.65 / 1 for HDR Highlights off / low / medium / high, `light` = the layer's brightest channel. The pixel is multiplied by `1 + (peak / paper - 1) x amt`, and on the
 way it leans towards the light's own hue by `amt x min(peak / paper - 1, 1) x exp(-1.2 x max(light - 1, 0))` (each channel may only go down to the hue's value). So a fire or an Ultima ring glows in its

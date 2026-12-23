@@ -18,8 +18,8 @@ The hash is the same in every run (content, palette and size: `ge_texture_bound_
 
 Vertex format `011a` = `0000011a` (static stage geometry), `0099` = `00000099`, `0299` = `00000299`. **Colour** = average of the brightest fifth of the texture, brightest
 channel scaled to 1: a starting value only. It leaves out the vertex colour, so a white or grey texture can look coloured in the game (Crystal World's
-crystals are white in the texture and orange on screen; the light editor's T key reads the real colour). **HDR** = the `shine` strength, `-` = not used for HDR: it already glows or there was no visible gain.
-The HDR strengths are proposals until they are in `builtin_shines`.
+crystals are white in the texture and orange on screen; the light editor's T key reads the real colour). **HDR** = the `shine` strength, `-` = not used for HDR: it already glows, there was no visible gain, or (the ice on 21) it is no light source and glowed in hard-edged patches.
+The HDR strengths are the ones in `builtin_shines`.
 
 | Stage | Piece | Hash | Format | Colour | HDR | Ray-traced lights today |
 |---|---|---|---|---|---|---|
@@ -45,8 +45,8 @@ The HDR strengths are proposals until they are in `builtin_shines`.
 | 16 | small orange wall lamps | 7469c119 | 011a | 1.00 0.67 0.48 | 2 | none |
 | 17 Orphan's Cradle | lightning / light streaks (blended) | cd8e6986 | 011a, 0099 | 1.00 1.00 1.00 | - | none |
 | 18 Phantom Train | ceiling lamps | 77b09fc7 | 011a | 1.00 0.87 0.68 | 2 | 11 placed lights in a row at y 7.6 to 7.9, apparently these lamps |
-| 21 Pandaemonium, Top Floor | ice blocks and spikes | c86e487f | 011a | 0.81 0.86 1.00 | 1 | none |
-| 21 | ice clusters | 35b8281c | 011a | 0.78 0.83 1.00 | 1 | none |
+| 21 Pandaemonium, Top Floor | ice blocks and spikes | c86e487f | 011a | 0.81 0.86 1.00 | - | none |
+| 21 | ice clusters | 35b8281c | 011a | 0.78 0.83 1.00 | - | none |
 | 21 | yellow galaxy in the sky | edec06b1 | 011a | 1.00 0.96 0.80 | 2 | none |
 | 21 | white galaxy in the sky | ce7bfde2 | 011a | 1.00 0.94 0.88 | 2 | none |
 

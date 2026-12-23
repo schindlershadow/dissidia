@@ -253,6 +253,13 @@ static void lights_refresh() {
 // Stage pieces that are light sources and shine in HDR.
 static const std::vector<StageShine>* builtin_shines(int id) {
     static const std::map<int, std::vector<StageShine>> t = {
+        {4, {{0x8fe50621u, 0x11au, 1}}},   // Lunar Subterrane: the Earth
+        {9, {{0x1bca4469u, 0x11au, 1}, {0x61edd277u, 0x11au, 1}, {0x72707798u, 0x99u, 1}}},   // Crystal World: crystals
+        {16, {{0xfbb00424u, 0x11au, 2}, {0xf255fe1du, 0x11au, 2}, {0x2547788bu, 0x11au, 2}, {0x793b0b1au, 0x11au, 2}, {0x5086b1e6u, 0x11au, 2},   // Sky Fortress Bahamut: red panels,
+              {0x2968c471u, 0x11au, 2}, {0xb866d92bu, 0x11au, 2}, {0x2b44749bu, 0x11au, 2}, {0x2b44749bu, 0x99u, 2}, {0x60baef74u, 0x99u, 2},      // energy lines,
+              {0x7469c119u, 0x11au, 2}}},                                                                                                       // wall lamps
+        {18, {{0x77b09fc7u, 0x11au, 2}}},   // Phantom Train: ceiling lamps
+        {21, {{0xedec06b1u, 0x11au, 2}, {0xce7bfde2u, 0x11au, 2}}},   // Pandaemonium, Top Floor: galaxies
     };
     const auto it = t.find(id);
     return it == t.end() ? nullptr : &it->second;
