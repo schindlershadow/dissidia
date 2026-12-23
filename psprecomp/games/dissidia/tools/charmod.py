@@ -511,7 +511,13 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
             for k in range(1, G.mesh_sections(cache[key])):
                 pk = os.path.join(root, 'skins', skin, '%s.ex%d.skin' % (stem, k))
                 if os.path.exists(pk):
-                    cache[key] = G.swap_section(G.apply_skin(G.swap_section(cache[key], k), G.skin_from_bytes(read(pk))), k)
+                    sec = G.apply_skin(G.swap_section(cache[key], k), G.skin_from_bytes(read(pk)))
+                    if LT.settings(m.get('body')):      # lit like the main body; a body of its own (hd_ex<k>/) brings its textures
+                        sec = LT.light_model(sec, LT.settings(m.get('body')))
+                        dk = '%s_ex%d' % (hd_dir(root, skin, gp), k)
+                        own = os.path.join(dk, 'light.json')            # settings of its own (ntmod: the Trance glow)
+                        cache.setdefault(('ex_lit', key), []).append((LT.material_maps(sec, dk), rj(own) if os.path.isfile(own) else {}))
+                    cache[key] = G.swap_section(sec, k)
         if LT.settings(m.get('body')):                  # body.lighting: normals for the native build's live lighting
             cache[key] = LT.light_model(cache[key], LT.settings(m.get('body')))
     if LT.settings(m.get('body')):
@@ -519,6 +525,11 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
         lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
         m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], hd_dir(root, skin, gp),
                                                               LT.settings(m.get('body')).get('skip')))
+        for mats, over in cache.get(('ex_lit', key), []):
+            lit += [i for i in (int(h, 16) for h in mats) if i not in lit]
+            m['_lit_mats'].update(mats)
+            if over:
+                m.setdefault('_lit_over', {}).update(dict.fromkeys(mats, over))
     return cache[key]
 
 
@@ -771,7 +782,7 @@ def _build(a, added):
             import charmod_light as LT
             fx = m.setdefault('fx_shaders', {})
             fx['draws'] = [d for d in fx.get('draws', []) if not d.get('name', '').startswith('lit/')] + \
-                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'))
+                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'), over=m.get('_lit_over'))
             files[LT.SHADER_GAME_PATH] = read(LT.SHADER_SRC)
             for h, p in (m.get('_lit_mats') or {}).items():
                 files['fx_shaders/' + LT.mat_file(n, h)] = read(p)

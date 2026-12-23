@@ -166,10 +166,73 @@ def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.9, W=256, H=96, pu
                 log('lid %d (part %d): %s; a flat lid' % (side, part, e))
             lid[sel] = side
             luv[sel] = np.c_[(c[:, 0] - x0) / (x1 - x0), (c[:, 2] - z0) / (z1 - z0)]
+            if side in out:
+                out[side][1]['box'] = (x0, x1, z0, z1)
+                out[side][1]['cap'] = (o, np.flatnonzero(sel))
         o.attrs['lid_uv'] = luv
         o.images, o.cutout = [face.images[0]], [False]
         o.co = co + o.vertex_normals() * push
     return out
+
+
+def close_lashes(meshes, lid_pics, radius=1.25, droop=20.0, log=print):
+    """a second copy of the lash cards as they lie on the shut lid, attrs lash 3 = left eye, 4 = right: the face animation
+    swaps pictures and moves nothing, so the shut pictures show this copy and the open ones the first (face.lid_cells).
+    The upper lashes go from the opening's upper rim to the lid picture's lash line, turned down as a lid turns about the
+    eyeball (`radius`, cm) and `droop` degrees more; at the corners, where the lid does not travel, they stay. Lower
+    lashes stay. NT world: cm, front = -Y, up = +Z"""
+    from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    eyes = {}
+    for side, (_, info) in lid_pics.items():
+        if info and 'cap' in info:
+            o, idx = info['cap']
+            c = o.co[idx[o.vertex_normals()[idx, 1] < -0.1]]          # (Tifa's and Yuna's lid shells have a back wall)
+            eyes[side] = info, LinearNDInterpolator(c[:, [0, 2]], c[:, 1]), NearestNDInterpolator(c[:, [0, 2]], c[:, 1])
+    n = up = 0
+    for m in meshes:
+        side = m.attrs.get('lash')
+        if side is None or not np.isin(side, list(eyes)).any():
+            continue
+        _, at = np.unique(np.round(m.co, 4), axis=0, return_inverse=True)   # (a card's vertices are split at UV seams)
+        t = at.ravel()[m.tri]
+        e = np.concatenate([t[:, :2], t[:, 1:]])
+        piece = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(at.max() + 1,) * 2), directed=False)[1][at.ravel()]
+        co = m.co.copy()
+        for s_, (info, lin, near) in eyes.items():
+            sel = np.flatnonzero(side == s_)
+            if not len(sel):
+                continue
+            x0, x1, z0, z1 = info['box']
+            v = m.co[sel]
+            col = (np.arange(len(info['t_top'])) + 0.5) / len(info['t_top'])
+            z = {k: z1 - np.interp((v[:, 0] - x0) / (x1 - x0), col, info[k]) * (z1 - z0) for k in ('t_top', 't_line', 't_low')}
+            d = np.where(np.abs((v[:, 0] - x0) / (x1 - x0) - 0.5) < 0.2, v[:, 2] - (z['t_top'] + z['t_low']) / 2, -np.inf)
+            high = np.full(piece.max() + 1, -np.inf)              # a card is an upper one when it starts above the middle of the
+            np.maximum.at(high, piece[sel], d)                    # opening, mid-eye (Lightning's droop past it, the rims meet at the corners)
+            upper = high[piece[sel]] > 0
+            def surf(zz):
+                y = lin(v[:, 0], zz)
+                return np.where(np.isnan(y), near(v[:, 0], zz), y)
+            a_, b_ = surf(z['t_top']), surf(z['t_line'])
+            drop = np.maximum(z['t_top'] - z['t_line'], 0)
+            ang = drop / radius + np.radians(droop) * drop / max(float(drop.max()), 1e-6)
+            dy, dz = v[:, 1] - a_, v[:, 2] - z['t_top']
+            new = np.c_[v[:, 0], b_ + dy * np.cos(ang) - dz * np.sin(ang), z['t_line'] + dz * np.cos(ang) + dy * np.sin(ang)]
+            co[sel[upper]] = new[upper]
+            up += int(upper.sum())
+        dup = np.isin(side, list(eyes))
+        src = np.unique(m.tri[dup[m.tri].all(1)])
+        m.double_sided(dup, tag='shut')                           # (its own vertices, reversed; the cards have both faces already)
+        k = m.attrs['shut'] > 0
+        m.co[k] = co[src]
+        m.attrs['lash'][k] += 2
+        n += int(k.sum())
+    for _, (_, info) in lid_pics.items():
+        if info:
+            info['shut_lashes'] = n > 0
+    log('lashes: %d vertices copied onto the shut lids (%d of them upper lashes, turned down)' % (n, up))
 
 
 def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):

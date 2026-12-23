@@ -72,6 +72,7 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `rim_width` | 0.18 | rim width |
 | `rim_dir` | `[0.6, 0.3, -0.75]` | which side the rim is on, relative to the camera (right and up) |
 | `rim_colour` | `#e2efff` | rim colour |
+| `glow`, `glow_fill`, `glow_colour` | 0, 0.25, `#ffffff` | the body gives off light, most towards its edges: strength, how much of it covers the whole body, colour |
 | `bump` | 1.0 | with a material map: how much its normal map shapes the light (0 = the mesh's own normals) |
 | `metal` | 1.0 | with a material map: how much its metal parts shine like metal (colour from tinted reflections and a tinted highlight, sharper the smoother) instead of flat paint |
 

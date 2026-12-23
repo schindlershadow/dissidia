@@ -159,8 +159,8 @@ for _r in RECIPES.values():
     _costumes(_r)               # each 012 costume's own NT outfit (cast.COSTUMES), NT's EX forms (cast.EX_OUTFITS)
 
 LID_TEX = (512, 256)
-RECT = {1: (0, 0, 256, 96), 2: (256, 0, 256, 96)}            # face-animation target: eyelid rows per eye
-LASH = {1: (0, 96, 256, 32), 2: (256, 96, 256, 32)}
+RECT = {1: (0, 0, 256, 72), 2: (256, 0, 256, 72)}            # face-animation target: eyelid rows per eye (face.LID, face.LASH)
+LASH = {1: (0, 72, 256, 28), 2: (256, 72, 256, 28), 3: (0, 100, 256, 28), 4: (256, 100, 256, 28)}   # open; 3, 4: on the shut lid
 LID_SLOT = 2                                                   # their draws' place in the body (_eyelid_material)
 
 
@@ -315,6 +315,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
     lid_pics = prep.lids(meshes, lc['caps'], fc['part'], lc['line'], lc['ink'], lc['lift'], log=log)
+    if lash_meshes:
+        prep.close_lashes(meshes, lid_pics, log=log)
     _mouth_copies(nt, recipe, sk, ren, meshes)
     # faces, eyes, lids and skin stay on the body bones: NT's own face bones (eyes, mouth) made the loose-bone pass put
     # them on retail's hair bones, and they swung with the hair (CoD's and the Emperor's faces stretched)
@@ -2222,6 +2224,11 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         if mk.images[1].shape[0] > 512:
             os.makedirs(hdk, exist_ok=True)
             Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
+        if getattr(mk, 'extra_atlas', None) is not None:    # lit like the main body (charmod: hd_ex<k>/1_mat.png), with its own glow
+            os.makedirs(hdk, exist_ok=True)
+            Image.fromarray(mk.extra_atlas).save(os.path.join(hdk, '1_mat.png'))
+            if over.get('glow'):
+                json.dump(over['glow'], open(os.path.join(hdk, 'light.json'), 'w'))
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),

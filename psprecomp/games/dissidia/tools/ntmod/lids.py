@@ -124,6 +124,7 @@ def make_lid(cap_co, face_co, face_uv, face_rim, tex, W=256, H=96, line=0.58, in
         cell[..., :3] *= (1 - ink * dark)[..., None]
     mid = W // 2
     info = {'side': side, 'top': float(t_top[mid] * H), 'line': float(t_line[mid] * H), 'low': float(t_low[mid] * H),
+            't_top': t_top.tolist(), 't_line': t_line.tolist(), 't_low': t_low.tolist(),   # per column, 0..1 down the shell (prep.close_lashes)
             'corners': [float(sa * W), float(sb * W)], 'px_per_cm': float(kx), 'rim_points': int(near.sum())}
     log('NTLIDPIC side %d: opening rows %.1f..%.1f (of %d), lash line row %.1f, %.1f texture px/cm, %d rim points'
         % (side, info['top'], info['low'], H, info['line'], kx, near.sum()))

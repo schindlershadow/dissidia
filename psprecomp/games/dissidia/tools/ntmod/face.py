@@ -7,9 +7,10 @@ source p_<code>_01a). The groups are named per model: left / right, EYE1 / EYE2,
 for both eyes; lip / LIP is the mouth; others (Cloud's WEP, Vaan's tue) animate other textures and are left alone.
 Here the target is the NT eyelid texture (512 x 256):
   left eye  target (0, 0, 256, 128)     right eye target (256, 0, 256, 128)     a single eye group: (0, 0, 512, 128)
-  in a cell: rows 0..95 the eyelid (the NT eye shell), rows 96..127 the upper lashes (NT's lash cards)
+  in a cell: rows 0..71 the eyelid (the NT eye shell), rows 72..99 the lashes of the open eye (NT's lash
+  cards), rows 100..127 their copy on the shut lid (prep.close_lashes): a cell shows one of the two
   lid states (share of the eye opening the upper lid covers): open 0, angry 0.25, half 0.5 (looking down, smiling),
-  pain 0.65, closed 1 (no lashes)
+  pain 0.65, closed 1 (from half on the lash line lies near the closed one: the shut copy)
   each eye group has a sheet of its own (the first p_<code>_01a, the second a new texture p_<code>_01b), 512 x 512, its
   cells 256 x 128 at u 0 / 256, v 0 / 128 / 256 / 384; a single eye group's 512 x 128 cells (both eyes) are in 01a
   at u 0. Cell origins are 5-bit multiples of 16 (< 512), so a sheet holds at most 8 eye cells (4 for both eyes).
@@ -29,7 +30,7 @@ from PIL import Image
 import charmod_gim as gim
 import charmod_gmo as G
 
-CW, CH, LID = 256, 128, 96
+CW, CH, LID, LASH = 256, 128, 72, 28
 SPARE = (480, 224, 32, 32)
 COVER = {'open': 0.0, 'angry': 0.25, 'half': 0.5, 'pain': 0.65, 'closed': 1.0}
 NAME_STATE = (('DEFAULT', 'open'), ('OPEN', 'open'), ('CLOSE', 'closed'), ('SHUT', 'closed'), ('PAIN', 'pain'),
@@ -141,7 +142,7 @@ def lid_cells(lid_pics, lash_rgba):
         lid_pics = {1: (flat, None), 2: (flat, None), **lid_pics}
     if lash_rgba is None:                   # no lash cards (lashes painted on the face): an empty, see-through strip
         lash_rgba = np.zeros((8, 8, 4), np.uint8)
-    lash = np.asarray(Image.fromarray(lash_rgba).convert('RGBA').resize((CW, CH - LID), Image.LANCZOS)).copy()
+    lash = np.asarray(Image.fromarray(lash_rgba).convert('RGBA').resize((CW, LASH), Image.LANCZOS)).copy()
     lash[..., :3] = LASH_RGB                # one dark lash colour: the strip's see-through pixels are white, and filtering
                                             # blended that into the lash edges (pale lashes); alpha alone carries the shapes
     lash[..., 3] = (lash[..., 3].astype(int) + LASH_STEP // 2) // LASH_STEP * LASH_STEP   # (each step has a palette entry of its own:
@@ -152,8 +153,14 @@ def lid_cells(lid_pics, lash_rgba):
         info = lid_pics[eye + 1][1]
         lid = np.asarray(lp.resize((CW, LID), Image.LANCZOS)).copy()
         lid[..., 3] = 255
+        shut_copy = bool(info and info.get('shut_lashes'))
         for state, cover in COVER.items():
             c = np.zeros((CH, CW, 4), np.uint8)
+            c[LID:, :, :3] = np.concatenate([lash, lash])[..., :3]   # hidden lashes: see-through, same colour
+            if shut_copy and cover >= 0.5:
+                c[LID + LASH:] = lash
+            elif cover < 1:
+                c[LID:LID + LASH] = lash
             # nt_lidpic.py's sidecar: rows of the eye opening's top / the lash line / its bottom in the lid picture. A
             # half-closed cell then covers that share of the OPENING (not of the whole shell) and ends with the lash line:
             # the picture is slid up so the line sits at the cell's lower edge, the upper-lid skin above it.
@@ -167,14 +174,9 @@ def lid_cells(lid_pics, lash_rgba):
                 if start < 0:
                     part = np.concatenate([np.repeat(lid[:1], -start, 0), part], 0)
                 c[0:rows] = part
-                c[LID:CH] = lash
             else:
                 rows = int(round(LID * cover))
                 c[0:rows] = lid[:rows]
-                if cover < 1:
-                    c[LID:CH] = lash
-                else:
-                    c[LID:CH, :, :3] = lash[..., :3]   # hidden lashes: see-through, same colour
             out[(eye, state)] = c
     return out
 

@@ -184,7 +184,8 @@ CAST['for100'] = {'name': 'Cecil',
 CAST['for110'] = {'name': 'Kain',
  'package': 'character/p_for110_1p1c/p_for110_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # (G1M 3: a second armour variant over the same body),
- 'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
+ 'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25],
+          'adjust': {'LeftHand': {'fingers': [0, 45, 40]}}},   # retail's idle leaves the hand half open round the spear (user, 23 Dec)
  'double_sided': [4, 5],
  'drop': [],
  'hair': {'texture': None, 'tint': [1, 1, 1]},   # texture 4 is the helmet, gold trim and hair in one: a tint recoloured the armour,
@@ -864,18 +865,20 @@ TERRA_TRANCE = _form('six101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
                   37, 38, 39, 40, 41, 42, 43, 44, 45, 48],
     drop=[16, 47, 200], hair={'texture': 18, 'tint': [0.72, 0.56, 0.62]}, face={'texture': 12, 'part': 2, 'keep': []},
-    lashes=[48], lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
+    lashes=[48], lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, glow={'glow': 0.8, 'glow_colour': '#c060ff'})
 # G1M 2: the big curved shoulder horns of the NT reference (G1M 3 is a rounder variant)
 CECIL_DARK_KNIGHT = _form('for101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[], drop=[200],
     hair={'texture': None, 'tint': [1.0, 1.0, 1.0]}, face={'texture': 12, 'part': 1, 'keep': []},
     lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, tags={101: 'bone_407'})
 ZIDANE_TRANCE = _form('nin101', hang=_tail(0, 18), g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[20, 21, 22, 23, 24, 25, 26, 35],
     drop=[4, 28, 29, 30, 31, 32, 33, 34, 200], hair={'texture': 32, 'tint': [0.72, 0.56, 0.62]},
-    face={'texture': 28, 'part': 1, 'keep': []}, lids={'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
+    face={'texture': 28, 'part': 1, 'keep': []}, lids={'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    glow={'glow': 0.8, 'glow_colour': '#ff50d0'})
 KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[29, 30, 31, 32, 33, 34],
     drop=[11, 21, 22, 23, 26, 28, 200], hair={'texture': 35, 'tint': [0.60, 0.10, 0.12]},   # red (0.75 0.62 0.66 came out white)
     cloth=[13], cloth_smooth=30,   # the ragged skirt: split between hip, legs and cloth bones it stretched into flat sheets
-    face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
+    face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
+    glow={'glow': 0.8, 'glow_colour': '#ff2850'})
 ONION_NINJA = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[0, 6, 25, 200],
     hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 12, 'part': 7, 'keep': []},
@@ -1499,17 +1502,17 @@ COSTUMES = {
     'for110': {'3p': {0: ('for110_3p', {'tint': [0.74, 0.62, 0.40]})}},  # the hooded traveller (blond)
     'fiv100': {'2p': {0: 'fiv100_3p'}, '3p': {0: 'fiv100_2p'}},          # 3p: the red cape; 2p: (user) the red armour
     'fiv200': {'3p': {0: 'fiv200_2p'}},
-    'six100': {'2p': {0: ('six100_2p', {'tint': [0.30, 0.55, 0.36]}), 1: ('six101_3p', {'tint': [0.55, 0.78, 0.45]})},   # green hair
-               '3p': {0: 'six100_3p', 1: ('six101_2p', {'tint': [0.55, 0.80, 0.80]})}},   # Amano's dress, teal Trance
+    'six100': {'2p': {0: ('six100_2p', {'tint': [0.30, 0.55, 0.36]}), 1: ('six101_3p', {'tint': [0.55, 0.78, 0.45], 'glow': {'glow': 0.8, 'glow_colour': '#70ff60'}})},   # green hair
+               '3p': {0: 'six100_3p', 1: ('six101_2p', {'tint': [0.55, 0.80, 0.80], 'glow': {'glow': 0.8, 'glow_colour': '#40d8ff'}})}},   # Amano's dress, teal Trance
     # (user) 2p EX: the green Trance
     'six200': {'3p': {0: 'six200_2p'}},                                   # Amano's green jester
     'sev100': {'2p': {0: ('sev100_2p', {'tint': [0.69, 0.60, 0.38]})}, '3p': {0: 'sev100_3p'}},          # Advent Children; (user) Kingdom Hearts
     'eht100': {'2p': {0: ('eht100_2p', {'face_sheet': False})}, '3p': {0: 'eht100_3p'}},   # 2p: the SeeD uniform (its 012
                                                                           # model has no face sheet: no face animation)
     'eht200': {'3p': {0: ('eht200_2p', {'tint': [0.10, 0.10, 0.11]})}},                                   # the black gown
-    'nin100': {'2p': {0: 'nin100_2p', 1: ('nin101_2p', {'tint': [0.55, 0.62, 0.75]})},
-               '3p': {0: 'nin100_3p', 1: ('nin101_3p', {'tint': [0.62, 0.52, 0.76]})}},
-    'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60], 'cloth': [13], 'cloth_smooth': 30})}},   # (user) hat and coat; purple Trance
+    'nin100': {'2p': {0: 'nin100_2p', 1: ('nin101_2p', {'tint': [0.55, 0.62, 0.75], 'glow': {'glow': 0.8, 'glow_colour': '#70a8ff'}})},
+               '3p': {0: 'nin100_3p', 1: ('nin101_3p', {'tint': [0.62, 0.52, 0.76], 'glow': {'glow': 0.8, 'glow_colour': '#a870ff'}})}},
+    'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60], 'cloth': [13], 'cloth_smooth': 30, 'glow': {'glow': 0.8, 'glow_colour': '#b050ff'}})}},   # (user) hat and coat; purple Trance
     'ten100': {'2p': {0: 'ten100_2p'}},
     'ten110': {'2p': {0: 'ten110_3p'}, '3p': {0: 'ten110_2p'}},          # (user) FFX-2; the wedding dress
     'sev200': {'3p': {0: 'sev200_3p'}},                                   # (user) Safer

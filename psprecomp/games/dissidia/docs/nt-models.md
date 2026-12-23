@@ -90,7 +90,8 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   bones the shapes move. The eye shells (on the eye bones) stay out. Its jaw half joins the copies, the upper teeth stay.
 - Lashes (18 Dec): a recipe with no `'lashes'` gets its upper lash cards found (`build._find_lashes`): see-through,
   non-skin parts around the eye caps, less tall than the eye (taller ones are more shells over the eyeball). They then go
-  onto the face-animation texture with the lids (`prep.lashes`), so a closed eye hides them; before, every fighter but
+  onto the face-animation texture with the lids (`prep.lashes`), so a closed eye hides them (a second copy lies on the
+  shut lid since version 10); before, every fighter but
   Lightning and the Onion Knight kept open lashes over closed lids. The interior pass keeps a part only below the eye
   caps and when it is not a copy of a kept part.
 - Lower lashes inside a hair mesh (the Warrior of Light's part 9, Cloud of Darkness, Kefka, Kuja): whole pieces of a
@@ -310,6 +311,19 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
     stretched into flat sheets between hip and cloth bones; Yuna's sleeve lining came through at the elbow (24).
   - An outfit gets `{}` for every key in `_PACKAGE_KEYS` it does not set: read such a key with `or default`.
   - EX forms in game: `train 5 1` (EX gauge full, needs PSPRECOMP_TRAINING=1), `tap R+SQUARE 250`, then part shots.
+- 23 Dec, version 10:
+  - A shut eye keeps its lashes. The face animation swaps pictures and moves nothing, so the lash cards are in the model
+    twice (`prep.close_lashes`): as NT has them, and lowered to the lid picture's lash line. Each eye cell is 72 rows of lid,
+    28 of open lashes and 28 of shut ones (`face.lid_cells`); half, pain and closed show the shut strip. The depth comes from
+    the front of the lid shell only (Tifa's and Yuna's shells have a back wall: the lashes came out as spikes).
+  - EX Mode / second form sections are lit live like the main body, with their material map (`hd_ex<k>/1_mat.png`). Before,
+    they had no normals and drew flat (every EX form, Cecil's Paladin).
+  - `glow` in a form or outfit: light settings of its own (`hd_ex<k>/light.json`, docs/character-lighting.md). The Trances
+    of Terra, Zidane and Kuja glow, each outfit in its own colour. NT's sparkles and light trails are not there.
+  - Kain: `grip['adjust']` closes the spear hand (retail's idle leaves it half open: NT's separate fingers stuck out beside
+    the shaft). His cuff still gapes at the bent wrist; `hard_wrist` tore it wider.
+  - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
+    A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
 
 ## Unfinished: eht110 (Laguna slot)
 

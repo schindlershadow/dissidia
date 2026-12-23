@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 sys.dont_write_bytecode = True
 
-MOD_VERSION = 9          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
+MOD_VERSION = 10          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
 INDEX_PREFIX = 'dafb4dd6'
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
@@ -225,6 +225,9 @@ def merge_fx(mods, folder):
                     shutil.copyfile(os.path.join(dp, f), os.path.join(dst, rel))
         changed = True
     if changed:
+        for d in draws:                                     # the draws share one program: one without the glow would keep a Trance's
+            if d.get('frag') == 'lit/character.frag':
+                d.setdefault('uniforms', {}).setdefault('u_glow', 0.0)
         man['draws'] = draws
         os.makedirs(dst, exist_ok=True)
         with open(mp, 'w') as f:

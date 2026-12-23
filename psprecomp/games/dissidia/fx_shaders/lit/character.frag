@@ -20,6 +20,9 @@ uniform float u_rim;         // rim light strength
 uniform float u_rim_width;   // rim width (0..1 of the silhouette falloff)
 uniform vec3 u_rim_dir;      // which side the rim is on, camera space, unit
 uniform vec3 u_rim_colour;
+uniform float u_glow;        // the body gives off light (NT's Trance forms): 0 = none
+uniform float u_glow_fill;   // how much of it is over the whole body, not only towards the silhouette (0..1)
+uniform vec3 u_glow_colour;
 uniform float u_mat_on;      // 1 when u_mat is bound: the body's material map (R, G normal x, y; B metal; A roughness)
 uniform sampler2D u_mat;
 uniform float u_bump;        // how much the material map's normals shape the light
@@ -104,5 +107,8 @@ vec4 fx_shade() {
     // the stage's ambient fades darken the game colour (fx_tint 1.0 = normal): the rim fades with them
     float amb = clamp(lit_luma(fx_tint()), 0.0, 1.0);
     col += u_rim_colour * rim * amb * mix(0.45, 1.0, lum.r);
-    return vec4(min(col, vec3(1.0)), base.a);
+    col = min(col, vec3(1.0));
+    // glow: screened on, so bright parts keep their detail; every edge, whatever the light's side
+    col = 1.0 - (1.0 - col) * (1.0 - min(u_glow_colour * u_glow * amb * mix(fres * fres, 1.0, u_glow_fill), vec3(1.0)));
+    return vec4(col, base.a);
 }
