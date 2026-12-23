@@ -32,3 +32,5 @@
 .banter-pip::after { content: ''; position: absolute; inset: 0; background: radial-gradient(ellipse at 50% 45%, rgba(0,0,0,0) 55%, rgba(0,0,10,.5) 100%); }
 .banter-bubble.under-pip { animation: bn-fade .3s ease-out; transform: translate(-50%, -100%); background: rgba(6,8,26,.82); border: 0; border-left: 3px solid var(--c, var(--gold-2)); }   /* inside the bottom of the inset */
 @keyframes bn-fade { from { opacity: 0; } to { opacity: 1; } }
+/* during the intro the camera buttons are in the upper bar: at the bottom they covered the caption */
+.stage.banter-cine .cambar { top: 8px; bottom: auto; }

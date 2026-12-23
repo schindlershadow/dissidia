@@ -40,7 +40,7 @@ export function storeAdd(name, bytes) {
   }).catch((e) => console.warn('extract store write failed', name, e)));
 }
 async function quotaCheck(estBytes) { const e = navigator.storage.estimate ? await navigator.storage.estimate() : null; if (e && e.quota && e.quota - (e.usage || 0) < estBytes * 1.1) throw new Error(`Not enough browser storage for the disc data (${(estBytes / 1048576).toFixed(0)} MB needed).`); }
-const EFFECTS = 2;   // 2: with the prompt cameras
+const EFFECTS = 3;   // 2: with the prompt cameras, 3: with the stages' layouts and object models
 /** extract every non-lazy group from the OPEN ISO. onProgress(0..1, label). disc = { name, size, id } stored with it. Returns the store. */
 export async function extractAll(disc, onProgress = () => {}) {
   if (!ISO.index || !ISO.file) throw new Error('no disc open');

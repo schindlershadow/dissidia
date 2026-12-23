@@ -42,8 +42,8 @@ const stageShot = async (p, name) => { const f = path.join(process.env.SHOTS || 
 const seek = async (p, t) => { await p.evaluate((t) => { const s = window.__spectator.view.session; s.paused = true; s.seek(t); }, t); await p.waitForFunction((t) => Math.abs(window.__spectator.view.session.clock - t) < 0.05, t); await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)))); };
 const cam = (p) => p.evaluate(() => {   // where the speaker is on the screen, from the viewer's own camera
   const v = window.__spectator.view.viewer, bs = v._bshot; if (!bs) return null; const fi = v.fighters[bs.fid], g = fi.group.position, c = v.cam, P = (y) => { const q = v.tmp.set(g.x, g.y + y, g.z).project(c); return { x: q.x, y: q.y }; };
-  const head = P(fi.height * 0.74), feet = P(0), vis = bs.vis || 1;
-  return { fid: bs.fid, mode: bs.mode, k: v._bK, headX: head.x, headY: head.y, span: head.y - feet.y, vis, pose: fi.rig && (fi.rig.pose === 'intro' || fi.rig.mi != null ? { standin: fi.kind === 'standin' ? fi.rig.pose : null, mi: fi.kind === 'iso' ? fi.rig.mi : null, map: fi.kind === 'iso' ? (fi.rig.map.get(bs.anim && bs.anim.motion) ?? fi.rig.map.get(bs.anim && bs.anim.script)) : null, viaMotion: fi.kind === 'iso' ? fi.rig.map.has(bs.anim && bs.anim.motion) : null, mf: fi.rig.mf } : null), kind: fi.kind, anim: bs.anim, hudHidden: getComputedStyle(document.querySelector('.stage .hud')).opacity };
+  const head = P(fi.height * 0.85), feet = P(0), vis = bs.vis || 1;
+  return { shot: bs.cam, fov: c.fov, fid: bs.fid, mode: bs.mode, k: v._bK, headX: head.x, headY: head.y, span: head.y - feet.y, vis, pose: fi.rig && (fi.rig.pose === 'intro' || fi.rig.mi != null ? { standin: fi.kind === 'standin' ? fi.rig.pose : null, mi: fi.kind === 'iso' ? fi.rig.mi : null, map: fi.kind === 'iso' ? (fi.rig.map.get(bs.anim && bs.anim.motion) ?? fi.rig.map.get(bs.anim && bs.anim.script)) : null, viaMotion: fi.kind === 'iso' ? fi.rig.map.has(bs.anim && bs.anim.motion) : null, mf: fi.rig.mf } : null), kind: fi.kind, anim: bs.anim, hudHidden: getComputedStyle(document.querySelector('.stage .hud')).opacity };
 });
 try {
   // ================= 1v1: both lines, order, close-up, animation
@@ -58,10 +58,10 @@ try {
   // the intro timeline of this recording
   const lines = await p.evaluate(() => { const b = window.__spectator.view.banter; return b.lines.filter((l) => l.kindId === 0).map((l) => ({ line: l.line, ts: l.ts, text: l.text, unplayed: !!l.unplayed, src: l.src, anim: l.anim, len: 0 })); });
   ok(lines.length === 2 && lines[0].unplayed && lines[0].text && lines[1].text && lines[0].anim && lines[1].anim && lines[0].src === 0 && lines[1].src === 1, 'captions from the player\'s own text bank and the intro motion ids of both speakers: ' + JSON.stringify(lines.map((l) => [l.line, l.text, l.anim])));
-  const t1 = lines[0].ts + 1.1, t2 = lines[1].ts + 1.1;
-  await seek(p, t1); let c = await cam(p);
+  const t1 = lines[0].ts + 1.1, t2 = lines[1].ts + 2.3;
+  await seek(p, t1); await p.waitForFunction(() => +getComputedStyle(document.querySelector(".hud")).opacity < .1, null, { timeout: 5000 }).catch(() => {}); let c = await cam(p);
   ok(c && c.mode === 'full' && c.fid === 0, 'close-up on the first speaker (the unplayed line): ' + JSON.stringify(c && [c.mode, c.fid]));
-  ok(Math.abs(c.headX) < 0.2 && c.headY > -0.1 && c.headY < 0.75 * c.vis + 0.1, 'speaker is centred (head at ' + c.headX.toFixed(2) + ', ' + c.headY.toFixed(2) + ' in NDC)');
+  ok(c.shot === 2000 && Math.abs(c.headX) < 0.6 && c.headY > -0.65 && c.headY < 0.8, 'the game\'s own shot 2000, the speaker\'s head is in the picture (head at ' + c.headX.toFixed(2) + ', ' + c.headY.toFixed(2) + ' in NDC)');
   ok(c.span > 1.0, 'speaker fills the frame (feet-to-head spans ' + c.span.toFixed(2) + ' of the 2.0 screen height)');
   ok(c.k > 0.95 && parseFloat(c.hudHidden) < 0.1, 'camera fully in the close-up, HUD gives way (opacity ' + c.hudHidden + ')');
   if (ISO) ok(c.kind === 'iso' && c.pose && c.pose.mi != null && c.pose.mi === c.pose.map && c.pose.mf > 5, 'the real model plays the game\'s intro motion ' + c.anim.motion + ' (' + (c.pose && c.pose.viaMotion ? 'by motion id' : 'by the script row') + ') -> animation ' + (c.pose && c.pose.mi) + ' at frame ' + (c.pose && c.pose.mf));
@@ -69,11 +69,13 @@ try {
   ok(await p.evaluate(() => /Cloud/i.test(document.querySelector('.banter-plate .bn-name').textContent) && document.querySelector('.banter-plate .bn-text').textContent.length > 5), 'caption plate shows the speaker and caption');
   await stageShot(p, 's17_1v1_' + (ISO ? 'iso' : 'standin') + '_line1');
   const pose1 = ISO ? c.pose.mf : null;
-  await seek(p, t1 + 0.8); const c1b = await cam(p); if (ISO) ok(c1b.pose.mf > pose1 + 5, 'the motion advances with the clock (frame ' + pose1 + ' -> ' + c1b.pose.mf + ')');
+  await seek(p, t1 + 0.35); const c1b = await cam(p); if (ISO) ok(c1b.pose.mf > pose1 + 5, 'the motion advances with the clock (frame ' + pose1 + ' -> ' + c1b.pose.mf + ')');
   await seek(p, t2); c = await cam(p);
   ok(c && c.fid === 1 && c.mode === 'full', 'cut to the second speaker (the retail line): fid ' + (c && c.fid));
-  ok(Math.abs(c.headX) < 0.2 && c.span > 1.0, 'second speaker centred and filling (' + c.headX.toFixed(2) + ', span ' + c.span.toFixed(2) + ')');
+  ok(c.shot === 2020 && Math.abs(c.headX) < 0.6 && c.headY > -0.65 && c.headY < 0.8 && c.span > 1.0, 'second speaker: the game\'s close-up 2020 (shot ' + c.shot + ', y ' + c.headY.toFixed(2) + ', ' + c.headX.toFixed(2) + ', span ' + c.span.toFixed(2) + ')');
   await stageShot(p, 's17_1v1_' + (ISO ? 'iso' : 'standin') + '_line2');
+  await seek(p, lines[1].ts + .1); c = await cam(p); ok(c && c.fid === 1 && c.shot === 2010 && Math.abs(c.headX) < 0.9 && Math.abs(c.headY) < 0.9, 'before that the low wide shot 2010, he is in it: ' + JSON.stringify(c && [c.shot, c.headX, c.headY]));
+  await stageShot(p, 's17_1v1_' + (ISO ? 'iso' : 'standin') + '_wide');
   // pull back after the intro
   const endT = await p.evaluate(() => window.__spectator.view.banter.intro.end);
   await seek(p, endT + 0.3); await p.waitForTimeout(900);

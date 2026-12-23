@@ -74,7 +74,8 @@ async function restoreIso1() {
       isoState.saved = { name: hd.name, kind: 'handle', hd }; isoState.emit(); armFirstClick(); return;
     }
     // the extracted archive: no prompt at all
-    let st = await storeOpen();
+    if (ISO.file) return;   // the viewer was faster and picked a disc: what is on file now is the copy being made of it
+    let st = await storeOpen(); if (ISO.file) return;
     if (st) { isoOpenStore(st); ISO.store = st; isoState.ready = true; isoState.name = st.disc && st.disc.name || 'saved disc'; isoState.via = 'extract'; isoState.lastVisit = true; isoState.extractBytes = storeSize(); isoState.partial = !st.complete; isoState.emit(); return; }
     // a legacy whole-ISO copy: extract what is needed, then delete the copy
     const f = await opfsFile();

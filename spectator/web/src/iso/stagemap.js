@@ -3,10 +3,13 @@
 // (per stage id, per page session); nothing is stored or uploaded.
 import * as THREE from 'three';
 import { loadStageData } from './stageload.js';
+import { visibleIndex } from './stagemodel.js';
+import { StageTime } from './stagetime.js';
 
 const cache = new Map();
 export const MAP_MAX_PX = 1536;
-/** -> { canvas, bounds: [x0, z0, x1, z1] (game metres, the map's extent), lo, hi } ; opts.bo = the stage blockout (levels / bounds), opts.px = longest side in pixels */
+/** -> { canvas, bounds: [x0, z0, x1, z1] (game metres, the map's extent), lo, hi } ; opts.bo = the stage blockout (levels / bounds), opts.px = longest side in pixels.
+ *  setTime(log, t) redraws `canvas` when the stage changed (a switch of an Omega stage, a broken pillar); end() frees the GPU side, the picture stays */
 export function stageMap(stageId, { bo = null, px = MAP_MAX_PX, onProgress } = {}) {
   const key = stageId + ':' + px;
   if (!cache.has(key)) cache.set(key, render(stageId, bo, px, onProgress).catch((e) => { cache.delete(key); throw e; }));
@@ -16,24 +19,24 @@ export const dropStageMaps = () => cache.clear();
 
 const TINT_VS = (sh) => sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvWp = (modelMatrix * vec4(transformed, 1.0)).xyz;');
 async function render(stageId, bo, px, onProgress) {
-  const { data, texs } = await loadStageData(stageId, onProgress);
+  const { data, texs, layout } = await loadStageData(stageId, onProgress);
   const walk = bo && bo.walk && bo.walk.length ? bo.walk : null, ys = walk ? walk.map((l) => l.y) : null;
   // extent: the blockout's bounds (the playfield) plus a margin, else the model's own bounds
   let [x0, z0, x1, z1] = bo && bo.bounds ? bo.bounds : [data.bounds.min[0], data.bounds.min[2], data.bounds.max[0], data.bounds.max[2]];
   const mg = Math.max(6, (x1 - x0 + z1 - z0) * .06); x0 -= mg; z0 -= mg; x1 += mg; z1 += mg;
   const lo = ys ? Math.min(...ys.filter((y) => y > Math.max(...ys) - 60)) - 2.5 : -1e4, hi = ys ? Math.max(...ys) + 3 : 1e4, top = ys ? Math.max(...ys) + 2.2 : 1e4;   // cut: above the highest floor + 2.2 m, below the lowest real floor - 2.5 m
   const w = x1 - x0, hgt = z1 - z0, k = px / Math.max(w, hgt), W = Math.max(64, Math.round(w * k)), H = Math.max(64, Math.round(hgt * k));
-  const canvas = document.createElement('canvas'); canvas.width = W; canvas.height = H;
-  const r = new THREE.WebGLRenderer({ canvas, antialias: true, preserveDrawingBuffer: true, alpha: false }); r.setSize(W, H, false); r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0x050a1e, 1);
-  r.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), top), new THREE.Plane(new THREE.Vector3(0, 1, 0), -lo)];
+  let r = null; const start = () => { r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true, alpha: false }); r.setSize(W, H, false); r.setPixelRatio(1); r.outputColorSpace = THREE.SRGBColorSpace; r.setClearColor(0x050a1e, 1);
+  r.clippingPlanes = [new THREE.Plane(new THREE.Vector3(0, -1, 0), top), new THREE.Plane(new THREE.Vector3(0, 1, 0), -lo)]; };
   const scene = new THREE.Scene(), geos = [], mats = [], owned = [], U = { uLo: { value: lo + 2 }, uHi: { value: hi } };
+  const time = new StageTime(data, layout), parts = [];
   for (const g of data.groups) {
     if (g.layer === 'sky') continue;
     if (g.glow) continue;
     const t = g.tex >= 0 ? texs[g.tex] : null, blend = g.alphaFlag || (t && t.blend), cut = !blend && (g.alphaFlag || (t && t.cut)); if (blend && t && t.blend) continue;   // soft transparent parts (mist, glass) stay out of a floor plan
-    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3)); geo.setIndex(new THREE.BufferAttribute(g.idx, 1)); geos.push(geo);
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.BufferAttribute(g.uv, 2)); geo.setAttribute('color', new THREE.BufferAttribute(g.col, 3)); geo.setIndex(new THREE.BufferAttribute(g.idx.slice(), 1)); geos.push(geo); parts.push([geo, g]);
     const map = t ? t.tx.clone() : null; if (map) { map.needsUpdate = true; owned.push(map); }
-    const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: cut ? .4 : 0, fog: false, toneMapped: false, color: map ? 0xffffff : 0x8890b8 });
+    const mat = new THREE.MeshBasicMaterial({ map, vertexColors: true, side: THREE.DoubleSide, alphaTest: cut ? .4 : 0, fog: false, toneMapped: false, color: map || g.tex < 0 ? 0xffffff : 0x8890b8 });
     mat.onBeforeCompile = (sh) => {   // a light from above and the left (flat shading from the screen-space derivatives) and the height tint
       Object.assign(sh.uniforms, U); sh.vertexShader = TINT_VS(sh);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vWp; uniform float uLo; uniform float uHi;')
@@ -46,8 +49,13 @@ async function render(stageId, bo, px, onProgress) {
   }
   const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, cam = new THREE.OrthographicCamera(-w / 2, w / 2, hgt / 2, -hgt / 2, 1, 2000);   // looking straight down; screen right = +x, screen up = -z (z grows downwards, like the 2D view)
   cam.position.set(cx, 1000, cz); cam.up.set(0, 0, -1); cam.lookAt(cx, 0, cz); cam.updateProjectionMatrix();
-  r.render(scene, cam);
-  const out = document.createElement('canvas'); out.width = W; out.height = H; out.getContext('2d').drawImage(canvas, 0, 0);
-  geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose()); owned.forEach((m) => m.dispose()); r.dispose(); r.forceContextLoss();
-  return { canvas: out, bounds: [x0, z0, x1, z1], lo, hi, w: W, h: H };
+  const out = document.createElement('canvas'); out.width = W; out.height = H; let idle = 0;
+  const end = () => { clearTimeout(idle); if (!r) return; geos.forEach((g) => g.dispose()); mats.forEach((m) => m.dispose()); owned.forEach((m) => m.dispose()); r.dispose(); r.forceContextLoss(); r = null; };
+  const draw = () => {
+    if (!r) start();
+    for (const [geo, g] of parts) { const v = visibleIndex(g, time.gone); geo.index.array.set(v); geo.index.needsUpdate = true; geo.setDrawRange(0, v.length); }
+    r.render(scene, cam); const c = out.getContext('2d'); c.clearRect(0, 0, W, H); c.drawImage(r.domElement, 0, 0); clearTimeout(idle); idle = setTimeout(end, 20000);   // a phone has few GPU contexts: none is held while the stage stays as it is
+  };
+  draw();
+  return { canvas: out, bounds: [x0, z0, x1, z1], lo, hi, w: W, h: H, end, setTime(log, t) { if (time.set(log, t)) draw(); } };
 }

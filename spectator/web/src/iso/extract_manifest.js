@@ -28,6 +28,8 @@ registerExtractGroup({ id: 'menu', label: 'Menu pictures', estMB: 3.3, names: ()
 registerExtractGroup({ id: 'gamedata', label: 'Item names and icons', estMB: 1.2, names: () => GAMEDATA_FILES.slice() });
 // stage maps (the 3D stage and the 2D map render come from these)
 registerExtractGroup({ id: 'stages', label: 'Stages', estMB: 11, names: () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))].map((n) => `map/${n}.gmo`) });
+// what each stage shows and its breakable parts (iso/stageobjects.js)
+registerExtractGroup({ id: 'stageparts', label: 'Stage layouts and breakable parts', estMB: 5, names: () => [...new Set(Object.values(STAGE_MAP).filter(Boolean))].flatMap((n) => [`map/${n}.id`, `map/maparc_${n}_1.mpk`]).concat('general_archive/main/main.bin') });
 // audio: the audio module's own list of disc files (src/audio/disc_files.js, AUDIO_DISC_FILES). Explicit PACKAGE.BIN paths and the per-character voice / per-stage banks are expanded here from the
 // character codes and stage maps; music (loose DATA/BGM/*.AT3, 1-2 MB each) is never extracted up front: audiosrc.js stores a track under 'loose/<path>' the first time it is played.
 import { AUDIO_DISC_FILES } from '../audio/disc_files.js';
@@ -48,7 +50,7 @@ aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), 
 registerExtractGroup({ id: 'audio-music', label: 'Music', lazy: false, estMB: 150, names: () => [] });
 // banter voices: every character's battle lines voice/<lang>/battle/<abbr>_battle_NN.at3 (~2000 files, 34 MB on the US disc; a disc has only one of en / jp, the other name is simply not on it), up front,
 // so the saved archive (Firefox / no file handle) can play them; extract.js marks the archive 'banter' when this group was stored, an older archive is topped up when the ISO is picked
-registerExtractGroup({ id: 'banter', label: 'Voices: battle lines', lazy: false, estMB: 35, names: () => ['en', 'jp'].flatMap((l) => banterStems().map((s) => `voice/${l}/battle/${s}.at3`)) });
+registerExtractGroup({ id: 'banter', label: 'Voices: battle lines', lazy: false, estMB: 35, names: () => ['en', 'jp'].flatMap((l) => [`voice/${l}/voice_load_parameter.mpk`, ...banterStems().map((s) => `voice/${l}/battle/${s}.at3`)]) });
 // face icons: the battle HUD portraits (1p / 2p / 3p), story-mode square faces and name strips, decoded at runtime for the HUD / 2D / log icons (charicon.js; ~100 small GIM files, a few MB)
 import { iconPaths } from '../charicon.js';
 registerExtractGroup({ id: 'icons', label: 'Face icons', lazy: false, estMB: 3, names: () => Object.values(CHARS).flatMap(([, code]) => iconPaths(code)) });

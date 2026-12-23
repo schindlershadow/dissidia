@@ -465,3 +465,8 @@ Retail facts collected from runtime notes. Tags: [L] = from the repo doc named; 
 * Fighter "busy" bits: `+904 & *0x08B04B80 | +908 & *0x08B04B84` (a KO'd fighter had `+904 = 00007062`) [L].
 * **Constructors / lists**: global object list head `0x089D4770`, tail `0x089D4774`, link word `+120`, unlinked by `FUN_0880ABF4` (loops forever when the object is not on the list). World actor list: head `world+12`, tail `world+16`, link `actor+0x4A0`; the retail deletion path `FUN_088417F8` unlinks a dead actor itself, the destructor does not. Fighter destructor `0x08B2EDC4` (this, flags bit 0 = free). Constructor registers the fighter in the retail pair table at `0x08BAE9FC` / `0x08BAEA08` (world object `0x08BAE9F0`). Fighter record init `0x08B01090` (a0 = buf, a1 = side; 40-byte init block).
 * Fighter constructor releases the side's slot object's resource handles first: `FUN_0886CAA0` (two handles at `+288`), `FUN_0886A140` (one at `+268`): the intro / outro camera data.
+
+## Is the assist out? (Dec 2026)
+
+The leave step `FUN_08B01CEC` hides the assist and sets bit `0x1000` at actor+0x388 ("parked"); a call clears it (masks at `0x08B04B98` and `0x08B04B90`).
+His script and position are **not** reset: they stay those of his last attack. A reader that goes by the script alone sees him linger.

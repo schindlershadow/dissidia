@@ -3,6 +3,7 @@ import * as THREE from 'three';
 import { CHARS } from '../protocol.js';
 import { isoHas } from '../iso/isofs.js';
 import { createObjectRig } from '../iso/rigs.js';
+import { INTRO_OWN, INTRO_WIDE, INTRO_CLOSE, VICTORY_CAM } from '../banter/lines.js';
 const CAM_EVENT = 0x030C, BONES = ['camera_include', 'camera2_include'];
 export const GAME_ASPECT = 480 / 272;
 const S = new THREE.Vector3();
@@ -18,12 +19,24 @@ export function burstShot(rig, bank, motion, tick) {
 }
 /** whether a script's motion brings its own shots */
 export const ownShots = (bank, script) => { const tl = bank && bank.timelines.get(bank.map.get(script)); return !!tl && tl.ranged.some((e) => e.op === CAM_EVENT); };
-const PROMPT_CAM = 10000, cams = new Map();
-/** the camera of a character's button prompts, which bring no shots of their own: animation 10000 of the camera object `d_<code>`; null for who has none */
-export function loadPromptCam(charId) {
+const PROMPT_CAM = 10000, objs = new Map();
+/** a character's camera object `d_<code>` ({rig, shot(id) -> {rig, mi, len} or null}); null for who has none */
+function loadCamObject(charId) {
   const stem = 'd_' + (CHARS[charId] || [])[1]; if (!isoHas(`obj/${stem}.gmo`) || !isoHas(`obj/${stem}.objx`)) return Promise.resolve(null);
-  if (!cams.has(charId)) cams.set(charId, createObjectRig(stem).then((rig) => { const mi = rig.motionOf(PROMPT_CAM, -1), m = mi == null ? null : rig.c.motions[mi]; return m ? { rig, mi, len: (m.end - m.start) * 2 } : null; }).catch((e) => { cams.delete(charId); throw e; }));
-  return cams.get(charId);
+  if (!objs.has(charId)) objs.set(charId, createObjectRig(stem).then((rig) => ({ rig, shot: (id) => { const mi = rig.motionOf(id, -1), m = mi == null ? null : rig.c.motions[mi]; return m ? { rig, mi, len: (m.end - m.start) * 2 } : null; } })).catch((e) => { objs.delete(charId); throw e; }));
+  return objs.get(charId);
+}
+/** the camera of a character's button prompts, which bring no shots of their own: animation 10000 of the camera object */
+export const loadPromptCam = (charId) => loadCamObject(charId).then((o) => o && o.shot(PROMPT_CAM));
+/** the cameras of the battle intro (banter/lines.js names them) */
+export const loadIntroCam = (charId) => loadCamObject(charId).then((o) => o && { [INTRO_OWN]: o.shot(INTRO_OWN), [INTRO_WIDE]: o.shot(INTRO_WIDE), [INTRO_CLOSE]: o.shot(INTRO_CLOSE), [VICTORY_CAM]: o.shot(VICTORY_CAM) });
+// without the disc, or for a character whose camera object is not on it: the same angles, a little wider, for a fighter 1.8 m tall. [eye, look-at, fov]
+const PLAIN = { [INTRO_OWN]: [[-1.7, 1.77, 2.33], [0, 1.3, 0], 30], [INTRO_WIDE]: [[1.9, .35, 2.1], [0, 1, 0], 50], [INTRO_CLOSE]: [[1.35, .85, 1.8], [.05, 1.35, 0], 36], [VICTORY_CAM]: [[.9, 1.5, 3], [0, 1.1, 0], 40] };
+/** shot `id` at `tick`, relative to the speaker (he looks along +z): {pos, quat, fov} */
+export function introCamShot(cam, id, tick, height = 1.8) {
+  const c = cam && cam[id], own = c && boneShot(c.rig, BONES[0], c.mi, Math.min(Math.max(0, tick), c.len)); if (own) return own;
+  const [e, l, fov] = PLAIN[id], k = height / 1.8, pos = new THREE.Vector3(...e).multiplyScalar(k);
+  return { pos, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, new THREE.Vector3(...l).multiplyScalar(k), new THREE.Vector3(0, 1, 0))), fov };
 }
 /** its shot `tick` ticks after the prompts began, relative to the middle of the burst's own floor */
 export const promptShot = (cam, tick) => boneShot(cam.rig, BONES[0], cam.mi, Math.min(Math.max(0, tick), cam.len));

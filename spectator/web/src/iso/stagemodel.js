@@ -10,7 +10,7 @@ export { STAGE_MAP };
 const yieldUI = () => new Promise((r) => setTimeout(r, 0));
 
 /** world matrices of every bone (full TRS chain, scale kept) */
-function boneWorlds(c) {
+export function boneWorlds(c) {
   const W = new Array(c.bones.length);
   c.bones.forEach((b, i) => { const l = localTRS(b); W[i] = b.parent >= 0 && W[b.parent] ? W[b.parent].clone().multiply(l) : l; });
   return W;
@@ -25,6 +25,8 @@ function layerOf(c, i) {
   let j = i, uv = false; while (j >= 0) { if (/UV\d/i.test(c.bones[j].name)) uv = true; j = c.bones[j].parent; }
   return uv ? 'uv' : 'main';
 }
+/** the stage point (stagelayout.js) a bone belongs to: the nearest bone up the chain named INS_<point> / DES_<point>, -1 = always there */
+export function pointOfBone(c, i, layout) { for (; i >= 0; i = c.bones[i].parent) { const m = /^(?:INS|DES)_(.+)$/.exec(c.bones[i].name), k = m ? layout.index.get(m[1]) : null; if (k != null) return k; } return -1; }
 /** material flags from the GMO material chunk: 0x8081 {5} = alpha ("A0"), 0x8081 {3} = two sided */
 function matFlags(c, m) {
   let alpha = false;
@@ -33,21 +35,22 @@ function matFlags(c, m) {
 }
 
 /** Decode the GMO into render groups. Returns { groups:[{layer, mat, pos, uv, col, idx, alpha}], bounds, tris } */
-export async function buildStageData(c, { onProgress, parts = null, tagOwner = false } = {}) {   // tagOwner (generator tools): groups are also split by the root bone's name (g.owner)
+export async function buildStageData(c, { onProgress, parts = null, tagOwner = false, layout = null } = {}) {   // layout: every triangle also gets its stage point (g.own)
+    // tagOwner (generator tools): groups are also split by the root bone's name (g.owner)
   const W = boneWorlds(c), dv = c.dv, out = new Map(), min = [1e9, 1e9, 1e9], max = [-1e9, -1e9, -1e9]; let tris = 0;
-  const owners = new Map(); c.bones.forEach((b, i) => { if (b.drawPart >= 0) owners.set(b.drawPart, i); });
+  const draws = c.bones.map((b, i) => [b.drawPart, i]).filter(([pi]) => pi >= 0 && pi < c.parts.length);   // one mesh is drawn by MANY bones (every crystal, pillar, platform of a kind shares it)
   const v = new THREE.Vector3(), M = new THREE.Matrix4(), tmp = new THREE.Vector3();
   let done = 0, last = performance.now();
-  for (let pi = 0; pi < c.parts.length; pi++) {
-    const part = c.parts[pi], oi = owners.get(pi); if (oi == null) continue;
+  for (let di = 0; di < draws.length; di++) {
+    const [pi, oi] = draws[di], part = c.parts[pi];
     const layer = layerOf(c, oi); if (!layer) continue;
-    const owner = c.bones[oi], World = W[oi], glow = GLOW_RE.test(owner.name) || GLOW_RE.test(c.bones[rootOf(c, oi)].name);
+    const owner = c.bones[oi], World = W[oi], point = layout ? pointOfBone(c, oi, layout) : -1, glow = GLOW_RE.test(owner.name) || GLOW_RE.test(c.bones[rootOf(c, oi)].name);
     const base = {};
     for (const mesh of part.meshes) {
       const subset = owner.blend.length && !mesh.subset.length ? owner.blend.map((_, i) => i) : mesh.subset;
       for (const dc of mesh.draws) {
         const arr = part.arrays[dc.array], L = vertexLayout(arr.word), mt = c.materials[mesh.material], tex = mt && mt.tex.length ? mt.tex[0] : -1, alphaFlag = mt ? matFlags(c, mt).alpha : false, key = layer + '|' + tex + '|' + alphaFlag + (glow ? '|glow' : '') + (tagOwner ? '|' + c.bones[rootOf(c, oi)].name + '|' + owner.name : '');
-        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], ...(tagOwner ? { al: [], owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
+        let g = out.get(key); if (!g) out.set(key, g = { layer, tex, alphaFlag, glow, pos: [], uv: [], col: [], idx: [], own: [], ...(tagOwner ? { al: [], owner: c.bones[rootOf(c, oi)].name, bone: owner.name } : {}) });
         const bk = dc.array + '|' + key;
         if (!(bk in base)) {
           base[bk] = g.pos.length / 3;
@@ -77,19 +80,39 @@ export async function buildStageData(c, { onProgress, parts = null, tagOwner = f
           else if (dc.prim === 4) for (let i = 0; i + 2 < seq.length; i++) { const a = seq[i], b = seq[i + 1], cc = seq[i + 2]; if (a === b || b === cc || a === cc) continue; if (i % 2) I.push(b0 + b, b0 + a, b0 + cc); else I.push(b0 + a, b0 + b, b0 + cc); }
           else if (dc.prim === 5) for (let i = 1; i + 1 < seq.length; i++) I.push(b0 + seq[0], b0 + seq[i], b0 + seq[i + 1]);
         }
+        if (layout) while (g.own.length < I.length / 3) g.own.push(point);
       }
     }
-    done++; if (onProgress && performance.now() - last > 60) { last = performance.now(); onProgress(done / c.parts.length * 0.8); await yieldUI(); }
+    done++; if (onProgress && performance.now() - last > 60) { last = performance.now(); onProgress(done / draws.length * 0.8); await yieldUI(); }
   }
   const groups = [];
   for (const g of out.values()) {
     if (!g.idx.length) continue;
     for (let i = 0; i < g.pos.length; i += 3) for (let k = 0; k < 3; k++) { min[k] = Math.min(min[k], g.pos[i + k]); max[k] = Math.max(max[k], g.pos[i + k]); }
     tris += g.idx.length / 3;
-    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone, al: g.al } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
+    groups.push({ ...(tagOwner ? { owner: g.owner, bone: g.bone, al: g.al } : {}), layer: g.layer, tex: g.tex, alphaFlag: g.alphaFlag, glow: g.glow, ...(layout ? { own: new Int16Array(g.own) } : {}), pos: new Float32Array(g.pos), uv: new Float32Array(g.uv), col: new Float32Array(g.col), idx: g.pos.length / 3 > 65535 ? new Uint32Array(g.idx) : new Uint16Array(g.idx) });
   }
-  const anchors = []; c.bones.forEach((b, i) => { const r = c.bones[rootOf(c, i)].name; if (/^INS_/.test(r)) anchors.push({ root: r, bone: b.name, m: Array.from(W[i].elements) }); });   // where the stage's separate objects (crystals ...) stand
-  return { groups, bounds: { min, max }, tris, anchors };
+  return { groups, bounds: { min, max }, tris };
+}
+
+/** The index list of a group without the triangles of the points in `gone` (the same list when nothing of it is gone) */
+export function visibleIndex(g, gone, idx = g.idx, own = g.own) {
+  if (!own || !gone.size) return idx; let any = false; for (let i = 0; i < own.length; i++) if (own[i] >= 0 && gone.has(own[i])) { any = true; break; }
+  if (!any) return idx; const out = []; for (let i = 0; i < own.length; i++) if (own[i] < 0 || !gone.has(own[i])) out.push(idx[i * 3], idx[i * 3 + 1], idx[i * 3 + 2]);
+  return idx instanceof Uint32Array ? new Uint32Array(out) : new Uint16Array(out);
+}
+/** Copies of an object model's groups (buildStageData of its GMO) standing at `places` = [{ point, m: Matrix4 }], as more groups of the stage; texBase = where its textures start in the stage's list */
+export function placeGroups(data, places, texBase) {
+  const v = new THREE.Vector3();
+  return data.groups.map((g) => {
+    const n = g.pos.length / 3, N = places.length, pos = new Float32Array(g.pos.length * N), uv = new Float32Array(g.uv.length * N), col = new Float32Array(g.col.length * N), idx = new Uint32Array(g.idx.length * N), own = new Int16Array(g.idx.length / 3 * N);
+    places.forEach(({ point, m }, k) => {
+      for (let i = 0; i < n; i++) v.fromArray(g.pos, i * 3).applyMatrix4(m).toArray(pos, (k * n + i) * 3);
+      uv.set(g.uv, k * g.uv.length); col.set(g.col, k * g.col.length); own.fill(point, k * g.idx.length / 3, (k + 1) * g.idx.length / 3);
+      for (let i = 0; i < g.idx.length; i++) idx[k * g.idx.length + i] = g.idx[i] + k * n;
+    });
+    return { layer: g.layer, tex: g.tex < 0 ? -1 : g.tex + texBase, alphaFlag: g.alphaFlag, glow: g.glow, own, pos, uv, col, idx };
+  });
 }
 
 /** textures of the GMO (decoded lazily, RGBA); the alpha class says whether a texture needs blending (partial alpha) or only a cut-out */

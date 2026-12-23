@@ -51,6 +51,7 @@ function parseGMO(u8, slot = 0) {
       const p = c.p;
       if (c.type === 0x8041) bone.parent = refIndex(u32(p));
       else if (c.type === 0x8048) bone.t = [f32(p), f32(p + 4), f32(p + 8)];
+      else if (c.type === 0x8049) bone.r = new THREE.Quaternion().setFromEuler(new THREE.Euler(f32(p), f32(p + 4), f32(p + 8), 'ZYX')).toArray();   // Euler radians, Rz*Ry*Rx (stage parts; checked against the streamed yaw of tilted crystals)
       else if (c.type === 0x804B) bone.r = [f32(p), f32(p + 4), f32(p + 8), f32(p + 12)];
       else if (c.type === 0x804D) bone.s = [f32(p), f32(p + 4), f32(p + 8)];
       else if (c.type === 0x804E) { const r = u32(p); bone.drawPart = r === 0xffffffff ? -1 : refIndex(r); }

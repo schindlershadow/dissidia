@@ -56,3 +56,11 @@ export function layoutLines(lines, lens = null, tMin = -Infinity, frozen = null)
   out.sort((a, b) => a.ts - b.ts);
   return out;
 }
+
+// the camera animations of the battle intro (psprecomp/games/dissidia/docs/battle-engine/intro-camera.md): the player's own fighter; the foe low and wide, then (from tick INTRO_CUT) close
+export const INTRO_OWN = 2000, INTRO_WIDE = 2010, INTRO_CLOSE = 2020, INTRO_CUT = 126, VICTORY_CAM = 2220;
+export const SHOT_LEAD = 1.6;               // the game's camera is on a speaker this long before his line starts
+/** the lines of the intro as camera shots, in order: { line, start } with start = when the camera turns to the speaker (never while the line before is still running) */
+export function introShots(lines, lens = null, from = -Infinity) {
+  let free = from; return lines.map((l) => { const start = l.unplayed ? l.ts : Math.min(l.ts, Math.max(free, l.ts - SHOT_LEAD)); free = l.ts + lineLength(l, lens && lens.get(l.line)); return { line: l, start }; });
+}

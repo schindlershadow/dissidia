@@ -461,3 +461,16 @@ Names, effects and icons come from the viewer's own disc (`spectator/web/src/gam
   use; -1 outside party battles) and the team's advanced jobs. Names = `text/en/mess_pk_party_setting_0.bin` entry 2 (0..15 Freelancer .. Sage), bonus lines = entry 3
   (UTF-16 mess markup: `0x10` + 2 chars colour on, `0x1B` off). No job icon: the game draws those as font glyphs.
 * Without a disc the panel shows the numbers and `Weapon #410`-style ids. Test: `spectator/web/tests/s22_details.mjs` (`ISO=` for the disc half).
+
+## Stages, assists, sounds and the finish (Dec 2026, branch spectator-stage-fixes)
+
+* **Stage parts** (`src/iso/stagelayout.js`, `stagetime.js`, `stageobjects.js`, `src/fx/stagestate.js`): every part from the stage's own files, breakable objects with their break
+  motion, Omega stages one phase at a time, Crystal World's crystals back after 5 s. The state comes from `STAGE_STATE` (0x20); recordings without it get a derived one.
+  Formats: [battle-engine/stage-objects.md](battle-engine/stage-objects.md). A saved copy of the disc made before this lacks the files: the viewer reads them once more.
+* **Banter cameras** (`src/view3d/burstcam.js`): the game's own rig per character, [battle-engine/intro-camera.md](battle-engine/intro-camera.md).
+* **Assists** (`Session.trackAssists`): shown from the call until they are at rest again, on the move they play. The viewer makes the call events itself, since old streams missed some.
+* **The finish** (`Session.findDecision`, `trim`): a recording ends 3 s after the deciding KO, or 3 s after the EX Burst that landed it. The victory scene is then the viewer's own:
+  the winner alone at the stage's spot, pose 1200, camera 2220, win music and his own victory line ([battle-engine/finish.md](battle-engine/finish.md)). A click, Enter or Esc skips it. No KO (a forfeit): nothing is cut.
+* **Missing sounds** (`src/audio/player.js`): the stream had them, but the first use of a sound waits for the disc and anything more than 0.6 s late was dropped, which hit the EX Burst start most.
+  Now the next 8 s are read ahead, and a sound up to 1.5 s late comes in at the right offset. The publisher's caps went from 4 effects and 3 voices per tick to 8 and 4.
+* **Tests:** `tests/s24_stage_state.mjs` (`ISO=`), `tests/s25_finish_assist.mjs`, `tests/s26_victory_line.mjs` (`ISO=`).

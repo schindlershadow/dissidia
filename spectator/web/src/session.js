@@ -5,6 +5,7 @@ import { annotateKos } from './fx/multiko.js';
 import { blankState } from './protocol.js';
 import { ShotTracker } from './fx/shots.js';
 import { RunTracker } from './fx/runs.js';
+import { StageTracker } from './fx/stagestate.js';
 
 const lerp = (a, b, t) => a + (b - a) * t;
 const lerpAngle = (a, b, t) => { let d = ((b - a + Math.PI) % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI) - Math.PI; return a + d * t; };
@@ -29,7 +30,8 @@ export function deriveEvents(prev, cur, n, exact = {}) {   // exact.hp / exact.b
 
 const TWIN_KEYS = { ko: 'dst', exOn: 'src', exOff: 'src', tagIn: 'src' };   // real events whose derived twin is looked for (kind -> the field naming the fighter)
 
-const SINK = 12, ASSIST_STILL = 2.5;   // a one-tick drop (m) that is a teleport, not a fall; how long an old stream's assist may stand perfectly still before it counts as gone
+const FINISH = 3;   // seconds shown after the deciding KO (the kill camera's slow motion); then the game's result scenes begin
+const SINK = 12, ASSIST_STILL = 1.5, ASSIST_CALL = 1, ASSIST_ENTER = 1.1, ASSIST_FALL = 101;   // a one-tick drop (m) that is a teleport, not a fall; how long an old stream's assist may stand perfectly still before it counts as gone
 
 /** Fighters the game has put away without the stream saying "tagged out" get `hidden` (the viewers do not draw them; the HUD is not told): teleported straight down under the stage (an EX Burst's bystanders,
  *  parked reserves) until they come back up, and a fallen, parked body that the game stands up again for a moment (it is not a tag-in: that event is dropped). */
@@ -53,8 +55,8 @@ export class Session {
     this.match = match; this.live = live; this.delay = delay;
     this.frames = []; this.clock = 0; this.speed = 1; this.paused = false; this.scale = 1; this.scaleTarget = 1;
     initChars(match); this.charListeners = new Set();
-    this.assists = new Map(); this.cursor = 0; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
-    this.shots = new ShotTracker(); this.spawns = new ShotTracker([3]); this.runs = new RunTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
+    this.assists = new Map(); this.calls = new Map(); this.cursor = 0; this.decided = null; this._koAt = -1e9; this.ended = false; this.endEvent = null; this.listeners = new Set(); this.eventLog = [];
+    this.shots = new ShotTracker(); this.spawns = new ShotTracker([3]); this.runs = new RunTracker(); this.stageLog = new StageTracker();   // projectile lives and script runs (the disc's effects are replayed from them)
     this.fps = 30; this.started = false; this.lag = 0; this.bursts = []; this.fields = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.burstSpace = 'stage';   // burstSpace: where the two fighters of a burst are shown, 'stage' = where the fight was, 'own' = in the burst's own space (the viewer draws its backdrop). chaseEnds: the stream carries chase_end events (newer clients): chases are bounded by them
   }
   /** EX Burst windows (retail plays the burst in its own space: the two fighters are moved to the origin and the
@@ -106,9 +108,32 @@ export class Session {
    * */
   get tMin() { return this._tMin != null ? this._tMin : this.t0; }
 
+  /** The moment the fight was decided: the last KO, when it left a team without anybody standing (a burst that kills is shown to its end). After it come the game's victory / defeat scenes, the result and the
+   * notes its player clicks through, all of it still in the recording: nothing after `end` is shown, the viewer plays its own victory scene (ui/matchview.js). live: only once the game stopped the music for it. */
+  findDecision(live) {
+    const f = this.frames[this.frames.length - 1]; if (!f) return null; const T = this.match.fighters, down = (i) => { const x = f.fighters[i]; return !x || x.out || x.ko || !(x.hp > 0); };
+    const teams = [...new Set(T.map((x) => x.team))], lost = teams.filter((t) => T.every((x, i) => x.team !== t || down(i))); if (!lost.length || lost.length < teams.length - 1) return null;
+    const lastOf = (test) => { for (let i = this.eventLog.length - 1; i >= 0; i--) if (test(this.eventLog[i])) return this.eventLog[i]; return null; };
+    const ko = lastOf((e) => e.k === 'ko' && lost.includes((T[e.dst] || {}).team)); if (!ko) return null;
+    const be = lastOf((e) => e.k === 'exBurstEnd'), t = be && be.t > ko.t && be.t < ko.t + 12 ? be.t : ko.t;
+    if (live && !this.eventLog.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on && e.t >= ko.t - 0.2)) return null;
+    const alive = teams.filter((x) => !lost.includes(x)); return { t, end: t + FINISH, winner: alive.length === 1 ? alive[0] : -1, by: ko.src };
+  }
+  /** a loaded recording: leave out everything after the finish */
+  trim() {
+    const d = this.decided = this.findDecision(false); if (!d || this.duration <= d.end) return;
+    const over = this.eventLog.filter((e) => e.k === 'end'); while (this.frames.length > 1 && this.frames[this.frames.length - 1].t > d.end) this.frames.pop();
+    const last = this.frames[this.frames.length - 1]; this.eventLog = this.eventLog.filter((e) => e.t <= last.t && e.k !== 'end');
+    for (const e of over) { const x = { ...e, t: last.t, f: last.f }; last.ev = last.ev.filter((y) => y.k !== 'end').concat(x); this.eventLog.push(x); }
+  }
+
   push(frame) {
     const last = this.frames[this.frames.length - 1];
     if (last && frame.f <= last.f) return;
+    if (this.live && this.decided && frame.t > this.decided.end) {   // the result scenes; a fighter of the beaten side who stands again means that it went on
+      if (!frame.fighters.some((x, i) => (this.match.fighters[i] || {}).team !== this.decided.winner && !x.out && !x.ko && x.hp > 0)) return;
+      this.decided = null;
+    }
     if (!last) { let lead = 0; for (const e of frame.ev) if (e.k === 'banter' && e.kindId === 0 && e.ago > lead) lead = e.ago; this._tMin = lead > 0 ? frame.t - Math.min(20, lead / 30) : null; }
     if (!this.chaseEnds && frame.ev.some((e) => e.k === 'chaseEnd')) this.chaseEnds = true;
     this.noteExact(frame);
@@ -117,25 +142,45 @@ export class Session {
     annotateKos(frame.ev, this.eventLog, frame.t);   // multi-kills (fx/multiko.js)
     this.trackBursts(last, frame);
     markHidden(last, frame, this.bursts.find((w) => w.t1 == null));
-    this.frames.push(frame); this.shots.push(frame, this.match); this.spawns.push(frame, this.match); this.runs.push(frame, this.match);
+    this.frames.push(frame); this.shots.push(frame, this.match); this.spawns.push(frame, this.match); this.runs.push(frame, this.match); this.stageLog.push(frame, this.match);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }
     frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
+    if (this.live && !this.decided) {
+      // two fighters and nobody in reserve: the KO decides, once the game stops the music for it. Elsewhere a beaten player may come back with his next fighter: only the end of the match tells
+      const duel = this.match.fighters.length === 2 && ['duel', 'pve', 'assist'].includes(this.match.mode) && !this.eventLog.some((e) => e.k === 'tagIn'), has = (k) => frame.ev.some((e) => e.k === k);
+      if (has('ko')) this._koAt = frame.t;
+      if (duel && (has('exBurstEnd') || this._koAt > frame.t - 2 || frame.ev.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on))) this.decided = this.findDecision(true);
+      else if (has('end')) this.decided = this.findDecision(false);   // (the frames stay: the clock may be among them. trim() runs when it is watched again)
+    }
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }
   }
-  /** Assist objects (kind 4). Newer clients (scale 1) publish an assist only while it is out and put its script id in
-   * `state` | `life` << 8: that becomes its animation. Older ones keep publishing a
-   * dismissed assist: one that has not moved or turned for ASSIST_STILL seconds is left out. */
+  /** Assist objects (kind 4). A dismissed assist stays where its attack ended: clients before protocol 4.6 went on
+   * publishing it (in the falling script 101 without falling, or with no script at all), so one that rests is left out.
+   * Newer clients (scale 1) put its script id in `state` | `life` << 8: that becomes its animation. For the older ones the
+   * animation is a guess: the entrance, then the character's first attack. Followed by caller and character: the
+   * slot id changes while it stands. */
   trackAssists(frame) {
     if (!frame.ents || !frame.ents.some((e) => e.kind === 4)) return;
+    // the stream's own call events missed calls and invented some with the assists that never left: once an assist is seen, he makes them
+    const calls = []; if (this.assists.size) frame.ev = frame.ev.filter((e) => e.k !== 'assist'); else for (const e of frame.ev) if (e.k === 'assist') this.calls.set(e.src, frame.t);
     frame.ents = frame.ents.filter((e) => {
-      if (e.kind !== 4) return true;
-      const anim = e.scale === 1, key = anim ? String(e.state | (e.life << 8)) : `${e.x},${e.y},${e.z},${e.yaw}`;
-      let a = this.assists.get(e.id);
-      if (!a || a.key !== key || frame.t - a.last > 0.5) { a = { key, since: frame.t, last: frame.t }; this.assists.set(e.id, a); }
-      a.last = frame.t;
-      if (anim) { e.script = e.state | (e.life << 8); e.mt = (frame.t - a.since) * 30; e.state = 1; return true; }
-      return e.script != null || frame.t - a.since <= ASSIST_STILL;
+      if (e.kind !== 4 || e.script != null) return true;
+      if (!(e.owner >= 0)) return false;                                                   // loaded, never called
+      const anim = e.scale === 1, script = anim ? e.state | (e.life << 8) : 0, who = e.owner + ':' + e.type; let a = this.assists.get(who);
+      const far = a ? Math.hypot(e.x - a.x, e.y - a.y, e.z - a.z) : Infinity;
+      if (!a || frame.t - a.last > 0.5) this.assists.set(who, a = { from: frame.t, still: frame.t, since: frame.t });
+      else if (!anim && far > ASSIST_CALL && a.rest) a.from = frame.t;                         // called again: he appears somewhere else
+      if (far > 1e-3 || e.yaw !== a.yaw) a.still = frame.t;
+      if (script !== a.script) { a.since = frame.t; a.script = script; }
+      Object.assign(a, { x: e.x, y: e.y, z: e.z, yaw: e.yaw, last: frame.t }); e.state = 1;
+      const rest = frame.t - a.still, was = a.rest !== false; a.rest = anim ? script <= ASSIST_FALL && (was || Math.min(rest, frame.t - a.since) > 0.2) : rest > ASSIST_STILL;   // (once gone, only a new move brings him back)
+      if (a.rest) return false;
+      if (was && !(this.calls.get(e.owner) > frame.t - 2)) calls.push(e);
+      if (anim) { e.script = script; e.mt = (frame.t - a.since) * 30; }
+      else { const t = frame.t - a.from; e.script = t < ASSIST_ENTER ? 240 : 10000; e.mt = (t < ASSIST_ENTER ? t : t - ASSIST_ENTER) * 30; }
+      return true;
     });
+    for (const e of calls) { this.calls.set(e.owner, frame.t); if (e.owner >= 0) frame.ev.push({ k: 'assist', src: e.owner, dst: -1, assistChar: e.type }); }
   }
   /** Real (stream) events make the derived ones of the same thing redundant: a state-change fallback fires in the
    * frame of the change, the stream's event can arrive a frame later (old servers attached an event to the NEXT
@@ -156,9 +201,9 @@ export class Session {
     for (let i = this.frames.length - 1; i >= 0 && this.frames[i].t >= tmin; i--) { const f = this.frames[i]; if (f.ev.some((x) => x.derived && match(x))) f.ev = f.ev.filter((x) => !(x.derived && match(x))); }
   }
   load(frames) {
-    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map(); this.shots.reset(); this.spawns.reset(); this.runs.reset();
+    this.frames = []; this.eventLog = []; this.bursts = []; this.exact = { hp: false, brv: false }; this.chaseEnds = false; this.assists = new Map(); this.calls = new Map(); this.shots.reset(); this.spawns.reset(); this.runs.reset(); this.stageLog.reset();
     for (const f of frames) for (const e of f.ev) { if (e.k === 'hit' && !e.derived) this.exact[e.kind] = true; else if (e.k === 'chaseEnd') this.chaseEnds = true; }   // a whole replay: known up front
-    frames.forEach((f) => this.push(f));
+    this.decided = null; frames.forEach((f) => this.push(f)); if (!this.live) this.trim();
     this.started = true; this.clock = this.tMin; this.cursor = 0; this.syncChars(true);
   }
   /** Hand an event to every listener. One listener throwing (an effect, a viewer, the log) must neither starve the later ones (the audio player is among them) nor stop tick() before the cursor advanced
@@ -186,7 +231,7 @@ export class Session {
     this.scale += (this.scaleTarget - this.scale) * Math.min(1, dt * 8);
     const newest = this.duration;
     let adv = dt * this.speed * this.scale;
-    if (this.live) {
+    if (this.live && !this.decided) {
       const target = newest - this.delay; this.lag = target - this.clock;
       if (this.lag > 1.2) adv = this.lag;                         // far behind (tab was hidden): jump
       else if (this.lag > 0.15) adv *= 1.15;                      // catch up gently (after slow-mo)

@@ -7,7 +7,7 @@
 //    (`unplayed`) come first (lines.js layoutLines). Streams without BANTER events get nothing: no line is invented.
 import { h } from '../ui/dom.js';
 import { charName } from '../protocol.js';
-import { collectLines, introOf, lineAt, lineLength, layoutLines, OPEN, PIP_MAX, INTRO_TAIL } from './lines.js';
+import { collectLines, introOf, lineAt, lineLength, layoutLines, introShots, INTRO_OWN, INTRO_WIDE, INTRO_CLOSE, INTRO_CUT, OPEN, PIP_MAX, INTRO_TAIL } from './lines.js';
 import { loadLine } from './voice.js';
 import { playPcm, audible, live } from '../audio/engine.js';
 import { isoState, onDisc } from '../iso/state.js';
@@ -75,16 +75,18 @@ export class BanterLayer {
     const introLine = on && cur && cur.kindId === OPEN ? cur : null, enter = cur && cur.kindId !== OPEN ? cur : null;
     this.skip.hidden = !on;
     // 3D: the close-up stays on the last speaker through a pause between lines and lets go during the tail after the last line
-    let held = introLine; if (on && !held && this.intro && t < this.intro.end - INTRO_TAIL) for (const l of this.intro.lines) if (l.ts <= t) held = l;
+    let held = null, from = 0; if (on && (introLine || t < this.intro.end - INTRO_TAIL)) for (const x of introShots(this.intro.lines, this.lens, this.intro.start)) if (x.start <= t) { held = x.line; from = x.start; }
     const cine = is3d && this.mv.cam !== 'free' && held && held.src >= 0, pipOn = is3d && enter && enter.src >= 0 && t - enter.ts < PIP_MAX && !on;
-    if (cine) { this.shot3d(held, t, 'full'); this.show(introLine, 'intro'); } else if (pipOn) { this.shot3d(enter, t, 'pip'); this.show(enter, 'enter'); }
+    if (cine) { this.shot3d(held, t, 'full', from); this.show(introLine, 'intro'); } else if (pipOn) { this.shot3d(enter, t, 'pip', enter.ts); this.show(enter, 'enter'); }
     else { this.restoreShot(); if (introLine) { this.show(introLine, 'intro'); if (!is3d || this.mv.cam === 'free') this.frameCam(introLine.src); } else if (enter && !is3d) { this.show(enter, 'enter'); this.placeBubble(enter.src); this.restoreCam(); } else { this.show(null, null); if (!on) this.restoreCam(); } }
     this.playDue(t);
   }
   /** hand the 3D viewer this frame's close-up (a function of the session clock only: pause / seek / replay just work) */
-  shot3d(l, t, mode) {
-    const v = this.mv.viewer, st = this.mv.stage, W = st.clientWidth || 800, H = st.clientHeight || 450, len = lineLength(l, this.lens.get(l.line));
-    const shot = { fid: l.src, t: Math.max(0, t - l.ts), len, mode, cut: l.line + '@' + l.ts0.toFixed(2), side: l.src % 2 ? -1 : 1, vis: mode === 'full' ? 1 - BAR_TOP - BAR_BOTTOM : 1, anim: l.anim || null, rect: null };
+  shot3d(l, t, mode, from) {
+    const v = this.mv.viewer, st = this.mv.stage, W = st.clientWidth || 800, H = st.clientHeight || 450, at = Math.max(0, t - from);
+    // the recording player's own fighter has one shot, everybody else the low wide one and then the close-up
+    const id = mode === 'full' && l.unplayed ? INTRO_OWN : at * 60 < INTRO_CUT ? INTRO_WIDE : INTRO_CLOSE, camT = id === INTRO_CLOSE ? at - INTRO_CUT / 60 : at;
+    const shot = { fid: l.src, t: camT, poseT: at, cam: id, mode, cut: l.line + '@' + l.ts0.toFixed(2) + ':' + id, shift: mode === 'full' ? (BAR_BOTTOM - BAR_TOP) / 2 : 0, vis: mode === 'full' ? 1 - BAR_TOP - BAR_BOTTOM : 1, anim: l.anim || null, rect: null };
     if (mode === 'pip') {
       const w = Math.round(Math.max(150, Math.min(W * .3, 320))), hp = Math.round(w * .8), x = 12, y = Math.round(Math.max(12, H * .1));; /* top left: the plates are at the bottom, the clock in the middle */ shot.rect = { x, y, w, h: hp };
       Object.assign(this.pip.style, { left: x + 'px', top: y + 'px', width: w + 'px', height: hp + 'px' }); const w0 = this.who(l.src, l.charId); this.pip.style.setProperty('--c', w0.team ? w0.team.color : '#f6dc8c'); this.pip.hidden = false;

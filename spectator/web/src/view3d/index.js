@@ -14,6 +14,7 @@ import { stageModelAvailable } from '../iso/stageavail.js';
 import { buildRealStage } from './realstage.js';
 import { gameDt } from '../gdt.js';
 import { FacingTracker } from '../facing.js';
+import { isStageObject } from '../fx/stagestate.js';
 import { EntityLayer } from './entities.js';
 import { DiscFxLayer } from './discfx.js';
 import { knobs } from '../quality.js';
@@ -21,7 +22,7 @@ import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
-import { burstShot, ownShots, loadPromptCam, promptShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
+import { burstShot, ownShots, loadPromptCam, promptShot, loadIntroCam, introCamShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
 import { loadBurstStage, stageFile } from './burststage.js';
 import { Glass, glassVariant } from './glass.js';
 import { MT_TO_ANIM } from '../protocol.js';
@@ -61,7 +62,7 @@ class Viewer3D {
     this.arenaR = ARENA_M; this.az = Math.PI * 0.5; this.look = new THREE.Vector3(); this.cpos = new THREE.Vector3(0, 9, 16); this.shake = 0; this.t = 0; this._stageTok = 0;
     this.fighters = match.fighters.map((f, i) => this.makeFighter(f, i));
     this.sparks = this.makeSparks(); this.shards = this.makeShards(); this.lockRing = this.makeLockRing(); this.entLayer = new EntityLayer(this.scene); if (session) this.discfx = new DiscFxLayer(this.scene, this.renderer, session);
-    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = this._dark = this._field = null; this._foeAlpha = 1; this._shot = null; this._bstages = new Map(); this._pcams = new Map(); this.baseFov = 42;
+    this.tmp = new THREE.Vector3(); this.mfx = new MoveFxPlayer(match); this.mfx3 = new MoveFx3D(this.scene); this._koK = 0; this._ckk = 0; this._ko = null; this._ls = null; this._bshot = null; this._bK = 0; this._bCut = null; this._own = this._dark = this._field = null; this._foeAlpha = 1; this._shot = null; this._bstages = new Map(); this._pcams = new Map(); this._icams = new Map(); this.baseFov = 42;
     this._ro = new ResizeObserver(() => this.resize()); this._ro.observe(stage); this.resize();
     this._isoKey = isoState.ready ? isoState.name : 'err:' + isoState.error;
     this.unIso = isoState.on(() => { const k = isoState.ready ? isoState.name : 'err:' + isoState.error; if (k === this._isoKey) return; this._isoKey = k; if (isoState.ready) this.upgradeAll(); this.ensureStage(); });   // (only when the disc changes: keepCopy's progress ticks emit hundreds of times)
@@ -247,16 +248,31 @@ class Viewer3D {
     this.controls.update();
   }
   /** The banter close-up (banter/ui.js): shot = { fid, t (s into the line), len, mode: 'full' | 'pip', cut (id of the shot: a new id = a hard cut), side, vis (visible fraction of the height: letterbox bars), rect (pip: {x,y,w,h} px from the top left), anim: { script, motion, mt } } or null */
+  /** the victory scene's cast: the winner alone, on the stage's own spot for it (else where he stands) */
+  victorySample(s, bs) {
+    const at = bs.spot === undefined ? null : bs.spot;
+    return { ...s, ents: [], fighters: s.fighters.map((st, i) => (i !== bs.fid ? { ...st, out: true } : { ...st, ...(at || {}), out: false, ko: false, exMode: false, exBurst: false, air: false })) };
+  }
+  /** where the game would stand the winner: one of the spots of the stage's finish file, or null */
+  finishSpot(seed = 0) { const l = this.real && this.real.layout && this.real.layout.finish; return l && l.length ? l[Math.abs(seed) % l.length] : null; }
   setBanterShot(shot) { this._bshot = shot || null; }
   /** the speaker's own state during his line: the game's intro pose motion from the line's start (iso rigs map the motion id, the stand-in plays its intro gesture) */
-  introState(st, bs) { if (bs.victory) return { ...st, intro: false, summon: true, exBurst: false, script: 1, motion: -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false, guard: false }; const a = bs.anim; return { ...st, intro: true, script: a ? a.script : st.script, motion: a ? a.motion : -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false }; }
-  /** camera position / target for a close-up of fighter bs.fid: in front of him (the way he faces), head and shoulders filling the picture, a slow push-in and drift */
-  introShot(bs, fov, vis) {
+  introState(st, bs) { if (bs.victory) return { ...st, intro: false, summon: true, exBurst: false, exMode: false, script: 1200, motion: -1, mt: bs.t * 30, ko: false, air: false, down: false, broken: false, guard: false }; const a = bs.anim; return { ...st, intro: true, script: a ? a.script : st.script, motion: a ? a.motion : -1, mt: (bs.poseT ?? bs.t) * 30, ko: false, air: false, down: false, broken: false }; }
+  /** camera position / target for a close-up of fighter bs.fid: in front of him (the way he faces; the winner's pose), head and shoulders filling the picture, a slow push-in and drift */
+  victoryShot(bs, fov, vis) {
     const fi = this.fighters[bs.fid]; if (!fi || !fi.group.visible) return null;
     const g = fi.group.position, yaw = fi.model.rotation.y, hh = fi.height || 1.8, u = Math.min(1, Math.max(0, bs.t / Math.max(1.5, bs.len || 2))), e = u * u * (3 - 2 * u);
     const half = Math.tan(fov * Math.PI / 360), V = hh * 0.56 / Math.max(.3, vis), d = Math.max(0.7, V / 2 / half * (1.1 - .16 * e)), a = yaw + (bs.side || 1) * (0.42 - 0.26 * e);
     const pos = new THREE.Vector3(g.x + Math.sin(a) * d, g.y + hh * 0.66, g.z + Math.cos(a) * d), look = new THREE.Vector3(g.x, g.y + hh * 0.74, g.z);
-    return { pos, look };
+    return { pos, look, quat: new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().lookAt(pos, look, this.cam.up)), fov };
+  }
+  /** the game's intro camera on fighter bs.fid (bs.cam = the shot, bs.t = seconds since it began): {pos, quat, look, fov}; `vis` = the part of the picture's height the letterbox leaves */
+  introShot(bs, aspect, vis) {
+    if (!bs.cam) return this.victoryShot(bs, this.baseFov, vis);
+    const fi = this.fighters[bs.fid]; if (!fi || !fi.group.visible) return null; const id = fi.f.charId, g = fi.group.position;
+    let p = this._icams.get(id); if (!p || (!p.got && p.iso !== isoState.name)) { this._icams.set(id, p = loadIntroCam(id).catch((e) => { console.warn('intro camera failed', e); return null; })); p.iso = isoState.name; p.then((c) => { p.got = c; }); }
+    const sh = introCamShot(p.got, bs.cam, bs.t * 60, fi.height || 1.8), turn = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), fi.model.rotation.y), pos = sh.pos.applyQuaternion(turn).add(g), quat = turn.multiply(sh.quat);
+    const look = new THREE.Vector3(0, 0, -2.5).applyQuaternion(quat).add(pos); return { pos, quat, look, fov: 2 * Math.atan(Math.tan(fitFov(sh.fov, aspect / vis) * Math.PI / 360) / vis) * 180 / Math.PI };
   }
   resize() {
     const r = this.stage.getBoundingClientRect(); if (!r.width || !r.height) return;
@@ -357,7 +373,7 @@ class Viewer3D {
       }
       this._ckk = this._koK; }
     // banter close-up (banter/ui.js): a hard cut to the speaker (the eased camera is snapped), blended in / out by `_bK`
-    { const bs = this._bshot, full = bs && bs.mode === 'full' && this.mode !== 'free', sh = full ? this.introShot(bs, this.cam.fov, bs.vis || 1) : null;
+    { const bs = this._bshot, full = bs && bs.mode === 'full' && this.mode !== 'free', sh = full ? this.introShot(bs, this.cam.aspect, bs.vis || 1) : null; this._ishot = sh;
       this._bK += ((sh ? 1 : 0) - this._bK) * Math.min(1, dt * (sh ? 9 : 5)); if (this._bK < .002) this._bK = 0;
       if (sh && this._bCut !== bs.cut) { this._bCut = bs.cut; this._bK = 1; this.cpos.copy(sh.pos); this.look.copy(sh.look); }   // a hard cut (also from the establishing camera)
       if (sh && this._bK > .01) { tpos = tpos.clone().lerp(sh.pos, this._bK); tlook = tlook.clone().lerp(sh.look, this._bK); }
@@ -472,16 +488,16 @@ class Viewer3D {
     this.cpos.lerp(p.pos, k); this.look.lerp(p.look, k); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);
   }
   render(s, dt) {
-    if (!s || this.lost) return; this.t += dt; s = this.groundSample(this.burstSpace(s), dt); const reduced = fxLevel() !== 'full';
+    if (!s || this.lost) return; this.t += dt; const vic = this._bshot && this._bshot.victory ? this._bshot : null; if (vic) { if (this._own || this._dark || this._field) this.leaveBurst(); s = this.victorySample(s, vic); } s = this.groundSample(vic ? s : this.burstSpace(s), dt); const reduced = fxLevel() !== 'full';
     let maxR = 0; s.fighters.forEach((f) => { if (!f.out) maxR = Math.max(maxR, Math.hypot(f.x, f.z)); });
     if (!this.bo && maxR > this.arenaR * 0.9) { this.arenaR = maxR * 1.12; this.arena.setRadius(this.arenaR); }
-    this.arena.update(dt, reduced); if (this.real) this.real.update(dt, this.cam.position);
+    this.arena.update(dt, reduced); if (this.real) { this.real.update(dt, this.cam.position); this.real.setTime(this.session.stageLog, s.t); }
     if (this.platforms) { let top = -1e9; const occl = new Set(); s.fighters.forEach((f) => { if (f.out) return; top = Math.max(top, f.y); const c = this.cam.position, h = segmentSlabs(this.bo, c.x, c.y, c.z, f.x, f.y + 1, f.z); h.levels.forEach((y) => occl.add(y)); }); updatePlatforms(this.platforms, this.bo, top, dt, occl, knobs().level); }
     s.fighters.forEach((st, i) => {
       const fi = this.fighters[i], g = fi.group;
       g.visible = !st.out; fi.tag.classList.toggle('out', !!st.out); if (st.out) return;
       g.position.set(st.x * CM, this.bo || this._own || this._field ? st.y * CM : Math.max(0, st.y * CM), st.z * CM); fi.model.rotation.y = fi.kind === 'standin' ? this.facing.yaw(i, st, s.fighters, this.match, this.dtGame, this.snapGame, !!(fi.rig && fi.rig.attacking)) : st.yaw;
-      fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
+      fi.ring.visible = fi.disc.visible = !vic; fi.ring.scale.setScalar(1 + Math.sin(this.t * 4 + i) * .04); fi.ring.material.opacity = st.ko ? .25 : .9;
       if (fi.rig) { const bs = this._bshot, stp = bs && bs.fid === i && (bs.anim || bs.mode) ? this.introState(st, bs) : st; if (fi.kind === 'iso') fi.rig.pose(stp); else fi.rig.update(stp, dt); }
       // aura
       fi.pop = Math.max(0, (fi.pop || 0) - dt / .9); fi.aura.visible = !!st.exMode || fi.pop > 0; if (fi.aura.visible) {   // (the aura doubles as the tag-in light column)
@@ -497,7 +513,7 @@ class Viewer3D {
     });
     if (this._own || this._dark) this.burstScene(s); else if (this._field) this.fieldScene(s);
     // objects: projectiles / summons / assists / cores (y relative to the same base as the fighters: the blockout base, else the lowest fighter ground)
-    { const own = this._own, raw = own || this._field, base = raw ? 0 : this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(own && (e.kind > 3 || e.type === 65535)) && !(e.kind === 6 && e.type === 65535) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || raw || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo || raw ? e.y - base : Math.max(0, e.y - base) }));
+    { const own = this._own, raw = own || this._field, base = raw ? 0 : this.bo ? this.bo.baseY : (this.env && this.env.length ? Math.min(...this.env.filter((v) => v != null)) : 0), list = (s.ents || []).filter((e) => !(own && (e.kind > 3 || e.type === 65535)) && !(e.kind === 6 && e.type === 65535) && !isStageObject(e) && e.kind !== 7 && !(e.kind === 4 && e.x === 0 && e.y === 0 && e.z === 0) && Math.abs(e.x) < 400 && Math.abs(e.z) < 400 && (!this.bo || raw || Math.hypot(e.x - this.bo.centre[0], e.z - this.bo.centre[1]) < this.bo.radius * 2.5 + 40)).slice(0, 32).map((e) => ({ ...e, y: this.bo || raw ? e.y - base : Math.max(0, e.y - base) }));
       if (this.discfx) this.discfx.plan(s.t, (y) => (this.bo || raw ? y - base : Math.max(0, y - base)), { fx: fxLevel(), low: knobs().level === 2, sample: s, fighters: this.fighters });
       this.entLayer.update(list, dt, (o) => (o >= 0 && this.match.fighters[o] ? this.match.fighters[o].charId : 0), this.discfx && this.discfx.handled); }
     // lock-on ring on the lock target of the followed fighter (fighter camera only)
@@ -506,17 +522,25 @@ class Viewer3D {
     this._ls = s; this._cine = s.cine || null;
     this.mfx3.update(this._pr = this.mfx.frame(s, (i) => (this.fighters[i] && !s.fighters[i].out ? this.fighters[i].group.position : null), fxLevel(), (i, t) => this.recentHp(i, t), (i) => !!this.discfx && this.discfx.owns(i)), this.cam);
     this.updateParticles(dt);
-    if (this.mode === 'free') this.controls.update(); else if (this._own || this._dark) this.burstCamera(s, dt); else this.frameCamera(s, dt); if (this.discfx) this.discfx.screen = this.mode !== 'free' && this._own && this._shot ? this._shot.screen : null;
-    if (this.discfx) this.discfx.draw(this.cam);
+    if (this.mode === 'free') { this.controls.update(); this._ishot = null; this.introCamera(); } else if (this._own || this._dark) this.burstCamera(s, dt); else { this.frameCamera(s, dt); this.introCamera(); } if (this.discfx) this.discfx.screen = this.mode !== 'free' && this._own && this._shot ? this._shot.screen : null;
+    if (this.discfx) { if (vic) this.discfx.list = []; this.discfx.draw(this.cam); }
+    this.mfx3.group.visible = this.sparks.pts.visible = this.shards.mesh.visible = !vic; if (vic) this.lockRing.visible = false;   // nothing of the fight is left in the victory scene
     this.renderer.info.reset();
     if (this.real) { const pts = []; s.fighters.forEach((st, i) => { if (!st.out && !st.ko) { const g = this.fighters[i].group.position; pts.push({ x: g.x, y: g.y + this.fighters[i].height * .55, z: g.z }); } }); this.real.setFocus(pts, this.cam.position); }
     this.draw();
+  }
+  /** the intro camera itself: exactly the game's picture between the letterbox bars; afterwards the lens goes back with the blend to the fight camera */
+  introCamera() {
+    const sh = this._ishot, bs = this._bshot, c = this.cam;
+    if (sh) { c.position.copy(sh.pos); c.quaternion.copy(sh.quat); this.cpos.copy(sh.pos); this.look.copy(sh.look); this._ifov = c.fov = sh.fov; c.setViewOffset(this.w, this.h, 0, Math.round((bs.shift || 0) * this.h), this.w, this.h); this._ilens = true; }
+    else if (this._ilens) { if (c.view) c.clearViewOffset(); const k = this.mode === 'free' ? 0 : this._bK; c.fov = this.baseFov + (this._ifov - this.baseFov) * k; c.updateProjectionMatrix(); if (!k) this._ilens = false; }
+    if (sh || this._ilens) c.updateMatrixWorld(true);
   }
   /** picture-in-picture close-up (tag-in lines): a second pass of the same scene from a tight camera into a scissored rectangle */
   drawPip(bs) {
     const r = this.renderer, rc = bs.rect; if (!rc || !(rc.w > 8)) return;
     const cam = this.pipCam || (this.pipCam = new THREE.PerspectiveCamera(30, 1, .05, 400)); cam.aspect = rc.w / rc.h; cam.near = .05; cam.far = this.cam.far; cam.updateProjectionMatrix();
-    const sh = this.introShot(bs, cam.fov, 1); if (!sh) return; cam.position.copy(sh.pos); cam.lookAt(sh.look); cam.updateMatrixWorld(true);
+    const sh = this.introShot(bs, cam.aspect, 1); if (!sh) return; cam.position.copy(sh.pos); cam.quaternion.copy(sh.quat); cam.fov = sh.fov; cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
     const y = this.h - rc.y - rc.h; r.autoClear = false; r.setScissorTest(true); r.setViewport(rc.x, y, rc.w, rc.h); r.setScissor(rc.x, y, rc.w, rc.h); r.clear();
     if (this.real && this.skyScene) { r.render(this.skyScene, cam); r.clearDepth(); }
     r.render(this.scene, cam); r.setScissorTest(false); r.setViewport(0, 0, this.w, this.h); r.autoClear = true;
