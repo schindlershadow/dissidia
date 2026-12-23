@@ -2539,6 +2539,9 @@ static std::string unpack_payload_with_window(const std::filesystem::path& exe, 
 
 int main(int argc, char** argv) {
     attach_parent_console();
+#ifdef _WIN32
+    SDL_setenv("PYTHONIOENCODING", "utf-8", 0);   // the tools' output (release notes, paths) comes in the Windows code page otherwise
+#endif
     std::string root, iso, dir, play_dir, shots, import_from, saves_from, import_dlc_from, dlc_from;
     std::vector<std::pair<int, int>> shot_sizes;
     std::string shot_only;
@@ -2785,6 +2788,7 @@ int main(int argc, char** argv) {
     else app.start_checks();
 
     app.loop();
+    renderer_works(try_file, app.v.g.software);   // a normal end is no driver crash, also when the window never showed (--launch without an update)
 
     if (app.building) app.proc.kill();   // the marker stays: the next start offers to go on
     app.drop_dialogs();

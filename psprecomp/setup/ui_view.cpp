@@ -633,7 +633,7 @@ void View::build_rows(const Page& p, float w) {   // w: units inside the panel
         bool item = false;
         for (const char* m : {"\xE2\x80\xA2 ", "- ", "* "}) if (l.rfind(m, 0) == 0) { l = l.substr(std::strlen(m)); item = true; break; }
         bool first = true;
-        for (const std::string& q : g.wrap(BODY, 14, l, U(w - (item ? 18 : 0)))) { rows.push_back({q, item && first ? TEXT : 0xFFC4CADB, BODY, item ? (first ? -18.f : 18.f) : 0.f}); first = false; }
+        for (const std::string& q : g.wrap(BODY, 14, l, U(w - (item ? 18 : 0)))) { rows.push_back({q, item ? TEXT : 0xFFC4CADB, BODY, item ? (first ? -18.f : 18.f) : 0.f}); first = false; }
     }
 }
 

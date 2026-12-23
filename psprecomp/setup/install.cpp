@@ -764,6 +764,8 @@ void feed_line(Progress& p, const std::vector<Step>& plan, const std::string& li
         } else {
             if (line.compare(9, 5, "ERROR") == 0) p.error = line.substr(15);
             else p.detail = line.substr(9, 56);
+            int at = 0;
+            if (std::sscanf(line.c_str(), "[update] STEP %d/%d %n", &i, &n, &at) == 2 && i > 1 && at) p.stage = line.substr((size_t)at);   // "Checking the download", "Installing"
         }
         return;
     }

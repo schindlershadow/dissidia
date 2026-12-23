@@ -419,6 +419,8 @@ int main() {
     auto up1 = plan_update(l, "/w", Options(), u);
     feed_line(q, up1, "[update] PROGRESS 50", 10);
     CHECK(q.detail == "Downloading: 50%" && q.fraction > 0.2 && q.fraction < 0.6);
+    feed_line(q, up1, "[update] STEP 3/3 Installing", 20);
+    CHECK(q.stage == "Installing");
     { Progress x; feed_line(x, up1, "PROGRESS 65", 10); CHECK(x.fraction > up1[0].base + up1[0].weight * .6 && x.fraction < up1[0].base + up1[0].weight * .7);
       Progress y; feed_line(y, up1, "[textures] STEP 2/2 Unpacking", 10); feed_line(y, up1, "[textures] PROGRESS 50", 10); CHECK(std::abs(y.fraction - up1[0].base - up1[0].weight * .75) < .01); }   // an extra's tool (d1_moves.py)
 
