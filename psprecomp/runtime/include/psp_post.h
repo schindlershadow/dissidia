@@ -43,8 +43,10 @@ void psp_post_set_glow(GLuint tex, int x0, int y0, int x1, int y1);
 int psp_hdr_peak();              // nits the brightest highlight reaches: PSPRECOMP_HDR_PEAK 400..4000, or automatic (0 / unset): what the display reports, 1000 if it does not
 bool psp_hdr_peak_auto();
 void psp_hdr_set_peak(int nits);
-int psp_hdr_paper();             // nits SDR white is shown at, 80..1000; PSPRECOMP_HDR_PAPER (default 203, the BT.2408 reference)
+int psp_hdr_paper();             // nits SDR white is shown at, 80..1000: PSPRECOMP_HDR_PAPER, or automatic (0 / unset): the system's own white, 203 (the BT.2408 reference) if unknown
+bool psp_hdr_paper_auto();
 void psp_hdr_set_paper(int nits);
+void psp_hdr_set_test(float x0, float y0, float x1, float y1);   // draw the HDR test picture there (fractions of the window, y down); all 0 = off
 int psp_hdr_boost();             // 0 off, 1 low (default), 2 medium, 3 high: how far blown-out effects rise above paper white; PSPRECOMP_HDR_BOOST
 void psp_hdr_set_boost(int level);
 int psp_hdr_gamut();             // 0 off (plain sRGB), 1 low, 2 medium (default), 3 high: stretch of the colours towards Display-P3; PSPRECOMP_HDR_GAMUT

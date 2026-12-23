@@ -410,7 +410,7 @@ and writes the result back into the default framebuffer. It runs only when a gra
 | HDR Output | `PSPRECOMP_HDR` | 0 / 1; unset (nothing saved) = automatic, on when an HDR display is detected (below). Vulkan renderer only, and only when the surface offers an HDR format |
 | HDR Highlights | `PSPRECOMP_HDR_BOOST` | 0 off, 1 low (default), 2 medium, 3 high |
 | HDR Peak Brightness | `PSPRECOMP_HDR_PEAK` | 400..4000 nits; 0 / unset = Auto: the display's own peak, 1000 if it reports none (below) |
-| HDR Paper White | `PSPRECOMP_HDR_PAPER` | 80..1000 nits, default 203 (BT.2408 reference white) |
+| HDR Paper White | `PSPRECOMP_HDR_PAPER` | 80..1000 nits; 0 / unset = Auto: the system's own white, 203 (BT.2408 reference white) if it does not say (below) |
 | (debug) | `PSPRECOMP_HDR_FORMAT=hdr10` | prefer HDR10 over scRGB when the surface offers both |
 | (test) | `PSPRECOMP_VK_TEST_HDR` | 1 scRGB, 2 HDR10, 3 panel headroom: run the HDR path on an SDR swapchain. The `REC` / `rec` captures then also write the float picture (`.f32`) |
 | (test) | `PSPRECOMP_HDR_STATS=1` | `[HDRSTATS]` every 15 presents: brightest value and pixels above 1.0 in the highlight layer (the read back stalls frames) |
@@ -432,9 +432,11 @@ test and light already replayed). "Opaque" cannot be told from the blend state, 
 Cost on the Retroid Pocket 6 in a battle with effects, HDR off = 109 fps: 72 when every later draw was noted, 89 without the depth writers, 100 with
 the layer in R11G11B10F instead of RGBA16F (Android only; PC keeps the finer format).
 
-**Final pass.** `gain = 1 + (peak / paper - 1) x strength x smoothstep(0.85, 1, brightest channel) x (1 - exp(-2.5 x max(light - 0.4, 0)))`, strength 0 /
-0.35 / 0.65 / 1 for HDR Highlights off / low / medium / high. Only pixels that are about white in SDR rise; one gain for all three channels keeps the hue. Light below 0.4 is
-ignored (stages draw faint additive passes over floors and skies). A pixel the overlays changed (HUD, menus, dialogs) differs from the scene snapshot and stays at paper white.
+**Final pass** (`lift` in `psp_post.cpp`). `amt = strength x smoothstep(0.45, 1, brightest SDR channel) x (1 - exp(-2.5 x max(light - 0.6, 0)))`, strength 0 /
+0.35 / 0.65 / 1 for HDR Highlights off / low / medium / high, `light` = the layer's brightest channel. The pixel is multiplied by `1 + (peak / paper - 1) x amt`, and on the
+way it leans towards the light's own hue by `amt x min(peak / paper - 1, 1) x exp(-1.2 x max(light - 1, 0))` (each channel may only go down to the hue's value). So a fire or an Ultima ring glows in its
+colour, a white-hot core (light far above 1) keeps the hue SDR shows, and a display without headroom shows the SDR picture. Light below 0.6 is
+ignored: stages draw faint additive passes over floors and skies at 0.36 to 0.5, and counting them left white specks on the floor. A pixel the overlays changed (HUD, menus, dialogs) differs from the scene snapshot and stays at paper white.
 Screenshots clamp at SDR white, so an HDR fault never shows in one: use the `.f32` captures.
 
 **Panel headroom (encoding 3, Android).** Android raises the screen's brightness for HDR windows only on some phones. On a panel that reports an HDR
@@ -444,15 +446,26 @@ so the system slider keeps working), which leaves the rest for highlights: about
 tones keep their look, and HDR Colour is off (the panel's own colour mode applies). The user's setting is never written; Android drops the window's value when the
 game is not in front.
 
-**Automatic default** (`hdr_display`, `src/vk/psp_hdr_display.cpp`, asked once per run). An offered HDR format is not enough: Mesa lists them on SDR displays too. Wayland:
+**Automatic default** (`hdr_display`, `src/vk/psp_hdr_display.cpp`). An offered HDR format is not enough: Mesa lists them on SDR displays too. Wayland:
 an output's image description (`wp_color_management_v1`) has the PQ or HLG curve, or a peak of at least 4x its reference white. gamescope: the offered format is enough, its Vulkan layer lists them only while its
-output is in HDR. Windows: a DXGI output is in the `G2084_P2020` colour space. Any HDR monitor of the desktop counts, not only the one the game opens on.
+output is in HDR, and its root window property `GAMESCOPE_HDR_OUTPUT_FEEDBACK` says when that ends. Windows: a DXGI output is in the `G2084_P2020` colour space. Any HDR monitor of the desktop counts, not only the one the game opens on.
 Android: the display reports an HDR peak (panel headroom included). `[VK] display: ...` in the log says what was found. A saved On or Off always wins.
+
+**Display changes while playing** (docking a Deck, HDR switched in the system settings). `hdr_display_now` starts a thread that asks again every 2 s. When HDR mode went on or off, the
+swapchain is rebuilt at the next present, and once more 2 s later in case the driver's format list lags; a new peak or white applies without a rebuild. On Windows the outputs are
+enumerated again only when the DXGI factory is out of date (enumerating wakes a sleeping second graphics card). Not on Android, where the display is read when the window is made.
 
 **Peak brightness (Auto)** comes from the same place: DXGI's `MaxLuminance`, Android's HDR peak, Wayland's `target_luminance`. GNOME sends 10000 there (the end of the PQ curve, no
 information) and gamescope sends nothing, so on Linux the monitor's EDID (`/sys/class/drm/*/edid`, HDR static metadata) is the fallback, for gamescope its corrected copy
 (`GAMESCOPE_PATCHED_EDID_FILE`: the Deck OLED's own EDID says 604 nits, the copy 1015). Too high a value makes the display clip the highlights flat; with several HDR displays the lowest counts.
 In panel headroom mode the setting does not apply: highlights end at the panel's maximum, `1 / panel` times ordinary white, at most 5x.
+
+**Paper white (Auto).** Windows: the "SDR content brightness" of the display. gamescope: the root window property `GAMESCOPE_SDR_ON_HDR_CONTENT_BRIGHTNESS`, a float's bits, on its first X
+server (`:0`; games run on `:1`). Other Wayland desktops scale a game's 203 nits to their own white themselves, so 203 is sent, and the display's peak is converted the same way
+(`peak x 203 / reference white`). Android: 203 = the brightness the user has set.
+
+**Test picture.** Settings > Image > HDR shows one below its rows while HDR is live (`psp_hdr_set_test`, drawn by the final pass): a paper-white sheet, a patch far above any display's maximum
+with a diamond at the peak setting (it vanishes once the setting reaches what the display can show), and two sample glows that go through the same `lift` as the game's effects.
 
 The Vulkan swapchain asks for
 `R16G16B16A16_SFLOAT` + `EXTENDED_SRGB_LINEAR` (scRGB, 1.0 = 80 nits) first and `A2B10G10R10` + `HDR10_ST2084` (PQ, encoded in the

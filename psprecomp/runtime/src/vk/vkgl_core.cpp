@@ -2132,6 +2132,7 @@ const char* rt_unavailable_reason() {
 void core_shutdown() {
     if (!G) return;
     Globals& gl = *G;
+    hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
     if (gl.dev) vkDeviceWaitIdle(gl.dev);
     for (auto& r : gl.rt) r.destroy();
@@ -2233,6 +2234,7 @@ static bool g_hdr_dirty = false;
 static bool g_vsync_dirty = false;   // vertical sync switched in the settings: new present mode (psp_present_sync.cpp)
 void core_set_vsync(bool v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
 void core_set_hdr(bool on) { if (!G) return; G->ctx.set_hdr_wanted(on); g_hdr_dirty = true; }
+int core_hdr_white() { return G ? G->ctx.hdr_white() : 0; }
 int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
@@ -2284,6 +2286,7 @@ void core_swap() {
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
     Frame& f = fr();
+    if (hdr_display_changed()) g_hdr_dirty = true;
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
         vkDeviceWaitIdle(gl.dev);

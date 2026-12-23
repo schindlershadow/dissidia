@@ -934,7 +934,7 @@ Added with `psp_settings_add_debug_toggle` (runtime/include/psp_settings.h: a ga
 
 ## HDR output
 
-`tools/hdr_check.py --work <work folder>` (about 1 min, no HDR display needed): boot screens stay at or below paper white, Terra's Meltdown rises above it. The
+`tools/hdr_check.py --work <work folder>` (about 1 min, no HDR display needed): boot screens stay at or below paper white, Terra's Meltdown rises above it, in colour too, and the bare floor does not. The
 test-script command `rec <n> <dir>` writes the next n presented frames at an exact game time (the debug socket's `REC` does the same at once); with `PSPRECOMP_VK_TEST_HDR=1|2|3` each frame
 also gets a `.f32` with the unclamped output (RGBA float, bottom row first). `PSPRECOMP_GE_AB=1` with HDR on shows whether the scene still equals SDR. On a phone:
 `android_battle.py --hdr <highlights level>`. With no `PSPRECOMP_HDR` and nothing saved, a game window on an HDR desktop runs in HDR: set `PSPRECOMP_HDR=0` for SDR timings and captures there.

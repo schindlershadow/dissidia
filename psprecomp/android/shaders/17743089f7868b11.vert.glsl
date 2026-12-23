@@ -10,6 +10,7 @@ layout(std140, set = 0, binding = 0) uniform PspUniforms {
     float u_scrgb_nits;
     float u_boost;
     float u_gamut;
+    vec4 u_test;
     vec4 u_grect;
 };
 

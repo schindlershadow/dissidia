@@ -472,6 +472,7 @@ uniform float u_scrgb_nits;  // nits that scRGB 1.0 stands for: 80 per the spec 
 uniform float u_boost;       // 0..1 how much of the headroom small highlights may use
 uniform float u_gamut;       // 0..1 how far the picture is stretched from sRGB towards the Display-P3 primaries
 uniform sampler2D u_glow;    // the effects' additive light, unclipped (the highlight layer of psp_ge_draw.cpp)
+uniform vec4 u_test;         // where the settings' HDR page shows the test picture, uv: x0, y0, width, height; width 0 = nowhere
 uniform vec4 u_grect;        // the picture's rectangle in the window, uv: x0, y0, width, height; width 0 = no highlight layer
 
 vec3 srgb_to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
@@ -481,6 +482,36 @@ vec3 pq_encode(vec3 nits) {
     const float m1 = 0.1593017578125, m2 = 78.84375, c1 = 0.8359375, c2 = 18.8515625, c3 = 18.6875;
     vec3 p = pow(y, vec3(m1));
     return pow((c1 + c2 * p) / (1.0 + c3 * p), vec3(m2));
+}
+
+// How far the effects' light g raises a pixel (a factor per channel). top = its brightest SDR channel. Light counts from 0.6 (the
+// stage's own faint light passes stay below) and levels off at about 1.5, so what the white hides stays hidden. The pixel leans
+// towards the light's own hue on the way up, except where the light is white-hot (far above 1), which keeps the hue the game's
+// artists saw. Without headroom (peak = paper white) nothing changes.
+vec3 lift(vec3 lin, float top, vec3 g) {
+    float light = max(g.r, max(g.g, g.b));
+    float room = max(u_peak / u_paper - 1.0, 0.0);
+    float amt = u_boost * smoothstep(0.45, 1.0, top) * (1.0 - exp(-2.5 * max(light - 0.6, 0.0)));
+    float k = amt * min(room, 1.0) * exp(-1.2 * max(light - 1.0, 0.0));
+    vec3 hue = min(lin, g / max(light, 1e-4) * max(lin.r, max(lin.g, lin.b)));
+    return (1.0 + room * amt) * mix(vec3(1.0), hue / max(lin, vec3(1e-5)), k);
+}
+
+// The HDR page's test picture, t = 0..1 in its rectangle: a sheet of paper white with dark lines, a patch far above any display's
+// maximum with a diamond at the peak setting (it vanishes when the setting reaches what the display can show), two sample glows.
+vec3 test_picture(vec2 t, out vec3 c) {
+    vec2 px = u_test.zw * vec2(textureSize(u_comp, 0));
+    float a = px.x / px.y;
+    vec2 p = vec2(t.x * a, t.y) - vec2(0.0, 0.5);   // unit = the height
+    c = vec3(0.0);
+    vec2 q = abs(p - vec2(a / 6.0, 0.0));
+    if (q.x < a / 7.0 && q.y < 0.4) { c = vec3(q.x < a / 9.0 && q.y < 0.25 && fract(p.y * 6.0) < 0.35 ? 0.1 : 1.0); return vec3(1.0); }
+    q = abs(p - vec2(a / 2.0, 0.0));
+    if (q.x < a / 7.0 && q.y < 0.4) { c = vec3(1.0); return vec3((q.x + q.y < 0.28 ? u_peak : 10000.0) / u_paper); }
+    float d0 = length(p - vec2(a * 0.76, 0.0)), d1 = length(p - vec2(a * 0.91, 0.0));
+    vec3 g = 2.2 * (vec3(1.0, 0.45, 0.1) * exp(-14.0 * d0 * d0) + vec3(0.5, 0.25, 1.0) * exp(-14.0 * d1 * d1)) * smoothstep(0.5, 0.35, abs(p.y));
+    c = min(g, 1.0);
+    return lift(srgb_to_lin(c), max(c.r, max(c.g, c.b)), g);
 }
 
 void main() {
@@ -494,20 +525,19 @@ void main() {
     float l = dot(c, vec3(0.299, 0.587, 0.114));
     c = clamp(mix(vec3(l), c, u_sat), 0.0, 1.0);
     if (u_enc == 0) { o_color = vec4(c, 1.0); return; }
-    // HDR. The picture is the SDR one at paper white. Only the pixels that the effects have driven to white rise above it, by
-    // the light they piled up there (from 0.4: the stage's own faint light passes do not count; levels off at about 1.5, so what
-    // the white hides stays hidden). One gain for all three channels keeps the hue the game's artists saw.
+    // HDR. The picture is the SDR one at paper white; only the light of the effects changes it (lift).
     vec3 lin = srgb_to_lin(c);
-    float gain = 1.0;
+    vec3 gain = vec3(1.0);
     vec2 g_uv = (v_uv - u_grect.xy) / max(u_grect.zw, vec2(1e-6));
-    if (scene_px && u_boost > 0.0 && u_grect.z > 0.0 && all(greaterThanEqual(g_uv, vec2(0.0))) && all(lessThanEqual(g_uv, vec2(1.0)))) {
-        vec3 g = texture(u_glow, g_uv).rgb;
-        float light = max(g.r, max(g.g, g.b));
-        float white = smoothstep(0.85, 1.0, max(sc.r, max(sc.g, sc.b)));
-        gain = 1.0 + max(u_peak / u_paper - 1.0, 0.0) * u_boost * white * (1.0 - exp(-2.5 * max(light - 0.4, 0.0)));
+    if (scene_px && u_boost > 0.0 && u_grect.z > 0.0 && all(greaterThanEqual(g_uv, vec2(0.0))) && all(lessThanEqual(g_uv, vec2(1.0))))
+        gain = lift(lin, max(sc.r, max(sc.g, sc.b)), texture(u_glow, g_uv).rgb);
+    vec2 t_uv = (v_uv - u_test.xy) / max(u_test.zw, vec2(1e-6));
+    if (u_test.z > 0.0 && all(greaterThanEqual(t_uv, vec2(0.0))) && all(lessThanEqual(t_uv, vec2(1.0)))) {
+        gain = test_picture(t_uv, c);
+        lin = srgb_to_lin(c);
     }
     if (u_enc == 3) {   // the panel is at full brightness: scale the picture down to the user's level. A pure power keeps its tones.
-        c *= pow(min(u_panel * gain, 1.0), 1.0 / 2.2);
+        c *= pow(min(u_panel * gain, 1.0), vec3(1.0 / 2.2));
         float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in dark gradients
         o_color = vec4(clamp(c + n / 1023.0, 0.0, 1.0), 1.0);
         return;
@@ -530,7 +560,8 @@ GLuint g_fprog = 0, g_scene_tex = 0, g_comp_tex = 0, g_scene_fbo = 0, g_comp_fbo
 int g_ftw = 0, g_fth = 0;
 GLuint g_glow_tex = 0; int g_glow_rect[4] = {0, 0, 0, 0};   // psp_post_set_glow
 bool g_ffailed = false, g_scene_valid = false;
-GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_panel = -1, fu_glow = -1, fu_grect = -1, fu_gamut = -1, fu_scrgb = -1;
+GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_panel = -1, fu_glow = -1, fu_grect = -1, fu_gamut = -1, fu_scrgb = -1, fu_test = -1;
+float g_test_rect[4] = {0, 0, 0, 0};   // psp_hdr_set_test
 
 bool ensure_final_program() {
     if (g_fprog) return true;
@@ -548,7 +579,7 @@ bool ensure_final_program() {
     fu_sat = glGetUniformLocation(p, "u_sat"); fu_bright = glGetUniformLocation(p, "u_bright");
     fu_contrast = glGetUniformLocation(p, "u_contrast"); fu_enc = glGetUniformLocation(p, "u_enc");
     fu_peak = glGetUniformLocation(p, "u_peak"); fu_paper = glGetUniformLocation(p, "u_paper");
-    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_panel = glGetUniformLocation(p, "u_panel"); fu_glow = glGetUniformLocation(p, "u_glow"); fu_grect = glGetUniformLocation(p, "u_grect");
+    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_panel = glGetUniformLocation(p, "u_panel"); fu_glow = glGetUniformLocation(p, "u_glow"); fu_grect = glGetUniformLocation(p, "u_grect"); fu_test = glGetUniformLocation(p, "u_test");
     std::fprintf(stderr, "[POST] final pass ready\n");
     return true;
 }
@@ -623,9 +654,12 @@ bool psp_hdr_peak_auto() { psp_hdr_peak(); return g_peak.load() == 0; }
 void psp_hdr_set_peak(int nits) { g_peak.store(nits <= 0 ? 0 : std::clamp(nits, 400, 4000)); }
 int psp_hdr_paper() {
     int v = g_paper.load();
-    if (v < 0) { v = env_clamped("PSPRECOMP_HDR_PAPER", 203, 80, 1000); g_paper.store(v); }
-    return v;
+    if (v < 0) { v = env_int("PSPRECOMP_HDR_PAPER", 0); v = v > 0 ? std::clamp(v, 80, 1000) : 0; g_paper.store(v); }
+    if (v) return v;
+    const int d = g_psp_hdr.white ? g_psp_hdr.white() : 0;
+    return d > 0 ? std::clamp(d, 80, 1000) : 203;
 }
+bool psp_hdr_paper_auto() { psp_hdr_paper(); return g_paper.load() == 0; }
 int psp_hdr_boost() {
     int v = g_hboost.load();
     if (v < 0) { v = env_clamped("PSPRECOMP_HDR_BOOST", 1, 0, 3); g_hboost.store(v); }
@@ -645,7 +679,8 @@ int psp_hdr_gamut() {
     return v;
 }
 void psp_hdr_set_gamut(int level) { g_hgamut.store(level < 0 ? 0 : level > 4 ? 4 : level); }
-void psp_hdr_set_paper(int nits) { g_paper.store(nits < 80 ? 80 : nits > 1000 ? 1000 : nits); }
+void psp_hdr_set_paper(int nits) { g_paper.store(nits <= 0 ? 0 : std::clamp(nits, 80, 1000)); }
+void psp_hdr_set_test(float x0, float y0, float x1, float y1) { g_test_rect[0] = x0; g_test_rect[1] = 1.f - y1; g_test_rect[2] = x1 - x0; g_test_rect[3] = y1 - y0; }
 
 void psp_post_set_glow(GLuint tex, int x0, int y0, int x1, int y1) {
     g_glow_tex = tex;
@@ -708,6 +743,7 @@ bool psp_post_final(int dw, int dh) {
     glUniform1i(fu_glow, 2);
     const float gw = g_glow_tex ? float(g_glow_rect[2] - g_glow_rect[0]) / dw : 0.f;
     glUniform4f(fu_grect, float(g_glow_rect[0]) / dw, float(g_glow_rect[1]) / dh, gw, float(g_glow_rect[3] - g_glow_rect[1]) / dh);
+    glUniform4fv(fu_test, 1, g_test_rect);
     { static const float k_gamut[5] = {0.f, 0.4f, 0.7f, 1.f, 1.7f}; glUniform1f(fu_gamut, k_gamut[psp_hdr_gamut()]); }   // level 4 = 1.7: extrapolated past Display-P3
     glBindVertexArray(g_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);

@@ -2126,14 +2126,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const bool pk = r == ROW_HDR_PEAK;
             const int v = pk ? psp_hdr_peak() : psp_hdr_paper();
             m.label = pk ? "HDR Peak Brightness" : "HDR Paper White";
-            const bool autop = pk && psp_hdr_peak_auto();
+            const bool autop = pk ? psp_hdr_peak_auto() : psp_hdr_paper_auto();
             const bool live = psp_hdr_available() && psp_hdr_wanted();
             const bool locked = pk && psp_hdr_encoding() == 3;   // highlights end at the panel's own maximum
             m.value = locked && g_psp_hdr.peak ? std::to_string(g_psp_hdr.peak()) + " nits" : (autop ? "Auto (" : "") + std::to_string(v) + " nits" + (autop ? ")" : "");
             m.disabled = !live || locked;
-            m.can_dec = live && !locked && (pk ? !autop : v > 80); m.can_inc = live && !locked && (autop || v < (pk ? 4000 : 1000));
-            m.help = !live ? "HDR peak brightness and paper white only apply while HDR Output is on (see the HDR Output row for why it may be unavailable)." : locked ? "HDR peak brightness\nWhat this screen reports. The game runs it at full brightness for HDR, so highlights go up to its maximum by themselves." : pk ? "HDR peak brightness (PSPRECOMP_HDR_PEAK)\nThe brightest level highlights reach, in nits. Auto uses what your display reports (1000 if it reports nothing). If bright effects look flat, choose a lower value. Saved."
-                        : "HDR paper white (PSPRECOMP_HDR_PAPER)\nHow bright ordinary white (the HUD, menus, a plain SDR picture) is shown, in nits. 203 is the broadcast reference; raise it in a bright room. Saved.";
+            m.can_dec = live && !locked && !autop; m.can_inc = live && !locked && (autop || v < (pk ? 4000 : 1000));
+            m.help = !live ? "HDR peak brightness and paper white only apply while HDR Output is on (see the HDR Output row for why it may be unavailable)." : locked ? "HDR peak brightness\nWhat this screen reports. The game runs it at full brightness for HDR, so highlights go up to its maximum by themselves." : pk ? "HDR peak brightness (PSPRECOMP_HDR_PEAK)\nThe brightest level highlights reach, in nits. Auto uses what your display reports (1000 if it reports nothing). In the test picture, raise it only until the diamond in the middle patch vanishes: above that, bright effects look flat. Saved."
+                        : "HDR paper white (PSPRECOMP_HDR_PAPER)\nHow bright ordinary white (the HUD, menus, a plain SDR picture) is shown, in nits. Auto follows your system's own white (203, the broadcast reference, if it does not say). Raise it in a bright room: the left patch of the test picture is this white. The higher it is, the less room is left for glowing effects. Saved.";
             break;
         }
         case ROW_SSAO: case ROW_CONTACT: case ROW_SSR: {
@@ -2288,7 +2288,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_CONTRAST: return lin(50, 150, 5, psp_post_contrast());
     case ROW_SAT: return lin(0, 200, 5, psp_post_saturation());
     case ROW_HDR_PEAK: return lin(300, 4000, 100, psp_hdr_peak_auto() ? 300 : psp_hdr_peak());   // the first step is Auto
-    case ROW_HDR_PAPER: return lin(80, 1000, 10, psp_hdr_paper());
+    case ROW_HDR_PAPER: return lin(70, 1000, 10, psp_hdr_paper_auto() ? 70 : psp_hdr_paper());
     case ROW_ANISO: {
         static const int lv[5] = {1, 2, 4, 8, 16};
         *steps = 5; *cur = 0;
@@ -3165,9 +3165,8 @@ void change(int d) {   // left / right on the selected row
     }
     case ROW_HDR_PAPER: {
         if (!psp_hdr_available() || !psp_hdr_wanted()) break;
-
-        const int v = std::min(1000, std::max(80, psp_hdr_paper() + d * 10));
-        if (v != psp_hdr_paper()) { psp_hdr_set_paper(v); save("hdr_paper", std::to_string(v)); }
+        const int was = psp_hdr_paper_auto() ? 70 : psp_hdr_paper(), v = std::min(1000, std::max(70, was + d * 10));   // 70 = Auto
+        if (v != was) { psp_hdr_set_paper(v < 80 ? 0 : v); save("hdr_paper", v < 80 ? "0" : std::to_string(v)); }
         break;
     }
     case ROW_SSAO: {
@@ -4030,6 +4029,7 @@ void finish_close() {   // the close animation has ended: give the game back
     g_open = false;
     g_wait_release = true;
     psp_sddialog::menu_overlay_clear();
+    psp_hdr_set_test(0, 0, 0, 0);
     ge_draw_present_overlay_now();
     g_gate_dirty.store(true);
     std::fprintf(stderr, "[SETTINGS] menu closed\n");
@@ -5382,6 +5382,16 @@ void psp_settings_tick() {
     if (!canvas || canvas->scale != scale || canvas->dh != dh) { canvas = std::make_unique<psp_sddialog::Canvas>(scale, dh); g_canvas_dh = dh; }
     const auto r0 = Clock::now();
     g_view.render(*canvas, sc, double(t));
+    {   // the HDR page: the test picture (psp_post.cpp) in the free space below its rows
+        const psp_sddialog::SetGeom& g = g_view.geom();
+        const float top = g.rows.empty() ? 0.f : g.rows.back().r.y + g.rows.back().r.h + 5.f, bot = g.list.y + g.list.h - 5.f;
+        float a, b, c, d;
+        ge_draw_overlay_rect(&a, &b, &c, &d);
+        const float sx = (c - a) / float(psp_sddialog::SCREEN_W), sy = (d - b) / float(dh);
+        if (page_id() == PAGE_HDR && psp_hdr_encoding() && !g_closing && !sc.dlg.active && !g_view.opening_or_closing() && g_view.page_p_ >= 1.f && top > 5.f && bot - top >= 24.f)
+            psp_hdr_set_test(a + (g.list.x + 8.f) * sx, b + top * sy, a + (g.list.x + g.list.w - 8.f) * sx, b + std::min(bot, top + 60.f) * sy);
+        else psp_hdr_set_test(0, 0, 0, 0);
+    }
     const auto r1 = Clock::now();
     psp_sddialog::menu_overlay_publish(*canvas, g_view.translucent());
     const double pub_ms = std::chrono::duration<double, std::milli>(Clock::now() - r1).count();

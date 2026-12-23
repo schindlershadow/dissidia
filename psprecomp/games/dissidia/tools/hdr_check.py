@@ -2,7 +2,8 @@
 """HDR output check (docs/GRAPHICS.md "Highlight layer"), on any machine: PSPRECOMP_VK_TEST_HDR runs the HDR path without an HDR display.
   hdr_check.py --work <work folder>
 1. boot: logos, title and menus with HDR Highlights High: no pixel may exceed paper white (text and logos were lifted unevenly before).
-2. Terra's Meltdown: the blast must exceed 2x paper white, while the "Meltdown" name plate stays at or below it."""
+2. Terra's Meltdown: the blast must exceed 2x paper white, while the "Meltdown" name plate and the bare floor stay at or
+   below it, and its fire must glow in colour, not only in white."""
 import argparse, glob, os, shutil, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -15,9 +16,15 @@ ENV = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0'
        'PSPRECOMP_HDR_GAMUT': '0', 'PSPRECOMP_HDR_PAPER': '%d' % PAPER}
 
 
-def frames(d):   # each frame's brightest channel per pixel, 1.0 = paper white, top row first
+def pictures(d):   # each frame, 1.0 = paper white, top row first
     for f in sorted(glob.glob(d + '/*.f32')):
-        yield np.fromfile(f, np.float32).reshape(H, W, 4)[::-1, :, :3].max(2) * 80 / PAPER
+        if os.path.getsize(f) != W * H * 16:   # still being written
+            continue
+        yield np.fromfile(f, np.float32).reshape(H, W, 4)[::-1, :, :3] * 80 / PAPER
+
+
+def frames(d):   # each frame's brightest channel per pixel
+    return (a.max(2) for a in pictures(d))
 
 
 def game(work, out, env, script=None):
@@ -68,8 +75,10 @@ def meltdown(work, out):
     fr = list(frames(out + '/rec'))
     blast = min((float(a[160:440].max()) for a in fr), default=0.0)
     plate = max((float(a[28:66, 390:570].max()) for a in fr), default=9.0)
-    ok = len(fr) == 2 and blast > 2 and plate <= 1.01
-    print('%s Meltdown: %d frames, blast %.2fx, name plate %.2fx paper white' % ('PASS' if ok else 'FAIL', len(fr), blast, plate))
+    floor = max((float((a[300:400, 20:200] > 1.01).mean()) for a in fr), default=1.0)   # a spark or two may fly past
+    colour = max((int(((a.max(2) > 1.2) & (a.min(2) < 0.6 * a.max(2))).sum()) for a in pictures(out + '/rec')), default=0)
+    ok = len(fr) == 2 and blast > 2 and plate <= 1.01 and floor < 0.005 and colour > 1000
+    print('%s Meltdown: %d frames, blast %.2fx, name plate %.2fx paper white, %.2f%% of the floor and %d coloured pixels above it' % ('PASS' if ok else 'FAIL', len(fr), blast, plate, 100 * floor, colour))
     return ok
 
 

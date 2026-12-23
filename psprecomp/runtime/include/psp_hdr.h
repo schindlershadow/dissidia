@@ -7,6 +7,7 @@ struct PspHdrHooks {
     bool (*wanted)() = nullptr;                  // the backend's choice while the user has made none (on when the display is in HDR mode)
     void (*set_wanted)(bool) = nullptr;          // ask the backend to switch swapchain (a restart-free swapchain rebuild)
     int (*peak)() = nullptr;                     // the display's peak brightness in nits, 0 = unknown
+    int (*white)() = nullptr;                    // nits to send for ordinary white so that it looks like the system's own, 0 = unknown
     const char* (*reason)() = nullptr;           // why it is unavailable, for the settings page
 };
 extern PspHdrHooks g_psp_hdr;

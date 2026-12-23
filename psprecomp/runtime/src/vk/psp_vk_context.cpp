@@ -258,16 +258,15 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
             }
         }
 #endif
+        const HdrDisplay disp = hdr_display_now();
+        hdr_asked_ = hdr_supported_;
         if (hdr_supported_) {
-            static const HdrDisplay disp = hdr_display();   // asked once per run
-            static bool said = false;
+            static int said = -1;
 #ifdef __ANDROID__
             hdr_peak_ = psp_android_display_hdr_peak_nits();
-#else
-            hdr_peak_ = disp.peak;
 #endif
-            if (!said) std::fprintf(stderr, "[VK] display: %s, peak %d nits (0 = unknown)%s\n", disp.on ? "HDR" : "no HDR mode on", hdr_peak_, hdr_auto_ ? "; HDR Output not set by the user, so it follows the display" : "");
-            said = true;
+            if (said != int(disp.on)) std::fprintf(stderr, "[VK] display: %s, peak %d nits, white %d nits (0 = unknown)%s\n", disp.on ? "HDR" : "no HDR mode on", hdr_peak(), hdr_white(), hdr_auto_ ? "; HDR Output not set by the user, so it follows the display" : "");
+            said = disp.on;
             if (hdr_auto_) hdr_wanted_ = disp.on;
         } else if (hdr_auto_) hdr_wanted_ = false;
         if (hdr_supported_) hdr_reason_.clear();
@@ -341,6 +340,15 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
     sc_.images.resize(ni); vkGetSwapchainImagesKHR(dev_, nsc, &ni, sc_.images.data());
     return true;
 }
+
+int Context::hdr_peak() const {
+#ifdef __ANDROID__
+    return hdr_peak_;
+#else
+    return hdr_asked_ ? hdr_display_now().peak : 0;
+#endif
+}
+int Context::hdr_white() const { return hdr_asked_ ? hdr_display_now().white : 0; }
 
 void Context::destroy_swapchain() {
     if (sc_.handle) vkDestroySwapchainKHR(dev_, sc_.handle, nullptr);

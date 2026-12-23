@@ -435,6 +435,7 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
     g_psp_rt.unavailable_reason = rt_unavailable_reason;
     g_psp_hdr.available = [] { return core_hdr_supported(); };
     g_psp_hdr.peak = core_hdr_peak;
+    g_psp_hdr.white = core_hdr_white;
     g_psp_hdr.wanted = core_hdr_wanted;
     g_psp_hdr.encoding = [] { return core_hdr_encoding(); };
     g_psp_hdr.set_wanted = [](bool on) { core_set_hdr(on); };
