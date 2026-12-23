@@ -4369,7 +4369,7 @@ static bool glow_log_once(uint32_t th, uint32_t vt, const char* what) {   // onc
 }
 static void glow_log_skipped(const GeState& st, const char* why) {
     float spec[5]; const uint32_t th = st.texture_enable ? ge_texture_bound_hash() : 0;
-    if (th && psp_stage_glow_find(th, st.vertex_type, spec)) { char b[80]; std::snprintf(b, sizeof b, "skipped: %s", why); glow_log_once(th, st.vertex_type, b); }
+    if (th && psp_stage_glow_find(th, st.vertex_type, spec)) { char b[80]; std::snprintf(b, sizeof b, "skipped: %s at %.0f %.0f %.0f", why, st.world_matrix[9], st.world_matrix[10], st.world_matrix[11]); glow_log_once(th, st.vertex_type, b); }
 }
 // A drawn stage piece: its world triangles (9 floats each). Lights for a marked texture, and the G-key pick.
 static void glow_draw(int cur, const GeState& st, uint64_t key, const float* T, size_t nf) {
@@ -4600,8 +4600,9 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             if ((seen[i] ^ marks) & 255) g_glow_set[i].clear();   // another stage
             else if (seen[i] != marks) g_glow_set[i].remark([](uint64_t kind, float* spec) { return psp_stage_glow_find(uint32_t(kind >> 32), uint32_t(kind), spec); });
             seen[i] = marks;
+            const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
             float pp[3];
-            for (const auto& g : g_glow_set[i].end_scene(s.proj, s.view, psp_player_pos(pp) ? pp : nullptr, kMaxGlowLights)) {
+            for (const auto& g : g_glow_set[i].end_scene(s.proj, s.view, psp_player_pos(pp) ? pp : nullptr, kMaxGlowLights, now)) {
                 float* f = s.glow_lights[s.n_glow_lights++];
                 std::copy(g.p, g.p + 3, f); std::copy(g.spec, g.spec + 5, f + 3); f[8] = g.clear;
             }

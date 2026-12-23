@@ -47,7 +47,7 @@ struct StageLook { int id; float dark; bool no_sun; };   // no_sun: the sky ligh
 static const StageLook k_stage_looks[] = {
     {1, 0.3f, false},   // Pandaemonium: enclosed, no light source
     {9, 1.f, true},     // Crystal World: lit by its sky crystal and the glowing crystals
-    {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal and the glowing crystals
+    {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal
 };
 static bool stage_no_sun() {
     const int id = psp_stage_id();
@@ -72,7 +72,7 @@ static float stage_dark() {
 struct StageLight { float p[3], c[3], radius, intensity; float clear = 0.f; };   // clear: the shadow ray stops this far short of the light (a pickup must not shadow itself)
 static const int kMaxLights = 24;
 static std::map<int, std::vector<StageLight>> g_light_file;   // from the file (overrides the built-in table of a stage)
-struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a glowing stage piece: texture hash + vertex format -> a light per part
+struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a glowing stage piece: texture hash + vertex format -> a light per object
 static std::map<int, std::vector<StageGlow>> g_glow_file;                    // `glow` lines (render thread only, like g_light_file)
 static std::atomic<int> g_light_req{0};                       // 1 drop, 2 remove the selected light (set by the event loop)
 static std::atomic<int> g_light_dist10{80};                   // placement distance x10
@@ -125,7 +125,7 @@ static void lights_save_file() {
         "#     , / .  radius - / +     - / =  intensity - / +     [ / ]  select previous / next light     P  select the light closest to the player\n"
         "#     T  copy the colour of the surface the selected light is touching (the nearest scene triangle's texture colour, brightened to full)\n"
         "#     G  mark the stage piece nearest the selected light as glowing (press again on it to unmark): every drawn piece with its texture\n"
-        "#        gets a light per part, with the selected light's colour / radius / intensity, until it breaks (Crystal World, Empyreal Paradox)\n"
+        "#        gets a light per object, with the selected light's colour / radius / intensity, until it breaks (Crystal World)\n"
         "# glow <texture hash> <vertex format> <r> <g> <b> <radius> <intensity>   a glowing piece (written by G)\n"
         "#   The same edit mode can be switched on in Settings > Debug > Light Editor.\n"
         "#\n", f);
@@ -265,9 +265,6 @@ static const std::vector<StageGlow>* builtin_glows(int id) {
         {9, {   // Crystal World: the bodies of the tall and the flat glowing crystals
             {0x1bca4469u, 0x0000011au, {1.00f, 0.62f, 0.42f}, 12.0f, 1.30f},
             {0xae1d6a3au, 0x0000011au, {1.00f, 0.62f, 0.42f}, 11.0f, 1.00f},
-        }},
-        {15, {   // Empyreal Paradox: the crystals
-            {0xe22c8d4cu, 0x00000299u, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
         }},
         {21, {   // Pandaemonium, Top Floor: ice clusters, ice cones
             {0x35b8281cu, 0x0000011au, {0.55f, 0.72f, 1.00f}, 18.0f, 1.50f},
@@ -593,6 +590,7 @@ uniform sampler2D u_fxd;    // effects depth: the nearest effect fragment per pi
 uniform int u_fx_dbg;       // PSPRECOMP_SSR_FX_DEBUG=1: a reflection that hit an effect is magenta
 uniform float u_fx_gain;    // base reflectivity of an effect (opaque reflections use Fresnel alone)
 uniform float u_fx_thick;   // how far behind an effect's front surface a ray still counts as inside it, view units
+uniform vec2 u_mul_amt;    // how strongly k_fs_mul applies the occlusion and the shadow
 uniform float u_lscale;     // 1 / stage darkening: the reflection layer is darkened with the stage, lights and markers must not be
 uniform int u_mask_on;      // 1: which surfaces reflect, and how much, is the alpha of u_color (reflectivity mask, k_fs_mask); 0: every upward surface
 uniform int u_mask_dbg;     // PSPRECOMP_REFL_MASK_DEBUG=1: tint the reflective surfaces green by their reflectivity (red: roughness, blue: metal)
@@ -1271,9 +1269,9 @@ const char* const k_rt_lights = R"GLSL(
         // an attack's flash lights dark surfaces too (the scene colour is the albedo here, and a dark floor took almost nothing): effect lights
         // see at least u_fx_alb
         // The scene colour is already lit: on a bright surface the stage's lights only get the room left up to white (a dark one takes them
-        // nearly in full), or they burn it out.
+        // nearly in full), or they burn it out. Bright = as it is shown: darkened with the stage, by occlusion and by the sun's shadow (k_fs_mul).
         vec3 add = alb * acc;
-        float room = max(1.0 - max(alb.r, max(alb.g, alb.b)), 0.0);
+        float room = max(1.0 - max(alb.r, max(alb.g, alb.b)) * mix(1.0, ao, u_mul_amt.x) * (1.0 - sh * u_mul_amt.y) / u_lscale, 0.0);
         add *= room / max(room + max(add.r, max(add.g, add.b)), 1e-3);
         o_refl.rgb += (add + max(alb, vec3(u_fx_alb)) * acc_fx) * fd * u_lscale;
     }
@@ -1652,6 +1650,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const int cs = psp_rt_active() ? 3 : psp_fx_contact();   // ray-traced shadows replace the contact shadows (full contact-shadow strength; a ray query has no sample count)
     static const float k_ao_amt[4] = {0.f, 0.55f, 0.8f, 1.0f};
     static const float k_cs_amt[4] = {0.f, 0.3f, 0.45f, 0.6f};
+    const float cs_amt = ENV_HOT("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs];
     static const float k_sr_amt[4] = {0.f, 0.45f, 0.7f, 1.0f};
     // samples per effect and level: the cost of the pass is mostly these loops
     static const int k_n_ao[4] = {0, 5, 8, 12};
@@ -1932,6 +1931,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         { const int q = psp_rt_quality(); glUniform1i(loc(mp.id, "u_rt_rays"), q >= 3 ? 6 : q == 2 ? 3 : 1); }
         glUniform1f(loc(mp.id, "u_rt_soft"), psp_rt_soft_angle());
         glUniform1i(loc(mp.id, "u_n_lights"), n_lights);
+        glUniform2f(loc(mp.id, "u_mul_amt"), k_ao_amt[ao], cs_amt);
         if (n_lights) { glUniform4fv(loc(mp.id, "u_lp"), n_lights, lp4); glUniform4fv(loc(mp.id, "u_lc"), n_lights, lc4); glUniform4fv(loc(mp.id, "u_lvp"), n_lights, lv4); }
         glUniform1f(loc(mp.id, "u_lscale"), 1.f / std::max(0.05f, dark));
         static const bool mark_all = ENV_HOT("PSPRECOMP_FX_LIGHT_MARK") != nullptr;   // debug: markers on every light (EX cores, effects too)
@@ -1990,7 +1990,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform2f(loc(g_mul_p.id, "u_half"), float(g_hw), float(g_hh));
         glUniform1f(loc(g_mul_p.id, "u_ao_amt"), k_ao_amt[ao]);
         glUniform1f(loc(g_mul_p.id, "u_dark"), dark);
-        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), (ENV_HOT("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs]));
+        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), cs_amt);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     ts_mark(4);

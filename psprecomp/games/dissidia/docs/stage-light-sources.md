@@ -7,8 +7,8 @@ A piece is named by its **texture hash + vertex format**, the pair both systems 
 
 | Line | Used by | Effect |
 |---|---|---|
-| `shine <hash> <vt> <0..4>` | HDR highlights (`psp_stage_shine`) | the piece itself is brighter than paper white, that many times its own light. Lights nothing around it |
-| `glow <hash> <vt> <r> <g> <b> <radius> <intensity>` | ray-traced lighting (`psp_stage_glow_find`, `glow_draw`) | a point light at the centre of every connected part of the mesh, with ray-traced shadows |
+| `shine <hash> <vt> <0..4>` | HDR highlights (`psp_stage_shine`; branch `hdr-fixes`) | the piece itself is brighter than paper white, that many times its own light. Lights nothing around it |
+| `glow <hash> <vt> <r> <g> <b> <radius> <intensity>` | ray-traced lighting (`psp_stage_glow_find`, `glow_draw`) | a point light at the centre of every object, with ray-traced shadows |
 | `light <x> <y> <z> <r> <g> <b> <radius> <intensity> [clear]` | ray-traced lighting (`stage_lights`) | a point light at a fixed place, no matter what is drawn |
 
 The hash is the same in every run (content, palette and size: `ge_texture_bound_hash()`). Built-in tables: `builtin_shines`, `builtin_glows`,
@@ -33,7 +33,7 @@ The HDR strengths are the ones in `builtin_shines`.
 | 10 Dream's End | lava / fire sea (blended) | 6ac1cb75 | 011a | 1.00 0.89 0.49 | - | 5 placed lights above the lava, 4 on the light strips of the walkway |
 | 10 | flames (blended) | 7bcbe24c | 011a | 1.00 0.89 0.62 | - | none |
 | 15 Empyreal Paradox | the floor and the sky (no crystals) | 8466d0a3 | 011a | 1.00 1.00 1.00 | - | none: a mark puts a light inside the floor |
-| 15 | the four breakable crystals (0299), shards (0099) | e22c8d4c | 0099, 0299 | 1.00 1.00 1.00 | - | **glow** on 0299 only, 1.00 0.90 0.80, radius 14, intensity 1.5; 1 placed light in the centre |
+| 15 | centre crystal and drifting sky shards (0299), shards (0099) | e22c8d4c | 0099, 0299 | 1.00 1.00 1.00 | - | no mark: in the game this texture is one big piece in the centre and shards that drift in the sky, never a crystal of its own at the four places below; 1 placed light in the centre |
 | 16 Sky Fortress Bahamut | red floor panels | fbb00424 | 011a | 1.00 0.50 0.45 | 2 | 4 placed lights for all the red panels |
 | 16 | | f255fe1d | 011a | 1.00 0.56 0.52 | 2 | none |
 | 16 | | 2547788b | 011a | 1.00 0.50 0.45 | 2 | none |
@@ -50,6 +50,10 @@ The HDR strengths are the ones in `builtin_shines`.
 | 21 | ice clusters | 35b8281c | 011a | 0.78 0.83 1.00 | - | **glow** 0.55 0.72 1.00, radius 18, intensity 1.5 |
 | 21 | yellow galaxy in the sky | edec06b1 | 011a | 1.00 0.96 0.80 | 2 | none |
 | 21 | white galaxy in the sky | ce7bfde2 | 011a | 1.00 0.94 0.88 | 2 | none |
+| 21 | blue spiral galaxy in the sky | 7f4c5635 | 011a | 0.87 0.94 1.00 | 2 | none |
+| 21 | pale spiral galaxy in the sky | 33547faa | 011a | 0.86 0.96 1.00 | 2 | none |
+| 21 | small cyan and red nebula in the sky | 8cd63785 | 011a | 0.95 0.97 1.00 | 2 | none |
+| 21 | red nebula with a white core in the sky | 5e99cf00 | 011a | 1.00 0.83 0.91 | 2 | none |
 
 ## Where they stand, and what the start position does not show
 
@@ -79,8 +83,8 @@ was missing from the table above; its colour was not measured on screen. "Backdr
 | 10 | flames | 7bcbe24c | (-12, 40, 126): backdrop |
 | 11 Edge of Madness | lava | cea35290 | the floor, y 0 to 0.5: (0, -5.6), (+-10, -4.4), (+-6, 5.8) in x, z |
 | 11 | sword lines | b4eeec46 | 82, most of them hundreds of metres away: backdrop. The stage cannot be picked normally, so it has no lights |
-| 15 Empyreal Paradox | breakable crystals | e22c8d4c (0299) | (0, 4, +-22), (+-22, 4, 0) |
-| 15 | halo round each of them, and in the sky | e98c3cf6 | (0, 4.1, +-22), (+-22, 4.1, 0) 5.6 wide. No light: the crystal has it |
+| 15 Empyreal Paradox | breakable crystals (from the files; not seen as draws of their own in the game) | e22c8d4c (0299) | (0, 4, +-22), (+-22, 4, 0) |
+| 15 | halo round each of them, and in the sky | e98c3cf6 | (0, 4.1, +-22), (+-22, 4.1, 0) 5.6 wide. No light: it stays when the crystal breaks |
 | 16 Sky Fortress Bahamut | red floor panels | the seven of the table | y 0, a 16x16 square round (0, 0) |
 | 16 | orange rails | 2b44749b | from (+-12.3, 0.1, 46) straight to z 4, then out to (+-27, -21.5), (+-30, -36) and back in to (+-24, -64); (+-3.4, -3.9, -40.1), 25 long |
 | 16 | wall lamps | 7469c119 | x +-15, y 1 to 4.4, z 16, 24, 32, 40, 48 |
@@ -109,10 +113,10 @@ with position and size, and the picture as raw RGBA.
 
 ## Before turning them into ray-traced lights
 
-- **Limits.** 12 `glow` lights per scene, taken in draw order, and 24 lights in all: EX cores, then placed lights, glowing pieces, effects (attacks). Whatever comes
+- **Limits.** 12 `glow` lights per scene, the nearest to the player, and 24 lights in all: EX cores, then placed lights, glowing pieces, effects (attacks). Whatever comes
   last is dropped, so a stage with 24 fixed lights has no light from attacks. The built-in lists
   stay at 16 fixed lights or fewer.
-- **Large pieces.** `glow_draw` puts one light at the centre of the bounding box of each object (parts that touch count as one). That fits a lamp or a crystal. It does not fit a floor (16), a lava sea (10)
+- **Large pieces.** `glow_draw` puts one light at the centre of the bounding box of each object (parts with a common corner, and objects stuck in each other, count as one). That fits a lamp or a crystal. It does not fit a floor (16), a lava sea (10)
   or a long laser (3): one light in the middle, or inside the ground. They need several lights along the surface, or placed `light` lines.
 - **Only pieces that write depth are seen** by `glow_draw`. It also skips pieces whose texture is mostly transparent. The blended ones
   above (712e5974, 6ac1cb75, 7bcbe24c, cd8e6986, e22c8d4c on 0099) therefore need placed lights.
@@ -120,11 +124,11 @@ with position and size, and the picture as raw RGBA.
 - **No double lighting.** Phantom Train's lamps, Kefka's Tower's capsules and Pandaemonium's gems already have placed lights. Replace those or leave the piece out. Two pieces of one
   object (body and top of a crystal) are two objects for `glow_draw`: mark one.
 - **Bright surfaces.** Stage lights only get the room left up to white, so a light on an already bright floor or fighter adds little.
-- **Cost.** The parts are worked out again for every marked draw in every frame, and a marked skinned draw is not captured on the worker threads. More lights also mean more shadow rays.
+- **Cost.** A piece's parts are worked out once; a moving one is a new piece in every frame, so do not mark things that move. A marked skinned draw is not captured on the worker threads. More lights also mean more shadow rays.
 - **When it shows.** Lights need Ray-Traced Shadows and Contact Shadows on. Without ray tracing none of this has an effect, unlike `shine`, which only needs an HDR display.
 
 ## Finding and checking pieces
 
-`games/dissidia/tools/stage_lights_ab.py` makes before / after pictures of ray-traced stage lights. For HDR: `games/dissidia/tools/stage_shine.py --work W --out O --stages 16` makes a sheet per stage: views, and every bright texture with its hash and format.
+`games/dissidia/tools/stage_lights_ab.py` makes before / after pictures of ray-traced stage lights. For HDR (branch `hdr-fixes`): `games/dissidia/tools/stage_shine.py --work W --out O --stages 16` makes a sheet per stage: views, and every bright texture with its hash and format.
 `PSPRECOMP_SHINE_LOG=1` logs each stage piece drawn, `PSPRECOMP_TEX_DUMP=hash` dumps the textures under their hash. In game: Settings > Debug > Light Editor, G marks the piece nearest
 the selected light as `glow`. Background: [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md), "Stage looks and stage lights" and "Glowing stage pieces".
