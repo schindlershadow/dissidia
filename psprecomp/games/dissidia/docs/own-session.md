@@ -57,7 +57,16 @@ table at Enter Battle: FUN_08AB78E8, online flag = DAT_089D8140 + 0x1C bit 0 (se
 / FUN_088F6A58 per row, FUN_088F6FFC, then FUN_088F6A24(0) -> FUN_089072DC(root) (root+0x1658 = 8; 6 = tables done). RNG: gameplay LCG
 0x09AF84D0 seeded in FUN_0888C4C8 from DAT_09AFDE48 = table + 0x20C8 (FUN_088FB028), so the seed comes with the host's table.
 So our start = a mode-5 start from the Communications lobby (root kept as transport only), with our own table on every machine; not a QB start.
-To replace: the PTP setup + 20 KB per-player blocks (ports 0x64-0x66), the row-table exchange, the loading sync, the return to the room.
+Replaced so far (opt-outs in ENV_FLAGS.md): Party Select (members placed from the member table), the setup exchange, the confirm steps, the ready barrier.
+
+**What retail still does in an online tag match** (22 Dec, call trace of a three-copy Free-for-all):
+- PTP channel 0 (setup blocks): connected, carries nothing.
+- PTP channel 1 (room view): the member table and what fills it. Types 0 (name), 14 (profile), 0x13 / 0x14 (the host's tables), 4 (their answer). Our menus
+  read names and member ids from this table.
+- PTP channel 2: retail's ready barrier once when the room connects and once when the setup screen opens. The battle's own barrier is ours.
+- The setup app stays loaded: Player Select and the row builder FUN_08AB78E8 live in it.
+- The link check FUN_08907C0C does not use PTP. It asks sceNetAdhocctlGetPeerInfo, which our runtime answers from its own peer table (`last_seen`), so a
+  second link check of our own would test the same thing.
 
 **Allies are ours in the FFA.** `TeamModel` (`kMaxPlayers = 8`) answers foes / allies / decided / winner. Online it is the default; 2v2 / 3v3 use
 retail sides. Still 2-sided: HUD panels and VS card by game side, FFA result at most 4 rows, local-player marks (bs+84, +0x5B0 bit 4).
@@ -323,7 +332,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   after its barrier a machine still answers 'RY' from the net tick (FUN_08907F14), so a peer that lost its packets is not left waiting.
   (EBOOT-internal calls like FUN_0890E794 -> FUN_08907F14 go through RECOMP_LOOKUP, so these hooks see them.)
   ownsess2: every copy done in 1-2 frames, [TTLOCK] start, NETSYNC 0; `mp_ffa_own_session` (now also asserts the barrier): PASS.
-  Left on retail's PTP in an FFA online battle: the connect handshake and the link check. Next: a second match in the harness (the post-battle
+  Left on retail's PTP in an FFA online battle: the connect handshake. Next: a second match in the harness (the post-battle
   barrier re-run, FUN_08AB4930) and the check's "two matches" from the plan.
   (User, 15 Dec: the "COM" under Lightning on the HUD is her Commander paradigm, not a CPU label. Not a bug; dropped from the open items.)
 - 15 Dec, two matches in one room. mp_menus.py `--rematch N`: after a fight it presses Cross until each copy logs "back from the battle"

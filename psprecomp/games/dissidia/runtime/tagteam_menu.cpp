@@ -109,7 +109,7 @@ void dissidia_tagteam_all_cpu_strength(int v, bool sp);   // tagteam.cpp: the lo
 int dissidia_tagteam_bp_pick_list(uint8_t out[64]);
 bool dissidia_tagteam_bp_enter_blocked();
 int dissidia_tagteam_bp_party_for_select();
-void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx);
+void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx); void dissidia_tagteam_ovf_rows(uint8_t* rdram, recomp_context* ctx);
 bool dissidia_tagteam_add_cpu_pending();
 bool dissidia_tagteam_sp_tag_on();
 bool dissidia_tagteam_sp_mode();
@@ -124,7 +124,8 @@ void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
 int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max); int dissidia_tagteam_room_count();   // tagteam.cpp: the room's overflow members
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member
-void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
+void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);
+bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp
@@ -1778,6 +1779,28 @@ void ps_screen_hook(uint8_t* rdram, recomp_context* ctx) {
               tb += " | parties"; for (uint32_t k = 0; k < 12; k++) { int16_t v; std::memcpy(&v, g_ram + psp_off((0x09B6DF08u + 0x118u + 2 * k)), 2); std::snprintf(t, sizeof t, " %d", v); tb += t; }
               std::fprintf(stderr, "[OWNROOM] Party Select result code %u arg %u; room table ids%s\n", c, ar, tb.c_str()); }
           if (g_ffao_t > 0.f && !cd) { cd = true; std::fprintf(stderr, "[OWNROOM] Party Select countdown running (%.0f)\n", g_ffao_t); } }
+        // #231: nobody joins a party. Once the member table is complete (result code 6, the screen's input state) every
+        // copy fills what retail's joins, lock and format dialog would leave behind, the same on every machine: member k in
+        // party list k & 1, the party record's header from the room record's level (row 0, Tournament). Then it leaves as
+        // the format screens do (exit result 1, screen 12). No message is sent.
+        static const bool ownparty_old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNPARTY_OLD") != nullptr;
+        const uint32_t app = static_cast<uint32_t>(ctx->r[5]), lob = okp(app) ? r32(app + 0x238u) : 0u;
+        if (FuncPtr go = ovl_menu_lookup(0x08A79E68u); !ownparty_old && go && okp(lob) && r32(sc + 0x228u) == 1u && r32(0x09B6EEF0u) == 6u) {
+            const uint32_t rt = 0x09B6DF08u; int16_t list[2][6]; int n = 0; for (auto& l : list) { std::fill(l, l + 5, int16_t(-1)); l[5] = 0; }
+            for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((rt + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10) continue; int16_t* l = list[id & 1]; l[l[5]++] = id; n++; }
+            if (n >= 2) {
+                gw_memcpy(g_ram, g_ram + psp_off((rt + 0x118u)), list, sizeof list);
+                int16_t lv; std::memcpy(&lv, g_ram + psp_off((lob + 0x228u + 0x962u)), 2);
+                const uint8_t head[6] = {0, 0, static_cast<uint8_t>(lv >= 0 ? 1 : 0), 7, 0, static_cast<uint8_t>(lv)};
+                gw_memcpy(g_ram, g_ram + psp_off(0x09B6E050u), head, sizeof head);
+                w32(app + 0x274u, 1u);
+                const recomp_context save = *ctx; ctx->r[4] = static_cast<int32_t>(app + 0x1B0u); ctx->r[5] = 12; go(rdram, ctx); *ctx = save;
+                std::string o2; for (int p = 0; p < 2; p++) { o2 += p ? " B:" : "A:"; for (int k = 0; k < list[p][5]; k++) o2 += " " + std::to_string(list[p][k]); }
+                std::fprintf(stderr, "[OWNPARTY] %d members placed from the member table (%s; level %d), Party Select skipped\n", n, o2.c_str(), lv);
+                w32(sc + 0x228u, 2u);   // the screen's waiting state: this runs once
+            }
+            o(rdram, ctx); return;
+        }
         bool all_placed = false; int mem = 0;
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_OWNROOM_OLD")) {
             const uint32_t rt = 0x09B6DF08u;
@@ -1870,7 +1893,7 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void enter_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(ENTER_STEP)) f(rdram, ctx); return; }
-    if (dissidia_tagteam_group_on()) dissidia_tagteam_bp_finalize(rdram, ctx);
+    if (dissidia_tagteam_group_on()) { dissidia_tagteam_bp_finalize(rdram, ctx); dissidia_tagteam_ovf_rows(rdram, ctx); }
     g_orig_enter(rdram, ctx);
 }
 
@@ -4616,9 +4639,13 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
 #define FFAROSTER_MUTE(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
     FFAROSTER_MUTE(0x08AB5008u) FFAROSTER_MUTE(0x08AB5170u) FFAROSTER_MUTE(0x08AB4B4Cu) FFAROSTER_MUTE(0x08AB51F4u) FFAROSTER_MUTE(0x08AB508Cu)
 #undef FFAROSTER_MUTE
-    if (ENV_HOT("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
+    if (ovl_menu_lookup(0x08AB7644u)) psp_dispatch_register(0x08AB7644u, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB7644u); if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08AB7644u)) f(rdram, ctx); return; } dissidia_own_status_reset(rdram); o(rdram, ctx); });
+    {   // the screens' message post FUN_08A6FC24(owner, code, rec, size): member status goes on our channel (#232); PSPRECOMP_TTMENUS_POSTLOG=1 (debug) logs what retail still sends
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);
         if (o) psp_dispatch_register(0x08A6FC24u, [](uint8_t* rdram, recomp_context* ctx) {
+            if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08A6FC24u)) f(rdram, ctx); return; }
+            if (static_cast<uint32_t>(ctx->r[5]) == 0x12u && dissidia_own_status_post(rdram, static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[6]))) { ctx->r[2] = 1; return; }
+            static const bool plog = ENV_HOT("PSPRECOMP_TTMENUS_POSTLOG") != nullptr; if (!plog) { o(rdram, ctx); return; }
             const uint32_t rec = static_cast<uint32_t>(ctx->r[6]); char b[96] = {};
             if (rec) std::snprintf(b, sizeof b, "%08X %08X %08X %08X", r32(rec), r32(rec + 4), r32(rec + 8), r32(rec + 12));
             std::fprintf(stderr, "[POST] owner %08X code %u rec %08X size %u [%s] ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), rec, static_cast<uint32_t>(ctx->r[7]), b, static_cast<uint32_t>(ctx->r[31]));

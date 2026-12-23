@@ -25,7 +25,7 @@
 
 bool dissidia_tagteam_overflow_member(); int overflow_index();   // tagteam.cpp
 namespace {
-constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7;
+constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7, CH_OWNSTAT = 9;   // (8: tagteam_menu.cpp kChCpuEdit)
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
 constexpr uint32_t kChunks = (kRowSz + kChunk - 1) / kChunk;
 using Mac = std::array<uint8_t, 6>;
@@ -257,6 +257,65 @@ static void barrier_packets() {
     }
 }
 
+// ---- #232: the setup app's member status on our channel ----
+// Retail: every change of a member's status record (18 bytes, DAT_09B6EEF8 + id * 0x12; byte 5 = the start's confirm
+// bits: 0x10 Enter pressed, 4 all pressed, 1 go) is posted as type 0x12 to the host, who sends it on as type 0x16 and
+// answers "everybody has bit 1" with result code 4. Ours: each machine keeps sending its newest record to everybody, each
+// writes what it gets into its own table and finds code 4 itself. Retail's start steps read the same table as before.
+namespace {
+struct Stat { std::array<uint8_t, 18> d{}; int id = -1; };
+Stat g_st_mine; std::map<int, Stat> g_st_peer; uint32_t g_st_n = 0; int64_t g_st_until = 0, g_st_change = 0; bool g_st_all = false;
+constexpr uint32_t kStatTab = 0x09B6EEF8u, kMemberTab = 0x09B6DF08u, kResult = 0x09B6EEF0u;
+bool menu_up() { return r32(0x089DD4C0u) == 2u; }   // (the menu overlay: the room view and its tables exist)
+uint32_t room_view() { const uint32_t pp = r32(0x08A6D7E0u); return okp(pp) ? r32(pp) : 0u; }
+void owner_flag(uint32_t view, uint32_t bit) { const uint32_t v = r32(view + 0x214u) | bit; std::memcpy(g_ram + psp_off((view + 0x214u)), &v, 4); }   // (the view's pending flags: its pump FUN_08A6FBC4 hands them to the app, as for a received message)
+void stat_send() {
+    uint8_t m[21] = {'S', 'T', static_cast<uint8_t>(g_st_mine.id)}; std::memcpy(m + 3, g_st_mine.d.data(), 18);
+    uint8_t macs[16][6]; const int k = std::min(16, psp_adhoc_group_macs(macs, nullptr, 16));
+    for (int i = 0; i < k; i++) psp_adhoc_side_send(macs[i], CH_OWNSTAT, m, sizeof m);
+}
+void stat_apply(uint32_t view, const Stat& s) {
+    uint8_t* e = g_ram + psp_off((kStatTab + 18u * static_cast<uint32_t>(s.id)));
+    if (std::memcmp(e, s.d.data(), 18) != 0) { std::memcpy(e, s.d.data(), 18); owner_flag(view, 8u); }
+    int n = 0, go = 0;
+    for (uint32_t i = 0; i < 10; i++) { int16_t id; std::memcpy(&id, g_ram + psp_off((kMemberTab + i * 0x1Cu + 0x1Au)), 2); if (id < 0 || id >= 10) continue; n++; go += g_ram[psp_off((kStatTab + 18u * static_cast<uint32_t>(id) + 5u))] & 1; }
+    const bool all = n >= 2 && go == n;
+    if (all && !g_st_all) { const uint32_t c[2] = {4u, 0u}; std::memcpy(g_ram + psp_off(kResult), c, 8); owner_flag(view, 4u); std::fprintf(stderr, "[OWNSTART] all %d members confirmed the start (our channel)\n", n); }
+    g_st_all = all;
+}
+void stat_tick() {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSTART_OLD") != nullptr; if (old) return;
+    uint8_t src[6], b[32]; int n;
+    while ((n = psp_adhoc_side_recv(CH_OWNSTAT, src, b, sizeof b)) >= 0) {
+        if (n != 21 || b[0] != 'S' || b[1] != 'T' || b[2] >= 10) continue;
+        Stat s; s.id = b[2]; std::memcpy(s.d.data(), b + 3, 18); g_st_peer[s.id] = s;
+    }
+    const int64_t now = now_ms();
+    if (menu_up()) g_st_until = now + 3000;   // (after the start: 3 s more, for a member that missed the last one)
+    else if (now > g_st_until) { g_st_mine.id = -1; g_st_peer.clear(); }
+    static const int64_t hold = ENV_HOT("PSPRECOMP_TEST_OWNSTART_LAG") ? std::atoll(ENV_HOT("PSPRECOMP_TEST_OWNSTART_LAG")) : 0;   // test aid: my records leave this many ms late
+    if (g_st_mine.id >= 0 && !dissidia_tagteam_overflow_member() && now - g_st_change >= hold && (g_st_n++ % 10) == 0) stat_send();
+    const uint32_t view = menu_up() ? room_view() : 0u; if (!okp(view) || !dissidia_tagteam_ffao_on()) return;
+    for (const auto& e : g_st_peer) if (e.first != g_st_mine.id) stat_apply(view, e.second);
+}
+}
+// The setup app's post of my status record (type 0x12: 18 bytes + my member id). True = taken, retail sends nothing.
+bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSTART_OLD") != nullptr;
+    g_ram = rd; if (old || !dissidia_tagteam_ffao_on() || !okp(view) || !okp(rec)) return false;
+    int16_t id; std::memcpy(&id, g_ram + psp_off((rec + 18u)), 2); if (id < 0 || id >= 10) return false;
+    if (g_st_mine.id != id || std::memcmp(g_st_mine.d.data(), g_ram + psp_off(rec), 18) != 0) { g_st_change = now_ms(); g_st_n = 0; }
+    g_st_mine.id = id; std::memcpy(g_st_mine.d.data(), g_ram + psp_off(rec), 18);
+    stat_apply(view, g_st_mine);
+    return true;
+}
+// A new setup app (FUN_08AB7644): the last match's confirm bits must not count for this one. The others send theirs again.
+void dissidia_own_status_reset(uint8_t* rd) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSTART_OLD") != nullptr;
+    g_ram = rd; if (old || !dissidia_tagteam_ffao_on()) return;
+    g_st_mine.id = -1; g_st_peer.clear(); g_st_all = false; std::memset(g_ram + psp_off(kStatTab), 0, 10 * 18);
+}
+
 // Install (from tagteam_menu.cpp): the record builder hook (spike 0.3) and our state 8.
 void dissidia_own_session_install(uint8_t* rdram) {
     g_ram = rdram;
@@ -315,7 +374,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
                     std::fprintf(stderr, "[OWNSESSION] ready barrier %u still waiting (frame %u): %d of %d peer(s) ready:%s\n", g_b.n, g_b.frames, have, k, w.c_str()); }
             });
             psp_dispatch_register(0x08907F14u, [](uint8_t* rd, recomp_context* ctx) {   // the net tick: answer late 'RY's after our barrier
-                otk(rd, ctx); g_ram = rd;
+                otk(rd, ctx); g_ram = rd; stat_tick();
                 if (!g_b.on && g_b.linger_until && now_ms() < g_b.linger_until) barrier_packets();
             });
         }
