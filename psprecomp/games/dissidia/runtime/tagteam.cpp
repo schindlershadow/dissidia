@@ -5509,6 +5509,11 @@ bool content_swap_raw(uint32_t H, uint32_t P) {
     size_t nnum = 0, ntrans = 0, next = 0;
     auto f = [&](uint32_t w, bool* ext) { *ext = false; if (!isptr(w)) return w; const uint32_t t = trans(w); if (t != w) return t; *ext = true; return w; };
     const std::set<uint32_t> links = objlist_links();   // the global object list's link words (+120 of its nodes): they stay with their address, like the actor / fighter list links (exchanged, the list got crossed and a destructor hung at Retry)
+    // The model (graphics entry +12) starts at the next 64-byte boundary of its block, so its offset can differ between the two blocks. Its words then face OTHER words of the pair, and a pointer to shared
+    // data (each motion's tracks) left with its address ended up in another motion's slot, or a matrix number in a motion's pointer (the game hung in the motion player). Such a block moves whole.
+    static const bool shift_old = ENV_HOT("PSPRECOMP_TAGTEAM_SWAPSHIFT_OLD") != nullptr;
+    const uint32_t mH = ok(rd(H + 0x394u), 0x13C) ? rd(rd(H + 0x394u) + 12u) : 0u, mP = ok(rd(P + 0x394u), 0x13C) ? rd(rd(P + 0x394u) + 12u) : 0u;
+    int32_t shift = 0;
     for (const BlkPair& b : g_pairs) {
         if (b.keep) continue;
         for (uint32_t o = 0; o < b.h.size; o += 4) {
@@ -5516,8 +5521,8 @@ bool content_swap_raw(uint32_t H, uint32_t P) {
             if (x == y || links.count(a) || links.count(c)) continue;
             bool ex = false, ey = false;
             const uint32_t fx = f(x, &ex), fy = f(y, &ey);   // what x / y become after moving to the other block
-            const uint32_t na = ey ? x : fy;                  // an external pointer stays with its address
-            const uint32_t nc = ex ? y : fx;
+            const uint32_t na = ey && !whole ? x : fy;        // an external pointer stays with its address
+            const uint32_t nc = ex && !whole ? y : fx;
             if (ex || ey) next++; else if (isptr(x) || isptr(y)) ntrans++; else nnum++;
             if (na != x) writes.push_back({a, na});
             if (nc != y) writes.push_back({c, nc});
@@ -5548,6 +5553,12 @@ bool content_swap_raw(uint32_t H, uint32_t P) {
     clipsnap("after");
     fix_assist();
     wr(H + 0x4A0u, nextH); wr(P + 0x4A0u, nextP);
+    if (g_log) {   // clones play the same motions: slot k's tracks pointer must be the same in both tables
+        auto tab = [&](uint32_t x) { const uint32_t g = rd(x + 0x394u), m = ok(g, 0x13C) ? rd(g + 12u) : 0u; return ok(m, 0x40) ? m : 0u; };
+        const uint32_t tH = tab(H), tP = tab(P); int n = 0, bad = 0;
+        if (tH && tP) for (uint32_t k = 0; k < (rd(tH + 40u) & 0xFFFFu); k++, n++) if (rd(rd(tH + 28u) + 48u * k + 4u) != rd(rd(tP + 28u) + 48u * k + 4u)) bad++;
+        std::fprintf(stderr, "[TAGTEAM] swap: model layouts %d bytes apart, %d of %d motions with different tracks\n", shift, bad, n);
+    }
     wr(H + 0x1114u, flH); wr(P + 0x1114u, flP);
     return true;
 }
