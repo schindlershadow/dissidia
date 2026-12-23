@@ -371,6 +371,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_STEAM_NO_VIRTUAL=1` | do not set `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1` when Steam started the game |
 | `PSPRECOMP_GAMECONTROLLERDB=<file>` | extra SDL controller mappings, loaded after the built-in SDL_GameControllerDB |
 | `PSPRECOMP_PAD_LOG=1` / `PSPRECOMP_KEY_LOG=1` | log every pad press with its PSP mask / every key and every change of the PSP buttons the game reads |
+| `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 
 See games/dissidia/docs/controllers.md.
