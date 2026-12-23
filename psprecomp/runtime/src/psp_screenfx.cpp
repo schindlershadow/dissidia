@@ -88,8 +88,9 @@ static double g_light_check = 0;
 static const char* light_path() { const char* e = ENV_HOT("PSPRECOMP_STAGE_LIGHTS"); return e && e[0] ? e : "stage_lights.txt"; }
 static void lights_save_file();
 static long file_mtime(const char* p);
+static int g_glow_edits;
 static void lights_load_file() {
-    g_light_file.clear(); g_glow_file.clear();
+    g_light_file.clear(); g_glow_file.clear(); ++g_glow_edits;
     FILE* f = std::fopen(light_path(), "r");
     if (!f) return;
     char line[256]; int stage = -1; bool has_help = false;
@@ -266,6 +267,7 @@ static const std::vector<StageGlow>* stage_glows(int id) {   // the file's glow 
     if (it != g_glow_file.end() && !it->second.empty()) return &it->second;
     return builtin_glows(id);
 }
+int psp_stage_glow_version() { return g_glow_edits * 256 + (psp_stage_id() & 255); }   // changes with the stage and with its marks
 bool psp_stage_has_glow() { const std::vector<StageGlow>* G = stage_glows(psp_stage_id()); return G && !G->empty(); }
 bool psp_stage_glow_find(uint32_t h, uint32_t vt, float* spec) {
     const std::vector<StageGlow>* G = stage_glows(psp_stage_id());
@@ -338,7 +340,7 @@ static void lights_service(int id, const float* v) {
     if (g_glow_have) {
         g_glow_have = false;
         if (g_light_sel < (int)L.size()) {
-            std::vector<StageGlow>& G = g_glow_file[id];
+            std::vector<StageGlow>& G = g_glow_file[id]; ++g_glow_edits;
             if (G.empty()) if (const std::vector<StageGlow>* b = builtin_glows(id)) G = *b;   // edits start from the shipped marks
             auto it = std::find_if(G.begin(), G.end(), [&](const StageGlow& g) { return g.hash == g_glow_hash && g.vt == g_glow_vt; });
             if (it != G.end()) { G.erase(it); std::fprintf(stderr, "[LIGHT] stage %d: piece %08x/%x no longer glows (it was %.1f from light %d)\n", id, g_glow_hash, g_glow_vt, g_glow_dist, g_light_sel + 1); }

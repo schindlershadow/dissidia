@@ -45,6 +45,7 @@ bool psp_player_pos(float* xyz);   // the provider below, false without one
 /// find: the current stage's glow for that texture, spec = r g b radius intensity. has: the stage has any.
 bool psp_stage_glow_find(uint32_t tex_hash, uint32_t vtype, float* spec);
 bool psp_stage_has_glow();
+int psp_stage_glow_version();   // changes with the stage and when its glowing pieces are edited
 /// G key: while a pick is pending, the light's position (p may be null to just ask); the capture answers with the nearest drawn piece.
 bool psp_stage_glow_pick_point(float* p);
 void psp_stage_glow_pick_result(uint32_t tex_hash, uint32_t vtype, float dist);

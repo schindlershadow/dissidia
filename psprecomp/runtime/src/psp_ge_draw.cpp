@@ -6,6 +6,7 @@
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
 #include "psp_ge_draw.h"
+#include "psp_glow_set.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
@@ -4333,9 +4334,10 @@ static int fx_blob_lights(int cur, float (*out)[9], int max) {
     return n;
 }
 // Glowing stage pieces (breakable crystals): textures marked `glow` in stage_lights.txt (light editor,
-// psp_screenfx.cpp, G key) get a light per connected part of each drawn mesh, so a broken crystal stops lighting. Up to
-// 12 per scene.
-static std::vector<std::array<float, 9>> g_glow_lights[GE_MAX_TARGETS];
+// psp_screenfx.cpp, G key) get a light per object (psp_glow_set.h), so a broken crystal stops lighting. The kMaxGlowLights nearest to the
+// player per scene.
+static const size_t kMaxGlowLights = 12;
+static PspGlowSet g_glow_set[GE_MAX_TARGETS];
 static float pt_tri_dist2(const float* p, const float* a, const float* b, const float* c) {   // squared distance, point to triangle (Ericson)
     const float ab[3] = {b[0]-a[0], b[1]-a[1], b[2]-a[2]}, ac[3] = {c[0]-a[0], c[1]-a[1], c[2]-a[2]}, ap[3] = {p[0]-a[0], p[1]-a[1], p[2]-a[2]};
     auto dot = [](const float* u, const float* v) { return u[0]*v[0] + u[1]*v[1] + u[2]*v[2]; };
@@ -4357,8 +4359,20 @@ static float pt_tri_dist2(const float* p, const float* a, const float* b, const 
 }
 struct GlowPick { float d2 = 1e30f; uint32_t hash = 0, vt = 0; };
 static GlowPick g_glow_pick[GE_MAX_TARGETS];
+static const bool g_glow_log = std::getenv("PSPRECOMP_GLOW_LOG") != nullptr;   // where the lights of the marked pieces sit, and why a piece has none
+static bool glow_log_once(uint32_t th, uint32_t vt, const char* what) {   // once per stage, piece and line
+    static std::unordered_map<std::string, bool> seen;
+    char k[200]; std::snprintf(k, sizeof k, "stage %d %08x/%08x %s", psp_stage_id(), th, vt, what);
+    if (!seen.emplace(k, true).second) return false;
+    std::fprintf(stderr, "[GLOW] %s\n", k);
+    return true;
+}
+static void glow_log_skipped(const GeState& st, const char* why) {
+    float spec[5]; const uint32_t th = st.texture_enable ? ge_texture_bound_hash() : 0;
+    if (th && psp_stage_glow_find(th, st.vertex_type, spec)) { char b[80]; std::snprintf(b, sizeof b, "skipped: %s", why); glow_log_once(th, st.vertex_type, b); }
+}
 // A drawn stage piece: its world triangles (9 floats each). Lights for a marked texture, and the G-key pick.
-static void glow_draw(int cur, const GeState& st, const float* T, size_t nf) {
+static void glow_draw(int cur, const GeState& st, uint64_t key, const float* T, size_t nf) {
     if (nf < 9 || !st.texture_enable) return;
     const uint32_t th = ge_texture_bound_hash();
     if (!th) return;
@@ -4368,30 +4382,11 @@ static void glow_draw(int cur, const GeState& st, const float* T, size_t nf) {
         for (size_t k = 0; k + 9 <= nf; k += 9) { const float d = pt_tri_dist2(pp, T + k, T + k + 3, T + k + 6); if (d < gp.d2) { gp.d2 = d; gp.hash = th; gp.vt = st.vertex_type; } }
     }
     float spec[5];
-    if (!psp_stage_glow_find(th, st.vertex_type, spec) || g_glow_lights[cur].size() >= 12) return;
-    // connected parts: triangles sharing a vertex (positions rounded to 1 cm)
-    const size_t nt = nf / 9;
-    std::vector<int> par(nt);
-    for (size_t i = 0; i < nt; ++i) par[i] = int(i);
-    auto find = [&](int x) { while (par[x] != x) { par[x] = par[par[x]]; x = par[x]; } return x; };
-    std::unordered_map<uint64_t, int> at;
-    for (size_t i = 0; i < nt; ++i) for (int v = 0; v < 3; ++v) {
-        const float* q = T + i * 9 + v * 3;
-        const uint64_t key = (uint64_t(int64_t(std::lround(q[0] * 100.f)) & 0x1FFFFF) << 42) ^ (uint64_t(int64_t(std::lround(q[1] * 100.f)) & 0x1FFFFF) << 21) ^ (uint64_t(int64_t(std::lround(q[2] * 100.f)) & 0x1FFFFF));
-        auto it = at.find(key);
-        if (it == at.end()) at.emplace(key, int(i)); else { const int a = find(int(i)), b = find(it->second); if (a != b) par[a] = b; }
-    }
-    std::unordered_map<int, std::array<float, 7>> box;   // lo xyz, hi xyz, triangle count
-    for (size_t i = 0; i < nt; ++i) {
-        auto& bx = box.try_emplace(find(int(i)), std::array<float, 7>{1e30f, 1e30f, 1e30f, -1e30f, -1e30f, -1e30f, 0.f}).first->second;
-        for (int v = 0; v < 3; ++v) for (int a = 0; a < 3; ++a) { const float x = T[i * 9 + v * 3 + a]; bx[a] = std::min(bx[a], x); bx[3 + a] = std::max(bx[3 + a], x); }
-        bx[6] += 1.f;
-    }
-    for (const auto& kv : box) {
-        if (g_glow_lights[cur].size() >= 12) break;
-        const auto& bx = kv.second;
-        const float ext = 0.5f * std::sqrt((bx[3]-bx[0])*(bx[3]-bx[0]) + (bx[4]-bx[1])*(bx[4]-bx[1]) + (bx[5]-bx[2])*(bx[5]-bx[2]));
-        g_glow_lights[cur].push_back({0.5f * (bx[0] + bx[3]), 0.5f * (bx[1] + bx[4]), 0.5f * (bx[2] + bx[5]), spec[0], spec[1], spec[2], spec[3], spec[4], ext});   // clear = its own size: the crystal does not shadow its light
+    if (!psp_stage_glow_find(th, st.vertex_type, spec)) return;
+    const auto& parts = g_glow_set[cur].draw(key, (uint64_t(th) << 32) | st.vertex_type, spec, T, nf);
+    if (g_glow_log) for (const auto& p : parts) {
+        char b[120]; std::snprintf(b, sizeof b, "part %.1f %.1f %.1f size %.1f %.1f %.1f tris %d", 0.5f * (p.lo[0] + p.hi[0]), 0.5f * (p.lo[1] + p.hi[1]), 0.5f * (p.lo[2] + p.hi[2]), p.hi[0] - p.lo[0], p.hi[1] - p.lo[1], p.hi[2] - p.lo[2], p.tris);
+        glow_log_once(th, st.vertex_type, b);
     }
 }
 // The main scene's camera without the screen effects (fx_track keeps it otherwise): the view / projection most opaque 3D draws of the main
@@ -4437,6 +4432,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         return;
     }
     if (!ge_vtype_through(st.vertex_type)) {
+        if (g_glow_log && psp_rt_scene_wanted() && !(st.depth_test_enable && !st.depth_write_disable)) glow_log_skipped(st, "no-depth-write");
         if (g_rtdump.load() == 2 && !st.clear_mode) {
             g_rt_why = "not-captured";
             const bool will = st.depth_test_enable && !st.depth_write_disable;
@@ -4454,8 +4450,8 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
             const size_t dump_t0 = g_rt_tris[cur].size();
             if (psp_rt_scene_wanted()) { const size_t t0 = g_rt_tris[cur].size(), c0 = g_rt_cols[cur].size(); const bool fixed = g_fx_vote[cur].n > 0 && !g_rt_nofix && std::memcmp(st.view_matrix, g_fx_vote[cur].view, 12 * sizeof(float)) != 0; const bool stage = st.vertex_type == 0x11au; const uint64_t pkey = stage ? rt_persist_key(st, rdram, prim_type, count, fixed) : 0; const auto rt_t0 = g_rt_cpu_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); const bool reused = stage && rt_persist_reuse(cur, pkey); g_rt_reused_seq = reused && !fixed ? g_draw_seq : ~0ull;
                 if (g_rt_cpu_log && reused) { g_rt_cpu.cat_n[0]++; g_rt_cpu.cat_ms[0] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_t0).count(); }
-                if (!reused) { rt_capture(st, rdram, prim_type, count, cur, false, fixed ? g_fx_vote[cur].view : nullptr); if (g_rt_cpu_log) { const int cat = stage ? 1 : ge_vtype_weight(st.vertex_type) ? 2 : 3; g_rt_cpu.cat_n[cat]++; g_rt_cpu.cat_tris[cat] += long((g_rt_tris[cur].size() - t0) / 9); g_rt_cpu.cat_ms[cat] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_t0).count(); } if (fixed) rt_fix_view(g_rt_tris[cur], t0, st.view_matrix, g_fx_vote[cur].view); if (stage) rt_persist_note(cur, t0, c0, pkey); if (g_rt_tris[cur].size() > t0) glow_draw(cur, st, g_rt_tris[cur].data() + t0, g_rt_tris[cur].size() - t0); }
-                else if (psp_stage_has_glow() || psp_stage_glow_pick_point(nullptr)) glow_draw(cur, st, g_rt_reused->tris.data(), g_rt_reused->tris.size()); }
+                if (!reused) { rt_capture(st, rdram, prim_type, count, cur, false, fixed ? g_fx_vote[cur].view : nullptr); if (g_rt_cpu_log) { const int cat = stage ? 1 : ge_vtype_weight(st.vertex_type) ? 2 : 3; g_rt_cpu.cat_n[cat]++; g_rt_cpu.cat_tris[cat] += long((g_rt_tris[cur].size() - t0) / 9); g_rt_cpu.cat_ms[cat] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_t0).count(); } if (fixed) rt_fix_view(g_rt_tris[cur], t0, st.view_matrix, g_fx_vote[cur].view); if (stage) rt_persist_note(cur, t0, c0, pkey); if (g_rt_tris[cur].size() > t0) glow_draw(cur, st, stage ? pkey : rt_persist_key(st, rdram, prim_type, count, fixed), g_rt_tris[cur].data() + t0, g_rt_tris[cur].size() - t0); else if (g_glow_log) glow_log_skipped(st, g_rt_why); }
+                else if (psp_stage_has_glow() || psp_stage_glow_pick_point(nullptr)) glow_draw(cur, st, pkey, g_rt_reused->tris.data(), g_rt_reused->tris.size()); }
             if (g_rtdump.load() == 2) rtdump_printf("[RTDUMP] draw prim %d n %d  %s: blend %d atest %d tex %d texalpha %u rgba %d lit %d mask %06x/%02x bm %03x fa %06x fb %06x zw %d  pos %.1f %.1f %.1f  vt %08x\n", prim_type, count, g_rt_why, st.alpha_blend_enable, st.alpha_test_enable, st.texture_enable, (unsigned)(st.texture_enable ? ge_texture_bound_avg_color() >> 24 : 255u), st.tex_func_rgba, st.lighting_enable, (unsigned)st.mask_rgb, (unsigned)(st.mask_alpha & 0xFF), (unsigned)st.blend_mode, (unsigned)st.blend_fix_a & 0xFFFFFFu, (unsigned)st.blend_fix_b & 0xFFFFFFu, st.depth_write_disable ? 0 : 1, st.world_matrix[9], st.world_matrix[10], st.world_matrix[11], (unsigned)st.vertex_type);
             if (g_rtdump.load() == 2 && g_rt_tris[cur].size() > dump_t0) { float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; const std::vector<float>& tv = g_rt_tris[cur];
                 for (size_t q = dump_t0; q + 2 < tv.size(); q += 3) for (int k = 0; k < 3; ++k) { lo[k] = std::min(lo[k], tv[q + k]); hi[k] = std::max(hi[k], tv[q + k]); }
@@ -4599,8 +4595,16 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         s.rt_fx = s.rt_ready && !g_rt_fx_cols[i].empty();
         s.n_fx_lights = s.rt_ready ? fx_blob_lights(i, s.fx_lights, g_fx_light_limit.load()) : 0;
         s.n_glow_lights = 0;
-        if (s.rt_ready) for (const auto& g : g_glow_lights[i]) { if (s.n_glow_lights >= 12) break; std::memcpy(s.glow_lights[s.n_glow_lights++], g.data(), sizeof s.glow_lights[0]); }
-        g_glow_lights[i].clear();
+        if (s.rt_ready) {
+            static int seen[GE_MAX_TARGETS]; const int marks = psp_stage_glow_version();   // another stage, or edited marks: start over
+            if (seen[i] != marks) { seen[i] = marks; g_glow_set[i].clear(); }
+            float pp[3];
+            for (const auto& g : g_glow_set[i].end_scene(s.proj, s.view, psp_player_pos(pp) ? pp : nullptr, kMaxGlowLights)) {
+                float* f = s.glow_lights[s.n_glow_lights++];
+                std::copy(g.p, g.p + 3, f); std::copy(g.spec, g.spec + 5, f + 3); f[8] = g.clear;
+            }
+            if (g_glow_log) { static int last = -1; if (s.n_glow_lights != last) { last = s.n_glow_lights; std::fprintf(stderr, "[GLOW] lights %d\n", last); for (int k = 0; k < last; ++k) std::fprintf(stderr, "[GLOW]   at %.1f %.1f %.1f half size %.1f\n", s.glow_lights[k][0], s.glow_lights[k][1], s.glow_lights[k][2], s.glow_lights[k][8]); } }
+        }
         if (g_glow_pick[i].hash) { psp_stage_glow_pick_result(g_glow_pick[i].hash, g_glow_pick[i].vt, std::sqrt(g_glow_pick[i].d2)); g_glow_pick[i] = GlowPick{}; }
         g_fx_blobs[i].clear();
         { static int n = 0; if (ENV_HOT("PSPRECOMP_SSR_FX_LOG") && n++ % 120 == 0) std::fprintf(stderr, "[SSR] effects layer used=%d fbo=%u draws=%d\n", (int)g_fxl[i].used, g_fxl[i].fbo, g_fxl_draws); }
