@@ -306,6 +306,10 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   - `hang` with `nt` and `chain` for a strap inside a bigger part (Cloud's Advent Children belt end).
   - Costumes without their own `tint` take the main costume's hair colour: give one when the hair differs (Edea: black).
   - Lashes keep 4 steps of soft alpha on the face sheet (`face.sheet_palette`); the mouth markers stay exact.
+  - `cloth_smooth`: passes that smooth the weights of a recipe's cloth (default 4). Kuja's Trance skirt (`cloth` [13], 30)
+    stretched into flat sheets between hip and cloth bones; Yuna's sleeve lining came through at the elbow (24).
+  - An outfit gets `{}` for every key in `_PACKAGE_KEYS` it does not set: read such a key with `or default`.
+  - EX forms in game: `train 5 1` (EX gauge full, needs PSPRECOMP_TRAINING=1), `tap R+SQUARE 250`, then part shots.
 
 ## Unfinished: eht110 (Laguna slot)
 

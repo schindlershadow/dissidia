@@ -378,7 +378,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('loose', True):
         _loose_weights(src, gco, sw0, set(canon), rig_bytes, gmo_pos, log, fixed=fixed, near_face=near_face, cloth=cloth,
                        anchor=_anchors(sw0, set(canon), parent_of, canon),
-                       anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()),
+                       anchor_parts=recipe.get('anchor'), loose_from=recipe.get('loose_from', ()), smooth=recipe.get('cloth_smooth') or 4,
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
@@ -1095,7 +1095,7 @@ def _retail_regions(ch):
     return out
 
 
-def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=()):
+def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=4, chain=True, fixed=None, near_face=None, cloth=None, anchor=None, anchor_parts=None, loose_from=(), smooth=4):
     """retail's extra bones (capes, cloth, skirts, hair, tails, ribbons, toes: the ones the game swings or bends) onto
     the NT vertices that hang there. The fit gives an NT vertex only the core bones and fingers, so NT's own cloth /
     hair bones were folded into their parents and those pieces moved rigidly. Only vertices NT weights to bones of its
@@ -1215,7 +1215,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
                        anchor=anchor, reg_of=reg_of, piece=(lab, hang, take))
     _one_region(W, W0, lab, is_x, reg_of, log)
     if cloth is not None and cloth.any() and not os.environ.get('NTMOD_NO_SMOOTH'):
-        _smooth_cloth(W, co, src.tri, cloth & np.array([any(is_x(b) for b in w) for w in W]), keep, log)
+        _smooth_cloth(W, co, src.tri, cloth & np.array([any(is_x(b) for b in w) for w in W]), keep, log, iters=smooth)
     hair = src.attrs['hair'] > 0 if 'hair' in src.attrs else np.zeros(n, bool)
     if fixed is not None:
         hair &= ~fixed

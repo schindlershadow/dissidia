@@ -515,6 +515,7 @@ CAST['ten100'] = {'name': 'Tidus',
 
 CAST['ten110'] = {'name': 'Yuna',
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
+ 'cloth_smooth': 24,   # cloth weight passes: at 4 the sleeve's lining came through its outside at the bent elbow
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [32, 33, 34, 35],
@@ -872,7 +873,8 @@ ZIDANE_TRANCE = _form('nin101', hang=_tail(0, 18), g1m={'skeleton': 0, 'body': 1
     drop=[4, 28, 29, 30, 31, 32, 33, 34, 200], hair={'texture': 32, 'tint': [0.72, 0.56, 0.62]},
     face={'texture': 28, 'part': 1, 'keep': []}, lids={'caps': [19], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
 KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[29, 30, 31, 32, 33, 34],
-    drop=[11, 21, 22, 23, 26, 28, 200], hair={'texture': 35, 'tint': [0.75, 0.62, 0.66]},
+    drop=[11, 21, 22, 23, 26, 28, 200], hair={'texture': 35, 'tint': [0.60, 0.10, 0.12]},   # red (0.75 0.62 0.66 came out white)
+    cloth=[13], cloth_smooth=30,   # the ragged skirt: split between hip, legs and cloth bones it stretched into flat sheets
     face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.9})
 ONION_NINJA = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[0, 6, 25, 200],
@@ -1507,7 +1509,7 @@ COSTUMES = {
     'eht200': {'3p': {0: ('eht200_2p', {'tint': [0.10, 0.10, 0.11]})}},                                   # the black gown
     'nin100': {'2p': {0: 'nin100_2p', 1: ('nin101_2p', {'tint': [0.55, 0.62, 0.75]})},
                '3p': {0: 'nin100_3p', 1: ('nin101_3p', {'tint': [0.62, 0.52, 0.76]})}},
-    'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60]})}},   # (user) hat and coat; purple Trance
+    'nin200': {'2p': {0: 'nin200_2p', 1: ('nin201_2p', {'tint': [0.55, 0.36, 0.60], 'cloth': [13], 'cloth_smooth': 30})}},   # (user) hat and coat; purple Trance
     'ten100': {'2p': {0: 'ten100_2p'}},
     'ten110': {'2p': {0: 'ten110_3p'}, '3p': {0: 'ten110_2p'}},          # (user) FFX-2; the wedding dress
     'sev200': {'3p': {0: 'sev200_3p'}},                                   # (user) Safer
@@ -1526,7 +1528,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):
