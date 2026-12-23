@@ -3,7 +3,9 @@
   hdr_check.py --work <work folder>
 1. boot: logos, title and menus with HDR Highlights High: no pixel may exceed paper white (text and logos were lifted unevenly before).
 2. Terra's Meltdown: the blast must exceed 2x paper white, while the "Meltdown" name plate and the bare floor stay at or
-   below it, and its fire must glow in colour, not only in white."""
+   below it, and its fire must glow in colour, not only in white.
+3. Stage 5: gradient smoothing (PSPRECOMP_HDR_DEBAND=2 puts the unsmoothed green into alpha) removes part of the
+   banding in smooth areas and never moves a pixel by more than 2 of 255 steps."""
 import argparse, glob, os, shutil, sys, time
 import numpy as np
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -32,6 +34,24 @@ def game(work, out, env, script=None):
     os.makedirs(out + '/rec')
     xp, disp = bt.start_xvfb()
     return xp, bt.Game(os.path.abspath(os.path.expanduser(work)), 30, out, disp, bt.free_port(), script=script, extra_env=env)
+
+
+def box(a, n):   # mean over n x n pixels
+    c = np.pad(a.astype(np.float64), ((1, 0), (1, 0))).cumsum(0).cumsum(1)
+    return (c[n:, n:] - c[:-n, n:] - c[n:, :-n] + c[:-n, :-n]) / (n * n)
+
+
+def smoothing(d):   # each raw frame: share of the banding left in smooth areas, largest change (in 8-bit steps), number of smooth pixels
+    for f in sorted(glob.glob(d + '/*.f32')):
+        a = np.fromfile(f, np.float32).reshape(H, W, 4) * 80 / PAPER
+        enc = lambda v: np.where(v <= 0.0031308, v * 12.92, 1.055 * np.maximum(v, 1e-9) ** (1 / 2.4) - 0.055) * 255
+        on, off = enc(a[..., 1]), enc(a[..., 3])
+        dark = a[..., :3].max(2) < 1.0   # not lifted by the highlights
+        n = 17
+        var = box(off * off, n) - box(off, n) ** 2
+        ok = (var > 0.02) & (var < 0.5) & (box(dark, n) > 0.999)   # one or two steps in the window, nothing else
+        band = [np.abs(box(x, 3)[7:-7, 7:-7] - box(x, n))[ok].mean() if ok.any() else 1.0 for x in (on, off)]
+        yield band[0] / band[1], float(np.abs(on - off)[dark].max()), int(ok.sum())
 
 
 def boot(work, out):
@@ -82,9 +102,32 @@ def meltdown(work, out):
     return ok
 
 
+def gradients(work, out):   # stage 5 has large smooth areas
+    s = out + '.txt'
+    with open(s, 'w') as f:
+        f.write('600 tap CROSS 100\n1100 rec 1 %s/rec\n1500 rec 1 %s/rec\n4000 mark end\n' % (out, out))
+    env = dict(ENV, **bt.fast_boot_env(stage=5))
+    env.update(PSPRECOMP_HDR_DEBAND='2', PSPRECOMP_TEST_PLAYER_CHAR=str(bt.CHAR_ID['terra']), PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK)
+    xp, g = game(work, out, env, s)
+    try:
+        g.start()
+        bt.walk_direct(g)
+        time.sleep(6)
+    finally:
+        g.stop()
+        xp.terminate()
+    sm = list(smoothing(out + '/rec'))
+    ok = len(sm) == 2 and all(left < 0.85 and most <= 2.0 and n > 2000 for left, most, n in sm)
+    print('%s gradients: %s' % ('PASS' if ok else 'FAIL', ', '.join('%.0f%% of the banding left, largest change %.2f steps, %d smooth pixels' % (100 * l, m, n) for l, m, n in sm)))
+    return ok
+
+
 if __name__ == '__main__':
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
     ap.add_argument('--out', default='/tmp/hdr_check')
     a = ap.parse_args()
-    sys.exit(0 if all([boot(a.work, os.path.abspath(a.out) + '/boot'), meltdown(a.work, os.path.abspath(a.out) + '/meltdown')]) else 1)
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor() as p:
+        r = [p.submit(f, a.work, '%s/%s' % (os.path.abspath(a.out), f.__name__)) for f in (boot, meltdown, gradients)]
+    sys.exit(0 if all(x.result() for x in r) else 1)

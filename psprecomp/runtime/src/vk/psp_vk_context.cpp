@@ -145,6 +145,8 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         vkGetPhysicalDeviceFeatures2(phys_, &f2);
         if (mdf.multiDraw) { dext.push_back(VK_EXT_MULTI_DRAW_EXTENSION_NAME); multi_draw_ = true; }
     }
+    const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = qfam_; qi.queueCount = 1; qi.pQueuePriorities = &prio;
@@ -168,6 +170,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     r = vkCreateDevice(phys_, &di, nullptr, &dev_);
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed", r);
     load_device(dev_);
+    if (meta) set_metadata_ = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_, "vkSetHdrMetadataEXT");
     vkGetDeviceQueue(dev_, qfam_, 0, &queue_);
 
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -330,6 +333,7 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
     VkResult r = vkCreateSwapchainKHR(dev_, &si, nullptr, &nsc);
     if (r != VK_SUCCESS) { if (err) *err = "vkCreateSwapchainKHR failed (" + std::to_string(r) + ")"; return false; }
     if (sc_.handle) vkDestroySwapchainKHR(dev_, sc_.handle, nullptr);
+    meta_for_ = VK_NULL_HANDLE;   // a new swapchain may get the old one's handle
     sc_.handle = nsc; sc_.format = sf.format; sc_.extent = ext; sc_.hdr = hdr;
     std::fprintf(stderr, "[VK] swapchain format %d colour space %d (%s)\n", (int)sf.format, (int)sf.colorSpace, hdr == 1 ? "HDR scRGB" : hdr == 2 ? "HDR10 PQ" : hdr == 3 ? "HDR in the panel's headroom" : "SDR");
 #ifdef __ANDROID__
@@ -350,7 +354,22 @@ int Context::hdr_peak() const {
 }
 int Context::hdr_white() const { return hdr_asked_ ? hdr_display_now().white : 0; }
 
+void Context::set_hdr_metadata(int peak, int paper) {
+    if (!set_metadata_ || !sc_.handle || (sc_.hdr != 1 && sc_.hdr != 2)) return;
+    if (sc_.format != VK_FORMAT_R16G16B16A16_SFLOAT && sc_.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32) return;   // PSPRECOMP_VK_TEST_HDR: an SDR swapchain
+    if (meta_for_ == sc_.handle && meta_peak_ == peak && meta_paper_ == paper) return;
+    VkHdrMetadataEXT m{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+    m.displayPrimaryRed = {0.708f, 0.292f}; m.displayPrimaryGreen = {0.170f, 0.797f}; m.displayPrimaryBlue = {0.131f, 0.046f};   // BT.2020
+    m.whitePoint = {0.3127f, 0.3290f};
+    m.maxLuminance = m.maxContentLightLevel = float(peak);
+    m.maxFrameAverageLightLevel = float(paper);
+    set_metadata_(dev_, 1, &sc_.handle, &m);
+    if (meta_peak_ != peak || meta_paper_ != paper) std::fprintf(stderr, "[VK] HDR metadata: peak %d, average %d nits\n", peak, paper);
+    meta_for_ = sc_.handle; meta_peak_ = peak; meta_paper_ = paper;
+}
+
 void Context::destroy_swapchain() {
+    meta_for_ = VK_NULL_HANDLE;
     if (sc_.handle) vkDestroySwapchainKHR(dev_, sc_.handle, nullptr);
     sc_ = Swapchain{};
 }

@@ -4,6 +4,7 @@
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_perfline.h"
+#include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
 #include "../../include/psp_rt.h"
 #include <SDL.h>
@@ -2308,6 +2309,7 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    c.set_hdr_metadata(psp_hdr_peak(), psp_hdr_paper());
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
     static const bool swap_log = ENV_HOT("PSPRECOMP_VK_SWAP_LOG") != nullptr;

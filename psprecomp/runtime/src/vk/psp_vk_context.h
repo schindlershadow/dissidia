@@ -65,6 +65,7 @@ public:
     bool hdr_supported() const { return hdr_supported_; }   // as of the last create_swapchain
     int hdr_peak() const;    // the display's peak in nits, 0 = unknown
     int hdr_white() const;   // HdrDisplay::white
+    void set_hdr_metadata(int peak, int paper);   // tells the display how bright the picture gets (scRGB / HDR10 only); cheap when nothing changed
     const std::string& hdr_reason() const { return hdr_reason_; }
 
     // One-shot command buffer helpers (init-time and tests; the frame path uses its own ring).
@@ -89,6 +90,8 @@ private:
     Swapchain sc_;
     bool hdr_wanted_ = false, hdr_auto_ = false, hdr_supported_ = false, colorspace_ext_ = false;
     int hdr_peak_ = 0;                  // Android only: the others follow hdr_display_now
+    PFN_vkSetHdrMetadataEXT set_metadata_ = nullptr;
+    VkSwapchainKHR meta_for_ = VK_NULL_HANDLE; int meta_peak_ = 0, meta_paper_ = 0;   // what set_hdr_metadata sent last
     bool hdr_asked_ = false;            // the surface offers HDR itself (not PSPRECOMP_VK_TEST_HDR)
     std::string hdr_reason_ = "The Vulkan swapchain has not been created yet.";
     SDL_Window* window_ = nullptr;

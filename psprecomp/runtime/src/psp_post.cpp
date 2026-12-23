@@ -473,6 +473,7 @@ uniform float u_boost;       // 0..1 how much of the headroom small highlights m
 uniform float u_gamut;       // 0..1 how far the picture is stretched from sRGB towards the Display-P3 primaries
 uniform sampler2D u_glow;    // the effects' additive light, unclipped (the highlight layer of psp_ge_draw.cpp)
 uniform vec4 u_test;         // where the settings' HDR page shows the test picture, uv: x0, y0, width, height; width 0 = nowhere
+uniform int u_deband;        // 1 smooth gradients, 0 off, 2 on with the unsmoothed green in alpha (hdr_check.py)
 uniform vec4 u_grect;        // the picture's rectangle in the window, uv: x0, y0, width, height; width 0 = no highlight layer
 
 vec3 srgb_to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
@@ -514,11 +515,25 @@ vec3 test_picture(vec2 t, out vec3 c) {
     return lift(srgb_to_lin(c), max(c.r, max(c.g, c.b)), g);
 }
 
+float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+// The scene has 8 bits, which an HDR display shows as bands in dark skies and fog. Where four points around the pixel are all within
+// 1.5 steps of it, there is only a gradient: take their average. Anything with detail stays as it is.
+vec3 deband(vec3 c) {
+    float a = 6.2831853 * noise(gl_FragCoord.xy), r = mix(4.0, 16.0, noise(gl_FragCoord.yx + 37.0));
+    vec2 d = vec2(cos(a), sin(a)) * r / vec2(textureSize(u_scene, 0)), e = vec2(-d.y, d.x) * vec2(textureSize(u_scene, 0).yx) / vec2(textureSize(u_scene, 0));
+    vec3 t0 = texture(u_scene, v_uv + d).rgb, t1 = texture(u_scene, v_uv - d).rgb, t2 = texture(u_scene, v_uv + e).rgb, t3 = texture(u_scene, v_uv - e).rgb;
+    vec3 far = max(max(abs(t0 - c), abs(t1 - c)), max(abs(t2 - c), abs(t3 - c)));
+    return mix(c, 0.25 * (t0 + t1 + t2 + t3), step(far, vec3(1.5 / 255.0)));
+}
+
 void main() {
     vec3 c = texture(u_comp, v_uv).rgb;
     vec3 sc = texture(u_scene, v_uv).rgb;
     // Pixels the overlays changed (HUD, menus, dialogs) stay at SDR level; only the 3D picture is expanded.
     const bool scene_px = max(abs(c.r - sc.r), max(abs(c.g - sc.g), abs(c.b - sc.b))) < (2.5 / 255.0);
+    float raw = c.g;
+    if (u_deband != 0 && u_enc != 0 && scene_px) c = deband(c);
     // Grade, in display (gamma) space.
     c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, 1.0);
     c = pow(c, vec3(1.0 / u_bright));
@@ -538,7 +553,7 @@ void main() {
     }
     if (u_enc == 3) {   // the panel is at full brightness: scale the picture down to the user's level. A pure power keeps its tones.
         c *= pow(min(u_panel * gain, 1.0), vec3(1.0 / 2.2));
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in dark gradients
+        float n = noise(gl_FragCoord.xy) - 0.5;   // hides steps in dark gradients
         o_color = vec4(clamp(c + n / 1023.0, 0.0, 1.0), 1.0);
         return;
     }
@@ -552,7 +567,8 @@ void main() {
     else lin = mix(srgb_to_2020 * lin, p3_to_2020 * lin, u_gamut);
     vec3 nits = lin * u_paper * gain;
     if (u_enc == 1) o_color = vec4(nits / u_scrgb_nits, 1.0);   // scRGB: 1.0 = 80 nits (Android: 1.0 = SDR white, so paper white is the system's)
-    else o_color = vec4(pq_encode(nits), 1.0);
+    else o_color = vec4(pq_encode(nits) + (noise(gl_FragCoord.xy) - 0.5) / 1023.0, 1.0);
+    if (u_deband == 2) o_color.a = srgb_to_lin(vec3(raw)).g * gain.g * u_paper / u_scrgb_nits;
 }
 )GLSL";
 
@@ -560,7 +576,7 @@ GLuint g_fprog = 0, g_scene_tex = 0, g_comp_tex = 0, g_scene_fbo = 0, g_comp_fbo
 int g_ftw = 0, g_fth = 0;
 GLuint g_glow_tex = 0; int g_glow_rect[4] = {0, 0, 0, 0};   // psp_post_set_glow
 bool g_ffailed = false, g_scene_valid = false;
-GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_panel = -1, fu_glow = -1, fu_grect = -1, fu_gamut = -1, fu_scrgb = -1, fu_test = -1;
+GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_panel = -1, fu_glow = -1, fu_grect = -1, fu_gamut = -1, fu_scrgb = -1, fu_test = -1, fu_deband = -1;
 float g_test_rect[4] = {0, 0, 0, 0};   // psp_hdr_set_test
 
 bool ensure_final_program() {
@@ -579,7 +595,7 @@ bool ensure_final_program() {
     fu_sat = glGetUniformLocation(p, "u_sat"); fu_bright = glGetUniformLocation(p, "u_bright");
     fu_contrast = glGetUniformLocation(p, "u_contrast"); fu_enc = glGetUniformLocation(p, "u_enc");
     fu_peak = glGetUniformLocation(p, "u_peak"); fu_paper = glGetUniformLocation(p, "u_paper");
-    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_panel = glGetUniformLocation(p, "u_panel"); fu_glow = glGetUniformLocation(p, "u_glow"); fu_grect = glGetUniformLocation(p, "u_grect"); fu_test = glGetUniformLocation(p, "u_test");
+    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_panel = glGetUniformLocation(p, "u_panel"); fu_glow = glGetUniformLocation(p, "u_glow"); fu_grect = glGetUniformLocation(p, "u_grect"); fu_test = glGetUniformLocation(p, "u_test"); fu_deband = glGetUniformLocation(p, "u_deband");
     std::fprintf(stderr, "[POST] final pass ready\n");
     return true;
 }
@@ -744,6 +760,7 @@ bool psp_post_final(int dw, int dh) {
     const float gw = g_glow_tex ? float(g_glow_rect[2] - g_glow_rect[0]) / dw : 0.f;
     glUniform4f(fu_grect, float(g_glow_rect[0]) / dw, float(g_glow_rect[1]) / dh, gw, float(g_glow_rect[3] - g_glow_rect[1]) / dh);
     glUniform4fv(fu_test, 1, g_test_rect);
+    { static const int deband = env_int("PSPRECOMP_HDR_DEBAND", 1); glUniform1i(fu_deband, deband); }
     { static const float k_gamut[5] = {0.f, 0.4f, 0.7f, 1.f, 1.7f}; glUniform1f(fu_gamut, k_gamut[psp_hdr_gamut()]); }   // level 4 = 1.7: extrapolated past Display-P3
     glBindVertexArray(g_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);

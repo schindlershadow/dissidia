@@ -415,7 +415,7 @@ and writes the result back into the default framebuffer. It runs only when a gra
 | (test) | `PSPRECOMP_VK_TEST_HDR` | 1 scRGB, 2 HDR10, 3 panel headroom: run the HDR path on an SDR swapchain. The `REC` / `rec` captures then also write the float picture (`.f32`) |
 | (test) | `PSPRECOMP_HDR_STATS=1` | `[HDRSTATS]` every 15 presents: brightest value and pixels above 1.0 in the highlight layer (the read back stalls frames) |
 
-HDR: the picture itself is the SDR one, pixel for pixel, at paper white. Only the light of glowing effects rises above it. This matters
+HDR: the picture itself is the SDR one at paper white (smooth areas are debanded: `deband` in `psp_post.cpp`, at most about one 8-bit step, off with `PSPRECOMP_HDR_DEBAND=0`). Only the light of glowing effects rises above it. This matters
 because the PSP clips every blend at white and its effects are built on that: Meltdown and Holy stack additive sprites far past 1.0 and
 then blend soft smoke over the clipped white. Rendering the scene in fp16 without the clip changes those pictures (the smoke uncovers
 colours that the white hid, white cores turn orange or blue, soft text edges show halos). Guessing highlights from the finished picture
@@ -438,6 +438,9 @@ way it leans towards the light's own hue by `amt x min(peak / paper - 1, 1) x ex
 colour, a white-hot core (light far above 1) keeps the hue SDR shows, and a display without headroom shows the SDR picture. Light below 0.6 is
 ignored: stages draw faint additive passes over floors and skies at 0.36 to 0.5, and counting them left white specks on the floor. A pixel the overlays changed (HUD, menus, dialogs) differs from the scene snapshot and stays at paper white.
 Screenshots clamp at SDR white, so an HDR fault never shows in one: use the `.f32` captures.
+
+**Metadata.** With `VK_EXT_hdr_metadata`, scRGB and HDR10 swapchains tell the display the peak and paper white in use (`Context::set_hdr_metadata`, sent again when either
+changes), so a TV need not dim the picture for light the game never sends.
 
 **Panel headroom (encoding 3, Android).** Android raises the screen's brightness for HDR windows only on some phones. On a panel that reports an HDR
 peak below 600 nits (Retroid Pocket 6: 420) an scRGB window is only dimmer and duller. There the swapchain stays SDR (10 bits when offered), the game window asks for full brightness
