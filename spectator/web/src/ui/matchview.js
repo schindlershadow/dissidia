@@ -135,7 +135,8 @@ export class MatchView {
     requestAnimationFrame(() => this.scrollToPlayer());
     this.frame.style.scrollMarginTop = 'var(--hdr-h, 0px)';
   }
-  scrollToPlayer() { if (this.disposed || this.fsOn) return; const r = this.frame.getBoundingClientRect(), hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0; if (r.top < hh - 1 || r.bottom > (window.visualViewport ? visualViewport.height : innerHeight) + 1) this.frame.scrollIntoView({ block: 'start' }); }
+  scrollToPlayer() { if (this.disposed || this.fsOn) return; const r = this.frame.getBoundingClientRect(), hh = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--hdr-h')) || 0; const c = this.bar && this.playBtn.getBoundingClientRect();   // (a replay: its buttons too)
+    if (r.top < hh - 1 || Math.max(r.bottom, c ? c.bottom : 0) > (window.visualViewport ? visualViewport.height : innerHeight) + 1) this.frame.scrollIntoView({ block: 'start' }); }
   /** phones / short viewports: one-line HUD plates at the top, camera row collapsed behind a menu button */
   updateCompact() {
     const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;

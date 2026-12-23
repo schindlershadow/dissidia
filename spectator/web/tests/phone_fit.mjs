@@ -13,6 +13,7 @@ try {
       await p.waitForFunction(() => window.__spectator.view && window.__spectator.view.session.frames.length > 10, null, { timeout: 60000 });
       await p.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
       const r = await rect(p); ok(inside(r), `${name} ${view}: whole player inside the viewport (top ${r.t.toFixed(0)} bottom ${r.b.toFixed(0)} of ${r.h.toFixed(0)}, header ${r.hh.toFixed(0)}, left ${r.l.toFixed(0)} right ${r.r.toFixed(0)} of ${r.w})`);
+      if (name.endsWith('portrait')) { const c = await p.evaluate(() => Math.max(...['.seek', '.rbar .btn'].map((q) => document.querySelector(q).getBoundingClientRect().bottom))); ok(c <= r.h + 1, `${name} ${view}: the seek bar and play button are on screen (bottom ${c.toFixed(0)} of ${r.h.toFixed(0)})`); }
       if (view === '3d') await shot(p, `fit_${name}`);
       if (name === 'portrait' && view === '3d') {   // rotate to landscape: fullscreen and still fitting
         await p.setViewportSize({ width: h, height: w }); await p.evaluate(() => dispatchEvent(new Event('orientationchange'))); await p.waitForFunction(() => document.querySelector('.stage-frame').classList.contains('fs-on'), null, { timeout: 5000 }).catch(() => {});
