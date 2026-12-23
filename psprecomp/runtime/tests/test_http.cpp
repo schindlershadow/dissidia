@@ -1,7 +1,7 @@
 // Host test for the HTTP/TLS client (psp_http) against a local server (tests/http_test_server.py, run by run_http.sh):
 //   test_http trusted <http_port> <https_port>     PSPRECOMP_CA_FILE points at the server's self-signed certificate
 //   test_http untrusted <http_port> <https_port>   no extra CA: https must be refused
-#include "psp_http.h"
+#include "hle/psp_http.h"
 
 #include <chrono>
 #include <cstdio>

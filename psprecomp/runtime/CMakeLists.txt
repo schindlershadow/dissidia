@@ -956,7 +956,7 @@ endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).
 add_executable(test_gpu_driver tests/test_gpu_driver.cpp src/psp_gpu_driver.cpp src/hle/psp_http.cpp)
-target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
 target_link_libraries(test_gpu_driver PRIVATE ZLIB::ZLIB $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 target_compile_options(test_gpu_driver PRIVATE -O1 -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME gpu_driver_tests COMMAND test_gpu_driver)

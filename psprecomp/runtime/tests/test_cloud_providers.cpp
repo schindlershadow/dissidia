@@ -2,7 +2,7 @@
 // files) against a local fake server (tests/cloud_fake_server.py, started by run_cloud.sh), each through the same provider
 // conformance checks and a two-device sync. Plain http only: no TLS, no real accounts, no network.
 #include "psp_cloud_providers.h"
-#include "psp_http.h"
+#include "hle/psp_http.h"
 #include "psp_savemgr.h"
 #include "cloud_fixture.h"
 

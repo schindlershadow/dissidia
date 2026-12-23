@@ -3,7 +3,7 @@
 // The worker thread is real; "the other device" is a second install synced through the same cloud folder.
 #include "psp_cloud_service.h"
 #include "psp_cloud_providers.h"
-#include "psp_http.h"
+#include "hle/psp_http.h"
 #include "psp_savemgr.h"
 #include "cloud_fixture.h"
 
