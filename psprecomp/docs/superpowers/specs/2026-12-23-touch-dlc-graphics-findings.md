@@ -1,37 +1,56 @@
-# Touch layout, animation, graphics, tessellation, DLC mods: findings
+# Touch layout, DLC skins, graphics, animation, surface relief: findings
 
-**Request (23 Dec 2026).** Nothing here is approved or built yet.
+**Request and decisions, 23 Dec 2026.** Nothing is built yet.
 
-| Order | Feature | Verdict |
+| Feature | Decision | Plan |
 |---|---|---|
-| 1 | Touch: Dodge, Dash, Brave assist, HP assist, EX buttons by default, shown only when usable; editable; floating left stick by default; same for the folding layout | Do it |
-| 2 | DLC mods as added skins; sent to other players for the match only | Do it; needs sample mods |
-| 3 | Graphics ideas | Spells light the fighters; key light matched to the stage |
-| 4 | Animation ideas | Cloth / hair physics where a fighter has none |
-| 5 | Stage tessellation | Not recommended; surface relief trial instead |
+| Touch move buttons, floating stick | Design approved | [touch-move-buttons](../plans/2026-12-23-touch-move-buttons.md) |
+| DLC mods as added skins, shared for the match | Wanted, without an approval list | [dlc-skins](../plans/2026-12-23-dlc-skins.md) |
+| Surface relief instead of tessellation | Look into it: trial | [surface-relief-trial](../plans/2026-12-23-surface-relief-trial.md) |
+| Animation | Look into it: trial of softer move starts; no added physics | [move-blend-trial](../plans/2026-12-23-move-blend-trial.md) |
+| Graphics | Ideas to choose from (below) | none yet |
 
-## Touch (`runtime/src/psp_touch.cpp`)
-- The editor already has combination buttons (`T_COMBO`), sizes, opacity, hide, and a floating stick (`option stick=floating`).
-- Wide and folding windows have separate defaults and files (`touch_layout.txt`, `touch_layout_tall.txt`).
-- `load_layout` lays a saved file over the defaults: new default buttons would also appear in layouts players have edited.
-- Moves (`docs/battle-engine/ex-assist.md` 4.1): Dodge R+Cross, Dash R+Triangle, EX R+Square, assists L+Circle / L+Square. EX Mode and a
-  fighter's EX move share R+Square, so one button covers both. EX Burst is answered with Square.
-- State to read: EX gauge status +0x18 (full = 10000), assist gauge +0x1C (a call needs 5000), EX Mode actor +0x5B2 bit 2. Dodge / dash
-  availability is in `FUN_08B313BC` / `FUN_08AB344C`; not traced for display use. Reading only, so online sync is unaffected.
+## Touch
+- Five default buttons round the face buttons: Dodge, Dash, Brave assist, HP assist, EX. Each is shown only while it can be used, and all are hidden outside a fight.
+  Dodge and Dash fade out only when blocked for more than a quarter of a second. A button never goes away under a finger.
+- In EX Mode the EX button becomes the EX move, for fighters that have one.
+- The left stick floats by default. An edited layout keeps its stick mode and gets the new buttons. The folding layout gets the same buttons in its bottom row.
+- The editor can move, resize, fade and hide them. The game's own checks for each move: `ex-assist.md` 4.3.
 
-## DLC mods (`games/dissidia/runtime/dlc_import.cpp`, `dlc_mod.cpp`)
-- A DLC outfit is a 0x44-byte row in `dlc/obj/dlc_NNNoe.bin`; it overwrites the object table row with the same id (704..958, 255 rows).
-- The official DLC uses 43 rows (ids 704..757) and only costume 4. Code and community docs say costumes 4..12 are accepted: 8 more
-  per fighter. Costumes 5..12 were not run here.
-- Two mods clash when they use the same slot or model name. Added skins need a free row, costume number and model name at install.
-- Online packs are accepted only from a compiled-in list with SHA-256 (`net_packs.json`), sent as deltas against retail files, taken out
-  after the match. New models have no retail file to be a delta of, so whole files have to be sent.
-- The model memory budget must be the same on every machine (multiplayer.md, 11 Dec), or fights desync.
+## DLC mods
+- The three example packs are collections: 172, 236 and 236 fighter costumes. Two of them fill nearly every free costume number, and they share most numbers, so they
+  replace each other today. The game has 9 DLC costume numbers per fighter and 255 rows.
+- Decision for the plan: every skin of every pack is installed, and up to 8 per fighter are switched on in Settings > Mods. More at once would need a new costume menu.
+- **They do more than change looks**: about 40 % of 216 sampled skins move the fighter differently from retail, because the motions are inside the model. The plan puts
+  the retail travel back at install and checks it again on receipt. Whether bones used for hits also differ is measured in Task 1.
+- A skin is about 2.1 MB, 1.1 MB packed. Without an approval list a stranger's file reaches the game's own model loader, so it is checked strictly first.
+- **Some skins are broken.** Users report freezes with pack 3 (Yuna 5, Cloud of Darkness 5, Cloud 5 and others), and the packs' page says some need PPSSPP's Fast Memory
+  switched off, which points to bad memory reads. The plan tests for this.
+- **Credits.** The packs come from [Devari's collection](https://www.youtube.com/watch?v=9gqSorVuxHU) (June 2021): three packs of "170+", "240" and "similar to pack 2" skins,
+  which fits the 172, 236 and 236 counted here. Devari collected and adjusted them and names no modders or licence. Packs 2 and 3 build on a
+  [Reddit compilation](https://www.reddit.com/r/dissidia/comments/hm237u/dissidia_duodecim_mods_compilation/) that could not be read from here; it may name the modders.
+- 119 to 191 files in each pack are Square Enix's own DLC, and many skins are other companies' characters, so a yes from Devari would not cover shipping them. Players
+  should import the packs themselves; a link and a credit to the collection is the thing to ask for.
 
 ## Animation
-- Bodies are already sampled at the full frame rate (frame-rate.md). Vaan and Feral Chaos have no cloth / hair physics data (spring-bones.md).
-- Not checked: whether the game blends between moves.
+- Bodies are already drawn at the full frame rate, and the game blends between many motions. Attacks appear to start with no blend (`FUN_08B382B8` passes 0): the trial
+  softens that on screen only.
+- Cloth and hair physics: not worth doing. Vaan has no hair or cloth bones, and Feral Chaos's tail, wings and cloth are already animated by hand.
 
-## Tessellation
-- Our Vulkan layer has no tessellation stage. Flat walls stay flat when split; it needs height data the game does not have. Ray tracing
-  would need the same new shape. Stage light is painted into the textures.
+## Surface relief
+- Stage models have no height data and no tessellation stage exists here, so more triangles would stay flat. The trial takes height from the texture's brightness and
+  shades the surface. The risk is that painted shadows look like dents.
+
+## Graphics
+**Effects lighting the scene: already there.** With Ray-Traced Shadows on, up to 8 bright effects light the stage and the fighters. The idea was the same thing; the only
+difference would be machines without ray tracing. The HD bodies' key light is the same on every stage and could follow each stage's light.
+
+Ideas not in the code today, in the order I would try them. Cost and look are not measured.
+1. **Soft effects**: smoke, auras and magic fade where they meet the floor or a body, where today they end in a hard line. Works without ray tracing.
+2. **Light for machines without ray tracing**: the effect lights above, in the ordinary renderer (Steam Deck and phones).
+3. **Stage-matched light on HD bodies**: warm, cold or dark to fit the stage.
+4. **Light shafts** on stages with a visible sun, moon or crystal.
+5. **Background blur in EX Bursts and victory poses only**, never during play.
+6. **Smooth gradients**: removes colour bands in skies and dark fades. Small and cheap.
+7. **Heat shimmer** around fire and big explosions.
+8. **Motion blur on fast attacks**: possible, but it hides moves; off by default if ever done.
