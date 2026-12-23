@@ -2311,7 +2311,7 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
-    c.set_hdr_metadata(psp_hdr_peak(), psp_hdr_paper());
+    c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
     static const bool swap_log = ENV_HOT("PSPRECOMP_VK_SWAP_LOG") != nullptr;

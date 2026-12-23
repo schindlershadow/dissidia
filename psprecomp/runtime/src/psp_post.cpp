@@ -517,14 +517,13 @@ vec3 test_picture(vec2 t, out vec3 c) {
 
 float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
 
-// The scene has 8 bits, which an HDR display shows as bands in dark skies and fog. Where four points around the pixel are all within
-// 1.5 steps of it, there is only a gradient: take their average. Anything with detail stays as it is.
+// The scene has 8 bits, which an HDR display shows as bands in dark skies and fog. Where two points on opposite sides of the pixel are both
+// within 1.5 steps of it, there is only a gradient: take the average. Anything with detail stays as it is. (Four points cost the RP6 3 fps.)
 vec3 deband(vec3 c) {
     float a = 6.2831853 * noise(gl_FragCoord.xy), r = mix(4.0, 16.0, noise(gl_FragCoord.yx + 37.0));
-    vec2 d = vec2(cos(a), sin(a)) * r / vec2(textureSize(u_scene, 0)), e = vec2(-d.y, d.x) * vec2(textureSize(u_scene, 0).yx) / vec2(textureSize(u_scene, 0));
-    vec3 t0 = texture(u_scene, v_uv + d).rgb, t1 = texture(u_scene, v_uv - d).rgb, t2 = texture(u_scene, v_uv + e).rgb, t3 = texture(u_scene, v_uv - e).rgb;
-    vec3 far = max(max(abs(t0 - c), abs(t1 - c)), max(abs(t2 - c), abs(t3 - c)));
-    return mix(c, 0.25 * (t0 + t1 + t2 + t3), step(far, vec3(1.5 / 255.0)));
+    vec2 d = vec2(cos(a), sin(a)) * r / vec2(textureSize(u_scene, 0));
+    vec3 t0 = texture(u_scene, v_uv + d).rgb, t1 = texture(u_scene, v_uv - d).rgb;
+    return mix(c, 0.5 * (t0 + t1), step(max(abs(t0 - c), abs(t1 - c)), vec3(1.5 / 255.0)));
 }
 
 void main() {

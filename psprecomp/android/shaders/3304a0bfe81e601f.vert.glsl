@@ -11,11 +11,9 @@ layout(std140, set = 0, binding = 0) uniform PspUniforms {
     float u_boost;
     float u_gamut;
     vec4 u_test;
+    int u_deband;
     vec4 u_grect;
 };
-
-
-
 
 
 layout(location = 0) out vec2 v_uv;

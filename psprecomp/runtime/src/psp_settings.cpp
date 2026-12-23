@@ -5081,7 +5081,7 @@ static void hdr_display_tick() {
     static const char* test = ENV_HOT("PSPRECOMP_HDR_TEST_DISPLAY");   // a file with the name to use (tests)
     if (test) { std::ifstream f(test); name.clear(); std::getline(f, name); }
     const std::string id = hdr_display_key(name);
-    if (id.empty() || id == g_hdr_disp) return;
+    if (id == g_hdr_disp) return;   // (empty: a display without a name uses the plain keys)
     g_hdr_disp = id; g_hdr_disp_name = name;
     if (hdr_adopt(g_saved, id)) write_file("hdr display", id);
     void (*const set[4])(int) = {psp_hdr_set_paper, psp_hdr_set_peak, psp_hdr_set_boost, psp_hdr_set_gamut};

@@ -1835,14 +1835,14 @@ static bool glow_note(int ti, bool through, int shine) {
         d = GL_ONE; add = true;
     } else shine = 1;
     GlowLayer& L = g_glow[ti];
-    // A draw that writes its depth needs no note: the noted light is tested against the finished depth buffer, so what is behind it is
+    // A 3D draw that writes its depth needs no note: the noted light is tested against the finished depth buffer, so what is behind it is
     // gone anyway. (Not "blending off": the game draws its opaque models with alpha blending on. Noting those cost the RP6 a third of its speed.) Only light that was drawn without a depth test, or was replayed already (a depth clear in the
     // middle of the picture), must be covered by hand.
     if (!add && !L.used) return false;   // nothing to cover yet: the stage and the fighters are normally drawn first
     if (!glow_ensure(ti)) return false;
 #if defined(PSPRECOMP_HAVE_VKGL)
     if (!L.used) L.untested = false;
-    if (!add && glc::depth_en == 1 && glc::dmask == 1 && !L.untested && L.runs == vkgl::mirror_runs()) return false;
+    if (!add && !through && glc::depth_en == 1 && glc::dmask == 1 && !L.untested && L.runs == vkgl::mirror_runs()) return false;
     if (add && !(glc::depth_en == 1 && glc::dfunc != GL_ALWAYS)) L.untested = true;
     // 2D draws cover without a depth test: a later HUD quad writes nearer depth where it is transparent too, which left the portrait uncovered.
     vkgl::mirror_to(L.fbo, s, d, !L.used, shine, !through);

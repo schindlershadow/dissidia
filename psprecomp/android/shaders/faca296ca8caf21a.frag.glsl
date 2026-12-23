@@ -11,6 +11,7 @@ layout(std140, set = 0, binding = 0) uniform PspUniforms {
     float u_boost;
     float u_gamut;
     vec4 u_test;
+    int u_deband;
     vec4 u_grect;
 };
 
@@ -33,6 +34,7 @@ layout(set = 1, binding = 1) uniform sampler2D u_comp;
 
 
 layout(set = 1, binding = 2) uniform sampler2D u_glow;
+
 
 
 
@@ -75,11 +77,24 @@ vec3 test_picture(vec2 t, out vec3 c) {
     return lift(srgb_to_lin(c), max(c.r, max(c.g, c.b)), g);
 }
 
+float noise(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+
+// The scene has 8 bits, which an HDR display shows as bands in dark skies and fog. Where two points on opposite sides of the pixel are both
+// within 1.5 steps of it, there is only a gradient: take the average. Anything with detail stays as it is. (Four points cost the RP6 3 fps.)
+vec3 deband(vec3 c) {
+    float a = 6.2831853 * noise(gl_FragCoord.xy), r = mix(4.0, 16.0, noise(gl_FragCoord.yx + 37.0));
+    vec2 d = vec2(cos(a), sin(a)) * r / vec2(textureSize(u_scene, 0));
+    vec3 t0 = texture(u_scene, v_uv + d).rgb, t1 = texture(u_scene, v_uv - d).rgb;
+    return mix(c, 0.5 * (t0 + t1), step(max(abs(t0 - c), abs(t1 - c)), vec3(1.5 / 255.0)));
+}
+
 void main() {
     vec3 c = texture(u_comp, v_uv).rgb;
     vec3 sc = texture(u_scene, v_uv).rgb;
     // Pixels the overlays changed (HUD, menus, dialogs) stay at SDR level; only the 3D picture is expanded.
     const bool scene_px = max(abs(c.r - sc.r), max(abs(c.g - sc.g), abs(c.b - sc.b))) < (2.5 / 255.0);
+    float raw = c.g;
+    if (u_deband != 0 && u_enc != 0 && scene_px) c = deband(c);
     // Grade, in display (gamma) space.
     c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, 1.0);
     c = pow(c, vec3(1.0 / u_bright));
@@ -99,7 +114,7 @@ void main() {
     }
     if (u_enc == 3) {   // the panel is at full brightness: scale the picture down to the user's level. A pure power keeps its tones.
         c *= pow(min(u_panel * gain, 1.0), vec3(1.0 / 2.2));
-        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in dark gradients
+        float n = noise(gl_FragCoord.xy) - 0.5;   // hides steps in dark gradients
         o_color = vec4(clamp(c + n / 1023.0, 0.0, 1.0), 1.0);
         return;
     }
@@ -113,5 +128,6 @@ void main() {
     else lin = mix(srgb_to_2020 * lin, p3_to_2020 * lin, u_gamut);
     vec3 nits = lin * u_paper * gain;
     if (u_enc == 1) o_color = vec4(nits / u_scrgb_nits, 1.0);   // scRGB: 1.0 = 80 nits (Android: 1.0 = SDR white, so paper white is the system's)
-    else o_color = vec4(pq_encode(nits), 1.0);
+    else o_color = vec4(pq_encode(nits) + (noise(gl_FragCoord.xy) - 0.5) / 1023.0, 1.0);
+    if (u_deband == 2) o_color.a = srgb_to_lin(vec3(raw)).g * gain.g * u_paper / u_scrgb_nits;
 }

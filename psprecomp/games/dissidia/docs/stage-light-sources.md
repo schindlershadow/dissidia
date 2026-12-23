@@ -51,8 +51,14 @@ The HDR strengths are the ones in `builtin_shines`.
 | 21 | white galaxy in the sky | ce7bfde2 | 011a | 1.00 0.94 0.88 | 2 | none |
 
 No light source found by the survey on 0 Old Chaos Shrine, 5 The Rift, 6 Kefka's Tower, 7 Planet's Core, 8 Ultimecia's Castle, 12 Order's Sanctuary,
-19 M.S. Prima Vista and 20 Crystal Tower (6, 7 and 8 do have placed lights). The survey saw each stage from the start position only, so a source elsewhere or in a stage's
-second form can be missing. Stage ids 2, 11, 13 and 14 were not surveyed.
+19 M.S. Prima Vista and 20 Crystal Tower (6, 7 and 8 do have placed lights). The survey saw each stage from the start position only, so a source elsewhere or in a
+stage's second form (Planet's Core changes form in a fight) can be missing. Not surveyed: 11 Edge of Madness (`org00`, only an Omega entry loads it) and 2 (`two05`, no list entry); 13 and 14
+do not exist. Omega entries load the same maps, so they are covered.
+
+**To find the rest without playing:** the whole stage is on the disc as `map/<name>.gmo` (names per stage id: [spectator.md](spectator.md), "Stage ids and names"), with all textures and
+every mesh's position. `../spectator/web/tools/gen_blockouts.mjs` already reads those files (floor levels, playfield in `tools/roi.json`) and `../spectator/web/src/iso/stagemap.js` draws them. Reading them gives every
+source and where it stands, also for large surfaces that need several lights. The hash in the table is the game's own (`ge_texture_bound_hash()`), so a texture from the file has to be matched
+to it by picture or hashed the same way.
 
 ## Before turning them into ray-traced lights
 
