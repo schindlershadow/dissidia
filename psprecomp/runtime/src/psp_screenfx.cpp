@@ -500,7 +500,13 @@ int psp_rt_refl_quality() { return rt_level(g_rt_refl_on, ENV_HOT("PSPRECOMP_VK_
 bool psp_rt_refl_enabled() { return psp_rt_refl_quality() != 0; }
 void psp_rt_refl_set_quality(int q) { g_rt_refl_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_refl_set_enabled(bool on) { psp_rt_refl_set_quality(on ? 2 : 0); }
-bool psp_rt_gi_enabled() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_RT_GI"); return e && e[0] == '1'; }(); return on; }
+static std::atomic<int> g_rt_gi{-1};
+bool psp_rt_gi_enabled() {
+    int v = g_rt_gi.load();
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_RT_GI"); v = e && e[0] == '1' ? 1 : 0; g_rt_gi.store(v); }
+    return v != 0;
+}
+void psp_rt_gi_set_enabled(bool on) { g_rt_gi.store(on ? 1 : 0); }
 static std::atomic<int> g_rt_refl_fx{-1};
 bool psp_rt_refl_fx_enabled() {
     int v = g_rt_refl_fx.load();
@@ -2007,7 +2013,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1i(loc(mp.id, "u_sel"), g_light_sel + g_light_first); glUniform1i(loc(mp.id, "u_mark0"), mark_all ? 0 : g_light_first); glUniform1i(loc(mp.id, "u_mark1"), mark_all ? 64 : g_light_end);   // (the Vulkan GL layer has no glUniform2i)
     }
     if (ao || cs || sr || n_lights) glDrawArrays(GL_TRIANGLES, 0, 3);
-    if (use_gi) gi_trace();
+    if (use_gi) gi_trace(); else g_gi_have = false;   // switched off: the averages are old
     ts_mark(2);
 
     // 2: blur AO / shadow there and back
@@ -2080,7 +2086,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             on = int(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) & 1;
             if (on != was) { std::fprintf(stderr, "[GI] %s\n", on ? "on" : "off"); was = on; }
         }
-        glUniform1f(loc(p, "u_amt"), on ? env_float("PSPRECOMP_RT_GI_AMT", 0.5f) : 0.f);
+        glUniform1f(loc(p, "u_amt"), on ? env_float("PSPRECOMP_RT_GI_AMT", 1.f) : 0.f);
         glUniform1i(loc(p, "u_show"), show ? 1 : 0);
         glUniform1i(loc(p, "u_split"), split == 1 ? 1 : 0);
         glDrawArrays(GL_TRIANGLES, 0, 3);
