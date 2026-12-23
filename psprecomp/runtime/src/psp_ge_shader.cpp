@@ -5,8 +5,12 @@
 
 #include "psp_gl.h"
 #include "psp_ge_shader_src.h"
+#include "psp_env_hot.h"
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <string>
 
 // ---- Shader source ----
 
@@ -18,6 +22,40 @@ float g_psp_gles_point_size = 1.0f;   // see psp_gl.h (read on Android only)
 // k_vertex_shader_src / k_fragment_shader_src live in psp_ge_shader_src.h (shared with the Vulkan backend).
 
 
+
+// ---- Surface relief trial (PSPRECOMP_RELIEF) ----
+// Reads texture brightness as height (bump mapping from screen derivatives, Mikkelsen 2010) and lightens or darkens the painted colour by how the
+// tilted surface faces a fixed light. Added to the source only when switched on, so the normal shader text (the key of the Android shader cache) stays.
+static float relief_strength() { static const float v = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF"); return e ? std::min(std::max(float(std::atof(e)) / 100.0f, 0.0f), 1.0f) : 0.0f; }(); return v; }
+static const char* const k_relief_decl = "\nin vec3 v_fx_wpos;\nuniform vec4 u_relief;   // direction to the light (world), strength\nuniform float u_relief_from;\nuniform vec2 u_relief_dbg;   // depth in world units, 1 = show the light change alone\nuniform mat4 u_view;\n";
+static const char* const k_relief_body = R"GLSL(
+        if (u_relief.w > 0.0 && gl_FragCoord.x >= u_relief_from) {
+            float h = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
+            vec3 px = dFdx(v_fx_wpos), py = dFdy(v_fx_wpos), c = cross(px, py);
+            vec2 texels = fwidth(tc) * vec2(textureSize(u_texture, 0));
+            float s = u_relief.w * clamp(2.0 - max(texels.x, texels.y) * 0.5, 0.0, 1.0);   // gone where a pixel covers 4 texels
+            float hx = dFdx(h), hy = dFdy(h);
+            if (dot(c, c) > 0.0 && s > 0.0) {
+                vec3 n = normalize(c);
+                if (dot(mat3(u_view) * n, (u_view * vec4(v_fx_wpos, 1.0)).xyz) > 0.0) n = -n;   // towards the camera
+                vec3 r1 = cross(py, n), r2 = cross(n, px);
+                float det = dot(px, r1);
+                vec3 m = normalize(abs(det) * n - u_relief_dbg.x * s * sign(det) * (hx * r1 + hy * r2));
+                float k = clamp(1.0 + s * (dot(m, u_relief.xyz) - dot(n, u_relief.xyz)), 0.75, 1.25);
+                color.rgb = u_relief_dbg.y > 0.5 ? vec3((k - 0.75) * (u_tex_double ? 1.0 : 2.0)) : color.rgb * k;
+            }
+        }
+)GLSL";
+static std::string relief_fragment_src() {
+    std::string s = k_fragment_shader_src;
+    const std::string decl = "in vec4 v_color;\n", at = "        if (u_tex_double)";
+    const size_t d = s.find(decl), b = s.find(at);
+    if (d == std::string::npos || b == std::string::npos) return s;
+    s.insert(b, k_relief_body);
+    s.insert(d + decl.size(), k_relief_decl);
+    return s;
+}
+bool ge_shader_relief_on() { return relief_strength() > 0.0f; }
 
 // ---- Module state ----
 static GLuint g_program = 0;
@@ -46,6 +84,7 @@ static void u3i(GLint loc, int a, int b, int c) {
     int v[3] = {a, b, c};
     if (u_changed(loc, v, sizeof v)) glUniform3i(loc, a, b, c);
 }
+static void u1f(GLint loc, float v) { if (u_changed(loc, &v, sizeof v)) glUniform1f(loc, v); }
 static void u3f(GLint loc, float a, float b, float c) {
     float v[3] = {a, b, c};
     if (u_changed(loc, v, sizeof v)) glUniform3f(loc, a, b, c);
@@ -87,9 +126,11 @@ static GLuint compile_shader_n(GLenum type, const char* const* srcs, int n) {
 // ---- Public API ----
 
 void ge_shader_init() {
-    const char* const vsrc[2] = {k_vertex_version, k_vertex_shader_src};
-    GLuint vert = compile_shader_n(GL_VERTEX_SHADER, vsrc, 2);
-    const char* const fsrc[2] = {k_vertex_version, k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
+    const bool relief = ge_shader_relief_on();
+    const char* const vsrc[3] = {k_vertex_version, relief ? "#define PSP_FX 1\n" : "", k_vertex_shader_src};
+    GLuint vert = compile_shader_n(GL_VERTEX_SHADER, vsrc, 3);
+    const std::string rsrc = relief ? relief_fragment_src() : std::string();
+    const char* const fsrc[2] = {k_vertex_version, relief ? rsrc.c_str() : k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
     GLuint frag = compile_shader_n(GL_FRAGMENT_SHADER, fsrc, 2);
 
     if (!vert || !frag) {
@@ -192,12 +233,21 @@ void ge_shader_set_tex_remap(float sx, float sy, bool flip, float flip_off) {
     u4f(g_uniforms.u_tex_remap, sx, sy, flip ? 1.0f : 0.0f, flip_off);
 }
 
-static void u1f(GLint loc, float v) { if (u_changed(loc, &v, sizeof v)) glUniform1f(loc, v); }
 void ge_shader_set_alpha_override(float a) { u1f(g_uniforms.u_alpha_override, a >= 0.0f ? a + 1.0f : 0.0f); }
 
 void ge_shader_set_alpha_double(bool enable) {
     if (!g_program) return;
     u1i(g_uniforms.u_alpha_double, enable ? 1 : 0);
+}
+
+void ge_shader_set_relief(bool stage_surface) {
+    if (!g_program || !ge_shader_relief_on()) return;
+    u4f(g_uniforms.u_relief, 0.3995f, 0.799f, 0.4494f, stage_surface ? relief_strength() : 0.0f);
+    static const float depth = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_DEPTH"); return e ? float(std::atof(e)) : 0.1f; }();
+    static const float show = ENV_HOT("PSPRECOMP_RELIEF_SHOW") ? 1.0f : 0.0f;
+    if (g_uniforms.u_relief_dbg >= 0) { const float v[2] = {depth, show}; if (u_changed(g_uniforms.u_relief_dbg, v, sizeof v)) glUniform2f(g_uniforms.u_relief_dbg, depth, show); }
+    static const bool split = ENV_HOT("PSPRECOMP_RELIEF_SPLIT") != nullptr;   // the left half without it
+    if (split) { GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp); u1f(g_uniforms.u_relief_from, float(vp[0]) + float(vp[2]) * 0.5f); }
 }
 
 static void upload_point_size(GLint loc) {
@@ -285,6 +335,9 @@ void ge_shader_query_locations(GLuint prog, ShaderUniforms* u) {
     u->u_color_test_ref = L("u_color_test_ref");
     u->u_color_test_mask = L("u_color_test_mask");
     u->u_tex_remap = L("u_tex_remap");
+    u->u_relief = L("u_relief");
+    u->u_relief_from = L("u_relief_from");
+    u->u_relief_dbg = L("u_relief_dbg");
     u->u_alpha_double = L("u_alpha_double");
     u->u_alpha_override = L("u_alpha_override");
     u->u_xform = L("u_xform");

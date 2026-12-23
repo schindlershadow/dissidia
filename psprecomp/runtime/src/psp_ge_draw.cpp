@@ -1191,7 +1191,7 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
         ge_shader_use();
         ge_shader_set_uniforms(state);
         // gpu_xform: the caller sets the 3D transform uniforms afterwards.
-        if (!gpu_xform) ge_shader_set_xform_passthrough();
+        if (!gpu_xform) { ge_shader_set_xform_passthrough(); ge_shader_set_relief(false); }
     }
     {
         psp_prof::Scope ps(psp_prof::S_TEX);
@@ -2337,6 +2337,9 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         std::memcpy(g.lc, xf->lc, sizeof g.lc);
         std::memcpy(g.lt, xf->lt, (size_t)xf->nl * 20 * sizeof(float));
         ge_shader_set_xform_3d(g);
+        ge_shader_set_relief((state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT)) == 0x11Au && !fbo_tex && state.texture_enable &&
+                             state.depth_test_enable && !state.depth_write_disable &&
+                             (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32));   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
     }
     if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
 }
