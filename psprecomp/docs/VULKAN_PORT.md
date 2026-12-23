@@ -54,6 +54,19 @@ Decisions (2026-11-11): Vulkan is a **selectable backend alongside GL** (GL stay
 parity); targets **desktop (Linux/Windows/Deck) and Android**; user GLSL FX shaders keep working by **compiling GLSL to
 SPIR-V at load time**. macOS (MoltenVK) is out of scope for now.
 
+### Trial: one bounce of ray-traced light (`PSPRECOMP_RT_GI=1`, no settings row)
+
+One cosine-weighted ray per half-resolution pixel against the shadow / reflection scene (`k_fs_gi` in `psp_screenfx_glsl.h`): the on-screen colour where the hit is
+visible, else the triangle's flat colour x sun; a miss reads the sky map. Averaged over frames (90 % history, dropped on a camera cut, a new stage or a depth change over 5 %),
+blurred, then the picture is scaled by its light **relative to the picture's own average light** (0.6x to 1.6x): the stages' light is painted into their textures, so a fixed
+reference only darkened indoor stages. It is not full path tracing.
+
+- `PSPRECOMP_RT_GI_AMT` strength (0.5), `_SPLIT=1` left half without, `_SPLIT=2` on / off every second, `_SHOW=1` raw rays, `_SHOW=2` the averaged light, `_KEEP`, `_LEN`.
+- **Cost** (RX 7900 GRE, render scale 2, 1080p, still fight): 0.53 -> 1.14-1.17 ms alone on Order's Sanctuary, 0.58 -> 1.20 on Pandaemonium; about 0.3 ms on top of ray-traced
+  shadows + reflections (one of two run pairs; the other differed more between runs than the effect costs).
+- **Checks:** no validation message that the same fight has not without it, `[VKMEM]` steady, no trails behind moving fighters (faint grain where one just stood).
+- **Look:** clear in the light alone (coloured walls tint floors, crystals light what is near), small in the picture at 0.5, visible in corners at 1.0. Open stages barely change.
+
 ## Decision (30 Nov 2026): no native Vulkan renderer, keep the GL-on-Vulkan layer
 
 Asked: would a true Vulkan renderer (no GL translation), or PPSSPP's Vulkan backend, be faster? Decided: **no**, for now. Why:

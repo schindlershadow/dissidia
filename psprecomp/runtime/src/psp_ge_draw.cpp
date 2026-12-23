@@ -4056,7 +4056,7 @@ static const std::vector<uint8_t>* fighter_tri_materials(const GeState& st, uint
     return &e.b;
 }
 static bool fighter_mask_wanted(const GeState& st) {
-    return !self_shadow_on() && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && (psp_fx_contact() > 0 || psp_rt_active() || fighter_metal_wanted())
+    return !self_shadow_on() && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && (psp_fx_contact() > 0 || psp_rt_active() || psp_rt_gi_active() || fighter_metal_wanted())
            && ge_vtype_weight(st.vertex_type) != 0 && !ge_vtype_through(st.vertex_type) && st.depth_test_enable && !st.depth_write_disable
            && is_main_key(g_targets[g_current_target].key);
 }
