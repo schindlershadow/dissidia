@@ -750,6 +750,7 @@ void set_barrier(uint32_t f, bool unsteady = true) { if (f > barrier) barrier = 
 void set_load_barrier(uint32_t f, bool unsteady = true) { if (f > load_barrier) load_barrier = f; set_barrier(f, unsteady); }
 bool load_cross_ok() { static const bool o = ENV_HOT("PSPRECOMP_ROLLBACK_LOADCROSS") && ENV_HOT("PSPRECOMP_ROLLBACK_LOADCROSS")[0] == '1'; return o; }
 uint32_t noise_at[2] = {0, 0};
+uint32_t g_settled = 1u << 30;   // frames the battle clock moved in with the copies together, since the last split (large: never split)
 uint32_t logic_passes = 0, warm_frames = WARM_DEFAULT;
 bool g_resim_on = false;
 std::vector<std::pair<uint32_t, uint32_t>> g_stale_io;   // the file reads before tracking started (made assets once the tracker exists)
@@ -1529,7 +1530,7 @@ void stop() {
     tracking = false;
     if (g_jm) { dissidia_rbj_journal(false); g_jm = false; }
     rs_reset(); early.clear(); load_barrier = 0;
-    noise.clear(); noise_w.clear(); noise_at[0] = noise_at[1] = 0;
+    noise.clear(); noise_w.clear(); noise_at[0] = noise_at[1] = 0; g_settled = 1u << 30;
     free_tracker();
 }
 
@@ -3620,6 +3621,13 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         // lines too)
         static const bool test_nolearn = ENV_HOT("PSPRECOMP_ROLLBACK_TEST_NOLEARN") != nullptr;
         if (test_nolearn) for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) { noise_at[k] = frame + 1000000u; std::fprintf(stderr, "[ROLLBACK] test: NOLEARN: by-design learning at frame %u skipped\n", frame); }
+        // A repair can leave damage outside the checked values, and the checks of a frozen fight (a cut-in: the battle
+        // clock stands) agree without testing it: learned then, no later repair touches it. PSPRECOMP_ROLLBACK_LEARN_SETTLE_OLD=1: learned.
+        static const bool settle_old = ENV_HOT("PSPRECOMP_ROLLBACK_LEARN_SETTLE_OLD") != nullptr;
+        constexpr uint32_t SETTLE = 120;
+        {   static uint32_t clk_last = 0; const uint32_t bo = r32(0x089D6A10u), clk = bo ? r32(bo + 96) : 0;
+            if (P_rs_split()) g_settled = 0; else if (clk != clk_last && g_settled < SETTLE) g_settled++;
+            clk_last = clk; }
         for (int k = 0; k < 2; k++) if (noise_at[k] && frame == noise_at[k] && !P_rs_host()) {
             if (!early && frame < barrier + 90 && frame < 3000) { noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue; }
             // A learning pass waits while the newest check differed or a resync is due or running.
@@ -3628,6 +3636,10 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!split_old && P_rs_split()) {
                 static uint32_t nlog = 0; if (nlog++ < 8) std::fprintf(stderr, "[ROLLBACK] by-design learning at frame %u postponed: the copies are split (a check differed or a resync is running)\n", frame);
                 noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue;
+            }
+            if (g_settled < SETTLE && !split_old) {
+                static uint32_t nlog = 0; if (settle_old || nlog++ < 8) std::fprintf(stderr, "[ROLLBACK] %sby-design learning at frame %u %s: only %u of %u running frames since the copies were split\n", settle_old ? "RSINV " : "", frame, settle_old ? "not postponed" : "postponed", g_settled, SETTLE);
+                if (!settle_old) { noise_at[k] = frame + 30; if (k == 0 && noise_at[1] < noise_at[0] + 120) noise_at[1] = noise_at[0] + 120; continue; }
             }
             P_rs_request((frame - 12) | NOISE_FLAG);
         }
