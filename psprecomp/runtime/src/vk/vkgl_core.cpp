@@ -1509,6 +1509,9 @@ void mirror_run() {
     g_mirror_epoch++;
 }
 
+static uint32_t g_instances = 1;
+void set_instances(int n) { g_instances = uint32_t(n); }
+bool can_instance() { return G && G->ctx.has_clip_distance(); }
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
 // The many short strips of one GE draw as one indexed draw (0xFFFF starts the next strip): a tile-based chip goes through every draw of the
@@ -1538,7 +1541,7 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
     if (!cnt) return true;
     f.idx_off += cnt;
     if (!g().idx_bound) { vkCmdBindIndexBuffer(cb, f.idx.buf, 0, VK_INDEX_TYPE_UINT16); g().idx_bound = true; }
-    vkCmdDrawIndexed(cb, cnt, 1, at, lo, 0);
+    vkCmdDrawIndexed(cb, cnt, g_instances, at, lo, 0);
     g().joined_draws++; g().joined_strips += uint64_t(n);
     return true;
 }
@@ -1778,17 +1781,17 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     }
     psp_spike::count_draws((unsigned)ndraws);
     if (ndraws == 1) {
-        if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
+        if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], g_instances, (uint32_t)firsts[0], 0);
     } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
         VkMultiDrawInfoEXT mi[256];
         for (GLsizei base = 0; base < ndraws; base += 256) {
             const uint32_t n = (uint32_t)std::min<GLsizei>(256, ndraws - base);
             for (uint32_t i = 0; i < n; i++) mi[i] = {(uint32_t)firsts[base + i], (uint32_t)counts[base + i]};
-            g().cmd_draw_multi(cb, n, mi, 1, 0, sizeof(VkMultiDrawInfoEXT));
+            g().cmd_draw_multi(cb, n, mi, g_instances, 0, sizeof(VkMultiDrawInfoEXT));
         }
     } else {
-        for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
+        for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], g_instances, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
     if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer

@@ -1722,6 +1722,22 @@ template <class F> static void vr_issue(F&& issue) {
         map[2] = float(v[3]) / H; map[3] = float(2 * v[1] + v[3]) / H - 1.f;
         v[0] = v[1] = 0; v[2] = W; v[3] = H;
     }
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (ge_shader_eyes_instanced() && !g_batch.vr_fbtex && v[0] == 0 && v[1] == 0 && v[2] == W && v[3] == H) {   // both eyes in one draw (half the calls: a headset's chip is limited by those)
+        float m[2][16];
+        for (int eye = 0; eye < 2; eye++) {
+            psp_vr::eye_matrix(g_batch.vr_kind, eye, g_batch.vr_proj, map, m[eye]);
+            for (int c = 0; c < 4; c++) m[eye][c * 4] = 0.5f * (m[eye][c * 4] + (eye ? 1.f : -1.f) * m[eye][c * 4 + 3]);   // its half of the target
+        }
+        ge_shader_set_eyes(m[0], m[1], g_batch.vr_kind == psp_vr::Kind::Scene);
+        glViewport(0, 0, 2 * W, H);
+        vkgl::set_instances(2);
+        issue();
+        vkgl::set_instances(1);
+        glc::vp[0] = glc::vp[1] = glc::vp[2] = glc::vp[3] = -1;   // changed behind the cache
+        return;
+    }
+#endif
     for (int eye = 0; eye < 2; eye++) {
         float m[16];
         psp_vr::eye_matrix(g_batch.vr_kind, eye, g_batch.vr_proj, map, m);

@@ -50,6 +50,7 @@ public:
     const VkPhysicalDeviceProperties& props() const { return props_; }
     bool has_ray_query() const { return ray_query_; }
     bool has_multi_draw() const { return multi_draw_; }
+    bool has_clip_distance() const { return clip_distance_; }
     bool has_astc_ldr() const { return astc_ldr_; }   // textureCompressionASTC_LDR, enabled on the device
     const std::string& device_name() const { return name_; }
 
@@ -89,6 +90,7 @@ private:
     std::string name_;
     bool ray_query_ = false;
     bool multi_draw_ = false;           // VK_EXT_multi_draw enabled (one command for a batch of strip segments)
+    bool clip_distance_ = false;
     Swapchain sc_;
     bool hdr_wanted_ = false, hdr_auto_ = false, hdr_supported_ = false, colorspace_ext_ = false;
     int hdr_peak_ = 0;                  // Android only: the others follow hdr_display_now

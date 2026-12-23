@@ -23,6 +23,8 @@ void set_swap_interval(bool vsync);
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).
 void drawable_size(SDL_Window* window, int* w, int* h);
+bool can_instance();              // two eyes in one draw: the device has clip distances
+void set_instances(int n);        // copies of every following draw (gl_InstanceID); set it back to 1
 bool active();
 /// What the Vulkan device is, for the debug overlay (the GL strings of this layer are placeholders).
 struct DeviceInfo {

@@ -44,6 +44,8 @@ struct GeXform3D {
 /// Stereo prototype (psp_vr.h) only: the matrix applied to every clip-space position, and which part (u scale, u offset) of
 /// the texture this eye reads (render targets hold both eyes side by side).
 void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex_offset);
+void ge_shader_set_eyes(const float left[16], const float right[16], bool scene);   // both at once, when ge_shader_eyes_instanced()
+bool ge_shader_eyes_instanced();
 
 /// Vertex stage passes a_position through (CPU-transformed vertices).
 void ge_shader_set_xform_passthrough();
