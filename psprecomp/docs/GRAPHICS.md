@@ -407,19 +407,54 @@ and writes the result back into the default framebuffer. It runs only when a gra
 | Brightness | `PSPRECOMP_BRIGHTNESS` | 50..150 %, gamma on the midtones, 100 = unchanged |
 | Contrast | `PSPRECOMP_CONTRAST` | 50..150 %, 100 = unchanged |
 | Saturation | `PSPRECOMP_SATURATION` | 0..200 %, 100 = unchanged |
-| HDR Output | `PSPRECOMP_HDR` | 0 / 1. Vulkan renderer only, and only when the surface offers an HDR format |
+| HDR Output | `PSPRECOMP_HDR` | 0 / 1; unset (nothing saved) = automatic, on when an HDR display is detected (below). Vulkan renderer only, and only when the surface offers an HDR format |
 | HDR Highlights | `PSPRECOMP_HDR_BOOST` | 0 off, 1 low (default), 2 medium, 3 high |
-| HDR Peak Brightness | `PSPRECOMP_HDR_PEAK` | 400..4000 nits, default 1000 |
-| HDR Paper White | `PSPRECOMP_HDR_PAPER` | 80..400 nits, default 203 (BT.2408 reference white) |
-| HDR Scene | `PSPRECOMP_HDR_SCENE` | 0 / 1 (default off, saved `hdr_scene`). Needs HDR Output live (Vulkan); greyed out otherwise |
+| HDR Peak Brightness | `PSPRECOMP_HDR_PEAK` | 400..4000 nits; 0 / unset = Auto: the display's own peak, 1000 if it reports none (below) |
+| HDR Paper White | `PSPRECOMP_HDR_PAPER` | 80..1000 nits, default 203 (BT.2408 reference white) |
 | (debug) | `PSPRECOMP_HDR_FORMAT=hdr10` | prefer HDR10 over scRGB when the surface offers both |
+| (test) | `PSPRECOMP_VK_TEST_HDR` | 1 scRGB, 2 HDR10, 3 panel headroom: run the HDR path on an SDR swapchain. The `REC` / `rec` captures then also write the float picture (`.f32`) |
+| (test) | `PSPRECOMP_HDR_STATS=1` | `[HDRSTATS]` every 15 presents: brightest value and pixels above 1.0 in the highlight layer (the read back stalls frames) |
 
-HDR: the game is SDR, so this is an inverse tone map, not native HDR. The picture is linearised and SDR white is placed at paper
-white. Only SMALL bright features rise above it: a pixel is lifted by how far it stands out from the average of 8 neighbours (rings
-of 6 and 11 window pixels) and by how bright it is, scaled by HDR Highlights (`PSPRECOMP_HDR_BOOST` 0 off, 1 low (default), 2 medium,
-3 high) and the peak. Large bright areas (menus, white skies, white stages) are never lifted: an earlier version that lifted
-everything above 0.45 linear blew them out on the Deck's OLED. A pixel the overlays changed (HUD text, menus, dialogs) differs from the
-scene snapshot and is left at paper white. The Vulkan swapchain asks for
+HDR: the picture itself is the SDR one, pixel for pixel, at paper white. Only the light of glowing effects rises above it. This matters
+because the PSP clips every blend at white and its effects are built on that: Meltdown and Holy stack additive sprites far past 1.0 and
+then blend soft smoke over the clipped white. Rendering the scene in fp16 without the clip changes those pictures (the smoke uncovers
+colours that the white hid, white cores turn orange or blue, soft text edges show halos). Guessing highlights from the finished picture
+does not work either: white text and logos look just like sparks.
+
+**Highlight layer** (`GlowLayer` in `psp_ge_draw.cpp`, only while an HDR swapchain is live and HDR Highlights is not off). An fp16 layer per
+main target, sharing its depth, holds how much light the effects piled up. Additive 3D draws (destination factor ONE, or a constant of
+at least 0.5) add to it; every later draw multiplies it by its own destination factor, so smoke dims it and an opaque draw hides it.
+Through-mode (2D) draws never add light, so text, menus and logos cannot rise above paper white. Draws before the first additive one of a
+picture are skipped. The layer restarts at the target's colour clear. The draws are not issued twice on the spot: `vkgl::mirror_to` notes them and `vkgl::mirror_flush`
+draws them all in one render pass, before the depth buffer they are tested against is cleared, at `glFinish`, or when the picture is shown. Draws that write
+depth are not noted: the light is tested against the finished depth buffer, so what they cover is gone already (the exceptions are light drawn without a depth
+test and light already replayed). "Opaque" cannot be told from the blend state, because the game draws its opaque models with alpha blending on.
+Cost on the Retroid Pocket 6 in a battle with effects, HDR off = 109 fps: 72 when every later draw was noted, 89 without the depth writers, 100 with
+the layer in R11G11B10F instead of RGBA16F (Android only; PC keeps the finer format).
+
+**Final pass.** `gain = 1 + (peak / paper - 1) x strength x smoothstep(0.85, 1, brightest channel) x (1 - exp(-2.5 x max(light - 0.4, 0)))`, strength 0 /
+0.35 / 0.65 / 1 for HDR Highlights off / low / medium / high. Only pixels that are about white in SDR rise; one gain for all three channels keeps the hue. Light below 0.4 is
+ignored (stages draw faint additive passes over floors and skies). A pixel the overlays changed (HUD, menus, dialogs) differs from the scene snapshot and stays at paper white.
+Screenshots clamp at SDR white, so an HDR fault never shows in one: use the `.f32` captures.
+
+**Panel headroom (encoding 3, Android).** Android raises the screen's brightness for HDR windows only on some phones. On a panel that reports an HDR
+peak below 600 nits (Retroid Pocket 6: 420) an scRGB window is only dimmer and duller. There the swapchain stays SDR (10 bits when offered), the game window asks for full brightness
+(`org.psprecomp.game.Backlight`, `WindowManager.LayoutParams.screenBrightness`), and the final pass draws ordinary white at the brightness the user has set (read once a second,
+so the system slider keeps working), which leaves the rest for highlights: about 4.5x at 22%. At full user brightness there is no headroom and the picture equals SDR. The scaling is a pure 2.2 power, so
+tones keep their look, and HDR Colour is off (the panel's own colour mode applies). The user's setting is never written; Android drops the window's value when the
+game is not in front.
+
+**Automatic default** (`hdr_display`, `src/vk/psp_hdr_display.cpp`, asked once per run). An offered HDR format is not enough: Mesa lists them on SDR displays too. Wayland:
+an output's image description (`wp_color_management_v1`) has the PQ or HLG curve, or a peak of at least 4x its reference white. gamescope: the offered format is enough, its Vulkan layer lists them only while its
+output is in HDR. Windows: a DXGI output is in the `G2084_P2020` colour space. Any HDR monitor of the desktop counts, not only the one the game opens on.
+Android: the display reports an HDR peak (panel headroom included). `[VK] display: ...` in the log says what was found. A saved On or Off always wins.
+
+**Peak brightness (Auto)** comes from the same place: DXGI's `MaxLuminance`, Android's HDR peak, Wayland's `target_luminance`. GNOME sends 10000 there (the end of the PQ curve, no
+information) and gamescope sends nothing, so on Linux the monitor's EDID (`/sys/class/drm/*/edid`, HDR static metadata) is the fallback, for gamescope its corrected copy
+(`GAMESCOPE_PATCHED_EDID_FILE`: the Deck OLED's own EDID says 604 nits, the copy 1015). Too high a value makes the display clip the highlights flat; with several HDR displays the lowest counts.
+In panel headroom mode the setting does not apply: highlights end at the panel's maximum, `1 / panel` times ordinary white, at most 5x.
+
+The Vulkan swapchain asks for
 `R16G16B16A16_SFLOAT` + `EXTENDED_SRGB_LINEAR` (scRGB, 1.0 = 80 nits) first and `A2B10G10R10` + `HDR10_ST2084` (PQ, encoded in the
 shader) second; the default framebuffer becomes fp16 while HDR is live. Toggling the row rebuilds the swapchain at the next present.
 HDR needs the system's HDR mode on and a compositor that exposes it (Windows, Wayland compositors with HDR, gamescope, Android
@@ -427,18 +462,6 @@ panels); X11 offers none, and the row then reads Unavailable with the reason. SD
 desktop with X authorization (any session started from the desktop) the game opened through XWayland and never saw an HDR format.
 With the Vulkan renderer `psp_runtime_init_sdl` therefore sets `SDL_HINT_VIDEODRIVER=wayland,x11` when `WAYLAND_DISPLAY` is set,
 unless the user set `SDL_VIDEODRIVER` or the game runs under gamescope (which shows only X11 windows).
-
-**HDR Scene (native HDR, opt-in).** With it on (and an HDR swapchain live, so the Vulkan renderer only) the scene targets
-(`make_target`, the render-scale resize, the feedback / fx scratch copies, the screen-fx colour and effect buffers, the SMAA
-intermediates and the final pass's scene / window copies) are `RGBA16F` instead of `RGBA8`. The game and the GE emulation assume
-8-bit clamping, so the uber shader now ends with `frag_color = clamp(color, 0, 1)`: an un-blended draw writes exactly what it did
-before, and only the blend unit (additive glows, spell flashes, beams) can take a pixel past 1.0. The final pass keeps those values
-(extended-sRGB EOTF, no clamp in the grade) on top of the local-contrast highlight lift and stops at the peak. Turning it off, or HDR
-Output off, reallocates the targets back to `RGBA8` (`ge_draw_sync_scene_format`, run from the settings tick once the game has
-parked) and SDR output is unchanged by the shader clamp (RGBA8 targets clamp the same way). Screenshots / `S` captures convert
-fp16 to 8 bit (clamped) in the Vulkan layer's `read_pixels`. Known limits: destination alpha (GE stencil) also accumulates past 1 in an
-additive blend; subtractive blends can store negatives (the final pass clamps them to 0). `[DRAW] HDR Scene on: N target(s) now RGBA16F`
-in the log confirms the switch.
 
 ### Anisotropic filtering
 

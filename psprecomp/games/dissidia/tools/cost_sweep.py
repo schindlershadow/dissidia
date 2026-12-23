@@ -20,7 +20,7 @@ M.append(('brightness', '120', {'PSPRECOMP_BRIGHTNESS': '120'}))
 M.append(('contrast', '120', {'PSPRECOMP_CONTRAST': '120'}))
 M.append(('saturation', '120', {'PSPRECOMP_SATURATION': '120'}))
 M.append(('hdr', 'on', {'PSPRECOMP_HDR': '1'}))
-M.append(('hdr_scene', 'on', {'PSPRECOMP_HDR_SCENE': '1'}))
+M.append(('hdr_boost', 'medium', {'PSPRECOMP_HDR': '1', 'PSPRECOMP_HDR_BOOST': '2'}))
 for v in (1, 2, 3):
     M.append(('ssao', str(v), {'PSPRECOMP_SSAO': str(v)}))
     M.append(('contact', str(v), {'PSPRECOMP_CONTACT_SHADOWS': str(v)}))

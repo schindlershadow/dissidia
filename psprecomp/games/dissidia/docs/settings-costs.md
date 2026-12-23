@@ -28,7 +28,7 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 | Upscale | sharp / bicubic / FSR | 0.670 / 0.700 / 0.760 | 0 / +0.035 / +0.095 |
 | FSR + sharpness (RCAS) | 1 / 2 / 3 / 4 | 0.800 / 0.795 / 0.800 / 0.790 | +0.035 over FSR alone, all levels the same |
 | Brightness / contrast / saturation 120 | | 0.720 / 0.700 / 0.690 | +0.055 / +0.035 / +0.025 (one shared pass) |
-| HDR / HDR scene | on | 0.660 / 0.660 | 0 |
+| HDR (highlights off) | on | 0.660 | 0 |
 | SSAO | 1 / 2 / 3 | 0.770 / 0.780 / 0.780 | +0.105 / +0.115 / +0.115 |
 | Contact shadows | 1 / 2 / 3 | 0.800 / 0.810 / 0.820 | +0.135 / +0.145 / +0.155 |
 | SSR | 1 / 2 / 3 | 1.410 / 1.440 / 1.370 | +0.745 / +0.775 / +0.705 |
@@ -47,8 +47,8 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 | SSAO | 2 | 6.45 | +0.10 |
 | Contact shadows | 2 | 6.40 | +0.05 |
 | SSR | 2 | 8.14 | +1.79 |
-| HDR scene | on | 6.37 | +0.02 |
 | Anisotropic filtering | 4 | 6.33 | 0 |
+| HDR, highlights on (any level) | on | | about +1.6 GPU ms in a fight with effects (109 to 100 fps); Steam Deck +1.1 |
 
 ## How the rows use it
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).

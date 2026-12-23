@@ -52,6 +52,8 @@ struct Buffer {
     // old bytes (GL semantics).
     uint64_t read_serial = 0;
     size_t read_lo = 0, read_hi = 0;
+    uint64_t mirror_epoch = 0;   // == g_mirror_epoch: noted draws (mirror_to) still have to read [note_lo, note_hi). A range of its own:
+    size_t note_lo = 0, note_hi = 0;   // merged with the one above it would grow over the whole ring in a frame and force copies
 };
 
 struct Fbo {
@@ -163,6 +165,8 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
 bool rt_available();
 void core_set_hdr(bool on);
 bool core_hdr_supported();
+bool core_hdr_wanted();
+int core_hdr_peak();
 bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
 bool core_take_perf(PerfSample* out);
@@ -198,6 +202,11 @@ bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
 void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
 void clear(GLbitfield mask);
+void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear);   // see vkgl.h
+void mirror_end();
+uint64_t mirror_epoch();
+void mirror_run();
+void mirror_forget(GLuint fbo);
 void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, GLbitfield mask, GLenum filter);
 bool read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void* out);
 void finish();

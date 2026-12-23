@@ -434,6 +434,8 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
     g_active = true;
     g_psp_rt.unavailable_reason = rt_unavailable_reason;
     g_psp_hdr.available = [] { return core_hdr_supported(); };
+    g_psp_hdr.peak = core_hdr_peak;
+    g_psp_hdr.wanted = core_hdr_wanted;
     g_psp_hdr.encoding = [] { return core_hdr_encoding(); };
     g_psp_hdr.set_wanted = [](bool on) { core_set_hdr(on); };
     g_psp_hdr.reason = core_hdr_reason;
@@ -447,6 +449,11 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
 }
 void shutdown() { if (g_active) { core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
+void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear) { if (g_active) mirror_begin(fbo, src, dst, clear); }
+unsigned long long mirror_runs() { return mirror_epoch(); }
+void mirror_off() { if (g_active) mirror_end(); }
+void mirror_flush() { if (g_active) mirror_run(); }
+void mirror_drop(unsigned fbo) { if (g_active) mirror_forget(fbo); }
 void set_swap_interval(bool vsync) { core_set_vsync(vsync); }
 void drawable_size(SDL_Window* window, int* w, int* h) { core_drawable_query(window, w, h); }
 

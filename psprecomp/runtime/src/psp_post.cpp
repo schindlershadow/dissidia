@@ -2,6 +2,7 @@
 #include "psp_perf.h"
 #include "psp_env_hot.h"
 #include "psp_post.h"
+#include "psp_android.h"
 #include "psp_smaa_data.h"
 
 #include <string>
@@ -298,7 +299,7 @@ void main() {
 
 GLuint g_fsr_prog[2] = {0, 0}, g_fsr_fbo = 0, g_fsr_tex = 0;
 int g_fsr_w = 0, g_fsr_h = 0;
-bool g_fsr_hdr = false, g_fsr_failed = false;
+bool g_fsr_failed = false;
 std::atomic<int> g_fsr_sharp{-2};   // hundredths of a stop of RCAS attenuation (0 = sharpest); -1 = RCAS off; -2 = not read yet
 
 // ---- SMAA 1x (Jimenez, Echevarria, Sousa, Gutierrez, Masia; reference shaders embedded by tools/gen_smaa.py) ----------------
@@ -310,7 +311,6 @@ GLuint g_sm_prog[3] = {0, 0, 0};
 GLuint g_sm_edges = 0, g_sm_blend = 0, g_sm_out = 0, g_sm_area = 0, g_sm_search = 0;
 GLuint g_sm_fbo[3] = {0, 0, 0};
 int g_sm_w = 0, g_sm_h = 0;
-bool g_sm_hdr = false;
 bool g_sm_failed = false;
 
 const char* const k_sm_main[3] = {
@@ -401,13 +401,11 @@ bool ensure_smaa(int w, int h) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         std::fprintf(stderr, "[POST] SMAA ready\n");
     }
-    const bool want_hdr = psp_hdr_scene_live();
-    if (g_sm_w != w || g_sm_h != h || g_sm_hdr != want_hdr) {
-        g_sm_hdr = want_hdr;   // fp16 intermediates keep the scene's values above 1.0 through the AA pass
+    if (g_sm_w != w || g_sm_h != h) {
         GLuint* texs[3] = {&g_sm_edges, &g_sm_blend, &g_sm_out};
         for (int i = 0; i < 3; ++i) {
             if (*texs[i]) glDeleteTextures(1, texs[i]);
-            make_sm_tex(*texs[i], g_sm_hdr ? GL_RGBA16F : GL_RGBA8, GL_RGBA, w, h, nullptr);
+            make_sm_tex(*texs[i], GL_RGBA8, GL_RGBA, w, h, nullptr);
             if (!g_sm_fbo[i]) glGenFramebuffers(1, &g_sm_fbo[i]);
             glBindFramebuffer(GL_FRAMEBUFFER, g_sm_fbo[i]);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *texs[i], 0);
@@ -451,7 +449,7 @@ GLuint smaa_run(GLuint tex, int w, int h) {
 
 // ---- Final pass: colour grade + HDR ------------------------------------------------------------------------------------
 
-std::atomic<int> g_sat{-1}, g_bright{-1}, g_contrast{-1}, g_hdr{-1}, g_peak{-1}, g_paper{-1}, g_hboost{-1}, g_hgamut{-1}, g_hscene{-1};
+std::atomic<int> g_sat{-1}, g_bright{-1}, g_contrast{-1}, g_hdr{-1}, g_peak{-1}, g_paper{-1}, g_hboost{-1}, g_hgamut{-1};
 
 int env_clamped(const char* name, int dflt, int lo, int hi) {
     int v = env_int(name, dflt);
@@ -466,14 +464,15 @@ uniform sampler2D u_comp;    // the finished window picture
 uniform float u_sat;         // 1 = unchanged
 uniform float u_bright;      // gamma exponent applied as pow(c, 1 / u_bright)
 uniform float u_contrast;    // 1 = unchanged
-uniform int u_enc;           // 0 SDR out, 1 scRGB linear, 2 HDR10 PQ
+uniform int u_enc;           // 0 SDR out, 1 scRGB linear, 2 HDR10 PQ, 3 panel headroom (see psp_vk_context.cpp)
+uniform float u_panel;       // enc 3: ordinary white as a share of the panel's full brightness
 uniform float u_peak;        // nits
 uniform float u_paper;       // nits
 uniform float u_scrgb_nits;  // nits that scRGB 1.0 stands for: 80 per the spec (desktop, gamescope); Android makes 1.0 the system's SDR white
 uniform float u_boost;       // 0..1 how much of the headroom small highlights may use
 uniform float u_gamut;       // 0..1 how far the picture is stretched from sRGB towards the Display-P3 primaries
-uniform vec2 u_texel;        // one window pixel in uv
-uniform int u_hscene;        // 1 = the scene copies are fp16 and may hold real values above 1.0 (HDR Scene): keep them
+uniform sampler2D u_glow;    // the effects' additive light, unclipped (the highlight layer of psp_ge_draw.cpp)
+uniform vec4 u_grect;        // the picture's rectangle in the window, uv: x0, y0, width, height; width 0 = no highlight layer
 
 vec3 srgb_to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
 
@@ -490,34 +489,28 @@ void main() {
     // Pixels the overlays changed (HUD, menus, dialogs) stay at SDR level; only the 3D picture is expanded.
     const bool scene_px = max(abs(c.r - sc.r), max(abs(c.g - sc.g), abs(c.b - sc.b))) < (2.5 / 255.0);
     // Grade, in display (gamma) space.
-    // With HDR Scene on, values above 1.0 are real light (additive effects) and are kept (extended sRGB); the grade
-    // never lifts a value that was at or below 1.0 above it, so the LDR look is unchanged.
-    const float hi = u_hscene != 0 ? 64.0 : 1.0;
-    c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, hi);
-    c = pow(max(c, vec3(0.0)), vec3(1.0 / u_bright));
+    c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, 1.0);
+    c = pow(c, vec3(1.0 / u_bright));
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = clamp(mix(vec3(l), c, u_sat), 0.0, hi);
+    c = clamp(mix(vec3(l), c, u_sat), 0.0, 1.0);
     if (u_enc == 0) { o_color = vec4(c, 1.0); return; }
-    // HDR. The game is SDR: linearise, then lift only the bright end (glows, spell flashes, the sky, specular) so that
-    // SDR white sits at paper white and the brightest pixels reach the display's peak.
+    // HDR. The picture is the SDR one at paper white. Only the pixels that the effects have driven to white rise above it, by
+    // the light they piled up there (from 0.4: the stage's own faint light passes do not count; levels off at about 1.5, so what
+    // the white hides stays hidden). One gain for all three channels keeps the hue the game's artists saw.
     vec3 lin = srgb_to_lin(c);
-    float m = max(lin.r, max(lin.g, lin.b));
     float gain = 1.0;
-    if (scene_px && u_boost > 0.0) {
-        // Only SMALL bright features (glows, sparks, spell flashes, specular) may rise above paper white. Large bright areas
-        // (menus, sky, white stages) are already at their intended level in SDR, so a pixel is lifted only as far as it
-        // stands out from the local average around it.
-        float lm = 0.0;
-        for (int i = 0; i < 8; ++i) {
-            float a = 0.785398 * float(i);
-            vec3 n = texture(u_comp, v_uv + vec2(cos(a), sin(a)) * u_texel * (i % 2 == 0 ? 6.0 : 11.0)).rgb;
-            lm += dot(srgb_to_lin(n), vec3(0.2126, 0.7152, 0.0722));
-        }
-        lm *= 0.125;
-        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-        float stand = smoothstep(0.10, 0.55, lum - lm);       // how much it stands out from its surroundings
-        float bright = smoothstep(0.50, 0.95, m);             // and that it is actually bright
-        gain = 1.0 + max(u_peak / u_paper - 1.0, 0.0) * u_boost * stand * bright;
+    vec2 g_uv = (v_uv - u_grect.xy) / max(u_grect.zw, vec2(1e-6));
+    if (scene_px && u_boost > 0.0 && u_grect.z > 0.0 && all(greaterThanEqual(g_uv, vec2(0.0))) && all(lessThanEqual(g_uv, vec2(1.0)))) {
+        vec3 g = texture(u_glow, g_uv).rgb;
+        float light = max(g.r, max(g.g, g.b));
+        float white = smoothstep(0.85, 1.0, max(sc.r, max(sc.g, sc.b)));
+        gain = 1.0 + max(u_peak / u_paper - 1.0, 0.0) * u_boost * white * (1.0 - exp(-2.5 * max(light - 0.4, 0.0)));
+    }
+    if (u_enc == 3) {   // the panel is at full brightness: scale the picture down to the user's level. A pure power keeps its tones.
+        c *= pow(min(u_panel * gain, 1.0), 1.0 / 2.2);
+        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in dark gradients
+        o_color = vec4(clamp(c + n / 1023.0, 0.0, 1.0), 1.0);
+        return;
     }
     // Colour: a wide-gamut panel shows plain sRGB colour dull next to its own SDR mode (the compositor stretches SDR colour to the
     // panel gamut, but not HDR content). u_gamut stretches the picture the same way, treating the PSP's RGB as Display-P3 by that amount.
@@ -528,7 +521,6 @@ void main() {
     if (u_enc == 1) lin = mix(lin, p3_to_709 * lin, u_gamut);
     else lin = mix(srgb_to_2020 * lin, p3_to_2020 * lin, u_gamut);
     vec3 nits = lin * u_paper * gain;
-    if (u_hscene != 0) nits *= min(1.0, u_peak / max(max(nits.r, max(nits.g, nits.b)), 1.0));   // real HDR data stops at the display peak
     if (u_enc == 1) o_color = vec4(nits / u_scrgb_nits, 1.0);   // scRGB: 1.0 = 80 nits (Android: 1.0 = SDR white, so paper white is the system's)
     else o_color = vec4(pq_encode(nits), 1.0);
 }
@@ -536,8 +528,9 @@ void main() {
 
 GLuint g_fprog = 0, g_scene_tex = 0, g_comp_tex = 0, g_scene_fbo = 0, g_comp_fbo = 0;
 int g_ftw = 0, g_fth = 0;
+GLuint g_glow_tex = 0; int g_glow_rect[4] = {0, 0, 0, 0};   // psp_post_set_glow
 bool g_ffailed = false, g_scene_valid = false;
-GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_texel = -1, fu_gamut = -1, fu_scrgb = -1, fu_hscene = -1;
+GLint fu_scene = -1, fu_comp = -1, fu_sat = -1, fu_bright = -1, fu_contrast = -1, fu_enc = -1, fu_peak = -1, fu_paper = -1, fu_boost = -1, fu_panel = -1, fu_glow = -1, fu_grect = -1, fu_gamut = -1, fu_scrgb = -1;
 
 bool ensure_final_program() {
     if (g_fprog) return true;
@@ -555,18 +548,15 @@ bool ensure_final_program() {
     fu_sat = glGetUniformLocation(p, "u_sat"); fu_bright = glGetUniformLocation(p, "u_bright");
     fu_contrast = glGetUniformLocation(p, "u_contrast"); fu_enc = glGetUniformLocation(p, "u_enc");
     fu_peak = glGetUniformLocation(p, "u_peak"); fu_paper = glGetUniformLocation(p, "u_paper");
-    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_texel = glGetUniformLocation(p, "u_texel"); fu_hscene = glGetUniformLocation(p, "u_hscene");
+    fu_boost = glGetUniformLocation(p, "u_boost"); fu_scrgb = glGetUniformLocation(p, "u_scrgb_nits"); fu_gamut = glGetUniformLocation(p, "u_gamut"); fu_panel = glGetUniformLocation(p, "u_panel"); fu_glow = glGetUniformLocation(p, "u_glow"); fu_grect = glGetUniformLocation(p, "u_grect");
     std::fprintf(stderr, "[POST] final pass ready\n");
     return true;
 }
 
-bool g_copy_hdr = false;   // the scene / window copies are fp16 (HDR Scene on): values above 1.0 survive to the final pass
-
 void make_copy_target(GLuint& tex, GLuint& fbo, int w, int h) {
     if (!tex) glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    if (g_copy_hdr) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
-    else glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -577,9 +567,7 @@ void make_copy_target(GLuint& tex, GLuint& fbo, int w, int h) {
 }
 
 bool ensure_copy_targets(int w, int h) {
-    const bool hdr = psp_hdr_scene_live();
-    if (g_scene_tex && g_ftw == w && g_fth == h && g_copy_hdr == hdr) return true;
-    g_copy_hdr = hdr;
+    if (g_scene_tex && g_ftw == w && g_fth == h) return true;
     make_copy_target(g_scene_tex, g_scene_fbo, w, h);
     make_copy_target(g_comp_tex, g_comp_fbo, w, h);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -613,25 +601,26 @@ void psp_post_set_contrast(int pct) { g_contrast.store(pct < 50 ? 50 : pct > 150
 
 bool psp_hdr_wanted() {
     int v = g_hdr.load();
-    if (v < 0) { v = env_int("PSPRECOMP_HDR", 0) ? 1 : 0; g_hdr.store(v); }
+    if (v < 0) {
+        const char* e = std::getenv("PSPRECOMP_HDR");
+        if (!e || !e[0]) return g_psp_hdr.wanted && g_psp_hdr.wanted();   // no choice made: automatic
+        v = e[0] != '0'; g_hdr.store(v);
+    }
     return v != 0;
 }
 void psp_hdr_set_wanted(bool on) { g_hdr.store(on ? 1 : 0); if (g_psp_hdr.set_wanted) g_psp_hdr.set_wanted(on); }
 bool psp_hdr_available() { return g_psp_hdr.available && g_psp_hdr.available(); }
 int psp_hdr_encoding() { return g_psp_hdr.encoding ? g_psp_hdr.encoding() : 0; }
-bool psp_hdr_scene_wanted() {
-    int v = g_hscene.load();
-    if (v < 0) { v = env_int("PSPRECOMP_HDR_SCENE", 0) ? 1 : 0; g_hscene.store(v); }
-    return v != 0;
-}
-void psp_hdr_scene_set_wanted(bool on) { g_hscene.store(on ? 1 : 0); }
-bool psp_hdr_scene_live() { return psp_hdr_scene_wanted() && psp_hdr_encoding() != 0; }
+bool psp_hdr_highlights_live() { return psp_hdr_encoding() != 0 && psp_hdr_boost() > 0; }
 int psp_hdr_peak() {
     int v = g_peak.load();
-    if (v < 0) { v = env_clamped("PSPRECOMP_HDR_PEAK", 1000, 400, 4000); g_peak.store(v); }
-    return v;
+    if (v < 0) { v = env_int("PSPRECOMP_HDR_PEAK", 0); if (v > 0) v = std::clamp(v, 400, 4000); else v = 0; g_peak.store(v); }
+    if (v) return v;
+    const int d = g_psp_hdr.peak ? g_psp_hdr.peak() : 0;
+    return d > 0 ? std::clamp(d, 250, 4000) : 1000;
 }
-void psp_hdr_set_peak(int nits) { g_peak.store(nits < 400 ? 400 : nits > 4000 ? 4000 : nits); }
+bool psp_hdr_peak_auto() { psp_hdr_peak(); return g_peak.load() == 0; }
+void psp_hdr_set_peak(int nits) { g_peak.store(nits <= 0 ? 0 : std::clamp(nits, 400, 4000)); }
 int psp_hdr_paper() {
     int v = g_paper.load();
     if (v < 0) { v = env_clamped("PSPRECOMP_HDR_PAPER", 203, 80, 1000); g_paper.store(v); }
@@ -657,6 +646,11 @@ int psp_hdr_gamut() {
 }
 void psp_hdr_set_gamut(int level) { g_hgamut.store(level < 0 ? 0 : level > 4 ? 4 : level); }
 void psp_hdr_set_paper(int nits) { g_paper.store(nits < 80 ? 80 : nits > 1000 ? 1000 : nits); }
+
+void psp_post_set_glow(GLuint tex, int x0, int y0, int x1, int y1) {
+    g_glow_tex = tex;
+    g_glow_rect[0] = x0; g_glow_rect[1] = y0; g_glow_rect[2] = x1; g_glow_rect[3] = y1;
+}
 
 bool psp_post_final_active() {
     return psp_post_saturation() != 100 || psp_post_brightness() != 100 || psp_post_contrast() != 100 || psp_hdr_encoding() != 0;
@@ -691,7 +685,6 @@ bool psp_post_final(int dw, int dh) {
     glUniform1f(fu_bright, psp_post_brightness() / 100.f);
     glUniform1f(fu_contrast, psp_post_contrast() / 100.f);
     glUniform1i(fu_enc, enc);
-    glUniform1i(fu_hscene, g_copy_hdr ? 1 : 0);
     glUniform1f(fu_peak, float(psp_hdr_peak()));
     glUniform1f(fu_paper, float(psp_hdr_paper()));
 #ifdef __ANDROID__
@@ -699,12 +692,27 @@ bool psp_post_final(int dw, int dh) {
 #else
     glUniform1f(fu_scrgb, 80.f);
 #endif
+    if (enc == 3) {   // 203 nits (the default paper white) = exactly the brightness the user has set
+#ifdef __ANDROID__
+        const float user = psp_android_system_brightness();
+#else
+        const float user = 0.25f;   // PSPRECOMP_VK_TEST_HDR=3
+#endif
+        const float white = std::min(1.f, std::max(user, 0.004f) * float(psp_hdr_paper()) / 203.f);
+        glUniform1f(fu_panel, white);
+        // Highlights end at the panel's maximum, not above it, where they would clip flat. On a dim screen that is far away: no more than 5x.
+        glUniform1f(fu_peak, float(psp_hdr_paper()) * std::min(1.f / white, 5.f));
+    }
     { static const float k_boost[4] = {0.f, 0.35f, 0.65f, 1.f}; glUniform1f(fu_boost, k_boost[psp_hdr_boost()]); }
-    glUniform2f(fu_texel, 1.f / float(dw), 1.f / float(dh));
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, g_glow_tex ? g_glow_tex : g_comp_tex);
+    glUniform1i(fu_glow, 2);
+    const float gw = g_glow_tex ? float(g_glow_rect[2] - g_glow_rect[0]) / dw : 0.f;
+    glUniform4f(fu_grect, float(g_glow_rect[0]) / dw, float(g_glow_rect[1]) / dh, gw, float(g_glow_rect[3] - g_glow_rect[1]) / dh);
     { static const float k_gamut[5] = {0.f, 0.4f, 0.7f, 1.f, 1.7f}; glUniform1f(fu_gamut, k_gamut[psp_hdr_gamut()]); }   // level 4 = 1.7: extrapolated past Display-P3
     glBindVertexArray(g_vao);
     glDrawArrays(GL_TRIANGLES, 0, 3);
     glBindVertexArray(0);
+    glActiveTexture(GL_TEXTURE2); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, 0);
     glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D, 0);
     glUseProgram(0);
@@ -727,18 +735,16 @@ bool fsr_ensure(int ow, int oh) {
         if (!g_fsr_prog[0] || !g_fsr_prog[1]) { g_fsr_failed = true; return false; }
         std::fprintf(stderr, "[POST] FSR 1 ready\n");
     }
-    const bool want_hdr = psp_hdr_scene_live();
-    if (g_fsr_w != ow || g_fsr_h != oh || g_fsr_hdr != want_hdr || !g_fsr_tex) {
-        g_fsr_hdr = want_hdr;
+    if (g_fsr_w != ow || g_fsr_h != oh || !g_fsr_tex) {
         if (g_fsr_tex) glDeleteTextures(1, &g_fsr_tex);
-        make_sm_tex(g_fsr_tex, g_fsr_hdr ? GL_RGBA16F : GL_RGBA8, GL_RGBA, ow, oh, nullptr);
+        make_sm_tex(g_fsr_tex, GL_RGBA8, GL_RGBA, ow, oh, nullptr);
         if (!g_fsr_fbo) glGenFramebuffers(1, &g_fsr_fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, g_fsr_fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fsr_tex, 0);
         const GLenum st = glCheckFramebufferStatus(GL_FRAMEBUFFER);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         if (st != GL_FRAMEBUFFER_COMPLETE) {
-            std::fprintf(stderr, "[POST] FSR 1 intermediate target incomplete (0x%x, %dx%d %s), using the normal upscale\n", unsigned(st), ow, oh, g_fsr_hdr ? "RGBA16F" : "RGBA8");
+            std::fprintf(stderr, "[POST] FSR 1 intermediate target incomplete (0x%x, %dx%d), using the normal upscale\n", unsigned(st), ow, oh);
             g_fsr_failed = true; return false;
         }
         g_fsr_w = ow; g_fsr_h = oh;

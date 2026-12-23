@@ -1305,7 +1305,6 @@ GLuint g_refl_fbo = 0;                                        // refl alone (the
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rm_vao = 0, g_rm_vbo = 0;
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
-bool g_env_fp16 = false;
 int g_env_stage = -2;
 constexpr int kEnvW = 512, kEnvH = 256;
 
@@ -1408,34 +1407,30 @@ void free_targets() {
     g_depth_tex = g_color_tex = g_fx_tex[0] = g_fx_tex[1] = g_refl_tex = 0;
 }
 
-bool g_fp16 = false;
-
 bool complete() { return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE; }
 
 bool ensure_targets(int w, int h) {
-    const bool fp16 = psp_hdr_scene_live();   // HDR Scene: the colour copies / effect buffers are fp16 so values above 1.0 survive
-    if (g_w == w && g_h == h && g_depth_fbo && g_fp16 == fp16) return true;
+    if (g_w == w && g_h == h && g_depth_fbo) return true;
     free_targets();
-    g_fp16 = fp16;
     g_w = w; g_h = h; g_hw = (w + 1) / 2; g_hh = (h + 1) / 2;
     g_depth_tex = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
     glGenFramebuffers(1, &g_depth_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_depth_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_depth_tex, 0);
     bool ok = complete();
-    g_color_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+    g_color_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
     glGenFramebuffers(1, &g_color_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_color_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_color_tex, 0);
     ok = ok && complete();
     for (int i = 0; i < 2; ++i) {
-        g_fx_tex[i] = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+        g_fx_tex[i] = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
         glGenFramebuffers(1, &g_fx_fbo[i]);
         glBindFramebuffer(GL_FRAMEBUFFER, g_fx_fbo[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fx_tex[i], 0);
         ok = ok && complete();
     }
-    g_refl_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+    g_refl_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
     glGenFramebuffers(1, &g_main_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_main_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fx_tex[0], 0);
@@ -1786,11 +1781,10 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bool have_env = false;
     if (use_rt && use_rt_refl && build(g_env_p, k_fs_env)) {
         const int sid = psp_stage_id();
-        if (!g_env_fbo || g_env_fp16 != g_fp16) {
+        if (!g_env_fbo) {
             if (g_env_fbo) glDeleteFramebuffers(1, &g_env_fbo);
             if (g_env_tex) glDeleteTextures(1, &g_env_tex);
-            g_env_fp16 = g_fp16;
-            g_env_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, kEnvW, kEnvH, GL_LINEAR);
+            g_env_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, kEnvW, kEnvH, GL_LINEAR);
             glGenFramebuffers(1, &g_env_fbo);
             glBindFramebuffer(GL_FRAMEBUFFER, g_env_fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_env_tex, 0);

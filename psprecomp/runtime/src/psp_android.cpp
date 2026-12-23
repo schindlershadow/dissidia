@@ -143,6 +143,48 @@ int psp_android_display_hdr_peak_nits() {
     return nits;
 }
 
+// org.psprecomp.game.Backlight (android/game_java), through the activity's class loader; null in an older APK.
+static jclass backlight_class(JNIEnv* env) {
+    static jclass cls = nullptr;
+    static bool tried = false;
+    if (tried) return cls;
+    jobject act = static_cast<jobject>(SDL_AndroidGetActivity());
+    if (!act) return nullptr;
+    tried = true;
+    jclass ac = env->GetObjectClass(act), lc = env->FindClass("java/lang/ClassLoader");
+    jmethodID gcl = env->GetMethodID(ac, "getClassLoader", "()Ljava/lang/ClassLoader;");
+    jmethodID load = env->GetMethodID(lc, "loadClass", "(Ljava/lang/String;)Ljava/lang/Class;");
+    jobject loader = env->CallObjectMethod(act, gcl);
+    jstring n = env->NewStringUTF("org.psprecomp.game.Backlight");
+    jobject c = loader ? env->CallObjectMethod(loader, load, n) : nullptr;
+    if (env->ExceptionCheck()) { env->ExceptionClear(); c = nullptr; }
+    if (c) { cls = static_cast<jclass>(env->NewGlobalRef(c)); env->DeleteLocalRef(c); }
+    env->DeleteLocalRef(n);
+    if (loader) env->DeleteLocalRef(loader);
+    env->DeleteLocalRef(lc); env->DeleteLocalRef(ac); env->DeleteLocalRef(act);
+    return cls;
+}
+float psp_android_system_brightness() {   // render thread only
+    static float v = -1.f;
+    static auto next = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next) return v;
+    next = now + std::chrono::seconds(1);   // the user may move the slider while playing
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jclass c = env ? backlight_class(env) : nullptr;
+    if (!c) return v;
+    const float r = env->CallStaticFloatMethod(c, env->GetStaticMethodID(c, "system", "()F"));
+    if (env->ExceptionCheck()) env->ExceptionClear(); else v = r;
+    return v;
+}
+void psp_android_window_brightness(float b) {
+    JNIEnv* env = static_cast<JNIEnv*>(SDL_AndroidGetJNIEnv());
+    jclass c = env ? backlight_class(env) : nullptr;
+    if (!c) return;
+    env->CallStaticVoidMethod(c, env->GetStaticMethodID(c, "set", "(F)V"), b);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+}
+
 // LAN play: Android's Wi-Fi stack drops broadcast / multicast packets unless the app holds a WifiManager.MulticastLock.
 // Needs android.permission.CHANGE_WIFI_MULTICAST_STATE in the manifest (granted at install); without it acquire()
 // throws and this only logs. PSPRECOMP_ADHOC_NOMCASTLOCK=1: not taken.

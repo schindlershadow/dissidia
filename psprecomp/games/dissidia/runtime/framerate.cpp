@@ -404,6 +404,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "action") {   // action <id> [who]: start the action; who = player (default) | cpu | <slot>; id -1 lists them
             int id = -1; std::string who = "player"; ss >> id >> who;
             ev.push_back({t, 4, static_cast<uint32_t>(id), who == "cpu" ? 1u : (who == "player" ? 0u : 2u + static_cast<uint32_t>(std::atoi(who.c_str()))), ""});
+        } else if (cmd == "rec") {   // rec <n> <dir>: write the next n presented frames, the whole window after the post passes (debug socket REC); with HDR live also as .f32, the float output
+            unsigned n = 1; std::string dir; ss >> n >> dir;
+            ev.push_back({t, 6, n, 0, dir});
         } else if (cmd == "shot") {   // shot <path>: save a screenshot (TGA) of the picture shown at this game time (renderer comparisons)
             std::string path; ss >> path;
             ev.push_back({t, 6, 0, 0, path});
@@ -779,6 +782,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             std::fprintf(stderr, "[TEST] gt=%.0f action %d on %08X (%s): %s\n", g_gt_ms, static_cast<int>(e.a), a, e.b == 1 ? "cpu" : "player",
                          r == 1 ? "started" : r == 0 ? "NOT started" : r == -1 ? "no such record" : "no such fighter");
         }
+        else if (e.kind == 6 && e.a) ge_draw_record_frames(int(e.a), e.text.c_str());
         else if (e.kind == 6) { const bool ok = ge_draw_capture_screenshot(e.text.c_str(), 10000); std::fprintf(stderr, "[TEST] gt=%.0f shot %s: %s\n", g_gt_ms, e.text.c_str(), ok ? "saved" : "FAILED"); }
         else if (e.kind == 5) {
             const uint32_t ga = assist_gauge_addr(static_cast<int>(e.a));

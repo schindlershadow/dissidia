@@ -4,17 +4,14 @@ layout(std140, set = 0, binding = 0) uniform PspUniforms {
     float u_bright;
     float u_contrast;
     int u_enc;
+    float u_panel;
     float u_peak;
     float u_paper;
     float u_scrgb_nits;
     float u_boost;
     float u_gamut;
-    vec2 u_texel;
-    int u_hscene;
+    vec4 u_grect;
 };
-
-
-
 
 
 layout(location = 0) in vec2 v_uv;
@@ -31,6 +28,7 @@ layout(set = 1, binding = 1) uniform sampler2D u_comp;
 
 
 
+layout(set = 1, binding = 2) uniform sampler2D u_glow;
 
 
 vec3 srgb_to_lin(vec3 c) { return mix(c / 12.92, pow((c + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c)); }
@@ -48,34 +46,28 @@ void main() {
     // Pixels the overlays changed (HUD, menus, dialogs) stay at SDR level; only the 3D picture is expanded.
     const bool scene_px = max(abs(c.r - sc.r), max(abs(c.g - sc.g), abs(c.b - sc.b))) < (2.5 / 255.0);
     // Grade, in display (gamma) space.
-    // With HDR Scene on, values above 1.0 are real light (additive effects) and are kept (extended sRGB); the grade
-    // never lifts a value that was at or below 1.0 above it, so the LDR look is unchanged.
-    const float hi = u_hscene != 0 ? 64.0 : 1.0;
-    c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, hi);
-    c = pow(max(c, vec3(0.0)), vec3(1.0 / u_bright));
+    c = clamp((c - 0.5) * u_contrast + 0.5, 0.0, 1.0);
+    c = pow(c, vec3(1.0 / u_bright));
     float l = dot(c, vec3(0.299, 0.587, 0.114));
-    c = clamp(mix(vec3(l), c, u_sat), 0.0, hi);
+    c = clamp(mix(vec3(l), c, u_sat), 0.0, 1.0);
     if (u_enc == 0) { o_color = vec4(c, 1.0); return; }
-    // HDR. The game is SDR: linearise, then lift only the bright end (glows, spell flashes, the sky, specular) so that
-    // SDR white sits at paper white and the brightest pixels reach the display's peak.
+    // HDR. The picture is the SDR one at paper white. Only the pixels that the effects have driven to white rise above it, by
+    // the light they piled up there (from 0.4: the stage's own faint light passes do not count; levels off at about 1.5, so what
+    // the white hides stays hidden). One gain for all three channels keeps the hue the game's artists saw.
     vec3 lin = srgb_to_lin(c);
-    float m = max(lin.r, max(lin.g, lin.b));
     float gain = 1.0;
-    if (scene_px && u_boost > 0.0) {
-        // Only SMALL bright features (glows, sparks, spell flashes, specular) may rise above paper white. Large bright areas
-        // (menus, sky, white stages) are already at their intended level in SDR, so a pixel is lifted only as far as it
-        // stands out from the local average around it.
-        float lm = 0.0;
-        for (int i = 0; i < 8; ++i) {
-            float a = 0.785398 * float(i);
-            vec3 n = texture(u_comp, v_uv + vec2(cos(a), sin(a)) * u_texel * (i % 2 == 0 ? 6.0 : 11.0)).rgb;
-            lm += dot(srgb_to_lin(n), vec3(0.2126, 0.7152, 0.0722));
-        }
-        lm *= 0.125;
-        float lum = dot(lin, vec3(0.2126, 0.7152, 0.0722));
-        float stand = smoothstep(0.10, 0.55, lum - lm);       // how much it stands out from its surroundings
-        float bright = smoothstep(0.50, 0.95, m);             // and that it is actually bright
-        gain = 1.0 + max(u_peak / u_paper - 1.0, 0.0) * u_boost * stand * bright;
+    vec2 g_uv = (v_uv - u_grect.xy) / max(u_grect.zw, vec2(1e-6));
+    if (scene_px && u_boost > 0.0 && u_grect.z > 0.0 && all(greaterThanEqual(g_uv, vec2(0.0))) && all(lessThanEqual(g_uv, vec2(1.0)))) {
+        vec3 g = texture(u_glow, g_uv).rgb;
+        float light = max(g.r, max(g.g, g.b));
+        float white = smoothstep(0.85, 1.0, max(sc.r, max(sc.g, sc.b)));
+        gain = 1.0 + max(u_peak / u_paper - 1.0, 0.0) * u_boost * white * (1.0 - exp(-2.5 * max(light - 0.4, 0.0)));
+    }
+    if (u_enc == 3) {   // the panel is at full brightness: scale the picture down to the user's level. A pure power keeps its tones.
+        c *= pow(min(u_panel * gain, 1.0), 1.0 / 2.2);
+        float n = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) - 0.5;   // hides steps in dark gradients
+        o_color = vec4(clamp(c + n / 1023.0, 0.0, 1.0), 1.0);
+        return;
     }
     // Colour: a wide-gamut panel shows plain sRGB colour dull next to its own SDR mode (the compositor stretches SDR colour to the
     // panel gamut, but not HDR content). u_gamut stretches the picture the same way, treating the PSP's RGB as Display-P3 by that amount.
@@ -86,7 +78,6 @@ void main() {
     if (u_enc == 1) lin = mix(lin, p3_to_709 * lin, u_gamut);
     else lin = mix(srgb_to_2020 * lin, p3_to_2020 * lin, u_gamut);
     vec3 nits = lin * u_paper * gain;
-    if (u_hscene != 0) nits *= min(1.0, u_peak / max(max(nits.r, max(nits.g, nits.b)), 1.0));   // real HDR data stops at the display peak
     if (u_enc == 1) o_color = vec4(nits / u_scrgb_nits, 1.0);   // scRGB: 1.0 = 80 nits (Android: 1.0 = SDR white, so paper white is the system's)
     else o_color = vec4(pq_encode(nits), 1.0);
 }

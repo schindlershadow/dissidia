@@ -27,6 +27,7 @@ The rules the game's effect code follows, read from the recompiled EBOOT on 24 O
 ## Colour and blending
 - The GE draws effects lit: ambient = the node's colour (128 = 1.0), material = the vertex colour or the flipbook part's tint. FRAGMENT_2X doubles the textured colour, and the blend factors use twice the alpha. These doublings cancel the 128 = 1.0 convention.
 - Each mesh material and each flipbook part carries a GE blend word: `0x000A0600` additive, `0x00070600` alpha blend, `0x000A0602` subtract. Trails and screen effects pick 0 alpha / 1 add / 2 subtract with a byte.
+- Effects rely on the framebuffer clipping at 255 after every draw. Terra's Meltdown (action 1496) and Holy (1074) stack additive sprites to 5-12x white (measured), then alpha-blend (`SRC_ALPHA, 1 - SRC_ALPHA`) smoke and later sprites over the clipped result. In a renderer that keeps values above white, those blends show other colours than the PSP: over a hidden 4.0, 50% smoke leaves white where the PSP shows grey, and white cores turn orange or blue. Clip per draw, and collect light for HDR separately ([GRAPHICS.md](../../../docs/GRAPHICS.md) "Highlight layer").
 - No depth writes, except mesh materials without flag 0x4 (and opaque alpha-blended ones). Flag 0x8 culls back faces. Many pieces add a depth-only bias toward the camera (0.8 m is common).
 
 ## Components

@@ -16,7 +16,7 @@ run ssr2 2 PSPRECOMP_SSR=2
 run aa2 2 PSPRECOMP_POST_AA=2
 run fsr 2 PSPRECOMP_UPSCALE=fsr
 run bicubic 2 PSPRECOMP_UPSCALE=bicubic
-run hdrscene 2 PSPRECOMP_HDR_SCENE=1
+run hdr 2 PSPRECOMP_HDR=1 PSPRECOMP_HDR_BOOST=2
 run aniso4 2 PSPRECOMP_ANISO=4
 run base2 2
 echo "$(date) DEVICE rp6 costs-sweep DONE" >> ~/dissidia/tt/headless/claims.md; echo ALLDONE >> $O/progress.txt

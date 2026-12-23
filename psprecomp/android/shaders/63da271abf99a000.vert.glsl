@@ -4,14 +4,17 @@ layout(std140, set = 0, binding = 0) uniform PspUniforms {
     float u_bright;
     float u_contrast;
     int u_enc;
+    float u_panel;
     float u_peak;
     float u_paper;
     float u_scrgb_nits;
     float u_boost;
     float u_gamut;
-    vec2 u_texel;
-    int u_hscene;
+    vec4 u_grect;
 };
+
+
+
 
 
 layout(location = 0) out vec2 v_uv;
