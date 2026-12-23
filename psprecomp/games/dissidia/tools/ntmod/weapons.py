@@ -87,33 +87,12 @@ def nt_weapon(model, picture):
     return m
 
 
-def grip_piece(m, gap=0.1):
-    """only the piece of an NT weapon that holds the grip (the origin): the rest of it lies apart along its length,
-    where NT's own weapon bones move it (Garland's sword: a second blade 150 units past the pommel, a second weapon
-    floating by his head when placed as one). Pieces: runs along the main axis split by gaps over `gap` x the length"""
-    c = m.co - m.co.mean(0)
-    ax = np.linalg.svd(c, full_matrices=False)[2][0]
-    t = m.co @ ax
-    o = np.argsort(t)
-    cut = np.flatnonzero(np.diff(t[o]) > gap * float(np.ptp(t)))
-    lo, hi = -np.inf, np.inf
-    for k in cut:                                         # the run that holds t = 0 (the grip), or the nearest one
-        a, b = t[o][k], t[o][k + 1]
-        if b <= 0:
-            lo = (a + b) / 2
-        elif a >= 0 and hi == np.inf:
-            hi = (a + b) / 2
-    keep = (t > lo) & (t < hi)
-    if keep.all():
-        return m, 0
-    tk = keep[m.tri].all(1)
-    new = -np.ones(len(m.co), np.int64)
-    new[keep] = np.arange(keep.sum())
-    m.co, m.tri = m.co[keep], new[m.tri[tk]]
-    m.uv = m.uv[tk]                                       # (per triangle)
-    m.mat = m.mat[tk]
-    m.weights = [w for w, k_ in zip(m.weights, keep) if k_]
-    return m, int((~keep).sum())
+def _pieces(m):
+    """each vertex's connected piece of the mesh"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    e = np.concatenate([m.tri[:, [0, 1]], m.tri[:, [1, 2]]])
+    return connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(len(m.co),) * 2), directed=False)[1]
 
 
 def _pca(P):
@@ -191,6 +170,13 @@ class Slots:
         P = self.old(s)
         return (np.c_[P, np.ones(len(P))] @ np.linalg.inv(M).T)[:, :3]
 
+    def _held(self, s, bone):
+        """the longest piece in s onto `bone` (the shaft in the hand; the plume stays on the bone 012 dangles it from)"""
+        m = self.new[s]
+        lab = _pieces(m)
+        k = max(set(lab.tolist()), key=lambda q: np.ptp(m.co[lab == q], 0).max())
+        m.weights = [{bone: 1.0} if q == k else w for q, w in zip(lab, m.weights)]
+
     def put(self, s, mesh_model, Q_local, hand):
         """mesh (model space) with its vertices replaced by Q_local (hand space) -> slot s, rigid on hand"""
         M = self.M(hand)
@@ -199,6 +185,10 @@ class Slots:
         m.weights = [{hand: 1.0} for _ in range(len(m.co))]
         self.new[s] = m
         return m
+
+    def empty(self, s):
+        """one triangle of no size in the hand, as retail's own _w / assist models leave a slot"""
+        self.put(s, Mesh(np.zeros((3, 3)), [[0, 1, 2]], np.zeros((1, 3, 2)), None, None, None, [None], [False]), np.zeros((3, 3)), self.hand(s))
 
     def fit(self, s, model_mesh, log=print):
         """model into slot s, both ways round and both rolls about the blade: the one nearest the old weapon"""
@@ -223,6 +213,62 @@ class Slots:
         log('%s: %d vertices, scale %.4f, flip %d roll %d, match %.4f' % (s, len(Q), k, flip, roll, c))
         return self.put(s, model_mesh, Q, hand)
 
+    def hold(self, s, item, bone, hilt=None, log=print):
+        """an NT weapon put whole in the hand: its grip (its origin) on `bone`, its long side along the old weapon in s,
+        its tip where the old one's is, the roll nearest the old weapon. `hilt`: a second slot that takes the pieces on
+        the other side of the grip (Garland's shaft and plume: 012 has them on a bone of their own; the shaft has no
+        vertices between its ends, so fitted by shape and cut at its gaps it was lost, and his hand sat on the guard)"""
+        g, T = self.M(bone)[:3, 3], self.old(s) - self.M(bone)[:3, 3]
+        def along(P):
+            a = _pca(P)[1][:, 0]
+            t = P @ a
+            return a if t.max() > -t.min() else -a
+        a, u = along(item.co), along(T)
+        k = float((T @ u).max() / (item.co @ a).max())
+        v = np.cross(a, u); n = np.linalg.norm(v)
+        axis = v / n if n > 1e-6 else np.linalg.svd(a[None])[2][1]
+        P = item.co @ _rot(axis, math.atan2(n, a @ u)).T * k
+        far = P @ u < 0                                       # past the grip, away from the blade
+        c, deg = min((chamfer((P @ _rot(u, math.radians(d)).T)[~far], T), d) for d in range(0, 360, 5))
+        P = P @ _rot(u, math.radians(deg)).T + g
+        log('%s: held at %s, scale %.4f, roll %d, match %.4f' % (s, bone, k, deg, c))
+        def part(slot, tris):
+            m = item.copy()
+            m.tri, m.uv, m.mat = item.tri[tris], item.uv[tris], item.mat[tris]
+            used, inv = np.unique(m.tri, return_inverse=True)
+            m.tri = inv.reshape(-1, 3)
+            m.co, m.weights = P[used], [{} for _ in used]
+            h = self.hand(slot)
+            Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(self.M(h)).T)[:, :3]
+            self.put(slot, m, Q, h)
+        if hilt is None:
+            return part(s, np.ones(len(item.tri), bool))
+        lab = _pieces(item)
+        n_ = np.bincount(lab)
+        on = (np.bincount(lab, P @ u - g @ u) / n_ < 0)[lab[item.tri[:, 0]]]   # each piece whole, by its middle (the guard's horns reach past the hand)
+        assert on.any() and not on.all(), 'hold: the hilt is not a piece of its own'
+        log('%s: %d triangles past the grip, %d of the blade in %s' % (hilt, on.sum(), (~on).sum(), s))
+        part(s, ~on); part(hilt, on)
+        self._held(hilt, bone)
+
+    def rod(self, s, hilt, log=print):
+        """the hilt's shaft (its longest piece) stretched over the old rod in s, end to end (Garland's chain links)"""
+        src, T = self.new[hilt], self.old(s)
+        lab = _pieces(src)
+        k = max(set(lab.tolist()), key=lambda q: np.ptp(src.co[lab == q], 0).max())
+        m = src.copy()
+        on = lab[m.tri[:, 0]] == k
+        used, inv = np.unique(m.tri[on], return_inverse=True)
+        P = src.co[used]
+        m.tri, m.uv, m.mat = inv.reshape(-1, 3), m.uv[on], m.mat[on]
+        m.co, m.weights = P, [{} for _ in used]
+        size = np.maximum(np.ptp(P, 0), 1e-6)
+        assert size.argmax() == np.ptp(T, 0).argmax(), 'rod: the shaft and the old rod lie along other axes'
+        hand = self.hand(s)
+        P = (P - P.min(0)) / size * np.ptp(T, 0) + T.min(0)
+        log('%s: the shaft of %s (%d vertices), %.2f long' % (s, hilt, len(used), np.ptp(T, 0).max()))
+        return self.put(s, m, (np.c_[P, np.ones(len(P))] @ np.linalg.inv(self.M(hand)).T)[:, :3], hand)
+
     def copy_slot(self, src, dst, hand):
         """the mesh put in src, as it is, into dst on `hand` (same place in the hand)"""
         m = self.new[src].copy()
@@ -231,27 +277,15 @@ class Slots:
         return m
 
     def like(self, src, dst, log=print):
-        """the mesh put in src into dst, placed as retail's dst piece lies against retail's src piece (the same weapon on
-        another bone: Garland's sword on its chain bone chn5, whose origin is mid-blade, vs in the hand on r_wep). The
-        rigid map: retail src -> dst by their main axes (centroids on each other), the signs the nearest fit"""
-        hs, hd = self.hand(src), self.hand(dst)
-        A, B = self.local(src, hs), self.local(dst, hd)
-        ca, cb = A.mean(0), B.mean(0)
-        Fa, Fb = (np.linalg.svd(X - X.mean(0), full_matrices=False)[2].T for X in (A, B))
-        best = None
-        for sx in (1, -1):
-            for sy in (1, -1):
-                D = np.diag([sx, sy, sx * sy * np.linalg.det(Fa) * np.linalg.det(Fb)])
-                R = Fb @ D @ Fa.T
-                c = chamfer((A - ca) @ R.T + cb, B)
-                if best is None or c < best[0]:
-                    best = (c, R)
-        c, R = best
-        Ms, Md = self.M(hs), self.M(hd)
+        """the mesh put in src into dst, moved as retail's dst piece lies from retail's src piece (the same weapon the same way
+        round on another bone: Garland's blade in the hand on r_wep and at the end of its chain, on chn5)"""
+        mid = lambda P: (P.min(0) + P.max(0)) / 2
+        A, B = self.old(src), self.old(dst)
+        by = mid(B) - mid(A)
+        hd = self.hand(dst)
         m = self.new[src]
-        Q = (np.c_[m.co, np.ones(len(m.co))] @ np.linalg.inv(Ms).T)[:, :3]
-        log('%s: like %s (retail %s on %s vs %s on %s: match %.4f)' % (dst, src, dst, hd, src, hs, c))
-        return self.put(dst, m, (Q - ca) @ R.T + cb, hd)
+        log('%s: like %s, moved %s (sizes %s, %s)' % (dst, src, by.round(2), np.ptp(A, 0).round(2), np.ptp(B, 0).round(2)))
+        return self.put(dst, m, (np.c_[m.co + by, np.ones(len(m.co))] @ np.linalg.inv(self.M(hd)).T)[:, :3], hd)
 
     def gun(self, sword_slot, gun_slot, log=print, search=True, params=(0.44, -190, 0.85, -25)):
         """the gun form: the sword in sword_slot with its blade folded back about a hinge along it, shortened and the

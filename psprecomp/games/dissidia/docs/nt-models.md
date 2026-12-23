@@ -288,13 +288,24 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   (nearest the blade); Squall's lower links and charm lay past the end of retail's shorter chain.
   `NTMOD_WEP_DEBUG=1` logs each piece.
 
-- Garland (17 Dec): NT's sword items (`w_one200_00` / `_01`) hold a second blade 150 units past the pommel, which NT's
-  own weapon bones move; placed as one it floated by his head as a second weapon and the length fit shrank the sword.
-  Recipe `weapons['grip_piece']` keeps the run along the blade that holds the grip (`weapons.grip_piece`, gaps over
-  10% of the length). His big sword's slot wep4 hangs on the chain bone `chn5`, whose origin is mid-blade: the grip
-  sat mid-sword, the sword off his hand. Slot step `('like', 'wep4', 'wep5')` (`Slots.like`) places it as retail's
-  wep4 lies against retail's wep5 (the same sword in the hand, on `r_wep`): a rigid map by the two pieces' main axes.
+- Garland (23 Dec, replaces the 17 Dec note): NT's sword item is one weapon, 4.37 m to retail's 4.43 m: blade, a long
+  shaft with vertices only at its two ends, and a red plume past the pommel. An earlier pass took the shaft's gap for a
+  second blade and cut shaft and plume off, so his hand sat on the guard. Now slot step `('hold', slot, item, bone, hilt
+  slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
+  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
+  shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
   `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+
+- 23 Dec, version 9 (all recipe keys):
+  - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.
+    `weapons['one_sheet']` packs the items' pictures on one shared sheet; an item with several pictures gets one by
+    itself. The build log warns: `weapon slots ... share texture ...`.
+  - `wear`: a G1M of another package worn on the body, or `(path, bone)` for an item made at that bone's origin.
+  - `hard_wrist`: the glove cuff turns with the forearm, not the hand (Gabranth). `retail_skin` parts may be
+    `(part, y0, y1)`: only the top, fading in from y0 to y1 (Garland's cape).
+  - `hang` with `nt` and `chain` for a strap inside a bigger part (Cloud's Advent Children belt end).
+  - Costumes without their own `tint` take the main costume's hair colour: give one when the hair differs (Edea: black).
+  - Lashes keep 4 steps of soft alpha on the face sheet (`face.sheet_palette`); the mouth markers stay exact.
 
 ## Unfinished: eht110 (Laguna slot)
 

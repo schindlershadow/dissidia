@@ -210,15 +210,25 @@ def twist_share(co, weights, J, s, share=0.5):
     return n
 
 
-def joints(co, weights, J, has):
-    """fit_core's joint passes, in the armature's space"""
+def hard_wrist(weights, s):
+    """each forearm / hand blend to the stronger of the two, as retail has it: a hand held turned half round (Gabranth's
+    lower one on his joined blades) draws every blend between them in to the bone, his sleeve to a point at the wrist"""
+    fa, hd = s + '_foarm', s + '_hand'
+    for i, w in enumerate(weights):
+        if w.get(fa, 0) > 0 and w.get(hd, 0) > 0:
+            keep, gone = (fa, hd) if w[fa] >= w[hd] else (hd, fa)
+            weights[i] = {**{b: x for b, x in w.items() if b != gone}, keep: w[fa] + w[hd]}
+
+
+def joints(co, weights, J, has, hard=False):
+    """fit_core's joint passes, in the armature's space (hard: hard_wrist in place of the twist's share)"""
     for s in ('l', 'r'):
         if has(s + '_tibia', s + '_foot'):
             smooth_joint(co, weights, J, s + '_tibia', s + '_foot')
         if has(s + '_uparm', s + '_foarm'):
             smooth_joint(co, weights, J, s + '_uparm', s + '_foarm', 0.04, 0.04, 0.09)
         if has(s + '_foarm', s + '_hand'):
-            twist_share(co, weights, J, s)
+            hard_wrist(weights, s) if hard else twist_share(co, weights, J, s)
 
 
 # ---------------------------------------------------------------- texture: one atlas for every picture

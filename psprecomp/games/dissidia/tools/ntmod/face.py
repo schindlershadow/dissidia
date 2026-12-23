@@ -38,6 +38,7 @@ EYE_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384), (256, 0), (256, 128), (256, 2
 BOTH_SLOTS = [(0, 0), (0, 128), (0, 256), (0, 384)]
 SHEET2 = '_01b'
 MARKERS = [(256 + 32 * k, 384) for k in range(8)]        # in the second sheet: free in both layouts (an eye uses <= 5 cells)
+LASH_RGB, LASH_STEP = (30, 20, 18), 51                    # one dark lash colour, its alpha in steps of this
 MARK_RGB = [(255, 0, 0), (0, 255, 0), (0, 0, 255), (255, 255, 0), (255, 0, 255), (0, 255, 255), (255, 128, 0), (128, 0, 255)]
 
 
@@ -141,10 +142,10 @@ def lid_cells(lid_pics, lash_rgba):
     if lash_rgba is None:                   # no lash cards (lashes painted on the face): an empty, see-through strip
         lash_rgba = np.zeros((8, 8, 4), np.uint8)
     lash = np.asarray(Image.fromarray(lash_rgba).convert('RGBA').resize((CW, CH - LID), Image.LANCZOS)).copy()
-    lash[..., :3] = (30, 20, 18)            # one dark lash colour: the strip's see-through pixels are white, and filtering
+    lash[..., :3] = LASH_RGB                # one dark lash colour: the strip's see-through pixels are white, and filtering
                                             # blended that into the lash edges (pale lashes); alpha alone carries the shapes
-    lash[..., 3] = np.where(lash[..., 3] >= 110, 255, 0)   # on / off: the 256-colour palette matched faint lash pixels to
-                                                            # unrelated colours (grey and cyan fringes in game)
+    lash[..., 3] = (lash[..., 3].astype(int) + LASH_STEP // 2) // LASH_STEP * LASH_STEP   # (each step has a palette entry of its own:
+                                            # sheet_palette; on / off, the lower lashes were a row of black blocks)
     out = {}
     for eye in (0, 1):
         lp = Image.fromarray((np.clip(lid_pics[eye + 1][0], 0, 1) * 255 + 0.5).astype(np.uint8), 'RGBA')
@@ -277,18 +278,37 @@ def rewrite_rig(rig_bytes, cells):
         used = [s_ for s_ in SHAPES if s_ in set(st.values())]
         report.append('%s -> mouth %s' % (g['chunk'].name, '/'.join(used)))
     for t, sh in zip(texs, sheets):
-        m.set_texture_image(t, gim.wrap_for_gmo(gim.encode(sh)))
+        m.set_texture_image(t, gim.wrap_for_gmo(gim.encode(sh, indexed=False)))   # (shared_palette puts them on 256 colours)
     left = [g['chunk'].name for g in gs if g not in eyes and g not in lips]
     return m.to_bytes(), 'TexAnm rewritten: ' + ', '.join(report) + ('; left as is: ' + ', '.join(left) if left else '')
 
 
 def retarget(mm, name):
-    """the eye and mouth groups' targets -> texture `name` (the cell sheet, never drawn). Without an eyelid texture the
+    """the eye and mouth groups' targets -> texture `name` (the eyelids', or without them the cell sheet, never drawn): the
     target named the body's atlas, and the eye cells overwrote its top 128 rows in game (Kain's suit flat lavender, 16 Dec).
     Groups on other textures (Cloud's WEP) keep theirs."""
     eyes, face_tex, lips = _eye_groups(_groups(mm))
     for g in eyes + lips:
         g['target'].payload = _str_leaf('target:' + name.decode('latin-1'), struct.pack('<4I', *g['rect']) + g['target_rest'])
+
+
+def sheet_palette(img):
+    """the cell sheets' picture on 256 colours -> (indices, palette): clear, the lashes' see-through steps and the mouth markers
+    exact, the rest for the lids (a quantizer over all of it matched faint lash pixels to grey and cyan)"""
+    fixed = [(0, 0, 0, 0)] + [(*LASH_RGB, a) for a in range(LASH_STEP, 255, LASH_STEP)] + [(*c, 255) for c in MARK_RGB]
+    a = img[..., 3].astype(int)
+    idx = np.where(a < 255, np.minimum((a + LASH_STEP // 2) // LASH_STEP, 4), -1)   # (clear and the lash steps: entries 0-4)
+    for k, c in enumerate(fixed[5:], 5):
+        idx[(img == c).all(-1)] = k
+    rest = idx < 0
+    pal = np.zeros((256, 4), np.uint8); pal[:len(fixed)] = fixed
+    if rest.any():
+        q = Image.fromarray(img[rest][None, :, :3]).quantize(256 - len(fixed), method=Image.Quantize.MEDIANCUT, kmeans=4,
+                                                               dither=Image.Dither.NONE)
+        p = np.array(q.getpalette(), np.uint8).reshape(-1, 3)[:256 - len(fixed)]
+        pal[len(fixed):len(fixed) + len(p)] = np.c_[p, np.full(len(p), 255)]
+        idx[rest] = np.asarray(q)[0].astype(int) + len(fixed)
+    return idx.astype(np.uint8), pal
 
 
 def shared_palette(rig_bytes, skin, has_lids=True):
@@ -298,12 +318,7 @@ def shared_palette(rig_bytes, skin, has_lids=True):
     ts = _sheet_textures(m)                                 # 01a, and 01b when the eyes have a sheet each: one palette
     t = ts[0]
     pics = [gim.decode(m.texture_image(k)) for k in ts]
-    idx, pal = gim._quantize(np.ascontiguousarray(np.concatenate(pics, 0)))
-    pal = np.vstack([pal, np.zeros((256 - len(pal), 4), np.uint8)])
-    clear = [i for i in range(len(pal)) if pal[i, 3] == 0]
-    if not clear:                                           # no transparent colour yet: make the last one
-        pal[255] = 0
-        clear = [255]
+    idx, pal = sheet_palette(np.concatenate(pics, 0))
     y = 0
     for k, p in zip(ts, pics):
         m.set_texture_image(k, gim.wrap_for_gmo(gim.encode_indexed(np.ascontiguousarray(idx[y:y + p.shape[0]]), pal)))
@@ -313,9 +328,17 @@ def shared_palette(rig_bytes, skin, has_lids=True):
     if not has_lids:                                # no eyelid mesh (no caps): the first material is the body itself
         retarget(m.mm, m.texs[t].children[0].payload.split(b'\0')[0])
         return m.to_bytes()
-    ob = G.Model(G.own_body_slots(rig_bytes)[0])   # the skin's slot numbers are those of the rig with its own body slots
-    lid = 'body.tex%d' % ob.mat_textures(skin['slots']['body']['materials'][0])[0]
+    # the eye and mouth groups must paint that texture, by a name no other one has: with the retail name they painted the first
+    # texture so called (Cloud's body atlas: a yellow shirt; Kuja's 64 x 64 cape texture, past its end: he was invisible)
+    m = G.Model(G.own_body_slots(m.to_bytes())[0])          # (apply_skin does the same: its slot numbers are the skin's)
+    ti = m.mat_textures(skin['slots']['body']['materials'][0])[0]
+    old = leaf_str(m.texs[ti].children[0].payload)[0]
+    name = (old.rsplit('.', 1)[0] + '_lid.tga').encode('latin-1')
+    m.texs[ti].children[0].payload = _str_leaf(name.decode('latin-1'))
+    retarget(m.mm, name)
+    lid = 'body.tex%d' % ti
     if lid in skin['blobs']:
         w, h = gim.decode(skin['blobs'][lid]).shape[1::-1]
-        skin['blobs'][lid] = gim.wrap_for_gmo(gim.encode_indexed(np.full((h, w), clear[0], np.uint8), pal))
+        assert w >= 2 * CW and h >= CH, 'the eye cells do not fit the eyelid texture (%dx%d)' % (w, h)   # (the game writes past its end)
+        skin['blobs'][lid] = gim.wrap_for_gmo(gim.encode_indexed(np.zeros((h, w), np.uint8), pal))
     return m.to_bytes()
