@@ -501,10 +501,10 @@ struct App {
     }
     static std::string uninstall_summary(const setup::UninstallResult& r) {
         if (!r.error.empty()) return "Nothing was removed: " + r.error + ".";
-        std::string t = "Removed " + std::to_string(r.removed.size()) + " item(s).";
+        std::string t = "Removed " + std::to_string(r.removed.size()) + (r.removed.size() == 1 ? " item." : " items.");
         if (!r.exported.empty()) t += "\n\nYour saves were copied to " + r.exported + ".";
         if (!r.kept.empty()) t += "\n\nYour saves were kept in " + r.kept + ".";
-        if (!r.later.empty()) t += "\n\n" + std::to_string(r.later.size()) + " item(s) in use by this program are removed when it closes.";
+        if (!r.later.empty()) t += "\n\n" + std::to_string(r.later.size()) + " more: still in use, removed when this program closes.";
         if (!r.failed.empty()) { t += "\n\nCould not remove (delete by hand):"; for (const auto& f : r.failed) t += "\n" + f; }
         return t + "\n\nThis program closes now.";
     }

@@ -71,7 +71,7 @@ void View::sky() {
     }
     g.stroke(Gfx::ellipse(w * .5f, h * .86f, w * .7f, h * .06f), U(1.2f), Gfx::solid(alpha(GOLD, .16f)), true);
     g.stroke(Gfx::ellipse(w * .5f, h * .86f, w * .85f, h * .11f), U(1.2f), Gfx::solid(alpha(mood, .10f)), true);
-    if (crystal_a > .02f) wire_crystal(x, y, std::min(w, h) * .21f, crystal_a * .5f);
+    if (crystal_a > .02f) wire_crystal(x, y, std::min(w, h) * .21f, crystal_a * .3f);
     uint32_t s = 12;
     auto rnd = [&] { s = s * 1103515245u + 12345u; return (float)((s >> 16) & 0x7FFF) / 32768.f; };
     for (int i = 0; i < 90; i++) {   // drifting motes of light
@@ -548,16 +548,16 @@ void View::track(const Page& p, float x, float y, float w) {   // the plan as se
 void View::draw_build(const Page& p) {
     const float x = side, w = left_w;
     float y = top + 14;
-    light_at(x + 56, y + 72);
-    emblem(U(x + 56), U(y + 72), U(140), level, p.hero);
-    const float hx = x + 134, hw = w - 134;
+    light_at(x + 64, y + 72);
+    emblem(U(x + 64), U(y + 72), U(140), level, p.hero);
+    const float hx = x + 154, hw = w - 154;
     g.text(BOLD, 12, U(hx), U(y + 30), p.eyebrow, GOLD, .28f);
     float size = 26;
-    while (size > 17 && g.width(TITLE, size, p.title, .04f) > U(hw)) size -= 1;
+    while (size > 19 && g.width(TITLE, size, p.title, .04f) > U(hw)) size -= 1;
     const std::vector<std::string> title = g.wrap(TITLE, size, p.title, U(hw), 2);
     float ty = y + 63;
     for (const std::string& l : title) { g.text(TITLE, size, U(hx), U(ty), l, GOLD_LIGHT, .04f, .45f); ty += size * 1.2f; }
-    ty = std::max(ty + 10, y + 104);
+    ty = std::max(ty + 17, y + 104);
     const float px = g.text(TITLE, 30, U(hx), U(ty), p.percent, CRYSTAL, .02f);
     g.text(BOLD, 13.5f, px + U(14), U(ty - 1), p.step_text, GOLD);
     y += 166;
@@ -601,7 +601,7 @@ void View::build_rows(const Page& p, float w) {   // w: units inside the panel
             do {
                 std::string q;
                 size_t n = std::min(cp.size(), i + (size_t)cols - (i ? 2 : 0));
-                if (n < cp.size()) for (size_t k = n; k > i + (size_t)cols * 2 / 3; k--) if (cp[k - 1] == ' ' || cp[k - 1] == '/') { n = k; break; }   // between words when there is a space near the end
+                if (n < cp.size()) for (size_t k = n; k > i + (size_t)cols * 2 / 3; k--) if (cp[k - 1] == ' ' || cp[k - 1] == '/' || cp[k - 1] == '\\') { n = k; break; }   // between words when there is a space near the end
                 for (; i < n; i++) q += utf8(cp[i]);
                 rows.push_back({q, c, MONO, rows.empty() || n <= (size_t)cols ? 0.f : 16.f});
             } while (i < cp.size());
