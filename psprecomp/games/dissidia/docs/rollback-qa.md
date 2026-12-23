@@ -23,8 +23,11 @@ Exit status: 0 all PASS, 1 a FAIL, 2 only ERRORs. A run that never reaches the f
 failure rates. Each run dir has `spec.json`, `run_A.log`, `run_B.log`, `result.json` (checks with value / limit, metrics: agree / differ counts,
 divergence episodes with repair time, max gap between checks, fps, RSS slope, undo size, scan cost, rollback depth ...).
 
-One run = two copies of the game on this host (LAN mode, own UDP span and debug ports per slot, `--jobs N` pairs in parallel), walked through the real
-menus into an Online Lobby 1-on-1 (Lightning vs Lightning, about 3 minutes), then `--secs` of random pads. The test lag starts when the fight is
+One run = two copies of the game on this host (LAN mode, own UDP span and debug ports per slot, `--jobs N` pairs in parallel) in an Online Lobby 1-on-1
+(Lightning vs Lightning), then `--secs` of random pads. Both boot straight into the Online Lobby (`PSPRECOMP_TEST_FAST_COMM=0`) and are in the battle load after
+20 to 40 s. `walk_1v1` has no fixed waits (23 Dec): each press waits for the event of the one before it (`[ADHOC] matching N ...` lines, the setup app's
+`[APPST] ... state N`, the lobby's list cursor), and a lost press is repeated. The old timed walk stretched its waits up to 3x on a busy host and then missed the menus.
+The test lag starts when the fight is
 entered (`PSPRECOMP_NET_SIMLAG_FILE=<file>`, test hook added for this suite in `psp_hle_adhoc.cpp`: the file holds `one-way ms,jitter ms,loss %`, re-read
 every 200 ms, no file = no lag; changing it mid-fight gives lag steps, loss 100 gives a blackout).
 The fight HUD is not checked (no screenshots): "in the fight" means both copies logged `[NETLINK] linked with` and the check lines advance.
@@ -127,7 +130,7 @@ and read `report.txt` in its subdir. Severity: highest of this file (tag team 2v
 
 ## Two-copy recipe (10 Dec, desktop .131: quieter than this host)
 
-`rollback_suite.py`'s walk does not reach the battle at the moment ("no [NETLINK] linked with"); use `mp_fast.py` directly:
+`mp_fast.py` directly (a plain Group Battle; the suite plays the Online Lobby 1-on-1):
 `MP_FPS=120 python3 mp_fast.py --work <work> --mode plain --secs 90 --out <dir> --slot 41 --env "PSPRECOMP_ROLLBACK=1 ..."` (`--env-a MP_FPS=120`:
 copy A only). On the desktop use `BT_GPU=1` (no Xvfb). Read per copy: `[ROLLBACK] running:` (predicted, rollbacks, depth, ms), `[NETLINK] frame N: k checks
 agreed` (now always logged), `check at frame .. differs` (a non-asking one says why), `resync from the state after frame ..`.

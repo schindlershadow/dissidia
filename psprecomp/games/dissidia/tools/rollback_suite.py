@@ -472,7 +472,7 @@ def scenarios():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
         L.append(S('net_' + key, 'net', sets, 'random pads, SIMLAG %s (one-way ms, jitter ms, loss %%)' % lag, simlag=lag, secs=90))
     # The Pixel on mobile data: the relay measured 100-540 ms round trips and 40-65 % of its upload lost for minutes,
-    # and the lobby dropped it every few seconds. The timed lobby walk breaks under that lag, so in net_mobile the lossy
+    # and the lobby dropped it every few seconds. The lobby's match request breaks under that lag, so in net_mobile the lossy
     # link starts at the fight; net_mobile_lobby runs it from the first packet.
     L.append(S('net_mobile', 'net', ['net', 'all'], 'phone on mobile data: 250 ms one-way, jitter 150, loss 20 % into A / 50 % into B on every packet, from the fight on',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, simlag_ab=('250,150,20', '250,150,50'), ts_slip_ms=800, fps_median_frac=0.88, rss_from=40,   # (rss_from: the 90 s fight's GE side steps up ~100 MB at 20-40 s)
@@ -480,7 +480,7 @@ def scenarios():
                # step, ~5 s here) that no netcode can hide, so the worst 5 s window may fall to ~35 %; what the netcode
                # owns is the typical rate (median, fps_median_frac) and the time-sync slowdown (ts_slip_ms).
                limits={'min_fps_frac': 0.35, 'max_stall': 5.0}))
-    L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the timed walk does not survive it yet',
+    L.append(S('net_mobile_lobby', 'net', [], 'net_mobile from the first packet on (lobby, match start, fight); the match request does not survive it (denied or lost)',
                secs=90, timeout=900, env={'PSPRECOMP_NET_SIM_ALL': '1'}, lag_from_start=('250,150,20', '250,150,50')))
     # A summon cut-in on cue under lag: the game holds the fight ~1.3 s per summon; every frame of the hold used to be a
     # barrier delivered on the real pad (lock step: one frame per one-way trip, ~8 fps at 100 ms).
@@ -679,75 +679,82 @@ class Driver:
             self.nxt[c.side] = now + r.uniform(0.08, 0.4)
 
 
-def walk_1v1(A, B, slack=1.0):
-    """boot -> title -> save -> Communications -> Online Lobby -> battle request -> Lightning -> Enter Battle (rt.py / mp_drive.sh sequence).
-    Returns True when both logged the link. The caller's lag file is written by `at_enter` after the last press, like mp_drive's gate."""
-    nap = lambda s: time.sleep(s * m.SCALE * slack)
+def guest_words(c, addr, n=1):
+    """n 32-bit words of the copy's guest memory (the debug socket's R); zeros when the address cannot be read."""
+    with socket.create_connection(('127.0.0.1', m.PORT[c.side]), timeout=5) as so:
+        so.sendall(('R %x %d\n' % (addr, 4 * n)).encode())
+        f = so.makefile('rb')
+        hd = f.readline().split()
+        data = f.read(int(hd[1])) if hd and hd[0] == b'OK' else b''
+    return struct.unpack('<%dI' % n, data) if len(data) == 4 * n else (0,) * n
+
+
+def lobby_cursor(c):
+    """The Online Lobby's list cursor (0 = the first player's card), None while the list is not up. docs/battle-engine/menu-comm.md section 2: app *0x08A23FF0,
+    its state S = *(app + 0x154), the screen S + 0x67B0 (vtable 0x08A11510)."""
+    app = guest_words(c, 0x08A23FF0)[0]
+    S = guest_words(c, app + 0x154)[0] if app else 0
+    scr = guest_words(c, S + 0x67B0)[0] if S else 0
+    return guest_words(c, scr + 0x1080)[0] if scr and guest_words(c, scr)[0] == 0x08A11510 else None
+
+
+WALK_ENV = {'PSPRECOMP_TEST_FAST_BOOT': '1', 'PSPRECOMP_TEST_FAST_COMM': '0', 'PSPRECOMP_ADHOC_LOG': '1', 'PSPRECOMP_TEST_APPTRACE': '1'}   # the title goes straight to the Online Lobby
+
+
+def walk_1v1(A, B):
+    """Online Lobby -> lobby 1 -> battle request -> character -> Enter Battle. Every step waits for the event the one before it caused (an [ADHOC] line, the setup
+    app's state in [APPST], the list cursor); a lost press is repeated while its event is missing. No fixed waits: the host's load does not matter.
+    Returns when both copies load the battle, RuntimeError (with a screenshot of both) when a step never comes."""
     both = (A, B)
+    press = lambda c, name: c.cmd('B %X 120' % m.BTN[name])
+    has = lambda c, pat: re.search(pat, c.text()) is not None
+
+    def app(c):   # the setup app: 5 = Player Select, 13 = the setup page, 48 and up = it leaves for the battle (docs/battle-engine/menu-quickbattle.md)
+        st = re.findall(r'\[APPST\] poll \d+ app \S+ P \S+ state (\d+)', c.text())
+        return int(st[-1]) if st else -1
+
+    def step(what, pred, again=None, every=2.0, secs=90):
+        end, nxt = time.time() + secs, 0.0
+        while not pred():
+            now = time.time()
+            if now > end or any(c.proc.poll() is not None for c in both):
+                for c in both:
+                    if c.proc.poll() is None:
+                        c.cmd('S %s' % os.path.join(c.out, 'walk_%s.tga' % c.side))
+                raise RuntimeError('walk: no %s' % what)
+            if again and now >= nxt:
+                again()
+                nxt = now + every
+            time.sleep(0.1)
+
     for c in both:
-        m.wait(lambda c=c: 'Debug socket listening' in c.text(), 180, 'debug socket ' + c.side)
-    nap(25)
-    bt = lambda c, mask, ms=120: c.cmd('B %x %d' % (mask, ms))
-
-    shots = [0]
-
-    def b2(mask, s):
-        for c in both:
-            bt(c, mask)
-        nap(s)
-        if os.environ.get('RBQA_WALK_SHOTS'):   # diagnostics: a screenshot of both copies after every step of the walk
-            shots[0] += 1
+        step('Online Lobby on ' + c.side, lambda: has(c, r'\[ADHOC\] matching \d+ created'), secs=180)
+    for c in both:
+        step('matching start on ' + c.side, lambda: has(c, r'\[ADHOC\] matching \d+ started'), lambda: press(c, 'cross'))
+    step('hello from B on A', lambda: has(A, r'\[ADHOC\] matching \d+ first hello from'))
+    # the card's menu, then its first row (1-on-1). The cursor is read before every press: B's card joins the list a moment after the hello and moves it to our own card
+    step('request sent on A', lambda: has(A, r'\[ADHOC\] matching \d+ request sent to'), lambda: press(A, 'up' if lobby_cursor(A) else 'cross'), every=1.2)
+    step('request in on B', lambda: has(B, r'\[ADHOC\] matching \d+ request from'))
+    step('established on A', lambda: has(A, r'\[ADHOC\] matching \d+ accepted by'), lambda: press(B, 'cross'), every=1.0)   # (lost while the "You've been challenged" banner is up)
+    for c in both:
+        step('Player Select on ' + c.side, lambda: app(c) >= 5)
+    if A.env.get('PICK'):   # extra d-pad presses on the character grid before Cross (scenario `pick`)
+        time.sleep(0.5)   # shortcut: fixed gaps (the grid's first frames drop presses), read the grid's cursor when a pick lands wrong
+        for k in A.env['PICK'].split(','):
             for c in both:
-                c.cmd('S %s' % os.path.join(c.out, 'walk_%s_%02d.tga' % (c.side, shots[0])))
-    b2(0x4000, 6); b2(0x4000, 4); b2(0x4000, 8); b2(0x2000, 4)
-    b2(0x40, .6); b2(0x40, .6); b2(0x4000, 5)
-    b2(0x4000, 6); b2(0x4000, 11)
-    if os.environ.get('RBQA_WALK_OLD'):
-        bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000); nap(6)
-        bt(B, 0x4000); nap(4)
-    else:
-        # The lobby steps wait for the matching session instead of fixed naps: B's hello is sent every 5 s, and if A
-        # presses "request" before B is listed, no request goes out. Order of waits: both copies' matching started, B
-        # listed on A, A's request out, B's request in, established.
-        def logw(c, pat, secs, what):
-            end = time.time() + secs * m.SCALE * slack
-            while time.time() < end:
-                if re.search(pat, c.text()):
-                    return True
-                time.sleep(0.3)
-            print('[suite] walk: no %s on %s within %.0f s' % (what, c.side, secs * m.SCALE * slack), file=sys.stderr, flush=True)
-            return False
-        for c in both:
-            logw(c, r'\[ADHOC\] matching \d+ started', 30, 'matching start')
-        logw(A, r'\[ADHOC\] matching \d+ first hello from', 20, 'hello from B')
-        nap(.5)
-        for i in range(3):   # (a press lost to a busy screen: the request again)
-            bt(A, 0x10); nap(.8); bt(A, 0x4000); nap(3); bt(A, 0x4000)
-            if logw(A, r'\[ADHOC\] matching \d+ request sent to', 6, 'request sent'):
-                break
-        if logw(B, r'\[ADHOC\] matching \d+ request from', 10, 'request in'):
-            nap(.5)
-        for i in range(3):
-            bt(B, 0x4000)
-            if logw(B, r'\[ADHOC\] matching \d+ (accept sent|established)', 4, 'accept'):
-                break
-        logw(A, r'\[ADHOC\] matching \d+ accepted by', 10, 'established')
-        nap(3)
-    for k in (A.env.get('PICK') or '').split(','):   # extra d-pad presses on the character grid before Cross (scenario `pick`; they came after the first Cross, inside the
-        if k:                                         # 'Play as this character?' dialog, and moved it to NO: every pick stayed Lightning)
-            b2(m.BTN[k], 0.8)
-    b2(0x4000, 2.5)
-    b2(0x4000, 5.5)
-    b2(0x4000, 25); b2(0x4000, 20)
-    return True
+                press(c, k)
+            time.sleep(0.4)
+    for c in both:   # the character, then YES; then Enter Battle, which counts once both have pressed it
+        step('setup page on ' + c.side, lambda: app(c) >= 12, lambda: press(c, 'cross'), every=1.0)
+    step('battle load', lambda: all(app(c) >= 48 for c in both), lambda: [press(c, 'cross') for c in both if app(c) == 13])
 
 
-def finish_walk(A, B, slack=1.0):
-    nap = lambda s: time.sleep(s * m.SCALE * slack)
+def finish_walk(A, B):
+    nap = time.sleep
     for c in (A, B):
         c.cmd('B %x 120' % 0x4000)
     nap(1)
-    end = time.time() + 90 * m.SCALE
+    end = time.time() + 180
     while time.time() < end:
         if all('[NETLINK] linked with' in c.text() for c in (A, B)):
             return True
@@ -759,11 +766,10 @@ def finish_walk(A, B, slack=1.0):
 
 
 def run_1v1(sc, out, slot):
-    # walk_1v1 presses through the title and the menus on fixed timings, so the 1v1 runs boot the full way (FAST off).
-    # mp_test's default menu-free boot puts every press one screen late and ends both copies on Search for a Room.
+    # WALK_ENV below is the 1v1 runs' own menu-free boot; mp_test's default one goes to the Group Battle screen.
     m.FAST = False
     env_common = {'PSPRECOMP_ROLLBACK': '1', 'PSPRECOMP_NET_LINK_LOG': '1', 'PSPRECOMP_NET_TRACE': '0', 'PSPRECOMP_PAD_BACKGROUND': '1', 'PSPRECOMP_ADHOC_SPAN': '4', 'MP_NETMODE': 'lan',
-                  'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0', 'PSPRECOMP_SPECTATE_DEBUG': '1'}
+                  'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_AUDIO': '0', 'PSPRECOMP_SPECTATE_DEBUG': '1', **WALK_ENV}
     for kv in filter(None, os.environ.get('RBQA_ENV', '').split(';')):   # extra variables for both copies (diagnostic runs): RBQA_ENV='K=V;K2=V2'
         k, _, v = kv.partition('='); env_common[k.strip()] = v
     m.PORT['A'], m.PORT['B'] = 9500 + 2 * slot, 9501 + 2 * slot
@@ -807,8 +813,9 @@ def run_1v1(sc, out, slot):
             return res, tails, rss, 0, 0, windows, {'A': False, 'B': False}
         drv = Driver([A, B], sc.get('seed', 1), sc.get('chords', False))
         t_link = time.time()
-        settle = 8 * m.SCALE
-        fight_t0 = t_link + settle
+        while time.time() < t_link + 60 and not all('battle phase 3' in c.text() for c in (A, B)):   # the intro is over: the fighters move
+            time.sleep(0.1)
+        fight_t0 = time.time()
         fight_end = fight_t0 + sc['secs']
         tl = sorted(sc['timeline'], key=lambda x: x[0])
         done = [False] * len(tl)
