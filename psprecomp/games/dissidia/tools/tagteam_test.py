@@ -6877,8 +6877,8 @@ def check_sp_capture_wake(a, out):
 def check_sp_rt_memo(a, out):
     """#255 (Deck, six fighters, ray tracing on): the stage's fixed draws were worked out again every frame. A 4-fighter FFA with ray-traced shadows and reflections (Vulkan, a GPU with ray query), 40 s, each
     remembered result compared with a fresh one. Passes when most stage draws, stage effects and mask draws are remembered and none is wrong ([RTMEMO] lines). PSPRECOMP_RT_MEMO_OLD=1 (--env) fails it."""
-    v = Verdict()
-    env = ['PSPRECOMP_RENDERER=vulkan', 'PSPRECOMP_VK_RT=1', 'PSPRECOMP_VK_RT_REFL=1', 'PSPRECOMP_RT_MEMO_VERIFY=1'] + list(a.env_extra)
+    v = Verdict()   # (REFL=2: the stage's effects are in the scene from reflection level Medium on)
+    env = ['PSPRECOMP_RENDERER=vulkan', 'PSPRECOMP_VK_RT=1', 'PSPRECOMP_VK_RT_REFL=2', 'PSPRECOMP_RT_MEMO_VERIFY=1'] + list(a.env_extra)
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 40)])[0])
     n = [[int(x) for x in m.groups()] for l in lines for m in [re.search(r'\[RTMEMO\].*stage (\d+) / (\d+), effects (\d+) / (\d+) / (\d+), mask (\d+) / (\d+) / (\d+)', l)] if m]
     t = [sum(c) for c in zip(*n)] or [0] * 8
