@@ -161,14 +161,16 @@ Static object `09AEEFB0`, 0x24 bytes (another object starts at `09AEEFD4`). Ever
 | `FUN_08A7F154`, `FUN_08AA141C` (CPU AI), `FUN_08B02784` (assist call), `FUN_08B3362C` (assist-chase window), `FUN_08B5CFA8` (stage effect) | "does a chase run?" (`08AB5558`) |
 | `FUN_08B3A5BC` | calls `08AB5564`, a pure script test (800..816) that ignores the controller |
 
-Global state a chase also uses, so two controllers would share it:
-* **Slow-motion channel 1** of the manager `*(0x08A62280)`: set by `FUN_08A62020`, cleared by `FUN_08A620B0`. The last writer wins and either chase's end clears it for both. The product of the channels reaches `089D5EAC` a frame late.
-* **Effect step** `*(0x089D6D80)+0x128`: 2.0 at the start, -1 at the end.
-* **Prompt tests** `FUN_08AB5264` / `FUN_08AB5330`: they look at the local player (`FUN_08842164`) and run even while the controller is idle, so a second controller would show the prompt and play its sound (0x186EF) twice.
-* **Break records**: the update waits while `FUN_08ADFDDC` reports a break on either fighter's SIDE.
+Global state every chase uses, with what our build does so that several can run (tagteam.cpp "Several chases at once"):
+* **Slow-motion channel 1** of the manager `*(0x08A62280)`: set by `FUN_08A62020`, cleared by `FUN_08A620B0`. The last writer wins and either chase's end clears it for both. The product of the channels reaches `089D5EAC` a frame late. Ours: each chase's own rate is kept in our block, the channel holds the slowest, and each chaser's step is scaled from that to its own chase's.
+* **Effect step** `*(0x089D6D80)+0x128`: 2.0 at the start, -1 at the end. Ours: stays 2.0 until the last chase ends.
+* **Prompt tests** `FUN_08AB5264` / `FUN_08AB5330`: they look at the local player (`FUN_08842164`) and run even while the controller is idle, so every controller would show the prompt and play its sound (0x186EF). Ours: only the controller of the local person's chase asks them.
+* **Break records**: the update waits while `FUN_08ADFDDC` reports a break on either fighter's SIDE, so one break can hold several chases (as retail holds its one).
 * **Camera foe word** `camera manager + 0x8B4` (last start wins). The chase shot itself lives in each fighter's own lock block.
 
-Per fighter, so safe with two chases: actor `+0x5B1` bit 0x80 (not only a chase: `FUN_08A3EB70`, the EX Burst start, ends the chase and then sets the same bit on the burst's two fighters), `+900`, `+0x538`, clock factor `+0x1250`, lock block mode and `+281`.
+Per fighter, so safe with several chases: actor `+0x5B1` bit 0x80 (not only a chase: `FUN_08A3EB70`, the EX Burst start, ends the chase and then sets the same bit on the burst's two fighters), `+900`, `+0x538`, clock factor `+0x1250`, lock block mode and `+281`.
+
+Our controllers: guest block `0x0B810000` (`TAGTEAM_CHASE2`), controllers 1 and 2 at +0 / +0x40 (retail's layout), the three rates at +0x80, the rates the current global step was made from at +0x90. Cleared and ended by the same calls that clear and end retail's.
 
 ### Pad / stick (EBOOT) [L: input.cpp]
 | Address | Fact |
