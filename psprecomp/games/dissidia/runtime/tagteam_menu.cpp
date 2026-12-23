@@ -109,7 +109,7 @@ void dissidia_tagteam_all_cpu_strength(int v, bool sp);   // tagteam.cpp: the lo
 int dissidia_tagteam_bp_pick_list(uint8_t out[64]);
 bool dissidia_tagteam_bp_enter_blocked();
 int dissidia_tagteam_bp_party_for_select();
-void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx);
+void dissidia_tagteam_bp_finalize(uint8_t* rdram, recomp_context* ctx); void dissidia_tagteam_ovf_rows(uint8_t* rdram, recomp_context* ctx);
 bool dissidia_tagteam_add_cpu_pending();
 bool dissidia_tagteam_sp_tag_on();
 bool dissidia_tagteam_sp_mode();
@@ -124,7 +124,8 @@ void dissidia_tagteam_sp_set_cfg(int row, const uint8_t in[3]);
 
 int dissidia_tagteam_room_overflow(std::string* names, uint16_t* icons, int max); int dissidia_tagteam_room_count();   // tagteam.cpp: the room's overflow members
 bool dissidia_tagteam_overflow_member();   // tagteam.cpp: this copy joined as an overflow member
-void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);   // own_session.cpp
+void dissidia_own_session_install(uint8_t* rdram); void dissidia_ownrec_pump(uint8_t* rdram); int dissidia_ownrec_compare(uint8_t* rdram);
+bool dissidia_own_status_post(uint8_t* rd, uint32_t view, uint32_t rec); void dissidia_own_status_reset(uint8_t* rd);   // own_session.cpp
 uint64_t dissidia_tagteam_ffa_taken(bool tag); int dissidia_tagteam_ffa_pick_conflicts();   // tagteam.cpp
 void dissidia_tagteam_ffa_pick(bool tag, int ch);   // tagteam.cpp: the own Player Select result (tt.char)
 uint64_t dissidia_tagteam_ffa_taken_slot(int slot); void dissidia_tagteam_ffa_pick_x(int k, int ch); void dissidia_tagteam_ffa_xjob(int k, int j);   // tagteam.cpp
@@ -1892,7 +1893,7 @@ void ready_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 void enter_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(ENTER_STEP)) f(rdram, ctx); return; }
-    if (dissidia_tagteam_group_on()) dissidia_tagteam_bp_finalize(rdram, ctx);
+    if (dissidia_tagteam_group_on()) { dissidia_tagteam_bp_finalize(rdram, ctx); dissidia_tagteam_ovf_rows(rdram, ctx); }
     g_orig_enter(rdram, ctx);
 }
 
@@ -4638,9 +4639,13 @@ void dissidia_tagteam_menu_install(uint8_t* rdram) {
 #define FFAROSTER_MUTE(A) if (ovl_menu_lookup(A)) psp_dispatch_register(A, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(A); if (dissidia_tagteam_ffaroster_on() && ffao_active()) return; o(rdram, ctx); });
     FFAROSTER_MUTE(0x08AB5008u) FFAROSTER_MUTE(0x08AB5170u) FFAROSTER_MUTE(0x08AB4B4Cu) FFAROSTER_MUTE(0x08AB51F4u) FFAROSTER_MUTE(0x08AB508Cu)
 #undef FFAROSTER_MUTE
-    if (ENV_HOT("PSPRECOMP_TTMENUS_POSTLOG")) {   // debug: the screens' message post FUN_08A6FC24(owner, code, rec, size)
+    if (ovl_menu_lookup(0x08AB7644u)) psp_dispatch_register(0x08AB7644u, [](uint8_t* rdram, recomp_context* ctx) { static FuncPtr o = ovl_menu_lookup(0x08AB7644u); if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08AB7644u)) f(rdram, ctx); return; } dissidia_own_status_reset(rdram); o(rdram, ctx); });
+    {   // the screens' message post FUN_08A6FC24(owner, code, rec, size): member status goes on our channel (#232); PSPRECOMP_TTMENUS_POSTLOG=1 (debug) logs what retail still sends
         static FuncPtr o = ovl_menu_lookup(0x08A6FC24u);
         if (o) psp_dispatch_register(0x08A6FC24u, [](uint8_t* rdram, recomp_context* ctx) {
+            if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(0x08A6FC24u)) f(rdram, ctx); return; }
+            if (static_cast<uint32_t>(ctx->r[5]) == 0x12u && dissidia_own_status_post(rdram, static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[6]))) { ctx->r[2] = 1; return; }
+            static const bool plog = ENV_HOT("PSPRECOMP_TTMENUS_POSTLOG") != nullptr; if (!plog) { o(rdram, ctx); return; }
             const uint32_t rec = static_cast<uint32_t>(ctx->r[6]); char b[96] = {};
             if (rec) std::snprintf(b, sizeof b, "%08X %08X %08X %08X", r32(rec), r32(rec + 4), r32(rec + 8), r32(rec + 12));
             std::fprintf(stderr, "[POST] owner %08X code %u rec %08X size %u [%s] ra %08X\n", static_cast<uint32_t>(ctx->r[4]), static_cast<uint32_t>(ctx->r[5]), rec, static_cast<uint32_t>(ctx->r[7]), b, static_cast<uint32_t>(ctx->r[31]));
