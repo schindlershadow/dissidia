@@ -298,6 +298,7 @@ set(RUNTIME_SOURCES
     src/psp_fep_log.cpp
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
+    src/psp_splash.cpp
     src/psp_model_lod.cpp
     src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
@@ -692,6 +693,9 @@ add_executable(test_achievements tests/test_achievements.cpp src/psp_achievement
 target_include_directories(test_achievements PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_achievements PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME achievements COMMAND test_achievements)
+add_executable(test_splash tests/test_splash.cpp)
+target_include_directories(test_splash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME splash COMMAND test_splash)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)

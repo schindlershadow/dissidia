@@ -1,5 +1,6 @@
 #include "psp_startup.h"
 #include "psp_env_hot.h"
+#include "psp_splash.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
 #include "psp_gl_window.h"
@@ -5762,6 +5763,7 @@ static void present_service_record() {
 // The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
+static GLuint g_overlay_quad_prog = 0;   // another program for the next draw_overlay_quad (uniforms already set); 0 = its own
 static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
@@ -5851,10 +5853,13 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     if (blend) { glEnable(GL_BLEND); if (pm) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
     else glDisable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glUseProgram(prog);
-    glUniform1i(u_tex, 0);
-    if (u_alpha >= 0) glUniform1f(u_alpha, blend ? g_overlay_quad_alpha : 1.f);
-    if (u_k >= 0) glUniform1f(u_k, pm ? g_overlay_quad_alpha : 1.f);
+    if (g_overlay_quad_prog) glUseProgram(g_overlay_quad_prog);
+    else {
+        glUseProgram(prog);
+        glUniform1i(u_tex, 0);
+        if (u_alpha >= 0) glUniform1f(u_alpha, blend ? g_overlay_quad_alpha : 1.f);
+        if (u_k >= 0) glUniform1f(u_k, pm ? g_overlay_quad_alpha : 1.f);
+    }
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeof verts, verts, GL_STREAM_DRAW);
@@ -6943,18 +6948,11 @@ static void present_flash(const PresentRect& pr) {
     if (!sc) glDisable(GL_SCISSOR_TEST);
 }
 
-// Start-up splash over the game's picture (every platform), from the first present until the game first draws a
-// non-black picture (the publisher logo) or 60 s. Overlays drawn after it stay visible. The check reads back a 64x36
-// copy only while the splash is up.
+// Start-up splash over the game's picture (every platform), from the first present until the game first draws a non-black
+// pixel (the publisher logo) or 60 s. Overlays drawn after it stay visible. The check reads back a 64x36 copy only while
+// the splash is up. scene_fbo 0: the game has no picture yet.
 static bool g_startup_splash = true;
-static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
-    if (!g_startup_splash) return;
-    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
-    static const auto t0 = std::chrono::steady_clock::now();
-    if (off || std::chrono::steady_clock::now() - t0 > std::chrono::seconds(60) || !scene_fbo || scene_w <= 0 || scene_h <= 0) {
-        g_startup_splash = false;
-        return;
-    }
+static bool splash_scene_is_black(GLuint scene_fbo, int scene_w, int scene_h) {
     GLint prev_read = 0, prev_draw = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
@@ -6976,38 +6974,37 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, probe_fbo);
     unsigned char px[PW * PH * 4];
     glReadPixels(0, 0, PW, PH, GL_RGBA, GL_UNSIGNED_BYTE, px);
-    int lit = 0;
-    for (int i = 0; i < PW * PH; ++i) if (std::max(px[i * 4], std::max(px[i * 4 + 1], px[i * 4 + 2])) > 40) ++lit;
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(prev_read));
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, GLuint(prev_draw));
-    // The game drew its first picture: the splash cross-fades into it over kFadeMs (no hard cut into the publisher logo).
-    constexpr double kFadeMs = 450.0;
-    static std::chrono::steady_clock::time_point fade_t0{};
+    for (int i = 0; i < PW * PH; ++i) if (std::max(px[i * 4], std::max(px[i * 4 + 1], px[i * 4 + 2])) > 1) return false;
+    return true;
+}
+static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
+    if (!g_startup_splash) return;
+    using Clock = std::chrono::steady_clock;
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_OLD"); return e && e[0] && e[0] != '0'; }();
+    static const auto t0 = Clock::now();
+    static Clock::time_point fade_t0{};
     static bool fading = false;
-    if (lit >= 4 && !fading) {
+    auto since = [](Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); };
+    if (off || since(t0) > 60 || (fading && since(fade_t0) >= kSplashFadeS)) { g_startup_splash = false; return; }
+    static const double hold = [] { const char* e = std::getenv("PSPRECOMP_SPLASH_HOLD_MS"); return e ? std::atoi(e) / 1000.0 : 0.0; }();   // test rigs: stay up at least this long
+    if (!fading && since(t0) >= hold && scene_fbo && scene_w > 0 && scene_h > 0 && !splash_scene_is_black(scene_fbo, scene_w, scene_h)) {
         fading = true;
-        fade_t0 = std::chrono::steady_clock::now();
+        fade_t0 = Clock::now();
         psp_startup_mark("start-up splash fading out (the game drew a picture)");
-    }
-    float alpha = 1.f;
-    if (fading) {
-        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - fade_t0).count();
-        if (ms >= kFadeMs) { g_startup_splash = false; return; }
-        const double t = ms / kFadeMs;
-        alpha = float((1.0 - t) * (1.0 - t) * (1.0 - t));   // ease-out: most of the splash is gone in the first third, the logo shows at once
-    } else {
-        // a slow "breathing" while the game starts, so the screen does not look frozen: 85-100 % over the black behind it
-        const double s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-        alpha = float(0.925 + 0.075 * std::cos(s * 2.0 * 3.14159265 / 2.4));
     }
     int dw = 0, dh = 0;
     psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     if (dw < 64 || dh < 64) return;
+    const double t = since(t0);
+    const SplashPose pose = psp_splash_pose(t, fading ? since(fade_t0) : -1);
+    const GLuint prog = psp_splash_program(dw, dh, t, pose);
     static GLuint tex = 0;
     static int tw = 0, th = 0;
     if (!tex || tw != dw || th != dh) {
         std::vector<uint32_t> rgba;
-        if (!psp_splash_rgba(dw, dh, &rgba)) return;
+        if (!psp_splash_rgba(dw, dh, &rgba, prog != 0)) return;
         if (!tex) glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
         glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
@@ -7021,25 +7018,20 @@ static void present_startup_splash(GLuint scene_fbo, int scene_w, int scene_h) {
         tw = dw; th = dh;
         psp_startup_mark("start-up splash drawn");
     }
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
-    glViewport(0, 0, dw, dh);
     const PresentRect full{0, 0, dw, dh, GL_LINEAR, false};
-    if (!fading) {   // the window under the splash is black while the game has not drawn yet (no stale picture shows through)
-        GLfloat cc[4];
-        glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
-        const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
-        glDisable(GL_SCISSOR_TEST);
-        glClearColor(0.f, 0.f, 0.f, 1.f);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glClearColor(cc[0], cc[1], cc[2], cc[3]);
-        if (sc) glEnable(GL_SCISSOR_TEST);
-    }
-    g_overlay_quad_alpha = alpha;
+    g_overlay_quad_prog = prog;
+    g_overlay_quad_alpha = pose.alpha;   // (the still picture, when the shader does not work)
     draw_overlay_quad(tex, full, 0.f, 0.f, 1.f, 1.f, true);
+    g_overlay_quad_prog = 0;
     g_overlay_quad_alpha = 1.f;
     glc::invalidate();
     ge_texture_invalidate_bind_cache();
     ge_shader_note_external_program();
+}
+// Main loop: keeps the splash moving at about 60 Hz while the game is still loading and presents nothing itself.
+void ge_draw_splash_tick() {
+    if (!g_startup_splash || std::chrono::steady_clock::now() - g_last_present < std::chrono::milliseconds(16)) return;
+    ge_draw_present_overlay_now();
 }
 
 // Online status icons, top-right: 0 = lag spike (waited for the other player's input, or a deep correction), 1 = input
@@ -8085,7 +8077,9 @@ void ge_draw_present_overlay_now() {
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glClearColor(0, 0, 0, 1);
     glClear(GL_COLOR_BUFFER_BIT);
+    present_startup_splash(0, 0, 0);
     present_dialog_overlay(cpr, pr);
+    g_last_present = std::chrono::steady_clock::now();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     { psp_perf::Scope swap_scope_(psp_perf::SWAP); psp_gl_swap(window); }
     if (sc) glEnable(GL_SCISSOR_TEST);

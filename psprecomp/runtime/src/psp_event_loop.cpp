@@ -983,9 +983,19 @@ static void splash_rgba(int W, int H, std::vector<uint32_t>* out) {
     const int tw = int(std::strlen(label)) * 6 * sc - sc;
     splash_text(px, W, W, H, (W - tw) / 2, H / 2 + box * 45 / 100, sc, label, tc);
 }
-bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out) {
+bool psp_splash_rgba(int W, int H, std::vector<uint32_t>* out, bool icon_alpha) {
     if (W < 64 || H < 64 || !out) return false;
     splash_rgba(W, H, out);
+    if (icon_alpha) {
+        for (uint32_t& p : *out) p &= 0x00FFFFFFu;
+        const bool big = g_splash_icon && g_splash_icon_w > 0;
+        const unsigned char* ic = big ? g_splash_icon : (g_icon_px.empty() ? nullptr : g_icon_px.data());
+        const int iw = big ? g_splash_icon_w : g_icon_w, ih = big ? g_splash_icon_h : g_icon_h;
+        const int box = std::min(W, H) * 40 / 100, x0 = (W - box) / 2, y0 = H / 2 - box * 60 / 100;   // (as in splash_rgba)
+        if (ic && iw > 0 && ih > 0)
+            for (int y = 0; y < box; ++y) for (int x = 0; x < box; ++x)
+                (*out)[size_t(y0 + y) * W + x0 + x] |= uint32_t(splash_sample(ic, iw, ih, 4, 3, box, box, x, y, false)) << 24;
+    }
     return true;
 }
 #ifndef __ANDROID__
@@ -1488,6 +1498,7 @@ void psp_event_loop(uint8_t* rdram) {
         //     were processed but no real page-flip arrived recently. No-op
         //     when a flip just presented (not dirty / within budget).
         ge_draw_present_if_stale(rdram);
+        ge_draw_splash_tick();
 
         // 2b. Service any pending debug-socket screenshot request here on
         //     the main (GL) thread — the socket thread never touches GL.

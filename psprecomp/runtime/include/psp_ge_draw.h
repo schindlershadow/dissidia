@@ -223,6 +223,7 @@ void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n);
 /// Present the last frame with the dialog/menu overlay now (game paused).
 /// Main (GL) thread.
 void ge_draw_present_overlay_now();
+void ge_draw_splash_tick();   // main loop: keeps the start-up splash moving while the game loads
 /// Where the 480x272 overlay was last drawn, as fractions (0..1) of the window: lets the settings menu map a pointer to its canvas.
 void ge_draw_overlay_rect(float* fx0, float* fy0, float* fx1, float* fy1);
 
