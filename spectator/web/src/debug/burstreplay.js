@@ -1,19 +1,14 @@
 // Debug: small replays built in this browser, played by the normal viewer: a character's EX Burst (recorded in the game, or its scripts in order), one move, one projectile.
-import { fromWireMatch, blankState, parseReplay } from '../protocol.js';
+import { fromWireMatch, blankState } from '../protocol.js';
+import { burstRecording } from '../fx/burstfinish.js';
 import { RING } from '../fx/burstfx.js';
 import { header, makeInfo } from '../../mock/sim.js';
 
 const FPS = 30, HIT_OPS = [0x0200, 0x0743], HIT_KEY = 0x0108, FORM = 0x011E;
-const base0 = (import.meta.env && import.meta.env.BASE_URL) || '/';
 /** ways to see a character's burst: [[key, label]], the first is the default */
 export const VERSIONS = (charId) => [...(charId === 5 ? [['ninja', 'Ninja'], ['sage', 'Sage']] : [['game', 'As in a match']]), ['all', 'Every script']];
-/** the character's burst as the game played it (public/bursts, made by tools/burst_recordings.py) against `foe`: { match, frames, marks }; null when there is none */
-export async function recordedBurst(charId, foe, version) {
-  let j; try { const r = await fetch(`${base0}bursts/${charId}${version === 'ninja' ? '_ninja' : ''}.bin`); if (!r.ok) return null; j = JSON.parse(await new Response(r.body.pipeThrough(new DecompressionStream('gzip'))).text()); } catch { return null; }
-  const own = j.match.fighters.findIndex((f) => f.char === charId); for (const f of j.match.fighters) if (f.fid !== own) f.char = f.char_id = foe;
-  const rep = parseReplay(j), t0 = rep.frames[0].t; for (const f of rep.frames) { f.t -= t0; for (const e of f.ev) e.t = f.t; }
-  return { ...rep, marks: burstMarks(rep.frames, own) };
-}
+/** the character's burst as the game played it against `foe`: { match, frames, marks }; null when there is none */
+export async function recordedBurst(charId, foe, version) { const r = await burstRecording(charId, foe, version); return r && { ...r, marks: burstMarks(r.frames, r.own) }; }
 /** where each burst script begins: [{ script, t, len (s) }], script 0 = Feral Chaos' battlefield */
 export function burstMarks(frames, own) {
   const marks = []; let last = null;

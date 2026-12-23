@@ -8,9 +8,11 @@
 .hud-sbrv small { font: 700 .55rem var(--font-display); letter-spacing: .16em; color: #ffe27a; } .hud-sbrv b { font: italic 700 1.1rem var(--font-body); color: #fff; font-variant-numeric: tabular-nums; }
 .hud-col { display: grid; gap: .6cqw; align-content: start; min-width: 0; }
 .hud:not(.hud-ffa) .hud-col { position: absolute; bottom: 2.4cqw; align-content: end; width: min(27cqw, 320px); font-size: .9em; }
-.hud:not(.hud-ffa) .hud-col.t0 { left: 1.8cqw; } .hud:not(.hud-ffa) .hud-col.t1 { right: 1.8cqw; text-align: right; }
+.hud:not(.hud-ffa) .hud-col.t0 { left: var(--hud-in, 1.8cqw); } .hud:not(.hud-ffa) .hud-col.t1 { right: var(--hud-in, 1.8cqw); text-align: right; }
+/* an EX Burst fills the middle: the plates go out to the sides for it */
+.stage:not(.compact):has(> .layer .cine-ex, > .cine-ex) .hud { --hud-in: 1.5cqw; }
 .hud-top { position: absolute; left: 0; right: 0; top: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); gap: 1.2cqw; align-items: start;
-  padding: calc(1.6cqw + env(safe-area-inset-top, 0px)) 1.5cqw 0; }
+  padding: calc(1.6cqw + env(safe-area-inset-top, 0px)) var(--hud-in, 1.5cqw) 0; }
 .hud-top .hud-mid { position: relative; left: auto; top: auto; transform: none; grid-column: 2; }
 .hud-top .hud-col.t0 { grid-column: 1; } .hud-top .hud-col.t1 { grid-column: 3; text-align: right; }
 .hud-ffa .hud-col { grid-template-columns: repeat(var(--n, 2), minmax(0, 1fr)); gap: .8cqw; }

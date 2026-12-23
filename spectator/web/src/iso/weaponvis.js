@@ -53,16 +53,16 @@ export function scriptPhases(objx) {
 export const WEAPON_REST = {
   3: { normal: ['wep0'] },                                                  // Firion: the sword (14 parts: spear, bow, axe, staff ... are only drawn by their moves)
   7: { normal: ['wep0'], ex: ['wep1'] },                                    // Cecil: the Dark Knight's blade; `ex` = the Paladin's (by form, not by EX Mode)
-  9: { normal: ['wep0', 'wep17'] },                                         // Bartz: the sword and the red cape (his other weapons come with his moves)
+  9: { normal: ['wep16'], ex: ['wep17', 'wep18'] },                         // Bartz: empty hands and the short cape; the long cape and the star over his head in EX Mode (chrp row). His weapons come with his moves
   15: { normal: ['wep0'], ex: ['wep1'] },                                   // Squall: Revolver (silver); the blue-edged blade is the EX Mode form
   18: { normal: [] },                                                      // Kuja: his five parts are move effects, nothing is held at rest
   22: { normal: ['wep0', 'wep1'] },                                         // Gabranth: both blades (wep2 = the joined form for his moves)
-  30: { normal: ['wep1', 'wep17'], ex: ['wep0', 'wep16'] },                 // Vaan: sword + shield; the gold set in EX Mode
+  30: { normal: [] },                                                      // Vaan: empty hands; every move switches its own weapon on and all others off (the game leaves the last one in his hands until a guard, dodge or HP attack; here he puts it away)
 };
 
 /** Fighters who hold ONE weapon at a time and swap: the parts that stay drawn whatever they hold (cape, shield). When a move draws another weapon the rest weapon is put away
- *  (the timelines only hide it for some moves, which left two or three weapons drawn at once: Firion / Bartz / Vaan). */
-export const WEAPON_SINGLE = { 3: [], 9: ['wep17'], 30: ['wep16', 'wep17'] };
+ *  (the timelines only hide it for some moves, which left two or three weapons drawn at once: Firion). */
+export const WEAPON_SINGLE = { 3: [] };
 
 /** the part that is the body: 0, except for a model that lists a weapon first (Laguna: his bazooka is part 0, `p_eht110` part 4) */
 export function bodyPart(gmo) { const b = gmo.bones.find((b) => b.drawPart > 0 && b.name.startsWith('p_')); return b ? b.drawPart : 0; }
@@ -75,6 +75,13 @@ export function weaponParts(gmo) {
 /** the one-time switches of a burst's lead-in (8000 / 8001) last until the burst ends: the events to apply before script `script`'s own, null outside a burst (Vaan puts every weapon away) */
 export function keptSwitches(tl, map, script) {
   if (!(script > 8001 && script < 9000)) return null; const evs = (tl.get(map.get(8000)) || []).filter((e) => e.once); return evs.length ? evs : null;
+}
+
+/** Vaan's moves switch their weapon in the first motion only (`_600A`); the ones that follow (`_600B`, `_600C`) have no events and go on with it: Map motion -> the motion that switched */
+export function moveStarts(gmo, tl) {
+  const out = new Map(), by = new Map(gmo.motions.map((m, i) => [m.name, i]));
+  gmo.motions.forEach((m, i) => { const q = /^(.*_6\d\d)[B-Z]$/.exec(m.name || ''), a = q && by.get(q[1] + 'A'); if (a != null && !(tl.get(i) || []).length && (tl.get(a) || []).some((e) => e.once)) out.set(i, a); });
+  return out;
 }
 
 /** rest sets from the timelines: { normal: Set(bone), ex: Set(bone), parts } */

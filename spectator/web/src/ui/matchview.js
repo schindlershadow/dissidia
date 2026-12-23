@@ -134,6 +134,8 @@ export class MatchView {
     const r = this.stage.getBoundingClientRect(); const c = r.width < 700 || r.height < 430;
     this.stage.classList.toggle('compact', c); this.stage.classList.toggle('portrait', r.height > r.width);
     if (!c) this.camBar.classList.remove('open');
+    // the plates keep to a centred 16:9 area, a little in from its sides: on a wide player they would sit far from the fight
+    if (r.width && r.height) { const box = Math.min(r.width, r.height * 16 / 9); this.stage.style.setProperty('--hud-in', Math.round((r.width - box) / 2 + box * .04) + 'px'); }
   }
   /** fullscreen overlay controls: shown on input, hidden after ~3 s */
   poke() {

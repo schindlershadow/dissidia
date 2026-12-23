@@ -8,6 +8,10 @@ Used by the spectator viewer, which cuts a recording at the decision and plays t
 About 3 s of slow motion, 5.6 to 6 s after the KO the scene, then the result and the notes the player clicks through (5 to 60 s in recordings).
 The battle music stops at the KO, or at the end of an EX Burst that kills.
 
+The winner can still start an EX Burst on the beaten foe (match 78: 0.3 s after the KO). It plays in full before the scene, and the viewer shows it to its end.
+Until Dec 2026 the publisher stopped 5 s after the KO even inside such a burst; now the 5 s count from the burst's end (`spectate.cpp`, `burst_hold`).
+For older recordings the viewer takes the missing rest from the character's recorded burst (`spectator/web/src/fx/burstfinish.js`), so the button presses in that part are not the player's own.
+
 ## The scene (`FUN_08B0A090`, loop `FUN_08B070B4`)
 
 * **Place:** `<stage>.fin` (in `map/maparc_<stage>_1.mpk`, or `finish/<stage>.fin`): magic `FIN `, count at +8, u32 ids from +0x10 = rows of the

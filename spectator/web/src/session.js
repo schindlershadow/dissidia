@@ -108,14 +108,15 @@ export class Session {
    * */
   get tMin() { return this._tMin != null ? this._tMin : this.t0; }
 
-  /** The moment the fight was decided: the last KO, when it left a team without anybody standing (a burst that kills is shown to its end). After it come the game's victory / defeat scenes, the result and the
+  /** The moment the fight was decided: the last KO, when it left a team without anybody standing (a burst that kills, or that the winner starts on the beaten foe, is shown to its end). After it come the game's victory / defeat scenes, the result and the
    * notes its player clicks through, all of it still in the recording: nothing after `end` is shown, the viewer plays its own victory scene (ui/matchview.js). live: only once the game stopped the music for it. */
   findDecision(live) {
     const f = this.frames[this.frames.length - 1]; if (!f) return null; const T = this.match.fighters, down = (i) => { const x = f.fighters[i]; return !x || x.out || x.ko || !(x.hp > 0); };
     const teams = [...new Set(T.map((x) => x.team))], lost = teams.filter((t) => T.every((x, i) => x.team !== t || down(i))); if (!lost.length || lost.length < teams.length - 1) return null;
     const lastOf = (test) => { for (let i = this.eventLog.length - 1; i >= 0; i--) if (test(this.eventLog[i])) return this.eventLog[i]; return null; };
     const ko = lastOf((e) => e.k === 'ko' && lost.includes((T[e.dst] || {}).team)); if (!ko) return null;
-    const be = lastOf((e) => e.k === 'exBurstEnd'), t = be && be.t > ko.t && be.t < ko.t + 12 ? be.t : ko.t;
+    const be = lastOf((e) => e.k === 'exBurstEnd'), w = this.bursts[this.bursts.length - 1], mine = w && w.t0 < ko.t + FINISH && (w.t1 == null || w.t1 > ko.t);
+    if (mine && w.t1 == null && live) return null; const t = mine ? w.t1 ?? f.t : be && be.t > ko.t && be.t < ko.t + 12 ? be.t : ko.t;
     if (live && !this.eventLog.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on && e.t >= ko.t - 0.2)) return null;
     const alive = teams.filter((x) => !lost.includes(x)); return { t, end: t + FINISH, winner: alive.length === 1 ? alive[0] : -1, by: ko.src };
   }
@@ -145,11 +146,12 @@ export class Session {
     this.frames.push(frame); this.shots.push(frame, this.match); this.spawns.push(frame, this.match); this.runs.push(frame, this.match); this.stageLog.push(frame, this.match);
     for (const e of frame.ev) { e.t = frame.t; this.eventLog.push(e); noteCharEvent(this.match, e); }
     frame.fighters.forEach((s, i) => { if (!s.out) noteFirstHp(this.match, i, s.hp); });
+    if (this.live && this.decided && frame.ev.some((e) => e.k === 'exBurst')) this.decided = null;   // the winner goes on with a burst
     if (this.live && !this.decided) {
       // two fighters and nobody in reserve: the KO decides, once the game stops the music for it. Elsewhere a beaten player may come back with his next fighter: only the end of the match tells
       const duel = this.match.fighters.length === 2 && ['duel', 'pve', 'assist'].includes(this.match.mode) && !this.eventLog.some((e) => e.k === 'tagIn'), has = (k) => frame.ev.some((e) => e.k === k);
       if (has('ko')) this._koAt = frame.t;
-      if (duel && (has('exBurstEnd') || this._koAt > frame.t - 2 || frame.ev.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on))) this.decided = this.findDecision(true);
+      if (duel && (has('exBurstEnd') || this.bursts.some((w) => w.t1 === frame.t) || this._koAt > frame.t - 2 || frame.ev.some((e) => e.k === 'snd' && e.kind === 'bgm' && !e.on))) this.decided = this.findDecision(true);
       else if (has('end')) this.decided = this.findDecision(false);   // (the frames stay: the clock may be among them. trim() runs when it is watched again)
     }
     if (this.live && !this.started) { this.started = true; this.clock = Math.max(0, frame.t - this.delay - (frame.t - this.tMin)); }

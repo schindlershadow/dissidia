@@ -577,7 +577,7 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
 struct FInfo { uint32_t actor = 0; uint8_t team = 0, role = 0, started = 1, human = 0; uint8_t mac[6] = {}; int ch = 0, costume = 0xFF; uint16_t hp_max = 0, brv_base = 0; bool slot = false; };
 struct Cur {   // the running match, game thread only
     bool active = false, waiting = false; int64_t wait_ms = 0;
-    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0;
+    uint32_t gen = 0, last_tick = 0xFFFFFFFFu, max_tick = 0, header_rev = 0, ordinal = 0, tick0 = 0; int off_frames = 0, decided_frames = 0, burst_hold = 0;
     int nf = 0; uint16_t joined = 0 /* fids that joined mid-match, not yet announced */; FInfo fi[MAXF]; FSnap prev[MAXF]; bool have_prev = false;
     uint16_t prev_mask = 0; int teams = 2; int group_size = 0; uint64_t match_id = 0; uint8_t mode = 0; std::vector<Player> players;
     uint32_t brv_acc[MAXF] = {}, brv_last[MAXF] = {}; uint8_t brv_att[MAXF] = {}; uint8_t last_att[MAXF] = {};
@@ -906,7 +906,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
     g_nban.store(0); g_nchreq.store(0); g_live.store(true);
-    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.winner = -1;
+    c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.burst_hold = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
     c.exb_prev = false;
     MatchMsg m; m.gen = c.gen; m.match_id = c.match_id; m.header = build_header(c); m.header_rev = c.header_rev; m.my_rank = my_rank(c.players);
@@ -1511,6 +1511,8 @@ void dissidia_spectate_frame(bool running, float age) {
     if (!fight) { if (++c.off_frames > 45) end_match(c, c.decided_frames > 0 ? 1 : (psp_adhoc_group_size() < c.group_size ? 3 : 2)); return; }
     c.off_frames = 0;
     if (dissidia_tagteam_decided()) c.decided_frames = std::max(c.decided_frames, 1) + 1;
+    // a burst the winner starts on the beaten foe is part of the fight: the 5 s count from its end (60 s at most)
+    if (c.exb_prev && c.decided_frames > 1 && ++c.burst_hold < 1800) c.decided_frames = 1;
     if (c.decided_frames > 150) { end_match(c, 1); return; }
     if (!running) return;   // paused / cut-in: the state does not move
     const uint32_t tick = uint32_t(age / 2.f);

@@ -25,4 +25,13 @@ const A = (x, script) => ({ kind: 4, slot: 0, gen: 1, owner: 0, type: 18, x, y: 
   ok(ev.length === 1 && Math.abs(ev[0].t - 100 / 30) < 0.05, `one call event (${ev.map((e) => e.t.toFixed(2))})`);
   const e = s.frames[150].ents[0]; ok(e && e.script === 10041 && e.mt >= 9, 'he plays the move he is in'); }
 { const s = new Session(mk()); s.load(run(100, (i) => fr(i, [500, 400], [], [{ ...A(i, 10041), owner: -1 }]))); ok(s.frames.every((f) => !f.ents.length), 'an assist nobody owns is not drawn'); }
+// the winner starts a burst after the KO
+{ const F = (i, end) => { const b = i >= 310 && i < end, f = fr(i, [500, i >= 300 ? 0 : 400], i === 300 ? [{ k: 'ko', src: 0, dst: 1 }] : i === 310 ? [{ k: 'exBurst', src: 0, dst: 1 }] : i === end ? [{ k: 'exBurstEnd', src: 0, dst: 1 }] : []); if (b) Object.assign(f.fighters[0], { exBurst: true, script: i < 370 ? 8000 : 8101, mt: i < 370 ? i - 310 : (i - 370) }); return f; };
+  const s = new Session(mk()); s.load(run(1500, (i) => F(i, 900))); ok(Math.abs(s.duration - 33) < 0.1, `a burst after the KO is shown to its end (${s.duration.toFixed(2)} s)`);
+  const l = new Session({ ...mk(), mode: 'duel' }, { live: true }); let early = false; run(1500, (i) => F(i, 900)).forEach((f, i) => { if (i === 300) f.ev.push({ k: 'snd', kind: 'bgm', on: false }); l.push(f); if (i > 311 && i < 899 && l.decided) early = true; }); ok(!early && l.decided && Math.abs(l.duration - 33) < 0.1, `live too (${l.duration.toFixed(2)} s)`);
+  const fs = await import('node:fs'), { finishBurst } = await import('../src/fx/burstfinish.js'), get = async (n) => { const f = new URL(`../public/bursts/${n}.bin`, import.meta.url); return fs.existsSync(f) ? new Response(fs.readFileSync(f)) : { ok: false }; };
+  const M = () => ({ ...mk(), fighters: mk().fighters.map((f, i) => ({ ...f, charId: i ? 1 : 30 })) }), cut = run(440, (i) => F(i, 900)); cut.at(-1).ev.push({ k: 'end', winner: 0 }); const full = await finishBurst(M(), cut, get), q = new Session(M()); q.load(full);
+  const sc = [...new Set(full.map((f) => f.fighters[0].script))]; ok(sc.includes(8102) && sc.includes(8500) && full.at(-1).ev.some((e) => e.k === 'exBurstEnd') && full.every((f, i) => !i || f.f > full[i - 1].f), `a recording that stops in the burst goes on with the recorded one (${sc})`);
+  ok(q.decided && q.decided.winner === 0 && full.filter((f) => f.ev.some((e) => e.k === 'end')).length === 1 && full.at(-1).fighters[1].hp === 0, 'and ends once, with the same winner');
+  const w = run(900, (i) => fr(i, [500, 400])); ok(await finishBurst(M(), w, get) === w, 'other recordings are left alone'); }
 console.log(bad ? bad + ' FAILED' : 'ALL OK'); process.exit(bad ? 1 : 0);

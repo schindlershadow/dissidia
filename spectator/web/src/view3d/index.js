@@ -280,6 +280,8 @@ class Viewer3D {
     const aspect = r.width / r.height; this.cam.aspect = aspect;
     // a tall view keeps the horizontal field of view of the 16:9 one (so the fighters fit across the screen): the vertical FOV widens
     const hf = 2 * Math.atan(Math.tan(42 * Math.PI / 360) * 16 / 9); this.cam.fov = this.baseFov = aspect >= 16 / 9 ? 42 : Math.min(100, 2 * Math.atan(Math.tan(hf / 2) / aspect) * 180 / Math.PI);
+    // how far from the middle (0..1) a fighter may be: a wide picture frames them like a 16:9 one, the rest of its width is scenery; narrow ones need all of it
+    this.sideK = (.9 - .1 * Math.max(0, Math.min(1, (aspect - 1.4) / (16 / 9 - 1.4)))) * Math.min(1, 16 / 9 / aspect);
     this.portraitK = aspect < 1 ? Math.min(1.5, 1 / Math.max(.5, aspect) * .75) : 1;   // pull back a little in portrait
     this.cam.updateProjectionMatrix(); this.w = r.width; this.h = r.height;
   }
@@ -343,7 +345,7 @@ class Viewer3D {
         const ang = Math.atan2(F[b].z - F[a].z, F[b].x - F[a].x) + Math.PI / 2; let d = Math.atan2(Math.sin(ang - this.az), Math.cos(ang - this.az)); if (Math.abs(d) > Math.PI / 2) d -= Math.sign(d) * Math.PI;
         this.az += Math.max(-.6 * dt, Math.min(.6 * dt, d * dt * .8)) * Math.min(1, (spread - 4) / 8);
       }
-      const asp = this.cam.aspect, tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * asp;
+      const asp = this.cam.aspect, tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * Math.min(asp, 16 / 9), side = this.sideK;
       const rl = !!this.real, half = Math.max(2.8, spread / 2 + (rl ? 1.5 : 2.6)), hy = Math.max(2.2, (maxY - minY) / 2 + (rl ? 1.9 : 2.4));   // real stages: tighter framing (the scenery fills the picture, the fighters are small otherwise)
       let dist = Math.max(8, half / th * 1.02, hy / tv * 1.1);   // the whole spread (plus margin) across the screen width, the height range down it
       dist = Math.min(95, dist);
@@ -354,7 +356,7 @@ class Viewer3D {
       const cc = tmp.cam; cc.fov = this.cam.fov; cc.aspect = asp; cc.near = .1; cc.far = 400; cc.updateProjectionMatrix();
       for (let it = 0; it < 3; it++) {
         cc.position.copy(tpos); cc.lookAt(tlook); cc.updateMatrixWorld(true); let m = 1;
-        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(cc); m = Math.max(m, Math.abs(tmp.v.x) / (this.real ? .9 : .8), Math.abs(tmp.v.y) / (this.real ? .84 : .72)); } });
+        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(cc); m = Math.max(m, Math.abs(tmp.v.x) / (this.real ? side : side * .92), Math.abs(tmp.v.y) / (this.real ? .84 : .72)); } });
         if (m <= 1.001) break; const dir = tpos.clone().sub(tlook); dir.multiplyScalar(Math.min(1.5, m)); tpos = tlook.clone().add(dir);
       }
     }
@@ -367,7 +369,7 @@ class Viewer3D {
           let cx = 0, cy = 0, cz = 0, span = 0; pts.forEach((q) => { cx += q.x; cy += q.y; cz += q.z; }); cx /= pts.length; cy /= pts.length; cz /= pts.length;
           pts.forEach((p1) => pts.forEach((p2) => { span = Math.max(span, Math.hypot(p1.x - p2.x, p1.z - p2.z)); }));
           const el = (now - ko.t0) / 1000, ang0 = Math.atan2(pts[pts.length - 1].z - pts[0].z, pts[pts.length - 1].x - pts[0].x) + Math.PI / 2, a = ang0 + (ko.tier >= 3 ? el * .55 - .4 : Math.sin(el * .8) * .25);
-          const tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * this.cam.aspect, dist = Math.min(60, Math.max(ko.tier >= 3 ? 9.5 : 7.5, (span / 2 + 3) / th * 1.05) * (1 - Math.min(.12, el * .04))), hh = 1.3 + dist * .1 + (ko.tier >= 3 ? Math.min(1.8, el * .7) : 0) + (this.real ? 2.2 + dist * .22 : 0);   // (real stages have walls and pillars: look down over them)
+          const tv = Math.tan(this.cam.fov * Math.PI / 360), th = tv * Math.min(this.cam.aspect, 16 / 9), dist = Math.min(60, Math.max(ko.tier >= 3 ? 9.5 : 7.5, (span / 2 + 3) / th * 1.05) * (1 - Math.min(.12, el * .04))), hh = 1.3 + dist * .1 + (ko.tier >= 3 ? Math.min(1.8, el * .7) : 0) + (this.real ? 2.2 + dist * .22 : 0);   // (real stages have walls and pillars: look down over them)
           tpos = tpos.clone().lerp(new THREE.Vector3(cx + Math.cos(a) * dist, cy + hh, cz + Math.sin(a) * dist), this._koK); tlook = tlook.clone().lerp(new THREE.Vector3(cx, cy + 1.2 + dist * tv * .3, cz), this._koK);   // (looking a little above the victims: they sit below the banner)
         }
       }
@@ -397,7 +399,7 @@ class Viewer3D {
     if (this.mode !== 'fighter' && this._ckk < .4 && this._bK < .02) {   // the eased camera may lag behind a fast fighter: pull straight back until everybody is inside the screen margin
       for (let it = 0; it < 2; it++) {
         this.cam.updateMatrixWorld(true); let m = 1;
-        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(this.cam); m = Math.max(m, Math.abs(tmp.v.x) / .9, Math.abs(tmp.v.y) / .85); } });
+        pool.forEach((i) => { const f = F[i]; for (const hh of [0, 2.2]) { tmp.v.set(f.x, f.y + hh, f.z).project(this.cam); m = Math.max(m, Math.abs(tmp.v.x) / (this.sideK * 1.05), Math.abs(tmp.v.y) / .85); } });
         if (m <= 1.001) break; this.cpos.sub(this.look).multiplyScalar(Math.min(1.6, m)).add(this.look); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);
       }
     }

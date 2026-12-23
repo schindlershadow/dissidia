@@ -1,5 +1,6 @@
 import { h } from './dom.js';
 import { Session } from '../session.js';
+import { finishBurst } from '../fx/burstfinish.js';
 import { subscribeLive, getMatch, liveState } from '../protocol.js';
 import { buildEnd } from './endscreen.js';
 import { MatchView } from './matchview.js';
@@ -64,9 +65,12 @@ export function filePage(root) {
   const f = memory.file;
   if (!f) { root.append(emptyState('No replay loaded', 'Use "Open replay" in the header to choose a saved replay file.')); return; }
   document.title = `${f.name} - Dissidia 012 Spectator`;
-  const session = new Session(f.match); session.load(f.frames);
-  const view = new MatchView(root, { match: f.match, session, mode: 'replay' });
-  return () => view.dispose();
+  let view = null, dead = false;
+  finishBurst(f.match, f.frames).catch(() => f.frames).then((frames) => {
+    if (dead) return; const session = new Session(f.match); session.load(frames);
+    view = new MatchView(root, { match: f.match, session, mode: 'replay' });
+  });
+  return () => { dead = true; view && view.dispose(); };
 }
 
 export { getMatch };
