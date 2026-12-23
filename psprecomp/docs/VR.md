@@ -27,9 +27,9 @@ It starts from the headset's app list, under Unknown Sources.
 
 | Controller | Does |
 |---|---|
-| **Hold the right stick down** for half a second | Switches the view: 1 game camera, 2 arena |
+| **Click the right stick** | Switches the view: 1 game camera, 2 arena |
 | Left stick | Moves in a fight, D-pad in menus, the pause menu and our settings. In a fight with the left grip held: D-pad |
-| Right stick | View 1: the game's camera. View 2: left / right turns around the fight in 30 degree steps, up / down goes nearer / further |
+| Right stick | Moves in a fight too. With the right grip held: the camera (view 1: the game's own; view 2: left / right turns around the fight in 30 degree steps, up / down goes nearer / further) |
 | A, B, X, Y | Cross, Circle, Square, Triangle |
 | Left / right trigger | L / R |
 | Menu button, click the left stick | Start, Select |
@@ -37,13 +37,19 @@ It starts from the headset's app list, under Unknown Sources.
 
 Holding the Meta button recentres. Flags go in `Android/data/org.psprecomp.vr/files/game/env.txt`; the log is `last_run.log` there, with one `[XR]` line every 5 seconds (frames per second and time per frame).
 
-**Two layers.** The headset gets two pictures. *Scene*: the fight, both eyes side by side, at the In Game render scale. *Panel*: a flat 1440x816 picture that stands in the room 4 m ahead; menus and videos fill it, and in a fight it is see-through and holds the game's HUD, the pause menu and our own menus and messages. For the rest of the runtime the panel is "the window", so overlays need no VR code. The game's 2D is told apart per draw (`vr_kind`) and drawn into its own picture with coverage in alpha (`vr_hud_issue`, `psp_ge_draw.cpp`).
+**Two layers.** The headset gets two pictures. *Scene*: the fight, both eyes side by side, at the In Game render scale. *Panel*: a flat 1440x816 picture that stands in the room 4 m ahead; menus and videos fill it, and in a fight it is see-through and holds the game's HUD, the pause menu and our own menus and messages. While our settings or a save dialog is open the game stands still, so the scene is not shown at all: a frozen world comes apart when the player looks around. For the rest of the runtime the panel is "the window", so overlays need no VR code. The game's 2D is told apart per draw (`vr_kind`) and drawn into its own picture with coverage in alpha (`vr_hud_issue`, `psp_ge_draw.cpp`).
+
+**The fight HUD.** While only the normal HUD is up (`hud_split`, set by the game module: not in the pause menu, an EX Burst or an intro) the panel's picture is shown in three parts that float around the player and follow slowly when they turn: the two fighters' bars low in front, the command list and attack names above. 2D next to a fighter (lock-on ring, damage numbers; `Kind::Tag`) is drawn into the scene at that fighter, facing the viewer. Lens flares are left out.
+
+**Culling.** Each world draw is tested against what both eyes see (`vr_culled`); a mesh's box is measured once. In the test fight about 2,100-2,600 of 3,560 draws are left out. The game's own stage culling stays off (`PSPRECOMP_VR_NOCULL`), since it knows only the game's camera.
+
+**Sharpness.** An eye's picture has twice the rows of the game's shape (`kTallness`): 960x1088 per eye at 2x.
 
 **How it works.** `runtime/src/vk/psp_xr.cpp` makes the Vulkan device through OpenXR, waits in `xrWaitFrame` where the window would wait for vertical sync, and gives `psp_vr` each eye's pose and field of view. Every render target remembers the pose it was drawn with, and the picture is submitted with that one, so the headset can correct a late frame. Touch controllers act as a virtual SDL gamepad. Both views keep the horizon level: the game camera gives place and heading, the head gives the rest. In view 2 the left stick is turned to match where the viewer stands.
 
 **Build.** `-DPSPRECOMP_OPENXR_INCLUDE=<folder with openxr/openxr.h>`; empty (default) leaves all of it out. The app also needs `android/vr/AndroidManifest.xml` (`make_skeleton.py --manifest`) and `lib/arm64-v8a/libopenxr_loader.so`; both header and loader are in Khronos' `openxr_loader_for_android` package (used: 1.1.65). The loader is opened at run time.
 
-**Measured on a Quest 3** (72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
+**Measured on a Quest 3, before culling and the taller pictures** (not measured since; 72 Hz, so 13.9 ms per frame; one repeatable CPU fight, about 3,900 draws; GPU times include the headset's own compositor):
 
 | Build | Frames/s | GPU ms |
 |---|---|---|
@@ -57,7 +63,7 @@ Below 2x nothing is gained: the render thread then needs 13.4 ms by itself, abou
 
 **Checked** in Monado's simulated headset: boot, menus, settings, fights in both views. On the Quest: start, title screen, both views in a CPU fight.
 
-**Known limits.** The 480x272 shape is stretched over a nearly square eye picture, so a fight is soft vertically. The lock-on ring and lens flares are 2D and lie on the panel, not at the fighter or the light. The panel is always in front, also when a fighter comes nearer than 4 m.
+**Known limits.** The HUD and the panel are always in front, also when a fighter comes nearer than they are.
 
 ## The two views
 

@@ -141,13 +141,10 @@ void read_controllers() {
             return;
         }
     }
-    {   // held for half a second: a thumb steering hard clicks the stick by accident
-        static clk::time_point since; static bool down = false, done = false;
-        const bool view = act_bool(A_RCLICK);
-        if (view && !down) { since = clk::now(); done = false; }
-        down = view;
-        if (view && !done && clk::now() - since > std::chrono::milliseconds(500)) { done = true; switch_view(); }
-    }
+    static bool view_was = false;
+    const bool view = act_bool(A_RCLICK);
+    if (view && !view_was) switch_view();
+    view_was = view;
     {   // PSPRECOMP_XR_TEST_SWITCH=<seconds>: switches the view on its own, for a simulated headset without controllers
         static const int every = std::getenv("PSPRECOMP_XR_TEST_SWITCH") ? std::atoi(std::getenv("PSPRECOMP_XR_TEST_SWITCH")) : 0;
         static auto t = std::chrono::steady_clock::now();
@@ -163,7 +160,10 @@ void read_controllers() {
         else { set(SDL_CONTROLLER_BUTTON_DPAD_UP, l.y > 0.5f); set(SDL_CONTROLLER_BUTTON_DPAD_DOWN, l.y < -0.5f); }
         l = {0, 0};
     }
-    if (fight && psp_vr::mode() == psp_vr::Mode::Arena) {   // the right stick moves the viewer, in steps (a smooth turn makes people sick)
+    // In a fight both sticks move the fighter; with the right grip held the right stick is the camera: the game's own in
+    // view 1, in view 2 it moves the viewer, in steps (a smooth turn makes people sick).
+    if (fight && !rg) { if (std::hypot(rs.x, rs.y) > std::hypot(l.x, l.y) && !lg) l = rs; rs = {0, 0}; }
+    if (fight && psp_vr::mode() == psp_vr::Mode::Arena) {
         static bool stepped = false;
         const float ax = std::fabs(rs.x), ay = std::fabs(rs.y);
         if (std::max(ax, ay) < 0.4f) stepped = false;
@@ -367,9 +367,25 @@ void end_frame() {
     quad.subImage.swapchain = pc.h; quad.subImage.imageRect = {{0, 0}, {pc.w, pc.h_px}};
     quad.pose.orientation.w = 1.f; quad.pose.position.z = -psp_vr::config().panel_dist;
     psp_vr::panel_metres(&quad.size.width, &quad.size.height);
-    const XrCompositionLayerBaseHeader* layers[2]; uint32_t n = 0;
+    const XrCompositionLayerBaseHeader* layers[4]; uint32_t n = 0;
+    // A running fight: the panel's picture is cut in three that float around the player: the fighters' bars low in front,
+    // left and right, turned towards the player, and the rest (command list, attack names) above.
+    XrCompositionLayerQuad part[3] = {quad, quad, quad};
+    const bool split = sc.filled && pc.filled && psp_vr::hud_split();
+    if (split) {
+        static const struct { int x0, y0, x1, y1; float yaw, pitch, dist, width; } cut[3] = {   // PSP pixels; degrees; metres
+            {0, 0, 480, 180, 0.f, 4.f, 2.5f, 2.3f}, {0, 180, 240, 272, 17.f, -27.f, 1.5f, 0.7f}, {240, 180, 480, 272, -17.f, -27.f, 1.5f, 0.7f}};
+        for (int i = 0; i < 3; i++) {
+            const auto& c = cut[i];
+            part[i].subImage.imageRect = {{c.x0 * pc.w / 480, c.y0 * pc.h_px / 272}, {(c.x1 - c.x0) * pc.w / 480, (c.y1 - c.y0) * pc.h_px / 272}};
+            part[i].size = {c.width, c.width * (c.y1 - c.y0) / (c.x1 - c.x0)};
+            float p[3], q[4]; psp_vr::hud_place(c.yaw, c.pitch, c.dist, p, q);
+            part[i].pose = {{q[0], q[1], q[2], q[3]}, {p[0], p[1], p[2]}};
+        }
+    }
     if (sc.filled && s.valid) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&layer);
-    if (pc.filled) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
+    if (split) for (const auto& p : part) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&p);
+    else if (pc.filled) layers[n++] = reinterpret_cast<const XrCompositionLayerBaseHeader*>(&quad);
     for (Chain& c : g_chain) if (c.filled) { XrSwapchainImageReleaseInfo ri{XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO}; ok(xrReleaseSwapchainImage(c.h, &ri), "xrReleaseSwapchainImage"); c.filled = false; }
     XrFrameEndInfo ei{XR_TYPE_FRAME_END_INFO};
     ei.displayTime = g_fs.predictedDisplayTime; ei.environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE; ei.layerCount = n; ei.layers = layers;

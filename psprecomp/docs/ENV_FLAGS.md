@@ -319,6 +319,7 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_NOCULL` | `1` | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
 | `PSPRECOMP_XR` | `1` | Use a headset through OpenXR (`vk/psp_xr.cpp`; Vulkan renderer, builds with `PSPRECOMP_OPENXR_INCLUDE` only). No headset: a message, then the window. On by default in the VR app. |
 | `PSPRECOMP_XR_VIEW` | `1` / `2`, default 1 | The view a headset starts with. |
+| `PSPRECOMP_VR_CULL` | `0` | Headset: also draws what neither eye can see (`psp_ge_draw.cpp`). |
 | `PSPRECOMP_XR_BOOST` | `1` | Asks the headset for its highest performance level (made no difference on a Quest 3). |
 | `PSPRECOMP_VR_TWO_PASS` | presence | Draws each eye on its own instead of both in one instanced draw (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`); the VR app sets 3. |

@@ -9,6 +9,8 @@ enum class Kind {
     Screen,   // full-screen passes (glow, fades, blur chain): the same in each eye's own picture
     Panel,    // HUD, menus, videos: a flat panel in front of the viewer
     Scene,    // the 3D world
+    Tag,      // 2D that belongs to a fighter (lock-on ring, damage numbers): stands in the world at that fighter, facing the viewer
+    Skip,     // not drawn (lens flares: they only make sense on a flat picture)
 };
 
 struct Config {
@@ -38,10 +40,22 @@ void panel_metres(float* w, float* h);   // size of the flat panel in the player
 void orbit(float degrees, float distance);
 void turn_stick(float* x, float* y);
 void set_menu(bool open);         // the game module: a menu is open over the fight (pause)
+void set_hud_split(bool on);      // the game module: only the normal fight HUD is up, so its parts may be placed on their own
+bool hud_split();
+/// Headset: a sphere in the game camera's space is seen by at least one eye.
+bool sphere_visible(const float centre[3], float radius);
+/// Kind::Tag: the fighter's place in the game's picture (-1..1) and its depth there (clip w).
+void tag_matrix(int eye, const float proj[16], float x, float y, float w, float out[16]);
+/// The fight HUD floats around the player and follows slowly when they turn: where a part at these angles (degrees, yaw
+/// left and pitch up positive) and distance goes in the room.
+void hud_place(float yaw, float pitch, float dist, float pos[3], float quat[4]);
+constexpr int kTallness = 2;      // headset: rows per PSP row, as a multiple of the render scale (an eye's picture is nearly square)
+inline int tallness();
 bool menu_open();
 bool scene_drawn();              // a fight was drawn in the last half second
 const Config& config();
 inline int eyes() { return mode() == Mode::Off ? 1 : 2; }
+inline int tallness() { return headset() ? kTallness : 1; }
 inline int window_eyes() { return headset() ? 1 : eyes(); }   // pictures in the window; with a headset the "window" is the flat panel
 
 /// Head pose for the display list about to be drawn (PSPRECOMP_VR_HEAD, PSPRECOMP_VR_HEAD_SWAY).

@@ -1498,6 +1498,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
         static const int burst_mode = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
+        psp_vr::set_hud_split(in_battle && !burst && !g_hud_pause_hold && in_fight());   // VR: the bars float on their own
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }

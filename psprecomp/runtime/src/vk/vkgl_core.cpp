@@ -1429,6 +1429,9 @@ static Img* snapshot_of(Img& src) {
     return &sn;
 }
 
+static uint32_t g_instances = 1;
+void set_instances(int n) { g_instances = uint32_t(n); }
+bool can_instance() { return G && G->ctx.has_clip_distance(); }
 // ---- noted draws (mirror_to, vkgl.h) ----
 struct MirrorDraw {
     VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref;
@@ -1510,9 +1513,6 @@ void mirror_run() {
     g_mirror_epoch++;
 }
 
-static uint32_t g_instances = 1;
-void set_instances(int n) { g_instances = uint32_t(n); }
-bool can_instance() { return G && G->ctx.has_clip_distance(); }
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
 // The many short strips of one GE draw as one indexed draw (0xFFFF starts the next strip): a tile-based chip goes through every draw of the
@@ -2036,6 +2036,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     if (const char* he = ENV_HOT("PSPRECOMP_HDR"); he && he[0]) gl.ctx.set_hdr_wanted(he[0] != '0');
     else gl.ctx.set_hdr_auto();
 #ifdef PSPRECOMP_OPENXR
+    if (o.xr) gl.ctx.set_hdr_wanted(false);
     if (o.xr && !psp_xr::create_session(gl.ctx.instance(), gl.ctx.physical(), gl.dev, gl.ctx.queue_family(), err)) { core_shutdown(); return false; }
     if (o.xr) psp_xr::panel_size(&dw, &dh);
     else
@@ -2414,7 +2415,6 @@ void core_swap() {
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
     Frame& f = fr();
-    if (hdr_display_changed()) g_hdr_dirty = true;
 #ifdef PSPRECOMP_OPENXR
     if (psp_xr::active()) {
         Tex* st = gl.xr_scene ? get_tex(gl.xr_scene) : nullptr;
@@ -2433,6 +2433,7 @@ void core_swap() {
         return;
     }
 #endif
+    if (hdr_display_changed()) g_hdr_dirty = true;
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
         vkDeviceWaitIdle(gl.dev);

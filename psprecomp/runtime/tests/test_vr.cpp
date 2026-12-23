@@ -67,11 +67,29 @@ int main() {
     const double vy = ca * 3 + sa * 10 - 3 * ca, vz = sa * 3 - ca * 10 - 3 * sa, in2[4] = {0, P[5] * vy, 1, -vz};
     apply(L, in2, o);
     assert(vy > 1 && std::fabs(o[1] / o[3]) < 1e-5 && std::fabs(o[3] - 10) < 1e-4);
+    // 2D next to a fighter at that point lands on the fighter, and only what an eye can see is drawn
+    const float ty = float(P[5] * vy / -vz), here[3] = {0, float(vy), float(vz)}, behind[3] = {0, 0, 20}, below[3] = {0, -60, -5};
+    tag_matrix(0, P, 0, ty, float(-vz), L);
+    const double on[4] = {0, ty, 0, 1}, beside[4] = {0.1, ty, 0, 1}; apply(L, on, o);
+    assert(std::fabs(o[1] / o[3]) < 1e-5 && std::fabs(o[3] - 10) < 1e-4);
+    apply(L, beside, o); assert(o[0] / o[3] > 0.02);
+    assert(sphere_visible(here, 0.1f) && !sphere_visible(behind, 1.f) && sphere_visible(behind, 40.f) && !sphere_visible(below, 1.f));
     toggle_view();
+    // two fighters in line with the view, 40 m apart: the viewer stands behind the nearer one
+    const float near0[3] = {0, 0, 0}, far0[3] = {0, 0, -40}; note_fighter(near0); note_fighter(far0); set_camera(down);
+    const float nv[3] = {0, float(-3 * ca), float(-3 * sa)};   // the nearer one in the game camera's space
+    assert(sphere_visible(nv, 0.5f));
+    toggle_view(); toggle_view();
     const float pos0[3] = {0, 0, -10}; note_fighter(pos0); set_camera(down);
     float sx = 0.3f, sy = 0.9f; turn_stick(&sx, &sy); assert(std::fabs(sx - 0.3f) < 1e-6 && std::fabs(sy - 0.9f) < 1e-6);
     orbit(90, 1);                                                                  // the viewer turns left: pushing away is now the camera's left
     sx = 0; sy = 1; turn_stick(&sx, &sy); assert(std::fabs(sx + 1) < 1e-6 && std::fabs(sy) < 1e-6);
+    // the floating HUD: 10 degrees left and 20 down of where the player faces, turned towards them
+    float hp[3], hq[4]; hud_place(10, -20, 2, hp, hq);
+    assert(hp[0] < -0.3f && hp[1] < -0.6f && hp[2] < -1.8f && std::fabs(std::hypot(hp[0], hp[1], hp[2]) - 2) < 1e-5);
+    // its face (+z of its own axes) points back at the player
+    const double fz[3] = {2.0 * (hq[0] * hq[2] + hq[3] * hq[1]), 2.0 * (hq[1] * hq[2] - hq[3] * hq[0]), 1 - 2.0 * (hq[0] * hq[0] + hq[1] * hq[1])};
+    for (int i = 0; i < 3; i++) assert(std::fabs(fz[i] + hp[i] / 2) < 1e-5);
     // a singular matrix is refused
     double z[16] = {}, inv[16]; assert(!invert(z, inv));
     std::puts("vr matrices ok");
