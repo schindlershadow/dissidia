@@ -888,8 +888,10 @@ Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; de
   each of the three examined repairs that split again and was equal after each of the three that held. Now they are hashed, and taken from the host when the character file is at the same address
   on both copies (`MOVE_PTR`, `MOVE_BASE`). Log `N state / move pointers of the fighters taken over`. Opt-out `PSPRECOMP_ROLLBACK_RS_MOVEPTR_OLD=1` (logs `RSINV`); suite scenario
   `fault_corrupt_move` (test aid `PSPRECOMP_ROLLBACK_CORRUPT_MOVE=<frame>` with `RESYNC_AT`) fails with it.
-- **OPEN: one value parts long after a repair that held** (22 Dec, 2 of 20 `fault_corrupt_300` runs before +0x3A4 was repaired). `fighter0.block1000` at frame 2970, 40 s after the last repair,
-  never settled before the run ended (desktop `mp_oth` r0); `fighter0.assist_gauge` 30 apart at frame 630, repaired by the next resync (`c300` r16). Cause not known.
+- **OPEN: one value parts long after a repair that held** (22 Dec). Before +0x3A4 was repaired, 2 of 20 `fault_corrupt_300` runs: `fighter0.block1000` at frame 2970, 40 s after the last
+  repair (desktop `mp_oth` r0); `fighter0.assist_gauge` 30 apart at frame 630 (`c300` r16). With the full fix 1 of 12 `fault_corrupt_pad_lag` runs (`ms_lag` r6, `repaired_in_time`): agreed
+  from 770 to 1390, parted at 1400, then `fighter1.camctl` alone differed and agreed in turn (1450-1530) and the fighters drifted (a walk is camera-relative), repairs until 2700. The camera
+  controllers are patched, so they must read something that is neither compared nor patched. Next: the same run with `PSPRECOMP_ROLLBACK_RS_DUMP=<dir>/d_%p`.
 - A checked structure's first and last line hold other words too (the next heap block's header with its size). They were patched word by word like the structure; now they follow
   the ordinary line rule (kept when a pointer among them differs or the line is not patchable by itself). Found by reading, no failure was traced to it.
   `PSPRECOMP_ROLLBACK_RS_SIDE_OLD=1` = old.
