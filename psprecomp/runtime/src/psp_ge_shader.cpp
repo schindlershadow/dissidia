@@ -6,6 +6,7 @@
 #include "psp_gl.h"
 #include "psp_ge_shader_src.h"
 #include "psp_env_hot.h"
+#include <ctime>
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -24,35 +25,76 @@ float g_psp_gles_point_size = 1.0f;   // see psp_gl.h (read on Android only)
 
 
 // ---- Surface relief trial (PSPRECOMP_RELIEF) ----
-// Reads texture brightness as height (bump mapping from screen derivatives, Mikkelsen 2010) and lightens or darkens the painted colour by how the
-// tilted surface faces a fixed light. Added to the source only when switched on, so the normal shader text (the key of the Android shader cache) stays.
+// Gives painted stage surfaces real depth: the texture's brightness (against its surroundings) is a height, the view ray is followed down into the
+// surface (parallax occlusion mapping), grooves lie in the shadow of raised parts, and the depth written is that of the point hit, so the passes that
+// read the depth buffer (ray tracing, ambient occlusion, reflections) see the shape too. Depth only goes inwards: nothing standing on a surface sinks in.
+// Added to the source only when switched on, so the normal shader text (the key of the Android shader cache) stays.
 static float relief_strength() { static const float v = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF"); return e ? std::min(std::max(float(std::atof(e)) / 100.0f, 0.0f), 1.0f) : 0.0f; }(); return v; }
-static const char* const k_relief_decl = "\nin vec3 v_fx_wpos;\nuniform vec4 u_relief;   // direction to the light (world), strength\nuniform float u_relief_from;\nuniform vec2 u_relief_dbg;   // depth in world units, 1 = show the light change alone\nuniform mat4 u_view;\n";
-static const char* const k_relief_body = R"GLSL(
+static const char* const k_relief_decl = R"GLSL(
+in vec3 v_fx_wpos;
+uniform vec4 u_relief;       // direction to the light (world), strength
+uniform float u_relief_from; // left edge (pixels) of the part that gets it
+uniform vec4 u_relief_dbg;   // depth in world units, 1 = show the height alone, window depth per NDC depth
+uniform mat4 u_view;
+uniform mat4 u_proj;
+float relief_h(vec2 uv, vec2 lod) {   // 1 = the painted surface, 0 = deepest
+    const vec3 y = vec3(0.299, 0.587, 0.114);
+    float fine = dot(textureLod(u_texture, uv, lod.x).rgb, y), soft = dot(textureLod(u_texture, uv, lod.y).rgb, y);
+    float around = dot(textureLod(u_texture, uv, lod.y + 3.0).rgb, y);
+    return clamp(0.5 + (mix(soft, fine, 0.35) - around) / (around + 0.08) * 0.9, 0.0, 1.0);
+}
+)GLSL";
+static const char* const k_relief_tc = R"GLSL(
+        float r_shade = 1.0, r_h = 1.0;
         if (u_relief.w > 0.0 && gl_FragCoord.x >= u_relief_from) {
-            float h = dot(tex.rgb, vec3(0.299, 0.587, 0.114));
-            vec3 px = dFdx(v_fx_wpos), py = dFdy(v_fx_wpos), c = cross(px, py);
-            vec2 texels = fwidth(tc) * vec2(textureSize(u_texture, 0));
-            float s = u_relief.w * clamp(2.0 - max(texels.x, texels.y) * 0.5, 0.0, 1.0);   // gone where a pixel covers 4 texels
-            float hx = dFdx(h), hy = dFdy(h);
-            if (dot(c, c) > 0.0 && s > 0.0) {
-                vec3 n = normalize(c);
-                if (dot(mat3(u_view) * n, (u_view * vec4(v_fx_wpos, 1.0)).xyz) > 0.0) n = -n;   // towards the camera
-                vec3 r1 = cross(py, n), r2 = cross(n, px);
-                float det = dot(px, r1);
-                vec3 m = normalize(abs(det) * n - u_relief_dbg.x * s * sign(det) * (hx * r1 + hy * r2));
-                float k = clamp(1.0 + s * (dot(m, u_relief.xyz) - dot(n, u_relief.xyz)), 0.75, 1.25);
-                color.rgb = u_relief_dbg.y > 0.5 ? vec3((k - 0.75) * (u_tex_double ? 1.0 : 2.0)) : color.rgb * k;
+            vec3 px = dFdx(v_fx_wpos), py = dFdy(v_fx_wpos), n = cross(px, py);
+            vec2 tx = dFdx(tc), ty = dFdy(tc), size = vec2(textureSize(u_texture, 0));
+            vec3 eye = -(transpose(mat3(u_view)) * u_view[3].xyz), v = v_fx_wpos - eye;
+            float dist = length(v), fade = u_relief.w * clamp(1.5 - dist / 40.0, 0.0, 1.0);
+            if (dot(n, n) > 0.0 && fade > 0.0) {
+                v /= dist; n = normalize(n); if (dot(n, v) > 0.0) n = -n;
+                vec3 ga = cross(py, n), gb = cross(n, px); float det = dot(px, ga);   // world offset along the surface -> texture offset
+                ga /= det; gb /= det;
+                float lod = max(0.0, 0.5 * log2(max(dot(tx * size, tx * size), dot(ty * size, ty * size))));
+                vec2 l = vec2(lod, max(lod, log2(max(size.x, size.y)) - 6.5));
+                float depth = u_relief_dbg.x * fade, down = max(-dot(v, n), 0.2);
+                vec3 along = (v + n * -dot(v, n)) * (depth / down);                  // surface offset of the ray over the whole depth
+                vec2 duv = tx * dot(along, ga) + ty * dot(along, gb);
+                float steps = mix(40.0, 16.0, down), z = 0.0, dz = 1.0 / steps, h = 1.0 - relief_h(tc, l), ph = h, pz = 0.0;
+                for (int i = 0; i < 40 && z < h && z < 1.0; i++) { pz = z; ph = h; z += dz; h = 1.0 - relief_h(tc + duv * z, l); }
+                float a = ph - pz, b = z - h, t = a + b > 1e-5 ? clamp(a / (a + b), 0.0, 1.0) : 0.0;
+                z = min(mix(pz, z, t), 1.0);
+                vec2 uv0 = tc; tc += duv * z;
+                // slope there, from the heights two soft texels apart
+                float e = exp2(l.y) / max(size.x, size.y);
+                vec2 du = vec2(e, 0.0), dv = vec2(0.0, e);
+                vec2 g = vec2(relief_h(tc + du, l) - relief_h(tc - du, l), relief_h(tc + dv, l) - relief_h(tc - dv, l)) / (2.0 * e);
+                vec3 grad = ga * dot(g, tx) + gb * dot(g, ty);
+                vec3 m = normalize(n - grad * depth);
+                vec3 L = normalize(u_relief.xyz + n * max(0.0, 0.55 - dot(u_relief.xyz, n)));   // every surface gets light at a slant
+                vec3 lalong = (L - n * dot(L, n)) * (depth / max(dot(L, n), 0.2));
+                vec2 luv = tx * dot(lalong, ga) + ty * dot(lalong, gb);
+                float sh = 0.0;
+                for (int i = 1; i <= 10; i++) { float q = z * float(i) / 11.0; sh = max(sh, (z - q) - (1.0 - relief_h(tc + luv * q, l))); }
+                float lit = clamp(dot(m, L) / max(dot(n, L), 0.3), 0.0, 1.8) * (1.0 - 0.75 * smoothstep(0.0, 0.25, sh));
+                r_shade = mix(1.0, (0.35 + 0.65 * lit) * mix(1.0, 0.7, z), min(fade * 1.2, 1.0)); r_h = 1.0 - z;
+                vec4 c0 = u_proj * (u_view * vec4(v_fx_wpos, 1.0)), c1 = u_proj * (u_view * vec4(v_fx_wpos + v * (z * depth / down), 1.0));
+                if (c1.w > 0.0) gl_FragDepth = clamp(gl_FragCoord.z + (c1.z / c1.w - c0.z / c0.w) * u_relief_dbg.z, 0.0, 1.0);
             }
         }
 )GLSL";
+static const char* const k_relief_shade = "        color.rgb = u_relief_dbg.y > 0.5 ? vec3(r_h * (u_tex_double ? 0.5 : 1.0)) : color.rgb * r_shade;\n";
 static std::string relief_fragment_src() {
     std::string s = k_fragment_shader_src;
-    const std::string decl = "in vec4 v_color;\n", at = "        if (u_tex_double)";
-    const size_t d = s.find(decl), b = s.find(at);
-    if (d == std::string::npos || b == std::string::npos) return s;
-    s.insert(b, k_relief_body);
-    s.insert(d + decl.size(), k_relief_decl);
+    const std::string decl = "in vec4 v_color;\n", body = "    vec4 color = v_color;\n", at = "        if (u_tex_double)", smp = "        vec4 tex = texture(u_texture, tc);\n";
+    const size_t b = s.find(at), t = s.find(smp), m = s.find(body);
+    // the hit point can jump between neighbouring pixels: sample with the undisturbed footprint
+    if (b == std::string::npos || t == std::string::npos || m == std::string::npos || s.find(decl) == std::string::npos) return s;
+    s.insert(b, k_relief_shade);
+    s.replace(t, smp.size(), std::string("        vec2 r_dx = dFdx(tc), r_dy = dFdy(tc);\n") + k_relief_tc + "        vec4 tex = textureGrad(u_texture, tc, r_dx, r_dy);\n");
+    s.insert(m, "    gl_FragDepth = gl_FragCoord.z;\n");
+    const std::string samp = "uniform sampler2D u_texture;\n";
+    s.insert(s.find(samp) + samp.size(), k_relief_decl);
     return s;
 }
 bool ge_shader_relief_on() { return relief_strength() > 0.0f; }
@@ -240,12 +282,14 @@ void ge_shader_set_alpha_double(bool enable) {
     u1i(g_uniforms.u_alpha_double, enable ? 1 : 0);
 }
 
-void ge_shader_set_relief(bool stage_surface) {
+void ge_shader_set_relief(bool stage_surface, float depth_range) {
     if (!g_program || !ge_shader_relief_on()) return;
+    static const bool flip = ENV_HOT("PSPRECOMP_RELIEF_FLIP") != nullptr;   // on in odd, off in even seconds of the clock: two pictures of one frozen scene
+    if (flip && !(std::time(nullptr) & 1)) stage_surface = false;
     u4f(g_uniforms.u_relief, 0.3995f, 0.799f, 0.4494f, stage_surface ? relief_strength() : 0.0f);
-    static const float depth = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_DEPTH"); return e ? float(std::atof(e)) : 0.1f; }();
+    static const float depth = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_DEPTH"); return e ? float(std::atof(e)) : 0.2f; }();
     static const float show = ENV_HOT("PSPRECOMP_RELIEF_SHOW") ? 1.0f : 0.0f;
-    if (g_uniforms.u_relief_dbg >= 0) { const float v[2] = {depth, show}; if (u_changed(g_uniforms.u_relief_dbg, v, sizeof v)) glUniform2f(g_uniforms.u_relief_dbg, depth, show); }
+    if (stage_surface) u4f(g_uniforms.u_relief_dbg, depth, show, 0.5f * depth_range, 0.0f);
     static const bool split = ENV_HOT("PSPRECOMP_RELIEF_SPLIT") != nullptr;   // the left half without it
     if (split) { GLint vp[4]; glGetIntegerv(GL_VIEWPORT, vp); u1f(g_uniforms.u_relief_from, float(vp[0]) + float(vp[2]) * 0.5f); }
 }

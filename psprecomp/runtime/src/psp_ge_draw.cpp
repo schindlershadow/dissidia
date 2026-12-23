@@ -2339,7 +2339,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         ge_shader_set_xform_3d(g);
         ge_shader_set_relief((state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT)) == 0x11Au && !fbo_tex && state.texture_enable &&
                              state.depth_test_enable && !state.depth_write_disable &&
-                             (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32));   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
+                             (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32), float(glc::dr[1] - glc::dr[0]));   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
     }
     if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
 }

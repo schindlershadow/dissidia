@@ -72,7 +72,7 @@ void ge_shader_set_alpha_double(bool enable);
 void ge_shader_set_alpha_override(float a);
 /// Trial (PSPRECOMP_RELIEF=<1..100>): shade this draw's surface from its texture's brightness. Without the variable the shader has no such code.
 bool ge_shader_relief_on();
-void ge_shader_set_relief(bool stage_surface);
+void ge_shader_set_relief(bool stage_surface, float depth_range = 1.0f);   // depth_range: glDepthRange far - near
 
 /// Per-draw UV remap applied after normalisation (FBO-as-texture):
 /// s' = s*sx, t' = flip ? 1 - t*sy : t. Identity is (1, 1, false).
