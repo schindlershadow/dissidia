@@ -180,7 +180,7 @@ The same list is in the game under Settings > System > Credits, and each setting
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).
-- Fonts: Cinzel, Crimson Text and Noto Sans (SIL Open Font License 1.1).
+- Fonts: Cinzel, Crimson Text, Noto Sans and Noto Sans Mono (SIL Open Font License 1.1).
 - Libraries: [SDL2](https://libsdl.org) (zlib), [FreeType](https://freetype.org) (FreeType License), [FFmpeg](https://ffmpeg.org)'s
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
   [glslang](https://github.com/KhronosGroup/glslang) (BSD-3-Clause), [Vulkan Headers](https://github.com/KhronosGroup/Vulkan-Headers)

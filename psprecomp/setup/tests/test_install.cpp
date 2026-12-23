@@ -237,6 +237,13 @@ int main() {
     CHECK(std::fabs(plan[1].base - plan[0].weight) < 1e-9);
     {   // Change extras on an installed game: no build step, only what changed (setup/extras.cpp)
         const std::string w = (tmp / "w").string();
+        const auto removes_our_pack = [&](const Step& st) {   // one step that deletes our pack and nothing else (remove_paths.py)
+            size_t i = 0;
+            while (i < st.argv.size() && st.argv[i].find("remove_paths.py") == std::string::npos) i++;
+            bool ours = i + 1 < st.argv.size();
+            while (++i < st.argv.size()) ours = ours && st.argv[i] == (tmp / "w/mods/texpacks/recomp-hd").string();
+            return ours;
+        };
         Options prev, e;
         prev.set("hd_textures", "0");
         auto ep = plan_extras(l, w, prev, e);
@@ -253,9 +260,8 @@ int main() {
             Options pa = prev, ea = e;
             ea.set("hd_astc", "1");
             auto ap = plan_extras(l, w, pa, ea);
-            CHECK(ap.size() == 1 && !fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
-            if (ap.size() == 1) CHECK(std::find(ap[0].argv.begin(), ap[0].argv.end(), "astc") != ap[0].argv.end());
-            fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
+            CHECK(ap.size() == 2 && removes_our_pack(ap[0]));
+            if (ap.size() == 2) CHECK(std::find(ap[1].argv.begin(), ap[1].argv.end(), "astc") != ap[1].argv.end());
             pa.set("hd_astc", "1");
             CHECK(plan_extras(l, w, pa, ea).empty());          // stays on: nothing to do
         }
@@ -282,8 +288,10 @@ int main() {
         { std::ofstream(tmp / "w/mods/texpacks/my-pack/textures.ini") << "x"; }
         Options off;
         off.set("hd_textures", "0");                         // turned off: our pack goes, the player's stays
-        CHECK(plan_extras(l, w, prev, off).empty());
-        CHECK(!fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
+        ep = plan_extras(l, w, prev, off);
+        CHECK(ep.size() == 1 && removes_our_pack(ep[0]));
+        CHECK(fs::exists(tmp / "w/mods/texpacks/recomp-hd"));   // planning deletes nothing
+        fs::remove_all(tmp / "w/mods/texpacks/recomp-hd");
         prev.set("hd_textures", "0");
         CHECK(plan_extras(l, w, prev, off).empty());
     }
