@@ -7,6 +7,7 @@
 // real pad button.
 #pragma once
 #include <SDL.h>
+#include <cstdint>
 
 constexpr SDL_JoystickID PSP_TOUCH_PAD_ID = -77;   // `which` of the synthetic controller events
 
@@ -34,6 +35,12 @@ void psp_touch_set_tall_enabled(bool on);
 int psp_touch_tall_top(int w, int h);
 // Normal window with the controls shown: the lowest pixel row (from the window top) of the controls over the top-centre; 0 = none.
 int psp_touch_top_clear(int w, int h);
+
+// Move buttons: built-in controls that press a two-button move and show only while the game says it can be used.
+enum PspTouchMove { PSP_TOUCH_DODGE, PSP_TOUCH_DASH, PSP_TOUCH_ASSIST_BRV, PSP_TOUCH_ASSIST_HP, PSP_TOUCH_EX, PSP_TOUCH_MOVES };
+// Set by the game module each frame (any thread). fight: the player is in a fight he controls; usable: bit n = move n can
+// be used now; ex_move: the EX button does the EX Mode attack. Never called: the buttons stay hidden.
+void psp_touch_set_moves(bool fight, uint32_t usable, bool ex_move);
 
 // Layout editor: every control can be dragged, resized, faded and hidden; "Add combo" creates a button that presses
 // several PSP buttons at once (e.g. L+R), optionally toggle-hold. Saved next to settings.ini in touch_layout.txt (one
