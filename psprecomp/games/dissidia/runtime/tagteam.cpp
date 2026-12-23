@@ -12696,6 +12696,9 @@ void chase_camera(uint32_t pre_att = 0, uint32_t pre_opp = 0) {
 struct ChasePair { uint32_t a = 0, f300 = 0, f2FC = 0, lockT = 0, raw252 = 0, raw276 = 0, raw356 = 0, mode = 0; int cyc = 0; uint32_t cyct = 0; };
 struct ChaseInt { uint32_t att = 0, vic = 0; int frame = -1; };
 struct ChaseHost { ChasePair pair[2]; uint32_t gen = 0; float pair_t0 = 0, t0 = -1; ChaseInt hit; } g_ch[CHASE_N];   // our side of each controller's chase: the pair's own foes, start times, an outside hit
+// Where the test aids FORCECHASE / FORCECHAIN / CHASE2_EVENT are: rolled back like the rest, so a re-simulated frame forces the same start again.
+struct ChaseAid { uint32_t gen = ~0u, open = 0, brk = 0; int next = 0, chain = 0; float blown = -1.f, since = -1.f; bool ev = false; } g_chase_aid;
+void chase_aid_gen() { if (g_chase_aid.gen != g_battle_gen) { g_chase_aid = ChaseAid(); g_chase_aid.gen = g_battle_gen; } }
 bool chase_pair_holds(uint32_t a) { for (const ChaseHost& h : g_ch) if (a && h.pair[0].a && (h.pair[0].a == a || h.pair[1].a == a)) return true; return false; }
 bool chase_pair_any() { for (const ChaseHost& h : g_ch) if (h.pair[0].a) return true; return false; }
 void chase_pair_set(uint32_t x, uint32_t other) {
@@ -13025,7 +13028,7 @@ int chase_begin(uint32_t att, uint32_t opp) {   // our part of a chase start; re
     const int k = chase_pick(att, opp); if (k < 0) return k;
     g_chase_ctl_now = rd(0x08AB6738u);
     const uint32_t ctl = chase_ctl(k);
-    if (g_log && g_nextra) std::fprintf(stderr, "[CHASE2] start k=%d t=%.2fs ctl %08X %s %08X -> %s %08X\n", k, dissidia_battle_age() / 60.0f, ctl, ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
+    if (g_log) std::fprintf(stderr, "[CHASE2] start k=%d t=%.2fs ctl %08X %s %08X -> %s %08X\n", k, dissidia_battle_age() / 60.0f, ctl, ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
     g_chase_ctl = ctl; g_chase_att = att; g_chase_opp = opp; g_chase_t0 = g_ch[k].t0 = dissidia_battle_age();
     return k;
 }
@@ -13033,8 +13036,7 @@ int chase_begin(uint32_t att, uint32_t opp) {   // our part of a chase start; re
 // ko / break = its chased fighter (break: BRV 1 until it breaks), hit = a hit from the other chase's fighter, exburst = its attacker bursts the chased one, assist = its attacker's side calls,
 // pull = its attacker starts a chase on a foe in the other one, perturb = a word of its controller changes (set on one copy only: the desync check).
 void chase2_event(const char* spec) {
-    static uint32_t gen = ~0u; static bool done = false; static uint32_t brk = 0; static float since = -1.f;
-    if (gen != g_battle_gen) { gen = g_battle_gen; done = false; brk = 0; since = -1.f; }
+    chase_aid_gen(); bool& done = g_chase_aid.ev; uint32_t& brk = g_chase_aid.brk; float& since = g_chase_aid.since;
     if (brk) { const uint32_t st = rd(brk + 0x52Cu); if (!ok(st, 0x40) || (rd(st + 0x14u) & 0xFFFFu) == 0u || dissidia_battle_age() - since > 600.f) { std::fprintf(stderr, "[CHASE2EV] t=%.2fs break of %08X done, chases running %d %d %d\n", dissidia_battle_age() / 60.0f, brk, chase_on(0), chase_on(1), chase_on(2)); brk = 0; }
         else if ((rd(st + 0x14u) & 0xFFFFu) > 1u) wr(st + 0x14u, (rd(st + 0x14u) & 0xFFFF0000u) | 1u); }
     if (done) return;
@@ -18828,7 +18830,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
     }
     if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE")) {   // debug: "cpu" / "enemy2": that fighter starts the Chase as soon as its chase window is open (what FUN_08B3526C does on the press)
         g_ram = rdram; g_ctx = ctx;
-        static uint32_t last_open = 0;
+        chase_aid_gen(); uint32_t& last_open = g_chase_aid.open;
         const std::string who = tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE");
         const uint32_t hs = rd(g_bs + 84u); uint32_t a = 0;
         if (who.compare(0, 4, "slot") == 0 && who.size() == 5) a = srd(g_bs + 56u + 4u * static_cast<uint32_t>(who[4] == '1'));   // absolute (the same on every machine of a lock-step test)
@@ -18838,13 +18840,13 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         if (ok(a, 0x12D0) && ok(ctl, 0x40) && rd(ctl) == 0) {
             const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
             const uint32_t fo0 = rd(a + 0x300u); const int fs0 = ok(fo0, 0x12D0) ? static_cast<int16_t>(rd(fo0 + 0x180u) & 0xFFFFu) : -9;
-            static float blown_since = -1; if (fs0 == 700 || fs0 == 701 || fs0 == 750 || fs0 == 751) { if (blown_since < 0) blown_since = dissidia_battle_age(); } else blown_since = -1;
+            float& blown_since = g_chase_aid.blown; if (fs0 == 700 || fs0 == 701 || fs0 == 750 || fs0 == 751) { if (blown_since < 0) blown_since = dissidia_battle_age(); } else blown_since = -1;
             bool open = call(0x08B33580u, a) != 0 || (tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE_NOGATE") && blown_since >= 0 && dissidia_battle_age() - blown_since >= 6.f);
             // debug: PSPRECOMP_TAGTEAM_FORCECHASE_AT=<s>,<s>,...: a chase between the attacker and its foe starts at each of these battle times (seconds), whatever the foe is doing
             if (const char* at = tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHASE_AT")) {
-                static size_t nxt = 0; static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; nxt = 0; }
+                int& nxt = g_chase_aid.next;
                 std::vector<float> ts; for (const char* q = at; *q;) { char* e = nullptr; ts.push_back(static_cast<float>(std::strtod(q, &e))); if (e == q) break; q = *e == ',' ? e + 1 : e; }
-                if (nxt < ts.size() && dissidia_battle_age() / 60.0f >= ts[nxt]) { nxt++; open = true; last_open = 0; }
+                if (nxt < static_cast<int>(ts.size()) && dissidia_battle_age() / 60.0f >= ts[nxt]) { nxt++; open = true; last_open = 0; }
             }
             { const uint32_t fo = rd(a + 0x300u); const int fs = ok(fo, 0x12D0) ? static_cast<int16_t>(rd(fo + 0x180u) & 0xFFFFu) : -9; if (fs >= 700 && fs < 800) std::fprintf(stderr, "[FORCECHASE] t=%.2fs %s gate %d +190 %08X +380 %08X foe %08X foe script %d\n", dissidia_battle_age() / 60.0f, role_of(a), open, rd(a + 0x190u), rd(a + 0x380u), rd(a + 0x300u), ok(rd(a + 0x300u), 0x12D0) ? static_cast<int16_t>(rd(rd(a + 0x300u) + 0x180u) & 0xFFFFu) : -9); }
             if (open && last_open != a) {
@@ -18872,7 +18874,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         }
     }
     if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN")) {   // debug "<s>[,<s>...]": a chained chase: from each of those battle times on, once a chase runs, a second chase by two fighters outside it (what desk_1119_stopped.log showed)
-        static uint32_t gen = ~0u; static int done = 0; if (gen != g_battle_gen) { gen = g_battle_gen; done = 0; }
+        chase_aid_gen(); int& done = g_chase_aid.chain;
         const uint32_t ctl = rd(0x08AB6738u);
         const char* q = tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN"); for (int i = 0; i < done && q; i++) if ((q = std::strchr(q, ','))) q++;
         if (q && ok(ctl, 0x40) && rd(ctl) != 0 && dissidia_battle_age() / 60.0f >= static_cast<float>(std::atof(q))) {
@@ -19865,7 +19867,7 @@ template <class S> void all(S& z) {
     if (m & 0x8) { z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.vec(g_xas_dead); z.vec(g_xas_unload_q); z.map(g_xas_refs); }
     if (m & 0x10) { z.pod(g_hits); z.pod(g_nhits); z.pod(g_hits2); z.pod(g_nhits2); }
     if (m & 0x20) { z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot); }
-    if (m & 0x40) { z.pod(g_ch); z.vec(g_chase_cam); }
+    if (m & 0x40) { z.pod(g_ch); z.pod(g_chase_aid); z.vec(g_chase_cam); }
     if (m & 0x80) { z.pod(g_exrev); z.pod(g_atk_due); z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); }
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
     if (m & 0x200) oob_save(z);
@@ -19949,7 +19951,7 @@ template <class S> void battle(S& z) {
     z.pod(g_st_hold_t); z.pod(g_st_hold_bs); z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin);
     z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.pod(g_hits); z.pod(g_nhits);
     z.pod(g_hits2); z.pod(g_nhits2); z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot);
-    z.pod(g_ch); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
+    z.pod(g_ch); z.pod(g_chase_aid); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
     z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen);
 }
 #undef pod
