@@ -238,6 +238,9 @@ namespace {
 bool hudlock_on() { static const bool on = ENV_HOT("PSPRECOMP_TAGTEAM_NOHUDLOCK") == nullptr; return on; }   // the big panels follow the human's lock-on (NOHUDLOCK=1: always the slot fighters)
 uint32_t hud_panel_fighter(uint32_t side); uint32_t hud_side(); int hud_extra_side(uint32_t* me_out = nullptr);
 uint32_t g_chase_ctl_now = 0;   // the chase controller of the running chase (FUN_08AB6348 a0), 0 before the first
+// Two chases at once (issue #227): retail's controller is k = 0; k = 1 is a second one with the same layout in our own guest block. Below at "Two chases at once".
+constexpr int CHASE_N = 2; uint32_t g_chase_b = 0;
+uint32_t chase_ctl(int k); bool chase_on(int k); bool chase_any(); int chase_of(uint32_t actor); bool chase_pair_any();
 uint32_t srd(uint32_t a);   // a slot table word (bs+56/60) as retail set it: the real slot fighter while a chase lends the entry to an extra
 
 
@@ -10809,7 +10812,7 @@ void clock_watch() {
     if (!g_bs || off) return;
     static std::map<uint32_t, float> high_since; static std::set<std::pair<uint32_t, uint32_t>> told; static uint32_t gen = ~0u;
     if (gen != g_battle_gen) { gen = g_battle_gen; high_since.clear(); g_clk_last.clear(); }
-    const bool chase = g_chase_ctl_now && ok(g_chase_ctl_now, 0x40) && rd(g_chase_ctl_now) != 0;
+    const bool chase = chase_any();
     const float now = dissidia_battle_age() / 60.0f;
     // test aid PSPRECOMP_TAGTEAM_TEST_CLKSTICK=<s> (regression check sp_clkwatch): at that battle second, retail's channel setter puts slot 1's ch5 at 16.67 and leaves it
     if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CLKSTICK"); e && g_ctx) { static uint32_t stuck_gen = ~0u; const uint32_t S = srd(g_bs + 60u);
@@ -11696,7 +11699,7 @@ void exko_scrub() {
     if (lastph == 4u && ph == 3u && !g_decided) { until = age + 600.f; if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs the finish phase ended (4 -> 3): marks are taken off every standing fighter for 10 s\n", age / 60.0f); }
     lastph = ph;
     { float& lastskip = g_exs_lastskip; if (g_kofskip_age > -1e8f && g_kofskip_age != lastskip && !g_decided) { lastskip = g_kofskip_age; until = age + 600.f; if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs a finish request was skipped for a parked slot fighter (KOLOOP guard): marks are taken off every standing fighter for 10 s\n", age / 60.0f); } }   // (the guard path: the phase may never be seen at 4 here)
-    const bool chase_on = g_chase_ctl_now && rd(g_chase_ctl_now) != 0;   // (the pointer stays set after a chase: its state word says whether one runs)
+    const bool chase_on = chase_any();   // (the pointer stays set after a chase: its state word says whether one runs)
     if (ph != 3u || g_decided || !g_nextra || !intro_done() || exb_running() || finish_busy() || entrance_busy() || chase_on || age < 600.f) {   // (exb_busy() also holds for the burst CHANCE / EX Mode flags: the desktop log had it true for the first seconds after the burst while the human was frozen)
         if (g_log && ph == 3u && until > 0.f && age < until) { static float lastp = -1e9f; static int n = 0; if (age - lastp >= 120.f && n++ < 40) { lastp = age; std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs not scrubbing: undecided %d extras %d intro %d exb_busy %d (why %d) entrance %d chase %d\n", age / 60.0f, !g_decided, g_nextra, intro_done(), exb_busy(), g_exbdbg_why, entrance_busy(), chase_on); } }
         since.clear(); return; }
@@ -12677,14 +12680,17 @@ void chase_camera(uint32_t pre_att = 0, uint32_t pre_opp = 0) {
 // which in a tag battle may not be the other fighter of the chase (FUN_08B35018 / FUN_08B333F0). So for the chase's
 // duration both fighters have each other as foe / target / lock target; their own go back when it is over.
 struct ChasePair { uint32_t a = 0, f300 = 0, f2FC = 0, lockT = 0, raw252 = 0, raw276 = 0, raw356 = 0, mode = 0; int cyc = 0; uint32_t cyct = 0; };
-ChasePair g_cpair[2]; uint32_t g_cpair_ctl = 0, g_cpair_gen = 0; float g_cpair_t0 = 0;
-bool chase_pair_holds(uint32_t a) { return a && g_cpair[0].a && (g_cpair[0].a == a || g_cpair[1].a == a); }
+struct ChaseInt { uint32_t att = 0, vic = 0; int frame = -1; };
+struct ChaseHost { ChasePair pair[2]; uint32_t gen = 0; float pair_t0 = 0, t0 = -1; ChaseInt hit; } g_ch[CHASE_N];   // our side of each controller's chase: the pair's own foes, start times, an outside hit
+bool chase_pair_holds(uint32_t a) { for (const ChaseHost& h : g_ch) if (a && h.pair[0].a && (h.pair[0].a == a || h.pair[1].a == a)) return true; return false; }
+bool chase_pair_any() { for (const ChaseHost& h : g_ch) if (h.pair[0].a) return true; return false; }
 void chase_pair_set(uint32_t x, uint32_t other) {
     const uint32_t L = rd(x + 0x5ACu);
     wr(x + 0x300u, other); wr(x + 0x2FCu, other);
     if (ok(L, 0x200) && call(LOCK_GET, L) != other) call(LOCK_SET, L, other);
 }
-void chase_pair_start(uint32_t att, uint32_t opp) {
+void chase_pair_start(int ck, uint32_t att, uint32_t opp) {
+    ChaseHost& h = g_ch[ck]; ChasePair* const g_cpair = h.pair;
     if (!g_nextra || !g_bs || ENV_HOT("PSPRECOMP_TAGTEAM_NOCHASEPAIR") || !ok(att, 0x12D0) || !ok(opp, 0x12D0) || att == opp || !xfoes(att, opp)) return;
     if (g_cpair[0].a) {   // a chase chained from a running one: the first pair's own values are kept
         if (g_log) { std::fprintf(stderr, "[CHASEPAIR] t=%.2fs chained chase start %s %08X -> %s %08X (pair %08X / %08X kept); lock blocks:", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(opp), opp, g_cpair[0].a, g_cpair[1].a);
@@ -12694,7 +12700,7 @@ void chase_pair_start(uint32_t att, uint32_t opp) {
     const uint32_t xs[2] = {att, opp};
     for (int k = 0; k < 2; k++) { const uint32_t x = xs[k], L = rd(x + 0x5ACu); const bool lo = ok(L, 0x200);
         g_cpair[k] = {x, rd(x + 0x300u), rd(x + 0x2FCu), lo ? call(LOCK_GET, L) : 0u, lo ? rd(L + 252u) : 0u, lo ? rd(L + 276u) : 0u, lo ? rd(L + 356u) : 0u, lo ? rd(L + 264u) : 0u, cyc_of(x).cyc, cyc_of(x).target}; }
-    g_cpair_gen = g_battle_gen; g_cpair_t0 = dissidia_battle_age();
+    h.gen = g_battle_gen; h.pair_t0 = dissidia_battle_age();
     if (g_log) std::fprintf(stderr, "[CHASEPAIR] t=%.2fs %s %08X (foe %08X target %08X lock %08X) <-> %s %08X (foe %08X target %08X lock %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, g_cpair[0].f300, g_cpair[0].f2FC, g_cpair[0].lockT, role_of(opp), opp, g_cpair[1].f300, g_cpair[1].f2FC, g_cpair[1].lockT);
     chase_pair_set(att, opp); chase_pair_set(opp, att);
 }
@@ -12798,22 +12804,9 @@ void chase_debug_step() {
     for (int i = 0; i < nf; i++) { const float dx = rdf(f[i] + 0x80u) - rdf(mgr + 0x50u), dy = rdf(f[i] + 0x84u) - rdf(mgr + 0x54u), dz = rdf(f[i] + 0x88u) - rdf(mgr + 0x58u), d = dx * dx + dy * dy + dz * dz; if (d < best) { best = d; near = f[i]; } }
     std::fprintf(stderr, "  camera eye (%.1f,%.1f,%.1f) look-at (%.1f,%.1f,%.1f) nearest to look-at: %s %08X (%.1f m)\n", rdf(mgr + 0x40u), rdf(mgr + 0x44u), rdf(mgr + 0x48u), rdf(mgr + 0x50u), rdf(mgr + 0x54u), rdf(mgr + 0x58u), ok(near, 0x12D0) ? role_of(near) : "-", near, std::sqrt(best));
 }
-void chase_pair_step() {   // every frame: the pair is held while the chase runs, put back when it is over
-    TtStep tt_step_("chase_pair_step");
-    if (!g_cpair[0].a) return;
-    const bool over = g_cpair_gen != g_battle_gen || !g_chase_ctl_now || rd(g_chase_ctl_now) == 0;
-    if (!over) {
-        if (const char* fk = ENV_HOT("PSPRECOMP_TAGTEAM_CHASE_FAKELOCK")) {   // debug: an L press (lock switch) by the human in the chase, <fk> frames after its start (the lock block put in mode 1 first: natural chases leave it there)
-            static float done_t0 = -1;
-            for (int k = 0; k < 2; k++) if (pad_driven(g_cpair[k].a) && g_cpair_t0 != done_t0 && dissidia_battle_age() - g_cpair_t0 >= static_cast<float>(std::atoi(fk))) {
-                done_t0 = g_cpair_t0; const uint32_t L = rd(g_cpair[k].a + 0x5ACu);
-                const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                if (ok(L, 0x200)) { if (rd(L + 264u) != 1) { g_lock_bypass = true; call(LOCK_MODE, L, 1u, 0u); g_lock_bypass = false; } std::fprintf(stderr, "[CHASE] (test) fake L press in the chase\n"); call(LOCK_MODE, L, 0u, 0u); }
-                g_ctx->r[29] = static_cast<int32_t>(sp0);
-            }
-        }
-        chase_pair_set(g_cpair[0].a, g_cpair[1].a); chase_pair_set(g_cpair[1].a, g_cpair[0].a); return; }
-    if (g_cpair_gen == g_battle_gen) for (int k = 0; k < 2; k++) {
+void chase_pair_end(int ck) {   // the chase is over: both fighters get their own foe / target / lock back
+    ChaseHost& h = g_ch[ck]; ChasePair* const g_cpair = h.pair;
+    if (h.gen == g_battle_gen) for (int k = 0; k < 2; k++) {
         const ChasePair& c = g_cpair[k]; if (!ok(c.a, 0x12D0)) continue;
         const uint32_t L = rd(c.a + 0x5ACu);
         wr(c.a + 0x300u, c.f300); wr(c.a + 0x2FCu, c.f2FC);
@@ -12890,25 +12883,61 @@ void exbstart_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     g_orig_exbstart(rdram, ctx);
 }
+void chase_pair_step() {   // every frame: the pair is held while the chase runs, put back when it is over
+    TtStep tt_step_("chase_pair_step");
+    for (int ck = 0; ck < CHASE_N; ck++) {
+    ChaseHost& h = g_ch[ck]; ChasePair* const g_cpair = h.pair;
+    if (!g_cpair[0].a) continue;
+    const bool over = h.gen != g_battle_gen || !chase_on(ck);
+    if (!over) {
+        if (const char* fk = ENV_HOT("PSPRECOMP_TAGTEAM_CHASE_FAKELOCK")) {   // debug: an L press (lock switch) by the human in the chase, <fk> frames after its start (the lock block put in mode 1 first: natural chases leave it there)
+            static float done_t0 = -1;
+            for (int k = 0; k < 2; k++) if (pad_driven(g_cpair[k].a) && h.pair_t0 != done_t0 && dissidia_battle_age() - h.pair_t0 >= static_cast<float>(std::atoi(fk))) {
+                done_t0 = h.pair_t0; const uint32_t L = rd(g_cpair[k].a + 0x5ACu);
+                const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+                if (ok(L, 0x200)) { if (rd(L + 264u) != 1) { g_lock_bypass = true; call(LOCK_MODE, L, 1u, 0u); g_lock_bypass = false; } std::fprintf(stderr, "[CHASE] (test) fake L press in the chase\n"); call(LOCK_MODE, L, 0u, 0u); }
+                g_ctx->r[29] = static_cast<int32_t>(sp0);
+            }
+        }
+        chase_pair_set(g_cpair[0].a, g_cpair[1].a); chase_pair_set(g_cpair[1].a, g_cpair[0].a); continue; }
+    chase_pair_end(ck);
+    }
+}
 FuncPtr g_orig_chase = nullptr; uint32_t g_chase_ctl = 0, g_chase_att = 0, g_chase_opp = 0; float g_chase_t0 = -1; float g_chase_shots_until = -1, g_chase_next_shot = 0;
 // Retail's chase knows two fighters only, so a third can knock one out of it and strand the chase camera. So: a hit
 // from outside the pair, or running past CHASE_MAX frames, ends the chase the retail way (FUN_08AB54E4); a fighter
 // outside the running chase with lock block +281 set gets FUN_08B3AF54. PSPRECOMP_TAGTEAM_NOCHASEINT=1 turns this off;
 // CHASE_FAKEHIT=<frames> is the test aid.
 constexpr int CHASE_MAX_FRAMES = 900;   // 15 s: retail chases last 1-3 s
-struct ChaseInt { uint32_t att = 0, vic = 0; int frame = -1; } g_chase_int;
 std::set<uint32_t> g_chase_touched; uint32_t g_chase_touched_gen = 0;   // fighters that were in a chase (+281 is also the camera flag of other scenes: only these are swept)
+// ---- Two chases at once (issue #227) ---- Every retail chase function takes the controller in a0, so a second one (g_chase_b, 0x24 bytes as retail's) runs the same code:
+// a start gets the free controller (chase_pick), the per-frame task updates it after retail's, and what ends or clears retail's from outside does the same to it.
+// Tag battles only. PSPRECOMP_TAGTEAM_CHASE2_OLD=1: one controller, a second pair's start is refused.
+bool chase2_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_CHASE2_OLD") != nullptr || ENV_HOT("PSPRECOMP_TAGTEAM_CHASESTEAL_OLD") != nullptr; return v; }
+uint32_t chase_ctl(int k) { return k == 0 ? g_chase_ctl_now : g_chase_b; }
+bool chase_on(int k) { const uint32_t c = chase_ctl(k); return g_bs && g_chase_ctl_now && ok(c, 0x40) && (k == 0 || g_nextra) && rd(c) != 0; }
+bool chase_any() { return chase_on(0) || chase_on(1); }
+bool chase_has(int k, uint32_t a) { return a && chase_on(k) && (rd(chase_ctl(k) + 28u) == a || rd(chase_ctl(k) + 32u) == a); }
+bool g_chase_own_end = false;   // our own end of one chase (chase_end_hook must not end the other)
+void chase_end(int k) {   // the retail way (FUN_08AB54E4)
+    const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+    g_chase_own_end = true; call(0x08AB54E4u, chase_ctl(k)); g_chase_own_end = false;
+    g_ctx->r[29] = static_cast<int32_t>(sp0);
+}
 void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
     static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOCHASEINT") != nullptr;
     if (off || !g_bs) return;
-    const uint32_t ctl = g_chase_ctl_now, st = ok(ctl, 0x40) ? rd(ctl) : 0u;
     const float age = dissidia_battle_age();
-    uint32_t pa = 0, po = 0; if (st) { pa = rd(ctl + 28u); po = rd(ctl + 32u); }
     if (g_chase_touched_gen != g_battle_gen) { g_chase_touched.clear(); g_chase_touched_gen = g_battle_gen; }
+    for (int ck = 0; ck < CHASE_N; ck++) {
+    ChaseInt& g_chase_int = g_ch[ck].hit; const float g_chase_t0 = g_ch[ck].t0;
+    const uint32_t ctl = chase_ctl(ck), st = chase_on(ck) ? rd(ctl) : 0u;
+    if (static uint32_t was[CHASE_N] = {}; g_log && g_nextra && st != was[ck]) { std::fprintf(stderr, "[CHASE2] state k=%d t=%.2fs %u -> %u\n", ck, age / 60.0f, was[ck], st); was[ck] = st; }
+    uint32_t pa = 0, po = 0; if (st) { pa = rd(ctl + 28u); po = rd(ctl + 32u); }
     if (st) { g_chase_touched.insert(pa); g_chase_touched.insert(po); }
     if (st && ENV_HOT("PSPRECOMP_TAGTEAM_CHASE_FAKEHIT") && g_chase_int.frame < 0 && age - g_chase_t0 >= static_cast<float>(std::atoi(ENV_HOT("PSPRECOMP_TAGTEAM_CHASE_FAKEHIT")))) {
-        static float done_t0 = -1;
-        if (g_chase_t0 != done_t0) { done_t0 = g_chase_t0; uint32_t f[6]; const int nf = all_fighters(f);
+        static float done_t0[CHASE_N] = {-1.f, -1.f};
+        if (g_chase_t0 != done_t0[ck]) { done_t0[ck] = g_chase_t0; uint32_t f[6]; const int nf = all_fighters(f);
             for (int i = 0; i < nf; i++) if (f[i] != pa && f[i] != po && ok(pa, 0x12D0) && side_of(f[i]) == side_of(pa) && alive(f[i])) { g_chase_int = {f[i], po, g_hframe}; std::fprintf(stderr, "[CHASE] t=%.2fs (test) fake hit of %s %08X on the chased %s %08X\n", age / 60.0f, role_of(f[i]), f[i], role_of(po), po); break; } }
     }
     if (!st) g_chase_int = ChaseInt();
@@ -12916,16 +12945,15 @@ void chase_interrupt_step(uint8_t* rdram, recomp_context* ctx) {
     if (st && (g_chase_int.frame >= 0 || timeout)) {
         if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs INTERRUPTED (%s): state %u, %s %08X <-> %s %08X%s%s | ended with FUN_08AB54E4\n", age / 60.0f, timeout ? "running too long" : "hit by a fighter outside the chase", st,
             ok(pa, 0x12D0) ? role_of(pa) : "?", pa, ok(po, 0x12D0) ? role_of(po) : "?", po, g_chase_int.frame >= 0 ? " | hitter " : "", g_chase_int.frame >= 0 && ok(g_chase_int.att, 0x12D0) ? role_of(g_chase_int.att) : "");
-        const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-        call(0x08AB54E4u, ctl);
-        ctx->r[29] = static_cast<int32_t>(sp0);
+        chase_end(ck);
         g_chase_int = ChaseInt();
     }
+    }
     // recovery: a lock block still in the chase camera (+281) that no running chase owns
-    const uint32_t st2 = ok(ctl, 0x40) ? rd(ctl) : 0u, qa = st2 ? rd(ctl + 28u) : 0u, qo = st2 ? rd(ctl + 32u) : 0u;
+    const bool st2 = chase_any();
     for (auto it = g_chase_touched.begin(); it != g_chase_touched.end();) {
         const uint32_t a = *it, lb = ok(a, 0x12D0) ? rd(a + 0x5ACu) : 0u;
-        if (a == qa || a == qo) { ++it; continue; }
+        if (chase_has(0, a) || chase_has(1, a)) { ++it; continue; }
         it = g_chase_touched.erase(it);
         static const bool oldrec = ENV_HOT("PSPRECOMP_TAGTEAM_NOCHASEFULLREC") != nullptr;
         const bool inflag = (g_ram[psp_off((a + 0x5B1u))] & 0x80u) != 0;   // the chase start's "in a chase" bit (actor +1457 bit 0x80)
@@ -12956,14 +12984,79 @@ bool chase_steal_refused(uint32_t ctl, uint32_t att, uint32_t opp) {
                  ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp, ok(pa, 0x12D0) ? role_of(pa) : "?", pa, ok(po, 0x12D0) ? role_of(po) : "?", po, rd(ctl));
     return true;
 }
+int chase_pick(uint32_t att, uint32_t opp) {   // the controller for this pair's start, -1 = refused
+    if (chase2_old() || !g_nextra || !g_chase_b) return chase_steal_refused(rd(0x08AB6738u), att, opp) ? -1 : 0;
+    for (int k = 0; k < CHASE_N; k++) if (chase_has(k, att) && chase_has(k, opp)) return k;   // a reversal
+    for (int k = 0; k < CHASE_N; k++) if (chase_has(k, att) || chase_has(k, opp)) {   // pulled out of a running chase: that one ends first, its partner is free at once
+        std::fprintf(stderr, "[CHASE2] pull k=%d t=%.2fs %s %08X / %s %08X end: %s %08X -> %s %08X starts\n", k, dissidia_battle_age() / 60.0f, role_of(rd(chase_ctl(k) + 28u)), rd(chase_ctl(k) + 28u), role_of(rd(chase_ctl(k) + 32u)), rd(chase_ctl(k) + 32u), role_of(att), att, role_of(opp), opp);
+        chase_end(k); chase_pair_end(k); g_ch[k].hit = ChaseInt(); }
+    for (int k = 0; k < CHASE_N; k++) if (!chase_on(k)) { if (g_ch[k].pair[0].a) chase_pair_end(k); return k; }   // (the last chase on it ended this frame: its pair first)
+    std::fprintf(stderr, "[CHASESTEAL] t=%.2fs chase start %s %08X -> %s %08X refused: both controllers run\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(opp), opp);
+    return -1;
+}
+int chase_begin(uint32_t att, uint32_t opp) {   // our part of a chase start; returns the controller (-1 = refused)
+    const int k = chase_pick(att, opp); if (k < 0) return k;
+    g_chase_ctl_now = rd(0x08AB6738u);
+    const uint32_t ctl = chase_ctl(k);
+    if (g_log && g_nextra) std::fprintf(stderr, "[CHASE2] start k=%d t=%.2fs ctl %08X %s %08X -> %s %08X\n", k, dissidia_battle_age() / 60.0f, ctl, ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
+    g_chase_ctl = ctl; g_chase_att = att; g_chase_opp = opp; g_chase_t0 = g_ch[k].t0 = dissidia_battle_age();
+    return k;
+}
+// Hooks at battle-overlay addresses: another overlay's own code there is run instead.
+bool other_overlay(uint32_t addr, uint8_t* rdram, recomp_context* ctx) {
+    g_ram = rdram; const uint32_t ovl = rd(0x089DD4C0u); if (ovl == 1u) return false;
+    if (const FuncPtr f = ovl == 2 ? dissidia_ovl_menu_lookup(addr) : ovl == 3 ? dissidia_ovl_extra_lookup(addr) : nullptr) f(rdram, ctx);
+    return true;
+}
+FuncPtr g_orig_chend = nullptr, g_orig_chzero = nullptr, g_orig_chpair = nullptr, g_orig_chtask = nullptr;
+bool chase_ra(uint32_t ra) { return ra >= 0x08AB5000u && ra < 0x08AB6C00u; }   // called by the chase code itself
+void chase_end_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AB54E4(ctl) from a phase change, an EX Burst start: every chase ends
+    if (other_overlay(0x08AB54E4u, rdram, ctx)) return;
+    g_ctx = ctx;
+    if (!g_chase_own_end && !chase_ra(static_cast<uint32_t>(ctx->r[31])) && static_cast<uint32_t>(ctx->r[4]) == g_chase_ctl_now && chase_on(1)) chase_end(1);
+    g_orig_chend(rdram, ctx);
+}
+void chase_zero_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AB54C0(ctl): cleared at set-up
+    if (other_overlay(0x08AB54C0u, rdram, ctx)) return;
+    if (g_chase_b && static_cast<uint32_t>(ctx->r[4]) == rd(0x08AB6738u)) for (uint32_t o = 0; o < 0x40u; o += 4) wr(g_chase_b + o, 0u);
+    g_orig_chzero(rdram, ctx);
+}
+void chase_pairclr_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AB54D8(ctl): the pair cleared at teardown
+    if (other_overlay(0x08AB54D8u, rdram, ctx)) return;
+    if (g_chase_b) { wr(g_chase_b + 28u, 0u); wr(g_chase_b + 32u, 0u); wr(g_chase_b, 0u); }
+    g_orig_chpair(rdram, ctx);
+}
+void chase_task_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08AB5534: the per-frame task updates retail's controller, then ours
+    if (other_overlay(0x08AB5534u, rdram, ctx)) return;
+    g_ctx = ctx; const uint32_t a1 = static_cast<uint32_t>(ctx->r[4]);
+    g_orig_chtask(rdram, ctx);
+    g_ram = rdram; g_ctx = ctx;
+    if (g_bs && g_nextra && g_chase_b && (chase_on(1) || rd(g_chase_b + 12u) || rd(g_chase_b + 16u))) {
+        const uint32_t sp0 = static_cast<uint32_t>(ctx->r[29]); ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
+        call(0x08AB58A4u, g_chase_b, a1);
+        ctx->r[29] = static_cast<int32_t>(sp0);
+    }
+}
+// "Does a chase run?" readers of the pointer 0x08AB6738 (CPU AI, assist call, assist-chase window, stage effect): while only ours runs, the pointer names it.
+struct ChaseView { bool on; ChaseView() : on(g_nextra && !chase_on(0) && chase_on(1)) { if (on) wr(0x08AB6738u, g_chase_b); } ~ChaseView() { if (on) wr(0x08AB6738u, g_chase_ctl_now); } };
+constexpr uint32_t kChaseRd[4] = {0x08B3362Cu, 0x08A7F154u, 0x08AA141Cu, 0x08B5C060u}; FuncPtr g_orig_chrd[4] = {};
+template <int I> void chase_reader_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (other_overlay(kChaseRd[I], rdram, ctx)) return;
+    const ChaseView v; g_orig_chrd[I](rdram, ctx);
+}
+void chase2_install() {
+    if (chase2_old() || g_orig_chtask) return;
+    auto hook = [](FuncPtr& o, uint32_t a, FuncPtr h) { if ((o = fn(a))) psp_dispatch_register(a, h); };
+    hook(g_orig_chend, 0x08AB54E4u, chase_end_hook); hook(g_orig_chzero, 0x08AB54C0u, chase_zero_hook); hook(g_orig_chpair, 0x08AB54D8u, chase_pairclr_hook); hook(g_orig_chtask, 0x08AB5534u, chase_task_hook);
+    hook(g_orig_chrd[0], kChaseRd[0], chase_reader_hook<0>); hook(g_orig_chrd[1], kChaseRd[1], chase_reader_hook<1>); hook(g_orig_chrd[2], kChaseRd[2], chase_reader_hook<2>); hook(g_orig_chrd[3], kChaseRd[3], chase_reader_hook<3>);
+}
 void chase_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram; g_ctx = ctx;
     const uint32_t att = static_cast<uint32_t>(ctx->r[5]), opp = static_cast<uint32_t>(ctx->r[6]);
-    if (chase_steal_refused(static_cast<uint32_t>(ctx->r[4]), att, opp)) return;
+    const int ck = chase_begin(att, opp); if (ck < 0) return;
+    ctx->r[4] = static_cast<int32_t>(chase_ctl(ck));
     dissidia_spectate_chase_note(static_cast<uint32_t>(ctx->r[4]), att, opp);   // the spectator's CHASE event (spectate.cpp; read only; this wrapper replaced its own on the same address)
     if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs start: ctl %08X attacker %s %08X opponent %s %08X\n", dissidia_battle_age() / 60.0f, static_cast<uint32_t>(ctx->r[4]), ok(att, 0x12D0) ? role_of(att) : "?", att, ok(opp, 0x12D0) ? role_of(opp) : "?", opp);
-    g_chase_ctl_now = static_cast<uint32_t>(ctx->r[4]);
-    g_chase_ctl = static_cast<uint32_t>(ctx->r[4]); g_chase_att = att; g_chase_opp = opp; g_chase_t0 = dissidia_battle_age();
     if (ENV_HOT("PSPRECOMP_TAGTEAM_CHASESHOTS")) { static const float len = ENV_HOT("PSPRECOMP_TAGTEAM_CHASELEN") ? static_cast<float>(std::atof(ENV_HOT("PSPRECOMP_TAGTEAM_CHASELEN"))) : 4.0f; g_chase_shots_until = dissidia_battle_age() + len * 60.f; g_chase_next_shot = dissidia_battle_age(); }
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_CHASELOG")) for (uint32_t a : {att, opp}) { if (!ok(a, 0x12D0)) continue; uint32_t S = 0; for (int k = 0; k < 2; k++) { const uint32_t v = srd(g_bs + 56u + 4u * k); if (ok(v, 0x12D0) && side_of(v) == side_of(a)) S = v; }
         for (uint32_t f : {a, S}) { if (!ok(f, 0x12D0)) continue; const uint32_t lb = rd(f + 0x5ACu); std::fprintf(stderr, "[CHASELB] %s %08X lb %08X fighter refs:", role_of(f), f, lb); { uint32_t fs[6]; const int n = all_fighters(fs); for (uint32_t o = 0; o < 0x800u; o += 4) for (int i = 0; i < n; i++) if (rd(lb + o) == fs[i]) std::fprintf(stderr, " +%03X=%s", o, role_of(fs[i])); } for (uint32_t o = 384; o < 640; o += 4) { if ((o - 384) % 64 == 0) std::fprintf(stderr, "\n[CHASELB]  +%03X:", o); std::fprintf(stderr, " %08X", rd(lb + o)); } std::fprintf(stderr, "\n"); } }
@@ -12973,7 +13066,7 @@ void chase_hook(uint8_t* rdram, recomp_context* ctx) {
             for (uint32_t o = 0; o < 0x8000u; o += 4) { const uint32_t v = rd(mgr + o); if (v == a || v == lb || v == br || (v >= a && v < a + 0x12D0u) || (ok(lb, 0x600) && v >= lb && v < lb + 0x600u)) std::fprintf(stderr, "[CAMREFS] mgr+%04X = %08X (%s %08X%s)\n", o, v, role_of(a), a, v == lb ? " lock block" : v == br ? " brain" : ""); } }
     }
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_ATTLB")) { const uint32_t lb = rd(att + 0x5ACu); std::fprintf(stderr, "[ATTLB] t=%.2fs %s lb %08X:", dissidia_battle_age() / 60.0f, role_of(att), lb); for (uint32_t o = 0; o < 0x600u && ok(lb, 0x600); o += 4) std::fprintf(stderr, " %08X", rd(lb + o)); std::fprintf(stderr, "\n"); }
-    chase_pair_start(att, opp);
+    chase_pair_start(ck, att, opp);
     chase_camera(att, opp);   // before the chase sets up its camera modes (a chase chained from a running one keeps the borrowed block)
     g_orig_chase(rdram, ctx);
 }
@@ -13986,7 +14079,7 @@ uint32_t g_cl_addr[8] = {}; FuncPtr g_cl_orig[8] = {};
 template <int I> void calllog_hook(uint8_t* rdram, recomp_context* ctx) {
     static int n = 0;
     static const bool only_chase = ENV_HOT("PSPRECOMP_TAGTEAM_CALLLOG_CHASE") != nullptr;   // only while a chase runs (chase ctl +0 != 0)
-    bool in = !only_chase || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0);
+    bool in = !only_chase || chase_any();
     // PSPRECOMP_TAGTEAM_CALLLOG_WIN=t0:t1 (seconds of battle age): only calls inside that window, up to 100000; b:t0:t1 = seconds after an extra's last break
     static float w0 = -1.f, w1 = -1.f; static bool wrel = false;
     static const bool win = [] { const char* w = ENV_HOT("PSPRECOMP_TAGTEAM_CALLLOG_WIN"); if (w && *w == 'b') { wrel = true; w += 2; } return w && std::sscanf(w, "%f:%f", &w0, &w1) == 2; }();
@@ -15287,9 +15380,9 @@ void hitreg_hook(uint8_t* rdram, recomp_context* ctx) {
                 }
             }
         }
-        if (g_chase_ctl_now && ok(g_chase_ctl_now, 0x40) && rd(g_chase_ctl_now) && ok(vic, 0x12D0) && g_chase_int.frame < 0) {   // a fighter outside the chase hits one in it
-            const uint32_t ca = rd(g_chase_ctl_now + 28u), co = rd(g_chase_ctl_now + 32u);
-            if ((vic == ca || vic == co) && att != ca && att != co) { g_chase_int = {att, vic, g_hframe}; if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs hit of %s %08X on %s %08X, a fighter of the running chase (%s %08X <-> %s %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(ca), ca, role_of(co), co); }
+        for (int ck = 0; ck < CHASE_N; ck++) if (chase_on(ck) && ok(vic, 0x12D0) && g_ch[ck].hit.frame < 0) {   // a fighter outside the chase hits one in it
+            const uint32_t ca = rd(chase_ctl(ck) + 28u), co = rd(chase_ctl(ck) + 32u);
+            if ((vic == ca || vic == co) && att != ca && att != co) { g_ch[ck].hit = {att, vic, g_hframe}; if (g_log) std::fprintf(stderr, "[CHASE] t=%.2fs hit of %s %08X on %s %08X, a fighter of the running chase (%s %08X <-> %s %08X)\n", dissidia_battle_age() / 60.0f, role_of(att), att, role_of(vic), vic, role_of(ca), ca, role_of(co), co); }
         }
     }
     const bool hfl = g_log && ENV_HOT("PSPRECOMP_TAGTEAM_HITFLAGS") && ok(att, 0x12D0) && ok(info, 0x40);
@@ -15741,7 +15834,7 @@ bool ai_score_target() {
     std::map<uint32_t, float>& next_think = g_hs_ai_next_think; std::map<uint32_t, float>& cool_until = g_hs_ai_cool_until;
     static uint32_t gen = 0; if (gen != g_battle_gen) { gen = g_battle_gen; hit_at.clear(); next_think.clear(); cool_until.clear(); }
     for (int j = 0; j < n; j++) { const uint32_t e = f[j]; if (!fighter(e)) continue; const uint32_t v = hit_victim_of(e); if (v && fighter(v) && foes(v, e)) hit_at[(static_cast<uint64_t>(v) << 32) | e] = age; }
-    if (age < 600.f || exb_running() || entrance_busy() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return true;
+    if (age < 600.f || exb_running() || entrance_busy() || chase_any() || chase_pair_any()) return true;
     auto d2 = [&](uint32_t a, uint32_t b) { const float dx = rdf(a + 0x80u) - rdf(b + 0x80u), dy = rdf(a + 0x84u) - rdf(b + 0x84u), dz = rdf(a + 0x88u) - rdf(b + 0x88u); return dx * dx + dy * dy + dz * dz; };
     auto hp_low = [&](uint32_t t) { const int mx = static_cast<int>(rd(t + 0x10B0u)); return mx > 0 && static_cast<float>(hp_eff(t)) < 0.3f * static_cast<float>(mx); };
     for (int i = 0; i < n; i++) {
@@ -15788,7 +15881,7 @@ void ai_target() {
     if (off || !g_bs || !g_nextra) return;
     if (ai_score_target()) return;
     const float age = dissidia_battle_age();
-    if (age < 600.f || exb_running() || entrance_busy() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
+    if (age < 600.f || exb_running() || entrance_busy() || chase_any() || chase_pair_any()) return;
     uint32_t f[6]; const int n = all_fighters(f);
     auto fighter = [&](uint32_t x) { return ok(x, 0x12D0) && g_ram[psp_off((x + 0x542u))] == 0; };
     auto valid = [&](uint32_t x, uint32_t self) { return x && x != self && fighter(x) && foes(x, self) && standing(x) && !off_stage(x) && (parky_old() || !exb_apart(x, self)); };
@@ -15926,7 +16019,7 @@ void lock_govern() {
         static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKGEN_OLD") != nullptr;
         if (!old) { static int lg = 0; if (lg++ < 8) std::fprintf(stderr, "[LOCKGEN] new battle: lock governor state reset (last press age %.1f s, %zu rate-limit entries)\n", g_lock_press_t / 60.0f, ov_t.size() + relock_t.size() + seen_locked.size() + given_up.size() + tried.size());
             g_lock_press_t = -1e9f; given_up.clear(); tried.clear(); seen_locked.clear(); relock_t.clear(); ov_t.clear(); } }
-    if (exb_running() || (g_chase_ctl_now && rd(g_chase_ctl_now) != 0) || g_cpair[0].a) return;
+    if (exb_running() || chase_any() || chase_pair_any()) return;
     uint32_t f[6]; const int n = all_fighters(f);
     if (ENV_HOT("PSPRECOMP_TAGTEAM_TESTLOCKCORE")) {   // test aid: while an EX core is out the human's lock selector is put on it (what retail's L cycle does: selector 2)
         const uint32_t H = lock_local_human(), HL = ok(H, 0x12D0) ? rd(H + 0x5ACu) : 0u, h1 = ok(HL, 0x200) ? rd(HL + 304u) : 0u;
@@ -17776,7 +17869,7 @@ void cgate_hook(uint8_t* rdram, recomp_context* ctx) {
             static float next_log = 0.f; const float age = dissidia_battle_age() / 60.0f;
             if (g_log && age >= next_log) { next_log = age + 10.f; std::fprintf(stderr, "[CALLDEAD] t=%.2fs held-out slot fighter %08X: busy bits +904 %08X +908 %08X hidden from the call gate (masks %08X %08X)\n", age, F, a, b, m1, m2); } }
     }
-    busy = true; g_orig_cgate(rdram, ctx); busy = false;
+    busy = true; { const ChaseView v; g_orig_cgate(rdram, ctx); } busy = false;
     for (uint32_t q = 0; q < 2; q++) if (cd_f[q] && ok(cd_f[q], 0x12D0)) { const uint32_t F = cd_f[q]; wr(F + 904u, (rd(F + 904u) & ~m1) | (cd_a[q] & m1)); wr(F + 908u, (rd(F + 908u) & ~m2) | (cd_b[q] & m2)); }
 }
 void actl_hook(uint8_t* rdram, recomp_context* ctx) {
@@ -18517,7 +18610,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) { std::fprintf(stderr, "[PROBE] slot %08X vs extra %08X\n", g_extra[i].slot_actor, g_extra[i].actor); swap_probe(g_extra[i].slot_actor, g_extra[i].actor); break; }
         }
     }
-    if (g_nextra && g_bs && !tt_getenv_("PSPRECOMP_TAGTEAM_NOCAMFOE") && g_chase_cam.empty() && !(g_chase_ctl_now && rd(g_chase_ctl_now) != 0)) {   // (not during a chase: it clears the word and frames the pair itself)  the camera manager keeps the human's foe at mgr+0x8B4: follow the locked enemy
+    if (g_nextra && g_bs && !tt_getenv_("PSPRECOMP_TAGTEAM_NOCAMFOE") && g_chase_cam.empty() && !chase_any()) {   // (not during a chase: it clears the word and frames the pair itself)  the camera manager keeps the human's foe at mgr+0x8B4: follow the locked enemy
         g_ram = rdram; g_ctx = ctx;
         static const bool cf_old = ENV_HOT("PSPRECOMP_TAGTEAM_CAMFOE_LOCAL_OLD") != nullptr;   // the slot human's foe was written here every frame, and that was the Deck's own fighter. The camera's foe is the foe of the fighter this machine drives. _OLD=1: the slot human's
         const uint32_t mgr = dissidia_camera_manager(), hum = cf_old ? srd(g_bs + 56u + 4u * rd(g_bs + 84u)) : cam_local_human();
@@ -18621,11 +18714,11 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
                       uint32_t f[6]; const int nf = all_fighters(f); for (int i = 0; i < nf; i++) std::fprintf(stderr, "[G63310]   %s %08X\n", role_of(f[i]), f[i]); }
                     if (tt_getenv_("PSPRECOMP_TAGTEAM_OPPLB")) { for (int pass = 0; pass < 2; pass++) { const uint32_t lb = rd((pass ? a : foe) + 0x5ACu); std::fprintf(stderr, "[OPPLB] %s lb %08X:", pass ? "att" : "opp", lb); for (uint32_t o = 0; o < 0x600u && ok(lb, 0x600); o += 4) std::fprintf(stderr, " %08X", rd(lb + o)); std::fprintf(stderr, "\n"); } }
                     for (uint32_t ob : {0x08C0072Cu, 0x08C00868u, 0x08C009A4u, 0x08C00AE0u}) std::fprintf(stderr, "[CAMOBJ] %08X +00 %08X +0C %08X +84 %08X +8C %08X +90 %08X +E8 %08X +EC %08X +110 %08X\n", ob, rd(ob), rd(ob + 0xC), rd(ob + 0x84), rd(ob + 0x8C), rd(ob + 0x90), rd(ob + 0xE8), rd(ob + 0xEC), rd(ob + 0x110));
-                    g_chase_ctl_now = ctl; g_chase_ctl = ctl; g_chase_att = a; g_chase_opp = foe; g_chase_t0 = dissidia_battle_age();
+                    const int ck = chase_begin(a, foe);
                     if (tt_getenv_("PSPRECOMP_TAGTEAM_CHASESHOTS")) { static const float len = tt_getenv_("PSPRECOMP_TAGTEAM_CHASELEN") ? static_cast<float>(std::atof(tt_getenv_("PSPRECOMP_TAGTEAM_CHASELEN"))) : 4.0f; g_chase_shots_until = dissidia_battle_age() + len * 60.f; g_chase_next_shot = dissidia_battle_age(); }
-                    chase_pair_start(a, foe);
+                    if (ck >= 0) { chase_pair_start(ck, a, foe);
                     chase_camera(a, foe);
-                    call(0x08AB6348u, ctl, a, foe, 0); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a);
+                    call(0x08AB6348u, chase_ctl(ck), a, foe, 0); } call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a);
                     { const uint32_t who0 = call(0x08841FA4u, 0); call(0x08ABB458u, rd(0x08ABBDF8u), (a ^ who0) != 0 ? 1u : 0u); }
                     std::fprintf(stderr, "[FORCECHASE] t=%.2fs %s %08X chases %s %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, role_of(foe), foe);
                 }
@@ -18634,19 +18727,20 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
             g_ctx->r[29] = static_cast<int32_t>(sp0);
         }
     }
-    if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN")) {   // debug "<s>": a chained chase: at that battle time, while a chase runs, a second chase by two fighters outside it (what desk_1119_stopped.log showed)
-        static uint32_t gen = ~0u; static bool done = false; if (gen != g_battle_gen) { gen = g_battle_gen; done = false; }
+    if (g_bs && tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN")) {   // debug "<s>[,<s>...]": a chained chase: from each of those battle times on, once a chase runs, a second chase by two fighters outside it (what desk_1119_stopped.log showed)
+        static uint32_t gen = ~0u; static int done = 0; if (gen != g_battle_gen) { gen = g_battle_gen; done = 0; }
         const uint32_t ctl = rd(0x08AB6738u);
-        if (!done && ok(ctl, 0x40) && rd(ctl) != 0 && dissidia_battle_age() / 60.0f >= static_cast<float>(std::atof(tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN")))) {
-            g_ram = rdram; g_ctx = ctx; done = true;
+        const char* q = tt_getenv_("PSPRECOMP_TAGTEAM_FORCECHAIN"); for (int i = 0; i < done && q; i++) if ((q = std::strchr(q, ','))) q++;
+        if (q && ok(ctl, 0x40) && rd(ctl) != 0 && dissidia_battle_age() / 60.0f >= static_cast<float>(std::atof(q))) {
+            g_ram = rdram; g_ctx = ctx; done++;
             const uint32_t pa = rd(ctl + 28u), po = rd(ctl + 32u); uint32_t f[6]; const int nf = all_fighters(f); uint32_t a = 0, foe = 0;
             for (int i = 0; i < nf && !a; i++) if (f[i] != pa && f[i] != po && alive(f[i])) a = f[i];
             for (int i = 0; i < nf && a && !foe; i++) if (f[i] != pa && f[i] != po && f[i] != a && foes(f[i], a) && alive(f[i])) foe = f[i];
             if (a && foe) { const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
-                if (chase_steal_refused(ctl, a, foe)) { call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }   // (as retail's attacker: its follow-up runs after the start call)
-                else { g_chase_ctl_now = ctl; g_chase_ctl = ctl; g_chase_att = a; g_chase_opp = foe; g_chase_t0 = dissidia_battle_age();
-                chase_pair_start(a, foe); chase_camera(a, foe);
-                call(0x08AB6348u, ctl, a, foe, 0); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }
+                const int ck = chase_begin(a, foe);
+                if (ck < 0) { call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }   // (as retail's attacker: its follow-up runs after the start call)
+                else { chase_pair_start(ck, a, foe); chase_camera(a, foe);
+                call(0x08AB6348u, chase_ctl(ck), a, foe, 0); call(0x08B35018u, a); call(0x08B35018u, foe); call(0x08B333F0u, a); }
                 g_ctx->r[29] = static_cast<int32_t>(sp0);
                 std::fprintf(stderr, "[FORCECHAIN] t=%.2fs chained chase %s %08X -> %s %08X over the running %s %08X / %s %08X\n", dissidia_battle_age() / 60.0f, role_of(a), a, role_of(foe), foe, role_of(pa), pa, role_of(po), po); }
         }
@@ -19133,7 +19227,7 @@ void dissidia_tagteam_frame(uint8_t* rdram, recomp_context* ctx) {
         uint32_t f[6]; const int n = all_fighters(f); static std::map<uint32_t, std::array<uint32_t, 3>> last;
         for (int i = 0; i < n; i++) { const uint32_t st = rd(f[i] + 0x52Cu); if (!ok(st, 0x40)) continue; const std::array<uint32_t, 3> v = {rd(st + 0xCu), rdh(st + 0x14u), rd(st + 0x8u)}; auto it = last.find(f[i]); if (it == last.end() || it->second != v) { if (it != last.end()) std::fprintf(stderr, "[HPMON] t=%.2fs %s %08X hp %d -> %d brv %d -> %d pend %d -> %d script %d (foe %08X)\n", dissidia_battle_age() / 60.0f, role_of(f[i]), f[i], static_cast<int>(it->second[0]), static_cast<int>(v[0]), static_cast<int>(it->second[1]), static_cast<int>(v[1]), static_cast<int>(it->second[2]), static_cast<int>(v[2]), static_cast<int16_t>(rd(f[i] + 0x180u) & 0xFFFFu), rd(f[i] + 0x300u)); last[f[i]] = v; } }
     }
-    if (g_log && g_bs && g_nextra && tt_getenv_("PSPRECOMP_TAGTEAM_HOLDFRONT") && !(g_chase_ctl_now && rd(g_chase_ctl_now) != 0)) {   // (not during a chase: it moved the chaser)   // debug: "enemy2" / "cpu": that fighter is kept 1.6 m beside the human (scripted attacks connect)
+    if (g_log && g_bs && g_nextra && tt_getenv_("PSPRECOMP_TAGTEAM_HOLDFRONT") && !chase_any()) {   // (not during a chase: it moved the chaser)   // debug: "enemy2" / "cpu": that fighter is kept 1.6 m beside the human (scripted attacks connect)
         const uint32_t hs = rd(g_bs + 84u), H = srd(g_bs + 56u + 4u * hs); uint32_t v = 0;
         if (!std::strcmp(tt_getenv_("PSPRECOMP_TAGTEAM_HOLDFRONT"), "cpu")) v = srd(g_bs + 56u + 4u * (1u - hs));
         else for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && side_of(g_extra[i].actor) != side_of(H) && !is_down(g_extra[i].actor)) v = g_extra[i].actor;
@@ -19622,8 +19716,8 @@ template <class S> void all(S& z) {
     if (m & 0x4) { z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); }
     if (m & 0x8) { z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.vec(g_xas_dead); z.vec(g_xas_unload_q); z.map(g_xas_refs); }
     if (m & 0x10) { z.pod(g_hits); z.pod(g_nhits); z.pod(g_hits2); z.pod(g_nhits2); }
-    if (m & 0x20) { z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot); z.pod(g_chase_int); }
-    if (m & 0x40) { z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); }
+    if (m & 0x20) { z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot); }
+    if (m & 0x40) { z.pod(g_ch); z.vec(g_chase_cam); }
     if (m & 0x80) { z.pod(g_exrev); z.pod(g_atk_due); z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); }
     if (m & 0x100) { z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen); }
     if (m & 0x200) oob_save(z);
@@ -19707,7 +19801,7 @@ template <class S> void battle(S& z) {
     z.pod(g_st_hold_t); z.pod(g_st_hold_bs); z.map(g_exbr_good); z.map(g_exbr_held); z.map(g_exbr_gated); z.pod(g_exbr_was); z.set(g_exbr_inb); z.pod(g_exb_slot_wait); z.set(g_exb_fieldpin);
     z.pod(g_swp_last_idx); z.pod(g_swp_gen); z.pod(g_oob_rot); z.pod(g_oob_rot_gen); z.pod(g_xas_try); z.pod(g_xas_try_gen); z.pod(g_xas_none); z.pod(g_cpu_assist); z.pod(g_hits); z.pod(g_nhits);
     z.pod(g_hits2); z.pod(g_nhits2); z.pod(g_chase_ctl); z.pod(g_chase_att); z.pod(g_chase_opp); z.pod(g_chase_t0); z.pod(g_chase_shots_until); z.pod(g_chase_next_shot);
-    z.pod(g_chase_int); z.pod(g_cpair); z.pod(g_cpair_ctl); z.pod(g_cpair_gen); z.pod(g_cpair_t0); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
+    z.pod(g_ch); z.vec(g_chase_cam); z.pod(g_exrev); z.pod(g_atk_due);
     z.pod(g_ao_busy); z.pod(g_ao9); z.pod(g_ao9_last); z.pod(g_wall_saved); z.pod(g_wall_victim); z.map(g_ao8_xwatch); z.pod(g_callfx_hum_rel); z.pod(g_callfx_gen);
 }
 #undef pod
@@ -20148,6 +20242,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     // staging heap must stay in region 1.
     //
     // PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides; PSPRECOMP_TAGTEAM_NOPOOL=1 keeps retail sizes.
+    if (!g_chase_b) if (const uint32_t b = psp_kmem_bump_alloc_named_r2(0x100u, "TAGTEAM_CHASE2")) g_chase_b = (b + 63u) & ~63u;   // first: the later blocks' sizes depend on settings, and every copy must hold it at the same address
     if (!g_load_heap_block) {
         g_load_heap_size = load_heap_size();
         // the fixed model layout (hooks_models.cpp): high RAM, main RAM keeps its room for the model file heap; tracked by the rollback netcode there
@@ -20201,6 +20296,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     if (!g_orig_parapanel && !ENV_HOT("PSPRECOMP_TAGTEAM_PARADIGM_OLD")) { g_orig_parapanel = fn(0x089E4EE0u); if (g_orig_parapanel) psp_dispatch_register(0x089E4EE0u, parapanel_hook); }
     if (!g_orig_accui && !ENV_HOT("PSPRECOMP_TAGTEAM_NOACCUI")) { g_orig_accui = fn(0x089E1FD0u); if (g_orig_accui) psp_dispatch_register(0x089E1FD0u, accui_hook); }
     if (!g_orig_chase) { g_orig_chase = fn(0x08AB6348u); if (g_orig_chase) psp_dispatch_register(0x08AB6348u, chase_hook); }
+    chase2_install();
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_CLKWATCH_OFF") && !g_orig_clkw[0]) { const FuncPtr h[4] = {clkw_hook<0>, clkw_hook<1>, clkw_hook<2>, clkw_hook<3>};
         for (int i = 0; i < 4; ++i) if ((g_orig_clkw[i] = fn(kClkW[i]))) psp_dispatch_register(kClkW[i], h[i]); if (ENV_HOT("PSPRECOMP_TAGTEAM_CLKLOG")) std::fprintf(stderr, "[CLKSET] hooked %d writers\n", 4);
         if ((g_orig_clkch = fn(0x08B34CB0u))) psp_dispatch_register(0x08B34CB0u, clkch_hook); }
