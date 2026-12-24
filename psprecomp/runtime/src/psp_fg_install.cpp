@@ -127,7 +127,13 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
     const bool users_dir = !env("PSPRECOMP_MAKO_FG_DIR").empty();
     std::error_code ec;
 
-    const auto make_exec = [&](const fs::path& p) { fs::permissions(p, fs::perms(0755), ec); return !ec; };
+    const auto make_exec = [&](const fs::path& p) {
+#ifndef _WIN32
+        if (access(p.c_str(), X_OK) == 0) return true;   // left alone: a read-only or root-owned folder refuses chmod
+#endif
+        fs::permissions(p, fs::perms(0755), ec);
+        return !ec;
+    };
 
     std::vector<const FgFile*> missing;
     uint64_t total = 0, done = 0;

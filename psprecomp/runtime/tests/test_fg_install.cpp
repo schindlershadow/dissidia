@@ -8,6 +8,9 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -133,6 +136,24 @@ static void odd_cases() {
     psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
 }
 
+// A correct folder we may not chmod (read-only, root's): an already executable file is left as it is. Stood in for by a
+// link to root's /bin/true, which needs no root to set up.
+static void unchangeable_but_correct() {
+#ifndef _WIN32
+    if (geteuid() == 0 || !fs::exists("/bin/true")) return;
+    fs::remove_all(g_dir);
+    fs::create_directories(g_dir);
+    fs::create_symlink("/bin/true", g_dir / "host");
+    const std::string c = read("/bin/true");
+    const std::string hash = psp_cloud::sha256_hex(psp_cloud::Bytes(c.begin(), c.end()));
+    const FgManifest m{g_url + "/nowhere", {{"host", c.size(), hash.c_str(), true}}};
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(err.empty());
+    fs::remove_all(g_dir);
+#endif
+}
+
 // The game's own folder is repaired, by moving a verified file over the wrong one.
 static void own_folder_is_repaired() {
     const fs::path data = g_dir.parent_path() / "data";
@@ -166,6 +187,7 @@ int main() {
     installs_all();
     users_folder_is_left_alone();
     odd_cases();
+    unchangeable_but_correct();
     own_folder_is_repaired();
     if (!g_fail) std::printf("fg_install: all checks passed\n");
     return g_fail != 0;
