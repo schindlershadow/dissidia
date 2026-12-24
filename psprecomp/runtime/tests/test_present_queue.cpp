@@ -135,6 +135,7 @@ int main() {
     CHECK(present_grid_due(1001, 1005, 1010, 10) == 1015);   // on time: one period after the last
     CHECK(present_grid_due(1016, 1005, 1020, 10) == 1020);   // late: the grid again
     CHECK(present_grid_due(1000, 1015, 1010, 10) == 1010);   // too far ahead: the grid again
+    CHECK(present_grid_due(1000, 900, 0, 0) == 1000);        // no display grid: due now
     std::puts("present queue: OK");
     return 0;
 }

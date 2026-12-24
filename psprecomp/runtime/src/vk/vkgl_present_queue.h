@@ -14,7 +14,9 @@ inline double present_now_ms() { return std::chrono::duration<double, std::milli
 
 /// Due time of a frame nobody gave one (PSPRECOMP_PRESENT_TIMED): one period after the last, so render time jitter does
 /// not move it; back onto the frame rate's grid (next boundary = grid_next) when that is past or over two periods ahead.
+/// period 0 (no grid): due now.
 inline double present_grid_due(double now, double last_due, double grid_next, double period) {
+    if (period <= 0) return now;
     const double due = last_due + period;
     return due < now || due > now + 2 * period ? grid_next : due;
 }

@@ -2387,7 +2387,7 @@ static bool swap_timed(int dw, int dh) {
     psp_display_grid(&grid_next, &period);
     PresentItem it;
     it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
-    it.late_ms = period;
+    it.late_ms = period > 0 ? period : 1e9;   // no display grid: nothing is late
     gl.next_due = 0; gl.last_due = it.due_ms;
     it.slot = p.queue.acquire_slot(100);
     Img& src = gl.fb0_color;

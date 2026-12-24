@@ -18,8 +18,10 @@ void psp_vsync_apply_gl();
 
 /// The frame rate the game is set to (battles; menus run at 30). Android asks the display for a matching refresh rate.
 void psp_present_set_target_fps(int fps);
-/// The vblank grid the game is paced on (psp_hle_display.cpp): the next boundary (steady_clock ms) and the period.
+/// The vblank grid the game is paced on: the next boundary (steady_clock ms) and the period. 0, 0 while nobody set one.
+/// psp_hle_display.cpp sets it, so that vkgl does not link against the HLE.
 void psp_display_grid(double* next_ms, double* period_ms);
+void psp_display_set_grid(void (*fn)(double* next_ms, double* period_ms));
 
 /// Called by psp_gl_swap on the presenting thread, right before / after the swap (after a queued swap: by the presenter thread).
 void psp_present_before_swap(SDL_Window* w);

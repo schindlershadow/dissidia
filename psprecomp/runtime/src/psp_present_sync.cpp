@@ -142,6 +142,13 @@ void psp_present_before_swap(SDL_Window* w) {
 #endif
 }
 
+static void (*g_grid)(double*, double*) = nullptr;
+void psp_display_set_grid(void (*fn)(double*, double*)) { g_grid = fn; }
+void psp_display_grid(double* next_ms, double* period_ms) {
+    *next_ms = *period_ms = 0;
+    if (g_grid) g_grid(next_ms, period_ms);
+}
+
 void psp_present_after_swap() {
     if (!g_stats_init) {
         const char* e = ENV_HOT("PSPRECOMP_PRESENT_STATS");
