@@ -34,7 +34,7 @@ async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc
 }
 try {
   // no disc: original art only (stand-in figures behind the pages), nothing from the packs, no pack credit
-  let p = await open('#/history', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin'); await p.waitForSelector('.hrow');
+  let p = await open('#/history', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin', { state: 'attached' }); await p.waitForSelector('.hrow');
   ok(p.asked.length === 0, 'no disc: no picture is asked from GitHub (' + p.asked.length + ')');
   ok(await p.$eval('.bg-art img', (e) => /\/fighters\/\d+\.webp$/.test(e.src)), 'no disc: the stand-in figures are behind the page');
   ok(await p.evaluate(() => { const m = document.querySelector('main'); return getComputedStyle(m).zIndex === '0' && getComputedStyle(m).position === 'relative'; }), 'the portraits are painted above the page background, below its content');
@@ -45,7 +45,7 @@ try {
   await p.waitForSelector('.hrow .ci-s[data-icon="hd"] img'); ok(true, 'fighter faces without a disc');
   ok(p.asked.every((u) => /\/schindlershadow\/dissidia-hd-textures\/[0-9a-f]{40}\//.test(u)), 'pictures from GitHub come only from our upscales, at a pinned commit (the fighters are from the disc)');
   await p.context().close();
-  p = await open('#/history', { w: 390, h: 800 }); await p.waitForSelector('.hrow .stage-art');
+  p = await open('#/history', { w: 390, h: 800 }); await p.waitForSelector('.hrow .ci-s img');
   ok(await p.$eval('.hrow .ci-s img', (e) => e.getBoundingClientRect().width > 10), 'phone: the faces are shown in the list');
   await shot(p, 'art_history_phone'); await p.context().close();
   p = await open('#/history', { broken: true }); await p.waitForSelector('.hrow'); await p.waitForFunction(() => !document.querySelector('.hrow .stage-art, .hrow img.picon'));
@@ -57,7 +57,7 @@ try {
   ok(true, 'player page: the player icon by the name'); await shot(p, 'art_player'); await p.context().close();
   p = await open('#/players'); await p.waitForSelector('.pr-name img.picon');
   ok(true, 'players page: icons'); await p.context().close();
-  p = await open('#/', { live: false }); await p.waitForSelector('.idle .hrow'); await p.waitForSelector('.idle-player');
+  p = await open('#/', { live: false }); await p.waitForSelector('.idle .hrow'); await p.waitForSelector('.idle-name');
   ok(await p.$eval('.fr-live', (e) => e.textContent) === 'No battle is live right now' && !!(await p.waitForSelector('.duel')), 'nothing live: the page says so, then the top rivalry');
   ok((await p.$$('.runline .rl-b')).length > 0, 'the run of their battles'); await shot(p, 'art_lobby_quiet', { fullPage: true });
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();

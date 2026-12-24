@@ -101,7 +101,7 @@ main:has(> .match-wrap, > #det > .match-wrap) > :not(.match-wrap, #det), #det:ha
 /* marker colours come from MARK_COLOR (matchview.js) as --c */
 .seek .mk.exBurst::before, .legend .exBurst::before { transform: rotate(45deg) scale(1.15); clip-path: polygon(50% 0, 62% 38%, 100% 50%, 62% 62%, 50% 100%, 38% 62%, 0 50%, 38% 38%); width: 12px; height: 12px; box-shadow: none; }
 .legend .exBurst::before { transform: none; margin-right: 5px; }
-.seek .mk.mk-low { top: 28px; }
+.seek .mk.mk-low { top: 28px; } .seek .mk.ko, .seek .mk:focus-visible { z-index: 2; }   /* a K.O. is never hidden under a mark beside it */
 .tcode { font: 700 .85rem var(--font-display); letter-spacing: .06em; font-variant-numeric: tabular-nums; color: var(--gold-0); white-space: nowrap; }
 .rbar select { background: #0b1140; color: var(--white); border: 1px solid rgba(217,180,90,.5); padding: 6px 8px; font: 700 .72rem var(--font-display); min-height: 34px; }
 .legend { display: flex; flex-wrap: wrap; gap: 6px 14px; color: var(--mist); font-size: .85rem; padding: 0 16px 10px; }

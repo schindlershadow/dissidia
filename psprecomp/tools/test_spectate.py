@@ -988,9 +988,9 @@ class TResume(unittest.TestCase):
         s = Srv(min_store_frames=100)
         try:
             http = "http://127.0.0.1:%d" % s.http
-            cr = FP.register(http)
+            crs = [FP.register(http), FP.register(http)]
             for n, seed in enumerate((911, 912), 1):
-                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], http=http, creds=[cr], speed=3.0))
+                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], dup=2, http=http, creds=crs, speed=3.0))
                 deadline = time.time() + 20
                 while time.time() < deadline and s.j("/api/matches")[1]["total"] < n: time.sleep(0.5)
             old, new = sorted(m["id"] for m in s.j("/api/matches")[1]["matches"])
@@ -1005,7 +1005,7 @@ class TResume(unittest.TestCase):
                     self.assertIn(m["my_slot"], [f["owner"] for f in m["fighters"]])
                 self.assertEqual(len(s.j("/api/players/%s?recent=1" % p["id"])[1]["recent"]), 1)
                 self.assertEqual(s.j("/api/players/%s?recent=x" % p["id"])[0], 200)
-                self.assertEqual(d["history"], s.j("/api/players?history=1&q=" + p["name"].replace(" ", "%20"))[1]["players"][0]["history"])
+                self.assertEqual(d["history"], next(x for x in s.j("/api/players?history=1")[1]["players"] if x["id"] == p["id"])["history"])
                 for r in d["rivals"]: self.assertEqual(r["players"][0]["id"], p["id"])
             c, r = s.j("/api/rivals"); self.assertEqual((c, len(r["rivals"])), (200, r["total"]))
             for x in r["rivals"]:

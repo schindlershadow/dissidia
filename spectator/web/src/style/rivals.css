@@ -139,4 +139,6 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
   .ratechart { grid-template-columns: minmax(0, 1fr) 92px; } .rc-names a { font-size: .85rem; } .vs-bar { width: 24%; }
 }
 /* a list's page: one fighter behind its free right side */
+.beat thead .picon { display: none; }
+@media (max-width: 1399px) { .bg-art { display: none; } }
 .bg-p1 { display: none; } .bg-p0, .bg-p.bg-standin { opacity: .22; }

@@ -101,7 +101,7 @@ try {
   // 6. a new match while on the History page: chime (WebAudio oscillators) + toast; matches live at load never alert; sound toggle remembered
   p = await page(env);
   await p.addInitScript(() => { window.__osc = 0; const o = AudioContext.prototype.createOscillator; AudioContext.prototype.createOscillator = function () { window.__osc++; return o.apply(this, arguments); }; });
-  await p.goto(env.url + '#/history'); await p.waitForSelector('#bell');
+  await p.goto(env.url + '#/history'); await p.waitForSelector('#bell', { state: 'attached' });
   await p.waitForFunction(() => window.__spectator.alerts && true); await wait(p, 1800);
   ok((await p.evaluate(() => window.__spectator.alerts.toasts)) === 0, 'no alert for matches already live at load');
   await p.mouse.click(700, 500);                       // the first gesture unlocks audio
@@ -112,7 +112,7 @@ try {
   ok((await p.$eval('.toast a', (a) => a.getAttribute('href'))) === '#/live/' + started.id, 'toast links to the new match');
   await shot(p, '13_new_match_toast');
   const ch0 = await p.evaluate(() => window.__spectator.alerts.chimes), ts0 = await p.evaluate(() => window.__spectator.alerts.toasts);
-  await p.click('#bell'); ok((await p.evaluate(() => localStorage.getItem('dissidia-spectator-sound'))) === '0', 'bell toggles sound off and remembers it');
+  if (!(await p.isVisible('#bell'))) await p.click('button[aria-label=Settings]'); await p.click('#bell'); ok((await p.evaluate(() => localStorage.getItem('dissidia-spectator-sound'))) === '0', 'bell toggles sound off and remembers it');
   await p.evaluate(async (u) => fetch(u + '/__test/start', { method: 'POST' }), 'http://127.0.0.1:' + env.mockPort); await p.waitForFunction((t) => window.__spectator.alerts.toasts > t, ts0, { timeout: 8000 }).catch(() => {});
   const cm = await p.evaluate(() => window.__spectator.alerts.chimes); ok(cm === ch0, 'no chime while muted (' + cm + ')'); ok((await p.evaluate(() => window.__spectator.alerts.toasts)) > ts0, 'toast still shown while muted');
   await p.context().close();

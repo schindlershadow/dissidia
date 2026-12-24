@@ -125,7 +125,7 @@ footer.foot a { color: var(--mist); }
 .filt-btn { display: none; }
 
 /* ------------------------------------------------------------------ grids and match cards */
-.grid { display: grid; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
+.grid { display: grid; align-items: start; gap: 18px; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); }
 .mcard .plate-in { padding: 0; display: flex; flex-direction: column; }
 .mc-head { display: flex; align-items: center; gap: 10px; padding: 10px 16px 8px; border-bottom: 1px solid rgba(217,180,90,.22); }
 .badge { font: 700 .62rem var(--font-display); letter-spacing: .2em; text-transform: uppercase; padding: 4px 8px; color: #120d02; background: linear-gradient(135deg, var(--gold-1), var(--gold-2)); clip-path: polygon(5px 0, 100% 0, calc(100% - 5px) 100%, 0 100%); }
@@ -372,8 +372,8 @@ table.data .series { height: 24px; margin-left: 10px; }
 .mc-vs.many { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 10px; }
 .mc-vs.many .strip { width: 100%; }
 /* a face picture stands beside the fighter's name and player, not above them */
-.mc-who:has(.ci-s img, .ci-s canvas) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
-.mc-who:has(.ci-s img, .ci-s canvas) > .ci-s { grid-row: span 2; }
+.mc-who:has(.ci-s) { display: grid; grid-template-columns: auto minmax(0, 1fr); column-gap: 8px; align-items: center; }
+.mc-who:has(.ci-s) > .ci-s { grid-row: span 2; }
 
 /* rows no longer stretch across a 1200 px+ page (a wide blank gap between the name and the numbers); My matches fits a phone */
 .rows { max-width: 1040px; margin-inline: auto; }   /* centred on wide pages */

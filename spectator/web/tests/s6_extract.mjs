@@ -7,14 +7,14 @@ const opfsSize = (p) => p.evaluate(async () => { const walk = async (d) => { let
 const mb = (n) => (n / 1048576).toFixed(1) + ' MB';
 try {
   const p = await page(env, { w: 1280, h: 720 }); await p.addInitScript(() => { delete window.showOpenFilePicker; localStorage.setItem('dissidia-spectator-settings', JSON.stringify({ fx: 'off', renderer: '3d', stageDetail: 'lite' })); });
-  await p.goto(env.url); await p.waitForSelector('#bell');
+  await p.goto(env.url); await p.waitForSelector('#bell', { state: 'attached' });
   const before = await opfsSize(p); console.log('OPFS before', mb(before));
   await p.evaluate(() => { document.body.insertAdjacentHTML('beforeend', '<input type="file" id="__iso" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0">'); }); await p.setInputFiles('#__iso', ISO);
   const t0 = Date.now();
   await p.evaluate(async () => { await window.__spectator.useIsoFile(document.getElementById('__iso').files[0]); await window.__spectator.keepCopy(); });
   const after = await opfsSize(p); console.log('OPFS after', mb(after), 'in', Date.now() - t0, 'ms');
   ok(after > 40e6 && after < 450e6, 'archive holds the characters, stages, music and banter voices (' + mb(after) + ', the disc is 1.7 GB)');
-  await p.reload(); await p.waitForSelector('#bell'); await p.waitForFunction(() => window.__spectator.isoState.ready, null, { timeout: 20000 });
+  await p.reload(); await p.waitForSelector('#bell', { state: 'attached' }); await p.waitForFunction(() => window.__spectator.isoState.ready, null, { timeout: 20000 });
   ok(await p.evaluate(() => window.__spectator.isoState.via) === 'extract', 'reload: loaded from the archive with no picker and no prompt');
   ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded from last visit', 'status: Disc loaded from last visit');
   await p.setInputFiles('#replay-file', REPLAY); await p.waitForSelector('.stage[data-viewer="3d"]', { timeout: 60000 });

@@ -51,7 +51,7 @@ export function spawnPop(fx, e, move) {
 const HUD_SEL = '.hud .fplate, .hud .rp, .hud-clock, .cambar, .fs-bar, .fx-move, .wtag';
 const GAP = 4;
 /** Every frame: anchors each live popup to its victim's head (drifting up with age), stacks popups of one victim without overlap, then pushes popups out of the HUD
- *  plates, camera bar, name tags and out of each other (vertical push away from the obstacle), and clamps them into the stage. */
+ *  plates, camera bar, name tags and out of each other (vertical push away from the obstacle, sideways when there is no room), and clamps them into the stage. */
 export function layoutPops(fx) {
   const pops = fx.pops; if (!pops || !pops.size) return;
   const all = []; for (const [dst, list] of pops) { const live = list.filter((p) => p.el.isConnected); if (live.length) pops.set(dst, live); else pops.delete(dst); all.push(...live.map((p) => ({ ...p, dst, ref: p }))); }
@@ -75,6 +75,12 @@ export function layoutPops(fx) {
     if (hits(top)) {
       const want = top; let best = null;
       for (const o of obs) for (const c of [o.t - GAP - hgt, o.b + GAP]) { if (c < 2 || c > H - hgt - 2 || hits(c)) continue; if (best == null || Math.abs(c - want) < Math.abs(best - want)) best = c; }
+      if (best == null) {   // nothing free above or below: the nearest free spot beside an obstacle, up to 1.5 popup widths away
+        const l0 = l, free = [];
+        for (const o of obs) for (const x of [o.l - GAP - w, o.r + GAP]) { if (x < 2 || x > W - w - 2 || Math.abs(x - l0) > w * 1.5) continue;
+          l = x; r = x + w; for (const c of [want, ...obs.flatMap((q) => [q.t - GAP - hgt, q.b + GAP])]) if (c >= 2 && c <= H - hgt - 2 && !hits(c)) free.push([Math.hypot(x - l0, c - want), x, c]); }
+        const n = free.sort((p1, p2) => p1[0] - p2[0])[0]; l = n ? n[1] : l0; r = l + w; if (n) best = n[2];
+      }
       if (best == null) {   // no clear spot at all (crowded HUD): at least keep clear of the other popups
         const po = placed, hp2 = (tp) => po.some((o) => l < o.r + GAP && r > o.l - GAP && tp < o.b + GAP && tp + hgt > o.t - GAP);
         for (const o of po) for (const c of [o.t - GAP - hgt, o.b + GAP]) { if (c < 2 || c > H - hgt - 2 || hp2(c)) continue; if (best == null || Math.abs(c - want) < Math.abs(best - want)) best = c; }
