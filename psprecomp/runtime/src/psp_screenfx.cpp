@@ -429,12 +429,19 @@ static void lights_service(int id, const float* v) {
         if (g_light_sel < (int)L.size()) { const StageLight& l = L[g_light_sel]; std::fprintf(stderr, "[LIGHT] light %d: %.2f %.2f %.2f radius %.1f intensity %.2f\n", g_light_sel + 1, l.p[0], l.p[1], l.p[2], l.radius, l.intensity); }
     }
 }
-static std::atomic<int> g_rt_on{-1};
-bool psp_rt_enabled() {
-    int v = g_rt_on.load();
-    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_on.store(v); }
-    return v != 0;
+// A ray tracing level: what was set, else the env, else the GPU's own (known once the Vulkan layer runs, so not stored before).
+static int rt_level(std::atomic<int>& level, const char* env) {
+    int v = level.load();
+    if (v >= 0) return v;
+    if (env && env[0]) v = std::min(3, std::max(0, std::atoi(env)));
+    else if (g_psp_rt.default_level && psp_rt_available()) v = g_psp_rt.default_level();
+    else return 0;
+    level.store(v);
+    return v;
 }
+static std::atomic<int> g_rt_on{-1};
+int psp_rt_quality() { return rt_level(g_rt_on, ENV_HOT("PSPRECOMP_VK_RT")); }
+bool psp_rt_enabled() { return psp_rt_quality() != 0; }
 static std::atomic<int> g_rt_soft_lvl{-1};   // -1 = not chosen: PSPRECOMP_RT_SOFT (a float) or the default level (Firm)
 static const float k_rt_soft_ang[5] = {0.012f, 0.025f, 0.04f, 0.075f, 0.12f};
 int psp_rt_softness() { int v = g_rt_soft_lvl.load(); return v < 0 ? 1 : v; }   // default Firm
@@ -445,16 +452,11 @@ float psp_rt_soft_angle() {
     const char* e = ENV_HOT("PSPRECOMP_RT_SOFT");
     return e && e[0] ? (float)std::atof(e) : k_rt_soft_ang[1];
 }
-int psp_rt_quality() { return psp_rt_enabled() ? g_rt_on.load() : 0; }
 void psp_rt_set_quality(int q) { g_rt_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_set_enabled(bool on) { psp_rt_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_on{-1};
-bool psp_rt_refl_enabled() {
-    int v = g_rt_refl_on.load();
-    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT_REFL"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_refl_on.store(v); }
-    return v != 0;
-}
-int psp_rt_refl_quality() { return psp_rt_refl_enabled() ? g_rt_refl_on.load() : 0; }
+int psp_rt_refl_quality() { return rt_level(g_rt_refl_on, ENV_HOT("PSPRECOMP_VK_RT_REFL")); }
+bool psp_rt_refl_enabled() { return psp_rt_refl_quality() != 0; }
 void psp_rt_refl_set_quality(int q) { g_rt_refl_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_refl_set_enabled(bool on) { psp_rt_refl_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_fx{-1};

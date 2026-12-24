@@ -387,8 +387,8 @@ two GPUs. Check that it took: the log says `[VK] device: ... [ray query]`. Tried
   own. And gamescope's Vulkan layer must be off (`DISABLE_GAMESCOPE_WSI=1`): otherwise it reports "Creating swapchain for non-Gamescope swapchain" in an error box that opens more
   of itself, on the user's screen.
 - Not for frame pacing, vertical sync / VRR or HDR: those need the real display. Tell the user before opening a window for them.
-- `PSPRECOMP_VK_RT=0` crashes the game in the graphics driver (23 Dec, desktop, also on `rollback-solid` without other changes): it takes ray query out of the device, and
-  probably some shader still asks for it (cause not confirmed). For a run with ray tracing off leave the variable out, as the settings menu does.
+- Ray tracing is on by default where the GPU has it (23 Dec). `battle_test.py` sets `PSPRECOMP_VK_RT` and `PSPRECOMP_VK_RT_REFL` to 0 unless the test sets them; a run without that
+  harness needs both at 0 to compare with older numbers. Builds before that crash in the graphics driver with both at 0 (it took ray query out of the device).
 - Stopping a run from ssh: `pkill -f PATTERN` also matches the ssh shell that holds the pattern; write it as `[p]attern`.
 
 ## Real devices: `tools/xdev_test.py` (9 Dec)

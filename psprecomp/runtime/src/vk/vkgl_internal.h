@@ -161,6 +161,7 @@ size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: buil
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();
+int rt_default_level();   // rt_available() only
 void core_set_hdr(bool on);
 bool core_hdr_supported();
 bool core_device_info(DeviceInfo* out);

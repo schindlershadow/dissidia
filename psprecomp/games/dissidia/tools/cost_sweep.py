@@ -32,7 +32,7 @@ for v in (2, 4, 8, 16): M.append(('aniso', str(v), {'PSPRECOMP_ANISO': str(v)}))
 for v in (1, 2, 3, 4): M.append(('fsr_sharp', str(v), {'PSPRECOMP_UPSCALE': 'fsr', 'PSPRECOMP_SHARPEN': str(v)}))
 res = []
 open(OUT+"/empty.ini","w").close()
-base_env = dict(os.environ, BT_WINDOW="1920x1080", BT_RENDER_SCALE="2", BT_WIDESCREEN="1", PSPRECOMP_SETTINGS=OUT+"/empty.ini", PSPRECOMP_MODS=WORK+"/mods", DISPLAY=':0', BT_DISPLAY=':0', PSPRECOMP_FPS='240', PSPRECOMP_VSYNC='0', PSPRECOMP_VK_PASSPROF='1')
+base_env = dict(os.environ, BT_WINDOW="1920x1080", BT_RENDER_SCALE="2", BT_WIDESCREEN="1", PSPRECOMP_SETTINGS=OUT+"/empty.ini", PSPRECOMP_MODS=WORK+"/mods", DISPLAY=':0', BT_DISPLAY=':0', PSPRECOMP_FPS='240', PSPRECOMP_VSYNC='0', PSPRECOMP_VK_PASSPROF='1', PSPRECOMP_VK_RT='0', PSPRECOMP_VK_RT_REFL='0')   # on by default where the GPU can
 xa = glob.glob('/run/user/1000/.mutter-Xwaylandauth.*')
 if xa: base_env['XAUTHORITY'] = xa[0]
 for i, (name, lab, env) in enumerate(M):

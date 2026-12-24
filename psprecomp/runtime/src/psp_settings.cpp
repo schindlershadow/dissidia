@@ -3229,7 +3229,7 @@ void change(int d) {   // left / right on the selected row
             psp_fx_set_contact(0); save("contact_shadows", "0");
         } else {
             auto it = g_saved.find("contact_before_rt");
-            const int back = it != g_saved.end() ? std::atoi(it->second.c_str()) : 0;
+            const int back = it != g_saved.end() ? std::atoi(it->second.c_str()) : psp_fx_contact();   // on from the start: the contact shadows' level was kept
             psp_fx_set_contact(back); save("contact_shadows", std::to_string(std::min(3, std::max(0, back))));
         }
         build_rows();
@@ -4801,15 +4801,13 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("hdr_paper")) != g_saved.end()) put("PSPRECOMP_HDR_PAPER", it->second);
     if ((it = g_saved.find("ssao")) != g_saved.end()) put("PSPRECOMP_SSAO", it->second);
     if ((it = g_saved.find("contact_shadows")) != g_saved.end()) put("PSPRECOMP_CONTACT_SHADOWS", it->second);
-    // A saved level of 0 is the default: exporting PSPRECOMP_VK_RT=0 / PSPRECOMP_VK_RT_REFL=0 would leave ray query out of the Vulkan
-    // device (see vkgl_core.cpp want_ray_query), and the settings rows then say "Turned off for this run" with no way to switch RT back on.
     if ((it = g_saved.find("rt_soft")) != g_saved.end()) psp_rt_set_softness(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("rt_refl_fx")) != g_saved.end()) psp_rt_refl_fx_set_enabled(it->second != "0");
     if ((it = g_saved.find("rt_char_shadows")) != g_saved.end()) psp_rt_char_set_shadows(std::atoi(it->second.c_str()));
-    if ((it = g_saved.find("rt_shadow_level")) != g_saved.end()) { if (it->second != "0") put("PSPRECOMP_VK_RT", it->second); }
-    else if ((it = g_saved.find("rt_shadows")) != g_saved.end() && it->second == "1") put("PSPRECOMP_VK_RT", "2");   // before the levels: on = Medium
-    if ((it = g_saved.find("rt_refl_level")) != g_saved.end()) { if (it->second != "0") put("PSPRECOMP_VK_RT_REFL", it->second); }
-    else if ((it = g_saved.find("rt_reflections")) != g_saved.end() && it->second == "1") put("PSPRECOMP_VK_RT_REFL", "2");   // before the levels: on = Medium
+    if ((it = g_saved.find("rt_shadow_level")) != g_saved.end()) put("PSPRECOMP_VK_RT", it->second);   // nothing saved: the GPU's level (psp_rt_level_for)
+    else if ((it = g_saved.find("rt_shadows")) != g_saved.end()) put("PSPRECOMP_VK_RT", it->second == "1" ? "2" : "0");   // before the levels: on = Medium
+    if ((it = g_saved.find("rt_refl_level")) != g_saved.end()) put("PSPRECOMP_VK_RT_REFL", it->second);
+    else if ((it = g_saved.find("rt_reflections")) != g_saved.end()) put("PSPRECOMP_VK_RT_REFL", it->second == "1" ? "2" : "0");   // before the levels: on = Medium
     if ((it = g_saved.find("ssr")) != g_saved.end()) put("PSPRECOMP_SSR", it->second);
     if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);

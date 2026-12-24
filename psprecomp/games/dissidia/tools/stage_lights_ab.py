@@ -44,8 +44,7 @@ def stage(a, sid):
     env = dict(ENV, **bt.fast_boot_env(stage=sid))
     env.update(PSPRECOMP_STAGE_LIGHTS=live, PSPRECOMP_TEST_PLAYER_CHAR=str(bt.CHAR_ID['terra']), PSPRECOMP_TEST_DIRECT_BATTLE=bt.DIRECT_WALK,
                PSPRECOMP_CONTACT_SHADOWS='3', PSPRECOMP_FPS='240')
-    if a.rt:
-        env['PSPRECOMP_VK_RT'] = str(a.rt)   # off = not set, as the settings menu does it (with 0 the game crashes, testing.md)
+    env['PSPRECOMP_VK_RT'] = str(a.rt)
     env.update(e.split('=', 1) for e in a.env)
     xp, disp = bt.start_xvfb()
     g = bt.Game(os.path.abspath(os.path.expanduser(a.work)), 240, out, disp, bt.free_port(), script=script, extra_env=env)
