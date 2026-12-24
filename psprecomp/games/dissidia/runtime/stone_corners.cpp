@@ -18,7 +18,7 @@ constexpr float REACH = (ROUND - LEAST) / SLOPE;
 // Solid materials without a relief rule whose edges are rounded too. Left out on purpose: crystal, water, lava, sky, light, leaves.
 constexpr uint64_t k_solid[] = {
     /* fiv00 */ 0xeeff11e537eb4687ull,
-    /* nin00 */ 0x7f50e139b1b59952ull, 0x47f46b3791537dc5ull, 0xcf9651d651a01a2dull, 0xe094a5d34ca38f3full, 0xc74afdd6f9c00af4ull, 0x32369d8261fc3425ull, 0xf9fbbcc3250c1bddull, 0x5de452fd6f2d3b30ull,
+    /* nin00 */ 0x7f50e139b1b59952ull, 0xe094a5d34ca38f3full,
     /* org00 */ 0xc91aaa1105377589ull, 0x3e66fe86c09168e7ull,
     /* org50 */ 0xa86f83e7d6190d72ull,
     /* sev00 */ 0x87217f0cfc828aa6ull,
@@ -29,7 +29,8 @@ constexpr uint64_t k_solid[] = {
     /* vsi00 */ 0x5e4792db728955adull,
 };
 // Materials with a relief rule that stay sharp: crystal, and the castle's gears
-constexpr uint64_t k_sharp[] = {/* vtw00 */ 0x42f11048c387c48eull, /* nin00 */ 0x0ce5c861f1199404ull, 0x4a60a4266ad85fd4ull};
+constexpr uint64_t k_sharp[] = {/* vtw00 */ 0x42f11048c387c48eull, /* nin00 */ 0x0ce5c861f1199404ull, 0x4a60a4266ad85fd4ull,
+    /* nin00, crystal */ 0x4574e1d51bf48a33ull, 0x747433f4cfbe9101ull, 0x2110fd3b196474f6ull};
 
 struct V3 { float x = 0, y = 0, z = 0; };
 V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
@@ -77,9 +78,12 @@ struct Points {
 
 // One wall at an edge. in: away from the edge on the wall; full: the length of the triangle's own edge; color: at the end with the lower id and the other
 struct Side { V3 n, in; float width, full; float color[2][3]; bool solid; };
-struct Cut { V3 a, b, up; float length; V3 n[2], in[2]; float color[2][2][3]; uint32_t id[2]; float turn, r, tan, reach; int thing; };   // an edge to round; reach: how far from it points move; thing: which connected thing it belongs to
+struct Cut { V3 a, b, up; float length; V3 n[2], in[2]; float color[2][2][3]; uint32_t id[2]; float turn, r, tan, reach; int thing; bool stops[2] = {true, true}; };   // an edge to round; reach: how far from it points move; thing: which connected thing it belongs to; stops: no other one carries it on at that end
 
 struct Field {
+    static constexpr size_t KNOWN = 1 << 16;
+    struct Known { V3 p, to; int thing = 0; uint32_t time = 0; };
+    mutable std::vector<Known> known = std::vector<Known>(KNOWN); uint32_t time = 0;
     std::vector<Cut> cuts; std::unordered_map<uint64_t, std::vector<uint32_t>> at;
     const std::vector<uint32_t>& near(V3 p) const { static const std::vector<uint32_t> none; const auto it = at.find(cell_key(cell(p.x), cell(p.y), cell(p.z))); return it == at.end() ? none : it->second; }
     static float away(const Cut& c, V3 p, float* h = nullptr) { const float t = dot(p - c.a, c.up); if (h) *h = t; return len(p - (c.a + c.up * std::clamp(t, 0.f, c.length))); }
@@ -94,7 +98,15 @@ struct Field {
         }
         return false;
     }
+    // Where a point goes. The same points come many times (every triangle around them, every split, every pass): kept until the cuts change
     V3 move(V3 p, int thing) const {
+        uint32_t b[3]; std::memcpy(b, &p, sizeof b);
+        Known& k = known[((b[0] * 0x9E3779B1u) ^ (b[1] * 0x85EBCA77u) ^ (b[2] * 0xC2B2AE3Du) ^ uint32_t(thing)) >> 7 & (KNOWN - 1)];
+        if (k.time != time || k.thing != thing || std::memcmp(&k.p, &p, sizeof p) != 0) k = {p, find(p, thing), thing, time};
+        return k.to;
+    }
+    void changed() { time++; }
+    V3 find(V3 p, int thing) const {
         struct Hit { const Cut* c; float h, reach; int group; };
         Hit hit[24]; int n = 0; const std::vector<uint32_t>& list = near(p);
         if (list.empty()) return {};
@@ -190,8 +202,8 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
         for (size_t i = 0; i < list.size() && !found; i++) for (size_t j = 0; j < i && !found; j++) {
             const Side &s = list[i], &o = list[j]; const float c = dot(s.n, o.n);
             if (!s.solid || !o.solid || c < BLADE || c > bent || dot(o.in, s.n) > -0.3f || dot(s.in, o.n) > -0.3f) continue;   // each wall runs away behind the other
-            bool runs_on = false; for (const Side& q : list) for (const Side* w : {&s, &o}) runs_on = runs_on || (dot(q.n, w->n) > 0.98f && dot(q.in, w->in) < -0.9f);   // a wall that goes on past the other one
-            if (runs_on) break;
+            bool taken = false; for (const Side& q : list) taken = taken || dot(q.in, s.n) > 0.1f || dot(q.in, o.n) > 0.1f;   // something goes on from this edge outside the corner: a longer wall, a stair, a plate
+            if (taken) break;
             Cut k; k.id[0] = key.first; k.id[1] = key.second; k.a = pts.p[key.first]; k.b = pts.p[key.second]; k.length = len(k.b - k.a); k.up = (k.b - k.a) * (1.f / k.length);
             k.n[0] = s.n; k.n[1] = o.n; k.in[0] = s.in; k.in[1] = o.in; std::memcpy(k.color[0], s.color, sizeof s.color); std::memcpy(k.color[1], o.color, sizeof o.color);
             k.turn = std::acos(c); k.tan = std::tan(k.turn / 2); k.r = std::min(ROUND, std::min(0.4f, 0.35f * std::min(s.width, o.width)) / k.tan); k.reach = std::min(s.full, o.full);
@@ -204,7 +216,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
     for (size_t i = 0; i < field.cuts.size(); i++) for (uint32_t id : field.cuts[i].id) ends[id].push_back(uint32_t(i));
     for (size_t i = 0; i < field.cuts.size(); i++) {   // a short edge gets a small radius, unless others carry it on
         Cut& c = field.cuts[i]; int more = 0;
-        for (int e = 0; e < 2; e++) for (uint32_t j : ends[c.id[e]]) if (j != i) { const Cut& o = field.cuts[j]; const V3 dir = o.id[0] == c.id[e] ? o.up : o.up * -1.f; if (dot(dir, e ? c.up : c.up * -1.f) > 0.7f) { more++; break; } }
+        for (int e = 0; e < 2; e++) for (uint32_t j : ends[c.id[e]]) if (j != i) { const Cut& o = field.cuts[j]; const V3 dir = o.id[0] == c.id[e] ? o.up : o.up * -1.f; if (dot(dir, e ? c.up : c.up * -1.f) > 0.7f) { more++; c.stops[e] = false; break; } }
         if (more < 2) c.r = std::min(c.r, (more ? 0.7f : 0.35f) * c.reach / std::max(1.f, c.tan));
     }
     const auto apart = [](const Cut& c, const V3* p, size_t n, size_t step) {   // is the piece out of the edge's reach?
@@ -239,6 +251,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
             Cut& c = field.cuts[i]; c.reach = std::max(1.f, c.tan) * c.r * 1.15f + 0.02f;
             const float e = std::max(c.reach, REACH) + 0.02f; cells(low(c.a, c.b) - V3{e, e, e}, high(c.a, c.b) + V3{e, e, e}, [&](uint64_t k) { field.at[k].push_back(uint32_t(i)); });
         }
+        field.changed();
         for (size_t d = 0; d < draws.size(); d++) {
             if (!pass) cut[d].resize(tris[d].size());
             for (size_t i = 0; i < tris[d].size(); i++) {
@@ -279,6 +292,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
                     const Cut& c = field.cuts[e]; const float far = c.r * c.tan, mid = far - c.r * std::tan(c.turn / 4);
                     const bool flat[2] = {dot(t.n, c.n[0]) > 0.999f, dot(t.n, c.n[1]) > 0.999f};
                     for (int w = 0; w < 2; w++) if (!flat[!w]) { split(c, c.in[w], far); if (!coarse && c.r > 0.09f && c.turn > 1.1f) split(c, c.in[w], mid); }   // (a wall is only cut along its own lines)
+                    for (int k = 0; k < 2; k++) if (c.stops[k]) for (float f : {0.5f, 0.f}) split(c, c.up, k ? c.length + f * c.reach : -f * c.reach);   // where the round runs out (only matters if the edge goes on)
                     for (int k = 0; k < 2; k++) {   // where the radius grows from a smaller one at the end
                         const float r = field.radius(k ? c.b : c.a, c.thing), h = std::min((c.r - r) / SLOPE, 0.5f * c.length);
                         if (r < 0.9f * c.r) for (float f : {1.f, 0.5f}) split(c, c.up, k ? c.length - h * f : h * f);

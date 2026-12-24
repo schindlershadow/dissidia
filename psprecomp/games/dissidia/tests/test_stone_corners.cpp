@@ -136,6 +136,16 @@ int main() {
         const auto v = all(in, round_corners(in));
         check(std::fabs(line(v, 4, 4, 2, 4) - 2 * 0.0911f) < 0.004f, "a scaled draw gets the same round edge in the world");
     }
+    {   // a plate attached to a part of the edge, seen from its other side (Sky Fortress' stairs on the deck): no groove between the two
+        auto in = box({0, 0, 0}, {4, 6, 4}); in.push_back(face({{4, 2, 4}, {4, 4, 4}, {6, 4, 4}, {6, 2, 4}}));
+        const auto v = all(in, round_corners(in));
+        check(line(v, 4, 4, 2.7f, 3.3f) < 0.002f, "an edge stays where a plate is attached to it"); check(line(v, 4, 4, 0.8f, 1.2f) > 0.08f, "the rest of that edge is round");
+    }
+    {   // crystals keep their sharp edges (Crystal World: copper and grey crystals), the rock beside them does not
+        bool sharp = true;
+        for (uint64_t t : {0x4574e1d51bf48a33ull, 0x747433f4cfbe9101ull, 0x2110fd3b196474f6ull, 0x47f46b3791537dc5ull, 0x5de452fd6f2d3b30ull, 0xc74afdd6f9c00af4ull, 0xcf9651d651a01a2dull, 0xf9fbbcc3250c1bddull, 0x32369d8261fc3425ull}) sharp = sharp && !stone_solid(t);
+        check(sharp, "crystals stay sharp"); check(stone_solid(0x7f50e139b1b59952ull), "the rock beside them is rounded");
+    }
     std::printf("%d failed\n", bad);
     return bad != 0;
 }
