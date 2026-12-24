@@ -570,6 +570,7 @@ CAST['thr100'] = {'name': 'Onion Knight',
  'tags': {20: 'bone_1'},
  'rebind': {},
  'cape': {'parts': [17, 18, 19, 40, 41, 42], 'chain': [], 'top': 0.15},
+ 'ride': {36: 12, 16: 12, 39: 12},   # the skirt's hem, tassels and their beads with the skirt (they lay on the thighs and hung clear of it in a run)
  'mod': {'folder': 'onion-knight-nt',
          'code': 'thr100',
          'display': 'Onion Knight: Dissidia NT model',
@@ -1292,6 +1293,7 @@ OUTFIT['ten100_2p'] = {'cape': {'chain': [], 'parts': [12], 'top': 0.15},
   'rebind': {},
   'tags': {12: 'bone_10'}}
 OUTFIT['ten110_2p'] = {'retail_skin': [2],   # the dress with its train: patches of the train's middle stayed on the hip and tore
+  'ride': {9: 2},   # the feathers with the dress they are sewn on (nine of them lay on the hip)
   'cape': None,
   'double_sided': [14, 15, 16, 17, 18, 19, 20],
   'drop': [11, 13, 200],
@@ -1329,6 +1331,7 @@ OUTFIT['ten200_2p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13], 'top': 0
   'rebind': {},
   'tags': {11: 'bone_336'}}
 OUTFIT['thr100_2p'] = {'cape': {'chain': [], 'parts': [9, 10, 21], 'top': 0.15},
+  'ride': {13: 1},   # the waistcloth's tassels with it
   'double_sided': [18, 19, 20],
   'drop': [4, 7],
   'face': {'keep': [], 'part': 5, 'texture': 16},
