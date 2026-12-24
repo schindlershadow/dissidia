@@ -1,5 +1,5 @@
 // #/stats: the site's anonymous usage counts and load timings (spectate_server analytics.py, GET /api/analytics). Admin key only: asked here
-// once and kept in this browser ('dissidia-admin-key'). Not linked from the nav.
+// once and kept in this browser ('dissidia-admin-key'). Linked from the debug page only.
 import { h, fmtNum } from './dom.js';
 import { apiUrl } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
