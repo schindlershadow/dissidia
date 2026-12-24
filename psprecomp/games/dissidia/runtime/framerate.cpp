@@ -813,9 +813,9 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                 FuncPtr getter = ok(info) ? (dissidia_ovl_battle_lookup(r32(info + 4u)) ? dissidia_ovl_battle_lookup(r32(info + 4u)) : psp_dispatch_probe_lookup(r32(info + 4u))) : nullptr;
                 if (getter) getter(rdram, &c);
                 const uint32_t foe = getter ? static_cast<uint32_t>(c.r[2]) : 0u;
-                c = *ctx;
-                c.r[4] = static_cast<int32_t>(ctl); c.r[5] = static_cast<int32_t>(a); c.r[6] = static_cast<int32_t>(foe);
-                start(rdram, &c);
+                // on the game's own context, as in play: hooks on this path keep the pointer (chase_end_hook), one to a local would dangle
+                ctx->r[4] = static_cast<int32_t>(ctl); ctx->r[5] = static_cast<int32_t>(a); ctx->r[6] = static_cast<int32_t>(foe);
+                start(rdram, ctx);
                 *ctx = after;
                 started = true;
             }
