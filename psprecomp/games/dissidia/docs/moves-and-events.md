@@ -201,6 +201,9 @@ Measured with `PSPRECOMP_POSE_LOG=1` (`runtime/pose_blend.cpp`; 746 starts in CP
 - **Attacks never blend.** All 212 starts by `FUN_08B382B8` (the `plya` action start, call at 08B38598) had blend 0. The bone that moved most jumped 1.03 units in one gameplay frame (median, worst 11.25); in an ordinary frame it moves 0.14.
 - Other callers do blend: 08A58654, 08A61334, 08A52C30, 08A56D8C and 089341EC pass 8, 16 or 20.
 - On screen the cut is spread over one gameplay frame (about 33 ms) at 60 fps and up, because the renderer mixes bone matrices between gameplay frames (`ip_apply`).
+- Tried and dropped: mixing the old pose out over 66 or 100 ms in the renderer. Next to the 33 ms above the difference is hard to see even at a quarter
+  of the speed, and the drawn weapon trails its hit.
+- All draws of a fighter, weapon and cape too, have the model's matrix (position = actor +0x80) as GE world matrix, with the bone matrices relative to it.
 
 ## Dissidia 012: how a move is defined
 
