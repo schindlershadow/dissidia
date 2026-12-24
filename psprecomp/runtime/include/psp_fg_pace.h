@@ -9,7 +9,9 @@ public:
     void reset();
     // A new real frame; writes the frames to show into out, ending with Cur, and returns how many.
     // fixed_n = 0: fill up to one per period_ms; 2..4: fixed multiple.
-    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max);
+    // lead_ms: how long after the real frame the first generated one can be due at the earliest (the host's time). Where
+    // the schedule gives less, it is shifted later, slowly and steadily; the shift outlives reset().
+    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms = 0);
 
 private:
     int n_ = -1;           // intervals since the last reset; -1: no frame yet
@@ -20,6 +22,23 @@ private:
     double shown_ = 0;
     double clock_ = 0;     // fill: due time of the last show
     bool clocked_ = false;
+    double shift_ = 0;     // added to the schedule, for the first generated slot's lead
+    double low_[2] = {1e9, 1e9};   // the smallest lead of this and the last window
+    double window_ = 0;    // when this window began
+    void steer(double t_ms, double lead, double want);
+};
+
+// How long the host takes from a real frame's arrival to its first generated frame: a running 95th percentile.
+class FgHostTime {
+public:
+    // What one real frame showed: it was finished ms after the arrival (Took), by then at the latest (Within: it was
+    // already there when looked at), or not yet (Over).
+    enum Seen { Took, Within, Over };
+    void add(double ms, Seen seen);
+    double lead() const { return est_ > 0 ? est_ + 1 : 0; }   // with 1 ms of margin, for FgPace::push
+
+private:
+    double est_ = 0;
 };
 
 class FgNeed {   // fill mode: is generation needed?

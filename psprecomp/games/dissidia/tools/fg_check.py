@@ -9,8 +9,10 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch).
           host's output (pictures in <out>/2x/dump)
   3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
   fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed
-          (--slow) shown 118-120 and generated = 120 - real (+-3)
+          (--slow) shown 118-120 and generated = 120 - real (+-3), and the
+          same again slower (GE_SLOW 11:1), a second rate that is no exact part of 120
   modes   2x at 90: real 60, shown 90; 4x at 60: real 30, shown 60; 30 Hz logic stays at 30.00
+  late    2x with a frame just over 1/60 s (GE_SLOW 16:1): 40 real frames or more, each doubled
   noroom  2x at 30 (the game cannot go below it): real frames as with Off: nothing generated, added delay 0
   burst   an EX Burst of Terra (menu-free start): no generated frame while it runs, generation goes on after it
   summon  a summon cut-in (2 v 2): no generated frame while the game holds the fight
@@ -377,31 +379,33 @@ def logic30(r, after, bad, name):
         bad.append('%s: 30 Hz logic not at 30: %s' % (name, v))
 
 
-def case_fill(a, bad):
+def case_fill(a, bad, name='fill', slow=None):
     gate = os.path.join(a.out, 'slow_gate')
     if os.path.exists(gate):
         os.remove(gate)
-    r = Run(a, 'fill', 90, env={'PSPRECOMP_FRAME_GEN': 'fill', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': gate}, window='480x272', fps=120)
+    r = Run(a, name, 90, env={'PSPRECOMP_FRAME_GEN': 'fill', 'PSPRECOMP_GE_SLOW': slow or a.slow, 'PSPRECOMP_GE_SLOW_FILE': gate}, window='480x272', fps=120)
     try:
         r.wait(r'\[FG\] real frames: the game is on its frame rate')
         at = len(r.log())
         r.wait(r'\[FG\] real ', count=5, after=at)
         lines = full(r, at)[1:]
-        print('fill: on its rate (real, shown, generated, delay)', lines)
+        print(name + ': on its rate (real, shown, generated, delay)', lines)
         if any(l[2] or l[3] for l in lines) or '[FG] generating at' in r.log():
-            bad.append('fill: generated or delayed without a missing frame: %s' % lines)
+            bad.append(name + ': generated or delayed without a missing frame: %s' % lines)
         open(gate, 'w').close()
         at = len(r.log())
         r.wait(r'\[FG\] real ', count=8, after=at, timeout=60)
         lines = full(r, at)[2:]   # the window the gate opened in and the one after it are the transition
-        print('fill: slowed (real, shown, generated, delay)', lines)
+        print(name + ': slowed (real, shown, generated, delay)', lines)
         if not all(l[0] <= 110 and 118 <= l[1] <= 120 and abs(l[2] - (120 - l[0])) <= 3 for l in lines):
-            bad.append('fill: not slowed, or not shown 118-120 with generated = 120 - real (+-3): %s' % lines)
-        logic30(r, at, bad, 'fill')
+            bad.append(name + ': not slowed, or not shown 118-120 with generated = 120 - real (+-3): %s' % lines)
+        logic30(r, at, bad, name)
     finally:
         if os.path.exists(gate):
             os.remove(gate)
         r.close()
+    if slow is None:   # once more, slower: at a rate that is no exact part of the target the generated slots slide against the real frames
+        case_fill(a, bad, 'fill_slower', '11:1')
 
 
 def case_modes(a, bad):
@@ -417,6 +421,26 @@ def case_modes(a, bad):
             logic30(r, first, bad, name)
         finally:
             r.close()
+
+
+def case_late(a, bad):
+    # 2x with a game frame just over a 60th of a second: it is let through late, not held to every second vblank (30)
+    gate = os.path.join(a.out, 'late_gate')
+    if os.path.exists(gate):
+        os.remove(gate)
+    r = Run(a, 'late', 90, env={'PSPRECOMP_GE_SLOW': '16:1', 'PSPRECOMP_GE_SLOW_FILE': gate}, window='480x272', fps=120)
+    try:
+        first = generating(r)
+        open(gate, 'w').close()
+        r.wait(r'\[FG\] real ', count=8, after=first, timeout=90)
+        lines = full(r, first)[2:]
+        print('late: (real, shown, generated, delay)', lines)
+        if not all(l[0] >= 40 and l[1] >= 1.8 * l[0] for l in lines):
+            bad.append('late: under 40 real frames or not doubled: %s' % lines)
+    finally:
+        if os.path.exists(gate):
+            os.remove(gate)
+        r.close()
 
 
 def case_noroom(a, bad):
@@ -726,7 +750,7 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'modes': case_modes,
+CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
 
