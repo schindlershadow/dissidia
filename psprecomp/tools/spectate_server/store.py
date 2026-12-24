@@ -466,8 +466,20 @@ class Store:
         out.sort(key=lambda x: -x[0]["started"])
         return out
 
+    def filters(self):
+        """what the public matches can be filtered by: only values that at least one of them has"""
+        rows = self.x("SELECT DISTINCT mode, stage, chars, evs FROM matches WHERE debug=0")
+        split = lambda i: {v for r in rows for v in (r[i] or "").split("|") if v}
+        return {"modes": sorted({r[0] for r in rows}), "stages": sorted({r[1] for r in rows}), "chars": sorted(int(c) for c in split(2) if c != "0"), "events": sorted(split(3))}
+
+    def match_ids(self):
+        """{match key: id} of the public matches whose replay is still stored"""
+        return {r[0]: r[1] for r in self.x("SELECT key, id FROM matches WHERE debug=0 OR debug IS NULL")}
+
     def recent_for_pubs(self, pubs, n):
-        return [r[0] for r in self.my_matches(pubs) if not r[0]["debug"]][:n]     # a player page never lists test-run (debug) matches
+        """-> ([(row, slot)] newest first, how many there are in all)"""
+        rows = [(r[0], r[1]) for r in self.my_matches(pubs) if not r[0]["debug"]]     # a player page never lists test-run (debug) matches
+        return rows[:n], len(rows)
 
     def delete_by_pub(self, pub, only=None):
         """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes

@@ -80,7 +80,7 @@ export function startFeed() {
   return subscribeLobby(onList, (e) => evSubs.forEach((f) => f(e)));
 }
 export function bellButton() {
-  const b = h('button', { class: 'btn small', type: 'button', id: 'bell', title: 'Sound on / off: new-match chime and the match audio' }, h('span', { html: icon.bell }), h('span', { class: 'lbl' }, 'Sound'));
-  const r = () => { b.setAttribute('aria-pressed', String(alerts.soundOn)); b.classList.toggle('off', !alerts.soundOn); b.setAttribute('aria-label', alerts.soundOn ? 'New-match sound on' : 'New-match sound off'); };
+  const b = h('button', { class: 'btn small', type: 'button', id: 'bell', title: 'Sound on / off: new-match chime and the match audio' }, h('span'), h('span', { class: 'lbl' }));
+  const r = () => { b.firstChild.innerHTML = alerts.soundOn ? icon.sound : icon.mute; b.lastChild.textContent = alerts.soundOn ? 'Sound on' : 'Sound off'; b.setAttribute('aria-pressed', String(alerts.soundOn)); b.classList.toggle('off', !alerts.soundOn); b.setAttribute('aria-label', alerts.soundOn ? 'New-match sound on' : 'New-match sound off'); };
   b.addEventListener('click', () => setSound(!alerts.soundOn)); onSoundChange(r); r(); return b;
 }

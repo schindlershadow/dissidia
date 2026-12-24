@@ -52,7 +52,7 @@ CFG
   if systemctl --user is-active -q dissidia-spectate; then
     # the web app (static files) is read from disk on every request: a web-only update needs no restart (NO_RESTART=1).
     # A restart is graceful (live matches are suspended and resume when the publisher keeps sending), but warn when matches are live.
-    live="$(curl -fsS "http://127.0.0.1:$PORT/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
+    live="$(curl -fsS "http://127.0.0.1:$PORT/watch/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
     if [ "${NO_RESTART:-0}" = 1 ]; then echo "NO_RESTART=1: server code NOT restarted (web app files are already live; restart later: systemctl --user restart dissidia-spectate)"; return; fi
     if [ "$live" != 0 ] && [ "${ASSUME_YES:-0}" != 1 ]; then
       echo "WARNING: $live match(es) are live right now. Restarting suspends them and they resume if the publisher keeps sending (idle timeout 15 s), but viewers are disconnected."

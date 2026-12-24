@@ -34,9 +34,10 @@ async function open(hash, { broken = false, live = true, w = 1440, h = 900, disc
 }
 try {
   // no disc: original art only (stand-in figures behind the pages), nothing from the packs, no pack credit
-  let p = await open('#/players', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin'); await p.waitForSelector('.pr-name');
+  let p = await open('#/history', { disc: false }); await p.waitForSelector('.bg-art img.bg-standin', { state: 'attached' }); await p.waitForSelector('.hrow');
   ok(p.asked.length === 0, 'no disc: no picture is asked from GitHub (' + p.asked.length + ')');
   ok(await p.$eval('.bg-art img', (e) => /\/fighters\/\d+\.webp$/.test(e.src)), 'no disc: the stand-in figures are behind the page');
+  ok(await p.evaluate(() => { const m = document.querySelector('main'); return getComputedStyle(m).zIndex === '0' && getComputedStyle(m).position === 'relative'; }), 'the portraits are painted above the page background, below its content');
   await shot(p, 'art_nodisc_players'); await p.context().close();
   p = await open('#/history'); await p.waitForSelector('.hrow .stage-art');
   ok((await p.$$('.hrow .stage-art')).length > 0, 'history rows have the stage picture');
@@ -44,34 +45,27 @@ try {
   await p.waitForSelector('.hrow .ci-s[data-icon="hd"] img'); ok(true, 'fighter faces without a disc');
   ok(p.asked.every((u) => /\/schindlershadow\/dissidia-hd-textures\/[0-9a-f]{40}\//.test(u)), 'pictures from GitHub come only from our upscales, at a pinned commit (the fighters are from the disc)');
   await p.context().close();
-  p = await open('#/history', { w: 390, h: 800 }); await p.waitForSelector('.hrow .stage-art');
+  p = await open('#/history', { w: 390, h: 800 }); await p.waitForSelector('.hrow .ci-s img');
   ok(await p.$eval('.hrow .ci-s img', (e) => e.getBoundingClientRect().width > 10), 'phone: the faces are shown in the list');
   await shot(p, 'art_history_phone'); await p.context().close();
   p = await open('#/history', { broken: true }); await p.waitForSelector('.hrow'); await p.waitForFunction(() => !document.querySelector('.hrow .stage-art, .hrow img.picon'));
   ok(true, 'a picture that cannot be loaded leaves nothing behind'); await p.context().close();
   const pl = (await api('/api/players?limit=1')).players[0];
-  p = await open('#/player/' + encodeURIComponent(pl.id || pl.name)); await p.waitForSelector('.bg-art img'); await p.waitForSelector('.pl-title img.picon');
+  p = await open('#/player/' + encodeURIComponent(pl.id || pl.name)); await p.waitForSelector('.pl-title img.picon');
   const card = await p.$eval('.pl-card', (e) => e.textContent);
   ok(card.includes('Sweet Meats') && card.includes('Play time 233 h 34 min'), 'player page: the friend card message and play time (' + card + ')');
-  ok(await p.evaluate(() => { const m = document.querySelector('main'); return getComputedStyle(m).zIndex === '0' && getComputedStyle(m).position === 'relative'; }), 'the portraits are painted above the page background, below its content');
-  ok(true, 'player page: portraits behind it and the player icon by the name'); await shot(p, 'art_player'); await p.context().close();
-  p = await open('#/players'); await p.waitForSelector('.bg-art img'); await p.waitForSelector('.pr-name img.picon');
-  ok(true, 'players page: portraits and icons'); await p.context().close();
-  p = await open('#/', { live: false }); await p.waitForSelector('.idle .hrow'); await p.waitForSelector('.idle-pick');
-  const mid = await p.$eval('.grid > .quiet', (e) => { const a = e.getBoundingClientRect(), b = e.parentElement.getBoundingClientRect(); return Math.abs((a.left + a.right) / 2 - (b.left + b.right) / 2); });
-  ok(mid < 2, `the quiet tile is centred (off by ${mid.toFixed(1)} px)`);
-  ok((await p.$$('.idle-player')).length > 0, 'nothing live: latest battles, top players and most picked fighters');
-  ok((await p.$$('.bg-art')).length === 1 && (await p.$$('.bg-art img')).length === 2, 'nothing live: one backdrop, not one per panel'); await shot(p, 'art_lobby_quiet', { fullPage: true });
+  ok(true, 'player page: the player icon by the name'); await shot(p, 'art_player'); await p.context().close();
+  p = await open('#/players'); await p.waitForSelector('.pr-name img.picon');
+  ok(true, 'players page: icons'); await p.context().close();
+  p = await open('#/', { live: false }); await p.waitForSelector('.idle .hrow'); await p.waitForSelector('.idle-name');
+  ok(await p.$eval('.fr-live', (e) => e.textContent) === 'No battle is live right now' && !!(await p.waitForSelector('.duel')), 'nothing live: the page says so, then the top rivalry');
+  ok((await p.$$('.runline .rl-b')).length > 0, 'the run of their battles'); await shot(p, 'art_lobby_quiet', { fullPage: true });
   ok(p.errs.length === 0, 'no page errors ' + p.errs.join(';')); await p.context().close();
-  p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.$eval('.idle', (e) => e.hidden), 'live cards have the stage picture; no quiet panel while matches are live'); await p.context().close();
+  p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.evaluate(() => document.querySelector('.mcard').getBoundingClientRect().top < (document.querySelector('.fr-top').getBoundingClientRect().top)), 'live cards have the stage picture and come first'); await p.context().close();
   // the series logos, versus strips, match intro, name tags and result lettering
-  p = await open('#/history'); await p.waitForSelector('.hrow .series img'); ok(true, 'history: series logos'); await p.context().close();
-  p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(await p.$$eval('.bg-art img', (e) => e.length) === 2, 'live page: versus strips, and two random portraits behind it');
-  for (const w of [1920, 1280, 1000, 901]) {
-    await p.setViewportSize({ width: w, height: 900 });
-    const gap = await p.$$eval('.bg-art img', (e) => { const [a, b] = e.map((i) => i.getBoundingClientRect()).sort((x, y) => x.left - y.left); return b.left - a.right; });
-    ok(gap >= 0 && await p.$$eval('.bg-art', (e) => e.length) === 1, `${w} px wide: the two portraits do not overlap (gap ${gap.toFixed(0)} px)`);
-  }
+  p = await open('#/history'); await p.waitForSelector('.hrow .stage-art'); ok(!(await p.$('.hrow .series')), 'history: stage pictures, no series logos in the rows');
+  await p.goto('about:blank'); await p.goto(env.url + '#/players'); await p.click('.prow'); await p.waitForSelector('table.data .series img'); ok(true, 'player page: series logos next to the most played characters'); await p.context().close();
+  p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(true, 'live cards: versus strips');
   const hrefs = await p.$$eval('.mcard', (els) => els.map((e) => e.getAttribute('href'))); await p.context().close();
   p = await open(hrefs[0], { w: 390, h: 800 }); await p.waitForSelector('.intro .intro-f');
   const fit = await p.$eval('.intro', (e) => { const a = e.getBoundingClientRect(); return [...e.querySelectorAll('.intro-f')].every((f) => { const b = f.getBoundingClientRect(); return b.left >= a.left - 1 && b.right <= a.right + 1 && b.top >= a.top - 1 && b.bottom <= a.bottom + 1; }); });
@@ -86,8 +80,8 @@ try {
   p = await open('#/players'); await p.waitForSelector('.pod-lt .lt-rank img'); ok(true, 'podium: rank lettering'); await p.context().close();
   // moving between pages never piles backdrops up
   p = await open('#/', { live: false }); const layers = [];
-  for (const hash of ['#/history', '#/players', '#/', '#/history?char=13', '#/me', '#/']) { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForSelector('main .bg-art img', { state: 'attached' }); layers.push(await p.$$eval('.bg-art', (e) => e.length)); }
-  ok(layers.every((n) => n === 1), 'one backdrop on every page (' + layers.join() + ')'); await p.context().close();
+  for (const hash of ['#/history', '#/me', '#/history?char=13', '#/me', '#/history']) { await p.evaluate((x) => { location.hash = x; }, hash); await p.waitForSelector('main .bg-art img', { state: 'attached' }); layers.push(await p.$$eval('.bg-art', (e) => e.length)); }
+  ok(layers.every((n) => n === 1), 'one backdrop on a page that has one (' + layers.join() + ')'); await p.context().close();
   // the website's front page: the logo wall and two fighters that do not overlap
   p = await page(env, { w: 1440, h: 900 }); await p.route('https://raw.githubusercontent.com/**', (r) => r.fulfill({ status: 200, contentType: 'image/png', body: PNG }));
   await p.goto(new URL('../../../psprecomp/tools/spectate_server/deploy/homepage/index.html', import.meta.url).href); await p.waitForSelector('.wall .tile img'); await p.waitForSelector('.fighter.r');

@@ -12,7 +12,7 @@ const pickIso = async (p) => { await p.evaluate(() => { if (!document.getElement
 const line = (p) => p.evaluate(async (stem) => { const v = await import('/src/banter/voice.js'); v.clearLineCache(); const r = await v.loadLine(stem); return r ? { seconds: +r.seconds.toFixed(2), n: r.channels[0].length } : null; }, STEM);
 try {
   const p = await page(env, { w: 1280, h: 720 }); await p.addInitScript(() => { delete window.showOpenFilePicker; });
-  await p.goto(env.url); await p.waitForSelector('#bell');
+  await p.goto(env.url); await p.waitForSelector('#bell', { state: 'attached' });
   await pickIso(p);
   await p.evaluate(async () => { await window.__spectator.useIsoFile(document.getElementById('__iso').files[0]); await window.__spectator.keepCopy(); });
   const st = await p.evaluate(async () => { const { ISO } = await import('/src/iso/isofs.js'); const names = Object.keys(JSON.parse(await (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('extract_v1')).getFileHandle('meta.json')).getFile()).text()).entries).filter((n) => /^voice\/..\/battle\/.._battle_\d+\.at3$/.test(n)); const m = JSON.parse(await (await (await (await (await navigator.storage.getDirectory()).getDirectoryHandle('extract_v1')).getFileHandle('meta.json')).getFile()).text()); return { n: names.length, bytes: names.reduce((a, x) => a + m.entries[x], 0), flag: !!m.banter }; });
@@ -37,7 +37,7 @@ try {
     await p.waitForFunction((stem) => (window.__banter.voiceLog || []).includes(stem), STEM, { timeout: 30000 }).catch(() => {});
     const r = await p.evaluate(() => ({ log: window.__banter.voiceLog, starts: window.__starts.filter((d) => d > 1.5 && d < 3), file: window.__spectator.isoState.via }));
     ok(r.log && r.log.includes(STEM) && r.starts.length >= 1, 'D: the app plays the banter line from the archive alone: ' + JSON.stringify(r));
-    await p.goto(env.url); await p.waitForSelector('#bell'); await p.waitForFunction(() => window.__spectator.isoState.ready);
+    await p.goto(env.url); await p.waitForSelector('#bell', { state: 'attached' }); await p.waitForFunction(() => window.__spectator.isoState.ready);
   }
   // C: make the archive an old one
   await p.evaluate(async () => {

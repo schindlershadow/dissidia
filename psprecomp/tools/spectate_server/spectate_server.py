@@ -1063,11 +1063,29 @@ class Server:
             except (ValueError, KeyError):
                 await self.reply(w, 400, {"error": "bad_query"}); return True
             await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
+        if path == "/api/filters":
+            f = await loop.run_in_executor(None, self.store.filters)
+            await self.reply(w, 200, dict(f, modes=[k for k, n in W.SHORT.items() if n in f["modes"]]), head=head); return True
+        if path == "/api/rivals":
+            rk = await self.ranking()
+            try: n = max(1, min(100, int(q.get("limit", 20))))
+            except ValueError: n = 20
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            await self.reply(w, 200, {"rivals": [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]], "total": len(rk["rivals"])}, head=head); return True
+        if path.startswith("/api/rivals/"):
+            rk = await self.ranking(); two = path[len("/api/rivals/"):].split("/")
+            pair = tuple(sorted(two))
+            if len(two) != 2 or pair not in rk["pairs"]:
+                await self.reply(w, 404, {"error": "unknown pair"}); return True
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            keys = [k for _, k, _ in reversed(rk["pairs"][pair]) if k in ids][:100]
+            rows = await loop.run_in_executor(None, lambda: [self.store.get_match(ids[k]) for k in keys])
+            await self.reply(w, 200, dict(self.rival_json(rk, pair, ids), matches=[self.row_header(r) for r in rows if r]), head=head); return True
         if path == "/api/players" or path.startswith("/api/players/"):
             rk = await self.ranking()
             if path == "/api/players":
                 f = q.get("q", "").lower()
-                lst = [self.player_json(e, i) for i, e in enumerate(rk["order"]) if f in (e["name"] or "Anonymous player").lower()]
+                lst = [dict(self.player_json(e, i), **({"history": self.history_json(e)} if q.get("history") == "1" else {})) for i, e in enumerate(rk["order"]) if f in (e["name"] or "Anonymous player").lower()]
                 srt = q.get("sort", "rank")
                 if srt == "matches": lst.sort(key=lambda x: (-x["matches"], x["order"]))
                 elif srt == "recent": lst.sort(key=lambda x: (-x["last"], x["order"]))
@@ -1080,8 +1098,17 @@ class Server:
             if idx is None:
                 await self.reply(w, 404, {"error": "unknown player"}); return True
             e = rk["order"][idx]
-            rows = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], 12)
-            await self.reply(w, 200, dict(self.player_json(e, idx), recent=[self.row_header(r) for r in rows]), head=head); return True
+            try: n = max(1, min(500, int(q.get("recent", 12))))
+            except ValueError: n = 12
+            rows, total = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], n)
+            recent = []
+            for r, slot in rows:
+                x = self.row_header(r); x["my_slot"] = slot; d = e["deltas"].get(r["key"])
+                if d is not None: x["rating_delta"] = round(d, 2)
+                recent.append(x)
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            riv = [self.rival_json(rk, k, ids, e["id"]) for k in sorted((k for k in rk["pairs"] if e["id"] in k), key=lambda k: (-len(rk["pairs"][k]), -rk["pairs"][k][-1][0]))[:20]]
+            await self.reply(w, 200, dict(self.player_json(e, idx), char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total), head=head); return True
         if path.startswith("/api/matches/"):
             parts = path[len("/api/matches/"):].split("/")
             try: mid = int(parts[0])
@@ -1479,10 +1506,22 @@ class Server:
         if keys: x["keys"] = r["keys"]
         return x
 
+    @staticmethod
+    def history_json(e):
+        return [[int(t * 1000), round(v, 2)] for t, v in e["history"][-200:]]
+
+    def rival_json(self, rk, pair, ids, first=None):
+        """one pair of players. `first` = the entity that comes first (a player's own page), else the better placed one. ids {match key: id} of the replays that still exist"""
+        pos = {e["id"]: i for i, e in enumerate(rk["order"])}
+        a, b = sorted(pair, key=lambda k: (k != first, pos[k]))
+        bt = rk["pairs"][pair]
+        return {"players": [self.player_json(rk["ent"][k], pos[k]) for k in (a, b)], "wins": [sum(1 for x in bt if x[2] == k) for k in (a, b)], "total": len(bt),
+                "battles": [{"t": int(t * 1000), "winner": 0 if win == a else 1 if win == b else -1, "id": ids.get(key)} for t, key, win in bt[-24:]]}
+
     def player_json(self, e, order):
         top = sorted(e["chars"].items(), key=lambda kv: (-kv[1], int(kv[0])))[:3]
         tc = R.top_costume(e)
-        return {"id": e["id"], "name": e["name"] or "Anonymous player", **(e["card"] if e["name"] else {}), "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
+        return {"id": e["id"], "name": e["name"] or "Anonymous player", "tag": e["tag"], **(e["card"] if e["name"] else {}), "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
                 "rating": {"mu": round(e["mu"], 3), "sigma": round(e["sigma"], 3), "score": round(e["score"], 3)},
                 "matches": e["matches"], "rated": e["rated"], "wins": e["wins"], "losses": e["losses"], "draws": e["draws"],
                 "last": int(e["last"] * 1000), "chars": e["chars"], "top_chars": [int(c) for c, _ in top]}
@@ -1490,13 +1529,15 @@ class Server:
     def _rank_compute(self):
         st = self.store
         pubmap, regen = ID.resolve(st.all_pubs(), st.idents(), st.manual_links())
-        ent = R.compute(st.rating_rows(), lambda p: pubmap.get(p) or ID.entity_id([p]), self.cfg["min_rated_matches"])
+        rows, who = st.rating_rows(), lambda p: pubmap.get(p) or ID.entity_id([p])
+        ent = R.compute(rows, who, self.cfg["min_rated_matches"])
+        pairs = R.rivals(rows, who)
         members = {}
         for p, e in pubmap.items(): members.setdefault(e, []).append(p)
         R.pick_names(ent, members, st.name_rows())
         R.pick_cards(ent, members, st.card_rows())
         self._rank_events(ent, pubmap)
-        return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members}
+        return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members, "pairs": pairs, "rivals": R.rival_order(pairs, ent)}
 
     def _rank_events(self, ent, pubmap):
         """after a re-rating: every publisher's old rank -> new rank becomes an event (ranknotify.diff); runs in the compute thread"""

@@ -9,7 +9,7 @@ export async function debugPage(root, id, params) {
   const tabs = h('nav', { class: 'dbg-tabs', 'aria-label': 'Debug sections' }, h('a', { href: '#/debug', 'aria-current': cur ? null : 'page' }, 'Overview'),
     SECTIONS.map((s) => h('a', { href: '#/debug/' + s.id, 'data-sec': s.id, 'aria-current': cur && cur.id === s.id ? 'page' : null }, s.title)));
   const body = h('div', { class: 'dbg-body', id: 'dbg-body' });
-  root.append(h('div', { class: 'page-head dbg-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Developer tools'), h('h1', null, cur ? cur.title : 'Debug'))), tabs, body);
+  root.append(h('div', { class: 'page-head dbg-head' }, h('div', null, h('h1', null, cur ? cur.title : 'Debug'))), tabs, body);
   if (!cur) {
     body.append(h('div', { class: 'dbg-cards' }, SECTIONS.map((s) => h('a', { class: 'dbg-card', href: '#/debug/' + s.id }, h('b', null, s.title), h('small', null, s.blurb)))),
       h('p', { class: 'dbg-note' }, 'Everything here runs locally in this browser: no request is sent to the spectator server except the normal read-only API calls, nothing from a loaded disc leaves the page.'));

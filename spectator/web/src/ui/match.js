@@ -24,10 +24,10 @@ export function livePage(root, id) {
         stop && stop(); stop = null;
         const m = st.match; document.title = 'Finished match - Dissidia 012 Spectator';
         const sec = h('section', { class: 'stage-wrap finished' }); sec.append(buildEnd(m, m.result, { finished: true, replayHref: '#/match/' + encodeURIComponent(st.id), noResult: !m.result }));
-        sec.firstChild.style.position = 'static'; sec.firstChild.style.minHeight = '60vh'; show(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Finished'), h('h1', null, 'This match has finished'))), sec); return;
+        sec.firstChild.style.position = 'static'; sec.firstChild.style.minHeight = '60vh'; show(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'This match has finished'))), sec); return;
       }
-      if (st.state === 'ended') { stop && stop(); stop = null; show(h('div', { id: 'ended-unsaved' }, emptyState('This match has ended', "It wasn't saved (too short, or deleted)."), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Back to live battles'), ' ', h('a', { class: 'btn', href: '#/history' }, 'History')))); return; }
-      if (st.state === 'unknown') { stop && stop(); stop = null; show(h('div', { id: 'not-found' }, emptyState('Match not found', 'Check the link, or look in the history.'), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Back to live battles')))); return; }
+      if (st.state === 'ended') { stop && stop(); stop = null; show(h('div', { id: 'ended-unsaved' }, emptyState('This match has ended', "It wasn't saved (too short, or deleted)."), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Front page'), ' ', h('a', { class: 'btn', href: '#/history' }, 'All battles')))); return; }
+      if (st.state === 'unknown') { stop && stop(); stop = null; show(h('div', { id: 'not-found' }, emptyState('Match not found', 'Check the link, or look in the list of battles.'), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Front page')))); return; }
       show(connecting()); to = setTimeout(resolve, 4000);              // it is live but the stream has not arrived yet: look again shortly
     } catch (e) { stop && stop(); stop = null; show(h('div', { id: 'conn-error' }, emptyState('Cannot reach the server', e.message || 'Connection failed.'), h('p', null, retryBtn()))); }
   };

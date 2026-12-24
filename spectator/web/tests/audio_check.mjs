@@ -56,11 +56,11 @@ try {
     ok(stored.sfx === 0 && stored.master > 0, 'A: volumes stored ' + JSON.stringify(stored));
     await p.$eval('#vol-sfx', (el) => { el.value = 100; el.dispatchEvent(new Event('input', { bubbles: true })); });
     // Sound toggle off silences everything
-    await p.click('#bell'); const off = await p.evaluate(() => window.__spectator.alerts.soundOn); ok(off === false, 'A: Sound toggle off');
+    if (!(await p.isVisible('#bell'))) await p.click('button[aria-label=Settings]'); await p.click('#bell'); const off = await p.evaluate(() => window.__spectator.alerts.soundOn); ok(off === false, 'A: Sound toggle off');
     const m1 = await p.evaluate(() => window.__spectatorAudio.started.se);
     await p.evaluate(() => new Promise((r) => { const s = window.__spectator.view.session, c = s.clock; const t = setInterval(() => { if (s.clock > c + 3) { clearInterval(t); r(); } }, 200); }));
     const m2 = await p.evaluate(() => window.__spectatorAudio.started.se); ok(m2 === m1, `A: no effects while Sound is off (${m1} -> ${m2})`);
-    await p.click('#bell');
+    if (!(await p.isVisible('#bell'))) await p.click('button[aria-label=Settings]'); await p.click('#bell');
     await p.reload(); await p.waitForSelector('.stage[data-viewer]', { timeout: 60000 }).catch(() => {});
     await p.click('button[aria-label=Settings]'); const v = await p.$eval('#vol-master', (el) => el.value); ok(v === '80', 'A: volume kept after reload (' + v + ')');
     ok(p.errs.length === 0, 'A: no page errors ' + p.errs.join('|')); await p.context().close();

@@ -3,7 +3,7 @@ import { start, page, shot } from './lib2.mjs';
 export { start, page, shot };
 export const SIZES = {
   'phone-portrait': { w: 390, h: 844, mobile: true }, 'phone-landscape': { w: 844, h: 390, mobile: true, fs: true }, 'phone-wide-landscape': { w: 915, h: 412, mobile: true, fs: true },
-  'small-landscape': { w: 640, h: 360, mobile: true, fs: true }, tablet: { w: 820, h: 1180, mobile: true }, 'tablet-landscape': { w: 1180, h: 820, mobile: true, fs: true }, desktop: { w: 1440, h: 900 }, 'desktop-fs': { w: 1440, h: 900, fs: true },
+  'small-landscape': { w: 640, h: 360, mobile: true, fs: true }, tablet: { w: 820, h: 1180, mobile: true }, 'tablet-landscape': { w: 1180, h: 820, mobile: true, fs: true }, laptop: { w: 1200, h: 800 }, desktop: { w: 1440, h: 900 }, 'desktop-fs': { w: 1440, h: 900, fs: true },
 };
 export const MODES = { '1v1': 'duel', '2v2': 'tag2', '3v3': 'tag3', ffa4: 'ffa' };
 /** open the first stored replay of a mock mode (2 players per team for tag2, 3 for tag3, 4 solo teams for ffa) */
@@ -29,7 +29,7 @@ export async function prepare(p, { fs, t = 20 }) {
   await p.evaluate(({ fs, t }) => { const v = window.__spectator.view, s = v.session; s.paused = true; s.seek(Math.min(t, s.duration - 1));
     const hud = v.hud, up = hud.update.bind(hud); hud.update = (a, b) => { up(a, b); hud.sbrv.hidden = false; hud.sbrvNum.textContent = '12,345'; };   // the mock stream has no stage-BRV entity: force the plate on
     if (fs) { v.setFs(true, 'pseudo'); v.poke(); } }, { fs, t });
-  await settle(p, 6);
+  await settle(p, 6); if (fs) await p.waitForTimeout(400);   // (the plates slide above the seek bar)
 }
 /** rects (stage-relative) of the HUD regions (cards, clock, stage BRV), plus the stage rect */
 export const measure = (p) => p.evaluate(() => {
@@ -37,6 +37,8 @@ export const measure = (p) => p.evaluate(() => {
   const shown = (el) => { const r = el.getBoundingClientRect(); if (r.width < 1 || r.height < 1) return false; for (let e = el; e && e !== document.body; e = e.parentElement) { const cs = getComputedStyle(e); if (cs.display === 'none' || cs.visibility === 'hidden' || +cs.opacity < 0.05) return false; } return true; };
   const out = { stage: { w: sr.width, h: sr.height, l: sr.left, t: sr.top }, items: [] }, add = (kind, el) => { if (shown(el)) out.items.push({ kind, ...rel(el), label: (el.textContent || '').slice(0, 20) }); };
   document.querySelectorAll('.rp').forEach((e) => add('card', e)); document.querySelectorAll('.hud-clock').forEach((e) => add('clock', e)); document.querySelectorAll('.hud-sbrv').forEach((e) => add('sbrv', e));
+  if (!st.classList.contains('compact')) document.querySelectorAll('.fs-bar').forEach((e) => add('seekbar', e));
+  if (!st.classList.contains('compact')) document.querySelectorAll('.cambar .btn').forEach((e) => add('button', e));   // (a small stage has them behind the menu button)
     out.vh = innerHeight; out.vw = innerWidth; out.fs = document.querySelector('.stage-frame').classList.contains('fs-on');
   return out;
 });

@@ -1,4 +1,4 @@
-// HUD layout: the fighter cards, the clock and the stage-BRV plate never intersect each other nor leave the stage, in every mode (1v1, 2v2, 3v3 tag, FFA 4) x size (phones portrait / landscape
+// HUD layout: the fighter cards, the clock, the stage-BRV plate and the camera buttons never intersect each other nor leave the stage, in every mode (1v1, 2v2, 3v3 tag, FFA 4) x size (phones portrait / landscape
 // incl. 915x412 and 844x390 fullscreen, tablet, desktop) x 3D / 2D; on phones the HUD band stays under ~20% of the view height and leaves >= 60% of the scene free.   node tests/layout_overlap.mjs
 import { start, openReplay, prepare, measure, analyse, SIZES, MODES, shot } from './layout_lib.mjs';
 const env = await start(); let fail = 0; const ok = (c, m) => { if (!c) { fail++; console.log('FAIL', m); } else console.log('ok', m); };

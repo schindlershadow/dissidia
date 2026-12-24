@@ -26,8 +26,8 @@ try {
   const p = await page(env, { w: 1280, h: 1000 }); await openLive(env, p, {});
   await p.waitForSelector('.lg .lg-row', { timeout: 60000 });
   const info = await p.evaluate(() => { const s = window.__spectator.view.session, l = document.querySelector('.lg'), st = document.querySelector('.stage-frame').getBoundingClientRect(), lr = l.getBoundingClientRect();
-    return { rows: document.querySelectorAll('.lg-row').length, below: lr.top >= st.bottom - 1 && lr.top - st.bottom < 40, firstT: document.querySelector('.lg-row .lg-t').textContent, dur: s.duration - s.t0, stamp: /^\d+:\d\d\.\d$/.test(document.querySelector('.lg-row .lg-t').textContent) }; });
-  ok(info.rows >= 1 && info.below && info.stamp, `live: log directly under the viewer, ${info.rows} rows, stamp ${info.firstT}`);
+    return { rows: document.querySelectorAll('.lg-row').length, beside: lr.left >= st.right - 1 && lr.left - st.right < 40 && Math.abs(lr.top - st.top) < 40, firstT: document.querySelector('.lg-row .lg-t').textContent, dur: s.duration - s.t0, stamp: /^\d+:\d\d\.\d$/.test(document.querySelector('.lg-row .lg-t').textContent) }; });
+  ok(info.rows >= 1 && info.beside && info.stamp, `live: log beside the viewer on a wide screen, ${info.rows} rows, stamp ${info.firstT}`);
   const order = await p.$$eval('.lg-row', (e) => e.map((x) => +x.dataset.t)); ok(order.every((t, i) => i === 0 || order[i - 1] >= t), 'live: newest first');
   const n0 = await p.$$eval('.lg-row', (e) => e.length);
   await p.waitForFunction((n) => document.querySelectorAll('.lg-row').length > n || document.querySelector('.lg-row').dataset.t !== String(n), n0, { timeout: 60000 });

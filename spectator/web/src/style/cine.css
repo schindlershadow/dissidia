@@ -68,3 +68,7 @@
 @keyframes vfUp { to { opacity: 0; } }
 @keyframes vfIn { from { opacity: 0; transform: translateY(10px); } }
 @media (prefers-reduced-motion: reduce) { .vf-title, .victory-fx::before { animation: none; opacity: 1; } .victory-fx::before { opacity: 0; } }
+/* the burst's own numbers are in the bars: the clock and the stage's BRV would stand on the fighter */
+.stage:has(> .cine-ex) .hud-mid { opacity: 0; }
+/* the camera buttons sit top right in two-team battles: the burst's name starts at the left there, over its numbers */
+.stage:not(.compact):has(> .hud:not(.hud-ffa)) .cx-head { justify-content: flex-start; padding-left: 2cqw; }

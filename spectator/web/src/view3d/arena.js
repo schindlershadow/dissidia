@@ -1,5 +1,6 @@
 // Procedural arena (no game art): a runed crystal disc, floating shards, light beams and a gradient sky, coloured per stage id.
 import * as THREE from 'three';
+import { crystalPoint } from './crystal.js';
 import { stagePalette } from '../stagepal.js';
 
 export const ARENA_M = 26;
@@ -40,7 +41,7 @@ export function buildArena(scene, stageId, { quality = 1 } = {}) {
   g.add(beams);
   // dust motes
   const N = quality > .6 ? 260 : 120, pos = new Float32Array(N * 3); for (let i = 0; i < N; i++) { const a = Math.random() * 7, r = Math.random() * ARENA_M * 1.2; pos[i * 3] = Math.cos(a) * r; pos[i * 3 + 1] = Math.random() * 14; pos[i * 3 + 2] = Math.sin(a) * r; }
-  const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: col(85, 80), size: .16, transparent: true, opacity: .7, blending: THREE.AdditiveBlending, depthWrite: false })); g.add(dust);
+  const dust = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3)), new THREE.PointsMaterial({ color: col(85, 80), map: crystalPoint(), size: .24, transparent: true, opacity: .7, blending: THREE.AdditiveBlending, depthWrite: false })); g.add(dust);
   // lights
   scene.add(new THREE.HemisphereLight(0xffffff, 0x555560, 1.15))   // neutral light: models keep their true colours
   const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.position.set(14, 26, 10); scene.add(sun);

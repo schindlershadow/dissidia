@@ -5,7 +5,7 @@ import { audioPrefs, setAudioPref } from './engine.js';
 const toggle = (key, label, title) => {
   const c = h('input', { type: 'checkbox', id: 'opt-' + key, 'aria-label': label }); c.checked = audioPrefs()[key] > 0;
   c.addEventListener('change', () => setAudioPref({ [key]: c.checked ? 1 : 0 }));
-  return h('label', { class: 'field', title, style: { display: 'flex', alignItems: 'center', gap: '10px' } }, c, h('span', null, label));
+  return h('label', { class: 'field', title, style: { flexDirection: 'row', alignItems: 'center', gap: '10px' } }, c, h('span', null, label));
 };
 
 export function audioSettingsRows() {

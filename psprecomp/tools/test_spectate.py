@@ -385,6 +385,10 @@ class T(unittest.TestCase):
             c, d = s.j("/api/matches?mode=tag3v3&event=%s&limit=200" % k); self.assertEqual(c, 200)
             self.assertTrue(all(k in x["event_kinds"] for x in d["matches"]))
         c, d = s.j("/api/matches?event=bogus"); self.assertEqual(c, 400)
+        c, f = s.j("/api/filters"); self.assertEqual(c, 200); self.assertTrue(f["modes"] and f["stages"] and f["chars"])
+        for arg, key in (("mode", "modes"), ("stage", "stages"), ("char", "chars"), ("event", "events")):     # every offered filter finds something, every other mode nothing
+            for v in f[key]: self.assertGreater(s.j("/api/matches?limit=1&%s=%s" % (arg, v))[1]["total"], 0, (arg, v))
+        for v in {"duel", "group", "tag2", "tag3", "ffa", "party", "pve", "assist", "other"} - set(f["modes"]): self.assertEqual(s.j("/api/matches?mode=" + v)[1]["total"], 0, v)
         c, b = s.get("/"); self.assertIn(b"spectate", b)
         c, b = s.get("/match/12"); self.assertIn(b"spectate", b)          # SPA fallback
         c, b = s.get("/assets/a.js"); self.assertEqual(b, b"1")
@@ -774,6 +778,16 @@ class T(unittest.TestCase):
         self.assertEqual(sorted(S.player_chars(info, end, 0)), [(5, 2), (11, 1), (24, 255)])
         self.assertEqual(S.player_chars(info, end, 1), [])
 
+    def test_z5d_rating_change_and_character_results(self):
+        import ranking as R
+        rec = lambda i, win, a, b: {"id": i, "key": "k%d" % i, "started": i, "finished": True, "win": win, "players": [
+            {"pid": 0, "team": 0, "pub": "A", "placement": 0, "chars": [[a, 1]]}, {"pid": 1, "team": 1, "pub": "B", "placement": 0, "chars": [[b, 1]]}]}
+        e = R.compute([rec(1, 0, 3, 5), rec(2, 1, 3, 5), rec(3, 0, 4, 5), rec(4, 255, 4, 5)], lambda p: p)
+        self.assertEqual(e["A"]["char_wl"], {"3": [1, 1], "4": [1, 0]}); self.assertEqual(e["B"]["char_wl"], {"5": [1, 2]})
+        for x in e.values():     # the changes add up to the score (a new player starts at 0)
+            self.assertEqual(sorted(x["deltas"]), ["k1", "k2", "k3", "k4"]); self.assertAlmostEqual(sum(x["deltas"].values()), x["score"], places=6)
+        self.assertGreater(e["A"]["deltas"]["k1"], 0); self.assertLess(e["B"]["deltas"]["k3"], e["A"]["deltas"]["k3"])
+
     def test_z5b_event_dedupe_across_publishers(self):
         sys.path.insert(0, os.path.join(HERE, "spectate_server"))
         import spectate_server as SS
@@ -978,9 +992,9 @@ class TResume(unittest.TestCase):
         s = Srv(min_store_frames=100)
         try:
             http = "http://127.0.0.1:%d" % s.http
-            cr = FP.register(http)
+            crs = [FP.register(http), FP.register(http)]
             for n, seed in enumerate((911, 912), 1):
-                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], http=http, creds=[cr], speed=3.0))
+                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], dup=2, http=http, creds=crs, speed=3.0))
                 deadline = time.time() + 20
                 while time.time() < deadline and s.j("/api/matches")[1]["total"] < n: time.sleep(0.5)
             old, new = sorted(m["id"] for m in s.j("/api/matches")[1]["matches"])
@@ -988,7 +1002,23 @@ class TResume(unittest.TestCase):
             players = s.j("/api/players")[1]["players"]
             self.assertTrue(players)
             for p in players:
-                self.assertNotIn(old, [m["id"] for m in s.j("/api/players/" + p["id"])[1]["recent"]])
+                d = s.j("/api/players/" + p["id"])[1]
+                self.assertNotIn(old, [m["id"] for m in d["recent"]])
+                self.assertEqual(d["recent_total"], len(d["recent"]))
+                for m in d["recent"]:     # which side was this player's: a member of the match who drove a fighter
+                    self.assertIn(m["my_slot"], [f["owner"] for f in m["fighters"]])
+                self.assertEqual(len(s.j("/api/players/%s?recent=1" % p["id"])[1]["recent"]), 1)
+                self.assertEqual(s.j("/api/players/%s?recent=x" % p["id"])[0], 200)
+                self.assertEqual(d["history"], next(x for x in s.j("/api/players?history=1")[1]["players"] if x["id"] == p["id"])["history"])
+                for r in d["rivals"]: self.assertEqual(r["players"][0]["id"], p["id"])
+            c, r = s.j("/api/rivals"); self.assertEqual((c, len(r["rivals"])), (200, r["total"]))
+            for x in r["rivals"]:
+                self.assertEqual(x["total"], len(x["battles"]))
+                self.assertNotIn(old, [b["id"] for b in x["battles"]])
+                c, y = s.j("/api/rivals/%s/%s" % (x["players"][1]["id"], x["players"][0]["id"])); self.assertEqual((c, y["wins"]), (200, x["wins"]))
+                self.assertEqual([m["id"] for m in y["matches"]], [b["id"] for b in reversed(x["battles"]) if b["id"]])
+                self.assertEqual(x["wins"], [sum(1 for b in x["battles"] if b["winner"] == i) for i in (0, 1)])
+            self.assertTrue(r["rivals"]); self.assertEqual(s.j("/api/rivals/a/b")[0], 404)
         finally: s.stop()
 
     def test_admin_mark_debug_moves_old_matches(self):
