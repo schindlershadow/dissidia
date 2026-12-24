@@ -49,8 +49,16 @@ int main(int argc, char** argv) {
     CHECK(!s.at(0, 2) && !s.at(3, 0) && !s.at(-1, 0));
     CHECK(s.events.size() == 1 && s.events[0].type == 5 && s.events[0].value == -3 && s.events[0].extra == "hi");
     CHECK(!s.ents_at(10)); const watch::Ents* e = s.ents_at(12);
-    CHECK(e && e->stage_brv == 1460 && !e->assist[0].on && e->assist[1].on && e->assist[1].script == 0x0204 && e->assist[1].z == -1.f && e->assist[1].yaw == 9);
+    CHECK(e && e->stage_brv == 1460 && !e->assist[0].on && !e->assist[watch::MAXF - 1].on && e->assist[1].on && e->assist[1].script == 0x0204 && e->assist[1].z == -1.f && e->assist[1].yaw == 9);
     { Bytes k = head(1, 11, 0); fighter(k, 0, 0, 1); fighter(k, 0, 0, 1); CHECK(s.add(k.data(), k.size()) && s.ticks.size() == 3); }   // a live rejoin repeats ticks
+    {   // a fighter who was three characters: the header names the last one, the TAG_INs say when each came and what his highest HP is
+        auto tag = [](Bytes& o, uint32_t tick, uint8_t who, uint32_t in, uint32_t out, uint32_t hp) { Bytes t = head(3, tick, watch::E_TAG_IN); t.push_back(who); t.push_back(255); put(t, in | out << 8 | hp << 16, 4); t.push_back(0); rec(o, t); };
+        Bytes g = f; tag(g, 11, 1, 24, 0, 0); tag(g, 11, 1, 8, 24, 9621); tag(g, 13, 1, 20, 8, 0); tag(g, 13, 0, 5, 5, 100);
+        watch::Stream t; CHECK(t.load(g.data(), g.size()));
+        const auto v = t.bodies(1, 20, 9126), w = t.bodies(0, 15, 9844);
+        CHECK(v.size() == 3 && v[0].ch == 24 && v[0].from == 0 && v[0].hp_max == 6602 && v[1].ch == 8 && v[1].from == 11 && v[1].hp_max == 9621 && v[2].ch == 20 && v[2].from == 13 && v[2].hp_max == 9126);
+        CHECK(w.size() == 1 && w[0].ch == 15 && w[0].hp_max == 9844);
+    }
     // cut or damaged data never reads outside it (the sanitizers watch), and whole ticks before the damage stay
     for (size_t n = 0; n < f.size(); n++) { watch::Stream t; const Bytes cut(f.begin(), f.begin() + long(n)); t.load(cut.data(), cut.size()); CHECK(t.ticks.size() <= 3); }
     uint32_t r = 1; for (int i = 0; i < 20000; i++) { Bytes m = f; for (int q = 0; q < 3; q++) { r = r * 1664525u + 1013904223u; m[(r >> 8) % m.size()] = uint8_t(r >> 24); } watch::Stream t; t.load(m.data(), m.size()); }
