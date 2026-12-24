@@ -452,7 +452,8 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
 void shutdown() { if (g_active) { destroy_timeline(); core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
 void present_timed(bool on) { if (g_active) core_present_timed(on); }
-void present_due(double due_ms) { if (g_active) core_present_due(due_ms); }
+void present_due(double due_ms, double wait_until) { if (g_active) core_present_due(due_ms, wait_until); }
+void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced) { *shown = *late = *replaced = 0; if (g_active) core_present_counts(shown, late, replaced); }
 void present_drop() { if (g_active) core_present_drop(); }
 bool present_queued() { return g_active && core_present_queued(); }
 void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(0, fbo, src, dst, src, dst, clear, times, depth); }

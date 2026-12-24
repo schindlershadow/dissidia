@@ -13,6 +13,9 @@
 using FgHandle = intptr_t;   // fd on Linux, HANDLE on Windows; -1 = none
 struct FgGpu { uint8_t driver_uuid[16], device_uuid[16]; };
 
+/// The program that generates and its argument (MAKO FG's model folder) on this platform.
+void psp_fg_engine(std::string* program, std::string* arg);
+
 class FgHost {
 public:
     ~FgHost() { stop(); }
@@ -21,7 +24,7 @@ public:
     /// New context for w x h images. Owns every handle, also on failure (callers set theirs to -1).
     bool open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err);
     /// Frames at times t[0..n) between the last two sources; n = 0: history only. False = use real frames.
-    bool schedule(const float* t, int n, float interval_s);
+    bool schedule(const float* t, int n, float interval_s, int timeout_ms = 100);
     bool lost() const { return lost_; }
     /// Called once per start, from the watch thread, when the host dies or stops answering. Must not call stop().
     void set_loss_handler(std::function<void()> f);

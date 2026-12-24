@@ -44,6 +44,11 @@ bool vkgl::test_active() { return g_vulkan_running; }
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
+void psp_fg_allow(bool) {}
+bool psp_fg_present(GLuint) { return false; }
+void psp_fg_interrupt() {}
+void psp_fg_note_rollback() {}
+void psp_fg_shutdown() {}
 bool psp_fg_available(std::string* why) {
     if (!g_gpu_ok && why) *why = "The Vulkan driver cannot share images and timeline semaphores with another program.";
     return g_gpu_ok;

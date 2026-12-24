@@ -83,7 +83,11 @@ void submit_timeline(const uint64_t* wait, const uint64_t* signal) {
         si.signalSemaphoreCount = tl.signalSemaphoreValueCount = 1;
         si.pSignalSemaphores = &g_timeline; tl.pSignalSemaphoreValues = signal;
     }
-    const VkResult r = vkQueueSubmit(core_context().queue(), 1, &si, VK_NULL_HANDLE);
+    VkResult r;
+    {
+        std::lock_guard<std::mutex> lk(core_context().queue_mutex());   // the presenter thread submits too
+        r = vkQueueSubmit(core_context().queue(), 1, &si, VK_NULL_HANDLE);
+    }
     if (r != VK_SUCCESS) std::fprintf(stderr, "[VKGL] timeline submit failed (VkResult %d)\n", (int)r);
 }
 
@@ -155,6 +159,8 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     return true;
 }
 
+void close_handle(FgHandle h) { close_exported(h); }
+
 void destroy_shared_image(SharedImage* s) {
     if (!s) return;
     close_exported(s->handle);
@@ -191,12 +197,20 @@ bool timeline_reached(uint64_t v, uint32_t ms) {
     return vkWaitSemaphoresKHR(core_context().device(), &wi, ms * 1000000ull) == VK_SUCCESS;
 }
 
+void discard_contents(unsigned tex) {
+    if (Tex* t = G ? get_tex(tex) : nullptr) t->img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
 void release_to_host(unsigned tex, uint64_t signal) {
     Tex* t = G ? get_tex(tex) : nullptr;
     if (!t || !g_timeline) return;
     core_image_barrier(t->img, VK_IMAGE_LAYOUT_GENERAL, core_context().queue_family(), VK_QUEUE_FAMILY_EXTERNAL);
     flush();
     submit_timeline(nullptr, &signal);
+}
+
+void return_to_host(unsigned tex) {   // goes out with the next release_to_host, whose signal the host waits for
+    if (Tex* t = G ? get_tex(tex) : nullptr) core_image_barrier(t->img, VK_IMAGE_LAYOUT_GENERAL, core_context().queue_family(), VK_QUEUE_FAMILY_EXTERNAL);
 }
 
 bool acquire_from_host(unsigned tex, uint64_t wait) {
@@ -220,6 +234,9 @@ void destroy_shared_image(SharedImage*) {}
 bool create_timeline(FgHandle*) { return false; }
 void destroy_timeline() {}
 bool timeline_reached(uint64_t, uint32_t) { return false; }
+void discard_contents(unsigned) {}
+void return_to_host(unsigned) {}
+void close_handle(FgHandle) {}
 void release_to_host(unsigned, uint64_t) {}
 bool acquire_from_host(unsigned, uint64_t) { return false; }
 }  // namespace vkgl

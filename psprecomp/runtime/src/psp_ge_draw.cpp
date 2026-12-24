@@ -6,6 +6,7 @@
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
 #include "psp_ge_draw.h"
+#include "psp_fg.h"
 #include "psp_glow_set.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_post.h"
@@ -2967,6 +2968,7 @@ void ge_draw_init() {
 void ge_draw_shutdown() {
     g_draw_ready.store(false, std::memory_order_release);
     ge_draw_flush();
+    psp_fg_shutdown();
     // Auto-capture final frame if any PRIMs were rendered and no screenshot taken yet
     if (g_has_drawn_prims && !g_screenshot_done) {
         std::vector<uint8_t> flipped;
@@ -3227,7 +3229,7 @@ static void tt_log_hold(int slot) {
 // Diagnostic (PSPRECOMP_RB_TGTLOG=1): after a rollback, the next 40 target selections and presents ([RBTGT] lines; for the first 30 rollbacks): which list tag drew into which buffer, in what order.
 static bool rb_tgtlog_on() { static const bool on = ENV_HOT("PSPRECOMP_RB_TGTLOG") != nullptr; return on; }
 static uint32_t rb_cur_tag() { return g_ip_seq; }
-void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
+void ge_draw_note_rollback() { psp_fg_note_rollback(); g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
 static bool ip_apply(int prim_type, int count, IpMats* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
@@ -5971,6 +5973,8 @@ static void present_service_record() {
 // The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
+static GLuint g_quad_fbo = 0;          // draw_overlay_quad's target: the window, or (with g_quad_w x g_quad_h) a framebuffer
+static int g_quad_w = 0, g_quad_h = 0;
 static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
@@ -6022,8 +6026,8 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
         glBindBuffer(GL_ARRAY_BUFFER, GLuint(prev_abo));
         glBindVertexArray(GLuint(prev_vao));
     }
-    int dw = 0, dh = 0;
-    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    int dw = g_quad_w, dh = g_quad_h;
+    if (!g_quad_fbo) psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     if (dw <= 0 || dh <= 0) return;
     auto cx = [&](float x) { return x / float(dw) * 2.f - 1.f; };
     auto cy = [&](float y) { return y / float(dh) * 2.f - 1.f; };
@@ -6052,7 +6056,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     glGetIntegerv(GL_BLEND_DST_ALPHA, &bdst_a);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
     glGetBooleanv(GL_COLOR_WRITEMASK, cmask);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_quad_fbo);
     glViewport(0, 0, dw, dh);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
@@ -7797,12 +7801,18 @@ void ge_draw_overlay_rect(float* fx0, float* fy0, float* fx1, float* fy1) {
 
 // Blit the given front FBO to the window and swap. Common to the routine
 // (page-flip) present and the liveness net.
-static void present_blit(GLuint fbo, const char* why = "flip") {
+// img (frame generation): the picture to show in place of `fbo`'s, which still says how it is laid out. real = false: a
+// generated frame, so nothing that runs once per game frame.
+struct PresentImage { GLuint fbo, tex; int w, h; GLuint glow_fbo; bool real; };
+static void present_blit(GLuint fbo, const char* why = "flip", const PresentImage* img = nullptr) {
     psp_perf::Scope perf_scope_(psp_perf::PRESENT);
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
-    present_dump_frame(fbo, why);
-    present_service_screenshot(fbo);
+    const bool real = !img || img->real;
+    if (real) {
+        present_dump_frame(fbo, why);
+        present_service_screenshot(fbo);
+    }
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
     const PresentRect pr = present_layout(window);
@@ -7812,10 +7822,12 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     // is rendered at (at least) output resolution rather than upscaled.
     psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     const float srs = rs_of_fbo(fbo);
     const int spw = w480_of_fbo(fbo);   // the shown buffer's scale and width
+    const GLuint src_fbo = img ? img->fbo : fbo;
+    const int src_w = img ? img->w : rs_px(spw, srs), src_h = img ? img->h : rs_px(h272_of_fbo(fbo), srs);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, src_fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
     if (pr.bars) {
         GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
         GLfloat cc[4]; glGetFloatv(GL_COLOR_CLEAR_VALUE, cc);
@@ -7838,14 +7850,15 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         const int sw = rs_px(spw, srs), ow = pr.x1 - pr.x0;
         const bool whole = (ow >= sw) ? (ow % sw == 0) : (sw % ow == 0);
         pf = whole ? GL_NEAREST : GL_LINEAR;
-    } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != rs_px(spw, srs)) {
+    } else if ((img || srs > 1.f) && pf == GL_NEAREST && (pr.x1 - pr.x0) != src_w) {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
 #if defined(PSPRECOMP_HAVE_VKGL)
     vkgl::mirror_flush();   // the effects noted since
 #endif
     const GlowLayer* glow = nullptr;   // the shown buffer's HDR highlight layer
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo && g_glow[i].used) glow = &g_glow[i];
+    const GLuint glow_fbo = img ? img->glow_fbo : fbo;
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == glow_fbo && g_glow[i].used) glow = &g_glow[i];
     psp_post_set_glow(glow ? glow->color : 0, pr.x0, pr.y0, pr.x1, pr.y1);
     {   // PSPRECOMP_HDR_STATS=1: one [HDRSTATS] line every 15 presents on the light in the highlight layer. Off by default:
         // the read back stalls the render thread (~35 ms on the Steam Deck).
@@ -7856,7 +7869,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             std::vector<float> px(size_t(glow->w) * glow->h * 4);
             glBindFramebuffer(GL_READ_FRAMEBUFFER, glow->fbo);
             glReadPixels(0, 0, glow->w, glow->h, GL_RGBA, GL_FLOAT, px.data());
-            glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, src_fbo);
             float mx = 0.f; size_t above = 0, bright = 0;
             for (size_t i = 0; i < px.size(); i += 4) {
                 const float m = std::max(px[i], std::max(px[i + 1], px[i + 2]));
@@ -7870,13 +7883,13 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     bool post_done = false;
     if (psp_post_active()) {   // FXAA / sharpen / smooth upscale (psp_post.cpp) instead of the plain blit
-        GLuint src_tex = 0;
+        GLuint src_tex = img ? img->tex : 0;
         for (int i = 0; i < GE_MAX_TARGETS && !src_tex; ++i) {
             if (g_targets[i].fbo == fbo) src_tex = g_targets[i].color_tex;
             else if (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo) src_tex = g_targets[i].ab_tex;
         }
         if (src_tex) {
-            post_done = psp_post_draw(src_tex, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
+            post_done = psp_post_draw(src_tex, src_w, src_h, pr.x0, pr.y0, pr.x1, pr.y1, pf == GL_NEAREST);
             if (post_done) {
                 int dw = 0, dh = 0;
                 psp_gl_drawable_size(window, &dw, &dh);
@@ -7888,18 +7901,19 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         }
     }
     if (!post_done)
-    glBlitFramebuffer(0, 0, rs_px(spw, srs), rs_px(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1,
-                      GL_COLOR_BUFFER_BIT, pf);
+    glBlitFramebuffer(0, 0, src_w, src_h, pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, pf);
     perf_note_present();
-    vb_frame_end();
-    if (!std::strcmp(why, "flip")) perf_note_flip();
+    if (real) {
+        vb_frame_end();
+        if (!std::strcmp(why, "flip")) perf_note_flip();
+    }
     if (psp_post_final_active()) {   // copy of the scene for the final pass (grade / HDR), taken before the HUD and overlays
         int sdw = 0, sdh = 0;
         psp_gl_drawable_size(window, &sdw, &sdh);
         psp_post_scene_snapshot(sdw, sdh);
     }
     {   // the game layer's copies of the picture, then its image
-        GLuint src_tex = 0;
+        GLuint src_tex = img ? img->tex : 0;
         for (int i = 0; i < GE_MAX_TARGETS && !src_tex; ++i) {
             if (g_targets[i].fbo == fbo) src_tex = g_targets[i].color_tex;
             else if (g_targets[i].ab_fbo && g_targets[i].ab_fbo == fbo) src_tex = g_targets[i].ab_tex;
@@ -7927,8 +7941,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             ge_shader_note_external_program();
         }
     }
-    present_service_window_capture();
-    present_service_record();
+    if (real) {
+        present_service_window_capture();
+        present_service_record();
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     if (g_sync_mode == 3) glFinish();
     {
@@ -7943,6 +7959,56 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     g_last_present = std::chrono::steady_clock::now();
 }
 
+
+void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
+    g_present_w480 = w480_of_fbo(fbo);
+    g_present_h272 = h272_of_fbo(fbo);
+    const PresentRect pr = present_layout(psp_get_sdl_window());
+    *w = pr.x1 - pr.x0; *h = pr.y1 - pr.y0;
+}
+
+void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex) {
+    g_quad_fbo = dst_fbo; g_quad_w = w; g_quad_h = h;
+    const PresentRect all{0, 0, w, h, GL_LINEAR, false};
+    draw_overlay_quad(scene_tex, all, 0.f, 1.f, 1.f, 0.f, false);
+    if (hud_tex) {
+        g_overlay_quad_premul = true;
+        draw_overlay_quad(hud_tex, all, 0.f, 1.f, 1.f, 0.f, true);
+        g_overlay_quad_premul = false;
+    }
+    g_quad_fbo = 0; g_quad_w = g_quad_h = 0;
+}
+
+void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h) {
+    GLint prev_read = 0, prev_draw = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev_read);
+    glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_draw);
+    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
+    if (sc) glDisable(GL_SCISSOR_TEST);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, read_fbo);
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, dst_fbo);
+    glBlitFramebuffer(0, 0, sw, sh, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_LINEAR);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev_read);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, (GLuint)prev_draw);
+    if (sc) glEnable(GL_SCISSOR_TEST);
+}
+
+void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real) {
+    const PresentImage img{img_fbo, img_tex, w, h, glow_fbo, real};
+    present_blit(fbo, "flip", &img);
+}
+
+void ge_draw_write_tga(unsigned fbo, int w, int h, const char* path) {
+    GLint prev = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev);
+    std::vector<uint8_t> px(size_t(w) * h * 4), fl(px.size());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    for (int y = 0; y < h; y++) std::memcpy(fl.data() + size_t(y) * w * 4, px.data() + size_t(h - 1 - y) * w * 4, size_t(w) * 4);
+    write_tga(path, fl.data(), w, h);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev);
+}
 
 // PSPRECOMP_GE_AB: compare every live target with its legacy twin (native res).
 static void ab_compare_all() {
@@ -8199,7 +8265,7 @@ void ge_present_frame(
     if (g_rb_tgtlog.load() > 0) { g_rb_tgtlog--; std::fprintf(stderr, "[RBTGT] present fb %08X slot %d: tag %u, %u draws (current tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     { static const bool tt = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr; if (tt) std::fprintf(stderr, "[PRESENTED] fb 0x%08X slot %d: its last list tag seq %u with %u 3D draws (current list tag %u)\n", fb_addr, slot, g_tgt_trace[slot].seq, g_tgt_trace[slot].n, g_ip_seq); }
     if (g_scene_want.load(std::memory_order_relaxed)) hud_present(slot);
-    present_blit(g_targets[slot].fbo);
+    if (!psp_fg_present(g_targets[slot].fbo)) present_blit(g_targets[slot].fbo);
 }
 
 // Liveness net (§2.1): if lists were processed but no real page-flip arrived within the stale budget, present the
@@ -8211,6 +8277,7 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
     if (age < std::chrono::milliseconds(g_present_stale_ms)) return;
     GLuint fbo = front_fbo_id();
     if (fbo == 0) { g_present_dirty = false; return; }
+    psp_fg_interrupt();
     present_blit(fbo, "stale");
 }
 
@@ -8281,6 +8348,7 @@ bool ge_draw_set_render_scale(float n) {
 // Present now (the game may be paused): the last game frame with the dialog /
 // menu overlay over it, or black under the overlay before the first frame.
 void ge_draw_present_overlay_now() {
+    psp_fg_interrupt();
     if (GLuint fbo = front_fbo_id()) { present_blit(fbo, "menu"); return; }
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;

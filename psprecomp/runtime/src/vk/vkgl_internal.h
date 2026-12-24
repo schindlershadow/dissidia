@@ -183,7 +183,8 @@ const char* rt_unavailable_reason();
 void core_swap();
 void core_set_vsync(bool v);
 void core_present_timed(bool on);
-void core_present_due(double due_ms);
+void core_present_due(double due_ms, double wait_until);
+void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced);
 void core_present_drop();
 bool core_present_queued();
 void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e);   // src in TRANSFER_SRC, leaves dst ready to present

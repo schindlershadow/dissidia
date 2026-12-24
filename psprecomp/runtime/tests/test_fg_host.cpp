@@ -18,6 +18,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
+#include "psp_fg_protocol.h"
 #include <unistd.h>
 #endif
 #include <algorithm>
@@ -169,25 +171,41 @@ static void reports_loss() {
 }
 
 static void hang_is_loss() {
-    // The client gives up after 100 ms. A loaded machine can wake us much later, so the best of a few hosts has to be under 200.
+    // The client gives up after the time it is given. A loaded machine can wake us much later, so the best of a few hosts counts.
     double best = 1e9;
-    for (int attempt = 0; attempt < 5 && best >= 200; attempt++) {
+    for (int attempt = 0; attempt < 5 && best >= 80; attempt++) {
         FgHost h; std::string err;
         std::atomic<int> calls{0};
         h.set_loss_handler([&] { calls++; });
         CHECK(start_fake(h, "--hang-after=3", &err));
         CHECK(open_fake(h, 1280, &err));
         for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
+        // the caller's budget, not a fixed 100 ms: what is left of a frame's 100 after an earlier wait
         const double t0 = now_ms();
-        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
-        best = std::min(best, now_ms() - t0);
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30, 20));
+        const double took = now_ms() - t0;
+        best = std::min(best, took);
         CHECK(h.lost());
         CHECK(!h.schedule(nullptr, 0, 1.f / 30));
         sleep_ms(50);
         CHECK(calls == 1);
     }
-    CHECK(best < 200);
+    CHECK(best < 80);
 }
+
+#ifndef _WIN32
+// A reply that is already there is taken even with no time left (this thread may wake long after the host answered).
+static void waiting_reply_is_taken() {
+    int sp[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sp));
+    FgReply sent{}, got{};
+    CHECK(send(sp[1], &sent, kFgReplyMin, 0) == kFgReplyMin);
+    FgRequest q{};
+    std::string err;
+    CHECK(fg_exchange(sp[0], q, got, 0, &err) == 1);
+    close(sp[0]); close(sp[1]);
+}
+#endif
 
 // stop() right behind the failed schedule must not swallow the handler
 static void loss_then_stop() {
@@ -480,6 +498,25 @@ static void leaves_with_a_wait_pending(const std::string& program, const std::st
     std::printf("  host gone %.0f ms after the sockets closed, with a wait pending\n", now_ms() - t0);
 }
 
+// Fewer times than outputs, changing from batch to batch (frame generation's fill mode): the host advances by the times it was
+// given, not by the outputs of the context.
+static void fewer_times_than_outputs(FgHost& host) {
+    Ctx c;
+    std::string err;
+    if (!c.open(host, 1280, 720, 3, &err)) { std::printf("  FAIL: open: %s\n", err.c_str()); g_failed++; return; }
+    const float t[3] = {0.25f, 0.5f, 0.75f};
+    uint64_t v = 0;
+    int src = 0;
+    for (int n : {0, 1, 1, 0, 3, 1, 2, 1}) {
+        vkgl::release_to_host((src++ & 1 ? c.b : c.a).tex, ++v);
+        CHECK(host.schedule(t, n, 1.f / 30));
+        v += n;
+        glFinish();
+        if (n && !vkgl::timeline_reached(v, 2000)) { std::printf("  FAIL: %d time(s) of 3 outputs: value %llu not reached\n", n, (unsigned long long)v); g_failed++; return; }
+    }
+    std::printf("  batches of 0, 1, 1, 0, 3, 1, 2, 1 times in a context of 3 outputs: every value reached\n");
+}
+
 static void real_host_midpoint() {
     std::string program, arg;
     if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); return; }
@@ -545,6 +582,7 @@ static void real_host_midpoint() {
     check_times(host, {0.75f});
     check_times(host, {0.25f, 0.5f, 0.75f});
     check_times(host, {1.f / 8, 2.f / 8, 3.f / 8, 4.f / 8, 5.f / 8, 6.f / 8, 7.f / 8});
+    fewer_times_than_outputs(host);
     CHECK(!host.lost());
     if (std::getenv("PSPRECOMP_FG_TIMING"))
         for (const auto& [w, h] : {std::pair{1280, 720}, std::pair{2560, 1440}})
@@ -581,6 +619,8 @@ int main(int argc, char** argv) {
         {"hang_is_loss", hang_is_loss}, {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
+#else
+        {"waiting_reply_is_taken", waiting_reply_is_taken},
 #endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
