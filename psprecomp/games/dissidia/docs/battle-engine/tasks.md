@@ -64,6 +64,9 @@ attributes every guest store to the running task. Root tasks of a gameplay pass:
 08875364, 08874DFC, 0887E4F4, 088D1598 (UI), 08865278 (battle scene, ~2.5 ms), 08873E6C, 088751B8, 088D15BC, 08889118, 0887E514, 0885C348, 08873F54,
 088D15E0, 08873E90, 088CE0C0, 08865FD8, 08844F84, 088A1AE4 (sound), 088838F8, 08864DD8 (global step), 08883EE8 (frame end -> `FUN_08883F9C`: GU finish,
 buffer swap, vblank wait), 08875540.
+- **2D layer draw** [C, read from the code, not traced yet]: root task `FUN_088D15BC` -> `FUN_088CED50(UI manager *0x089D7830, list)` sets the 2D GU state and calls `FUN_088D16F4`,
+  which draws the UI manager's nodes, the battle HUD's callback `FUN_089DD80C` among them (camera-hud.md 3.1). It runs after the battle scene task 08865278. At its entry
+  the GU context `*0x09AF6830` holds the display list's write pointer at `+8`: where the scene ends and the 2D layer begins in the list.
 - **Live tasks** (never re-run by a re-simulation, their lines never undone): `FUN_088A1AE4` sound, `FUN_08883EE8` frame end, `FUN_0890E794` network manager
   (re-run, it moved the remote stream: VERIFY mismatches).
 - **Presentation tasks**: the battle scene list's tasks with flags & 4 (they run while paused, i.e. on 30 Hz logic's drawn-only frames) except the 11 in
