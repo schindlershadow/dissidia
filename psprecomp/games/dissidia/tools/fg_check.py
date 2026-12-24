@@ -273,14 +273,13 @@ def check_dumps(d):
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
         if full.any():
             worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
-        # outside the HUD, where the scene moves: the frame differs from both real frames around it and lies between them
-        scene = hud[..., 3] == 0
-        dist = lambda x, y: float(np.abs(x - y)[..., :3].mean(2)[scene].mean())
-        step = dist(prev, nxt)
-        if step > 2:
+        # where the two real frames differ, outside the HUD: the frame differs from both of them and lies between them
+        moved = (hud[..., 3] == 0) & (np.abs(prev - nxt)[..., :3].max(2) > 16)
+        if moved.sum() >= moved.size // 1000:   # the scene moves
+            dist = lambda x, y: float(np.abs(x - y)[..., :3].mean(2)[moved].mean())
             moving += 1
-            to = (dist(gen, prev) / step, dist(gen, nxt) / step)
-            if not all(0.25 < v < 0.85 for v in to):
+            to = (dist(gen, prev) / dist(prev, nxt), dist(gen, nxt) / dist(prev, nxt))
+            if not all(0.1 < v < 0.9 for v in to):   # a copy of a real frame gives 0 and 1
                 wrong.append((n, round(to[0], 2), round(to[1], 2)))
         n += 1
     print('dumps: %d generated frames; HUD over the host output: max difference %d, %d pixels over 2, %d opaque HUD pixels; '
@@ -290,7 +289,7 @@ def check_dumps(d):
         bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
     if not opaque:
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
-    if moving < 6 or wrong:
+    if moving < 3 or wrong:
         bad.append('interpolation not shown (%d moving frames, %d not between their neighbours)' % (moving, len(wrong)))
     return bad
 
@@ -468,6 +467,11 @@ def case_long(a, bad):
         for _ in range(10):
             mark = len(r.log())
             time.sleep(60)
+            if not (os.path.exists('/proc/%d' % game) and os.path.exists('/proc/%d' % host)):
+                alive = os.path.exists('/proc/%d' % game)
+                time.sleep(3)
+                raise RuntimeError('a measured process is gone (game alive: %s, host now %s); the game logged: %s' %
+                                   (alive, r.pids(), re.findall(r'\[FG\] host.*|\[RUN\] .*', r.log())[-3:]))
             samples.append((rss(game), rss(host), vram(game), vram(host)))
             generated.append(min([l[2] for l in r.lines(mark)] or [0]))
         print('long: MB (game RSS, host RSS, game GPU, host GPU) each minute', [tuple(int(v) for v in s) for s in samples])

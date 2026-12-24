@@ -374,7 +374,7 @@ bool present(GLuint fbo) {
             feed(b, cur);
             ok = S.s->host.schedule(t, gens, interval, left());
         }
-        if (!ok) { host_lost(now, "schedule failed"); S.shown++; return false; }
+        if (!ok) { host_lost(now, "schedule failed " + std::to_string(int(present_now_ms() - now)) + " ms into the frame"); S.shown++; return false; }
         S.sent_at = present_now_ms();
         S.fed = true;
         sent = !S.warm;
