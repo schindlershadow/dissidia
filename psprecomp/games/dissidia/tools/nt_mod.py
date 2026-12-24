@@ -36,7 +36,7 @@ INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the inde
 MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
 SOURCE = 'Dissidia NT install'                      # mod.json "source" of a folder this tool made starts with this
 LIT_FRAG = 'lit/character.frag'                     # the shader every lit mod shares
-BUILD_BYTES = 2 << 30                               # memory of one build
+BUILD_BYTES = 3 << 30                               # memory of one build (Bartz, with 14 weapons, peaks at 2.7 GB)
 DISK_BYTES = 120 << 20                              # a finished fighter
 SCRATCH_BYTES = 400 << 20                           # one build's scratch files
 MAX_JOBS = 4
@@ -287,7 +287,8 @@ def build_one(a, nt, recipe, out, on_progress):
     os.makedirs(out)
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
-                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1'))
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1',
+                                  OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
     for line in p.stdout:
         line = line.rstrip()

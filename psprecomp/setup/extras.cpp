@@ -204,7 +204,7 @@ std::vector<Extra> make_extras() {
         e.title = "Dissidia NT models";
         e.help = "Builds the models of 27 fighters from Dissidia Final Fantasy NT. Needs Dissidia NT installed through Steam on this PC: the free "
                  "edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Takes about 20 minutes on a fast PC with 16 GB of "
-                 "memory and an hour or more on others; needs 2 GB of free memory. You can cancel and go on later. For your own use only.";
+                 "memory and an hour or more on others; needs 3 GB of free memory. You can cancel and go on later. For your own use only.";
         e.icon = "crystal";
         e.android = false;   // built on a PC (memory, time); a phone gets it from the PC later
         e.reapply = Extra::Redo;
