@@ -185,7 +185,8 @@ CAST['for110'] = {'name': 'Kain',
  'package': 'character/p_for110_1p1c/p_for110_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # (G1M 3: a second armour variant over the same body),
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25],
-          'adjust': {'LeftHand': {'fingers': [0, 45, 40]}}},   # retail's idle leaves the hand half open round the spear (user, 23 Dec)
+          # the spear hand closed round the shaft in the idle, the guard and the EX grips (user, 23 Dec: open, then through it)
+          'wrap': {'LeftHand': {'axis': ((0.6785, 1.1556, -0.06), (-0.0078, 0.0077, 1)), 'radius': 0.016, 'firm': False, 'motions': {'_000A': 3, '_020A': 1, '_620A': 1}}}},
  'double_sided': [4, 5],
  'drop': [],
  'hair': {'texture': None, 'tint': [1, 1, 1]},   # texture 4 is the helmet, gold trim and hair in one: a tint recoloured the armour,
@@ -865,7 +866,7 @@ TERRA_TRANCE = _form('six101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[5, 9, 10, 11, 12, 13, 14, 15, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36,
                   37, 38, 39, 40, 41, 42, 43, 44, 45, 48],
     drop=[16, 47, 200], hair={'texture': 18, 'tint': [0.72, 0.56, 0.62]}, face={'texture': 12, 'part': 2, 'keep': []},
-    lashes=[48], lids={'caps': [], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, glow={'glow': 0.8, 'glow_colour': '#c060ff'})
+    lashes=[48], lids={'caps': [6], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, glow={'glow': 0.8, 'glow_colour': '#c060ff'})
 # G1M 2: the big curved shoulder horns of the NT reference (G1M 3 is a rounder variant)
 CECIL_DARK_KNIGHT = _form('for101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, double_sided=[], drop=[200],
     hair={'texture': None, 'tint': [1.0, 1.0, 1.0]}, face={'texture': 12, 'part': 1, 'keep': []},
@@ -1060,6 +1061,7 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'hang': [{'part': 12, 'bone': 'b_turban'}],   # the turban tail: out behind him at rest (NT's cloth sim drops it), retail's hangs
   'rebind': {},
   'tags': {}}
+OUTFIT['for110_3p']['grip'] = {**CAST['for110']['grip'], 'wrap': {'LeftHand': {**CAST['for110']['grip']['wrap']['LeftHand'], 'firm': True}}}   # (no claws)
 OUTFIT['for200_2p'] = {'wrap': [{'part': 1, **GOLBEZ_CAPE}], 'cape': {'chain': [], 'parts': [1], 'top': 0.15},
   'double_sided': [],
   'drop': [],
@@ -1247,7 +1249,7 @@ OUTFIT['six101_2p'] = {'cape': None,
   'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
   'hair': {'texture': 18, 'tint': [1.0, 1.0, 1.0]},
   'lashes': [48],
-  'lids': {'caps': [], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
+  'lids': {'caps': [6], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
   'package': 'character/p_six101_2p1c/p_six101_2p1c.gmpk',
   'rebind': {},
   'tags': {}}
@@ -1259,7 +1261,7 @@ OUTFIT['six101_3p'] = {'cape': None,
   'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
   'hair': {'texture': 18, 'tint': [1.0, 1.0, 1.0]},
   'lashes': [48],
-  'lids': {'caps': [], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
+  'lids': {'caps': [6], 'ink': 0.35, 'lift': 0.9, 'line': 0.6},
   'package': 'character/p_six101_3p1c/p_six101_3p1c.gmpk',
   'rebind': {},
   'tags': {}}
@@ -1286,7 +1288,23 @@ OUTFIT['six200_3p'] = {'cape': {'chain': [], 'parts': [11, 12, 13, 32], 'top': 0
   'rebind': {},
   'tags': {}}
 _plume(OUTFIT['six200_2p'], 'item/w_six200_00_2p1c.gmpk', 2)
-_plume(OUTFIT['six200_3p'], 'item/w_six200_00_3p1c.gmpk', 2)
+_plume(OUTFIT['six200_3p'], 'item/w_six200_00.gmpk', 3, cards=True)   # his EX form: the feathers (outfit 3's own is a ball with ribbons)
+OUTFIT['six200_3p']['hang'] = [{'part': [32], 'chain': ['b_hair2'], 'top': 0.15},     # his ponytail and the loincloth's front stood
+                                {'part': [12], 'chain': ['f_cloth1a'], 'top': 0.15, 'host': 'hip'}]   # straight out (NT simulates them)
+OUTFIT['six200_3p']['cloth_smooth'] = 25
+OUTFIT['six200_3p']['attach'] = [11]        # the loincloth's back came off the wrap round his waist in the EX pose
+OUTFIT['six200_3p']['bind'] = [{'bones': {k: v for s, d in (('l', 0), ('r', 1)) for k, v in (
+    ('bone_%d' % (3000 + d), s + '_wing2b'), ('bone_%d' % (3002 + d), s + '_wing2a'), ('bone_%d' % (3008 + d), s + '_wing1a'),
+    ('bone_%d' % (3050 + d), s + '_wing3b'), ('bone_%d' % (3052 + d), s + '_wing3a'))},
+    'turn': {'bone_3004': 24, 'bone_3005': -24}}]            # (the long lower feathers up towards retail's)
+# Sephiroth's EX: the wing, the coat's eight strips (top half / lower half of retail's cloth) and the collar on the chest
+OUTFIT['sev200_2p']['bind'] = [
+    {'bones': {'bone_456': 'r_wing3', 'bone_460': 'r_wing2', 'bone_462': 'r_wing1', 'bone_465': 'r_wing1'},
+     'turn': {'bone_462': 10, 'bone_465': 10, 'bone_463': 12, 'bone_466': 15, 'bone_464': 15, 'bone_467': 20}},
+    {'bones': {**{'bone_%d' % b: (g + 'b', g + 'a', 1.0, 0.7) for b, g in ((1400, 'r_cloth1'), (1406, 'r_cloth2'), (1412, 'r_cloth2'),
+                                                                        (1436, 'l_cloth2'), (1442, 'l_cloth2'), (1448, 'l_cloth1'))},
+               **{'bone_%d' % b: ('b_cloth2', 'b_cloth1', 1.0, 0.7) for b in (1418, 1424, 1430)}}, 'smooth': 25},
+    {'bones': {'bone_%d' % b: 'chest' for b in (341, 342, 343, 344, 345, 1352, 1353)}, 'smooth': 0}]
 OUTFIT['ten100_2p'] = {'cape': {'chain': [], 'parts': [12], 'top': 0.15},
   'double_sided': [15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30],
   'drop': [201, 203, 206, 208, 209, 214, 218, 219, 220, 221, 223, 224, 226, 228, 230, 232, 233, 236, 237, 239, 240, 241,
@@ -1531,7 +1549,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

@@ -135,104 +135,128 @@ def tag(meshes, tags):
                     t[i] = k
 
 
-def lids(meshes, caps, face_part, line=0.58, ink=0.35, lift=0.9, W=256, H=96, push=0.15, log=print):
-    """NT's eye shells become eyelids the game's face animation paints: attrs lid (1 = left eye, 2 = right) and lid_uv
-    (where the vertex is across the eye, front view, 0..1, v up); the face's picture; pushed out along their normals
-    (they lie on the iris). -> {side: (closed-lid picture float RGBA HxW, info)}"""
+def _small_pieces(meshes, size=4.0):
+    """the front vertices of every connected piece no wider than an eyeball (cm): [n x 3], one per piece"""
+    from scipy.sparse import coo_matrix
+    from scipy.sparse.csgraph import connected_components
+    out = []
+    for m in meshes:
+        _, at = np.unique(np.round(m.co, 4), axis=0, return_inverse=True)
+        at = at.ravel(); t = at[m.tri]
+        e = np.concatenate([t[:, :2], t[:, 1:]])
+        n, c = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(at.max() + 1,) * 2), directed=False)
+        c = c[at]
+        lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)
+        np.minimum.at(lo, c, m.co); np.maximum.at(hi, c, m.co)
+        front = m.vertex_normals()[:, 1] < -0.1
+        out += [m.co[(c == k) & front] for k in np.flatnonzero((hi - lo).max(1) < size)]
+    return [p for p in out if len(p) > 3]
+
+
+def lids(meshes, caps, face_part, log=print):
+    """NT's eye shells replaced by eyelid patches (ntmod.lids) the game's face animation paints: attrs lid (1 = left eye,
+    2 = right) and lid_uv (the place in the patch's picture, 0..1, v up); on the face's picture. -> {side: patch}"""
     from . import lids as L
+    from scipy.spatial import cKDTree
     by = {m.attrs['part'][0]: m for m in meshes}
     if not caps or face_part not in by:             # no eyelid caps / no face (helmet): no lid pictures (face.make_sheet draws flat lids)
         return {}
     face = by[face_part]
-    fco, fuv, frim = face.co, face.vertex_uv(), face.boundary_vertices()
     fpx = face.images[0].astype(np.float32) / 255.0
+    f = (face.co, face.vertex_normals(), face.vertex_uv(), face.boundary_vertices(), fpx, face.tri)
+    balls = _small_pieces([m for m in meshes if m is not face and m.attrs['part'][0] not in caps and m.attrs.get('lash') is None])
     out = {}
     for part in caps:
         o = by[part]
-        co = o.co
+        co, front = o.co, o.vertex_normals()[:, 1] < -0.1          # (Tifa's and Yuna's shells have a back wall)
         # one shell per eye (Lightning), or both eyes in one part (Cloud): each side on its own
-        sides = [1, 2] if co[:, 0].min() < 0 < co[:, 0].max() and min((co[:, 0] > 0).mean(), (co[:, 0] < 0).mean()) > 0.2 \
-            else [1 if co[:, 0].mean() > 0 else 2]
-        luv = np.zeros((len(co), 2))
-        lid = o.attr('lid')
-        for side in sides:
-            sel = (co[:, 0] > 0) if (side == 1 and len(sides) == 2) else (co[:, 0] <= 0) if len(sides) == 2 else np.ones(len(co), bool)
-            c = co[sel]
-            x0, x1, z0, z1 = c[:, 0].min(), c[:, 0].max(), c[:, 2].min(), c[:, 2].max()
+        both = co[:, 0].min() < 0 < co[:, 0].max() and min((co[:, 0] > 0).mean(), (co[:, 0] < 0).mean()) > 0.2
+        P, T, W_, lid, luv = [], [], [], [], []
+        for sel in ((co[:, 0] > 0, co[:, 0] <= 0) if both else (np.ones(len(co), bool),)):
             try:
-                cell, info = L.make_lid(c, fco, fuv, frim, fpx, W, H, line, ink, lift, log=log)
-                out[side] = (cell, info)
-            except ValueError as e:                 # the cap does not lie over the face's eye opening (Emperor): a flat lid
-                log('lid %d (part %d): %s; a flat lid' % (side, part, e))
-            lid[sel] = side
-            luv[sel] = np.c_[(c[:, 0] - x0) / (x1 - x0), (c[:, 2] - z0) / (z1 - z0)]
-            if side in out:
-                out[side][1]['box'] = (x0, x1, z0, z1)
-                out[side][1]['cap'] = (o, np.flatnonzero(sel))
-        o.attrs['lid_uv'] = luv
+                p = L.make_patch(co[sel], front[sel], *f, balls=balls, log=log)
+            except ValueError as e:                 # the cap does not lie over the face's eye opening (Emperor): no lid there
+                log('lid (part %d): %s; none' % (part, e))
+                continue
+            out[p['side']] = p
+            nz, nx = p['co'].shape[:2]
+            q = np.arange(nz * nx).reshape(nz, nx)
+            a, b, c, d = (x.ravel() for x in (q[:-1, :-1], q[:-1, 1:], q[1:, :-1], q[1:, 1:]))
+            tri = np.concatenate([np.c_[a, c, b], np.c_[b, c, d]])      # (x to the right, seen from the front: towards -Y)
+            v = p['co'].reshape(-1, 3)
+            T.append(tri + sum(map(len, P))); P.append(v)
+            near = cKDTree(co[sel]).query(v)[1]
+            W_ += [dict(o.weights[k]) for k in np.flatnonzero(sel)[near]]
+            lid.append(np.full(len(v), p['side']))
+            s_, t_ = np.meshgrid(np.linspace(0, 1, nx), np.linspace(1, 0, nz)); luv.append(np.c_[s_.ravel(), t_.ravel()])
+        if not P:
+            continue
+        attrs = {k: np.repeat(x[:1], sum(map(len, P)), 0) for k, x in o.attrs.items()}
+        o.co, o.tri, o.weights = np.concatenate(P), np.concatenate(T), W_
+        o.uv, o.mat = np.zeros((len(o.tri), 3, 2)), np.zeros(len(o.tri), np.int64)
+        o.attrs = {**attrs, 'lid': np.concatenate(lid), 'lid_uv': np.concatenate(luv)}
         o.images, o.cutout = [face.images[0]], [False]
-        o.co = co + o.vertex_normals() * push
     return out
 
 
-def close_lashes(meshes, lid_pics, radius=1.25, droop=20.0, log=print):
-    """a second copy of the lash cards as they lie on the shut lid, attrs lash 3 = left eye, 4 = right: the face animation
-    swaps pictures and moves nothing, so the shut pictures show this copy and the open ones the first (face.lid_cells).
-    The upper lashes go from the opening's upper rim to the lid picture's lash line, turned down as a lid turns about the
-    eyeball (`radius`, cm) and `droop` degrees more; at the corners, where the lid does not travel, they stay. Lower
-    lashes stay. NT world: cm, front = -Y, up = +Z"""
-    from scipy.interpolate import LinearNDInterpolator, NearestNDInterpolator
+def close_lashes(meshes, patches, radius=1.25, droop=20.0, log=print):
+    """copies of the lash cards for a half shut and a shut lid, attrs lash +2 and +4 (3 = left eye half shut ... 6 = right
+    eye shut): the face animation swaps pictures and moves nothing, so each picture shows its own copy (face.lid_cells).
+    The upper lashes sit on the lid's edge (lids.edge), turned down as a lid turns about the eyeball (`radius`, cm) and up to
+    `droop` degrees more; at the corners, where the lid does not travel, they stay. The shut eye has no lower lashes: they lay
+    behind the upper ones as a second row. NT world: cm, front = -Y, up = +Z"""
+    from . import lids as L
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
-    eyes = {}
-    for side, (_, info) in lid_pics.items():
-        if info and 'cap' in info:
-            o, idx = info['cap']
-            c = o.co[idx[o.vertex_normals()[idx, 1] < -0.1]]          # (Tifa's and Yuna's lid shells have a back wall)
-            eyes[side] = info, LinearNDInterpolator(c[:, [0, 2]], c[:, 1]), NearestNDInterpolator(c[:, [0, 2]], c[:, 1])
     n = up = 0
     for m in meshes:
         side = m.attrs.get('lash')
-        if side is None or not np.isin(side, list(eyes)).any():
+        if side is None or not np.isin(side, list(patches)).any():
             continue
+        side = side.copy()
+        first = np.unique(m.tri[np.isin(side, list(patches))[m.tri].all(1)])
         _, at = np.unique(np.round(m.co, 4), axis=0, return_inverse=True)   # (a card's vertices are split at UV seams)
         t = at.ravel()[m.tri]
         e = np.concatenate([t[:, :2], t[:, 1:]])
         piece = connected_components(coo_matrix((np.ones(len(e)), (e[:, 0], e[:, 1])), shape=(at.max() + 1,) * 2), directed=False)[1][at.ravel()]
-        co = m.co.copy()
-        for s_, (info, lin, near) in eyes.items():
-            sel = np.flatnonzero(side == s_)
-            if not len(sel):
+        base, upper = m.co.copy(), np.zeros(len(m.co), bool)
+        place = {}
+        for cover in (L.HALF, 1.0):
+            co = base.copy()
+            for s_, p in patches.items():
+                sel = np.flatnonzero(side == s_)
+                if not len(sel):
+                    continue
+                v = base[sel]
+                top, low, to = (np.interp(v[:, 0], p['x'], z) for z in (p['top'], p['low'], L.edge(p, cover)))
+                a, b = p['ends']
+                d = np.where(np.abs((v[:, 0] - a) / (b - a) - 0.5) < 0.25, v[:, 2] - (top + low) / 2, -np.inf)
+                high = np.full(piece.max() + 1, -np.inf)          # a card is an upper one when it starts above the middle of the
+                np.maximum.at(high, piece[sel], d)                # opening, mid-eye (Lightning's droop past it, the rims meet at the corners)
+                u = high[piece[sel]] > 0
+                drop = np.maximum(top - to, 0)
+                ang = drop / radius + np.radians(droop) * drop / max(float((top - low).max()), 1e-6)
+                dy, dz = v[:, 1] - p['surf'](v[:, 0], top), v[:, 2] - top
+                new = np.c_[v[:, 0], p['surf'](v[:, 0], to) + dy * np.cos(ang) - dz * np.sin(ang), to + dz * np.cos(ang) + dy * np.sin(ang)]
+                co[sel[u]] = new[u]; upper[sel[u]] = True
+            place[cover] = co
+        up += int(upper.sum())
+        for k, (cover, co) in enumerate(place.items(), 1):
+            on = np.zeros(len(m.co), bool); on[first] = True
+            if cover >= 1:
+                on[:len(upper)] &= upper
+            src = np.unique(m.tri[on[m.tri].all(1)])
+            if not len(src):
                 continue
-            x0, x1, z0, z1 = info['box']
-            v = m.co[sel]
-            col = (np.arange(len(info['t_top'])) + 0.5) / len(info['t_top'])
-            z = {k: z1 - np.interp((v[:, 0] - x0) / (x1 - x0), col, info[k]) * (z1 - z0) for k in ('t_top', 't_line', 't_low')}
-            d = np.where(np.abs((v[:, 0] - x0) / (x1 - x0) - 0.5) < 0.2, v[:, 2] - (z['t_top'] + z['t_low']) / 2, -np.inf)
-            high = np.full(piece.max() + 1, -np.inf)              # a card is an upper one when it starts above the middle of the
-            np.maximum.at(high, piece[sel], d)                    # opening, mid-eye (Lightning's droop past it, the rims meet at the corners)
-            upper = high[piece[sel]] > 0
-            def surf(zz):
-                y = lin(v[:, 0], zz)
-                return np.where(np.isnan(y), near(v[:, 0], zz), y)
-            a_, b_ = surf(z['t_top']), surf(z['t_line'])
-            drop = np.maximum(z['t_top'] - z['t_line'], 0)
-            ang = drop / radius + np.radians(droop) * drop / max(float(drop.max()), 1e-6)
-            dy, dz = v[:, 1] - a_, v[:, 2] - z['t_top']
-            new = np.c_[v[:, 0], b_ + dy * np.cos(ang) - dz * np.sin(ang), z['t_line'] + dz * np.cos(ang) + dy * np.sin(ang)]
-            co[sel[upper]] = new[upper]
-            up += int(upper.sum())
-        dup = np.isin(side, list(eyes))
-        src = np.unique(m.tri[dup[m.tri].all(1)])
-        m.double_sided(dup, tag='shut')                           # (its own vertices, reversed; the cards have both faces already)
-        k = m.attrs['shut'] > 0
-        m.co[k] = co[src]
-        m.attrs['lash'][k] += 2
-        n += int(k.sum())
-    for _, (_, info) in lid_pics.items():
-        if info:
-            info['shut_lashes'] = n > 0
-    log('lashes: %d vertices copied onto the shut lids (%d of them upper lashes, turned down)' % (n, up))
+            tag = 'shut%d' % k
+            m.double_sided(on, tag=tag)                           # (its own vertices, reversed; the cards have both faces already)
+            c = m.attrs[tag] > 0
+            m.co[c] = co[src]
+            m.attrs['lash'][c] = side[src] + 2 * k
+            n += int(c.sum())
+    for p in patches.values():
+        p['lashes'] = n > 0
+    log('lashes: %d vertices copied onto the half shut and shut lids (%d upper lash vertices)' % (n, up))
 
 
 def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):

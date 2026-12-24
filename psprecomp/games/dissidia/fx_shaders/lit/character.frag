@@ -92,11 +92,11 @@ vec4 fx_shade() {
         col = mix(col, mcol, metal * u_key);
     }
 
-    // hard highlight, lit side only, on bright parts (hair, metal, skin): not on dark cloth
+    // highlight (hard-edged with tones, soft without), lit side only, on bright parts (hair, metal, skin): not on dark cloth
     vec3 H = normalize(u_key_dir + Vv);
     float sc = mix(0.995, 0.88, clamp(u_spec_size, 0.0, 1.0));
     float hs = dot(Nv, H);
-    float spec = lit_step(hs, sc, max(0.006, fwidth(hs))) * t * smoothstep(0.3, 0.75, lum.r) * u_spec;
+    float spec = lit_step(hs, sc, max(u_bands >= 2.0 ? 0.006 : (1.0 - sc) * 0.9, fwidth(hs))) * t * smoothstep(0.3, 0.75, lum.r) * u_spec;
     col += u_light * spec * 0.5;
 
     // rim: a thin light edge round the silhouette, on the rim light's side
@@ -110,5 +110,5 @@ vec4 fx_shade() {
     col = min(col, vec3(1.0));
     // glow: screened on, so bright parts keep their detail; every edge, whatever the light's side
     col = 1.0 - (1.0 - col) * (1.0 - min(u_glow_colour * u_glow * amb * mix(fres * fres, 1.0, u_glow_fill), vec3(1.0)));
-    return vec4(col, base.a);
+    return base.a < 0.02 ? base : vec4(col, base.a);   // (clear pixels: an open eye's lid)
 }

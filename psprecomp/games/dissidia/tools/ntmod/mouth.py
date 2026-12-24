@@ -203,7 +203,7 @@ def write_face(gmo_path, log=print):
         # fixed: a rig face.rewrite_rig left as it was (a costume without a face sheet: Squall's 2p; a second section):
         # no markers to read, so the default copy all along (copy 0's own draw stands in for the eyelid: it reads an
         # unknown marker, shape 0)
-        fixed = lip is None or not face._base(lip['source_name']).endswith(face.SHEET2)
+        fixed = lip is None or not face.SHEET2.search(face._base(lip['source_name']))
         any_fixed |= fixed
         if not fixed:                                # marker cell -> shape (face.MARKERS layout), its palette index in the sheet
             sheet_i = next(i for i, t in enumerate(gm.texs) if face._base(t.children[0].payload.split(b'\0')[0].decode('latin-1')) == face._base(lip['source_name']))

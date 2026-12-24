@@ -487,6 +487,7 @@ def skin_hd(root, skin, model, gp=None):
 def apply_body(m, root, gp, rig, skin, disc, cache):
     import charmod_gmo as G
     import charmod_light as LT
+    from ntmod.face import lid_ids
     if skin in (None, 'as_is', RETAIL_BODY):
         return rig
     key = (skin, hashlib.md5(rig).hexdigest())
@@ -516,16 +517,23 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
                         sec = LT.light_model(sec, LT.settings(m.get('body')))
                         dk = '%s_ex%d' % (hd_dir(root, skin, gp), k)
                         own = os.path.join(dk, 'light.json')            # settings of its own (ntmod: the Trance glow)
-                        cache.setdefault(('ex_lit', key), []).append((LT.material_maps(sec, dk), rj(own) if os.path.isfile(own) else {}))
+                        cache.setdefault(('ex_lit', key), []).append((LT.material_maps(sec, dk), rj(own) if os.path.isfile(own) else {}, lid_ids(sec)))
                     cache[key] = G.swap_section(sec, k)
         if LT.settings(m.get('body')):                  # body.lighting: normals for the native build's live lighting
             cache[key] = LT.light_model(cache[key], LT.settings(m.get('body')))
+            cache['lids', key] = lid_ids(cache[key])
     if LT.settings(m.get('body')):
         lit = m.setdefault('_lit_ids', [])
         lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
         m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], hd_dir(root, skin, gp),
                                                               LT.settings(m.get('body')).get('skip')))
-        for mats, over in cache.get(('ex_lit', key), []):
+        lids = m.setdefault('_lit_lids', [])                    # [(the animated eyelid texture's ids, settings over the body's)]
+        def add_lids(ids, over):
+            ids = [i for i in ids if not any(i in x for x, _ in lids)]
+            lids.extend([(ids, over)] if ids else [])
+        add_lids(cache.get(('lids', key), []), {})
+        for mats, over, blink in cache.get(('ex_lit', key), []):
+            add_lids(blink, over)
             lit += [i for i in (int(h, 16) for h in mats) if i not in lit]
             m['_lit_mats'].update(mats)
             if over:
@@ -782,7 +790,7 @@ def _build(a, added):
             import charmod_light as LT
             fx = m.setdefault('fx_shaders', {})
             fx['draws'] = [d for d in fx.get('draws', []) if not d.get('name', '').startswith('lit/')] + \
-                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'), over=m.get('_lit_over'))
+                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'), over=m.get('_lit_over'), lids=m.get('_lit_lids') or ())
             files[LT.SHADER_GAME_PATH] = read(LT.SHADER_SRC)
             for h, p in (m.get('_lit_mats') or {}).items():
                 files['fx_shaders/' + LT.mat_file(n, h)] = read(p)

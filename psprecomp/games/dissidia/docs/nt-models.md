@@ -102,7 +102,7 @@ once per shape; the region's edge does not move, so each copy meets the face exa
   the face texture, which `prep.skin_gain` (x1.35) skipped (a hole in the face mesh: now filled), and they kept 40% of
   NT's dark socket painting plus a wide shade band. `lift` is 0.9 now and the shade band near the lash line is narrower.
 - `.face` covers every body section (`charmod_gmo.swap_section`: the EX Mode bodies, Cecil's second form). A section
-  whose face animation `rewrite_rig` left alone (no `_01a` sheet: Squall's 2p, Jecht's 2p; every second section) has no
+  whose face animation `rewrite_rig` left alone (no face sheet: Squall's 2p, Jecht's 2p) has no
   marker to read: its copy 0 stands in for the eyelid draw and reads shape 0, so it keeps the default mouth all along. A
   section with copy 0 alone (Sephiroth's lidless 2p) gets no rows. Without these, the game drew all 5 shapes at once.
 - Move Studio: draws the copy the move's face events pick (`facetex.js` `ftMouth`, from the LIP marker cell), as in
@@ -312,16 +312,31 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   - An outfit gets `{}` for every key in `_PACKAGE_KEYS` it does not set: read such a key with `or default`.
   - EX forms in game: `train 5 1` (EX gauge full, needs PSPRECOMP_TRAINING=1), `tap R+SQUARE 250`, then part shots.
 - 23 Dec, version 10:
-  - A shut eye keeps its lashes. The face animation swaps pictures and moves nothing, so the lash cards are in the model
-    twice (`prep.close_lashes`): as NT has them, and lowered to the lid picture's lash line. Each eye cell is 72 rows of lid,
-    28 of open lashes and 28 of shut ones (`face.lid_cells`); half, pain and closed show the shut strip. The depth comes from
-    the front of the lid shell only (Tifa's and Yuna's shells have a back wall: the lashes came out as spikes).
+  - The shut eye (`ntmod/lids.py`). The face animation swaps pictures and moves nothing, so NT's eye shells are replaced
+    by a patch over each eye and half a centimetre round it, clear while the eye is open. Its picture is the face texture
+    as it lies there, with the eye's paint (NT's dark rim) filled in from the skin around, so the lid has the skin's
+    colour. The eye opening is where the eyeball shows from the front: the face mesh's own rim can lie tucked in behind
+    the lids (Tifa: 1.65 cm against 2.4). The patch lies over the eyeball, whose cornea can stand out of NT's shell.
+  - The lash cards are in the model three times (`prep.close_lashes`): as NT has them, on the edge of a half shut lid and
+    on a shut one's (no lower lashes there). A cell is 64 rows of lid and three lash bands (`face.LASHES`), one of them
+    shown. Upper lashes inside the hair mesh are found by their mirror image on the other eye (`build._lash_pairs`:
+    Kefka, Cloud, Kuja, Cloud of Darkness, the Sage); left there they stayed up over the shut eye.
+  - The eyelid texture's contents change with every blink, and shaders match a texture by its contents' id:
+    `face.lid_ids` works out the id of every picture the animation can make, and the lids get one `lit/<mod>/lid<k>` draw
+    with all of them. The shader leaves clear pixels alone.
+  - EX forms blink and move their mouths: their face sheets are named `_11a` / `_21a`, and only `_01a` was looked for.
+  - `bind`: whole NT chains (wings, coat skirts) onto named retail bones, with folds (`build._bind`): Sephiroth's and
+    Kefka's EX wings and coat were bound by nearness, half to the chest.
+  - The palm (`build._palm`) is square to the knuckle row. From the thumb alone it was up to 51 degrees off, and every
+    fighter's fingers curled slantwise.
   - EX Mode / second form sections are lit live like the main body, with their material map (`hd_ex<k>/1_mat.png`). Before,
     they had no normals and drew flat (every EX form, Cecil's Paladin).
   - `glow` in a form or outfit: light settings of its own (`hd_ex<k>/light.json`, docs/character-lighting.md). The Trances
     of Terra, Zidane and Kuja glow, each outfit in its own colour. NT's sparkles and light trails are not there.
-  - Kain: `grip['adjust']` closes the spear hand (retail's idle leaves it half open: NT's separate fingers stuck out beside
-    the shaft). His cuff still gapes at the bent wrist; `hard_wrist` tore it wider.
+  - Kain's spear hand: `grip['wrap']` = {hand: {axis (a point on the shaft and its direction at rest, GMO space), radius,
+    motions {name: weight}, firm}} closes each finger round the shaft in the game's own grip poses, none of it inside, then
+    the thumb (`build._wrap_hand`). `firm` False is a looser curl for his clawed glove. His cuff still gapes at the bent
+    wrist; `hard_wrist` tore it wider.
   - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
     A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
 

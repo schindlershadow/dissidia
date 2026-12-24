@@ -282,10 +282,11 @@ def settings(body):
     return s
 
 
-def fx_draws(name, ids, s, mats=None, tag='', over=None):
+def fx_draws(name, ids, s, mats=None, tag='', over=None, lids=()):
     """manifest draws for one character's lit body. mats: material_maps(); a draw with one samples it as u_mat
     (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file()). tag: in the draw names (lit/<name>/<tag><k>), 'w' for
-    the weapons. over: {id: settings of its own over s} (an EX Mode section's light.json)"""
+    the weapons. over: {id: settings of its own over s} (an EX Mode section's light.json). lids: [(ids, settings over s)]
+    of the animated eyelid textures (ntmod.face.lid_ids: one id per picture), one draw each"""
     import math
     def unit(v):
         n = math.sqrt(sum(x * x for x in v)) or 1.0
@@ -299,6 +300,9 @@ def fx_draws(name, ids, s, mats=None, tag='', over=None):
             d['uniforms']['u_mat_on'] = 1.0
             d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too
         out.append(d)
+    for k, (tids, o) in enumerate(lids):
+        out.append({'name': 'lit/%s/lid%d' % (name, k), 'hash': ['%016x' % t for t in tids], 'frag': SHADER,
+                    'uniforms': dict(uniforms({**s, **o}), u_mat_on=0.0)})
     return out
 
 

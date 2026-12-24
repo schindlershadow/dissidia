@@ -40,33 +40,59 @@ ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
 
-# the shut lid's lashes (prep.close_lashes, face.lid_cells): the upper card moves down to the lash line and points lower, the lower one stays
+# the shut eye (ntmod.lids, prep.lids / close_lashes, face.lid_cells): a skin-coloured patch over the whole eye that shows, the
+# upper lashes on its edge. The face here is a flat sheet with a hole and its rim painted dark, over a ball that bulges out
 import importlib.util
 if importlib.util.find_spec('scipy'):                                           # (the tools' own venv has it)
-    from ntmod import prep
-    gx, gz = [a.ravel() for a in np.meshgrid(np.linspace(1, 4, 9), np.linspace(-1.5, 1.5, 9))]
-    q = np.array([[k, k + 1, k + 9, k + 1, k + 10, k + 9] for k in range(72) if k % 9 < 8]).reshape(-1, 3)
-    front = np.c_[gx, -8 + 0.1 * gz ** 2, gz]                                   # the lid's shell, and its back wall 4 cm behind
-    cap = Mesh(np.r_[front, front + [0.01, 4, 0.01]], np.r_[q, q[:, ::-1] + 81], np.zeros((256, 3, 2)))
-    n = 256
-    info = {'t_top': [0.2] * n, 't_line': [0.6] * n, 't_low': [0.8] * n, 'box': (1, 4, -1.5, 1.5), 'cap': (cap, np.arange(162)),
-            'top': 19, 'line': 58, 'low': 77}
-    card = lambda z, tip: [[2, -8, z], [3, -8, z], [2.5, -8.6, z + tip]]
-    lash = Mesh(card(0.9, 0.3) + card(-0.9, -0.2), [[0, 1, 2], [3, 4, 5]], np.zeros((2, 3, 2)), attrs={'lash': np.ones(6, int)})
-    pic = np.ones((96, 256, 4))
-    prep.close_lashes([lash], {1: (pic, info)}, log=lambda *_: None)
-    shut = lash.co[lash.attrs['lash'] == 3]
-    assert len(lash) == 12 and np.allclose(shut[:2, 2], -0.3, atol=0.1) and shut[2, 2] < -0.3 and np.allclose(shut[3:, 2], lash.co[3:6, 2])
-    assert np.allclose(shut[:2, 1], -8, atol=0.2), shut                         # on the front of the lid, not inside the eye
-    cells = FA.lid_cells({1: (pic, info), 2: (pic, None)}, np.full((8, 8, 4), 255, np.uint8))
-    shown = lambda e, st: [bool(cells[(e, st)][y:y + FA.LASH, :, 3].any()) for y in (FA.LID, FA.LID + FA.LASH)]
-    assert shown(0, 'open') == shown(0, 'angry') == [True, False] and shown(0, 'closed') == shown(0, 'half') == [False, True]
-    assert shown(1, 'open') == shown(1, 'half') == [True, False] and shown(1, 'closed') == [False, False]   # no copy for that eye
-    for lash_, r in B.LASH.items():
-        assert r[1] + r[3] <= FA.CH and r[1] == FA.LID + (lash_ > 2) * FA.LASH
+    from ntmod import prep, lids as LI
+    grid = lambda a, b, c, d, n: [k.ravel() for k in np.meshgrid(np.linspace(a, b, n), np.linspace(c, d, n))]
+    quads = lambda n: np.array([[k, k + 1, k + n, k + 1, k + n + 1, k + n] for k in range(n * (n - 1)) if k % n < n - 1]).reshape(-1, 3)
+    n = 41
+    gx, gz = grid(-1, 7, -4, 4, n)
+    tri = quads(n)
+    hole = lambda x, z: ((x - 3) / 1.2) ** 2 + (z / 0.6) ** 2 < 1
+    tri = tri[~hole(gx, gz)[tri].any(1)]
+    uv = np.c_[(gx + 1) / 8, (gz + 4) / 8]
+    PX, PZ = np.meshgrid((np.arange(512) + 0.5) / 64 - 1, 4 - (np.arange(512) + 0.5) / 64)
+    pic = np.full((512, 512, 4), 255, np.uint8); pic[..., :3] = (200, 160, 140)
+    pic[((PX - 3) / 1.3) ** 2 + (PZ / 0.7) ** 2 < 1] = (20, 15, 15, 255)         # NT's painted rim
+    face_ = Mesh(np.c_[gx, np.full(n * n, -8.0), gz], tri, uv[tri], images=[pic], attrs={'part': np.full(n * n, 2)})
+    ex, ez = grid(1.7, 4.3, -1.3, 1.3, 27)
+    r2 = np.clip(1.7 ** 2 - (ex - 3) ** 2 - ez ** 2, 0, None)
+    ball = lambda part, out: Mesh(np.c_[ex, -6.45 - out - np.sqrt(r2), ez], quads(27), np.zeros((26 * 26 * 2, 3, 2)), images=[pic],
+                                  attrs={'part': np.full(27 * 27, part)}, weights=[{'head': 1.0}] * 27 * 27)
+    eye, cap = ball(0, 0.05), ball(18, 0.0)                                     # the eyeball stands out of its shell
+    ms = [face_, eye, cap]
+    P = prep.lids(ms, [18], 2, log=lambda *_: None)
+    assert list(P) == [1] and set(cap.attrs['lid']) == {1}
+    p = P[1]
+    vis = hole(cap.co[:, 0], cap.co[:, 2])
+    assert vis.sum() > 20 and (cap.co[vis, 1] < -6.5 - np.sqrt(1.7 ** 2 - (cap.co[vis, 0] - 3) ** 2 - cap.co[vis, 2] ** 2)).all()   # over the eyeball
+    shut = LI.lid_picture(p, 1.0, 256, 64)
+    assert (shut[..., 3] == 255).all() and np.abs(np.median(shut[..., :3].reshape(-1, 3), 0) - (200, 160, 140)).max() < 4   # the face's colour
+    assert not LI.lid_picture(p, 0.0, 256, 64).any()
+    card = lambda z, tip: [[2.7, -8.2, z], [3.3, -8.2, z], [3, -8.8, z + tip]]
+    lash = Mesh(card(0.65, 0.3) + card(-0.65, -0.2), [[0, 1, 2], [3, 4, 5]], np.zeros((2, 3, 2)), attrs={'lash': np.ones(6, int)})
+    prep.close_lashes([lash], P, log=lambda *_: None)
+    half, down = (lash.co[lash.attrs['lash'] == k] for k in (3, 5))
+    low = np.interp(3, p['x'], p['low'])
+    assert len(half) == 6 and len(down) == 3 and abs(down[:2, 2].mean() - low) < 0.15 and down[2, 2] < down[0, 2], (down, low)   # upper ones only, on the shut lid's edge
+    assert low < half[0, 2] < 0.65 - 0.2
+    cells = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8))
+    shown = lambda e, st: [bool(cells[(e, st)][y:y + h, :, 3].any()) for y, h in FA.LASHES]
+    assert shown(0, 'open') == [True, False, False] and shown(0, 'half') == [False, True, False] and shown(0, 'closed') == [False, False, True]
+    for k, r in B.LASH.items():
+        assert r[1] + r[3] <= FA.CH and r[1] >= FA.LID
+
+# the palm (build.py _palm) is square to the knuckle row, wherever the thumb hangs
+J = {'h': np.zeros(3), 'a': np.array([1.0, 0.3, 0]), 'b': np.array([1.0, -0.3, 0]), 't': np.array([0.4, 0.4, 0.5]), 't2': np.array([0.7, 0.5, 0.9])}
+n_ = B._palm(J, [['a'], ['b']], ['t', 't2'], 'h', 1)
+assert abs(abs(n_[2]) - 1) < 1e-6, n_
 
 # live lighting: an EX section's own settings (light.json) reach only its draws, and every draw sets the glow (one shared program)
 import charmod_light as LT
 a, b = [d['uniforms'] for d in LT.fx_draws('x', [1, 2], LT.settings({'lighting': True}), over={'%016x' % 2: {'glow': 0.8, 'glow_colour': '#ff0000'}})]
 assert (a['u_glow'], b['u_glow'], b['u_glow_colour'], b['u_rim']) == (0.0, 0.8, '#ff0000', a['u_rim'])
+lid = LT.fx_draws('x', [1], LT.settings({'lighting': True}), lids=[([5, 6], {'glow': 0.8})])[-1]            # every picture of an eyelid texture
+assert lid['hash'] == ['%016x' % 5, '%016x' % 6] and lid['uniforms']['u_glow'] == 0.8 and lid['uniforms']['u_mat_on'] == 0.0
 print('ok')

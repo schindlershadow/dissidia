@@ -159,8 +159,8 @@ for _r in RECIPES.values():
     _costumes(_r)               # each 012 costume's own NT outfit (cast.COSTUMES), NT's EX forms (cast.EX_OUTFITS)
 
 LID_TEX = (512, 256)
-RECT = {1: (0, 0, 256, 72), 2: (256, 0, 256, 72)}            # face-animation target: eyelid rows per eye (face.LID, face.LASH)
-LASH = {1: (0, 72, 256, 28), 2: (256, 72, 256, 28), 3: (0, 100, 256, 28), 4: (256, 100, 256, 28)}   # open; 3, 4: on the shut lid
+RECT = {1: (0, 0, 256, face.LID), 2: (256, 0, 256, face.LID)}   # face-animation target: eyelid rows per eye
+LASH = {2 * k + e: (256 * (e - 1), y, 256, h) for k, (y, h) in enumerate(face.LASHES) for e in (1, 2)}   # lashes: 1, 2 open; 3, 4 half shut; 5, 6 shut
 LID_SLOT = 2                                                   # their draws' place in the body (_eyelid_material)
 
 
@@ -314,7 +314,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if n_ds:
         log('double-sided: %d triangles' % n_ds)
     lc = recipe['lids']
-    lid_pics = prep.lids(meshes, lc['caps'], fc['part'], lc['line'], lc['ink'], lc['lift'], log=log)
+    lid_pics = prep.lids(meshes, lc['caps'], fc['part'], log=log)
     if lash_meshes:
         prep.close_lashes(meshes, lid_pics, log=log)
     _mouth_copies(nt, recipe, sk, ren, meshes)
@@ -384,6 +384,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                        chain=recipe.get('chain', True) and not os.environ.get('NTMOD_NO_CHAIN'))
     if recipe.get('bone_map'):
         _bone_map(gco, src.weights, sw0, recipe['bone_map'], parent_of, gmo_pos, log)
+    if recipe.get('bind'):
+        _bind(gco, src.weights, sw0, recipe['bind'], src_pos, T, parent_of, canon, maps, src.tri, log)
+        src.co = to_world(gco)
     if recipe.get('retail_skin'):
         _retail_skin(gco, src.weights, src.attrs['part'], recipe['retail_skin'], rig_bytes, log)
     if recipe.get('hang'):
@@ -412,7 +415,11 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         RW = sum((p[2] for p in rp.values()), [])
         top = lambda W: [max(w, key=w.get) if w else '' for w in W]
         np.savez(dump if k == 0 else '%s.%d.npz' % (dump[:-4], k), pkg=recipe['package'], nt=gco, ntb=top(src.weights), nts=top(sw0), part=src.attrs['part'], rt=R, rtb=top(RW),
-                 bones=list(gmo_pos), pos=np.asarray([gmo_pos[k] for k in gmo_pos], float))
+                 bones=list(gmo_pos), pos=np.asarray([gmo_pos[k] for k in gmo_pos], float), nj=list(src_pos), njpar=[parent_of.get(b) or '' for b in src_pos],
+                 njp=from_world(np.asarray([_joint(b, src_pos, T, parent_of, canon, maps) for b in src_pos])), sw=np.array(sw0, dtype=object),
+                 w=np.array(src.weights, dtype=object), rw=np.array(RW, dtype=object), tri=src.tri)
+        if os.environ.get('NTMOD_FIT_ONLY'):
+            raise SystemExit('fit dumped')
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
     F.atlas(src, tex_size, extra, max(512, tex_size // 2))  # material map at half size: NT's maps are soft
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
@@ -448,6 +455,22 @@ def _islands(tri, n):
     return np.array([root(t[0]) for t in tri])
 
 
+def _lash_pairs(m, lo, hi, w):
+    """the islands of the mesh that lie across an eye like an upper lash strip (caps' box lo..hi, one cap `w` wide) and have a
+    mirror image on the other eye, however far out they reach (Kefka's, Cloud's, Kuja's; a strand of hair has no twin)"""
+    isl = _islands(m.tri, len(m.co))
+    ids, at = np.unique(isl, return_inverse=True)
+    t = m.co[m.tri]
+    a, b = np.full((len(ids), 3), np.inf), np.full((len(ids), 3), -np.inf)
+    np.minimum.at(a, at.ravel(), t.min(1)); np.maximum.at(b, at.ravel(), t.max(1))
+    c, d, h = (a + b) / 2, b - a, hi[2] - lo[2]
+    ok = np.flatnonzero((d[:, 0] > 0.4 * w) & (d[:, 0] < 1.9 * w) & (d[:, 2] < 0.6 * h) & (np.abs(c[:, 2] - (lo[2] + hi[2]) / 2) < 0.3 * h)
+                        & (np.abs(c[:, 0]) > 0.3 * w) & (np.abs(c[:, 0]) < hi[0]) & (c[:, 1] < hi[1]))
+    twin = [k for k in ok if any(np.abs(np.r_[a[k] * [-1, 1, 1] - [b[q, 0], *a[q, 1:]], b[k] * [-1, 1, 1] - [a[q, 0], *b[q, 1:]]]).max() < 0.05 * w
+                                 for q in ok if c[q, 0] * c[k, 0] < 0)]
+    return ids[twin]
+
+
 def _find_lashes(meshes, recipe, pics):
     """the upper lash cards of a recipe that names none (recipe 'lashes'): see-through parts of the body G1M, not skin,
     around the eye caps (lids 'caps'): within them across and in height, give or take a third of one cap's width (a
@@ -460,21 +483,45 @@ def _find_lashes(meshes, recipe, pics):
     lo, hi = co.min(0), co.max(0)
     w = float(hi[0] - lo[0]) / max(len(caps), 1)             # one cap's width
     m_xy, m_z = 0.35 * w, 0.35 * w
+    w1 = float(np.ptp(co[co[:, 0] > 0, 0]))                  # one eye's (Cloud: one shell over both)
     out = []
+    def cards():
+        for m in meshes:
+            pid = int(m.attrs['part'][0])
+            if pid >= 100 or m in caps or pid in out or getattr(m, 'skin', False) or len(m.co) < 40:
+                continue
+            a, b = m.co.min(0), m.co.max(0)
+            if (a[0] < lo[0] - m_xy or b[0] > hi[0] + m_xy or a[2] < lo[2] - 0.5 * m_z or b[2] > hi[2] + m_z
+                    or a[1] < lo[1] - 2 * m_xy or b[1] > hi[1] + 2 * m_xy):
+                continue
+            if b[2] - a[2] >= 0.8 * (hi[2] - lo[2]):              # as tall as the eye: another shell over the eyeball, not lashes
+                continue
+            pic = pics.get(m.images[0]) if isinstance(m.images[0], int) else None
+            if pic is None or pic.shape[-1] < 4:
+                continue
+            uv = m.uv.reshape(-1, 2)
+            h, wd = pic.shape[:2]
+            px = pic[np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * wd).astype(int), 0, wd - 1), 3]
+            if (px < 128).mean() < 0.2:                            # an opaque piece (a brow, an earring)
+                continue
+            out.append(pid)
+    cards()
     for m in list(meshes):                                   # lashes inside a bigger see-through mesh (the Warrior of Light's
         pid = int(m.attrs['part'][0])                        # lower lashes are a strip of his hair mesh): split out
-        if pid >= 100 or m in caps or getattr(m, 'skin', False) or not isinstance(m.images[0], int):
+        if pid >= 100 or m in caps or pid in out or getattr(m, 'skin', False) or not isinstance(m.images[0], int):
             continue
         a, b = m.co.min(0), m.co.max(0)
         if b[0] - a[0] <= hi[0] - lo[0] + 2 * m_xy and b[2] - a[2] <= hi[2] - lo[2] + 1.5 * m_z:
-            continue                                         # a card (below)
+            if not len(_lash_pairs(m, lo, hi, w1)):
+                continue                                     # a card (below)
         pic = pics.get(m.images[0])
         if pic is None or pic.shape[-1] < 4:
             continue
         t3 = m.co[m.tri]                                     # whole islands of the mesh inside the caps' own box (a strand
         pad = np.array([0.1 * w, 0.15 * w, 0.1 * w])         # of hair that crosses the eyes reaches out: Shantotto's, Yuna's)
         inside = np.all((t3 >= lo - pad) & (t3 <= hi + pad), (1, 2))
-        if not inside.any():
+        pairs = _lash_pairs(m, lo, hi, w1)
+        if not inside.any() and not len(pairs):
             continue
         isl = _islands(m.tri, len(m.co))
         out_isl = set(np.unique(isl[~inside]).tolist())
@@ -487,8 +534,8 @@ def _find_lashes(meshes, recipe, pics):
             log('lashes: %d triangles of part %d over the eyes dropped (an overlay shell)' % (int((~keep).sum()), pid))
             m.tri, m.uv, inside, isl = m.tri[keep], m.uv[keep], inside[keep], isl[keep]     # part of its own; it hid her eyes
             m.mat = m.mat[keep] if m.mat is not None else None
-        sel = inside & ~np.isin(isl, sorted(out_isl))
-        if sel.sum() < 8 or sel.mean() > 0.5:
+        sel = (inside & ~np.isin(isl, sorted(out_isl))) | np.isin(isl, pairs)
+        if sel.sum() < 8 or (sel.mean() > 0.5 and not len(pairs)):
             continue
         h, wd = pic.shape[:2]
         cu = m.uv[sel].mean(1)
@@ -503,31 +550,19 @@ def _find_lashes(meshes, recipe, pics):
         for k_ in ('shader', 'skin', 'cloth', 'maps'):
             if hasattr(m, k_):
                 setattr(lm, k_, getattr(m, k_))
+        if sel.all():                                         # a mesh of nothing else
+            if pid not in out:
+                out.append(pid)
+            continue
         lm.attrs['part'][:] = 90 + pid % 10 if 90 + pid % 10 not in {int(x.attrs['part'][0]) for x in meshes} else 99
         m.tri, m.uv = m.tri[~sel], m.uv[~sel]
         if m.mat is not None:
             m.mat = m.mat[~sel]
         meshes.append(lm)
+        if len(pairs):
+            out.append(int(lm.attrs['part'][0]))
         log('lashes: %d triangles of part %d around the eye caps split off as part %d' % (int(sel.sum()), pid, int(lm.attrs['part'][0])))
-    for m in meshes:
-        pid = int(m.attrs['part'][0])
-        if pid >= 100 or m in caps or getattr(m, 'skin', False) or len(m.co) < 40:
-            continue
-        a, b = m.co.min(0), m.co.max(0)
-        if (a[0] < lo[0] - m_xy or b[0] > hi[0] + m_xy or a[2] < lo[2] - 0.5 * m_z or b[2] > hi[2] + m_z
-                or a[1] < lo[1] - 2 * m_xy or b[1] > hi[1] + 2 * m_xy):
-            continue
-        if b[2] - a[2] >= 0.8 * (hi[2] - lo[2]):              # as tall as the eye: another shell over the eyeball, not lashes
-            continue
-        pic = pics.get(m.images[0]) if isinstance(m.images[0], int) else None
-        if pic is None or pic.shape[-1] < 4:
-            continue
-        uv = m.uv.reshape(-1, 2)
-        h, wd = pic.shape[:2]
-        px = pic[np.clip(((1 - uv[:, 1]) * h).astype(int), 0, h - 1), np.clip((uv[:, 0] * wd).astype(int), 0, wd - 1), 3]
-        if (px < 128).mean() < 0.2:                            # an opaque piece (a brow, an earring)
-            continue
-        out.append(pid)
+    cards()
     if out:
         log('lashes: parts %s found around the eye caps (lash cards: they close with the lids)' % out)
     return out
@@ -603,6 +638,14 @@ def _shoulder_lift(co, cw, maps, P, G, log):
             ' '.join('%.2f' % x for x in gap), r, int((g * np.linalg.norm(gap) > 0.01).sum())))
 
 
+def _joint(b, src_pos, T, parent_of, canon, maps):
+    """an NT joint where the fit took it (world)"""
+    p = T[:3, :3] @ src_pos[b] + T[:3, 3]
+    c = F.canonical_weights([{b: 1.0}], parent_of, canon)[0]
+    m = maps.get(max(c, key=c.get).partition('@')[0]) if c else None
+    return p if m is None else m[:3, :3] @ p + m[:3, 3]
+
+
 def _repose(co, sw0, gw, specs, src_pos, T, parent_of, canon, maps, G, rig_bytes, log):
     """NT chains (wings, capes) turned to lie as retail's do at rest: NT keeps them in its own rest shape (Ultimecia's
     wings fold down where retail's spread), and retail's swing bones then swing them from the wrong start. spec:
@@ -617,11 +660,7 @@ def _repose(co, sw0, gw, specs, src_pos, T, parent_of, canon, maps, G, rig_bytes
     R = to_world(np.concatenate([p[1] for p in parts.values()]))
     RW = sum((p[2] for p in parts.values()), [])
 
-    def joint(b):                                           # an NT joint where the fit took it
-        p = T[:3, :3] @ src_pos[b] + T[:3, 3]
-        c = F.canonical_weights([{b: 1.0}], parent_of, canon)[0]
-        m = maps[max(c, key=c.get).partition('@')[0]]
-        return m[:3, :3] @ p + m[:3, 3]
+    joint = lambda b: _joint(b, src_pos, T, parent_of, canon, maps)
 
     def about(Rm, j):
         M = np.eye(4); M[:3, :3] = Rm; M[:3, 3] = j - Rm @ j
@@ -965,6 +1004,65 @@ def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
         t = sum(y for _, y in top)
         W[i] = {b: y / t for b, y in top if y > 1e-4}
     log('skin: parts %s (%d vertices) as retail skins them' % (sorted(parts), len(sel)))
+
+
+def _bind(co, W, sw0, specs, src_pos, T, parent_of, canon, maps, tri, log):
+    """whole NT chains (wings, coat skirts, a collar) onto the retail bones that do the same job: 'bones' {NT bone: retail
+    bone, or (upper, lower, y0, y1): from the one to the other going down (GMO y)}, each with every NT bone under it up to
+    the next one named. By nearness (_loose_weights) half of Sephiroth's and Kefka's EX wings stayed on the chest and the
+    coat's hem on the hips, and they tore when the wing moved. 'turn' {NT bone: degrees about the front axis, seen from the
+    front, counterclockwise}: that bone and all under it folded there first (NT rests Sephiroth's wing spread, retail's
+    hangs). 'smooth': passes over the mesh. co: GMO space, changed in place"""
+    for sp in specs:
+        bones, turn = sp['bones'], sp.get('turn') or {}
+        up = lambda b, named: next((x for x in _line(b, parent_of) if x in named), None)
+        names = {b for w in sw0 for b in w}
+        J = {b: from_world(_joint(b, src_pos, T, parent_of, canon, maps)) for b in turn}
+        M = {}                                              # each bone's fold: its own and all those above it
+        for b in names:
+            m = np.eye(4)
+            for t in _line(b, parent_of):
+                if t in turn:
+                    a = np.radians(turn[t]); r = np.eye(4)
+                    r[:2, :2] = [[np.cos(a), -np.sin(a)], [np.sin(a), np.cos(a)]]
+                    r[:3, 3] = J[t] - r[:3, :3] @ J[t]
+                    m = r @ m
+            M[b] = m
+        own = {b: up(b, bones) for b in names}
+        on = np.zeros(len(co), bool)
+        for i, w in enumerate(sw0):
+            f = sum(x for b, x in w.items() if own[b])
+            if f <= 0.01:
+                continue
+            nw = {b: (1 - f) * y for b, y in W[i].items()} if f < 0.99 else {}
+            y = co[i, 1]
+            for b, x in w.items():
+                g = own[b] and bones[own[b]]
+                if not g:
+                    continue
+                if isinstance(g, str):
+                    nw[g] = nw.get(g, 0.0) + x
+                else:
+                    k = float(np.clip((g[2] - y) / (g[2] - g[3]), 0, 1))
+                    nw[g[0]] = nw.get(g[0], 0.0) + x * (1 - k)
+                    nw[g[1]] = nw.get(g[1], 0.0) + x * k
+            if turn:
+                p = np.append(co[i], 1)
+                co[i] = sum(x * (M[b] @ p)[:3] for b, x in w.items()) / sum(w.values())
+            top = sorted(nw.items(), key=lambda kv: -kv[1])[:4]
+            t = sum(x for _, x in top)
+            W[i] = {b: x / t for b, x in top if x / t > 1e-4}
+            on[i] = True
+        if on.any() and sp.get('smooth', 6):
+            _smooth_cloth(W, co, tri, on, 4, log, iters=sp.get('smooth', 6), what='bound')
+        log('bind: %s: %d vertices' % (', '.join('%s -> %s' % kv for kv in list(bones.items())[:8]), int(on.sum())))
+
+
+def _line(b, parent_of):
+    """a bone and all above it"""
+    while b is not None:
+        yield b
+        b = parent_of.get(b)
 
 
 def _bone_map(co, W, sw0, specs, parent_of, gmo_pos, log, fade=0.08):
@@ -1578,6 +1676,12 @@ def _palm(J, fch, thumb, hand, handed):
     d = np.mean([J[ch[0]] for ch in fch], 0) - J[hand]
     t = _tip(J, thumb) - J[hand]
     palm = (np.cross(t, d) if hand == 'RightHand' else np.cross(d, t)) * handed
+    # square to the knuckle row: a thumb hangs forward of the palm, and from it alone the palm came out 51 degrees off,
+    # so every finger curled slantwise (Kain's never closed round his spear)
+    if len(fch) > 1:
+        row = np.cross(max((J[a[0]] - J[b[0]] for a in fch for b in fch), key=np.linalg.norm), d)
+        if np.linalg.norm(row) > 1e-9:
+            palm = row * np.sign(row @ palm)
     return palm / np.linalg.norm(palm)
 
 
@@ -1650,6 +1754,134 @@ def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'),
     src.co = co
     log('grip: %d finger chains curled (%s / thumb %s deg; %s), %d vertices'
         % (nv, spec['fingers'], spec['thumb'], ' '.join(sorted(hands)), moved))
+
+
+def _hold_poses(rig_bytes, hand, spec):
+    """how the game holds a weapon in the grips of spec['motions'] {motion name: weight}: per motion, at its first frame,
+    ({'fing3b' / 'fing1a': 4x4, the bone's turn from rest, the hand kept at rest}, a point on the shaft's axis, its
+    direction, weight), in the rest pose's GMO space. spec['axis']: the shaft at rest (point, direction)"""
+    import copy
+    from .body import Character
+    ch = Character.load(rig_bytes)
+    ix = {b.name: i for i, b in enumerate(ch.bones)}
+    s_ = 'l_' if hand == 'LeftHand' else 'r_'
+
+    def world(mot):
+        at = {}
+        for b in mot.bindings if mot else ():
+            at.setdefault(b.bone, {})[b.command] = mot.fcurves[b.fcurve].evaluate([mot.frame_start])[0]
+        out = []
+        for i, b in enumerate(ch.bones):
+            b = copy.copy(b); k = at.get(i, {})
+            b.translate, b.rotate, b.scale = k.get(0x48, b.translate), k.get(0x4B, b.rotate), k.get(0x4D, b.scale)
+            out.append(out[b.parent] @ b.local_matrix() if b.parent >= 0 else b.local_matrix())
+        return out
+    rest, poses = world(None), []
+    p0, d0 = (np.asarray(x, float) for x in spec['axis'])
+    for m in ch.motions:
+        if m.name not in spec['motions']:
+            continue
+        w = world(m)
+        back = rest[ix[s_ + 'hand']] @ np.linalg.inv(w[ix[s_ + 'hand']])   # the posed hand laid on the rest one
+        X = {b: back @ w[ix[s_ + b]] @ np.linalg.inv(rest[ix[s_ + b]]) for b in ('fing3b', 'fing1a', 'wep')}
+        poses.append((X, (X['wep'] @ np.append(p0, 1))[:3], X['wep'][:3, :3] @ d0, spec['motions'][m.name]))
+    return poses
+
+
+def _wrap_hand(gco, sw0, J, fch, thumb, N, poses, radius, firm=True, log=print):
+    """the bends that close a hand round a shaft as a person's do: each finger's middle and end joints (and a little of the
+    knuckle, which the game turns) so that its three lengths lie on the shaft in every pose of `poses` (_hold_poses),
+    none of it inside; then the thumb, from the other side. -> {NT bone: 4x4}. Copied from retail's flat finger piece alone
+    the hand stayed open (Kain's idle), and a fixed extra bend drove the finger ends through the spear (user, 23 Dec).
+    firm False: a looser curl, for claws (Kain's armour: closed tight, they came through his thumb)"""
+    from itertools import product
+    rows = {b: [] for ch in list(fch) + [thumb] for b in ch}
+    for i, w in enumerate(sw0):
+        b = max(w, key=w.get) if w else None
+        if b in rows and w[b] > 0.5:
+            rows[b].append(i)
+    H = lambda ids: np.c_[gco[ids], np.ones(len(ids))]
+
+    def gaps(P, pose, bone):                                   # each vertex's distance from the shaft's surface, posed
+        X, p, d, _w = pose
+        v = (P @ X[bone].T)[:, :3] - p
+        return np.linalg.norm(v - (v @ d)[:, None] * d, axis=1) - radius
+
+    def cost(ch, Xc, bone, share):
+        c = 0.0
+        for pose in poses:
+            for b, y in zip(ch, share):
+                if len(rows[b]) and y:
+                    g = np.sort(gaps(H(rows[b]) @ Xc[b].T, pose, bone))
+                    low = g[:max(1, len(g) // 20)].mean()      # the skin nearest the shaft (its closest 5 %)
+                    c += pose[3] * y * (low if low > 0 else 5 * max(0.0, -low - 0.004))   # (4 mm: flesh gives)
+        return c
+
+    def descend(p, f, lo, hi, steps=(12, 6, 3, 1)):
+        best = f(p)
+        for st in steps:
+            moved = True
+            while moved:
+                moved = False
+                for k, dq in product(range(len(p)), (st, -st)):
+                    q = list(p); q[k] = min(hi[k], max(lo[k], q[k] + dq))
+                    c = f(q)
+                    if c < best - 1e-7:
+                        p, best, moved = q, c, True
+        return p, best
+    out, last = {}, None
+    for n, ch in enumerate(fch):
+        bend = lambda p, ch=ch: _chain_x(J, ch, N, p)
+        mid = [H(rows[b]).mean(0) if rows[b] else np.append(J[b], 1) for b in ch]
+        L = np.cross((J[ch[1]] if len(ch) > 1 else _tip(J, ch)) - J[ch[0]], N)
+        def round_(Xc):                                        # how far round the shaft the finger goes, the way it curls
+            c = 0.0
+            for X, q, d, y in poses:
+                v = [(X['fing3b'] @ Xc[b] @ m)[:3] - q for b, m in zip(ch, mid)]
+                v = [a - (a @ d) * d for a in v]
+                way = d * np.sign(d @ (X['fing3b'][:3, :3] @ L))
+                ang = sum(np.degrees(np.arctan2(np.cross(a, b) @ way, a @ b)) for a, b in zip(v, v[1:]))
+                c += y * (0.16 * max(0.0, 1 - ang / 200) if firm else 0.08 * max(0.0, 1 - ang / 170))
+            return c
+        def f(p, ch=ch):                                       # (a hand's end joint bends about half as far as its middle one)
+            X = bend(p)
+            side = (1.2e-3 if firm else 3e-4) * sum(abs(a - b) for a, b in zip(p[1:], last[1:])) if last else 0.0   # (beside its neighbour)
+            return cost(ch, X, 'fing3b', (0.5, 1.0, 1.0)) + round_(X) + side + 2e-4 * abs(p[0]) + (1.5e-3 if firm else 6e-4) * abs(p[2] - 0.6 * p[1])
+        # the knuckles by finger: the idle's shaft lies slantwise in the hand, far out under the forefinger, deep under the
+        # little one, and the game turns all four knuckles as one
+        p, c = min((descend(list(q), f, [-60, 0, 0], [25, 105, 75]) for q in product((-45, -15, 10), (30, 80), (20,))), key=lambda r: r[1])
+        out.update(bend(p)); last = p
+        log('  finger %d: bends %s, off the shaft %.1f mm' % (n + 1, [round(x) for x in p], 1000 * c / (2.5 * sum(q[3] for q in poses))))
+
+    def thumb_x(p):
+        r = np.radians(p[:3]); a = np.linalg.norm(r)
+        M0 = np.eye(4) if a < 1e-9 else _rot_about(J[thumb[0]], r / a, np.degrees(a))
+        X = {thumb[0]: M0}
+        if len(thumb) > 1:
+            X.update(_chain_x(J, thumb[1:], N, [p[3]], M0))
+        return X
+    # the thumb's end closes on the shaft or on the fingers round it, whichever it meets
+    from scipy.spatial import cKDTree
+    rng = np.random.default_rng(0)
+    def solid(ids):                                            # with points inside the piece: a claw's few vertices left gaps
+        q = np.asarray(ids)[rng.integers(0, len(ids), (3 * len(ids), 2))]          # that Kain's thumb passed through
+        return np.concatenate([H(ids), H(q[:, 0]) * 0.5 + H(q[:, 1]) * 0.5])
+    fv = np.concatenate([solid(rows[b]) @ out[b].T for ch in fch for b in ch if rows[b]])
+    tv = {b: solid(rows[b]) for b in thumb[-2:]}
+    trees = [cKDTree((fv @ q[0]['fing3b'].T)[:, :3]) for q in poses]
+    def t(p):
+        X, c = thumb_x(p), 0.0
+        for pose, tree in zip(poses, trees):
+            for b, y in zip(thumb[-2:], (0.5, 1.0)):
+                P = tv[b] @ X[b].T
+                g = np.sort(gaps(P, pose, 'fing1a'))[:max(1, len(P) // 20)].mean()
+                q = np.sort(tree.query((P @ pose[0]['fing1a'].T)[:, :3])[0])[:max(1, len(P) // 20)].mean()
+                c += pose[3] * y * ((6 * -g if g < 0 else min(g, q)) + 6 * max(0.0, 0.004 - q))
+        return c + 1e-4 * np.abs(p[:3]).sum()
+    p, c = min((descend(list(q), t, [-40, -40, -40, -10], [40, 40, 40, 70]) for q in ((0, 0, 0, 0), (0, 0, 0, 35), (0, 20, 0, 15), (0, -20, 0, 15), (20, 0, 0, 15), (-20, 0, 0, 15))), key=lambda r: r[1])
+    out.update(thumb_x(p))
+    log('  thumb: turn %s bend %d, off %.1f mm' % ([round(x) for x in p[:3]], round(p[3]), 1000 * c / (1.5 * sum(q[3] for q in poses))))
+    return out
 
 
 def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, log=print):
@@ -1741,6 +1973,12 @@ def _grip_to_retail(gco, sw0, sk, ren, canon, T, maps, spec, hands, rig_bytes, l
         X = fingers_x(pf); X.update(thumb_x(pt))
         gco[:] = _apply_x(gco, sw0, X)
         Jf = moved(J, X, fch + [thumb])
+        wrap = (spec.get('wrap') or {}).get(hand)
+        if wrap:
+            log('grip %s: closed round the shaft' % hand)
+            X = _wrap_hand(gco, sw0, Jf, fch, thumb, N, _hold_poses(rig_bytes, hand, wrap), wrap['radius'], wrap.get('firm', True), log=log)
+            gco[:] = _apply_x(gco, sw0, X)
+            Jf = moved(Jf, X, fch + [thumb])
         # the grip editor's turns (Studio), about the fitted joints: the same bends the Studio previews on grip_rig's joints
         adj = (spec.get('adjust') or {}).get(hand) or {}
         af, at = list(adj.get('fingers', [0, 0, 0])), list(adj.get('thumb', [0, 0, 0, 0]))
@@ -1838,8 +2076,9 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     (Gm.swap_section): the face sheet rewritten, the skin written to path (the install applies it the same way); returns
     the rig with the section's changes, swapped back. body: the section's NT body (bytes, or (body, lidless body))"""
     if isinstance(body, tuple):
-        body, lk = body
+        body, lk, own = body
         lidless = lk if lk is not None else lidless
+        sheet = own or sheet
     r = Gm.swap_section(rig, k)
     sheetless = True
     try:
@@ -2215,10 +2454,10 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         if k >= Gm.mesh_sections(rig):
             continue
         rk = Gm.swap_section(rig, k)
-        mk, _lp, _st, _rep = fit_body(nt, {**recipe, **over}, rk)
+        mk, lpk, stk, _rep = fit_body(nt, {**recipe, **over}, rk)
         gk = write_body(rk, mk)
         fk = _lidless(mk)
-        ex_bodies[k] = (gk, write_body(rk, fk))
+        ex_bodies[k] = (gk, write_body(rk, fk), face.make_sheet(lpk, stk))   # (its own skin's lids: Kefka's EX is purple)
         hdk = os.path.join(mod_dir, 'skins', recipe['skin'], '%s_ex%d' % (hd_name, k))
         shutil.rmtree(hdk, ignore_errors=True)
         if mk.images[1].shape[0] > 512:
@@ -2232,7 +2471,7 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),
-                ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None))) if ex_bodies else None)
+                ex_bodies=(lambda k: ex_bodies.get(k, (gmo, None, None))) if ex_bodies else None)
 
 
 def _lidless(mesh):
