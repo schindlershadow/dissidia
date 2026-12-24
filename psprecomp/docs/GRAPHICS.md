@@ -662,10 +662,17 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   that is not part of the model stays its line. A point that lies on another triangle of the model goes where that triangle goes (the
   stairs' planks end on the side of the rail). A new point leaves the flat triangle by at most the model's limit (6 cm; 16 cm sideways on
   the stairs, heights unchanged). A model is named by its textures and a box in the world, with a few numbers: no vertex data is stored.
-- The statues also get the shape that is only painted on them: their picture's light and dark, against its surroundings, moves the surface
-  up to 5 cm along its normal, and the game's own points inside the smooth surface move up to 10 cm toward their neighbours (their bases,
-  where people stand, are left as they are). The picture
-  comes in through `stage_models_picture()`; without it they are only made rounder. On the coarse level a model has fewer pieces.
+- The statues also get the shape that is only painted on them: their picture's light and dark, smoothed (nothing finer than about 10 cm)
+  and against its surroundings, moves the surface up to 5 cm along its normal; faint mottling is left flat. The game's own points inside
+  the smooth surface move up to 10 cm toward their neighbours (their bases, where people stand, are left as they are). The picture comes
+  from the texture upload through `GeStageMeshes::picture` (the pack's or the game's, shrunk to 128 pixels on the spot); until it is there
+  they are only rounder. On the coarse level a model has fewer pieces.
+- The poles with the moons are built anew (`stage_model_build`): each connected part that is a pole (points on a few rings around one
+  axis) or a flat crescent (two arcs between two tips) is measured on the game's mesh, then replaced by a round shaft with a slight taper,
+  shallow flutes, two low steps for a foot and a collar under its top (up to 1.5 times as thick as the square was), a round cap, a needle,
+  or a crescent with a lens for a cross-section. Height, place and outline stay; picture coordinates and baked colours are those of the
+  nearest place of the part itself. A mesh with built parts is drawn without the painted relief (`GeStageMesh::plain`): its shape is real,
+  and on a thin round shaft the relief left dark jagged bands along the outline.
 - Corners are cut back into the building, never built up: nothing stands out of the model's own walls. Where a point goes depends only on
   where it is (`Field::move`), so draws that touch still touch, whatever their materials; a border gets every point its neighbours have on it.
   The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to

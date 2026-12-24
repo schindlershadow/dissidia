@@ -33,5 +33,8 @@ int main() {
     auto ga = a, gb = b; for (auto* g : {&ga, &gb}) for (auto& q : *g) q.color[3] = 120;
     m.add(1, w, stone, true, ga.data(), 4, true, uvxf); m.add(2, w, stone, true, gb.data(), 4, true, uvxf); m.next(true);
     check(!m.find(1, w, &known) && known, "glass with a stone's picture stays as it is");
+    const uint8_t px[4 * 4 * 4] = {};
+    check(!m.picture(stone, nullptr, 0, 0) && !m.picture(stone, px, 4, 4), "a picture nobody needs is not taken");
+    check(m.picture(0xb4356540bd29669dull, nullptr, 0, 0) && m.picture(0xb4356540bd29669dull, px, 4, 4), "a statue's picture is wanted and taken");
     std::printf("%d failed\n", bad); return bad != 0;
 }
