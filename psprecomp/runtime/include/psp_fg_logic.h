@@ -70,6 +70,10 @@ inline FgSend fg_send(bool pending, bool owed_reached, bool fed, bool history, b
     return have_prev ? FgSend::Both : FgSend::Nothing;
 }
 
+// An output not reached in time is late, not lost (that frame stays real and fg_send sends nothing until the value comes):
+// the host is lost only when the value has not come 2 s after its batch was sent.
+inline bool fg_owed_lost(bool reached, double since_sent_ms) { return !reached && since_sent_ms > 2000; }
+
 // Host losses: the third within 60 s turns frame generation off for the session.
 struct FgLosses {
     double at[2] = {-1e18, -1e18};

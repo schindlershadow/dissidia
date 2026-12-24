@@ -107,5 +107,19 @@ int main() {
     CHECK(!fg_past_due(100, 101));
     CHECK(fg_past_due(100, 105));
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
+    // a signalled value that comes 300 ms late: no loss, nothing sent until it is there, then generation goes on
+    for (double arrives : {300.0, 1e18}) {
+        double lost_at = -1, resumed_at = -1;
+        for (double t = 1000.0 / 60; t < 3000 && lost_at < 0; t += 1000.0 / 60) {
+            const bool reached = t >= arrives;
+            if (fg_owed_lost(reached, t)) lost_at = t;
+            const FgSend send = fg_send(false, reached, false, false, true);
+            CHECK(reached == (send != FgSend::Nothing));
+            if (send != FgSend::Nothing && resumed_at < 0) resumed_at = t;
+        }
+        if (arrives == 300.0) CHECK(lost_at < 0 && resumed_at >= 300 && resumed_at < 320);
+        else CHECK(resumed_at < 0 && lost_at > 2000 && lost_at < 2020);
+    }
+
     return g_failed ? 1 : 0;
 }

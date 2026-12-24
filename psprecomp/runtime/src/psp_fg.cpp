@@ -201,7 +201,7 @@ void host_step(double now, int w, int h) {
     }
     if (S.step == Step::Ready && S.tl.owed) {
         if (vkgl::timeline_reached(S.tl.owed, 0)) S.warm = false;
-        else if (now - S.sent_at > 2000) return host_lost(now, "no generated frame for 2 s");
+        else if (fg_owed_lost(false, now - S.sent_at)) return host_lost(now, "no generated frame for 2 s");
     }
     switch (S.step) {
     case Step::None: {
