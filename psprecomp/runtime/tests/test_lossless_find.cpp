@@ -89,18 +89,51 @@ static void write(const fs::path& p, const Bytes& b) {
 }
 static void write(const fs::path& p, const std::string& s) { write(p, Bytes(s.begin(), s.end())); }
 
-static fs::path g_tmp;
+static void set_dll_override(const fs::path* p) {
+#ifdef _WIN32
+    _wputenv_s(L"PSPRECOMP_LSFG_DLL", p ? p->c_str() : L"");
+#else
+    if (p) setenv("PSPRECOMP_LSFG_DLL", p->c_str(), 1);
+    else unsetenv("PSPRECOMP_LSFG_DLL");
+#endif
+}
+
+static fs::path g_tmp, g_home;
 static fs::path fresh_home(const char* name) {
-    const fs::path home = g_tmp / name;
-    fs::create_directories(home);
-    setenv("HOME", home.c_str(), 1);
-    unsetenv("PSPRECOMP_LSFG_DLL");
-    return home;
+    g_home = g_tmp / fs::u8path(name);
+    fs::create_directories(g_home);
+#ifndef _WIN32
+    setenv("HOME", g_home.c_str(), 1);
+#endif
+    set_dll_override(nullptr);
+    return g_home;
+}
+// The search for the fake user. Windows takes Steam's folder from the registry: injected here, never the real one.
+static Lossless find() {
+#ifdef _WIN32
+    return psp_find_lossless((g_home / "Steam").u8string());
+#else
+    return psp_find_lossless();
+#endif
+}
+static fs::path steam_root(const fs::path& home, const char* linux_root) {
+#ifdef _WIN32
+    (void)linux_root;
+    return home / "Steam";
+#else
+    return home / linux_root;
+#endif
+}
+// A path as Steam writes it into its files.
+static std::string vdf(const fs::path& p) {
+    std::string out;
+    for (const char c : p.u8string()) { if (c == '\\') out += c; out += c; }
+    return out;
 }
 // A Steam folder at `root` whose library list names `library`, where the program is installed.
 static fs::path install(const fs::path& root, const fs::path& library, const Bytes& dll) {
     write(root / "steamapps/libraryfolders.vdf",
-          "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"" + root.string() + "\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"" + library.string() + "\"\n\t}\n}\n");
+          "\"libraryfolders\"\n{\n\t\"0\"\n\t{\n\t\t\"path\"\t\t\"" + vdf(root) + "\"\n\t}\n\t\"1\"\n\t{\n\t\t\"path\"\t\t\"" + vdf(library) + "\"\n\t}\n}\n");
     write(library / "steamapps/appmanifest_993090.acf", "\"AppState\"\n{\n\t\"appid\"\t\t\"993090\"\n\t\"installdir\"\t\t\"Lossless Scaling\"\n}\n");
     const fs::path p = library / "steamapps/common/Lossless Scaling/Lossless.dll";
     write(p, dll);
@@ -109,12 +142,13 @@ static fs::path install(const fs::path& root, const fs::path& library, const Byt
 
 static void finds_in_second_library() {
     const fs::path home = fresh_home("second");
-    const fs::path dll = install(home / ".local/share/Steam", home / "games", other_shaders());
-    const Lossless l = psp_find_lossless();
-    CHECK(l.dll == dll.string());
+    const fs::path dll = install(steam_root(home, ".local/share/Steam"), home / "games", other_shaders());
+    const Lossless l = find();
+    CHECK(fs::u8path(l.dll) == dll);
     CHECK(l.version == "3.3.1.2");
 }
 
+#ifndef _WIN32
 static void follows_steam_symlink() {
     const fs::path home = fresh_home("symlink");
     install(home / "elsewhere", home / "elsewhere", other_shaders());
@@ -125,11 +159,12 @@ static void follows_steam_symlink() {
     install(flat / ".var/app/com.valvesoftware.Steam/.local/share/Steam", flat / "lib", other_shaders());
     CHECK(!psp_find_lossless().dll.empty());
 }
+#endif
 
 static void too_old() {
     const fs::path home = fresh_home("old");
-    install(home / ".steam/steam", home / "lib", old_dll());
-    const Lossless l = psp_find_lossless();
+    install(steam_root(home, ".steam/steam"), home / "lib", old_dll());
+    const Lossless l = find();
     CHECK(!l.ok);
     CHECK(!l.dll.empty());
     CHECK(l.why == "Lossless Scaling 3.3 or newer is needed");
@@ -138,21 +173,22 @@ static void too_old() {
 static void unknown_shaders() {
     const fs::path home = fresh_home("unknown");
     write(home / "x.dll", other_shaders());
-    setenv("PSPRECOMP_LSFG_DLL", (home / "x.dll").c_str(), 1);
-    const Lossless l = psp_find_lossless();
+    const fs::path x = home / "x.dll";
+    set_dll_override(&x);
+    const Lossless l = find();
     CHECK(!l.ok);
-    CHECK(l.dll == (home / "x.dll").string());
+    CHECK(l.dll == x.u8string());
     CHECK(l.why == "This version of Lossless Scaling is not supported yet");
 }
 
 // Cut short at every length, and with bytes overwritten: an error every time, never a crash (also run under ASan).
 static void truncated_dll() {
     const fs::path home = fresh_home("truncated"), path = home / "x.dll";
-    setenv("PSPRECOMP_LSFG_DLL", path.c_str(), 1);
+    set_dll_override(&path);
     const Bytes whole = other_shaders();
     for (size_t n = 0; n < whole.size(); n += n < 1024 ? 1 : 7) {
         write(path, Bytes(whole.begin(), whole.begin() + n));
-        const Lossless l = psp_find_lossless();
+        const Lossless l = find();
         CHECK(!l.ok && !l.why.empty());
         if (g_failed) return;
     }
@@ -166,19 +202,33 @@ static void truncated_dll() {
             put32(b, at, k % 2 ? 0xffffffffu - (seed & 63) : seed);
         }
         write(path, b);
-        const Lossless l = psp_find_lossless();
+        const Lossless l = find();
         CHECK(!l.ok && !l.why.empty());
         if (g_failed) return;
     }
-    setenv("PSPRECOMP_LSFG_DLL", home.c_str(), 1);   // a folder
-    CHECK(!psp_find_lossless().ok);
-    setenv("PSPRECOMP_LSFG_DLL", "/dev/zero", 1);    // no end
-    CHECK(!psp_find_lossless().ok);
+    set_dll_override(&home);   // a folder
+    CHECK(!find().ok);
+#ifndef _WIN32
+    const fs::path zero = "/dev/zero";   // no end
+    set_dll_override(&zero);
+    CHECK(!find().ok);
+#endif
+}
+
+// A user, a library and an override with names outside ASCII (UTF-8 in the program, wide on Windows).
+static void non_ascii_names() {
+    const fs::path home = fresh_home("J\xc3\xbcrgen \xe3\x83\xa6\xe3\x83\xbc\xe3\x82\xb6\xe3\x83\xbc");
+    const fs::path dll = install(steam_root(home, ".local/share/Steam"), home / fs::u8path("Spiele \xc3\xa4\xc3\xb6"), other_shaders());
+    Lossless l = find();
+    CHECK(fs::u8path(l.dll) == dll);
+    CHECK(l.version == "3.3.1.2");
+    set_dll_override(&dll);
+    CHECK(fs::u8path(find().dll) == dll);
 }
 
 static void none() {
     fresh_home("none");
-    const Lossless l = psp_find_lossless();
+    const Lossless l = find();
     CHECK(!l.ok && l.dll.empty() && !l.why.empty());
 }
 
@@ -191,8 +241,11 @@ int main(int argc, char** argv) {
     g_tmp = fs::temp_directory_path() / ("psp_lossless_test_" + std::to_string(std::rand() ^ (unsigned)(uintptr_t)&g_failed));
     fs::remove_all(g_tmp);
     const struct { const char* name; void (*fn)(); } tests[] = {
-        {"finds_in_second_library", finds_in_second_library}, {"follows_steam_symlink", follows_steam_symlink},
-        {"too_old", too_old}, {"unknown_shaders", unknown_shaders}, {"truncated_dll", truncated_dll}, {"none", none},
+        {"finds_in_second_library", finds_in_second_library}, 
+#ifndef _WIN32
+        {"follows_steam_symlink", follows_steam_symlink},
+#endif
+        {"non_ascii_names", non_ascii_names}, {"too_old", too_old}, {"unknown_shaders", unknown_shaders}, {"truncated_dll", truncated_dll}, {"none", none},
     };
     for (auto& t : tests) {
         const int before = g_failed;

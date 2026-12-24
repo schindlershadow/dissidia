@@ -43,7 +43,7 @@ static FgManifest manifest(const std::string& route) {
 // A staging folder of ours beside (or, wrongly, inside) the target.
 static bool staging_left() {
     for (const fs::directory_entry& e : fs::recursive_directory_iterator(g_dir.parent_path()))
-        if (e.path().filename().string().find(".part") != std::string::npos) return true;
+        if (e.path().filename().u8string().find(".part") != std::string::npos) return true;
     return false;
 }
 
@@ -90,6 +90,23 @@ static void installs_all() {
 #endif
     CHECK(!staging_left());
     CHECK(psp_fg_installed(m));
+}
+
+// $PSPRECOMP_MAKO_FG_DIR outside ASCII: installed into, and found again.
+static void non_ascii_folder() {
+    const fs::path dir = g_dir.parent_path() / fs::u8path("\xc3\x9cml\xc3\xa4ut \xe3\x83\x95\xe3\x82\xa9\xe3\x83\xab\xe3\x83\x80") / "mako";
+#ifdef _WIN32
+    _wputenv_s(L"PSPRECOMP_MAKO_FG_DIR", dir.c_str());
+#else
+    setenv("PSPRECOMP_MAKO_FG_DIR", dir.c_str(), 1);
+#endif
+    const FgManifest m = manifest("/fg");
+    std::string err;
+    CHECK(psp_fg_dir() == dir.u8string());
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(psp_fg_installed(m));
+    for (const FgFile& f : m.files) CHECK(fs::exists(dir / f.path));
+    psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
 }
 
 // $PSPRECOMP_MAKO_FG_DIR is the user's folder: a file of theirs with one of our names is never deleted or replaced.
@@ -156,11 +173,15 @@ static void unchangeable_but_correct() {
 
 // The game's own folder is repaired, by moving a verified file over the wrong one.
 static void own_folder_is_repaired() {
-    const fs::path data = g_dir.parent_path() / "data";
+    const fs::path data = g_dir.parent_path() / fs::u8path("data J\xc3\xbcrgen \xe3\x83\xa6");   // a user name outside ASCII
     psp_plat::unsetenv_("PSPRECOMP_MAKO_FG_DIR");
-    psp_plat::setenv_("XDG_DATA_HOME", data.string().c_str());
-    const fs::path own = psp_fg_dir();
-    CHECK(own.string().find((data / "psprecomp" / "mako-fg").string()) == 0);
+#ifdef _WIN32
+    _wputenv_s(L"LOCALAPPDATA", data.c_str());
+#else
+    setenv("XDG_DATA_HOME", data.c_str(), 1);
+#endif
+    const fs::path own = fs::u8path(psp_fg_dir());
+    CHECK(own.u8string().find((data / "psprecomp" / "mako-fg").u8string()) == 0);
     FgManifest m = manifest("/fg");
     std::string err;
     CHECK(psp_fg_install(m, nullptr, &err));
@@ -188,6 +209,7 @@ int main() {
     users_folder_is_left_alone();
     odd_cases();
     unchangeable_but_correct();
+    non_ascii_folder();
     own_folder_is_repaired();
     if (!g_fail) std::printf("fg_install: all checks passed\n");
     return g_fail != 0;
