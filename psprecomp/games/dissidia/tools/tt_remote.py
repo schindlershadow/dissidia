@@ -115,11 +115,13 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
     def start(self, name, args, logfile):
         return subprocess.Popen(SSH + [self.host, self.command(name, args)], stdout=logfile, stderr=subprocess.STDOUT, start_new_session=True)
 
-    def fetch(self, out):
-        """Copy the run's check dirs (<name>, <name>_retry) into the local out dir, then remove them from the remote."""
+    def fetch(self, out, name):
+        """Copy one finished check's dirs (<name>, <name>_retry) into the local out dir (not the running checks': their files come and go under the copy)."""
         src = '%s:%s/out/%s/' % (self.host, BASE, self.run_id)
-        r = subprocess.run(['rsync', '-a', '-e', ' '.join(SSH), src, out + '/'], capture_output=True, text=True)
-        return r.returncode == 0
+        r = subprocess.run(['rsync', '-a', '-e', ' '.join(SSH), '--include', '/%s/***' % name, '--include', '/%s_retry/***' % name, '--exclude', '*', src, out + '/'], capture_output=True, text=True)
+        if r.returncode not in (0, 24):   # (24: a file vanished meanwhile)
+            self.log('remote %s: rsync of %s: rc %d %s' % (self.host, name, r.returncode, r.stderr.strip()[-200:]))
+        return r.returncode in (0, 24)
 
     def kill(self):
         """Stop everything of this run on the remote (games, python, relay): the run id is in every command line / log path."""
