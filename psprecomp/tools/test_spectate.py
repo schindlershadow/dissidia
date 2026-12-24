@@ -632,6 +632,28 @@ class T(unittest.TestCase):
             self.assertEqual(self._post(n, "/api/session", {"discord_token": "tok-ours-000001"})[0], 403)   # no app set: nobody, not everybody
         finally: s.stop(); n.stop(); dc.shutdown(); dc.server_close()
 
+    def test_z4_sign_in_is_remembered(self):
+        s = Srv()
+        try:
+            base = "http://127.0.0.1:%d" % s.http
+            def call(path, body=None, **h):
+                rq = urllib.request.Request(base + path, data=None if body is None else json.dumps(body).encode(), headers=dict({"Content-Type": "application/json", "Origin": base}, **h))
+                try:
+                    with urllib.request.urlopen(rq, timeout=10) as r: return r.status, json.loads(r.read()), r.headers.get("Set-Cookie", "")
+                except urllib.error.HTTPError as e: return e.code, {}, ""
+            reg = call("/api/register", {})[1]
+            ck = [call("/api/session", {"recovery_code": reg["recovery_code"]})[2] for _ in range(2)]
+            a, b = [c.split(";")[0] for c in ck]
+            self.assertIn("Max-Age=7776000", ck[0])
+            s.restart()
+            code, _, renewed = call("/api/me", Cookie=a)
+            self.assertEqual(code, 200); self.assertTrue(renewed.startswith(a) and "Max-Age=7776000" in renewed)      # a restart signs nobody out; a visit renews
+            self.assertNotIn(a.split("=", 1)[1].encode(), open(s.tmp + "/t.db", "rb").read() + open(s.tmp + "/t.db-wal", "rb").read())
+            self.assertEqual(call("/api/me/rotate", {}, Cookie=a)[0], 200)
+            self.assertEqual((call("/api/me", Cookie=a)[0], call("/api/me", Cookie=b)[0]), (200, 401))               # rotate: only this browser stays
+            self.assertEqual(call("/api/session/logout", {}, Cookie=a)[0], 200); self.assertEqual(call("/api/me", Cookie=a)[0], 401)
+        finally: s.stop()
+
     def test_z4_web_sessions(self):
         s = Srv(webcode_minutes=0.03, code_attempts_per_ip_hour=8, weblogin_per_pub_hour=100)
         try:

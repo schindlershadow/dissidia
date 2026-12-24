@@ -75,7 +75,7 @@ PY
   systemctl --user restart dissidia-spectate
   loginctl enable-linger "$USER" 2>/dev/null || echo "(could not enable linger; the service will stop when you log out)"
   say "health check"
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for i in $(seq 60); do                         # (a busy machine took 25 s)
     if curl -fsS "http://127.0.0.1:$PORT/healthz" && echo && curl -fsS -o /dev/null "http://127.0.0.1:$PORT/watch/"; then echo "OK: server up, /watch/ served"; return; fi
     sleep 1                                      # startup grace only
   done
