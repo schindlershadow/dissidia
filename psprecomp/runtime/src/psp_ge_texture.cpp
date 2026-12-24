@@ -667,7 +667,14 @@ static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {   // 
     glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
-unsigned ge_texture_bound_height() { if (relief_rules().empty()) return 0; const auto it = g_relief_tex.find(g_bound_pack_id); return it == g_relief_tex.end() ? 0 : it->second.tex; }
+unsigned ge_texture_bound_height() {
+    if (relief_rules().empty()) return 0;
+    const auto it = g_relief_tex.find(g_bound_pack_id);
+    if (it != g_relief_tex.end()) return it->second.tex;
+    static const bool log = ENV_HOT("PSPRECOMP_RELIEF_LOG") != nullptr;   // the stage textures that still need a rule
+    if (log && g_bound_pack_id) { static std::unordered_map<uint64_t, int> seen; if (++seen[g_bound_pack_id] == 300) std::fprintf(stderr, "[RELIEF] no rule: %016llx\n", (unsigned long long)g_bound_pack_id); }
+    return 0;
+}
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).

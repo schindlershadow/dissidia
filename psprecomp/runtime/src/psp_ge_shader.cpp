@@ -283,8 +283,8 @@ void ge_shader_set_alpha_double(bool enable) {
 
 void ge_shader_set_relief(bool stage_surface, float depth_range) {
     if (!g_program || !ge_shader_relief_on()) return;
-    static const bool flip = ENV_HOT("PSPRECOMP_RELIEF_FLIP") != nullptr;   // on in odd, off in even seconds of the clock: two pictures of one frozen scene
-    if (flip && !(std::time(nullptr) & 1)) stage_surface = false;
+    static const int flip = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_FLIP"); return e ? std::max(std::atoi(e), 1) : 0; }();   // <s>: off for s seconds of the clock, on for s: two pictures of one frozen scene
+    if (flip && !(std::time(nullptr) / flip & 1)) stage_surface = false;
     const GLuint height = stage_surface ? ge_texture_bound_height() : 0;
     if (!height) stage_surface = false;   // no rule for this texture
     else {
