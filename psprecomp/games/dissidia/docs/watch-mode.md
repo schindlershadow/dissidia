@@ -80,6 +80,8 @@ do not run in a watched match: they took the stream's Bravery for a hit.
     tests/run_watch_stream_test.sh [replay.bin]           # the decoders, with sanitizers and damaged data
     psprecomp/tools/test_spectate.py TResume.test_live_replay_bin
 
+The test's game opens no controller (`PSPRECOMP_NO_PADS=1`, as `replay_convert.py`'s): Watch obeys any pad, so a press on one that is plugged in would pause or leave the match.
+
 A recording with more than two fighters: `fast_start.py 2v2|3v3|ffa4 ... --env PSPRECOMP_SPECTATE_RECORD=<file>` (`PSPRECOMP_TAGTEAM_KOLIST` brings KOs and tag-ins). The test gives it the
 replay mark the server asks for, and an end if the game was stopped before the fight was over. With more than two fighters it also takes a window picture (`V`) of each one's view. Run at
 most two at a time: the hidden game draws in software.
