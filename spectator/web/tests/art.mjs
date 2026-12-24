@@ -64,7 +64,7 @@ try {
   p = await open('#/'); await p.waitForSelector('.mcard .stage-art'); ok(await p.evaluate(() => document.querySelector('.mcard').getBoundingClientRect().top < (document.querySelector('.fr-top').getBoundingClientRect().top)), 'live cards have the stage picture and come first'); await p.context().close();
   // the series logos, versus strips, match intro, name tags and result lettering
   p = await open('#/history'); await p.waitForSelector('.hrow .stage-art'); ok(!(await p.$('.hrow .series')), 'history: stage pictures, no series logos in the rows');
-  await p.goto('about:blank'); await p.goto(env.url + '#/players'); await p.click('.prow'); await p.waitForSelector('table.data .series img'); ok(true, 'player page: series logos next to the most played characters'); await p.context().close();
+  await p.goto('about:blank'); await p.goto(env.url + '#/players'); await p.click('.prow'); await p.waitForSelector('table.data td'); ok(!(await p.$('table.data .series')), 'player page: no series logos in the fighters table (they said nothing a viewer could use)'); await p.context().close();
   p = await open('#/'); await p.waitForSelector('.mcard .mc-vs .strip img'); ok(true, 'live cards: versus strips');
   const hrefs = await p.$$eval('.mcard', (els) => els.map((e) => e.getAttribute('href'))); await p.context().close();
   p = await open(hrefs[0], { w: 390, h: 800 }); await p.waitForSelector('.intro .intro-f');

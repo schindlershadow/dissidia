@@ -406,3 +406,22 @@ table.data td.num { white-space: nowrap; }
 .stat-bar i { display: block; width: 100%; background: var(--gold-2); border-radius: 4px 4px 0 0; opacity: .85; }
 .stat-bar:hover i, .stat-bar:focus i { opacity: 1; outline: 2px solid var(--gold-0); outline-offset: 1px; }
 .stat-bars-axis { display: flex; justify-content: space-between; font-size: 12px; color: var(--dim); margin-top: 4px; }
+
+/* ------------------------------------------------------------------ polish pass (critique 2026-12-24) */
+main:focus { outline: none; }   /* (the skip link moves the focus here: the whole page needs no ring) */
+.field input[type=password] { appearance: none; background: linear-gradient(160deg, #141d58, #0a1040); color: var(--white); border: 1px solid rgba(217,180,90,.5); padding: 9px 12px; font: 500 1rem var(--font-body); min-height: 40px; clip-path: polygon(6px 0, 100% 0, 100% calc(100% - 6px), calc(100% - 6px) 100%, 0 100%, 0 6px); }
+.after-empty { margin: 16px 0 0; text-align: center; } .empty p { margin: 14px 0 0; }
+.ph-acts { display: flex; flex-wrap: wrap; gap: 8px; } .ph-acts .btn svg { flex: none; }
+main > .rows { max-width: none; }   /* (Battles: its empty and error plates stand on the page's column, as the rows do) */
+.settings h3 { font-size: .8rem; margin-top: 6px; padding-top: 10px; border-top: 1px solid rgba(217,180,90,.3); } .settings h3:first-child, .gear-tools:empty + h3 { margin-top: 0; padding-top: 0; border-top: 0; }
+.settings.more::after { content: ''; position: absolute; inset: auto 1px 1px; height: 48px; background: linear-gradient(transparent, rgb(8,12,44)); clip-path: polygon(0 0, 100% 0, 100% calc(100% - var(--cut) + 1px), calc(100% - var(--cut) + 1px) 100%, 0 100%); pointer-events: none; }   /* (to the panel's own navy, inside its border and cut corner: a mask let the gold border through) */
+.tools.ban #iso-btn { display: none; }
+/* a player without a friend-card icon: a crystal with the initial keeps the place, so the names of a list line up */
+.pi-none { display: inline-grid; place-items: center; font: 900 .62em/1 var(--font-display); color: #fff; background: linear-gradient(145deg, #3c4a9c, #1c2664); clip-path: polygon(50% 0, 100% 30%, 85% 100%, 15% 100%, 0 30%); }
+#app:has(> .iso-save:not([hidden])) > footer.foot { padding-bottom: 76px; }   /* (the saving bar covers nothing) */
+footer.foot .foot-dbg { color: var(--mist); opacity: 1; }
+@media (max-width: 900px) { .nav a { font-size: .75rem; } }
+@media (max-width: 760px), (pointer: coarse) {
+  .ib-btn { min-height: 44px; font-size: .75rem; } footer.foot a { display: inline-block; padding: 13px 8px; }
+  .seek .mk::after { content: ''; position: absolute; inset: -10px 0; }   /* (a taller place to touch; no wider, the marks stand close) */
+}

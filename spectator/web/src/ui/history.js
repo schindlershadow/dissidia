@@ -1,6 +1,6 @@
 import { h } from './dom.js';
 import { listHistory, listPlayers, listFilters, CHARS, STAGES, MODES, charName } from '../protocol.js';
-import { matchRow, faceIcon, emptyState, spinner } from './common.js';
+import { matchRow, faceIcon, emptyState, spinner, openReplayBtn } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { backdrop } from '../art.js';
 
@@ -18,7 +18,7 @@ export function historyPage(root, params) {
   const player = h('input', { type: 'search', placeholder: 'Any player', 'aria-label': 'Player', value: state.player });
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
   const list = h('div', { class: 'rows' }, spinner('Loading the battles', 'rows', 12)), picks = h('nav', { class: 'picks', 'aria-label': 'Most picked fighters' }), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.')), h('a', { class: 'btn small', id: 'up-link', href: '#/me' }, h('span', null, 'Upload a replay'))), picks, filtBtn, filters, pill, list, pager);
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.')), h('div', { class: 'ph-acts' }, openReplayBtn(), h('a', { class: 'btn small', id: 'up-link', href: '#/me?upload=1' }, h('span', null, 'Upload a replay')))), picks, filtBtn, filters, pill, list, pager);
   // a menu only offers what some stored battle has (and what the address asks for); a menu without a choice is not shown
   const choice = {};
   const fillFilters = (f) => {
@@ -46,14 +46,17 @@ export function historyPage(root, params) {
   const markDays = () => { let prev = ''; for (const el of list.children) { const t = el.querySelector && el.querySelector('time'); if (!t) continue; const d = new Date(t.dateTime).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }); if (state.sort !== 'long' && d !== prev) el.dataset.day = d; else delete el.dataset.day; prev = d; } list.classList.toggle('by-day', state.sort !== 'long'); };
   let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list
   const q0 = () => { const q = {}; for (const [k, v] of Object.entries(state)) if (v && k !== 'offset') q[k] = v; return q; };
+  const clear = () => { for (const k of Object.keys(state)) state[k] = k === 'offset' ? 0 : ''; player.value = ''; filters.querySelectorAll('select').forEach((s) => { s.value = ''; }); load(true); };
   const drawPager = () => {
     const pages = Math.ceil(total / LIM), cur = Math.floor(state.offset / LIM);
+    if (pages <= 1) return pager.replaceChildren(total ? `${total} ${total === 1 ? 'battle' : 'battles'}` : '');   // (one page: nothing to turn)
     const go = (d) => { state.offset = Math.max(0, state.offset + d * LIM); load(true); };
     pager.replaceChildren(h('button', { class: 'btn small', disabled: cur === 0, onclick: () => go(-1) }, 'Prev'), `${total} battles, page ${cur + 1} of ${Math.max(1, pages)}`, h('button', { class: 'btn small', disabled: cur + 1 >= pages, onclick: () => go(1) }, 'Next'));
   };
   const rowFor = (m) => { let el = rowEls.get(m.id); if (!el) { el = matchRow(m); rowEls.set(m.id, el); } return el; };
   const drawRows = (matches, filtered) => {
-    if (!matches.length) { rowEls.clear(); list.replaceChildren(filtered ? emptyState('No battles match', 'Try removing a filter.') : h('div', { id: 'history-empty' }, emptyState('No finished battles yet', 'Matches show up here after they end.'))); return; }
+    if (!matches.length) { rowEls.clear(); const none = filtered ? emptyState('No battles match', 'No stored battle fits all of these filters.') : null; if (none) none.firstChild.append(h('p', null, h('button', { class: 'btn', type: 'button', id: 'clear-filters', onclick: clear }, 'Clear filters')));
+      list.replaceChildren(none || h('div', { id: 'history-empty' }, emptyState('No finished battles yet', 'Matches show up here after they end.'))); return; }
     if (list.firstChild && !list.firstChild.classList.contains('hrow')) list.replaceChildren();
     const keep = new Set(matches.map((m) => m.id));
     for (const [id, el] of rowEls) if (!keep.has(id)) { el.remove(); rowEls.delete(id); }

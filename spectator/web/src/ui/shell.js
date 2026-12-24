@@ -38,8 +38,10 @@ export function buildShell(root, { onReplayFile }) {
       h('p', null, `Your browser cannot remember a file by itself. You can keep a copy of the whole disc image (${(file.size / 1048576).toFixed(0)} MB) in this site's private browser storage, so you do not have to pick it again.`),
       h('ul', null, h('li', null, 'The copy stays in your browser. Nothing is uploaded.'), h('li', null, 'It uses that much storage on this device. Settings > Forget saved disc removes it.')),
       status, h('div', { class: 'modal-btns' }, yes, no))));
-    document.body.append(back); yes.focus();
+    trap(back); document.body.append(back); yes.focus();
   };
+  // a dialog keeps the Tab key inside itself
+  const trap = (back) => back.addEventListener('keydown', (e) => { if (e.key !== 'Tab') return; const f = [...back.querySelectorAll('button:not([disabled]):not([hidden])')]; if (!f.length) return; const i = f.indexOf(document.activeElement); e.preventDefault(); f[e.shiftKey ? (i <= 0 ? f.length - 1 : i - 1) : (i + 1) % f.length].focus(); });
   const HELP_KEY = 'dissidia-spectator-isohelp';
   const helpSeen = () => { try { return localStorage.getItem(HELP_KEY) === '1'; } catch (e) { return false; } };
   const isoHelp = () => {
@@ -60,7 +62,7 @@ export function buildShell(root, { onReplayFile }) {
           h('li', null, 'You can skip this: matches play fine with stand-ins.')),
         h('div', { class: 'modal-btns' }, go, no))));
     back.addEventListener('click', (e) => { if (e.target === back) close(); });
-    addEventListener('keydown', esc); document.body.append(back); go.focus();
+    trap(back); addEventListener('keydown', esc); document.body.append(back); go.focus();
   };
   isoBtn.addEventListener('click', () => {
     const touch = matchMedia('(pointer: coarse)').matches;
@@ -76,12 +78,15 @@ export function buildShell(root, { onReplayFile }) {
   const gearTools = h('div', { class: 'gear-tools' });   // narrow screens: the header's buttons, with their names
   const gear = h('div', { class: 'plate settings', hidden: true, role: 'dialog', 'aria-label': 'Settings' },
     h('div', { class: 'plate-in' }, gearTools,
+      h('h3', null, 'Picture'),
       h('label', { class: 'field' }, h('span', null, 'Viewer'), sel('renderer', [['auto', 'Automatic (3D if available)'], ['3d', '3D'], ['2d', '2D top-down']])),
       h('label', { class: 'field' }, h('span', null, 'Effects'), sel('fx', [['full', 'Full'], ['calm', 'Calm (no shake / slow-mo / particles)'], ['off', 'Off']])),
       h('label', { class: 'field', title: 'Full: the real stage from your own disc. Reduced: the same stage with fewer things (no added glow, fewer see-through parts, no moving surfaces, far scenery trimmed). Simple: the generated stage, nothing from the disc is drawn (fastest). Changes apply at once, in 3D and 2D.' }, h('span', null, 'Stage detail'), sel('stageDetail', [['full', 'Full (your disc)'], ['lite', 'Reduced (faster)'], ['simple', 'Simple (generated, fastest)']])),
       h('label', { class: 'field', title: 'Auto lowers the resolution and effects when the picture stutters and raises them again when it is smooth. High is the full look. Low is the lightest.' }, h('span', null, 'Performance'), sel('quality', [['auto', 'Auto'], ['high', 'High'], ['low', 'Low']])),
-      ...audioSettingsRows(),
       h('label', { class: 'field' }, h('span', null, 'Live delay'), sel('delay', [['0.25', '0.25 s (lowest)'], ['0.4', '0.4 s'], ['0.8', '0.8 s (smoothest)']])),
+      h('h3', null, 'Sound'),
+      ...audioSettingsRows(),
+      h('h3', null, 'Site'),
       notifyState() === 'default' ? h('button', { class: 'btn small', type: 'button', id: 'notify-me', onclick: async (e) => { await askNotify(); e.target.remove(); } }, 'Notify me when a match starts') : null,
       forget,
       h('label', { class: 'field', title: 'Anonymous counts of which pages are opened and how fast they load: no cookies, no names, no address stored. Off when your browser asks sites not to track you.' },
@@ -90,14 +95,16 @@ export function buildShell(root, { onReplayFile }) {
       isoSupported() ? null : h('small', { style: { color: 'var(--dim)' } }, 'Your browser reads the ISO through a file input.')));
   gear.querySelector('select[aria-label=delay]').addEventListener('change', (e) => set({ delay: +e.target.value }));
   const gearBtn = h('button', { class: 'btn small', type: 'button', 'aria-expanded': 'false', 'aria-label': 'Settings' }, h('span', { html: icon.gear }), h('span', { class: 'lbl' }, 'Settings'));
-  gearBtn.addEventListener('click', () => { gear.hidden = !gear.hidden; gearBtn.setAttribute('aria-expanded', String(!gear.hidden)); });
+  // more settings below the fold of the panel: its lower edge fades until the end is reached
+  const gearIn = gear.firstChild, more = () => gear.classList.toggle('more', gearIn.scrollTop + gearIn.clientHeight < gearIn.scrollHeight - 4);
+  gearIn.addEventListener('scroll', more, { passive: true }); addEventListener('resize', more);
+  gearBtn.addEventListener('click', () => { gear.hidden = !gear.hidden; gearBtn.setAttribute('aria-expanded', String(!gear.hidden)); more(); });
   addEventListener('keydown', (e) => { if (e.key === 'Escape') { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } });
   // a press anywhere outside the panel (and its button) closes it; so does leaving the page
   const closeGear = () => { if (!gear.hidden) { gear.hidden = true; gearBtn.setAttribute('aria-expanded', 'false'); } };
   document.addEventListener('pointerdown', (e) => { if (!gear.hidden && !gear.contains(e.target) && !gearBtn.contains(e.target)) closeGear(); }, true);
   addEventListener('hashchange', closeGear);
-  const toolBtns = [bellButton(), savedBtn, isoBtn,
-    h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.open }), h('span', { class: 'lbl' }, 'Open replay'))];
+  const toolBtns = [bellButton(), savedBtn, isoBtn];   // (a saved replay file is opened from the Battles page: common.js openReplayBtn)
   const tools = h('div', { class: 'tools' }, gearBtn);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
     h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home page' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
@@ -119,7 +126,7 @@ export function buildShell(root, { onReplayFile }) {
       h('p', null, h('b', null, 'Have the game? '), h('span', { class: 'ib-long' }, 'Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.'), h('span', { class: 'ib-short' }, 'Have the game? It is never uploaded.')),
       banLoad, banNo));
   // no disc known in this browser: nothing to wait for, the banner is there from the first paint. When it comes or goes later, the page slides instead of jumping.
-  const refreshBanner = () => { const hide = !((isoState.restored || !discKnown()) && !isoState.ready && !isoState.busy && !banHidden()); if (hide !== banner.hidden) flip([main, foot], () => { banner.hidden = hide; }); };
+  const refreshBanner = () => { const hide = !((isoState.restored || !discKnown()) && !isoState.ready && !isoState.busy && !banHidden()); if (hide !== banner.hidden) flip([main, foot], () => { banner.hidden = hide; }); tools.classList.toggle('ban', !hide); };   // (while the banner asks for the disc, the header's button does not ask too)
   banLoad.addEventListener('click', () => isoHelp());
   banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
   isoState.on(refreshBanner); refreshBanner();
@@ -142,7 +149,8 @@ export function buildShell(root, { onReplayFile }) {
   saveShut.addEventListener('click', () => { shut = saveText.textContent; refreshSave(); });
   addEventListener('beforeunload', (e) => { if (isoState.progress >= 0) { e.preventDefault(); e.returnValue = ''; } });
   isoState.on(refreshSave); refreshSave();
-  root.append(h('a', { class: 'skip', href: '#main' }, 'Skip to content'), header, banner, main, foot, saveBar);
+  // (the page's addresses are #/..., so the link must not change the address: it only moves the focus)
+  root.append(h('a', { class: 'skip', href: '#main', onclick: (e) => { e.preventDefault(); main.focus(); } }, 'Skip to content'), header, banner, main, foot, saveBar);
   const mark = () => { const hash = location.hash || '#/'; nav.querySelectorAll('a').forEach((a, i) => { if (links[i][2].test(hash)) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); }); };
   return { main, mark };
 }

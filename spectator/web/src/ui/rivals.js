@@ -1,6 +1,6 @@
 // Two players against each other: the big plate (front page, #/rivals/<id>/<id>), the run of their battles as a line, one row per pair, the who-beats-whom table and the rating chart.
 import { h, $, $$, fmtNum } from './dom.js';
-import { getRivalry, listRivals, charName, showRating } from '../protocol.js';
+import { getRivalry, listRivals, listPlayers, getPlayer, charName, showRating } from '../protocol.js';
 import { sidesOf, faceIcon, matchRow, emptyState, spinner } from './common.js';
 import { named } from './names.js';
 import { webglOK, reducedMotion } from '../settings.js';
@@ -23,7 +23,7 @@ export function runLine(r, { max = innerWidth < 760 ? 8 : 24, current } = {}) {
   const ys = [d, ...bs.map((b) => (d += step(b)))], lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), y = (v) => (hi === lo ? 50 : 88 - (v - lo) / (hi - lo) * 76), x = (i) => 2 + i / bs.length * 96;
   const svg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="rl-even" d="M0 ${y(0)}H100"/><path class="rl-path" pathLength="1" d="M${ys.map((v, i) => `${x(i)} ${y(v)}`).join('L')}"/></svg>`;
   const el = h('div', { class: 'runline' }, h('span', { html: svg }), h('ol', { 'aria-label': 'Their battles, oldest first' }, bs.map((b, i) => {
-    const text = `${b.winner < 0 ? 'Draw' : `${r.players[b.winner].name} won`}, ${date(b.t)}`, at = { style: { left: x(i + 1) + '%', top: y(ys[i + 1]) + '%' }, class: 'rl-b w' + b.winner, title: text };
+    const text = `${b.winner < 0 ? 'Draw' : `${r.players[b.winner].name} won`}, ${date(b.t)}`, at = { style: { left: x(i + 1) + '%', top: y(ys[i + 1]) + '%' }, class: 'rl-b w' + b.winner + (x(i + 1) < 25 ? ' tl' : x(i + 1) > 75 ? ' tr' : ''), 'data-tip': text };   // (the tip of a battle near an end of the line opens inwards)
     return h('li', at, b.id == null ? h('span', { class: 'sr-only' }, text) : h('a', { href: `#/match/${encodeURIComponent(b.id)}`, 'aria-current': String(b.id) === String(current) ? 'page' : null, 'aria-label': `${text}. Watch the replay` }));
   })));
   el.marks = bs.map((b, i) => [x(i + 1) / 100, b.winner]);   // for playRun: how far along the line each battle sits, and who won it
@@ -49,9 +49,9 @@ function playRun(el, wins, fresh, key) {
 }
 
 const facts = (p) => [p.rank ? `Rank ${p.rank}, rating ${showRating(p.rating.score)}` : 'No rank yet', p.top_costume ? `Plays ${charName(p.top_costume.char)}` : ''].filter(Boolean);
-const corner = (p, side) => h('div', { class: 'dl-side ' + side },
+const corner = (p, side, both) => h('div', { class: 'dl-side ' + side },
   h('span', { class: 'dl-face', 'aria-hidden': 'true' }, p.top_costume ? faceIcon(p.top_costume.char, p.top_costume.costume, true) : null),
-  h('a', { class: 'dl-name', href: playerHref(p) }, ...named(p)), ...facts(p).map((t) => h('span', { class: 'dl-fact' }, t)));
+  h('a', { class: 'dl-name', href: playerHref(p) }, ...named(p, both)), ...facts(p).map((t) => h('span', { class: 'dl-fact' }, t)));
 
 // a disc that is known but still being read: the figures wait for it (at most 4 s), or the stand-ins would show and at once give way to the disc's figures
 const discRead = () => new Promise((res) => { const ok = () => !discKnown() || isoState.ready || (isoState.restored && !isoState.busy); if (ok()) return res();
@@ -62,12 +62,12 @@ export function duelPlate(r, { own = false, fresh } = {}) {
   const [a, b] = r.players, last = [...r.battles].reverse().find((x) => x.id != null);
   const title = a.rank && b.rank ? `Rank ${a.rank} against rank ${b.rank}` : 'Rivals';
   const stage = h('div', { class: 'dl-stage', 'aria-hidden': 'true' });
-  const el = h('section', { class: 'duel', 'aria-label': `${a.name} against ${b.name}` }, stage, corner(a, 'a'), h('div', { class: 'dl-mid' },
+  const el = h('section', { class: 'duel', 'aria-label': `${a.name} against ${b.name}` }, stage, corner(a, 'a', r.players), h('div', { class: 'dl-mid' },
     h('h1', null, title),
     h('p', { class: 'dl-score', role: 'img', 'aria-label': `${a.name} ${r.wins[0]}, ${b.name} ${r.wins[1]}` }, h('b', null, r.wins[0]), h('span', null, '\u2013'), h('b', null, r.wins[1])),
-    runLine(r),
     h('div', { class: 'dl-do' }, last ? h('a', { class: 'btn primary', href: `#/match/${encodeURIComponent(last.id)}` }, 'Watch the latest') : null,
-      own ? null : h('a', { class: 'btn', href: rivalHref(r) }, r.total === 1 ? 'Their battle' : `All ${fmtNum(r.total)} battles`))), corner(b, 'b'));
+      own ? null : h('a', { class: 'btn', href: rivalHref(r) }, r.total === 1 ? 'Their battle' : `All ${fmtNum(r.total)} battles`)),
+    runLine(r)), corner(b, 'b', r.players));   // (the buttons come before the diamonds for the Tab key; CSS order puts them under the line)
   // the initials or portraits stay until both figures have really been drawn, then the two cross-fade (CSS data-mode); a figure that fails, or no WebGL, leaves them
   let pod = null, dead = false, disc = isoState.ready; const drawn = new Set(), swap = () => { if (drawn.size === 2) el.dataset.mode = '3d'; else delete el.dataset.mode; };
   const better = () => $$('.dl-face .ci', el).forEach(releaseIcon);   // no figure will come for this plate: its badges may take the better picture
@@ -84,24 +84,44 @@ export function duelPlate(r, { own = false, fresh } = {}) {
 
 const turned = (r) => ({ ...r, players: [...r.players].reverse(), wins: [...r.wins].reverse(), battles: r.battles.map((b) => ({ ...b, winner: b.winner < 0 ? b.winner : 1 - b.winner })) });
 /** beside a replay: how the two stand against each other, and the way to their battle before and after this one */
+/** What the site knows about a stored battle beyond its replay, asked once per match. -> Promise of
+ *  { pair: null | { r (the pair, the battle's first side first), have (their battles that still have a replay), i (this one among them), latest (it is their last battle), wins (their score after it) },
+ *    rating: [{ f (fighter), p (player), d (change of the rating)}] }.
+ *  Only a battle of two sides has a pair; a rating change is given only for a ranked player whose own list holds this battle in this seat. What the data does not say is left out. */
+export function battleContext(match) {
+  if (match._ctx) return match._ctx;
+  const id = String(match.id), sides = sidesOf(match), two = sides.length === 2;
+  const pair = !two ? Promise.resolve(null) : listRivals({ limit: 100 }).then(({ rivals }) => {
+    let r = rivals.find((x) => x.battles.some((b) => String(b.id) === id)); if (!r) return null;
+    // the same side and colour as in the battle: its first side is gold
+    const won = sides.findIndex((s) => s.win), b0 = r.battles.find((b) => String(b.id) === id);
+    if (won >= 0 ? b0.winner !== won : sides[0].fs[0].player === r.players[1].name) r = turned(r);
+    const at = r.battles.findIndex((b) => String(b.id) === id), have = r.battles.filter((b) => b.id != null);
+    return { r, have, i: have.findIndex((b) => String(b.id) === id), latest: at === r.battles.length - 1, wins: scoreAt(r.wins, r.battles.map((b) => [0, b.winner]), at + 1) };
+  }).catch(() => null);
+  const humans = two ? match.fighters.filter((f, i, all) => f.human && f.player && f.pid >= 0 && all.findIndex((g) => g.pid === f.pid) === i) : [];
+  const rating = !humans.length ? Promise.resolve([]) : Promise.all([pair, listPlayers({ sort: 'rank', limit: 500 })]).then(([pr, { players }]) => Promise.all(humans.map(async (f) => {
+    // players can share a name, and can have changed it: of those who carry the name (or are in the pair), the one whose own list has this battle in this seat is the one
+    const cand = players.filter((p) => p.rank && (p.name === f.player || (pr && pr.r.players.some((q) => q.id === p.id))));
+    for (const p of cand) { const m = (await getPlayer(p.id, 500)).recent.find((x) => String(x.id) === id); if (m && m.mySlot === f.pid) return m.ratingDelta != null ? { f, p, d: m.ratingDelta } : null; }
+    return null;
+  }))).then((l) => l.filter(Boolean)).catch(() => []);
+  return (match._ctx = Promise.all([pair, rating]).then(([p, l]) => ({ pair: p, rating: l })));
+}
 export function rivalStrip(match) {
   const id = match.id;
   const el = h('section', { class: 'strip-vs', 'aria-label': 'Their battles', hidden: true });
-  listRivals({ limit: 100 }).then(({ rivals }) => {
-    let r = rivals.find((x) => x.battles.some((b) => String(b.id) === String(id))); if (!r) return;
-    // the same side and colour as in the battle: its first side is gold
-    const sides = sidesOf(match), won = sides.findIndex((s) => s.win), b0 = r.battles.find((b) => String(b.id) === String(id));
-    if (won >= 0 ? b0.winner !== won : sides[0].fs[0].player === r.players[1].name) r = turned(r);
-    const have = r.battles.filter((b) => b.id != null), i = have.findIndex((b) => String(b.id) === String(id));
+  battleContext(match).then(({ pair }) => {
+    if (!pair) return; const { r, have, i } = pair;
     const to = (b, text) => (b ? h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(b.id)}` }, text) : h('span', { class: 'btn small', 'aria-disabled': 'true' }, text));
     el.append(h('a', { class: 'sv-head', href: rivalHref(r) }, h('span', { class: 'a' }, r.players[0].name), h('b', null, score(r)), h('span', { class: 'b' }, r.players[1].name)),
       ...(r.total > 1 ? [runLine(r, { max: 10, current: id }), h('div', { class: 'sv-do' }, to(have[i - 1], 'Earlier battle'), to(have[i + 1], 'Later battle'))] : [])); el.hidden = false;
-  }).catch(() => {});   // an extra: the replay plays without it
+  });   // an extra: the replay plays without it
   return el;
 }
 
 /** one pair in a list */
-export const rivalRow = (r) => h('a', { class: 'rv-row', href: rivalHref(r) }, h('span', { class: 'a' + (r.wins[0] > r.wins[1] ? ' lead' : '') }, ...named(r.players[0])), h('b', null, score(r)), h('span', { class: 'b' + (r.wins[1] > r.wins[0] ? ' lead' : '') }, ...named(r.players[1])));
+export const rivalRow = (r, among) => h('a', { class: 'rv-row', href: rivalHref(r) }, h('span', { class: 'a' + (r.wins[0] > r.wins[1] ? ' lead' : '') }, ...named(r.players[0], among)), h('b', null, score(r)), h('span', { class: 'b' + (r.wins[1] > r.wins[0] ? ' lead' : '') }, ...named(r.players[1], among)));
 
 /** who beats whom: rows and columns are the same players; a cell is the row player's wins and losses against the column player */
 export function beatTable(rivals) {
@@ -110,8 +130,8 @@ export function beatTable(rivals) {
   const ps = []; for (const r of rivals) { const add = r.players.filter((p) => !ps.includes(by.get(p.id))); if (ps.length + add.length <= 8) ps.push(...add.map((p) => by.get(p.id))); }   // whole pairs only: nobody stands here without a score
   ps.sort((a, b) => a.order - b.order);
   return h('div', { class: 'beat-wrap', tabindex: '0', role: 'region', 'aria-label': 'Who beats whom' }, h('table', { class: 'beat' },
-    h('thead', null, h('tr', null, h('td', null), ps.map((p) => h('th', { scope: 'col' }, h('span', null, ...named(p)))))),
-    h('tbody', null, ps.map((p) => h('tr', null, h('th', { scope: 'row' }, h('a', { href: playerHref(p) }, ...named(p))), ps.map((q) => {
+    h('thead', null, h('tr', null, h('td', null), ps.map((p) => h('th', { scope: 'col' }, h('span', null, ...named(p, ps)))))),
+    h('tbody', null, ps.map((p) => h('tr', null, h('th', { scope: 'row' }, h('a', { href: playerHref(p) }, ...named(p, ps))), ps.map((q) => {
       if (p === q) return h('td', { class: 'self' }); const c = cell.get(p.id + '|' + q.id); if (!c) return h('td', { class: 'none' }, h('span', { class: 'sr-only' }, 'never met'));
       const [r, w, l] = c; return h('td', { class: w > l ? 'up' : w < l ? 'down' : 'even' }, h('a', { href: rivalHref(r), title: `${p.name} against ${q.name}: ${w} won, ${l} lost` }, `${w}\u2013${l}`));
     }))))));
@@ -133,7 +153,7 @@ export function ratingChart(players, { label = true } = {}) {
   // the names at the line ends, pushed apart so that they never lie on each other
   const names = h('div', { class: 'rc-names' }), ends = ps.map((p, i) => ({ p, i, y: Y(p.history[p.history.length - 1][1]) })).sort((a, b) => a.y - b.y);
   const GAP = 11; ends.forEach((e, k) => { if (k) e.y = Math.max(e.y, ends[k - 1].y + GAP); }); for (let k = ends.length - 1, max = 100; k >= 0; k--, max -= GAP) ends[k].y = Math.min(ends[k].y, max);
-  if (label) for (const e of ends) names.append(h('a', { class: cls(e.i), href: playerHref(e.p), style: { top: e.y + '%' } }, ...named(e.p)));
+  if (label) for (const e of ends) names.append(h('a', { class: cls(e.i), href: playerHref(e.p), style: { top: e.y + '%' } }, ...named(e.p, ps)));
   let cur = times.length - 1;
   const show = (i) => {
     cur = Math.max(0, Math.min(times.length - 1, i)); const t = times[cur], x = X(t);
@@ -144,7 +164,7 @@ export function ratingChart(players, { label = true } = {}) {
   plot.addEventListener('pointermove', (e) => { const b = plot.getBoundingClientRect(); show(Math.round((e.clientX - b.left) / b.width * (times.length - 1))); });
   plot.addEventListener('pointerleave', hide); plot.addEventListener('blur', hide); plot.addEventListener('focus', () => { if (plot.matches(':focus-visible')) show(cur); });
   plot.addEventListener('keydown', (e) => { const d = { ArrowLeft: -1, ArrowRight: 1 }[e.key]; if (d) { e.preventDefault(); show(cur + d); } });
-  return h('div', { class: 'ratechart' + (label ? '' : ' solo') }, plot, label ? names : null, h('div', { class: 'rc-x' }, h('span', null, date(times[0])), h('span', null, date(times[times.length - 1]))));
+  return h('div', { class: 'ratechart' + (label ? '' : ' solo') }, plot, label ? names : null, h('div', { class: 'rc-x' }, h('span', null, date(times[0])), times.length > 4 && date(times[times.length >> 1]) !== date(times[0]) && date(times[times.length >> 1]) !== date(times[times.length - 1]) ? h('span', { class: 'rc-mid', style: { left: X(times[times.length >> 1]) + '%' } }, date(times[times.length >> 1])) : null, h('span', null, date(times[times.length - 1]))));
 }
 
 /** #/rivals/<id>/<id>: the pair's plate and all their battles */

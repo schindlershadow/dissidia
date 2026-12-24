@@ -4,7 +4,6 @@
 import { h, fmtNum } from './dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { playerLabel, faceIcon } from './common.js';
-import { playerBits } from '../art.js';
 import { charAt } from '../chartrack.js';
 import { SUMMONS } from '../fx/engine.js';
 
@@ -129,16 +128,17 @@ export class EventLog {
   matches(en) { return this.filter === 'all' || en.cat === this.filter; }
   name(i, t, ch) {   // the character that stood in slot i AT THE ENTRY'S TIME (a tag-in changes it later)
     const f = this.match.fighters[i]; if (!f) return h('span', { class: 'lg-n' }, '?'); const cid = ch || (t != null ? charAt(this.match, i, t).ch : f.charId) || f.charId;
-    const who = f.human && f.player ? [' (', ...playerBits(f), ')'] : null;
+    const who = f.human && f.player ? [' (' + f.player + ')'] : null;
     return h('span', { class: 'lg-who' }, faceIcon(cid, f.costume), h('b', { class: 'lg-n', style: { color: fighterColor(this.match, f) } }, charName(cid)), who ? h('small', null, ...who) : null);
   }
   teamName(team) { return this.match.fighters.filter((f) => f.team === team).map((f) => charName(f.charId)).join(' / '); }   // (the end: whoever stands there at the end)
   /** the sentence of an entry as DOM nodes */
   words(en, t) {
+    const L = (...k) => h('span', { class: 'lg-l' }, k.flat(3));   // a part of the sentence that wraps as one piece: who did what, then to whom
     const N = (i, tt) => this.name(i, tt != null ? tt : en.t), s = en.src, d = en.dst, { amount, n } = en.parts ? entryAmount(en, t) : { amount: en.amount, n: 1 };
     switch (en.kind) {
-      case 'hp': return [s >= 0 ? N(s) : h('span', null, 'Something'), ' ', h('em', { class: 'lg-mv' }, en.move ? en.move : 'HP attack'), ' hits ', N(d), ' ', h('b', { class: 'lg-amt hp' }, '-' + fmtNum(amount) + ' HP'), n > 1 ? h('small', { class: 'lg-x' }, ` (${n} hits)`) : null];
-      case 'brv': return [s >= 0 ? N(s) : h('span', null, 'Something'), en.move ? [' ', h('em', { class: 'lg-mv' }, en.move)] : null, ' hits ', N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null];
+      case 'hp': return [L(s >= 0 ? N(s) : h('span', null, 'Something'), ' ', h('em', { class: 'lg-mv' }, en.move ? en.move : 'HP attack'), ' hits '), L(N(d), ' ', h('b', { class: 'lg-amt hp' }, '-' + fmtNum(amount) + ' HP'), n > 1 ? h('small', { class: 'lg-x' }, ` (${n} hits)`) : null)];
+      case 'brv': return [L(s >= 0 ? N(s) : h('span', null, 'Something'), en.move ? [' ', h('em', { class: 'lg-mv' }, en.move)] : null, ' hits '), L(N(d), ' ', h('b', { class: 'lg-amt brv' }, '-' + fmtNum(amount) + ' BRV'), n > 1 ? h('small', { class: 'lg-x' }, ` x${n}`) : null)];
       case 'break': return [h('b', { class: 'lg-tag brk' }, 'BREAK'), ' ', s >= 0 ? [N(s), ' breaks '] : [], N(d), en.amount ? h('small', { class: 'lg-x' }, ` +${fmtNum(en.amount)} BRV`) : null];
       case 'ko': return [h('b', { class: 'lg-tag ko' }, 'K.O.'), ' ', N(d), s >= 0 ? [' falls to ', N(s)] : ' falls'];
       case 'multiko': return [N(s), ' — ', h('b', { class: 'lg-tag mk t' + en.tier }, en.title), h('small', { class: 'lg-x' }, ' ' + en.victims.map((v) => { const f = this.match.fighters[v]; return f ? charName(charAt(this.match, v, en.t).ch || f.charId) : '?'; }).join(' + '))];

@@ -165,3 +165,28 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
   .beat tbody th { max-width: 84px; padding: 6px 4px 6px 0; font-size: .88rem; } .beat tbody .pr-tag { display: none; } .beat td { min-width: 0; } .beat td a { font-size: .86rem; }
   table.data .series { display: none; } table.data td:first-child { white-space: nowrap; } table.data td, table.data th { padding-inline: 6px; }
 }
+
+/* ------------------------------------------------------------------ polish pass (critique 2026-12-24) */
+/* lists of mixed pairs: gold marks who leads, whichever side they stand on (crystal stays with the right rival of the plate) */
+.rv-row .b.lead { color: var(--gold-1); }
+/* one ranking row: Players reads like the front page's ranking (name in the body face, the rating as an italic figure) */
+.prow .pr-rank { font: 700 1.35rem var(--font-display); color: var(--gold-1); } .prow .pr-name { font: 400 1.05rem/1.2 var(--font-body); letter-spacing: 0; color: var(--white); }
+.prow:not(.unranked) .pr-rate { font: italic 700 1.2rem var(--font-display); letter-spacing: 0; color: var(--white); }
+.id-note { margin: 12px 0 0; }
+/* the three best stand under the scene as captions, not as three more framed plates */
+.pod-plate, .pod-plate.gold, .pod-plate.silver, .pod-plate.bronze { background: none; border: 0; clip-path: none; padding-top: 4px; } .pod-name { white-space: normal; overflow-wrap: anywhere; }
+/* the run line: who won and when, on hover and on focus */
+.rl-b::after { content: attr(data-tip); position: absolute; left: 50%; bottom: calc(100% + 4px); translate: -50% 0; z-index: 4; white-space: nowrap; padding: 3px 9px; background: #0b1248; border: 1px solid var(--gold-3); color: var(--white); font: 400 .88rem/1.3 var(--font-body); opacity: 0; pointer-events: none; transition: opacity .12s; }
+.rl-b.tl::after { left: 0; translate: none; } .rl-b.tr::after { left: auto; right: 0; translate: none; }
+.rl-b:hover::after, .rl-b:has(a:focus-visible)::after { opacity: 1; } .enter .rl-b:not(.on)::after { opacity: 0; }
+/* the buttons come first for the Tab key (rivals.js), the picture keeps them under the line */
+.dl-mid .runline { order: 1; } .dl-mid .dl-do { order: 2; }
+.rc-x { position: relative; } .rc-mid { position: absolute; translate: -50% 0; }
+@media (max-width: 760px) { .beat tbody .pr-tag { display: block; } .beat tbody th { white-space: normal; } }
+
+/* the podium caption on a phone: the character alone (the costume number wrapped onto a line of its own) */
+@media (max-width: 600px) { .pod-plays .cos { display: none; } }
+/* the status line reads as the label of the live section, not as a loose sentence */
+.fr-live { text-align: left; font: 700 .8rem var(--font-display); letter-spacing: .1em; text-transform: uppercase; } .has-live .fr-live { letter-spacing: 0; text-transform: none; }
+/* a little more air between the run line and the figures (a long weapon reached the last diamond) */
+.duel .runline { width: min(100%, 700px); }

@@ -15,7 +15,7 @@ export function detailPage(root, id) {
     if (dead) return;
     const holder = root.querySelector('#det'); holder.replaceChildren();
     const session = new Session(match); session.load(frames);
-    view = new MatchView(holder, { match, session, mode: 'replay' });
+    view = new MatchView(holder, { match, session, mode: 'replay', stored: true });
     view.title.prepend(back);   // one line: the way back, the battle, who fought
     document.title = `${match.fighters.slice(0, 2).map((f) => charName(f.charId)).join(' vs ')} - Replay - Dissidia 012 Spectator`;
     session.paused = false;

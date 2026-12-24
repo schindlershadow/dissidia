@@ -19,6 +19,8 @@ import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, menuArtCur
 import { isoGet } from './iso/isofs.js';
 import { pageView, timing } from './analytics.js';
 import { reducedMotion } from './settings.js';
+import { emptyState } from './ui/common.js';
+import { h } from './ui/dom.js';
 
 // back from Discord's sign-in (#token_type=Bearer&access_token=..., in any order): link the account, then show My matches
 if (/^#(?!\/)(.*&)?(access_token|error)=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
@@ -84,7 +86,8 @@ async function route() {
     (window.requestIdleCallback || setTimeout)(restoreLater);
     return;
   }
-  main.append('Not found.');
+  document.title = 'Page not found - Dissidia 012 Spectator';
+  main.append(emptyState('Page not found', 'This address leads nowhere on this site.'), h('p', { class: 'after-empty' }, h('a', { class: 'btn', href: '#/' }, 'Front page'), ' ', h('a', { class: 'btn', href: '#/history' }, 'All battles')));
 }
 addEventListener('hashchange', route);
 // a disc loaded or forgotten switches the game's pictures on or off (src/art.js): rebuild the page, except a match being watched (its viewer follows the disc itself)

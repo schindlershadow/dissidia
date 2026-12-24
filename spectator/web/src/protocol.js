@@ -313,7 +313,7 @@ export const listRivals = async (q = {}) => getJSON(API.rivals(q));            /
 export const getRivalry = async (a, b) => { const r = await getJSON(API.rivalry(a, b)); return { ...r, matches: r.matches.map(fromWireMatch) }; };
 /** the rating as shown: the server's score starts at 0 and can fall below it, so it is shown from 25 up (same order, never negative) */
 export const showRating = (score) => Math.max(0, score + 25).toFixed(1);
-export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Style ' + c);
+export const costumeLabel = (c) => (c === 0 ? 'Manikin' : 'Costume ' + c);
 export async function getReplay(id) { return parseReplay(await getJSON(API.replay(id))); }
 
 /* A replay is {format, version, match: header JSON, frames: [tick message]} (what "Save" writes, what a local file loads, and what

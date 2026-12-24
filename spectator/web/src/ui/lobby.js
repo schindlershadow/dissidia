@@ -69,10 +69,10 @@ export function lobbyPage(root) {
     part(ranks, 'the ranking', () => listPlayers({ sort: 'rank', limit: 100 }), (pl) => {
       const best = pl.players.filter((p) => p.ranked).slice(0, 5);
       return [column('Ranking', ['#/players', `All ${fmtNum(pl.total)} players`], best.length ? h('div', { class: 'rk-list' }, best.map((p) => h('a', { class: 'idle-player rk-row', href: playerHref(p) },
-        h('b', { class: 'rk-n' }, String(p.rank)), h('span', { class: 'rk-who' }, h('span', { class: 'idle-name' }, ...named(p)), h('small', null, p.top_costume ? [faceIcon(p.top_costume.char, p.top_costume.costume), charName(p.top_costume.char), ', '] : null, `${p.wins} won, ${p.losses} lost`)),
+        h('b', { class: 'rk-n' }, String(p.rank)), h('span', { class: 'rk-who' }, h('span', { class: 'idle-name' }, ...named(p, best)), h('small', null, p.top_costume ? [faceIcon(p.top_costume.char, p.top_costume.costume), charName(p.top_costume.char), ', '] : null, `${p.wins} won, ${p.losses} lost`)),
         h('strong', { title: 'Rating' }, showRating(p.rating.score))))) : h('p', { class: 'fr-none' }, `Nobody has a rank yet. It takes ${pl.min_rated} battles against other players.`))];
     }, (s) => column('Ranking', null, s)),
-    part(others, 'the rivalries', rivals, ({ rivals: rs }) => { const rest = rs.slice(1); return [column('Other rivalries', ['#/players', 'Who beats whom'], rest.length ? h('div', { class: 'rv-list' }, rest.map(rivalRow)) : h('p', { class: 'fr-none' }, 'No other pair has met yet.'))]; }, (s) => column('Other rivalries', null, s)),
+    part(others, 'the rivalries', rivals, ({ rivals: rs }) => { const rest = rs.slice(1), among = rest.flatMap((r) => r.players); return [column('Other rivalries', ['#/players', 'Who beats whom'], rest.length ? h('div', { class: 'rv-list' }, rest.map((r) => rivalRow(r, among))) : h('p', { class: 'fr-none' }, 'No other pair has met yet.'))]; }, (s) => column('Other rivalries', null, s)),
     part(latest, 'recent battles', () => listHistory({ limit: 5 }), (hist) => [column('Latest battles', ['#/history', `All ${fmtNum(hist.total)} battles`], hist.matches.length ? h('div', { class: 'rows slim' }, hist.matches.map((m) => matchRow(m))) : h('p', { class: 'fr-none' }, 'No finished battles yet.'))], (s) => column('Latest battles', null, s))];
   let t = 0; const refresh = () => parts.forEach((p) => p.load()); refresh();
   const stop = lobbyEvents.on((ev) => { if (ev.type === 'history' || ev.type === 'players' || ev.type === 'reconnected') { clearTimeout(t); t = setTimeout(refresh, 500); } });

@@ -38,7 +38,8 @@ h1 span{display:block;font-size:.5em;letter-spacing:.06em;color:var(--white);mar
 /* the site's top pair, from the spectator server: the two fighters beside the title are theirs */
 .duel{margin-top:clamp(30px,6vh,64px);display:grid;grid-template-columns:1fr auto 1fr;align-items:center;gap:6px 28px;width:min(100%,680px);padding:16px 0 18px;border-block:1px solid rgba(217,180,90,.45);color:var(--mist)}
 .duel{min-height:128px}.duel span{min-width:0;overflow-wrap:anywhere;unicode-bidi:isolate;font:700 1.25rem/1.2 var(--disp);color:var(--gold-1);text-align:right}.duel span:last-of-type{color:var(--crystal);text-align:left}
-.duel b{font:400 3.2rem/1 var(--body);color:var(--white)}.duel p{grid-column:1/-1;margin:0}.duel:hover p{color:var(--white)}
+.duel b{font:400 3.2rem/1 var(--body);color:#8a93c8}.duel b i{font-style:normal;color:var(--gold-1)}.duel b i:last-child{color:var(--crystal)}.duel p{grid-column:1/-1;margin:0}.duel:hover p{color:var(--white)}
+.duel u{color:var(--gold-1);text-decoration-color:rgba(217,180,90,.5);text-underline-offset:4px}.duel:hover u{color:var(--gold-0)}
 .about{position:relative;z-index:1;border-top:1px solid rgba(217,180,90,.35);background:#070b2e}
 .about>div{max-width:1120px;margin:0 auto;padding:44px 20px 50px;display:grid;grid-template-columns:1.25fr 1fr 1fr;gap:30px 52px}
 h2{margin:0 0 8px;font:700 1.15rem/1.3 var(--disp);letter-spacing:.03em;color:var(--gold-1)}
@@ -79,12 +80,12 @@ border-bottom:1px solid rgba(217,180,90,.35);background:linear-gradient(90deg,rg
 .disc button.no{color:var(--gold-0);background:rgba(13,20,64,.9);box-shadow:inset 0 0 0 1px rgba(217,180,90,.55)}
 .disc .err{color:#ff9b9b}.disc .short{display:none}
 footer button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
-@media (max-width:760px){.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
-@media (max-width:1000px){.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
+@media (max-width:760px){.disc button{min-height:44px;font-size:.75rem}.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
+@media (max-width:1000px){.bg{-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}.shade{background:radial-gradient(46% 75% at 50% 45%,rgba(5,7,34,.9),rgba(5,7,34,.3) 80%,transparent)}.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
 @media (max-width:560px){.go .btn{flex:1 1 100%}.duel{gap:6px 14px;min-height:116px}.duel span{font-size:1rem}.duel b{font-size:2.5rem}}
 </style></head>
 <body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
-<div class="disc" id="disc" hidden role="region" aria-label="Game disc"><span><b>Have the game?</b> <span class="long" id="disctxt">Load your Dissidia 012 ISO to see the real character art. It is read in this browser only, never uploaded.</span><span class="short">Have the game? It is never uploaded.</span></span>
+<div class="disc" id="disc" hidden role="region" aria-label="Game disc"><span><b>Have the game?</b> <span class="long" id="disctxt">Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.</span><span class="short">Have the game? It is never uploaded.</span></span>
 <button type="button" id="discload">Load your disc</button><button type="button" class="no" id="discno">Not now</button><input type="file" id="discfile" accept=".iso,application/x-iso9660-image" hidden></div>
 <main>
 <section class="first">
@@ -148,9 +149,10 @@ var f=(disc?ports:stand).slice();
 look();addEventListener('resize',fill);
 // the two best known rivals (the same pair as the first page of /watch); without an answer the fighters stay random
 fetch('/watch/api/rivals?limit=1').then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){var r=j.rivals[0];if(!r)return;
-var el=document.getElementById('duel'),t=function(tag,x){var e=document.createElement(tag);e.textContent=x;el.appendChild(e)},p=r.players;
+var el=document.getElementById('duel'),t=function(tag,x){var e=document.createElement(tag);e.textContent=x;el.appendChild(e);return e},p=r.players;
 el.href='/watch/#/rivals/'+encodeURIComponent(p[0].id)+'/'+encodeURIComponent(p[1].id);
-t('span',p[0].name);t('b',r.wins[0]+'\u2013'+r.wins[1]);t('span',p[1].name);t('p',(p[0].rank&&p[1].rank?'Rank '+p[0].rank+' against rank '+p[1].rank+'. ':'')+(r.total===1?'See their battle':'See their '+r.total+' battles'));
+t('span',p[0].name);var sc=t('b',''),w=function(n){var i=document.createElement('i');i.textContent=n;sc.appendChild(i)};w(r.wins[0]);sc.appendChild(document.createTextNode('\u2013'));w(r.wins[1]);t('span',p[1].name);
+var ln=t('p',p[0].rank&&p[1].rank?'Rank '+p[0].rank+' against rank '+p[1].rank+'. ':''),u=document.createElement('u');u.textContent=r.total===1?'See their battle':'See their '+r.total+' battles';ln.appendChild(u);
 el.hidden=false;el.className='duel in';pair=p.map(function(x){return x.top_costume&&x.top_costume.char});if(ready)look()}).catch(function(){}).then(settle);
 loadArt().then(function(a){art=a;if(ready&&Object.keys(a).length)look();settle()});
 // the disc: the game id in UMD_DATA.BIN (root directory of the ISO 9660 image) is checked here, then /watch/homeart.js reads the menu pictures (Blob.slice, in this browser)
@@ -180,7 +182,7 @@ document.getElementById('discforget').onclick=function(){try{localStorage.setIte
 (function(){var el=document.getElementById('live'),tx=document.getElementById('livetxt');
 function tick(){fetch('/watch/api/live',{cache:'no-store'}).then(function(r){return r.ok?r.json():Promise.reject()}).then(function(j){
 var n=(j.matches||[]).length;el.hidden=false;document.getElementById('watchtxt').textContent=n?'Watch live battles':'Watch battles';
-tx.innerHTML=n?'<b>'+n+'</b> '+(n==1?'battle':'battles')+' live now':'No battles live right now'}).catch(function(){el.hidden=true})}
+tx.innerHTML=n?'<b>'+n+'</b> '+(n==1?'battle':'battles')+' live now':'No battle is live right now'}).catch(function(){el.hidden=true})}
 tick();setInterval(function(){if(!document.hidden)tick()},30000)})();
 // anonymous page count + load time (the viewer's analytics, spectate_server analytics.py): no cookies, nothing kept here; off with Do Not Track /
 // Global Privacy Control or the viewer's Settings > Usage statistics
