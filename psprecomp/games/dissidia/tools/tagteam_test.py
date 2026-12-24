@@ -5046,8 +5046,8 @@ def check_mp_teams_pick_race(a, out):
 
 
 def check_mp_ffa_cpu_damage(a, out):
-    """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): the CPU fills' extras must deal and take HP damage
-    ([HPDMG] extra > extra on both copies), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
+    """Online free-for-all, two copies, two CPU fills (mp_menus.py --mode ffa --cpus 2, the real players screen flow): each CPU fill's extra must deal HP damage
+    ([HPDMG] on both copies; whom it attacks is its own choice, often the two idle humans), no [HPWHIFF] on an extra ("HP damage step with no registered hit") and NETSYNC 0 mismatches. 7 Dec bug: the hit table (8 entries, one per
     attacker actor, never freed) was full of the attackers of earlier battles of the app run, so a new attacker's hits were never recorded and its damage steps were whiffs.
     PSPRECOMP_TAGTEAM_TEST_HITTAB=8 puts 8 stale attackers in the table before the first hit, so this one fight shows it; with PSPRECOMP_TAGTEAM_HITTAB_OLD=1 (--env) the check fails.
     The same run also checks the host's Battle Lobby of the online Free-for-all (see the end): FFAASSISTROW_OLD=1 / FFAASSIST_OLD=1 / LOBBYCPUROWS_OLD=1 / FFAMENU_OLD=1 make it fail."""
@@ -5079,11 +5079,11 @@ def check_mp_ffa_cpu_damage(a, out):
         path = os.path.join(out, 'run_%s.log' % side)
         lines = log_lines(path) if os.path.exists(path) else []
         dmg = [l for l in lines if l.startswith('[HPDMG]')]
-        ee = [l for l in dmg if re.search(r'\] t=[\d.]+s extra[PE] .* > extra[PE]\b', l)]
+        ee = sorted({m.group(1) for l in dmg for m in [re.search(r'\] t=[\d.]+s (extra[PE]) .* > ', l)] if m})
         wh = [l for l in lines if l.startswith('[HPWHIFF]') and ' extra' in l[:40]]
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
-        v.note('copy %s: %d HPDMG lines, %d extra > extra, %d extra HPWHIFF' % (side, len(dmg), len(ee), len(wh)))
-        v.check(len(ee) > 0, 'copy %s: the CPU fills\' extras hurt each other ([HPDMG] extra > extra)' % side)
+        v.note('copy %s: %d HPDMG lines, by the extras %s, %d extra HPWHIFF' % (side, len(dmg), ee, len(wh)))
+        v.check(len(ee) == 2, 'copy %s: the extras of both CPU fills deal HP damage (%s)' % (side, ', '.join(ee) or 'none'))
         v.check(not wh, 'copy %s: no [HPWHIFF] on an extra (%d)%s' % (side, len(wh), ': ' + wh[0][:160] if wh else ''))
         v.check(mm and mm[-1] == 0, 'copy %s: NETSYNC mismatched %s' % (side, mm[-1] if mm else 'no count'))
     # the same run, the host's Battle Lobby of the online Free-for-all: no ASSIST row, assist always on, no CPU FILL /
