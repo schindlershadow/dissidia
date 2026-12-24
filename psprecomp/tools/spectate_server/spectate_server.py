@@ -1063,6 +1063,9 @@ class Server:
             except (ValueError, KeyError):
                 await self.reply(w, 400, {"error": "bad_query"}); return True
             await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
+        if path == "/api/filters":
+            f = await loop.run_in_executor(None, self.store.filters)
+            await self.reply(w, 200, dict(f, modes=[k for k, n in W.SHORT.items() if n in f["modes"]]), head=head); return True
         if path == "/api/rivals":
             rk = await self.ranking()
             try: n = max(1, min(100, int(q.get("limit", 20))))

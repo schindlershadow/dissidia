@@ -1,5 +1,5 @@
 import { h } from './dom.js';
-import { listHistory, listPlayers, CHARS, STAGES, MODES, charName } from '../protocol.js';
+import { listHistory, listPlayers, listFilters, CHARS, STAGES, MODES, charName } from '../protocol.js';
 import { matchRow, faceIcon, emptyState, spinner } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { backdrop } from '../art.js';
@@ -19,13 +19,21 @@ export function historyPage(root, params) {
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
   const list = h('div', { class: 'rows' }, spinner()), picks = h('nav', { class: 'picks', 'aria-label': 'Most picked fighters', hidden: true }), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.'))), picks, filtBtn, filters, pill, list, pager);
+  // a menu only offers what some stored battle has (and what the address asks for); a menu without a choice is not shown
+  const choice = {};
+  const fillFilters = (f) => {
+    const fill = (key, any, all, have) => { const s = choice[key].querySelector('select'), l = all.filter(([k]) => have.includes(k) || k === state[key]); s.replaceChildren(opt('', any), ...l.map(([k, n]) => opt(k, n))); s.value = state[key]; choice[key].hidden = !l.length; };
+    fill('mode', 'All modes', Object.entries(MODES).map(([k, v]) => [k, v.name]), f.modes);
+    fill('char', 'Any character', [...new Set([...f.chars.map(String), state.char])].filter(Boolean).map((c) => [c, charName(+c)]).sort((a, b) => a[1].localeCompare(b[1])), f.chars.map(String));
+    fill('stage', 'Any stage', Object.entries(STAGES), f.stages.map(String));
+    fill('event', 'Any event', EVENTS, f.events);
+  };
+  const loadFilters = () => listFilters().then((f) => { if (alive) fillFilters(f); }).catch(() => {});   // on an error the menus stay as they are
   filters.append(
-      sel('mode', 'Mode', [opt('', 'All modes'), ...Object.entries(MODES).map(([k, v]) => opt(k, v.name))]),
-      sel('char', 'Character', [opt('', 'Any character'), ...Object.keys(CHARS).map(Number).sort((a, b) => charName(a).localeCompare(charName(b))).map((i) => opt(i, charName(i)))]),
-      sel('stage', 'Stage', [opt('', 'Any stage'), ...Object.entries(STAGES).map(([k, v]) => opt(k, v))]),
-      sel('event', 'Event', [opt('', 'Any event'), ...EVENTS.map(([k, l]) => opt(k, l))]),
+      ...['mode', 'char', 'stage', 'event'].map((k) => (choice[k] = sel(k, { mode: 'Mode', char: 'Character', stage: 'Stage', event: 'Event' }[k], []))),
       sel('sort', 'Order', [opt('', 'Newest first'), opt('long', 'Longest first')]),
       h('label', { class: 'field' }, h('span', null, 'Player'), player));
+  fillFilters({ modes: Object.keys(MODES), chars: Object.keys(CHARS), stages: Object.keys(STAGES), events: EVENTS.map(([k]) => k) });
   const bg = backdrop(root);
   // the most picked fighters, one press away from their battles
   const markPick = () => picks.querySelectorAll('a').forEach((a) => { if (a.dataset.char === state.char) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
@@ -70,7 +78,7 @@ export function historyPage(root, params) {
     if (!alive) return;
     if (ev.type === 'reconnected' || (ev.type === 'history' && (ev.reload || !ev.match))) { load(false, true); return; }
     if (ev.type !== 'history') return;
-    const m = ev.match;
+    const m = ev.match; loadFilters();
     if (rowEls.has(m.id)) { const old = rowEls.get(m.id), el = matchRow(m); old.replaceWith(el); rowEls.set(m.id, el); markDays(); return; }
     if (!passes(m)) return;
     total++;
@@ -90,6 +98,6 @@ export function historyPage(root, params) {
     markDays();
   };
   pill.addEventListener('click', () => { const ms = held.splice(0); pill.hidden = true; ms.forEach(insertNow); scrollTo({ top: 0, behavior: 'auto' }); });
-  load(false);
+  load(false); loadFilters();
   return () => { alive = false; stopEv(); };
 }

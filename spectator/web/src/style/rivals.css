@@ -142,3 +142,4 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
 .beat thead .picon { display: none; }
 @media (max-width: 1399px) { .bg-art { display: none; } }
 .bg-p1 { display: none; } .bg-p0, .bg-p.bg-standin { opacity: .22; }
+.field[hidden] { display: none; }

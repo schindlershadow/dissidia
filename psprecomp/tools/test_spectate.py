@@ -385,6 +385,10 @@ class T(unittest.TestCase):
             c, d = s.j("/api/matches?mode=tag3v3&event=%s&limit=200" % k); self.assertEqual(c, 200)
             self.assertTrue(all(k in x["event_kinds"] for x in d["matches"]))
         c, d = s.j("/api/matches?event=bogus"); self.assertEqual(c, 400)
+        c, f = s.j("/api/filters"); self.assertEqual(c, 200); self.assertTrue(f["modes"] and f["stages"] and f["chars"])
+        for arg, key in (("mode", "modes"), ("stage", "stages"), ("char", "chars"), ("event", "events")):     # every offered filter finds something, every other mode nothing
+            for v in f[key]: self.assertGreater(s.j("/api/matches?limit=1&%s=%s" % (arg, v))[1]["total"], 0, (arg, v))
+        for v in {"duel", "group", "tag2", "tag3", "ffa", "party", "pve", "assist", "other"} - set(f["modes"]): self.assertEqual(s.j("/api/matches?mode=" + v)[1]["total"], 0, v)
         c, b = s.get("/"); self.assertIn(b"spectate", b)
         c, b = s.get("/match/12"); self.assertIn(b"spectate", b)          # SPA fallback
         c, b = s.get("/assets/a.js"); self.assertEqual(b, b"1")

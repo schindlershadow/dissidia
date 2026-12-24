@@ -264,6 +264,7 @@ export const API = {
   replay: (id) => `/api/matches/${encodeURIComponent(id)}/replay`,
   player: (name, recent) => `/api/players/${encodeURIComponent(name)}?recent=${recent}`,
   players: (q) => '/api/players?' + new URLSearchParams(q),
+  filters: () => '/api/filters',
   rivals: (q) => '/api/rivals?' + new URLSearchParams(q),
   rivalry: (a, b) => `/api/rivals/${encodeURIComponent(a)}/${encodeURIComponent(b)}`,
   liveState: (id) => `/api/live/${encodeURIComponent(id)}`,
@@ -307,6 +308,7 @@ export const listHistory = async (q = {}) => { const r = await getJSON(API.histo
 export const getMatch = async (id) => fromWireMatch(await getJSON(API.match(id)));
 export const getPlayer = async (name, recent = 12) => { const r = await getJSON(API.player(name, recent)); return { ...r, recent: (r.recent || []).map(fromWireMatch) }; };
 export const listPlayers = async (q = {}) => getJSON(API.players(q));          // {players, total, ranked, min_rated}
+export const listFilters = async () => getJSON(API.filters());                 // {modes, stages, chars, events}: values some stored battle has
 export const listRivals = async (q = {}) => getJSON(API.rivals(q));            // {rivals, total}
 export const getRivalry = async (a, b) => { const r = await getJSON(API.rivalry(a, b)); return { ...r, matches: r.matches.map(fromWireMatch) }; };
 /** the rating as shown: the server's score starts at 0 and can fall below it, so it is shown from 25 up (same order, never negative) */

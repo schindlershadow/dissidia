@@ -129,6 +129,8 @@ const server = http.createServer((req, res) => {
     const model = fromWireMatch(hdr);
     return json(res, 200, { format: 'dissidia-spectator-replay', version: 1, match: hdr, frames: frames.map((f) => toWireTick(f, model, info.id)) });
   }
+  if (p === '/api/filters') { const l = historyMode === 'empty' ? [] : history.map((h) => h.info), uniq = (f) => [...new Set(l.flatMap(f))];
+    return json(res, 200, { modes: uniq((m) => m.mode), stages: uniq((m) => m.stage), chars: uniq((m) => m.fighters.map((f) => f.char)), events: uniq((m) => m.eventKinds) }); }
   if (p === '/api/rivals') { const all = duels(playerIndex()); return json(res, 200, { rivals: all.slice(0, +(q.get('limit') || 20)), total: all.length }); }
   m = p.match(/^\/api\/rivals\/([^/]+)\/([^/]+)$/);
   if (m) { const r = duels(playerIndex()).find((x) => x.players.every((y) => y.id === m[1] || y.id === m[2])); if (!r) return json(res, 404, { error: 'unknown pair' });
