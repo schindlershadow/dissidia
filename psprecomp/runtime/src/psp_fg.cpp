@@ -5,6 +5,7 @@
 #include "psp_fg.h"
 
 #ifdef PSPRECOMP_HAVE_FG
+#include "../fg_helper/lossless_find.h"
 #include "psp_event_loop.h"
 #include "psp_fg_host.h"
 #include "psp_fg_install.h"
@@ -28,6 +29,7 @@
 
 namespace {
 std::atomic<FgMode> g_mode{FgMode::Off};
+std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_allow{false};
 std::atomic<unsigned> g_rollbacks{0};
@@ -41,6 +43,11 @@ bool g_available = false;
 std::string g_why = "Frame generation is not ready yet.";
 
 constexpr int kOut = 3;   // generated frames between two real ones, at most (4x)
+#ifdef _WIN32
+constexpr const char* kLsfgHelper = "psprecomp-fg-lsfg.exe";
+#else
+constexpr const char* kLsfgHelper = "psprecomp-fg-lsfg";
+#endif
 using vkgl::present_now_ms;
 
 // The host process and the worker thread's answer. A thread still busy with an abandoned one keeps it alive and ends it.
@@ -48,6 +55,7 @@ struct Session {
     FgHost host;
     std::atomic<int> done{0};   // 0: a worker is busy with it, 1: it succeeded, -1: it failed (err)
     std::string err;
+    std::atomic<bool> no_dll{false};   // LSFG without a usable Lossless.dll: not the host's fault, and no use trying again
 };
 
 struct Images {
@@ -61,6 +69,8 @@ enum class Step { None, Starting, Idle, Opening, Ready };
 
 struct State {
     bool on = false, timed = false, off = false;   // off: for the session
+    FgEngine engine = FgEngine::Mako;              // the one the host and `off` belong to
+    bool no_dll = false;                           // until frame generation or the engine is picked again
     Step step = Step::None;
     std::shared_ptr<Session> s;
     Images im;
@@ -179,7 +189,7 @@ void host_lost(double now, const std::string& why) {
     if (S.losses.add(now)) {
         S.off = true;
         std::fprintf(stderr, "[FG] off for this session: three host losses within 60 s\n");
-        ge_draw_toast("MAKO FG stopped. Frames are no longer generated.", 5000);
+        ge_draw_toast(S.engine == FgEngine::Lsfg ? "LSFG stopped. Frames are no longer generated." : "MAKO FG stopped. Frames are no longer generated.", 5000);
     }
 }
 
@@ -193,11 +203,21 @@ void host_step(double now, int w, int h) {
     switch (S.step) {
     case Step::None: {
         FgGpu gpu{};
-        if (now < S.restart_at || !vkgl::fg_supported(nullptr) || !vkgl::fg_gpu(&gpu)) return;
+        if (S.no_dll || now < S.restart_at || !vkgl::fg_supported(nullptr) || !vkgl::fg_gpu(&gpu)) return;
         S.s = std::make_shared<Session>();
         S.step = Step::Starting;
-        work(S.s, [gpu](Session& s) {
+        work(S.s, [gpu, engine = S.engine](Session& s) {
             std::string program, model;
+            if (engine == FgEngine::Lsfg) {   // our helper beside the game, on the player's dll; looked for on every start
+                const Lossless l = psp_find_lossless();
+                if (!l.ok) { s.err = l.why; s.no_dll = true; return false; }
+                char* base = SDL_GetBasePath();
+                if (!base) { s.err = "the game's folder is unknown"; return false; }
+                program = std::string(base) + kLsfgHelper;
+                SDL_free(base);
+                if (s.host.start(program, l.dll, gpu, &s.err)) return true;
+                return false;
+            }
             psp_fg_engine(&program, &model);
             if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; return false; }
             if (s.host.start(program, model, gpu, &s.err)) return true;
@@ -208,7 +228,13 @@ void host_step(double now, int w, int h) {
     }
     case Step::Starting:
         if (S.s->done == 1) { S.step = Step::Idle; std::fprintf(stderr, "[FG] host started\n"); }
-        else if (S.s->done == -1) host_lost(now, "start failed: " + S.s->err);
+        else if (S.s->done == -1) {
+            if (!S.s->no_dll) return host_lost(now, "start failed: " + S.s->err);
+            std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
+            ge_draw_toast(("Frame Generation: " + S.s->err).c_str(), 5000);
+            drop_host();
+            S.no_dll = true;
+        }
         break;
     case Step::Idle:
         if (!w || (w == S.refused_w && h == S.refused_h)) return;
@@ -411,6 +437,7 @@ bool present(GLuint fbo) {
 
 void teardown() {
     drop_host();
+    S.no_dll = false;
     ge_draw_want_scene(false);
     S.on = false;
     S.prev = GeSceneFrame{};
@@ -420,6 +447,8 @@ void teardown() {
 
 void psp_fg_set_mode(FgMode m) { g_mode = m; }
 FgMode psp_fg_mode() { return g_mode; }
+void psp_fg_set_engine(FgEngine e) { g_engine = e; }
+FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps) { g_target = fps; }
 void psp_fg_allow(bool fight) { g_allow = fight; }
 int psp_fg_real_cap(int target) { return target; }
@@ -441,6 +470,29 @@ bool psp_fg_available(std::string* why) {
 #endif
 }
 
+bool psp_fg_other_generator() {
+#if defined(PSPRECOMP_HAVE_FG) && !defined(_WIN32)
+    static int found = -1;
+    if (found < 0) {
+        if (!vkgl::active()) return false;
+        found = 0;
+        // shortcut: told by the library's file name (lsfg-vk: liblsfg-vk-layer.so); a layer named otherwise is not seen
+        std::ifstream maps("/proc/self/maps");
+        for (std::string line; !found && std::getline(maps, line);) {
+            const size_t at = line.rfind('/');
+            if (at == std::string::npos) continue;
+            std::string name = line.substr(at + 1);
+            for (char& c : name) c = char(std::tolower((unsigned char)c));
+            found = name.find(".so") != std::string::npos && (name.find("lsfg") != std::string::npos || name.find("mako") != std::string::npos);
+        }
+        if (found) std::fprintf(stderr, "[FG] another frame generation layer is loaded: not generating\n");
+    }
+    return found == 1;
+#else
+    return false;
+#endif
+}
+
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG
     if (g_mode == FgMode::Off) {
@@ -448,6 +500,14 @@ bool psp_fg_present(GLuint fbo) {
         return false;
     }
     if (!vkgl::active()) return false;
+    if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
+        if (S.on) drop_host();
+        S.engine = e;
+        S.off = S.no_dll = false;
+        S.losses = {};
+        S.restart_at = 0;
+        S.refused_w = S.refused_h = 0;
+    }
     if (!S.on) { S.on = true; ge_draw_want_scene(true); }
     return present(fbo);
 #else

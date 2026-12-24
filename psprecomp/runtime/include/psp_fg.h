@@ -7,6 +7,12 @@
 enum class FgMode { Off, Fill, X2, X3, X4 };
 void psp_fg_set_mode(FgMode m);
 FgMode psp_fg_mode();
+enum class FgEngine { Mako, Lsfg };         // MAKO FG, or LSFG with the player's own Lossless Scaling
+void psp_fg_set_engine(FgEngine e);         // the host is replaced at the next present
+FgEngine psp_fg_engine();
+// A lsfg-vk or MAKO Vulkan layer is loaded into the game: nothing may be generated on top of it (the next start disables
+// lsfg-vk). False until the renderer is Vulkan; asked once then, layers load with the instance. Render thread.
+bool psp_fg_other_generator();
 void psp_fg_set_target(int fps);            // what the player chose (Unlocked: the display's refresh rate)
 void psp_fg_allow(bool fight);              // game module, any thread
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped

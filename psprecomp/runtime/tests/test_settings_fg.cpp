@@ -6,6 +6,7 @@
 #endif
 #include "psp_fg.h"
 #include "psp_fg_install.h"
+#include "../fg_helper/lossless_find.h"
 #ifdef PSPRECOMP_HAVE_VKGL
 #include "vk/vkgl.h"
 namespace vkgl { bool test_active(); }
@@ -43,6 +44,19 @@ bool vkgl::test_active() { return g_vulkan_running; }
 #endif
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
+static Lossless g_lossless{"", "", false, "Lossless Scaling was not found"};   // what the next look finds
+static std::atomic<int> g_looks{0};
+static std::atomic<bool> g_slow_disk{false};
+Lossless psp_find_lossless(const std::string&) {
+    ++g_looks;
+    while (g_slow_disk) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    return g_lossless;
+}
+static FgEngine g_engine_told = FgEngine::Mako;
+static bool g_other = false;
+void psp_fg_set_engine(FgEngine e) { g_engine_told = e; }
+FgEngine psp_fg_engine() { return g_engine_told; }
+bool psp_fg_other_generator() { return g_other; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
 bool psp_fg_present(GLuint) { return false; }
@@ -87,13 +101,13 @@ static void right() { if (select_row(kRow)) change(1); }
 static void left() { if (select_row(kRow)) change(-1); }
 static void press() { if (select_row(kRow)) confirm_row(); }
 // Ticks until the worker is through (or, for a download held by g_release, until the row says so).
-static void tick_until(bool (*done)()) {
+static void tick_until(bool (*done)(), int line = __builtin_LINE()) {
     for (int i = 0; i < 2000; i++) {
         psp_settings_tick();
         if (done()) return;
         std::this_thread::sleep_for(std::chrono::milliseconds(2));
     }
-    CHECK(!"timed out");
+    ++g_fail; std::printf("FAIL: timed out, called from line %d\n", line);
 }
 static void reset(bool vulkan, const std::string& ini = "") {
     std::ofstream(settings_path(), std::ios::trunc) << ini;
@@ -273,6 +287,126 @@ int main() {
     CHECK(std::getenv("PSPRECOMP_FRAME_GEN") && std::string(std::getenv("PSPRECOMP_FRAME_GEN")) == "3");
 
 #ifdef PSPRECOMP_HAVE_VKGL
+    // ---- the engine row (LSFG) ----
+    static const char* const kEngine = "Frame Generation Engine";
+    static const char* const kLsfgRow = "Frame Generation (LSFG)";
+    static const char* const kHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
+    const auto looked = [] { tick_until([] { return !g_ls_busy; }); };
+    const auto reopen = [&] { lossless_look(); looked(); };
+    const auto engine_row = [] { return row_of("Frame Generation Engine"); };
+    const auto pick_engine = [](int d) { if (select_row("Frame Generation Engine")) change(d); };
+    g_files = false;
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
+    reset(true);
+    reopen();
+    CHECK(engine_row().label.empty());   // no Lossless Scaling: not listed
+    CHECK(fg().help.find(kHelp) == std::string::npos);
+
+    // a slow disk: the menu does not wait for the search
+    g_lossless = {"/games/Lossless.dll", "3.3.0.0", true, ""};
+    g_slow_disk = true;
+    lossless_look();
+    reset(true);
+    CHECK(engine_row().label.empty());
+    g_slow_disk = false;
+    looked();
+    CHECK(engine_row().value == "MAKO FG" && engine_row().help.find(kHelp) != std::string::npos);
+    {
+        const auto rows = make_set_rows();
+        for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == kRow) CHECK(rows[i + 1].label == kEngine);
+    }
+
+    // LSFG: the first row's label follows, nothing is downloaded, the helper is told
+    const int installs_before = g_installs;
+    pick_engine(1);
+    looked();
+    CHECK(saved("frame_gen_engine") == "lsfg");
+    CHECK(engine_row().value == "LSFG (Lossless Scaling)");
+    CHECK(fg().label.empty() && row_of(kLsfgRow).value == "Off");
+    CHECK(row_of(kLsfgRow).help.find(kHelp) != std::string::npos && row_of(kLsfgRow).help.find("MAKO") == std::string::npos);
+    if (select_row(kLsfgRow)) change(1);
+    looked();
+    tick_until([] { return g_applied == FgMode::Fill; });
+    CHECK(g_engine_told == FgEngine::Lsfg && g_installs == installs_before && !restart_wanted());
+
+    // the dll is removed: still listed, the reason is shown, real frames, the choice is kept
+    g_lossless = {"", "", false, "Lossless Scaling was not found"};
+    reopen();
+    ticks();
+    CHECK(engine_row().value == "LSFG (Lossless Scaling)");
+    CHECK(row_of("Result").value == "Lossless Scaling was not found");
+    CHECK(row_of(kLsfgRow).help.find("Lossless Scaling was not found") != std::string::npos);
+    CHECK(g_applied == FgMode::Off && saved("frame_gen") == "fill");
+    // back to MAKO FG: its files are fetched now
+    pick_engine(-1);
+    CHECK(saved("frame_gen_engine") == "mako" && !fg().label.empty());
+    CHECK(engine_row().label.empty());   // nothing to choose any more
+    tick_until([] { return fg().value == "Downloading 42 %"; });
+    g_release = 1;
+    tick_until([] { return g_applied == FgMode::Fill; });
+    CHECK(g_engine_told == FgEngine::Mako && g_installs == installs_before + 1);
+
+    // the saved engine is exported, and the environment counts when nothing is saved
+    reset(true, "frame_gen_engine=lsfg\n");
+    psp_settings_load_early();
+    CHECK(std::getenv("PSPRECOMP_FRAME_GEN_ENGINE") && std::string(std::getenv("PSPRECOMP_FRAME_GEN_ENGINE")) == "lsfg");
+    reset(true);
+    CHECK(engine_row().value == "LSFG (Lossless Scaling)");
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_ENGINE");
+
+    // frame generation on at the start: lsfg-vk must not load into the game; off again: our setting goes
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
+    psp_plat::unsetenv_("DISABLE_LSFGVK");
+    reset(true, "frame_gen=2\n");
+    psp_settings_load_early();
+    CHECK(std::getenv("DISABLE_LSFGVK") != nullptr);
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
+    reset(true, "frame_gen=off\n");
+    psp_settings_load_early();
+    CHECK(std::getenv("DISABLE_LSFGVK") == nullptr);
+    psp_plat::setenv_("DISABLE_LSFGVK", "1");   // the player's own stays
+    reset(true);
+    psp_settings_load_early();
+    CHECK(std::getenv("DISABLE_LSFGVK") != nullptr);
+    psp_plat::unsetenv_("DISABLE_LSFGVK");
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
+
+    // another generator's layer is in the game: the choice is saved, nothing runs, restart is asked
+    g_files = true;
+    reset(true);
+    g_other = true;
+    right();
+    tick_until([] { return !g_fg_busy; });
+    ticks();
+    CHECK(saved("frame_gen") == "fill" && restart_wanted() && g_applied == FgMode::Off);
+    CHECK(fg().value == "Fill Missing Frames  (next start)");
+    left();
+    CHECK(!restart_wanted());
+    g_other = false;
+
+    // changing the Graphics API row after a pick on OpenGL drops the restart that pick asked for
+    reset(false);
+    right();
+    tick_until([] { return !g_fg_busy; });
+    CHECK(g_fg_restart);
+    g_sub = PAGE_ADV_GFX; g_built_page = -1; build_rows();
+    CHECK(select_row("Graphics API"));
+    change(-1);
+    CHECK(!g_fg_restart);
+    g_sub = -1; g_built_page = -1; build_rows();
+    // a download that fails on OpenGL takes the renderer switch back
+    g_files = false;
+    reset(false, "renderer=gl\n");
+    next_start();
+    g_fg_undo = false;
+    right();
+    CHECK(saved("renderer") == "vulkan" && restart_wanted());
+    g_release = 2;
+    tick_until([] { return !g_fg_busy; });
+    CHECK(saved("frame_gen") == "off" && saved("renderer") == "gl" && !restart_wanted());
+    g_files = true;
+    reset(true, "frame_gen=3\n");
+
     // Reset to Default Settings turns it off, for this run and for the one "Restart now" starts
     g_files = true;
     next_start();

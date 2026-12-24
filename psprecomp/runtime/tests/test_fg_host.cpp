@@ -407,7 +407,7 @@ struct Ctx {
 };
 
 // Output i at time t: one square, 40*t to the right of A's, and the static checkerboard unchanged.
-static void check_output(unsigned tex, int W, int H, float t, const std::vector<uint8_t>& pa) {
+static void check_output(unsigned tex, int W, int H, float t, const std::vector<uint8_t>& pa, int moved = 0) {   // moved: the pair's first square, right of kXa
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -419,7 +419,7 @@ static void check_output(unsigned tex, int W, int H, float t, const std::vector<
     for (int y = kY; y < kY + kSquare; y++)
         for (int x = 200; x < 700; x++)
             if (got[(size_t)(y * W + x) * 4] > 128) { sum += x + 0.5; n++; x0 = std::min(x0, x); x1 = std::max(x1, x + 1); }
-    const double cx = n ? sum / n : -1, want = 432 + 40 * t;
+    const double cx = n ? sum / n : -1, want = 432 + moved + 40 * t;
     int worst = 0;
     for (int y = kCheckY; y < kCheckY + kSquare; y++)
         for (int x = kCheckX; x < kCheckX + kSquare; x++)
@@ -517,6 +517,51 @@ static void fewer_times_than_outputs(FgHost& host) {
     std::printf("  batches of 0, 1, 1, 0, 3, 1, 2, 1 times in a context of 3 outputs: every value reached\n");
 }
 
+// Three generating batches in flight at once, each with its own times (one constant buffer per output and batch): each
+// gets its input signalled in turn and has to show its own times.
+static void three_in_flight(FgHost& host) {
+    Ctx c;
+    std::string err;
+    if (!c.open(host, 1280, 720, 3, &err)) { std::printf("  FAIL: open: %s\n", err.c_str()); g_failed++; return; }
+    const std::vector<std::vector<float>> t = {{0.25f}, {0.5f, 0.75f}, {0.125f, 0.5f, 0.875f}};
+    upload(c.a.tex, c.W, c.H, picture(c.W, c.H, kXa));
+    vkgl::release_to_host(c.a.tex, 1);
+    CHECK(host.schedule(nullptr, 0, 1.f / 30));
+    for (const auto& times : t) CHECK(host.schedule(times.data(), (int)times.size(), 1.f / 30));
+    uint64_t v = 2;   // the input of the first of the three
+    for (int k = 0; k < 3; k++) {
+        const vkgl::SharedImage& s = k % 2 ? c.a : c.b;
+        if (k) CHECK(vkgl::acquire_from_host(s.tex, v - 1));   // given back by the batch before
+        upload(s.tex, c.W, c.H, picture(c.W, c.H, kXa + 40 * (k + 1)));
+        vkgl::release_to_host(s.tex, v);
+        const int n = (int)t[k].size();
+        glFinish();
+        if (!vkgl::timeline_reached(v + n, 5000)) { std::printf("  FAIL: batch %d of 3: value %llu not reached\n", k + 1, (unsigned long long)(v + n)); g_failed++; return; }
+        const std::vector<uint8_t> prev = picture(c.W, c.H, kXa + 40 * k);
+        for (int i = 0; i < n; i++) {
+            CHECK(vkgl::acquire_from_host(c.out[i].tex, v + 1 + i));
+            check_output(c.out[i].tex, c.W, c.H, t[k][i], prev, 40 * k);
+        }
+        v += n + 1;
+    }
+}
+
+// The host waits for a free batch (all wait for inputs nobody signals) when the game gives it up: it leaves at once.
+static void leaves_while_waiting_for_a_batch(const std::string& program, const std::string& arg, const FgGpu& gpu) {
+    for (double t = now_ms(); running(program, arg) && now_ms() - t < 5000;) sleep_ms(10);
+    FgHost host; std::string err; Ctx c;
+    CHECK(host.start(program, arg, gpu, &err) && c.open(host, 1280, 720, 1, &err));
+    const float half = 0.5f;
+    CHECK(host.schedule(nullptr, 0, 1.f / 30));
+    for (int i = 0; i < 2; i++) CHECK(host.schedule(&half, 1, 1.f / 30));
+    CHECK(!host.schedule(&half, 1, 1.f / 30));   // no free batch
+    const double t0 = now_ms();
+    host.stop();
+    while (running(program, arg) && now_ms() - t0 < 5000) sleep_ms(10);
+    CHECK(now_ms() - t0 < 500);
+    std::printf("  host gone %.0f ms after the sockets closed, while it waited for a batch\n", now_ms() - t0);
+}
+
 static void real_host_midpoint() {
     std::string program, arg;
     if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); return; }
@@ -583,6 +628,7 @@ static void real_host_midpoint() {
     check_times(host, {0.25f, 0.5f, 0.75f});
     check_times(host, {1.f / 8, 2.f / 8, 3.f / 8, 4.f / 8, 5.f / 8, 6.f / 8, 7.f / 8});
     fewer_times_than_outputs(host);
+    if (std::getenv("PSPRECOMP_FG_HELPER")) three_in_flight(host);
     CHECK(!host.lost());
     if (std::getenv("PSPRECOMP_FG_TIMING"))
         for (const auto& [w, h] : {std::pair{1280, 720}, std::pair{2560, 1440}})
@@ -593,6 +639,7 @@ static void real_host_midpoint() {
     if (std::getenv("PSPRECOMP_FG_HELPER")) {
         refuses_bad_times(program, arg, gpu);
         leaves_with_a_wait_pending(program, arg, gpu);
+        leaves_while_waiting_for_a_batch(program, arg, gpu);
     }
     vkgl::destroy_timeline();
 }

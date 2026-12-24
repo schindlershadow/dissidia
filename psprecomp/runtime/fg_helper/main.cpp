@@ -243,7 +243,11 @@ struct Context {
         if (n < 0) throw std::runtime_error("more frames than output images");
         const int slot = int(count % kBatches);
         Batch& b = batches[slot];
-        if (!wait(b, kBatchTimeoutNs)) throw std::runtime_error("an earlier batch did not finish");
+        // In slices: an input the game never signals must not keep us from seeing that the game has left.
+        for (uint64_t ns = 0; !wait(b, 10000000); ns += 10000000) {
+            if (channel_hung_up(g_ctrl)) leave(0);
+            if (ns >= kBatchTimeoutNs) throw std::runtime_error("an earlier batch did not finish");
+        }
         const int input = int(count % 2);
         const bool first = count == 0;
         const uint32_t ours = g.gpu.family, game = VK_QUEUE_FAMILY_EXTERNAL;
