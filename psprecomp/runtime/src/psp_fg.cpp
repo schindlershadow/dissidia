@@ -32,7 +32,8 @@ std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_allow{false};
-std::atomic<unsigned> g_rollbacks{0};
+std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
+std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
 #ifdef PSPRECOMP_HAVE_FG
@@ -43,11 +44,6 @@ bool g_available = false;
 std::string g_why = "Frame generation is not ready yet.";
 
 constexpr int kOut = 3;   // generated frames between two real ones, at most (4x)
-#ifdef _WIN32
-constexpr const char* kLsfgHelper = "psprecomp-fg-lsfg.exe";
-#else
-constexpr const char* kLsfgHelper = "psprecomp-fg-lsfg";
-#endif
 using vkgl::present_now_ms;
 
 // The host process and the worker thread's answer. A thread still busy with an abandoned one keeps it alive and ends it.
@@ -70,7 +66,7 @@ enum class Step { None, Starting, Idle, Opening, Ready };
 struct State {
     bool on = false, timed = false, off = false;   // off: for the session
     FgEngine engine = FgEngine::Mako;              // the one the host and `off` belong to
-    bool no_dll = false;                           // until frame generation or the engine is picked again
+    FgNoDll no_dll;
     Step step = Step::None;
     std::shared_ptr<Session> s;
     Images im;
@@ -193,6 +189,15 @@ void host_lost(double now, const std::string& why) {
     }
 }
 
+// No context of this size: no retry until it changes; said on screen once, and on the settings' Result row.
+void refuse(int w, int h, const std::string& why) {
+    S.refused_w = w; S.refused_h = h;
+    const bool told = !g_refusal.empty();
+    g_refusal = "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: " + why;
+    std::fprintf(stderr, "[FG] %s\n", g_refusal.c_str());
+    if (!told) ge_draw_toast(("Frame Generation: " + g_refusal).c_str(), 5000);
+}
+
 // One step towards a host with a context of w x h (0: size unknown), and the checks on the one there is.
 void host_step(double now, int w, int h) {
     if ((S.step == Step::Idle || S.step == Step::Ready) && S.s->host.lost()) return host_lost(now, "it stopped");
@@ -203,7 +208,7 @@ void host_step(double now, int w, int h) {
     switch (S.step) {
     case Step::None: {
         FgGpu gpu{};
-        if (S.no_dll || now < S.restart_at || !vkgl::fg_supported(nullptr) || !vkgl::fg_gpu(&gpu)) return;
+        if (S.no_dll.holds(g_mode, g_dll_found) || now < S.restart_at || !vkgl::fg_supported(nullptr) || !vkgl::fg_gpu(&gpu)) return;
         S.s = std::make_shared<Session>();
         S.step = Step::Starting;
         work(S.s, [gpu, engine = S.engine](Session& s) {
@@ -211,12 +216,9 @@ void host_step(double now, int w, int h) {
             if (engine == FgEngine::Lsfg) {   // our helper beside the game, on the player's dll; looked for on every start
                 const Lossless l = psp_find_lossless();
                 if (!l.ok) { s.err = l.why; s.no_dll = true; return false; }
-                char* base = SDL_GetBasePath();
-                if (!base) { s.err = "the game's folder is unknown"; return false; }
-                program = std::string(base) + kLsfgHelper;
-                SDL_free(base);
-                if (s.host.start(program, l.dll, gpu, &s.err)) return true;
-                return false;
+                program = psp_fg_lsfg_program();
+                if (program.empty()) { s.err = "the game's folder is unknown"; return false; }
+                return s.host.start(program, l.dll, gpu, &s.err);
             }
             psp_fg_engine(&program, &model);
             if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; return false; }
@@ -233,20 +235,19 @@ void host_step(double now, int w, int h) {
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
             ge_draw_toast(("Frame Generation: " + S.s->err).c_str(), 5000);
             drop_host();
-            S.no_dll = true;
+            S.no_dll.set(g_mode, g_dll_found);
         }
         break;
     case Step::Idle:
         if (!w || (w == S.refused_w && h == S.refused_h)) return;
         if (open_context(w, h)) S.step = Step::Opening;
-        else { destroy_images(); S.refused_w = w; S.refused_h = h; std::fprintf(stderr, "[FG] cannot create the shared images %dx%d\n", w, h); }
+        else { destroy_images(); refuse(w, h, "the shared images cannot be created"); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; }
+        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_refusal.clear(); }
         else if (S.s->done == -1) {
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
-            std::fprintf(stderr, "[FG] %dx%d refused: %s\n", S.im.w, S.im.h, S.s->err.c_str());   // no retry until the size changes
-            S.refused_w = S.im.w; S.refused_h = S.im.h;
+            refuse(S.im.w, S.im.h, S.s->err);
             destroy_images();
             S.step = Step::Idle;
         }
@@ -437,7 +438,8 @@ bool present(GLuint fbo) {
 
 void teardown() {
     drop_host();
-    S.no_dll = false;
+    S.no_dll.on = false;
+    g_refusal.clear();
     ge_draw_want_scene(false);
     S.on = false;
     S.prev = GeSceneFrame{};
@@ -470,28 +472,8 @@ bool psp_fg_available(std::string* why) {
 #endif
 }
 
-bool psp_fg_other_generator() {
-#if defined(PSPRECOMP_HAVE_FG) && !defined(_WIN32)
-    static int found = -1;
-    if (found < 0) {
-        if (!vkgl::active()) return false;
-        found = 0;
-        // shortcut: told by the library's file name (lsfg-vk: liblsfg-vk-layer.so); a layer named otherwise is not seen
-        std::ifstream maps("/proc/self/maps");
-        for (std::string line; !found && std::getline(maps, line);) {
-            const size_t at = line.rfind('/');
-            if (at == std::string::npos) continue;
-            std::string name = line.substr(at + 1);
-            for (char& c : name) c = char(std::tolower((unsigned char)c));
-            found = name.find(".so") != std::string::npos && (name.find("lsfg") != std::string::npos || name.find("mako") != std::string::npos);
-        }
-        if (found) std::fprintf(stderr, "[FG] another frame generation layer is loaded: not generating\n");
-    }
-    return found == 1;
-#else
-    return false;
-#endif
-}
+std::string psp_fg_refusal() { return g_refusal; }
+void psp_fg_dll_found() { g_dll_found++; }
 
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG
@@ -514,7 +496,8 @@ bool psp_fg_present(GLuint fbo) {
         if (S.on) drop_host();
         S.engine = e;
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
-        S.off = S.no_dll = false;
+        S.off = S.no_dll.on = false;
+        g_refusal.clear();
         S.losses = {};
         S.restart_at = 0;
         S.refused_w = S.refused_h = 0;

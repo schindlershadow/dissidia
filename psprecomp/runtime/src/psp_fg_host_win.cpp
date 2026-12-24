@@ -1,6 +1,7 @@
 // The client of psp_fg_host.h on Windows: a message mode named pipe for the control channel and one per context, the images and
 // the timeline as NT handles duplicated into the helper. The helper runs in a job object that ends it when the game's handle to
 // the job closes, so it cannot outlive the game. No GL.
+#include "psp_fg.h"
 #include "psp_fg_host.h"
 #include "psp_fg_install.h"
 #include <SDL_filesystem.h>
@@ -305,6 +306,16 @@ void psp_fg_engine(std::string* program, std::string* arg) {   // our helper bes
     if (char* base = SDL_GetBasePath()) { *program = std::string(base) + "psprecomp-fg-mako.exe"; SDL_free(base); }
     *arg = psp_fg_dir() + "/model";
 }
+
+std::string psp_fg_lsfg_program() {
+    char* base = SDL_GetBasePath();
+    if (!base) return "";
+    const std::string program = std::string(base) + "psprecomp-fg-lsfg.exe";
+    SDL_free(base);
+    return program;
+}
+
+bool psp_fg_other_generator() { return false; }   // lsfg-vk and MAKO's layer are Linux projects
 
 void FgHost::close_context() { close_handle(ctx_); }
 

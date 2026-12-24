@@ -193,8 +193,11 @@ reason is shown on the Result row and real frames are presented.
 - On OpenGL a pick also saves `renderer=vulkan` and asks for the restart; back to Off in the same visit undoes both. A GPU whose Vulkan
   driver cannot share images and timeline semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that
   restart). A download that fails on OpenGL takes the `renderer` switch back.
-- With a mode on at the start, the game sets `DISABLE_LSFGVK=1` before the Vulkan instance exists. If a lsfg-vk or MAKO layer is already loaded
-  when a mode is picked, nothing is generated and the restart question comes: never two generators at once.
+- With a mode on at the start, the game sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1` before the Vulkan instance exists. Programs started from the
+  game inherit both, so lsfg-vk and MAKO are off for them too.
+- If a lsfg-vk or MAKO layer is loaded when a mode is picked, nothing is generated and the restart question comes. A layer that is loaded although
+  the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
+- A picture size the generator refuses (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels) is said once on screen and on the Result row.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses

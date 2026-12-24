@@ -57,6 +57,10 @@ static bool g_other = false;
 void psp_fg_set_engine(FgEngine e) { g_engine_told = e; }
 FgEngine psp_fg_engine() { return g_engine_told; }
 bool psp_fg_other_generator() { return g_other; }
+static std::string g_refused;
+static int g_found = 0;
+std::string psp_fg_refusal() { return g_refused; }
+void psp_fg_dll_found() { ++g_found; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
 bool psp_fg_present(GLuint) { return false; }
@@ -119,7 +123,7 @@ static void reset(bool vulkan, const std::string& ini = "") {
 }
 static void next_start() { g_fg_started = false; g_fg_ready = false; }   // the once-per-run state, as a new process has it
 static void ticks(int n = 3) { while (n--) psp_settings_tick(); }
-static void dump(const char* name) {
+static void dump(const char* name, const char* row = kRow) {
     const char* dir = std::getenv("DUMP_SETTINGS");
     if (!dir) return;
     psp_sddialog::SettingsView view;
@@ -127,7 +131,7 @@ static void dump(const char* name) {
     sc.cats = {{"Display", 0}, {"Graphics", 1}};
     sc.crumbs = {"Display"};
     sc.rows = make_set_rows();
-    select_row(kRow);
+    select_row(row);
     sc.sel = g_sel;
     psp_sddialog::Canvas c(2);
     view.set_open(true);
@@ -316,6 +320,27 @@ int main() {
         for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == kRow) CHECK(rows[i + 1].label == kEngine);
     }
 
+    dump("engine_mako", kEngine);
+
+    // with frame generation off the start looks for nothing; on with LSFG it does
+    const auto started = [&](const char* ini) {
+        reset(true, ini);
+        next_start();
+        const int looks = g_looks;
+        ticks();
+        looked();
+        tick_until([] { return !g_fg_busy; });   // MAKO FG's file check, when that was started
+        return g_looks - looks;
+    };
+    CHECK(started("frame_gen=off\nframe_gen_engine=lsfg\n") == 0);
+    g_files = true;
+    CHECK(started("frame_gen=2\n") == 0);
+    const int found = g_found;
+    CHECK(started("frame_gen=2\nframe_gen_engine=lsfg\n") == 1);
+    CHECK(g_found == found + 1);   // a usable dll: psp_fg may start LSFG again
+    g_files = false;
+    reset(true);
+
     // LSFG: the first row's label follows, nothing is downloaded, the helper is told
     const int installs_before = g_installs;
     pick_engine(1);
@@ -328,6 +353,16 @@ int main() {
     looked();
     tick_until([] { return g_applied == FgMode::Fill; });
     CHECK(g_engine_told == FgEngine::Lsfg && g_installs == installs_before && !restart_wanted());
+    dump("engine_lsfg", kEngine);
+
+    // a refused picture size: the Result row, and it goes with it
+    g_refused = "Size 5120x1440 not supported: too large";
+    ticks();
+    CHECK(row_of("Result").value == "Size 5120x1440 not supported" && row_of("Result").help.find("too large") != std::string::npos);
+    dump("refused_size", "Result");
+    g_refused.clear();
+    ticks();
+    CHECK(row_of("Result").label.empty());
 
     // the dll is removed: still listed, the reason is shown, real frames, the choice is kept
     g_lossless = {"", "", false, "Lossless Scaling was not found"};
@@ -337,6 +372,7 @@ int main() {
     CHECK(row_of("Result").value == "Lossless Scaling was not found");
     CHECK(row_of(kLsfgRow).help.find("Lossless Scaling was not found") != std::string::npos);
     CHECK(g_applied == FgMode::Off && saved("frame_gen") == "fill");
+    dump("engine_missing_dll", "Result");
     // back to MAKO FG: its files are fetched now
     pick_engine(-1);
     CHECK(saved("frame_gen_engine") == "mako" && !fg().label.empty());
@@ -375,6 +411,8 @@ int main() {
     g_files = true;
     reset(true);
     g_other = true;
+    psp_plat::unsetenv_("DISABLE_LSFGVK");
+    psp_plat::unsetenv_("DISABLE_MAKO");
     right();
     tick_until([] { return !g_fg_busy; });
     ticks();
@@ -382,7 +420,34 @@ int main() {
     CHECK(fg().value == "Fill Missing Frames  (next start)");
     left();
     CHECK(!restart_wanted());
+    // the layer survived a start that disabled it: no more asking, the row says to turn it off
+    reset(true, "frame_gen=fill\n");
+    psp_settings_load_early();
+    CHECK(std::getenv("DISABLE_LSFGVK") && std::getenv("DISABLE_MAKO"));
+    left();
+    right();
+    tick_until([] { return !g_fg_busy; });
+    ticks();
+    CHECK(saved("frame_gen") == "fill" && !restart_wanted() && g_applied == FgMode::Off);
+    CHECK(fg().value == "Fill Missing Frames");
+    CHECK(fg().help.find("turn it off") != std::string::npos);
+    CHECK(row_of("Result").value == "Other layer active: turn it off");
+    dump("other_layer", "Result");
+    reset(true, "frame_gen=off\n");
+    psp_settings_load_early();
+    CHECK(!std::getenv("DISABLE_LSFGVK") && !std::getenv("DISABLE_MAKO"));
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
     g_other = false;
+    // which libraries count as another generator
+    CHECK(psp_fg_layer_library("liblsfg-vk-layer.so") && psp_fg_layer_library("libmako-render.so"));
+    CHECK(!psp_fg_layer_library("libmako-render-scaling.so") && !psp_fg_layer_library("libvulkan.so.1") && !psp_fg_layer_library("lsfg.json"));
+    // no dll: no more starts until the mode changes or a look finds one
+    FgNoDll nd;
+    CHECK(!nd.holds(FgMode::X2, 0));
+    nd.set(FgMode::X2, 0);
+    CHECK(nd.holds(FgMode::X2, 0) && !nd.holds(FgMode::X3, 0) && !nd.holds(FgMode::X2, 0));
+    nd.set(FgMode::X2, 0);
+    CHECK(!nd.holds(FgMode::X2, 1));
 
     // changing the Graphics API row after a pick on OpenGL drops the restart that pick asked for
     reset(false);
@@ -476,6 +541,7 @@ int main() {
     g_fps_now = 60;
 #endif
 
+    tick_until([] { return !g_ls_busy && !g_fg_busy; });   // no worker reads the fakes while they are destroyed
     std::filesystem::remove_all(dir);
 #endif
     if (g_fail) { std::printf("test_settings_fg: %d FAILED\n", g_fail); return 1; }

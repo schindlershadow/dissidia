@@ -258,13 +258,16 @@ void frame_gen_pick(int i);
 void frame_gen_engine_pick(int i);
 void lossless_look();
 bool lsfg_chosen();
+std::string frame_gen_result();
+bool frame_gen_restart_helps();
 constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
 constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
 std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
 std::atomic<bool> g_fg_downloading{false};
 std::atomic<bool> g_fg_done{false};
 std::atomic<int> g_fg_pct{0};
-std::string g_fg_failure;                   // the worker's answer, read once g_fg_done is set ("" = the files are there)
+// The workers are detached and may still write when the game quits: what they write is never destroyed.
+std::string& g_fg_failure = *new std::string;   // the worker's answer, read once g_fg_done is set ("" = the files are there)
 std::string g_fg_status;                    // shown under the row after a failed download
 bool g_fg_ready = false;                    // this run has checked the files
 bool g_fg_started = false;                  // the once-per-run fetch of a mode picked in an earlier run
@@ -273,7 +276,9 @@ bool g_fg_undo = false;                     // a pick in this visit of the menu 
 std::string g_fg_renderer_before;           // ... from this ("" = none saved)
 FgMode g_fg_mode_told = FgMode::Off;        // what psp_fg was told last
 FgEngine g_fg_engine_told = FgEngine::Mako;
-Lossless g_ls, g_ls_new;                    // the last look for Lossless.dll, and the worker's (read once g_ls_done is set)
+std::string g_fg_result_shown;              // frame_gen_result() as the rows were built
+Lossless g_ls;                              // the last look for Lossless.dll
+Lossless& g_ls_new = *new Lossless;         // the worker's (read once g_ls_done is set)
 bool g_ls_known = false;                    // g_ls holds a look
 std::atomic<bool> g_ls_busy{false}, g_ls_done{false};
 int g_fg_target_told = 0;
@@ -1285,14 +1290,15 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             std::string why;
             const bool avail = psp_fg_available(&why);
             const int i = avail ? frame_gen_choice() : 0;
-            const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator();
+            const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator(), helps = frame_gen_restart_helps();
             m.label = lsfg ? "Frame Generation (LSFG)" : "Frame Generation (MAKO FG)";
             if (i && !lsfg && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
-            else m.value = std::string(names[i]) + (i && (!renderer_vulkan_at_start() || other) ? "  (next start)" : "");
+            else m.value = std::string(names[i]) + (i && (!renderer_vulkan_at_start() || (other && helps)) ? "  (next start)" : "");
             m.disabled = !avail;
             m.can_dec = avail && i > 0;
             m.can_inc = avail && i < 4;
-            if (other) why = "A lsfg-vk or MAKO layer is active on the game: restart the game first.";
+            if (other) why = helps ? "A lsfg-vk or MAKO layer is active on the game: restart the game first."
+                                   : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
             else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
             else if (avail) why.clear();
             m.help = m.label + "\n" + (why.empty() ? std::string() : why + " ") +
@@ -1312,8 +1318,9 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         }
         case ROW_FRAME_GEN_STATUS:
             m.label = "Result";
-            m.value = !g_fg_status.empty() ? g_fg_status : g_ls.why;
+            m.value = frame_gen_result();
             m.help = "Frame Generation\n" + m.value;
+            if (m.value == psp_fg_refusal()) m.value = m.value.substr(0, m.value.find(':'));   // the reason is in the description
             break;
         case ROW_RENDERER: {
             std::string why;
@@ -2683,6 +2690,16 @@ void frame_gen_rebuild() {
     if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }
 }
 // The files are checked (that hashes them) and, when missing, downloaded on a worker thread. One at a time.
+// lsfg-vk and MAKO's layer are disabled at a start with a mode on: one that is loaded although both already are, stays.
+bool frame_gen_restart_helps() { return !std::getenv("DISABLE_LSFGVK") || !std::getenv("DISABLE_MAKO"); }
+// The Result row under Frame Generation ("" = no row).
+std::string frame_gen_result() {
+    if (!g_fg_status.empty()) return g_fg_status;
+    if (frame_gen_choice() && psp_fg_other_generator() && !frame_gen_restart_helps())
+        return "Other layer active: turn it off";
+    if (lsfg_chosen() && g_ls_known && !g_ls.ok) return g_ls.why;
+    return psp_fg_refusal();
+}
 void frame_gen_fetch() {
     if (lsfg_chosen() || g_fg_ready || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
     g_fg_pct = 0;
@@ -2703,7 +2720,7 @@ void frame_gen_pick(int i) {
     save("frame_gen", k_fg_keys[i]);
     g_fg_status.clear();
     const bool vk = renderer_vulkan_at_start();
-    g_fg_restart = i && (!vk || psp_fg_other_generator());
+    g_fg_restart = i && (!vk || (psp_fg_other_generator() && frame_gen_restart_helps()));
     if (i) {
         lossless_look();
         const auto it = g_saved.find("renderer");
@@ -2726,11 +2743,15 @@ void frame_gen_engine_pick(int i) {
     frame_gen_rebuild();
 }
 void frame_gen_tick() {
-    if (!g_fg_started) { g_fg_started = true; lossless_look(); if (frame_gen_choice()) frame_gen_fetch(); }   // files not there yet
+    if (!g_fg_started) {   // with frame generation off, nothing is started
+        g_fg_started = true;
+        if (frame_gen_choice()) { if (lsfg_chosen()) lossless_look(); else frame_gen_fetch(); }   // fetch: files not there yet
+    }
     if (g_ls_done.exchange(false)) {
         g_ls = g_ls_new;
         g_ls_known = true;
         g_ls_busy = false;
+        if (g_ls.ok) psp_fg_dll_found();
         if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok && !g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
         frame_gen_rebuild();
         g_dirty = true;
@@ -2755,6 +2776,11 @@ void frame_gen_tick() {
         psp_fg_available(nullptr) && !psp_fg_other_generator())
         mode = FgMode(frame_gen_choice());
     if (engine != g_fg_engine_told) psp_fg_set_engine(g_fg_engine_told = engine);
+    if (const std::string r = frame_gen_result(); r != g_fg_result_shown) {
+        g_fg_result_shown = r;
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
     const bool applied = mode != g_fg_mode_told;
     if (applied) psp_fg_set_mode(g_fg_mode_told = mode);
     if (mode == FgMode::Off || !g_fps.get) return;
@@ -3515,7 +3541,7 @@ void build_rows() {
 #ifdef PSPRECOMP_HAVE_FG
         add(ROW_FRAME_GEN);
         if (lsfg_chosen() || (g_ls_known && !g_ls.dll.empty())) add(ROW_FRAME_GEN_ENGINE);
-        if (!g_fg_status.empty() || (lsfg_chosen() && g_ls_known && !g_ls.ok)) add(ROW_FRAME_GEN_STATUS);
+        if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
 #endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
@@ -4969,13 +4995,16 @@ void psp_settings_load_early() {
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
 #ifdef PSPRECOMP_HAVE_FG
-    // With frame generation on, lsfg-vk must not load into the game (never two generators), so this is set before the Vulkan
-    // instance exists. The mark tells our setting, inherited by "Restart now", from the player's own.
-    if (frame_gen_choice()) {
-        if (!std::getenv("DISABLE_LSFGVK")) { psp_plat::setenv_("DISABLE_LSFGVK", "1"); psp_plat::setenv_("PSPRECOMP_FG_SET_DISABLE_LSFGVK", "1"); }
-    } else if (std::getenv("PSPRECOMP_FG_SET_DISABLE_LSFGVK")) {
-        psp_plat::unsetenv_("DISABLE_LSFGVK");
-        psp_plat::unsetenv_("PSPRECOMP_FG_SET_DISABLE_LSFGVK");
+    // With frame generation on, lsfg-vk and MAKO's layer must not load into the game (never two generators), so this is set
+    // before the Vulkan instance exists. The mark tells our setting, inherited by "Restart now", from the player's own.
+    for (const char* var : {"DISABLE_LSFGVK", "DISABLE_MAKO"}) {
+        const std::string mark = std::string("PSPRECOMP_FG_SET_") + var;
+        if (frame_gen_choice()) {
+            if (!std::getenv(var)) { psp_plat::setenv_(var, "1"); psp_plat::setenv_(mark.c_str(), "1"); }
+        } else if (std::getenv(mark.c_str())) {
+            psp_plat::unsetenv_(var);
+            psp_plat::unsetenv_(mark.c_str());
+        }
     }
 #endif
     if (g_saved.empty()) return;

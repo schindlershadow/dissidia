@@ -15,6 +15,8 @@ struct FgGpu { uint8_t driver_uuid[16], device_uuid[16]; };
 
 /// The program that generates and its argument (MAKO FG's model folder) on this platform.
 void psp_fg_engine(std::string* program, std::string* arg);
+/// LSFG's program: our helper beside the game ("" = the game's folder is unknown).
+std::string psp_fg_lsfg_program();
 
 class FgHost {
 public:
