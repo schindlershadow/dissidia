@@ -639,10 +639,16 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   joints and blotchy faces still comes out crumpled: give it `rects`, stone by stone.
 - Outlines stay as the model has them. A shape that needs a real outline is drawn as extra triangles with the stage's own
   draw (`ge_draw_set_mesh_extra`, any level but Off): the teeth of the gears in Ultimecia's Castle
-  (`games/dissidia/runtime/gear_teeth.cpp`) and the outward corners of buildings (`stone_corners.cpp`: corner stones where two walls
-  of the castle's bricks meet, a rounded edge on the other solid materials; both walls must have a relief rule; gone past 45 units).
+  (`games/dissidia/runtime/gear_teeth.cpp`) and the outward corners of everything solid on the stages
+  (`stone_corners.cpp`; the hook gets draws of fewer than 4096 vertices).
   Picture only: nothing is written to the game's memory, so
   collision does not have them and a player with the setting off stays in sync. The ray-traced scene and the reflection mask do not have them either.
+- Corners: two upright walls of the castle's bricks get corner stones; every other edge between two solid materials gets a round one. The
+  radius follows the object (0.3 of the narrower wall or of the edge, at most 0.22 units; under 0.02 nothing is drawn) and so does the distance
+  at which it is gone (10 to 45 units). Walls that meet at 41 to 139 degrees are rounded: flatter is only a bend, sharper is a blade. Solid is
+  every texture with a relief rule plus `k_solid`, minus `k_sharp`; crystal, water, lava, light and leaves stay as they are. An edge needs
+  both of its walls drawn once, so the first picture of a stage has none. A wall that goes on past the edge makes it no corner, and that is
+  remembered: the rim of a floor that breaks during the fight stays sharp.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
   Retroid Pocket 6 (1080p, 2x) Low +1.1 / +0.3 ms, Medium +2.1 / +0.5 ms, the frame rate the same with it on and off.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the

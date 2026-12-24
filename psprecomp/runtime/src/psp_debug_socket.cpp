@@ -560,6 +560,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
         ge_draw_dyn_trace(std::atoi(line + 2));
         return make_ok_empty();
     }
+    if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
+        // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
+        extern void ge_draw_set_mesh_extra_mode(int m);
+        ge_draw_set_mesh_extra_mode(std::atoi(line + 3));
+        return make_ok_empty();
+    }
     if (line[0] == 'S' && line[1] == 'T' && line[2] == ' ') {
         // ST <bits>: stencil emulation mode (bit0 test/ops, bit1 stencil-to-alpha); 0 = off
         extern void ge_draw_set_stencil_mode(int m);

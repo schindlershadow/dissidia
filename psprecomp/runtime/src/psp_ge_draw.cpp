@@ -2382,6 +2382,8 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
 
 static std::vector<GeGpuVertex> (*g_mesh_extra)(uint64_t, const GeGpuVertex*, int, bool, const float*, const float*, const float*) = nullptr;
 void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*fn)(uint64_t, const GeGpuVertex*, int, bool, const float*, const float*, const float*)) { g_mesh_extra = fn; }
+static std::atomic<int> g_mesh_extra_mode{1};
+void ge_draw_set_mesh_extra_mode(int m) { g_mesh_extra_mode = m; }   // test aid: 0 = off, 1 = on, 2 = painted green
 
 static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int count,
                       GLuint fbo_tex) {
@@ -2473,7 +2475,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
-        const bool shapes = g_mesh_extra && path == 1 && n < 512 && !fbo_tex && !g_verify && state.texture_enable && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP) &&
+        const bool shapes = g_mesh_extra && g_mesh_extra_mode && path == 1 && n < 4096 && !fbo_tex && !g_verify && state.texture_enable && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP) &&
                             stage_vertices(state) && psp_relief_level() > 0;
         const size_t spare = shapes ? 16384 : 0;   // room in the same batch
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n + spare,
@@ -2555,8 +2557,9 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             g_batch.counts.push_back(n);
             g_s3d.stage_n += (size_t)n;
             if (shapes) {
-                const std::vector<GeGpuVertex> q = g_mesh_extra(ge_texture_bound_pack_id(), reinterpret_cast<const GeGpuVertex*>(dst), n, mode == GL_TRIANGLE_STRIP, xf.uvxf, xf.world, xf.view);
+                std::vector<GeGpuVertex> q = g_mesh_extra(ge_texture_bound_pack_id(), reinterpret_cast<const GeGpuVertex*>(dst), n, mode == GL_TRIANGLE_STRIP, xf.uvxf, xf.world, xf.view);
                 const bool tri = mode == GL_TRIANGLES; const size_t m = q.size() / 4 * (tri ? 6 : 4);
+                if (g_mesh_extra_mode == 2) for (auto& p : q) { p.color[0] = p.color[2] = 0; p.color[1] = 255; }
                 if (m && m <= spare) {
                     auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));
                     for (size_t i = 0; i + 3 < q.size(); i += 4) {
