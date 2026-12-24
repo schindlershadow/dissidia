@@ -387,10 +387,15 @@ them itself.
   original)` places the copy by retail's own move between the two. Fitting each by itself put a staff through his shoulder.
 - A chain or tassel hangs on its own retail bone; NT's goes on it, turned to retail's rest direction, and is left out when
   the weapon's length is matched.
-- An EX form whose retail weapons differ in size gets NT's fitted for itself (log: `form 1: its own weapons`).
-- NT has no EX gloves for Tifa, no separate wings for Kefka, no paladin sword for Cecil: Tifa and Kefka have no `weapons` entry, so retail's stay;
+- An EX form whose retail weapons differ in size gets NT's fitted for itself (log: `form 1: its own weapons`); one with other weapons lists
+  them: `weapons['forms'] = {section: slot steps}` (Onion Knight's Ninja and Sage, Cecil's Paladin). NT keeps a form's or a set's weapons
+  under other names: `w_for101_01`, `w_thr102_04`, `w_for100_00_2p1c` (alternate designs). Compare shapes before saying NT has none.
+- NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay;
   Cecil holds NT's lance in both forms.
-- Bartz fights with his friends' weapons: the recipe reads theirs. `wep16` / `wep17` are his EX cape and stay retail's; a slot
+- NT has no Ultima Weapon, Lion Heart or Caladbolg either (Cloud, Squall and Tidus `wep1`, their EX weapons; NT's nearest is a purple
+  sword): no slot for it, so retail's stays, and `weapon_hd` leaves pictures that are still retail's alone.
+- Bartz fights with his friends' weapons: the recipe reads theirs. `wep16` / `wep17` are his EX cape: hidden (`empty`) where
+  NT's body wears one, retail's in the 2nd costume (`weapons['keep']`). A slot
   whose picture a kept part also shows moves to a material only weapons use (`weapons.weapon_spec`).
 
 ## Unfinished: eht110 (Laguna slot)

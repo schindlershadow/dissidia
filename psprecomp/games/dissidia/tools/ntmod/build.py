@@ -119,7 +119,7 @@ CLOUD = {
     'skin': 'nt',
     'weapons': {
         'items': {'sword': 'item/w_sev100_00.gmpk'},
-        'slots': [('fit', 'wep0', 'sword'), ('fit', 'wep1', 'sword')],   # both 012 parts are the Buster Sword (same place and size)
+        'slots': [('fit', 'wep0', 'sword')],   # wep1 is his EX sword (Ultima Weapon): NT has none, retail's stays
     },
 }
 SQUALL = {
@@ -148,7 +148,7 @@ SQUALL = {
     'skin': 'nt',
     'weapons': {
         'items': {'revolver': 'item/w_eht100_00.gmpk'},
-        'slots': [('fit', 'wep0', 'revolver'), ('fit', 'wep1', 'revolver')],   # both 012 parts are gunblades (each length-matched)
+        'slots': [('fit', 'wep0', 'revolver')],   # wep1 is his EX gunblade (Lion Heart): NT has none, retail's stays
     },
 }
 RECIPES = {'lightning': LIGHTNING, 'cloud': CLOUD, 'squall': SQUALL}
@@ -2407,16 +2407,17 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
     _fill_slots(S, items, spec_w, log)
-    # an EX / second form whose retail weapons are others gets them fitted to its own (Onion Knight's second sword: a speck
-    # on his belt in his normal form, in his left hand in the Ninja's)
+    # an EX / second form whose weapons are others: the recipe's 'forms' {section: slot steps}, or the same steps fitted to
+    # its own slots where retail's differ in size
     form = {0: (rig_main, S)}
     for k in range(1, Gm.mesh_sections(rig_main)):
         rk = Gm.swap_section(rig_main, k)
         Sk = W.Slots(rk)
         size = lambda T, s_: float(np.linalg.norm(np.ptp(T.old(s_), 0))) if s_ in T.slots else 0.0
-        if any(size(Sk, s_) > 0.02 and abs(size(Sk, s_) - size(S, s_)) > 0.1 * size(S, s_) + 0.02 for s_ in S.new):
+        own = spec_w.get('forms', {}).get(k)
+        if own or any(size(Sk, s_) > 0.02 and abs(size(Sk, s_) - size(S, s_)) > 0.1 * size(S, s_) + 0.02 for s_ in S.new):
             log('form %d: its own weapons' % k)
-            step = [t for t in spec_w['slots'] if size(Sk, t[1]) > 0.02]
+            step = own or [t for t in spec_w['slots'] if size(Sk, t[1]) > 0.02]
             _fill_slots(Sk, items, {**spec_w, 'slots': step}, log)
             form[k] = (rk, Sk)
     slots = list(S.new)
@@ -2433,7 +2434,8 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             if not os.path.isfile(p):
                 continue
             rig = open(os.path.join(mod_dir, rel), 'rb').read()
-            spec = W.weapon_spec(Gm, rig, slots)
+            kept = {s_ for c, ks in spec_w.get('keep', {}).items() if stem in costume_stems(recipe, c) for s_ in ks}   # retail's there
+            spec = W.weapon_spec(Gm, rig, [s_ for s_ in slots if s_ not in kept])
             try:
                 data = W.save(Gm, rig, ex, spec, Gm.skin_from_bytes(open(p, 'rb').read()))
             except Exception as e:
@@ -2493,6 +2495,11 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
         p[..., 3] = np.where(p[..., 3] >= 128, 255, 0)
         pics.append((p, mat))
     os.makedirs(textures_dir, exist_ok=True)
+    retail = set()                                       # a weapon left as retail's (Cloud's Ultima Weapon) keeps its own picture
+    for f in os.listdir(os.path.join(mod_dir, 'models')):
+        if f.endswith('.gmo'):
+            m = Gm.Model(open(os.path.join(mod_dir, 'models', f), 'rb').read())
+            retail |= {TP.gim_id(m.texture_image(t)[4:])[0] for t in range(len(m.texs)) if m.texs[t].first(Gm.FILE_IMAGE) is not None}
     seen, mats = set(), {}
     for f in sorted(os.listdir(built_obj_dir)):
         if not f.endswith('.gmo'):
@@ -2506,7 +2513,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
                 continue
             raw = m.texture_image(t)
             tid = TP.gim_id(raw[4:])[0]
-            if tid in seen:
+            if tid in seen or tid in retail:
                 continue
             rgba = gim.decode(raw[4:])
             h, w = rgba.shape[:2]

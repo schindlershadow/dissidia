@@ -154,4 +154,10 @@ back = hang.copy(); d_ = 1.5 - hang[:, 1]; back[:, 1], back[:, 2] = 1.5 - d_ * n
 out = MO.lean(b'', np.r_[back, [[0, 1.0, 0]]], [{'b_mant1': 1.0}] * 75 + [{'chest': 1.0}], ('mant',), lambda *_: None)
 MO.load, MO.bind_rest = MO_
 assert np.abs(np.diff(out[45:75, 2])).max() < 0.03 and out[74, 1] < back[74, 1] and (out[75] == [0, 1.0, 0]).all(), out[60:]
+# every recipe's weapon steps (each form's too) name an item it has; a form's own list and 'keep' name real slots
+for name, r in B.RECIPES.items():
+    w = r.get('weapons') or {}
+    for step in w.get('slots', []) + [t for v in w.get('forms', {}).values() for t in v]:
+        assert step[0] not in ('fit', 'hold', 'double') or step[2] in w['items'], (name, step)
+    assert {s for v in w.get('keep', {}).values() for s in v} <= {t[1] for t in w.get('slots', [])}, name
 print('ok')

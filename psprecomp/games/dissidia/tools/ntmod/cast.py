@@ -90,14 +90,16 @@ CAST['fiv100'] = {'name': 'Bartz',
  'rig': 'models/p_fiv100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- # retail's Bartz fights with his friends' weapons: NT's own of each. wep16 and 17 are his EX cape: retail's
+ # retail's Bartz fights with his friends' weapons: NT's own of each; wep7 is his Brave Blade. wep18, the stars over his head,
+ # stays retail's. wep16 and 17 are his EX cape: NT's body wears one all the time, but not in the 2nd costume (retail's there)
  'weapons': {'one_sheet': True,
-             'items': {k: 'item/w_%s.gmpk' % k for k in ('one100_00', 'one100_01', 'two100_02', 'two100_07', 'thr100_00', 'for100_00', 'sev100_00',
-                                                         'nin100_00', 'nin100_01', 'nin100_02', 'eht100_00', 'ten100_00', 'fiv100_15')},
+             'items': {k: 'item/w_%s.gmpk' % k for k in ('one100_00', 'one100_01', 'two100_02', 'two100_07', 'thr100_00', 'for100_00', 'for101_01', 'sev100_00',
+                                                         'nin100_00', 'nin100_01', 'nin100_02', 'eht100_00', 'ten100_00', 'fiv100_00')},
+             'keep': {'2p': ('wep16', 'wep17')},
              'slots': [('fit', 'wep0', 'one100_00'), ('fit', 'wep1', 'two100_02'), ('fit', 'wep2', 'thr100_00'), ('fit', 'wep3', 'for100_00'),
-                       ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'thr100_00'),
-                       ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for100_00'), ('fit', 'wep13', 'eht100_00'),
-                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('fit', 'wep18', 'fiv100_15')]}}
+                       ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'fiv100_00'),
+                       ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for101_01'), ('fit', 'wep13', 'eht100_00'),
+                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')]}}
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Exdeath',
@@ -155,7 +157,10 @@ CAST['for100'] = {'name': 'Cecil',
  'rig': 'models/p_for100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_for100_00': 'item/w_for100_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+ # lance and sword, the Dark Knight's and (form 1) the Paladin's
+ 'weapons': {'one_sheet': True, 'items': {k: 'item/w_%s.gmpk' % k for k in ('for101_01', 'for101_01_2p1c', 'for100_00', 'for100_00_2p1c')},
+             'slots': [('fit', 'wep0', 'for101_01'), ('fit', 'wep1', 'for101_01_2p1c')],
+             'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]}}}
 
 CAST['for110'] = {'name': 'Kain',
  'package': 'character/p_for110_1p1c/p_for110_1p1c.gmpk',
@@ -487,8 +492,8 @@ CAST['ten100'] = {'name': 'Tidus',
  'rig': 'models/p_ten100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_ten100_00': 'item/w_ten100_00.gmpk', 'w_ten100_01': 'item/w_ten100_01.gmpk'},
-             'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+ # wep1 is his EX sword (Caladbolg): NT has none, retail's stays
+ 'weapons': {'items': {'w_ten100_00': 'item/w_ten100_00.gmpk'}, 'slots': [('best', 'wep0')]}}
 
 CAST['ten110'] = {'name': 'Yuna',
  'package': 'character/p_ten110_1p1c/p_ten110_1p1c.gmpk',
@@ -576,7 +581,10 @@ CAST['thr100'] = {'name': 'Onion Knight',
  'rig': 'models/p_thr100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_thr100_00': 'item/w_thr100_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+ # the Knight's sword (his wep1: a speck on the belt), form 1 the Ninja's two, form 2 the Sage's staff
+ 'weapons': {'one_sheet': True, 'items': {k: 'item/w_%s.gmpk' % k for k in ('thr100_00', 'thr101_01', 'thr101_02', 'thr102_04')},
+             'slots': [('fit', 'wep0', 'thr100_00'), ('fit', 'wep1', 'thr100_00')],
+             'forms': {1: [('fit', 'wep0', 'thr101_01'), ('fit', 'wep1', 'thr101_02')], 2: [('fit', 'wep0', 'thr102_04')]}}}
 
 CAST['thr200'] = {'name': 'Cloud of Darkness',
  'cloth': [1, 2], 'loose_from': ['wep2'],   # the cape (NT swings it on its own bones, unflagged) onto retail's cape: her wep2
