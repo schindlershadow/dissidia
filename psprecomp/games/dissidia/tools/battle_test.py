@@ -275,7 +275,8 @@ def start_xvfb():
     link_dir = tempfile.mkdtemp(prefix='bt_x_')
     link = os.path.join(link_dir, 'x%08x' % random.getrandbits(32))
     os.symlink(shutil.which('Xvfb'), link)
-    p = subprocess.Popen([link, ':%d' % n, '-screen', '0', '1280x720x24', '-nolisten', 'tcp', '-ac', '+extension', 'GLX'],
+    # setpriv --pdeathsig: the kernel stops the display when this runner dies, also on SIGKILL (no finally / atexit runs then)
+    p = subprocess.Popen(['setpriv', '--pdeathsig', 'TERM', link, ':%d' % n, '-screen', '0', '1280x720x24', '-nolisten', 'tcp', '-ac', '+extension', 'GLX'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(50):
         if os.path.exists('/tmp/.X11-unix/X%d' % n):

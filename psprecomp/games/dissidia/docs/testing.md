@@ -213,6 +213,8 @@ is disabled: `walk_menus` raises unless `BT_MENU_WALK=1` is set (`battle_test.py
 really needed: recording a walk for another character or stage, a runtime without `direct_battle.cpp`, or tests of the menus themselves. A private copy of the
 work folder's memory stick and a private settings file are used, so the user's saves and settings are never touched.
 Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) and a runtime built with the test driver.
+The Xvfb display dies with the process (thread) that called `start_xvfb`, also when that is killed (`tests/run_xvfb_orphan_test.sh`).
+A display that must outlive its starter has to be started by hand.
 
     battle_test.py run     --work W --script S --fps 120 --out DIR     # one run
     battle_test.py compare --work W --script S --rates 30,120          # same script at each rate, paths lined up by game time
