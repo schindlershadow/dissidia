@@ -15,7 +15,7 @@ setting (a change is at least 0.2 % of the pixels that stand still while idle), 
 presses nothing answered, and read time minus present time (it must stay below the gap between two presents, else the matching
 is off by a picture).
 --proof MS: every second press is sent MS late while the clock starts on time; the two medians must differ by MS."""
-import argparse, ctypes as C, json, os, random, re, sys, tempfile, time
+import argparse, ctypes as C, json, os, random, re, signal, sys, tempfile, time
 import numpy as np
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -245,6 +245,7 @@ def main():
     ap.add_argument('--out', default=None)
     a = ap.parse_args()
     selftest()
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit('terminated'))   # `timeout`: the game and its X server are still stopped
     a.out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='fg_delay_'))
     results = {s: [] for s in a.settings}
     for rnd in range(a.rounds):
