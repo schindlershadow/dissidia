@@ -1,14 +1,14 @@
 # Touch layout, DLC skins, graphics, animation, surface relief: findings
 
-**Request and decisions, 23 Dec 2026.** Nothing is built yet.
+**Request and decisions, 23 Dec 2026.** The table says what became of each.
 
 | Feature | Decision | Plan |
 |---|---|---|
-| Touch move buttons, floating stick | Design approved | [touch-move-buttons](../plans/2026-12-23-touch-move-buttons.md) |
-| DLC mods as added skins, shared for the match | Wanted, without an approval list | [dlc-skins](../plans/2026-12-23-dlc-skins.md) |
-| Surface relief instead of tessellation | Look into it: trial | [surface-relief-trial](../plans/2026-12-23-surface-relief-trial.md) |
-| Animation | Look into it: trial of softer move starts; no added physics | [move-blend-trial](../plans/2026-12-23-move-blend-trial.md) |
-| Graphics | Ideas to choose from (below) | none yet |
+| Touch move buttons, floating stick | Built | [touch-move-buttons](../plans/2026-12-23-touch-move-buttons.md) |
+| DLC mods as added skins, shared for the match | In work: looks only, no approval list, 8 on per fighter, switched on and off by the player | [dlc-skins](../plans/2026-12-23-dlc-skins.md) |
+| Surface relief instead of tessellation | Built as the Raised Surfaces setting | [surface-relief-trial](../plans/2026-12-23-surface-relief-trial.md) |
+| Animation | Softer move starts tried and dropped: no visible difference; no added physics | [move-blend-trial](../plans/2026-12-23-move-blend-trial.md) |
+| Graphics | Ideas (below), on hold | none yet |
 
 ## Touch
 - Five default buttons round the face buttons: Dodge, Dash, Brave assist, HP assist, EX. Each is shown only while it can be used, and all are hidden outside a fight.

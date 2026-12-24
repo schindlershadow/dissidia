@@ -634,7 +634,8 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   joints (`grid`, `rects`), dark lines cut in (`joints`), bright parts standing out (`raised`). No rule = flat. The game
   module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
 - `joints` needs dark mortar. Where the mortar is painted light, use a small depth.
-- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame.
+- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
+  Retroid Pocket 6 (1080p, 2x) Low +1.1 / +0.3 ms, Medium +2.1 / +0.5 ms, the frame rate the same with it on and off.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
   built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
 
