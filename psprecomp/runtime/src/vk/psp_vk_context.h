@@ -8,6 +8,7 @@
 #endif
 #include "psp_vk_loader.h"   // <vulkan/vulkan.h> with function pointers resolved at run time
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -29,6 +30,8 @@ struct Swapchain {
     VkFormat format = VK_FORMAT_UNDEFINED;
     VkExtent2D extent{};
     std::vector<VkImage> images;
+    bool timed = false;               // made for timed presentation (retime_needed)
+    VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     int hdr = 0;                      // 0 SDR, 1 scRGB (R16G16B16A16_SFLOAT, extended sRGB linear), 2 HDR10 (A2B10G10R10, ST2084 PQ)
 };
 
@@ -42,6 +45,9 @@ public:
     VkPhysicalDevice physical() const { return phys_; }
     VkDevice device() const { return dev_; }
     VkQueue queue() const { return queue_; }
+    /// Held for every vkQueueSubmit / vkQueuePresentKHR / vkDeviceWaitIdle: the presenter thread (vkgl_present.cpp) shares the queue.
+    std::mutex& queue_mutex() { return queue_mutex_; }
+    void wait_idle() { std::lock_guard<std::mutex> lk(queue_mutex_); if (dev_) vkDeviceWaitIdle(dev_); }
     uint32_t queue_family() const { return qfam_; }
     VkCommandPool command_pool() const { return pool_; }
     VmaAllocator_T* allocator() const { return vma_; }
@@ -57,6 +63,8 @@ public:
     bool recreate_surface(std::string* err);   // after VK_ERROR_SURFACE_LOST_KHR (Android window recreated)
     bool create_swapchain(int w, int h, bool vsync, std::string* err);
     void destroy_swapchain();
+    // Timed presentation on / off, for this and every later create_swapchain. true: the current swapchain has the wrong present mode.
+    bool retime_needed(bool timed, bool vsync);
     const Swapchain& swapchain() const { return sc_; }
     // HDR output: the swapchain takes an HDR format when the user wants it and the surface offers one (needs
     // VK_EXT_swapchain_colorspace, enabled at instance creation when present). Takes effect at the next create_swapchain.
@@ -82,6 +90,7 @@ private:
     bool astc_ldr_ = false;
     VkDevice dev_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
+    std::mutex queue_mutex_;
     uint32_t qfam_ = 0;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VmaAllocator_T* vma_ = nullptr;
@@ -95,6 +104,8 @@ private:
     int hdr_peak_ = 0;                  // Android only: the others follow hdr_display_now
     PFN_vkSetHdrMetadataEXT set_metadata_ = nullptr;
     VkSwapchainKHR meta_for_ = VK_NULL_HANDLE; int meta_peak_ = 0, meta_paper_ = 0;   // what set_hdr_metadata sent last
+    bool timed_ = false;                // retime_needed
+    VkPresentModeKHR present_mode(bool vsync, uint32_t* offered = nullptr) const;
     bool hdr_asked_ = false;            // the surface offers HDR itself (not PSPRECOMP_VK_TEST_HDR)
     std::string hdr_reason_ = "The Vulkan swapchain has not been created yet.";
     SDL_Window* window_ = nullptr;

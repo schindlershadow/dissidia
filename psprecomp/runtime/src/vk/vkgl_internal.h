@@ -1,12 +1,15 @@
-// Internal state of the GL-on-Vulkan layer. Single-threaded: everything runs on the render (GL) thread like GL did.
+// Internal state of the GL-on-Vulkan layer. Everything runs on the render (GL) thread like GL did, except the presenter thread (vkgl_present.cpp).
 #pragma once
 #include "psp_vk_context.h"
 #include "psp_vk_glsl.h"
 #include "../../third_party/vk_mem_alloc.h"
 #include "psp_gl.h"
+#include "vkgl_present_queue.h"
 #include <SDL.h>
 #include <cstdint>
+#include <atomic>
 #include <memory>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -179,6 +182,30 @@ const char* core_hdr_reason();
 const char* rt_unavailable_reason();
 void core_swap();
 void core_set_vsync(bool v);
+void core_present_timed(bool on);
+void core_present_due(double due_ms);
+void core_present_drop();
+bool core_present_queued();
+void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e);   // src in TRANSFER_SRC, leaves dst ready to present
+
+// The presenter thread (vkgl_present.cpp).
+class Presenter {
+public:
+    ~Presenter();                      // ends the thread
+    bool start(pspvk::Context& ctx);
+    PresentQueue queue;
+    std::atomic<bool> stale{false};    // the swapchain needs a rebuild (render thread)
+private:
+    void run();
+    bool show(const PresentItem& it, bool* shown);
+    pspvk::Context* ctx_ = nullptr;
+    std::thread thread_;
+    VkCommandPool pool_ = VK_NULL_HANDLE;
+    VkCommandBuffer cb_[PresentQueue::kSlots] = {};
+    VkFence fence_[PresentQueue::kSlots] = {};
+    VkSemaphore acquire_[PresentQueue::kSlots] = {};
+    std::vector<VkSemaphore> present_;   // one per swapchain image
+};
 void core_drawable(int* w, int* h);
 void core_drawable_query(SDL_Window* window, int* w, int* h);   // current window size; resizes the default framebuffer
 

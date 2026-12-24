@@ -1,3 +1,4 @@
+#include "psp_present_sync.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
@@ -111,6 +112,15 @@ static uint32_t vblank_count_now() {
     const auto game_now = std::chrono::steady_clock::now() + std::chrono::microseconds(g_clock_skew_us.load());
     std::lock_guard<std::mutex> lk(g_vb_mutex);
     return static_cast<uint32_t>(g_vb_base + (game_now - g_vb_anchor) / g_vb_period);
+}
+
+void psp_display_grid(double* next_ms, double* period_ms) {
+    const auto skew = std::chrono::microseconds(g_clock_skew_us.load());
+    const auto game_now = std::chrono::steady_clock::now() + skew;
+    std::lock_guard<std::mutex> lk(g_vb_mutex);
+    const auto next = g_vb_anchor + ((game_now - g_vb_anchor) / g_vb_period + 1) * g_vb_period - skew;
+    *next_ms = std::chrono::duration<double, std::milli>(next.time_since_epoch()).count();
+    *period_ms = std::chrono::duration<double, std::milli>(g_vb_period).count();
 }
 
 static std::atomic<bool> g_unlocked{false};

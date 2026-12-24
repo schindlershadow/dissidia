@@ -21,6 +21,15 @@ bool init(SDL_Window* window, bool vsync, std::string* err);
 void shutdown();
 /// SDL_GL_SwapWindow equivalent: submit the frame, flip-blit the default framebuffer to the swapchain, present.
 void swap();
+/// Timed presentation (off by default: swap() presents at once). On, swap() queues the frame and a presenter thread shows
+/// it at its due time. Call these on the render thread.
+void present_timed(bool on);
+/// Due time of the next swap(), in std::chrono::steady_clock ms (without one: the next step of the frame rate's grid).
+void present_due(double due_ms);
+/// Forget the queued frames and wait until the presenter thread is idle.
+void present_drop();
+/// The last swap() was queued: the presenter thread times its present.
+bool present_queued();
 void set_swap_interval(bool vsync);
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).

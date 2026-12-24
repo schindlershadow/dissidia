@@ -1,0 +1,126 @@
+// The queue between the render thread and the presenter thread (vkgl_present.cpp): kSlots images, shown in the order
+// they were queued, each at its due time. No Vulkan here, so it is tested without a GPU (tests/test_present_queue.cpp).
+#pragma once
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
+#include <deque>
+#include <mutex>
+
+namespace vkgl {
+
+/// The clock of all due times: std::chrono::steady_clock, in ms.
+inline double present_now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+/// Due time of a frame nobody gave one (PSPRECOMP_PRESENT_TIMED): one period after the last, so render time jitter does
+/// not move it; back onto the frame rate's grid (next boundary = grid_next) when that is past or over two periods ahead.
+inline double present_grid_due(double now, double last_due, double grid_next, double period) {
+    const double due = last_due + period;
+    return due < now || due > now + 2 * period ? grid_next : due;
+}
+
+struct PresentItem {
+    int slot = -1;
+    double due_ms = 0, late_ms = 0;   // skipped when more than late_ms (one period) past due, or when the next one is due
+    uint64_t image = 0;               // VkImage in TRANSFER_SRC_OPTIMAL, GL orientation
+    int w = 0, h = 0;
+    int hdr_peak = 0, hdr_paper = 0;
+};
+
+class PresentQueue {
+public:
+    static constexpr int kSlots = 6;
+
+    // ---- render thread
+    /// A free slot, waiting at most timeout_ms for one; -1: none (or the presenter is gone).
+    int acquire_slot(int timeout_ms) {
+        std::unique_lock<std::mutex> lk(m_);
+        int got = -1;
+        cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] {
+            for (int i = 0; i < kSlots && got < 0; i++) if (!used_[i]) got = i;
+            return got >= 0 || dead_ || quit_;
+        });
+        if (dead_ || quit_) got = -1;
+        if (got >= 0) used_[got] = true;
+        else full_++;
+        return got;
+    }
+    void push(const PresentItem& it) {
+        std::lock_guard<std::mutex> lk(m_);
+        if (dead_ || quit_) return;
+        q_.push_back(it);
+        cv_.notify_all();
+    }
+    /// Forgets the queued frames and waits until the presenter is idle.
+    void drop() {
+        std::unique_lock<std::mutex> lk(m_);
+        forget();
+        cv_.wait(lk, [&] { return !busy_; });
+    }
+    void stop() {
+        std::lock_guard<std::mutex> lk(m_);
+        quit_ = true;
+        forget();
+    }
+
+    // ---- presenter thread
+    /// Blocks until the next frame is due; the thread is busy with it until done(). false: stop.
+    bool next(PresentItem* out) {
+        std::unique_lock<std::mutex> lk(m_);
+        for (;;) {
+            cv_.wait(lk, [&] { return quit_ || dead_ || !q_.empty(); });
+            if (quit_ || dead_) return false;
+            const PresentItem it = q_.front();
+            const double now = present_now_ms();
+            const bool late = now - it.due_ms > it.late_ms;
+            if (late || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
+                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++;
+                cv_.notify_all();
+                continue;
+            }
+            if (now < it.due_ms) {   // drop() / stop() wake it early
+                cv_.wait_until(lk, std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::duration<double, std::milli>(it.due_ms))));
+                continue;
+            }
+            q_.pop_front();
+            busy_ = true; busy_gen_ = gen_;
+            *out = it;
+            return true;
+        }
+    }
+    /// drop() or stop() was called since next(): the frame in hand is not wanted any more.
+    bool dropped() {
+        std::lock_guard<std::mutex> lk(m_);
+        return gen_ != busy_gen_;
+    }
+    void done(int slot, bool shown) {
+        std::lock_guard<std::mutex> lk(m_);
+        used_[slot] = false; busy_ = false;
+        shown_ += shown;
+        cv_.notify_all();
+    }
+    /// The presenter cannot go on (device lost): nothing waits for it any more.
+    void fail() {
+        std::lock_guard<std::mutex> lk(m_);
+        dead_ = true; busy_ = false;
+        forget();
+    }
+    bool dead() { std::lock_guard<std::mutex> lk(m_); return dead_; }
+    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full) { std::lock_guard<std::mutex> lk(m_); *shown = shown_; *late = late_; *replaced = replaced_; *full = full_; }
+
+private:
+    void forget() {   // m_ held
+        for (const auto& it : q_) used_[it.slot] = false;
+        q_.clear();
+        gen_++;
+        cv_.notify_all();
+    }
+    std::mutex m_;
+    std::condition_variable cv_;
+    std::deque<PresentItem> q_;
+    bool used_[kSlots] = {};
+    bool busy_ = false, quit_ = false, dead_ = false;
+    uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;
+};
+
+}  // namespace vkgl
