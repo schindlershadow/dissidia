@@ -111,8 +111,8 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
         env = 'nice -n 10 env -u DISPLAY PSPRECOMP_NO_PADS=1 PSPRECOMP_SPECTATE_DEBUG=1 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001 BT_GPU=1 BT_EGL_VENDOR=/usr/share/glvnd/egl_vendor.d/50_mesa.json SDL_AUDIODRIVER=dummy PSPRECOMP_CLOUD=0 TT_CHILD=1 ' + os.environ.get('TT_REMOTE_ENV', '')   # TT_REMOTE_ENV='K=V ..': extra variables for the remote checks (e.g. PSPRECOMP_NETSYNC_DUMP=D00)
         # the desktop's second EGL device is its RX 7900; SDL's offscreen driver takes the first, the processor's graphics (3 frames a second with three checks). TT_REMOTE_EGL=N: another one
         env = 'SDL_HINT_EGL_DEVICE=%s ' % os.environ.get('TT_REMOTE_EGL', '1') + env
-        # Mesa's helper threads: off, a game that waits for the GPU several times a frame hands every wait through three of them, each queueing for a busy processor
-        env = 'mesa_glthread=false GALLIUM_THREAD=0 ' + env
+        # no Vulkan without a window, and the game's OpenGL sends every small batch to the GPU on its own (issue #131's workaround): eight games wait for each other at 5-12 fps instead of 30/120
+        env = 'PSPRECOMP_GE_SYNC=off ' + env
         out = '$HOME/%s/out/%s' % (BASE, self.run_id)   # (absolute: every command line of the run carries it, kill() finds them by it)
         return 'cd ~/%s && mkdir -p %s && %s python3 psprecomp/games/dissidia/tools/tagteam_test.py --work work --out %s --only %s %s --save-b saves/deck/ms0' % (
             BASE, out, env, out, name, ' '.join(shlex.quote(x) for x in args))
