@@ -117,7 +117,7 @@ jobs:
             $APT install -y --no-install-recommends perl make python3 \
               libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxkbcommon-dev \
               libwayland-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
-              libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libgl-dev libegl-dev && ok=1 && break
+              libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libgl-dev libegl-dev glslang-tools && ok=1 && break
             sleep 20
           done
           [ -n "$ok" ]
@@ -222,7 +222,7 @@ jobs:
             $APT install -y --no-install-recommends perl make python3 \
               libx11-dev libxext-dev libxcursor-dev libxi-dev libxfixes-dev libxrandr-dev libxss-dev libxkbcommon-dev \
               libwayland-dev wayland-protocols libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev \
-              libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libgl-dev libegl-dev && ok=1 && break
+              libdrm-dev libgbm-dev libudev-dev libdbus-1-dev libgl-dev libegl-dev glslang-tools && ok=1 && break
             sleep 20
           done
           [ -n "$ok" ]

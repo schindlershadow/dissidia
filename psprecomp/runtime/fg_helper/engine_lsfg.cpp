@@ -2,6 +2,7 @@
 // LSFG 4.0 through LSFG4-VK (GPL-3.0-only, so this program as a whole is GPL-3.0) with the player's own Lossless.dll.
 #include "engine.h"
 #include <ff4/session.hpp>
+#include <filesystem>
 #include <fstream>
 #include <stdexcept>
 #include <vector>
@@ -31,7 +32,7 @@ struct Lsfg : FgEngineImpl {
 
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float, bool,
                                                const FgFrame src[2], std::span<const FgFrame> out) {
-    std::ifstream f(arg, std::ios::binary | std::ios::ate);
+    std::ifstream f(std::filesystem::u8path(arg), std::ios::binary | std::ios::ate);
     const std::streamoff size = f ? std::streamoff(f.tellg()) : -1;
     if (size <= 0 || uint64_t(size) > ff4::maxFileBytes) throw std::runtime_error("LSFG: cannot read Lossless.dll");
     std::vector<uint8_t> dll(static_cast<size_t>(size));

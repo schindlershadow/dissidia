@@ -79,7 +79,7 @@ set_target_properties(psprecomp_core PROPERTIES IMPORTED_LOCATION "${PSPRECOMP_C
 if(ANDROID)
     set(PSP_PLATFORM_LIBS GLESv3 log android)
 elseif(WIN32)
-    set(PSP_PLATFORM_LIBS ws2_32)
+    set(PSP_PLATFORM_LIBS ws2_32 advapi32)   # advapi32: frame generation's pipe and the registry
 else()
     set(PSP_PLATFORM_LIBS pthread)
 endif()
@@ -133,6 +133,16 @@ if(PSPRECOMP_GEN_FINGERPRINT)
     endforeach()
     message(STATUS "psprecomp: generated code fingerprint ${PSP_GEN_FP} (${psp_gen_fp_n} files)")
     set_property(SOURCE "${CMAKE_CURRENT_LIST_DIR}/src/main.cpp" APPEND PROPERTY COMPILE_DEFINITIONS "PSPRECOMP_GEN_FP=\"${PSP_GEN_FP}\"")
+endif()
+# Frame generation's helper programs go beside the game, which starts them from its own folder. A release has them in sdk/bin, also
+# for the build from sdk_v3 next to it.
+file(GLOB PSP_FG_HELPERS "${CMAKE_CURRENT_LIST_DIR}/bin/psprecomp-fg-*")
+if(NOT PSP_FG_HELPERS)
+    file(GLOB PSP_FG_HELPERS "${CMAKE_CURRENT_LIST_DIR}/../sdk/bin/psprecomp-fg-*")
+endif()
+if(PSP_FG_HELPERS AND NOT ANDROID)
+    add_custom_target(psp_fg_helpers COMMAND ${CMAKE_COMMAND} -E copy_if_different ${PSP_FG_HELPERS} "${CMAKE_CURRENT_BINARY_DIR}" VERBATIM)
+    add_dependencies(psprecomp_runtime psp_fg_helpers)
 endif()
 target_link_libraries(psprecomp_runtime PRIVATE
     $<$<NOT:$<PLATFORM_ID:Darwin>>:-Wl,--start-group> psprecomp_core ${PSP_OVERLAY_LIBS} psp::recomp
