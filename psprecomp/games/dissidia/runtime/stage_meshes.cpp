@@ -61,7 +61,8 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             stage_models(md, coarse);
             for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; plain[i] = md[i].plain; }
         }
-        std::vector<std::vector<uint8_t>> moved; auto made = round_corners(draws, &moved, coarse);
+        std::vector<std::vector<uint8_t>> moved(draws.size()); std::vector<std::vector<GeGpuVertex>> made(draws.size());
+        if (!coarse) made = round_corners(draws, &moved);   // not on Low: on a phone they take a fight from 60 to 30 frames per second
         for (size_t i = 0; i < poses.size(); i++) {
             if (made[i].empty()) { if (!teeth[i]) continue; made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(std::min(parts[poses[i]]->draw.v.size(), made[i].size())), moved[i].end(), 1); }
             const auto old = before.find(poses[i]);

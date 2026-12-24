@@ -159,8 +159,7 @@ bool stone_solid(uint64_t tex) {
     return solid.count(tex) != 0;
 }
 
-std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved, bool coarse) {
-    const float least = coarse ? 0.1f : LEAST, bent = coarse ? 0.6f : BENT;
+std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved) {
     std::vector<std::vector<GeGpuVertex>> out(draws.size());
     if (moved) moved->assign(draws.size(), {});
     struct Tri { V3 p[3], n; uint32_t id[3]; };
@@ -201,7 +200,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
         bool found = false;
         for (size_t i = 0; i < list.size() && !found; i++) for (size_t j = 0; j < i && !found; j++) {
             const Side &s = list[i], &o = list[j]; const float c = dot(s.n, o.n);
-            if (!s.solid || !o.solid || c < BLADE || c > bent || dot(o.in, s.n) > -0.3f || dot(s.in, o.n) > -0.3f) continue;   // each wall runs away behind the other
+            if (!s.solid || !o.solid || c < BLADE || c > BENT || dot(o.in, s.n) > -0.3f || dot(s.in, o.n) > -0.3f) continue;   // each wall runs away behind the other
             bool taken = false; for (const Side& q : list) taken = taken || dot(q.in, s.n) > 0.1f || dot(q.in, o.n) > 0.1f;   // something goes on from this edge outside the corner: a longer wall, a stair, a plate
             if (taken) break;
             Cut k; k.id[0] = key.first; k.id[1] = key.second; k.a = pts.p[key.first]; k.b = pts.p[key.second]; k.length = len(k.b - k.a); k.up = (k.b - k.a) * (1.f / k.length);
@@ -246,7 +245,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
         bool tangled = false; field.at.clear();
         std::vector<std::pair<V3, V3>> again;   // later passes: only around the edges that were given up
         if (pass) for (const Cut& c : field.cuts) if (c.r == 0) { const V3 g{0.8f, 0.8f, 0.8f}; again.push_back({low(c.a, c.b) - g, high(c.a, c.b) + g}); }
-        field.cuts.erase(std::remove_if(field.cuts.begin(), field.cuts.end(), [&](const Cut& c) { return c.r < least; }), field.cuts.end());
+        field.cuts.erase(std::remove_if(field.cuts.begin(), field.cuts.end(), [&](const Cut& c) { return c.r < LEAST; }), field.cuts.end());
         for (size_t i = 0; i < field.cuts.size(); i++) {
             Cut& c = field.cuts[i]; c.reach = std::max(1.f, c.tan) * c.r * 1.15f + 0.02f;
             const float e = std::max(c.reach, REACH) + 0.02f; cells(low(c.a, c.b) - V3{e, e, e}, high(c.a, c.b) + V3{e, e, e}, [&](uint64_t k) { field.at[k].push_back(uint32_t(i)); });
@@ -270,10 +269,10 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
                     for (Poly& q : now) {
                         int front = 0, back = 0; float s[32]; const size_t z = q.size();
                         if (z < 30 && !apart(c, &q[0].p, z, sizeof(Corner))) for (size_t k = 0; k < z; k++) { s[k] = dot(q[k].p - c.a, n) - at; front += s[k] > 0.005f; back += s[k] < -0.005f; }
-                        bool curved = false;   // only where a straight line between the piece's corners would miss the round by more than a millimetre
+                        bool curved = false;   // only where a straight line between the piece's corners would miss the round by more than 8 mm (at 1 mm: 1.6 times the triangles, and no visible difference)
                         if (front && back) for (size_t k = 0; k < z && !curved; k++) {
                             const Corner &u = q[k], &w = q[(k + 1) % z]; const float x = s[k], y = s[(k + 1) % z]; if (std::max(x, y) <= 0.005f || std::min(x, y) >= -0.005f) continue;
-                            const float f = x / (x - y); const V3 e = field.move(u.p + (w.p - u.p) * f, mine) - (field.move(u.p, mine) * (1 - f) + field.move(w.p, mine) * f); curved = dot(e, e) > 1e-6f;
+                            const float f = x / (x - y); const V3 e = field.move(u.p + (w.p - u.p) * f, mine) - (field.move(u.p, mine) * (1 - f) + field.move(w.p, mine) * f); curved = dot(e, e) > 0.008f * 0.008f;
                         }
                         if (!curved) { next.push_back(std::move(q)); continue; }
                         Poly a, b;
@@ -291,7 +290,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
                 for (uint32_t e : close) {
                     const Cut& c = field.cuts[e]; const float far = c.r * c.tan, mid = far - c.r * std::tan(c.turn / 4);
                     const bool flat[2] = {dot(t.n, c.n[0]) > 0.999f, dot(t.n, c.n[1]) > 0.999f};
-                    for (int w = 0; w < 2; w++) if (!flat[!w]) { split(c, c.in[w], far); if (!coarse && c.r > 0.09f && c.turn > 1.1f) split(c, c.in[w], mid); }   // (a wall is only cut along its own lines)
+                    for (int w = 0; w < 2; w++) if (!flat[!w]) { split(c, c.in[w], far); if (c.r > 0.09f && c.turn > 1.1f) split(c, c.in[w], mid); }   // (a wall is only cut along its own lines)
                     for (int k = 0; k < 2; k++) if (c.stops[k]) for (float f : {0.5f, 0.f}) split(c, c.up, k ? c.length + f * c.reach : -f * c.reach);   // where the round runs out (only matters if the edge goes on)
                     for (int k = 0; k < 2; k++) {   // where the radius grows from a smaller one at the end
                         const float r = field.radius(k ? c.b : c.a, c.thing), h = std::min((c.r - r) / SLOPE, 0.5f * c.length);

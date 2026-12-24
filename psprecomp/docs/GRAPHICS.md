@@ -678,11 +678,14 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to
   139 degrees are rounded: flatter is only a bend, sharper is a blade. Solid is every texture with a relief rule plus `k_solid`, minus
   `k_sharp`; glass, crystal, water, lava, light, leaves and gears stay as they are. Things that only stick into each other do not bend each
-  other, and a spot too tangled for a round stays sharp. Low rounds only the large corners, with fewer steps.
+  other, and a spot too tangled for a round stays sharp. Low has no round corners: on a Retroid
+  Pocket 6 they take a fight from 60 to 30 frames per second (the gear teeth and the remade models do not).
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
-  Retroid Pocket 6 (1080p, 2x) Low +1.1 / +0.3 ms, Medium +2.1 / +0.5 ms, the frame rate the same with it on and off.
+  Retroid Pocket 6 (1080p, 2x) Low +0.7 ms on two stages, 59-60 frames per second with it on and off. The new shapes on High
+  add to the GPU time of a frame (GTX 1660, 720p window, 3x): Old Chaos Shrine 21 %, Ultimecia's Castle 14 %, Order's Sanctuary 10 %, nearly
+  all of it the round corners. Compare within one run and as a share: the card changes its clock, and with it the milliseconds, by up to 5 times.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
   built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
 

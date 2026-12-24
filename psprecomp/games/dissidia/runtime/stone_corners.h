@@ -12,6 +12,6 @@ struct StageDraw {
 };
 /// The new triangles of every draw (empty: it stays as it is). A sharp outward edge is cut back into the building: nothing ever stands out of the
 /// model's own walls. Where a point goes depends only on where it is, so draws that touch still touch.
-/// `moved`: for each draw, one byte per new vertex: 1 = not where the model had it (test aid). `coarse`: only the large corners, with fewer steps (phones).
-std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved = nullptr, bool coarse = false);
+/// `moved`: for each draw, one byte per new vertex: 1 = not where the model had it (test aid).
+std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved = nullptr);
 bool stone_solid(uint64_t tex);   // a building material (not glass, crystal, water, light, leaves, gears)

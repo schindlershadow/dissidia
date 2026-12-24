@@ -1444,6 +1444,15 @@ static constexpr size_t RING_VERTS = 1u << 19;   // see the wrap comment in flus
 #else
 static constexpr size_t RING_VERTS = 131072;
 #endif
+static bool ring_finishes() {
+#if defined(PSP_GLES) && defined(PSPRECOMP_HAVE_VKGL)
+    return !vkgl::active();
+#elif defined(PSP_GLES)
+    return true;
+#else
+    return false;
+#endif
+}
 
 static bool g_fast_enabled = true;    // PSPRECOMP_GE_FAST=0 / PSPRECOMP_GE_LEGACY=1 disables
 static bool g_cpu_xform = false;      // PSPRECOMP_GE_CPU3D=1: CPU transform, still batched
@@ -1968,8 +1977,10 @@ static void flush_batch() {
         } else if (s.write + n > s.cap) {
 #ifdef PSP_GLES
             // Adreno does not honour orphaning: draws still pending when the buffer is re-specified read the NEW
-            // storage. Wait for the GPU instead and reuse the buffer; once per ring, which is rare.
-            glFinish();
+            // storage. Wait for the GPU instead and reuse the buffer; once per ring, which is rare. (Not the Vulkan layer: it gives
+            // a fresh store, and the wait would cost a fight with many vertices half its frame rate.)
+            if (ring_finishes()) glFinish();
+            else glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
 #else
             // Ring wrapped: orphan so in-flight draws keep the old storage.
             glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
@@ -2152,7 +2163,7 @@ static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n
 
 static void setup_stream(Stream& s, size_t stride, bool is3d) {
     s.stride = stride;
-    s.cap = RING_VERTS;
+    s.cap = ring_finishes() ? RING_VERTS : 131072;
     s.write = 0;
     s.stage.resize(8192 * stride);
     glGenBuffers(1, &s.vbo);
