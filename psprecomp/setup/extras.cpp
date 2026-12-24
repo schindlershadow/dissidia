@@ -248,7 +248,7 @@ std::vector<Extra> make_extras() {
         g.parent = "nt_models";
         g.feature = "nt_models";
         g.title = "Use the graphics card if it helps";
-        g.help = "Measures your PC and lets the graphics card help (a 6 MB download) when that saves a minute or more. Otherwise the processor builds the models alone. "
+        g.help = "The graphics card helps when that saves a minute or more. The installer measures it (a 6 MB download); otherwise the processor builds the models alone. "
                  "Turn it off if your graphics driver makes trouble.";
         g.icon = "crystal";
         g.android = false;
