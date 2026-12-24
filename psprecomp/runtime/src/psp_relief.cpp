@@ -24,6 +24,7 @@ in vec3 v_fx_wpos;
 uniform mat4 u_view;
 uniform sampler2D u_height;   // 1 = the painted surface, 0 = deepest
 uniform vec2 u_inside;        // 1: the picture does not repeat that way, the ray stays inside it
+uniform float u_deep;         // the rule's own depth, 1 = DEPTH
 vec2 r_lo, r_hi;
 float relief_z(vec2 uv, float lod) { return 1.0 - textureLod(u_height, clamp(uv, r_lo, r_hi), lod).r; }
 )GLSL";
@@ -43,7 +44,7 @@ const char* const k_tc = R"GLSL(
                 float l = max(0.0, lod - log2(size.x / hs.x));
                 vec2 edge = min(vec2(exp2(l) * 0.5) / hs, vec2(0.25));
                 r_lo = mix(vec2(-1e4), floor(tc) + edge, u_inside); r_hi = mix(vec2(1e4), floor(tc) + 1.0 - edge, u_inside);
-                float depth = DEPTH * fade, down = max(-dot(v, n), 0.2);
+                float depth = DEPTH * u_deep * fade, down = max(-dot(v, n), 0.2);
                 vec3 along = (v + n * -dot(v, n)) * (depth / down);                  // surface offset of the ray over the whole depth
                 vec2 duv = tx * dot(along, ga) + ty * dot(along, gb);
                 float z = 0.0, dz = 1.0 / mix(float(STEPS), float(STEPS_MIN), down), h = relief_z(tc, l), ph = h, pz = 0.0;
@@ -91,7 +92,7 @@ std::string fragment_src(int level) {
     put("uniform sampler2D u_texture;\n", std::string(k_level[level]) + k_decl, true);
     return ok ? s : std::string();
 }
-struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint height = -1, inside = -1; };
+struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint height = -1, inside = -1, deep = -1; };
 Prog g_prog[4];
 Prog& program(int level) {
     Prog& p = g_prog[level]; if (p.tried) return p;
@@ -106,7 +107,7 @@ Prog& program(int level) {
     if (!good) { char log[512] = ""; glGetShaderInfoLog(f, sizeof log, nullptr, log); std::fprintf(stderr, "[RELIEF] level %d does not build:\n%s\n", level, log); glDeleteProgram(id); }
     else {
         p.id = id; ge_shader_query_locations(id, &p.u);
-        p.height = glGetUniformLocation(id, "u_height"); p.inside = glGetUniformLocation(id, "u_inside");
+        p.height = glGetUniformLocation(id, "u_height"); p.inside = glGetUniformLocation(id, "u_inside"); p.deep = glGetUniformLocation(id, "u_deep");
     }
     glDeleteShader(v); glDeleteShader(f);
     return p;
@@ -140,13 +141,13 @@ void psp_relief_batch(const GeState& state, const GeXform3D& x, bool alpha_doubl
         if (on != was) { std::fprintf(stderr, "[RELIEF] %s: GPU %.3f ms/frame\n", was ? "on" : "off", vkgl::take_gpu_ms()); was = on; }
         if (!on) return;
     }
-    int repeats = 3; const GLuint height = ge_texture_bound_height(&repeats); if (!height) return;   // no rule for this texture
+    int repeats = 3; float deep = 1.0f; const GLuint height = ge_texture_bound_height(&repeats, &deep); if (!height) return;   // no rule for this texture
     Prog& p = program(level); if (!p.id) return;
     glUseProgram(p.id); ge_shader_note_external_program();
     ge_shader_upload_to(p.u, state, &x, alpha_double);
     glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f);
     if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);   // stage surfaces have none (the caller checks)
     if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
-    glUniform1i(p.height, 1); glUniform2f(p.inside, repeats & 1 ? 0.0f : 1.0f, repeats & 2 ? 0.0f : 1.0f);
+    glUniform1i(p.height, 1); glUniform1f(p.deep, deep); glUniform2f(p.inside, repeats & 1 ? 0.0f : 1.0f, repeats & 2 ? 0.0f : 1.0f);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, height); glActiveTexture(GL_TEXTURE0);
 }

@@ -79,10 +79,11 @@ namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
 constexpr uint32_t CAM_UPDATE = 0x08B3CA24u;   // ovl_battle: per-frame camera manager update
+constexpr uint32_t CAM_NEARFADE = 0x08B3C1E0u; // ovl_battle: fades a fighter the camera is inside of (a1 = eye)
 constexpr uint32_t CAM_SETEYE = 0x0885EAA8u;   // EBOOT: camera->eye = *a1
 
 uint8_t* g_ram = nullptr;
-FuncPtr g_orig_update = nullptr, g_orig_seteye = nullptr;
+FuncPtr g_orig_update = nullptr, g_orig_seteye = nullptr, g_orig_nearfade = nullptr;
 uint32_t g_mgr = 0;
 bool g_in_update = false;
 int g_eye_calls = 0;
@@ -867,6 +868,19 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     g_orig_seteye(rdram, ctx);
 }
 
+// The game makes a fighter half see-through when its camera is inside of them. It measures from its own camera, which a
+// wall can push into the fighter while ours (turned or held) is metres away: measure from the eye that is shown.
+void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t mgr = static_cast<uint32_t>(ctx->r[4]), eye = static_cast<uint32_t>(ctx->r[5]);
+    static const bool off = ENV_HOT("PSPRECOMP_CAM_NEARFADE_OLD") != nullptr;
+    const float asked[3] = {rdf(eye), rdf(eye + 4), rdf(eye + 8)};
+    if (!off && g_in_update) for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, g_final_eye[i]);
+    g_orig_nearfade(rdram, ctx);
+    for (uint32_t i = 0; i < 3; i++) wrf(eye + 4 * i, asked[i]);
+    static int left = [] { const char* e = ENV_HOT("PSPRECOMP_CAM_NEARFADE_LOG"); return e ? std::atoi(e) : 0; }();
+    if (left > 0) { left--; std::fprintf(stderr, "[NEARFADE] asked %.2f,%.2f,%.2f shown %.2f,%.2f,%.2f alpha %.2f %.2f\n", asked[0], asked[1], asked[2], g_final_eye[0], g_final_eye[1], g_final_eye[2], rdf(mgr + 0x6F0), rdf(mgr + 0x6FC)); }
+}
+
 }  // namespace
 
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
@@ -904,6 +918,7 @@ void dissidia_camera_install(uint8_t* rdram) {
     g_lock_fn = dissidia_ovl_battle_lookup(LOCK_TARGET);
     g_orig_update = dissidia_ovl_battle_lookup(CAM_UPDATE);
     g_orig_seteye = psp_dispatch_probe_lookup(CAM_SETEYE);
+    if ((g_orig_nearfade = dissidia_ovl_battle_lookup(CAM_NEARFADE))) psp_dispatch_register(CAM_NEARFADE, dissidia_cam_nearfade);
     if (!g_orig_update || !g_orig_seteye) {
         std::fprintf(stderr, "[CAM] hooks NOT installed (update %p seteye %p)\n", (void*)g_orig_update, (void*)g_orig_seteye);
         return;

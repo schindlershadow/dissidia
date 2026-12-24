@@ -47,6 +47,36 @@ int main() {
     m = psp_relief_height(px.data(), 1, 1, r, &w, &h); CHECK(w == 1 && h == 1 && m.size() == 1);
     CHECK(psp_relief_height(px.data(), 0, 0, r, &w, &h).empty());
     CHECK(psp_relief_default(true, true) == 1); CHECK(psp_relief_default(false, false) == 1); CHECK(psp_relief_default(false, true) == 3);
+
+    CHECK(!psp_relief_parse("1 bowls 1 100 100", &id, &r)); CHECK(!psp_relief_parse("1 bowls 1 100 100 0", &id, &r));   // x y radius
+    CHECK(psp_relief_parse("1 bowls 1 100 100 30 500 300 20", &id, &r));        // craters: a round hollow, the ground around it is flat
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
+    CHECK(at(100, 100) < 20); CHECK(at(100, 118) > at(100, 100) + 40); CHECK(at(100, 118) < 250); CHECK(at(100, 134) == 255); CHECK(at(250, 250) == 255);
+    CHECK(at(500, 300) < 20); CHECK(at(4, 300) < 250);                           // the second one goes on over the edge
+    for (auto& c : px) c = 160;                                                 // pale brick: the mortar is only a little darker
+    for (int y = 0; y < 512; y++) for (int x = 100; x < 106; x++) put(x, y, 142);
+    CHECK(psp_relief_parse("1 joints 1", &id, &r)); m = psp_relief_height(px.data(), 512, 512, r, &w, &h); CHECK(at(103, 200) > 200);
+    CHECK(psp_relief_parse("1 joints 1 5", &id, &r)); m = psp_relief_height(px.data(), 512, 512, r, &w, &h); CHECK(at(103, 200) < 120); CHECK(at(200, 200) > 250);
+    CHECK(!psp_relief_parse("1 joints 1 0", &id, &r));
+    CHECK(psp_relief_parse("1 framed 1 2", &id, &r));                           // brick between bright pillars: the pillar stands out, the mortar is cut deeper than the brick
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, x < 100 ? 200 : y % 64 < 6 ? 40 : 80);
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
+    CHECK(at(90, 220) > at(130, 220) + 40); CHECK(at(300, 220) > at(300, 195) + 40);
+
+    CHECK(!psp_relief_parse("1 bars 1 0 10 10", &id, &r)); CHECK(!psp_relief_parse("1 bars 1 0 10 10 20 20 0", &id, &r));   // gain, then x0 y0 x1 y1 half width
+    CHECK(psp_relief_parse("1 bars 1 2 50 0 50 512 20 200 200 300 300 10", &id, &r));   // a grate: named bars and thin bright wires stay up, all else is deep, bright or not
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, x > 380 ? 150 : 40);
+    for (int y = 0; y < 512; y++) for (int x = 120; x < 126; x++) put(x, y, 220);
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
+    CHECK(at(50, 100) == 255); CHECK(at(250, 250) == 255); CHECK(at(250, 280) < 20); CHECK(at(123, 400) > 200); CHECK(at(450, 100) < 20); CHECK(at(160, 100) < 20);
+
+    CHECK(psp_relief_parse("1 joints 1 -5", &id, &r));                          // below 0: the lines are light (white mortar)
+    for (auto& c : px) c = 100;
+    for (int y = 0; y < 512; y++) { for (int x = 100; x < 106; x++) put(x, y, 125); for (int x = 300; x < 306; x++) put(x, y, 70); }
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h); CHECK(at(103, 200) < 120); CHECK(at(200, 200) > 250); CHECK(at(303, 200) > 250);
+    CHECK(!psp_relief_parse("1 raised 4", &id, &r)); CHECK(psp_relief_parse("1 rects 2.5 0 0 200 512", &id, &r));   // up to three times the depth: the map uses its whole range
+    CHECK(r.scale() == 2.5f); m = psp_relief_height(px.data(), 512, 512, r, &w, &h); CHECK(at(100, 100) == 255); CHECK(at(400, 100) == 0);
+    CHECK(psp_relief_parse("1 rects 0.5 0 0 200 512", &id, &r)); CHECK(r.scale() == 1.0f);
     std::puts(bad ? "FAILED" : "relief heights: ok");
     return bad != 0;
 }

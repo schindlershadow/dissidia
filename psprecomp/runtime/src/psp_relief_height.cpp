@@ -7,13 +7,15 @@
 bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
     std::istringstream in(line.substr(0, line.find('#')));
     std::string hex, kind; ReliefRule r; float x;
-    if (!(in >> hex >> kind >> r.depth) || hex.size() > 16 || !(r.depth > 0.0f && r.depth <= 1.0f)) return false;
+    if (!(in >> hex >> kind >> r.depth) || hex.size() > 16 || !(r.depth > 0.0f && r.depth <= 3.0f)) return false;
     char* end = nullptr; const uint64_t v = std::strtoull(hex.c_str(), &end, 16);
     if (*end || !v) return false;
     while (in >> x) r.v.push_back(x);
     if (kind == "grid") { r.kind = ReliefRule::Grid; if ((r.v.size() != 6 && r.v.size() != 9) || !(r.v[0] >= 8 && r.v[1] >= 8 && r.v[2] > 0)) return false; }
     else if (kind == "rects") { r.kind = ReliefRule::Rects; if (r.v.empty() || r.v.size() % 4) return false; }
-    else if (kind == "joints") r.kind = ReliefRule::Joints;
+    else if (kind == "bowls") { r.kind = ReliefRule::Bowls; if (r.v.empty() || r.v.size() % 3) return false; for (size_t i = 2; i < r.v.size(); i += 3) if (!(r.v[i] > 0)) return false; }
+    else if (kind == "bars") { r.kind = ReliefRule::Bars; if (r.v.size() % 5 != 1 || r.v[0] < 0) return false; for (size_t i = 5; i < r.v.size(); i += 5) if (!(r.v[i] > 0)) return false; }
+    else if (kind == "joints" || kind == "framed") { r.kind = kind == "joints" ? ReliefRule::Joints : ReliefRule::Framed; if (r.v.size() > 1 || (r.v.size() == 1 && r.v[0] == 0)) return false; }
     else if (kind == "raised") r.kind = ReliefRule::Raised;
     else return false;
     *id = v; *rule = r;
@@ -76,20 +78,41 @@ std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, cons
             } else for (size_t i = 0; i < r.v.size(); i += 4) d = std::min(d, outside(fx, fy, r.v[i], r.v[i + 1], r.v[i + 2], r.v[i + 3]));
             o[size_t(y) * w + x] = 1 - smooth(-0.1f * gap, 0.4f * gap, d);   // a slightly worn edge
         }
+    } else if (r.kind == ReliefRule::Bowls) {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (size_t i = 0; i < r.v.size(); i += 3) {
+            const float dx = std::fabs((x + 0.5f) * 512 / w - r.v[i]), dy = std::fabs((y + 0.5f) * 512 / h - r.v[i + 1]);
+            o[size_t(y) * w + x] = std::min(o[size_t(y) * w + x], smooth(0, 1, std::hypot(std::min(dx, 512 - dx), std::min(dy, 512 - dy)) / r.v[i + 2]));
+        }
     } else {
         Img l(o.size()); std::vector<float> n(o.size());
         for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) { const uint8_t* p = rgba + (size_t(y) * sw + x) * 4; const size_t i = size_t(y * h / sh) * w + size_t(x) * w / sw; l[i] += (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255; n[i] += 1; }
         for (size_t i = 0; i < l.size(); i++) l[i] /= n[i];
         const Img mean = around(l, w, h); l = blur(l, w, h, 0.8f * w / 256 + 0.2f);
-        if (r.kind == ReliefRule::Joints) {   // what filling the narrow dark places would add
+        auto most = [](const std::vector<float>& v) { return *std::max_element(v.begin(), v.end()); };
+        auto least = [](const std::vector<float>& v) { return *std::min_element(v.begin(), v.end()); };
+        if (r.kind == ReliefRule::Bars) {   // wires: what is lost when the narrow bright places are taken away
+            const int k = std::max(1, w / 50); const Img open = lines(lines(l, w, h, k, least), w, h, k, most);
+            for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+                const size_t i = size_t(y) * w + x; const float px = (x + 0.5f) * 512 / w, py = (y + 0.5f) * 512 / h;
+                o[i] = smooth(0.1f, 0.35f, r.v[0] * (l[i] - open[i]) / (mean[i] + 0.08f));
+                for (size_t b = 1; b < r.v.size(); b += 5) {
+                    const float ax = r.v[b], ay = r.v[b + 1], dx = r.v[b + 2] - ax, dy = r.v[b + 3] - ay, t = std::clamp(((px - ax) * dx + (py - ay) * dy) / std::max(dx * dx + dy * dy, 1e-3f), 0.0f, 1.0f);
+                    o[i] = std::max(o[i], 1 - smooth(-1.5f, 1.5f, std::hypot(px - ax - t * dx, py - ay - t * dy) - r.v[b + 4]));
+                }
+            }
+        }
+        const bool raised = r.kind == ReliefRule::Raised || r.kind == ReliefRule::Framed;
+        if (raised) for (size_t i = 0; i < o.size(); i++) o[i] = smooth(-0.6f, 0.6f, (l[i] - mean[i]) / (mean[i] + 0.08f));
+        if (r.kind == ReliefRule::Joints || r.kind == ReliefRule::Framed) {   // what filling the narrow dark places would add
+            const float gain = r.v.empty() ? 1.0f : r.v[0];
             const int k = std::max(1, w / 40);
-            const Img full = lines(lines(l, w, h, k, [](const std::vector<float>& v) { return *std::max_element(v.begin(), v.end()); }), w, h, k, [](const std::vector<float>& v) { return *std::min_element(v.begin(), v.end()); });
-            for (size_t i = 0; i < o.size(); i++) o[i] = 1 - smooth(0.06f, 0.3f, (full[i] - l[i]) / (mean[i] + 0.08f));
-        } else for (size_t i = 0; i < o.size(); i++) o[i] = smooth(-0.6f, 0.6f, (l[i] - mean[i]) / (mean[i] + 0.08f));
+            const bool light = gain < 0; const Img full = light ? lines(lines(l, w, h, k, least), w, h, k, most) : lines(lines(l, w, h, k, most), w, h, k, least);
+            for (size_t i = 0; i < o.size(); i++) { const float cut = smooth(0.06f, 0.3f, gain * (full[i] - l[i]) / (mean[i] + 0.08f)); o[i] = raised ? 0.35f * (1 - cut) + 0.65f * o[i] : 1 - cut; }
+        }
         o = blur(o, w, h, 0.7f);
     }
     std::vector<uint8_t> out(o.size());
-    for (size_t i = 0; i < o.size(); i++) out[i] = uint8_t(std::lround(255 * (1 - r.depth * (1 - std::clamp(o[i], 0.0f, 1.0f)))));
+    for (size_t i = 0; i < o.size(); i++) out[i] = uint8_t(std::lround(255 * (1 - std::min(r.depth, 1.0f) * (1 - std::clamp(o[i], 0.0f, 1.0f)))));
     return out;
 }
 

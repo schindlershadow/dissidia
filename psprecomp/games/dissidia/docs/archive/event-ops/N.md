@@ -93,7 +93,7 @@ Flags at +0x34:
 - **0x10** call vtable +0x80 (FUN_08B3E8D0 → FUN_08B3D8C0) after smoothing; probably a stage/collision clamp (weak).
 - **0x20 clear** → on enter, actor+0x388 lo |= 0x40000000 (mask 0x08B3F240); cleared on exit (0x08B3F248). FUN_08837F6C (update-list filter, from FUN_088412E4) uses that bit to **keep the actor updating while +0x380 bit 0x04000000 (pause/time-stop) is set**. So by default the camera owner keeps animating during a freeze; flag 0x20 opts out.
 - **0x40** → on enter the **opponent's** +0x380 |= 0x00800000, cleared on exit (0x08B3E69C, mask 0xFF7FFFFF). FUN_08837F6C drops actors with that bit from the update list, so **the opponent is frozen** for the camera's duration.
-- **0x100** → the camera manager FUN_08B3CA24 (0x08B3CE14, slot +0x68 = FUN_08B3E888) runs FUN_08B3C1E0 (a per-fighter alpha table at mgr+0x6F0) instead of resetting it to 1.0. Probably **fades fighters that block the view** (weak).
+- **0x100** → the camera manager FUN_08B3CA24 (0x08B3CE14, slot +0x68 = FUN_08B3E888) runs FUN_08B3C1E0 (a per-fighter alpha table at mgr+0x6F0) instead of resetting it to 1.0. It **fades a fighter the camera is inside of** to 0.5 (eye nearer than the body sphere's radius + 0.5, 0.05 a frame). It also runs in normal play.
 - FOV: taken from the camera bone (FUN_08836A30 output → cam+0xD0), not from the record.
 
 **Retail usage:**

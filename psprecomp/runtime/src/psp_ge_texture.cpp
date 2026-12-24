@@ -653,7 +653,7 @@ static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() {
     }();
     return psp_relief_level() ? m : none;
 }
-struct ReliefTex { GLuint tex = 0; int src_w = 0, repeats = 3; };
+struct ReliefTex { GLuint tex = 0; int src_w = 0, repeats = 3; float scale = 1.0f; };
 static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
 static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {   // GL_TEXTURE_2D of unit 0 is bound again by the caller
     const auto it = relief_rules().find(tid);
@@ -664,16 +664,16 @@ static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {   // 
     if (px.empty()) return;
     std::vector<uint8_t> four(px.size() * 4); for (size_t i = 0; i < px.size(); i++) std::memset(&four[i * 4], px[i], 4);
     if (!t.tex) glGenTextures(1, &t.tex);
-    t.src_w = w; t.repeats = psp_relief_repeats(rgba, w, h);
+    t.src_w = w; t.repeats = psp_relief_repeats(rgba, w, h); t.scale = it->second.scale();
     glBindTexture(GL_TEXTURE_2D, t.tex);
     glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, hw, hh, 0, GL_RGBA, GL_UNSIGNED_BYTE, four.data());
     glGenerateMipmap(GL_TEXTURE_2D);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 }
-unsigned ge_texture_bound_height(int* repeats) {
+unsigned ge_texture_bound_height(int* repeats, float* scale) {
     if (relief_rules().empty()) return 0;
     const auto it = g_relief_tex.find(g_bound_pack_id);
-    if (it != g_relief_tex.end()) { *repeats = it->second.repeats; return it->second.tex; }
+    if (it != g_relief_tex.end()) { *repeats = it->second.repeats; *scale = it->second.scale; return it->second.tex; }
     static const bool log = ENV_HOT("PSPRECOMP_RELIEF_LOG") != nullptr;   // the stage textures that still need a rule
     if (log && g_bound_pack_id) { static std::unordered_map<uint64_t, int> seen; if (++seen[g_bound_pack_id] == 300) std::fprintf(stderr, "[RELIEF] no rule: %016llx\n", (unsigned long long)g_bound_pack_id); }
     return 0;
