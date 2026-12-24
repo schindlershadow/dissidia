@@ -74,7 +74,6 @@ def play(a, split, names, res):
         f.write(re.sub(r'(?m)^(\+?\d+ shot )(\S+)$', lambda m: m.group(1) + os.path.join(out, m.group(2) + '.tga'), text))
     env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
-           'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
            'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
@@ -207,6 +206,7 @@ class Run:
         e = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
              'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_L30_PACE': 'clock',
              'PSPRECOMP_ADHOC_SERVER': '127.0.0.1',   # a test game stays off the public lobby
+             'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
              'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
         e.update(env or {})
@@ -353,7 +353,8 @@ def full(r, after=0):   # the summary lines with all their numbers: (real, shown
 
 
 def logic30(r, after, bad, name):
-    v = [float(x) for x in re.findall(r'30 Hz logic: ([\d.]+) gameplay', r.log()[after:])][1:]
+    # a game at 30 fps (interval 2) has no drawn-only frames and no "30 Hz logic" line: its frame rate is the logic rate
+    v = [float(a or b) for a, b in re.findall(r'30 Hz logic: ([\d.]+) gameplay|\[FPS\] logic ([\d.]+) Hz, interval 2', r.log()[after:])][1:]
     print('%s: 30 Hz logic %s' % (name, v))
     if not v or any(abs(x - 30) > 0.6 for x in v):
         bad.append('%s: 30 Hz logic not at 30: %s' % (name, v))
