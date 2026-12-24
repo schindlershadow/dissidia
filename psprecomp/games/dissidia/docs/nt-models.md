@@ -393,6 +393,10 @@ them itself.
 - NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay.
 - NT has no Ultima Weapon, Lion Heart or Caladbolg either (Cloud, Squall and Tidus `wep1`, their EX weapons; NT's nearest is a purple
   sword): no slot for it, so retail's stays, and `weapon_hd` leaves pictures that are still retail's alone.
+- The fit tries both ends and two rolls and takes the nearest shape. On a weapon with a blade at each end, or a guard of two sides,
+  the scores nearly tie and the wrong one can win (Kain's spear was upside down, Gabranth's joined swords end for end, Cecil's lance had
+  its tassel on top): `('fit', slot, item, (end for end, 0 or 180))` gives the way. Compare each new weapon with retail's in one view.
+- Exdeath's `wep1` is the ornament on his hip, not a sword: `empty`, NT's body wears its own.
 - Bartz fights with his friends' weapons: the recipe reads theirs. `wep16` / `wep17` are his EX cape: hidden (`empty`) where
   NT's body wears one, retail's in the 2nd costume (`weapons['keep']`). A slot
   whose picture a kept part also shows moves to a material only weapons use (`weapons.weapon_spec`).

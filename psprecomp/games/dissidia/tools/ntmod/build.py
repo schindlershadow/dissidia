@@ -2362,8 +2362,8 @@ def _fill_slots(S, items, spec_w, log):
 
 def _slot_step(S, step, items, spec_w, log, skip=None):
     from . import weapons as W
-    if step[0] == 'fit':
-        S.fit(step[1], items[step[2]], log=log)
+    if step[0] == 'fit':                               # ('fit', slot, item[, way: Slots.fit])
+        S.fit(step[1], items[step[2]], log=log, way=step[3] if len(step) > 3 else None)
     elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
         S.fit_best(step[1], items, log=log)
     elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip

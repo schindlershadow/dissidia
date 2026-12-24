@@ -97,8 +97,8 @@ CAST['fiv100'] = {'name': 'Bartz',
                                                          'nin100_00', 'nin100_01', 'nin100_02', 'eht100_00', 'ten100_00', 'fiv100_00')},
              'keep': {'2p': ('wep16', 'wep17')},
              'slots': [('fit', 'wep0', 'one100_00'), ('fit', 'wep1', 'two100_02'), ('fit', 'wep2', 'thr100_00'), ('fit', 'wep3', 'for100_00'),
-                       ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'fiv100_00'),
-                       ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for101_01'), ('fit', 'wep13', 'eht100_00'),
+                       ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'fiv100_00', (False, 0)),
+                       ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for101_01', (False, 180)), ('fit', 'wep13', 'eht100_00'),
                        ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('empty', 'wep16'), ('empty', 'wep17')]}}
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
@@ -129,7 +129,8 @@ CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
  'rig': 'models/p_fiv200_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_fiv200_00': 'item/w_fiv200_00.gmpk'}, 'slots': [('best', 'wep0'), ('best', 'wep1')]}}
+ # wep1: the beads and horn on his hip; NT's body wears its own (a small sword stuck out there)
+ 'weapons': {'items': {'w_fiv200_00': 'item/w_fiv200_00.gmpk'}, 'slots': [('best', 'wep0'), ('empty', 'wep1')]}}
 
 CAST['for100'] = {'name': 'Cecil',
  'package': 'character/p_for100_1p1c/p_for100_1p1c.gmpk',
@@ -159,7 +160,7 @@ CAST['for100'] = {'name': 'Cecil',
  'skin': 'nt',
  # lance and sword, the Dark Knight's and (form 1) the Paladin's
  'weapons': {'one_sheet': True, 'items': {k: 'item/w_%s.gmpk' % k for k in ('for101_01', 'for101_01_2p1c', 'for100_00', 'for100_00_2p1c')},
-             'slots': [('fit', 'wep0', 'for101_01'), ('fit', 'wep1', 'for101_01_2p1c')],
+             'slots': [('fit', 'wep0', 'for101_01', (False, 180)), ('fit', 'wep1', 'for101_01_2p1c')],
              'forms': {1: [('fit', 'wep0', 'for100_00'), ('fit', 'wep1', 'for100_00_2p1c')]}}}
 
 CAST['for110'] = {'name': 'Kain',
@@ -190,7 +191,8 @@ CAST['for110'] = {'name': 'Kain',
  'rig': 'models/p_for110_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('best', 'wep0')]}}
+ # its way round given: the barbed point down in his idle (both ends are blades: the shape fit had it upside down, 0.085 to 0.095)
+ 'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))]}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
                'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
@@ -809,7 +811,8 @@ CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
   'weapons': {'one_sheet': True, 'items': {'w_dlc120_00': 'item/w_dlc120_00.gmpk',
                         'w_dlc120_01': 'item/w_dlc120_01.gmpk',
                         'w_dlc120_02': 'item/w_dlc120_02.gmpk'},
-              'slots': [('best', 'wep0'), ('best', 'wep1'), ('best', 'wep2')]}}
+              # wep2: the joined swords, the big blade at retail's end
+              'slots': [('best', 'wep0'), ('best', 'wep1'), ('fit', 'wep2', 'w_dlc120_02', (False, 0))]}}
 
 for _r in CAST.values():
     look_defaults(_r)

@@ -220,19 +220,21 @@ class Slots:
         """one triangle of no size in the hand, as retail's own _w / assist models leave a slot"""
         self.put(s, Mesh(np.zeros((3, 3)), [[0, 1, 2]], np.zeros((1, 3, 2)), None, None, None, [None], [False]), np.zeros((3, 3)), self.hand(s))
 
-    def fit(self, s, model_mesh, log=print):
-        """model into slot s, both ways round and both rolls about the blade: the one nearest the old weapon"""
+    def fit(self, s, model_mesh, log=print, way=None):
+        """model into slot s, both ways round and both rolls about the blade: the one nearest the old weapon, or way =
+        (end for end, roll 0 / 180) where the shapes cannot tell"""
         hand = self.hand(s)
         own = np.array([w.get(hand, 0) > 0.5 for w in self.slots[s][2]])
         old_local = self.local(s, hand)
         g = self.M(hand)[:3, 3]
         best = None
-        for flip in (False, True):
+        ways = [way] if way else [(f, r) for f in (False, True) for r in (0, 180)]
+        for flip in sorted({f for f, _ in ways}):
             Q, k = fit_into(model_mesh.co, old_local, own, flip)
             M = self.M(hand)
             P = (np.c_[Q, np.ones(len(Q))] @ M.T)[:, :3]
             far = P[np.argmax(np.linalg.norm(P - g, axis=1))] - g
-            for roll in (0, 180):
+            for roll in [r for f, r in ways if f == flip]:
                 R = _rot(far, math.radians(roll))
                 P2 = (P - g) @ R.T + g
                 c = chamfer(P2, self.old(s))
