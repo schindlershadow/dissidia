@@ -74,6 +74,7 @@ def play(a, split, names, res):
         f.write(re.sub(r'(?m)^(\+?\d+ shot )(\S+)$', lambda m: m.group(1) + os.path.join(out, m.group(2) + '.tga'), text))
     env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
+           'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
            'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
@@ -353,10 +354,9 @@ def full(r, after=0):   # the summary lines with all their numbers: (real, shown
 
 def logic30(r, after, bad, name):
     v = [float(x) for x in re.findall(r'30 Hz logic: ([\d.]+) gameplay', r.log()[after:])][1:]
-    if v:
-        print('%s: 30 Hz logic %s' % (name, v))
-        if any(abs(x - 30) > 0.6 for x in v):
-            bad.append('%s: 30 Hz logic not at 30: %s' % (name, v))
+    print('%s: 30 Hz logic %s' % (name, v))
+    if not v or any(abs(x - 30) > 0.6 for x in v):
+        bad.append('%s: 30 Hz logic not at 30: %s' % (name, v))
 
 
 def case_fill(a, bad):
