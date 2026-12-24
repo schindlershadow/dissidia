@@ -11,6 +11,18 @@
 namespace vkgl { bool test_active(); }
 #define active() test_active()   // which renderer the run "uses"
 #endif
+// The toast, the window and its display are faked too (no window here).
+#include <SDL.h>
+#include "psp_event_loop.h"
+#include "psp_ge_draw.h"
+SDL_Window* test_window();
+int test_display_of(SDL_Window*);
+int test_display_mode(int, SDL_DisplayMode*);
+void test_toast(const char*, int, int = 10);
+#define psp_get_sdl_window() test_window()
+#define SDL_GetWindowDisplayIndex(w) test_display_of(w)
+#define SDL_GetCurrentDisplayMode(i, m) test_display_mode(i, m)
+#define ge_draw_toast_deferred(...) test_toast(__VA_ARGS__)
 #include "../src/psp_settings.cpp"
 #include "test_settings_fg_stubs.h"
 
@@ -18,12 +30,20 @@ namespace vkgl { bool test_active(); }
 static bool g_vulkan_running = false, g_gpu_ok = true, g_files = false;
 static std::atomic<int> g_installs{0}, g_release{0};   // g_release: 1 = let the download finish, 2 = let it fail
 static FgMode g_applied = FgMode::Off;
+static int g_mode_calls = 0, g_target = 0, g_target_calls = 0, g_fps_now = 60, g_display = 0, g_mode_reads = 0;
+static int g_hz[2] = {144, 75};
+static bool g_has_window = false;
+static std::string g_toast;
+SDL_Window* test_window() { return g_has_window ? reinterpret_cast<SDL_Window*>(&g_display) : nullptr; }   // only compared with null
+int test_display_of(SDL_Window*) { return g_display; }
+int test_display_mode(int i, SDL_DisplayMode* m) { ++g_mode_reads; *m = {}; m->refresh_rate = g_hz[i]; return 0; }
+void test_toast(const char* t, int, int) { g_toast = t; }
 #ifdef PSPRECOMP_HAVE_VKGL
 bool vkgl::test_active() { return g_vulkan_running; }
 #endif
-void psp_fg_set_mode(FgMode m) { g_applied = m; }
+void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
-void psp_fg_set_target(int) {}
+void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 bool psp_fg_available(std::string* why) {
     if (!g_gpu_ok && why) *why = "The Vulkan driver cannot share images and timeline semaphores with another program.";
     return g_gpu_ok;
@@ -74,9 +94,12 @@ static void reset(bool vulkan, const std::string& ini = "") {
     std::ofstream(settings_path(), std::ios::trunc) << ini;
     read_file();
     g_vulkan_running = vulkan; g_gpu_ok = true; g_restart_pending = false;
+    g_fg_ready = false;
     g_built_page = -1;
     build_rows();
 }
+static void next_start() { g_fg_started = false; g_fg_ready = false; }   // the once-per-run state, as a new process has it
+static void ticks(int n = 3) { while (n--) psp_settings_tick(); }
 static void dump(const char* name) {
     const char* dir = std::getenv("DUMP_SETTINGS");
     if (!dir) return;
@@ -105,7 +128,7 @@ int main() {
     for (const char* k : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}) psp_plat::setenv_(k, dir.c_str());   // nothing of the user's
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
     static const int rates[] = {30, 60, 1000};
-    psp_settings_set_frame_rate_hook({rates, 3, [] { return 60; }, [](int) {}});
+    psp_settings_set_frame_rate_hook({rates, 3, [] { return g_fps_now; }, [](int) {}});
     g_page = 0;   // Display
     g_res.push_back({});   // Window Size lists the window's sizes, and there is no window
 
@@ -122,9 +145,15 @@ int main() {
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
     CHECK(fg().badge == "Saved");
     CHECK(fg().help.find("The HUD and menus are never generated.") != std::string::npos);
+    CHECK(fg().help.find("adds only what the game misses of your Battle Frame Cap;") != std::string::npos);
     CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.") != std::string::npos);
     psp_settings_tick();
     CHECK(g_installs == 0 && g_applied == FgMode::Off);
+    CHECK(g_mode_calls == 0 && g_target_calls == 0);   // off: nothing is told
+    psp_plat::setenv_("PSPRECOMP_FRAME_GEN", "4");   // the choice is not read again every tick
+    ticks();
+    CHECK(g_applied == FgMode::Off && g_mode_calls == 0);
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
     dump("fg_off");
 
     // picking a mode without the files starts one download; nothing is applied until it ends
@@ -139,6 +168,9 @@ int main() {
     CHECK(g_installs == 1);
     g_release = 1;
     tick_until([] { return g_applied == FgMode::X2; });   // the last one picked, without a restart
+    const int mode_calls = g_mode_calls, target_calls = g_target_calls;
+    ticks();
+    CHECK(g_mode_calls == mode_calls && g_target_calls == target_calls);   // only changes are told
     CHECK(fg().value == "2x" && !g_restart_pending && g_installs == 1);
 
     // the saved values, in order; files there: no download
@@ -179,17 +211,32 @@ int main() {
     CHECK(g_installs == before + 1);
 
 #ifdef PSPRECOMP_HAVE_VKGL
-    // on OpenGL a pick saves Vulkan too and the restart question comes
+    // on OpenGL a pick saves Vulkan too and the restart question comes; nothing is applied while this run is OpenGL
     g_files = true;
     reset(false);
     right();
     CHECK(saved("frame_gen") == "fill" && saved("renderer") == "vulkan");
-    CHECK(g_restart_pending && fg().badge == "Next start");
+    CHECK(restart_wanted() && fg().badge == "Next start");
+    tick_until([] { return !g_fg_busy; });
+    ticks();
+    CHECK(g_applied == FgMode::Off);
+    // stepping back to Off in the same visit takes both back
+    left();
+    CHECK(saved("frame_gen") == "off" && saved("renderer") == "<none>" && !restart_wanted());
+    reset(false, "renderer=gl\n");
+    right(); right(); left(); left();
+    CHECK(saved("renderer") == "gl" && !restart_wanted());
+    tick_until([] { return !g_fg_busy; });
+    // another change that needs the restart keeps it
+    reset(false);
+    g_restart_pending = true;
+    right(); left();
+    CHECK(restart_wanted());
     tick_until([] { return !g_fg_busy; });
     // and on Vulkan with OpenGL saved for the next start, the pick takes that back
     reset(true, "renderer=gl\n");
     right();
-    CHECK(saved("renderer") == "vulkan" && !g_restart_pending);
+    CHECK(saved("renderer") == "vulkan" && !restart_wanted());
     tick_until([] { return !g_fg_busy; });
 #endif
 
@@ -200,13 +247,18 @@ int main() {
     CHECK(fg().help.find("cannot share images and timeline semaphores") != std::string::npos);
     right(); press();
     CHECK(saved("frame_gen") == "3");
+    ticks();
+    CHECK(g_applied == FgMode::Off);
+    next_start();
+    ticks();
+    CHECK(g_applied == FgMode::Off);   // nothing was checked, so nothing runs
     dump("fg_greyed");
 
     // unknown values are off; PSPRECOMP_FRAME_GEN counts when nothing is saved
     reset(true, "frame_gen=8\n");
     CHECK(fg().value == "Off");
-    reset(true);
     psp_plat::setenv_("PSPRECOMP_FRAME_GEN", "4");
+    reset(true);
     CHECK(fg().value == "4x");
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
 
@@ -214,6 +266,76 @@ int main() {
     reset(true, "frame_gen=3\n");
     psp_settings_load_early();
     CHECK(std::getenv("PSPRECOMP_FRAME_GEN") && std::string(std::getenv("PSPRECOMP_FRAME_GEN")) == "3");
+
+#ifdef PSPRECOMP_HAVE_VKGL
+    // Reset to Default Settings turns it off, for this run and for the one "Restart now" starts
+    g_files = true;
+    next_start();
+    tick_until([] { return g_applied == FgMode::X3; });
+    reset_all_settings();
+    build_rows();
+    CHECK(fg().value == "Off");
+    ticks();
+    CHECK(g_applied == FgMode::Off);
+    CHECK(!std::getenv("PSPRECOMP_FRAME_GEN"));
+
+    // a mode from an earlier run whose files are missing: fetched once at the start, then applied
+    g_files = false;
+    reset(true, "frame_gen=2\n");
+    next_start();
+    int installs = g_installs;
+    tick_until([] { return fg().value == "Downloading 42 %"; });
+    CHECK(g_applied == FgMode::Off);
+    g_release = 1;
+    tick_until([] { return g_applied == FgMode::X2; });
+    ticks();
+    CHECK(g_installs == installs + 1);
+    // offline: Off, a toast with the reason, and the next start does not try again
+    g_files = false;
+    reset(true, "frame_gen=2\n");
+    next_start();
+    g_toast.clear();
+    g_release = 2;
+    tick_until([] { return !g_fg_busy && saved("frame_gen") == "off"; });
+    CHECK(g_toast == "Frame Generation: Not installed: model/ops.spv: offline");
+    CHECK(row_of("Result").value == "Not installed: model/ops.spv: offline");
+    next_start();
+    installs = g_installs;
+    ticks();
+    CHECK(!g_fg_busy && g_installs == installs);
+    // with the menu open the Result row is enough
+    reset(true);
+    g_toast.clear();
+    right();
+    g_open = true;
+    g_release = 2;
+    for (int i = 0; i < 2000 && saved("frame_gen") != "off"; i++) { frame_gen_tick(); std::this_thread::sleep_for(std::chrono::milliseconds(2)); }
+    g_open = false;
+    CHECK(saved("frame_gen") == "off" && g_toast.empty());
+
+    // the target: the cap, or for Unlocked the refresh rate of the display the window is on
+    g_files = true;
+    g_has_window = true;
+    reset(true, "frame_gen=2\n");
+    next_start();
+    tick_until([] { return g_applied == FgMode::X2; });
+    CHECK(g_target == 60);
+    g_fps_now = 1000;
+    ticks();
+    CHECK(g_target == 144);
+    const int reads = g_mode_reads;
+    g_hz[0] = 120;
+    ticks();
+    CHECK(g_mode_reads == reads && g_target == 144);   // not asked every tick
+    right();   // another mode: asked again
+    tick_until([] { return g_applied == FgMode::X3; });
+    CHECK(g_target == 120);
+    g_display = 1;
+    ticks();
+    CHECK(g_target == 75);
+    g_has_window = false;
+    g_fps_now = 60;
+#endif
 
     std::filesystem::remove_all(dir);
 #endif

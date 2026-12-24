@@ -180,11 +180,14 @@ backend): Off, Fill Missing Frames, 2x, 3x, 4x; saved as `frame_gen` = `off` | `
 values, default off, anything else is off. So far the row only stores the choice and fetches the files: `psp_fg.cpp` presents nothing yet.
 
 - Picking a mode without the files downloads them (`psp_fg_install.h`) on a worker thread; the row shows `Downloading N %`. One at a time,
-  not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine. When it ends the mode picked last applies
-  (`psp_fg_set_mode`), until then Off. A failure saves `off` and shows the reason on a Result row below.
+  not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine.
+- `psp_fg_set_mode` gets the mode picked last only once this run has checked the files, runs on Vulkan and the GPU can; else Off.
+  `psp_fg_set_target` gets the Battle Frame Cap, or for Unlocked the refresh rate of the window's display. Both only on a change.
+- A failure saves `off` and shows the reason on a Result row below, and as a toast when the menu is closed.
 - A mode picked in an earlier run whose files are missing (the game was closed mid-download) is fetched again at the start.
-- On OpenGL a pick also saves `renderer=vulkan` and asks for the restart. A GPU whose Vulkan driver cannot share images and timeline
-  semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that restart).
+- On OpenGL a pick also saves `renderer=vulkan` and asks for the restart; back to Off in the same visit undoes both. A GPU whose Vulkan
+  driver cannot share images and timeline semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that
+  restart).
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses
