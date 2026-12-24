@@ -202,6 +202,7 @@ int main() {
             for (const int* f : {(const int[]){0, 2, 3, 1}, (const int[]){4, 5, 7, 6}, (const int[]){0, 1, 5, 4}, (const int[]){2, 6, 7, 3}, (const int[]){0, 4, 6, 2}, (const int[]){1, 3, 7, 5}}) { tri(d, q(f[0]), q(f[1]), q(f[2])); tri(d, q(f[0]), q(f[2]), q(f[3])); }
         };
         box({5, 0, 5}, 1);
+        for (size_t i = 0; i < 24; i++) d.tris[i].color[0] = uint8_t(100 + 40 * (i / 6));   // each face its own baked light
         std::vector<StageModelDraw> v = {d}; std::vector<size_t> kept;
         CHECK(stage_model_build(v, nullptr, false, &kept) > 100 && v[0].plain && kept.size() == 1 && kept[0] == 36);
         const auto p = points(v[0]); float lo = 9, hi = -9, rmin = 9, rmax = 0, foot = 0, collar = 0; bool box_kept = p.size() > 36;
@@ -218,6 +219,9 @@ int main() {
         CHECK(rmin > 0.07f && rmax < 0.11f && rmax / rmin < 1.15f);   // round (a square: 1.41), no thicker than 1.5 times the square
         CHECK(foot > 1.4f * rmax && foot < 0.3f && collar > 1.2f * rmax && collar < 0.2f);
         CHECK(closed(std::vector<P3>(p.begin() + 36, p.end())));
+        bool one = true;   // a point has one colour, whichever triangle it is a corner of: no saw teeth where two faces' light meets
+        for (size_t i = 36; i < p.size(); i++) for (size_t j = i + 1; j < p.size(); j++) if (dist(p[i], p[j]) < 1e-6f && v[0].out[i].color[0] != v[0].out[j].color[0]) one = false;
+        CHECK(one);
         std::vector<StageModelDraw> c = {d}; CHECK(stage_model_build(c, nullptr, true) < stage_model_build(v, nullptr, false));   // coarse: fewer
     }
     {   // built parts: a crescent of diamonds between two arcs keeps its tips and outline and gets a lens for a cross-section, thin at the tips

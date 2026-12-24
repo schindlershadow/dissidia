@@ -90,7 +90,7 @@ void nearest_on(V3 p, V3 a, V3 b, V3 c, float w[3]) {
     set(va / sum, vb / sum, vc / sum);
 }
 
-struct NewTri { V3 p[3]; };   // facing out, counter-clockwise
+struct NewTri { V3 p[3]; float shade[3] = {1, 1, 1}; };   // facing out, counter-clockwise; shade: baked light of its own (a flute's hollow)
 
 // A pole: every point of the part lies on one of a few rings around one axis (the last may be a single point). Built as rings of
 // ellipses through the rings' corners: a long thin one as a shaft (slight taper, shallow flutes, a stepped foot, a collar under its top),
@@ -143,7 +143,7 @@ bool build_pole(const std::vector<V3>& P, V3 mid, V3 ax[3], bool coarse, std::ve
     }
     const bool flutes = shaft && !coarse && rr > 0.08f;
     const int n = coarse || (shaft && !flutes) ? 10 : shaft ? 24 : 14;
-    std::vector<V3> pt(st.size() * size_t(n)), centre(st.size()); std::vector<char> thin(st.size());
+    std::vector<V3> pt(st.size() * size_t(n)), centre(st.size()); std::vector<char> thin(st.size()); std::vector<float> sh(pt.size(), 1);
     for (size_t i = 0; i < st.size(); i++) {
         const float t = st[i].t + t0; size_t k = 0; while (k + 2 < rings.size() && t > rings[k + 1].t) k++;
         const Ring &A = rings[k], &B = rings[k + 1]; const float f = std::clamp((t - A.t) / std::max(B.t - A.t, 1e-6f), 0.0f, 1.0f);
@@ -152,14 +152,16 @@ bool build_pole(const std::vector<V3>& P, V3 mid, V3 ax[3], bool coarse, std::ve
         for (int j = 0; j < n; j++) {
             const float th = 6.2831853f * float(j) / float(n), g = flutes && st[i].flute ? 1 - 0.09f * (0.5f - 0.5f * std::cos(8 * th)) : 1;
             pt[i * size_t(n) + size_t(j)] = centre[i] + ax[1] * (a * g * std::cos(th)) + ax[2] * (b * g * std::sin(th));
+            sh[i * size_t(n) + size_t(j)] = 1 - 3 * (1 - g);   // unlit stone shows a hollow only by its shade
         }
     }
     const auto at = [&](size_t i, int j) { return pt[i * size_t(n) + size_t(j % n)]; };
     for (int j = 0; j < n; j++) {
         if (!thin[0]) out.push_back({{centre[0], at(0, j + 1), at(0, j)}});
         for (size_t i = 0; i + 1 < st.size(); i++) {
-            if (!thin[i]) out.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}});
-            if (!thin[i + 1]) out.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}});
+            const auto s_at = [&](size_t r, int c) { return sh[r * size_t(n) + size_t(c % n)]; };
+            if (!thin[i]) out.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}, {s_at(i, j), s_at(i, j + 1), s_at(i + 1, j + 1)}});
+            if (!thin[i + 1]) out.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}, {s_at(i, j), s_at(i + 1, j + 1), s_at(i + 1, j)}});
         }
         if (!thin.back()) out.push_back({{centre.back(), at(st.size() - 1, j), at(st.size() - 1, j + 1)}});
     }
@@ -226,7 +228,7 @@ int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bo
     for (const Tri& t : tris) { root[size_t(find(t.v[1]))] = find(t.v[0]); root[size_t(find(t.v[2]))] = find(t.v[0]); }
     std::map<int, std::vector<int>> parts;   // in the order of the points: the same draws give the same result
     for (size_t i = 0; i < tris.size(); i++) parts[find(tris[i].v[0])].push_back(int(i));
-    struct Made { V3 p[3]; int host; }; std::vector<Made> made; std::vector<char> gone(tris.size(), 0);
+    struct Made { V3 p[3]; int host; uint8_t col[3][4]; }; std::vector<Made> made; std::vector<char> gone(tris.size(), 0);
     for (const auto& [id, part] : parts) {
         std::vector<int> ids; for (const int t : part) for (const int v : tris[size_t(t)].v) ids.push_back(v);
         std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
@@ -242,8 +244,13 @@ int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bo
         for (const int t : part) gone[size_t(t)] = 1;
         for (const NewTri& n : fresh) {
             if (len(cross(n.p[1] - n.p[0], n.p[2] - n.p[0])) < 1e-10f) continue;
-            const V3 c = (n.p[0] + n.p[1] + n.p[2]) * (1 / 3.0f); Made m{{n.p[0], n.p[vol < 0 ? 2 : 1], n.p[vol < 0 ? 1 : 2]}, part[0]}; float best = 1e30f;   // the part's own facing
-            for (const int t : part) { const Tri& T = tris[size_t(t)]; float w[3]; nearest_on(c, T.w[0], T.w[1], T.w[2], w); const float d = len(T.w[0] * w[0] + T.w[1] * w[1] + T.w[2] * w[2] - c); if (d < best) { best = d; m.host = t; } }
+            const int o[3] = {0, vol < 0 ? 2 : 1, vol < 0 ? 1 : 2};   // the part's own facing
+            const V3 c = (n.p[0] + n.p[1] + n.p[2]) * (1 / 3.0f); Made m{{n.p[o[0]], n.p[o[1]], n.p[o[2]]}, part[0], {}};
+            const auto nearest = [&](V3 x, float w[3]) { int at = part[0]; float best = 1e30f, u[3]; for (const int t : part) { const Tri& T = tris[size_t(t)]; nearest_on(x, T.w[0], T.w[1], T.w[2], u); const float d = len(T.w[0] * u[0] + T.w[1] * u[1] + T.w[2] * u[2] - x); if (d < best) { best = d; at = t; std::copy(u, u + 3, w); } } return at; };
+            float w[3]; m.host = nearest(c, w);
+            // the baked light of the nearest place of the part, asked for each corner by itself: a corner has one colour in every triangle
+            // it belongs to (by the triangle's host, the light of two faces met in saw teeth)
+            for (int k = 0; k < 3; k++) { const Tri& T = tris[size_t(nearest(m.p[k], w))]; const GeGpuVertex* g = &draws[size_t(T.draw)].tris[T.first]; for (int ch = 0; ch < 4; ch++) m.col[k][ch] = uint8_t(std::lround((float(g[0].color[ch]) * w[0] + float(g[1].color[ch]) * w[1] + float(g[2].color[ch]) * w[2]) * (ch < 3 ? n.shade[o[k]] : 1))); }
             made.push_back(m);
         }
     }
@@ -257,11 +264,11 @@ int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bo
     }
     for (const Made& m : made) {
         const Tri& T = tris[size_t(m.host)]; const StageModelDraw& D = draws[size_t(T.draw)]; const GeGpuVertex* g = &D.tris[T.first]; const float* im = inv[size_t(T.draw)].data();
-        for (const V3 p : m.p) {
-            float w[3]; nearest_on(p, T.w[0], T.w[1], T.w[2], w);   // the picture and the baked light of the nearest place of the part itself
+        for (int c = 0; c < 3; c++) {
+            const V3 p = m.p[c]; float w[3]; nearest_on(p, T.w[0], T.w[1], T.w[2], w);   // the picture of the nearest place of the part itself
             GeGpuVertex r = g[0]; const V3 q = p - V3{D.world[9], D.world[10], D.world[11]};
             r.pos[0] = im[0] * q.x + im[3] * q.y + im[6] * q.z; r.pos[1] = im[1] * q.x + im[4] * q.y + im[7] * q.z; r.pos[2] = im[2] * q.x + im[5] * q.y + im[8] * q.z;
-            for (int k = 0; k < 4; k++) r.color[k] = uint8_t(std::lround(float(g[0].color[k]) * w[0] + float(g[1].color[k]) * w[1] + float(g[2].color[k]) * w[2]));
+            std::copy(m.col[c], m.col[c] + 4, r.color);
             for (int k = 0; k < 2; k++) r.uv[k] = g[0].uv[k] * w[0] + g[1].uv[k] * w[1] + g[2].uv[k] * w[2];
             out[size_t(T.draw)].push_back(r);
         }
