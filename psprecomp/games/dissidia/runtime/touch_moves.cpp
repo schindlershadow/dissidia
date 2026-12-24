@@ -10,6 +10,7 @@
 #include "psp_touch.h"
 #include "recomp.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_hle_adhoc.h"
 
 #include <SDL.h>
 #include <cstdint>
@@ -17,6 +18,8 @@
 #include <cstring>
 
 uint32_t dissidia_player_actor();   // framerate.cpp
+uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp
+bool dissidia_comm_watching();   // comm_battle.cpp
 
 namespace {
 uint8_t* g_ram = nullptr;
@@ -42,7 +45,8 @@ uint32_t call(recomp_context* ctx, uint32_t fn, uint32_t a0) {   // fn(a0, 0); 0
 void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running) {
     if (!psp_touch_enabled()) return;
     g_ram = rdram;
-    uint32_t a = running ? dissidia_player_actor() : 0u, mask = 0;
+    const bool watching = psp_adhoc_in_session() && !dissidia_tagteam_local_fighter() && dissidia_comm_watching();   // a watcher has no fighter to move
+    uint32_t a = running && !watching ? dissidia_player_actor() : 0u, mask = 0;
     bool fight = a && ok(a, 0x12D0) && ok(rd(a + 0x52Cu), 0x40) && ok(rd(a + 0x2F8u), 0x10) && ok(rd(a + 0x310u), 4);
     if (fight) {
         const uint32_t burst = rd(0x08A405E0u);                              // the EX Burst controller

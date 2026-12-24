@@ -1483,6 +1483,11 @@ int dissidia_comm_local_side() {
     if (r32(net + N_ROLE) != 0) return -1;
     return static_cast<int>(r32(net + N_LOCAL) & 1u);
 }
+// touch_moves.cpp: this copy only watches the online fight (role 1). False without a session net object.
+bool dissidia_comm_watching() {
+    const uint32_t ses = r32(SESSION);
+    return ses >= 0x08800000u && ses < 0x0A000000u && r32(ses + 0x10D8u + N_ROLE) != 0;
+}
 void dissidia_comm_rs_request(uint32_t frame) { if (g_link.local == 1 && g_link.rs_frame == 0xFFFFFFFFu && !g_link.rs_busy) g_link.rs_frame = frame; }   // test / learning passes
 void dissidia_comm_rs_send(const uint8_t* data, size_t len) {
     std::vector<uint8_t> b = header(K_RS);
