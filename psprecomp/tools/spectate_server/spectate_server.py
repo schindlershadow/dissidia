@@ -29,7 +29,7 @@ DEFAULTS = {
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
-    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
+    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 2160, "webcode_minutes": 10,
     "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
     "min_rated_matches": 5, "link_per_ip_hour": 30, "discord_client_id": "1571969529272213605", "rank_per_pub_hour": 240, "ident_per_pub_hour": 120,
@@ -507,7 +507,7 @@ class Server:
         self.rank_lock = threading.Lock()
         self.rank_pending = self.store.rank_pending_pubs()       # pubs with unacknowledged rank-change events (the UDP ACK says so)
         self.secret = self.store.secret()      # hashes Discord ids at rest
-        self.sessions, self.webcodes = {}, {}
+        self.webcodes = {}
         self.transport = None
         self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "result_early_ignored", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "dropped_unfinished", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
@@ -934,9 +934,8 @@ class Server:
                 last_lobby = t
                 msgs = {d: ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers(d)}).encode()) for d in {v["debug"] for v in self.lobbywatch}}
                 for v in list(self.lobbywatch): self.vwrite(v, msgs[v["debug"]])
-            if t - last_rev > 14.9 and len(self.sessions) > 0:
+            if t - last_rev > 14.9 and self.webcodes:
                 now = time.time()
-                for k in [k for k, v in self.sessions.items() if v[1] < now]: del self.sessions[k]
                 for k in [k for k, v in self.webcodes.items() if v[1] < now]: del self.webcodes[k]
             if t - last_ping > 25:
                 last_ping = t
@@ -948,7 +947,7 @@ class Server:
                 rv = self.store.revoked_set()
                 for k, r in self.pubs.items(): r[2] = k in rv
             if t - last_purge > c["purge_every_s"]:
-                last_purge = t
+                last_purge = t; self.store.purge_sessions()
                 await asyncio.get_running_loop().run_in_executor(None, self.purge)
             if t - last_stat > 60:
                 last_stat = t
@@ -1274,16 +1273,12 @@ class Server:
     def session_pub(self, hd):
         ck = hd.get("cookie", "")
         sid = next((c.split("=", 1)[1] for c in (x.strip() for x in ck.split(";")) if c.startswith("dsid=")), "")
-        s = self.sessions.get(sid)
-        if not s: return None, sid
-        if s[1] < time.time():
-            self.sessions.pop(sid, None); return None, sid
-        return s[0], sid
+        s = self.store.session(sid)
+        return (s[0] if s and self.pub_ok_status(s[0]) else None), sid
 
     def make_session(self, pub):
-        if len(self.sessions) > 20000: self.sessions.clear()
         sid = secrets.token_urlsafe(32)
-        self.sessions[sid] = (pub, time.time() + self.cfg["session_hours"] * 3600)
+        self.store.set_session(sid, pub, time.time() + self.cfg["session_hours"] * 3600)
         return sid
 
     def pub_ok_status(self, pub):
@@ -1479,7 +1474,7 @@ class Server:
         pub, sid = self.session_pub(hd)
         if path == "/api/session/logout" and method == "POST":
             if pub and not self.origin_ok(hd): await R(403, {"error": "origin"}); return True
-            self.sessions.pop(sid, None)
+            self.store.drop_session(sid)
             await R(200, {"ok": True}, [self.cookie_hdr("", 0)]); return True
         if not pub:
             await R(401, {"error": "not_signed_in"}); return True
@@ -1497,6 +1492,7 @@ class Server:
                 self.jobs.add(pub, files)
             await R(200, {"uploads": self.jobs.view(pub)}); return True
         if path == "/api/me" and method == "GET":
+            self.store.set_session(sid, pub, time.time() + c["session_hours"] * 3600)      # every visit starts the time over
             rk = await self.ranking()
             ent = rk["pubmap"].get(pub)
             mem = sorted(rk["members"].get(ent, [pub]))
@@ -1510,7 +1506,7 @@ class Server:
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
             await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
                           "discord": {"linked": self.discord_linked(mem), "client_id": c.get("discord_client_id", "")},
-                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}); return True
+                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
             if not self.bucket(self.recb, ("link", ip), c["link_per_ip_hour"] / 3600, c["link_per_ip_hour"]).take():
@@ -1575,6 +1571,7 @@ class Server:
             tok = self.pubs[pub][0]
             await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
             for k in [k for k, v in self.webcodes.items() if v[0] == pub]: del self.webcodes[k]
+            self.store.drop_other_sessions(pub, sid)       # somebody else may have had the code: only this browser stays signed in
             await R(200, {"ok": True, "recovery_code": ncode}); return True
         await R(404, {"error": "not_found"}); return True
 

@@ -23,6 +23,7 @@ CREATE TABLE IF NOT EXISTS rank_state(pub TEXT PRIMARY KEY, rank INT);
 CREATE TABLE IF NOT EXISTS rank_events(id INTEGER PRIMARY KEY AUTOINCREMENT, pub TEXT, at REAL, old INT, new INT, acked INT DEFAULT 0);
 CREATE INDEX IF NOT EXISTS re_pub ON rank_events(pub);
 CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DEFAULT 0, notify_off INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS web_sessions(sid TEXT PRIMARY KEY, pub TEXT, expires REAL);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
@@ -291,6 +292,24 @@ class Store:
 
     def revoked_set(self):
         return {r[0] for r in self.x("SELECT pub FROM pubs WHERE revoked=1")}
+
+    # ---- web sign-ins: kept across restarts; the cookie's value itself is never stored ----
+    @staticmethod
+    def sid_hash(sid): return hashlib.sha256(sid.encode()).hexdigest()
+
+    def set_session(self, sid, pub, expires):
+        self.x("INSERT OR REPLACE INTO web_sessions(sid,pub,expires) VALUES(?,?,?)", (self.sid_hash(sid), pub, expires))
+
+    def session(self, sid):
+        """-> (pub, expires) or None"""
+        r = self.x("SELECT pub, expires FROM web_sessions WHERE sid=? AND expires>?", (self.sid_hash(sid), time.time())) if sid else None
+        return tuple(r[0]) if r else None
+
+    def drop_session(self, sid): self.x("DELETE FROM web_sessions WHERE sid=?", (self.sid_hash(sid),))
+
+    def drop_other_sessions(self, pub, sid): self.x("DELETE FROM web_sessions WHERE pub=? AND sid<>?", (pub, self.sid_hash(sid)))
+
+    def purge_sessions(self): self.x("DELETE FROM web_sessions WHERE expires<?", (time.time(),))
 
     def set_revoked(self, pub, flag, note=None):
         self.x("INSERT OR IGNORE INTO pubs(pub,token,first_seen,last_seen) VALUES(?,?,?,?)", (pub, b"", time.time(), time.time()))
