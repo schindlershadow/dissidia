@@ -1,5 +1,6 @@
 // Internal state of the GL-on-Vulkan layer. Single-threaded: everything runs on the render (GL) thread like GL did.
 #pragma once
+#include "psp_par_copy.h"
 #include "psp_vk_context.h"
 #include "psp_vk_glsl.h"
 #include "../../third_party/vk_mem_alloc.h"
@@ -161,7 +162,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();
 int rt_default_level();   // rt_available() only
 void core_set_hdr(bool on);
@@ -203,6 +204,7 @@ void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_
 void rbo_storage(GLuint id, GLenum ifmt, int w, int h);
 bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
+void draw_elements(GLenum mode, GLsizei count, GLenum type, size_t offset);   // with the vertex array's element buffer
 void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
 void clear(GLbitfield mask);
 void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth);   // see vkgl.h

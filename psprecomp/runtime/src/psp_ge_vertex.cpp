@@ -409,6 +409,7 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
             n->tri.insert(n->tri.end(), v, v + 3);
             n->tri_src.push_back(uint32_t(i));
         }
+        n->tri_sig = ge_index_sig(n->tri.data(), n->tri.size());
         u = n;
         std::lock_guard<std::mutex> lk(mu);
         Ent& e = maps[key];

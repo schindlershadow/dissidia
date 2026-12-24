@@ -94,8 +94,9 @@ void ge_vertex_set_degenerate_fallback(GeDegenerateFallbackFn fn);
 
 /// The different vertices of a draw without indices: vertex i of the draw is vertex pick[ix[i]]. tri: its triangles (three numbers
 /// into pick each) without the zero-area ones and without a second one on the same corners (a back face); tri_src: which triangle of
-/// the draw each of them is.
-struct GeVertexUniq { std::vector<uint32_t> ix, pick, tri, tri_src; };
+/// the draw each of them is. tri_sig: ge_index_sig of tri.
+struct GeVertexUniq { std::vector<uint32_t> ix, pick, tri, tri_src; uint64_t tri_sig = 0; };
+inline uint64_t ge_index_sig(const uint32_t* ix, size_t n) { uint64_t h = 0xCBF29CE484222325ull ^ n; for (size_t i = 0; i < n; i++) h = (h ^ ix[i]) * 0x9E3779B97F4A7C15ull; return h; }
 /// Positions and colours of a skinned draw without indices, each different vertex decoded once: out[k] is vertex map->pick[k].
 /// false: not such a draw (or no fast decoder for it), nothing done.
 bool ge_decode_vertices_unique(uint8_t* rdram, const struct GeState& state, int prim_type, int count, std::vector<struct DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map);

@@ -3,6 +3,7 @@
 // The Vulkan layer fills this in at start when the device has ray query; on GL it stays empty.
 #include <cstdint>
 #include <cstring>
+#include "psp_par_copy.h"
 
 struct PspRtHooks {
     /// True when a scene can be set (ray query device, layer active).
@@ -14,8 +15,11 @@ struct PspRtHooks {
     ///
     /// st_* is static stage geometry, rebuilt only when st_version changes; its colours come first in rt_tri_col[]
     /// (index = instance custom index + primitive index).
+    ///
+    /// parts: more triangles of the scene, indexed (the fighters: their vertices go to the graphics card once each,
+    /// straight from where the capture workers wrote them). They come after xyz, their colours too.
     bool (*set_scene)(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) = nullptr;
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).
     const char* (*unavailable_reason)() = nullptr;
     /// psp_rt_level_for of this GPU.

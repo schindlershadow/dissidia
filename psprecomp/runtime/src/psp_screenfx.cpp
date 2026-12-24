@@ -1410,7 +1410,41 @@ GLuint g_main_fbo = 0, g_fx_fbo[2] = {0, 0};                 // main: fx[0] + re
 GLuint g_refl_fbo = 0;                                        // refl alone (the glossy blur's second pass)
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
-GLuint g_rm_vao = 0, g_rm_vbo = 0;
+GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_part_vao = 0, g_rm_part_vbo = 0, g_rm_part_ibo = 0;
+// The fighters' parts into the bound framebuffer (k_vs_rmask): each vertex goes to the graphics card once.
+void draw_fighter_parts(const ScreenFxScene& sc) {
+    size_t nv = 0, nt = 0;
+    for (size_t i = 0; i < sc.n_fighter_parts; i++) { nv += sc.fighter_parts[i].nv; nt += sc.fighter_parts[i].nt; }
+    if (!nt) return;
+    if (!g_rm_part_vao) { glGenVertexArrays(1, &g_rm_part_vao); glGenBuffers(1, &g_rm_part_vbo); glGenBuffers(1, &g_rm_part_ibo); }
+    glBindVertexArray(g_rm_part_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, g_rm_part_vbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_part_ibo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nv * 20), nullptr, GL_STREAM_DRAW);
+    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(nt * 12), nullptr, GL_STREAM_DRAW);
+    char* v = (char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(nv * 20), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    char* ix = (char*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)(nt * 12), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (v && ix) {
+        static std::vector<PspCopyPart> cp;
+        cp.clear();
+        size_t av = 0, at = 0;
+        for (size_t i = 0; i < sc.n_fighter_parts; i++) {
+            const PspTriPart& p = sc.fighter_parts[i];
+            cp.push_back({v + av * 20, p.v, (size_t)p.nv * 20});
+            cp.push_back({ix + at * 12, p.ix, (size_t)p.nt * 12, (uint32_t)av});
+            av += p.nv; at += p.nt;
+        }
+        psp_par_copy(cp.data(), cp.size());
+    }
+    if (v) glUnmapBuffer(GL_ARRAY_BUFFER);
+    if (ix) glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+    if (!v || !ix) return;
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 20, (const void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 20, (const void*)16);
+    glDrawElements(GL_TRIANGLES, (GLsizei)(nt * 3), GL_UNSIGNED_INT, (const void*)0);
+}
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
 int g_env_stage = -2;
 constexpr int kEnvW = 512, kEnvH = 256;
@@ -1846,7 +1880,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool refl_mask = sr && sc.refl_table;
     const bool fmask_want = (cs > 0 || ao > 0) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
+    const bool have_mask = mask_on && ((sc.refl_tris && sc.refl_nverts >= 3) || sc.n_fighter_parts) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); }
@@ -1869,11 +1903,12 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)(4 * sizeof(float)));
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);   // the stage's reflective triangles
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.refl_nverts >= 3) glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
         glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);                         // the fighters', into their own mask and depth
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 1);
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.fighters_inline && sc.refl_nverts >= 3) glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        draw_fighter_parts(sc);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthRange(0.0, 1.0);

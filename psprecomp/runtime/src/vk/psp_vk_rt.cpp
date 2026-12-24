@@ -309,8 +309,8 @@ void RtAccel::free_all() {
     if (blas2_) { p_destroy(ctx_->device(), blas2_, nullptr); blas2_ = VK_NULL_HANDLE; }
     if (blas3_) { p_destroy(ctx_->device(), blas3_, nullptr); blas3_ = VK_NULL_HANDLE; }
     free_buffer(&verts_); free_buffer(&blas_buf_); free_buffer(&tlas_buf_); free_buffer(&inst_buf_); free_buffer(&scratch_); free_buffer(&cols_); free_buffer(&verts2_); free_buffer(&blas2_buf_); free_buffer(&cols2_);
-    free_buffer(&verts3_); free_buffer(&blas3_buf_);
-    cap_ = 0; cap2_ = 0; cap3_ = 0; fx_tris_ = 0; tris_ = 0; st_tris_ = 0; st_built_ = ~0ull;
+    free_buffer(&verts3_); free_buffer(&blas3_buf_); free_buffer(&index_);
+    cap_ = 0; capv_ = 0; cap2_ = 0; cap3_ = 0; fx_tris_ = 0; tris_ = 0; st_tris_ = 0; st_built_ = ~0ull;
     built_n_[0] = built_n_[1] = 0; since_build_[0] = since_build_[1] = 0;
 }
 
@@ -339,21 +339,21 @@ static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
     return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
          | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
 }
-bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err) {
+bool RtAccel::allocate(uint32_t cap, uint32_t capv, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
     vkDeviceWaitIdle(d);   // the previous structures may still be read by frames in flight
     free_all();
-    auto blas_geom = [](uint32_t c) {
+    auto blas_geom = [](uint32_t c, uint32_t nv) {   // nv: indexed, this many vertices
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
         g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
         g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
         g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; g.geometry.triangles.vertexStride = 12;
-        g.geometry.triangles.maxVertex = c * 3 - 1; g.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+        g.geometry.triangles.maxVertex = (nv ? nv : c * 3) - 1; g.geometry.triangles.indexType = nv ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
         return g;
     };
-    auto blas_size = [&](uint32_t c, VkAccelerationStructureBuildSizesInfoKHR* out, bool fast_trace = false) {
-        VkAccelerationStructureGeometryKHR g = blas_geom(c);
+    auto blas_size = [&](uint32_t c, VkAccelerationStructureBuildSizesInfoKHR* out, bool fast_trace = false, uint32_t nv = 0) {
+        VkAccelerationStructureGeometryKHR g = blas_geom(c, nv);
         VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
         bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         bg.flags = fast_trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR   // the static part: built rarely, traced every frame
@@ -363,7 +363,7 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
         p_sizes(d, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bg, &c, out);
     };
     VkAccelerationStructureBuildSizesInfoKHR bsz, bsz2, bsz3;
-    blas_size(cap, &bsz); blas_size(cap2, &bsz2); blas_size(cap3, &bsz3, true);
+    blas_size(cap, &bsz, false, capv); blas_size(cap2, &bsz2); blas_size(cap3, &bsz3, true);
     VkAccelerationStructureGeometryKHR tg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     tg.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR; tg.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
     tg.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR};
@@ -376,7 +376,7 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
     VkDeviceSize scratch_sz = std::max({bsz.buildScratchSize, bsz2.buildScratchSize, bsz3.buildScratchSize, tsz.buildScratchSize, bsz.updateScratchSize, bsz2.updateScratchSize}) + scratch_align_;
     const VkBufferUsageFlags asu = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
     const VkBufferUsageFlags bi = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    if (!make_buffer(&verts_, (VkDeviceSize)cap * 36, bi, true, err) || !make_buffer(&verts2_, (VkDeviceSize)cap2 * 36, bi, true, err)
+    if (!make_buffer(&verts_, (VkDeviceSize)capv * 12, bi, true, err) || !make_buffer(&index_, (VkDeviceSize)cap * 12, bi, true, err) || !make_buffer(&verts2_, (VkDeviceSize)cap2 * 36, bi, true, err)
         || !make_buffer(&blas_buf_, bsz.accelerationStructureSize, asu, false, err) || !make_buffer(&blas2_buf_, bsz2.accelerationStructureSize, asu, false, err)
         || !make_buffer(&tlas_buf_, tsz.accelerationStructureSize, asu, false, err)
         || !make_buffer(&scratch_, scratch_sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, err)
@@ -394,19 +394,24 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
     if (p_create(d, &ci, nullptr, &blas3_) != VK_SUCCESS) { *err = "create static BLAS"; free_all(); return false; }
     ci.buffer = tlas_buf_.buf; ci.size = tsz.accelerationStructureSize; ci.type = VK_ACCELERATION_STRUCTURE_TYPE_TOP_LEVEL_KHR;
     if (p_create(d, &ci, nullptr, &tlas_) != VK_SUCCESS) { *err = "create TLAS"; free_all(); return false; }
-    cap_ = cap; cap2_ = cap2; cap3_ = cap3; gen_++;
+    cap_ = cap; capv_ = capv; cap2_ = cap2; cap3_ = cap3; gen_++;
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocated cap %u + effects %u + static %u\n", cap, cap2, cap3);
     return true;
 }
 
 bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_n, const uint32_t* fx_cols,
-                           const float* st_xyz, uint32_t st_n, const uint32_t* st_cols, uint64_t st_version, std::string* err) {
+                           const float* st_xyz, uint32_t st_n, const uint32_t* st_cols, uint64_t st_version,
+                           const PspTriPart* parts, size_t nparts, std::string* err) {
     std::string e; if (!err) err = &e;
+    const uint32_t list_n = n;   // xyz's triangles; the parts' follow
+    uint32_t nv = n * 3;
+    uint64_t sig = n;
+    for (size_t i = 0; i < nparts; i++) { n += parts[i].nt; nv += parts[i].nv; sig = ((sig ^ parts[i].sig) * 0x9E3779B97F4A7C15ull) ^ parts[i].nv; }
     if (!ctx_ || (!n && !st_n)) return false;
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] record_build n=%u cap=%u fx=%u\n", n, cap_, fx_n);
     static const uint32_t fx_min = ENV_HOT("PSPRECOMP_RT_FX_CAP") ? (uint32_t)std::atoi(ENV_HOT("PSPRECOMP_RT_FX_CAP")) : 8192u;   // test knob: a small start forces re-allocations when an effect spawns
-    if ((n > cap_ || fx_n > cap2_ || st_n > cap3_ || !cap_)
-        && !allocate(n > cap_ || !cap_ ? std::max<uint32_t>(n + n / 2, 30000u) : cap_, fx_n > cap2_ ? std::max<uint32_t>(fx_n + fx_n / 2, fx_min) : (cap2_ ? cap2_ : fx_min),
+    if ((n > cap_ || nv > capv_ || fx_n > cap2_ || st_n > cap3_ || !cap_)
+        && !allocate(n > cap_ || !cap_ ? std::max<uint32_t>(n + n / 2, 30000u) : cap_, nv > capv_ || !capv_ ? std::max<uint32_t>(nv + nv / 2, 90000u) : capv_, fx_n > cap2_ ? std::max<uint32_t>(fx_n + fx_n / 2, fx_min) : (cap2_ ? cap2_ : fx_min),
                      st_n > cap3_ ? std::max<uint32_t>(st_n + st_n / 4, 16384u) : (cap3_ ? cap3_ : 16384u), err)) return false;
     // the static part: re-uploaded and rebuilt only when it changed (or this frame slot's structures were re-allocated)
     const bool st_build = st_n && st_version != st_built_;
@@ -417,17 +422,33 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     }
     if (!st_n) st_built_ = ~0ull;
     uint32_t* dcols = static_cast<uint32_t*>(cols_.map) + st_n;
-    if (n) psp_par_copy(verts_.map, xyz, (size_t)n * 36);
-    if (tri_cols) std::memcpy(dcols, tri_cols, (size_t)n * 4);
-    else for (uint32_t i = 0; i < n; i++) dcols[i] = 0xFF808080u;
+    {   // the dynamic part: xyz's triangles have the vertex numbers 0, 1, 2...; the parts' vertices follow
+        static std::vector<PspCopyPart> cp;
+        cp.clear();
+        float* v = static_cast<float*>(verts_.map); uint32_t* ix = static_cast<uint32_t*>(index_.map);
+        if (list_n) cp.push_back({v, xyz, (size_t)list_n * 36});
+        for (uint32_t i = 0; i < list_n * 3; i++) ix[i] = i;
+        if (list_n && tri_cols) cp.push_back({dcols, tri_cols, (size_t)list_n * 4});
+        else for (uint32_t i = 0; i < list_n; i++) dcols[i] = 0xFF808080u;
+        uint32_t tv = list_n * 3, tt = list_n;
+        for (size_t i = 0; i < nparts; i++) {
+            const PspTriPart& p = parts[i];
+            cp.push_back({v + (size_t)tv * 3, p.v, (size_t)p.nv * 12});
+            cp.push_back({ix + (size_t)tt * 3, p.ix, (size_t)p.nt * 12, tv});
+            cp.push_back({dcols + tt, p.col, (size_t)p.nt * 4});
+            tv += p.nv; tt += p.nt;
+        }
+        psp_par_copy(cp.data(), cp.size());
+    }
     if (fx_n) { std::memcpy(verts2_.map, fx_xyz, (size_t)fx_n * 36); if (fx_cols) std::memcpy(cols2_.map, fx_cols, (size_t)fx_n * 4); }
     const VkDeviceSize sa = (scratch_.addr + scratch_align_ - 1) & ~(scratch_align_ - 1);
-    auto build_blas = [&](VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt, bool fast_trace = false, bool update = false) {
+    auto build_blas = [&](VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt, bool fast_trace = false, bool update = false, bool indexed = false) {
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
         g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
         g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
         g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; g.geometry.triangles.vertexData.deviceAddress = vb.addr;
-        g.geometry.triangles.vertexStride = 12; g.geometry.triangles.maxVertex = cnt * 3 - 1; g.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+        g.geometry.triangles.vertexStride = 12; g.geometry.triangles.maxVertex = (indexed ? nv : cnt * 3) - 1; g.geometry.triangles.indexType = indexed ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_NONE_KHR;
+        if (indexed) g.geometry.triangles.indexData.deviceAddress = index_.addr;
         VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
         bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
         bg.flags = fast_trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR
@@ -451,14 +472,14 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     // PSPRECOMP_RT_REBUILD_EVERY=N (test): a full build every N frames (a refitted tree gets looser as the fighters move)
     static const uint32_t kRebuildEvery = ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;
     auto dyn_build = [&](int k, VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt) {
-        const bool upd = !no_refit && cnt == built_n_[k] && since_build_[k] < kRebuildEvery;
+        const bool upd = !no_refit && cnt == built_n_[k] && (k != 0 || sig == built_sig_) && since_build_[k] < kRebuildEvery;
         // PSPRECOMP_RT_DYN_EVERY=N (test): refit the dynamic part (the fighters) only every N-th frame; in between the last tree is kept
         // (same triangles in the same order, so the colour buffer still matches), i.e. reflections / RT shadows of fighters lag N-1 frames.
         static const uint32_t dyn_every = [] { const char* e = ENV_HOT("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
         static uint32_t dyn_tick = 0;
         if (k == 0 && upd && dyn_every > 1 && (++dyn_tick % dyn_every) != 0) { ++since_build_[k]; return; }
-        build_blas(dst, vb, cnt, false, upd);
-        if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; }
+        build_blas(dst, vb, cnt, false, upd, k == 0);
+        if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; if (k == 0) built_sig_ = sig; }
         static const bool lg = ENV_HOT("PSPRECOMP_RT_BUILD_LOG") != nullptr;
         static uint32_t n_upd[2], n_full[2], n_st = 0;
         if (lg) { (upd ? n_upd : n_full)[k]++; if (k == 0 && (n_upd[0] + n_full[0]) % 600 == 0) { std::fprintf(stderr, "[RTBUILD] dynamic %u refits / %u builds (%u tris), effects %u / %u (%u tris), static builds %u (%u tris)\n", n_upd[0], n_full[0], cnt, n_upd[1], n_full[1], fx_n, n_st, st_n); } if (k == 0 && st_build) n_st++; }

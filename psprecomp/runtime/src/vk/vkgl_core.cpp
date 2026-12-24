@@ -1489,7 +1489,15 @@ void mirror_run() {
 
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
-void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) {
+struct IndexSrc { GLenum type; size_t offset; };
+static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexSrc* index);
+void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) { draw_any(mode, firsts, counts, ndraws, nullptr); }
+void draw_elements(GLenum mode, GLsizei count, GLenum type, size_t offset) {
+    const GLint first = 0; const IndexSrc ix{type, offset};
+    if (count > 0 && (type == GL_UNSIGNED_INT || type == GL_UNSIGNED_SHORT)) draw_any(mode, &first, &count, 1, &ix);
+}
+// index: one draw of counts[0] vertex numbers from the vertex array's element buffer.
+static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexSrc* index) {
     Tmr tdraw(&G->t_draw);
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
@@ -1707,7 +1715,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             Buffer* bf = get_buf(a->buffer);
             if (!bf) continue;
             const size_t stride = a->stride ? (size_t)a->stride : attr_bytes(a->size, a->type);
-            const size_t r0 = a->offset + (size_t)lo * stride, r1 = a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
+            const size_t r0 = index ? 0 : a->offset + (size_t)lo * stride, r1 = index ? bf->size : a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
             note_read(*bf, r0, r1);
             if (g_mirror.on) {
                 const bool more = bf->mirror_epoch == g_mirror_epoch;
@@ -1723,6 +1731,16 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
     psp_spike::count_draws((unsigned)ndraws);
+    if (index) {
+        const size_t isz = index->type == GL_UNSIGNED_INT ? 4 : 2;
+        Buffer* ib = vao ? get_buf(vao->element) : nullptr;
+        if (!ib || !ib->buf || index->offset + (size_t)counts[0] * isz > ib->size) return;
+        note_read(*ib, index->offset, index->offset + (size_t)counts[0] * isz);
+        vkCmdBindIndexBuffer(cb, ib->buf, index->offset, isz == 4 ? VK_INDEX_TYPE_UINT32 : VK_INDEX_TYPE_UINT16);
+        vkCmdDrawIndexed(cb, (uint32_t)counts[0], 1, 0, 0, 0);
+        g().draws++;
+        return;   // (never one of the noted draws below: only the scene's own triangles are)
+    }
     if (ndraws == 1) {
         if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
     } else if (g().multi_draw) {
@@ -2065,11 +2083,11 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
 }
 
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) {
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts) {
     Globals& gl = g();
     const int i = gl.cur;
     gl.rt_ready[i] = false;
-    if (!gl.rt_on || (!tri_count && !st_count)) return false;
+    if (!gl.rt_on || (!tri_count && !st_count && !nparts)) return false;
     static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[RT] set_scene %u tris\n", tri_count);
     end_pass();
@@ -2081,7 +2099,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     std::string err;
     if (dbg) std::fprintf(stderr, "[RT] record_build\n");
     if (gl.passprof) pp_mark(cb, "rt acceleration structure build");   // PSPRECOMP_VK_PASSPROF: its own line, not "other"
-    if (!gl.rt[i].record_build(cb, xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, &err)) { std::fprintf(stderr, "[VKGL] RT scene build failed: %s\n", err.c_str()); return false; }
+    if (!gl.rt[i].record_build(cb, xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, parts, nparts, &err)) { std::fprintf(stderr, "[VKGL] RT scene build failed: %s\n", err.c_str()); return false; }
     if (gl.passprof) pp_mark(cb, "other");
     const bool realloc = gl.rt_set_gen[i] != gl.rt[i].generation();
     gl.rt_set_gen[i] = gl.rt[i].generation();

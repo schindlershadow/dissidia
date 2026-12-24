@@ -11,6 +11,12 @@
 #include <thread>
 
 namespace {
+void copy_part(const PspCopyPart& p) {
+    if (!p.n) return;
+    if (!p.add) { std::memcpy(p.dst, p.src, p.n); return; }
+    uint32_t* d = static_cast<uint32_t*>(p.dst); const uint32_t* s = static_cast<const uint32_t*>(p.src);
+    for (size_t i = 0; i < p.n / 4; i++) d[i] = s[i] + p.add;
+}
 struct Pool {
     std::mutex m;
     std::condition_variable cv, cv_done;
@@ -26,7 +32,7 @@ struct Pool {
         for (int i = 0; i < threads; i++) std::thread([this] { helper(); }).detach();
     }
     void work() {
-        for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < parts.size();) std::memcpy(parts[i].dst, parts[i].src, parts[i].n);
+        for (size_t i; (i = next.fetch_add(1, std::memory_order_relaxed)) < parts.size();) copy_part(parts[i]);
     }
     void helper() {
         unsigned seen = 0;
@@ -52,13 +58,13 @@ void psp_par_copy(const PspCopyPart* parts, size_t count) {
     std::unique_lock<std::mutex> lk1(one, std::defer_lock);
     static Pool* p = nullptr;   // never destroyed: its threads would have to be joined at exit
     if (total < (size_t(1) << 20) || !lk1.try_lock() || !(p ? p : p = new Pool)->threads) {
-        for (size_t i = 0; i < count; i++) if (parts[i].n) std::memcpy(parts[i].dst, parts[i].src, parts[i].n);
+        for (size_t i = 0; i < count; i++) copy_part(parts[i]);
         return;
     }
     p->parts.clear();   // (no helper is in work(): the last call waited for them)
     for (size_t i = 0; i < count; i++)
         for (size_t o = 0; o < parts[i].n; o += kChunk)
-            p->parts.push_back({static_cast<char*>(parts[i].dst) + o, static_cast<const char*>(parts[i].src) + o, std::min(kChunk, parts[i].n - o)});
+            p->parts.push_back({static_cast<char*>(parts[i].dst) + o, static_cast<const char*>(parts[i].src) + o, std::min(kChunk, parts[i].n - o), parts[i].add});
     {
         std::lock_guard<std::mutex> lk(p->m);
         p->next.store(0, std::memory_order_relaxed);
