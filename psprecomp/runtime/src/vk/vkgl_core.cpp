@@ -2363,7 +2363,10 @@ static bool swap_timed(int dw, int dh) {
         Img& dst = gl.present_img[it.slot];
         if (!dst.valid() || dst.w != src.w || dst.h != src.h || dst.fmt != src.fmt) {
             defer_destroy(dst); dst = Img{};
-            if (!create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) { p.queue.release(it.slot); it.slot = -1; }
+            if (!create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
+                gl.timed = gl.timed_env = false; present_stop();
+                return false;
+            }
         }
     }
     if (it.slot >= 0) {
