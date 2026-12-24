@@ -529,6 +529,61 @@ marks them "(conflict)"); the menu packs and names are merged at start from `men
 globally and the body objx points at it, so a folder that adds rows works only when the base has exactly the rows it was
 built on; the first folder wins.
 
+## Dissidia NT models (installer extra, `tools/nt_mod.py`)
+
+The desktop installer's extra **Lightning: Dissidia NT model** (`setup/extras.cpp` `nt_lightning`, `features.ini` `nt_models`;
+desktop only) builds the model on the player's machine from their own Dissidia NT install. Nothing of NT ships.
+
+    nt_mod.py find                                   # the NT install folder (exit 1: none)
+    nt_mod.py install --work WORK [--nt DIR] [--recipe lightning] [--if-outdated]
+
+1. NT is looked for first (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every
+   Steam library of `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS). None: an error that names the free edition.
+2. numpy / Pillow / scipy: `pydeps.require()` (the private venv in `tools/.venv/`, ~60 MB the first time, pinned and hash-checked).
+3. The recipe's `mod` block (`ntmod/build.py`: folder, 012 code, the retail models it changes) gives a source folder
+   `<work>/mods/.ntsrc/<folder>/` (mod.json `"kind": "retail"` + pristine models copied from the install's disc), `ntmod.build`
+   fits the NT model onto them, `--package` makes `<work>/mods/<folder>/` (mod.json with `installed_version` = `MOD_VERSION`).
+   `PROGRESS n` lines for the installer. Bump `MOD_VERSION` when ntmod builds a different model: app updates run
+   `--if-outdated` and rebuild only older installs.
+- A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
+- Checked 10 Dec on the desktop with `python3 -S` (no site packages) and a release-shaped tools folder: venv set up, NT found
+  through the Steam library, built and packaged in 11 s (355 MB peak), the mod loads and draws in a battle.
+- Another NT character = a new recipe with its `mod` block, `RECIPE_FOLDERS` in nt_mod.py and an extra in `setup/extras.cpp`.
+- Android: not offered (the mod folder can be moved to a phone; a transfer feature is planned).
+
+### The other fighters (survey of 10 Dec)
+
+The NT Free Edition holds every character package (`character/p_<code>_1p1c/p_<code>_1p1c.gmpk`, 65 of them, none missing).
+Identities below are from each package's textures (a contact sheet of the first six large G1T pictures); "?" = not certain yet.
+
+| 012 fighter | 012 code | NT package |
+|---|---|---|
+| Warrior of Light / Garland | one100 / one200 | one100 / one200 (one000: same textures as one100, an alternate) |
+| Firion / The Emperor | two100 / two200 | two100 / two200 |
+| Onion Knight / Cloud of Darkness | thr100 / thr200 | thr100 / thr200 |
+| Cecil / Kain / Golbez | for100 / for110 / for200 | for100 (Paladin) + for101 (Dark Knight) / for110 / for200 |
+| Bartz / Exdeath | fiv100 / fiv200 | fiv100 / fiv200 |
+| Terra / Kefka | six100 / six200 | six100 (six101: Esper form?) / six200 |
+| Cloud / Sephiroth | sev100 / sev200 | sev100 / sev200 |
+| Squall / Ultimecia | eht100 / eht200 | eht100 / eht200 |
+| Zidane / Kuja | nin100 / nin200 | nin100 / nin200 (nin101 / nin201: Trance?) |
+| Tidus / Yuna / Jecht | ten100 / ten110 / ten200 | ten100 / ten110 / ten200 |
+| Shantotto / Vaan / Lightning | gst100 / gst120 / gst130 | ele100 / twe100 / tht100 (done) |
+| not in NT | sev110 Tifa, sev120 Aerith, eht110 Laguna, gst110 Prishe, gst200 Gabranth, fiv210 Gilgamesh, org200 Chaos | - |
+
+NT only (new added characters, a later step): six110 Locke, eht110 Rinoa? (NT's eht110 is not Laguna), ele200 Kam'lanaut,
+twe200 Vayne, fot100 Y'shtola, fit100 Noctis, zer100 Ace, tac100 Ramza, god100 / god101 Spiritus / Materia, mog100, dlc100..130 ?
+
+**What carries over unchanged** (checked on all 34 skeletons above, `ntmod.build.NT_RIG`): the 21 core bones (`bone_2..24` ->
+Hips .. ToeBase) and the finger chains (`bone_27..57`) have the same ids and parents in every NT skeleton; every 012 rig has
+`l/r_fing1a` + `l/r_fing3b`. So the skeleton fit and the finger mapping need no per-character work; Lightning's recipe is now
+`{**NT_RIG, ...}` (her build is byte-identical to before).
+
+**What each character still needs** (the rest of a recipe): which G1Ms of the package are body / extra parts (they differ: one100
+has 16 / 13 / 53 parts, for200 4 / 11 / 11), the face (texture, part, kept rectangles, eyelid caps, lash part), parts to drop
+(mouth insides, eye overlay shells, duplicates), double-sided cards (hair, capes), tags / rebinds / cape chains, the hand grip and
+the weapons (NT item packages -> 012 weapon slots), and the `mod` block (folder, code, the retail models: 1p..3p, assist, _w).
+
 ## Tools
 - `tools/charmod.py`: the command above.
 - `tools/charmod_objx.py`: moveset <-> folder. `tools/charmod_gmo.py`: body skins. `tools/charmod_avatars.py`: avatars. `tools/charmod_magi.py`,

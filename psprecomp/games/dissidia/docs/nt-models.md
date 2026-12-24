@@ -1,0 +1,378 @@
+# Dissidia NT models in 012: per-fighter notes
+
+Builder: `tools/ntmod` (recipes in `ntmod/build.py` and `ntmod/cast.py`), installer `tools/nt_mod.py`. NT assets come from the
+user's own NT install and are never committed.
+
+## Memory: any mix of NT fighters fits
+
+NT bodies average 8.4 MB (16.5 MB at most). Since 17 Dec every copy uses one fixed memory layout with a ~290 MB model pool,
+enough for a 3v3 where every fighter and every assist is an NT model, also online against a copy without the mods. See
+roster.md "Fixed layout and the extended memory".
+
+## Frame rate with NT fighters (18 Dec)
+
+Two NT fighters draw ~400-500k vertices a frame (retail: ~35k). The GPU skins them for the screen, but contact shadows, RT shadows and
+RT reflections also need each skinned draw on the CPU: `rt_capture` (world triangles for the RT scene) and `fighter_capture` (clip
+triangles for the fighter mask), both from one CPU skinning of the draw (`decode_pos_color`, capture LOD). Desktop (RX 7900 GRE, the
+user's settings: render scale 5, RT 3, SSR / SSAO / contact 3), Emperor vs Golbez, render thread CPU per frame (`[PROF] prim`):
+
+| Build | prim ms | frame ms |
+|---|---|---|
+| before | 19.4 | 23.6 (~42 fps) |
+| capture LOD decodes in place (no copy of the whole decode every frame) | 14.0 | 15.1 |
+| + captures of skinned draws on worker threads | 7.4-7.8 (`list`) | 10.2-12.3 (~90 fps; now GPU-bound, GPU 9-11 ms) |
+| retail models, same build | 3.2 (`list`) | 3.8 |
+
+RP6 (its own settings: RT reflections Low, contact shadows off, 120 fps cap): 25.7 ms a frame inline, 22.4 ms with the workers (retail
+models 8.8). Its render thread is still ~20 ms: the fighters' jobs come at the end of the scene, so the render thread runs part of them
+at the join, the jobs' triangles are copied into the scene lists (~5 MB a frame), and the main draw path decodes / uploads 400k
+vertices. Its GPU spends ~10 ms a frame refitting the RT tree of the fighters (174k triangles); refitting it every other frame took
+that to ~6.6 ms but did not change the frame time (the render thread is the limit). simpleperf works on the test APK:
+`adb shell run-as org.psprecomp.game simpleperf record -p <pid> -e cpu-clock --call-graph dwarf --duration 4 -o /data/data/org.psprecomp.game/perf.data`,
+report on the host with the NDK simpleperf and `--symfs` pointing at the unstripped `game_and/libmain.so`. `PSPRECOMP_PROF=1` costs
+~13 % of the RP6 render thread itself (clock_gettime per draw): compare frame times without it.
+
+Worker captures: a skinned draw becomes a job (its GE state) that a pool (cores - 2, at most 6) starts at once while the render
+thread goes on with the list; at the scene end, before the lists are cleared and before the capture LOD cache is cleaned at a frame
+change, the render thread runs what is left and the jobs' triangles are appended to the scene lists in draw order (the same every
+frame, so the RT tree is still refitted rather than rebuilt). Draws whose triangles are needed at once stay inline (stage glow lights, the glow pick, `RTDUMP`).
+Switches: `PSPRECOMP_CAPTURE_MT_OLD=1` inline as before; `PSPRECOMP_CAPTURE_THREADS=N` (0 = inline); test aids
+`PSPRECOMP_CAPTURE_MT_VERIFY=1` (each job also captured inline at the draw and compared, `[CAPMT] verify: ... 0 differ`; 15k scenes
+equal) and `PSPRECOMP_CAPTURE_UNIQ_VERIFY=1` (the once-per-vertex transform vs the per-index one, `[CAPUNIQ]`).
+Lag test switches (off: they put the fighters' RT reflections / shadows a frame behind):
+- `PSPRECOMP_CAPTURE_LAG=1`: a scene gets the fighter triangles of the scene before (their jobs had a whole frame), so the render
+  thread never waits for them. The game draws frames into two targets in turn, so the triangles go to the target of the scene being
+  finished, not the one they were drawn for. RP6 render thread 18.5 -> 14.9 ms, frame 21.0 -> 19.3 (the RP6 is GPU-bound then).
+- `PSPRECOMP_RT_DYN_EVERY=2` (`psp_vk_rt.cpp`): the fighters' RT tree is refitted every other frame. RP6 with the lag above: refit
+  10.5 -> 5.5 ms of GPU, frame 17.5-18 ms (~57 fps).
+Desktop GPU (render scale 5, Emperor vs Golbez, the user's settings): the cost is the RT rays, traced in the half-resolution effects
+pass (`psp_screenfx.cpp` pass 1, the 1210x680 two-output pass that shows as fbo20/fbo21 in `[VKPASS]`; it also does AO and contact
+shadow). The scene itself is drawn at full resolution and takes ~0.2 ms, and FSR 1 only upscales the result to the window.
+Check `rt_shadow_level` / `rt_refl_level` to turn RT off; `rt_shadows=0` alone leaves it on (the `[PERF] config` line shows VK_RT=).
+
+| settings | GPU ms | frame ms |
+|---|---|---|
+| user's (RT shadows 3 + RT reflections) | 7.5-12.4 | 8-12 |
+| RT shadows off | 6.1-7.2 | 7.3-8.6 |
+| both RT off | 3.6 | ~4.9 |
+| all effects off | ~2.0 | 2.8 |
+
+So RT shadows (level 3 = 6 soft rays a pixel) are ~6-8 ms and RT reflections ~3-4 ms; the RT tree builds are ~0.7 ms.
+Debug-only switches tried, no gain: `PSPRECOMP_RT_DYN_TRACE=1` (fighters' tree built PREFER_FAST_TRACE; paired runs GPU median
+11.8 / 12.6 vs 10.5 / 11.1 ms) and `PSPRECOMP_RT_REBUILD_EVERY=N` (full rebuild period, default 30). GPU skinning for the RT / mask
+captures was not done: both machines are GPU-bound, so it would not raise the frame rate.
+
+## Mouth shapes (18 Dec)
+
+012 changes a fighter's mouth with its TexAnm LIP group (cells of a mouth picture); an NT face is a mesh with its own jaw,
+lip and cheek bones, which the 012 skeleton lacks. NT's expressions are in `character/p_<code>/p_<code>_face.gapk` (G2A,
+`ntmod/g2a.py`): default, attack, damage, guard, dead, summon. `ntmod/mouth.py` bakes the mouth region of the face once
+per shape: default (bind pose), half (`dead`), open (`attack`), angry (`guard`), pain (`damage`). Only the mouth's bones
+are posed: the jaw (the bone `attack` turns most: `bone_104` in every NT fighter), its subtree, and the face bones up to
+2 cm above the lower lip, so the eyes and brows stay as built. Triangles that a shape moves leave the face and come back
+once per shape; the region's edge does not move, so each copy meets the face exactly.
+
+- Build: copy k is material slot 2 + k (after the body, before the hair cards), its meshes named `...-mouth<k>`.
+  `face.rewrite_rig` points the LIP group's cells at marker cells in the second sheet (`_01b`, also made for fighters
+  with one eye group): one solid colour per shape, copied by the game into the eyelid texture's spare corner
+  (480, 224). The retail LIP cells get shapes by pattern name (DEFAULT, HALF, OPEN / SHOUT / WIN, ANGRY, PAIN; SMILE =
+  default), others by the nearest named picture.
+- `build.write_faces` writes `<model>.face` (format in `mouth.write_face`) next to each model: the eyelid draw, the
+  marker colours as palette indices, the copy draws. A DLC look's `.face` stays in `obj/` under the look's name.
+- Runtime (`runtime/src/psp_draw_variant.cpp`, every `.face` in a mod's `obj/` folder): at the eyelid draw it reads the
+  marker texel, then draws only the copy of that shape. `PSPRECOMP_DRAW_VARIANT=0` draws all copies (off),
+  `PSPRECOMP_DRAW_VARIANT_SHAPE=k` always copy k (pictures: `tools/part_shots.py --env ...`),
+  `PSPRECOMP_DRAW_VARIANT_LOG=1` logs each shape change.
+- No mouth shapes: Cecil and Garland (no face pack), Exdeath and Golbez (helmets: no face bones), or recipe
+  `'mouth': False` / `NTMOD_NO_MOUTH=1`. The lidless body (one body material) keeps the default copy only.
+- The inside of the mouth (teeth, tongue: a closed part the recipes' `'drop'` lists, from before the mouth opened) comes
+  back with the shapes on (`build._mouth_inside`): a dropped body part with a tenth or more of its vertices mostly on the
+  bones the shapes move. The eye shells (on the eye bones) stay out. Its jaw half joins the copies, the upper teeth stay.
+- Lashes (18 Dec): a recipe with no `'lashes'` gets its upper lash cards found (`build._find_lashes`): see-through,
+  non-skin parts around the eye caps, less tall than the eye (taller ones are more shells over the eyeball). They then go
+  onto the face-animation texture with the lids (`prep.lashes`), so a closed eye hides them (a second copy lies on the
+  shut lid since version 10); before, every fighter but
+  Lightning and the Onion Knight kept open lashes over closed lids. The interior pass keeps a part only below the eye
+  caps and when it is not a copy of a kept part.
+- Lower lashes inside a hair mesh (the Warrior of Light's part 9, Cloud of Darkness, Kefka, Kuja): whole pieces of a
+  bigger see-through mesh that lie inside the eye caps' box (all corners, every triangle of the piece) and use a small
+  patch of its texture are split off as a lash part 9x. A strand of hair that crosses the eyes reaches out of the box
+  and stays (Shantotto's, Yuna's). Lash cards on two pictures each give a band of the strip (`prep.lashes`).
+- Lid colour (18 Dec, MOD_VERSION 7): the lids were much darker than the face. They are painted from the eye opening of
+  the face texture, which `prep.skin_gain` (x1.35) skipped (a hole in the face mesh: now filled), and they kept 40% of
+  NT's dark socket painting plus a wide shade band. `lift` is 0.9 now and the shade band near the lash line is narrower.
+- `.face` covers every body section (`charmod_gmo.swap_section`: the EX Mode bodies, Cecil's second form). A section
+  whose face animation `rewrite_rig` left alone (no face sheet: Squall's 2p, Jecht's 2p) has no
+  marker to read: its copy 0 stands in for the eyelid draw and reads shape 0, so it keeps the default mouth all along. A
+  section with copy 0 alone (Sephiroth's lidless 2p) gets no rows. Without these, the game drew all 5 shapes at once.
+- Move Studio: draws the copy the move's face events pick (`facetex.js` `ftMouth`, from the LIP marker cell), as in
+  game. View options > **Mouth** shows one shape all along instead.
+- Cost: the Emperor's face: 2932 triangles x 5 (one drawn).
+
+## Outfit sets: G1M 2 or 3, not both
+
+Most NT packages hold two variants of the outer pieces (G1M 2 and G1M 3: helmet, torso, hips, arms with nearly the
+same vertex counts). Loading both draws two outfits in one (Garland's body looked wrong; Warrior of Light's z-fought).
+`recipe['g1m']['extra']` names the extra G1Ms; parts are numbered by their place in that list (first extra = 100s,
+second = 200s), and `drop` applies to G1M 1's parts only (a `drop` of 2xx never did anything). To compare the sets:
+`NTMOD_G1M_EXTRA=2` (or `3`, `2,3`) overrides the list for one build.
+
+## Hair tint: the right texture
+
+`recipe['hair']['texture']` is the picture the hair tint scales. The survey's draft picks the texture of the biggest
+hair-card part, which is not always the hair: on Onion Knight it was texture 0, his helmet plume and fur (white in NT
+and 012), and the tint turned them brown; his hair is texture 25. Check the hair-card parts' textures in the survey
+table (several textures = the biggest may be a plume, fur or a cape).
+
+## Hands and weapons (every recipe)
+
+- **Hand turn** (`fit.hand_roll`): the body fit maps each NT hand by its knuckles (the finger chain roots) and its thumb
+  root onto 012's `fing3b` / `fing1a`, not only by the forearm's direction. NT's rest hands are turned against 012's
+  about the forearm, and the shortest-arc match kept that turn: Squall's fist closed over the top of his gunblade's
+  handle instead of round it. The build logs `<side> hand turned N deg`.
+- **Retail hand pose** (`_grip_to_retail`, every recipe with `grip`, both hands, 17 Dec): 012 has one bone for the
+  four fingers (`fing3b`) and one for the thumb (`fing1a`), and its motions only turn those. So the NT finger joints are
+  bent until, at rest, the NT fingers and thumb lie where retail's mesh is; every motion then closes both hands the
+  same way, round the weapon or relaxed as retail's are. Fingers: one bend per joint (knuckle, middle, end) shared by
+  the four; thumb: a free turn at its root plus a bend. Each is the pose with the least mean distance between the NT
+  and the retail vertices on that bone, both ways (a search, 16 -> 1 deg steps), in GMO space after the body fit.
+  Log: `grip LeftHand: retail pose copied: fingers [k, m, e] deg (before -> after), thumb turn [x, y, z] bend b (...)`.
+  Kain: the held thumb went from 38 deg off retail (pointing back at the wrist) to 2. `grip['adjust'] = {hand:
+  {'fingers': [k, m, e], 'thumb': [x, y, z, bend]}}` is added on top (degrees); `grip['fit'] = False` or
+  `NTMOD_NO_GRIP_FIT=1` brings back the fixed bends below.
+  The fitted joints (GMO space, after the adjust) go to `<mod>/grip_rig.json` (`{model file: {set: hd | hd_<costume>,
+  hands: {palm, adjust, fingers: [[joints]], thumb: [joints]}}}`); the Studio's grip editor (`studio/grip.js`) bends the
+  shown model about them with the same maths and saves `<mod>/grip.json` (`{set: {hand: adjust}}`), which `nt_mod.py
+  install` reads before the build (`recipe['grip_adjust']`) and keeps.
+- **fx_shaders**: `nt_mod.py install` merges the mod's lit draws into `<mods>/fx_shaders` and then deletes the mod's own
+  `install/fx_shaders`: the runtime reads only the shared folder, and the copy counted as a second version of every
+  shared file ("conflict" on every NT mod in Settings > Mods).
+- **Finger curl, the older guess** (`_curl_fingers`, with `grip['fit'] = False`): `grip['fingers']` / `['thumb']`
+  degrees, only on the hands that hold a weapon in the rig (a `wepN` part on an `r_wep*` / `l_wep*` bone,
+  `_held_hands`; `grip['hands']` overrides). The palm side comes from the bones (thumb x fingers on a right hand, the
+  reverse on a left), not from the hand mesh's thinnest direction, which a glove's cuff turns sideways.
+- **Thumbs** (`_thumbs_to_retail`, the hands the pose copy left out): each NT thumb is turned about 012's `fing1a`
+  joint to point where retail's thumb does. A turn over 75 deg is left out (no thumb-to-thumb match: Onion Knight's
+  gauntlet).
+- `'retail_hands': False` (Lightning's recipe: her hands were fixed by hand first) leaves out the hand turn, the thumb
+  turn and the bone palm side, so her hands build as before.
+- **Checks in the build log**: `hand check r_hand: NT vs retail fing3b N deg, fing1a N deg, past the wrist ...` (the
+  finger / thumb vertex centroids from the hand bone, and forearm weight past the wrist). `NTMOD_HAND_DUMP=file.npz`
+  saves both hands' vertices for a plot.
+- **Weapon placement**, after `fit` / `best` and `match_length`, for weapons on a hand bone (`*wep*`; holsters, wings,
+  capes and Garland's chain bones are left as fit put them):
+  - `Slots.tilt_align`: turned about the grip up to 20 deg to the turn nearest the retail weapon (bent weapons such as
+    the gunblade sat 10-13 deg high); kept only for a 10% better match, and not where the shapes differ (match > 0.15).
+  - `Slots.grip_align`: moved across its length so its cross-section at the bone sits where retail's handle does
+    (the NT axis runs through the bone, retail's handle lies in the palm 0.03-0.07 off it); not where either weapon is
+    > 0.1 from the bone or the two sections are > 0.15 apart. A low-poly shaft has vertices only at its ends (Kain's
+    lance: 0.75 from the bone to a vertex, 0.015 to its axis), so the distance and the section there are its axis line's.
+  - Turn either off per recipe with `weapons['tilt_align'] = False` / `weapons['grip_align'] = False`.
+
+## Loose bones: what the game swings (every recipe)
+
+The fit gives an NT vertex only the core bones and fingers; NT's own cloth / hair / cape bones were folded into their
+parents, so those pieces moved rigidly. Retail rigs swing or bend many more bones (capes `mant*`, `cloth*`, skirts,
+hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every fighter has some).
+
+- Body (`_loose_weights`, after the fit): only vertices that NT weights to its own extra bones take part (faces and
+  skin keep theirs). A connected piece of the mesh (a hair card, a coat flap) goes over whole or not at all: when a
+  third of those vertices are within 3.5% of the rig's height of retail vertices on extra bones, each vertex takes the
+  blend of its 4 nearest such retail vertices' weights, in proportion to its NT share on extra bones (top 4 bones
+  kept). Retail's twist helpers (`*arm_help`) are left out: the fit's forearm share does that. NT's ToeBase share goes
+  to `l_toe` / `r_toe`. Off per recipe with `'loose': False`. The log: `loose bones: N vertices in P of Q pieces onto
+  B retail bones (...)`.
+- Body, the rest (`_chain_weights`): hanging vertices of pieces that failed that vote (NT's cape / coat / sleeve is
+  longer or wider than retail's: Firion's and Golbez's capes, Kefka's cape) go onto the nearest segment (bone head ->
+  child head) of a retail extra bone retail skins vertices to, within 12% of the height, blended with the bone's parent
+  near its head and its child near its tail, by their NT share on extra bones; not when a body bone's segment is
+  nearer (Tifa's bangs stay on her head, not on her back hair's chain). Off per recipe with `'chain': False`
+  (`NTMOD_NO_CHAIN=1` for a test). Log: `loose bones by chain: N more
+  vertices (...)`. `NTMOD_LOOSE_DEBUG=1` logs the NT extra bones and the retail bones nothing landed on.
+- Material maps (`prep.material_pic`): kind 2 is metal (blue) / roughness (red), except on the skin shader
+  (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as roughness its black
+  made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
+- Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
+  mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
+  The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on
+  the face (eyelash cards inside the hair mesh: CoD's swung out of her eyes). The build log says how many.
+- Chains NT folds where retail spreads (`_repose`, recipe `'repose'`, Ultimecia's wings): NT keeps the wings folded
+  down at rest and retail's wing bones swing them from that start, so in motion the lower wing stayed on the body and
+  stretched into curtains ("only half moves"). Each spec turns the NT chain root -> `mid` onto retail's `g0 -> g1`
+  and the rest onto the way retail's mesh on `g1` runs, and puts the vertices' NT chain weight onto `g0` (root half)
+  and `g1` (the rest), over the loose-bone pass. Log: `repose bone_400 -> l_wing1b / l_wing1a: ...`.
+- Eyes see-through with live lighting on: the eyelids (body material 0, clear where the eye is open) are drawn
+  first, and the FX shader path skipped the game's alpha test, so the clear texels wrote depth and hid the eyeball.
+  The FX epilogue (`psp_fx_manifest.cpp`) now runs the GE alpha test.
+- Eyes that never blinked (Firion, the Emperor, Onion Knight, Cloud, Sephiroth, Zidane, Kuja, Tidus; Jecht's right
+  eye): `face.rewrite_rig` matched only TexAnm groups named `left` / `right`, but retail also names them `EYE1` /
+  `EYE2`, `EYE` / `COPY` or a single `EYE`. It now takes any eye group on the face texture (left first, at most two),
+  maps every retail pattern cell by its name (DEFAULT/OPEN, CLOSE/SHUT, PAIN, ANGRY, DOWN/SMILE, gaze names = open;
+  a BLINK's first cell is closed; others by the nearest named retail cell) onto five lid steps (open, angry 25 %,
+  half, pain 65 %, closed), and leaves other groups (Cloud's `WEP`, Vaan's `tue`) as they are. Two eye groups get a
+  sheet each (`_01a`, and a copy `_01b` the build adds: the game finds `source:` by texture file name, extension
+  ignored); one group gets both eyes in 512-wide cells. LIP points at a clear 32x32 spare cell. Log:
+  `TexAnm rewritten: 0_EYE1 open/angry/pain/closed, ...`.
+- NT cloth-bone parts (G1M mesh group cloth kind 2, e.g. Yuna's sleeve cords): a palette joint without the high bit
+  is one of the part's own layer bones (`clothbone_N`, appended after the base skeleton), not a base bone. Read as a
+  base bone it landed on a finger (bone_26 / bone_32), so the cords followed the hand and stretched across the body.
+- Weapons (`Slots.loose_bones`): an NT weapon piece lying on a retail piece hung on its own bone (Squall's gunblade
+  chain on `chain`) goes onto that bone.
+- NT cloth-sim parts (G1M mesh group cloth kind 1, NUNO: Kain's traveller head-wrap tail, arm and hip cloth, CoD's
+  and Terra's cloth): NT's own cloth sim moves them, so their skin weights (control-point data read as bones) sit on
+  the head or body, and the loose-bone pass, which only took vertices NT weights to its extra bones, left them rigid.
+  Now they take part whole (`prep.part_meshes` sets `m.cloth`; `_loose_weights(cloth=...)` gives them share 1), and
+  in the chain pass they go onto the nearest retail swing segment even when a body bone is nearer (the tail lies on
+  Kain's back). Log: `loose bones: N vertices of NT cloth-sim parts take part`.
+  Tried and dropped (17 Dec): keeping vertices that lie on retail's body surface off the swing bones (for Terra's
+  skirt, which takes part of her cape's chain behind her hips) pinned Firion's and Bartz's capes to the body; joining
+  coincident (UV-seam) vertices into one piece merged lash cards out of the small-pieces-on-the-face test (stretched
+  faces again); a piece going onto a chain only as a whole halved Gabranth's and Firion's cape chains.
+- Regions (17 Dec, `_anchors` / `_retail_regions` / `_may_take`): a vertex takes only the loose bones of the body
+  region it hangs from. Its region is that of the first canonical ancestor of the NT bone that swings it (head, an
+  arm, a leg or the torso; clavicles and neck are torso); a retail bone's is that of its first core ancestor. A
+  limb's piece takes only its own limb's bones (Jecht's pants hang on NT thigh twist bones and his feathers on a
+  thigh chain: they had gone onto retail's hip cloth, so the leg moved out of them; Squall's pants tore at the thigh
+  the same way). A head piece takes the head's bones and torso bones named `hair` / `turban` ('torso hair': Kain's
+  turban tail and back hair hang from his chest), not the cape's (Terra's ponytail strands lay over her cape and
+  took its bones). A torso piece takes any but the head's (Terra's cape on her ponytail's). A hip piece takes the
+  hip's and the legs' (Tidus's chain hangs on `r_femur`), not the chest's: the Emperor's front tabard took his cape's
+  edge bones `l/r_mant1a`, which his moves fling out wide, and flew apart in flat shards. A limb vertex inside a
+  piece taken whole goes only when its own limb's retail vertices are within 4 x the vote distance. A piece left
+  with both head and torso bones keeps its main region's (`_one_region`; log `... kept to one`).
+- Capes (`_chain_weights`, `_smooth_cloth`): an NT cloth-sim vertex hung from the torso has no reach limit on the
+  chain pass while a chain segment is nearer than the body (NT capes flare out behind at rest: Kain's traveller
+  cape's lower half lay past the reach, stayed on the chest and tore off its top). A childless chain bone retail
+  skins no vertex mostly to (weight > 0.3) gets no segment. Afterwards the weights of cloth-sim vertices on loose
+  bones are averaged with their cloth neighbours' (4 passes, UV-seam copies as one; the body's weights stay out,
+  or Kain's hip ran down his tail). Log `cloth weights smoothed: N vertices`. `NTMOD_NO_SMOOTH=1` skips it.
+- Recipe `'hang'` (`_hang`): a part turned rigidly about its top (its vertex nearest the bone's head) to lie along
+  retail's piece on that bone, then skinned to it, its top quarter (by height) fading from the weights of the mesh
+  each vertex lies against (Kain's traveller turban tail, from his turban's knot: turned about `b_turban`'s head at
+  his neck it slid off the knot). `'turn': False` keeps it as it lies (the Emperor's back hair on `b_hair2`; his
+  front locks hang on `f_hair`, where retail's are).
+- An NT cloth part hangs from the region most of its vertices do (Golbez's cape top lay on NT shoulder twist bones,
+  counted as his arms', stayed on them and stuck out with them). On the chain pass an NT cloth piece half on loose
+  bones goes whole, nearer body bones or not (Terra's alt sash tip stayed on her hip). Log `... taken whole`.
+- Recipe `'retail_skin'` (parts): weighted as retail skins the place they lie, the 4 nearest retail vertices' blend
+  (Tidus's right-thigh flap, NT cloth on his hips, took retail's 22-vertex chain off that thigh and swung off the leg).
+- Recipe `'rigid'` (parts, or `{'part': N, 'bone': B}` for only its pieces mostly on B): each connected piece on its
+  vertices' mean weights, so it moves solid (Jecht's pauldron bent with his arm in his idle; Tidus's thigh flap and the
+  Emperor's tabard stretched). Log `rigid: ... N pieces`.
+- Recipe `'anchor'` (part -> region): the region a part hangs from, for _may_take. An NT cloth part otherwise takes
+  its majority region only when that is the torso, hip or head (Terra's alt sash, mostly on NT thigh bones, lost her
+  hip sash bones r_cloth*).
+- Recipe `'drape'` ({part, top, bones, max}): a hanging panel on `top`, fading down to the mean of `bones` (up to
+  `max`), the same across its width (the Emperor's front tabard: stiff it clipped his legs, on his hip cloth it
+  stretched). With `'split': w`, bones = [left, right]: each side on its own leg, blended over w either side of x = 0
+  (on both legs' mean the leg stepping forward went through the tabard).
+- Recipe `'ride'` ({part: cloth part}): an ornament takes the weights at the closest point of the cloth it lies on;
+  small pieces move rigidly (red Warrior of Light's beads sank into his apron, Ultimecia's hem fur floated).
+- A weapon slot the retail model leaves empty (Exdeath 3P's hip sword, second weapons in the `_a` / `_w` files) stays
+  empty.
+- A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
+- Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
+  shoulder mantle).
+- Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
+  rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
+  NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on
+  retail's chest; his own sank under his arms). An affine of the whole chest onto those points threw the long cape
+  panels far out.
+  Neither is used now: on Golbez they opened a gap between his shoulders and pads.
+- Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
+  blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
+- `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
+- Position range (`charmod_gmo.widen_ranges`): a skin wider than the rig's range (a wing, a cape) widens it by the same scale
+  on all three axes. The game reads the x scale for every axis: per-axis scales stretched the body off its bones (feet under
+  the floor, hands off the weapon), while tools that decode each axis by its own scale showed nothing wrong.
+- Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
+  below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
+  one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.
+  `'fade': 0` maps the whole share, with no pivot fade (Golbez's cape comes round his shoulders to the front on NT's
+  upper-arm twist bones bone_300/301; on retail's pad bone his arms slid out from under it).
+- Recipe `'cards'` (texture -> tint): other hair-shaded textures drawn as hair cards, cut out by their alpha.
+  Jecht's beard (texture 0: fine strands) was drawn opaque, a black block. `cards`, `bone_map`, `tex_gain` and `pin`
+  are per package: an outfit (`cast.OUTFIT`) gives its own (Jecht's 2p beard) or none.
+- Weapon chains (`Slots.loose_bones`): after the vertex match, a piece touching a moved link takes its bone when it
+  is the same size as a link or lies mostly nearest that bone, link by link. Jecht's had one link left on the hand
+  (nearest the blade); Squall's lower links and charm lay past the end of retail's shorter chain.
+  `NTMOD_WEP_DEBUG=1` logs each piece.
+
+- Garland (23 Dec, replaces the 17 Dec note): NT's sword item is one weapon, 4.37 m to retail's 4.43 m: blade, a long
+  shaft with vertices only at its two ends, and a red plume past the pommel. An earlier pass took the shaft's gap for a
+  second blade and cut shaft and plume off, so his hand sat on the guard. Now slot step `('hold', slot, item, bone, hilt
+  slot)` (`Slots.hold`) places the whole weapon by its grip point on the hand bone, blade in `slot`, the rest in the hilt
+  slot; the shaft stays on the hand (`_held`), the plume on the chain bone. `('rod', slot, hilt slot)` stretches the
+  shaft over retail's chain rods. `('like', a, b)` puts a where retail's a lies against b.
+  `metal` 0.8: NT's albedo is a pale silver that NT's metal shading darkens to gunmetal.
+
+- 23 Dec, version 9 (all recipe keys):
+  - Weapon pictures: 012 has fewer weapon textures than NT, and slots that share one all show the last picture written.
+    `weapons['one_sheet']` packs the items' pictures on one shared sheet; an item with several pictures gets one by
+    itself. The build log warns: `weapon slots ... share texture ...`.
+  - `wear`: a G1M of another package worn on the body, or `(path, bone)` for an item made at that bone's origin.
+  - `hard_wrist`: the glove cuff turns with the forearm, not the hand (Gabranth). `retail_skin` parts may be
+    `(part, y0, y1)`: only the top, fading in from y0 to y1 (Garland's cape).
+  - `hang` with `nt` and `chain` for a strap inside a bigger part (Cloud's Advent Children belt end).
+  - Costumes without their own `tint` take the main costume's hair colour: give one when the hair differs (Edea: black).
+  - Lashes keep 4 steps of soft alpha on the face sheet (`face.sheet_palette`); the mouth markers stay exact.
+  - `cloth_smooth`: passes that smooth the weights of a recipe's cloth (default 4). Kuja's Trance skirt (`cloth` [13], 30)
+    stretched into flat sheets between hip and cloth bones; Yuna's sleeve lining came through at the elbow (24).
+  - An outfit gets `{}` for every key in `_PACKAGE_KEYS` it does not set: read such a key with `or default`.
+  - EX forms in game: `train 5 1` (EX gauge full, needs PSPRECOMP_TRAINING=1), `tap R+SQUARE 250`, then part shots.
+- 23 Dec, version 10:
+  - The shut eye (`ntmod/lids.py`). The face animation swaps pictures and moves nothing, so NT's eye shells are replaced
+    by a patch over each eye and half a centimetre round it, clear while the eye is open. Its picture is the face texture
+    as it lies there, with the eye's paint (NT's dark rim) filled in from the skin around, so the lid has the skin's
+    colour. The eye opening is where the eyeball shows from the front: the face mesh's own rim can lie tucked in behind
+    the lids (Tifa: 1.65 cm against 2.4). The patch lies 1 mm over the eyeball and over the clear shell some eyes have on
+    top (Zidane's is 4.4 cm high; it showed as white corners past the shut lid while pieces over 4 cm did not count).
+  - The lash cards are in the model three times (`prep.close_lashes`): as NT has them, on the edge of a half shut lid and
+    on a shut one's (no lower lashes there), turned 65 degrees at most and never into the skin. A cell is 64 rows of lid and three lash bands (`face.LASHES`), one of them
+    shown. Upper lashes inside the hair mesh are found by their mirror image on the other eye (`build._lash_pairs`:
+    Kefka, Cloud, Kuja, Cloud of Darkness, the Sage); left there they stayed up over the shut eye.
+  - The eyelid texture's contents change with every blink, and shaders match a texture by its contents' id:
+    `face.lid_ids` works out the id of every picture the animation can make, and the lids get one `lit/<mod>/lid<k>` draw
+    with all of them. The shader leaves clear pixels alone.
+  - The lids are drawn from texture-pack pictures of their own (`face.lid_pictures`, one per id, `install/textures/`): the
+    game's size gives a half shut eye's lashes 14 rows, grey blocks close up. They are 2 times as wide and 8 times as high
+    (`face.HD_LID`): at 4 x 4 the mip their width asks for blurred the lashes to bars. A band's picture lies one texel in from
+    its edges, where the mesh samples it; drawn over the whole band, the lower lashes ended mid-strand. The lowered copies
+    are 40 % shorter: NT's lashes point at the viewer, and full length on a lowered lid they were a black brush.
+  - EX forms blink and move their mouths: their face sheets are named `_11a` / `_21a`, and only `_01a` was looked for.
+  - The survey takes parts with equal vertex counts for copies and drops them, which also threw out things that are not:
+    the red Ninja's face and mask, the Emperor's hair beads, a green lock of Cloud of Darkness' EX form, one of Kefka's
+    and Squall's earrings. Check a new recipe's `drop` list: most of a real copy's vertices lie on a kept part.
+  - `bind`: whole NT chains (wings, coat skirts) onto named retail bones, with folds (`build._bind`): Sephiroth's and
+    Kefka's EX wings and coat were bound by nearness, half to the chest.
+  - The palm (`build._palm`) is square to the knuckle row. From the thumb alone it was up to 51 degrees off, and every
+    fighter's fingers curled slantwise.
+  - EX Mode / second form sections are lit live like the main body, with their material map (`hd_ex<k>/1_mat.png`). Before,
+    they had no normals and drew flat (every EX form, Cecil's Paladin).
+  - `glow` in a form or outfit: light settings of its own (`hd_ex<k>/light.json`, docs/character-lighting.md). The Trances
+    of Terra, Zidane and Kuja glow, each outfit in its own colour. NT's sparkles and light trails are not there.
+  - Kain's spear hand: `grip['wrap']` = {hand: {axis (a point on the shaft and its direction at rest, GMO space), radius,
+    motions {name: weight}, firm}} closes each finger round the shaft in the game's own grip poses, none of it inside, then
+    the thumb (`build._wrap_hand`). `firm` False is a looser curl for his clawed glove. His cuff still gapes at the bent
+    wrist; `hard_wrist` tore it wider.
+  - Cloud's hands are closed round his hilt the same way, for the idle alone (with the guard and EX grips in the fit the
+    fingers went through it in the idle); `wep` names the bone that carries the weapon when that is the
+    other hand's. The rest pose there is the mesh's bind pose (`bind_worlds`): his bones by themselves stand otherwise.
+    Squall's 2P hand stays open: his finger bone turns 10 degrees with the gunblade on his shoulder and 67 in a fight, so
+    a hand closed for one goes through the grip in the other.
+  - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
+    A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
+
+## Unfinished: eht110 (Laguna slot)
+
+NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_1p1c` package is still in its files:
+
+- Body: a woman with long dark hair (hair cards, part 24, 61k triangles), large feathered wings (part 18, cloth, 37k
+  triangles) and a long skirt (part 19), i.e. Rinoa's look.
+- Textures: texture 4 (1024x1024) is a blue Galbadian soldier uniform with boots and buttons, and texture 0
+  (1024x2048) a blue-grey uniform/shirt sheet, so the package may carry a Galbadian uniform worth building from later.
+- Face: part 13, texture 32; eye caps 20 / 22; hair texture 36.
+
+The recipe (`cast.py` CAST['eht110'], survey draft) is kept but removed from the cast (`del CAST['eht110']`), so 012's
+Laguna stays retail. To pick it up: survey `python -m ntmod.survey --nt <NT> eht110 --out DIR` (parts.png /
+textures.png), work out which parts form the uniform, drop the wings / skirt / long hair, and restore the entry.

@@ -615,5 +615,7 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
   Fighters: an HD model with a material map (games/dissidia/docs/character-lighting.md "Metal reflections") puts its
   metal triangles in the mask as reflective metal bytes that also carry the fighter mark (metal and water bits both
   set; `fighter_at` and `mask_material` read the pair as a fighter's metal, never as water).
+- A fighter gets no SSAO from fighters (the fighter mask, as for contact shadows): layered hair cards turned black at the outline.
+  Character Shadows on Sharp keeps it.
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.

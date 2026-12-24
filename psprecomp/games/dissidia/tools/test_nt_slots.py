@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""The draw order of an NT body's slots (ntmod/build.py _eyelid_material): skin, lids and lashes, mouth copies, hair, backs;
+and the eyelid sheets' palette (ntmod/face.py sheet_palette): clear, lash steps and mouth markers exact."""
+import os
+import sys
+
+import numpy as np
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ntmod import build as B, face as FA  # noqa: E402
+from ntmod.mesh import Mesh  # noqa: E402
+
+m = Mesh(np.zeros((21, 3)), np.arange(21).reshape(7, 3), np.zeros((7, 3, 2)))
+m.images, m.cutout = [np.full((4, 4, 4), 9, np.uint8)], [True]
+on = lambda *t: np.isin(np.repeat(np.arange(7), 3), t).astype(int)
+# triangles: skin, lash, mouth copy 1, copy 2, a beard card in copy 2, hair, a card's back
+m.attrs.update(lash=on(1), mouth=on(2) + 2 * on(3, 4), hair=on(4, 5), back=on(6))
+B._eyelid_material(m)
+order = np.argsort(m.mat, kind='stable').tolist()
+assert order == [0, 1, 2, 3, 4, 5, 6], (order, m.mat)
+assert len(set(m.mat.tolist())) == 7 and m.mat.max() < len(m.images) == len(m.cutout)
+assert m.images[0] is m.images[m.mat[1]] and m.images[1] is not m.images[0]   # the lids' picture is the first material
+assert [m.slot_names.get(s) for s in m.mat] == [None, None, 'mouth0', 'mouth1', 'mouth1', None, None], m.slot_names
+assert 1 not in np.unique(B._lidless(m).tri // 3)                             # a body without face animation: no lashes
+
+sheet = np.random.default_rng(1).integers(120, 256, (64, 64, 4)).astype(np.uint8); sheet[..., 3] = 255   # lid skin
+sheet[0] = 0
+for k in range(1, 6):
+    sheet[k] = (*FA.LASH_RGB, k * FA.LASH_STEP)
+for k, c in enumerate(FA.MARK_RGB):
+    sheet[10 + k] = (*c, 255)
+idx, pal = FA.sheet_palette(sheet)
+got = pal[idx]
+assert (got[1:5] == sheet[1:5]).all() and (got[10:18] == sheet[10:18]).all() and (got[0] == 0).all() and (got[5:, :, 3] == 255).all()
+assert np.abs(got[20:].astype(int) - sheet[20:]).mean() < 12
+
+pics = [np.full((8, 4, 4), 10 * n + 10, np.uint8) for n in range(5)]             # the weapons' shared sheet: every picture in its cell
+pic, mat, cols, rows = B._sheet(pics, [None] * 5)
+ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
+assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
+assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
+
+# the shut eye (ntmod.lids, prep.lids / close_lashes, face.lid_cells): a skin-coloured patch over the whole eye that shows, the
+# upper lashes on its edge. The face here is a flat sheet with a hole and its rim painted dark, over a ball that bulges out
+import importlib.util
+if importlib.util.find_spec('scipy'):                                           # (the tools' own venv has it)
+    from ntmod import prep, lids as LI
+    grid = lambda a, b, c, d, n: [k.ravel() for k in np.meshgrid(np.linspace(a, b, n), np.linspace(c, d, n))]
+    quads = lambda n: np.array([[k, k + 1, k + n, k + 1, k + n + 1, k + n] for k in range(n * (n - 1)) if k % n < n - 1]).reshape(-1, 3)
+    n = 41
+    gx, gz = grid(-1, 7, -4, 4, n)
+    tri = quads(n)
+    hole = lambda x, z: ((x - 3) / 1.2) ** 2 + (z / 0.6) ** 2 < 1
+    tri = tri[~hole(gx, gz)[tri].any(1)]
+    uv = np.c_[(gx + 1) / 8, (gz + 4) / 8]
+    PX, PZ = np.meshgrid((np.arange(512) + 0.5) / 64 - 1, 4 - (np.arange(512) + 0.5) / 64)
+    pic = np.full((512, 512, 4), 255, np.uint8); pic[..., :3] = (200, 160, 140)
+    pic[((PX - 3) / 1.3) ** 2 + (PZ / 0.7) ** 2 < 1] = (20, 15, 15, 255)         # NT's painted rim
+    face_ = Mesh(np.c_[gx, np.full(n * n, -8.0), gz], tri, uv[tri], images=[pic], attrs={'part': np.full(n * n, 2)})
+    ex, ez = grid(1.7, 4.3, -1.3, 1.3, 27)
+    r2 = np.clip(1.7 ** 2 - (ex - 3) ** 2 - ez ** 2, 0, None)
+    ball = lambda part, out: Mesh(np.c_[ex, -6.45 - out - np.sqrt(r2), ez], quads(27), np.zeros((26 * 26 * 2, 3, 2)), images=[pic],
+                                  attrs={'part': np.full(27 * 27, part)}, weights=[{'head': 1.0}] * 27 * 27)
+    eye, cap = ball(0, 0.05), ball(18, 0.0)                                     # the eyeball stands out of its shell
+    ms = [face_, eye, cap]
+    P = prep.lids(ms, [18], 2, log=lambda *_: None)
+    assert list(P) == [1] and set(cap.attrs['lid']) == {1}
+    p = P[1]
+    vis = hole(cap.co[:, 0], cap.co[:, 2])
+    assert vis.sum() > 20 and (cap.co[vis, 1] < -6.5 - np.sqrt(1.7 ** 2 - (cap.co[vis, 0] - 3) ** 2 - cap.co[vis, 2] ** 2)).all()   # over the eyeball
+    shut = LI.lid_picture(p, 1.0, 256, 64)
+    assert (shut[..., 3] == 255).all() and np.abs(np.median(shut[..., :3].reshape(-1, 3), 0) - (200, 160, 140)).max() < 4   # the face's colour
+    assert not LI.lid_picture(p, 0.0, 256, 64).any()
+    card = lambda z, tip: [[2.7, -8.2, z], [3.3, -8.2, z], [3, -8.8, z + tip]]
+    lash = Mesh(card(0.65, 0.3) + card(-0.65, -0.2), [[0, 1, 2], [3, 4, 5]], np.zeros((2, 3, 2)), attrs={'lash': np.ones(6, int)})
+    prep.close_lashes([lash], P, log=lambda *_: None)
+    half, down = (lash.co[lash.attrs['lash'] == k] for k in (3, 5))
+    low = np.interp(3, p['x'], p['low'])
+    assert len(half) == 6 and len(down) == 3 and abs(down[:2, 2].mean() - low) < 0.15 and down[2, 2] < down[0, 2], (down, low)   # upper ones only, on the shut lid's edge
+    assert low < half[0, 2] < 0.65 - 0.2
+    out_ = lash.co[lash.attrs['lash'] == 5]
+    assert (out_[:, 1] < p['surf'](out_[:, 0], out_[:, 2])).all(), 'shut lashes inside the lid'
+    tall = {**p, 'top': p['top'] * 3, 'low': p['low'] * 3}                      # a tall eye (Zidane's): its lashes turned on into the cheek
+    lash = Mesh(card(float(np.interp(3, p['x'], tall['top'])), 0.0), [[0, 1, 2]], np.zeros((1, 3, 2)), attrs={'lash': np.ones(3, int)})
+    prep.close_lashes([lash], {1: tall}, log=lambda *_: None)
+    tip = lash.co[lash.attrs['lash'] == 5][2]
+    assert tip[1] < p['surf'](tip[0], tip[2]) - 0.1, tip
+    ex, ez = grid(1.0, 5.0, -2.2, 2.2, 27)                                      # the clear shell over an eyeball counts as one (Zidane's, 4.4 high)
+    shell = Mesh(np.c_[ex, -8 + ((ex - 3) ** 2 + ez ** 2) / 8, ez], quads(27), np.zeros((26 * 26 * 2, 3, 2)), attrs={})
+    assert len(prep._small_pieces([shell])) == 1
+    cells = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8))
+    shown = lambda e, st: [bool(cells[(e, st)][y:y + h, :, 3].any()) for y, h in FA.LASHES]
+    assert shown(0, 'open') == [True, False, False] and shown(0, 'half') == [False, True, False] and shown(0, 'closed') == [False, False, True]
+    y, h = FA.LASHES[1]                                                         # a band's picture lies where the mesh samples it: one texel in
+    a = cells[(0, 'half')][y:y + h, :, 3]; assert not a[0].any() and not a[-1].any() and a[1:-1, 1:-1].all() and not a[:, 0].any()
+    big = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8), FA.HD_LID); U, V = FA.HD_LID     # the texture-pack size: the same picture, larger
+    for k, c in cells.items():
+        small = big[k][V // 2::V, U // 2::U]
+        assert big[k].shape == (FA.CH * V, FA.CW * U, 4) and np.abs(small.astype(int) - c).mean() < 6, k
+    for k, r in B.LASH.items():
+        assert r[1] + r[3] <= FA.CH and r[1] >= FA.LID
+
+# the palm (build.py _palm) is square to the knuckle row, wherever the thumb hangs
+J = {'h': np.zeros(3), 'a': np.array([1.0, 0.3, 0]), 'b': np.array([1.0, -0.3, 0]), 't': np.array([0.4, 0.4, 0.5]), 't2': np.array([0.7, 0.5, 0.9])}
+n_ = B._palm(J, [['a'], ['b']], ['t', 't2'], 'h', 1)
+assert abs(abs(n_[2]) - 1) < 1e-6, n_
+
+# live lighting: an EX section's own settings (light.json) reach only its draws, and every draw sets the glow (one shared program)
+import charmod_light as LT
+a, b = [d['uniforms'] for d in LT.fx_draws('x', [1, 2], LT.settings({'lighting': True}), over={'%016x' % 2: {'glow': 0.8, 'glow_colour': '#ff0000'}})]
+assert (a['u_glow'], b['u_glow'], b['u_glow_colour'], b['u_rim']) == (0.0, 0.8, '#ff0000', a['u_rim'])
+lid = LT.fx_draws('x', [1], LT.settings({'lighting': True}), lids=[([5, 6], {'glow': 0.8})])[-1]            # every picture of an eyelid texture
+assert lid['hash'] == ['%016x' % 5, '%016x' % 6] and lid['uniforms']['u_glow'] == 0.8 and lid['uniforms']['u_mat_on'] == 0.0
+
+# a wider position range keeps one scale for all axes: the game takes x's for all three (Sephiroth's wing sank his EX form's feet)
+import charmod_gmo as Gm
+new = Gm.widen_ranges({'pos': ((1.0, 2.0, 1.0), (2.0,) * 3)}, {'pos': (np.array([-2.0, 0, -1.2]), np.array([1.0, 4, 1]), Gm._KLIM['pos'][2])})['pos']
+o, sc = map(np.array, new)
+assert len(set(new[1])) == 1 and (o - sc <= [-2, 0, -1.2]).all() and (o + sc >= [3, 4, 3]).all(), new
+
+# an ornament rides on its cloth's weights
+if importlib.util.find_spec('scipy'):
+    c_ = np.array([[0.0, 0, 0], [1, 0, 0], [0.25, -1, 0], [0, 1, 0], [0.5, 0, 0], [0.51, 0, 0], [0.5, 0, 0.01], [0.25, 0.25, 9]])
+    W_ = [{'a': 1.0}, {'b': 1.0}, {'z': 1.0}, {'c': 1.0}] + [{'z': 1.0} for _ in range(4)]
+    B._ride(c_, np.array([[0, 1, 3], [4, 5, 6]]), W_, np.array([5, 5, 1, 5, 1, 1, 1, 1]), 1, 5, lambda *a: None)
+    near = lambda w, **q: set(w) == set(q) and all(abs(w[b] - x) < 1e-9 for b, x in q.items())
+    assert near(W_[2], a=0.75, b=0.25) and near(W_[7], a=0.5, b=0.25, c=0.25) and W_[0] == {'a': 1.0}, W_   # off its edge, over its face
+    assert W_[4] == W_[5] == W_[6] and abs(sum(W_[4].values()) - 1) < 1e-9, W_                # a bead in one piece
+# a weapon slot the retail model shrank to a point counts as empty
+from ntmod import weapons as WE
+assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})
+print('ok')

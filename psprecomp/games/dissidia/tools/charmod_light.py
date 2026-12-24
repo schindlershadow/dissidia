@@ -32,6 +32,9 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
     'rim_width': 0.18,                # rim width
     'rim_dir': [0.6, 0.3, -0.75],     # which side the rim is on, camera space (right and up)
     'rim_colour': '#e2efff',
+    'glow': 0.0,                      # the body gives off light, most towards its edges (NT's Trance forms)
+    'glow_fill': 0.25,                # how much of the glow is over the whole body (0..1)
+    'glow_colour': '#ffffff',
     'bump': 1.0,                      # with a material map (skins/<skin>/hd/<n>_mat.png): how much its normal map shapes the light
     'metal': 1.0,                     # and how much its metal parts shine like metal (tinted reflections) instead of paint
     'face': 0.7,                      # build time, not a uniform: how round the head's shading is (0 = as modelled)
@@ -280,23 +283,27 @@ def settings(body):
     return s
 
 
-def fx_draws(name, ids, s, mats=None, tag=''):
+def fx_draws(name, ids, s, mats=None, tag='', over=None, lids=()):
     """manifest draws for one character's lit body. mats: material_maps(); a draw with one samples it as u_mat
     (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file()). tag: in the draw names (lit/<name>/<tag><k>), 'w' for
-    the weapons"""
+    the weapons. over: {id: settings of its own over s} (an EX Mode section's light.json). lids: [(ids, settings over s)]
+    of the animated eyelid textures (ntmod.face.lid_ids: one id per picture), one draw each"""
     import math
     def unit(v):
         n = math.sqrt(sum(x * x for x in v)) or 1.0
         return [round(x / n, 4) for x in v]
-    u = {'u_' + k: (unit(v) if k.endswith('_dir') else v) for k, v in s.items() if k not in NOT_UNIFORMS}
+    uniforms = lambda s: {'u_' + k: (unit(v) if k.endswith('_dir') else v) for k, v in s.items() if k not in NOT_UNIFORMS}
     out = []
     for k, tid in enumerate(dict.fromkeys(ids)):
         h = '%016x' % tid
-        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
+        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(uniforms({**s, **(over or {}).get(h, {})}), u_mat_on=0.0)}
         if h in (mats or {}):
             d['uniforms']['u_mat_on'] = 1.0
             d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too
         out.append(d)
+    for k, (tids, o) in enumerate(lids):
+        out.append({'name': 'lit/%s/lid%d' % (name, k), 'hash': ['%016x' % t for t in tids], 'frag': SHADER,
+                    'uniforms': dict(uniforms({**s, **o}), u_mat_on=0.0)})
     return out
 
 

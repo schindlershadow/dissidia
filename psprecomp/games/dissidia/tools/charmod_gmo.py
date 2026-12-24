@@ -425,6 +425,8 @@ def widen_ranges(ranges, extents, margin=RANGE_MARGIN):
         a, b = np.minimum(lo, cur_lo), np.maximum(hi, cur_hi)
         span = (b - a) * (1 + margin)
         span = np.where(span > 0, span, sc * (nhi - nlo))
+        if rk == 'pos':                                         # the game takes the x scale for all three axes
+            span = np.full(3, span.max())
         s2 = span / (nhi - nlo)
         o2 = a - (span - (b - a)) / 2 - s2 * nlo
         new[rk] = (tuple(float(x) for x in o2), tuple(float(x) for x in s2))
