@@ -18,6 +18,8 @@
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/eventfd.h>
+#include <sys/socket.h>
+#include "psp_fg_protocol.h"
 #include <unistd.h>
 #endif
 #include <algorithm>
@@ -190,6 +192,20 @@ static void hang_is_loss() {
     }
     CHECK(best < 80);
 }
+
+#ifndef _WIN32
+// A reply that is already there is taken even with no time left (this thread may wake long after the host answered).
+static void waiting_reply_is_taken() {
+    int sp[2];
+    CHECK(!socketpair(AF_UNIX, SOCK_SEQPACKET, 0, sp));
+    FgReply sent{}, got{};
+    CHECK(send(sp[1], &sent, kFgReplyMin, 0) == kFgReplyMin);
+    FgRequest q{};
+    std::string err;
+    CHECK(fg_exchange(sp[0], q, got, 0, &err) == 1);
+    close(sp[0]); close(sp[1]);
+}
+#endif
 
 // stop() right behind the failed schedule must not swallow the handler
 static void loss_then_stop() {
@@ -603,6 +619,8 @@ int main(int argc, char** argv) {
         {"hang_is_loss", hang_is_loss}, {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
+#else
+        {"waiting_reply_is_taken", waiting_reply_is_taken},
 #endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},

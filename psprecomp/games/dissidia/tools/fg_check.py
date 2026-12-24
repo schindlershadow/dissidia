@@ -262,8 +262,10 @@ def near(line):
 
 
 def check_dumps(d):
-    """What is wrong with the dumped generated frames in `d` (psp_fg.cpp, PSPRECOMP_FG_DUMP_GEN): a list, empty = fine."""
-    n, worst, over, opaque, moving, wrong = 0, 0, 0, 0, 0, []
+    """What is wrong with the dumped generated frames in `d` (psp_fg.cpp, PSPRECOMP_FG_DUMP_GEN): a list, empty = fine.
+    The interpolation part compares the host's output with the two real scenes (no HUD on any of them) and shows "not a copy,
+    not damaged". It does not show motion compensation: a plain cross-fade of the two scenes passes."""
+    n, worst, over, opaque, damaged, copies, far = 0, 0, 0, 0, [], [], []
     while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
         raw, hud, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'gen', 'prev', 'next'))
         # "gen" is the picture that was presented: the host's output with the newest HUD layer over it
@@ -273,24 +275,31 @@ def check_dumps(d):
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
         if full.any():
             worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
-        # where the two real frames differ, outside the HUD: the frame differs from both of them and lies between them
-        moved = (hud[..., 3] == 0) & (np.abs(prev - nxt)[..., :3].max(2) > 16)
-        if moved.sum() >= moved.size // 1000:   # the scene moves
+        # where the two real scenes agree the output must show the same (0.5% of the picture may be off by more than 32)
+        apart = np.abs(prev - nxt)[..., :3].max(2)
+        bad_still = float(((apart <= 4) & (np.abs(raw - prev)[..., :3].max(2) > 32)).mean())
+        if bad_still > 0.005:
+            damaged.append((n, round(bad_still, 3)))
+        moved = apart > 16
+        if moved.sum() >= moved.size // 1000:   # the scene moves: how far from each neighbour, 1 = as far as they are apart
             dist = lambda x, y: float(np.abs(x - y)[..., :3].mean(2)[moved].mean())
-            moving += 1
-            to = (dist(gen, prev) / dist(prev, nxt), dist(gen, nxt) / dist(prev, nxt))
-            if not all(0.1 < v < 0.9 for v in to):   # a copy of a real frame gives 0 and 1
-                wrong.append((n, round(to[0], 2), round(to[1], 2)))
+            to = (dist(raw, prev) / dist(prev, nxt), dist(raw, nxt) / dist(prev, nxt))
+            if min(to) <= 0.1:   # a copy of a real frame gives 0 and 1
+                copies.append((n, round(to[0], 2), round(to[1], 2)))
+            far.append(max(to))
         n += 1
     print('dumps: %d generated frames; HUD over the host output: max difference %d, %d pixels over 2, %d opaque HUD pixels; '
-          '%d on a moving scene, not between their real neighbours: %s' % (n, worst, over, opaque, moving, wrong[:5]))
+          'still parts damaged: %s; %d on a moving scene, copies: %s, median distance to the farther neighbour %.2f'
+          % (n, worst, over, opaque, damaged[:5], len(far), copies[:5], np.median(far) if far else 0))
     bad = []
     if n < 24 or over or worst > 2:
         bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
     if not opaque:
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
-    if moving < 3 or wrong:
-        bad.append('interpolation not shown (%d moving frames, %d not between their neighbours)' % (moving, len(wrong)))
+    if damaged:
+        bad.append('the host output differs where the real frames agree (%d frames)' % len(damaged))
+    if len(far) < 3 or copies or np.median(far) > 1.1:
+        bad.append('interpolation not shown (%d moving frames, %d copies, median distance %.2f)' % (len(far), len(copies), np.median(far) if far else 0))
     return bad
 
 

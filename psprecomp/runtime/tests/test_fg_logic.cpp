@@ -18,6 +18,10 @@ int main() {
     CHECK(fg_fixed_n(2, 1000.0 / 59.9, 120) == 2);
     CHECK(fg_fixed_n(3, 1000.0 / 30, 144) == 3);
 
+    { FgHostBudget b; CHECK(b.left() == 100 && b.can_schedule()); }   // slow own work is never charged
+    { FgHostBudget b; b.charge(40); CHECK(b.left() == 60 && b.can_schedule()); }
+    { FgHostBudget b; b.charge(60); CHECK(b.left() == 40 && !b.can_schedule()); }   // slow first schedule: no second one
+    { FgHostBudget b; b.charge(100.4); CHECK(b.left() == 0 && !b.can_schedule()); }   // hung: 100 ms and nothing more
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 

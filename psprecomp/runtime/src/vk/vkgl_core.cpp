@@ -2395,7 +2395,7 @@ static bool swap_timed(int dw, int dh) {
     it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
     it.late_ms = period > 0 ? period : 1e9;   // no display grid: nothing is late
     gl.next_due = 0; gl.last_due = it.due_ms;
-    const int slot_wait = gl.next_wait_until > 0 ? std::clamp(int(gl.next_wait_until - present_now_ms()), 0, 100) : 100;
+    const int slot_wait = gl.next_wait_until > 0 ? std::clamp(int(gl.next_wait_until - present_now_ms()), 10, 100) : 100;   // at least 10: a full queue must not cost the real frame
     gl.next_wait_until = 0;
     it.slot = p.queue.acquire_slot(slot_wait);
     Img& src = gl.fb0_color;

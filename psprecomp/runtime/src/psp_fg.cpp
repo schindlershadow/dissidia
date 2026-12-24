@@ -262,7 +262,7 @@ void summary(double now) {
 
 // Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
 // seconds) is written with what it was made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), prev,
-// next (real), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
+// next (the real scenes, without HUD), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
 void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.w, S.im.h, path.c_str()); }
 std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
     static const char* dir = std::getenv("PSPRECOMP_FG_DUMP_GEN");
@@ -271,7 +271,7 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     char prefix[600];
     std::snprintf(prefix, sizeof prefix, "%s/g%02d_", dir, k++);
     const struct { const char* name; unsigned scene, hud; } pics[] = {
-        {"raw", out_tex, 0}, {"hud", cur.hud_tex, 0}, {"prev", prev.scene_tex, prev.hud_tex}, {"next", cur.scene_tex, cur.hud_tex}};
+        {"raw", out_tex, 0}, {"hud", cur.hud_tex, 0}, {"prev", prev.scene_tex, 0}, {"next", cur.scene_tex, 0}};
     for (const auto& p : pics) {
         ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, p.scene, p.hud);
         write_picture(std::string(prefix) + p.name + ".tga");
@@ -279,7 +279,7 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     return prefix;
 }
 
-// Queues one picture for `due`; a full queue is waited for only until `deadline`.
+// Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
 void show(GLuint fbo, unsigned scene, unsigned hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "") {
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud);
@@ -297,8 +297,8 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
 
 bool present(GLuint fbo) {
     const double now = present_now_ms();
-    const double deadline = now + 100;   // one budget for every wait of this frame: the host's replies, its frames, the queue
-    auto left = [&] { return int(std::max(0.0, deadline - present_now_ms())); };
+    const double queue_until = now + 100;   // one limit for this frame's waits for a free slot of the present queue
+    FgHostBudget host;
     GeSceneFrame cur;
     const bool usable = ge_draw_scene_frame(&cur);
     const double dt = now - S.last;
@@ -327,7 +327,7 @@ bool present(GLuint fbo) {
     if (menu) return direct("settings menu");
     if (S.step != Step::Ready) return direct("the host is not ready");
     if (!usable) {   // a HUD the layer cannot hold: the real picture as it is, now
-        if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), deadline); }
+        if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
         S.fed = false;
         if (!S.timed) S.shown++;   // queued: the presenter counts it
@@ -367,27 +367,35 @@ bool present(GLuint fbo) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
         const float interval = float(S.real_ms / 1000.0);
+        auto schedule = [&](const float* times, int n) {
+            const double t0 = present_now_ms();
+            const bool ok = S.s->host.schedule(times, n, interval, host.left());
+            host.charge(present_now_ms() - t0);
+            return ok;
+        };
         bool ok = true;
-        if (!S.fed) { feed(S.tl.next(0), prev); ok = S.s->host.schedule(nullptr, 0, interval, left()); }
-        if (ok) {
+        if (!S.fed) { feed(S.tl.next(0), prev); ok = schedule(nullptr, 0); }
+        const bool go = ok && host.can_schedule();   // a slow history reply: real frames this time, nothing is lost
+        if (go) {
             b = S.tl.next(gens);
             feed(b, cur);
-            ok = S.s->host.schedule(t, gens, interval, left());
+            ok = schedule(t, gens);
         }
-        if (!ok) { host_lost(now, "schedule failed " + std::to_string(int(present_now_ms() - now)) + " ms into the frame"); S.shown++; return false; }
-        S.sent_at = present_now_ms();
-        S.fed = true;
-        sent = !S.warm;
+        if (!ok) { host_lost(now, "schedule failed " + std::to_string(int(host.used)) + " ms into the wait"); S.shown++; return false; }
+        if (go) S.sent_at = present_now_ms();
+        S.fed = go;
+        sent = go && !S.warm;
     } else S.fed = false;
 
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
         if (fg_past_due(shows[k].due_ms, t0)) { S.dropped++; continue; }
-        const bool done = vkgl::timeline_reached(b.first_out + k, uint32_t(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(left())))));
+        const bool done = vkgl::timeline_reached(b.first_out + k, uint32_t(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))));
+        host.charge(present_now_ms() - t0);
         S.waited += present_now_ms() - t0;
         if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
         const std::string dump = dump_sources(S.im.out[k].tex, prev, cur);
-        show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, deadline, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
+        show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
@@ -395,7 +403,7 @@ bool present(GLuint fbo) {
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur.hud_tex, std::max(due, t1), deadline, fbo, true);
+    show(fbo, cur.scene_tex, cur.hud_tex, std::max(due, t1), queue_until, fbo, true);
     return true;
 }
 

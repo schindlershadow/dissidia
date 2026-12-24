@@ -19,6 +19,15 @@ inline int fg_fixed_n(int n, double real_ms, double hz) {
     return std::max(1, std::min(n, int(hz * real_ms / 1000.0 + 0.1)));
 }
 
+// What one real frame may wait for the host, in all. Only time spent waiting on it is charged, never our own work, and a
+// schedule is not started on less than 50 ms: a healthy host is not lost to a budget that something else used up.
+struct FgHostBudget {
+    double used = 0;
+    void charge(double ms) { used += ms; }
+    int left() const { return int(std::max(0.0, 100.0 - used)); }
+    bool can_schedule() const { return left() >= 50; }
+};
+
 // Host losses: the third within 60 s turns frame generation off for the session.
 struct FgLosses {
     double at[2] = {-1e18, -1e18};

@@ -99,9 +99,7 @@ bool finish(HANDLE file, OVERLAPPED& ov, BOOL started, DWORD ms, DWORD* n, HANDL
     const HANDLE w[2] = {ov.hEvent, other};
     if (WaitForMultipleObjects(other ? 2 : 1, w, FALSE, ms) != WAIT_OBJECT_0) {
         CancelIoEx(file, &ov);
-        DWORD ignored;
-        GetOverlappedResult(file, &ov, &ignored, TRUE);   // the buffer is ours again
-        return false;
+        return GetOverlappedResult(file, &ov, n, TRUE);   // the buffer is ours again; done before the cancel counts
     }
     return GetOverlappedResult(file, &ov, n, FALSE);
 }
