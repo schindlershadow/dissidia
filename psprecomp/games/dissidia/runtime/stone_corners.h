@@ -1,37 +1,17 @@
-// games/dissidia/runtime/stone_corners.h - corner stones and worn edges for the stages' buildings (docs/GRAPHICS.md, "Surface relief").
-// Picture only: extra triangles for a draw, made from the vertices that are being drawn; the game's memory and its collision never see them.
+// games/dissidia/runtime/stone_corners.h - round edges for the stages' buildings (docs/GRAPHICS.md, "Surface relief").
+// Picture only: other triangles for a draw, made from the vertices the game draws; its memory and its collision never see them.
 #pragma once
 #include "psp_ge_vertex.h"
 #include <cstdint>
-#include <unordered_map>
 #include <vector>
 
-class StoneCorners {
-public:
-    StoneCorners();
-    ~StoneCorners();
-    enum Style { NONE, BRICKS, PLAIN };   // BRICKS: upright edges get stones that reach around the corner; anything else gets a rounded edge
-    /// The extra pieces of one stage draw, quads as (0 1 2 3) strips. An edge is known as outward once both of its sides have been drawn, so the first
-    /// picture of a stage has none. `world`, `view`: the draw's matrices (12 numbers, x' = m0 x + m3 y + m6 z + m9); far corners are left out.
-    std::vector<GeGpuVertex> add(uint64_t tex, Style style, const GeGpuVertex* v, int n, bool strip, const float* uvxf, const float* world, const float* view);
-
-    size_t kept() const { return draws_.size(); }   // draws remembered (a moving part must not add one per picture)
-
-private:
-    struct V3 { float x, y, z; };
-    struct Side { V3 n, in; float width; uint8_t color[2][4]; Style style; uint64_t draw; };   // in: away from the edge on the wall; color: at the first and the second end
-    struct Edge;
-    struct Draw { bool stale = true; std::vector<Edge> edges; };   // the outward edges of one draw, their pieces kept: a stage's vertices stay the same
-    struct Shape { float world[12]; int worlds = 0; };             // the same vertices, where they were first seen and in how many places since
-    struct Tip { V3 dir; uint64_t draw; };
-    std::vector<Edge> scan(uint64_t key, Style style, const GeGpuVertex* v, int n, bool strip, const float* uvxf, const float* world);
-    static std::vector<GeGpuVertex> build(const Edge& e, float grow);
-    uint32_t weld(V3 p);
-    std::unordered_map<uint64_t, std::vector<Side>> edges_;                       // by the ids of the two ends
-    std::unordered_map<uint32_t, std::vector<Tip>> tips_;                         // the outward edges that leave a point
-    std::unordered_map<uint64_t, std::vector<std::pair<V3, uint32_t>>> points_;   // by 4 cm cell
-    std::unordered_map<uint64_t, Draw> draws_;
-    std::unordered_map<uint64_t, Shape> shapes_;
-    uint32_t next_ = 0;
+struct StageDraw {
+    std::vector<GeGpuVertex> v;                                   // triangles, facing out, in the draw's own numbers
+    float world[12] = {1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0};       // x' = m0 x + m3 y + m6 z + m9
+    bool solid = false;                                           // its sharp edges are rounded; other draws only follow what they touch
 };
-StoneCorners::Style stone_style(uint64_t tex);
+/// The new triangles of every draw (empty: it stays as it is). A sharp outward edge is cut back into the building: nothing ever stands out of the
+/// model's own walls. Where a point goes depends only on where it is, so draws that touch still touch.
+/// `moved`: for each draw, one byte per new vertex: 1 = not where the model had it (test aid). `coarse`: only the large corners, with fewer steps (phones).
+std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved = nullptr, bool coarse = false);
+bool stone_solid(uint64_t tex);   // a building material (not glass, crystal, water, light, leaves, gears)

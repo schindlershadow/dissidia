@@ -2,26 +2,18 @@
 #include "psp_relief_height.h"
 #include <algorithm>
 #include <cmath>
-#include <cstddef>
 #include <cstring>
+#include <map>
 #include <sstream>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace {
-constexpr float FAR_ = 45.f;           // the largest corners are gone here, small ones sooner
-constexpr float ROUND = 0.22f;         // the largest radius of a rounded edge
-constexpr float BLADE = -0.75f, BENT = 0.75f;   // the cosine between the two walls' normals: below it is a blade and stays sharp, above only a bend
-constexpr int MOVING = 24;             // the same vertices in more places than this: a part that moves
-constexpr size_t MOST = 10000;         // of one draw (the renderer leaves room for 16384 after making triangles of them)
-
-// One stone of the castle's brick picture (left, top, right, bottom of 512), one per corner stone
-constexpr float k_bricks[][4] = {{104, 5, 232, 32}, {302, 5, 419, 32}, {117, 69, 216, 96}, {222, 69, 385, 96}, {171, 101, 255, 128}, {329, 101, 431, 128}, {61, 133, 185, 160}, {297, 133, 400, 160}};
-
-uint64_t mix(uint64_t h, const void* p, size_t n) {   // n: a multiple of 4
-    for (size_t i = 0; i < n; i += 4) { uint32_t w; std::memcpy(&w, static_cast<const char*>(p) + i, 4); h = (h ^ w) * 1099511628211ull; }
-    return h ^ h >> 31;
-}
+constexpr float ROUND = 0.22f, LEAST = 0.045f;  // radius of a rounded edge: smaller ones do not show
+constexpr float BLADE = -0.75f, BENT = 0.8f;    // the cosine between the two walls' normals: below it is a blade and stays sharp, above only a bend
+constexpr float NEAR = 0.015f;                  // the file rounds the same point a little differently in every mesh
+constexpr float CELL = 0.5f, SLOPE = 0.35f;     // SLOPE: how fast the radius may change along an edge
+constexpr float REACH = (ROUND - LEAST) / SLOPE;
 
 // Solid materials without a relief rule whose edges are rounded too. Left out on purpose: crystal, water, lava, sky, light, leaves.
 constexpr uint64_t k_solid[] = {
@@ -29,242 +21,335 @@ constexpr uint64_t k_solid[] = {
     /* nin00 */ 0x7f50e139b1b59952ull, 0x47f46b3791537dc5ull, 0xcf9651d651a01a2dull, 0xe094a5d34ca38f3full, 0xc74afdd6f9c00af4ull, 0x32369d8261fc3425ull, 0xf9fbbcc3250c1bddull, 0x5de452fd6f2d3b30ull,
     /* org00 */ 0xc91aaa1105377589ull, 0x3e66fe86c09168e7ull,
     /* org50 */ 0xa86f83e7d6190d72ull,
-    /* sev00 */ 0x9c705770a6832f7aull, 0x87217f0cfc828aa6ull,
+    /* sev00 */ 0x87217f0cfc828aa6ull,
     /* ten00 */ 0x0ccb68e1810e9493ull, 0x953fcce62635ceaaull, 0xbeae3b3cdc33c754ull, 0xdff743919d026b6full, 0x74afdd2ab8d2a713ull,
     /* thn00 */ 0x909afd982a3176f8ull, 0x44548d3da6c87a2cull, 0xc501c4506f713d48ull, 0x1a40f7c3d1db3062ull, 0x5e3d837a9cda26fbull, 0x1f1409c5a01e7011ull, 0xa7b9494721f4ab4eull, 0x151b684600b04351ull, 0xd23b6ed37300e7faull, 0x6abe6c46ece1c303ull, 0x4d3a9cd7b21284caull, 0xbcd2789458ed0783ull,
     /* thr00 */ 0x31bea33f782a8f19ull, 0x1478272058b7beffull, 0x7154b99d598003b0ull, 0x25333767961fb9baull,
     /* twe00 */ 0xb3b0cb4878cd5ed4ull, 0x6d9eb3eac9a5a738ull,
     /* vsi00 */ 0x5e4792db728955adull,
 };
-// Materials with a relief rule that stay sharp: crystal
-constexpr uint64_t k_sharp[] = {/* vtw00 */ 0x42f11048c387c48eull};
+// Materials with a relief rule that stay sharp: crystal, and the castle's gears
+constexpr uint64_t k_sharp[] = {/* vtw00 */ 0x42f11048c387c48eull, /* nin00 */ 0x0ce5c861f1199404ull, 0x4a60a4266ad85fd4ull};
+
+struct V3 { float x = 0, y = 0, z = 0; };
+V3 operator+(V3 a, V3 b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
+V3 operator-(V3 a, V3 b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
+V3 operator*(V3 a, float k) { return {a.x * k, a.y * k, a.z * k}; }
+float dot(V3 a, V3 b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
+V3 cross(V3 a, V3 b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
+float len(V3 a) { return std::sqrt(dot(a, a)); }
+V3 place(const float* m, const float* p) { return {m[0] * p[0] + m[3] * p[1] + m[6] * p[2] + m[9], m[1] * p[0] + m[4] * p[1] + m[7] * p[2] + m[10], m[2] * p[0] + m[5] * p[1] + m[8] * p[2] + m[11]}; }
+
+int cell(float f, float size = CELL) { return int(std::floor(f / size)); }
+uint64_t cell_key(int x, int y, int z) { return uint64_t(x & 0x1FFFFF) << 42 | uint64_t(y & 0x1FFFFF) << 21 | uint64_t(z & 0x1FFFFF); }
+template <class F> void cells(V3 lo, V3 hi, F f, float c = CELL) { for (int x = cell(lo.x, c); x <= cell(hi.x, c); x++) for (int y = cell(lo.y, c); y <= cell(hi.y, c); y++) for (int z = cell(lo.z, c); z <= cell(hi.z, c); z++) f(cell_key(x, y, z)); }
+V3 low(V3 a, V3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
+V3 high(V3 a, V3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+
+struct Points {
+    float near = NEAR, size = CELL;
+    std::vector<V3> p; std::unordered_map<uint64_t, std::vector<uint32_t>> at;
+    uint32_t weld(V3 q) {
+        uint32_t id = ~0u; const V3 e{near, near, near};
+        cells(q - e, q + e, [&](uint64_t k) { if (id == ~0u) if (const auto it = at.find(k); it != at.end()) for (uint32_t i : it->second) if (const V3 d = p[i] - q; dot(d, d) < near * near) { id = i; return; } }, size);
+        if (id != ~0u) return id;
+        at[cell_key(cell(q.x, size), cell(q.y, size), cell(q.z, size))].push_back(uint32_t(p.size())); p.push_back(q);
+        return uint32_t(p.size() - 1);
+    }
+    // the points on the way from a to b, without the ends: how far along (0..1), id
+    void between(V3 a, V3 b, std::vector<std::pair<float, uint32_t>>& out) const {
+        out.clear();
+        const V3 d = b - a; const float l = len(d); if (l < 4 * near) return;
+        // through the cells along the line's longest direction, one layer at a time: no cell comes twice
+        const float D[3] = {d.x, d.y, d.z}, A[3] = {a.x, a.y, a.z}; const int u = std::fabs(D[0]) >= std::fabs(D[1]) && std::fabs(D[0]) >= std::fabs(D[2]) ? 0 : std::fabs(D[1]) >= std::fabs(D[2]) ? 1 : 2;
+        const float from = std::min(A[u], A[u] + D[u]) - near, till = std::max(A[u], A[u] + D[u]) + near;
+        for (int c = cell(from, size); c <= cell(till, size); c++) {
+            const float t0 = std::clamp((float(c) * size - near - A[u]) / D[u], 0.f, 1.f), t1 = std::clamp((float(c + 1) * size + near - A[u]) / D[u], 0.f, 1.f); int lo[3], hi[3];
+            for (int k = 0; k < 3; k++) { const float x = A[k] + D[k] * t0, y = A[k] + D[k] * t1; lo[k] = k == u ? c : cell(std::min(x, y) - near, size); hi[k] = k == u ? c : cell(std::max(x, y) + near, size); }
+            for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++) if (const auto it = at.find(cell_key(x, y, z)); it != at.end()) for (uint32_t i : it->second) {
+                const float t = dot(p[i] - a, d) / (l * l); if (t * l < 2 * near || (1 - t) * l < 2 * near) continue;
+                if (const V3 off = p[i] - (a + d * t); dot(off, off) < near * near) out.push_back({t, i});
+            }
+        }
+        std::sort(out.begin(), out.end()); out.erase(std::unique(out.begin(), out.end()), out.end());
+    }
+};
+
+// One wall at an edge. in: away from the edge on the wall; full: the length of the triangle's own edge; color: at the end with the lower id and the other
+struct Side { V3 n, in; float width, full; float color[2][3]; bool solid; };
+struct Cut { V3 a, b, up; float length; V3 n[2], in[2]; float color[2][2][3]; uint32_t id[2]; float turn, r, tan, reach; int thing; };   // an edge to round; reach: how far from it points move; thing: which connected thing it belongs to
+
+struct Field {
+    std::vector<Cut> cuts; std::unordered_map<uint64_t, std::vector<uint32_t>> at;
+    const std::vector<uint32_t>& near(V3 p) const { static const std::vector<uint32_t> none; const auto it = at.find(cell_key(cell(p.x), cell(p.y), cell(p.z))); return it == at.end() ? none : it->second; }
+    static float away(const Cut& c, V3 p, float* h = nullptr) { const float t = dot(p - c.a, c.up); if (h) *h = t; return len(p - (c.a + c.up * std::clamp(t, 0.f, c.length))); }
+    // The radius there: that of the nearest edges, going over smoothly into a smaller one's
+    // (thing: only that one's edges count; -1 = all)
+    float radius(V3 p, int thing) const { float r = ROUND; for (uint32_t i : near(p)) { const Cut& c = cuts[i]; if (c.r < r && (thing < 0 || c.thing == thing)) r = std::min(r, c.r + SLOPE * away(c, p)); } return r; }
+    static bool joined(const Cut& a, const Cut& b) {   // two edges of the same convex tip (or one edge in two pieces)
+        for (int i = 0; i < 2; i++) for (int j = 0; j < 2; j++) if (a.id[i] == b.id[j]) {
+            const V3 da = i ? a.up * -1.f : a.up, db = j ? b.up * -1.f : b.up; bool ok = true;
+            for (int k = 0; k < 2; k++) ok = ok && dot(db, a.n[k]) < 0.05f && dot(da, b.n[k]) < 0.05f;
+            if (ok) return true;
+        }
+        return false;
+    }
+    V3 move(V3 p, int thing) const {
+        struct Hit { const Cut* c; float h, reach; int group; };
+        Hit hit[24]; int n = 0; const std::vector<uint32_t>& list = near(p);
+        if (list.empty()) return {};
+        const float r = radius(p, thing);
+        for (uint32_t i : list) { const Cut& c = cuts[i]; if (thing >= 0 && c.thing != thing) continue; float h; const float reach = std::max(1.f, c.tan) * r * 1.15f + 0.02f; if (n < 24 && away(c, p, &h) < reach) { hit[n] = {&c, h, reach, n}; n++; } }
+        for (int i = 0; i < n; i++) for (int j = 0; j < i; j++) if (hit[i].group != hit[j].group && joined(*hit[i].c, *hit[j].c)) { const int g = hit[i].group; for (int k = 0; k < n; k++) if (hit[k].group == g) hit[k].group = hit[j].group; }
+        V3 to[24]; float much[24]; int groups = 0;
+        for (int g = 0; g < n; g++) {
+            V3 N[12]; float D[12]; int m = 0; float fade = 0;   // the walls of this tip: N . x <= D
+            for (int i = 0; i < n; i++) if (hit[i].group == g) {
+                const Hit& q = hit[i]; fade = std::max(fade, 1.f - 2.f * std::max({0.f, -q.h, q.h - q.c->length}) / q.reach);
+                for (int k = 0; k < 2 && m < 12; k++) { bool have = false; for (int j = 0; j < m; j++) have = have || dot(N[j], q.c->n[k]) > 0.9995f; if (!have) { N[m] = q.c->n[k]; D[m++] = dot(q.c->n[k], q.c->a); } }
+            }
+            if (!m || fade <= 0.f) continue;
+            float over = -1e9f; for (int j = 0; j < m; j++) over = std::max(over, dot(N[j], p) - D[j]);
+            fade *= std::clamp((0.15f - over) / 0.1f, 0.f, 1.f);   // things that stand off the wall are not its corner
+            if (fade <= 0.f) continue;
+            // the ball of radius r that touches the walls from inside, as near to p as it gets: p goes to the ball
+            V3 c = p; float best = 1e9f; const auto offer = [&](V3 q) { const float d = len(q - p); if (d >= best) return; for (int j = 0; j < m; j++) if (dot(N[j], q) - D[j] + r > 1e-4f) return; best = d; c = q; };
+            offer(p);
+            const auto depth = [&](int j) { return dot(N[j], p) - D[j] + r; };
+            for (int i = 0; i < m; i++) {
+                offer(p - N[i] * depth(i));
+                for (int j = 0; j < i; j++) {
+                    const float k = dot(N[i], N[j]), det = 1 - k * k; if (det < 1e-5f) continue;
+                    offer(p - N[i] * ((depth(i) - k * depth(j)) / det) - N[j] * ((depth(j) - k * depth(i)) / det));
+                    for (int l = 0; l < j; l++) { const V3 x = cross(N[j], N[l]); const float vol = dot(N[i], x); if (std::fabs(vol) < 1e-3f) continue; offer(p - (x * depth(i) + cross(N[l], N[i]) * depth(j) + cross(N[i], N[j]) * depth(l)) * (1.f / vol)); }
+                }
+            }
+            const V3 d = p - c; const float l = len(d); if (best > 1e8f || l < 1e-6f) continue;
+            float gauge = 0; for (int j = 0; j < m; j++) gauge = std::max(gauge, dot(N[j], d) / r);
+            const V3 g_ = d * ((gauge * r / l - 1.f) * fade); if (const float a = len(g_); a > 1e-6f) { to[groups] = g_ * (1.f / a); much[groups++] = a; }
+        }
+        // corners that do not make one convex tip: far enough for each of them. (Two that pull the same way are not added up, two across each other are.)
+        V3 sum; for (int pass = 0; pass < (groups > 1 ? 16 : 1); pass++) for (int g = 0; g < groups; g++) if (const float lack = much[g] - dot(sum, to[g]); lack > 0) sum = sum + to[g] * lack;
+        float most = 0; for (int g = 0; g < groups; g++) most = std::max(most, much[g]);
+        if (const float l = len(sum); l > 1.5f * most) sum = sum * (1.5f * most / l);   // (a thin part between two corners that pull against each other)
+        return sum;
+    }
+};
 }  // namespace
 
-static StoneCorners::Style find_style(uint64_t tex) {
+bool stone_solid(uint64_t tex) {
     static const std::unordered_set<uint64_t> solid = [] {   // every solid material that surface relief knows, and k_solid
         std::unordered_set<uint64_t> s(std::begin(k_solid), std::end(k_solid)); std::istringstream in(psp_relief_builtin()); std::string l; uint64_t id; ReliefRule r;
         while (std::getline(in, l)) if (psp_relief_parse(l, &id, &r)) s.insert(id);
         for (uint64_t t : k_sharp) s.erase(t);
         return s;
     }();
-    return solid.count(tex) ? StoneCorners::PLAIN : StoneCorners::NONE;
-}
-StoneCorners::Style stone_style(uint64_t tex) { return tex == 0x42f719eb86895a3bull ? StoneCorners::BRICKS : find_style(tex); }
-
-// (templates: V3 is private to the class)
-template <class V> static V add(V a, V b) { return {a.x + b.x, a.y + b.y, a.z + b.z}; }
-template <class V> static V sub(V a, V b) { return {a.x - b.x, a.y - b.y, a.z - b.z}; }
-template <class V> static V mul(V a, float k) { return {a.x * k, a.y * k, a.z * k}; }
-template <class V> static float dot(V a, V b) { return a.x * b.x + a.y * b.y + a.z * b.z; }
-template <class V> static V cross(V a, V b) { return {a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x}; }
-template <class V> static V place(const float* m, const float* p) { return {m[0] * p[0] + m[3] * p[1] + m[6] * p[2] + m[9], m[1] * p[0] + m[4] * p[1] + m[7] * p[2] + m[10], m[2] * p[0] + m[5] * p[1] + m[8] * p[2] + m[11]}; }
-
-struct StoneCorners::Edge {
-    V3 A, up, in, face, on, r0, r1, r2, org;      // A: the first end; r0..r2, org: the way back from the world into the draw's own numbers
-    float a[3], b[3];                              // both ends in the draw's own numbers
-    float len, width, uv[2], du, dv, gu, gv, uvxf[4], radius, far;
-    float light[4];                                // how the wall's light changes away from the edge, per unit
-    float cot[2], sin[2];                          // of the wall's own corner at each end: a wall that narrows takes its pieces with it
-    bool ends[2];                                  // no outward edge goes on there: the pieces run out
-    uint32_t ids[2];
-    Side me, other;
-    GeGpuVertex base;
-    int step = -1;                                 // the distance `made` is for
-    std::vector<GeGpuVertex> made;
-};
-StoneCorners::StoneCorners() = default;
-StoneCorners::~StoneCorners() = default;
-
-
-// The point's id: the file rounds the same point a little differently in every mesh, so a point within 1.5 cm is the same one.
-uint32_t StoneCorners::weld(V3 p) {
-    constexpr float CELL = 0.04f, NEAR = 0.015f;
-    const auto cell = [](float f) { return int64_t(std::floor(f / CELL)); };
-    const auto key = [](int64_t x, int64_t y, int64_t z) { return uint64_t(x & 0x1FFFFF) << 42 | uint64_t(y & 0x1FFFFF) << 21 | uint64_t(z & 0x1FFFFF); };
-    for (int64_t x = cell(p.x - NEAR); x <= cell(p.x + NEAR); x++) for (int64_t y = cell(p.y - NEAR); y <= cell(p.y + NEAR); y++) for (int64_t z = cell(p.z - NEAR); z <= cell(p.z + NEAR); z++) {
-        const auto it = points_.find(key(x, y, z));
-        if (it != points_.end()) for (const auto& [q, id] : it->second) { const V3 d = sub(p, q); if (dot(d, d) < NEAR * NEAR) return id; }
-    }
-    points_[key(cell(p.x), cell(p.y), cell(p.z))].push_back({p, next_});
-    return next_++;
+    return solid.count(tex) != 0;
 }
 
-std::vector<StoneCorners::Edge> StoneCorners::scan(uint64_t key, Style style, const GeGpuVertex* v, int n, bool strip, const float* uvxf, const float* world) {
-    std::vector<Edge> found;
-    const V3 c0{world[0], world[1], world[2]}, c1{world[3], world[4], world[5]}, c2{world[6], world[7], world[8]};
-    const float vol = dot(c0, cross(c1, c2));
-    if (!(std::fabs(vol) > 1e-12f)) return found;
-    const V3 r0 = mul(cross(c1, c2), 1.f / vol), r1 = mul(cross(c2, c0), 1.f / vol), r2 = mul(cross(c0, c1), 1.f / vol);
-    const auto redo = [&](uint64_t draw) { if (draw != key) if (const auto it = draws_.find(draw); it != draws_.end()) it->second.stale = true; };
-
-    struct Tri { const GeGpuVertex* t[3]; V3 p[3], face; };
-    std::vector<Tri> tris;
-    std::unordered_map<uint32_t, std::vector<std::pair<V3, float>>> fans;   // the triangles' angles at each point
-    for (int i = 0; i + 2 < n; i += strip ? 1 : 3) {
-        Tri q{{&v[i], &v[i + 1], &v[i + 2]}, {}, {}};
-        if (strip && (i & 1)) std::swap(q.t[0], q.t[1]);
-        for (int k = 0; k < 3; k++) q.p[k] = place<V3>(world, q.t[k]->pos);
-        q.face = cross(sub(q.p[1], q.p[0]), sub(q.p[2], q.p[0]));
-        const float size = std::sqrt(dot(q.face, q.face));
-        if (!(size > 1e-6f)) continue;
-        q.face = mul(q.face, 1.f / size);
-        for (int k = 0; k < 3; k++) fans[weld(q.p[k])].push_back({q.face, std::atan2(size, dot(sub(q.p[(k + 1) % 3], q.p[k]), sub(q.p[(k + 2) % 3], q.p[k])))});
-        tris.push_back(q);
+std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved, bool coarse) {
+    const float least = coarse ? 0.1f : LEAST, bent = coarse ? 0.6f : BENT;
+    std::vector<std::vector<GeGpuVertex>> out(draws.size());
+    if (moved) moved->assign(draws.size(), {});
+    struct Tri { V3 p[3], n; uint32_t id[3]; };
+    std::vector<std::vector<Tri>> tris(draws.size()); std::vector<float> side(draws.size());
+    Points pts;
+    for (size_t d = 0; d < draws.size(); d++) {
+        const StageDraw& D = draws[d]; const float* m = D.world;
+        side[d] = dot(V3{m[0], m[1], m[2]}, cross(V3{m[3], m[4], m[5]}, V3{m[6], m[7], m[8]})) < 0 ? -1.f : 1.f;   // a mirrored part
+        for (size_t i = 0; i + 2 < D.v.size(); i += 3) {
+            Tri t; for (size_t k = 0; k < 3; k++) { t.p[k] = place(m, D.v[i + k].pos); t.id[k] = pts.weld(t.p[k]); }
+            t.n = cross(t.p[1] - t.p[0], t.p[2] - t.p[0]); const float size = len(t.n);
+            t.n = size > 1e-6f ? t.n * (side[d] / size) : V3{};
+            tris[d].push_back(t);
+        }
     }
-    for (const Tri& tri : tris) {
-        const auto& t = tri.t; const auto& p = tri.p; const V3 face = tri.face;
+    // The walls at each edge. A long edge is taken in pieces where other meshes have points on it.
+    std::vector<uint32_t> thing(pts.p.size()); for (uint32_t i = 0; i < thing.size(); i++) thing[i] = i;   // what is connected; two things that only stick into each other have nothing to do with each other
+    const auto root = [&](uint32_t i) { while (thing[i] != i) i = thing[i] = thing[thing[i]]; return i; };
+    std::map<std::pair<uint32_t, uint32_t>, std::vector<Side>> sides; std::vector<std::pair<float, uint32_t>> on;
+    for (size_t d = 0; d < draws.size(); d++) for (size_t i = 0; i < tris[d].size(); i++) {
+        const Tri& t = tris[d][i]; if (dot(t.n, t.n) == 0) continue;
+        thing[root(t.id[1])] = root(t.id[0]); thing[root(t.id[2])] = root(t.id[0]);
         for (int e = 0; e < 3; e++) {
-            int ia = e, ib = (e + 1) % 3; const int ic = (e + 2) % 3;
-            if (p[ia].y > p[ib].y || (p[ia].y == p[ib].y && (p[ia].x > p[ib].x || (p[ia].x == p[ib].x && p[ia].z > p[ib].z)))) std::swap(ia, ib);   // a: the lower end
-            const V3 A = p[ia], along = sub(p[ib], A); const float len = std::sqrt(dot(along, along));
-            if (len < 0.25f) continue;
-            const V3 up = mul(along, 1.f / len); V3 in = sub(p[ic], A); const float hc = dot(in, up); in = sub(in, mul(up, hc));
-            const float width = std::sqrt(dot(in, in));
-            if (width < 0.07f) continue;
-            in = mul(in, 1.f / width);
-            const uint32_t ids[2] = {weld(A), weld(p[ib])};
-            const bool turned = ids[0] > ids[1];   // the two walls may have the ends the other way round: colours are kept by id
-            auto& sides = edges_[uint64_t(std::min(ids[0], ids[1])) << 32 | std::max(ids[0], ids[1])];
-            Side me{face, in, width, {}, style, key};
-            std::memcpy(me.color[turned], t[ia]->color, 4); std::memcpy(me.color[!turned], t[ib]->color, 4);
-            Side other{}; bool outward = false, known = false, runs_on = false;
-            for (Side& s : sides) {
-                const float c = dot(s.n, face);
-                if (c > 0.98f) { if (dot(s.in, in) > 0.9f) { s = me; known = true; } else if (dot(s.in, in) < -0.9f) runs_on = true; continue; }
-                if (!outward && c > BLADE && c < BENT && dot(s.in, face) < -0.3f && dot(in, s.n) < -0.3f) { other = s; outward = true; }   // each side runs away behind the other
+            const int f = (e + 1) % 3, o = (e + 2) % 3; const V3 along = t.p[f] - t.p[e]; const float l = len(along); if (l < 0.04f) continue;
+            const V3 up = along * (1.f / l); V3 in = t.p[o] - t.p[e]; in = in - up * dot(in, up); const float width = len(in); if (width < 0.04f) continue;
+            pts.between(t.p[e], t.p[f], on); on.insert(on.begin(), {0.f, t.id[e]}); on.push_back({1.f, t.id[f]});
+            for (const auto& q : on) thing[root(q.second)] = root(t.id[0]);
+            for (size_t k = 0; k + 1 < on.size(); k++) {
+                uint32_t a = on[k].second, b = on[k + 1].second; if (a == b) continue;
+                Side s{t.n, in * (1.f / width), width, l, {}, draws[d].solid};
+                for (int q = 0; q < 2; q++) for (int c = 0; c < 3; c++) { const float A = draws[d].v[i * 3 + size_t(e)].color[c], B = draws[d].v[i * 3 + size_t(f)].color[c]; s.color[(a > b) != (q == 1)][c] = A + (B - A) * on[k + size_t(q)].first; }
+                auto& list = sides[{std::min(a, b), std::max(a, b)}]; if (list.size() < 8) list.push_back(s);
             }
-            if (!known && sides.size() < 8) { for (const Side& s : sides) redo(s.draw); sides.push_back(me); }
-            if (outward) for (const Side& s : sides) if (dot(s.n, other.n) > 0.98f && dot(s.in, other.in) < -0.9f) runs_on = true;
-            if (!outward || runs_on) continue;   // runs_on: a wall that goes on past the other one
-            const float du = (t[ib]->uv[0] - t[ia]->uv[0]) / len, dv = (t[ib]->uv[1] - t[ia]->uv[1]) / len;   // the wall's own picture, carried on
-            const float gu = (t[ic]->uv[0] - t[ia]->uv[0] - hc * du) / width, gv = (t[ic]->uv[1] - t[ia]->uv[1] - hc * dv) / width;
-            Edge g{A, up, in, face, other.n, r0, r1, r2, {world[9], world[10], world[11]}, {}, {}, len, width, {t[ia]->uv[0], t[ia]->uv[1]}, du, dv, gu, gv, {uvxf[0], uvxf[1], uvxf[2], uvxf[3]}, 0, FAR_, {}, {}, {1, 1}, {true, true}, {ids[0], ids[1]}, me, other, *t[ia], -1, {}};
-            if (turned) for (Side* s : {&g.me, &g.other}) for (int k = 0; k < 4; k++) std::swap(s->color[0][k], s->color[1][k]);
-            std::memcpy(g.a, t[ia]->pos, 12); std::memcpy(g.b, t[ib]->pos, 12);
-            for (int k = 0; k < 4; k++) g.light[k] = (float(t[ic]->color[k]) - float(t[ia]->color[k]) - (float(t[ib]->color[k]) - float(t[ia]->color[k])) * hc / len) / width;
-            for (int k = 0; k < 2; k++) { float turn = 0; for (const auto& [f, angle] : fans[ids[k]]) if (dot(f, face) > 0.98f) turn += angle; if (turn < 1.55f) { g.cot[k] = 1.f / std::tan(turn); g.sin[k] = std::sin(turn); } }
-            const bool stones = style == BRICKS && other.style == BRICKS && up.y > 0.95f && std::fabs(dot(face, other.n)) < 0.3f;
-            if (!stones) {
-                g.radius = std::min({ROUND, 0.3f * std::min(width, other.width), 0.3f * len});
-                if (g.radius < 0.02f) continue;
-                g.far = std::clamp(g.radius * 160.f, 10.f, FAR_);
-            }
-            for (int k = 0; k < 2; k++) {
-                auto& tips = tips_[ids[k]]; const V3 dir = mul(up, k ? -1.f : 1.f);
-                bool have = false; for (const Tip& q : tips) have = have || (q.draw == key && dot(q.dir, dir) > 0.98f);
-                if (!have && tips.size() < 24) { for (const Tip& q : tips) redo(q.draw); tips.push_back({dir, key}); }
-            }
-            found.push_back(std::move(g));
         }
     }
-    for (Edge& e : found) for (int k = 0; k < 2; k++) for (const Tip& q : tips_[e.ids[k]]) if (dot(q.dir, mul(e.up, k ? -1.f : 1.f)) < -0.7f) e.ends[k] = false;
-    return found;
-}
-
-std::vector<GeGpuVertex> StoneCorners::build(const Edge& e, float grow) {
-    std::vector<GeGpuVertex> out;
-    struct P3 { GeGpuVertex g; V3 w; };
-    const V3 A = e.A, up = e.up, in = e.in, face = e.face, on = e.on, top = ::add(A, mul(up, e.len)), half = ::add(face, on);
-    const float len = e.len, width = e.width;
-    const Side &me = e.me, &other = e.other;
-    // h along the edge, x away from it on this wall, y off this wall; `blend` 0 = this wall's light, 0.5 = half the other's
-    const auto pt = [&](float h, float x, float y, float blend, float shade, const float* uv) {
-        GeGpuVertex g = e.base;
-        const V3 q = ::add(::add(A, mul(up, h)), ::add(mul(in, x), mul(face, y))), d = sub(q, e.org);
-        g.pos[0] = dot(e.r0, d); g.pos[1] = dot(e.r1, d); g.pos[2] = dot(e.r2, d);
-        const float k = h / len;
-        for (int j = 0; j < 4; j++) {
-            const float mine = float(me.color[0][j]) + (float(me.color[1][j]) - float(me.color[0][j])) * k + e.light[j] * std::fabs(x), his = float(other.color[0][j]) + (float(other.color[1][j]) - float(other.color[0][j])) * k;
-            g.color[j] = uint8_t(std::clamp(j < 3 ? (mine + (his - mine) * blend) * shade : mine, 0.f, 255.f));
+    Field field; std::unordered_map<uint32_t, std::vector<uint32_t>> ends;
+    for (const auto& [key, list] : sides) {
+        bool found = false;
+        for (size_t i = 0; i < list.size() && !found; i++) for (size_t j = 0; j < i && !found; j++) {
+            const Side &s = list[i], &o = list[j]; const float c = dot(s.n, o.n);
+            if (!s.solid || !o.solid || c < BLADE || c > bent || dot(o.in, s.n) > -0.3f || dot(s.in, o.n) > -0.3f) continue;   // each wall runs away behind the other
+            bool runs_on = false; for (const Side& q : list) for (const Side* w : {&s, &o}) runs_on = runs_on || (dot(q.n, w->n) > 0.98f && dot(q.in, w->in) < -0.9f);   // a wall that goes on past the other one
+            if (runs_on) break;
+            Cut k; k.id[0] = key.first; k.id[1] = key.second; k.a = pts.p[key.first]; k.b = pts.p[key.second]; k.length = len(k.b - k.a); k.up = (k.b - k.a) * (1.f / k.length);
+            k.n[0] = s.n; k.n[1] = o.n; k.in[0] = s.in; k.in[1] = o.in; std::memcpy(k.color[0], s.color, sizeof s.color); std::memcpy(k.color[1], o.color, sizeof o.color);
+            k.turn = std::acos(c); k.tan = std::tan(k.turn / 2); k.r = std::min(ROUND, std::min(0.4f, 0.35f * std::min(s.width, o.width)) / k.tan); k.reach = std::min(s.full, o.full);
+            field.cuts.push_back(k); found = true;
         }
-        if (uv) { g.uv[0] = (uv[0] - e.uvxf[2]) / e.uvxf[0]; g.uv[1] = (uv[1] - e.uvxf[3]) / e.uvxf[1]; }
-        else { const float f = std::fabs(x); g.uv[0] = e.uv[0] + h * e.du + f * e.gu; g.uv[1] = e.uv[1] + h * e.dv + f * e.gv; }   // never past the edge: another picture may start there
-        return P3{g, q};
+    }
+    if (field.cuts.empty()) return out;
+    std::unordered_set<uint32_t> own; for (Cut& c : field.cuts) { c.thing = int(root(c.id[0])); own.insert(uint32_t(c.thing)); }
+    const auto of = [&](const auto& t) { const uint32_t r = root(t.id[0]); return own.count(r) ? int(r) : -1; };   // a thing without corners of its own (a painting on a wall) goes along with any
+    for (size_t i = 0; i < field.cuts.size(); i++) for (uint32_t id : field.cuts[i].id) ends[id].push_back(uint32_t(i));
+    for (size_t i = 0; i < field.cuts.size(); i++) {   // a short edge gets a small radius, unless others carry it on
+        Cut& c = field.cuts[i]; int more = 0;
+        for (int e = 0; e < 2; e++) for (uint32_t j : ends[c.id[e]]) if (j != i) { const Cut& o = field.cuts[j]; const V3 dir = o.id[0] == c.id[e] ? o.up : o.up * -1.f; if (dot(dir, e ? c.up : c.up * -1.f) > 0.7f) { more++; break; } }
+        if (more < 2) c.r = std::min(c.r, (more ? 0.7f : 0.35f) * c.reach / std::max(1.f, c.tan));
+    }
+    const auto apart = [](const Cut& c, const V3* p, size_t n, size_t step) {   // is the piece out of the edge's reach?
+        bool below = true, above = true, in0 = true, in1 = true, deep0 = true, deep1 = true, out0 = true, out1 = true;
+        for (size_t k = 0; k < n; k++) {
+            const V3 q = *reinterpret_cast<const V3*>(reinterpret_cast<const char*>(p) + k * step) - c.a; const float h = dot(q, c.up), x0 = dot(q, c.n[0]), x1 = dot(q, c.n[1]);
+            below = below && h <= -c.reach; above = above && h >= c.length + c.reach; in0 = in0 && dot(q, c.in[0]) >= c.reach - 1e-4f; in1 = in1 && dot(q, c.in[1]) >= c.reach - 1e-4f;
+            deep0 = deep0 && x0 <= -c.reach; deep1 = deep1 && x1 <= -c.reach; out0 = out0 && x0 >= 0.15f; out1 = out1 && x1 >= 0.15f;
+        }
+        return below || above || in0 || in1 || deep0 || deep1 || out0 || out1;
     };
-    const auto quad = [&](const P3& a, const P3& b, const P3& c, const P3& d, V3 look) {   // (a b / c d), seen from `look`
-        const V3 f = cross(sub(d.w, a.w), sub(c.w, b.w));
-        if (dot(f, look) >= 0.f) for (auto* q : {&a, &b, &c, &d}) out.push_back(q->g);
-        else for (auto* q : {&b, &a, &d, &c}) out.push_back(q->g);
+    const auto near_cuts = [&](const V3* p, int thing, std::vector<uint32_t>& close) {   // the edges a triangle is in reach of
+        close.clear();
+        const V3 lo = low(low(p[0], p[1]), p[2]), hi = high(high(p[0], p[1]), p[2]);
+        // (a big triangle covers many cells: go through the edges instead)
+        const double box = double(cell(hi.x) - cell(lo.x) + 1) * (cell(hi.y) - cell(lo.y) + 1) * (cell(hi.z) - cell(lo.z) + 1);
+        const auto take = [&](uint32_t e) { const Cut& c = field.cuts[e]; if (thing >= 0 && c.thing != thing) return; const V3 a = low(c.a, c.b), b = high(c.a, c.b); const float g = c.reach; if (a.x - g > hi.x || a.y - g > hi.y || a.z - g > hi.z || b.x + g < lo.x || b.y + g < lo.y || b.z + g < lo.z || apart(c, p, 3, sizeof(V3))) return; close.push_back(e); };
+        if (box > double(field.cuts.size())) for (uint32_t e = 0; e < field.cuts.size(); e++) take(e);
+        else { cells(lo, hi, [&](uint64_t k) { if (const auto it = field.at.find(k); it != field.at.end()) for (uint32_t e : it->second) take(e); }); std::sort(close.begin(), close.end()); close.erase(std::unique(close.begin(), close.end()), close.end()); }
     };
-    if (e.radius <= 0.f) {
-        // stones two courses high, by turns long on one wall and long on the other, both walls agreeing on whose turn it is
-        const float H = 0.5f, off = 0.05f * grow, bev = 0.022f, gap = 0.008f;
-        const bool first = std::fabs(face.x) > std::fabs(on.x);
-        for (int k = int(std::floor(A.y / H)); float(k) * H < top.y; k++) {
-            const float h0 = std::max(0.f, float(k) * H - A.y) + gap, h1 = std::min(len, float(k + 1) * H - A.y) - gap;
-            if (h1 - h0 < 0.12f) continue;
-            const float reach = std::min(width, ((k & 1) != 0) == first ? 0.95f : 0.52f);
-            const float* b = k_bricks[size_t(k * 3 + (first ? 1 : 0)) & 7];
-            const auto uv = [&](float x, float h, float* o) { o[0] = (b[0] + 5 + (b[2] - b[0] - 10) * std::clamp((x + off) / (reach + off), 0.f, 1.f)) / 512.f; o[1] = (b[3] - 4 - (b[3] - b[1] - 8) * (h - h0) / (h1 - h0)) / 512.f; };
-            const auto P = [&](float h, float x, float y, float blend, float shade) { float w[2]; uv(x, h, w); return pt(h, x, y, blend, shade, w); };
-            const float l = h0 + bev, u = h1 - bev, r = reach - bev, c = off * 0.45f;   // c: half the cut corner
-            const float z = -(off - c);
-            quad(P(l, z, off, 0, 1), P(l, r, off, 0, 1), P(u, z, off, 0, 1), P(u, r, off, 0, 1), face);
-            quad(P(l, z, off, 0.25f, 1), P(l, -(off - c / 2), off - c / 2, 0.5f, 1), P(u, z, off, 0.25f, 1), P(u, -(off - c / 2), off - c / 2, 0.5f, 1), half);
-            quad(P(u, z, off, 0, 1.12f), P(u, r, off, 0, 1.12f), P(h1, 0, 0, 0, 0.9f), P(h1, reach, 0, 0, 0.9f), ::add(face, up));
-            quad(P(l, z, off, 0, 0.75f), P(l, r, off, 0, 0.75f), P(h0, 0, 0, 0, 0.45f), P(h0, reach, 0, 0, 0.45f), sub(face, up));
-            quad(P(l, r, off, 0, 0.85f), P(u, r, off, 0, 0.85f), P(h0, reach, 0, 0, 0.5f), P(h1, reach, 0, 0, 0.5f), ::add(face, in));
-            // the ends of the cut corner, so the stone is closed above and below
-            quad(P(u, z, off, 0, 1.12f), P(u, -(off - c / 2), off - c / 2, 0.5f, 1.12f), P(h1, 0, 0, 0, 0.9f), P(h1, 0, 0, 0.5f, 0.9f), ::add(half, up));
-            quad(P(l, z, off, 0, 0.75f), P(l, -(off - c / 2), off - c / 2, 0.5f, 0.75f), P(h0, 0, 0, 0, 0.45f), P(h0, 0, 0, 0.5f, 0.45f), sub(half, up));
+    struct Corner { float w[3]; V3 p; };   // of a triangle's piece: how much of each vertex
+    using Poly = std::vector<Corner>;
+    std::vector<uint32_t> close; std::vector<Poly> now, next;
+    std::vector<std::vector<std::vector<Poly>>> cut(draws.size());   // by draw and triangle: its pieces, none = whole
+    Points all; all.near = 0.002f; all.size = 0.3f;                                  // every corner of every piece
+    for (int pass = 0; pass < 4; pass++) {
+        bool tangled = false; field.at.clear();
+        std::vector<std::pair<V3, V3>> again;   // later passes: only around the edges that were given up
+        if (pass) for (const Cut& c : field.cuts) if (c.r == 0) { const V3 g{0.8f, 0.8f, 0.8f}; again.push_back({low(c.a, c.b) - g, high(c.a, c.b) + g}); }
+        field.cuts.erase(std::remove_if(field.cuts.begin(), field.cuts.end(), [&](const Cut& c) { return c.r < least; }), field.cuts.end());
+        for (size_t i = 0; i < field.cuts.size(); i++) {
+            Cut& c = field.cuts[i]; c.reach = std::max(1.f, c.tan) * c.r * 1.15f + 0.02f;
+            const float e = std::max(c.reach, REACH) + 0.02f; cells(low(c.a, c.b) - V3{e, e, e}, high(c.a, c.b) + V3{e, e, e}, [&](uint64_t k) { field.at[k].push_back(uint32_t(i)); });
         }
-        return out;
+        for (size_t d = 0; d < draws.size(); d++) {
+            if (!pass) cut[d].resize(tris[d].size());
+            for (size_t i = 0; i < tris[d].size(); i++) {
+                const Tri& t = tris[d][i];
+                if (dot(t.n, t.n) == 0) continue;
+                if (pass) {
+                    const V3 lo = low(low(t.p[0], t.p[1]), t.p[2]), hi = high(high(t.p[0], t.p[1]), t.p[2]);
+                    if (std::none_of(again.begin(), again.end(), [&](const auto& b) { return b.first.x < hi.x && b.first.y < hi.y && b.first.z < hi.z && b.second.x > lo.x && b.second.y > lo.y && b.second.z > lo.z; })) continue;
+                    cut[d][i].clear();
+                }
+                const int mine = of(t); near_cuts(t.p, mine, close);
+                if (close.empty()) continue;
+                now.assign(1, Poly{{{1, 0, 0}, t.p[0]}, {{0, 1, 0}, t.p[1]}, {{0, 0, 1}, t.p[2]}});
+                const auto split = [&](const Cut& c, V3 n, float at) {   // every piece in the edge's reach in two, along the plane n . (x - c.a) = at
+                    next.clear();
+                    for (Poly& q : now) {
+                        int front = 0, back = 0; float s[32]; const size_t z = q.size();
+                        if (z < 30 && !apart(c, &q[0].p, z, sizeof(Corner))) for (size_t k = 0; k < z; k++) { s[k] = dot(q[k].p - c.a, n) - at; front += s[k] > 0.005f; back += s[k] < -0.005f; }
+                        bool curved = false;   // only where a straight line between the piece's corners would miss the round by more than a millimetre
+                        if (front && back) for (size_t k = 0; k < z && !curved; k++) {
+                            const Corner &u = q[k], &w = q[(k + 1) % z]; const float x = s[k], y = s[(k + 1) % z]; if (std::max(x, y) <= 0.005f || std::min(x, y) >= -0.005f) continue;
+                            const float f = x / (x - y); const V3 e = field.move(u.p + (w.p - u.p) * f, mine) - (field.move(u.p, mine) * (1 - f) + field.move(w.p, mine) * f); curved = dot(e, e) > 1e-6f;
+                        }
+                        if (!curved) { next.push_back(std::move(q)); continue; }
+                        Poly a, b;
+                        for (size_t k = 0; k < z; k++) {
+                            const size_t j = (k + 1) % z; const float x = s[k], y = s[j];
+                            if (x >= -0.005f) a.push_back(q[k]);
+                            if (x <= 0.005f) b.push_back(q[k]);
+                            if ((x > 0.005f && y < -0.005f) || (x < -0.005f && y > 0.005f)) { const float f = x / (x - y); Corner w; for (int u = 0; u < 3; u++) w.w[u] = q[k].w[u] + (q[j].w[u] - q[k].w[u]) * f; w.p = q[k].p + (q[j].p - q[k].p) * f; a.push_back(w); b.push_back(w); }
+                        }
+                        if (a.size() > 2) next.push_back(std::move(a));
+                        if (b.size() > 2) next.push_back(std::move(b));
+                    }
+                    now.swap(next);
+                };
+                for (uint32_t e : close) {
+                    const Cut& c = field.cuts[e]; const float far = c.r * c.tan, mid = far - c.r * std::tan(c.turn / 4);
+                    const bool flat[2] = {dot(t.n, c.n[0]) > 0.999f, dot(t.n, c.n[1]) > 0.999f};
+                    for (int w = 0; w < 2; w++) if (!flat[!w]) { split(c, c.in[w], far); if (!coarse && c.r > 0.09f && c.turn > 1.1f) split(c, c.in[w], mid); }   // (a wall is only cut along its own lines)
+                    for (int k = 0; k < 2; k++) {   // where the radius grows from a smaller one at the end
+                        const float r = field.radius(k ? c.b : c.a, c.thing), h = std::min((c.r - r) / SLOPE, 0.5f * c.length);
+                        if (r < 0.9f * c.r) for (float f : {1.f, 0.5f}) split(c, c.up, k ? c.length - h * f : h * f);
+                    }
+                }
+                for (const Poly& q : now) {   // a piece that would turn over: the edges here are too tangled for a round
+                    const V3 a = q[0].p + field.move(q[0].p, mine); V3 b = q[1].p + field.move(q[1].p, mine);
+                    for (size_t k = 2; k < q.size(); k++) { const V3 c = q[k].p + field.move(q[k].p, mine), n = cross(b - a, c - a); if (dot(n, t.n) * side[d] < -2e-5f) for (uint32_t e : close) if (V3 m = (q[0].p + q[k - 1].p + q[k].p) * (1.f / 3); Field::away(field.cuts[e], m) < field.cuts[e].reach) { field.cuts[e].r = 0; tangled = true; } b = c; }
+                }
+                cut[d][i] = now;
+            }
+        }
+        if (!tangled) break;
     }
-    // A round edge. The model's own corner cannot be cut off, so the walls are raised towards it: a circle through the corner that touches both raised
-    // walls, then a slope down to the wall.
-    const float c = dot(face, on), turn = std::acos(std::clamp(c, -1.f, 1.f)) * 0.5f;
-    float r = e.radius, d = r * (1.f - std::cos(turn)), x0 = (r - d) * std::tan(turn), w = std::min(0.48f * width, x0 + std::max(4.f * d, 0.5f * r));
-    const float slant = e.cot[0] + e.cot[1];
-    if (w * slant > 0.45f * len) { const float f = 0.45f * len / (w * slant); r *= f; d *= f; x0 *= f; w *= f; }   // a wall that runs to a point
-    struct { float x, y, blend; } s[4] = {{w, 0, 0}, {x0, d, 0}, {x0 - r * std::sin(turn * 0.5f), d - r + r * std::cos(turn * 0.5f), 0.25f}, {0, 0, 0.5f}};
-    // where no other outward edge goes on, this one is rounded off lengthwise too: at the tip of a box the three meet
-    struct { float h, most; } at[6]; int m = 0;
-    const auto reach = [&](int k) { return std::min(x0 / e.sin[k], len * (slant > 0.f ? 0.25f : 0.4f)); };
-    const float r0 = reach(0), r1 = reach(1), mid = s[2].x / x0;
-    if (e.ends[0]) { at[m++] = {0, 0}; at[m++] = {r0 * mid, s[2].y}; at[m++] = {r0, d}; } else at[m++] = {0, d};
-    const int low = m;
-    if (e.ends[1]) { at[m++] = {len - r1, d}; at[m++] = {len - r1 * mid, s[2].y}; at[m++] = {len, 0}; } else at[m++] = {len, d};
-    for (int j = 0; j + 1 < m; j++) for (int k = 0; k < 3; k++) {
-        const auto P = [&](int jj, int kk) { return pt(at[jj].h + s[kk].x * (jj < low ? e.cot[0] : -e.cot[1]), s[kk].x, std::min(s[kk].y, at[jj].most) * grow, s[kk].blend, 1, nullptr); };
-        quad(P(j, k), P(j, k + 1), P(j + 1, k), P(j + 1, k + 1), k < 1 ? face : half);
-    }
-    return out;
-}
+    for (const auto& d : cut) for (const auto& t : d) for (const Poly& q : t) for (const Corner& c : q) if (c.w[0] < 0.9999f && c.w[1] < 0.9999f && c.w[2] < 0.9999f) all.weld(c.p);
 
-std::vector<GeGpuVertex> StoneCorners::add(uint64_t, Style style, const GeGpuVertex* v, int n, bool strip, const float* uvxf, const float* world, const float* view) {
-    std::vector<GeGpuVertex> out;
-    if (style == NONE || n < 3) return out;
-    if (edges_.size() > 60000 || draws_.size() > 8000) { edges_.clear(); tips_.clear(); points_.clear(); draws_.clear(); shapes_.clear(); next_ = 0; }   // other stages' leftovers
-    uint64_t key = 1469598103934665603ull ^ uint64_t(style) << 8 ^ uint64_t(strip) ^ uint64_t(n) << 16;
-    if (style == BRICKS) key = mix(key, uvxf, 16);
-    static_assert(offsetof(GeGpuVertex, color) == offsetof(GeGpuVertex, uv) + 8);
-    for (int i = 0; i < n; i++) key = mix(mix(key, v[i].pos, 12), v[i].uv, 12);   // uv and colour
-    Shape& shape = shapes_[key];
-    if (!shape.worlds) { std::memcpy(shape.world, world, 48); shape.worlds = 1; }
-    const float* home = world;
-    if (shape.worlds <= MOVING) key = mix(key, world, 48);
-    else home = shape.world;   // moves: its edges are the ones it had where it was first seen, and the pieces are in its own numbers
-    const auto [it, fresh] = draws_.try_emplace(key);
-    if (fresh && shape.worlds <= MOVING) shape.worlds++;
-    Draw& d = it->second;
-    if (d.stale) { d.stale = false; d.edges = scan(key, style, v, n, strip, uvxf, home); }
-    // the eye where the edges are: in the world, or for a part that moves in the place it was first seen
-    V3 eye{-(view[0] * view[9] + view[1] * view[10] + view[2] * view[11]), -(view[3] * view[9] + view[4] * view[10] + view[5] * view[11]), -(view[6] * view[9] + view[7] * view[10] + view[8] * view[11])};
-    if (home != world) {
-        const V3 c0{world[0], world[1], world[2]}, c1{world[3], world[4], world[5]}, c2{world[6], world[7], world[8]}, q = sub(eye, V3{world[9], world[10], world[11]});
-        const float vol = dot(c0, cross(c1, c2)), own[3] = {dot(cross(c1, c2), q) / vol, dot(cross(c2, c0), q) / vol, dot(cross(c0, c1), q) / vol};
-        eye = place<V3>(home, own);
-    }
-    for (Edge& e : d.edges) {
-        if (const V3 q = sub(eye, e.A); dot(q, e.face) <= 0.f && dot(q, e.on) <= 0.f) continue;   // both walls look away: they are not drawn, and the corner would be a hairline in the sky
-        const V3 a = place<V3>(world, e.a), b = place<V3>(world, e.b);
-        float near = 1e9f, front = -1e9f;
-        for (float k : {0.f, 0.5f, 1.f}) { const V3 q = ::add(a, mul(sub(b, a), k)); const float z = -(view[2] * q.x + view[5] * q.y + view[8] * q.z + view[11]); near = std::min(near, std::fabs(z)); front = std::max(front, z); }
-        if (front < -1.f || near > e.far) continue;
-        const int step = int(std::ceil(std::clamp((e.far - near) / (e.far * 0.35f), 0.f, 1.f) * 16.f));
-        if (step != e.step) { e.made = build(e, float(step) / 16.f); e.step = step; }
-        if (out.size() + e.made.size() > MOST) break;
-        out.insert(out.end(), e.made.begin(), e.made.end());
+    for (size_t d = 0; d < draws.size(); d++) {
+        const StageDraw& D = draws[d]; const float* m = D.world; bool changed = false; std::vector<GeGpuVertex> made; std::vector<uint8_t> flags;
+        const V3 c0{m[0], m[1], m[2]}, c1{m[3], m[4], m[5]}, c2{m[6], m[7], m[8]}; const float vol = dot(c0, cross(c1, c2)); if (!(std::fabs(vol) > 1e-12f)) continue;
+        const V3 r0 = cross(c1, c2) * (1.f / vol), r1 = cross(c2, c0) * (1.f / vol), r2 = cross(c0, c1) * (1.f / vol);
+        for (size_t i = 0; i < tris[d].size(); i++) {
+            const Tri& t = tris[d][i]; const GeGpuVertex* v = &D.v[i * 3];
+            const auto keep = [&] { made.insert(made.end(), v, v + 3); flags.insert(flags.end(), 3, 0); };
+            if (dot(t.n, t.n) == 0) { keep(); continue; }
+            const bool whole = cut[d][i].empty(); now = std::move(cut[d][i]);
+            if (whole) now.assign(1, Poly{{{1, 0, 0}, t.p[0]}, {{0, 1, 0}, t.p[1]}, {{0, 0, 1}, t.p[2]}}); else near_cuts(t.p, of(t), close);
+            const int mine = of(t);
+            bool any = false; std::vector<std::pair<Poly, bool>> pieces;   // (true: a triangle fan around its middle)
+            for (Poly& q : now) {   // a point that others have on this piece's border: it gets it too, or dots of what lies behind would show along it
+                Poly w; bool extra = false; std::vector<size_t> at; std::vector<char> bare;   // each corner's place in w; has its border no new point?
+                for (size_t k = 0; k < q.size(); k++) {
+                    const Corner &a = q[k], &b = q[(k + 1) % q.size()]; at.push_back(w.size()); w.push_back(a); const auto done = [&] { bare.push_back(w.size() == at.back() + 1); };
+                    const auto put = [&](float f, V3 where) { Corner x; for (int u = 0; u < 3; u++) x.w[u] = a.w[u] + (b.w[u] - a.w[u]) * f; x.p = where; w.push_back(x); extra = true; };
+                    all.between(a.p, b.p, on); for (const auto& [f, id] : on) put(f, a.p + (b.p - a.p) * f);
+                    if (!on.empty() || (a.w[0] + b.w[0] > 1e-5f && a.w[1] + b.w[1] > 1e-5f && a.w[2] + b.w[2] > 1e-5f)) { done(); continue; }
+                    pts.between(a.p, b.p, on);   // (the file's own points are less exact, and only matter where they move)
+                    for (const auto& [f, id] : on) { const V3 q0 = a.p + (b.p - a.p) * f; if (const V3 g = field.move(q0, mine); dot(g, g) > 1e-8f) put(f, q0); }
+                    done();
+                }
+                any = any || extra;
+                if (extra) for (size_t k = 0; k < bare.size(); k++) if (bare[k] && bare[(k + bare.size() - 1) % bare.size()]) { std::rotate(w.begin(), w.begin() + long(at[k]), w.end()); extra = false; break; }   // from there a plain fan has no flat triangle
+                pieces.push_back({std::move(w), extra});
+            }
+            struct Out { GeGpuVertex g; uint8_t moved; };
+            const auto vertex = [&](const Corner& c) {
+                Out o{v[0], 0}; const V3 g = field.move(c.p, mine); o.moved = dot(g, g) > 1e-8f; const V3 own{dot(r0, g), dot(r1, g), dot(r2, g)};
+                const auto mix = [&](float a, float b, float d_) { return a * c.w[0] + b * c.w[1] + d_ * c.w[2]; };
+                for (int k = 0; k < 3; k++) o.g.pos[k] = mix(v[0].pos[k], v[1].pos[k], v[2].pos[k]) + (k == 0 ? own.x : k == 1 ? own.y : own.z);
+                for (int k = 0; k < 2; k++) o.g.uv[k] = mix(v[0].uv[k], v[1].uv[k], v[2].uv[k]);
+                float col[4]; for (int k = 0; k < 4; k++) col[k] = mix(v[0].color[k], v[1].color[k], v[2].color[k]);
+                if (D.solid && o.moved) {   // the two walls' light meets in the middle of the round
+                    float best = 0, add[3] = {};
+                    if (!whole) for (uint32_t e : close) { const Cut& q = field.cuts[e]; float h; if (Field::away(q, c.p, &h) > q.reach) continue; for (int w = 0; w < 2; w++) if (dot(t.n, q.n[w]) > 0.98f && std::fabs(dot(c.p - q.a, q.n[w])) < 0.03f) {
+                        const float k = 0.5f * (1.f - dot(c.p - q.a, q.in[w]) / (q.r * q.tan)), f = std::clamp(h / q.length, 0.f, 1.f); if (k <= best) continue;
+                        best = k; for (int u = 0; u < 3; u++) add[u] = k * ((q.color[!w][0][u] - q.color[w][0][u]) * (1 - f) + (q.color[!w][1][u] - q.color[w][1][u]) * f);
+                    } }
+                    for (int u = 0; u < 3; u++) col[u] += add[u];
+                }
+                for (int k = 0; k < 4; k++) o.g.color[k] = uint8_t(std::lround(std::clamp(col[k], 0.f, 255.f)));
+                return o;
+            };
+            std::vector<std::vector<Out>> done; for (auto& [q, extra] : pieces) { auto& w = done.emplace_back(); for (const Corner& c : q) { w.push_back(vertex(c)); any = any || w.back().moved; } if (extra) { Corner mid{{0, 0, 0}, {}}; for (const Corner& c : q) { for (int u = 0; u < 3; u++) mid.w[u] += c.w[u] / float(q.size()); mid.p = mid.p + c.p * (1.f / float(q.size())); } w.push_back(vertex(mid)); } }
+            if (!any) { keep(); continue; }
+            changed = true;
+            for (size_t k = 0; k < done.size(); k++) {
+                const auto& w = done[k]; const auto tri = [&](const Out& a, const Out& b, const Out& c) { for (const Out* o : {&a, &b, &c}) { made.push_back(o->g); flags.push_back(o->moved); } };
+                if (pieces[k].second) { const size_t z = w.size() - 1; for (size_t j = 0; j < z; j++) tri(w[z], w[j], w[(j + 1) % z]); }
+                else for (size_t j = 1; j + 1 < w.size(); j++) tri(w[0], w[j], w[j + 1]);
+            }
+        }
+        if (changed) { out[d] = std::move(made); if (moved) (*moved)[d] = std::move(flags); }
     }
     return out;
 }

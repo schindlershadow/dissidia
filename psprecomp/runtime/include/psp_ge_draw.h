@@ -1,4 +1,5 @@
 #pragma once
+#include "psp_ge_vertex.h"
 #include <vector>
 #include <cstdint>
 
@@ -83,10 +84,18 @@ void ge_draw_set_wide_hud_amount(int percent);
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
 // Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
-// Shapes the game only painted (the teeth of a gear): asked for every solid stage draw while surface relief is on, with its texture id and
-// its vertices (triangles, or a strip; packed as in the game's file: picture coordinate = uv * uvxf[0..1] + uvxf[2..3]) and the draw's world and view matrices (12 numbers, the GE's order); the returned quads (four vertices each, a strip) are drawn with it. Render thread. Picture only.
-struct GeGpuVertex;
-void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*fn)(uint64_t tex, const GeGpuVertex* v, int n, bool strip, const float* uvxf, const float* world, const float* view));
+// Other triangles for a stage draw while surface relief is on (round corners, gear teeth), from the game module. Render thread. Picture only: the
+// screen, the ray-traced scene and the reflection mask use them; the game's memory never changes.
+struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint8_t> moved; uint32_t id = 0; };   // triangles in the draw's own numbers; moved: 1 = a vertex the model does not have there (MX 2 paints it); id: another mesh, another id
+struct GeStageMeshes {
+    // `shape`: the draw's vertices (where they are and what they hold), `world`: its matrix (12 numbers, the GE's order). nullptr: draw it as it is
+    const GeStageMesh* (*find)(uint64_t shape, const float* world, bool* known);
+    // a draw `find` did not know, decoded; solid: opaque and not a cut-out; picture coordinate = uv * uvxf[0..1] + uvxf[2..3]
+    void (*add)(uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf);
+    void (*next)();    // once per picture: only here may what `find` gives change
+    void (*clear)();   // another stage: every mesh is gone
+};
+void ge_draw_set_stage_meshes(const GeStageMeshes* m);
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's
 // gen): newest `cur` and the frame before `prev` (null: unknown); cur null = the target has no usable position: the
 // ring gets no offset.

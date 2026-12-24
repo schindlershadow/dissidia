@@ -5,7 +5,6 @@
 #include <cstdio>
 static int bad = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); bad++; } } while (0)
-void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*)(uint64_t, const GeGpuVertex*, int, bool, const float*)) {}
 
 int main() {
     // a 24-sided rim, radius 4, one thick, as the disc has it: packed positions and picture coordinates, one strip of four per side

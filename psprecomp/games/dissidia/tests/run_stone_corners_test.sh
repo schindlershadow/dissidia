@@ -1,5 +1,5 @@
 #!/bin/sh
-# Host unit test for stone_corners.cpp (corner stones and rounded edges) under AddressSanitizer.
+# Host unit test for stone_corners.cpp (round corners) under AddressSanitizer.
 set -e
 here=$(cd "$(dirname "$0")" && pwd)
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/stone_corners_test.XXXXXX")
