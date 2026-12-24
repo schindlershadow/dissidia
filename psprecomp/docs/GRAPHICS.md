@@ -14,6 +14,7 @@ behavior of the code as written, including its approximations and known gaps.
 - [Threading and Present](#threading-and-present)
 - [What Is Not Implemented](#what-is-not-implemented)
 - [Debugging Hooks](#debugging-hooks)
+- [Surface relief](#surface-relief)
 
 ## Overview
 
@@ -617,3 +618,22 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
   set; `fighter_at` and `mask_material` read the pair as a fighter's metal, never as water).
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.
+
+## Surface relief
+
+Settings row Raised Surfaces (Effects), Off / Low / Medium / High = 0-3, saved as `relief`, env `PSPRECOMP_RELIEF`. Without
+a saved value the GPU picks: High on a graphics card, Low on phones and GPUs that share memory with the CPU.
+
+- A stage draw whose texture has a height map is drawn with its own program (`runtime/src/psp_relief.cpp`): the view ray is
+  followed into the surface (parallax occlusion mapping, 0.1 world units deep at most) and the slope is lit. Low takes 5
+  steps, Medium 8-16 and 3 shadow steps, High 10-24 and 5 shadow steps; the effect fades out by 20 (Low) or 40 units.
+- **It never writes depth.** A sunk wall with its own depth lets whatever is just behind it show through. So ray tracing
+  and ambient occlusion still see flat walls.
+- A picture that does not repeat (`psp_relief_repeats`) keeps the ray inside it; else a dark line shows at its edge.
+- The height map is made from the texture at load time (`psp_relief_height.cpp`) by a rule per texture id: flat slabs with
+  joints (`grid`, `rects`), dark lines cut in (`joints`), bright parts standing out (`raised`). No rule = flat. The game
+  module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
+- `joints` needs dark mortar. Where the mortar is painted light, use a small depth.
+- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame.
+- New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
+  built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
