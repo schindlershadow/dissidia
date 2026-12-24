@@ -1,5 +1,6 @@
 // The client of psp_fg_host.h; what differs on Windows is in psp_fg_host_win.cpp. Linux: a SOCK_SEQPACKET control socket as the host's fd 3, one more per context, fds passed with
 // SCM_RIGHTS. Written from the protocol 3 message layout (psp_fg_protocol.h).
+#include "psp_fg.h"
 #include "psp_fg_host.h"
 #include "psp_fg_install.h"
 
@@ -27,7 +28,11 @@ void FgHost::set_loss_handler(std::function<void()> f) {
 }
 
 #ifndef _WIN32
+#include "vk/vkgl.h"
+#include <SDL_filesystem.h>
+#include <SDL_stdinc.h>
 #include <dirent.h>
+#include <fstream>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/eventfd.h>
@@ -211,6 +216,29 @@ void psp_fg_engine(std::string* program, std::string* arg) {   // MAKO FG's own 
     *arg = dir + "/model";
 }
 
+std::string psp_fg_lsfg_program() {
+    char* base = SDL_GetBasePath();
+    if (!base) return "";
+    const std::string program = std::string(base) + "psprecomp-fg-lsfg";
+    SDL_free(base);
+    return program;
+}
+
+bool psp_fg_other_generator() {
+    static int found = -1;
+    if (found < 0) {
+        if (!vkgl::active()) return false;
+        found = 0;
+        std::ifstream maps("/proc/self/maps");
+        for (std::string line; !found && std::getline(maps, line);) {
+            const size_t at = line.rfind('/');
+            if (at != std::string::npos) found = psp_fg_layer_library(line.substr(at + 1));
+        }
+        if (found) std::fprintf(stderr, "[FG] another frame generation layer is loaded: not generating\n");
+    }
+    return found == 1;
+}
+
 void FgHost::close_context() { close_fd(ctx_); }
 
 void FgHost::stop() {
@@ -233,6 +261,8 @@ bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::st
 bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::schedule(const float*, int, float, int) { return false; }
 void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }
+std::string psp_fg_lsfg_program() { return ""; }
+bool psp_fg_other_generator() { return false; }
 void FgHost::set_loss_handler(std::function<void()>) {}
 void FgHost::close_context() {}
 void FgHost::stop() {}

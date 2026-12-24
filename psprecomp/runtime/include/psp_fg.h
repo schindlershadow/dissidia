@@ -7,6 +7,29 @@
 enum class FgMode { Off, Fill, X2, X3, X4 };
 void psp_fg_set_mode(FgMode m);
 FgMode psp_fg_mode();
+enum class FgEngine { Mako, Lsfg };         // MAKO FG, or LSFG with the player's own Lossless Scaling
+void psp_fg_set_engine(FgEngine e);         // the host is replaced at the next present
+FgEngine psp_fg_engine();
+// A lsfg-vk or MAKO Vulkan layer is loaded into the game: nothing may be generated on top of it (the next start disables
+// both). False until the renderer is Vulkan; asked once then, layers load with the instance. Render thread.
+// Linux only (psp_fg_host.cpp); neither project has a Windows layer, so Windows says false.
+bool psp_fg_other_generator();
+// The library of such a layer, by file name: lsfg-vk's liblsfg-vk-layer.so, MAKO's libmako-render.so (VK_LAYER_MAKO_render;
+// its spatial scaling layer is another library and generates nothing).
+inline bool psp_fg_layer_library(const std::string& file) {
+    return file.find(".so") != std::string::npos && (file.find("lsfg") != std::string::npos || file.rfind("libmako-render.so", 0) == 0);
+}
+// Why the current picture size gets no generated frames ("" = nothing to say). Render thread.
+std::string psp_fg_refusal();
+void psp_fg_dll_found();                    // a look found a usable Lossless.dll: LSFG may be started again
+// LSFG found no usable dll: no more starts until the mode changes or a look finds one (`found` counts those).
+struct FgNoDll {
+    bool on = false;
+    FgMode mode{};
+    unsigned looks = 0;
+    void set(FgMode m, unsigned found) { on = true; mode = m; looks = found; }
+    bool holds(FgMode m, unsigned found) { if (m != mode || found != looks) on = false; return on; }
+};
 void psp_fg_set_target(int fps);            // what the player chose (Unlocked: the display's refresh rate)
 void psp_fg_allow(bool fight);              // game module, any thread
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped

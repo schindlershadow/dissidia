@@ -226,6 +226,25 @@ static void non_ascii_names() {
     CHECK(fs::u8path(find().dll) == dll);
 }
 
+// The search is linked into the game: a broken Steam file cannot make it look, read and hash without end.
+static void bounded() {
+    const fs::path home = fresh_home("bounded"), root = steam_root(home, ".local/share/Steam"), lib = home / "lib";
+    install(root, lib, other_shaders());
+    const auto libraries = [&](int copies, int others) {
+        std::string s = "\"libraryfolders\"\n{\n";
+        for (int i = 0; i < copies; i++) s += "\t\t\"path\"\t\t\"" + vdf(root) + "\"\n";
+        for (int i = 0; i < others; i++) s += "\t\t\"path\"\t\t\"" + vdf(home / ("none" + std::to_string(i))) + "\"\n";
+        write(root / "steamapps/libraryfolders.vdf", s + "\t\t\"path\"\t\t\"" + vdf(lib) + "\"\n}\n");
+    };
+    libraries(100, 0);   // the same folder again and again counts once
+    CHECK(!find().dll.empty());
+    libraries(0, 100);   // only so many folders are looked at
+    CHECK(find().dll.empty());
+    libraries(0, 1);
+    write(lib / "steamapps/appmanifest_993090.acf", "\"installdir\"\t\t\"Gone\"\n\"installdir\"\t\t\"Lossless Scaling\"\n");
+    CHECK(find().dll.empty());   // one app, one folder: the first
+}
+
 static void none() {
     fresh_home("none");
     const Lossless l = find();
@@ -245,7 +264,7 @@ int main(int argc, char** argv) {
 #ifndef _WIN32
         {"follows_steam_symlink", follows_steam_symlink},
 #endif
-        {"non_ascii_names", non_ascii_names}, {"too_old", too_old}, {"unknown_shaders", unknown_shaders}, {"truncated_dll", truncated_dll}, {"none", none},
+        {"non_ascii_names", non_ascii_names}, {"too_old", too_old}, {"unknown_shaders", unknown_shaders}, {"truncated_dll", truncated_dll}, {"bounded", bounded}, {"none", none},
     };
     for (auto& t : tests) {
         const int before = g_failed;

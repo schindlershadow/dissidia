@@ -175,9 +175,14 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
 
 ## Frame Generation row
 
-**Display > Frame Generation (MAKO FG)**, directly under Battle Frame Cap, only in builds with `PSPRECOMP_HAVE_FG` (Linux x86_64 with the Vulkan
-backend): Off, Fill Missing Frames, 2x, 3x, 4x; saved as `frame_gen` = `off` | `fill` | `2` | `3` | `4`, `PSPRECOMP_FRAME_GEN` takes the same
-values, default off, anything else is off. So far the row only stores the choice and fetches the files: `psp_fg.cpp` presents nothing yet.
+**Display > Frame Generation (MAKO FG)** or **(LSFG)**, directly under Battle Frame Cap, only in builds with `PSPRECOMP_HAVE_FG` (Linux and Windows
+x86_64 with the Vulkan backend): Off, Fill Missing Frames, 2x, 3x, 4x; saved as `frame_gen` = `off` | `fill` | `2` | `3` | `4`, `PSPRECOMP_FRAME_GEN` takes the same
+values, default off, anything else is off.
+
+**Frame Generation Engine**, under it: `MAKO FG` / `LSFG (Lossless Scaling)`, saved as `frame_gen_engine` = `mako` | `lsfg`
+(`PSPRECOMP_FRAME_GEN_ENGINE`), default `mako`. Listed only when the player's Lossless Scaling is found or LSFG is already chosen. With LSFG nothing
+is downloaded. `Lossless.dll` is looked for on a worker thread at the start, at each menu visit and at a pick; while it is missing or unusable the
+reason is shown on the Result row and real frames are presented.
 
 - Picking a mode without the files downloads them (`psp_fg_install.h`) on a worker thread; the row shows `Downloading N %`. One at a time,
   not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine.
@@ -187,7 +192,12 @@ values, default off, anything else is off. So far the row only stores the choice
 - A mode picked in an earlier run whose files are missing (the game was closed mid-download) is fetched again at the start.
 - On OpenGL a pick also saves `renderer=vulkan` and asks for the restart; back to Off in the same visit undoes both. A GPU whose Vulkan
   driver cannot share images and timeline semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that
-  restart).
+  restart). A download that fails on OpenGL takes the `renderer` switch back.
+- With a mode on at the start, the game sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1` before the Vulkan instance exists. Programs started from the
+  game inherit both, so lsfg-vk and MAKO are off for them too.
+- If a lsfg-vk or MAKO layer is loaded when a mode is picked, nothing is generated and the restart question comes. A layer that is loaded although
+  the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
+- A picture size the generator refuses (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels) is said once on screen and on the Result row.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses

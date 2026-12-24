@@ -2,6 +2,7 @@
 """Frame generation checks (Vulkan renderer), on an Xvfb display of its own.
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
+      PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
 run: frame generation in a direct battle, mode 2x with the game at 60 fps (cases: 2x pause cut kill kill3 resize scale long off).
   2x      [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the host's
           output (pictures in <out>/2x/dump)
@@ -12,6 +13,7 @@ run: frame generation in a direct battle, mode 2x with the game at 60 fps (cases
   resize  the window is resized: the context is reopened at the new size
   scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
   long    10 minutes: memory grows less than 20 MB
+  switch  the engine is changed 10 times in a fight: each one generates, nothing is lost, one host at the end
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
@@ -187,6 +189,9 @@ class Run:
         for f in ('LICENSE', 'model', 'runtime'):
             os.symlink(os.path.join(os.path.abspath(a.mako), f), os.path.join(mako, f))
         self.host = os.path.join(mako, 'runtime/x64/bin/mako-fg-host')
+        # LSFG's host is our helper beside the game
+        self.lsfg_host = os.path.join(os.path.abspath(os.path.expanduser(work or a.work)), 'build/psprecomp-fg-lsfg')
+        self.engine_file = os.path.join(self.out, 'engine')
         # a fight on the spot for `seconds`: walk about and attack (no HP attack: the fight must not end)
         lines = ['14000 home 3 -8 8']
         for t in range(15000, 15000 + seconds * 1000, 700):
@@ -198,9 +203,12 @@ class Run:
         e = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
              'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_L30_PACE': 'clock',
              'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
-             'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+             'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
+             'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
+        if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
+            self.host = self.lsfg_host
         os.environ.update(BT_RENDER_SCALE='%g' % scale, BT_WIDESCREEN='0', BT_WINDOW=window)
         self.xp, self.display = bt.start_xvfb()
         self.g = bt.Game(os.path.abspath(os.path.expanduser(work or a.work)), 60, self.out, self.display, bt.free_port(), script=script, extra_env=e)
@@ -458,9 +466,26 @@ def rss(pid):
 
 
 def vram(pid):
+    if not shutil.which('nvidia-smi'):
+        return drm_vram(pid)
     q = subprocess.run(['nvidia-smi'], capture_output=True, text=True).stdout
     m = re.search(r'\s%d\s+\S+\s+.*?(\d+)MiB' % pid, q)
     return int(m.group(1)) if m else -1
+
+
+def drm_vram(pid):
+    """The GPU memory of `pid` in MB as the kernel's DRM drivers report it (AMD); -1: not reported."""
+    clients = {}
+    for fd in os.listdir('/proc/%d/fdinfo' % pid):
+        try:
+            text = open('/proc/%d/fdinfo/%s' % (pid, fd)).read()
+        except OSError:
+            continue
+        client = re.search(r'drm-client-id:\s+(\d+)', text)
+        kib = re.search(r'drm-memory-vram:\s+(\d+) KiB', text)
+        if client and kib:
+            clients[client.group(1)] = int(kib.group(1))
+    return sum(clients.values()) / 1024.0 if clients else -1
 
 
 def case_long(a, bad):
@@ -500,6 +525,35 @@ def case_long(a, bad):
         r.close()
 
 
+def case_switch(a, bad):
+    r = Run(a, 'switch', 240, env={'PSPRECOMP_FRAME_GEN_ENGINE': 'lsfg'})
+    mako_host = os.path.join(r.out, 'mako/runtime/x64/bin/mako-fg-host')
+    try:
+        generating(r)
+        for i in range(10):
+            engine = 'lsfg' if i % 2 else 'mako'
+            r.host = r.lsfg_host if i % 2 else mako_host
+            at = len(r.log())
+            with open(r.engine_file, 'w') as f:
+                f.write(engine)
+            on = r.wait(r'\[FG\] engine ', after=at, timeout=20)
+            # the second summary line: the first can still count frames of the engine before
+            r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', count=2, after=on, timeout=60)
+            hosts = []
+            for host in (r.lsfg_host, mako_host):
+                r.host = host
+                hosts.append(len(r.pids()))
+            print('switch %d to %s: lines %s, hosts (lsfg, mako) %s' % (i + 1, engine, r.lines(on), hosts), flush=True)
+            if hosts != ([1, 0] if engine == 'lsfg' else [0, 1]):
+                bad.append('switch %d: hosts (lsfg, mako) %s' % (i + 1, hosts))
+        for what in ('[FG] host lost', '[FG] off for this session', '[VK ERROR]'):
+            n = r.log().count(what) - (r.log().count('ClipDistance') if what == '[VK ERROR]' else 0)
+            if n > 0:
+                bad.append('switch: %d x %s' % (n, what))
+    finally:
+        r.close()
+
+
 def case_off(a, bad):
     if not a.base:
         bad.append('off: nothing to compare with, give --base <work folder of the base build>')
@@ -524,7 +578,7 @@ def case_off(a, bad):
 
 
 CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
-         'scale': case_scale, 'long': case_long, 'off': case_off}
+         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
 
 
 def run(a):

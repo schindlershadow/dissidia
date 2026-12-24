@@ -4,9 +4,10 @@
 // game, LSFG4-VK (GPL-3.0-only) never is.
 #include "lossless_find.h"
 
-#include "psp_cloudsync.h"
+#include "../src/hle/psp_cloudsync.h"
 
 #include <cstdint>
+#include <algorithm>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -25,6 +26,7 @@ namespace {
 
 using Bytes = psp_cloud::Bytes;
 constexpr uint64_t kMaxFile = 64 * 1024 * 1024;   // also LSFG4-VK's limit
+constexpr size_t kMaxLibraries = 16;              // Steam folders looked at, over all roots
 constexpr const char* kShaders = "3514a3db9af6e18275760fe150423f190913782445cc13e6cbba9498de359805";
 constexpr const char* kBroken = "Lossless.dll cannot be read";
 
@@ -191,18 +193,24 @@ Lossless psp_find_lossless(const std::string& steam_path) {
         std::error_code ec;
         if (const std::string e = env("PSPRECOMP_LSFG_DLL"); !e.empty())
             return fs::exists(fs::u8path(e), ec) ? check(fs::u8path(e)) : first;
+        std::vector<fs::path> seen;   // ~/.steam/steam is a link to another root, and every root lists the same libraries
         for (const fs::path& steam : steam_path.empty() ? steam_roots() : std::vector<fs::path>{fs::u8path(steam_path)}) {
             std::vector<std::string> libraries = vdf_values(steam / "steamapps/libraryfolders.vdf", "path");
             libraries.insert(libraries.begin(), steam.u8string());
             for (const std::string& library : libraries) {
+                if (seen.size() >= kMaxLibraries) return first;
+                fs::path real = fs::weakly_canonical(fs::u8path(library), ec);
+                if (ec) real = fs::u8path(library);
+                if (std::find(seen.begin(), seen.end(), real) != seen.end()) continue;
+                seen.push_back(real);
                 const fs::path apps = fs::u8path(library) / "steamapps";
-                for (const std::string& dir : vdf_values(apps / "appmanifest_993090.acf", "installdir")) {
-                    const fs::path dll = apps / "common" / fs::u8path(dir) / "Lossless.dll";
-                    if (!fs::exists(dll, ec)) continue;
-                    Lossless l = check(dll);
-                    if (l.ok) return l;
-                    if (first.dll.empty()) first = l;
-                }
+                const std::vector<std::string> dirs = vdf_values(apps / "appmanifest_993090.acf", "installdir");
+                if (dirs.empty()) continue;
+                const fs::path dll = apps / "common" / fs::u8path(dirs[0]) / "Lossless.dll";
+                if (!fs::exists(dll, ec)) continue;
+                Lossless l = check(dll);
+                if (l.ok) return l;
+                if (first.dll.empty()) first = l;
             }
         }
     } catch (const std::exception&) {   // a path that cannot be converted or read

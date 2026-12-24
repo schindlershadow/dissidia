@@ -37,6 +37,7 @@
 #include "psp_texpacks.h"
 #include "psp_fg.h"
 #include "psp_fg_install.h"
+#include "../fg_helper/lossless_find.h"
 #include "psp_file_dialog.h"
 
 #include <SDL.h>
@@ -84,10 +85,11 @@ std::string mods_dir_path() {
 }
 std::map<std::string, std::string> g_saved;   // what settings.ini holds (keys the user changed in the menu)
 int g_fg_choice = -1;                         // frame_gen_choice()'s answer; -1: look again
+int g_fg_engine_choice = -1;                  // the same for frame_gen_engine_choice()
 
 void read_file() {
     g_saved.clear();
-    g_fg_choice = -1;
+    g_fg_choice = g_fg_engine_choice = -1;
     std::ifstream f(settings_path());
     std::string line;
     while (std::getline(f, line)) {
@@ -118,7 +120,7 @@ void save(const char* key, const std::string& value) {
 }
 void unsave(const char* key) { g_saved.erase(key); }   // dropped at the next save()
 void write_file(const char* key, const std::string& value) {
-    g_fg_choice = -1;
+    g_fg_choice = g_fg_engine_choice = -1;
     const std::string path = settings_path();
     std::ofstream f(path, std::ios::trunc);
     if (!f) {   // e.g. a file that `adb push` made read-only for the app (owner shell, mode 644): replace it with one the app owns
@@ -253,12 +255,19 @@ bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
 void frame_gen_pick(int i);
+void frame_gen_engine_pick(int i);
+void lossless_look();
+bool lsfg_chosen();
+std::string frame_gen_result();
+bool frame_gen_restart_helps();
+constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
 constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
 std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
 std::atomic<bool> g_fg_downloading{false};
 std::atomic<bool> g_fg_done{false};
 std::atomic<int> g_fg_pct{0};
-std::string g_fg_failure;                   // the worker's answer, read once g_fg_done is set ("" = the files are there)
+// The workers are detached and may still write when the game quits: what they write is never destroyed.
+std::string& g_fg_failure = *new std::string;   // the worker's answer, read once g_fg_done is set ("" = the files are there)
 std::string g_fg_status;                    // shown under the row after a failed download
 bool g_fg_ready = false;                    // this run has checked the files
 bool g_fg_started = false;                  // the once-per-run fetch of a mode picked in an earlier run
@@ -266,6 +275,12 @@ bool g_fg_restart = false;                  // a pick on OpenGL waits for the re
 bool g_fg_undo = false;                     // a pick in this visit of the menu changed the saved renderer ...
 std::string g_fg_renderer_before;           // ... from this ("" = none saved)
 FgMode g_fg_mode_told = FgMode::Off;        // what psp_fg was told last
+FgEngine g_fg_engine_told = FgEngine::Mako;
+std::string g_fg_result_shown;              // frame_gen_result() as the rows were built
+Lossless g_ls;                              // the last look for Lossless.dll
+Lossless& g_ls_new = *new Lossless;         // the worker's (read once g_ls_done is set)
+bool g_ls_known = false;                    // g_ls holds a look
+std::atomic<bool> g_ls_busy{false}, g_ls_done{false};
 int g_fg_target_told = 0;
 int g_fg_display = -1, g_fg_hz = 0;         // the window's display and its refresh rate (Unlocked)
 int frame_gen_choice() {   // asked every tick: looked up again only after settings.ini was read or written
@@ -310,7 +325,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
-           ROW_FRAME_GEN, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
+           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -1275,20 +1290,37 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             std::string why;
             const bool avail = psp_fg_available(&why);
             const int i = avail ? frame_gen_choice() : 0;
-            m.label = "Frame Generation (MAKO FG)";
-            if (i && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
-            else m.value = std::string(names[i]) + (i && !renderer_vulkan_at_start() ? "  (next start)" : "");
+            const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator(), helps = frame_gen_restart_helps();
+            m.label = lsfg ? "Frame Generation (LSFG)" : "Frame Generation (MAKO FG)";
+            if (i && !lsfg && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
+            else m.value = std::string(names[i]) + (i && (!renderer_vulkan_at_start() || (other && helps)) ? "  (next start)" : "");
             m.disabled = !avail;
             m.can_dec = avail && i > 0;
             m.can_inc = avail && i < 4;
-            m.help = "Frame Generation (MAKO FG)\n" + (avail ? std::string() : why + " ") +
-                     "Draws extra frames between the real ones in battles. Fill Missing Frames adds only what the game misses of your Battle Frame Cap; 2x to 4x draw fewer real frames and generate the rest. The HUD and menus are never generated. Adds about one frame of input delay while it works. The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use. Saved.";
+            if (other) why = helps ? "A lsfg-vk or MAKO layer is active on the game: restart the game first."
+                                   : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
+            else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
+            else if (avail) why.clear();
+            m.help = m.label + "\n" + (why.empty() ? std::string() : why + " ") +
+                     "Draws extra frames between the real ones in battles. Fill Missing Frames adds only what the game misses of your Battle Frame Cap; 2x to 4x draw fewer real frames and generate the rest. The HUD and menus are never generated. Adds about one frame of input delay while it works. " +
+                     (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.")) + " Saved.";
+            break;
+        }
+        case ROW_FRAME_GEN_ENGINE: {
+            const bool lsfg = lsfg_chosen(), avail = psp_fg_available(nullptr);
+            m.label = "Frame Generation Engine";
+            m.value = lsfg ? "LSFG (Lossless Scaling)" : "MAKO FG";
+            m.disabled = !avail;
+            m.can_dec = avail && lsfg;
+            m.can_inc = avail && !lsfg;
+            m.help = "Frame Generation Engine\n" + std::string(kLsfgHelp) + " Saved.";
             break;
         }
         case ROW_FRAME_GEN_STATUS:
             m.label = "Result";
-            m.value = g_fg_status;
-            m.help = "Frame Generation (MAKO FG)\n" + g_fg_status;
+            m.value = frame_gen_result();
+            m.help = "Frame Generation\n" + m.value;
+            if (m.value == psp_fg_refusal()) m.value = m.value.substr(0, m.value.find(':'));   // the reason is in the description
             break;
         case ROW_RENDERER: {
             std::string why;
@@ -2560,7 +2592,7 @@ void note_next_start() {
     if (g_sel < 0 || g_sel >= int(g_rows.size())) return;
     const Row r = g_rows[size_t(g_sel)];
     if (is_mod_row(r)) return;   // mod_set_enabled notes it
-    if (r == ROW_FRAME_GEN) return;   // frame_gen_pick notes it, and can take it back
+    if (r == ROW_FRAME_GEN || r == ROW_FRAME_GEN_ENGINE) return;   // frame_gen_pick notes it, and can take it back
     if (row_kind(r) == psp_sddialog::SetKind::Text) return;
     const std::vector<psp_sddialog::SetRow> rows = make_set_rows();
     if (g_sel < int(rows.size()) && rows[size_t(g_sel)].badge == "Next start") g_restart_pending = true;
@@ -2630,9 +2662,46 @@ void apply_fps(int i) {
 }
 
 // ---- frame generation (psp_fg.h) -----------------------------------------------------------------------------------------------------
+FgEngine frame_gen_engine_choice() {
+    if (g_fg_engine_choice < 0) {
+        auto it = g_saved.find("frame_gen_engine");
+        const char* e = it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_ENGINE");
+        g_fg_engine_choice = e && !std::strcmp(e, "lsfg");
+    }
+    return g_fg_engine_choice ? FgEngine::Lsfg : FgEngine::Mako;
+}
+bool lsfg_chosen() { return frame_gen_engine_choice() == FgEngine::Lsfg; }
+// Looks for Lossless Scaling on a worker thread (it reads and hashes the dll: a slow disk must not hold up the menu). At the
+// start and whenever the menu opens or the row is used, so that a dll that went away is seen.
+void lossless_look() {
+#ifdef PSPRECOMP_HAVE_FG
+    if (g_ls_busy.exchange(true)) return;
+    std::thread([] { g_ls_new = psp_find_lossless(); g_ls_done = true; }).detach();
+#endif
+}
+void frame_gen_undo_renderer() {   // the renderer the player had before a pick on the row switched it
+    g_fg_restart = false;
+    if (!g_fg_undo) return;
+    g_fg_undo = false;
+    if (g_fg_renderer_before.empty()) { unsave("renderer"); write_file("renderer", ""); }
+    else save("renderer", g_fg_renderer_before);
+}
+void frame_gen_rebuild() {
+    if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }
+}
 // The files are checked (that hashes them) and, when missing, downloaded on a worker thread. One at a time.
+// lsfg-vk and MAKO's layer are disabled at a start with a mode on: one that is loaded although both already are, stays.
+bool frame_gen_restart_helps() { return !std::getenv("DISABLE_LSFGVK") || !std::getenv("DISABLE_MAKO"); }
+// The Result row under Frame Generation ("" = no row).
+std::string frame_gen_result() {
+    if (!g_fg_status.empty()) return g_fg_status;
+    if (frame_gen_choice() && psp_fg_other_generator() && !frame_gen_restart_helps())
+        return "Other layer active: turn it off";
+    if (lsfg_chosen() && g_ls_known && !g_ls.ok) return g_ls.why;
+    return psp_fg_refusal();
+}
 void frame_gen_fetch() {
-    if (g_fg_ready || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
+    if (lsfg_chosen() || g_fg_ready || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
     g_fg_pct = 0;
     std::thread([] {
         std::string err;
@@ -2651,8 +2720,9 @@ void frame_gen_pick(int i) {
     save("frame_gen", k_fg_keys[i]);
     g_fg_status.clear();
     const bool vk = renderer_vulkan_at_start();
-    g_fg_restart = i && !vk;
+    g_fg_restart = i && (!vk || (psp_fg_other_generator() && frame_gen_restart_helps()));
     if (i) {
+        lossless_look();
         const auto it = g_saved.find("renderer");
         const std::string before = it == g_saved.end() ? std::string() : it->second;
         if (before == "gl" || (!vk && before != "vulkan")) {
@@ -2661,30 +2731,56 @@ void frame_gen_pick(int i) {
             save("renderer", "vulkan");
         }
         frame_gen_fetch();
-    } else if (g_fg_undo) {   // back to Off in the same visit: the renderer the player had
-        g_fg_undo = false;
-        if (g_fg_renderer_before.empty()) { unsave("renderer"); write_file("renderer", ""); }
-        else save("renderer", g_fg_renderer_before);
-    }
-    if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }   // the status row goes
+    } else frame_gen_undo_renderer();   // back to Off in the same visit
+    frame_gen_rebuild();   // the status row goes
+}
+void frame_gen_engine_pick(int i) {
+    if (!psp_fg_available(nullptr)) return;
+    save("frame_gen_engine", i ? "lsfg" : "mako");
+    g_fg_status.clear();
+    lossless_look();
+    if (frame_gen_choice()) frame_gen_fetch();   // MAKO FG's files, when it is the one now
+    frame_gen_rebuild();
 }
 void frame_gen_tick() {
-    if (!g_fg_started) { g_fg_started = true; if (frame_gen_choice()) frame_gen_fetch(); }   // files not there yet
+    if (!g_fg_started) {   // with frame generation off, nothing is started
+        g_fg_started = true;
+        if (frame_gen_choice()) { if (lsfg_chosen()) lossless_look(); else frame_gen_fetch(); }   // fetch: files not there yet
+    }
+    if (g_ls_done.exchange(false)) {
+        g_ls = g_ls_new;
+        g_ls_known = true;
+        g_ls_busy = false;
+        if (g_ls.ok) psp_fg_dll_found();
+        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok && !g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
     if (g_fg_done.exchange(false)) {
-        g_fg_status = g_fg_failure;
-        g_fg_ready = g_fg_status.empty();
-        if (!g_fg_ready) {
+        g_fg_ready = g_fg_failure.empty();
+        if (!g_fg_ready && !lsfg_chosen()) {   // (with LSFG picked meanwhile, a failed download matters to nobody)
+            g_fg_status = g_fg_failure;
             save("frame_gen", "off");
+            frame_gen_undo_renderer();
             if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_fg_status).c_str(), 5000);
         }
         g_fg_downloading = false;
         g_fg_busy = false;
-        if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }
+        frame_gen_rebuild();
         g_dirty = true;
     }
     // Only what was checked, in a run that really is Vulkan, on a GPU that can.
     FgMode mode = FgMode::Off;
-    if (g_fg_ready && frame_gen_choice() && renderer_vulkan_at_start() && psp_fg_available(nullptr)) mode = FgMode(frame_gen_choice());
+    const FgEngine engine = frame_gen_engine_choice();
+    if ((engine == FgEngine::Lsfg ? g_ls_known && g_ls.ok : g_fg_ready) && frame_gen_choice() && renderer_vulkan_at_start() &&
+        psp_fg_available(nullptr) && !psp_fg_other_generator())
+        mode = FgMode(frame_gen_choice());
+    if (engine != g_fg_engine_told) psp_fg_set_engine(g_fg_engine_told = engine);
+    if (const std::string r = frame_gen_result(); r != g_fg_result_shown) {
+        g_fg_result_shown = r;
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
     const bool applied = mode != g_fg_mode_told;
     if (applied) psp_fg_set_mode(g_fg_mode_told = mode);
     if (mode == FgMode::Off || !g_fps.get) return;
@@ -3051,7 +3147,8 @@ void change(int d) {   // left / right on the selected row
         if (i >= 0 && i <= 4) frame_gen_pick(i);
         break;
     }
-    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", d > 0 ? "vulkan" : "gl"); g_fg_undo = false; } break;   // left: OpenGL, right: Vulkan
+    case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(d > 0); break;
+    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", d > 0 ? "vulkan" : "gl"); g_fg_undo = g_fg_restart = false; } break;   // left: OpenGL, right: Vulkan
     case ROW_ASTC_GPU: save("astc_gpu", d > 0 ? "1" : "0"); break;
     case ROW_GPU: {
         const std::string cur = gpu_choice();
@@ -3443,7 +3540,8 @@ void build_rows() {
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
 #ifdef PSPRECOMP_HAVE_FG
         add(ROW_FRAME_GEN);
-        if (!g_fg_status.empty()) add(ROW_FRAME_GEN_STATUS);
+        if (lsfg_chosen() || (g_ls_known && !g_ls.dll.empty())) add(ROW_FRAME_GEN_ENGINE);
+        if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
 #endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
@@ -3798,6 +3896,7 @@ void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page
 void reset_all_settings() {   // System > Reset to Default Settings: settings.ini back to a fresh one (texture pack choice kept; saves and mods are other files)
     reset_all_debug();
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");   // the saved mode exported at the start: a restart inherits the environment
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_ENGINE");
     g_fg_undo = g_fg_restart = false;
     g_fg_status.clear();
     for (auto it = g_saved.begin(); it != g_saved.end();) {
@@ -4165,7 +4264,8 @@ void set_open(bool open) {
         g_rows_next = 0;
         g_dir_held = 0;
         g_press_row = g_hover_row = g_hover_cat = -1; g_hover_back = false;
-        g_fg_undo = false;   // a new visit
+        if (!g_fg_busy) g_fg_undo = false;   // a new visit (a download still running may yet fail and take its switch back)
+        lossless_look();
         g_open = true;
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
@@ -4486,7 +4586,8 @@ void confirm_row() {
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
     case ROW_FRAME_GEN: frame_gen_pick((frame_gen_choice() + 1) % 5); break;
-    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); g_fg_undo = false; } break;
+    case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(!lsfg_chosen()); break;
+    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); g_fg_undo = g_fg_restart = false; } break;
     case ROW_ASTC_GPU: save("astc_gpu", astc_gpu_choice() ? "0" : "1"); break;
     case ROW_GPU: {   // cycles round: system, each installed driver
         const std::string cur = gpu_choice();
@@ -4893,6 +4994,19 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
+#ifdef PSPRECOMP_HAVE_FG
+    // With frame generation on, lsfg-vk and MAKO's layer must not load into the game (never two generators), so this is set
+    // before the Vulkan instance exists. The mark tells our setting, inherited by "Restart now", from the player's own.
+    for (const char* var : {"DISABLE_LSFGVK", "DISABLE_MAKO"}) {
+        const std::string mark = std::string("PSPRECOMP_FG_SET_") + var;
+        if (frame_gen_choice()) {
+            if (!std::getenv(var)) { psp_plat::setenv_(var, "1"); psp_plat::setenv_(mark.c_str(), "1"); }
+        } else if (std::getenv(mark.c_str())) {
+            psp_plat::unsetenv_(var);
+            psp_plat::unsetenv_(mark.c_str());
+        }
+    }
+#endif
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -4964,6 +5078,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
     if ((it = g_saved.find("frame_gen")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN", it->second);
+    if ((it = g_saved.find("frame_gen_engine")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN_ENGINE", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h

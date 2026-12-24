@@ -348,6 +348,7 @@ set(RUNTIME_SOURCES
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere
     src/psp_fg_host.cpp      # frame generation host client; stubs without PSPRECOMP_HAVE_FG
+    fg_helper/lossless_find.cpp   # the player's Lossless.dll, for the LSFG engine
     src/psp_fg_host_win.cpp  # its Windows side; empty elsewhere
     ${PSP_VKGL_SOURCES}
 )
@@ -1002,6 +1003,12 @@ if(PSP_HAVE_FG)
     add_test(NAME fg_host COMMAND test_fg_host)
     set_tests_properties(fg_host PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600)
     add_subdirectory(fg_helper)   # psprecomp-fg-lsfg / -mako; test_fg_host runs them with PSPRECOMP_FG_HELPER set
+    foreach(helper psprecomp-fg-lsfg psprecomp-fg-mako)   # built beside the game, where it looks for them
+        if(TARGET ${helper})
+            set_target_properties(${helper} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+            add_dependencies(psprecomp_runtime ${helper})
+        endif()
+    endforeach()
 endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).
