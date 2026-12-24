@@ -225,18 +225,33 @@ static void late_reply_is_taken_without_waiting() {
     CHECK(!h.lost() && !h.pending());
 }
 
+// The caller's timeout is the one used: one above the default of 100 ms waits for a 300 ms reply.
+static void long_timeout_is_respected() {
+    FgHost h; std::string err;
+    CHECK(start_fake(h, "--slow-at=1 --slow-ms=300", &err));
+    CHECK(open_fake(h, 1280, &err));
+    const float half = 0.5f;
+    CHECK(h.schedule(nullptr, 0, 1.f / 30));
+    CHECK(h.schedule(&half, 1, 1.f / 30, 5000));
+    CHECK(!h.pending() && !h.lost());
+}
+
 static void stop_with_reply_pending() {
     const int before = fd_count();
+    double best = 1e9;   // the shortest of the 5 ms calls: the default of 100 ms would show, a loaded machine's delays do not
     for (int i = 0; i < 20; i++) {
         FgHost h; std::string err;
         CHECK(start_fake(h, "--hang-after=0", &err));
         CHECK(open_fake(h, 1280, &err));
+        const double t0 = now_ms();
         CHECK(!h.schedule(nullptr, 0, 1.f / 30, 5));
+        best = std::min(best, now_ms() - t0);
         CHECK(h.pending());
         if (i % 2) { h.close_context(); CHECK(!h.pending()); }
         h.stop();
         CHECK(!h.lost());
     }
+    CHECK(best < 80);
     std::printf("  handles: %d -> %d\n", before, fd_count());
 #ifdef _WIN32
     CHECK(fd_count() <= before + 2);   // the C runtime and the loader keep a few of their own
@@ -718,6 +733,7 @@ int main(int argc, char** argv) {
         {"rejects_wrong_protocol", rejects_wrong_protocol}, {"reports_loss", reports_loss},
         {"hang_is_loss", hang_is_loss}, {"late_reply_is_not_loss", late_reply_is_not_loss},
         {"late_reply_is_taken_without_waiting", late_reply_is_taken_without_waiting}, {"stop_with_reply_pending", stop_with_reply_pending},
+        {"long_timeout_is_respected", long_timeout_is_respected},
         {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},

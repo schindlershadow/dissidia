@@ -36,7 +36,7 @@ std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
-std::atomic<bool> g_capping{false};   // a host context has worked and nothing has ruled generation out: a fixed multiple may cap the game
+std::atomic<bool> g_capping{false};   // there is an open host context (destroy_images clears it): a fixed multiple may cap the game
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
 const std::thread::id g_render_thread = std::this_thread::get_id();
@@ -101,6 +101,7 @@ template <class F> void work(std::shared_ptr<Session> s, F f) {
 }
 
 void destroy_images() {
+    g_capping = false;   // every way of ending up without a context comes through here
     Images& im = S.im;
     for (int i = 0; i < 2; i++) { if (im.src_fbo[i]) glDeleteFramebuffers(1, &im.src_fbo[i]); vkgl::destroy_shared_image(&im.src[i]); }
     for (auto& o : im.out) vkgl::destroy_shared_image(&o);
@@ -192,7 +193,6 @@ void host_lost(double now, const std::string& why) {
     S.restart_at = now + 2000;
     if (S.losses.add(now)) {
         S.off = true;
-        g_capping = false;
         std::fprintf(stderr, "[FG] off for this session: three host losses within 60 s\n");
         ge_draw_toast(S.engine == FgEngine::Lsfg ? "LSFG stopped. Frames are no longer generated." : "MAKO FG stopped. Frames are no longer generated.", 5000);
     }
@@ -383,7 +383,7 @@ bool present(GLuint fbo) {
     // No generated frame wanted: frames are presented as with Off (no delay, nothing sent to the host). The real frame
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
-        if (!S.timed || S.draining) return direct(why);
+        if (!S.timed || (S.draining && S.due <= present_now_ms())) return direct(why);   // direct() drops what is queued
         show(fbo, cur.scene_tex, cur.hud_tex, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();
@@ -474,10 +474,10 @@ bool present(GLuint fbo) {
 }
 
 void teardown() {
-    g_capping = false;
     drop_host();
     S.no_dll.on = false;
     g_refusal.clear();
+    S.fixed_n = FgFixed{};
     ge_draw_want_scene(false);
     S.on = false;
     S.prev = GeSceneFrame{};

@@ -49,6 +49,7 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
+bool dissidia_tagteam_mid_finish();   // tagteam.cpp: phase 4 is a tag battle's mid-battle KO, the fight goes on
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (one step per battle frame; the match pause runs on it)
 #include "psp_netplay.h"
 #include "psp_fg.h"
@@ -171,6 +172,7 @@ bool g_exact_step = true;
 // still draws but nothing advances.
 bool g_logic30 = true;
 bool in_fight();
+bool fg_fight_phase();
 bool l30_active();                 // 30 Hz logic is on and the fight is past its intro
 bool on_world_map();               // the Story Mode world map (000 overworld) is up
 uint64_t g_l30_frame = 0;
@@ -376,6 +378,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
             ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
+        } else if (cmd == "ko") {   // ko <player|cpu|0..3>: that fighter's HP (status +0xC) to 0, so the referee ends the battle
+            std::string who = "cpu"; ss >> who;
+            ev.push_back({t, 15, 0xFFFFFFFFu, 0, who, rel});
         } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
             ev.push_back({t, 41, 0, 0, "", rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
@@ -712,7 +717,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
         if (e.kind == 15) {
             const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
-            if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
+            if (a && e.a == 0xFFFFFFFFu) { if (const uint32_t st = r32(a + 0x52Cu); ok(st)) { w32(st + 0xCu, 0); std::fprintf(stderr, "[TEST] gt=%.0f ko %s\n", g_gt_ms, e.text.c_str()); } }
+            else if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
             continue;
         }
         if (e.kind == 12) {   // place: both fighters back at their start spot (the dummy where it stood at the first `place`, the player <m> metres from it on the x axis);
@@ -1433,7 +1439,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
-        if (overlay_id() == 1) rate = psp_fg_real_cap(rate);   // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h)
+        if (fg_fight_phase()) rate = psp_fg_real_cap(rate);   // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h)
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
         psp_display_set_vblank_hz(rate > 60 ? rate : 60);
         if (r32(timer + 0x10u) != static_cast<uint32_t>(interval) || g_rate != rate) {
@@ -1468,7 +1474,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller: phase +632, 0 = no burst
         const bool burst = ok(exb) && r32(exb + 632u) != 0;
         const bool held = g_fight_held_tick && g_tick - g_fight_held_tick <= 2;
-        psp_fg_allow(battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held);
+        psp_fg_allow(fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held);
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -3152,6 +3158,12 @@ bool dissidia_fighter_human(uint32_t a) {
 float dissidia_frame_ticks() { return g_ticks; }
 // 30 Hz logic applies once the fight is past its intro (7 s of battle: the intro sequence did not finish with drawn-only frames in it)
 namespace {
+// Where frames are generated (and the game capped for it): not the intro, the victory / defeat scene or the result screens
+// (docs/battle-engine/camera-hud.md).
+bool fg_fight_phase() {
+    const uint32_t ph = overlay_id() == 1 ? dissidia_rb_battle_phase() : 0;
+    return ph == 3 || (ph == 4 && dissidia_tagteam_mid_finish());
+}
 // A fight, not the Story Mode world map: the map runs on the battle overlay too, with its walker as an actor, but its
 // battle object (*0x089D6A10) has no fighters at +0x38 / +0x3C. With 30 Hz logic there, entering its menu overlay hung.
 bool in_fight() {
