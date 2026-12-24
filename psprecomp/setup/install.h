@@ -24,6 +24,7 @@ struct Layout {
     // Empty string when everything needed is there, else a message naming what is missing.
     std::string problem() const;
 };
+std::string add_note(std::string notes, const std::string& more);   // the end page's notes as sentences: "a" + "b." = "a. b" (without the last full stop)
 Layout find_layout(const std::string& root);   // root: the release folder (default: where the wizard runs from)
 
 struct Step {

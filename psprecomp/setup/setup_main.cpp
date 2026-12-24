@@ -276,7 +276,8 @@ struct App {
         }
     }
 
-    std::string step_note;      // what an optional step (Steam) reported, shown at the end
+    std::string step_note;      // what the optional steps (Steam, extras) reported, shown at the end
+    bool step_failed = false;   // one of them failed
     bool extras_mode = false;   // the Options page opened from "Change extras" on an installed game: only the extras, applied without a rebuild
 
     // "Report an issue" (psp_report.cpp, the game's code)
@@ -559,7 +560,7 @@ struct App {
 
     // ---- actions ----
     void start_plan(bool rebuild, bool update = false, bool android_install = false, bool extras = false) {
-        step_note.clear();
+        step_note.clear(); step_failed = false;
         if (extras) { if (kind != "steam" && kind != "disc") kind = "extras"; }   // the plan was made by the caller
         else kind = android_install ? "android" : update ? "update" : rebuild ? "rebuild" : "install";
         const setup::Options& o = (rebuild || update) ? state.options : opt;
@@ -690,10 +691,12 @@ struct App {
             const std::string lbl = plan[(size_t)prog.step].label;
             std::string why = prog.error.empty() ? prog.last_line : prog.error;
             if (why.rfind("error: ", 0) == 0) why.erase(0, 7);
-            step_note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why) : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
-            log_line("optional step failed: " + step_note);
+            const std::string note = lbl.find("Steam") != std::string::npos ? "Not added to Steam" + (why.empty() ? std::string(".") : ": " + why) : lbl + ": not done" + (why.empty() ? std::string(".") : ": " + why);
+            step_note = setup::add_note(step_note, note);
+            step_failed = true;
+            log_line("optional step failed: " + note);
             prog.error.clear();
-        } else if (opt_step && plan[(size_t)prog.step].label.find("Steam") != std::string::npos) step_note = "The game was added to your Steam library.";
+        } else if (opt_step && plan[(size_t)prog.step].label.find("Steam") != std::string::npos) step_note = setup::add_note(step_note, "The game was added to your Steam library");
         prog.fraction = std::max(prog.fraction, setup::step_done_fraction(plan, prog.step));
         step_ms.push_back(now_ms() - step_start);
         dirty = true;
@@ -733,10 +736,8 @@ struct App {
             if (setup::create_shortcut(workdir, layout.root, &where, &serr)) shortcut_note = "A menu entry was added";
             else shortcut_note = "No menu entry (" + serr + ")";
             setup::create_installer_shortcut(&serr);
-            if (!step_note.empty()) shortcut_note += ". " + step_note;
-            if (!auto_disc_note.empty()) shortcut_note += ". " + auto_disc_note;
-            while (!shortcut_note.empty() && shortcut_note.back() == '.') shortcut_note.pop_back();
-        }
+            shortcut_note = setup::add_note(setup::add_note(shortcut_note, step_note), auto_disc_note);
+        } else if (kind == "update") shortcut_note = step_note;
         if (kind == "update") {
             check_state = Newest;
             upd = setup::UpdateInfo();
@@ -750,7 +751,7 @@ struct App {
             message("Mod updated", (e ? e->title : std::string("The mod")) + " is up to date.", Screen::Welcome, [this] { if (launch_mode) play(); else back(Screen::Welcome); });
         } else if (extras_run) {
             extras_mode = false;
-            message("Done", step_note.empty() ? "The extras are in place." : step_note, Screen::Welcome, step_note.rfind("Not added", 0) == 0);
+            message("Done", step_note.empty() ? "The extras are in place." : step_note + ".", Screen::Welcome, step_failed);
         } else if (kind == "update" && !disc_keys.empty()) {   // the app is updated, an included mod could not be: ask for its disc now
             const setup::Extra* e = setup::find_extra(disc_keys.front());
             disc_note = "The app is updated, but " + (e ? e->title : std::string("an included mod")) + " could not be updated with it.";

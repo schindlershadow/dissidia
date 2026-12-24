@@ -303,6 +303,11 @@ int main() {
         }
         CHECK(extras_json(l, true).find("\"key\":\"jp_audio\"") != std::string::npos);
     }
+    {   // every optional step's note stays on the end page
+        CHECK(add_note("", "NT models: not done: x.") == "NT models: not done: x");
+        CHECK(add_note(add_note("", "NT models: not done: x."), "Added to Steam") == "NT models: not done: x. Added to Steam");
+        CHECK(add_note("a", "") == "a");
+    }
     {   // the Steam shortcut is one optional step (a failure does not fail the install)
         auto sp = plan_steam(l, "/w");
         CHECK(sp.size() == 1 && sp[0].optional && !sp[0].is_build);

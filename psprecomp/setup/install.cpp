@@ -667,6 +667,13 @@ std::vector<std::string> update_check_argv(const Layout& l) {
     return a;
 }
 
+std::string add_note(std::string notes, const std::string& more) {
+    if (!notes.empty() && !more.empty()) notes += ". ";
+    notes += more;
+    while (!notes.empty() && notes.back() == '.') notes.pop_back();
+    return notes;
+}
+
 std::vector<std::string> release_notes_argv(const Layout& l, const std::string& current, const std::string& version) {
     std::string script = l.update_script;
     script.replace(script.rfind("update.py"), 9, "release_notes.py");
