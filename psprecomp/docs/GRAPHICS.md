@@ -644,6 +644,12 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 - A helper thread makes the meshes from the draws seen so far; they come into use together, at the start of a picture. The game sends only what
   the camera sees, so the first pictures of a stage, and parts seen for the first time, have the model's own shape for a moment. The same
   vertices in more than 24 places are taken as a part that moves: it is worked out once, in the place it was first seen.
+- A few stage models that were plainly too coarse are made finer first (`games/dissidia/runtime/stage_models.cpp`: the statues of the Old
+  Chaos Shrine, the stairs' rails in Ultimecia's Castle, the middle of Order's Sanctuary and its poles with the moons). Each triangle becomes a
+  curved patch through the game's own points; picture coordinates and baked colours are interpolated. No point of the game's mesh moves, an
+  edge next to anything that is not part of the model stays its line, a new point leaves the flat triangle by at most the model's limit (6 cm;
+  16 cm sideways on the stairs, heights unchanged), and a model has at most 20,000 triangles. A model is named by its textures and a box in the
+  world, with a few numbers for how round it is: no vertex data is stored.
 - Corners are cut back into the building, never built up: nothing stands out of the model's own walls. Where a point goes depends only on
   where it is (`Field::move`), so draws that touch still touch, whatever their materials; a border gets every point its neighbours have on it.
   The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to
