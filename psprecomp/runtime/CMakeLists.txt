@@ -287,6 +287,7 @@ set(RUNTIME_SOURCES
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
     src/psp_texpacks.cpp
     src/psp_download.cpp
+    src/psp_fg_install.cpp
     src/psp_fg_pace.cpp
     src/psp_fx_manifest.cpp
     src/psp_fx_shader.cpp
@@ -677,6 +678,13 @@ add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
 target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME fg_pace COMMAND test_fg_pace)
+if(NOT WIN32)
+    add_executable(test_fg_install tests/test_fg_install.cpp src/psp_fg_install.cpp src/psp_download.cpp src/hle/psp_http.cpp ${PSP_CACERT_CPP}
+        src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
+    target_include_directories(test_fg_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+    target_link_libraries(test_fg_install PRIVATE pthread)
+    add_test(NAME fg_install COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fg_install.sh $<TARGET_FILE:test_fg_install>)
+endif()
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
