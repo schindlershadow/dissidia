@@ -494,7 +494,9 @@ def case_end(a, bad):
 
 
 def case_cut(a, bad):
-    r = Run(a, 'cut', 90)
+    # the fight's own camera does not cut: the two are moved across the stage and back, so that it has to jump
+    lines = ['14000 home 3 -8 8'] + ['%d home 3 %d %d' % (t, *((8, -8) if t // 3000 % 2 else (-8, 8))) for t in range(18000, 90000, 3000)]
+    r = Run(a, 'cut', 90, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
         at = r.wait(r'\[FG\] cut', after=first, timeout=90)
