@@ -419,6 +419,7 @@ def case_long(a, bad):
         first = generating(r)
         time.sleep(60)
         game, host = r.game_pid(), r.pids()[0]
+        print('long: game pid %d, host pid %d' % (game, host), flush=True)
         start = (rss(game), rss(host), vram(game), vram(host))
         samples = [start]
         for _ in range(10):
