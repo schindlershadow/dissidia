@@ -218,7 +218,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 /* ISO help popup */
 .modal-back { position: fixed; inset: 0; z-index: 100; display: grid; place-items: center; padding: 14px; background: rgba(4,6,24,.72); backdrop-filter: blur(3px); }
 .modal { width: min(440px, 100%); max-height: 100%; overflow: auto; }
-.modal h2 { margin: 0 0 8px; font-family: var(--display, 'Cinzel', serif); font-size: 1.1rem; color: var(--gold, #ffd66a); }
+.modal h2 { margin: 0 0 8px; font-family: var(--font-display); font-size: 1.1rem; color: var(--gold-1); }
 .modal p, .modal li { line-height: 1.45; font-size: .95rem; }
 .modal ul { padding-left: 1.1em; margin: 8px 0 14px; display: grid; gap: 4px; }
 .modal-btns { display: flex; gap: 10px; justify-content: flex-end; flex-wrap: wrap; }
@@ -280,7 +280,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 @media (max-width: 760px) {
   .iso-banner-in { padding: 6px 10px; gap: 8px; }
   .iso-banner p { font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-  .iso-banner .ib-long, .iso-banner p b { display: none; } .iso-banner .ib-short { display: inline; }
+  .iso-banner .ib-long, .iso-banner p b { display: none; } .iso-banner .ib-short { display: inline; } .iso-banner p { white-space: normal; line-height: 1.2; font-size: .85rem; }
 }
 
 .hrow.fresh { animation: fresh-in .6s ease-out; } @keyframes fresh-in { from { opacity: 0; transform: translateY(-8px); } to { opacity: 1; transform: none; } }
