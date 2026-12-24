@@ -97,7 +97,10 @@ CLOUD = {
     'name': 'Cloud',
     'package': 'character/p_sev100_1p1c/p_sev100_1p1c.gmpk',
     'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},           # G1M 2: pauldron, belt, straps (G1M 3 is a variant of it)
-    'grip': {'fingers': [30, 70, 50], 'thumb': [0, 40]},     # a tight two-handed grip, like retail's fist (user: 0/55/35 looked loose)
+    'grip': {'fingers': [30, 70, 50], 'thumb': [0, 40],      # a tight two-handed grip, like retail's fist (user: 0/55/35 looked loose)
+             # each fitted to the idle alone: with the guard and EX grips in it the right hand's fingers went through the hilt
+             'wrap': {h: {'axis': ((-0.5383, 1.0036, -0.0971), (0.0687, 0.0678, 0.9953)), 'radius': 0.019, 'firm': f, 'wep': 'r_wep', 'motions': {'_000A': 1}}
+                      for h, f in (('LeftHand', True), ('RightHand', False))}},
     'double_sided': [20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 39, 43, 45, 48, 49, 50, 51],
     'drop': [18, 38, 40, 41, 42, 44, 46, 47],   # inside of the mouth, an eye overlay shell, exact copies of hair cards
     'hair': {'texture': 27, 'tint': [0.74, 0.65, 0.40]},
@@ -1759,9 +1762,10 @@ def _curl_fingers(src, sk, ren, canon, T, spec, hands=('RightHand', 'LeftHand'),
 def _hold_poses(rig_bytes, hand, spec):
     """how the game holds a weapon in the grips of spec['motions'] {motion name: weight}: per motion, at its first frame,
     ({'fing3b' / 'fing1a': 4x4, the bone's turn from rest, the hand kept at rest}, a point on the shaft's axis, its
-    direction, weight), in the rest pose's GMO space. spec['axis']: the shaft at rest (point, direction)"""
+    direction, weight), in the rest pose's GMO space. spec['axis']: the shaft at rest (point, direction); spec['wep']: the
+    bone that carries it, when that is the other hand's (Cloud's left)"""
     import copy
-    from .body import Character
+    from .body import Character, bind_worlds, normalised
     ch = Character.load(rig_bytes)
     ix = {b.name: i for i, b in enumerate(ch.bones)}
     s_ = 'l_' if hand == 'LeftHand' else 'r_'
@@ -1776,14 +1780,15 @@ def _hold_poses(rig_bytes, hand, spec):
             b.translate, b.rotate, b.scale = k.get(0x48, b.translate), k.get(0x4B, b.rotate), k.get(0x4D, b.scale)
             out.append(out[b.parent] @ b.local_matrix() if b.parent >= 0 else b.local_matrix())
         return out
-    rest, poses = world(None), []
+    rest, poses = [normalised(m) for m in bind_worlds(ch)], []   # (the pose the mesh is in: Cloud's bones by themselves stand otherwise)
+    wep = spec.get('wep', s_ + 'wep')
     p0, d0 = (np.asarray(x, float) for x in spec['axis'])
     for m in ch.motions:
         if m.name not in spec['motions']:
             continue
         w = world(m)
         back = rest[ix[s_ + 'hand']] @ np.linalg.inv(w[ix[s_ + 'hand']])   # the posed hand laid on the rest one
-        X = {b: back @ w[ix[s_ + b]] @ np.linalg.inv(rest[ix[s_ + b]]) for b in ('fing3b', 'fing1a', 'wep')}
+        X = {k: back @ w[ix[b]] @ np.linalg.inv(rest[ix[b]]) for k, b in (('fing3b', s_ + 'fing3b'), ('fing1a', s_ + 'fing1a'), ('wep', wep))}
         poses.append((X, (X['wep'] @ np.append(p0, 1))[:3], X['wep'][:3, :3] @ d0, spec['motions'][m.name]))
     return poses
 
@@ -2133,6 +2138,8 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
         os.makedirs(hd, exist_ok=True)
         Image.fromarray(material).save(os.path.join(hd, '1_mat.png'))
     sheet = face.make_sheet(lid_pics, strip)
+    if lid_pics and os.path.isdir(hd):
+        face.save_cells(os.path.join(hd, 'lids.npz'), lid_pics, strip)
     done, rigs = [], {}
     for gp, rel in character_models(mod_dir):
         stem = os.path.splitext(os.path.basename(gp))[0]
@@ -2468,6 +2475,8 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
             Image.fromarray(mk.extra_atlas).save(os.path.join(hdk, '1_mat.png'))
             if over.get('glow'):
                 json.dump(over['glow'], open(os.path.join(hdk, 'light.json'), 'w'))
+        if lpk and os.path.isdir(hdk):
+            face.save_cells(os.path.join(hdk, 'lids.npz'), lpk, stk)
         log('%s EX %d: %s body written (%.1f s)' % (hd_name, k, over.get('package', '?').split('/')[-1], time.time() - t0))
     return dict(body_gmo=gmo, atlas_hd=mesh.images[1], lid_pics=lid_pics, strip=strip, grip_rig=rep.get('grip'),
                 lidless=lambda: write_body(rig, flat), material=getattr(mesh, 'extra_atlas', None),

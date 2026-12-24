@@ -325,6 +325,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   - The eyelid texture's contents change with every blink, and shaders match a texture by its contents' id:
     `face.lid_ids` works out the id of every picture the animation can make, and the lids get one `lit/<mod>/lid<k>` draw
     with all of them. The shader leaves clear pixels alone.
+  - The lids are drawn from texture-pack pictures of their own (`face.lid_pictures`, one per id, `install/textures/`): the
+    game's size gives a half shut eye's lashes 14 rows, grey blocks close up. They are 2 times as wide and 8 times as high
+    (`face.HD_LID`): at 4 x 4 the mip their width asks for blurred the lashes to bars. A band's picture lies one texel in from
+    its edges, where the mesh samples it; drawn over the whole band, the lower lashes ended mid-strand. The lowered copies
+    are 40 % shorter: NT's lashes point at the viewer, and full length on a lowered lid they were a black brush.
   - EX forms blink and move their mouths: their face sheets are named `_11a` / `_21a`, and only `_01a` was looked for.
   - The survey takes parts with equal vertex counts for copies and drops them, which also threw out things that are not:
     the red Ninja's face and mask, the Emperor's hair beads, a green lock of Cloud of Darkness' EX form, one of Kefka's
@@ -341,6 +346,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
     motions {name: weight}, firm}} closes each finger round the shaft in the game's own grip poses, none of it inside, then
     the thumb (`build._wrap_hand`). `firm` False is a looser curl for his clawed glove. His cuff still gapes at the bent
     wrist; `hard_wrist` tore it wider.
+  - Cloud's hands are closed round his hilt the same way, for the idle alone (with the guard and EX grips in the fit the
+    fingers went through it in the idle); `wep` names the bone that carries the weapon when that is the
+    other hand's. The rest pose there is the mesh's bind pose (`bind_worlds`): his bones by themselves stand otherwise.
+    Squall's 2P hand stays open: his finger bone turns 10 degrees with the gunblade on his shoulder and 67 in a fight, so
+    a hand closed for one goes through the grip in the other.
   - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
     A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
 

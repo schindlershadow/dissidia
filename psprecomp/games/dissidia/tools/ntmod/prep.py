@@ -200,12 +200,13 @@ def lids(meshes, caps, face_part, log=print):
     return out
 
 
-def close_lashes(meshes, patches, radius=1.25, droop=20.0, most=65.0, log=print):
+def close_lashes(meshes, patches, radius=1.25, droop=20.0, most=65.0, short=0.4, log=print):
     """copies of the lash cards for a half shut and a shut lid, attrs lash +2 and +4 (3 = left eye half shut ... 6 = right
     eye shut): the face animation swaps pictures and moves nothing, so each picture shows its own copy (face.lid_cells).
     The upper lashes sit on the lid's edge (lids.edge), turned down as a lid turns about the eyeball (`radius`, cm) and up to
     `droop` degrees more, `most` in all (a tall eye's went on into the cheek: Zidane); at the corners, where the lid does not
-    travel, they stay. The shut eye has no lower lashes: they lay behind the upper ones as a second row. NT world: cm, front = -Y, up = +Z"""
+    travel, they stay. They are `short`er by that share: they
+    point at the viewer while the eye is open, and full length on a lowered lid they were a black brush (Tidus). The shut eye has no lower lashes: they lay behind the upper ones as a second row. NT world: cm, front = -Y, up = +Z"""
     from . import lids as L
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -237,7 +238,8 @@ def close_lashes(meshes, patches, radius=1.25, droop=20.0, most=65.0, log=print)
                 u = high[piece[sel]] > 0
                 drop = np.maximum(top - to, 0)
                 ang = np.minimum(drop / radius + np.radians(droop) * drop / max(float((top - low).max()), 1e-6), np.radians(most))
-                dy, dz = v[:, 1] - p['surf'](v[:, 0], top), v[:, 2] - top
+                size = 1 - short * np.minimum(2 * drop / max(float((top - low).max()), 1e-6), 1)
+                dy, dz = size * (v[:, 1] - p['surf'](v[:, 0], top)), size * (v[:, 2] - top)
                 new = np.c_[v[:, 0], p['surf'](v[:, 0], to) + dy * np.cos(ang) - dz * np.sin(ang), to + dz * np.cos(ang) + dy * np.sin(ang)]
                 new[:, 1] = np.minimum(new[:, 1], p['surf'](new[:, 0], new[:, 2]) - 0.03)      # (never in the lid or cheek)
                 co[sel[u]] = new[u]; upper[sel[u]] = True

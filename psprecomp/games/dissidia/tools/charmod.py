@@ -471,9 +471,11 @@ def skin_hd(root, skin, model, gp=None):
         if p:
             tid = TP.gim_id(mm.texture_image(t)[4:])[0]
             out['textures/%016x.png' % tid] = read(p)
+    out.update(_lid_hd(d, model))
     for k in range(1, G.mesh_sections(model)):          # an EX Mode / second form section with a body of its own: hd_ex<k>/
         dk = '%s_ex%d' % (d, k)
         if not os.path.isdir(dk):
+            out.update(_lid_hd(d, G.swap_section(model, k)))
             continue
         mk = G.Model(G.own_body_slots(G.swap_section(model, k))[0])
         for n, t in enumerate(mk.slots()['body']['textures']):
@@ -481,7 +483,28 @@ def skin_hd(root, skin, model, gp=None):
             if p:
                 tid = TP.gim_id(mk.texture_image(t)[4:])[0]
                 out['textures/%016x.png' % tid] = read(p)
+        out.update(_lid_hd(dk, G.swap_section(model, k)))
     return out
+
+
+_LIDS = {}                                              # (hd folder, id) -> png: a character's models share their eyelid pictures
+
+
+def _lid_hd(d, model):
+    """the pictures the face animation makes of the eyelids, from hd/lids.npz (ntmod.face.save_cells) -> {game path: png bytes}"""
+    p = os.path.join(d, 'lids.npz')
+    if not os.path.exists(p):
+        return {}
+    import io
+    import numpy as np
+    from PIL import Image
+    from ntmod import face
+    ids = face.lid_ids(model)
+    new = face.lid_pictures(model, dict(np.load(p)), {i for i in ids if (d, i) in _LIDS}) if any((d, i) not in _LIDS for i in ids) else {}
+    for i, a in new.items():
+        b = io.BytesIO(); Image.fromarray(a).save(b, 'PNG')
+        _LIDS[d, i] = b.getvalue()
+    return {'textures/%016x.png' % i: _LIDS[d, i] for i in ids}
 
 
 def apply_body(m, root, gp, rig, skin, disc, cache):

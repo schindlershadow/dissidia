@@ -91,6 +91,12 @@ if importlib.util.find_spec('scipy'):                                           
     cells = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8))
     shown = lambda e, st: [bool(cells[(e, st)][y:y + h, :, 3].any()) for y, h in FA.LASHES]
     assert shown(0, 'open') == [True, False, False] and shown(0, 'half') == [False, True, False] and shown(0, 'closed') == [False, False, True]
+    y, h = FA.LASHES[1]                                                         # a band's picture lies where the mesh samples it: one texel in
+    a = cells[(0, 'half')][y:y + h, :, 3]; assert not a[0].any() and not a[-1].any() and a[1:-1, 1:-1].all() and not a[:, 0].any()
+    big = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8), FA.HD_LID); U, V = FA.HD_LID     # the texture-pack size: the same picture, larger
+    for k, c in cells.items():
+        small = big[k][V // 2::V, U // 2::U]
+        assert big[k].shape == (FA.CH * V, FA.CW * U, 4) and np.abs(small.astype(int) - c).mean() < 6, k
     for k, r in B.LASH.items():
         assert r[1] + r[3] <= FA.CH and r[1] >= FA.LID
 
