@@ -4747,7 +4747,7 @@ def check_mp_teams_lockcycle(a, out):
 def check_mp_teams_rstick_hit(a, out):
     """19 Dec (#232, user's Teams match: the desktop's fighter hit the RP6's idle human-driven extra with the mouse camera captured; the hit landed on the two peers
     but not on the attacker's own machine, the match split). Teams as in mp_teams_lockcycle (3 copies + a CPU, teams 0,1,0,1, retried until that model): copy A
-    (a slot fighter) attacks from 12 to 50 s (forward + Square, every 4th a Triangle) and turns its view with the right stick (debug socket A2, the input the
+    (a slot fighter) attacks from 12 to 92 s (forward + Square, every 2nd a Triangle) and turns its view with the right stick (debug socket A2, the input the
     mouse camera gives) for 0.7 s every 3 s; the other copies do nothing. Asserts: A's fighter deals HP damage ([HPDMG] slotH > extra on copy A), NETSYNC 0
     mismatched on every copy, no resync patch that did not hold. Found by it (19 Dec): the split at frame 164 (the extras' start) of the user's matches; the host's
     CPU line-up differed (the members' battle snapshot had no picks: the roster sent them only with a limit above 2). PSPRECOMP_TAGTEAM_ROSTERPICKS_OLD=1 fails it (--env)."""
@@ -4755,8 +4755,8 @@ def check_mp_teams_rstick_hit(a, out):
     # the user's case: the victim is C's NEXT member, tagged in after C's first extra was KO'd (KOLIST extra1 on the lock-step frame: the same KO on every copy)
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_NETSYNC_RING=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:16', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1',
                     'PSPRECOMP_TAGTEAM_KOLIST_NAT=1', 'PSPRECOMP_TAGTEAM_CALLIN_DELAY=4'] + list(a.env_extra))
-    presses = ';'.join('A:%.1f:%s:400' % (12 + 0.8 * k, '1010' if k % 4 == 3 else '8010') for k in range(60))
-    rsticks = ';'.join('A:%d:255:128:700' % t for t in range(12, 60, 3))
+    presses = ';'.join('A:%.1f:%s:400' % (12 + 0.8 * k, '1010' if k % 2 else '8010') for k in range(100))   # (blind presses: every 4th an HP attack in 40 s left the hit to luck, 24 Dec)
+    rsticks = ';'.join('A:%d:255:128:700' % t for t in range(12, 92, 3))
     logs = {}
     for attempt in range(3):
         lock = mp_slot()
@@ -4765,7 +4765,7 @@ def check_mp_teams_rstick_hit(a, out):
             return v.ok, v.lines
         o = os.path.join(out, 'run%d' % attempt)
         cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '1',
-               '--my-team', 'A:0,B:0,C:1', '--cpu-teams', '1', '--tag', '--secs', '70', '--press', presses, '--rstick', rsticks, '--slot', str(lock[0]), '--out', o, '--env', env]
+               '--my-team', 'A:0,B:0,C:1', '--cpu-teams', '1', '--tag', '--secs', '105', '--press', presses, '--rstick', rsticks, '--slot', str(lock[0]), '--out', o, '--env', env]
         try:
             r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
             rc = r.returncode
