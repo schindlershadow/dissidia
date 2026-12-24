@@ -114,7 +114,7 @@ static uint32_t vblank_count_now() {
     return static_cast<uint32_t>(g_vb_base + (game_now - g_vb_anchor) / g_vb_period);
 }
 
-void psp_display_grid(double* next_ms, double* period_ms) {
+static void display_grid(double* next_ms, double* period_ms) {
     const auto skew = std::chrono::microseconds(g_clock_skew_us.load());
     const auto game_now = std::chrono::steady_clock::now() + skew;
     std::lock_guard<std::mutex> lk(g_vb_mutex);
@@ -122,6 +122,7 @@ void psp_display_grid(double* next_ms, double* period_ms) {
     *next_ms = std::chrono::duration<double, std::milli>(next.time_since_epoch()).count();
     *period_ms = std::chrono::duration<double, std::milli>(g_vb_period).count();
 }
+static const bool g_grid_set = (psp_display_set_grid(display_grid), true);
 
 static std::atomic<bool> g_unlocked{false};
 void psp_display_set_unlocked(bool on) {
