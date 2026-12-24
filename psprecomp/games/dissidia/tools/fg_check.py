@@ -315,17 +315,25 @@ def check_dumps(d):
 
 
 def case_2x(a, bad):
-    r = Run(a, '2x', 60, window=a.window, fps=120)
+    # the player circles the dummy and attacks without a rest, so that the dumped frames are of a moving scene whenever they are taken
+    lines = ['14000 home 3 -8 8']
+    for t in range(15000, 105000, 4000):
+        lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)] + ['%d tap CIRCLE' % (t + d) for d in range(300, 4000, 700)]
+    r = Run(a, '2x', 90, window=a.window, fps=120, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
-        r.wait(r'\[FG\] real ', count=2, after=first)
-        open(os.path.join(r.out, 'dump', 'go'), 'w').close()
         r.wait(r'\[FG\] real ', count=6, after=first)
         lines = r.lines(first)
         print('2x: real / shown (on screen) / generated', lines)
         print('2x: presenter', r.presenter(first))
         if not all(near(l) for l in lines):
             bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
+        # dump after the rate lines: writing the pictures costs frames
+        open(os.path.join(r.out, 'dump', 'go'), 'w').close()
+        end = time.time() + 60
+        while not os.path.exists(os.path.join(r.out, 'dump', 'g23_next.tga')) and time.time() < end:
+            time.sleep(0.5)
+        time.sleep(1)
     finally:
         r.close()
     bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump')))
