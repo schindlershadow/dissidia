@@ -3621,7 +3621,7 @@ def check_sp_shared(a, out, case):
     pick: the game's Player Select fills the field it was opened for. circle: back to the Mode Select, no leave dialog. PSPRECOMP_TAGTEAM_SPSHARED_OLD=1 (--env) fails all."""
     v = Verdict()
     args, mine, foes = SPS_CASES[case]
-    ev = 'tt.char main 15' + (';tt.char tag 3' if case != 'pick' else '') + (';tt.cpu set 0 0 20 -1' if case == 'ffa' else '')
+    ev = 'tt.char main 15' + (';tt.char tag 3' if case != 'pick' else '') + (''.join(';tt.cpu set 0 0 %d -1' % c for c in (20, 21, 22, 23)) if case == 'ffa' else '')   # (one the random draw shows already is refused: the last accepted one counts)
     args = list(args); env = args[args.index('--env') + 1:] if '--env' in args else []; args = args[:args.index('--env')] if '--env' in args else args
     o = os.path.join(out, 'run')
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sps_menus.py'), o, '--work', os.path.abspath(a.work), '--ev', ev] + args + ['--env'] + env + list(a.env_extra),
@@ -3639,7 +3639,8 @@ def check_sp_shared(a, out, case):
         v.check(any('[FIGHTER] gt=' in l for l in L), 'the fight runs')
     if case == 'ffa':
         cf = [tuple(int(x) for x in m) for m in (re.findall(r'P[234][^\n]*?main (\d+), tag-in (\d+)', '\n'.join(l for l in L if '[FFA]' in l)))][-3:]
-        v.check(len(cf) == 3 and cf[0][0] == 20 and all(m and 0 < t < 64 for m, t in cf), 'the CPU you picked fights and every CPU has a fighter and a tag-in (%s)' % cf)
+        got = [int(m) for l in L for m in re.findall(r'tt\.cpu set 0 0 (\d+) -1 -> OK', l)]
+        v.check(len(cf) == 3 and bool(got) and cf[0][0] == got[-1] and all(m and 0 < t < 64 for m, t in cf), 'the CPU you picked fights and every CPU has a fighter and a tag-in (picked %s: %s)' % (got[-1:], cf))
     if case == '1v1':
         v.check(any('slot call-in:' in l for l in L), 'the KO brings the tag-in into the slot')
     if '--forfeit' in args:
