@@ -411,9 +411,9 @@ void import_status(unsigned* revision, bool* busy, std::string* text) {
 void dissidia_modzip_register_installers() {
     static const PspModInstaller zip = {
         "Install Mod (.zip)",
-        "Install a mod from a .zip\nChoose a .zip of a Dissidia mod: a mod folder (mod.json and install/), loose game files (obj/, by_crc/, menu/ ...) "
-        "or PACKAGE.BIN entries named by CRC (files like 9a5fad56.edat). It is installed as a mod below, where it can be turned off and on; "
-        "an update of an installed mod replaces it. Anything with a program or script in it is refused. Takes effect the next time the game starts.",
+        "Install a mod from a .zip\nChoose a .zip of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
+        "(like 9a5fad56.edat). It is listed below as a mod. An update replaces the installed one. Mods that contain a program or script "
+        "are refused. Takes effect the next time the game starts.",
         "Choose a mod (.zip)",
         ".zip",
         start_import,
@@ -423,9 +423,9 @@ void dissidia_modzip_register_installers() {
     };
     static const PspModInstaller folder = {
         "Install Mod (folder)",
-        "Install a mod from a folder\nChoose the folder of a Dissidia mod: a mod folder (mod.json and install/), loose game files (obj/, by_crc/, menu/ ...) "
-        "or PACKAGE.BIN entries named by CRC (files like 9a5fad56.edat). It is installed as a mod below, where it can be turned off and on; "
-        "an update of an installed mod replaces it. Anything with a program or script in it is refused. Takes effect the next time the game starts.",
+        "Install a mod from a folder\nChoose the folder of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
+        "(like 9a5fad56.edat). It is listed below as a mod. An update replaces the installed one. Mods that contain a program or script "
+        "are refused. Takes effect the next time the game starts.",
         "Choose the mod folder",
         "",
         start_import,

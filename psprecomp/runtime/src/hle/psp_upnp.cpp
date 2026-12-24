@@ -187,7 +187,7 @@ bool map_port(const std::vector<PspUpnpPort>& ports) {
     const std::string location = ssdp_discover(3000);
     if (location.empty()) {
         set_status("No UPnP router found");
-        psp_net_notice("upnp", 60, "UPnP: no router answered (UPnP is off on the router, or not supported). Forward UDP port %u by hand.", port);
+        psp_net_notice("upnp", 60, "UPnP: no router answered. Turn UPnP on in the router, or forward UDP port %u by hand.", port);
         return false;
     }
     std::string host, path;

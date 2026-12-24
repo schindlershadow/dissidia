@@ -354,6 +354,11 @@ def host_pick_mode(A, S, out, mode, wait=15):
     """The host's Mode Select (new flow): wait for it, then Down until the logged row is the wanted mode, Cross. RuntimeError when it never opens."""
     S.wait(lambda: f.has(A, r'\[ONLINEMS\] mode select open'), wait, 'the host Mode Select')
     m.shot(A, out, '2_A_modesel')
+    if os.environ.get('MP_MODESEL_CIRCLE'):   # check: Circle on the host's Game Type screen closes the room (back to the Group Battle screen)
+        S.press(A, 'circle')
+        S.wait(lambda: f.has(A, r'matching \d+ stopped'), 10, 'the room to close after Circle on the Game Type screen')
+        time.sleep(2.0); m.shot(A, out, '2b_A_room_closed')
+        raise SystemExit(0 if not f.has(A, r'\[ONLINEMS\] chosen') else 1)
     # Down until the logged row is the wanted one (the start row is the saved lobby's). Matched by the row's name in the
     # log line (`[ONLINEMS] sel <row> (<name>)`), not MODES' kLobbyModes index, since the row number is the menu's own.
     # Each press waits for its own `sel` line.

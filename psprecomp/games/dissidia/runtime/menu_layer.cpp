@@ -415,6 +415,7 @@ float MenuLayer::text(const std::string& str, bool bold, float em, float x, floa
     Faces& f = faces();
     FT_Face face = bold ? f.bold : f.reg;
     if (!face) return 0.f;
+    em = std::max(em, min_em);
     static std::mutex mu;
     std::lock_guard<std::mutex> lk(mu);
     const unsigned px = unsigned(std::lround(em * S()));

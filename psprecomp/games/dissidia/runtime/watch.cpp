@@ -50,7 +50,7 @@ extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 std::string dissidia_roster_name(int char_id);          // a character the player's mods add ("" = none)
 std::string dissidia_tagteam_char_name(int id);
 uint32_t dissidia_tagteam_raw_pad();
-void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer);   // tagteam_menu.cpp
+void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer, int more = 0);   // tagteam_menu.cpp
 void dissidia_menu_style_clear();
 void dissidia_menu_play_se(uint8_t* rdram, recomp_context* ctx, int id);
 void dissidia_camera_set_view_slot(int slot);
@@ -632,7 +632,7 @@ int dissidia_watch_screen_frame(uint8_t* rdram, recomp_context* ctx) {
     std::vector<std::pair<std::string, std::string>> rows; const int top = std::clamp(s.sel - kRows / 2, 0, std::max(0, n - kRows));
     for (int i = top; i < std::min(n, top + kRows); i++) rows.push_back({s.items[size_t(i)].left, s.items[size_t(i)].right});
     const std::string help = !s.note.empty() ? s.note : s.step == 3 ? "Loading the match ..." : s.step < 2 ? "Asking the spectator server ..." : n ? s.items[size_t(s.sel)].why : "No matches yet.";
-    dissidia_menu_style_list("WATCH", n ? "Matches  (" + std::to_string(s.sel + 1) + " / " + std::to_string(n) + ")" : "Matches", rows, s.sel - top, help, "Up/Down: match   L/R: page   Cross: watch   Circle: back");
+    dissidia_menu_style_list("WATCH", n ? "Matches  (" + std::to_string(s.sel + 1) + " / " + std::to_string(n) + ")" : "Matches", rows, s.sel - top, help, "Up/Down: match   L/R: page   Cross: watch   Circle: back", (top > 0 ? 1 : 0) | (top + int(rows.size()) < n ? 2 : 0));
     return 0;
 }
 

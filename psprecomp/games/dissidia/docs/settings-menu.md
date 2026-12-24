@@ -9,15 +9,24 @@ Controls
 |-------|--------------|
 | Pad: d-pad / left stick | Up / down choose a row, left / right change its value |
 | Pad: Cross / Circle | Select / Back (up one level, then close) |
+| Pad: Triangle | Open / close the whole description when it is longer than four lines |
 | Pad: L / R | Previous / next category |
-| Keyboard | Arrows, Enter (select), Esc or Backspace (back), Q / E or Tab (category) |
+| Keyboard | Arrows, Enter (select), Esc or Backspace (back), Q / E or Tab (category), I (whole description) |
 | Mouse | Hover highlights, click selects, the arrows and slider bars are clickable and draggable, wheel scrolls, right click = Back |
-| Touch | Tap a row, drag the list to scroll (it coasts), slide on a bar to adjust, tap a category on the left; the on-screen game controls are hidden |
+| Touch | Tap a row, drag the list to scroll (it coasts), slide on a bar to adjust, tap a category on the left, tap the description to open all of it; the on-screen game controls are hidden |
 
 Layout: a category sidebar (Display, Graphics, Image, Effects, Controls (touch screens only), Network, Saves (the save manager:
 [savedata.md](savedata.md)), Cloud, Mods, System, Drivers (Android), Debug), the rows of the category (some open a sub-menu: Image > HDR, Effects > Ray Tracing), and a description of the selected row below.
-A long description scrolls by itself. The chip next to a description's title says how the choice is kept: **Saved**, **Next start**
-(restart the game to apply) or **This session**.
+The description shows four whole lines and never scrolls by itself (about 7 of 8 descriptions fit); when there is more, a mark shows and Triangle / I / a tap opens the panel upward over the list
+(the same again closes it, so does moving to another row). Settings are saved by default, so only the exceptions get a chip next to the
+title: **Next start** (restart the game to apply) or **This session**.
+
+The footer names the pad button or key for the selected row and what it does there (Open, Edit, Switch, Select; Change only on rows
+with a value), with the pad's own glyphs: shapes on a PSP / PlayStation pad, letters on Xbox / Nintendo (Controls > Button Prompts).
+Every plain On / Off row is drawn as a switch (`MenuRow::toggle`; Confirm or left / right flips it); rows with more values keep the arrows. Descriptions never name a button. Writing one: what the option does and when to change it, in plain words, four lines (about 350 characters) at most; no file names, setting keys, log tags or "Saved" (saving is the rule), and a credit is one short line. Rows are 15.5 units high on pad / keyboard / mouse and 18.5 on touch.
+
+Questions that cannot be undone use one dialog with the action on the button and the safe choice last and pre-selected:
+Reset / Keep (both resets), Delete / Keep (Delete My Shared Matches), Apply / Cancel (a cheat), Quit / Stay (Quit Game).
 
 **Controls > Button Prompts** (Automatic, PSP, Xbox, PlayStation, Nintendo, Keyboard; saved as `button_prompts`,
 `PSPRECOMP_BUTTON_PROMPTS`): the game's button symbols drawn as the buttons you press. Automatic follows the device player 1 used
@@ -74,7 +83,7 @@ Text fields (server, room, sync folder, WebDAV) open an on-screen keyboard: pad,
 
 Rarely used options sit in an **Advanced** row at the bottom of their category (every setting keeps its saved key and its behaviour; only the page it is on changed):
 - **Network > Advanced**: Send Sync Problem Logs, the PPSSPP compatible options (Port Offset, Minimum Timeout, Forced First Connect, UPnP, UPnP Use Original Port, Nickname, MAC Address, WLAN Channel, Extras, Packet Relay; PRO Adhoc Server mode only) and the spectator site's Spectator Server, Show Recovery Code, Reconnect With Recovery Code and Delete My Shared Matches. The category keeps the connection (mode, server, room, delay, rollback, status, UPnP in direct mode, ping), the PPSSPP compatible server rows, Share My Online Matches / Name / Rank / background notifications, Manage My Matches On The Web, Link My Discord and Discord status.
-- **Controls > Advanced**: Player 1 Controller, L / R Buttons, Button Chord Window, Test Controls.
+- **Controls > Advanced**: Player 1 Controller, L / R Buttons, Two-Button Timing (the chord window), Test Controls.
 - **Graphics > Advanced**: Graphics API (Android / Vulkan builds that offer it) and Install / Delete a Texture Pack.
 
 ## Categories, restart and mods
@@ -171,7 +180,7 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
 - Controls > Keyboard Controls opens the Keyboard Controls sub-page (read-only lines: key, move, PSP buttons).
 - Debug > **Button Chord Window (ms)** (Off, 10 to 200 ms in steps of 10): the fine version of Controls > Button Chord Window, the same saved `chord_ms` (default 70), applied at once. The Controls row shows "Custom (N ms)" when the value is none of its presets (Off / Short 70 / Medium 110).
 - `PspDebugToggle` has `def` (the value Reset All sets) and `group`: rows with the same group name are listed on a submenu row of the Debug page (Cross opens, Back returns; the row shows "N of M on"). The Dissidia tag team rows use group "Tag Team". Generic code only: `g_dbg_groups`, `PAGE_DBGGRP`, `ROW_GRP0..`.
-- Debug > **Reset All** (last row, asks Yes / No, No pre-selected): Performance Overlay off, FX Shaders on, GPU Sync off, Vertex Upload Sub, Glow Softening / Passes on, Effect Light sliders 2.5 / 1.5, chord window 70 ms, every game toggle to its `def`, and every developer option back to its default (those apply at the next start). Saved.
+- Debug > **Reset All** (last row, asks Reset / Keep, Keep pre-selected): Performance Overlay off, FX Shaders on, GPU Sync off, Vertex Upload Sub, Glow Softening / Passes on, Effect Light sliders 2.5 / 1.5, chord window 70 ms, every game toggle to its `def`, and every developer option back to its default (those apply at the next start). Saved.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses
@@ -179,4 +188,4 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
 - Debug > Tag Team: the mode rows (Tag Team (2v2), 3v3, 2v1, 1v2, Free-for-all) are test overrides now: the Battle Lobby (Select on a row of the Tag Team Battle setup screens, Battle Mode and Communications) decides the mode;
   a Debug row / env variable that is on wins over the lobby, and "Tag Team (2v2)" on makes every battle a tag battle (default off: plain Quick Battle / Group Battle are retail). See tag-team.md "Battle lobby in single player".
 
-- System > **Reset to Default Settings** (asks Yes / No, No pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame rate Unlocked and VSync on at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: frame rate Unlocked, VSync on.
+- System > **Reset to Default Settings** (asks Reset / Keep, Keep pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame rate Unlocked and VSync on at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: frame rate Unlocked, VSync on.

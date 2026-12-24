@@ -423,7 +423,7 @@ constexpr uint32_t SUB_TICK = 0x089E4A60u;      // ovl_menu: start menu sub-list
 constexpr uint32_t SUB_CONFIRM_ARGS = 0x089E72A0u;   // the words FUN_089E4A60 passes to the pad test for confirm
 FuncPtr g_orig_sub_tick = nullptr;
 const char* const kTagLabel = "Tag Team Battle";
-const char* const kTagHelp = "Two on two with your party: your team mates join the fight, the fallen are replaced.";
+const char* const kTagHelp = "Team battles from 1 vs 1 to 3 vs 3 and Free-for-all, with team mates who tag in.";
 std::chrono::steady_clock::time_point g_sub_last_draw{};
 float g_sub_sel = 0.f;
 float g_last_row_ox = 0.f, g_last_row_oy = 0.f; int g_last_row_sel = -1; bool g_last_row_two = false; bool g_row_watch = false;   // the second added row is Watch (Communications), not Training
@@ -442,7 +442,7 @@ void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Te
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     g_layer.opacity = g_rows_opacity;
     for (int rr = 0; rr < (two ? 2 : 1); rr++) {
-        const float oy = oy0 + 16.f * static_cast<float>(rr); const char* label = rr == 0 ? kTagLabel : g_row_watch ? "Watch" : "Training"; const char* help = rr == 0 ? kTagHelp : g_row_watch ? "See live and past matches from the spectator site, with the game's own fighters." : "Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, Select).";
+        const float oy = oy0 + (oy0 + 27.1f > 224.f ? 13.f : 16.f) * static_cast<float>(rr); /* a second row that would reach the help band at y 224 sits closer */ const char* label = rr == 0 ? kTagLabel : g_row_watch ? "Watch" : "Training"; const char* help = rr == 0 ? kTagHelp : g_row_watch ? "See live and past matches from the spectator site, with the game's own fighters." : "Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, Select).";
     const float sa = rr == sel ? g_sub_sel * appear : 0.f, ia = rr == sel ? (1.f - g_sub_sel) * appear : appear;
     if (ia > 0.f) {   // idle: the thin line under the row, like the retail sub-rows
         g_layer.band(ox + 12.f, oy + 10.4f, 470.f, oy + 11.1f, [&](float x, float) {
@@ -460,7 +460,10 @@ void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Te
         });
     }
     const float tx = ox + 26.f, base = oy + 8.6f, em = 7.6f;
-    if (ia > 0.f) g_layer.text(label, true, em, tx, base, LayerColor{40, 42, 65, ia});
+    if (ia > 0.f) {   // idle: the retail rows' soft grey-violet on a white edge
+        for (const auto& o : {std::pair<float, float>{0.5f, 0.f}, {-0.5f, 0.f}, {0.f, 0.5f}, {0.f, -0.5f}}) g_layer.text(label, true, em, tx + o.first, base + o.second, LayerColor{255, 255, 255, 0.7f * ia});
+        g_layer.text(label, true, em, tx, base, LayerColor{98, 94, 128, ia});
+    }
     if (sa > 0.f) {
         for (const auto& o : {std::pair<float, float>{0.6f, 0.6f}, {0.6f, 0.f}, {0.f, 0.6f}, {-0.4f, 0.f}, {0.f, -0.4f}})
             g_layer.text(label, true, em, tx + o.first, base + o.second, LayerColor{30, 24, 80, 0.75f * sa});

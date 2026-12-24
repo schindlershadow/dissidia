@@ -19,6 +19,8 @@ Related: [battle-replay.md](battle-replay.md) (the replay battle it runs on), [s
 A live match starts about a second behind the newest tick, follows the stream, and can be rewound; it stays on its last picture when the match is over. A match that
 ends in a KO shows the game's VICTORY, then returns to the menu by itself. With more than two fighters the last picture stays for 6 s with the winner's name instead, for a live match too. The list needs a spectator server (Settings > Network); it uses the same address as sharing.
 
+The match list follows the menu conventions in [tag-team.md](tag-team.md) (button glyphs in the footer, an arrow at the end of the list that has more matches).
+
 **Limits.** Party matches and matches with more than 12 fighters are listed but refused with a note that points to the website. So is a match with a fighter from a character mod the
 viewer does not have. A 1 vs 1 match with characters waiting on the bench shows only the last character of each side. The stream names one assist per fighter: a character that comes in by a tag-in brings the assist of the one
 it replaces. EX Cores, magic and other objects are the viewer's own game's: they appear where the moves make them, not where the stream says, so

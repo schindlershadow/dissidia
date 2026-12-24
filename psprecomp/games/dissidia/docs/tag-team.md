@@ -1570,6 +1570,34 @@ player lobby); all these modes are tag-team modes, so they exist only under Batt
   fighter keeps his own use / stone only while he is in the slot (a swapped-out slot fighter's used flag is lost with his object; the rebuilt one starts with a fresh use). The per-fighter version would need the manager's entry rewritten from
   the panel fighter on each swap / call-in and the use counter (`+0x10CE`) kept per member. CPU AI summons of slot fighters go through the same step (the CPU's cut-ins appear in the runs); extras' AI does not.
 
+## Menu conventions of the game-layer screens
+
+The room list's Game Type column uses the Game Type menu's words ("2 vs 2", "Free-for-all"); the log keeps the short form ("2 v 2", "FFA") that the tests read.
+
+These hold for every screen drawn on the game layer (Mode Select, Battle Lobby, the players screens, Training's options, Watch, the
+results), so they read as one set with Settings.
+
+- **Button hints** are written in code as `"Key: action   Key: action"` (three spaces between hints) and drawn by `dissidia::hints()`
+  (`menu_hints.h`; `gs_hints` / `gs_footer` in `tagteam_menu.cpp` for the menu layer). A face button is a ring with its shape, or the
+  letter of the pad in use (Controls > Button Prompts, `psp_input_prompts()`), or the key on a keyboard; directions are arrows; L / R
+  are caps. No screen may spell a button name in a label, a row or a dialog button.
+- **A footer has four hints at most, one meaning each** ("Cross: select", never "Cross: pick / add / job / team"): what Cross does on
+  the field under the cursor is shown on the row. `lobby_footer()`, `pp_footer()`, `modal_footer()`.
+- **Questions** (Leave the room?, Remove this CPU?) are one dialog: two buttons with the action as the label, the safe one first and
+  pre-selected, Left / Right chooses, Cross confirms, Circle cancels.
+- **Circle always goes back.** On the room host's Game Type screen it hands the press to the retail room screen below, whose own Circle closes the room
+  (`g_inject_circle`; the Game Type screen comes back if the room is still open 4 s later). Check: `MP_MODESEL_CIRCLE=1 tools/mp_menus.py`.
+- **Row values are right-aligned** with the right arrow fixed (`la_row`), so values line up down a list. A list that scrolls shows an
+  arrow at the end that has more rows (`dissidia_menu_style_list(..., more)`).
+- **No text under 6 units** on the menu and result layers (`MenuLayer::min_em`; `PSPRECOMP_MENU_SMALLTEXT_OLD=1` = the old sizes).
+- The Battle Lobby's rows are two groups, the battle's rules and the tag rules, with a line between them.
+- The CPU fighter grid's cursor is the menus' blue; a taken fighter says who has it ("taken by P2").
+- The results heading is the mode as the Mode Select named it (Team 2 vs 2, Custom, Free-for-all).
+- The rows added to the start menu (Tag Team Battle, Training, Watch) use the retail rows' grey-violet on a white edge; a second
+  added row that would reach the help band sits 13 units under the first instead of 16.
+- Network notices (`psp_net_notice`) show 34 pixels from the top, under a screen's heading.
+- No mouse / touch on these screens, by decision: the retail menus have none, so controller and keyboard are the inputs (the on-screen pad on touch devices).
+
 ## Online menu flow (5 Dec, branch tt-online-menus)
 User design (5 Dec): Communications > Tag Team leads straight to the game's own Group Battle screen; the HOST picks the game type after Create Room; a JOINER never selects a mode (he takes the host's from his beacon); the room search shows each room's game type; team modes never show FFA screens, FFA never shows the side-picking screens. `PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1` restores the old flow (Mode Select first for everybody, sides in FFA, CPU-party logic).
 - **Communications list**: the Tag Team Battle row (group 2) opens the Group Battle screen at once (`menu_settings.cpp tag_row_confirm`: the list's own confirm called directly, as after the old Mode Select; no Mode Select, no injected press). Single player Battle Mode keeps its Mode Select.

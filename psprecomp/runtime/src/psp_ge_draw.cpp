@@ -7529,7 +7529,9 @@ static void present_toast(const PresentRect& pr) {
         const float clear = (float(psp_touch_top_clear(dw, dh)) - gap) / sy + 3.f;
         if (clear > 3.f) y_px = std::max(y_px, int(std::ceil(clear)));
     }
-    const float top = float(y_px) - (1.f - ease) * (th_px + float(y_px));
+    const bool from_bottom = y_px < 0;   // a negative y: that many PSP pixels between the box and the bottom edge
+    if (from_bottom) y_px = int(272.f + float(y_px) - th_px);
+    const float top = from_bottom ? float(y_px) + (1.f - ease) * (272.f - float(y_px)) : float(y_px) - (1.f - ease) * (th_px + float(y_px));
     present_blend_hud(st, shown, dirty, true, float(in * out), pr, nullptr, 0, false, &top);
 }
 
