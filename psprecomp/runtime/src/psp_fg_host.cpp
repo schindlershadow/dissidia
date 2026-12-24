@@ -1,9 +1,31 @@
-// The client of psp_fg_host.h. Linux: a SOCK_SEQPACKET control socket as the host's fd 3, one more per context, fds passed with
+// The client of psp_fg_host.h; what differs on Windows is in psp_fg_host_win.cpp. Linux: a SOCK_SEQPACKET control socket as the host's fd 3, one more per context, fds passed with
 // SCM_RIGHTS. Written from the protocol 3 message layout (psp_fg_protocol.h).
 #include "psp_fg_host.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "psp_fg_protocol.h"
+#include <cstdio>
+#include <cstring>
+
+bool FgHost::schedule(const float* t, int n, float interval_s) {
+    if (lost_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
+    FgRequest q{};
+    q.op = kFgSchedule; q.count = (uint32_t)n; q.interval = interval_s;
+    if (n) std::memcpy(q.times, t, n * sizeof(float));
+    FgReply r{};
+    std::string err;
+    if (fg_exchange(ctx_, q, r, 100, &err) == 1) return true;
+    std::fprintf(stderr, "[FG] %s\n", err.c_str());
+    set_lost();   // the timeline values are out of step now, whatever the reason
+    return false;
+}
+
+void FgHost::set_loss_handler(std::function<void()> f) {
+    std::lock_guard<std::mutex> l(mu_);
+    on_loss_ = std::move(f);
+}
+
+#ifndef _WIN32
 #include <dirent.h>
 #include <poll.h>
 #include <spawn.h>
@@ -21,7 +43,7 @@
 #include <vector>
 
 namespace {
-constexpr int kSetupMs = 120000, kScheduleMs = 100;   // the first start compiles the model's shaders
+constexpr int kSetupMs = 120000;   // the first start compiles the model's shaders
 
 bool send_request(int fd, const FgRequest& q, const int* fds = nullptr, int nfds = 0) {
     iovec io{const_cast<FgRequest*>(&q), sizeof q};
@@ -98,6 +120,10 @@ pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::
 }
 }  // namespace
 
+int fg_exchange(std::intptr_t channel, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err) {
+    return exchange((int)channel, q, r, timeout_ms, err);
+}
+
 bool FgHost::start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err) {
     stop();
     lost_ = false; quit_ = false;
@@ -158,19 +184,6 @@ bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int 
     return done(res == 1);
 }
 
-bool FgHost::schedule(const float* t, int n, float interval_s) {
-    if (lost_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
-    FgRequest q{};
-    q.op = kFgSchedule; q.count = (uint32_t)n; q.interval = interval_s;
-    if (n) std::memcpy(q.times, t, n * sizeof(float));
-    FgReply r{};
-    std::string err;
-    if (exchange((int)ctx_, q, r, kScheduleMs, &err) == 1) return true;
-    std::fprintf(stderr, "[FG] %s\n", err.c_str());
-    set_lost();   // the timeline values are out of step now, whatever the reason
-    return false;
-}
-
 void FgHost::set_lost() {
     lost_ = true;
     const uint64_t one = 1;
@@ -191,11 +204,6 @@ void FgHost::watch() {
     if (f) f();
 }
 
-void FgHost::set_loss_handler(std::function<void()> f) {
-    std::lock_guard<std::mutex> l(mu_);
-    on_loss_ = std::move(f);
-}
-
 void FgHost::close_context() { close_fd(ctx_); }
 
 void FgHost::stop() {
@@ -209,6 +217,8 @@ void FgHost::stop() {
     close_fd(ctrl_);   // the host leaves when its control socket closes
     close_fd(wake_);
 }
+
+#endif  // !_WIN32
 
 #else  // no frame generation on this platform
 
