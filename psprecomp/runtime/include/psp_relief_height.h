@@ -7,7 +7,7 @@
 struct ReliefRule {
     enum Kind { None, Grid, Rects, Joints, Raised } kind = None;
     float depth = 1.0f;       // 0..1 of the full relief depth
-    std::vector<float> v;     // Grid: pitch x, pitch y, gap, first slab x, y, shift of every other row. Rects: x0 y0 x1 y1 ... (all in 1/512 of the texture)
+    std::vector<float> v;     // Grid: pitch x, pitch y, gap, first slab x, y, shift of every other row [, notch in the middle of each side: from, to, depth]. Rects: x0 y0 x1 y1 ... (all in 1/512 of the texture)
 };
 // `<id> grid|rects|joints|raised <depth 0..1> [numbers]`, # starts a comment. false = not a rule (blank, comment, broken).
 //   grid / rects: flat slabs, everything between them is a joint. joints: a flat face with its narrow dark lines cut in (brick, cracks).

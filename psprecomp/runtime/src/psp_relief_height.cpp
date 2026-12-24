@@ -11,7 +11,7 @@ bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
     char* end = nullptr; const uint64_t v = std::strtoull(hex.c_str(), &end, 16);
     if (*end || !v) return false;
     while (in >> x) r.v.push_back(x);
-    if (kind == "grid") { r.kind = ReliefRule::Grid; if (r.v.size() != 6 || !(r.v[0] >= 8 && r.v[1] >= 8 && r.v[2] > 0)) return false; }
+    if (kind == "grid") { r.kind = ReliefRule::Grid; if ((r.v.size() != 6 && r.v.size() != 9) || !(r.v[0] >= 8 && r.v[1] >= 8 && r.v[2] > 0)) return false; }
     else if (kind == "rects") { r.kind = ReliefRule::Rects; if (r.v.empty() || r.v.size() % 4) return false; }
     else if (kind == "joints") r.kind = ReliefRule::Joints;
     else if (kind == "raised") r.kind = ReliefRule::Raised;
@@ -69,6 +69,10 @@ std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, cons
                 gap = r.v[2];
                 const float row = std::floor((fy - r.v[4] + gap / 2) / r.v[1]), ox = r.v[3] + (long(row) & 1 ? r.v[5] : 0.0f), col = std::floor((fx - ox + gap / 2) / r.v[0]);
                 d = outside(fx, fy, ox + col * r.v[0], r.v[4] + row * r.v[1], ox + (col + 1) * r.v[0] - gap, r.v[4] + (row + 1) * r.v[1] - gap);
+                if (r.v.size() == 9) {   // the middle of each side is cut in by v[8], from v[6] to v[7]
+                    const float cx = fx - ox - col * r.v[0] + r.v[3], cy = fy - row * r.v[1], sx = r.v[3], sy = r.v[4], ex = sx + r.v[0] - gap, ey = sy + r.v[1] - gap, a = r.v[6], b = r.v[7], n = r.v[8];
+                    for (const float o1 : {outside(cx, cy, a, sy - gap, b, sy + n), outside(cx, cy, a, ey - n, b, ey + gap), outside(cx, cy, sx - gap, a, sx + n, b), outside(cx, cy, ex - n, a, ex + gap, b)}) d = std::max(d, -o1);
+                }
             } else for (size_t i = 0; i < r.v.size(); i += 4) d = std::min(d, outside(fx, fy, r.v[i], r.v[i + 1], r.v[i + 2], r.v[i + 3]));
             o[size_t(y) * w + x] = 1 - smooth(-0.1f * gap, 0.4f * gap, d);   // a slightly worn edge
         }

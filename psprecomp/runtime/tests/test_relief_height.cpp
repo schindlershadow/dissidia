@@ -23,6 +23,12 @@ int main() {
     CHECK(at(128, 128) == 255); CHECK(at(242, 128) >= 250); CHECK(at(255, 128) <= 130); CHECK(at(128, 255) <= 130); CHECK(at(384, 384) == 255);
     CHECK(at(0, 128) <= 130 || at(511, 128) <= 130);                             // the pattern goes on over the texture's edge
 
+    CHECK(!psp_relief_parse("1 grid 0.6 256 256 16 7 7 0 104 149", &id, &r));   // notches: from, to, depth
+    CHECK(psp_relief_parse("1 grid 0.6 256 256 16 7 7 0 104 149 13", &id, &r));   // each side of a slab has a notch that belongs to the joint
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
+    CHECK(at(126, 10) <= 110); CHECK(at(126, 243) <= 110); CHECK(at(10, 126) <= 110); CHECK(at(243, 126) <= 110); CHECK(at(382, 266) <= 110);
+    CHECK(at(60, 14) == 255); CHECK(at(200, 240) == 255); CHECK(at(126, 28) == 255); CHECK(at(14, 60) == 255); CHECK(at(255, 128) <= 110);
+
     CHECK(psp_relief_parse("1 joints 1", &id, &r));                             // a brick wall: narrow dark line cut, wide dark face not
     for (auto& c : px) c = 160;
     for (int y = 0; y < 512; y++) { for (int x = 100; x < 108; x++) put(x, y, 60); for (int x = 300; x < 420; x++) put(x, y, 120); }

@@ -1,7 +1,7 @@
 # Relief of the stage textures (trial, PSPRECOMP_RELIEF_MAP): texture id, rule, depth 0..1, numbers in 1/512 of the texture (runtime/include/psp_relief_height.h).
 # Think of the real thing: a floor is flat slabs with cut joints (inlay lies flush), a lattice or a frame stands out, brick has sunk mortar.
 # Old Chaos Shrine
-e9a1672dcb6eced8 grid 0.6 256 256 16 7 7 0        # floor: four slabs with gold inlay
+e9a1672dcb6eced8 grid 0.6 256 256 16 7 7 0 104 149 13   # floor: four slabs, their edge is the gold line with its notches
 a1ba4e33471af5f9 raised 0.45                      # outer floor, carved panels
 027f3cc164ff3da7 joints 0.5                       # brick
 b4356540bd29669d raised 0.9                       # broken rock
