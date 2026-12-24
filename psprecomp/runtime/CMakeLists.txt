@@ -96,6 +96,10 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
         list(APPEND PSP_VKGL_SOURCES src/vk/psp_vk_rt.cpp)   # ray-queried shadows (desktop; Android with a custom driver that has ray query)
+        list(APPEND PSP_VKGL_SOURCES src/vk/vkgl_share.cpp)   # images shared with the frame generation host (stubs without PSPRECOMP_HAVE_FG)
+        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            set(PSP_HAVE_FG ON)   # Windows x64 joins with psp_fg_host_win.cpp
+        endif()
         message(STATUS "psprecomp: Vulkan backend enabled")
     elseif(PSPRECOMP_REQUIRE_VULKAN)
         message(FATAL_ERROR "psprecomp: the Vulkan backend was required but the Vulkan headers or glslang were not found")
@@ -340,6 +344,7 @@ set(RUNTIME_SOURCES
     src/psp_spectate_cfg.cpp # spectator-site sharing settings state (docs/SPECTATOR_PROTOCOL.md)
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere
+    src/psp_fg_host.cpp      # frame generation host client; stubs without PSPRECOMP_HAVE_FG
     ${PSP_VKGL_SOURCES}
 )
 
@@ -584,6 +589,9 @@ target_link_libraries(psprecomp_runtime PRIVATE
 # Suppress OpenGL deprecation warnings on macOS
 if(PSP_VKGL_SOURCES)
     target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_VKGL)
+    if(PSP_HAVE_FG)
+        target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_FG)
+    endif()
     target_include_directories(psprecomp_core PRIVATE ${PSP_VKGL_INCLUDES})
     if(ANDROID AND NOT PSP_ANDROID_GLSLANG)
         target_compile_definitions(psprecomp_core PRIVATE PSPVK_NO_GLSLANG)   # no compiler: only the SPIR-V cache
@@ -928,6 +936,19 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
     add_executable(test_hdr_store tests/test_hdr_store.cpp)
     target_include_directories(test_hdr_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME hdr_store COMMAND test_hdr_store)
+endif()
+
+# Frame generation host client (psp_fg_host.h) against a fake host; with PSPRECOMP_MAKO_FG_DIR set also against MAKO FG's own.
+if(PSP_HAVE_FG)
+    add_executable(fake_fg_host tests/fake_fg_host.cpp)
+    target_include_directories(fake_fg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    add_executable(test_fg_host tests/test_fg_host.cpp)
+    target_compile_definitions(test_fg_host PRIVATE FAKE_FG_HOST="$<TARGET_FILE:fake_fg_host>" TEST_FG_REAL)
+    target_include_directories(test_fg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} ${PSP_VKGL_INCLUDES})
+    target_link_libraries(test_fg_host PRIVATE psprecomp_core)
+    add_dependencies(test_fg_host fake_fg_host)
+    add_test(NAME fg_host COMMAND test_fg_host)
+    set_tests_properties(fg_host PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600)
 endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).

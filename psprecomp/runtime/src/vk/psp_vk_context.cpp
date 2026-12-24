@@ -145,6 +145,14 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         vkGetPhysicalDeviceFeatures2(phys_, &f2);
         if (mdf.multiDraw) { dext.push_back(VK_EXT_MULTI_DRAW_EXTENSION_NAME); multi_draw_ = true; }
     }
+    // Frame generation: images and a timeline semaphore shared with the host program (vkgl_share.cpp).
+    VkPhysicalDeviceTimelineSemaphoreFeatures tsf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
+    static const char* const fg_exts[] = {"VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd", "VK_KHR_timeline_semaphore"};
+    if (std::all_of(std::begin(fg_exts), std::end(fg_exts), [&](const char* n) { return has_ext(dep, n); }) && vkGetPhysicalDeviceFeatures2) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f2.pNext = &tsf;
+        vkGetPhysicalDeviceFeatures2(phys_, &f2);
+        if (tsf.timelineSemaphore) { dext.insert(dext.end(), std::begin(fg_exts), std::end(fg_exts)); fg_ = true; }
+    }
     const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
@@ -161,12 +169,14 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = (uint32_t)dext.size(); di.ppEnabledExtensionNames = dext.data();
     di.pEnabledFeatures = &feat;
-    // Feature chain: [multi draw] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query]
+    // Feature chain: [multi draw] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query], or -> [timeline semaphore] without
+    // ray query (the 1.2 struct carries that bit, and the two structs must not both be chained)
     const void** tail = &di.pNext;
     if (multi_draw_) { mdf.pNext = nullptr; *tail = &mdf; tail = (const void**)&mdf.pNext; }
     if (ray_query_) {
         *tail = &f12; f12.pNext = &asf; asf.pNext = &rqf; rqf.pNext = nullptr;
-    }
+        f12.timelineSemaphore = fg_;
+    } else if (fg_) { tsf.pNext = nullptr; *tail = &tsf; }
     r = vkCreateDevice(phys_, &di, nullptr, &dev_);
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed", r);
     load_device(dev_);

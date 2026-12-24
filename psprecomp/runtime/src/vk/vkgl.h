@@ -2,6 +2,8 @@
 // vkgl_api.cpp. Images are stored in GL orientation (row 0 = bottom), so coordinates behave as in GL; only the window
 // present flips, culling front-face is inverted, and clip depth is remapped to [0,w] in the vertex shader.
 #pragma once
+#include "../../include/psp_fg_host.h"   // FgHandle, FgGpu
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -65,5 +67,20 @@ void warmup_shaders();
 /// compile mid-fight: in the background when the driver's cache was loaded, else behind the same progress screen. Call
 /// after warmup_shaders().
 void warmup_pipelines();
+
+// Frame generation: images and a timeline semaphore shared with the host program (vkgl_share.cpp; psp_fg_host.h moves the
+// handles). Without PSPRECOMP_HAVE_FG all of these fail. Render thread only.
+bool fg_supported(std::string* why);
+bool fg_gpu(FgGpu* out);
+/// An RGBA8 texture whose memory the host can import. `handle` is the caller's until FgHost::open takes it: set it to -1 then.
+struct SharedImage { unsigned tex = 0; FgHandle handle = -1; };
+bool create_shared_image(int w, int h, SharedImage* out);
+void destroy_shared_image(SharedImage* s);
+/// The one timeline semaphore. The handle belongs to the caller like an image's.
+bool create_timeline(FgHandle* h);
+void destroy_timeline();
+void timeline_release();   // CPU signal up to every waited value: a lost host never leaves the GPU waiting
+void release_to_host(unsigned tex, uint64_t signal);   // GENERAL + EXTERNAL ownership, submits and signals
+void acquire_from_host(unsigned tex, uint64_t wait);   // the next submit waits for `wait`
 
 }  // namespace vkgl

@@ -19,6 +19,7 @@
     X(vkAllocateMemory) \
     X(vkBeginCommandBuffer) \
     X(vkBindBufferMemory) \
+    X(vkBindImageMemory) \
     X(vkCmdBeginRenderPass) \
     X(vkCmdBindDescriptorSets) \
     X(vkCmdBindPipeline) \
@@ -57,6 +58,10 @@
     X(vkCreateGraphicsPipelines) \
     X(vkCreateImage) \
     X(vkGetImageMemoryRequirements) \
+    X(vkGetMemoryFdKHR) \
+    X(vkGetSemaphoreCounterValueKHR) \
+    X(vkGetSemaphoreFdKHR) \
+    X(vkSignalSemaphoreKHR) \
     X(vkCreateImageView) \
     X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) \
@@ -76,6 +81,7 @@
     X(vkDestroyDevice) \
     X(vkDestroyFence) \
     X(vkDestroyFramebuffer) \
+    X(vkDestroyImage) \
     X(vkDestroyImageView) \
     X(vkDestroyInstance) \
     X(vkDestroyPipeline) \

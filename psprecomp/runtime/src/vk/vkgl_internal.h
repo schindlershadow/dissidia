@@ -21,6 +21,7 @@ constexpr uint32_t kUboRange = 4096; // descriptor range of the dynamic UBO (>= 
 struct Img {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
+    VkDeviceMemory own = VK_NULL_HANDLE;     // memory of its own instead of `alloc` (images shared with another program)
     VkImageView view = VK_NULL_HANDLE;
     VkImageView att_view = VK_NULL_HANDLE;   // single-level view for framebuffer attachments (== view when levels == 1)
     VkFormat fmt = VK_FORMAT_UNDEFINED;
@@ -216,5 +217,10 @@ void finish();
 void flush();
 bool fbo_complete(GLuint id);
 void set_draw_buffers(GLsizei n);
+// for vkgl_share.cpp
+pspvk::Context& core_context();
+uint64_t core_new_gen();
+/// Layout change and / or queue family ownership transfer, recorded in order (ends the render pass). Always emitted.
+void core_image_barrier(Img& im, VkImageLayout layout, uint32_t src_family, uint32_t dst_family);
 
 }  // namespace vkgl
