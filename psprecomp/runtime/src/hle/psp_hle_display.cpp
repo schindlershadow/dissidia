@@ -1,3 +1,4 @@
+#include "psp_fg.h"
 #include "psp_present_sync.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
@@ -184,7 +185,9 @@ static void hle_sceDisplayWaitVblankStart(
         if (tol > 0) {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            late_ok = g_vb_hz > 60 && prev > t_last_game &&
+            // Also while frames are generated: the render thread waits for the host inside the frame, and a frame just over
+            // 16.7 ms would halve the game's rate (30 real frames where 50 fit).
+            late_ok = (g_vb_hz > 60 || psp_fg_stats().active) && prev > t_last_game &&
                       (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {

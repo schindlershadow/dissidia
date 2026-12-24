@@ -10,7 +10,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [steamdeck.md](steamdeck.md): the Steam Deck in detail (Game Mode, controls, performance, the from-source `deck_setup.sh` route, troubleshooting).
 - [native-build.md](native-build.md): what each setup step does, the work folder, every runtime option (window, scaling, input, camera).
 - [settings-menu.md](settings-menu.md): the in-game Settings screen (from the title, start and pause menus): every page and row.
-- [frame-rate.md](frame-rate.md): frame rates above 30 (any multiple of 30 up to 240): how the game paces itself and what was patched.
+- [frame-rate.md](frame-rate.md): frame rates above 30 (any multiple of 30 up to 240): how the game paces itself and what was patched; frame generation (modes, engines, fallbacks, measurements).
 - [loose-file-mods.md](loose-file-mods.md): how loose files replace `PACKAGE.BIN` entries, the model size budget, package index internals.
 - [texture-packs.md](texture-packs.md): HD texture packs (ours and a player's own PPSSPP-style pack): loading, installing, dumping, upscaling.
 - [multiplayer.md](multiplayer.md): Communications mode over UDP (LAN, one machine, internet), options, how the ad-hoc stack is emulated.

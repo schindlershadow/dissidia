@@ -18,9 +18,9 @@ struct Pace {
     void reset() { p.reset(); last = -std::numeric_limits<double>::infinity(); }
 };
 
-static std::vector<FgShow> push(Pace& q, double t, double period, int fixed = 0) {
+static std::vector<FgShow> push(Pace& q, double t, double period, int fixed = 0, double lead = 0) {
     FgShow out[64];
-    const int n = q.p.push(t, period, fixed, out, 64);
+    const int n = q.p.push(t, period, fixed, out, 64, lead);
     if (!(period > 0) || t <= q.prev || t - q.prev > 100) q.last = -std::numeric_limits<double>::infinity();
     q.prev = t;
     for (int k = 0; k < n; k++) {
@@ -259,7 +259,85 @@ static void need_hysteresis() {
     CHECK(on && changes == 1);
 }
 
+// The host needs `host` ms for the first generated frame: after a few seconds (almost) no such slot is due sooner than that
+// after its real frame, the shows stay evenly spaced, and the delay is no more than that asks for.
+static void lead_covers_the_host() {
+    for (const double fps : {40.0, 51.0, 53.0, 70.0, 90.0})
+        for (const double host : {5.0, 8.0})
+            for (const double jitter : {0.0, 0.5}) {
+                Pace p;
+                Source src{jitter};
+                double last = 0, worst_step = 0, delay = 0;
+                int shows = 0, frames = 0, gens = 0, soon = 0;
+                for (int i = 0; i < int(30 * fps); i++) {
+                    const double t = src.at(fps);
+                    const auto v = push(p, t, kP, 0, host + 1);
+                    check_group(v);
+                    const bool warm = i > int(5 * fps);
+                    if (warm && v.size() > 1) { gens++; soon += v[0].due_ms - t < host; }
+                    for (const FgShow& s : v) {
+                        if (warm) worst_step = std::max(worst_step, std::fabs(s.due_ms - last - kP));
+                        last = s.due_ms;
+                    }
+                    if (warm) { shows += int(v.size()); frames++; delay += v.back().due_ms - t; }
+                }
+                const double sec = frames / fps;
+                const bool ok = soon <= (jitter ? gens / 100 : 0) && worst_step <= 0.1 * kP && std::fabs(shows / sec - 120) <= 1 && delay / frames <= 1000.0 / fps + host + 2;
+                if (!ok) std::printf("  fill %g host %g jitter %g: %d of %d too soon, step off by %.2f, shown %.1f, delay %.1f\n",
+                                     fps, host, jitter, soon, gens, worst_step, shows / sec, delay / frames);
+                CHECK(ok);
+            }
+}
+
+// A fixed multiple whose lead is already enough is not delayed; one whose lead is too short is, by what is missing.
+static void lead_adds_no_delay_where_enough() {
+    for (const int n : {2, 3, 4}) {
+        const double fps = 120.0 / n, step = 1000.0 / 120;
+        for (const double lead : {0.0, 6.0, 11.0}) {
+            Pace p;
+            double delay = 0, got = 0;
+            for (int i = 0; i < int(20 * fps); i++) {
+                const double t = i * 1000.0 / fps;
+                const auto v = push(p, t, kP, n, lead);
+                if (i) { delay = v.back().due_ms - t; got = v[0].due_ms - t; }
+            }
+            CHECK(got >= lead);
+            CHECK(std::fabs(delay - (1000.0 / fps + std::max(0.0, lead - step))) <= 0.6);
+        }
+    }
+    Pace p;   // nothing missing: no delay, whatever the host takes
+    for (int i = 0; i < 2000; i++) {
+        const auto v = push(p, i * kP, kP, 0, 9);
+        CHECK(v.size() == 1 && v[0].due_ms - i * kP <= kP + 0.6);
+    }
+    // the host getting fast again takes the shift back
+    Pace q;
+    double delay = 0;
+    for (int i = 0; i < 40 * 60; i++) delay = push(q, i * 1000.0 / 60, kP, 0, i < 600 ? 12 : 0).back().due_ms - i * 1000.0 / 60;
+    CHECK(std::fabs(delay - 1000.0 / 60) <= 0.6);
+}
+
+static void host_time_is_the_95th_percentile() {
+    FgHostTime h;
+    CHECK(h.lead() == 0);
+    unsigned seed = 1;
+    const auto next = [&] { seed = seed * 1103515245u + 12345u; return 3 + 4 * double((seed >> 16) % 1000) / 1000.0; };   // 3..7 ms
+    // as psp_fg sees it: the wait ends at the frame's due time, `budget` after the arrival
+    for (int i = 0; i < 20000; i++) {
+        const double took = next(), budget = i % 3 ? 9 : 2;
+        h.add(std::min(took, budget), took <= budget ? FgHostTime::Took : FgHostTime::Over);
+    }
+    CHECK(h.lead() > 6.8 + 1 - 0.6 && h.lead() < 7 + 1 + 0.6);
+    for (int i = 0; i < 20000; i++) h.add(0.4, FgHostTime::Within);   // always there at once
+    CHECK(h.lead() < 2);
+    for (int i = 0; i < 200; i++) h.add(30, FgHostTime::Over);
+    CHECK(h.lead() == 13);   // bounded
+}
+
 int main() {
+    lead_covers_the_host();
+    lead_adds_no_delay_where_enough();
+    host_time_is_the_95th_percentile();
     on_target_generates_nothing();
     half_rate();
     fill_only_missing();

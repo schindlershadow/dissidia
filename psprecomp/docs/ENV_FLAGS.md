@@ -135,6 +135,24 @@ successor is already due. With vertical sync on, the swapchain uses MAILBOX whil
 with the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown, late and replaced frames (every 600 swaps).
 `runtime/src/vk/vkgl_present.cpp`.
 
+### Frame generation
+Linux and Windows x86_64, Vulkan ([frame-rate.md](../games/dissidia/docs/frame-rate.md#frame-generation)). A saved setting wins over
+the first two.
+
+| Variable | Value | Effect |
+|---|---|---|
+| `PSPRECOMP_FRAME_GEN` | `off` (default), `fill`, `2`, `3`, `4` | The mode |
+| `PSPRECOMP_FRAME_GEN_ENGINE` | `mako` (default), `lsfg` | The engine |
+| `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
+| `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
+| `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
+| `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
+| `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
+| `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
+| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg` written there changes the engine of a running game |
+
+With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
+
 ### `PSPRECOMP_DISC0`
 - **Read in:** `runtime/src/main.cpp`
 - **Type:** env (path string).
