@@ -21,6 +21,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Retail-mode VFPU arithmetic x86-64 vs aarch64 (RP6) | `tests/vfpu_retail/run.sh [iters]` (host + SSE model check); `ARM=1 ADB_SERIAL=<rp6> tests/vfpu_retail/run.sh 100000` also builds with the NDK, runs on the RP6 in /data/local/tmp (claims file first) and diffs the per-op hashes | ~3 min |
 | Spectator publisher (what an online match sends to the spectator site) | `tools/spectate_sink.py` (validating local server) + `mp_fast.py ... --env 'PSPRECOMP_SPECTATE_SERVER=127.0.0.1:PORT'`, see spectator.md | one fast online start |
 | Controllers: identities (Ally, Xbox, Steam virtual + real), remapping, Steam Input duplicates | `tools/controller_test.py ident\|flow\|steam\|remap\|remapkeys` with uinput fake pads (`tools/fake_pad.py`); see controllers.md | ~15-60 s per scenario |
+| Ray-traced stage lights: before / after pictures from the same camera and frame rates | `tools/stage_lights_ab.py --work W --out O --stages 9,16 --lights NEW.txt [--before OLD.txt] [--fps] [--views FILE]` (needs a GPU with ray query; the fighters stand still, only `stage_lights.txt` changes; `home <m> <x> <z> <y>` in a test script puts them at a height, for stages with floors at several levels) | ~1 min per stage |
 | Close-up renders of a fighter's face / hair / body parts in game (model ports, NT models, mods; before / after pictures) | `tools/part_shots.py --work W --out D --char <id> [--mods M] [--views face,face_3q,...] --full --png` (plain 1v1, CPU AI off, `home`, then the debug camera aimed in world space: `DCAM LOOK` + zoom, same views every run; `calib` view to set `--height` / `--root` for another fighter; view heights and distances scale with `--height`, so pass each fighter's own (Garland ~2.3, Onion Knight ~1.1: 1.09 x the retail rig's head-to-feet span) or the upper view lands inside a big one) | ~25 s |
 | Menus / lobby / setup screens themselves | the replay walks in `tests/replays/*_walk.txt`, `battle_test.py --menu-walk` | ~100 s |
 | A fighter runs in fast forward / slow motion outside a chase (who set its actor clock), or what a move / summon does to the clocks | `tools/clock_trace.py MODE --work W --out O [--runs N<=4] [--seconds S] [--fps F] [--env K=V]` (13 Dec): CPU battles in parallel with every retail clock writer traced (`PSPRECOMP_TAGTEAM_CLKLOG=1`), then a report per run: chases / reversals / ends, channel writes by (channel, caller, value), channels left off 1.0, `[CLKWATCH]` reports; `--report LOG...` reads existing logs (also a user's: `[CLKWATCH]` is always on). Clock model in rollback-qa.md "F20" | ~7 s + S |
@@ -373,6 +374,24 @@ Frame rates on the offscreen path are not the game's (19 Dec, #226): in `det_for
   drawing off; with llvmpipe, turning drawing off made 120 fps runs 2.6x faster). Several games share the GPU fine.
 - Older notes in this file that say a run used the GPU on Xvfb were wrong: those runs were llvmpipe.
 
+## No window on the user's desktop (`tools/hidden_run.sh`)
+
+**On a machine someone is using, never open a game window on their desktop**: it takes the focus, and a Wayland program cannot put itself behind other windows. `BT_GPU=1` above
+has no window but is OpenGL only. For Vulkan and ray tracing, run the test on an invisible gamescope screen:
+
+    cd W && HIDDEN_GPU=1002:744c tools/hidden_run.sh python3 tools/stage_lights_ab.py --work . --out O --stages 16 --lights NEW.txt
+
+It works for every tool built on `battle_test.py` (`BT_DISPLAY` is set for it) and also sets no rumble, no sound and `nice`. `HIDDEN_GPU` (from `lspci -nn`) is needed when the machine has
+two GPUs. Check that it took: the log says `[VK] device: ... [ray query]`. Tried on the desktop (RX 7900 GRE, gamescope 3.16.20), 23 Dec.
+
+- Two traps, both handled in the script. A program without `WAYLAND_DISPLAY` still finds the user's session as `wayland-0` in `XDG_RUNTIME_DIR`, so the run gets a runtime folder of its
+  own. And gamescope's Vulkan layer must be off (`DISABLE_GAMESCOPE_WSI=1`): otherwise it reports "Creating swapchain for non-Gamescope swapchain" in an error box that opens more
+  of itself, on the user's screen.
+- Not for frame pacing, vertical sync / VRR or HDR: those need the real display. Tell the user before opening a window for them.
+- Ray tracing is on by default where the GPU has it (23 Dec). `battle_test.py` sets `PSPRECOMP_VK_RT` and `PSPRECOMP_VK_RT_REFL` to 0 unless the test sets them; a run without that
+  harness needs both at 0 to compare with older numbers. Builds before that crash in the graphics driver with both at 0 (it took ray query out of the device).
+- Stopping a run from ssh: `pkill -f PATTERN` also matches the ssh shell that holds the pattern; write it as `[p]attern`.
+
 ## Real devices: `tools/xdev_test.py` (9 Dec)
 
 Host copy A + real machines (desktop .131, Deck, Windows laptop, RP6) in one online match through a local relay; see the tool's docstring for targets and options.
@@ -558,7 +577,7 @@ everything goes through adb (debug socket forwarded, log read from the game fold
   The device's `env.txt` was already stale before these tests (RENDERER=gl, TEST_* lines); it is overridden per run, restore it afterwards.
 - **Settings the harness writes** (`bt_settings.ini`): `rt_shadows=0` unless `--rt 1`. That saved `PSPRECOMP_VK_RT=0` used to leave ray query
   out of the device, which made Ray-Traced Reflections "unavailable" in the real menu too (fixed in vkgl_core.cpp `want_ray_query`).
-  Use `--driver Turnip_v26.0.0_R8` for ray query (the phone's own driver has none); `--env KEY=VAL` passes any `PSPRECOMP_*` flag.
+  `--driver Turnip_v26.0.0_R8` is the faster driver for ray tracing (the phone's own has ray query too since its Vulkan 1.3.128: Dream's End at the default level 74 fps against 95, 23 Dec); `--env KEY=VAL` passes any `PSPRECOMP_*` flag.
 - **Player / actions**: `--char lightning` makes Lightning the controlled fighter (charId 31); the CPU is frozen unless `--ai`.
   `action -1 0` in a script lists the fighter's actions (`[TEST] plya action <id> script <n>`); `<ms> action <id> player` starts one.
   Spells are the actions whose script is a low shared number: 2293 / 2294 (scripts 54 / 55) look like Thundaga (lightning bolts), **2303

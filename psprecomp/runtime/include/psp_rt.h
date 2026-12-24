@@ -1,7 +1,8 @@
 #pragma once
 // Ray-queried shadows hook between the renderer-independent runtime and the Vulkan layer (docs/VULKAN_PORT.md).
-// The Vulkan layer fills this in at start when PSPRECOMP_VK_RT=1 and the device has ray query; on GL it stays empty.
+// The Vulkan layer fills this in at start when the device has ray query; on GL it stays empty.
 #include <cstdint>
+#include <cstring>
 
 struct PspRtHooks {
     /// True when a scene can be set (ray query device, layer active).
@@ -17,9 +18,18 @@ struct PspRtHooks {
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).
     const char* (*unavailable_reason)() = nullptr;
+    /// psp_rt_level_for of this GPU.
+    int (*default_level)() = nullptr;
 };
 extern PspRtHooks g_psp_rt;
-/// User switch (settings row "Ray-Traced Shadows", env PSPRECOMP_VK_RT=1 / saved `rt_shadows`). Takes effect at once: the layer always
+enum class PspGpuKind { discrete, integrated, other };
+/// The level (0 off .. 3 high) a GPU with ray query starts with while the player has not chosen one.
+inline int psp_rt_level_for(PspGpuKind kind, const char* name, double vram_gb) {
+    if (kind == PspGpuKind::other || std::strstr(name, "GTX")) return 0;   // a CPU (llvmpipe), a GeForce GTX: ray query without hardware for it
+    if (kind == PspGpuKind::integrated) return 1;                          // Steam Deck, phones
+    return vram_gb >= 9.5 ? 3 : 2;                                         // memory as the measure of the card's class
+}
+/// User switch (settings row "Ray-Traced Shadows", env PSPRECOMP_VK_RT=0..3 / saved `rt_shadow_level`; not chosen: the GPU's level). Takes effect at once: the layer always
 /// creates the ray-query device when the GPU has it (desktop), this only decides whether scenes are captured and used.
 bool psp_rt_enabled();
 void psp_rt_set_enabled(bool on);   // on = Medium
@@ -32,7 +42,7 @@ void psp_rt_set_quality(int q);
 const char* psp_rt_unavailable_reason();
 /// Ray tracing is available and switched on: contact shadows are replaced by it.
 inline bool psp_rt_active();
-/// User switch "Ray-Traced Reflections" (env PSPRECOMP_VK_RT_REFL=1 / saved `rt_reflections`): the floor reflection is
+/// User switch "Ray-Traced Reflections" (env PSPRECOMP_VK_RT_REFL=0..3 / saved `rt_refl_level`; not chosen: the GPU's level): the floor reflection is
 /// a ray query along the reflected view ray instead of the screen-space march, so it also shows what is off screen or
 /// hidden.
 bool psp_rt_refl_enabled();

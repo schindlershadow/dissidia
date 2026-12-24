@@ -45,9 +45,10 @@ bool psp_stage_keeps_geometry() {
 }
 struct StageLook { int id; float dark; bool no_sun; };   // no_sun: the sky light casts no shadows there (the stage is lit by its own lights)
 static const StageLook k_stage_looks[] = {
-    {1, 0.3f, false},   // Pandaemonium: enclosed, no light source
+    {1, 0.8f, true},    // Pandaemonium: enclosed, lit by its placed lights (its ceiling would shade every floor); 0.8 leaves them room
     {9, 1.f, true},     // Crystal World: lit by its sky crystal and the glowing crystals
-    {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal and the glowing crystals
+    {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal
+    {19, 0.75f, true},  // M.S. Prima Vista: something above it would shade the whole deck; one soft light overhead instead
 };
 static bool stage_no_sun() {
     const int id = psp_stage_id();
@@ -72,7 +73,7 @@ static float stage_dark() {
 struct StageLight { float p[3], c[3], radius, intensity; float clear = 0.f; };   // clear: the shadow ray stops this far short of the light (a pickup must not shadow itself)
 static const int kMaxLights = 24;
 static std::map<int, std::vector<StageLight>> g_light_file;   // from the file (overrides the built-in table of a stage)
-struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a glowing stage piece: texture hash + vertex format -> a light per part
+struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a glowing stage piece: texture hash + vertex format -> a light per object
 static std::map<int, std::vector<StageGlow>> g_glow_file;                    // `glow` lines (render thread only, like g_light_file)
 struct StageShine { uint32_t hash, vt; int times; };   // a stage piece that shines in HDR (psp_stage_shine)
 static std::map<int, std::vector<StageShine>> g_shine_file;                  // `shine` lines (render thread only)
@@ -90,8 +91,9 @@ static double g_light_check = 0;
 static const char* light_path() { const char* e = ENV_HOT("PSPRECOMP_STAGE_LIGHTS"); return e && e[0] ? e : "stage_lights.txt"; }
 static void lights_save_file();
 static long file_mtime(const char* p);
+static int g_glow_edits;
 static void lights_load_file() {
-    g_light_file.clear(); g_glow_file.clear(); g_shine_file.clear();
+    g_light_file.clear(); g_glow_file.clear(); g_shine_file.clear(); ++g_glow_edits;
     FILE* f = std::fopen(light_path(), "r");
     if (!f) return;
     char line[256]; int stage = -1; bool has_help = false;
@@ -99,7 +101,7 @@ static void lights_load_file() {
         if (std::strstr(line, "# Controls")) has_help = true;
         int id; StageLight l;
         if (std::sscanf(line, "stage %d", &id) == 1) { stage = id; g_light_file[stage]; }
-        else if (stage >= 0 && std::sscanf(line, "light %f %f %f %f %f %f %f %f", &l.p[0], &l.p[1], &l.p[2], &l.c[0], &l.c[1], &l.c[2], &l.radius, &l.intensity) == 8)
+        else if (stage >= 0 && std::sscanf(line, "light %f %f %f %f %f %f %f %f %f", &l.p[0], &l.p[1], &l.p[2], &l.c[0], &l.c[1], &l.c[2], &l.radius, &l.intensity, &l.clear) >= 8)
             g_light_file[stage].push_back(l);
         else { unsigned h, vt; StageGlow g;
             if (stage >= 0 && std::sscanf(line, "glow %x %x %f %f %f %f %f", &h, &vt, &g.c[0], &g.c[1], &g.c[2], &g.radius, &g.intensity) == 7) { g.hash = h; g.vt = vt; g_glow_file[stage].push_back(g); }
@@ -114,7 +116,8 @@ static void lights_save_file() {
     std::fputs(
         "# Stage lights (read while the game runs; edits here apply within a second, in-game edits are written here).\n"
         "# stage <id>                                         the stage the lights below belong to (Pandaemonium = 1)\n"
-        "# light <x> <y> <z> <r> <g> <b> <radius> <intensity> world position, colour 0..1, reach (the light fades to 0 there), brightness\n"
+        "# light <x> <y> <z> <r> <g> <b> <radius> <intensity> [clear]  world position, colour 0..1, reach (the light fades to 0 there), brightness,\n"
+        "#                                                    and how near to the light things throw no shadow (the lamp it sits in; default 0)\n"
         "# Lights are omnidirectional points with ray-traced shadows; they need Ray-Traced Shadows on.\n"
         "#\n"
         "# Controls (in the game window):\n"
@@ -126,7 +129,7 @@ static void lights_save_file() {
         "#     , / .  radius - / +     - / =  intensity - / +     [ / ]  select previous / next light     P  select the light closest to the player\n"
         "#     T  copy the colour of the surface the selected light is touching (the nearest scene triangle's texture colour, brightened to full)\n"
         "#     G  mark the stage piece nearest the selected light as glowing (press again on it to unmark): every drawn piece with its texture\n"
-        "#        gets a light per part, with the selected light's colour / radius / intensity, until it breaks (Crystal World, Empyreal Paradox)\n"
+        "#        gets a light per object, with the selected light's colour / radius / intensity, until it breaks (Crystal World)\n"
         "# glow <texture hash> <vertex format> <r> <g> <b> <radius> <intensity>   a glowing piece (written by G)\n"
         "# shine <texture hash> <vertex format> <1..4>     this piece shines in HDR, that many times its own light (0: not at all)\n"
         "#   The same edit mode can be switched on in Settings > Debug > Light Editor.\n"
@@ -138,7 +141,7 @@ static void lights_save_file() {
     for (const auto& id : ids) {
         std::fprintf(f, "stage %d\n", id.first);
         auto li = g_light_file.find(id.first);
-        if (li != g_light_file.end()) for (const StageLight& l : li->second) std::fprintf(f, "light %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f\n", l.p[0], l.p[1], l.p[2], l.c[0], l.c[1], l.c[2], l.radius, l.intensity);
+        if (li != g_light_file.end()) for (const StageLight& l : li->second) std::fprintf(f, "light %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f %.1f\n", l.p[0], l.p[1], l.p[2], l.c[0], l.c[1], l.c[2], l.radius, l.intensity, l.clear);
         auto gi = g_glow_file.find(id.first);
         if (gi != g_glow_file.end()) for (const StageGlow& g : gi->second) std::fprintf(f, "glow %08x %08x %.2f %.2f %.2f %.1f %.2f\n", g.hash, g.vt, g.c[0], g.c[1], g.c[2], g.radius, g.intensity);
         auto si = g_shine_file.find(id.first);
@@ -158,6 +161,17 @@ static const StageLight k_builtin_stage1[] = {   // Pandaemonium
     {{3.55f, 2.28f, -28.05f}, {0.40f, 0.37f, 0.50f}, 24.6f, 1.50f},
     {{11.13f, 11.19f, -39.38f}, {1.00f, 0.40f, 0.90f}, 31.4f, 1.50f},
     {{-35.60f, 15.58f, -24.77f}, {1.00f, 0.40f, 0.90f}, 80.0f, 1.50f},
+};
+static const StageLight k_builtin_stage3[] = {   // World of Darkness: laser lines, floor openings, cyan plates
+    {{5.70f, 1.80f, 1.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{5.70f, 1.80f, 13.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-5.70f, 1.80f, 1.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-5.70f, 1.80f, 13.00f}, {1.00f, 0.40f, 0.75f}, 9.0f, 0.80f},
+    {{-1.50f, 0.60f, -6.00f}, {0.30f, 0.85f, 0.80f}, 8.0f, 0.80f},
+    {{-1.50f, 0.60f, 2.00f}, {0.30f, 0.85f, 0.80f}, 8.0f, 0.80f},
+    {{-10.20f, 20.60f, 10.00f}, {0.10f, 0.83f, 0.92f}, 9.0f, 1.00f},
+    {{-21.80f, 20.60f, 10.00f}, {0.10f, 0.83f, 0.92f}, 9.0f, 1.00f},
+    {{0.00f, -11.40f, -28.00f}, {0.30f, 0.80f, 0.80f}, 9.0f, 1.00f},
 };
 static const StageLight k_builtin_stage6[] = {
     {{-14.06f, 32.84f, 27.00f}, {1.00f, 0.90f, 0.80f}, 20.0f, 3.50f},
@@ -190,15 +204,39 @@ static const StageLight k_builtin_stage8[] = {
     {{12.72f, 13.70f, -27.61f}, {1.00f, 0.90f, 0.80f}, 100.0f, 1.50f},
     {{-7.75f, 13.15f, -28.84f}, {1.00f, 0.90f, 0.80f}, 100.0f, 1.50f},
 };
-static const StageLight k_builtin_stage9[] = {   // Crystal World
-    {{0.38f, 13.53f, -40.27f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
+static const StageLight k_builtin_stage9[] = {   // Crystal World: the sky crystal
+    {{0.38f, 13.53f, -40.27f}, {1.00f, 0.90f, 0.80f}, 200.0f, 0.60f},
 };
-static const StageLight k_builtin_stage10[] = {
+static const StageLight k_builtin_stage10[] = {   // Dream's End: lava below the platform, light strips in the walkway
     {{-16.32f, 35.87f, 99.65f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
-    {{5.31f, -20.38f, 18.80f}, {1.00f, 0.90f, 0.80f}, 400.0f, 1.50f},
+    {{0.00f, -26.00f, 16.00f}, {1.00f, 0.55f, 0.24f}, 60.0f, 1.60f},
+    {{30.00f, -26.00f, 42.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{-30.00f, -26.00f, 42.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{30.00f, -26.00f, -10.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{-30.00f, -26.00f, -10.00f}, {1.00f, 0.55f, 0.24f}, 50.0f, 1.40f},
+    {{3.80f, 0.60f, -16.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{-3.80f, 0.60f, -16.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{3.80f, 0.60f, -30.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
+    {{-3.80f, 0.60f, -30.00f}, {1.00f, 0.93f, 0.80f}, 7.0f, 1.00f},
 };
-static const StageLight k_builtin_stage15[] = {   // Empyreal Paradox
-    {{0.08f, 3.98f, -0.18f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.50f},
+static const StageLight k_builtin_stage15[] = {   // Empyreal Paradox: the centre; `clear` keeps something invisible next to it from throwing a shadow
+    {{0.08f, 3.98f, -0.18f}, {1.00f, 0.90f, 0.80f}, 200.0f, 1.00f, 3.0f},
+};
+static const StageLight k_builtin_stage16[] = {   // Sky Fortress Bahamut: the red floor panels, the orange rails, the wall lamps
+    {{4.00f, 0.70f, 4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{-4.00f, 0.70f, 4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{4.00f, 0.70f, -4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{-4.00f, 0.70f, -4.00f}, {1.00f, 0.32f, 0.26f}, 8.0f, 1.50f},
+    {{12.30f, 1.10f, 4.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-12.30f, 1.10f, 4.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{12.30f, 1.10f, 18.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-12.30f, 1.10f, 18.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{23.00f, 1.10f, -14.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{-23.00f, 1.10f, -14.00f}, {1.00f, 0.44f, 0.16f}, 9.0f, 1.30f},
+    {{13.80f, 3.80f, 32.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{-13.80f, 3.80f, 32.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{13.80f, 3.80f, 46.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
+    {{-13.80f, 3.80f, 46.00f}, {1.00f, 0.67f, 0.48f}, 9.0f, 1.20f},
 };
 static const StageLight k_builtin_stage18[] = {
     {{19.98f, 7.62f, -19.23f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
@@ -213,16 +251,22 @@ static const StageLight k_builtin_stage18[] = {
     {{19.93f, 7.79f, 12.15f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
     {{20.01f, 7.75f, 15.66f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
 };
+static const StageLight k_builtin_stage19[] = {   // M.S. Prima Vista: no source, daylight from overhead (gives the fighters their shadows)
+    {{0.f, 6.f, 0.f}, {1.00f, 0.92f, 0.80f}, 45.0f, 0.70f},
+};
 static const std::vector<StageLight>* builtin_lights(int id) {
     static const std::map<int, std::vector<StageLight>> t = {
         {1, std::vector<StageLight>(std::begin(k_builtin_stage1), std::end(k_builtin_stage1))},
+        {3, std::vector<StageLight>(std::begin(k_builtin_stage3), std::end(k_builtin_stage3))},
         {6, std::vector<StageLight>(std::begin(k_builtin_stage6), std::end(k_builtin_stage6))},
         {7, std::vector<StageLight>(std::begin(k_builtin_stage7), std::end(k_builtin_stage7))},
         {8, std::vector<StageLight>(std::begin(k_builtin_stage8), std::end(k_builtin_stage8))},
         {9, std::vector<StageLight>(std::begin(k_builtin_stage9), std::end(k_builtin_stage9))},
         {10, std::vector<StageLight>(std::begin(k_builtin_stage10), std::end(k_builtin_stage10))},
         {15, std::vector<StageLight>(std::begin(k_builtin_stage15), std::end(k_builtin_stage15))},
+        {16, std::vector<StageLight>(std::begin(k_builtin_stage16), std::end(k_builtin_stage16))},
         {18, std::vector<StageLight>(std::begin(k_builtin_stage18), std::end(k_builtin_stage18))},
+        {19, std::vector<StageLight>(std::begin(k_builtin_stage19), std::end(k_builtin_stage19))},
     };
     const auto it = t.find(id);
     return it == t.end() ? nullptr : &it->second;
@@ -230,12 +274,13 @@ static const std::vector<StageLight>* builtin_lights(int id) {
 // Glowing pieces that ship with the game (marked in game with G); `glow` lines for a stage in stage_lights.txt replace them.
 static const std::vector<StageGlow>* builtin_glows(int id) {
     static const std::map<int, std::vector<StageGlow>> t = {
-        {9, {   // Crystal World
-            {0x61edd277u, 0x0000011au, {1.00f, 0.74f, 0.62f}, 10.0f, 1.50f},
+        {9, {   // Crystal World: the bodies of the tall and the flat glowing crystals
+            {0x1bca4469u, 0x0000011au, {1.00f, 0.62f, 0.42f}, 12.0f, 1.30f},
+            {0xae1d6a3au, 0x0000011au, {1.00f, 0.62f, 0.42f}, 11.0f, 1.00f},
         }},
-        {15, {   // Empyreal Paradox
-            {0x8466d0a3u, 0x0000011au, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
-            {0xe22c8d4cu, 0x00000299u, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
+        {21, {   // Pandaemonium, Top Floor: ice clusters, ice cones
+            {0x35b8281cu, 0x0000011au, {0.55f, 0.72f, 1.00f}, 18.0f, 1.50f},
+            {0xc86e487fu, 0x0000011au, {0.55f, 0.72f, 1.00f}, 12.0f, 1.20f},
         }},
     };
     const auto it = t.find(id);
@@ -301,6 +346,7 @@ static const std::vector<StageGlow>* stage_glows(int id) {   // the file's glow 
     if (it != g_glow_file.end() && !it->second.empty()) return &it->second;
     return builtin_glows(id);
 }
+int psp_stage_glow_version() { return g_glow_edits * 256 + (psp_stage_id() & 255); }   // changes with the stage and with its marks
 bool psp_stage_has_glow() { const std::vector<StageGlow>* G = stage_glows(psp_stage_id()); return G && !G->empty(); }
 bool psp_stage_glow_find(uint32_t h, uint32_t vt, float* spec) {
     const std::vector<StageGlow>* G = stage_glows(psp_stage_id());
@@ -373,7 +419,7 @@ static void lights_service(int id, const float* v) {
     if (g_glow_have) {
         g_glow_have = false;
         if (g_light_sel < (int)L.size()) {
-            std::vector<StageGlow>& G = g_glow_file[id];
+            std::vector<StageGlow>& G = g_glow_file[id]; ++g_glow_edits;
             if (G.empty()) if (const std::vector<StageGlow>* b = builtin_glows(id)) G = *b;   // edits start from the shipped marks
             auto it = std::find_if(G.begin(), G.end(), [&](const StageGlow& g) { return g.hash == g_glow_hash && g.vt == g_glow_vt; });
             if (it != G.end()) { G.erase(it); std::fprintf(stderr, "[LIGHT] stage %d: piece %08x/%x no longer glows (it was %.1f from light %d)\n", id, g_glow_hash, g_glow_vt, g_glow_dist, g_light_sel + 1); }
@@ -423,12 +469,19 @@ static void lights_service(int id, const float* v) {
         if (g_light_sel < (int)L.size()) { const StageLight& l = L[g_light_sel]; std::fprintf(stderr, "[LIGHT] light %d: %.2f %.2f %.2f radius %.1f intensity %.2f\n", g_light_sel + 1, l.p[0], l.p[1], l.p[2], l.radius, l.intensity); }
     }
 }
-static std::atomic<int> g_rt_on{-1};
-bool psp_rt_enabled() {
-    int v = g_rt_on.load();
-    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_on.store(v); }
-    return v != 0;
+// A ray tracing level: what was set, else the env, else the GPU's own (known once the Vulkan layer runs, so not stored before).
+static int rt_level(std::atomic<int>& level, const char* env) {
+    int v = level.load();
+    if (v >= 0) return v;
+    if (env && env[0]) v = std::min(3, std::max(0, std::atoi(env)));
+    else if (g_psp_rt.default_level && psp_rt_available()) v = g_psp_rt.default_level();
+    else return 0;
+    level.store(v);
+    return v;
 }
+static std::atomic<int> g_rt_on{-1};
+int psp_rt_quality() { return rt_level(g_rt_on, ENV_HOT("PSPRECOMP_VK_RT")); }
+bool psp_rt_enabled() { return psp_rt_quality() != 0; }
 static std::atomic<int> g_rt_soft_lvl{-1};   // -1 = not chosen: PSPRECOMP_RT_SOFT (a float) or the default level (Firm)
 static const float k_rt_soft_ang[5] = {0.012f, 0.025f, 0.04f, 0.075f, 0.12f};
 int psp_rt_softness() { int v = g_rt_soft_lvl.load(); return v < 0 ? 1 : v; }   // default Firm
@@ -439,16 +492,11 @@ float psp_rt_soft_angle() {
     const char* e = ENV_HOT("PSPRECOMP_RT_SOFT");
     return e && e[0] ? (float)std::atof(e) : k_rt_soft_ang[1];
 }
-int psp_rt_quality() { return psp_rt_enabled() ? g_rt_on.load() : 0; }
 void psp_rt_set_quality(int q) { g_rt_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_set_enabled(bool on) { psp_rt_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_on{-1};
-bool psp_rt_refl_enabled() {
-    int v = g_rt_refl_on.load();
-    if (v < 0) { const char* e = ENV_HOT("PSPRECOMP_VK_RT_REFL"); v = e && e[0] ? std::min(3, std::max(0, std::atoi(e))) : 0; g_rt_refl_on.store(v); }
-    return v != 0;
-}
-int psp_rt_refl_quality() { return psp_rt_refl_enabled() ? g_rt_refl_on.load() : 0; }
+int psp_rt_refl_quality() { return rt_level(g_rt_refl_on, ENV_HOT("PSPRECOMP_VK_RT_REFL")); }
+bool psp_rt_refl_enabled() { return psp_rt_refl_quality() != 0; }
 void psp_rt_refl_set_quality(int q) { g_rt_refl_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_refl_set_enabled(bool on) { psp_rt_refl_set_quality(on ? 2 : 0); }
 static std::atomic<int> g_rt_refl_fx{-1};
@@ -584,6 +632,7 @@ uniform sampler2D u_fxd;    // effects depth: the nearest effect fragment per pi
 uniform int u_fx_dbg;       // PSPRECOMP_SSR_FX_DEBUG=1: a reflection that hit an effect is magenta
 uniform float u_fx_gain;    // base reflectivity of an effect (opaque reflections use Fresnel alone)
 uniform float u_fx_thick;   // how far behind an effect's front surface a ray still counts as inside it, view units
+uniform vec2 u_mul_amt;    // how strongly k_fs_mul applies the occlusion and the shadow
 uniform float u_lscale;     // 1 / stage darkening: the reflection layer is darkened with the stage, lights and markers must not be
 uniform int u_mask_on;      // 1: which surfaces reflect, and how much, is the alpha of u_color (reflectivity mask, k_fs_mask); 0: every upward surface
 uniform int u_mask_dbg;     // PSPRECOMP_REFL_MASK_DEBUG=1: tint the reflective surfaces green by their reflectivity (red: roughness, blue: metal)
@@ -1273,7 +1322,12 @@ const char* const k_rt_lights = R"GLSL(
         vec3 alb = texture(u_color, v_uv).rgb;
         // an attack's flash lights dark surfaces too (the scene colour is the albedo here, and a dark floor took almost nothing): effect lights
         // see at least u_fx_alb
-        o_refl.rgb += (alb * acc + max(alb, vec3(u_fx_alb)) * acc_fx) * fd * u_lscale;
+        // The scene colour is already lit: on a bright surface the stage's lights only get the room left up to white (a dark one takes them
+        // nearly in full), or they burn it out. Bright = as it is shown: darkened with the stage, by occlusion and by the sun's shadow (k_fs_mul).
+        vec3 add = alb * acc;
+        float room = max(1.0 - max(alb.r, max(alb.g, alb.b)) * mix(1.0, ao, u_mul_amt.x) * (1.0 - sh * u_mul_amt.y) / u_lscale, 0.0);
+        add *= room / max(room + max(add.r, max(add.g, add.b)), 1e-3);
+        o_refl.rgb += (add + max(alb, vec3(u_fx_alb)) * acc_fx) * fd * u_lscale;
     }
     o_refl.rgb += mk * u_lscale;
     if (u_fmask_dbg != 0 && u_fmask != 0 && fighter_at(v_uv)) o_refl = vec4(0.9, 0.0, 0.9, 0.85);   // debug (PSPRECOMP_FMASK_DEBUG): the pixels marked as fighter
@@ -1653,6 +1707,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const int cs = psp_rt_active() ? 3 : psp_fx_contact();   // ray-traced shadows replace the contact shadows (full contact-shadow strength; a ray query has no sample count)
     static const float k_ao_amt[4] = {0.f, 0.55f, 0.8f, 1.0f};
     static const float k_cs_amt[4] = {0.f, 0.3f, 0.45f, 0.6f};
+    const float cs_amt = ENV_HOT("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs];
     static const float k_sr_amt[4] = {0.f, 0.45f, 0.7f, 1.0f};
     // samples per effect and level: the cost of the pass is mostly these loops
     static const int k_n_ao[4] = {0, 5, 8, 12};
@@ -1939,6 +1994,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         { const int q = psp_rt_quality(); glUniform1i(loc(mp.id, "u_rt_rays"), q >= 3 ? 6 : q == 2 ? 3 : 1); }
         glUniform1f(loc(mp.id, "u_rt_soft"), psp_rt_soft_angle());
         glUniform1i(loc(mp.id, "u_n_lights"), n_lights);
+        glUniform2f(loc(mp.id, "u_mul_amt"), k_ao_amt[ao], cs_amt);
         if (n_lights) { glUniform4fv(loc(mp.id, "u_lp"), n_lights, lp4); glUniform4fv(loc(mp.id, "u_lc"), n_lights, lc4); glUniform4fv(loc(mp.id, "u_lvp"), n_lights, lv4); }
         glUniform1f(loc(mp.id, "u_lscale"), 1.f / std::max(0.05f, dark));
         static const bool mark_all = ENV_HOT("PSPRECOMP_FX_LIGHT_MARK") != nullptr;   // debug: markers on every light (EX cores, effects too)
@@ -1997,7 +2053,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform2f(loc(g_mul_p.id, "u_half"), float(g_hw), float(g_hh));
         glUniform1f(loc(g_mul_p.id, "u_ao_amt"), k_ao_amt[ao]);
         glUniform1f(loc(g_mul_p.id, "u_dark"), dark);
-        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), (ENV_HOT("PSPRECOMP_CONTACT_AMT") ? env_float("PSPRECOMP_CONTACT_AMT", 0.6f) : k_cs_amt[cs]));
+        glUniform1f(loc(g_mul_p.id, "u_cs_amt"), cs_amt);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
     ts_mark(4);

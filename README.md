@@ -43,7 +43,7 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
-- Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan, on GPUs with ray tracing), ambient occlusion, HDR output and anti-aliasing
+- Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, HDR output and anti-aliasing
   <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
   <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
 

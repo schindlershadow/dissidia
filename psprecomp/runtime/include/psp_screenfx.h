@@ -47,6 +47,7 @@ bool psp_stage_glow_find(uint32_t tex_hash, uint32_t vtype, float* spec);
 bool psp_stage_has_glow();
 /// How strongly a stage piece shines in HDR (`shine` lines in stage_lights.txt, else the built-in ones): 1..4 times its own light, 0 = not marked. Render thread.
 int psp_stage_shine(uint32_t tex_hash, uint32_t vtype);
+int psp_stage_glow_version();   // changes with the stage and when its glowing pieces are edited
 /// G key: while a pick is pending, the light's position (p may be null to just ask); the capture answers with the nearest drawn piece.
 bool psp_stage_glow_pick_point(float* p);
 void psp_stage_glow_pick_result(uint32_t tex_hash, uint32_t vtype, float dist);

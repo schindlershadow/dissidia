@@ -441,7 +441,7 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
     g_psp_hdr.encoding = [] { return core_hdr_encoding(); };
     g_psp_hdr.set_wanted = [](bool on) { core_set_hdr(on); };
     g_psp_hdr.reason = core_hdr_reason;
-    if (rt_available()) { g_psp_rt.available = [] { return rt_available(); }; g_psp_rt.set_scene = rt_set_scene; }
+    if (rt_available()) { g_psp_rt.available = [] { return rt_available(); }; g_psp_rt.set_scene = rt_set_scene; g_psp_rt.default_level = rt_default_level; }
     // GL starts with FBO 0 bound and a full-window viewport.
     int w = 0, h = 0;
     core_drawable(&w, &h);

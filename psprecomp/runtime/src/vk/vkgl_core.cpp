@@ -1952,11 +1952,8 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     ContextOptions o;
     o.window = w;
     o.validation = ENV_HOT("PSPRECOMP_VK_VALIDATION") != nullptr;
-    // Always ask for ray query when the GPU has it (the settings row decides whether it is used); needs a 1.2 instance.
-    // PSPRECOMP_VK_RT=0 (the settings menu saves it while Ray-Traced Shadows is off) only turns the shadows off: ray-traced reflections
-    // (PSPRECOMP_VK_RT_REFL=1) still need the device's ray query, which used to be left out of the device then (the row said unavailable).
-    const char* rt_env = ENV_HOT("PSPRECOMP_VK_RT"); const char* rr_env = ENV_HOT("PSPRECOMP_VK_RT_REFL");
-    o.want_ray_query = !(rt_env && !std::strcmp(rt_env, "0") && !(rr_env && rr_env[0] && std::strcmp(rr_env, "0"))) && !ENV_HOT("PSPRECOMP_VK_NO_RT");
+    // Always ask for ray query when the GPU has it (needs a 1.2 instance); the settings rows / PSPRECOMP_VK_RT, _REFL decide whether it is used.
+    o.want_ray_query = !ENV_HOT("PSPRECOMP_VK_NO_RT");
     gl.validation = o.validation;
     if (const char* d = ENV_HOT("PSPRECOMP_VK_DEVICE")) { if (*d >= '0' && *d <= '9') o.device_index = std::atoi(d); else o.device_name = d; }
     if (!gl.ctx.init(o, err)) { delete G; G = nullptr; return false; }
@@ -2115,13 +2112,22 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     return true;
 }
 bool rt_available() { return G && G->rt_on; }
+int rt_default_level() {
+    static const int level = [] {
+        DeviceInfo d; core_device_info(&d);
+        const VkPhysicalDeviceType t = G->ctx.props().deviceType;
+        const int l = psp_rt_level_for(t == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? PspGpuKind::discrete : t == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? PspGpuKind::integrated : PspGpuKind::other, d.name.c_str(), d.vram_total_gb);
+        std::fprintf(stderr, "[VKGL] ray tracing level for this GPU: %d (used where the settings have none)\n", l);
+        return l;
+    }();
+    return level;
+}
 const char* rt_unavailable_reason() {
     static std::string why;
     if (!G) return "";
     if (G->rt_on) return "";
     char name[256]; std::snprintf(name, sizeof name, "%s", G->ctx.device_name().c_str());
-    if (ENV_HOT("PSPRECOMP_VK_NO_RT") || (ENV_HOT("PSPRECOMP_VK_RT") && !std::strcmp(ENV_HOT("PSPRECOMP_VK_RT"), "0")))
-        why = "Turned off by PSPRECOMP_VK_NO_RT / PSPRECOMP_VK_RT=0 for this run.";
+    if (ENV_HOT("PSPRECOMP_VK_NO_RT")) why = "Turned off by PSPRECOMP_VK_NO_RT for this run.";
 #ifdef __ANDROID__
     else if (!pspvk::using_custom_driver())
         why = std::string("This phone's driver (") + name + ") has no ray query (VK_KHR_ray_query). On an Adreno 740 or newer, a Turnip driver under GPU Driver may add it (restart after choosing one).";

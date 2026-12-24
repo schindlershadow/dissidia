@@ -115,6 +115,7 @@ const EnvOpt k_env_opts[] = {
     {"SHOT_FULL", EC_GRAPHICS, 'e', "", "Screenshots capture the whole window instead of just the game picture."},
     {"GL_DEBUG", EC_GRAPHICS, 'e', "", "OpenGL: print the driver's own debug messages (KHR_debug)."},
     {"GL_STATS", EC_GRAPHICS, 'c', "1|2", "OpenGL: count calls (1) and also poll for errors after each (2). Slow."},
+    {"GLOW_LOG", EC_GRAPHICS, 'e', "", "Log where the ray-traced lights of the glowing stage pieces sit, and why a marked piece has none."},
     {"REFL_ONLY", EC_GRAPHICS, 'e', "", "Show only the reflection layer, to see what the reflections are made of."},
 
     // ---- Effects tuning ----
