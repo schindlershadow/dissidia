@@ -1,0 +1,17 @@
+// psp_fg.h: frame generation as the rest of the runtime sees it. Modes, targets and state; psp_fg.cpp ties the host
+// client, the pacing and the renderer together.
+#pragma once
+#include <string>
+#include "psp_gl.h"
+
+enum class FgMode { Off, Fill, X2, X3, X4 };
+void psp_fg_set_mode(FgMode m);
+FgMode psp_fg_mode();
+void psp_fg_set_target(int fps);            // what the player chose (Unlocked: the display's refresh rate)
+void psp_fg_allow(bool fight);              // game module, any thread
+int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
+/// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
+bool psp_fg_available(std::string* why);
+bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
+struct FgStats { int real, shown, generated; bool active; };
+FgStats psp_fg_stats();

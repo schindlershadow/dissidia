@@ -35,6 +35,8 @@
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
+#include "psp_fg.h"
+#include "psp_fg_install.h"
 #include "psp_file_dialog.h"
 
 #include <SDL.h>
@@ -247,6 +249,20 @@ void texpack_install_choose();
 bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
+void frame_gen_pick(int i);
+constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
+std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
+std::atomic<bool> g_fg_downloading{false};
+std::atomic<bool> g_fg_done{false};
+std::atomic<int> g_fg_pct{0};
+std::string g_fg_failure;                   // the worker's answer, read once g_fg_done is set ("" = the files are there)
+std::string g_fg_status;                    // shown under the row after a failed download
+int frame_gen_choice() {
+    auto it = g_saved.find("frame_gen");
+    const char* e = it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN");
+    for (int i = 1; e && i < 5; i++) if (!std::strcmp(e, k_fg_keys[i])) return i;
+    return 0;
+}
 
 // FSR 1 sharpening levels as RCAS attenuation in hundredths of a stop (level 0 = RCAS off; 4 = AMD's 0.2 default region)
 constexpr int k_fsr_levels[5] = {-1, 150, 100, 50, 20};
@@ -281,6 +297,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
+           ROW_FRAME_GEN, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -1239,6 +1256,26 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Frame rate (multiples of 30)\nBattles run at this many frames a second; the PSP ran 30. Pick a rate your device can hold: if it cannot reach the target, the game will run slower than normal and stutter. Costs CPU and GPU time in proportion. Menus stay at 30. Unlocked: no limit, the battle is drawn as often as the device manages (the game itself still runs at its normal speed, and online it counts as 240 fps); turn Vertical Sync on to cap it at the screen's refresh rate and save power. Saved.";
             break;
         }
+        case ROW_FRAME_GEN: {
+            static const char* const names[] = {"Off", "Fill Missing Frames", "2x", "3x", "4x"};
+            std::string why;
+            const bool avail = psp_fg_available(&why);
+            const int i = avail ? frame_gen_choice() : 0;
+            m.label = "Frame Generation (MAKO FG)";
+            if (i && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
+            else m.value = std::string(names[i]) + (i && !renderer_vulkan_at_start() ? "  (next start)" : "");
+            m.disabled = !avail;
+            m.can_dec = avail && i > 0;
+            m.can_inc = avail && i < 4;
+            m.help = "Frame Generation (MAKO FG)\n" + (avail ? std::string() : why + " ") +
+                     "Draws extra frames between the real ones in battles. Fill Missing Frames adds only what the game misses of your Frame Rate; 2x to 4x draw fewer real frames and generate the rest. The HUD and menus are never generated. Adds about one frame of input delay while it works. The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use. Saved.";
+            break;
+        }
+        case ROW_FRAME_GEN_STATUS:
+            m.label = "Result";
+            m.value = g_fg_status;
+            m.help = "Frame Generation (MAKO FG)\n" + g_fg_status;
+            break;
         case ROW_RENDERER: {
             std::string why;
             const bool avail = renderer_vulkan_available(&why);
@@ -2376,7 +2413,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
-    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
+    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: case ROW_FRAME_GEN_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
 }
@@ -2575,6 +2612,55 @@ void apply_fps(int i) {
     if (!g_fps.set || i < 0 || i >= g_fps.count) return;
     g_fps.set(g_fps.rates[i]);
     save("fps", std::to_string(g_fps.rates[i]));
+}
+
+// ---- frame generation (psp_fg.h) -----------------------------------------------------------------------------------------------------
+// The files are checked (that hashes them) and, when missing, downloaded on a worker thread. One at a time.
+void frame_gen_fetch() {
+    if (!psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
+    g_fg_pct = 0;
+    std::thread([] {
+        std::string err;
+        bool ok = psp_fg_installed();
+        if (!ok) {
+            g_fg_downloading = true;
+            ok = psp_fg_install(&g_fg_pct, &err);
+            std::fprintf(stderr, "[SETTINGS] frame generation download: %s\n", ok ? "installed" : err.c_str());
+        }
+        g_fg_failure = ok ? std::string() : "Not installed: " + err;
+        g_fg_done = true;
+    }).detach();
+}
+void frame_gen_pick(int i) {
+    if (!psp_fg_available(nullptr)) return;
+    save("frame_gen", k_fg_keys[i]);
+    g_fg_status.clear();
+    if (i) {
+        const auto it = g_saved.find("renderer");
+        if (!renderer_vulkan_at_start() || (it != g_saved.end() && it->second == "gl")) save("renderer", "vulkan");
+        if (!renderer_vulkan_at_start()) g_restart_pending = true;
+        frame_gen_fetch();
+    }
+    if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }   // the status row goes
+}
+void frame_gen_tick() {
+    static bool started = false;
+    if (!started) { started = true; if (frame_gen_choice()) frame_gen_fetch(); }   // picked in an earlier run, files not there yet
+    if (g_fg_done.exchange(false)) {
+        g_fg_status = g_fg_failure;
+        if (!g_fg_status.empty()) save("frame_gen", "off");
+        g_fg_downloading = false;
+        g_fg_busy = false;
+        if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }
+        g_dirty = true;
+    }
+    const FgMode mode = g_fg_busy ? FgMode::Off : FgMode(frame_gen_choice());   // nothing unchecked is ever run
+    psp_fg_set_mode(mode);
+    if (mode == FgMode::Off || !g_fps.get) return;
+    int fps = g_fps.get();
+    SDL_DisplayMode dm;
+    if (fps >= 1000 && win() && SDL_GetWindowDisplayMode(win(), &dm) == 0 && dm.refresh_rate > 0) fps = dm.refresh_rate;   // Unlocked
+    psp_fg_set_target(fps);
 }
 
 // Voice language: the saved choice, else the launch environment; changes apply at the next start.
@@ -2920,6 +3006,11 @@ void change(int d) {   // left / right on the selected row
     case ROW_FPS: {
         const int i = fps_index() + d;
         if (i >= 0 && i < g_fps.count) apply_fps(i);
+        break;
+    }
+    case ROW_FRAME_GEN: {
+        const int i = frame_gen_choice() + d;
+        if (i >= 0 && i <= 4) frame_gen_pick(i);
         break;
     }
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", d > 0 ? "vulkan" : "gl"); break;   // left: OpenGL, right: Vulkan
@@ -3312,6 +3403,10 @@ void build_rows() {
         add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
+#ifdef PSPRECOMP_HAVE_FG
+        add(ROW_FRAME_GEN);
+        if (!g_fg_status.empty()) add(ROW_FRAME_GEN_STATUS);
+#endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
@@ -4348,6 +4443,7 @@ void confirm_row() {
     case ROW_FPS:
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
+    case ROW_FRAME_GEN: frame_gen_pick((frame_gen_choice() + 1) % 5); break;
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); break;
     case ROW_ASTC_GPU: save("astc_gpu", astc_gpu_choice() ? "0" : "1"); break;
     case ROW_GPU: {   // cycles round: system, each installed driver
@@ -4825,6 +4921,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("fps")) != g_saved.end() && std::atoi(it->second.c_str()) > 0) put("PSPRECOMP_FPS", it->second);
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
+    if ((it = g_saved.find("frame_gen")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
@@ -5110,6 +5207,7 @@ static void hdr_display_tick() {
 
 void psp_settings_tick() {
     apply_default_frame_rate();
+    frame_gen_tick();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown

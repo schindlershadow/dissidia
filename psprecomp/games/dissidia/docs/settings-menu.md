@@ -173,6 +173,19 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
 - `PspDebugToggle` has `def` (the value Reset All sets) and `group`: rows with the same group name are listed on a submenu row of the Debug page (Cross opens, Back returns; the row shows "N of M on"). The Dissidia tag team rows use group "Tag Team". Generic code only: `g_dbg_groups`, `PAGE_DBGGRP`, `ROW_GRP0..`.
 - Debug > **Reset All** (last row, asks Yes / No, No pre-selected): Performance Overlay off, FX Shaders on, GPU Sync off, Vertex Upload Sub, Glow Softening / Passes on, Effect Light sliders 2.5 / 1.5, chord window 70 ms, every game toggle to its `def`, and every developer option back to its default (those apply at the next start). Saved.
 
+## Frame Generation row
+
+**Display > Frame Generation (MAKO FG)**, directly under Battle Frame Cap, only in builds with `PSPRECOMP_HAVE_FG` (Linux x86_64 with the Vulkan
+backend): Off, Fill Missing Frames, 2x, 3x, 4x; saved as `frame_gen` = `off` | `fill` | `2` | `3` | `4`, `PSPRECOMP_FRAME_GEN` takes the same
+values, default off, anything else is off. So far the row only stores the choice and fetches the files: `psp_fg.cpp` presents nothing yet.
+
+- Picking a mode without the files downloads them (`psp_fg_install.h`) on a worker thread; the row shows `Downloading N %`. One at a time,
+  not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine. When it ends the mode picked last applies
+  (`psp_fg_set_mode`), until then Off. A failure saves `off` and shows the reason on a Result row below.
+- A mode picked in an earlier run whose files are missing (the game was closed mid-download) is fetched again at the start.
+- On OpenGL a pick also saves `renderer=vulkan` and asks for the restart. A GPU whose Vulkan driver cannot share images and timeline
+  semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that restart).
+
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses
   `tagteam_lobby=mode,size,fill,strength,stage,rules,judgement,exb,assist` for the battle lobby's last choice.
