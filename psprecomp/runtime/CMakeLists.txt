@@ -97,8 +97,8 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         endif()
         list(APPEND PSP_VKGL_SOURCES src/vk/psp_vk_rt.cpp)   # ray-queried shadows (desktop; Android with a custom driver that has ray query)
         list(APPEND PSP_VKGL_SOURCES src/vk/vkgl_share.cpp)   # images shared with the frame generation host (stubs without PSPRECOMP_HAVE_FG)
-        if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
-            set(PSP_HAVE_FG ON)   # Windows x64 joins with psp_fg_host_win.cpp
+        if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            set(PSP_HAVE_FG ON)
         endif()
         message(STATUS "psprecomp: Vulkan backend enabled")
     elseif(PSPRECOMP_REQUIRE_VULKAN)
@@ -348,6 +348,7 @@ set(RUNTIME_SOURCES
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere
     src/psp_fg_host.cpp      # frame generation host client; stubs without PSPRECOMP_HAVE_FG
+    src/psp_fg_host_win.cpp  # its Windows side; empty elsewhere
     ${PSP_VKGL_SOURCES}
 )
 
@@ -594,6 +595,9 @@ if(PSP_VKGL_SOURCES)
     target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_VKGL)
     if(PSP_HAVE_FG)
         target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_FG)
+        if(WIN32)
+            target_link_libraries(psprecomp_core PUBLIC advapi32)   # psp_fg_host_win.cpp, fg_helper/lossless_find.cpp
+        endif()
     endif()
     target_include_directories(psprecomp_core PRIVATE ${PSP_VKGL_INCLUDES})
     if(ANDROID AND NOT PSP_ANDROID_GLSLANG)
@@ -691,18 +695,25 @@ add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
 target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME fg_pace COMMAND test_fg_pace)
-if(NOT WIN32)
+if(NOT ANDROID)
     # The finder of the player's Lossless.dll (fg_helper/lossless_find.h) on made-up files.
     add_executable(test_lossless_find tests/test_lossless_find.cpp fg_helper/lossless_find.cpp
         src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
     target_include_directories(test_lossless_find PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
-    target_link_libraries(test_lossless_find PRIVATE pthread)
+    target_link_libraries(test_lossless_find PRIVATE $<IF:$<PLATFORM_ID:Windows>,advapi32,pthread>)
     add_test(NAME lossless_find COMMAND test_lossless_find)
     add_executable(test_fg_install tests/test_fg_install.cpp src/psp_fg_install.cpp src/psp_download.cpp src/hle/psp_http.cpp ${PSP_CACERT_CPP}
         src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
     target_include_directories(test_fg_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
-    target_link_libraries(test_fg_install PRIVATE pthread)
-    add_test(NAME fg_install COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fg_install.sh $<TARGET_FILE:test_fg_install>)
+    if(WIN32)   # run by hand against tests/http_test_server.py (no bash there)
+        target_link_libraries(test_fg_install PRIVATE ws2_32 advapi32)
+        if(TARGET PkgConfig::MBEDTLS)
+            target_link_libraries(test_fg_install PRIVATE PkgConfig::MBEDTLS)
+        endif()
+    else()
+        target_link_libraries(test_fg_install PRIVATE pthread)
+        add_test(NAME fg_install COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fg_install.sh $<TARGET_FILE:test_fg_install>)
+    endif()
 endif()
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
@@ -975,7 +986,7 @@ endif()
 
 # Frame generation host client (psp_fg_host.h) against a fake host; with PSPRECOMP_MAKO_FG_DIR set also against MAKO FG's own.
 if(PSP_HAVE_FG)
-    add_executable(fake_fg_host tests/fake_fg_host.cpp)
+    add_executable(fake_fg_host $<IF:$<PLATFORM_ID:Windows>,tests/fake_fg_host_win.cpp,tests/fake_fg_host.cpp>)
     target_include_directories(fake_fg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_executable(test_fg_host tests/test_fg_host.cpp)
     target_compile_definitions(test_fg_host PRIVATE FAKE_FG_HOST="$<TARGET_FILE:fake_fg_host>" TEST_FG_REAL)

@@ -1,15 +1,71 @@
-// Images and the timeline semaphore that the frame generation host imports (vkgl.h). Linux: opaque fds. The host is another
-// process on the same GPU, so ownership goes to and from VK_QUEUE_FAMILY_EXTERNAL.
+// Images and the timeline semaphore that the frame generation host imports (vkgl.h). Linux: opaque fds, Windows: opaque NT
+// handles. The host is another process on the same GPU, so ownership goes to and from VK_QUEUE_FAMILY_EXTERNAL.
 #include "vkgl.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "vkgl_internal.h"
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>   // here only: its macros (near, far) break the GE code
+#include <vulkan/vulkan_win32.h>
+#else
 #include <unistd.h>
+#endif
 #include <cstdio>
 #include <cstring>
 
 namespace vkgl {
 namespace {
+
+// ---- Platform: the kind of handle the host gets, exporting it, closing ours -------------------------------------------------
+#ifdef _WIN32
+constexpr auto kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+constexpr auto kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_WIN32_BIT;
+bool export_memory(VkDevice dev, VkDeviceMemory memory, FgHandle* out) {
+    VkMemoryGetWin32HandleInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_WIN32_HANDLE_INFO_KHR};
+    gi.memory = memory; gi.handleType = kMemoryHandle;
+    HANDLE h = nullptr;
+    const auto get = reinterpret_cast<PFN_vkGetMemoryWin32HandleKHR>(vkGetDeviceProcAddr(dev, "vkGetMemoryWin32HandleKHR"));
+    if (!get || get(dev, &gi, &h) != VK_SUCCESS) return false;
+    *out = reinterpret_cast<FgHandle>(h);
+    return true;
+}
+bool export_semaphore(VkDevice dev, VkSemaphore semaphore, FgHandle* out) {
+    VkSemaphoreGetWin32HandleInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_WIN32_HANDLE_INFO_KHR};
+    gi.semaphore = semaphore; gi.handleType = kSemaphoreHandle;
+    HANDLE h = nullptr;
+    const auto get = reinterpret_cast<PFN_vkGetSemaphoreWin32HandleKHR>(vkGetDeviceProcAddr(dev, "vkGetSemaphoreWin32HandleKHR"));
+    if (!get || get(dev, &gi, &h) != VK_SUCCESS) return false;
+    *out = reinterpret_cast<FgHandle>(h);
+    return true;
+}
+void close_exported(FgHandle h) { if (h != -1) CloseHandle(reinterpret_cast<HANDLE>(h)); }
+#else
+constexpr auto kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+constexpr auto kSemaphoreHandle = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+bool export_memory(VkDevice dev, VkDeviceMemory memory, FgHandle* out) {
+    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
+    gi.memory = memory; gi.handleType = kMemoryHandle;
+    int fd = -1;
+    if (vkGetMemoryFdKHR(dev, &gi, &fd) != VK_SUCCESS) return false;
+    *out = fd;
+    return true;
+}
+bool export_semaphore(VkDevice dev, VkSemaphore semaphore, FgHandle* out) {
+    VkSemaphoreGetFdInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
+    gi.semaphore = semaphore; gi.handleType = kSemaphoreHandle;
+    int fd = -1;
+    if (vkGetSemaphoreFdKHR(dev, &gi, &fd) != VK_SUCCESS) return false;
+    *out = fd;
+    return true;
+}
+void close_exported(FgHandle h) { if (h >= 0) close((int)h); }
+#endif
 
 VkSemaphore g_timeline = VK_NULL_HANDLE;
 
@@ -56,7 +112,7 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     Img im;
     im.fmt = VK_FORMAT_R8G8B8A8_UNORM; im.w = w; im.h = h; im.valid_levels = 1; im.gen = core_new_gen();
     VkExternalMemoryImageCreateInfo ext{VK_STRUCTURE_TYPE_EXTERNAL_MEMORY_IMAGE_CREATE_INFO};
-    ext.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    ext.handleTypes = kMemoryHandle;
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.pNext = &ext;
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = im.fmt; ii.extent = {(uint32_t)w, (uint32_t)h, 1};
@@ -78,7 +134,7 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     VkMemoryDedicatedAllocateInfo ded{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
     ded.image = im.image;
     VkExportMemoryAllocateInfo exp{VK_STRUCTURE_TYPE_EXPORT_MEMORY_ALLOCATE_INFO};
-    exp.pNext = &ded; exp.handleTypes = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
+    exp.pNext = &ded; exp.handleTypes = kMemoryHandle;
     VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
     ai.pNext = &exp; ai.allocationSize = mr.size; ai.memoryTypeIndex = type;
     if (type == mp.memoryTypeCount || vkAllocateMemory(dev, &ai, nullptr, &im.own) != VK_SUCCESS) return fail("allocation");
@@ -87,23 +143,21 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     vi.image = im.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = im.fmt; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     if (vkCreateImageView(dev, &vi, nullptr, &im.view) != VK_SUCCESS) return fail("view");
     im.att_view = im.view;
-    VkMemoryGetFdInfoKHR gi{VK_STRUCTURE_TYPE_MEMORY_GET_FD_INFO_KHR};
-    gi.memory = im.own; gi.handleType = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-    int fd = -1;
-    if (vkGetMemoryFdKHR(dev, &gi, &fd) != VK_SUCCESS) return fail("fd export");
+    FgHandle handle = -1;
+    if (!export_memory(dev, im.own, &handle)) return fail("handle export");
     const GLuint id = obj_gen_tex();
     Tex* t = get_tex(id);
     t->img = im; t->ifmt = GL_RGBA8;
     t->sp.min = t->sp.mag = GL_LINEAR; t->sp.wrap_s = t->sp.wrap_t = GL_CLAMP_TO_EDGE;
     core_image_barrier(t->img, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_IGNORED, VK_QUEUE_FAMILY_IGNORED);
     flush();
-    out->tex = id; out->handle = fd;
+    out->tex = id; out->handle = handle;
     return true;
 }
 
 void destroy_shared_image(SharedImage* s) {
     if (!s) return;
-    if (s->handle >= 0) close((int)s->handle);
+    close_exported(s->handle);
     if (s->tex && G) del_tex(s->tex);
     *s = SharedImage{};
 }
@@ -113,17 +167,13 @@ bool create_timeline(FgHandle* h) {
     destroy_timeline();
     VkDevice dev = core_context().device();
     VkExportSemaphoreCreateInfo exp{VK_STRUCTURE_TYPE_EXPORT_SEMAPHORE_CREATE_INFO};
-    exp.handleTypes = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
+    exp.handleTypes = kSemaphoreHandle;
     VkSemaphoreTypeCreateInfo type{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
     type.pNext = &exp; type.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
     VkSemaphoreCreateInfo ci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
     ci.pNext = &type;
     if (vkCreateSemaphore(dev, &ci, nullptr, &g_timeline) != VK_SUCCESS) return false;
-    VkSemaphoreGetFdInfoKHR gi{VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR};
-    gi.semaphore = g_timeline; gi.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT;
-    int fd = -1;
-    if (vkGetSemaphoreFdKHR(dev, &gi, &fd) != VK_SUCCESS) { destroy_timeline(); return false; }
-    *h = fd;
+    if (!export_semaphore(dev, g_timeline, h)) { destroy_timeline(); return false; }
     return true;
 }
 

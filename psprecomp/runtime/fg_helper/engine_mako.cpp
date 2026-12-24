@@ -15,7 +15,7 @@ struct Mako : FgEngineImpl {
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float flow, bool half,
                                                const FgFrame src[2], std::span<const FgFrame> out) {
     using namespace Bloodframe::Mako;
-    const Model model = readModel(arg);
+    const Model model = readModel(std::filesystem::u8path(arg));
     std::vector<Frame> outputs;
     for (const FgFrame& o : out) outputs.push_back({o.image, o.view});
     Options options;
