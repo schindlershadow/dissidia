@@ -4855,7 +4855,8 @@ def check_mp_extra_ko_rb(a, out): return check_mp_extra_ko(a, out, rb=True)
 
 def check_mp_six_fighters(a, out):
     """18 Dec (#232 fighter role): an online free-for-all of SIX humans (mp_menus ffa --n 6 --tag --battle, Order's Sanctuary); copies A and B drive the slot
-    fighters, C..F drive extras (retail made them spectators). Each copy holds the stick up 1.5 s and presses L twice (--drive-test). Asserts on every copy:
+    fighters, C..F drive extras (retail made them spectators). Each copy holds the stick up 1.5 s and presses L twice (--drive-test, 22 s into
+    the battle: the six intro lines end at about 19 s). Asserts on every copy:
     NETSYNC 0, its walk goes into the shown screen (min cos > 0.9, [XVIEW]), the game shows the camera slot of the fighter it drives (an extra's camslot);
     on C..F: retail's local-player mark moved to its extra ([LOCALPL]) and the HUD's own panel is its extra ([HUDLOCAL]).
     PSPRECOMP_TAGTEAM_LOCALPL_OLD=1 (--env) fails it."""
@@ -4866,7 +4867,7 @@ def check_mp_six_fighters(a, out):
         return v.ok, v.lines
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_XVIEWLOG=1', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '6', '--tag',
-           '--drive-test', 'A,B,C,D,E,F', '--drive-delay', '14', '--secs', '26', '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--drive-test', 'A,B,C,D,E,F', '--drive-delay', '22', '--secs', '34', '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1500)
         v.check(r.returncode == 0, 'the six-player battle ran (rc %d)%s' % (r.returncode, '' if r.returncode == 0 else ': ' + r.stderr[-300:].replace('\n', ' | ')))
