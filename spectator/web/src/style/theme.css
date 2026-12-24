@@ -205,6 +205,7 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .me { display: grid; gap: 14px; }
 .me-hint { color: var(--dim); max-width: 70ch; margin: 0; }
 .me-signin { max-width: 640px; }
+#me-upload.drop { outline: 2px dashed var(--gold-1); outline-offset: 3px; }
 .me-tools { display: flex; flex-wrap: wrap; gap: 10px; }
 .me-row .plate-in { display: grid; grid-template-columns: 9rem 9rem 1fr auto auto; gap: 14px; align-items: center; }
 .me-actions, .me-bar { grid-column: 1 / -1; }

@@ -987,6 +987,64 @@ class TResume(unittest.TestCase):
             self.assertEqual(up(f)[0], 200); self.assertEqual(up(f)[0], 200)
         finally: s.stop()
 
+    def test_replay_save_queue(self):
+        """/api/me/replays: a save uploaded on the site waits for the converter, becomes a match or gets a reason, and only its player sees it"""
+        import base64, tempfile, shutil
+        root = tempfile.mkdtemp(prefix="replay_jobs."); s = Srv(replay_jobs_dir=root, cookie_secure=False, replay_saves_waiting=3, replay_saves_per_pub_hour=7)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            def signin():
+                cr = FP.register(http); code = s.j("/api/weblogin", data=b"{}", method="POST", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]})[1]["code"]
+                with urllib.request.urlopen(urllib.request.Request(http + "/api/session", json.dumps({"code": code}).encode(), {"Content-Type": "application/json"}, method="POST")) as r:
+                    return {"Cookie": r.headers["Set-Cookie"].split(";")[0], "Origin": http}
+            me, other = signin(), signin(); b = lambda x: base64.b64encode(x).decode()
+            good = {"REPLAY.BIN": b(bytes(48816)), "PARAM.SFO": b(b"\0PSF" + bytes(500)), "WALK.BIN": b(b"DSPWALK1" + bytes(200000))}
+            up = lambda f, h=me: s.j("/api/me/replays", data=json.dumps({"files": f}).encode(), headers=h, method="POST")
+            ls = lambda h=me: s.j("/api/me/replays", headers=h)[1]["uploads"]
+            def refused(f, h):                                                              # unread: the answer, or the connection closed under a client that still sends
+                try: self.assertEqual(up(f, h)[0], 413)
+                except (urllib.error.URLError, ConnectionError): pass
+            refused({k: v for k, v in good.items() if k != "WALK.BIN"}, {}); self.assertEqual(s.j("/api/me/replays")[0], 401)
+            self.assertEqual(up(good, {"Cookie": me["Cookie"]})[0], 403)                    # another site's page
+            for f in ({}, {"REPLAY.BIN": good["REPLAY.BIN"]}, dict(good, **{"REPLAY.BIN": b(bytes(48799))}), dict(good, **{"PARAM.SFO": b(bytes(500))}), dict(good, **{"../x": b(b"x")}),
+                      dict(good, **{"WALK.BIN": b(bytes(100))}), dict(good, **{"PARAM.SFO": 7}), dict(good, **{"PARAM.SFO": "@@"}), "x"):
+                self.assertEqual(up(f)[0], 400)
+            refused(dict(good, **{"WALK.BIN": b(b"DSPWALK1" + bytes(700000))}), me); self.assertEqual(os.listdir(root + "/in"), [])
+            ids = []
+            for k in range(3): c, d = up(good); self.assertEqual(c, 200); ids.append(d["uploads"][0]["id"])
+            self.assertEqual(up(good)[0], 503); self.assertEqual([u["ahead"] for u in ls()], [2, 1, 0]); self.assertEqual(ls(other), [])
+            self.assertEqual(sorted(os.listdir(root + "/in/" + ids[0])), ["PARAM.SFO", "REPLAY.BIN", "WALK.BIN"])
+            def result(i, rec=None, **r):                                                   # what replay_worker.py leaves
+                t = root + "/work_" + i; os.mkdir(t); json.dump(r, open(t + "/result.json", "w"))
+                if rec is not None: open(t + "/replay.dspcrec", "wb").write(rec)
+                os.rename(t, root + "/out/" + i)
+            open(root + "/run/" + ids[0], "w").write("1"); self.assertEqual(ls()[2]["state"], "converting")
+            s.restart()                                                                     # the queue outlives the server (sign-ins do not)
+            rec = self._recording(FP.gen_match(930, 1, 10)); result(ids[0], rec, ok=True); result(ids[1], b"junk", ok=True); result(ids[2], ok=False, error="inexact")
+            end = time.time() + 10
+            while time.time() < end and os.listdir(root + "/in"): time.sleep(0.2)
+            st = {i: json.load(open(root + "/meta/%s.json" % i)) for i in ids}
+            self.assertEqual([st[i]["state"] for i in ids], ["done", "failed", "failed"]); self.assertEqual([st[i].get("error") for i in ids], [None, "failed", "inexact"])
+            for d in ("in", "out", "run"): self.assertEqual(os.listdir(root + "/" + d), [])
+            l = s.j("/api/matches")[1]; self.assertEqual((l["total"], l["matches"][0]["id"]), (1, int(st[ids[0]]["match"]))); self.assertEqual(s.j("/api/players")[1]["total"], 0)
+            self.assertNotIn(st[ids[0]]["pub"], json.dumps(l))
+            h = signin(); i = up(good, h)[1]["uploads"][0]["id"]; open(root + "/run/" + i, "w").write("1")          # erased while the converter is at it: nothing stays
+            self.assertEqual(s.j("/api/me/erase-profile", data=b"{}", headers=h, method="POST")[0], 200); result(i, rec, ok=True); time.sleep(2.5)
+            for d in ("in", "out", "run"): self.assertEqual(os.listdir(root + "/" + d), [])
+            self.assertFalse(os.path.exists(root + "/meta/%s.json" % i)); self.assertEqual(s.j("/api/matches")[1]["total"], 1)
+        finally: s.stop(); shutil.rmtree(root)
+        s = Srv()                                                                           # without a folder: off
+        try: self.assertEqual(s.j("/api/me/replays")[0], 401)
+        finally: s.stop()
+
+    def test_forwarded_address(self):
+        """behind the proxy the per-address limits go by the address the proxy saw, not by one the client made up"""
+        s = Srv(register_per_ip_hour=3)
+        try:
+            reg = lambda x: s.j("/api/register", data=b"{}", method="POST", headers={"X-Forwarded-For": x})[0]
+            self.assertEqual([reg("10.9.9.%d, 203.0.113.7" % i) for i in range(5)], [200, 200, 200, 429, 429]); self.assertEqual(reg("203.0.113.8"), 200)
+        finally: s.stop()
+
     def test_live_replay_bin(self):
         """GET /api/live/KEY/replay.bin?from=N: a viewer that asks again and again gets every record once, and 404 when the match is over"""
         s = Srv()

@@ -18,7 +18,7 @@ export function historyPage(root, params) {
   const player = h('input', { type: 'search', placeholder: 'Any player', 'aria-label': 'Player', value: state.player });
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
   const list = h('div', { class: 'rows' }, spinner()), picks = h('nav', { class: 'picks', 'aria-label': 'Most picked fighters', hidden: true }), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.'))), picks, filtBtn, filters, pill, list, pager);
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.')), h('a', { class: 'btn small', id: 'up-link', href: '#/me' }, h('span', null, 'Upload a replay'))), picks, filtBtn, filters, pill, list, pager);
   // a menu only offers what some stored battle has (and what the address asks for); a menu without a choice is not shown
   const choice = {};
   const fillFilters = (f) => {

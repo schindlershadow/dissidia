@@ -86,7 +86,26 @@ Retention: `keep_days` (90), `max_matches`, `max_db_mb` (oldest first, hourly or
 JSON config (`spectate_server.example.json`; `--config` or `$SPECTATE_CONFIG`), stderr logs (journald) with a stats line per minute,
 `/healthz`. CLI: `serve | tokens | revoke P | unrevoke P | purge | stats | merge ID ID ...` (`merge` joins stored matches of one key into the first id in tick order, keeps the final RESULT, deletes the others; run it with the server stopped or idle). The web app is read from `static_dir` on every request, so a web-only update needs no restart (`NO_RESTART=1 deploy/install.sh user`); `install.sh user` otherwise restarts the server and asks first when `/api/live` shows live matches.
 
-### Deploy (NOT done; needs the user's go-ahead)
+### Uploaded replays
+My matches > **Upload a replay** takes the game's own Battle Replay saves from signed-in players (a folder, files or a .zip; the page picks out `REPLAY.BIN`, `PARAM.SFO`, `WALK.BIN`).
+- `POST /api/me/replays` `{"files": {NAME: base64}}` and `GET /api/me/replays` -> `{"uploads": [{id, at, state: queued | converting | done | failed, ahead, match, duplicate, error}]}`; session cookie and
+  own Origin. `error`: `inexact` (does not play back as recorded), `timeout`, `too_short`, `failed`. 503 `queue_full`, 429 over `replay_saves_per_pub_hour` (10).
+- The web server never runs the game. It puts the save into `replay_jobs_dir` (`replay_jobs.py`; empty = uploads are off); `replay_worker.py`, the service `dissidia-replays`, converts one at a time and
+  leaves the recording there; the web server checks and stores it as it does for `POST /api/replays`. The queue outlives a restart of either. Files go when a save is through, its line after a day.
+- A save from a stranger is parsed by the game's own code, so the game runs in a sandbox (`replay_convert.py --sandbox`, bwrap): no network, no devices, CPU drawing; it sees `/usr`, the game's own
+  files (by name, not the whole work folder) and that one save read only, and can write only its own temporary folder.
+- Around that, the converter has an account of its own, `dissidia-replays` (no login, no home), and a system service without internet. It cannot read the site's config or database.
+  The two accounts meet only in the queue, `/var/lib/dissidia-replays/jobs`: `in` is read only to the converter, `meta` and `tmp` are closed to it, `run` / `out` belong to the converter and,
+  through their group (setgid, `UMask=0007`), to the web server, which opens no links there.
+- Set up or update: `sudo deploy/setup_replays.sh` (needs `spectator/web/dist` built). It makes the account, copies the game and the converter to `/opt/dissidia-replays` (root's), converts a real replay
+  under the real service settings, and only then backs the site up and runs `install.sh user`; a site that does not start is put back. `sudo deploy/setup_replays.sh remove` undoes it, the site stays.
+  It first tries the service with `ProtectHome` / `ProtectSystem` / `PrivateTmp`, and without them when bwrap cannot start that way (seen on Ubuntu in a user service).
+- Its source is a work folder, `~/dissidia/work_replayconv` (`REPLAY_WORK`): `disc0` (US disc, a link will do), `ms0` with a `ULUS10566GameData00` save, `build/psprecomp_runtime` + `build/shaders.pack`
+  (Linux build; `strip` it), `EBOOT.dec.elf`, `eboot_image.bin`, `OVL_*.bin`, and `test/kuja`, the replay for the test. The game there is updated by hand, after a change to replays or the recorder; then run the script again.
+- Speed on schindlerserver: a 3 minute fight takes 20-80 s, depending on what else runs. Logs: `journalctl -u dissidia-replays`.
+- Tests: `test_spectate.py` (`test_replay_save_queue`), `spectator/web/tests/upload_checks.mjs` (browser, real converter).
+
+### Deploy
 Site: `https://dissidia.schindlershadow.com/watch` (config `base_path: "/watch"`, web app built with `SPECTATOR_BASE=/watch/`, API/WS
 URLs relative to the base; `/` is the static homepage, deploy/homepage). Use `deploy/install.sh` (idempotent):
 ```

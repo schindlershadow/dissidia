@@ -5,6 +5,8 @@ Code: `runtime/replay_play.cpp`, `tools/replay_convert.py`.
 
 ## Putting a replay on the spectator site
 
+Players use **My matches > Upload a replay** on the site: the server converts the save (`tools/spectate_server/README.md`, "Uploaded replays"). By hand, with the same converter:
+
     tools/replay_convert.py --work W SAVE_FOLDER... --out OUT                             # -> OUT/<folder>-<id>.dspcrec
     tools/replay_convert.py --work W SAVE_FOLDER... --out OUT --upload https://SITE/watch --key W/spectate.key
 
@@ -13,6 +15,8 @@ It runs the game hidden, muted, at low priority and as fast as it goes (a 3-minu
 
 - A replay holds pad presses, not positions, so it is right only if the game plays it exactly as it was recorded. If the fight ends before the recorded pads are used up, or
   goes on after them, the tool warns and does **not** upload it. A replay recorded on a PSP plays exactly.
+- A replay saved before its fight was over is refused as well: the game plays on without pads until the CPU or the clock ends the fight, so the converter stops 3 s past the last recorded frame.
+- `--sandbox` shuts the game in (Linux, bwrap). The site always does.
 - A replay recorded by this build plays exactly when its `WALK.BIN` (the angles the fighters walked at, [replay-fidelity.md](replay-fidelity.md)) is in the folder: pass the
   whole save folder. Without it a fight walked with the analogue stick drifts, which the check above does not always notice. Tag battles cannot be converted.
 - Mods are off during the run, since a replay is of the retail game.
@@ -23,7 +27,7 @@ It runs the game hidden, muted, at low priority and as fast as it goes (a 3-minu
 ## REPLAY.BIN
 
 Encrypted with the savedata cipher and a key of its own at `0x089CB708` (save descriptor + 11156, `FUN_088B0AF8`), not GameData's. PSP saves have PARAM.SFO params flag 0x41
-(mode 5), PPSSPP's and ours 0x21 (mode 3). The payload is 48800 bytes: a 232-byte header and the 48568-byte record.
+(mode 5), PPSSPP's and ours 0x21 (mode 3). The file is 48816 or 48800 bytes (both exist). The payload is 48800 bytes: a 232-byte header and the 48568-byte record.
 
 | Record offset | |
 |---|---|

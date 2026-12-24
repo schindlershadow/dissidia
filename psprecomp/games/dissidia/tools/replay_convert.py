@@ -14,6 +14,14 @@ import argparse, concurrent.futures, json, os, re, shutil, signal, subprocess, s
 FAIL = re.compile(r'\[(?:REPLAY|SPECSITE)\] (?:.*)FAILED.*')
 
 
+GOES_ON = 'the fight goes on after the recorded pads: it did not play back as recorded, or it was saved before it ended'
+
+
+def goes_on(text):
+    """True when the fight ran for more than 3 s past the last recorded frame (nobody holds a pad then, and the CPU or the clock ends it some day)"""
+    return any(int(n) > int(m) + 90 for n, m in re.findall(r'\[REPLAY\] (?:over at )?frame (\d+) of (\d+)', text))
+
+
 def game_env(tmp, work, ms0, save, rec, ff):
     env = {k: v for k, v in os.environ.items() if not k.startswith('PSPRECOMP_') and k not in ('DISPLAY', 'WAYLAND_DISPLAY')}
     ini = os.path.join(tmp, 'settings.ini')
@@ -29,36 +37,63 @@ def game_env(tmp, work, ms0, save, rec, ff):
     return env
 
 
+GAME_FILES = re.compile(r"EBOOT\.(?:dec\.elf|enc\.bin)|eboot_image\.bin|OVL_\w+\.bin")
+
+
+def sandbox(box, work, save, env, exe):
+    """The command prefix that shuts the game in: no network, no devices, no home folder, nothing writable but `box`. It sees the system's /usr, the
+    game's own files (by name: a work folder can hold a site key, cloud sign-ins, settings) and this one save, all read only, and draws on the CPU (a save from a stranger is parsed by the game's own code)."""
+    mesa = '/usr/share/glvnd/egl_vendor.d/50_mesa.json'; keep = {k: v for k, v in env.items() if k.startswith(('PSPRECOMP_', 'SDL_'))}
+    keep.update(HOME=box, XDG_RUNTIME_DIR=box, PATH='/usr/bin', LIBGL_ALWAYS_SOFTWARE='1', GALLIUM_DRIVER='llvmpipe', __EGL_VENDOR_LIBRARY_FILENAMES=mesa,
+                PSPRECOMP_DISC0=os.path.realpath(env['PSPRECOMP_DISC0']))
+    c = ['prlimit', '--fsize=%d' % (64 << 20), '--core=0', 'bwrap', '--unshare-all', '--unshare-user', '--disable-userns', '--die-with-parent', '--new-session', '--cap-drop', 'ALL', '--clearenv', '--ro-bind', '/usr', '/usr',
+         '--symlink', 'usr/lib', '/lib', '--symlink', 'usr/lib64', '/lib64', '--ro-bind', '/etc/ld.so.cache', '/etc/ld.so.cache',
+         '--ro-bind-try', '/etc/alternatives', '/etc/alternatives', '--proc', '/proc', '--dev', '/dev', '--tmpfs', '/tmp']
+    c += ['--dir', work]
+    pack = os.path.join(os.path.dirname(exe), 'shaders.pack')
+    for d in [os.path.join(work, n) for n in sorted(os.listdir(work)) if GAME_FILES.fullmatch(n)] + [exe] + [pack] * os.path.exists(pack) + [keep['PSPRECOMP_DISC0'], save]: c += ['--ro-bind', d, d]
+    c += ['--bind', box, box, '--chdir', work]
+    for k, v in keep.items(): c += ['--setenv', k, v]
+    return c
+
+
 def convert(save, a):
     save = os.path.abspath(save); name = os.path.basename(save)
     if not (os.path.isfile(os.path.join(save, 'REPLAY.BIN')) and os.path.isfile(os.path.join(save, 'PARAM.SFO'))):
         return save, None, 'not a replay save (needs PARAM.SFO and REPLAY.BIN)'
     work = os.path.abspath(a.work); src = os.path.abspath(a.ms0 or os.path.join(work, 'ms0'))
     with tempfile.TemporaryDirectory(prefix='replay_convert.') as tmp:
-        ms0 = os.path.join(tmp, 'ms0')
+        box = os.path.join(tmp, 'box'); os.mkdir(box); ms0 = os.path.join(box, 'ms0')     # all the game can write; the log is kept outside it
         shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json', '*Replay[0-9][0-9]'))
-        rec, log = os.path.join(tmp, 'out.dspcrec'), os.path.join(tmp, 'run.log')
+        rec, log = os.path.join(box, 'out.dspcrec'), os.path.join(tmp, 'run.log')
         t0 = time.time()
         with open(log, 'wb') as lf:
-            p = subprocess.Popen(['nice', '-n', '19', a.exe or os.path.join(work, 'build', 'psprecomp_runtime')], cwd=work, stdout=lf, stderr=lf,
-                                 env=game_env(tmp, work, ms0, save, rec, a.ff), start_new_session=True)
+            env = game_env(box, work, ms0, save, rec, a.ff)
+            exe = os.path.abspath(a.exe or os.path.join(work, 'build', 'psprecomp_runtime'))
+            p = subprocess.Popen(['nice', '-n', '19'] + (sandbox(box, work, save, env, exe) if a.sandbox else []) + [exe], cwd=work,
+                                 stdin=subprocess.DEVNULL, stdout=lf, stderr=lf, env=env, start_new_session=True)
+            rc = 'timeout'
             try:
-                rc = p.wait(a.timeout)
-            except subprocess.TimeoutExpired:
-                os.killpg(p.pid, signal.SIGKILL); p.wait(); rc = 'timeout'
+                while time.time() - t0 < a.timeout:
+                    try: rc = p.wait(2); break
+                    except subprocess.TimeoutExpired: pass
+                    if goes_on(open(log, errors='replace').read()): rc = 'stopped'; break
+            finally:
+                if p.poll() is None: os.killpg(p.pid, signal.SIGKILL); p.wait()
         text = open(log, errors='replace').read()
         if a.keep_log:
             shutil.copy(log, os.path.join(a.out, name + '.log'))
         m = re.search(r"\[REPLAY\] playing .*? id ([0-9a-f]{16}), (\d+) frames", text)
         done = re.search(r'\[SPECSITE\] recording complete: (\d+) ticks', text)
         over = re.search(r'\[REPLAY\] over at frame (\d+) of (\d+), recorded pads (used up|left over)', text)
-        if not (m and done and os.path.exists(rec)):
+        if goes_on(text): return save, None, GOES_ON
+        if not (m and done and os.path.isfile(rec) and not os.path.islink(rec)):
             bad = FAIL.search(text)
             if m and not bad and '[REPLAY] recorded pads used up' in text:
-                return save, None, 'the fight goes on after the recorded pads: it did not play back as recorded, or it was saved before it ended'
-            return save, None, bad.group(0) if bad else 'the replay did not finish (exit %s, %.0f s)' % (rc, time.time() - t0)
+                return save, None, GOES_ON
+            return save, None, bad.group(0) if bad else 'the replay did not finish (exit %s, %.0f s)%s' % (rc, time.time() - t0, '' if m else ': ' + (text.strip().splitlines() or ['no output'])[-1][:200])
         out = os.path.join(a.out, '%s-%s.dspcrec' % (name, m.group(1)))
-        shutil.move(rec, out)
+        with open(os.open(rec, os.O_RDONLY | os.O_NOFOLLOW), 'rb') as f, open(out, 'wb') as g: shutil.copyfileobj(f, g)     # (never a link the game left there)
         note = '%s ticks in %.0f s' % (done.group(1), time.time() - t0)
         if over and over.group(3) != 'used up':
             return save, out, note + '; WARNING: the fight ended before the recorded pads did (frame %s of %s): it did not play back as recorded' % over.group(1, 2)
@@ -95,6 +130,7 @@ def main():
     ap.add_argument('--upload', metavar='SITE_URL')
     ap.add_argument('--key', help='spectator identity file (default WORK/spectate.key)')
     ap.add_argument('--keep-log', action='store_true')
+    ap.add_argument('--sandbox', action='store_true', help='shut the game in with bwrap: no network, no devices, no files but its own (Linux; what the site uses)')
     a = ap.parse_args(); a.out = os.path.abspath(a.out); os.makedirs(a.out, exist_ok=True)
     bad = 0
     with concurrent.futures.ThreadPoolExecutor(max(1, a.jobs)) as ex:

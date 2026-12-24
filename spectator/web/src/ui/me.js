@@ -6,6 +6,7 @@ import { fmtAgo, fmtClock } from './dom.js';
 import { stageArt, playerIcon, backdrop } from '../art.js';
 import { faceIcon } from './common.js';
 import { cardLine } from './players.js';
+import { uploadPanel } from './upload.js';
 
 const KEPT = 'Match results used for rankings are kept without your name or replays: deleting matches removes your replays and your name from them, but your rating and rank stay attached to your player. "Erase my player profile" removes them too.';
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
@@ -33,12 +34,12 @@ export async function finishDiscordLink(frag) {
 
 export function mePage(root, params) {
   document.title = 'My matches - Dissidia 012 Spectator';
-  let alive = true, linkNote = '';
+  let alive = true, linkNote = '', stopUploads = () => {};
   const box = h('div', { class: 'me' }, spinner());
   const bg = backdrop(root);
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'My matches'),
     h('p', null, 'Battles you shared from your game. You can remove your data from any of them.'))), box);
-  const show = (...kids) => { if (alive) box.replaceChildren(...kids); };
+  const show = (...kids) => { if (alive) box.replaceChildren(...kids.filter(Boolean)); };
 
   async function start() {
     const code = params.get('code');
@@ -56,6 +57,7 @@ export function mePage(root, params) {
   }
 
   function signIn(msg) {
+    stopUploads();
     bg.set([]);
     const input = h('input', { type: 'text', 'aria-label': 'Recovery code', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false' });
     const err = h('p', { class: 'me-err', role: 'alert' }, msg || ''), dcBox = h('div', { style: { display: 'grid', gap: '8px', justifyItems: 'start' } });
@@ -139,8 +141,9 @@ export function mePage(root, params) {
       h('div', { style: { display: 'grid', gap: '8px' } }, h('label', { class: 'field' }, h('span', null, 'Link another device'), linkInput),
         h('div', null, h('button', { class: 'btn small', type: 'button', id: 'link-go', onclick: link }, h('span', null, 'Link')), ' ', h('small', { style: { color: 'var(--dim)' } }, 'Use the one-time code from that device ("Manage my matches on the web") or its recovery code.')), linkMsg),
       h('div', null, h('button', { class: 'btn small danger', type: 'button', id: 'me-erase', onclick: () => { if (!eraseHost.querySelector('.me-confirm')) confirmBar('Erase your player profile? Your ratings, your name, your Discord link and device links are removed, your matches are deleted as above and the ranking is recomputed. This cannot be undone.', 'Erase my player profile', async () => { await apiJSON('/api/me/erase-profile', { method: 'POST' }); refresh('Your player profile was erased.'); }, eraseHost); } }, h('span', null, 'Erase my player profile')), eraseHost)));
-    show(h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
+    stopUploads(); const up = me.uploads ? uploadPanel(me.uploads, () => refresh('')) : null; stopUploads = up ? up.stop : () => {};
+    show(up && up.el, h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
   }
   start();
-  return () => { alive = false; };
+  return () => { alive = false; stopUploads(); };
 }
