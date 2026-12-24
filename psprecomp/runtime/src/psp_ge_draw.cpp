@@ -3823,7 +3823,9 @@ static size_t cap_max_tris(bool mask) {
 #ifdef __ANDROID__
         return false;
 #else
-        return !(psp_rt_available() && g_psp_rt.default_level && g_psp_rt.default_level() == 1);   // 1: integrated graphics
+        if (psp_rt_available() && g_psp_rt.default_level) return g_psp_rt.default_level() != 1;   // 1: integrated graphics
+        const char* n = reinterpret_cast<const char*>(glGetString(GL_RENDERER));   // OpenGL: by name (Deck: "AMD Custom GPU 0932", 16 against 24 ms a frame)
+        return !(n && (std::strstr(n, "Custom GPU") || std::strstr(n, "Radeon Graphics") || std::strstr(n, "Intel")));
 #endif
     }();
     static const size_t rt = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : big ? 3000000u : 400000u;
