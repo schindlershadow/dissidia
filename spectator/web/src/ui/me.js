@@ -137,7 +137,7 @@ export function mePage(root, params) {
     };
     linkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') link(); });
     const unlinkBtn = (d) => h('button', { class: 'btn small', type: 'button', 'data-act': 'unlink', 'data-dev': d.id, onclick: async () => {
-      try { const r = await apiJSON('/api/me/unlink', { method: 'POST', body: { device: d.id } }); refresh(r.may_relink ? 'Unlinked. It links again by itself if that install still reports the same Discord account or save identity.' : 'Unlinked.'); } catch (e) { linkMsg.textContent = 'Could not unlink: ' + e.message; } } }, h('span', null, 'Unlink'));
+      try { const r = await apiJSON('/api/me/unlink', { method: 'POST', body: { device: d.id } }); refresh(r.may_relink ? 'Unlinked. It links again by itself if that install still has the same save identity.' : 'Unlinked.'); } catch (e) { linkMsg.textContent = 'Could not unlink: ' + e.message; } } }, h('span', null, 'Unlink'));
     const via = (d) => d.via.length ? 'linked by ' + d.via.join(', ') : (devs.length > 1 ? '' : 'only device');
     const eraseHost = h('div', { class: 'me-actions' });
     const who = h('div', { class: 'plate', id: 'me-player' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
@@ -145,7 +145,7 @@ export function mePage(root, params) {
       pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + showRating(pl.rating.score) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
       pl ? cardLine(pl) : null,
       h('h3', null, 'Discord'),
-      h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. Your installs on other devices join this player when they report the same account.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),
+      h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. To add another device to this player, use Link My Discord in the game there once.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),
       me.discord && me.discord.client_id ? h('div', null, h('a', { class: 'btn small', id: 'me-discord-link', href: discordAuthURL(me.discord.client_id) }, h('span', null, me.discord.linked ? 'Link a different Discord account' : 'Link my Discord'))) : null,
       (me.names || []).length > 1 ? h('div', { id: 'me-names' }, h('h3', null, 'Player names from your saves'), h('ul', { class: 'me-devs' }, me.names.map((n) => h('li', null, h('b', null, n.name), h('span', null, (n.this ? 'this device' : 'device ' + n.device) + ' \u00b7 ' + fmtAgo(n.at)))))) : null,
       h('p', { class: 'me-hint', id: 'me-kept' }, KEPT),

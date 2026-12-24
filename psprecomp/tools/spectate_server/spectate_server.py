@@ -1416,7 +1416,7 @@ class Server:
             if not self.apply_ident(pub, data):
                 await R(400, {"error": "bad_identity"}); return True
             rk = await self.ranking()
-            await R(200, {"ok": True, "regenerate": pub in rk["regen"]}); return True
+            await R(200, {"ok": True, "regenerate": pub in rk["regen"], "linked": self.discord_linked(rk["members"].get(rk["pubmap"].get(pub), [pub]))}); return True
         # --- delete with the recovery code alone (lost install)
         if path == "/api/my/matches/delete" and method == "POST":
             if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take():
@@ -1467,7 +1467,7 @@ class Server:
                     if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
                         m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
                     pub = (await self.create_pub())[0]
-                    self.apply_ident(pub, {"discord_id": did})      # a game that reports the same Discord account later joins this player
+                    self.prove_discord(pub, did)
             elif data.get("recovery_code"):
                 p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
                 if p2 and not revoked: pub = p2
@@ -1506,10 +1506,10 @@ class Server:
                 hdr = self.row_header(row)
                 hdr["my_slot"] = slot; hdr["others"] = others
                 ms.append(hdr)
-            nm = self.store.name_rows(); idn = self.store.idents()
+            nm = self.store.name_rows()
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
             await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
-                          "discord": {"linked": any(idn.get(p, ("", ""))[0] for p in mem), "client_id": c.get("discord_client_id", "")},
+                          "discord": {"linked": self.discord_linked(mem), "client_id": c.get("discord_client_id", "")},
                           "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
@@ -1539,7 +1539,7 @@ class Server:
             did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_client_id"), self.cfg.get("discord_api", "https://discord.com/api/v10"))
             if not did:
                 await R(403, {"error": "discord_rejected"}); return True
-            if not self.apply_ident(pub, {"discord_id": did}):
+            if not self.prove_discord(pub, did):
                 await R(400, {"error": "bad_id"}); return True
             await R(200, {"ok": True}); return True
         if path == "/api/me/unlink" and method == "POST":
@@ -1548,11 +1548,11 @@ class Server:
             tgt = next((p for p in mem if self.dev_id(p) == str(data.get("device", ""))), None)
             if not tgt:
                 await R(404, {"error": "no_such_device"}); return True
-            idn = self.store.idents().get(tgt, ("", ""))
+            uid = self.store.idents().get(tgt, ("", "", ""))[1]
             await loop.run_in_executor(None, self.store.remove_manual, [tgt])
-            await loop.run_in_executor(None, self.store.set_ident, tgt, "", "")          # also cut its Discord / sidecar links; it re-links only when it reports them again
+            await loop.run_in_executor(None, self.store.set_ident, tgt, "", "", "")      # also cut its Discord / sidecar links; the sidecar links again when it is reported again, Discord needs a new sign-in
             self.on_changed()
-            await R(200, {"ok": True, "may_relink": bool(idn[0] or idn[1])}); return True
+            await R(200, {"ok": True, "may_relink": bool(uid)}); return True
         mm = re.match(r"^/api/me/matches/(\d+)$", path)
         if mm and method == "DELETE":
             d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1))); self.on_changed()
@@ -1595,7 +1595,7 @@ class Server:
         return did if re.fullmatch(r"\d{5,25}", did) else ""
 
     def apply_ident(self, pub, data):
-        """store the Discord id (hashed) / sidecar uuid a publisher reported; False = a malformed value"""
+        """store the Discord id (hashed; a claim, see identity.py) / sidecar uuid a publisher reported; False = a malformed value"""
         did, uid = data.get("discord_id"), data.get("link_uuid")
         dh = ID.discord_hash(self.secret, did) if did else None
         if did and not dh: return False
@@ -1607,14 +1607,25 @@ class Server:
         self.store.set_ident(pub, dh, uid); self.on_changed()
         return True
 
+    def prove_discord(self, pub, did):
+        """did came from Discord itself (discord_user_id): this install belongs to that account; False = a malformed id"""
+        dh = ID.discord_hash(self.secret, did)
+        if not dh: return False
+        self.store.set_ident(pub, proven=dh); self.on_changed()
+        return True
+
+    def discord_linked(self, mem):
+        idn = self.store.idents()
+        return any(idn[p][0] for p in mem if p in idn)
+
     def devices_of(self, rk, me, mem):
         idn = self.store.idents(); man = self.store.manual_links()
         out = []
         for p in mem:
-            d, u = idn.get(p, ("", ""))
+            d, u, _ = idn.get(p, ("", "", ""))
             via = []
-            if d and sum(1 for q in mem if q != p and idn.get(q, ("", ""))[0] == d): via.append("discord")
-            if u and sum(1 for q in mem if q != p and idn.get(q, ("", ""))[1] == u): via.append("sidecar")
+            if d and sum(1 for q in mem if q != p and idn.get(q, ("", "", ""))[0] == d): via.append("discord")
+            if u and sum(1 for q in mem if q != p and idn.get(q, ("", "", ""))[1] == u): via.append("sidecar")
             if any(p in e for e in man): via.append("manual")
             r = self.store.x("SELECT first_seen,last_seen FROM pubs WHERE pub=?", (p,))
             out.append({"id": self.dev_id(p), "this": p == me, "via": via, "first_seen": int((r[0][0] if r else 0) * 1000), "last_seen": int((r[0][1] if r else 0) * 1000)})

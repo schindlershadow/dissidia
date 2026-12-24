@@ -193,7 +193,7 @@ std::string http_delete_matches(const std::string& base, const std::string& id_h
     return r.status ? "Server answered " + std::to_string(r.status) : "Not reached: " + r.error.substr(0, 60);
 }
 namespace {
-std::string g_saves_root, g_ident_status, g_ident_sent; int64_t g_ident_t = 0; bool g_ident_busy = false;
+std::string g_saves_root, g_ident_status, g_ident_sent; int64_t g_ident_t = 0; bool g_ident_busy = false, g_linked = false; int g_link_wait = 0;
 bool valid_uuid(const std::string& u) {
     if (u.size() != 36) return false;
     for (size_t i = 0; i < 36; i++) { const char c = u[i]; if (i == 8 || i == 13 || i == 18 || i == 23) { if (c != '-') return false; } else if (!std::isxdigit(uint8_t(c))) return false; }
@@ -236,13 +236,9 @@ std::string sidecar_uuid(bool create, bool regenerate) {
     return "";
 }
 std::string discord_link_state() {   // the Network page's "Link My Discord" row
-    const std::string did = discord_id_for_identity();
     std::lock_guard<std::mutex> l(g_mu);
-    if (did.empty()) return g_web_status.empty() ? "Press Cross" : g_web_status;
-    if (g_ident_status == "sent" || g_ident_status == "regenerated") return g_ident_sent.rfind(did + "|", 0) == 0 ? "Linked" : "Press Cross";   // (sent before Discord was up: not linked yet)
-    return g_ident_status.empty() ? "Press Cross" : g_ident_status;
+    return g_linked ? "Linked" : g_web_status.empty() ? "Press Cross" : g_web_status;
 }
-bool discord_running() { return !discord_id_for_identity().empty(); }
 // The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
 static std::string offer_marker() { return key_path() + ".discord_offered"; }
 bool discord_offer_pending() {   // (debug builds get the offer too: their own debug identity can be linked)
@@ -258,7 +254,7 @@ void identity_sync_async(bool force) {
     std::string did = discord_id_for_identity(), uid = sidecar_uuid(true, false);
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     const std::string sig = did + "|" + uid;
-    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || sig == "|" || (!force && sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
+    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy || (!force && sig == "|") || (!force && sig == g_ident_sent && now - g_ident_t < 1800000)) return; g_ident_busy = true; }
     std::thread([base, k, did, uid, sig, now] {
         std::string body = "{"; if (!did.empty()) body += "\"discord_id\":\"" + did + "\""; if (!uid.empty()) body += std::string(did.empty() ? "" : ",") + "\"link_uuid\":\"" + uid + "\""; body += "}";
         psp_http::Response r = post_json(base + "/api/identity", body, {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});
@@ -269,17 +265,24 @@ void identity_sync_async(bool force) {
             const std::string nu = sidecar_uuid(true, true);
             if (!nu.empty()) { psp_http::Response r2 = post_json(base + "/api/identity", std::string("{\"link_uuid\":\"") + nu + "\"}", {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}}); log_http("identity", r2); status = r2.ok() ? "regenerated" : "regenerate failed"; sent = did + "|" + nu; }
         }
-        std::lock_guard<std::mutex> l(g_mu); g_ident_busy = false; g_ident_status = status; if (r.ok()) { g_ident_sent = sent; g_ident_t = now; }
+        std::lock_guard<std::mutex> l(g_mu); g_ident_busy = false; g_ident_status = status;
+        if (r.ok()) {
+            const bool linked = json_str(r.text(), "linked") == "true";
+            if (linked != g_linked) std::fprintf(stderr, "[SPECSITE] Discord %s\n", linked ? "linked" : "not linked");
+            g_ident_sent = sent; g_ident_t = now; g_linked = linked;
+        }
     }).detach();
 }
 void discord_link_async() {
     discord_offer_done();   // asked for: the one-time offer has nothing left to say
-    if (!discord_running()) { weblogin_async(true); return; }
-    const std::string base = http_base();
-    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy) return; if (base.empty()) { g_ident_status = "no spectator server set"; return; } g_ident_status = "working..."; }
-    std::thread([base] {
-        if (ensure_registered(base)) { identity_sync_async(true); return; }
-        std::lock_guard<std::mutex> l(g_mu); g_ident_status = g_reg_status;
+    weblogin_async(true);
+    int turn; { std::lock_guard<std::mutex> l(g_mu); turn = ++g_link_wait; }
+    std::thread([turn] {   // the sign-in happens in a browser: ask the server until it is done or the link has run out (10 minutes)
+        for (int i = 0; i < 30; i++) {
+            std::this_thread::sleep_for(std::chrono::seconds(20));
+            { std::lock_guard<std::mutex> l(g_mu); if (g_linked || turn != g_link_wait) return; }
+            identity_sync_async(true);
+        }
     }).detach();
 }
 std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex) {

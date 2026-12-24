@@ -63,9 +63,8 @@ constexpr const char* kSidecarName = "DSPLAYER.UID";
 /// the last success (re-sent every 30 min); on {"regenerate":true} (the sidecar was copied between players) a new UUID
 /// is made and sent. Test env: PSPRECOMP_SPECTATE_DISCORD_ID, PSPRECOMP_SPECTATE_SIDECAR_DIR.
 void identity_sync_async(bool force = false);   // force: skips the 30-minute duplicate filter
-bool discord_running();          // the Discord app is connected: the link needs no browser
-void discord_link_async();       // "Link My Discord": straight from the Discord app when it runs, else a web link + QR code (web_link()); registers first when needed
-std::string discord_link_state();
+void discord_link_async();       // "Link My Discord": a web link + QR code (web_link()) to Discord's own sign-in, the only proof the server takes; registers first when needed
+std::string discord_link_state();   // "Linked" once the server said so
 bool discord_offer_pending();    // registered, not linked to Discord, and the one-time offer dialog was not shown yet
 void discord_offer_done();       // the offer was shown (never again)
 std::string identity_status();   // non-secret one-liner for logs / tests: "" / "sent" / "regenerated" / error text

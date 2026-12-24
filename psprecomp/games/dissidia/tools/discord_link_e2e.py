@@ -4,7 +4,7 @@
   discord_link_e2e.py --work DIR [--out DIR]
 
 Three games at once (Xvfb, about a minute): `web` no Discord app: the row registers the install and shows the link + QR code; `app` a mock
-Discord id: the row links at once; `offer` the one-time popup: the highlight moves, and Back declines without linking.
+Discord id: the same link, the claimed id alone links nothing, and once the server has the proof the game says so; `offer` the one-time popup: the highlight moves, and Back declines without linking.
 Checks the server's database; look at <out>/<case>_*.png for the dialogs. Never talks to the live server."""
 import argparse, os, sqlite3, sys, threading, time
 
@@ -37,8 +37,14 @@ def play(name, a, res):
         for i in range(12):                                   # one picture a second: the dialogs come and go with the keys
             g.shot().save(os.path.join(a.out, '%s_%02d.png' % (name, i))); time.sleep(0.8)
         log += g.lines()
-        db = sqlite3.connect(srv.tmp + '/t.db')
-        res[name] = (db.execute('SELECT COUNT(*) FROM pubs').fetchone()[0], db.execute("SELECT COUNT(*) FROM pub_ident WHERE discord!=''").fetchone()[0],
+        db = sqlite3.connect(srv.tmp + '/t.db', isolation_level=None)
+        n = db.execute("SELECT COUNT(*) FROM pub_ident WHERE proven!=''").fetchone()[0]; said = lambda: any('[SPECSITE] Discord linked' in l for l in log)
+        early = said()
+        if name == 'app':                                     # what a finished Discord sign-in writes; the game asks every 20 s
+            t0 = time.time()
+            while not db.execute("UPDATE pub_ident SET proven='x' WHERE discord!=''").rowcount and time.time() - t0 < 40: time.sleep(0.5)
+            while not said() and time.time() - t0 < 80: log += g.lines(); time.sleep(0.2)
+        res[name] = (db.execute('SELECT COUNT(*) FROM pubs').fetchone()[0], n, early, said(),
                      [l for l in log if 'SPECSITE' in l])
     finally:
         g.stop(); xp.terminate(); srv.stop()
@@ -52,9 +58,9 @@ def main():
     for t in ts: t.start(); time.sleep(1)
     for t in ts: t.join()
     bad = 0
-    for name, linked in (('web', 0), ('app', 1), ('offer', 0)):
-        r = res.get(name); good = r is not None and r[0] == 1 and r[1] == linked; bad += not good
-        print('%s %s: installs, linked, log = %s' % ('ok  ' if good else 'FAIL', name, r))
+    for name, linked in (('web', False), ('app', True), ('offer', False)):
+        r = res.get(name); good = r is not None and r[:4] == (1, 0, False, linked); bad += not good
+        print('%s %s: installs, proven, game said linked before / after the proof, log = %s' % ('ok  ' if good else 'FAIL', name, r))
     return 1 if bad else 0
 
 
