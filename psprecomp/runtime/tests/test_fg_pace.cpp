@@ -11,9 +11,22 @@ static int g_fail = 0;
 
 static constexpr double kP = 1000.0 / 120;
 
-static std::vector<FgShow> push(FgPace& p, double t, double period, int fixed = 0) {
+// FgPace with the rule every case must keep: due_ms never goes backwards, only a reset may start over.
+struct Pace {
+    FgPace p;
+    double last = -std::numeric_limits<double>::infinity(), prev = 0;
+    void reset() { p.reset(); last = -std::numeric_limits<double>::infinity(); }
+};
+
+static std::vector<FgShow> push(Pace& q, double t, double period, int fixed = 0) {
     FgShow out[64];
-    const int n = p.push(t, period, fixed, out, 64);
+    const int n = q.p.push(t, period, fixed, out, 64);
+    if (!(period > 0) || t <= q.prev || t - q.prev > 100) q.last = -std::numeric_limits<double>::infinity();
+    q.prev = t;
+    for (int k = 0; k < n; k++) {
+        CHECK(out[k].due_ms >= q.last);
+        q.last = out[k].due_ms;
+    }
     return std::vector<FgShow>(out, out + n);
 }
 
@@ -40,7 +53,7 @@ static void check_group(const std::vector<FgShow>& v) {
 
 static void on_target_generates_nothing() {
     for (const double jitter : {0.0, 1.0}) {
-        FgPace p;
+        Pace p;
         Source src{jitter};
         for (int i = 0; i < 1000; i++) CHECK(push(p, src.at(120), kP).size() == 1);
         // the worst case: one frame early and the next late
@@ -50,7 +63,7 @@ static void on_target_generates_nothing() {
 
 static void half_rate() {
     for (const double jitter : {0.0, 1.0}) {
-        FgPace p;
+        Pace p;
         Source src{jitter};
         for (int i = 0; i < 1800; i++) {
             const auto v = push(p, src.at(60), kP);
@@ -64,7 +77,7 @@ static void half_rate() {
 static void fill_only_missing() {
     for (const double fps : {113.0, 100.0, 70.0, 60.0, 59.94})
         for (const double jitter : {0.0, 1.0}) {
-            FgPace p;
+            Pace p;
             Source src{jitter};
             const int window = int(std::lround(fps));   // real frames in about a second
             int shows = 0, gen = 0;
@@ -92,7 +105,7 @@ static void fill_only_missing() {
 
 static void faster_than_target() {
     for (const double jitter : {0.0, 1.0}) {
-        FgPace p;
+        Pace p;
         Source src{jitter};
         for (int i = 0; i < 3750; i++) CHECK(push(p, src.at(125), kP).size() == 1);
         for (int i = 0; i < 1200; i++) CHECK(push(p, src.at(120), kP).size() == 1);
@@ -103,7 +116,7 @@ static void fixed_multiples() {
     for (int n = 2; n <= 4; n++)
         for (const double off : {0.99, 1.01})
             for (const double jitter : {0.0, 1.0}) {
-                FgPace p;
+                Pace p;
                 Source src{jitter};
                 const double fps = 120.0 / n * off;
                 double last = 0;
@@ -121,7 +134,7 @@ static void fixed_multiples() {
 
 static void steps_4x() {
     for (const double jitter : {0.0, 1.0}) {
-        FgPace p;
+        Pace p;
         Source src{jitter};
         for (int i = 0; i < 900; i++) {
             const auto v = push(p, src.at(30), kP);
@@ -131,17 +144,56 @@ static void steps_4x() {
     }
 }
 
-// A game far faster than the target: the output clock must not run away from the real frames.
+// A game faster than the target: the output clock must not run away from the real frames.
 static void due_follows_a_fast_game() {
-    FgPace p;
-    for (int i = 0; i < 1000; i++) {
-        const double t = i * 1000.0 / 144;
-        for (const FgShow& s : push(p, t, kP)) CHECK(std::fabs(s.due_ms - t) < 50);
+    for (const double fps : {130.0, 144.0, 240.0, 1000.0})
+        for (const double jitter : {0.0, 1.0}) {
+            if (jitter && fps > 240) continue;   // timestamps would go backwards
+            Pace p;
+            Source src{jitter};
+            for (int i = 0; i < int(10 * fps); i++) {
+                const double t = src.at(fps);
+                const auto v = push(p, t, kP);
+                check_group(v);
+                for (const FgShow& s : v) CHECK(std::fabs(s.due_ms - t) < 50);
+            }
+        }
+}
+
+// Very uneven real frames: groups must not overlap.
+static void rough_jitter() {
+    for (const int fixed : {4, 0}) {
+        Pace p;
+        Source src{12.0};
+        for (int i = 0; i < 1800; i++) {
+            const double t = src.at(30);
+            const auto v = push(p, t, kP, fixed);
+            check_group(v);
+            if (i && fixed) CHECK(v.size() == 4);
+            for (const FgShow& s : v) CHECK(std::fabs(s.due_ms - t) < 100);
+        }
     }
 }
 
+static void mode_switch() {
+    Pace p;
+    Source src{1.0};
+    for (int i = 0; i < 1200; i++) check_group(push(p, src.at(60), kP, (i / 100) & 1 ? 3 : 0));
+}
+
+// A period that differs only by rounding is the same period.
+static void period_wobble() {
+    Pace p;
+    int shows = 0;
+    for (int i = 0; i < 2100; i++) {
+        const int n = int(push(p, i * 1000.0 / 70, kP + (i & 1 ? 1e-9 : -1e-9)).size());
+        if (i >= 70) shows += n;
+    }
+    CHECK(std::abs(shows - 29 * 120) <= 1);
+}
+
 static void period_change() {
-    FgPace p;
+    Pace p;
     for (int i = 0; i < 600; i++) push(p, i * 1000.0 / 60, kP);
     for (int i = 600; i < 700; i++) CHECK(push(p, i * 1000.0 / 60, kP / 2).size() == 4);
 }
@@ -153,14 +205,14 @@ static bool only_cur_now(const std::vector<FgShow>& v, double now) {
 static void bad_period() {
     for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
         for (const int fixed : {0, 2}) {
-            FgPace p;
+            Pace p;
             for (int i = 0; i < 20; i++) push(p, i * 1000.0 / 60, kP, fixed);
             for (int i = 20; i < 23; i++) CHECK(only_cur_now(push(p, i * 1000.0 / 60, bad, fixed), i * 1000.0 / 60));
         }
 }
 
 static void gap_resets() {
-    FgPace p;
+    Pace p;
     for (int i = 0; i < 20; i++) push(p, i * 1000.0 / 60, kP);
     const double t = 19 * 1000.0 / 60 + 150;
     CHECK(only_cur_now(push(p, t, kP), t));
@@ -196,6 +248,9 @@ int main() {
     fixed_multiples();
     steps_4x();
     due_follows_a_fast_game();
+    rough_jitter();
+    mode_switch();
+    period_wobble();
     period_change();
     bad_period();
     gap_resets();

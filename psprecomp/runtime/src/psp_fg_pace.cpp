@@ -6,6 +6,8 @@
 namespace {
 constexpr double kGapMs = 100;   // a longer interval is a pause, a load or a hitch
 constexpr double kPull = 0.05;   // periods: how far one show may move the output clock
+constexpr double kBack = 0.9;    // periods: the same when the clock is far ahead; under 1, so it still advances
+constexpr double kSame = 1e-6;   // relative: periods this close are one period (rounding)
 }
 
 void FgPace::reset() { n_ = -1; }
@@ -20,6 +22,7 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
         anchor_ = t_ms;
         period_ = period_ms;
         clocked_ = false;
+        clock_ = t_ms;
         out[0] = {FgShow::Cur, 1.0f, t_ms};
         return 1;
     }
@@ -32,12 +35,12 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
         shown_ = 0;
         clocked_ = false;
     } else {
-        if (period_ms != period_) {
+        if (!(std::fabs(period_ms - period_) <= kSame * period_)) {
             period_ = period_ms;
             anchor_ = prev;
             shown_ = 0;
         }
-        const double due = std::round((t_ms - anchor_) / period_ms);   // shows the clock asks for since the anchor
+        const double due = std::round((t_ms - anchor_) / period_);   // shows the clock asks for since the anchor
         const double add = std::max(1.0, due - shown_);
         shown_ += add;
         if (shown_ - due > 1) {   // faster than the target: owe nothing later
@@ -47,16 +50,20 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
         n = int(std::min(add, double(max)));
     }
 
+    // Due times never go backwards: clock_ is the last one handed out, in either mode.
+    // Fixed: from then (or now, if later) to one interval from now, never squeezed under half an interval.
+    const double from = std::max(t_ms, clock_), to = std::max(t_ms + smooth_, from + smooth_ / 2);
     for (int k = 1; k <= n; k++) {
-        double due_ms = t_ms + smooth_ * k / n;
-        if (fixed_n <= 0) {   // even steps, pulled toward the real frame being due one real interval after it came
+        if (fixed_n > 0) {
+            clock_ = from + (to - from) * k / n;
+        } else {   // even steps, pulled toward the real frame being due one real interval after it came
             const double want = t_ms + smooth_ - (n - k) * period_ms, step = clock_ + period_ms, off = want - step;
-            const bool lost = !clocked_ || std::fabs(off) > 2 * period_ms + smooth_;
-            clock_ = lost ? want : step + std::clamp(off, -kPull * period_ms, kPull * period_ms);
+            const double far = 2 * period_ms + smooth_;
+            if (!clocked_ || off > far) clock_ = std::max(want, clock_ + (1 - kBack) * period_ms);   // jump forward only
+            else clock_ = step + std::clamp(off, -(off < -far ? kBack : kPull) * period_ms, kPull * period_ms);
             clocked_ = true;
-            due_ms = clock_;
         }
-        out[k - 1] = {k < n ? FgShow::Gen : FgShow::Cur, float(k) / float(n), due_ms};
+        out[k - 1] = {k < n ? FgShow::Gen : FgShow::Cur, float(k) / float(n), clock_};
     }
     return n;
 }
