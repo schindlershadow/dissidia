@@ -21,7 +21,7 @@ inline double present_grid_due(double now, double last_due, double grid_next, do
 
 struct PresentItem {
     int slot = -1;
-    double due_ms = 0, late_ms = 0;   // skipped when more than late_ms (one period) past due
+    double due_ms = 0, late_ms = 0;   // skipped when more than late_ms (one period) past due, or when the next one is due
     uint64_t image = 0;               // VkImage in TRANSFER_SRC_OPTIMAL, GL orientation
     int w = 0, h = 0;
     int hdr_peak = 0, hdr_paper = 0;
@@ -44,10 +44,6 @@ public:
         if (got >= 0) used_[got] = true;
         else full_++;
         return got;
-    }
-    void release(int slot) {   // a slot taken but not pushed
-        std::lock_guard<std::mutex> lk(m_);
-        used_[slot] = false;
     }
     void push(const PresentItem& it) {
         std::lock_guard<std::mutex> lk(m_);
@@ -76,7 +72,7 @@ public:
             if (quit_ || dead_) return false;
             const PresentItem it = q_.front();
             const double now = present_now_ms();
-            if (now - it.due_ms > it.late_ms) {
+            if (now - it.due_ms > it.late_ms || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
                 q_.pop_front(); used_[it.slot] = false; late_++;
                 cv_.notify_all();
                 continue;

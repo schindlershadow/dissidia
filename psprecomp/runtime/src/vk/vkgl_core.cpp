@@ -2354,8 +2354,7 @@ static bool swap_timed(int dw, int dh) {
     psp_display_grid(&grid_next, &period);
     PresentItem it;
     it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
-    const double step = it.due_ms - gl.last_due;
-    it.late_ms = step > 1 && step < period ? step : period;   // generated frames are closer together than the game's
+    it.late_ms = period;
     gl.next_due = 0; gl.last_due = it.due_ms;
     it.slot = p.queue.acquire_slot(100);
     Img& src = gl.fb0_color;
@@ -2368,9 +2367,6 @@ static bool swap_timed(int dw, int dh) {
                 return false;
             }
         }
-    }
-    if (it.slot >= 0) {
-        Img& dst = gl.present_img[it.slot];
         VkCommandBuffer cb = main_cb();
         barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
         barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);   // also waits for the presenter's last read of it
@@ -2413,6 +2409,13 @@ void core_swap() {
         else std::fprintf(stderr, "[VKGL] swapchain switch (HDR / vertical sync) failed: %s\n", herr.c_str());
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
+    }
+    // Timed presentation switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
+    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env, gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
+        core_present_drop();
+        c.wait_idle();
+        std::string terr;
+        if (!c.create_swapchain(dw, dh, gl.vsync, &terr)) std::fprintf(stderr, "[VKGL] swapchain switch (timed presentation) failed: %s\n", terr.c_str());
     }
     if (gl.no_present) {
         // Measurement mode: no swapchain, just run the frame (the default framebuffer is never shown).

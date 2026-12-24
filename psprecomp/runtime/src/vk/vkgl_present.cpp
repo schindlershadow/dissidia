@@ -54,7 +54,8 @@ void Presenter::run() {
     }
 }
 
-// false: the thread cannot go on.
+// false: the thread cannot go on. A frame past next() is shown even if it has become late here (slot fence, acquire);
+// only drop() / stop() end the acquire wait, and drop() waits until this function and done() are through.
 bool Presenter::show(const PresentItem& it, bool* shown) {
     pspvk::Context& c = *ctx_;
     VkDevice dev = c.device();
@@ -71,7 +72,9 @@ bool Presenter::show(const PresentItem& it, bool* shown) {
     if (r == VK_ERROR_SURFACE_LOST_KHR) { stale = true; return true; }
     if (r != VK_SUCCESS && r != VK_SUBOPTIMAL_KHR) { std::fprintf(stderr, "[VKGL] acquire failed (%d)\n", (int)r); return false; }
     while (present_.size() < c.swapchain().images.size()) {
-        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore sm; vkCreateSemaphore(dev, &si, nullptr, &sm); present_.push_back(sm);
+        VkSemaphoreCreateInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore sm;
+        if (vkCreateSemaphore(dev, &si, nullptr, &sm) != VK_SUCCESS) return false;
+        present_.push_back(sm);
     }
     VkCommandBuffer cb = cb_[s];
     VkCommandBufferBeginInfo bi{VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO}; bi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;

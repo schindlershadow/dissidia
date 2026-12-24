@@ -24,7 +24,7 @@ int main() {
     {   // order kept, each no earlier than due
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 + 10 * (i + 1), i);
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 50 * (i + 1), i);   // far apart: a busy host must not make the next one due
         PresentItem it;
         for (int i = 0; i < 4; i++) { CHECK(q.next(&it)); CHECK(it.w == i); CHECK(present_now_ms() >= it.due_ms - 0.01); q.done(it.slot, true); }
     }
@@ -38,6 +38,34 @@ int main() {
         uint64_t shown, late, full;
         q.counts(&shown, &late, &full);
         CHECK(shown == 1 && late == 1 && full == 0);
+    }
+    {   // newest wins: a frame whose successor is due already is skipped; the newest one never is for that reason
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        for (int i = 0; i < 4; i++) queue_one(q, t0 - 3 + i, i, 16.7);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 3); q.done(it.slot, true);
+        uint64_t shown, late, full;
+        q.counts(&shown, &late, &full);
+        CHECK(shown == 1 && late == 3);
+    }
+    {   // 4 frames 1 ms apart, a slow consumer: order kept, the last one always shown
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 1 + i, i, 16.7);
+        std::vector<int> seen;
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); sleep_ms(5); q.done(it.slot, true); } });
+        sleep_ms(100);
+        q.stop();
+        th.join();
+        CHECK(!seen.empty() && seen.back() == 3);
+        for (size_t i = 1; i < seen.size(); i++) CHECK(seen[i] > seen[i - 1]);
+    }
+    {   // under one period late with nothing behind it: shown
+        PresentQueue q;
+        queue_one(q, present_now_ms() - 12, 5, 16.7);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 5); q.done(it.slot, true);
     }
     {   // full queue: waits its timeout and gives up; a freed slot ends the wait early
         PresentQueue q;
