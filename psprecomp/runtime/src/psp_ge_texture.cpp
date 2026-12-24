@@ -1,3 +1,6 @@
+#include "psp_relief_height.h"
+#include "psp_ge_shader.h"
+#include <fstream>
 #include "psp_spike.h"
 #include "psp_env_hot.h"
 #include <unordered_set>
@@ -635,6 +638,36 @@ static void snap_note(uint64_t id, int w, int h, bool hd, const uint8_t* rgba) {
 }
 
 static uint64_t g_bound_pack_id = 0;
+// Relief trial (PSPRECOMP_RELIEF): a height map per texture id, by the rules in PSPRECOMP_RELIEF_MAP=<file> (psp_relief_height.h).
+static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() {
+    static const std::unordered_map<uint64_t, ReliefRule> m = [] {
+        std::unordered_map<uint64_t, ReliefRule> r; const char* p = ENV_HOT("PSPRECOMP_RELIEF_MAP");
+        if (!ge_shader_relief_on() || !p) return r;
+        std::ifstream f(p); std::string line; uint64_t id; ReliefRule rule;
+        while (std::getline(f, line)) if (psp_relief_parse(line, &id, &rule)) r[id] = rule;
+        std::fprintf(stderr, "[RELIEF] %zu texture rules from %s\n", r.size(), p);
+        return r;
+    }();
+    return m;
+}
+struct ReliefTex { GLuint tex = 0; int src_w = 0; };
+static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
+static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {   // GL_TEXTURE_2D of unit 0 is bound again by the caller
+    const auto it = relief_rules().find(tid);
+    if (it == relief_rules().end() || !rgba) return;
+    ReliefTex& t = g_relief_tex[tid];
+    if (t.tex && t.src_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
+    int hw = 0, hh = 0; const std::vector<uint8_t> px = psp_relief_height(rgba, w, h, it->second, &hw, &hh);
+    if (px.empty()) return;
+    std::vector<uint8_t> four(px.size() * 4); for (size_t i = 0; i < px.size(); i++) std::memset(&four[i * 4], px[i], 4);
+    if (!t.tex) glGenTextures(1, &t.tex);
+    t.src_w = w;
+    glBindTexture(GL_TEXTURE_2D, t.tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, hw, hh, 0, GL_RGBA, GL_UNSIGNED_BYTE, four.data());
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+}
+unsigned ge_texture_bound_height() { if (relief_rules().empty()) return 0; const auto it = g_relief_tex.find(g_bound_pack_id); return it == g_relief_tex.end() ? 0 : it->second.tex; }
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).
@@ -1014,7 +1047,7 @@ GLuint ge_texture_bind(
     const bool pack_on = fmt <= GE_TFMT_CLUT8 && psp_texpack_active();
     // The FX shader overrides match draws by the same id (psp_fx_shader.h).
     // The reflectivity table (psp_refl_table.h) is keyed by the same id.
-    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
+    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || !relief_rules().empty() || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
     uint64_t tid = 0;
     std::vector<uint8_t> pack_px;      // replacement / upscaled pixels
     int pack_w = 0, pack_h = 0;
@@ -1282,6 +1315,7 @@ GLuint ge_texture_bind(
         if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
     }
     entry.reuse = entry.astc ? 0 : entry.mips ? 2 : 1;
+    if (tid && !relief_rules().empty()) { if (!pack_px.empty()) relief_make(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) relief_make(tid, rgba.data(), width, height); bind_tex2d(0); bind_tex2d(entry.gl_tex); }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
     // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels

@@ -29,6 +29,7 @@ float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle
 #include <cstdlib>
 #include <cstring>
 void dissidia_sound3d_install();   // sound3d.cpp
+void dissidia_pose_install();      // pose_blend.cpp
 void dissidia_register_reflectivity();   // refl_materials.cpp
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
@@ -434,6 +435,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_replay_walk_install(rdram);   // replay_walk.cpp: Battle Replays keep the analogue walk
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
+    dissidia_pose_install();   // pose_blend.cpp: PSPRECOMP_POSE_LOG=1
     dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)
     dissidia_rbj_install(rdram);         // rb_journal.cpp: the native task runner (the write journal's per-task maps). FIRST on the runner:
                                          // framerate.cpp's task_run_hook and rollback.cpp's root hook wrap it (installed after it, they call it)

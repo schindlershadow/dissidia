@@ -1,3 +1,4 @@
+#include "psp_ge_texture.h"
 #include "psp_spike.h"
 #include "psp_ge_shader.h"
 #include "psp_ge.h"
@@ -37,9 +38,8 @@ uniform float u_relief_from; // left edge (pixels) of the part that gets it
 uniform vec4 u_relief_dbg;   // depth in world units, 1 = show the height alone, window depth per NDC depth
 uniform mat4 u_view;
 uniform mat4 u_proj;
-float relief_y(vec2 uv, float lod) { return dot(textureLod(u_texture, uv, lod).rgb, vec3(0.299, 0.587, 0.114)); }
-// depth of the surface under a texture point, 0 = the painted surface, 1 = deepest; k = brightness around it, gain
-float relief_z(vec2 uv, float lod, vec2 k) { return clamp(0.5 - (relief_y(uv, lod) - k.x) * k.y, 0.0, 1.0); }
+uniform sampler2D u_height;  // 1 = the painted surface, 0 = deepest (psp_relief_height.h)
+float relief_z(vec2 uv, float lod) { return 1.0 - textureLod(u_height, uv, lod).r; }
 )GLSL";
 static const char* const k_relief_tc = R"GLSL(
         float r_shade = 1.0, r_h = 1.0;
@@ -53,28 +53,27 @@ static const char* const k_relief_tc = R"GLSL(
                 vec3 ga = cross(py, n), gb = cross(n, px); float det = dot(px, ga);   // world offset along the surface -> texture offset
                 ga /= det; gb /= det;
                 float lod = max(0.0, 0.5 * log2(max(dot(tx * size, tx * size), dot(ty * size, ty * size))));
-                float l = max(lod + 0.5, log2(max(size.x, size.y)) - 7.0);   // about 128 texels across the texture, softer far away
-                float around = relief_y(tc, l + 3.0);
-                vec2 k = vec2(around, 0.9 / (around + 0.08));
+                vec2 hs = vec2(textureSize(u_height, 0));
+                float l = max(0.0, lod - log2(size.x / hs.x));
                 float depth = u_relief_dbg.x * fade, down = max(-dot(v, n), 0.2);
                 vec3 along = (v + n * -dot(v, n)) * (depth / down);                  // surface offset of the ray over the whole depth
                 vec2 duv = tx * dot(along, ga) + ty * dot(along, gb);
-                float steps = mix(24.0, 10.0, down), z = 0.0, dz = 1.0 / steps, h = relief_z(tc, l, k), ph = h, pz = 0.0;
-                for (int i = 0; i < 24 && z < h; i++) { pz = z; ph = h; z += dz; h = relief_z(tc + duv * z, l, k); }
+                float steps = mix(24.0, 10.0, down), z = 0.0, dz = 1.0 / steps, h = relief_z(tc, l), ph = h, pz = 0.0;
+                for (int i = 0; i < 24 && z < h; i++) { pz = z; ph = h; z += dz; h = relief_z(tc + duv * z, l); }
                 float a = ph - pz, b = z - h, t = a + b > 1e-5 ? clamp(a / (a + b), 0.0, 1.0) : 0.0;
                 z = min(mix(pz, z, t), 1.0);
                 tc += duv * z;
                 // slope there, from the heights two soft texels apart
-                float e = exp2(l) / max(size.x, size.y);
+                float e = exp2(l) / max(hs.x, hs.y);
                 vec2 du = vec2(e, 0.0), dv = vec2(0.0, e);
-                vec2 g = vec2(relief_z(tc - du, l, k) - relief_z(tc + du, l, k), relief_z(tc - dv, l, k) - relief_z(tc + dv, l, k)) / (2.0 * e);
+                vec2 g = vec2(relief_z(tc - du, l) - relief_z(tc + du, l), relief_z(tc - dv, l) - relief_z(tc + dv, l)) / (2.0 * e);
                 vec3 grad = ga * dot(g, tx) + gb * dot(g, ty);
                 vec3 m = normalize(n - grad * depth);
                 vec3 L = normalize(u_relief.xyz + n * max(0.0, 0.55 - dot(u_relief.xyz, n)));   // every surface gets light at a slant
                 vec3 lalong = (L - n * dot(L, n)) * (depth / max(dot(L, n), 0.2));
                 vec2 luv = tx * dot(lalong, ga) + ty * dot(lalong, gb);
                 float sh = 0.0;
-                if (z > 0.1) for (int i = 1; i <= 5; i++) { float q = z * float(i) / 6.0; sh = max(sh, (z - q) - relief_z(tc + luv * q, l, k)); }
+                if (z > 0.1) for (int i = 1; i <= 5; i++) { float q = z * float(i) / 6.0; sh = max(sh, (z - q) - relief_z(tc + luv * q, l)); }
                 float lit = clamp(dot(m, L) / max(dot(n, L), 0.3), 0.0, 1.8) * (1.0 - 0.75 * smoothstep(0.0, 0.25, sh));
                 r_shade = mix(1.0, (0.35 + 0.65 * lit) * mix(1.0, 0.7, z), min(fade * 1.2, 1.0)); r_h = 1.0 - z;
                 vec4 c0 = u_proj * (u_view * vec4(v_fx_wpos, 1.0)), c1 = u_proj * (u_view * vec4(v_fx_wpos + v * (z * depth / down), 1.0));
@@ -286,6 +285,13 @@ void ge_shader_set_relief(bool stage_surface, float depth_range) {
     if (!g_program || !ge_shader_relief_on()) return;
     static const bool flip = ENV_HOT("PSPRECOMP_RELIEF_FLIP") != nullptr;   // on in odd, off in even seconds of the clock: two pictures of one frozen scene
     if (flip && !(std::time(nullptr) & 1)) stage_surface = false;
+    const GLuint height = stage_surface ? ge_texture_bound_height() : 0;
+    if (!height) stage_surface = false;   // no rule for this texture
+    else {
+        static const GLint loc = glGetUniformLocation(g_program, "u_height"); static bool set = false;
+        if (!set) { set = true; glUniform1i(loc, 1); }
+        glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, height); glActiveTexture(GL_TEXTURE0);
+    }
     u4f(g_uniforms.u_relief, 0.3995f, 0.799f, 0.4494f, stage_surface ? relief_strength() : 0.0f);
     static const float depth = ge_shader_relief_depth() / relief_strength();
     static const float show = ENV_HOT("PSPRECOMP_RELIEF_SHOW") ? 1.0f : 0.0f;

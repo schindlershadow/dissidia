@@ -1,0 +1,90 @@
+#include "psp_relief_height.h"
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <sstream>
+
+bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
+    std::istringstream in(line.substr(0, line.find('#')));
+    std::string hex, kind; ReliefRule r; float x;
+    if (!(in >> hex >> kind >> r.depth) || hex.size() > 16 || !(r.depth > 0.0f && r.depth <= 1.0f)) return false;
+    char* end = nullptr; const uint64_t v = std::strtoull(hex.c_str(), &end, 16);
+    if (*end || !v) return false;
+    while (in >> x) r.v.push_back(x);
+    if (kind == "grid") { r.kind = ReliefRule::Grid; if (r.v.size() != 6 || !(r.v[0] >= 8 && r.v[1] >= 8 && r.v[2] > 0)) return false; }
+    else if (kind == "rects") { r.kind = ReliefRule::Rects; if (r.v.empty() || r.v.size() % 4) return false; }
+    else if (kind == "joints") r.kind = ReliefRule::Joints;
+    else if (kind == "raised") r.kind = ReliefRule::Raised;
+    else return false;
+    *id = v; *rule = r;
+    return true;
+}
+
+namespace {
+using Img = std::vector<float>;
+float smooth(float a, float b, float x) { const float t = std::clamp((x - a) / (b - a), 0.0f, 1.0f); return t * t * (3 - 2 * t); }
+// every pixel from its 2n+1 neighbours along one axis then the other, wrapping round (stage textures repeat)
+template <class F> Img lines(const Img& in, int w, int h, int n, F f) {
+    Img a = in, b(in.size()); std::vector<float> win(size_t(2 * n + 1));
+    for (int axis = 0; axis < 2; axis++) {
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            for (int k = -n; k <= n; k++) { const int xx = axis ? x : ((x + k) % w + w) % w, yy = axis ? ((y + k) % h + h) % h : y; win[size_t(k + n)] = a[size_t(yy) * w + xx]; }
+            b[size_t(y) * w + x] = f(win);
+        }
+        a.swap(b);
+    }
+    return a;
+}
+Img blur(const Img& in, int w, int h, float s) {
+    const int n = std::max(1, int(std::ceil(s * 2.5f))); std::vector<float> k(size_t(2 * n + 1)); float sum = 0;
+    for (int i = -n; i <= n; i++) sum += k[size_t(i + n)] = std::exp(-float(i * i) / (2 * s * s));
+    return lines(in, w, h, n, [&](const std::vector<float>& v) { float t = 0; for (size_t i = 0; i < v.size(); i++) t += v[i] * k[i]; return t / sum; });
+}
+Img around(const Img& in, int w, int h) {   // the mean of the quarter of the texture around each pixel, from a small copy
+    const int s = 8, gw = std::max(1, w / s), gh = std::max(1, h / s); Img g(size_t(gw) * gh), n(g.size());
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) { const size_t i = size_t(std::min(y / s, gh - 1)) * gw + std::min(x / s, gw - 1); g[i] += in[size_t(y) * w + x]; n[i] += 1; }
+    for (size_t i = 0; i < g.size(); i++) g[i] /= n[i];
+    g = blur(g, gw, gh, std::max(1.0f, gw / 10.0f));
+    Img o(in.size());
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const float fx = (x + 0.5f) * gw / w - 0.5f, fy = (y + 0.5f) * gh / h - 0.5f; const int x0 = int(std::floor(fx)), y0 = int(std::floor(fy));
+        auto at = [&](int a, int b) { return g[size_t((b + gh) % gh) * gw + (a + gw) % gw]; }; const float tx = fx - x0, ty = fy - y0;
+        o[size_t(y) * w + x] = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
+    }
+    return o;
+}
+// how far (1/512) a point lies outside (> 0) or inside (< 0) a slab
+float outside(float x, float y, float x0, float y0, float x1, float y1) { return std::max({x0 - x, x - x1, y0 - y, y - y1}); }
+}  // namespace
+
+std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, const ReliefRule& r, int* pw, int* ph) {
+    if (sw <= 0 || sh <= 0 || r.kind == ReliefRule::None) return {};
+    const int w = std::min(sw, 256), h = std::min(sh, 256); *pw = w; *ph = h;
+    Img o(size_t(w) * h, 1.0f);
+    if (r.kind == ReliefRule::Grid || r.kind == ReliefRule::Rects) {
+        float gap = 8;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            const float fx = (x + 0.5f) * 512 / w, fy = (y + 0.5f) * 512 / h; float d = 1e9f;
+            if (r.kind == ReliefRule::Grid) {
+                gap = r.v[2];
+                const float row = std::floor((fy - r.v[4] + gap / 2) / r.v[1]), ox = r.v[3] + (long(row) & 1 ? r.v[5] : 0.0f), col = std::floor((fx - ox + gap / 2) / r.v[0]);
+                d = outside(fx, fy, ox + col * r.v[0], r.v[4] + row * r.v[1], ox + (col + 1) * r.v[0] - gap, r.v[4] + (row + 1) * r.v[1] - gap);
+            } else for (size_t i = 0; i < r.v.size(); i += 4) d = std::min(d, outside(fx, fy, r.v[i], r.v[i + 1], r.v[i + 2], r.v[i + 3]));
+            o[size_t(y) * w + x] = 1 - smooth(-0.1f * gap, 0.4f * gap, d);   // a slightly worn edge
+        }
+    } else {
+        Img l(o.size()); std::vector<float> n(o.size());
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) { const uint8_t* p = rgba + (size_t(y) * sw + x) * 4; const size_t i = size_t(y * h / sh) * w + size_t(x) * w / sw; l[i] += (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255; n[i] += 1; }
+        for (size_t i = 0; i < l.size(); i++) l[i] /= n[i];
+        const Img mean = around(l, w, h); l = blur(l, w, h, 0.8f * w / 256 + 0.2f);
+        if (r.kind == ReliefRule::Joints) {   // what filling the narrow dark places would add
+            const int k = std::max(1, w / 40);
+            const Img full = lines(lines(l, w, h, k, [](const std::vector<float>& v) { return *std::max_element(v.begin(), v.end()); }), w, h, k, [](const std::vector<float>& v) { return *std::min_element(v.begin(), v.end()); });
+            for (size_t i = 0; i < o.size(); i++) o[i] = 1 - smooth(0.06f, 0.3f, (full[i] - l[i]) / (mean[i] + 0.08f));
+        } else for (size_t i = 0; i < o.size(); i++) o[i] = smooth(-0.6f, 0.6f, (l[i] - mean[i]) / (mean[i] + 0.08f));
+        o = blur(o, w, h, 0.7f);
+    }
+    std::vector<uint8_t> out(o.size());
+    for (size_t i = 0; i < o.size(); i++) out[i] = uint8_t(std::lround(255 * (1 - r.depth * (1 - std::clamp(o[i], 0.0f, 1.0f)))));
+    return out;
+}
