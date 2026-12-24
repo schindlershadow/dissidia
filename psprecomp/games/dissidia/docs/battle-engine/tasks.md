@@ -71,11 +71,18 @@ buffer swap, vblank wait), 08875540.
   inside it), then `088D15BC` (2D layer), `0887E514`, `0885C348`, `088D15E0`, `08865FD8` (small ranges). Frame generation splits the picture at `088D15BC`
   (framerate.cpp `hud_2d_hook`, psp_ge_draw.cpp `ge_draw_hud_split`): the lock-on ring, gauges, BRV / HP numbers, banners, "HIT!" totals, fades and the
   pause menu are all after it.
-- **2D drawn before that mark: the floating damage numbers.** Effect manager `*0x089D4DC8`, root sub-task `FUN_0888819C` -> `FUN_0885A41C` ->
-  `FUN_0885883C(manager + 0x190)`: through-mode digit sprites from a 10-entry ring (`+0x334` entries, `+0x338` on). Frames that have some are split at its
-  entry instead (framerate.cpp `popup_hook`), so what draws after it (`FUN_0885B308`, `FUN_08853274`, sub-task `FUN_0888B9EC`, later scene draws) is in
-  the HUD layer in those frames. Not traced: EX Burst prompts (the script command `exburst` crashes with "stack smashing detected", with and without
-  the split), assist and summon cut-ins (the test fighters have neither equipped).
+- **2D drawn before that mark: floating texts and damage numbers.** Effect manager `*0x089D4DC8`, root sub-task `FUN_0888819C` -> `FUN_0885A41C` ->
+  `FUN_08859194(manager + 0x500)` ("CRITICAL" etc.; `+0x2A4` entries, `+0x2A8` on) and then `FUN_0885883C(manager + 0x190)` (digits; `+0x334` entries,
+  `+0x338` on): through-mode sprites (vertex type 0x80011E). Frames that have some are split at that function's entry (framerate.cpp `texts_hook`,
+  `popup_hook`). No other callee of `FUN_0885A41C` draws 2D (1v1 with an EX Burst).
+- **What draws after the numbers, before `088D15BC`** [measured 24 Dec, 1v1 / 2 v 2 with assist, summon, EX Burst]: 2D sprites only, no 3D, no called
+  lists, no non-additive blends; in a busy 2 v 2, 8 of 1188 frames with numbers (0.7 %) had any, one untextured 2-vertex sprite. So the early split
+  freezes no 3D. It is not why split frames are unusable under rollback: with the early marks off, blends the layer cannot hold still appear.
+- **Cut-ins:** the assist banner, the EX Burst prompts / banners and the whole summon cut-in (creature art, flashes, the darkening) are after the marks,
+  so in the HUD layer. Additive flashes saturate there: up to 0.7 % of the pixels of a summon / EX Burst cut-in composite are brighter than the picture.
+  Lightning's Gestalt Drive dial (bottom left, in her EX Burst) is transformed geometry drawn in the scene task, so it stays in the scene layer.
+- **Reaching them in a test:** `PSPRECOMP_TEST_ASSIST_SET=0=<charId>`, then `tap L+CIRCLE`; summon: `PSPRECOMP_TAGTEAM_TESTSTONE=18,18`,
+  `PSPRECOMP_TAGTEAM_TESTSTONE_SLOT0=18`, `PSPRECOMP_TAGTEAM_FORCESUMMON_SLOT=0:<battle s>` (2 v 2); EX Burst: script `exburst player`.
 - **Live tasks** (never re-run by a re-simulation, their lines never undone): `FUN_088A1AE4` sound, `FUN_08883EE8` frame end, `FUN_0890E794` network manager
   (re-run, it moved the remote stream: VERIFY mismatches).
 - **Presentation tasks**: the battle scene list's tasks with flags & 4 (they run while paused, i.e. on 30 Hz logic's drawn-only frames) except the 11 in

@@ -15,7 +15,9 @@ run: frame generation in a direct battle, mode 2x with the game at 60 fps (cases
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
-  (b) scene * (1 - hud.a) + hud.rgb equals the presented picture within 2 per channel;
+  (b) scene * (1 - hud.a) + hud.rgb equals the presented picture within 3 per channel (stacked 8-bit rounding). Only where an
+      additive HUD draw saturated the 8-bit picture may the composite be brighter, on at most 0.01 % of the pixels (0.05 % in a
+      shot whose name ends in _dmg: one with damage numbers). A darker composite fails;
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga next to the split=1 one."""
@@ -141,12 +143,15 @@ def hud(a):
             bad.append('(b) %s: layers %s, picture %s' % (n, comp.shape, p1.shape))
             continue
         d = np.abs(comp - p1).max(2)
+        dark = (p1 - comp > 3).any(2)
+        bright = (comp - p1 > 3).any(2) & ~dark
+        allowed = int(dark.size * (0.0005 if n.endswith('_dmg') else 0.0001))
         covered = (h[..., 3] > 0) | (h[..., :3].max(2) > 0)
-        print('%-8s (a) %s  (b) max difference %d, %d pixels over 2; HUD layer covers %.1f %%' %
-              (n, 'identical' if same else 'DIFFERENT', d.max(), (d > 2).sum(), 100 * covered.mean()))
-        if d.max() > 2:
-            bad.append('(b) %s: max difference %d (%d pixels over 2)' % (n, d.max(), (d > 2).sum()))
-            Image.fromarray(((d > 2) * 255).astype(np.uint8)).save(on + '.diff.png')
+        print('%-8s (a) %s  (b) max difference %d, %d pixels darker, %d brighter (allowed %d); HUD layer covers %.1f %%' %
+              (n, 'identical' if same else 'DIFFERENT', d.max(), dark.sum(), bright.sum(), allowed, 100 * covered.mean()))
+        if dark.any() or bright.sum() > allowed:
+            bad.append('(b) %s: %d pixels darker, %d brighter (max difference %d)' % (n, dark.sum(), bright.sum(), d.max()))
+            Image.fromarray(((d > 3) * 255).astype(np.uint8)).save(on + '.diff.png')
         if not covered.any():
             bad.append('(b) %s: the HUD layer is empty' % n)
         Image.fromarray(comp.astype(np.uint8)).save(on + '.composite.png')

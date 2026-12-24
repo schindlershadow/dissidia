@@ -810,7 +810,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             if (a && start && ok(ctl)) {
                 const recomp_context after = *ctx;
                 const uint32_t info = r32(a + 1348u) + 288u;   // the caller's own query: the foe, through the actor's vtable-like entry
-                recomp_context c = *ctx;
+                static recomp_context c;   // static: the hooks the burst's start runs keep a pointer to it (tagteam.cpp g_ctx)
+                c = *ctx;
                 c.r[4] = static_cast<int32_t>(a + static_cast<uint32_t>(static_cast<int16_t>(r32(info) & 0xFFFFu)));
                 FuncPtr getter = ok(info) ? (dissidia_ovl_battle_lookup(r32(info + 4u)) ? dissidia_ovl_battle_lookup(r32(info + 4u)) : psp_dispatch_probe_lookup(r32(info + 4u))) : nullptr;
                 if (getter) getter(rdram, &c);
@@ -1636,18 +1637,21 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
 // The 2D layer's root task (FUN_088D15BC -> FUN_088CED50 -> FUN_088D16F4: the battle HUD and the other UI): the GU
 // list's write pointer at its entry (GU context *0x09AF6830 +8) is where the HUD begins in the list; the renderer copies
 // the scene there (psp_ge_draw.h). Reads only. Battles only: menus and movies are never split.
-// Floating damage numbers are drawn inside the scene task (effect manager FUN_0885A41C -> FUN_0885883C, through-mode digit
-// sprites), so a frame that has some is split there; what the effect manager draws after them goes into the HUD layer too.
+// Floating texts and damage numbers are drawn inside the scene task (effect manager FUN_0885A41C -> FUN_08859194 "CRITICAL"
+// etc., then FUN_0885883C digits; through-mode sprites), so a frame that has some is split there; what the effect manager draws
+// after them goes into the HUD layer too (traced: nothing 3D).
 void mark_hud() {
     const uint32_t gu = overlay_id() == 1 && !dissidia_rb_resim_active() ? r32(0x09AF6830u) : 0u;
     if (ok(gu)) ge_draw_set_hud_mark(r32(gu + 8u));
 }
-FuncPtr g_orig_hud_2d = nullptr, g_orig_popups = nullptr;
-void popup_hook(uint8_t* rdram, recomp_context* ctx) {
-    const uint32_t p = static_cast<uint32_t>(ctx->r[4]);   // +0x338 on, +0x334 entries: the function draws nothing otherwise
-    if (ok(p) && g_ram[psp_off((p + 0x338u))] && r32(p + 0x334u)) mark_hud();
-    g_orig_popups(rdram, ctx);
+FuncPtr g_orig_hud_2d = nullptr, g_orig_popups = nullptr, g_orig_texts = nullptr;
+// Both draw nothing unless their "on" byte and their entry count are set: +0x2A8 / +0x2A4 (texts), +0x338 / +0x334 (numbers).
+void mark_if_drawing(const recomp_context* ctx, uint32_t on, uint32_t count) {
+    const uint32_t p = static_cast<uint32_t>(ctx->r[4]);
+    if (ok(p) && g_ram[psp_off((p + on))] && r32(p + count)) mark_hud();
 }
+void texts_hook(uint8_t* rdram, recomp_context* ctx) { mark_if_drawing(ctx, 0x2A8u, 0x2A4u); g_orig_texts(rdram, ctx); }
+void popup_hook(uint8_t* rdram, recomp_context* ctx) { mark_if_drawing(ctx, 0x338u, 0x334u); g_orig_popups(rdram, ctx); }
 void hud_2d_hook(uint8_t* rdram, recomp_context* ctx) {
     mark_hud();
     g_orig_hud_2d(rdram, ctx);
@@ -3341,6 +3345,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if ((g_logic30 || !g_runlog_ticks.empty() || ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
     if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
     if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
+    if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);
     if (g_logic30 && (g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
     if (ENV_HOT("PSPRECOMP_TASK_TRACE")) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
