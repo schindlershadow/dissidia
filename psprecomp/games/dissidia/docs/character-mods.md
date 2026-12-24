@@ -557,7 +557,8 @@ all 27 fighters on the player's machine from their own Dissidia NT install. Noth
 6. `remove` deletes the folders this tool made with their `-looks` folders, their draws in `fx_shaders/` and the marker; nothing else.
 
 - `PROGRESS n` lines feed the installer's bar. Measured on a Ryzen 5 9600X (Linux, other work running): 4 at a time about 20 minutes for all
-  27 (1 to 4 minutes of one core each); at most 1.5 GB of memory for one build, 4.0 GB for four; up to 320 MB of scratch files each.
+  27 (1 to 5 minutes of one core each); at most 1.5 GB of memory for one build, 4.0 GB for four; up to 320 MB of scratch files each,
+  3.0 GB for the finished 27 and 250 MB for the Python libraries.
 - Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
   a progress page (it can take as long as the first build; cancelled, the old models keep working). Never at the start of the game.
 - A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
