@@ -99,11 +99,24 @@ void ge_draw_request_no_raster(int mode);
 /// phase: how far past it, in gameplay frames (-1 off); record: this is the gameplay frame itself; seq numbers frames.
 /// 3D matrices are blended between the last two gameplay frames (PSPRECOMP_INTERP=1, default), projected ahead (=2), or
 /// off (=0). Unmatched draws and cuts stay as issued.
-struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
+/// t_ms: the clock value `phase` was computed from (ms; 0 = no clock).
+struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; double t_ms = 0; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
+// ---- The scene without HUD, and the HUD layer (frame generation; Vulkan renderer only) ----
+/// The game thread, before a list is enqueued: the HUD begins at this address of it (0 = none). The first call for a list counts.
+void ge_draw_set_hud_mark(uint32_t list_addr);
+uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
+/// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
+void ge_draw_want_scene(bool on);
+void ge_draw_hud_split();                            // render thread: the list reached the mark
+/// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
+/// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
+/// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; };
+bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay
 // canvas taller than 480:272 is drawn over the whole picture instead of the PSP's band.
 int ge_draw_tall_rows();

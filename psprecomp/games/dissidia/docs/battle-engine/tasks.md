@@ -64,9 +64,18 @@ attributes every guest store to the running task. Root tasks of a gameplay pass:
 08875364, 08874DFC, 0887E4F4, 088D1598 (UI), 08865278 (battle scene, ~2.5 ms), 08873E6C, 088751B8, 088D15BC, 08889118, 0887E514, 0885C348, 08873F54,
 088D15E0, 08873E90, 088CE0C0, 08865FD8, 08844F84, 088A1AE4 (sound), 088838F8, 08864DD8 (global step), 08883EE8 (frame end -> `FUN_08883F9C`: GU finish,
 buffer swap, vblank wait), 08875540.
-- **2D layer draw** [C, read from the code, not traced yet]: root task `FUN_088D15BC` -> `FUN_088CED50(UI manager *0x089D7830, list)` sets the 2D GU state and calls `FUN_088D16F4`,
+- **2D layer draw** [C, traced 24 Dec]: root task `FUN_088D15BC` -> `FUN_088CED50(UI manager *0x089D7830, list)` sets the 2D GU state and calls `FUN_088D16F4`,
   which draws the UI manager's nodes, the battle HUD's callback `FUN_089DD80C` among them (camera-hud.md 3.1). It runs after the battle scene task 08865278. At its entry
   the GU context `*0x09AF6830` holds the display list's write pointer at `+8`: where the scene ends and the 2D layer begins in the list.
+- **Display list by root task** (1v1 and 2 v 2 tag, one list per frame): `08865ED0` (list start), then `08865278` (the whole battle scene, its sub-tasks
+  inside it), then `088D15BC` (2D layer), `0887E514`, `0885C348`, `088D15E0`, `08865FD8` (small ranges). Frame generation splits the picture at `088D15BC`
+  (framerate.cpp `hud_2d_hook`, psp_ge_draw.cpp `ge_draw_hud_split`): the lock-on ring, gauges, BRV / HP numbers, banners, "HIT!" totals, fades and the
+  pause menu are all after it.
+- **2D drawn before that mark: the floating damage numbers.** Effect manager `*0x089D4DC8`, root sub-task `FUN_0888819C` -> `FUN_0885A41C` ->
+  `FUN_0885883C(manager + 0x190)`: through-mode digit sprites from a 10-entry ring (`+0x334` entries, `+0x338` on). Frames that have some are split at its
+  entry instead (framerate.cpp `popup_hook`), so what draws after it (`FUN_0885B308`, `FUN_08853274`, sub-task `FUN_0888B9EC`, later scene draws) is in
+  the HUD layer in those frames. Not traced: EX Burst prompts (the script command `exburst` crashes with "stack smashing detected", with and without
+  the split), assist and summon cut-ins (the test fighters have neither equipped).
 - **Live tasks** (never re-run by a re-simulation, their lines never undone): `FUN_088A1AE4` sound, `FUN_08883EE8` frame end, `FUN_0890E794` network manager
   (re-run, it moved the remote stream: VERIFY mismatches).
 - **Presentation tasks**: the battle scene list's tasks with flags & 4 (they run while paused, i.e. on 30 Hz logic's drawn-only frames) except the 11 in
