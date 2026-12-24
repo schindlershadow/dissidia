@@ -201,6 +201,7 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
         return false;
     };
     const char* unsaved = "the files could not be saved on this device";
+    const char* unrunnable = "the frame generation program could not be made runnable";
     const std::string d = psp_fg_dir();
     if (d.empty()) return fail("no folder to install into (the home folder is unknown)");
     fs::path dir = fs::u8path(d);
@@ -223,7 +224,7 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
     uint64_t total = 0, done = 0;
     for (const FgFile& f : m.files) {
         if (file_ok(dir / f.path, f)) {
-            if (f.exec && !make_exec(dir / f.path)) return fail(unsaved, std::string(f.path) + ": could not make it executable: " + ec.message());
+            if (f.exec && !make_exec(dir / f.path)) return fail(unrunnable, std::string(f.path) + ": could not make it executable: " + ec.message());
             continue;
         }
         // In a folder the user named, a file that is not ours to the byte may be theirs: never replace it.
@@ -248,10 +249,11 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
             const auto progress = [&](uint64_t got) { received = got; if (pct) *pct = int(std::min<uint64_t>(99, (done + got) * 100 / total)); };
             if (!psp_download_to_file(m.base_url + "/" + f->path, to.u8string(), progress, &why))
                 return give_up(why.compare(0, 15, "could not write") == 0 ? "the files could not be saved; the disk may be full"
-                               : received ? "the download was interrupted" : "no connection to the download server",
+                               : why.find("failed: HTTP ") != std::string::npos ? "the server refused the request"
+                               : received ? "the download was interrupted" : "could not download from the server",
                                std::string(f->path) + ": " + why);
             if (!file_ok(to, *f)) return give_up("a downloaded file was damaged", std::string(f->path) + ": the downloaded file does not match (changed or damaged)");
-            if (f->exec && !make_exec(to)) return give_up(unsaved, std::string(f->path) + ": could not make it executable: " + ec.message());
+            if (f->exec && !make_exec(to)) return give_up(unrunnable, std::string(f->path) + ": could not make it executable: " + ec.message());
             done += f->bytes;
         }
         if (!fs::exists(dir, ec)) {

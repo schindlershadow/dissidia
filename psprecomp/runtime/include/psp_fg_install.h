@@ -13,6 +13,7 @@ const FgManifest& psp_fg_manifest();   // this platform's
 // $PSPRECOMP_MAKO_FG_DIR, else ${XDG_DATA_HOME:-~/.local/share}/psprecomp/mako-fg/1.34; Windows: %LOCALAPPDATA%\psprecomp\mako-fg\1.24
 std::string psp_fg_dir();
 // Every file right. Cached after the first call, which hashes 24 MB: make that one on a worker thread.
+// That call also removes the old <dir>.part-<pid> folders that quit downloads left beside the game's own folder.
 bool psp_fg_installed();
 // Blocking: call from a worker thread. In a $PSPRECOMP_MAKO_FG_DIR folder nothing that is there gets replaced.
 bool psp_fg_install(std::atomic<int>* pct, std::string* err);

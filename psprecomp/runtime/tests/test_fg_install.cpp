@@ -2,6 +2,7 @@
 // PSPRECOMP_TEST_FG_URL is the server, PSPRECOMP_MAKO_FG_DIR a scratch folder.
 #include "psp_fg_install.h"
 #include "psp_cloudsync.h"
+#include "psp_download.h"
 #include "psp_platform.h"
 
 #include <chrono>
@@ -227,6 +228,43 @@ static void dead_staging_is_swept() {
     fs::remove_all(g_dir);
 }
 
+// What the player reads when the server, the disk or the file's permissions are in the way.
+static void failures_in_plain_words() {
+    fs::remove_all(g_dir);
+    std::string err;
+    CHECK(!psp_fg_install(manifest("/nowhere"), nullptr, &err));   // HTTP 404
+    CHECK(err == "the server refused the request");
+    FgManifest m = manifest("/fg");
+    m.base_url = "http://127.0.0.1:1";                             // nothing listens there
+    CHECK(!psp_fg_install(m, nullptr, &err));
+    CHECK(err == "could not download from the server");
+    CHECK(nothing_installed());
+#ifndef _WIN32
+    if (fs::exists("/dev/full")) {
+        const fs::path part = g_dir.string() + ".part-" + std::to_string(getpid());
+        fs::create_directories(part / "model");
+        fs::create_symlink("/dev/full", part / "model/weights.bin");
+        CHECK(!psp_fg_install(manifest("/fg"), nullptr, &err));
+        CHECK(err == "the files could not be saved; the disk may be full");
+        CHECK(nothing_installed());
+        // a few bytes only reach the disk when the file is closed
+        const fs::path small = g_dir.parent_path() / "small";
+        fs::create_symlink("/dev/full", small);
+        CHECK(!psp_download_to_file(g_url + "/rel-target", small.string(), [](uint64_t) {}, &err));
+        CHECK(err.find("could not write") == 0);
+    }
+    if (geteuid() != 0 && fs::exists("/etc/hosts")) {               // root's file: right content, chmod refused
+        fs::create_directories(g_dir);
+        fs::create_symlink("/etc/hosts", g_dir / "host");
+        const std::string c = read("/etc/hosts");
+        const std::string hash = psp_cloud::sha256_hex(psp_cloud::Bytes(c.begin(), c.end()));
+        CHECK(!psp_fg_install({g_url + "/nowhere", {{"host", c.size(), hash.c_str(), true}}}, nullptr, &err));
+        CHECK(err == "the frame generation program could not be made runnable");
+        fs::remove_all(g_dir);
+    }
+#endif
+}
+
 // A correct folder we may not chmod (read-only, root's): an already executable file is left as it is. Stood in for by a
 // link to root's /bin/true, which needs no root to set up.
 static void unchangeable_but_correct() {
@@ -284,6 +322,7 @@ int main() {
     odd_cases();
     dead_staging_is_swept();
     unchangeable_but_correct();
+    failures_in_plain_words();
     non_ascii_folder();
     own_folder_is_repaired();
     if (!g_fail) std::printf("fg_install: all checks passed\n");

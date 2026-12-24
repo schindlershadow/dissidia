@@ -60,6 +60,123 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Frame generation
+
+Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
+[settings-menu.md](settings-menu.md)); default Off.
+
+### What it does
+
+| Mode | Real frames | Shown |
+|---|---|---|
+| Fill Missing Frames | as many as the game manages | filled up to the Battle Frame Cap. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
+| 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
+
+- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
+  that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
+  frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
+  With no room for one generated frame per real frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  the generator.
+- A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
+- Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
+- Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
+  the victory and result screens, movies, the world map or any menu. Summon cut-ins are recognised only with 30 Hz logic on.
+- A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
+  that reads the screen) shows real frames only.
+- Guest memory is never written, so rollback and netplay state do not change.
+- **Delay:** interpolation needs the next real frame, so it adds about one real frame of input delay while it generates. The game's own
+  figure (frame arrival to its due time): 16.7 ms at 60 real fps, 33.3 ms at 30. Pad-to-screen delay has not been measured.
+
+### Platforms and engines
+
+| Engine | Linux x86_64 | Windows x86_64 (10 or newer) |
+|---|---|---|
+| MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
+| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same; never run on Windows |
+
+- On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux; a fast spinning character can
+  smear in a generated frame.
+- Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
+  Picking a mode on OpenGL switches the renderer (restart).
+- MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
+  does not check either beforehand. If the host does not start (an old glibc), the row keeps the chosen mode, the host is tried three
+  times, 2 s apart, then a toast says "MAKO FG stopped. Frames are no longer generated." and real frames stay for the session, again at
+  every start; the log has `[FG] host lost: start failed: ...`. A host that starts and then refuses the card for the missing extension
+  may show "Size WxH not supported: ..." on the Result row instead. Neither was tried on such a system.
+- **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
+- **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
+  NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
+  tests used a model folder copied by hand); Steam Deck (not tested yet).
+
+The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
+`~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
+names another folder. MAKO FG by Eugenio Segala is CC BY-NC 4.0 and none of it is part of a release. LSFG reads the `Lossless.dll` of
+your Steam installation where it is; nothing from it is copied or written to disk. Only the shader set of the versions LSFG4-VK knows
+is accepted, so an update of Lossless Scaling can make LSFG unavailable.
+
+### How it is built
+
+The generator is a separate program; the game talks to it over a local socket (Windows: a named pipe) and shares two source images,
+up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
+[VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
+it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
+HUD over each and queues them on the presenter thread. It works at the render target's size, never above the picture in the window and
+never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_fg_logic.h`.
+
+### How it fails
+
+Every failure leaves real frames on screen; the render thread never waits more than 100 ms per real frame for the generator.
+
+| Event | What happens |
+|---|---|
+| Download fails | The mode goes back to Off; "Not installed: <reason>. Choose a mode to try again." on a Result row (and a toast). Details: `[FG] download:` in the log. Unverified files are never installed |
+| Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
+| Installed files changed or damaged | Fetched again at the next start with a mode on, not during the game. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
+| Reply late | Real frames until it comes |
+| Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
+| Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |
+| lsfg-vk or MAKO Vulkan layer active (Linux) | Both are disabled at a start with a mode on. One loaded because the mode was Off at the start: picking a mode asks for a restart. One that loads anyway: nothing is generated and the Result row says to turn it off |
+| Picture size the generator refuses | Real frames; said once on screen and on the Result row |
+| Driver cannot share images | The row is greyed with the reason |
+
+It can cost frames on a GPU that is already full. Measured with LSFG, offscreen, on a desktop RX 7900 GRE that the test's own GPU load
+kept 88 to 99 % busy, with a test sleep (`PSPRECOMP_GE_SLOW=55:1`) bringing the game to about 16 fps, so not a purely GPU-limited
+case: 2x gave 11 real fps and 11 to 15 shown against 14.6 to 16.1 with Off; Fill 13.7 to 14.7 real and 13 to 18 shown.
+
+### Measured
+
+`[FG]` lines: real / shown / generated per second. The 3440 x 1440 rows are from an early build on X11 with vertical sync on and no
+other game on the card.
+
+| Machine | Case | Result |
+|---|---|---|
+| Desktop, RX 7900 GRE, Linux, 3440 x 1440 at 175 Hz | 2x, cap 120 | 60 / 120 / 60, present interval sd 0.10 ms, 16.7 ms added |
+| same | 4x, real 30 | 30 / 120 / 90, sd 0.09 ms, 33.3 ms added |
+| Laptop, RTX 3070, Windows, 960 x 544, no window on a screen (ssh) | 2x | 60 / 120 / 60, 16.7 ms added; generator GPU time 1.56 ms median |
+| same laptop, 1280 x 720 window on its screen | 2x, vsync on | 60 / 120 / 60, 16.7 ms added |
+
+GPU time of the generator alone per real frame (ms), for 1 / 3 / 7 generated frames (the game asks for at most 3):
+
+| GPU, engine | 1280 x 720 | 2560 x 1440 |
+|---|---|---|
+| GTX 1660 SUPER, MAKO FG V1.34 | 0.59 / 1.27 / 1.79 | 1.45 / 3.68 / 5.31 |
+| RTX 3070 laptop, V1.24 helper | 1.22 / 1.74 / 3.17 | 2.24 / 4.82 / 7.37 |
+| Radeon graphics of the same laptop, V1.24 helper | 3.21 / 4.44 / 7.14 | 7.15 / 11.91 / 23.04 |
+| RX 7900 GRE, LSFG (flow 0.5) | 2.95 / 3.07 / 3.28 | 4.00 / 4.43 / 5.34 |
+
+Memory over 10 minutes on the GTX 1660 SUPER stayed flat; the MAKO FG host used 221 MB of RAM and 43 MB of GPU memory.
+
+### Testing
+
+- Build with `-DPSPRECOMP_SHADER_SYNC=OFF` unless the shader list is what you are updating (on, the build reads shader caches from
+  other devices).
+- `ctest -R 'fg_|lossless_find|present_queue|settings_fg'`: no download and no engine needed. `fg_host` runs against a fake host; with
+  `PSPRECOMP_MAKO_FG_DIR` set it also runs the real one. `PSPRECOMP_FG_HELPER=<helper> PSPRECOMP_FG_ARG=<model folder or
+  Lossless.dll> test_fg_host real_host_midpoint` checks a helper.
+- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture; `tools/fg_check.py run --work <dir> --mako <dir>
+  --cases ...` plays fights and checks each rule above (its header lists the cases). Rate cases need a GPU that holds the rate: on a
+  GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps.
+
 ## In multiplayer
 
 In an ad-hoc session ([multiplayer.md](multiplayer.md)) the game runs at the lowest rate any player asked for, so a
