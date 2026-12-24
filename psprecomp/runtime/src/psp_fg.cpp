@@ -68,6 +68,7 @@ struct State {
     FgPace pace;
     FgNeed need;
     FgLosses losses;
+    FgHold hold;
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
     double sent_at = 0, restart_at = 0;
@@ -363,7 +364,7 @@ bool present(GLuint fbo) {
     FgTimeline::Batch b{};
     bool sent = false;
     const bool have_prev = prev.scene_tex && prev.scene_tex != cur.scene_tex && prev.w == cur.w && prev.h == cur.h;
-    if (gens > 0 && (S.fed || have_prev) && (!S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0))) {
+    if (gens > 0 && S.hold.ok(now) && (S.fed || have_prev) && (!S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0))) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
         const float interval = float(S.real_ms / 1000.0);
@@ -375,7 +376,8 @@ bool present(GLuint fbo) {
         };
         bool ok = true;
         if (!S.fed) { feed(S.tl.next(0), prev); ok = schedule(nullptr, 0); }
-        const bool go = ok && host.can_schedule();   // a slow history reply: real frames this time, nothing is lost
+        const bool go = ok && host.can_schedule();   // a slow history reply: real frames for a while, nothing is lost
+        if (ok && !go) S.hold.start(present_now_ms());
         if (go) {
             b = S.tl.next(gens);
             feed(b, cur);

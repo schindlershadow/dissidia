@@ -22,6 +22,26 @@ int main() {
     { FgHostBudget b; b.charge(40); CHECK(b.left() == 60 && b.can_schedule()); }
     { FgHostBudget b; b.charge(60); CHECK(b.left() == 40 && !b.can_schedule()); }   // slow first schedule: no second one
     { FgHostBudget b; b.charge(100.4); CHECK(b.left() == 0 && !b.can_schedule()); }   // hung: 100 ms and nothing more
+    {   // every history reply takes 60 ms: one wait per 500 ms, and a hold between any two n = 0 batches
+        FgHold hold;
+        int waits = 0, generated = 0;
+        double last = -1e18;
+        for (double now = 0; now < 3000; now += 16.7) {
+            if (!hold.ok(now)) continue;
+            FgHostBudget b;
+            b.charge(60);
+            CHECK(now - last >= 500);
+            last = now;
+            waits++;
+            if (b.can_schedule()) generated++;
+            else hold.start(now);
+        }
+        CHECK(waits >= 5 && waits <= 6 && !generated);
+        CHECK(hold.ok(last + 500));
+        FgHostBudget fast;   // the host is quick again after the hold
+        fast.charge(1);
+        CHECK(fast.can_schedule());
+    }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 

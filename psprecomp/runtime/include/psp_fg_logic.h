@@ -28,6 +28,14 @@ struct FgHostBudget {
     bool can_schedule() const { return left() >= 50; }
 };
 
+// After a schedule was skipped for a slow history reply, nothing is sent for 500 ms: an n = 0 batch signals nothing, so a
+// second one right behind it could overwrite a source the host still reads, and every frame would block on it again.
+struct FgHold {
+    double until = -1e18;
+    bool ok(double now_ms) const { return now_ms >= until; }
+    void start(double now_ms) { until = now_ms + 500; }
+};
+
 // Host losses: the third within 60 s turns frame generation off for the session.
 struct FgLosses {
     double at[2] = {-1e18, -1e18};
