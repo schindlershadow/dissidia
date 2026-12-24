@@ -304,7 +304,8 @@ def check_mod_files(name):
                 continue
             ext = os.path.splitext(low)[1]
             rel = os.path.relpath(os.path.join(dp, f), root)
-            if ext in MOD_CODE or os.access(os.path.join(dp, f), os.X_OK) and ext not in MOD_DATA:
+            # (Windows has no executable mark: os.access says yes for every file there)
+            if ext in MOD_CODE or os.name != 'nt' and os.access(os.path.join(dp, f), os.X_OK) and ext not in MOD_DATA:
                 code.append(rel)
             elif ext not in MOD_DATA:
                 odd.append(rel)
