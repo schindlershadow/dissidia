@@ -3,7 +3,7 @@
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x 3x 4x fill modes
-noroom burst summon pause cut kill kill3 resize scale long off).
+noroom burst summon pause end cut kill kill3 resize scale long off).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump)
   3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
@@ -14,6 +14,7 @@ noroom burst summon pause cut kill kill3 resize scale long off).
   burst   an EX Burst of Terra (menu-free start): no generated frame while it runs, generation goes on after it
   summon  a summon cut-in (2 v 2): no generated frame while the game holds the fight
   pause   no generated frame once the pause menu is open
+  end     no generated frame on the victory and result screens (a fighter is knocked out)
   cut     a camera cut is logged ([FG] cut) and generation goes on
   kill    the host is killed: no gap between presents of 150 ms, then a restart
   kill3   three kills within 60 s: off for the session, with the toast (<out>/kill3/toast.tga)
@@ -467,6 +468,31 @@ def case_pause(a, bad):
         r.close()
 
 
+def case_end(a, bad):
+    # the fight is played to its end: one fighter is knocked out ("ko player" gives the VICTORY scene here), then confirm goes through the victory scene and the result screens
+    lines = ['14000 home 3 -8 8', '30000 ko player'] + ['%d tap %s' % (t, 'CIRCLE' if t < 30000 else 'CROSS') for t in range(15000, 90000, 1500)]
+    script = '\n'.join(sorted(lines, key=lambda l: int(l.split()[0]))) + '\n'
+    r = Run(a, 'end', 90, extra_script=script, window='480x272', fps=120)
+    try:
+        first = generating(r)
+        t0 = r.wait(r'\[TEST\] gt=\d+ ko player', after=first, timeout=200)
+        before = r.lines(first)[1:]
+        r.wait(r'\[FG\] real frames: not in a running fight', after=t0, timeout=60)
+        for i in range(12):   # the victory scene and the screens after it, 5 s each ([FG] prints no summary out of a fight)
+            r.wait(r'\[FPS\] [\d.]+ GE frames/s', after=len(r.log()), timeout=60)
+            r.g.cmd('V ' + os.path.join(r.out, 'after%d.tga' % i))
+        later = r.log()[t0:]
+        after = r.lines(t0)[1:]   # the first summary is partly from before the end
+        print('end: in the fight', before[:3], '- after its end: "generating at" x%d, summary lines %s, GE frames/s %s'
+              % (later.count('[FG] generating at'), after, re.findall(r'\[FPS\] ([\d.]+) GE frames/s', later)))
+        if not any(l[2] for l in before):
+            bad.append('end: nothing generated before the end: %s' % before)
+        if '[FG] generating at' in later or any(l[2] for l in after):
+            bad.append('end: frames generated after the battle ended: %s' % after)
+    finally:
+        r.close()
+
+
 def case_cut(a, bad):
     r = Run(a, 'cut', 90)
     try:
@@ -637,7 +663,7 @@ def case_off(a, bad):
 
 
 CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'modes': case_modes,
-         'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
+         'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off}
 
 
