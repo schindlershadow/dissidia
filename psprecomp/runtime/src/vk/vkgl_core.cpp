@@ -1430,35 +1430,40 @@ static Img* snapshot_of(Img& src) {
 
 // ---- noted draws (mirror_to, vkgl.h) ----
 struct MirrorDraw {
-    VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref;
+    VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref, st_wmask;
     uint32_t ubo_off; VkDescriptorSet set1;
     GLuint tex[kMaxSamplerBindings]; uint64_t tex_gen[kMaxSamplerBindings]; int ntex;   // to bring back to the sampled layout; 0 = not a GL texture
     GLuint vb_gl[kMaxAttribs]; VkBuffer vb[kMaxAttribs]; int nb;
     uint32_t first_seg, nseg;
 };
-struct Mirror {
-    bool on = false, clear = false, depth = true;
-    GLuint fbo = 0; GLenum src = 0, dst = 0; int times = 1;
+struct Mirror {   // one of two: the HDR highlight layer and the HUD layer note draws at the same time
+    bool on = false, clear = false, depth = true, solid = false;
+    GLuint fbo = 0; GLenum src = 0, dst = 0, asrc = 0, adst = 0; int times = 1;
+    uint64_t runs = 1;   // counts this mirror's replays
     std::vector<MirrorDraw> draws;
     std::vector<VkMultiDrawInfoEXT> segs;
 };
-static Mirror g_mirror;
-void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth) {
-    Mirror& m = g_mirror;
-    if (m.fbo != fbo) { mirror_run(); m.fbo = fbo; }
+static Mirror g_mirrors[2];
+static void run_one(Mirror& m);
+// The noted vertex ranges are released only when neither mirror has draws left to read them.
+static void mirror_done(Mirror& m) { m.runs++; if (g_mirrors[0].draws.empty() && g_mirrors[1].draws.empty()) g_mirror_epoch++; }
+void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid) {
+    Mirror& m = g_mirrors[slot];
+    if (m.fbo != fbo) { run_one(m); m.fbo = fbo; }
     if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
-    m.src = src; m.dst = dst; m.times = times; m.depth = depth; m.on = true;
+    m.src = src; m.dst = dst; m.asrc = asrc; m.adst = adst; m.times = times; m.depth = depth; m.solid = solid; m.on = true;
 }
-void mirror_end() { g_mirror.on = false; }
-uint64_t mirror_epoch() { return g_mirror_epoch; }
+void mirror_end() { for (Mirror& m : g_mirrors) m.on = false; }
+uint64_t mirror_run_count() { return g_mirrors[0].runs; }
 void mirror_forget(GLuint fbo) {
-    Mirror& m = g_mirror;
-    if (m.fbo != fbo) return;
-    m.draws.clear(); m.segs.clear(); m.clear = false;
-    g_mirror_epoch++;
+    for (Mirror& m : g_mirrors) {
+        if (m.fbo != fbo) continue;
+        m.draws.clear(); m.segs.clear(); m.clear = false;
+        mirror_done(m);
+    }
 }
-void mirror_run() {
-    Mirror& m = g_mirror;
+void mirror_run() { for (Mirror& m : g_mirrors) run_one(m); }
+static void run_one(Mirror& m) {
     m.on = false;
     if (m.draws.empty() && !m.clear) return;
     const Target t = resolve(m.fbo);
@@ -1478,7 +1483,6 @@ void mirror_run() {
         VkCommandBuffer cb = fr().main;
         const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
         vkCmdSetScissor(cb, 0, 1, &sc);
-        vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
         const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
         for (const MirrorDraw& d : m.draws) {
             if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
@@ -1487,6 +1491,7 @@ void mirror_run() {
                 vkCmdSetViewport(cb, 0, 1, &v);
             }
             if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
+            if (!p || p->st_wmask != d.st_wmask) vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_wmask);
             if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
             if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
             if (!p || p->ubo_off != d.ubo_off) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &fr().set0, 1, &d.ubo_off);
@@ -1506,7 +1511,7 @@ void mirror_run() {
         g_end_reason = "mirror"; end_pass();
     }
     m.draws.clear(); m.segs.clear(); m.clear = false;
-    g_mirror_epoch++;
+    mirror_done(m);
 }
 
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
@@ -1731,7 +1736,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             const size_t stride = a->stride ? (size_t)a->stride : attr_bytes(a->size, a->type);
             const size_t r0 = a->offset + (size_t)lo * stride, r1 = a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
             note_read(*bf, r0, r1);
-            if (g_mirror.on) {
+            if (g_mirrors[0].on || g_mirrors[1].on) {
                 const bool more = bf->mirror_epoch == g_mirror_epoch;
                 bf->note_lo = more ? std::min(bf->note_lo, r0) : r0; bf->note_hi = more ? std::max(bf->note_hi, r1) : r1;
                 bf->mirror_epoch = g_mirror_epoch;
@@ -1758,18 +1763,23 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer
-        const Target mt = resolve(g_mirror.fbo);
+    for (Mirror& m : g_mirrors) if (m.on && !p->conv.uses_rt) {   // note the draw for the highlight / HUD layer
+        const Target mt = resolve(m.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;
             mk.rp = (uint64_t)(uintptr_t)get_rp(mt.color->fmt, VK_FORMAT_UNDEFINED, mt.depth->fmt);
             mk.ncolor = 1; mk.cmask = 15;
-            mk.flags = (uint8_t)((k.flags & ~(g_mirror.depth ? 2 : 3)) | 8 | 32);
-            // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
-            if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
-            if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
-            mk.sfail = mk.zfail = mk.zpass = VK_STENCIL_OP_KEEP;
-            mk.bsrc_rgb = mk.bsrc_a = (uint8_t)bfactor(g_mirror.src); mk.bdst_rgb = mk.bdst_a = (uint8_t)bfactor(g_mirror.dst);
+            // the HUD layer has a depth/stencil buffer of its own (the target's at the split): its draws replay with their
+            // tests and writes as issued. The highlight layer shares the target's and writes nothing.
+            const bool own = &m == &g_mirrors[1];
+            mk.flags = (uint8_t)((own ? k.flags : k.flags & ~(m.depth ? 2 : 3)) | 8 | 32);
+            if (!own) {
+                // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
+                if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
+                if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                mk.sfail = mk.zfail = mk.zpass = VK_STENCIL_OP_KEEP;
+            }
+            mk.bsrc_rgb = (uint8_t)bfactor(m.src); mk.bsrc_a = (uint8_t)bfactor(m.asrc); mk.bdst_rgb = (uint8_t)bfactor(m.dst); mk.bdst_a = (uint8_t)bfactor(m.adst);
             mk.beq_rgb = mk.beq_a = VK_BLEND_OP_ADD;
             canonical_key(mk);
             auto it = g().pipelines.find(mk);
@@ -1779,8 +1789,17 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 d.pipe = it->second;
                 for (int i = 0; i < 4; i++) { d.vp[i] = (float)vp[i]; d.bc[i] = s.blend_color[i]; }
                 d.dr[0] = (float)std::clamp(s.depth_range[0], 0.0, 1.0); d.dr[1] = (float)std::clamp(s.depth_range[1], 0.0, 1.0);
-                d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF;
+                d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF; d.st_wmask = &m == &g_mirrors[1] ? s.stencil_wmask & 0xFF : 0;
                 d.ubo_off = p->last_offset; d.set1 = set1;
+                if (const pspvk::UniformMember* u = m.solid ? p->conv.find("u_alpha_override") : nullptr) {   // its own uniforms: alpha 1
+                    const size_t sz = (p->shadow.size() + g().ubo_align - 1) & ~size_t(g().ubo_align - 1);
+                    if (f.ubo_off + sz > f.ubo.size) f.ubo_off = 0;
+                    std::memcpy((char*)f.ubo.map + f.ubo_off, p->shadow.data(), p->shadow.size());
+                    const float one = 2.0f;   // 1 + the replacement alpha
+                    std::memcpy((char*)f.ubo.map + f.ubo_off + u->offset, &one, 4);
+                    d.ubo_off = (uint32_t)f.ubo_off;
+                    f.ubo_off += sz;
+                }
                 d.ntex = (int)nsamp;
                 for (size_t b = 0; b < nsamp; b++) {
                     Tex* tx = get_tex(s.unit_tex[p->unit[b]]);
@@ -1788,11 +1807,11 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 }
                 d.nb = nb;
                 for (int i = 0; i < nb; i++) { d.vb[i] = vbufs[i]; d.vb_gl[i] = vbuf_gl[i] == ~0u ? 0 : vbuf_gl[i]; }
-                d.first_seg = (uint32_t)g_mirror.segs.size();
-                for (int n = 0; n < g_mirror.times; n++)
-                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) g_mirror.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
-                d.nseg = (uint32_t)g_mirror.segs.size() - d.first_seg;
-                g_mirror.draws.push_back(d);
+                d.first_seg = (uint32_t)m.segs.size();
+                for (int n = 0; n < m.times; n++)
+                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) m.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
+                d.nseg = (uint32_t)m.segs.size() - d.first_seg;
+                m.draws.push_back(d);
             }
         }
     }
@@ -1807,7 +1826,7 @@ void clear(GLbitfield mask) {
     if (!t.color) return;
     if (s.color_mask != 15 && (mask & GL_COLOR_BUFFER_BIT) && !g().warned_mask) { g().warned_mask = true; std::fprintf(stderr, "[VKGL] glClear with a partial colour mask is cleared in full\n"); }
     const bool clr_depth = (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) != 0;
-    if ((mask & GL_DEPTH_BUFFER_BIT) && !g_mirror.draws.empty() && t.depth && resolve(g_mirror.fbo).depth == t.depth) mirror_run();   // they are tested against this depth
+    if (mask & GL_DEPTH_BUFFER_BIT) for (Mirror& m : g_mirrors) if (!m.draws.empty() && t.depth && resolve(m.fbo).depth == t.depth) run_one(m);   // they are tested against this depth
     // A scissored clear (the flash bars along the screen edge) covers only the rectangle: no load-op folding, a clear inside a pass.
     VkClearRect cr{{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}}, 0, 1};
     bool partial = false;

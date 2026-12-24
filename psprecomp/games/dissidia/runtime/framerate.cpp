@@ -455,7 +455,9 @@ bool g_go_seen = false;
 bool g_test_pad_live = false;   // script command padlive: the live pad from then on
 bool test_go() {
     if (!g_test_go || g_go_seen) return true;
-    if (g_tick % 10 == 0) {
+    static bool looked = false;   // the first look too: a file there from the start holds nothing back (fg_check.py)
+    if (!looked || g_tick % 10 == 0) {
+        looked = true;
         if (FILE* f = std::fopen(g_test_go, "r")) { std::fclose(f); g_go_seen = true; std::fprintf(stderr, "[TEST] go file seen (tick %llu)\n", (unsigned long long)g_tick); }
     }
     return g_go_seen;
@@ -807,7 +809,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             if (a && start && ok(ctl)) {
                 const recomp_context after = *ctx;
                 const uint32_t info = r32(a + 1348u) + 288u;   // the caller's own query: the foe, through the actor's vtable-like entry
-                recomp_context c = *ctx;
+                static recomp_context c;   // static: the hooks the burst's start runs keep a pointer to it (tagteam.cpp g_ctx)
+                c = *ctx;
                 c.r[4] = static_cast<int32_t>(a + static_cast<uint32_t>(static_cast<int16_t>(r32(info) & 0xFFFFu)));
                 FuncPtr getter = ok(info) ? (dissidia_ovl_battle_lookup(r32(info + 4u)) ? dissidia_ovl_battle_lookup(r32(info + 4u)) : psp_dispatch_probe_lookup(r32(info + 4u))) : nullptr;
                 if (getter) getter(rdram, &c);
@@ -1180,6 +1183,7 @@ FuncPtr g_orig_global_step = nullptr;
 uint64_t g_l30_dec_frame = ~0ull;
 bool g_l30_next_logic = true;
 float g_l30_next_phase = 0.0f;
+double g_l30_next_t_ms = 0;   // the clock value that phase was computed from
 double g_l30_due_ms = 0, g_l30_last_ms = 0;   // when the next gameplay frame is due / the last one was (real time, ms)
 double g_l30_end_ms = 0;                      // when the last frame ended (frame_end_hook, after the frame's wait: a steady point)
 bool g_l30_spread_on = [] { const char* e = ENV_HOT("PSPRECOMP_L30_SPREAD"); return e && e[0] == '1'; }();   // slow-tick spread (default off, see below)
@@ -1212,6 +1216,7 @@ bool l30_decide_next() {
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
         g_l30_next_phase = static_cast<float>((g_l30_frame + 1) % n) / static_cast<float>(n);
+        g_l30_next_t_ms = (g_l30_frame + 1) * 1000.0 / g_rate;
         return g_l30_next_logic;
     }
     // Timed from the end of the last frame, not from now: this runs part way through the frame, later on a gameplay frame (more work
@@ -1233,6 +1238,7 @@ bool l30_decide_next() {
     // not clamped at 0: a gameplay frame shown a little before its slot gets a small negative phase (the blend runs that bit back from
     // the step before); clamping it made the steps uneven (0 -> 0.31 -> 1.0 at 60 fps instead of a steady half step)
     g_l30_next_phase = static_cast<float>(std::clamp((shown - g_l30_last_ms) / period, -0.5, 1.0));
+    g_l30_next_t_ms = shown;
     static int dlog = [] { const char* e = ENV_HOT("PSPRECOMP_L30_PACE_LOG"); return e ? std::atoi(e) : 0; }();
     if (dlog > 0 && g_battle_age > 300.f) { dlog--; std::fprintf(stderr, "[L30P] frame %llu now %.2f shown %.2f due %.2f last %.2f -> %s phase %.2f\n", (unsigned long long)g_l30_frame,
         now, shown, g_l30_due_ms, g_l30_last_ms, g_l30_next_logic ? "GAMEPLAY" : "drawn", g_l30_next_phase); }
@@ -1555,6 +1561,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         const bool next_logic = l30_decide_next();
         const float next_phase = g_l30_next_phase;
+        const double next_t_ms = g_l30_next_t_ms;
         {
             const double t = l30_now_ms();
             if (g_l30_end_ms > 0 && g_l30_logic_now) g_l30_last_logic_ms = t - g_l30_end_ms;
@@ -1585,7 +1592,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         static uint32_t gen = 0;
         if (g_l30_logic_now) gen++;
         static uint32_t seq = 0;
-        GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now;
+        GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now; tag.t_ms = next_t_ms;
         ge_interp_set_frame(g_l30_list_tag);
         static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
         if (iptrace2 && g_battle_age > 600.f) std::fprintf(stderr, "[IPF] frame end tick %llu: list tag seq %u rec %d; next frame seq %u gen %u rec %d phase %.3f\n", (unsigned long long)g_tick,
@@ -1623,6 +1630,29 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
             fx_log_window();
         }
     }
+}
+
+// The 2D layer's root task (FUN_088D15BC -> FUN_088CED50 -> FUN_088D16F4: the battle HUD and the other UI): the GU
+// list's write pointer at its entry (GU context *0x09AF6830 +8) is where the HUD begins in the list; the renderer copies
+// the scene there (psp_ge_draw.h). Reads only. Battles only: menus and movies are never split.
+// Floating texts and damage numbers are drawn inside the scene task (effect manager FUN_0885A41C -> FUN_08859194 "CRITICAL"
+// etc., then FUN_0885883C digits; through-mode sprites), so a frame that has some is split there; what the effect manager draws
+// after them goes into the HUD layer too (traced: nothing 3D).
+void mark_hud() {
+    const uint32_t gu = overlay_id() == 1 && !dissidia_rb_resim_active() ? r32(0x09AF6830u) : 0u;
+    if (ok(gu)) ge_draw_set_hud_mark(r32(gu + 8u));
+}
+FuncPtr g_orig_hud_2d = nullptr, g_orig_popups = nullptr, g_orig_texts = nullptr;
+// Both draw nothing unless their "on" byte and their entry count are set: +0x2A8 / +0x2A4 (texts), +0x338 / +0x334 (numbers).
+void mark_if_drawing(const recomp_context* ctx, uint32_t on, uint32_t count) {
+    const uint32_t p = static_cast<uint32_t>(ctx->r[4]);
+    if (ok(p) && g_ram[psp_off((p + on))] && r32(p + count)) mark_hud();
+}
+void texts_hook(uint8_t* rdram, recomp_context* ctx) { mark_if_drawing(ctx, 0x2A8u, 0x2A4u); g_orig_texts(rdram, ctx); }
+void popup_hook(uint8_t* rdram, recomp_context* ctx) { mark_if_drawing(ctx, 0x338u, 0x334u); g_orig_popups(rdram, ctx); }
+void hud_2d_hook(uint8_t* rdram, recomp_context* ctx) {
+    mark_hud();
+    g_orig_hud_2d(rdram, ctx);
 }
 
 // Slow motion (hit stops, assist and summon cut-ins, EX bursts) replaces the global step with the slow-motion object's
@@ -3311,6 +3341,9 @@ void dissidia_framerate_install(uint8_t* rdram) {
     if (const char* rl = ENV_HOT("PSPRECOMP_TASK_RUNLOG"))
         for (const char* q = rl; *q;) { g_runlog_ticks.push_back(std::strtoull(q, nullptr, 10)); const char* c = std::strchr(q, ','); if (!c) break; q = c + 1; }
     if ((g_logic30 || !g_runlog_ticks.empty() || ENV_HOT("PSPRECOMP_L30_HOLDRUNLOG")) && (g_orig_task_run = psp_dispatch_probe_lookup(0x0888245Cu))) psp_dispatch_register(0x0888245Cu, task_run_hook);
+    if ((g_orig_hud_2d = psp_dispatch_probe_lookup(0x088D15BCu))) psp_dispatch_register(0x088D15BCu, hud_2d_hook);
+    if ((g_orig_popups = psp_dispatch_probe_lookup(0x0885883Cu))) psp_dispatch_register(0x0885883Cu, popup_hook);
+    if ((g_orig_texts = psp_dispatch_probe_lookup(0x08859194u))) psp_dispatch_register(0x08859194u, texts_hook);
     if (g_logic30 && (g_orig_net_task = psp_dispatch_probe_lookup(0x0890E794u))) psp_dispatch_register(0x0890E794u, net_task_hook);
     if (ENV_HOT("PSPRECOMP_TASK_TRACE")) {
         if ((g_orig_task_exec = psp_dispatch_probe_lookup(0x088413D0u))) psp_dispatch_register(0x088413D0u, task_exec_hook);
