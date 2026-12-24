@@ -20,7 +20,7 @@ import { fighterColor, charName, modeName, stageName, serialiseReplay } from '..
 import { charIdAt } from '../chartrack.js';
 import { VICTORY_CAM } from '../banter/lines.js';
 
-const VICTORY_LEN = 260 / 30;   // the game's victory camera is 260 frames long
+const VICTORY_LEN = 400 / 30;   // the game's victory camera: 140 frames towards the winner, then a slow round of 260 (a few characters' are up to 60 longer)
 const MARK_KINDS = ['ko', 'brvBreak', 'exBurst', 'exOn', 'summon', 'assist', 'tagIn', 'wallRush', 'exCore', 'end'];
 const MARK_LABEL = { ko: 'K.O.', brvBreak: 'BRV break', exBurst: 'EX burst', exOn: 'EX mode', summon: 'Summon', assist: 'Assist', tagIn: 'Tag in', wallRush: 'Wall rush', exCore: 'EX core', end: 'Finish' };
 // one colour per kind (scrub bar markers and legend share it; EX mode and EX burst must not look alike; EX burst is also a star, the others diamonds)

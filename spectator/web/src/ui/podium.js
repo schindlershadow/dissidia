@@ -189,7 +189,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     let f = null;
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
-        const rig = await createIsoRig(tc.char, tc.costume), reel = still || duel ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
+        const rig = await createIsoRig(tc.char, tc.costume), reel = still || duel ? null : showreel(rig.attackMotions(), (mi) => rig.c.motions[mi].end / 30, taken(i, tc.char));
         const bl = blender(() => rig.view.bones), ex = i === 0 && !solo && !duel;   // first place stands in its EX Mode form (the EX weapon set)
         f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else { const c = f.calm, n = Math.floor(t * 30); rig.pose({ script: 1, motion: -1, mt: c ? c[0] + Math.abs((n + c[1] - c[0]) % (2 * (c[1] - c[0])) - (c[1] - c[0])) : n, air: false, exMode: ex }); } bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
