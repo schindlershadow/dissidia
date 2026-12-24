@@ -1204,11 +1204,12 @@ static void pipe_records_load() {
     std::fprintf(stderr, "[VKGL] pipeline list tidied: %zu records -> %zu\n", read, gl.rec_loaded.size());
 }
 
-static void pipe_cache_init() {
+static void pipe_cache_init(bool rt_forced_off) {
     Globals& gl = *G;
     const auto& uuid = gl.ctx.props().pipelineCacheUUID;
     char hex[40]; for (int i = 0; i < VK_UUID_SIZE; i++) std::snprintf(hex + i * 2, 3, "%02x", uuid[i]);
     gl.pipe_tag = hex;
+    if (rt_forced_off) gl.pipe_tag += "_nort";   // its own files: the other list has ray query programs, which crash a device made without the extension
     const char* e = ENV_HOT("PSPRECOMP_PIPE_CACHE");
     gl.pipe_rec_on = !(e && e[0] == '0');
     std::vector<char> blob;
@@ -2068,7 +2069,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     VkDescriptorPoolSize ps0{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFrames};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = kFrames; dp.poolSizeCount = 1; dp.pPoolSizes = &ps0;
     vkcheck(vkCreateDescriptorPool(gl.dev, &dp, nullptr, &gl.set0_pool), "set0 pool");
-    pipe_cache_init();
+    pipe_cache_init(!o.want_ray_query);
 
     // frames
     for (int i = 0; i < kFrames; i++) {
