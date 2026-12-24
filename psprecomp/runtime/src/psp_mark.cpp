@@ -22,7 +22,7 @@ std::string psp_git_commit();   // psp_report.cpp
 std::string psp_release_version();
 
 namespace {
-enum State { kIdle, kArmed, kCollecting, kSaving };
+enum State { kIdle, kArmed, kReady, kCollecting, kSaving };   // kReady: a present went by, so the next scene clear is a frame's first (a frame can clear again before its effects)
 std::atomic<int> g_state{kIdle};
 std::atomic<int64_t> g_since{0};
 std::vector<MarkSurface> g_list;   // render thread
@@ -88,15 +88,16 @@ void psp_mark_request() {
 std::vector<MarkSurface>* psp_mark_list() { return g_state.load(std::memory_order_relaxed) == kCollecting ? &g_list : nullptr; }
 
 void psp_mark_scene_begin() {
-    if (g_state.load(std::memory_order_relaxed) != kArmed) return;
+    if (g_state.load(std::memory_order_relaxed) != kReady) return;
     g_list.clear();
     g_state.store(kCollecting);
 }
 
 bool psp_mark_due() {
-    const int st = g_state.load(std::memory_order_relaxed);
+    int st = g_state.load(std::memory_order_relaxed);
+    if (st == kArmed) g_state.store(st = kReady);
     if (st == kCollecting && !g_list.empty()) return true;
-    if ((st != kArmed && st != kCollecting) || now_ms() - g_since.load() < 500) return false;
+    if ((st != kReady && st != kCollecting) || now_ms() - g_since.load() < 500) return false;
     g_list.clear();   // a menu: no 3D scene, the picture alone
     return true;
 }
