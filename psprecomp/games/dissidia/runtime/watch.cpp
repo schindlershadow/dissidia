@@ -14,7 +14,7 @@
 #include "psp_env_hot.h"
 #include "psp_memory.h"
 #include "hle/psp_hle.h"
-#include "../../../runtime/src/hle/psp_http.h"
+#include "hle/psp_http.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #include "psp_debug_cam.h"
 #include "psp_ge_draw.h"
