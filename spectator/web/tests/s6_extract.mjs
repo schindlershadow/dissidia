@@ -16,7 +16,7 @@ try {
   ok(after > 40e6 && after < 450e6, 'archive holds the characters, stages, music and banter voices (' + mb(after) + ', the disc is 1.7 GB)');
   await p.reload(); await p.waitForSelector('#bell', { state: 'attached' }); await p.waitForFunction(() => window.__spectator.isoState.ready, null, { timeout: 20000 });
   ok(await p.evaluate(() => window.__spectator.isoState.via) === 'extract', 'reload: loaded from the archive with no picker and no prompt');
-  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded from last visit', 'status: Disc loaded from last visit');
+  ok(await p.$eval('#iso-btn .lbl', (e) => e.textContent) === 'Disc loaded', 'status: Disc loaded');
   await p.setInputFiles('#replay-file', REPLAY); await p.waitForSelector('.stage[data-viewer="3d"]', { timeout: 60000 });
   await p.waitForFunction(() => document.querySelector('.stage').dataset.models === 'iso', null, { timeout: 120000 });
   await p.waitForFunction(() => ['on', 'failed'].includes(document.querySelector('.stage').dataset.realstage), null, { timeout: 120000 });

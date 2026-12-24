@@ -34,7 +34,7 @@ const fighterLine = (match) => match.fighters.flatMap((f, i) => [i ? '  vs  ' : 
 function headline(match) {
   const names = sidesOf(match).map((s) => s.fs.filter((f) => f.human && f.player));
   if (names.length !== 2 || names.some((n) => !n.length || n.length > 2)) return [modeName(match.mode)];
-  return names.flatMap((fs, i) => [i ? ' against ' : null, h('span', { style: { color: fighterColor(match, fs[0]) } }, fs.map((f) => f.player).join(' and '))]).filter(Boolean);
+  return names.flatMap((fs, i) => [i ? h('span', { class: 'ag' }, ' against ') : null, h('span', { style: { color: fighterColor(match, fs[0]) } }, fs.map((f) => f.player).join(' and '))]).filter(Boolean);
 }
 
 export class MatchView {

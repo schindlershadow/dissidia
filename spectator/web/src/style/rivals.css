@@ -13,7 +13,7 @@ main h2 { font-size: 1.05rem; letter-spacing: .05em; text-transform: none; text-
 .dl-side { position: relative; display: flex; flex-direction: column; justify-content: flex-end; min-width: 0; line-height: 1.25; }
 .dl-side.b { text-align: right; align-items: flex-end; }
 .dl-name { font: 700 1.6rem/1.2 var(--font-display); letter-spacing: .03em; color: var(--a); max-width: 100%; overflow-wrap: anywhere; unicode-bidi: isolate; margin-bottom: 4px; } .dl-side.b .dl-name { color: var(--b); }
-.dl-name .pr-tag { display: inline-block; white-space: nowrap; }
+.dl-name .pr-tag { display: inline-block; white-space: nowrap; margin-left: .5em; }   /* (clear of a Q's tail) */
 .dl-name:hover { color: var(--white); }
 .dl-fact { color: var(--mist); }
 .dl-face { flex: 1; display: grid; place-items: center start; } .dl-side.b .dl-face { place-items: center end; }
@@ -143,3 +143,4 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
 @media (max-width: 1399px) { .bg-art { display: none; } }
 .bg-p1 { display: none; } .bg-p0, .bg-p.bg-standin { opacity: .22; }
 .field[hidden] { display: none; }
+.ag { margin: 0 .18em; white-space: pre; }
