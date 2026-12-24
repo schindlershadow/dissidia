@@ -263,6 +263,7 @@ void skel_build_hook(uint8_t* rdram, recomp_context* ctx) {
 }
 
 void fx_log_window();uint32_t g_fighters[4] = {};
+uint64_t g_fight_held_tick = 0;    // the last tick the game ran the battle with its pause filter (task_run_hook)
 bool g_hud_pause_hold = false;     // the pause menu opened: no ultrawide HUD sides until the fighters move again
 uint64_t g_hud_pause_tick = 0;
 uint64_t g_fighter_seen[4] = {};   // g_tick when the fighter's step was last asked for (stale = left the battle)
@@ -1432,6 +1433,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
+        if (overlay_id() == 1) rate = psp_fg_real_cap(rate);   // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h)
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
         psp_display_set_vblank_hz(rate > 60 ? rate : 60);
         if (r32(timer + 0x10u) != static_cast<uint32_t>(interval) || g_rate != rate) {
@@ -1460,6 +1462,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_logic_step > 0.f) g_logic_tick++;
         g_fx_period = rate / 30;
         psp_display_set_unlocked(unlocked_cfg && g_unlock_ok && rate == 240 && l30_active() && l30_clock_paced() && !g_scope_all);
+    }
+    {   // generated frames only while the fight runs: not paused, on the world map, in an EX Burst or while the game holds the
+        // fight (a summon cut-in): parts of their HUD are drawn with the scene (docs/battle-engine/camera-hud.md)
+        const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller: phase +632, 0 = no burst
+        const bool burst = ok(exb) && r32(exb + 632u) != 0;
+        const bool held = g_fight_held_tick && g_tick - g_fight_held_tick <= 2;
+        psp_fg_allow(battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held);
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -1503,7 +1512,6 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
-        psp_fg_allow(battle_running() && !g_hud_pause_hold && !on_world_map());   // generated frames only while the fight runs
     }
     psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
@@ -2226,6 +2234,7 @@ void hold_runlog(const recomp_context* ctx) {
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
+    if (ctx->r[5] == 2 && ctx->r[6] == 2 && overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) g_fight_held_tick = g_tick;   // pause, summon cut-in
     if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {   // (before the 30 Hz / hold filters below: those act on the game's value)
         // Test aid PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=<lock-step frame>: in the LIVE pass of that frame the scene list
         // runs with the loading loop's wait value 0x10 / 0x10, as the loop leaves it for a frame delivered right after

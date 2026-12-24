@@ -170,27 +170,79 @@ static void reports_loss() {
     CHECK(calls == 1);
 }
 
+// A host that stops answering: no call waits longer than it is given, and it is lost 2 s after the request.
 static void hang_is_loss() {
-    // The client gives up after the time it is given. A loaded machine can wake us much later, so the best of a few hosts counts.
-    double best = 1e9;
-    for (int attempt = 0; attempt < 5 && best >= 80; attempt++) {
-        FgHost h; std::string err;
-        std::atomic<int> calls{0};
-        h.set_loss_handler([&] { calls++; });
-        CHECK(start_fake(h, "--hang-after=3", &err));
-        CHECK(open_fake(h, 1280, &err));
-        for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
-        // the caller's budget, not a fixed 100 ms: what is left of a frame's 100 after an earlier wait
-        const double t0 = now_ms();
-        CHECK(!h.schedule(nullptr, 0, 1.f / 30, 20));
-        const double took = now_ms() - t0;
-        best = std::min(best, took);
-        CHECK(h.lost());
-        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
-        sleep_ms(50);
-        CHECK(calls == 1);
+    FgHost h; std::string err;
+    std::atomic<int> calls{0};
+    h.set_loss_handler([&] { calls++; });
+    CHECK(start_fake(h, "--hang-after=3", &err));
+    CHECK(open_fake(h, 1280, &err));
+    for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
+    const double t0 = now_ms();
+    double worst = 0;
+    CHECK(!h.schedule(nullptr, 0, 1.f / 30));
+    worst = now_ms() - t0;
+    CHECK(h.pending() && !h.lost());
+    while (!h.lost() && now_ms() - t0 < 6000) {   // one call per real frame
+        const double a = now_ms();
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30));   // nothing new while one is pending
+        CHECK(!h.collect());
+        worst = std::max(worst, now_ms() - a);
+        sleep_ms(16);
     }
-    CHECK(best < 80);
+    const double took = now_ms() - t0;
+    std::printf("  lost after %.0f ms, longest call %.0f ms\n", took, worst);
+    CHECK(h.lost() && took >= 1990 && took < 3000);
+    CHECK(worst < 180);   // 100 ms and what a loaded machine adds
+    sleep_ms(50);
+    CHECK(calls == 1);
+}
+
+// A reply after 300 ms is not a loss: the call gives up after its 100 ms, the reply is taken later, scheduling goes on.
+static void late_reply_is_not_loss() {
+    FgHost h; std::string err;
+    CHECK(start_fake(h, "--slow-at=1 --slow-ms=300", &err));
+    CHECK(open_fake(h, 1280, &err));
+    const float half = 0.5f;
+    CHECK(h.schedule(nullptr, 0, 1.f / 30));
+    const double t0 = now_ms();
+    CHECK(!h.schedule(&half, 1, 1.f / 30, 20));
+    CHECK(now_ms() - t0 < 200);
+    CHECK(h.pending() && !h.lost());
+    CHECK(!h.collect() && !h.schedule(&half, 1, 1.f / 30));
+    while (!h.collect() && !h.lost() && now_ms() - t0 < 1500) sleep_ms(5);
+    CHECK(now_ms() - t0 >= 290);
+    CHECK(!h.lost() && !h.pending());
+    CHECK(h.schedule(&half, 1, 1.f / 30));
+}
+
+// A reply that is there is taken with no time left (this thread may wake long after the host answered).
+static void late_reply_is_taken_without_waiting() {
+    FgHost h; std::string err;
+    CHECK(start_fake(h, "", &err));
+    CHECK(open_fake(h, 1280, &err));
+    if (!h.schedule(nullptr, 0, 1.f / 30, 0)) { sleep_ms(200); CHECK(h.collect(0)); }
+    CHECK(!h.lost() && !h.pending());
+}
+
+static void stop_with_reply_pending() {
+    const int before = fd_count();
+    for (int i = 0; i < 20; i++) {
+        FgHost h; std::string err;
+        CHECK(start_fake(h, "--hang-after=0", &err));
+        CHECK(open_fake(h, 1280, &err));
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30, 5));
+        CHECK(h.pending());
+        if (i % 2) { h.close_context(); CHECK(!h.pending()); }
+        h.stop();
+        CHECK(!h.lost());
+    }
+    std::printf("  handles: %d -> %d\n", before, fd_count());
+#ifdef _WIN32
+    CHECK(fd_count() <= before + 2);   // the C runtime and the loader keep a few of their own
+#else
+    CHECK(fd_count() == before);
+#endif
 }
 
 #ifndef _WIN32
@@ -213,9 +265,10 @@ static void loss_then_stop() {
         FgHost h; std::string err;
         std::atomic<int> calls{0};
         h.set_loss_handler([&] { calls++; });
-        CHECK(start_fake(h, "--hang-after=0", &err));
+        CHECK(start_fake(h, "--die-on=0", &err));
         CHECK(open_fake(h, 1280, &err));
         CHECK(!h.schedule(nullptr, 0, 1.f / 30));
+        CHECK(h.lost());
         h.stop();
         CHECK(calls == 1);
     }
@@ -616,7 +669,9 @@ int main(int argc, char** argv) {
 #endif
     const struct { const char* name; void (*fn)(); } tests[] = {
         {"rejects_wrong_protocol", rejects_wrong_protocol}, {"reports_loss", reports_loss},
-        {"hang_is_loss", hang_is_loss}, {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
+        {"hang_is_loss", hang_is_loss}, {"late_reply_is_not_loss", late_reply_is_not_loss},
+        {"late_reply_is_taken_without_waiting", late_reply_is_taken_without_waiting}, {"stop_with_reply_pending", stop_with_reply_pending},
+        {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else

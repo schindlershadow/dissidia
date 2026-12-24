@@ -33,6 +33,7 @@ std::atomic<bool> g_allow{false};
 std::atomic<unsigned> g_rollbacks{0};
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_capping{false};   // a host context has worked and nothing has ruled generation out: a fixed multiple may cap the game
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
 const std::thread::id g_render_thread = std::this_thread::get_id();
@@ -68,7 +69,11 @@ struct State {
     FgPace pace;
     FgNeed need;
     FgLosses losses;
-    FgHold hold;
+    FgFixed fixed_n;
+    bool history = false;    // the last batch sent to the host was history only
+    bool late = false;       // a late reply was logged
+    bool draining = false;   // one more real frame goes through the queue before presentation is direct again
+    double due = 0;          // the last real frame's due time
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
     double sent_at = 0, restart_at = 0;
@@ -76,13 +81,12 @@ struct State {
     GeSceneFrame prev;       // the real frame before, if it was usable
     GLuint prev_fbo = 0;
     double last = 0, real_ms = 0, period = 0;
-    int fixed = -1;
     unsigned rollbacks = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
     // the 5 s window of the summary line
     double t0 = 0, delay = 0, waited = 0;
-    int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0, late = 0, replaced = 0;
-    uint64_t seen_shown = 0, seen_late = 0, seen_replaced = 0;   // the presenter's counts already taken
+    int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0, late_shows = 0, replaced = 0, real_lost = 0;
+    uint64_t seen_shown = 0, seen_late = 0, seen_replaced = 0, seen_lost = 0;   // the presenter's counts already taken
 } S;
 
 template <class F> void work(std::shared_ptr<Session> s, F f) {
@@ -99,7 +103,7 @@ void destroy_images() {
     im = Images{};
     vkgl::destroy_timeline();
     S.tl = FgTimeline{};
-    S.fed = S.warm = false;
+    S.fed = S.warm = S.history = false;
 }
 
 bool make_fbo(GLuint tex, GLuint* fbo) {
@@ -147,10 +151,13 @@ bool open_context(int w, int h) {
 // "shown" is what reached the screen: the presenter's counts while frames are queued (it starts from 0 again after
 // timed presentation was off). add = false: only remember where they stand.
 void count_presented(bool add) {
-    uint64_t shown = 0, late = 0, replaced = 0;
-    vkgl::present_counts(&shown, &late, &replaced);
-    if (add) { S.shown += int(shown - S.seen_shown); S.late += int(late - S.seen_late); S.replaced += int(replaced - S.seen_replaced); }
-    S.seen_shown = shown; S.seen_late = late; S.seen_replaced = replaced;
+    uint64_t shown = 0, late = 0, replaced = 0, lost = 0;
+    vkgl::present_counts(&shown, &late, &replaced, &lost);
+    if (add) {
+        S.shown += int(shown - S.seen_shown); S.late_shows += int(late - S.seen_late);
+        S.replaced += int(replaced - S.seen_replaced); S.real_lost += int(lost - S.seen_lost);
+    }
+    S.seen_shown = shown; S.seen_late = late; S.seen_replaced = replaced; S.seen_lost = lost;
 }
 
 // Queued frames are forgotten and frames are presented directly again.
@@ -158,6 +165,7 @@ void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
     S.fed = false;
+    S.draining = false;
     g_active = false;
     if (why && why != S.why) std::fprintf(stderr, "[FG] real frames: %s\n", why);
     S.why = why;
@@ -178,6 +186,7 @@ void host_lost(double now, const std::string& why) {
     S.restart_at = now + 2000;
     if (S.losses.add(now)) {
         S.off = true;
+        g_capping = false;
         std::fprintf(stderr, "[FG] off for this session: three host losses within 60 s\n");
         ge_draw_toast("MAKO FG stopped. Frames are no longer generated.", 5000);
     }
@@ -185,10 +194,14 @@ void host_lost(double now, const std::string& why) {
 
 // One step towards a host with a context of w x h (0: size unknown), and the checks on the one there is.
 void host_step(double now, int w, int h) {
-    if ((S.step == Step::Idle || S.step == Step::Ready) && S.s->host.lost()) return host_lost(now, "it stopped");
+    if (S.step == Step::Idle || S.step == Step::Ready) {
+        if (S.s->host.pending() && S.s->host.collect()) std::fprintf(stderr, "[FG] the late reply came\n");
+        if (!S.s->host.pending()) S.late = false;
+        if (S.s->host.lost()) return host_lost(now, "it stopped or does not answer");
+    }
     if (S.step == Step::Ready && S.tl.owed) {
         if (vkgl::timeline_reached(S.tl.owed, 0)) S.warm = false;
-        else if (now - S.sent_at > (S.warm ? 2000 : 100)) return host_lost(now, "no generated frame in time");
+        else if (now - S.sent_at > 2000) return host_lost(now, "no generated frame for 2 s");
     }
     switch (S.step) {
     case Step::None: {
@@ -216,11 +229,12 @@ void host_step(double now, int w, int h) {
         else { destroy_images(); S.refused_w = w; S.refused_h = h; std::fprintf(stderr, "[FG] cannot create the shared images %dx%d\n", w, h); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; }
+        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_capping = true; }
         else if (S.s->done == -1) {
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             std::fprintf(stderr, "[FG] %dx%d refused: %s\n", S.im.w, S.im.h, S.s->err.c_str());   // no retry until the size changes
             S.refused_w = S.im.w; S.refused_h = S.im.h;
+            g_capping = false;
             destroy_images();
             S.step = Step::Idle;
         }
@@ -255,10 +269,10 @@ void summary(double now) {
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, waited %.1f ms per real frame, added delay %.1f ms)\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late, S.replaced, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0);
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms)\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0);
     S.t0 = now; S.delay = S.waited = 0;
-    S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late = S.replaced = 0;
+    S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late_shows = S.replaced = S.real_lost = 0;
 }
 
 // Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
@@ -285,7 +299,8 @@ void show(GLuint fbo, unsigned scene, unsigned hud, double due, double deadline,
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud);
     if (!dump.empty()) write_picture(dump + "gen.tga");
-    vkgl::present_due(due, deadline);
+    vkgl::present_due(due, deadline, real);
+    if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
 }
 
@@ -314,7 +329,10 @@ bool present(GLuint fbo) {
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
 
-    if (S.off) return direct("off for this session");
+    if (S.off) {
+        ge_draw_want_scene(false);   // nothing will use the scene split any more
+        return direct("off for this session");
+    }
     const bool allow = g_allow, menu = psp_settings_menu_open();
     int w = 0, h = 0;
     if (usable) {
@@ -326,7 +344,7 @@ bool present(GLuint fbo) {
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");
-    if (S.step != Step::Ready) return direct("the host is not ready");
+    if (S.step != Step::Ready || (w && (w != S.im.w || h != S.im.h))) return direct("the host is not ready");
     if (!usable) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
@@ -334,29 +352,42 @@ bool present(GLuint fbo) {
         if (!S.timed) S.shown++;   // queued: the presenter counts it
         return false;
     }
+    // No generated frame wanted: frames are presented as with Off (no delay, nothing sent to the host). The real frame
+    // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
+    auto none = [&](const char* why) {
+        if (!S.timed || S.draining) return direct(why);
+        show(fbo, cur.scene_tex, cur.hud_tex, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
+        S.draining = true;
+        S.pace.reset();
+        S.fed = false;
+        g_active = false;
+        return true;
+    };
 
     const FgMode mode = g_mode;
     const double hz = refresh_hz();
     double target = g_target > 0 ? double(g_target) : 60.0;
     if (hz > 0) target = std::min(target, hz);
-    if (mode == FgMode::Fill && !(S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now))) return direct("the game is on its frame rate");
+    if (mode == FgMode::Fill && !(S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now))) return none("the game is on its frame rate");
 
     const double period = 1000.0 / target;
-    const int fixed = mode == FgMode::Fill ? 0 : fg_fixed_n(int(mode), S.real_ms, hz);
+    const int fixed = mode == FgMode::Fill ? 0 : S.fixed_n.update(int(mode), S.real_ms, target);
+    if (fixed == 1) return none("no room for a generated frame under the frame rate and refresh rate");
     if (!S.timed) {
         vkgl::present_timed(true);
         S.timed = true;
         count_presented(false);
-        S.why = nullptr;
         std::fprintf(stderr, "[FG] generating at %dx%d\n", S.im.w, S.im.h);
     }
+    S.why = nullptr;
+    S.draining = false;
     g_active = true;
     const bool rolled = g_rollbacks != S.rollbacks;
     S.rollbacks = g_rollbacks;
     if (cur.cut) std::fprintf(stderr, "[FG] cut\n");
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
-    if (cur.cut || rolled || fixed != S.fixed || period != S.period) { vkgl::present_drop(); S.pace.reset(); }
-    S.fixed = fixed; S.period = period;
+    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); }
+    S.period = period;
 
     FgShow shows[kOut + 1];
     const int count = S.pace.push(now, period, fixed, shows, kOut + 1), gens = count - 1;
@@ -364,7 +395,9 @@ bool present(GLuint fbo) {
     FgTimeline::Batch b{};
     bool sent = false;
     const bool have_prev = prev.scene_tex && prev.scene_tex != cur.scene_tex && prev.w == cur.w && prev.h == cur.h;
-    if (gens > 0 && S.hold.ok(now) && (S.fed || have_prev) && (!S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0))) {
+    const FgSend plan = gens <= 0 ? FgSend::Nothing
+        : fg_send(S.s->host.pending(), !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0), S.fed, S.history, have_prev);
+    if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
         const float interval = float(S.real_ms / 1000.0);
@@ -372,21 +405,24 @@ bool present(GLuint fbo) {
             const double t0 = present_now_ms();
             const bool ok = S.s->host.schedule(times, n, interval, host.left());
             host.charge(present_now_ms() - t0);
+            S.history = n == 0;
             return ok;
         };
         bool ok = true;
-        if (!S.fed) { feed(S.tl.next(0), prev); ok = schedule(nullptr, 0); }
-        const bool go = ok && host.can_schedule();   // a slow history reply: real frames for a while, nothing is lost
-        if (ok && !go) S.hold.start(present_now_ms());
-        if (go) {
+        if (plan == FgSend::Both) { feed(S.tl.next(0), prev); ok = schedule(nullptr, 0); }
+        if (ok) {
             b = S.tl.next(gens);
             feed(b, cur);
             ok = schedule(t, gens);
+            S.sent_at = present_now_ms();
         }
-        if (!ok) { host_lost(now, "schedule failed " + std::to_string(int(host.used)) + " ms into the wait"); S.shown++; return false; }
-        if (go) S.sent_at = present_now_ms();
-        S.fed = go;
-        sent = go && !S.warm;
+        if (!ok) {
+            if (S.s->host.lost()) { host_lost(now, "schedule failed " + std::to_string(int(host.used)) + " ms into the wait"); S.shown++; return false; }
+            if (!S.late) std::fprintf(stderr, "[FG] the host's reply is late: real frames until it comes\n");
+            S.late = true;
+        }
+        S.fed = ok;
+        sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
 
     for (int k = 0; k < gens && sent; k++) {
@@ -410,6 +446,7 @@ bool present(GLuint fbo) {
 }
 
 void teardown() {
+    g_capping = false;
     drop_host();
     ge_draw_want_scene(false);
     S.on = false;
@@ -422,7 +459,16 @@ void psp_fg_set_mode(FgMode m) { g_mode = m; }
 FgMode psp_fg_mode() { return g_mode; }
 void psp_fg_set_target(int fps) { g_target = fps; }
 void psp_fg_allow(bool fight) { g_allow = fight; }
-int psp_fg_real_cap(int target) { return target; }
+int psp_fg_real_cap(int target) {
+    const FgMode m = g_mode;
+    if (!g_capping || m < FgMode::X2) return target;
+#ifdef PSPRECOMP_HAVE_FG
+    const int chosen = g_target;
+    return fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target);   // Unlocked: the display's refresh rate
+#else
+    return target;
+#endif
+}
 void psp_fg_note_rollback() { g_rollbacks++; }
 
 bool psp_fg_available(std::string* why) {
@@ -448,7 +494,7 @@ bool psp_fg_present(GLuint fbo) {
         return false;
     }
     if (!vkgl::active()) return false;
-    if (!S.on) { S.on = true; ge_draw_want_scene(true); }
+    if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
     return present(fbo);
 #else
     (void)fbo;

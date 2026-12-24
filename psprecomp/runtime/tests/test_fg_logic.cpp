@@ -17,30 +17,76 @@ int main() {
     CHECK(fg_fixed_n(2, 1000.0 / 60, 60) == 1);
     CHECK(fg_fixed_n(2, 1000.0 / 59.9, 120) == 2);
     CHECK(fg_fixed_n(3, 1000.0 / 30, 144) == 3);
+    CHECK(fg_fixed_n(2, 1000.0 / 60, 90) == 0);        // 90 at 2x: 60 real, filled up to 90 shown
+    CHECK(fg_fixed_n(4, 1000.0 / 30, 60) == 2);        // 60 at 4x: 30 real, 60 shown
+    CHECK(fg_fixed_n(2, 1000.0 / 60, 30) == 1);        // the game is faster than the limit
 
-    { FgHostBudget b; CHECK(b.left() == 100 && b.can_schedule()); }   // slow own work is never charged
-    { FgHostBudget b; b.charge(40); CHECK(b.left() == 60 && b.can_schedule()); }
-    { FgHostBudget b; b.charge(60); CHECK(b.left() == 40 && !b.can_schedule()); }   // slow first schedule: no second one
-    { FgHostBudget b; b.charge(100.4); CHECK(b.left() == 0 && !b.can_schedule()); }   // hung: 100 ms and nothing more
-    {   // every history reply takes 60 ms: one wait per 500 ms, and a hold between any two n = 0 batches
-        FgHold hold;
-        int waits = 0, generated = 0;
-        double last = -1e18;
-        for (double now = 0; now < 3000; now += 16.7) {
-            if (!hold.ok(now)) continue;
-            FgHostBudget b;
-            b.charge(60);
-            CHECK(now - last >= 500);
-            last = now;
-            waits++;
-            if (b.can_schedule()) generated++;
-            else hold.start(now);
+    CHECK(fg_real_cap(2, 90) == 60);                   // target / n rounded up to a multiple of 30
+    CHECK(fg_real_cap(4, 60) == 30);
+    CHECK(fg_real_cap(2, 60) == 30);
+    CHECK(fg_real_cap(3, 120) == 60);
+    CHECK(fg_real_cap(2, 120) == 60);
+    CHECK(fg_real_cap(4, 240) == 60);
+    CHECK(fg_real_cap(2, 175) == 90);
+    CHECK(fg_real_cap(4, 30) == 30);                   // at least 30
+    CHECK(fg_real_cap(0, 144) == 144 && fg_real_cap(1, 144) == 144);   // off / fill: the game draws as fast as it can
+
+    {   // the limit changes its answer only after the new value has held for 30 real frames
+        const double edge = 1.9 * 1000.0 / 60;         // 2x under 60: filled up below, 2 per real frame from here on
+        FgFixed f;
+        int changes = 0, last = f.update(2, edge * 0.95, 60);
+        CHECK(last == 0);
+        unsigned seed = 1;
+        for (int i = 0; i < 3000; i++) {
+            seed = seed * 1103515245u + 12345u;
+            const double r = edge * (0.95 + 0.1 * ((seed >> 16) % 1001) / 1000.0);
+            const int n = f.update(2, r, 60);
+            changes += n != last;
+            last = n;
         }
-        CHECK(waits >= 5 && waits <= 6 && !generated);
-        CHECK(hold.ok(last + 500));
-        FgHostBudget fast;   // the host is quick again after the hold
-        fast.charge(1);
-        CHECK(fast.can_schedule());
+        CHECK(changes <= 1);
+        f = FgFixed{};
+        CHECK(f.update(2, edge * 0.8, 60) == 0);
+        for (int i = 0; i < 29; i++) CHECK(f.update(2, edge * 1.2, 60) == 0);
+        CHECK(f.update(2, edge * 0.8, 60) == 0);       // one frame back: the count starts again
+        for (int i = 0; i < 29; i++) CHECK(f.update(2, edge * 1.2, 60) == 0);
+        CHECK(f.update(2, edge * 1.2, 60) == 2);
+        for (int i = 0; i < 29; i++) CHECK(f.update(2, edge * 0.8, 60) == 2);
+        CHECK(f.update(2, edge * 0.8, 60) == 0);
+        CHECK(f.update(4, edge * 0.8, 0) == 4);        // another mode or refresh rate counts at once
+        CHECK(f.update(4, 0, 144) == 4);               // no frame time: keep
+        FgFixed g;
+        CHECK(g.update(2, 0, 60) == 2 && g.update(2, 1000.0 / 60, 60) == 1);   // the first measured frame counts at once
+    }
+
+    { FgHostBudget b; CHECK(b.left() == 100); }        // slow own work is never charged
+    { FgHostBudget b; b.charge(40); CHECK(b.left() == 60); }
+    { FgHostBudget b; b.charge(100.4); CHECK(b.left() == 0); }
+
+    CHECK(fg_send(false, true, true, false, true) == FgSend::Frames);
+    CHECK(fg_send(true, true, true, false, true) == FgSend::Nothing);    // a reply is late
+    CHECK(fg_send(false, false, true, false, true) == FgSend::Nothing);  // the host still owes a value
+    CHECK(fg_send(false, true, false, false, true) == FgSend::Both);
+    CHECK(fg_send(false, true, false, false, false) == FgSend::Nothing);
+    CHECK(fg_send(false, true, false, true, true) == FgSend::Unshown);   // a history-only batch is out already
+    CHECK(fg_send(false, true, false, true, false) == FgSend::Unshown);
+    {   // every reply is late in turn: never two history-only batches without a generating one between them
+        bool fed = false, history = false;
+        int unsignalled = 0, unshown = 0;
+        for (int i = 0; i < 100; i++) {
+            const FgSend s = fg_send(false, true, fed, history, true);
+            const bool late = i % 2 == 0;
+            if (s == FgSend::Both) {
+                CHECK(++unsignalled == 1);
+                history = true;
+                if (late) { fed = false; continue; }   // the history reply is late: nothing more this frame
+            }
+            unsignalled = 0;
+            history = false;
+            unshown += s == FgSend::Unshown;
+            fed = !late;
+        }
+        CHECK(unshown > 0);
     }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }

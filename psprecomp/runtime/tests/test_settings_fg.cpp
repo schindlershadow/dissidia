@@ -45,6 +45,7 @@ void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
+int psp_fg_real_cap(int target) { return target; }
 bool psp_fg_present(GLuint) { return false; }
 void psp_fg_interrupt() {}
 void psp_fg_note_rollback() {}
