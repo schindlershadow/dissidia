@@ -159,6 +159,8 @@ bool create_shared_image(int w, int h, SharedImage* out) {
     return true;
 }
 
+void close_handle(FgHandle h) { close_exported(h); }
+
 void destroy_shared_image(SharedImage* s) {
     if (!s) return;
     close_exported(s->handle);
@@ -234,6 +236,7 @@ void destroy_timeline() {}
 bool timeline_reached(uint64_t, uint32_t) { return false; }
 void discard_contents(unsigned) {}
 void return_to_host(unsigned) {}
+void close_handle(FgHandle) {}
 void release_to_host(unsigned, uint64_t) {}
 bool acquire_from_host(unsigned, uint64_t) { return false; }
 }  // namespace vkgl

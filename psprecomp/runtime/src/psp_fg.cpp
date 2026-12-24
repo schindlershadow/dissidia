@@ -16,9 +16,9 @@
 #include "vk/vkgl.h"
 #include "vk/vkgl_present_queue.h"   // vkgl::present_now_ms
 #include <SDL.h>
-#include <unistd.h>
 #include <cstdio>
 #include <cstdlib>
+#include <fstream>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -80,15 +80,9 @@ struct State {
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
     // the 5 s window of the summary line
     double t0 = 0, delay = 0, waited = 0;
-    int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0;
+    int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0, late = 0, replaced = 0;
+    uint64_t seen_shown = 0, seen_late = 0, seen_replaced = 0;   // the presenter's counts already taken
 } S;
-
-// The program that generates and its argument (MAKO FG's own host).
-void engine(std::string* program, std::string* model) {
-    const std::string dir = psp_fg_dir();
-    *program = dir + "/runtime/x64/bin/mako-fg-host";
-    *model = dir + "/model";
-}
 
 template <class F> void work(std::shared_ptr<Session> s, F f) {
     s->done = 0;
@@ -140,7 +134,7 @@ bool open_context(int w, int h) {
         ok = make_fbo(im.comp_tex, &im.comp_fbo);
         glGenFramebuffers(1, &im.read_fbo);
     }
-    if (!ok) { if (timeline >= 0) close((int)timeline); return false; }
+    if (!ok) { vkgl::close_handle(timeline); return false; }
     struct { FgHandle src[2], out[kOut], timeline; } h_{};
     for (int i = 0; i < 2; i++) { h_.src[i] = im.src[i].handle; im.src[i].handle = -1; }
     for (int i = 0; i < kOut; i++) { h_.out[i] = im.out[i].handle; im.out[i].handle = -1; }
@@ -149,9 +143,18 @@ bool open_context(int w, int h) {
     return true;
 }
 
+// "shown" is what reached the screen: the presenter's counts while frames are queued (it starts from 0 again after
+// timed presentation was off). add = false: only remember where they stand.
+void count_presented(bool add) {
+    uint64_t shown = 0, late = 0, replaced = 0;
+    vkgl::present_counts(&shown, &late, &replaced);
+    if (add) { S.shown += int(shown - S.seen_shown); S.late += int(late - S.seen_late); S.replaced += int(replaced - S.seen_replaced); }
+    S.seen_shown = shown; S.seen_late = late; S.seen_replaced = replaced;
+}
+
 // Queued frames are forgotten and frames are presented directly again.
 void stop_output(const char* why) {
-    if (S.timed) { vkgl::present_drop(); vkgl::present_timed(false); S.timed = false; }
+    if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
     S.fed = false;
     g_active = false;
@@ -161,7 +164,9 @@ void stop_output(const char* why) {
 
 void drop_host() {
     stop_output(nullptr);
-    S.s.reset();   // stops the host first (or the busy worker does, when it is done): then nothing is owed any more
+    // Stops the host (or the busy worker does, when it is done) off the render thread: stopping may wait for a hung host.
+    // Its timeline is destroyed below and a new host gets a new one, so nothing is signalled past what it owes.
+    std::thread([s = std::move(S.s)] {}).detach();
     destroy_images();
     S.step = Step::None;
 }
@@ -192,7 +197,7 @@ void host_step(double now, int w, int h) {
         S.step = Step::Starting;
         work(S.s, [gpu](Session& s) {
             std::string program, model;
-            engine(&program, &model);
+            psp_fg_engine(&program, &model);
             if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; return false; }
             if (s.host.start(program, model, gpu, &s.err)) return true;
             if (!psp_fg_installed(psp_fg_manifest())) s.err += " (the installed files are no longer right)";
@@ -245,40 +250,42 @@ double refresh_hz() {   // with vsync on; 0 = no limit
 
 void summary(double now) {
     if (now - S.t0 < 5000) return;
+    if (S.timed) count_presented(true);
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, waited %.1f ms per real frame, added delay %.1f ms)\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0);
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, waited %.1f ms per real frame, added delay %.1f ms)\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late, S.replaced, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0);
     S.t0 = now; S.delay = S.waited = 0;
-    S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = 0;
+    S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late = S.replaced = 0;
 }
 
-// Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, the next 24 generated frames are written with what they were
-// made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), gen (presented), prev, next (real)}.tga.
-void dump_generated(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
+// Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
+// seconds) is written with what it was made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), prev,
+// next (real), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
+void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.w, S.im.h, path.c_str()); }
+std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
     static const char* dir = std::getenv("PSPRECOMP_FG_DUMP_GEN");
-    static int k = 0;
-    if (!dir || k >= 24 || access((std::string(dir) + "/go").c_str(), F_OK) != 0 || !prev.scene_tex) return;
-    const Images& im = S.im;
+    static int k = 0, seen = 0;
+    if (!dir || k >= 24 || !prev.scene_tex || !std::ifstream(std::string(dir) + "/go").good() || seen++ % 16) return "";
+    char prefix[600];
+    std::snprintf(prefix, sizeof prefix, "%s/g%02d_", dir, k++);
     const struct { const char* name; unsigned scene, hud; } pics[] = {
-        {"raw", out_tex, 0}, {"hud", cur.hud_tex, 0}, {"gen", out_tex, cur.hud_tex},
-        {"prev", prev.scene_tex, prev.hud_tex}, {"next", cur.scene_tex, cur.hud_tex}};
+        {"raw", out_tex, 0}, {"hud", cur.hud_tex, 0}, {"prev", prev.scene_tex, prev.hud_tex}, {"next", cur.scene_tex, cur.hud_tex}};
     for (const auto& p : pics) {
-        ge_draw_composite(im.comp_fbo, im.w, im.h, p.scene, p.hud);
-        char path[600];
-        std::snprintf(path, sizeof path, "%s/g%02d_%s.tga", dir, k, p.name);
-        ge_draw_write_tga(im.comp_fbo, im.w, im.h, path);
+        ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, p.scene, p.hud);
+        write_picture(std::string(prefix) + p.name + ".tga");
     }
-    k++;
+    return prefix;
 }
 
-void show(GLuint fbo, unsigned scene, unsigned hud, double due, GLuint glow_fbo, bool real) {
+// Queues one picture for `due`; a full queue is waited for only until `deadline`.
+void show(GLuint fbo, unsigned scene, unsigned hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "") {
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud);
-    vkgl::present_due(due);
+    if (!dump.empty()) write_picture(dump + "gen.tga");
+    vkgl::present_due(due, deadline);
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
-    S.shown++;
 }
 
 // The scene into a source image, then handed to the host.
@@ -290,6 +297,8 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
 
 bool present(GLuint fbo) {
     const double now = present_now_ms();
+    const double deadline = now + 100;   // one budget for every wait of this frame: the host's replies, its frames, the queue
+    auto left = [&] { return int(std::max(0.0, deadline - present_now_ms())); };
     GeSceneFrame cur;
     const bool usable = ge_draw_scene_frame(&cur);
     const double dt = now - S.last;
@@ -318,10 +327,10 @@ bool present(GLuint fbo) {
     if (menu) return direct("settings menu");
     if (S.step != Step::Ready) return direct("the host is not ready");
     if (!usable) {   // a HUD the layer cannot hold: the real picture as it is, now
-        if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms()); }
+        if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), deadline); }
         S.pace.reset();
         S.fed = false;
-        S.shown++;
+        if (!S.timed) S.shown++;   // queued: the presenter counts it
         return false;
     }
 
@@ -336,6 +345,7 @@ bool present(GLuint fbo) {
     if (!S.timed) {
         vkgl::present_timed(true);
         S.timed = true;
+        count_presented(false);
         S.why = nullptr;
         std::fprintf(stderr, "[FG] generating at %dx%d\n", S.im.w, S.im.h);
     }
@@ -358,11 +368,11 @@ bool present(GLuint fbo) {
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
         const float interval = float(S.real_ms / 1000.0);
         bool ok = true;
-        if (!S.fed) { feed(S.tl.next(0), prev); ok = S.s->host.schedule(nullptr, 0, interval); }
+        if (!S.fed) { feed(S.tl.next(0), prev); ok = S.s->host.schedule(nullptr, 0, interval, left()); }
         if (ok) {
             b = S.tl.next(gens);
             feed(b, cur);
-            ok = S.s->host.schedule(t, gens, interval);
+            ok = S.s->host.schedule(t, gens, interval, left());
         }
         if (!ok) { host_lost(now, "schedule failed"); S.shown++; return false; }
         S.sent_at = present_now_ms();
@@ -373,11 +383,11 @@ bool present(GLuint fbo) {
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
         if (fg_past_due(shows[k].due_ms, t0)) { S.dropped++; continue; }
-        const bool done = vkgl::timeline_reached(S.tl.owed, uint32_t(std::clamp(shows[k].due_ms - t0, 0.0, 30.0)));
+        const bool done = vkgl::timeline_reached(b.first_out + k, uint32_t(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(left())))));
         S.waited += present_now_ms() - t0;
         if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
-        dump_generated(S.im.out[k].tex, prev, cur);
-        show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false);
+        const std::string dump = dump_sources(S.im.out[k].tex, prev, cur);
+        show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, deadline, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
@@ -385,7 +395,7 @@ bool present(GLuint fbo) {
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur.hud_tex, std::max(due, t1), fbo, true);
+    show(fbo, cur.scene_tex, cur.hud_tex, std::max(due, t1), deadline, fbo, true);
     return true;
 }
 

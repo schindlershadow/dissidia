@@ -1,20 +1,21 @@
 // The client of psp_fg_host.h; what differs on Windows is in psp_fg_host_win.cpp. Linux: a SOCK_SEQPACKET control socket as the host's fd 3, one more per context, fds passed with
 // SCM_RIGHTS. Written from the protocol 3 message layout (psp_fg_protocol.h).
 #include "psp_fg_host.h"
+#include "psp_fg_install.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "psp_fg_protocol.h"
 #include <cstdio>
 #include <cstring>
 
-bool FgHost::schedule(const float* t, int n, float interval_s) {
+bool FgHost::schedule(const float* t, int n, float interval_s, int timeout_ms) {
     if (lost_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
     FgRequest q{};
     q.op = kFgSchedule; q.count = (uint32_t)n; q.interval = interval_s;
     if (n) std::memcpy(q.times, t, n * sizeof(float));
     FgReply r{};
     std::string err;
-    if (fg_exchange(ctx_, q, r, 100, &err) == 1) return true;
+    if (fg_exchange(ctx_, q, r, timeout_ms, &err) == 1) return true;
     std::fprintf(stderr, "[FG] %s\n", err.c_str());
     set_lost();   // the timeline values are out of step now, whatever the reason
     return false;
@@ -204,6 +205,12 @@ void FgHost::watch() {
     if (f) f();
 }
 
+void psp_fg_engine(std::string* program, std::string* arg) {   // MAKO FG's own host, from the player's files
+    const std::string dir = psp_fg_dir();
+    *program = dir + "/runtime/x64/bin/mako-fg-host";
+    *arg = dir + "/model";
+}
+
 void FgHost::close_context() { close_fd(ctx_); }
 
 void FgHost::stop() {
@@ -224,7 +231,8 @@ void FgHost::stop() {
 
 bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
-bool FgHost::schedule(const float*, int, float) { return false; }
+bool FgHost::schedule(const float*, int, float, int) { return false; }
+void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }
 void FgHost::set_loss_handler(std::function<void()>) {}
 void FgHost::close_context() {}
 void FgHost::stop() {}

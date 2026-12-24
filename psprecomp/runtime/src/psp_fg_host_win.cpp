@@ -2,6 +2,9 @@
 // the timeline as NT handles duplicated into the helper. The helper runs in a job object that ends it when the game's handle to
 // the job closes, so it cannot outlive the game. No GL.
 #include "psp_fg_host.h"
+#include "psp_fg_install.h"
+#include <SDL_filesystem.h>
+#include <SDL_stdinc.h>
 
 #if defined(PSPRECOMP_HAVE_FG) && defined(_WIN32)
 #include "psp_fg_protocol.h"
@@ -297,6 +300,12 @@ void FgHost::watch() {
     std::function<void()> f;
     { std::lock_guard<std::mutex> l(mu_); f = on_loss_; }
     if (f) f();
+}
+
+void psp_fg_engine(std::string* program, std::string* arg) {   // our helper beside the game, on the player's model files
+    program->clear();
+    if (char* base = SDL_GetBasePath()) { *program = std::string(base) + "psprecomp-fg-mako.exe"; SDL_free(base); }
+    *arg = psp_fg_dir() + "/model";
 }
 
 void FgHost::close_context() { close_handle(ctx_); }

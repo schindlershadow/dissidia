@@ -169,24 +169,26 @@ static void reports_loss() {
 }
 
 static void hang_is_loss() {
-    // The client gives up after 100 ms. A loaded machine can wake us much later, so the best of a few hosts has to be under 200.
+    // The client gives up after the time it is given. A loaded machine can wake us much later, so the best of a few hosts counts.
     double best = 1e9;
-    for (int attempt = 0; attempt < 5 && best >= 200; attempt++) {
+    for (int attempt = 0; attempt < 5 && best >= 80; attempt++) {
         FgHost h; std::string err;
         std::atomic<int> calls{0};
         h.set_loss_handler([&] { calls++; });
         CHECK(start_fake(h, "--hang-after=3", &err));
         CHECK(open_fake(h, 1280, &err));
         for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
+        // the caller's budget, not a fixed 100 ms: what is left of a frame's 100 after an earlier wait
         const double t0 = now_ms();
-        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
-        best = std::min(best, now_ms() - t0);
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30, 20));
+        const double took = now_ms() - t0;
+        best = std::min(best, took);
         CHECK(h.lost());
         CHECK(!h.schedule(nullptr, 0, 1.f / 30));
         sleep_ms(50);
         CHECK(calls == 1);
     }
-    CHECK(best < 200);
+    CHECK(best < 80);
 }
 
 // stop() right behind the failed schedule must not swallow the handler

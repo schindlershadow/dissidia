@@ -21,7 +21,8 @@ The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga next to the split=1 one."""
-import argparse, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import argparse
+import functools, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
 from PIL import Image
 
@@ -224,6 +225,9 @@ class Run:
     def lines(self, after=0):
         return [tuple(map(int, m)) for m in re.findall(r'\[FG\] real (\d+) shown (\d+) generated (\d+)', self.log()[after:])]
 
+    def presenter(self, after=0):   # (late, replaced) per summary line
+        return [tuple(map(int, m)) for m in re.findall(r'late (\d+), replaced (\d+)', self.log()[after:])]
+
     def pids(self):   # the hosts this run started
         out = []
         for p in os.listdir('/proc'):
@@ -257,34 +261,72 @@ def near(line):
     return abs(line[0] - 60) <= 2 and abs(line[1] - 120) <= 2 and abs(line[2] - 60) <= 2
 
 
-def case_2x(a, bad):
-    r = Run(a, '2x', 60)
-    try:
-        first = generating(r)
-        open(os.path.join(r.out, 'dump', 'go'), 'w').close()
-        r.wait(r'\[FG\] real ', count=6, after=first)
-        lines = r.lines(first)
-        print('2x: real / shown / generated', lines)
-        if not all(near(l) for l in lines):
-            bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
-    finally:
-        r.close()
-    d = os.path.join(r.out, 'dump')
-    n, worst, over, opaque, moved = 0, 0, 0, 0, 0
+def check_dumps(d):
+    """What is wrong with the dumped generated frames in `d` (psp_fg.cpp, PSPRECOMP_FG_DUMP_GEN): a list, empty = fine."""
+    n, worst, over, opaque, moving, wrong = 0, 0, 0, 0, 0, []
     while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
         raw, hud, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'gen', 'prev', 'next'))
+        # "gen" is the picture that was presented: the host's output with the newest HUD layer over it
         comp = np.clip((raw[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], 0, 255)
         diff = np.abs(comp - gen[..., :3]).max(2)
         full = hud[..., 3] == 255
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
         if full.any():
             worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
-        moved += int((np.abs(gen - prev)[..., :3].max(2) > 16).sum() > 500 and (np.abs(gen - nxt)[..., :3].max(2) > 16).sum() > 500)
+        # outside the HUD, where the scene moves: the frame differs from both real frames around it and lies between them
+        scene = hud[..., 3] == 0
+        dist = lambda x, y: float(np.abs(x - y)[..., :3].mean(2)[scene].mean())
+        step = dist(prev, nxt)
+        if step > 2:
+            moving += 1
+            to = (dist(gen, prev) / step, dist(gen, nxt) / step)
+            if not all(0.25 < v < 0.85 for v in to):
+                wrong.append((n, round(to[0], 2), round(to[1], 2)))
         n += 1
-    print('2x: %d generated frames dumped; HUD over the host output: max difference %d, %d pixels over 2, %d opaque HUD pixels; '
-          '%d differ from both real frames around them' % (n, worst, over, opaque, moved))
-    if n < 24 or over or worst > 2 or not opaque:
-        bad.append('2x: generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
+    print('dumps: %d generated frames; HUD over the host output: max difference %d, %d pixels over 2, %d opaque HUD pixels; '
+          '%d on a moving scene, not between their real neighbours: %s' % (n, worst, over, opaque, moving, wrong[:5]))
+    bad = []
+    if n < 24 or over or worst > 2:
+        bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
+    if not opaque:
+        bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
+    if moving < 6 or wrong:
+        bad.append('interpolation not shown (%d moving frames, %d not between their neighbours)' % (moving, len(wrong)))
+    return bad
+
+
+def case_2x(a, bad):
+    r = Run(a, '2x', 60, window=a.window)
+    try:
+        first = generating(r)
+        r.wait(r'\[FG\] real ', count=2, after=first)
+        open(os.path.join(r.out, 'dump', 'go'), 'w').close()
+        r.wait(r'\[FG\] real ', count=6, after=first)
+        lines = r.lines(first)
+        print('2x: real / shown (on screen) / generated', lines)
+        print('2x: presenter', r.presenter(first))
+        if not all(near(l) for l in lines):
+            bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
+    finally:
+        r.close()
+    bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump')))
+
+
+def case_nx(n, a, bad):
+    name = '%dx' % n
+    r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': str(n)}, window='480x272')
+    try:
+        first = generating(r)
+        r.wait(r'\[FG\] real ', count=6, after=first)
+        lines = r.lines(first)[1:]
+        print('%s: real / shown (on screen) / generated' % name, lines)
+        print('%s: presenter' % name, r.presenter(first))
+        if not all(l[2] >= 0.95 * (n - 1) * l[0] for l in lines):
+            bad.append('%s: fewer than %d generated frames per real one: %s' % (name, n - 1, lines))
+        if not all(l[1] >= 0.9 * n * l[0] for l in lines):
+            bad.append('%s: fewer than %d frames on screen per real one: %s' % (name, n, lines))
+    finally:
+        r.close()
 
 
 def case_pause(a, bad):
@@ -422,11 +464,19 @@ def case_long(a, bad):
         print('long: game pid %d, host pid %d' % (game, host), flush=True)
         start = (rss(game), rss(host), vram(game), vram(host))
         samples = [start]
+        generated = []
         for _ in range(10):
+            mark = len(r.log())
             time.sleep(60)
             samples.append((rss(game), rss(host), vram(game), vram(host)))
+            generated.append(min([l[2] for l in r.lines(mark)] or [0]))
         print('long: MB (game RSS, host RSS, game GPU, host GPU) each minute', [tuple(int(v) for v in s) for s in samples])
         grew = [samples[-1][i] - start[i] for i in range(4)]
+        print('long: lowest generated count in each minute', generated)
+        if not all(generated):
+            bad.append('long: generation stopped (lowest count per minute %s)' % generated)
+        if any(v < 0 for s in samples for v in s):
+            bad.append('long: nvidia-smi did not report the GPU memory of the game or the host')
         lines = r.lines(first)
         print('long: grew %s; %d lines, generated %d..%d' % ([round(g, 1) for g in grew], len(lines), min(l[2] for l in lines), max(l[2] for l in lines)))
         if max(grew[0] + grew[1], grew[2] + grew[3]) >= 20:
@@ -438,8 +488,11 @@ def case_long(a, bad):
 
 
 def case_off(a, bad):
+    if not a.base:
+        bad.append('off: nothing to compare with, give --base <work folder of the base build>')
+        return
     res = {}
-    for name, work in [('off', a.work)] + ([('base', a.base)] if a.base else []):
+    for name, work in (('off', a.work), ('base', a.base)):
         r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': 'off'}, work=work)
         try:
             r.wait(r' home: dummy at')
@@ -453,11 +506,11 @@ def case_off(a, bad):
                 bad.append('off: frame generation did something')
         finally:
             r.close()
-    if a.base and (abs(res['off'][0] - res['base'][0]) > 0.5 or res['off'][1] != res['base'][1]):
+    if (abs(res['off'][0] - res['base'][0]) > 0.5 or res['off'][1] != res['base'][1]):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
+CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off}
 
 
@@ -481,6 +534,7 @@ def main():
     p.add_argument('check', choices=['hud', 'run'])
     p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
     p.add_argument('--cases', default=','.join(CASES))
+    p.add_argument('--window', default='960x544', help='run, case 2x: the window size')
     p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)
     p.add_argument('--out', default=tempfile.mkdtemp(prefix='fg_check_', dir='/var/tmp'))

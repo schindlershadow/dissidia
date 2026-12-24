@@ -130,7 +130,7 @@ struct Globals {
     bool timed = false, timed_env = false, queued = false;
     std::unique_ptr<Presenter> presenter;
     Img present_img[PresentQueue::kSlots];
-    double next_due = 0, last_due = 0;
+    double next_due = 0, last_due = 0, next_wait_until = 0;
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -2334,7 +2334,13 @@ bool core_device_info(DeviceInfo* out) {
 int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
-void core_present_due(double due_ms) { if (G) G->next_due = due_ms; }
+void core_present_due(double due_ms, double wait_until) { if (G) { G->next_due = due_ms; G->next_wait_until = wait_until; } }
+void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced) {
+    if (!G || !G->presenter) return;
+    uint64_t full = 0;
+    G->presenter->queue.counts(shown, late, replaced, &full);
+    *replaced += full;
+}
 void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
 bool core_present_queued() { return G && G->queued; }
 static void present_stop() {
@@ -2389,7 +2395,9 @@ static bool swap_timed(int dw, int dh) {
     it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
     it.late_ms = period > 0 ? period : 1e9;   // no display grid: nothing is late
     gl.next_due = 0; gl.last_due = it.due_ms;
-    it.slot = p.queue.acquire_slot(100);
+    const int slot_wait = gl.next_wait_until > 0 ? std::clamp(int(gl.next_wait_until - present_now_ms()), 0, 100) : 100;
+    gl.next_wait_until = 0;
+    it.slot = p.queue.acquire_slot(slot_wait);
     Img& src = gl.fb0_color;
     if (it.slot >= 0) {
         Img& dst = gl.present_img[it.slot];
@@ -2468,7 +2476,7 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
-    gl.next_due = 0;
+    gl.next_due = 0; gl.next_wait_until = 0;
     c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
