@@ -8758,7 +8758,7 @@ def main():
                         os.killpg(p_.pid, signal.SIGTERM)
                     except OSError:
                         pass
-                    rem.fetch(out)
+                    rem.fetch(out, n)
                     os.replace(os.path.join(out, n, 'check.log'), os.path.join(out, n, 'check.desktop_stopped.log'))
                     pending.insert(0, n)
                     retried.add(n)
@@ -8777,7 +8777,7 @@ def main():
             del running[n]
             rc = p.returncode
             if is_rem:
-                got = rem.fetch(out)
+                got = rem.fetch(out, n)
                 txt = open(os.path.join(out, n, 'check.log'), errors='replace').read()
                 if rc == 255 or not got or ('CHECK %s:' % n) not in txt:   # ssh / setup trouble, not a verdict
                     print('remote %s: ssh/rsync trouble (rc %d) for %s: rerunning it locally, desktop off for the rest of this run' % (a.remote, rc, n), flush=True)
