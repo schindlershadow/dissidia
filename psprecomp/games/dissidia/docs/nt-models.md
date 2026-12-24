@@ -390,8 +390,7 @@ them itself.
 - An EX form whose retail weapons differ in size gets NT's fitted for itself (log: `form 1: its own weapons`); one with other weapons lists
   them: `weapons['forms'] = {section: slot steps}` (Onion Knight's Ninja and Sage, Cecil's Paladin). NT keeps a form's or a set's weapons
   under other names: `w_for101_01`, `w_thr102_04`, `w_for100_00_2p1c` (alternate designs). Compare shapes before saying NT has none.
-- NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay;
-  Cecil holds NT's lance in both forms.
+- NT has no EX gloves for Tifa, no separate wings for Kefka: Tifa and Kefka have no `weapons` entry, so retail's stay.
 - NT has no Ultima Weapon, Lion Heart or Caladbolg either (Cloud, Squall and Tidus `wep1`, their EX weapons; NT's nearest is a purple
   sword): no slot for it, so retail's stays, and `weapon_hd` leaves pictures that are still retail's alone.
 - Bartz fights with his friends' weapons: the recipe reads theirs. `wep16` / `wep17` are his EX cape: hidden (`empty`) where
