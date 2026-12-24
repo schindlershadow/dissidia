@@ -199,10 +199,12 @@ reason is shown on the Result row and real frames are presented.
   the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
 - If the generator does not start for a picture size (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels; or any other failure to open),
   "Could not start at WxH: reason" is said once on screen and on the Result row. Turning the mode off and on, or a successful size, asks again.
-- Generation that does not help steps back (`FgBackoff`, `psp_fg_logic.h`): when 3 s of frames that asked for generated ones got fewer than half of
-  them shown in time (a saturated GPU: 2x lost a third of the real frame rate), frames are as with Off (no delay, nothing sent, no frame-rate cap;
-  the host stays up). It tries again after 30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. Both engines, Fill and
-  Nx; a `[FG] stepping back` / `[FG] trying again` log line, no toast.
+- Generation must be better than Off (`FgBackoff`, `psp_fg_logic.h`). The rate without generation under the player's full target is measured
+  first (frames as with Off, no cap, 0.5 s to settle and 2 s). Then every 3 s of frames that wanted generated ones are judged: shown under
+  min(1.15 x that rate, 0.95 x the target), or under half of the wanted generated frames in time, and it steps back: as with Off (the host stays
+  up) for 30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. The rate is measured again at every retry, after 10 s
+  without wanted generation, and once per 30 s when the real rate moves by a quarter (a heavier or lighter scene). Both engines, Fill and Nx;
+  `[FG] N real fps without generation`, `[FG] stepping back` and `[FG] trying again` in the log, no toast.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses

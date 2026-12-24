@@ -1,6 +1,7 @@
 // Frame generation's decisions (psp_fg_logic.h): sizes, the vsync limit, the loss window, what is sent with which value.
 #include "psp_fg_logic.h"
 #include <cstdio>
+#include <utility>
 
 static int g_failed = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
@@ -91,44 +92,89 @@ int main() {
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 
-    {   // FgBackoff at 2x, `real` frames a second, each asking one generated frame, `share` of 10 shown
-        auto run = [](FgBackoff& b, double& now, double seconds, int share, double real = 20) {
-            const double dt = 1000.0 / real;
-            int steps = 0;
-            for (const double end = now + seconds * 1000; now < end; now += dt) {
-                if (b.off(now)) continue;
-                steps += b.add(now, dt, 10, share);
+    {   // FgBackoff
+        struct Rig {
+            FgBackoff b;
+            double now = 1000, due = 0;
+            // `seconds` of real frames at `real` fps; `shown` fps reach the screen; `want` generated frames wanted of each.
+            // Returns how often it stepped back.
+            int run(double seconds, double real, double shown, double want, double target, double off_fps) {
+                int steps = 0;
+                for (const double end = now + seconds * 1000; now < end;) {
+                    if (b.off(now)) { now += 100; continue; }
+                    b.seen(now);
+                    if (b.base <= 0) { b.measure(1000.0 / off_fps); now += 1000.0 / off_fps; continue; }
+                    due += shown / real - 1;
+                    const int n = int(due + 1e-9);
+                    due -= n;
+                    now += 1000.0 / real;
+                    steps += b.add(now, 1000.0 / real, want, n, target);
+                }
+                return steps;
             }
-            return steps;
         };
-        { FgBackoff b; double now = 0; CHECK(run(b, now, 120, 10) == 0); }   // healthy
-        { FgBackoff b; double now = 0; CHECK(run(b, now, 120, 5) == 0); }    // half is enough: no flapping on the line
-        { FgBackoff b; double now = 0; CHECK(run(b, now, 2.9, 0) == 0); CHECK(run(b, now, 0.2, 0) == 1); }   // saturated: after 3 s
-        {   // 30 s, then 60, 120, 240, 300, 300
+        {   // the baseline: 0.5 s to settle, then 2 s of real frames
             FgBackoff b;
-            double now = 0;
+            int n = 0;
+            while (!b.measure(20)) n++;
+            CHECK(n >= 123 && n <= 126 && std::fabs(b.base - 50) < 0.5);
+        }
+        // Steam Deck, heavy fight on auto clocks (task-11-deck-report.md): every row is worse than Off
+        for (const auto& r : {std::pair{22.0, 53.0}, {20.0, 40.0}}) { Rig g; CHECK(g.run(6, r.first, r.second, (60 - r.first) / r.first, 60, 58) == 1); }   // Fill 60
+        { Rig g; CHECK(g.run(6, 20, 40, 1, 60, 58) == 1); }                                                                                     // 2x 60
+        for (const auto& r : {std::pair{27.0, 64.0}, {27.0, 62.0}}) { Rig g; CHECK(g.run(6, r.first, r.second, (90 - r.first) / r.first, 90, 65.4) == 1); }  // Fill 90
+        for (const auto& r : {std::pair{23.0, 47.0}, {23.0, 46.0}}) { Rig g; CHECK(g.run(6, r.first, r.second, 1, 90, 67.9) == 1); }             // 2x 90
+        // clock forced high: Fill 41 / 81 against 60 helps and stays; 2x 30 / 60 against 57 at 60 too; 2x against 60 at 90 does not
+        { Rig g; CHECK(g.run(120, 41, 81, 49.0 / 41, 90, 60) == 0); }
+        { Rig g; CHECK(g.run(120, 30, 60, 1, 60, 57) == 0); }
+        { Rig g; CHECK(g.run(6, 30, 60, 1, 90, 60) == 1); }
+        { Rig g; CHECK(g.run(6, 36, 73, 1, 90, 89) == 1); }     // light load, 2x shows less than Off
+        { Rig g; CHECK(g.run(60, 30, 60, 1, 60, 40) == 0); }    // 2x picked where the game reaches 40 of 60: 60 shown is 1.5 x
+        { Rig g; CHECK(g.run(60, 60, 120, 1, 120, 120) == 0); }  // healthy at the target
+        { Rig g; CHECK(g.run(6, 50, 60, 10.0 / 50, 60, 45) == 0); }   // better than Off
+        { Rig g; CHECK(g.run(6, 20, 30, 1, 60, 20) == 0); }               // 1.5 x Off with half of the wanted frames: on
+        { Rig g; CHECK(g.run(6, 20, 29, 1, 60, 20) == 1); }               // 1.45 x Off, but under half of them
+        {   // 30 s, then 60, 120, 240, 300, 300, a new baseline each time
+            Rig g;
             for (double want : {30.0, 60.0, 120.0, 240.0, 300.0, 300.0}) {
-                double pause = 0;
-                while (!b.add(now, 50, 10, 4, &pause)) now += 50;
-                CHECK(pause == want * 1000);
+                while (g.run(0.02, 20, 20, 1, 60, 20) == 0) {}
+                CHECK(std::fabs(g.b.until - g.now - want * 1000) < 1);
                 bool retry = false;
-                CHECK(b.off(now + pause - 1, &retry) && !retry);
-                CHECK(!b.off(now += pause, &retry) && retry);
-                CHECK(!b.off(now, &retry) && !retry);
+                CHECK(g.b.off(g.b.until - 1, &retry) && !retry);
+                CHECK(!g.b.off(g.now = g.b.until, &retry) && retry && g.b.base == 0);
+                CHECK(!g.b.off(g.now, &retry) && !retry);
             }
-            // a try that holds 30 s of wanted generation starts over; a shorter one does not
-            CHECK(run(b, now, 20, 10) == 0 && b.pause == 300000);
-            CHECK(run(b, now, 11, 10) == 0 && b.pause == 30000);
+            // 30 s of generation that holds start over at 30 s
+            CHECK(g.run(20, 30, 60, 1, 60, 40) == 0 && g.b.pause == 300000);
+            CHECK(g.run(20, 30, 60, 1, 60, 40) == 0 && g.b.pause == 30000);
         }
-        {   // time without wanted generation is not added: it neither counts nor resets
-            FgBackoff b;
-            for (int i = 0; i < 40; i++) CHECK(!b.add(i * 50, 50, 1, 0));
-            double now = 500000;
-            int frames = 0;
-            while (!b.add(now += 50, 50, 1, 0)) frames++;
-            CHECK(frames >= 18 && frames <= 20);
+        {   // a heavier scene: the old baseline would fail it, a new one does not, and there is no step back
+            Rig g;
+            CHECK(g.run(12, 30, 60, 1, 60, 58) == 0);
+            CHECK(g.run(30, 20, 40, 1, 60, 25) == 0 && std::fabs(g.b.base - 25) < 0.5);
         }
-        { FgBackoff b; CHECK(!b.add(0, 5000, 1, 0)); }   // a hitch counts as 250 ms
+        {   // the same drop with Off as fast as before: generation's own doing, so it steps back after the new baseline
+            Rig g;
+            CHECK(g.run(12, 30, 60, 1, 60, 58) == 0);
+            CHECK(g.run(12, 20, 40, 1, 60, 58) == 1);
+        }
+        {   // a lighter scene: asked again, and 2x no longer pays against it
+            Rig g;
+            CHECK(g.run(12, 30, 60, 1, 90, 40) == 0);
+            CHECK(g.run(12, 45, 90, 1, 90, 88) == 0);   // still at the target
+            Rig h;
+            CHECK(h.run(12, 20, 40, 1, 90, 30) == 0);
+            CHECK(h.run(12, 30, 60, 1, 90, 88) == 1);
+        }
+        {   // no wanted generation: nothing is counted or reset; after 10 s of it the baseline is measured again
+            Rig g;
+            CHECK(g.run(6, 30, 60, 1, 60, 58) == 0 && g.b.base > 0);
+            const double base = g.b.base, ms = g.b.ms;
+            g.b.seen(g.now += 9000);
+            CHECK(g.b.base == base && g.b.ms == ms);
+            g.b.seen(g.now += 11000);
+            CHECK(g.b.base == 0 && g.b.pause == 30000);
+        }
     }
 
     FgTimeline t;

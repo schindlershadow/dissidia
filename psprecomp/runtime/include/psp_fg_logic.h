@@ -50,35 +50,75 @@ struct FgFixed {
     }
 };
 
-// Generation that does not help steps back (a saturated GPU: it costs real frames and shows few generated ones). Only
-// frames that asked for generated ones are added. 3 s of those with fewer than half of the asked frames shown in time:
-// off for 30 s, doubled on every further failure up to 5 min; a try that holds for 30 s starts again at 30 s.
+// Generation must be better than Off, or it steps back. `base` is the rate the game reaches with real frames only under
+// the player's full target: measured (0.5 s to settle, then 2 s) before generation starts, at every retry, after 10 s
+// without wanted generation, and once more when the real rate moves by a quarter (another scene).
+// 3 s of real frames that wanted generated ones are judged: shown under min(1.15 x base, 0.95 x target), or under half of
+// the wanted generated frames in time, and it is off for 30 s, doubled on every further failure up to 5 min.
 struct FgBackoff {
-    double wanted = 0, held = 0, pause = 30000, until = 0;   // until 0: generating
-    int asked = 0, shown = 0;
+    double base = 0;                                                     // 0: being measured
+    double settle = 0, ms = 0, wanted = 0, held = 0, pause = 30000, until = 0, ref = 0, last = 0;   // until 0: not stepped back
+    double saw_shown = 0, saw_wanted = 0;                                // the judged window that stepped back: fps, frames
+    int frames = 0, shown = 0, saw_in_time = 0;
+    bool rechecked = false;                                              // the one new baseline for a moved rate is used up
+    void measure_again() { base = settle = ms = wanted = ref = 0; frames = shown = 0; }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
         const bool over = until > 0 && now_ms >= until;
-        if (over) until = 0;
+        if (over) { until = 0; rechecked = false; measure_again(); }
         if (retry) *retry = over;
         return until > 0;
     }
-    // One real frame, dt_ms after the one before. True: it steps back now, for `pause_ms`.
-    bool add(double now_ms, double dt_ms, int asked_n, int shown_n, double* pause_ms = nullptr) {
-        wanted += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
-        asked += asked_n;
+    // Every real frame that wants generation, measured or generated: after a long break the baseline is another fight's.
+    void seen(double now_ms) {
+        if (last > 0 && now_ms - last > 10000) measure_again();
+        last = now_ms;
+    }
+    // A real frame presented as with Off while base is 0. True: the baseline is there now.
+    bool measure(double dt_ms) {
+        const double dt = std::clamp(dt_ms, 0.0, 250.0);
+        if (settle < 500) { settle += dt; return false; }
+        ms += dt;
+        frames++;
+        if (ms < 2000) return false;
+        base = frames * 1000.0 / ms;
+        ms = 0;
+        frames = 0;
+        return true;
+    }
+    // A real frame of generation, dt_ms after the one before: the generated frames the mode wanted of it (filling: the
+    // frames missing against the target, below 0 for an early one, so that jitter cancels) and those shown. True: it
+    // steps back now.
+    bool add(double now_ms, double dt_ms, double wanted_n, int shown_n, double target, double* pause_ms = nullptr) {
+        ms += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
+        frames++;
+        wanted += wanted_n;
         shown += shown_n;
-        if (wanted < 3000) return false;
-        const bool fail = 2 * shown < asked;
-        if (fail) {
+        if (ms < 3000) return false;
+        const double real = frames * 1000.0 / ms, out = (frames + shown) * 1000.0 / ms;
+        const bool worse = out < std::min(1.15 * base, 0.95 * target) || (wanted >= 6 && 2 * shown < wanted);
+        if (ref <= 0) ref = real;   // the first window after a baseline
+        if (!rechecked && (real > 1.25 * ref || real < 0.75 * ref)) {   // another scene, or ours slowed it: ask Off again
+            rechecked = true;
+            measure_again();
+            return false;
+        }
+        if (worse) {
+            saw_shown = out;
+            saw_wanted = wanted;
+            saw_in_time = shown;
             if (pause_ms) *pause_ms = pause;
             until = now_ms + pause;
             pause = std::min(2 * pause, 300000.0);
             held = 0;
-        } else if ((held += wanted) >= 30000) pause = 30000;
-        wanted = 0;
-        asked = shown = 0;
-        return fail;
+        } else if ((held += ms) >= 30000) {
+            pause = 30000;
+            rechecked = false;
+            held = 0;
+        }
+        ms = wanted = 0;
+        frames = shown = 0;
+        return worse;
     }
 };
 
