@@ -146,12 +146,42 @@ def chamfer(A, B, n=1500):
     return 0.5 * (cKDTree(B).query(A)[0].mean() + cKDTree(A).query(B)[0].mean())
 
 
+def _rigid(A, B):
+    """the turn and shift taking points A onto B: B = A @ R.T + t"""
+    a, b = A.mean(0), B.mean(0)
+    u, _, v = np.linalg.svd((A - a).T @ (B - b))
+    R = v.T @ np.diag([1, 1, np.sign(np.linalg.det(v.T @ u.T))]) @ u.T
+    return R, b - R @ a
+
+
+def _copy_move(A, At, B, Bt):
+    """B is a moved copy of (part of) the mesh A: -> R, t (B = A @ R.T + t) and how far B's vertices are from it. Found from
+    triangles with the same sides"""
+    from scipy.spatial import cKDTree
+    sides = lambda P, T: np.stack([np.linalg.norm(P[T[:, i]] - P[T[:, (i + 1) % 3]], axis=1) for i in range(3)], 1)
+    sa, sb = sides(A, At), sides(B, Bt)
+    best = None
+    for q in np.argsort(-sb.min(1))[:12]:                     # its fattest triangles
+        for r in range(3):
+            err = np.abs(np.roll(sa, -r, 1) - sb[q]).max(1)
+            for k in np.argsort(err)[:4]:
+                R, t = _rigid(A[np.roll(At[k], -r)], B[Bt[q]])
+                for _ in range(3):
+                    d, j = cKDTree(A @ R.T + t).query(B)
+                    ok = d <= np.percentile(d, 80)
+                    R, t = _rigid(A[j[ok]], B[ok])
+                d = cKDTree(A @ R.T + t).query(B)[0].mean()
+                if best is None or d < best[2]:
+                    best = (R, t, float(d))
+    return best
+
+
 class Slots:
     """the rig's weapon slots and what is put in them (armature space meshes on their hand bone)"""
 
     def __init__(self, rig_bytes):
         self.slots, self.ch = rig_slots(rig_bytes)
-        self.new = {}
+        self.new, self.model = {}, {}                          # model: the NT model each was put from (same vertices)
 
     def old(self, s):
         return self.slots[s][1]
@@ -183,7 +213,7 @@ class Slots:
         m = mesh_model.copy()
         m.co = (np.c_[Q_local, np.ones(len(Q_local))] @ M.T)[:, :3]
         m.weights = [{hand: 1.0} for _ in range(len(m.co))]
-        self.new[s] = m
+        self.new[s], self.model[s] = m, mesh_model
         return m
 
     def empty(self, s):
@@ -276,6 +306,30 @@ class Slots:
         self.new[dst] = m
         return m
 
+    def same(self, dst, src, item=None, log=print):
+        """slot dst shows retail's src weapon again (Firion's holstered set): the NT one in src moved as retail's copy lies
+        from retail's. `item`: another model on src's grip (his hilt without a blade, in the scabbard on his hip)"""
+        R, t, c = _copy_move(self.old(src), self.tris(src), self.old(dst), self.tris(dst))
+        if c > 0.02:
+            raise ValueError('%s is not a copy of %s (%.3f apart)' % (dst, src, c))
+        m, model = self.new[src], self.model[src]
+        P = m.co
+        if item is not None:                                  # where src's model was put, for the other one
+            h = lambda Q: np.c_[Q, np.ones(len(Q))]
+            P = h(item.co) @ np.linalg.lstsq(h(model.co), m.co, rcond=None)[0]
+            m = item
+        hd = self.hand(dst)
+        log('%s: %s as retail wears it (%.4f apart)' % (dst, src, c))
+        return self.put(dst, m, (np.c_[P @ R.T + t, np.ones(len(P))] @ np.linalg.inv(self.M(hd)).T)[:, :3], hd)
+
+    def tris(self, s):
+        """retail's triangles of slot s, in old(s)'s vertices"""
+        T, n = [], 0
+        for mi in range(len(self.ch.parts[self.slots[s][0]].meshes)):
+            for g in self.ch.mesh_geometry(self.slots[s][0], mi):
+                T.append(np.asarray(g['tris'], int).reshape(-1, 3) + n); n += len(g['positions'])
+        return np.concatenate(T)
+
     def like(self, src, dst, log=print):
         """the mesh put in src into dst, moved as retail's dst piece lies from retail's src piece (the same weapon the same way
         round on another bone: Garland's blade in the hand on r_wep and at the end of its chain, on chn5)"""
@@ -356,12 +410,23 @@ class Slots:
         log('%s: best item %s (match %.4f of %d)' % (s, best[1], best[0], len(items)))
         return self.fit(s, items[best[1]], log=log)
 
-    def match_length(self, s, log=print):
-        """scaled about its hand so its length (tip to tip) is the old weapon's: same reach as the retail one"""
+    def dangling(self, s):
+        """which of slot s's new vertices are on a bone of their own (a tassel, a chain), or None"""
+        w = self.new[s].weights; hand = self.hand(s)
+        on = np.array([max(x, key=x.get) != hand for x in w])
+        return on if on.any() and not on.all() else None
+
+    def match_length(self, s, log=print, skip=None):
+        """scaled about its hand so its length (tip to tip) is the old weapon's: same reach as the retail one. skip: the
+        vertices of what dangles from it (`dangling`): then without it on both sides"""
         def length(P):   # tip to tip: the farthest point from the middle, then the farthest from that one
             a = P[np.argmax(np.linalg.norm(P - P.mean(0), axis=1))]
             return float(np.linalg.norm(P - a, axis=1).max())
-        k = length(self.old(s)) / length(self.new[s].co)
+        O, N = self.old(s), self.new[s].co
+        if skip is not None:
+            hand = self.hand(s)
+            O, N = O[[max(x, key=x.get) == hand for x in self.slots[s][2]]], N[~skip]
+        k = length(O) / length(N)
         self.shrink(s, k)
         log('%s: length matched to the old weapon (x%.3f)' % (s, k))
 
@@ -512,11 +577,50 @@ class Slots:
                         bone[c] = b
                         moved[b] = moved.get(b, 0) + len(v)
                         grew = True
+        moved.update(self._dangle(s, hand, loose, top, pieces, bone, log))
         if moved:
             log('%s: %s (loose retail bones)' % (s, ', '.join('%d vertices on %s' % (x, b) for b, x in moved.items())))
         else:
             log('%s: no NT piece on the loose bones %s' % (s, ', '.join(loose)))
         return sum(moved.values())
+
+    def _dangle(self, s, hand, loose, top, pieces, bone, log):
+        """one strand hung on the held weapon (a tassel, a charm): NT's pieces past the bone retail's hangs from, or standing
+        off the weapon's axis there, go on that bone, turned about it to hang the way retail's does at rest (the game swings
+        it from there; Squall's chain stood out along the grip, Zidane's and Tidus's tassels were stiff). -> {bone: vertices}"""
+        names = [b.name for b in self.ch.bones]
+        parent = lambda b: names[self.ch.bones[names.index(b)].parent]
+        m, O, out = self.new[s], self.old(s), {}
+        for b in loose:
+            if parent(b) != hand or any(parent(x) == b for x in loose):
+                continue
+            g = self.M(b)[:3, 3]
+            R = O[[t == b for t in top]]
+            tip = m.co[np.argmax(np.linalg.norm(m.co - g, axis=1))]
+            u = (tip - g) / np.linalg.norm(tip - g)
+            end = R[np.argmax(np.linalg.norm(R - g, axis=1))] - g
+            size, big = float(np.linalg.norm(end)), max(pieces, key=lambda v: np.ptp(m.co[v], 0).max())
+            take = []
+            for v, on in zip(pieces, bone):
+                P = m.co[v] - g; c = P.mean(0)
+                side = np.linalg.norm(P - np.outer(P @ u, u), axis=1).max()
+                far, close = np.linalg.norm(P, axis=1).max(), np.linalg.norm(P, axis=1).min()
+                if on == b or (b not in bone and v is not big and far < max(1.6 * size, 0.3) and
+                               (c @ u < -0.005 or (side > 0.5 * size and close < 0.1 and c @ u < 0.5 * size))):
+                    take.append(v)
+            if not take:
+                continue
+            v = np.concatenate(take); P = m.co[v] - g
+            d = P[np.argsort(np.linalg.norm(P, axis=1))[-max(1, len(P) // 5):]].mean(0)
+            d, e = d / np.linalg.norm(d), end / size
+            ax, ang = np.cross(d, e), math.degrees(math.acos(np.clip(d @ e, -1, 1)))
+            if ang > 5 and np.linalg.norm(ax) > 1e-6:
+                m.co[v] = P @ _rot(ax, math.radians(ang)).T + g
+            for i in v:
+                m.weights[i] = {b: 1.0}
+            out[b] = len(v)
+            log('%s: %d vertices hang from %s, turned %.0f deg to retail\'s' % (s, len(v), b, ang))
+        return out
 
     def shrink(self, s, k):
         """made smaller about its hand (the rig's range can't hold it)"""
@@ -555,6 +659,11 @@ def weapon_spec(G, rig, slots):
     names = [n for n in slots if n in P]
     spec = {'parts': {n: n for n in names}, 'skin_materials': {n: list(m.part_materials(P[n])) for n in names}}
     own = G.own_weapon_textures(m, spec)
+    # a slot on a picture that a kept part also shows (Bartz's EX cape shares his swords' sheet) goes on one only weapons use
+    mine = lambda mt: all(t in own for t in m.mat_textures(mt))
+    free = next((mt for v in spec['skin_materials'].values() for mt in v if mine(mt)), None)
+    if free is not None:
+        spec['skin_materials'] = {n: [mt if mine(mt) else free for mt in v] for n, v in spec['skin_materials'].items()}
     # a slot the retail model leaves empty (a part shrunk to a point, often without a picture: Exdeath's 3rd costume has no
     # hip sword, the assists drop second weapons) stays empty; its textures still count as the weapons' own
     r = G.model_ranges(m)

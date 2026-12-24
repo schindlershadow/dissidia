@@ -129,4 +129,29 @@ if importlib.util.find_spec('scipy'):
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})
+# a slot on a picture that a kept part also shows goes on one only weapons use (Bartz's EX cape and his swords)
+from types import SimpleNamespace as NS
+mats = {'wep0': [1], 'wep1': [2], 'cape': [1]}
+M_ = NS(parts=[NS(name=n, to_bytes=lambda: b'') for n in mats], part_materials=lambda i: list(mats.values())[i], mat_textures=lambda mt: [mt])
+G_ = NS(own_body_slots=lambda r: (r,), Model=lambda r: M_, model_ranges=lambda m: {}, own_weapon_textures=Gm.own_weapon_textures,
+        part_extent=lambda b, r: {'pos': (np.zeros(3), np.ones(3), None)})
+spec = WE.weapon_spec(G_, b'', ['wep0', 'wep1'])
+assert spec['skin_materials'] == {'wep0': [2], 'wep1': [2]} and spec['textures'] == [2], spec
+# a holstered copy of a weapon is found again, turned and moved, though it lists its vertices in another order
+if importlib.util.find_spec('scipy'):
+    g_ = np.random.default_rng(3); A_ = g_.random((40, 3)); T_ = g_.permutation(120).reshape(40, 3) % 40; o_ = g_.permutation(40)
+    c, s_ = np.cos(2.0), np.sin(2.0); R_ = np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]]); t_ = np.array([1.0, -2, 0.5])
+    R2, t2, off = WE._copy_move(A_, T_, (A_ @ R_.T + t_)[o_], np.argsort(o_)[T_][::-1])
+    assert off < 1e-6 and np.allclose(R2, R_) and np.allclose(t2, t_), (off, R2, t2)
+# a cape modelled blown back is bent at its top to hang as the rig's does, as one sheet; the body stays
+from ntmod import motion as MO
+y_ = np.linspace(1.5, 0.3, 25); hang = np.c_[np.tile([-0.2, 0.0, 0.2], 25), np.repeat(y_, 3), np.full(75, -0.2)]
+rig_ = NS(bones=[NS(name='chest', parent=-1), NS(name='b_mant1', parent=0)])
+MO_ = MO.load, MO.bind_rest
+MO.load = lambda b: (rig_, hang, np.arange(75).reshape(-1, 3), np.full((75, 1), 1), np.ones((75, 1)), [('body', 0)] * 25)
+MO.bind_rest = lambda ch: np.array([np.linalg.inv(np.array([[1, 0, 0, 0], [0, 1, 0, 1.5], [0, 0, 1, -0.2], [0, 0, 0, 1.0]]))] * 2)
+back = hang.copy(); d_ = 1.5 - hang[:, 1]; back[:, 1], back[:, 2] = 1.5 - d_ * np.cos(0.5), -0.2 - d_ * np.sin(0.5)
+out = MO.lean(b'', np.r_[back, [[0, 1.0, 0]]], [{'b_mant1': 1.0}] * 75 + [{'chest': 1.0}], ('mant',), lambda *_: None)
+MO.load, MO.bind_rest = MO_
+assert np.abs(np.diff(out[45:75, 2])).max() < 0.03 and out[74, 1] < back[74, 1] and (out[75] == [0, 1.0, 0]).all(), out[60:]
 print('ok')

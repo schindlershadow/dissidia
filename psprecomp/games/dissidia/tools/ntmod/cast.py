@@ -90,39 +90,14 @@ CAST['fiv100'] = {'name': 'Bartz',
  'rig': 'models/p_fiv100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'one_sheet': True, 'items': {'w_fiv100_00': 'item/w_fiv100_00.gmpk',
-                       'w_fiv100_01': 'item/w_fiv100_01.gmpk',
-                       'w_fiv100_02': 'item/w_fiv100_02.gmpk',
-                       'w_fiv100_03': 'item/w_fiv100_03.gmpk',
-                       'w_fiv100_04': 'item/w_fiv100_04.gmpk',
-                       'w_fiv100_05': 'item/w_fiv100_05.gmpk',
-                       'w_fiv100_06': 'item/w_fiv100_06.gmpk',
-                       'w_fiv100_07': 'item/w_fiv100_07.gmpk',
-                       'w_fiv100_08': 'item/w_fiv100_08.gmpk',
-                       'w_fiv100_09': 'item/w_fiv100_09.gmpk',
-                       'w_fiv100_10': 'item/w_fiv100_10.gmpk',
-                       'w_fiv100_11': 'item/w_fiv100_11.gmpk',
-                       'w_fiv100_12': 'item/w_fiv100_12.gmpk',
-                       'w_fiv100_13': 'item/w_fiv100_13.gmpk',
-                       'w_fiv100_14': 'item/w_fiv100_14.gmpk',
-                       'w_fiv100_15': 'item/w_fiv100_15.gmpk'},
-             'slots': [('best', 'wep0'),
-                       ('best', 'wep1'),
-                       ('best', 'wep10'),
-                       ('best', 'wep11'),
-                       ('best', 'wep12'),
-                       ('best', 'wep13'),
-                       ('best', 'wep14'),
-                       ('best', 'wep15'),
-                       ('best', 'wep16'),
-                       ('best', 'wep17'),
-                       ('best', 'wep18'),
-                       ('best', 'wep2'),
-                       ('best', 'wep3'),
-                       ('best', 'wep4'),
-                       ('best', 'wep5'),
-                       ('best', 'wep6'),
-                       ('best', 'wep7')]}}
+ # retail's Bartz fights with his friends' weapons: NT's own of each. wep16 and 17 are his EX cape: retail's
+ 'weapons': {'one_sheet': True,
+             'items': {k: 'item/w_%s.gmpk' % k for k in ('one100_00', 'one100_01', 'two100_02', 'two100_07', 'thr100_00', 'for100_00', 'sev100_00',
+                                                         'nin100_00', 'nin100_01', 'nin100_02', 'eht100_00', 'ten100_00', 'fiv100_15')},
+             'slots': [('fit', 'wep0', 'one100_00'), ('fit', 'wep1', 'two100_02'), ('fit', 'wep2', 'thr100_00'), ('fit', 'wep3', 'for100_00'),
+                       ('fit', 'wep4', 'sev100_00'), ('fit', 'wep5', 'nin100_00'), ('fit', 'wep6', 'nin100_02'), ('fit', 'wep7', 'thr100_00'),
+                       ('fit', 'wep10', 'one100_01'), ('fit', 'wep11', 'two100_07'), ('fit', 'wep12', 'for100_00'), ('fit', 'wep13', 'eht100_00'),
+                       ('fit', 'wep14', 'nin100_01'), ('fit', 'wep15', 'ten100_00'), ('fit', 'wep18', 'fiv100_15')]}}
 
 CAST['fiv200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'name': 'Exdeath',
@@ -481,8 +456,7 @@ CAST['six200'] = {'name': 'Kefka',
                     'obj/p_six200_3p_a.gmo']},
  'rig': 'models/p_six200_1p.gmo',
  'tex': 4096,
- 'skin': 'nt',
- 'weapons': {'items': {}, 'slots': [('empty', 'wep0'), ('empty', 'wep1')]}}   # NT's wings are part of its EX body
+ 'skin': 'nt'}   # no 'weapons': wep0 and wep1 are his wings in the moves of his normal form (his EX body has NT's)
 _plume(CAST['six200'], 'item/w_six200_00.gmpk', 3, cards=True)
 
 CAST['ten100'] = {'name': 'Tidus',
@@ -661,32 +635,14 @@ CAST['two100'] = {'name': 'Firion',
  'rig': 'models/p_two100_1p.gmo',
  'tex': 4096,
  'skin': 'nt',
- 'weapons': {'one_sheet': True, 'items': {'w_two100_00': 'item/w_two100_00.gmpk',
-                       'w_two100_01': 'item/w_two100_01.gmpk',
-                       'w_two100_02': 'item/w_two100_02.gmpk',
-                       'w_two100_03': 'item/w_two100_03.gmpk',
-                       'w_two100_04': 'item/w_two100_04.gmpk',
-                       'w_two100_05': 'item/w_two100_05.gmpk',
-                       'w_two100_06': 'item/w_two100_06.gmpk',
-                       'w_two100_07': 'item/w_two100_07.gmpk',
-                       'w_two100_08': 'item/w_two100_08.gmpk',
-                       'w_two100_09': 'item/w_two100_09.gmpk',
-                       'w_two100_10': 'item/w_two100_10.gmpk',
-                       'w_two100_11': 'item/w_two100_11.gmpk'},
-             'slots': [('best', 'wep0'),
-                       ('best', 'wep1'),
-                       ('best', 'wep10'),
-                       ('best', 'wep11'),
-                       ('best', 'wep12'),
-                       ('best', 'wep13'),
-                       ('best', 'wep14'),
-                       ('best', 'wep15'),
-                       ('best', 'wep16'),
-                       ('best', 'wep2'),
-                       ('best', 'wep3'),
-                       ('best', 'wep4'),
-                       ('best', 'wep5'),
-                       ('best', 'wep6')]}}
+ 'weapons': {'one_sheet': True, 'items': {'w_two100_0%d' % n: 'item/w_two100_0%d.gmpk' % n for n in (1, 2, 3, 5, 6, 7, 8)},
+             'slots': [('fit', 'wep0', 'w_two100_01'), ('fit', 'wep1', 'w_two100_02'), ('fit', 'wep2', 'w_two100_08'),
+                       ('fit', 'wep3', 'w_two100_05'), ('fit', 'wep4', 'w_two100_07'), ('fit', 'wep5', 'w_two100_03'),
+                       ('fit', 'wep6', 'w_two100_06'),
+                       # worn: the sword on his hip (retail: its hilt in the scabbard, NT has none), spear and bow on the back, staff, axe, knives on the shins
+                       ('same', 'wep10', 'wep0'), ('same', 'wep11', 'wep1'), ('same', 'wep12', 'wep2'),
+                       ('same', 'wep13', 'wep3'), ('same', 'wep14', 'wep4'), ('same', 'wep15', 'wep5'),
+                       ('same', 'wep16', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
  'drape': [{'part': 14, 'top': 'hip', 'bones': ['l_femur', 'r_femur'], 'max': 0.8, 'split': 0.1}],   # the front tabard: hip,
@@ -768,8 +724,8 @@ CAST['sev110'] = {'hang': [{'part': [3, 22], 'nt': TIFA_HAIR, 'chain': ['b_hair3
   'skin': 'nt',
   'tags': {},
   'tex': 4096,
-  'wear': ['item/w_dlc110_00.gmpk'],   # her gloves: fitted as a held weapon the pair went on the right hand
-  'weapons': {'items': {}, 'slots': [('empty', 'wep0')]}}
+  # her gloves: fitted as a held weapon the pair went on the right hand. No 'weapons': wep0 is her EX gloves, NT has none
+  'wear': ['item/w_dlc110_00.gmpk']}
 
 CAST['gst100'] = {'cape': None,
   'double_sided': [20, 21, 22],
@@ -892,6 +848,10 @@ ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
 
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
 CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}
+CAST['two200']['lean'] = ('mant', 'hair')                     # his long hair too: retail's lies level at rest, NT's hangs through his capes
+# his long hair: NT's streams out behind him at rest, retail's hangs down his back (and the game swings it from there)
+CAST['nin200']['repose'] = KUJA_TRANCE['repose'] = [{'nt': ['bone_415', 'bone_416', 'bone_417', 'bone_1000', 'bone_1001', 'bone_1002', 'bone_1003'],
+                                                    'mid': 'bone_1001', 'game': ('b_hair2', 'b_hair1')}]
 CAST['nin200']['ex'] = {1: KUJA_TRANCE}
 CAST['thr100']['ex'] = {1: ONION_NINJA, 2: ONION_SAGE}    # 012 section 1 = Ninja (red), 2 = Sage (white), checked against retail
 # 012 Cecil: section 0 Dark Knight, section 1 Paladin; NT for100 is the Paladin, for101 the Dark Knight

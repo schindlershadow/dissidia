@@ -363,6 +363,36 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   - Black patches in hair with SSAO on were the runtime's (psp_screenfx.cpp): a fighter's hair cards occluded each other.
     A fighter now gets no occlusion from fighters, except with Character Shadows on Sharp.
 
+## Cloth in motion: `ntmod/motion.py` (every recipe, 24 Dec)
+
+A body can look right in the rest pose and tear as soon as it runs: Yuna's hem stuck to her legs, capes left half on the
+body (Onion Knight, Cecil, Garland, Exdeath, Gabranth). The rig file holds the character's own motions, so the builder checks
+them itself.
+
+- `mend` (last step of `fit_body`): plays the rig's motions, finds the triangles whose edges stretch over 4 cm, and spreads
+  the weights around them. Only cloth, hair and other loose bones are spread, never leg, arm, hand, head or foot bones
+  (a first version spread the thighs and melted both legs together). Strips of one bone family within 3 cm move together.
+  `NTMOD_NO_MEND=1` leaves it out; the log line is `mended: A torn triangles -> B`.
+- Check a built model: `python3 -m ntmod.motion --help` (from `tools/`). Compare with the retail file: retail's own cloth
+  stretches too (Emperor, Sephiroth), so the count alone says little; look at the pictures of both.
+- Needs `scipy.sparse.linalg` and up to 8 bones per vertex (`body.py` `limit=8`; 4 before).
+- `lean` (just before `mend`): NT models capes blown back (Onion Knight's by about 40 degrees, Warrior of Light's 25), retail's
+  hang straight at rest, and the game swings them from there, so NT's flew too high. A cape 8 to 75 degrees off is bent at its top
+  to retail's line, seen from the side. Default: the `mant` bones; recipe `lean` names others (the Emperor's hair).
+- Long hair modelled streaming out (Kuja) is first turned to hang as retail's with `repose`.
+
+## Weapon slots: who wears what (24 Dec)
+
+- Slots with an equal retail mesh are copies: Firion's `wep10`-`16` are his hand weapons as he wears them. `('same', slot,
+  original)` places the copy by retail's own move between the two. Fitting each by itself put a staff through his shoulder.
+- A chain or tassel hangs on its own retail bone; NT's goes on it, turned to retail's rest direction, and is left out when
+  the weapon's length is matched.
+- An EX form whose retail weapons differ in size gets NT's fitted for itself (log: `form 1: its own weapons`).
+- NT has no EX gloves for Tifa, no separate wings for Kefka, no paladin sword for Cecil: Tifa and Kefka have no `weapons` entry, so retail's stay;
+  Cecil holds NT's lance in both forms.
+- Bartz fights with his friends' weapons: the recipe reads theirs. `wep16` / `wep17` are his EX cape and stay retail's; a slot
+  whose picture a kept part also shows moves to a material only weapons use (`weapons.weapon_spec`).
+
 ## Unfinished: eht110 (Laguna slot)
 
 NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_1p1c` package is still in its files:

@@ -126,7 +126,7 @@ def write_parts(template, meshes, name='nt', world=False):
     for pi, mesh, co, tris, lv, uv, col, vw, slot_map in data:
         encode_part_arrays('%s_%d' % (name, pi), co, tris, mesh.mat, lv, uv, col, vw, part_chunks[pi],
                            bone_chunks[ch.part_owner(pi)], pi, names, worlds, pos_off, pos_scl, uv_off, uv_scl, slot_map,
-                           slot_names=getattr(mesh, 'slot_names', None))
+                           slot_names=getattr(mesh, 'slot_names', None), limit=8)
     _insert_after_last(ch.mesh_model, MATERIAL, new_m)
     _insert_after_last(ch.mesh_model, TEXTURE, [t for _, t in new_t])
     out = ch.gmo.to_bytes()

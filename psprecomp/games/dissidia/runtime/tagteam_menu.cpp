@@ -2516,6 +2516,21 @@ void fb_app_frame(uint8_t* rdram, recomp_context* ctx, uint32_t P, int st) {
         }
         return;
     }
+    // PSPRECOMP_TEST_FB_PAIRS="24:9,13:4" (test aid, tools/match_cycle_test.py): each time the app is back after a battle, the next pair fights in the
+    // same process.
+    static const char* s_pairs = ENV_HOT("PSPRECOMP_TEST_FB_PAIRS");
+    if (g_fb_step >= 3 && s_pairs && !fb_then()) {
+        const uint32_t scr = r32(P + 0x8044u), M2 = okp(scr) ? r32(scr + SCR_M) : 0u;
+        if (st < 0x30) g_fb_left = true;
+        int a = 0, b = 0;
+        if (g_fb_left && st == 29 && okp(M2) && r32(M2 + 4u) == 2u && std::sscanf(s_pairs, "%d:%d", &a, &b) == 2) {
+            const char* nx = std::strchr(s_pairs, ','); s_pairs = nx ? nx + 1 : "";
+            const uint8_t one = static_cast<uint8_t>(a); write_party(P, &one, 1, b);
+            std::fprintf(stderr, "[FASTBOOT] next pair: player %d, CPU %d\n", a, b);
+            sp_enter_battle(rdram, ctx, scr); g_fb_step = 2; g_fb_left = false;
+        }
+        if (g_fb_step >= 3) return;
+    }
     if (g_fb_step >= 3) return;
     if (g_fb_step == 0 && st == 16) {
         if (const char* lk = ENV_HOT("PSPRECOMP_TEST_FB_LOOK")) {   // test aid "<charId>:<look>[,..]": the look byte (+0x774) of that character's SAVE record, as Player Select's Square leaves it in memory

@@ -111,17 +111,18 @@ def batch_triangles(tri_bones, limit=MAX_SUBSET, max_tris=MAX_DRAW_TRIS):
 
 # ---------------------------------------------------------------- parts
 def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_chunk, part_index, bone_names, worlds,
-                       pos_off, pos_scl, uv_off, uv_scl, mat_index_of_slot, slot_names=None):
-    """slot_names: {slot: tag} -> that slot's meshes are named ...-<tag> (the NT mouth copies: ntmod/mouth.py finds them by name)"""
+                       pos_off, pos_scl, uv_off, uv_scl, mat_index_of_slot, slot_names=None, limit=4):
+    """slot_names: {slot: tag} -> that slot's meshes are named ...-<tag> (the NT mouth copies: ntmod/mouth.py finds them by name);
+    limit: weights per vertex (up to MAX_SUBSET)"""
     bone_index = {n: i for i, n in enumerate(bone_names)}
-    vw = [limit_weights(w) if w else w for w in vw]
+    vw = [limit_weights(w, limit) if w else w for w in vw]
     # owner fallback for unweighted vertices
     owner_name = owner_chunk.name
     for i, w in enumerate(vw):
         if not w:
             vw[i] = {bone_index[owner_name]: 1.0} if owner_name in bone_index else {}
 
-    # a triangle's three vertices may need more than a batch's 8 bones (4 each: swinging cloth between two chains):
+    # a triangle's three vertices may need more than a batch's 8 bones (4 or more each: swinging cloth between two chains):
     # its least weight bone goes from those vertices until MAX_SUBSET are left
     for t in tris:
         while True:

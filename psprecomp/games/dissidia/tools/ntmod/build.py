@@ -16,6 +16,7 @@ installable folder <out>/lightning-nt/{mod.json, install/obj/*.gmo, install/text
 import argparse
 import json
 import os
+import re
 import sys
 import time
 
@@ -440,6 +441,12 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     for k, on in (recipe.get('ride') or {}).items():
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    if not os.environ.get('NTMOD_NO_MEND'):
+        from .body import Character
+        from .motion import lean, mend
+        src.co = to_world(lean(rig_bytes, from_world(np.asarray(src.co, float)), src.weights, recipe.get('lean', ('mant',)), log))
+        mend(Character.load(rig_bytes), from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights,
+             lambda b: _loose_bone(b) and _loose_bone(re.sub('_c$', '', b)), log)
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
@@ -1233,6 +1240,12 @@ def _anchors(sw0, own, parent_of, canon):
     return np.array(out, dtype=object)
 
 
+def _loose_bone(b):
+    """one of retail's extra bones, the ones the game swings or bends (capes, cloth, hair, tails ...)"""
+    core = set(F.WEIGHT_MAP.values()) | {s_ + x for s_ in ('l_', 'r_') for x in ('fing1a', 'fing3b')} | {'root'}
+    return b not in core and not any(h in b for h in HELPERS)
+
+
 def _retail_regions(ch):
     """retail bone name -> the region (_region) of its first core ancestor; a hair bone on the torso (Kain's turban
     tail and back hair hang from his chest) is 'torso hair'"""
@@ -1268,8 +1281,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     R = np.concatenate([p[1] for p in parts.values()])
     RW = sum((p[2] for p in parts.values()), [])
     reg_of = _retail_regions(_rch)
-    core = set(F.WEIGHT_MAP.values()) | {s_ + b for s_ in ('l_', 'r_') for b in ('fing1a', 'fing3b')} | {'root'}
-    is_x = lambda b: b not in core and not any(h in b for h in HELPERS)
+    is_x = _loose_bone
     xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
     rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
     W = src.weights
@@ -2342,34 +2354,42 @@ def _sheet(pics, mats):
 
 def _fill_slots(S, items, spec_w, log):
     """the recipe's slot steps: which NT weapon goes into each 012 slot, and how"""
-    from . import weapons as W
     for step in spec_w['slots']:
-        if step[0] == 'fit':
-            S.fit(step[1], items[step[2]], log=log)
-        elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
-            S.fit_best(step[1], items, log=log)
-        elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
-            S.hold(step[1], items[step[2]], step[3], step[4], log=log)
-        elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
-            S.rod(step[1], step[2], log=log)
-        elif step[0] == 'copy':
-            S.copy_slot(step[1], step[2], step[3])
-        elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
-            S.like(step[2], step[1], log=log)
-        elif step[0] == 'empty':                           # ('empty', slot): nothing to draw there (the body wears it: _wear)
-            S.empty(step[1])
-        elif step[0] == 'gun':
-            S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
-        elif step[0] == 'double':
-            S.fit(step[1], W.double_blade(items[step[2]]), log=log)
-        if step[0] in ('fit', 'best', 'gun', 'double'):
-            S.match_length(step[2] if step[0] == 'gun' else step[1], log=log)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
-        if step[0] in ('fit', 'best') and spec_w.get('tilt_align', True):
-            S.tilt_align(step[1], log=log)
-        if step[0] in ('fit', 'best', 'double') and spec_w.get('grip_align', True):
-            S.grip_align(step[1], log=log)                       # the handle where the retail one lies in the palm
-        if step[0] in ('fit', 'best', 'double'):
-            S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
+        _slot_step(S, step, items, spec_w, log)
+        if step[0] in ('fit', 'best') and S.dangling(step[1]) is not None:   # again, now that its tassel is known: the held part's own length
+            _slot_step(S, step, items, spec_w, log, skip=S.dangling(step[1]))
+
+
+def _slot_step(S, step, items, spec_w, log, skip=None):
+    from . import weapons as W
+    if step[0] == 'fit':
+        S.fit(step[1], items[step[2]], log=log)
+    elif step[0] == 'best':                            # ('best', slot): whichever NT item fits the old weapon best
+        S.fit_best(step[1], items, log=log)
+    elif step[0] == 'hold':                            # ('hold', slot, item, bone, slot of the hilt or None): whole, by its grip
+        S.hold(step[1], items[step[2]], step[3], step[4], log=log)
+    elif step[0] == 'rod':                             # ('rod', slot, slot of the hilt): its shaft stretched over the old rod
+        S.rod(step[1], step[2], log=log)
+    elif step[0] == 'copy':
+        S.copy_slot(step[1], step[2], step[3])
+    elif step[0] == 'like':                            # ('like', slot, fitted slot): as retail's pieces lie (Slots.like)
+        S.like(step[2], step[1], log=log)
+    elif step[0] == 'same':                            # ('same', slot, slot of its original[, item]): retail's second copy (Slots.same)
+        S.same(step[1], step[2], items[step[3]] if len(step) > 3 else None, log=log)
+    elif step[0] == 'empty':                           # ('empty', slot): nothing to draw there (the body wears it: _wear)
+        S.empty(step[1])
+    elif step[0] == 'gun':
+        S.gun(step[1], step[2], log=log, search=not spec_w.get('gun'), params=tuple(spec_w.get('gun') or ()))
+    elif step[0] == 'double':
+        S.fit(step[1], W.double_blade(items[step[2]]), log=log)
+    if step[0] in ('fit', 'best', 'gun', 'double'):
+        S.match_length(step[2] if step[0] == 'gun' else step[1], log=log, skip=skip)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
+    if step[0] in ('fit', 'best') and spec_w.get('tilt_align', True):
+        S.tilt_align(step[1], log=log)
+    if step[0] in ('fit', 'best', 'double') and spec_w.get('grip_align', True):
+        S.grip_align(step[1], log=log)                       # the handle where the retail one lies in the palm
+    if step[0] in ('fit', 'best', 'double'):
+        S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
 
 
 def build_weapons(nt, mod_dir, recipe, log=log):
@@ -2387,12 +2407,25 @@ def build_weapons(nt, mod_dir, recipe, log=log):
     rig_main = open(os.path.join(mod_dir, recipe['rig']), 'rb').read()
     S = W.Slots(rig_main)
     _fill_slots(S, items, spec_w, log)
+    # an EX / second form whose retail weapons are others gets them fitted to its own (Onion Knight's second sword: a speck
+    # on his belt in his normal form, in his left hand in the Ninja's)
+    form = {0: (rig_main, S)}
+    for k in range(1, Gm.mesh_sections(rig_main)):
+        rk = Gm.swap_section(rig_main, k)
+        Sk = W.Slots(rk)
+        size = lambda T, s_: float(np.linalg.norm(np.ptp(T.old(s_), 0))) if s_ in T.slots else 0.0
+        if any(size(Sk, s_) > 0.02 and abs(size(Sk, s_) - size(S, s_)) > 0.1 * size(S, s_) + 0.02 for s_ in S.new):
+            log('form %d: its own weapons' % k)
+            step = [t for t in spec_w['slots'] if size(Sk, t[1]) > 0.02]
+            _fill_slots(Sk, items, {**spec_w, 'slots': step}, log)
+            form[k] = (rk, Sk)
     slots = list(S.new)
     _shared_textures(Gm, W, rig_main, S.new, log)
     skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
     shrunk = {s_: 1.0 for s_ in slots}
     for attempt in range(10):
-        ex = write_parts(rig_main, {S.slots[s_][0]: S.new[s_] for s_ in slots}, 'ntwep')
+        exs = {k: write_parts(r, {T.slots[s_][0]: T.new[s_] for s_ in T.new}, 'ntwep') for k, (r, T) in form.items()}
+        ex = exs[0]
         over, done = {}, 0
         for gp, rel in character_models(mod_dir):
             stem = os.path.splitext(os.path.basename(gp))[0]
@@ -2417,7 +2450,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
                     continue
                 rk = Gm.swap_section(rig, k)
                 try:
-                    dk = W.save(Gm, rk, ex, W.weapon_spec(Gm, rk, slots), Gm.skin_from_bytes(open(pk, 'rb').read()))
+                    dk = W.save(Gm, rk, exs.get(k, ex), W.weapon_spec(Gm, rk, list(form[k][1].new) if k in form else slots), Gm.skin_from_bytes(open(pk, 'rb').read()))
                     open(pk, 'wb').write(dk)
                 except Exception as e:
                     log('%s EX %d: weapons left out (%s)' % (stem, k, str(e)[:120]))
@@ -2426,7 +2459,9 @@ def build_weapons(nt, mod_dir, recipe, log=log):
         for part, x in over.items():
             k = 0.97 / (1.0 + x)
             shrunk[part] *= k
-            S.shrink(part, k)
+            for _r, T in form.values():
+                if part in T.new:
+                    T.shrink(part, k)
         log('smaller to fit the models\' range: %s' % ', '.join('%s %d%%' % (k_, round(v * 100)) for k_, v in shrunk.items() if v < 1))
     log('weapons %s in %d skins' % (', '.join(slots), done))
     return slots
@@ -2637,6 +2672,9 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
     if recipe.get('new_looks'):
         dlc_looks(recipe, disc, obj, dest + '-looks')
     write_lods(obj, disc, same)
+    for f in sorted(os.listdir(obj)):                    # hooks_models.cpp kMaxStaging: a bigger file is not loaded, the original model shows
+        if f.endswith('.gmo') and os.path.getsize(os.path.join(obj, f)) > 19 << 20:
+            log('WARNING: %s is %.1f MiB, over the game\'s 19 MiB' % (f, os.path.getsize(os.path.join(obj, f)) / 2 ** 20))
     log('package: %s' % dest)
 
 
