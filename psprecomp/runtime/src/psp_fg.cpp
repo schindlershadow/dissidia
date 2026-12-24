@@ -462,16 +462,16 @@ bool present(GLuint fbo) {
         // whole ms, rounded up: rounded down, a frame finished within the last ms before its due time would be dropped
         const bool done = !past && (there || vkgl::timeline_reached(b.first_out + k, uint32_t(std::ceil(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))))));
         host.charge(present_now_ms() - t0);
-        if (k == 0) {   // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
-            if (there) S.host_time.add(t0 - now, FgHostTime::Within);
-            else if (done) S.host_time.add(present_now_ms() - now, FgHostTime::Took);
-            else S.host_time.add(shows[k].due_ms - now, FgHostTime::Over);
-        }
+        // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
+        if (k == 0) S.host_time.first(there, done, past, t0 - now, present_now_ms() - now, shows[k].due_ms - now);
         if (past) { S.dropped++; continue; }
         S.waited += present_now_ms() - t0;
         if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
-        const std::string dump = dump_sources(S.im.out[k].tex, prev, cur);
-        show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
+        // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
+        static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
+        const unsigned out = copy ? cur.scene_tex : S.im.out[k].tex;
+        const std::string dump = dump_sources(out, prev, cur);
+        show(fbo, out, cur.hud_tex, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
@@ -555,6 +555,8 @@ bool psp_fg_present(GLuint fbo) {
         if (S.on) { drop_host(); ge_draw_want_scene(true); }   // back on, should the old engine have been "off for this session"
         g_capping = false;                                     // until the new engine has opened a context
         S.engine = e;
+        S.pace = FgPace{};   // its host's time is measured anew
+        S.host_time = FgHostTime{};
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
         S.off = S.no_dll.on = false;
         g_refusal.clear();

@@ -177,7 +177,8 @@ static void hle_sceDisplayWaitVblankStart(
         if (!g_vclock_on && rest > rest.zero())
             g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(rest).count());
     } else {
-        // Above 60 Hz a frame finishing slightly after its vblank would sleep a whole extra period. Within `tol` of the
+        // Above 60 Hz, or while frames are generated (the render thread waits for the host inside the frame), a frame finishing
+        // slightly after its vblank would sleep a whole extra period (30 real frames where 50 fit). Within `tol` of the
         // boundary it is let through at once; the next frame is back on the grid by itself.
         // PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
         static const double tol = [] { const char* e = ENV_HOT("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
@@ -185,8 +186,6 @@ static void hle_sceDisplayWaitVblankStart(
         if (tol > 0) {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            // Also while frames are generated: the render thread waits for the host inside the frame, and a frame just over
-            // 16.7 ms would halve the game's rate (30 real frames where 50 fit).
             late_ok = (g_vb_hz > 60 || psp_fg_stats().active) && prev > t_last_game &&
                       (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }

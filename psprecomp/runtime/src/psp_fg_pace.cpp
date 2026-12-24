@@ -12,6 +12,7 @@ constexpr double kMaxHost = 12;  // ms: a slower host drops frames (and the sche
 constexpr double kMaxShift = 16; // ms
 constexpr double kUp = 0.1;      // ms a real frame: the shift growing
 constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
+constexpr int kQueued = 5;       // frames that may wait for their due time: the present queue holds 6, one of them on its way out
 constexpr double kWindowMs = 1000;   // the lead runs through its range as the two clocks slide: the lowest of 1-2 s counts
 }
 
@@ -90,6 +91,9 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
     }
     // no generated frame in this one: its lead counts for nothing, and with none for long the shift goes
     steer(t_ms, n > 1 ? out[0].due_ms - t_ms : -1, std::min(lead_ms, kMaxHost + 1));
+    // the shift may only hold as many frames back as the present queue takes, or the render thread blocks on a free slot
+    const double per_real = fixed_n > 0 ? n : std::min(std::ceil(smooth_ / period_ms - 0.01), double(max));
+    if (per_real > 1) shift_ = std::min(shift_, std::max(0.0, (kQueued / per_real - 1) * smooth_));
     return n;
 }
 

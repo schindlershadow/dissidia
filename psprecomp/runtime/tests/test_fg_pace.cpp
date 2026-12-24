@@ -1,6 +1,7 @@
 // Frame generation pacing (psp_fg_pace.h): which frames are shown and when.
 #include "psp_fg_pace.h"
 
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -334,7 +335,36 @@ static void host_time_is_the_95th_percentile() {
     CHECK(h.lead() == 13);   // bounded
 }
 
+// A frame that is ready but looked at past its due time was too late all the same.
+static void late_look_grows_the_lead() {
+    FgHostTime h;
+    for (int i = 0; i < 100; i++) h.first(true, false, true, 9, 9, 6);
+    CHECK(h.lead() >= 9.5);
+    FgHostTime w;   // there in time: says nothing about how long the host takes
+    for (int i = 0; i < 100; i++) w.first(true, true, false, 9, 9, 20);
+    CHECK(w.lead() == 0);
+}
+
+// 4x at 240 with a slow host: the shift never holds more frames back than the present queue has room for.
+static void shift_leaves_queue_slots() {
+    for (const int fixed : {4, 0}) {
+        Pace p;
+        std::vector<double> due;
+        size_t most = 0;
+        for (int i = 0; i < 2000; i++) {
+            const double t = i * 1000.0 / 60;
+            for (const FgShow& s : push(p, t, 1000.0 / 240, fixed, 12)) due.push_back(s.due_ms);
+            due.erase(std::remove_if(due.begin(), due.end(), [&](double d) { return d <= t + 0.1; }), due.end());   // due now: on its way out
+            if (i > 200) most = std::max(most, due.size());
+        }
+        if (most > 5) std::printf("  4x/240 fixed %d: %zu frames queued\n", fixed, most);
+        CHECK(most <= 5);
+    }
+}
+
 int main() {
+    late_look_grows_the_lead();
+    shift_leaves_queue_slots();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();
