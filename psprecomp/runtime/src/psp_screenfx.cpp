@@ -45,9 +45,10 @@ bool psp_stage_keeps_geometry() {
 }
 struct StageLook { int id; float dark; bool no_sun; };   // no_sun: the sky light casts no shadows there (the stage is lit by its own lights)
 static const StageLook k_stage_looks[] = {
-    {1, 0.3f, false},   // Pandaemonium: enclosed, no light source
+    {1, 0.8f, true},    // Pandaemonium: enclosed, lit by its placed lights (its ceiling would shade every floor); 0.8 leaves them room
     {9, 1.f, true},     // Crystal World: lit by its sky crystal and the glowing crystals
     {15, 1.f, true},    // Empyreal Paradox: lit by the centre crystal
+    {19, 0.75f, true},  // M.S. Prima Vista: something above it would shade the whole deck; one soft light overhead instead
 };
 static bool stage_no_sun() {
     const int id = psp_stage_id();
@@ -243,6 +244,9 @@ static const StageLight k_builtin_stage18[] = {
     {{19.93f, 7.79f, 12.15f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
     {{20.01f, 7.75f, 15.66f}, {1.00f, 0.90f, 0.80f}, 14.0f, 1.50f},
 };
+static const StageLight k_builtin_stage19[] = {   // M.S. Prima Vista: no source, daylight from overhead (gives the fighters their shadows)
+    {{0.f, 6.f, 0.f}, {1.00f, 0.92f, 0.80f}, 45.0f, 0.70f},
+};
 static const std::vector<StageLight>* builtin_lights(int id) {
     static const std::map<int, std::vector<StageLight>> t = {
         {1, std::vector<StageLight>(std::begin(k_builtin_stage1), std::end(k_builtin_stage1))},
@@ -255,6 +259,7 @@ static const std::vector<StageLight>* builtin_lights(int id) {
         {15, std::vector<StageLight>(std::begin(k_builtin_stage15), std::end(k_builtin_stage15))},
         {16, std::vector<StageLight>(std::begin(k_builtin_stage16), std::end(k_builtin_stage16))},
         {18, std::vector<StageLight>(std::begin(k_builtin_stage18), std::end(k_builtin_stage18))},
+        {19, std::vector<StageLight>(std::begin(k_builtin_stage19), std::end(k_builtin_stage19))},
     };
     const auto it = t.find(id);
     return it == t.end() ? nullptr : &it->second;

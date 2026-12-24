@@ -97,7 +97,7 @@ was missing from the table above; its colour was not measured on screen. "Backdr
 | 21 | ice clusters | 35b8281c | about 20, y 1.3, e.g. (-7.7, -18.1), (13.9, 6.6), (-5.7, -4.3), (12.3, -15.4) in x, z |
 | 21 | glowing floor lines | df05acfa | the whole floor, 63x46. No light: the ice has them |
 
-4 Lunar Subterrane has only the Earth. 5 The Rift, 12 Order's Sanctuary, 19 M.S. Prima Vista and 20 Crystal Tower have bright skies and no source. 13 and 14 do not exist. Omega
+4 Lunar Subterrane has only the Earth. 5 The Rift, 12 Order's Sanctuary, 19 M.S. Prima Vista and 20 Crystal Tower have bright skies and no source (19 has one soft light overhead, for the fighters' shadows). 13 and 14 do not exist. Omega
 entries load the same maps. **Not covered:** what a fight adds, such as effects, and the second form of a stage if it is not in `map/<name>.gmo`.
 
 The breakable objects are separate models (`f_*.gmo` in `map/maparc_<name>_*.mpk`) that borrow the stage's textures by name. The ones with a source from this list: 9 (tall and flat
