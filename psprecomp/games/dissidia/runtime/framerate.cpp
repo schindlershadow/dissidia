@@ -378,9 +378,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
             ev.push_back({t, 41, 0, 0, "", rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
-            double d = 4; ss >> d;                       // home <metres> [x z]: the same, the dummy at stage point x,z (default: where it stood at the
+            double d = 4; ss >> d;                       // home <metres> [x z [y]]: the same, the dummy at stage point x,z, both at height y (default: where it stood at the
             std::string xz;                              // first place / home), both fighters turned to face each other (a trial's fixed start)
-            if (cmd == "home") { double x, z; if (ss >> x >> z) xz = std::to_string(x) + " " + std::to_string(z); }
+            if (cmd == "home") { double x, z, y; if (ss >> x >> z) { xz = std::to_string(x) + " " + std::to_string(z); if (ss >> y) xz += " " + std::to_string(y); } }
             ev.push_back({t, 12, static_cast<uint32_t>(d * 100.0 + 0.5), cmd == "home" ? 1u : 0u, xz, rel});
         } else if (cmd == "set" || cmd == "tap") {
             std::string b; ss >> b;
@@ -718,7 +718,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             static float hx = 0, hz = 0;
             const uint32_t me = test_player(), dm = test_fighter(1);
             if (me && dm) {
-                if (!e.text.empty()) { std::sscanf(e.text.c_str(), "%f %f", &hx, &hz); have_home = true; }
+                float hy = 0; bool have_y = false;
+                if (!e.text.empty()) { have_y = std::sscanf(e.text.c_str(), "%f %f %f", &hx, &hz, &hy) == 3; have_home = true; }
                 if (!have_home) { hx = rdf(dm + 0x110u); hz = rdf(dm + 0x118u); have_home = true; }
                 auto put = [](uint32_t a, float x, float z) {
                     for (uint32_t o : {0x30u, 0x80u, 0x100u, 0x110u}) { uint32_t u; std::memcpy(&u, &x, 4); w32(a + o, u); }
@@ -727,6 +728,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
                 const float d = e.a / 100.0f;
                 put(dm, hx, hz);
                 put(me, hx - d, hz);
+                if (have_y) for (uint32_t a : {me, dm}) for (uint32_t o : {0x34u, 0x84u, 0x104u, 0x114u}) wrf(a + o, hy);
                 if (e.b == 1) {   // home: both fighters' status blocks (actor+0x52C, 0x80 bytes: +0x8 HP damage, +0xC HP, +0x14 bravery <initial><current>, break
                     // state ...) as at the first home, so a trial does not inherit a break, a big bravery or HP damage from the one before (with only HP and
                     // bravery put back, the same HP attack did 465 or 1254 damage in two 30 fps runs)

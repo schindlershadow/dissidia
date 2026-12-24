@@ -111,6 +111,7 @@ class Game:
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
         if gpu_headless():
             env.update(gpu_env())
+        env.setdefault('PSPRECOMP_VK_RT', '0'); env.setdefault('PSPRECOMP_VK_RT_REFL', '0')   # on by default in the game; a test asks for it (builds before 23 Dec crash with both at 0)
         env.setdefault('PSPRECOMP_TEST_NO_AI', '1')   # the CPU brain never ticks: the dummy does not attack (BT_NO_FREEZE=1 lets it act)
         if os.environ.get('BT_NO_FREEZE'):
             env['PSPRECOMP_TEST_NO_AI'] = '0'      # let the CPU fighter act (the dummy is the default)

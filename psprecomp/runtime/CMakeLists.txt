@@ -333,6 +333,7 @@ set(RUNTIME_SOURCES
     src/psp_smaa_data.cpp
     src/psp_screenfx.cpp
     src/psp_refl_table.cpp
+    src/psp_glow_set.cpp
     src/psp_debug_socket.cpp
     src/psp_discord.cpp      # Discord Rich Presence (local IPC; no-op on Android)
     src/psp_rank_notify.cpp # rank-change notifications while the game is closed (desktop helper, Android job)
@@ -666,6 +667,12 @@ add_test(NAME astc_levels COMMAND test_astc_levels)
 add_executable(test_refl_table tests/test_refl_table.cpp src/psp_refl_table.cpp)
 target_include_directories(test_refl_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME refl_table COMMAND test_refl_table)
+add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
+target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME glow_set COMMAND test_glow_set)
+add_executable(test_rt_level tests/test_rt_level.cpp)
+target_include_directories(test_rt_level PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
