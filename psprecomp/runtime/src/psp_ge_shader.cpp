@@ -1,3 +1,4 @@
+#include "vk/vkgl.h"
 #include "psp_ge_texture.h"
 #include "psp_spike.h"
 #include "psp_ge_shader.h"
@@ -284,7 +285,11 @@ void ge_shader_set_alpha_double(bool enable) {
 void ge_shader_set_relief(bool stage_surface, float depth_range) {
     if (!g_program || !ge_shader_relief_on()) return;
     static const int flip = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_FLIP"); return e ? std::max(std::atoi(e), 1) : 0; }();   // <s>: off for s seconds of the clock, on for s: two pictures of one frozen scene
-    if (flip && !(std::time(nullptr) / flip & 1)) stage_surface = false;
+    if (flip) {
+        const bool on = std::time(nullptr) / flip & 1; static bool was = on;
+        if (on != was) { std::fprintf(stderr, "[RELIEF] %s: GPU %.3f ms/frame\n", was ? "on" : "off", vkgl::take_gpu_ms()); was = on; }
+        if (!on) stage_surface = false;
+    }
     const GLuint height = stage_surface ? ge_texture_bound_height() : 0;
     if (!height) stage_surface = false;   // no rule for this texture
     else {

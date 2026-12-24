@@ -46,3 +46,15 @@ a30b804799559002 raised 0.8
 ce70e69ed88a8f68 raised 1
 da66d07b34fe26f1 raised 1
 db1c7c5ea8ae2d2d raised 1
+# Crystal World (its floors are polished: flat, no rule)
+747433f4cfbe9101 joints 0.35                       # long crystals side by side
+2110fd3b196474f6 joints 0.35
+bc8e7630901913ac joints 0.35
+f7e3ad9982f41964 joints 0.35
+37172984ddec7b46 raised 0.7                       # columns, bright edges
+2c429cf59998ec39 raised 0.6                       # broken crystal
+c5beac95b2c23cec raised 0.6
+# Order's Sanctuary (the ground is water: no rule)
+3965c607d5227d62 raised 0.6                       # ribbed wings
+b4232ea849aaaf07 raised 0.6
+e9415e578c454048 raised 0.6
