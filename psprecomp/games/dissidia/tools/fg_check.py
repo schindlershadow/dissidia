@@ -81,7 +81,7 @@ def play(a, split, names, res):
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
-           'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+           'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK), 'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
     if a.mode:
         import fast_start
         env.update(fast_start.build_env(argparse.Namespace(mode=a.mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
@@ -217,7 +217,9 @@ class Run:
              'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
              'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
-             'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+             'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK),
+             # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
+             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
         if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
@@ -282,7 +284,7 @@ def near(line):
     return abs(line[0] - 60) <= 2 and abs(line[1] - 120) <= 2 and abs(line[2] - 60) <= 2
 
 
-def check_dumps(d):
+def check_dumps(d, moving=3):
     """What is wrong with the dumped generated frames in `d` (psp_fg.cpp, PSPRECOMP_FG_DUMP_GEN): a list, empty = fine.
     The interpolation part compares the host's output with the two real scenes (no HUD on any of them) and shows "not a copy,
     not damaged". It does not show motion compensation: a plain cross-fade of the two scenes passes."""
@@ -319,9 +321,16 @@ def check_dumps(d):
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
     if damaged:
         bad.append('the host output differs where the real frames agree (%d frames)' % len(damaged))
-    if len(far) < 3 or copies or np.median(far) > 1.1:
+    if len(far) < moving or copies or np.median(far) > 1.1:
         bad.append('interpolation not shown (%d moving frames, %d copies, median distance %.2f)' % (len(far), len(copies), np.median(far) if far else 0))
     return bad
+
+
+def moved(text):
+    """The share of `text`'s position samples ([TEST] where 0, the player) at which he had moved 0.2 m or more since the one before."""
+    p = [tuple(map(float, m)) for m in re.findall(r'\[TEST\] where 0 (\S+) (\S+) (\S+)', text)]
+    far = [sum((i - j) ** 2 for i, j in zip(x, y)) >= 0.04 for x, y in zip(p, p[1:])]
+    return sum(far) / len(far) if far else 0.0
 
 
 def case_2x(a, bad):
@@ -329,6 +338,8 @@ def case_2x(a, bad):
     lines = ['14000 home 3 -8 8']
     for t in range(15000, 105000, 4000):
         lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)] + ['%d tap CIRCLE' % (t + d) for d in range(300, 4000, 700)]
+        lines += ['%d where' % (t + d) for d in range(0, 4000, 500)]
+    lines.sort(key=lambda l: int(l.split()[0]))
     r = Run(a, '2x', 90, window=a.window, fps=120, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
@@ -339,14 +350,19 @@ def case_2x(a, bad):
         if not all(near(l) for l in lines):
             bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
         # dump after the rate lines: writing the pictures costs frames
+        at = len(r.log())
         open(os.path.join(r.out, 'dump', 'go'), 'w').close()
         end = time.time() + 60
         while not os.path.exists(os.path.join(r.out, 'dump', 'g23_next.tga')) and time.time() < end:
             time.sleep(0.5)
         time.sleep(1)
+        share = moved(r.log()[at:])
+        print('2x: the player moved in %.0f %% of the position samples during the dumps' % (100 * share))
+        if share < 0.5:
+            bad.append('2x: the player stood still in %.0f %% of the samples: the dumps show no movement' % (100 * (1 - share)))
     finally:
         r.close()
-    bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump')))
+    bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump'), moving=18))
 
 
 def case_nx(n, a, bad):
@@ -437,6 +453,7 @@ def case_late(a, bad):
         print('late: (real, shown, generated, delay)', lines)
         if not all(l[0] >= 40 and l[1] >= 1.8 * l[0] for l in lines):
             bad.append('late: under 40 real frames or not doubled: %s' % lines)
+        logic30(r, first, bad, 'late')
     finally:
         if os.path.exists(gate):
             os.remove(gate)
