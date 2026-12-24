@@ -276,6 +276,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'cutout'` (textures): drawn cut out by their alpha (CoD's body markings: opaque, their grey ground lay in
   blocks on her skin). `NTMOD_PARTS_DEBUG=1` logs each part's shader, texture and see-through share.
 - `NTMOD_FIT_DUMP=X.npz` writes one file per fit (X.npz, X.1.npz ...), each with its package path (`pkg`).
+- Position range (`charmod_gmo.widen_ranges`): a skin wider than the rig's range (a wing, a cape) widens it by the same scale
+  on all three axes. The game reads the x scale for every axis: per-axis scales stretched the body off its bones (feet under
+  the floor, hands off the weapon), while tools that decode each axis by its own scale showed nothing wrong.
 - Recipe `'bone_map'` (`_bone_map`): an NT chain (the bone and all under it) onto one retail loose bone, faded in
   below that bone's head; for a strand inside a piece too big to go whole (Ultimecia's side strands, in her hair's
   one piece, nearer her chest than retail's `l_hair` / `r_hair`). Log `bone map: bone_420 -> l_hair, N vertices`.

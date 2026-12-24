@@ -111,4 +111,10 @@ a, b = [d['uniforms'] for d in LT.fx_draws('x', [1, 2], LT.settings({'lighting':
 assert (a['u_glow'], b['u_glow'], b['u_glow_colour'], b['u_rim']) == (0.0, 0.8, '#ff0000', a['u_rim'])
 lid = LT.fx_draws('x', [1], LT.settings({'lighting': True}), lids=[([5, 6], {'glow': 0.8})])[-1]            # every picture of an eyelid texture
 assert lid['hash'] == ['%016x' % 5, '%016x' % 6] and lid['uniforms']['u_glow'] == 0.8 and lid['uniforms']['u_mat_on'] == 0.0
+
+# a wider position range keeps one scale for all axes: the game takes x's for all three (Sephiroth's wing sank his EX form's feet)
+import charmod_gmo as Gm
+new = Gm.widen_ranges({'pos': ((1.0, 2.0, 1.0), (2.0,) * 3)}, {'pos': (np.array([-2.0, 0, -1.2]), np.array([1.0, 4, 1]), Gm._KLIM['pos'][2])})['pos']
+o, sc = map(np.array, new)
+assert len(set(new[1])) == 1 and (o - sc <= [-2, 0, -1.2]).all() and (o + sc >= [3, 4, 3]).all(), new
 print('ok')

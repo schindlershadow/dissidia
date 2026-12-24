@@ -1399,6 +1399,7 @@ OUTFIT['thr200_2p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['thr200_3p'] = {'cutout': [4],   # (as the main package's)
+  'bone_map': [{'nt': 'bone_72', 'game': 'head', 'fade': 0}],   # the mane: NT hangs it on the neck, and it tore off its roots as she tilts her head
   'cape': {'chain': [], 'parts': [10, 11], 'top': 0.15},
   'double_sided': [16],
   'drop': [9, 13, 15, 202, 203],
