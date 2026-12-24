@@ -7,8 +7,8 @@ noroom burst summon pause cut kill kill3 resize scale long off).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump)
   3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
-  fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed to about 70
-          (--slow) shown 118-120 and generated 45-55 a second
+  fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed
+          (--slow) shown 118-120 and generated = 120 - real (+-3)
   modes   2x at 90: real 60, shown 90; 4x at 60: real 30, shown 60; 30 Hz logic stays at 30.00
   noroom  2x at 30 (the game cannot go below it): real frames as with Off: nothing generated, added delay 0
   burst   an EX Burst of Terra (menu-free start): no generated frame while it runs, generation goes on after it
@@ -377,8 +377,8 @@ def case_fill(a, bad):
         r.wait(r'\[FG\] real ', count=8, after=at, timeout=60)
         lines = full(r, at)[2:]   # the window the gate opened in and the one after it are the transition
         print('fill: slowed (real, shown, generated, delay)', lines)
-        if not all(118 <= l[1] <= 120 and 45 <= l[2] <= 55 for l in lines):
-            bad.append('fill: not shown 118-120 / generated 45-55: %s' % lines)
+        if not all(l[0] <= 110 and 118 <= l[1] <= 120 and abs(l[2] - (120 - l[0])) <= 3 for l in lines):
+            bad.append('fill: not slowed, or not shown 118-120 with generated = 120 - real (+-3): %s' % lines)
         logic30(r, at, bad, 'fill')
     finally:
         if os.path.exists(gate):
@@ -660,7 +660,7 @@ def main():
     p.add_argument('check', choices=['hud', 'run'])
     p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
     p.add_argument('--cases', default=','.join(CASES))
-    p.add_argument('--slow', default='9:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 70 of 120')
+    p.add_argument('--slow', default='7:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 70 of 120')
     p.add_argument('--window', default='960x544', help='run, case 2x: the window size')
     p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)
