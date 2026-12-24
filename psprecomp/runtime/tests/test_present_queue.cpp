@@ -13,7 +13,7 @@ using namespace vkgl;
 
 static void queue_one(PresentQueue& q, double due, int tag, double late = 1000) {
     PresentItem it;
-    it.slot = q.acquire_slot(100);
+    it.slot = q.acquire_slot(10000);
     CHECK(it.slot >= 0);
     it.due_ms = due; it.late_ms = late; it.w = tag;
     q.push(it);
@@ -24,38 +24,39 @@ int main() {
     {   // order kept, each no earlier than due
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 + 50 * (i + 1), i);   // far apart: a busy host must not make the next one due
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 200 * (i + 1), i);   // far apart: a busy host must not make the next one due
         PresentItem it;
         for (int i = 0; i < 4; i++) { CHECK(q.next(&it)); CHECK(it.w == i); CHECK(present_now_ms() >= it.due_ms - 0.01); q.done(it.slot, true); }
     }
     {   // a frame more than late_ms past due is skipped and its slot freed
         PresentQueue q;
         const double t0 = present_now_ms();
-        queue_one(q, t0 - 50, 1, 16);
-        queue_one(q, t0, 2, 16);
+        queue_one(q, t0 - 20000, 1, 10000);   // wide margins: a loaded host delays this thread
+        queue_one(q, t0, 2, 10000);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
-        uint64_t shown, late, full;
-        q.counts(&shown, &late, &full);
-        CHECK(shown == 1 && late == 1 && full == 0);
+        uint64_t shown, late, replaced, full;
+        q.counts(&shown, &late, &replaced, &full);
+        CHECK(shown == 1 && late == 1 && replaced == 0 && full == 0);
     }
     {   // newest wins: a frame whose successor is due already is skipped; the newest one never is for that reason
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 - 3 + i, i, 16.7);
+        for (int i = 0; i < 4; i++) queue_one(q, t0 - 3 + i, i, 10000);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 3); q.done(it.slot, true);
-        uint64_t shown, late, full;
-        q.counts(&shown, &late, &full);
-        CHECK(shown == 1 && late == 3);
+        uint64_t shown, late, replaced, full;
+        q.counts(&shown, &late, &replaced, &full);
+        CHECK(shown == 1 && late == 0 && replaced == 3);
     }
     {   // 4 frames 1 ms apart, a slow consumer: order kept, the last one always shown
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 + 1 + i, i, 16.7);
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 1 + i, i, 10000);
         std::vector<int> seen;
-        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); sleep_ms(5); q.done(it.slot, true); } });
-        sleep_ms(100);
+        std::atomic<int> last{-1};
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); sleep_ms(5); last = it.w; q.done(it.slot, true); } });
+        for (int i = 0; i < 10000 && last != 3; i++) sleep_ms(1);
         q.stop();
         th.join();
         CHECK(!seen.empty() && seen.back() == 3);
@@ -63,7 +64,7 @@ int main() {
     }
     {   // under one period late with nothing behind it: shown
         PresentQueue q;
-        queue_one(q, present_now_ms() - 12, 5, 16.7);
+        queue_one(q, present_now_ms() - 5000, 5, 10000);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 5); q.done(it.slot, true);
     }

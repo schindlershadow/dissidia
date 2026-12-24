@@ -2246,8 +2246,8 @@ static void log_stats() {
             gl.pp_acc.clear();
         }
         if (gl.presenter) {
-            uint64_t shown, late, full; gl.presenter->queue.counts(&shown, &late, &full);
-            std::fprintf(stderr, "[VKGL] presenter: %llu shown, %llu skipped as late, %llu dropped on a full queue (totals)\n", (unsigned long long)shown, (unsigned long long)late, (unsigned long long)full);
+            uint64_t shown, late, replaced, full; gl.presenter->queue.counts(&shown, &late, &replaced, &full);
+            std::fprintf(stderr, "[VKGL] presenter: %llu shown, %llu skipped as late, %llu replaced by a newer one, %llu dropped on a full queue (totals)\n", (unsigned long long)shown, (unsigned long long)late, (unsigned long long)replaced, (unsigned long long)full);
         }
         gl.gpu_ms_sum = 0; gl.gpu_ms_n = 0; gl.t_draw = gl.t_submit = gl.t_wait = gl.t_upload = 0; gl.n_submit = 0;
         last_draws = gl.draws; last_fb = gl.feedback_draws;

@@ -253,8 +253,9 @@ VkPresentModeKHR Context::present_mode(bool vsync, uint32_t* offered) const {
 bool Context::retime_needed(bool timed, bool vsync) {
     timed_ = timed;
     if (!sc_.handle || sc_.timed == timed) return false;
-    sc_.timed = timed;   // ask the driver once per switch
-    return present_mode(vsync) != sc_.mode;
+    const bool differs = present_mode(vsync) != sc_.mode;
+    if (!differs) sc_.timed = timed;   // else create_swapchain records it: the caller may have to wait (minimised, resizing)
+    return differs;
 }
 
 bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {

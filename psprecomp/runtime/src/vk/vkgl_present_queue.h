@@ -72,8 +72,9 @@ public:
             if (quit_ || dead_) return false;
             const PresentItem it = q_.front();
             const double now = present_now_ms();
-            if (now - it.due_ms > it.late_ms || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
-                q_.pop_front(); used_[it.slot] = false; late_++;
+            const bool late = now - it.due_ms > it.late_ms;
+            if (late || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
+                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++;
                 cv_.notify_all();
                 continue;
             }
@@ -105,7 +106,7 @@ public:
         forget();
     }
     bool dead() { std::lock_guard<std::mutex> lk(m_); return dead_; }
-    void counts(uint64_t* shown, uint64_t* late, uint64_t* full) { std::lock_guard<std::mutex> lk(m_); *shown = shown_; *late = late_; *full = full_; }
+    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full) { std::lock_guard<std::mutex> lk(m_); *shown = shown_; *late = late_; *replaced = replaced_; *full = full_; }
 
 private:
     void forget() {   // m_ held
@@ -119,7 +120,7 @@ private:
     std::deque<PresentItem> q_;
     bool used_[kSlots] = {};
     bool busy_ = false, quit_ = false, dead_ = false;
-    uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, full_ = 0;
+    uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;
 };
 
 }  // namespace vkgl
