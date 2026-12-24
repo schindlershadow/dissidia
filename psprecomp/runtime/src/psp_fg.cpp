@@ -53,7 +53,8 @@ struct Session {
 struct Images {
     int w = 0, h = 0;
     vkgl::SharedImage src[2], out[kOut];
-    GLuint src_fbo[2] = {}, comp_tex = 0, comp_fbo = 0;   // comp: the scene with the HUD over it, the picture presented
+    GLuint src_fbo[2] = {}, read_fbo = 0;       // the shared images are only ever blitted into: they are no colour attachments
+    GLuint comp_tex = 0, comp_fbo = 0;          // the scene with the HUD over it, the picture presented
 };
 
 enum class Step { None, Starting, Idle, Opening, Ready };
@@ -98,6 +99,7 @@ void destroy_images() {
     Images& im = S.im;
     for (int i = 0; i < 2; i++) { if (im.src_fbo[i]) glDeleteFramebuffers(1, &im.src_fbo[i]); vkgl::destroy_shared_image(&im.src[i]); }
     for (auto& o : im.out) vkgl::destroy_shared_image(&o);
+    if (im.read_fbo) glDeleteFramebuffers(1, &im.read_fbo);
     if (im.comp_fbo) { glDeleteFramebuffers(1, &im.comp_fbo); glDeleteTextures(1, &im.comp_tex); }
     im = Images{};
     vkgl::destroy_timeline();
@@ -136,6 +138,7 @@ bool open_context(int w, int h) {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
         glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
         ok = make_fbo(im.comp_tex, &im.comp_fbo);
+        glGenFramebuffers(1, &im.read_fbo);
     }
     if (!ok) { if (timeline >= 0) close((int)timeline); return false; }
     struct { FgHandle src[2], out[kOut], timeline; } h_{};
@@ -279,9 +282,9 @@ void show(GLuint fbo, unsigned scene, unsigned hud, double due, GLuint glow_fbo,
 }
 
 // The scene into a source image, then handed to the host.
-void feed(const FgTimeline::Batch& b, unsigned scene) {
+void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
-    ge_draw_composite(S.im.src_fbo[b.src], S.im.w, S.im.h, scene, 0);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
@@ -355,10 +358,10 @@ bool present(GLuint fbo) {
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
         const float interval = float(S.real_ms / 1000.0);
         bool ok = true;
-        if (!S.fed) { feed(S.tl.next(0), prev.scene_tex); ok = S.s->host.schedule(nullptr, 0, interval); }
+        if (!S.fed) { feed(S.tl.next(0), prev); ok = S.s->host.schedule(nullptr, 0, interval); }
         if (ok) {
             b = S.tl.next(gens);
-            feed(b, cur.scene_tex);
+            feed(b, cur);
             ok = S.s->host.schedule(t, gens, interval);
         }
         if (!ok) { host_lost(now, "schedule failed"); S.shown++; return false; }
@@ -375,6 +378,7 @@ bool present(GLuint fbo) {
         if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
         dump_generated(S.im.out[k].tex, prev, cur);
         show(fbo, S.im.out[k].tex, cur.hud_tex, shows[k].due_ms, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false);
+        vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();

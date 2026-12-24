@@ -123,6 +123,8 @@ bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
 void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex);
+// tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
+void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);
 void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real);
 void ge_draw_write_tga(unsigned fbo, int w, int h, const char* path);   // test aid
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay
