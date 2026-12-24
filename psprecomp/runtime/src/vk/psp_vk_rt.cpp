@@ -1,3 +1,4 @@
+#include "psp_par_copy.h"
 #include "psp_vk_rt.h"
 #include "psp_env_hot.h"
 #include "psp_vk_glsl.h"
@@ -409,7 +410,7 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     }
     if (!st_n) st_built_ = ~0ull;
     uint32_t* dcols = static_cast<uint32_t*>(cols_.map) + st_n;
-    if (n) std::memcpy(verts_.map, xyz, (size_t)n * 36);
+    if (n) psp_par_copy(verts_.map, xyz, (size_t)n * 36);
     if (tri_cols) std::memcpy(dcols, tri_cols, (size_t)n * 4);
     else for (uint32_t i = 0; i < n; i++) dcols[i] = 0xFF808080u;
     if (fx_n) { std::memcpy(verts2_.map, fx_xyz, (size_t)fx_n * 36); if (fx_cols) std::memcpy(cols2_.map, fx_cols, (size_t)fx_n * 4); }

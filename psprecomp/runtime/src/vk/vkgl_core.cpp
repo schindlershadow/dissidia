@@ -1,4 +1,5 @@
 // GL-on-Vulkan layer core: frames in flight, command recording, barriers, render passes, pipelines, descriptors, draws.
+#include "psp_par_copy.h"
 #include "psp_spike.h"
 #include "psp_env_hot.h"
 #include "vkgl.h"
@@ -503,7 +504,7 @@ void buf_data(GLuint id, size_t size, const void* data) {
     Buffer old = *b;
     Buffer nb;
     if (!alloc_buffer(nb, size, kBufUsage)) { std::fprintf(stderr, "[VKGL] buffer %zu bytes failed\n", size); return; }
-    if (data) std::memcpy(nb.map, data, size);
+    if (data) psp_par_copy(nb.map, data, size);
     *b = nb;
     defer_destroy(old);
 }

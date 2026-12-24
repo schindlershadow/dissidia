@@ -4,6 +4,7 @@
 #include "psp_ge_vertex.h"
 #include "psp_simd.h"
 #if defined(PSP_SIMD_X86)
+#include <memory>
 #include <immintrin.h>
 #elif defined(PSP_SIMD_NEON)
 #include <arm_neon.h>
@@ -289,7 +290,8 @@ static uint64_t vtx_end(uint32_t max_idx) {
 #if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
 namespace {
 // True when the fast kernel decoded the draw into `out` (formats it has no kernel for, through mode and out-of-range guest memory: false, the reference loop runs).
-bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out) {
+// pick: these vertices of a draw without indices (all inside it) instead of all of them.
+bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out, const std::vector<uint32_t>* pick = nullptr) {
     const uint32_t vtype = state.vertex_type;
     const int idx_type = ge_vtype_idx(vtype);
     auto range_ok = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
@@ -309,10 +311,11 @@ bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const
         }
     }
     if (!range_ok(state.vertex_addr, vtx_end(max_idx) * uint64_t(L.stride))) return false;
+    if (pick) count = int(pick->size());
     const int wn = std::min(L.wcount, 8);
     PcCtx c;
     c.vb = rdram + psp_off(state.vertex_addr);
-    c.idx = idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
+    c.idx = pick ? pick->data() : idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
     c.count = count; c.stride = L.stride; c.weight_off = L.weight_off; c.col_off = L.col_off; c.pos_off = L.pos_off; c.wn = wn;
     c.def_col[0] = uint8_t(state.material_ambient & 0xFF); c.def_col[1] = uint8_t((state.material_ambient >> 8) & 0xFF);
     c.def_col[2] = uint8_t((state.material_ambient >> 16) & 0xFF); c.def_col[3] = uint8_t(state.material_alpha & 0xFF);
@@ -341,6 +344,84 @@ bool decoded_same(const DecodedVertex& a, const DecodedVertex& b) {   // field b
 }
 }  // namespace
 #endif
+
+// The game expands an indexed model into one draw without indices, so an NT fighter's vertices come ~2.7 times each, with up to 8 weights
+// to skin. The map (which vertices differ in weights, colour or position, and which of them each one is) is made once per source; every
+// use compares the bytes, so it is never outdated.
+bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_type, int count, std::vector<DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map) {
+#if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
+    const uint32_t vtype = state.vertex_type;
+    if (ge_vtype_idx(vtype) != GE_VTYPE_IDX_NONE || (vtype & GE_VTYPE_THROUGH) || count < 64 || decode_level_now() <= 0) return false;
+    const VtxLayout L = vtx_layout(vtype);
+    if (L.wt == 0 || L.stride <= 0 || state.vertex_addr < 0x00010000U || uint64_t(psp_off(state.vertex_addr)) + uint64_t(count) * L.stride > PSP_MEM_SIZE) return false;
+    const uint8_t* vb = rdram + psp_off(state.vertex_addr);
+    static const size_t unit[4] = {0, 1, 2, 4};
+    const size_t wsz = size_t(L.wcount) * unit[L.wt & 3], psz = 3 * unit[ge_vtype_pos(vtype) & 3];
+    const int col = ge_vtype_col(vtype);
+    const size_t csz = col == GE_VTYPE_COL_NONE ? 0 : col == GE_VTYPE_COL_8888 ? 4 : 2;
+    auto same = [&](uint32_t a, uint32_t b) {
+        const uint8_t *p = vb + size_t(a) * L.stride, *q = vb + size_t(b) * L.stride;
+        return !std::memcmp(p + L.weight_off, q + L.weight_off, wsz) && !std::memcmp(p + L.pos_off, q + L.pos_off, psz) && (!csz || !std::memcmp(p + L.col_off, q + L.col_off, csz));
+    };
+    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; };
+    static std::mutex mu;
+    static std::unordered_map<uint64_t, Ent> maps;
+    const uint64_t key = ((uint64_t(state.vertex_addr) << 32) | uint32_t(count)) ^ ((uint64_t(vtype) << 3 | uint64_t(prim_type & 7)) * 0x9E3779B97F4A7C15ull);
+    std::shared_ptr<const GeVertexUniq> u;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if (maps.size() > 4096) maps.clear();
+        Ent& e = maps[key];
+        if (e.made > 8) return false;   // its vertices change all the time
+        u = e.u;
+    }
+    bool ok = u != nullptr;
+    for (int i = 0; ok && i < count; i++) { const uint32_t k = u->pick[u->ix[size_t(i)]]; ok = k == uint32_t(i) || same(uint32_t(i), k); }
+    if (!ok) {
+        auto n = std::make_shared<GeVertexUniq>();
+        n->ix.resize(size_t(count));
+        std::unordered_multimap<uint64_t, uint32_t> seen;   // hash -> index into pick
+        seen.reserve(size_t(count));
+        for (int i = 0; i < count; i++) {
+            const uint8_t* p = vb + size_t(i) * L.stride;
+            uint64_t h = 0xCBF29CE484222325ull;
+            auto add = [&](const uint8_t* b, size_t len) { for (size_t k = 0; k < len; k++) h = (h ^ b[k]) * 0x100000001B3ull; };
+            add(p + L.weight_off, wsz); add(p + L.pos_off, psz); if (csz) add(p + L.col_off, csz);
+            uint32_t at = ~0u;
+            for (auto r = seen.equal_range(h); r.first != r.second && at == ~0u; ++r.first) if (same(uint32_t(i), n->pick[r.first->second])) at = r.first->second;
+            if (at == ~0u) { at = uint32_t(n->pick.size()); n->pick.push_back(uint32_t(i)); seen.emplace(h, at); }
+            n->ix[size_t(i)] = at;
+        }
+        struct Tri { uint32_t a, b, c; bool operator==(const Tri& o) const { return a == o.a && b == o.b && c == o.c; } };
+        struct TriHash { size_t operator()(const Tri& t) const { uint64_t h = (uint64_t(t.a) << 32 | t.b) * 0x9E3779B97F4A7C15ull ^ t.c; return size_t((h ^ (h >> 29)) * 0xBF58476D1CE4E5B9ull); } };
+        std::unordered_set<Tri, TriHash> have;
+        const int nt = prim_type == GE_PRIM_TRIANGLES ? count / 3 : count - 2;
+        for (int i = 0; i < nt; i++) {
+            uint32_t v[3];
+            if (prim_type == GE_PRIM_TRIANGLES) { v[0] = 3 * i; v[1] = 3 * i + 1; v[2] = 3 * i + 2; }
+            else if (prim_type == GE_PRIM_TRIANGLE_STRIP) { v[0] = i + (i & 1); v[1] = i + !(i & 1); v[2] = i + 2; }
+            else { v[0] = 0; v[1] = i + 1; v[2] = i + 2; }
+            for (uint32_t& x : v) x = n->ix[x];
+            if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;
+            uint32_t k[3] = {v[0], v[1], v[2]};
+            std::sort(k, k + 3);
+            if (!have.insert({k[0], k[1], k[2]}).second) continue;
+            n->tri.insert(n->tri.end(), v, v + 3);
+            n->tri_src.push_back(uint32_t(i));
+        }
+        u = n;
+        std::lock_guard<std::mutex> lk(mu);
+        Ent& e = maps[key];
+        e.u = u; e.made++;
+    }
+    if (!decode_poscolor_fast(rdram, state, count, L, out, &u->pick)) return false;
+    map = std::move(u);
+    return true;
+#else
+    (void)rdram; (void)state; (void)count; (void)out; (void)map;
+    return false;
+#endif
+}
 
 void ge_decode_vertices(
     uint8_t* rdram,

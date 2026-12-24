@@ -2,6 +2,7 @@
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
 #include <cstdint>
+#include <memory>
 #include <vector>
 
 /// Decoded vertex in a uniform format for GL upload.
@@ -90,6 +91,14 @@ void ge_set_soft_focus(bool on);
 
 using GeDegenerateFallbackFn = void (*)(const float wpos[3], float out[3]);
 void ge_vertex_set_degenerate_fallback(GeDegenerateFallbackFn fn);
+
+/// The different vertices of a draw without indices: vertex i of the draw is vertex pick[ix[i]]. tri: its triangles (three numbers
+/// into pick each) without the zero-area ones and without a second one on the same corners (a back face); tri_src: which triangle of
+/// the draw each of them is.
+struct GeVertexUniq { std::vector<uint32_t> ix, pick, tri, tri_src; };
+/// Positions and colours of a skinned draw without indices, each different vertex decoded once: out[k] is vertex map->pick[k].
+/// false: not such a draw (or no fast decoder for it), nothing done.
+bool ge_decode_vertices_unique(uint8_t* rdram, const struct GeState& state, int prim_type, int count, std::vector<struct DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map);
 
 // ---- GPU transform path (vertex-shader skinning / lighting / MVP) ----
 

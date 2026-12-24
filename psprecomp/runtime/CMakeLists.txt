@@ -292,6 +292,7 @@ set(RUNTIME_SOURCES
     src/psp_fep_log.cpp
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
+    src/psp_par_copy.cpp
     src/psp_model_lod.cpp
     src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
@@ -817,6 +818,14 @@ target_compile_options(test_ge_vertex PRIVATE
 )
 
 add_test(NAME ge_vertex_tests COMMAND test_ge_vertex)
+
+# Copies shared between threads (psp_par_copy.h).
+add_executable(test_par_copy tests/test_par_copy.cpp src/psp_par_copy.cpp)
+target_include_directories(test_par_copy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_par_copy PRIVATE -O2 -Wall -Wextra)
+find_package(Threads REQUIRED)
+target_link_libraries(test_par_copy PRIVATE Threads::Threads)
+add_test(NAME par_copy_tests COMMAND test_par_copy)
 
 # GE viewport/depth-range mapping unit test (issue #23). Pure math: links
 # psp_ge_viewport.cpp only -- no SDL2/GL/scheduler deps.
