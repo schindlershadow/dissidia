@@ -32,6 +32,8 @@ void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.c
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 
 // ---- Module state ----
 static std::array<TexCacheEntry, TEX_CACHE_SIZE> g_tex_cache;
@@ -643,37 +645,69 @@ static uint64_t g_bound_pack_id = 0;
 // Surface relief (psp_relief.h): a height map per texture id, by the game's rules or those in PSPRECOMP_RELIEF_MAP=<file>.
 static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() {
     static const std::unordered_map<uint64_t, ReliefRule> none, m = [] {
-        std::unordered_map<uint64_t, ReliefRule> r; std::string line; uint64_t id; ReliefRule rule;
+        std::unordered_map<uint64_t, ReliefRule> r, ends; std::string line; uint64_t id; ReliefRule rule;
         std::ifstream f; std::istringstream b(psp_relief_builtin()); const char* p = ENV_HOT("PSPRECOMP_RELIEF_MAP");
         if (p) f.open(p);
         std::istream& in = p ? static_cast<std::istream&>(f) : b;
-        while (std::getline(in, line)) if (psp_relief_parse(line, &id, &rule)) r[id] = rule;
+        while (std::getline(in, line)) if (psp_relief_parse(line, &id, &rule)) (rule.kind == ReliefRule::Ends ? ends : r)[id] = rule;
+        for (const auto& [i, e] : ends) if (const auto it = r.find(i); it != r.end()) it->second.ends = e.ends;
         std::fprintf(stderr, "[RELIEF] %zu texture rules\n", r.size());
         return r;
     }();
     return psp_relief_level() ? m : none;
 }
-struct ReliefTex { GLuint tex = 0; int src_w = 0, repeats = 3; float scale = 1.0f; };
+struct ReliefTex { GLuint tex = 0; int asked_w = 0, src_w = 0, repeats = 3; float scale = 1.0f, layers = 0.0f; };
 static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
-static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {   // GL_TEXTURE_2D of unit 0 is bound again by the caller
+struct ReliefMap { uint64_t tid; int src_w, w, h, repeats; std::vector<uint8_t> rgba; };
+static std::atomic<int> g_relief_ready{0};
+struct ReliefDone { std::mutex one, lock; std::vector<ReliefMap> maps; };
+static ReliefDone& relief_done() { static auto* d = new ReliefDone; return *d; }   // never freed: a thread may outlive the statics
+// A map takes 0.05 to 0.2 s, a stage has thirty: made on threads of their own, one at a time; until it is there the surface is drawn flat.
+static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {
     const auto it = relief_rules().find(tid);
-    if (it == relief_rules().end() || !rgba) return;
+    if (it == relief_rules().end() || !rgba || w <= 0 || h <= 0) return;
     ReliefTex& t = g_relief_tex[tid];
-    if (t.tex && t.src_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
-    int hw = 0, hh = 0; const std::vector<uint8_t> px = psp_relief_height(rgba, w, h, it->second, &hw, &hh);
-    if (px.empty()) return;
-    std::vector<uint8_t> four(px.size() * 4); for (size_t i = 0; i < px.size(); i++) std::memset(&four[i * 4], px[i], 4);
-    if (!t.tex) glGenTextures(1, &t.tex);
-    t.src_w = w; t.repeats = psp_relief_repeats(rgba, w, h); t.scale = it->second.scale();
-    glBindTexture(GL_TEXTURE_2D, t.tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, hw, hh, 0, GL_RGBA, GL_UNSIGNED_BYTE, four.data());
-    glGenerateMipmap(GL_TEXTURE_2D);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    if (t.asked_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
+    t.asked_w = w;
+    ReliefRule rule = it->second; if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(rgba, w, h);
+    const int f = std::max(1, std::min(w, h) / 512), sw = w / f, sh = h / f; std::vector<uint8_t> px(size_t(sw) * sh * 4);   // the maps are at most 512
+    for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) for (int c = 0; c < 4; c++) {
+        int sum = 0; for (int j = 0; j < f; j++) for (int i = 0; i < f; i++) sum += rgba[(size_t(y * f + j) * w + size_t(x * f + i)) * 4 + size_t(c)];
+        px[(size_t(y) * sw + x) * 4 + size_t(c)] = uint8_t(sum / (f * f));
+    }
+    std::thread([tid, w, sw, sh, rule = std::move(rule), px = std::move(px)] {
+        ReliefDone& d = relief_done(); std::lock_guard<std::mutex> turn(d.one);
+        ReliefMap m{tid, w, 0, 0, rule.ends.repeats, {}};
+        if (rule.kind == ReliefRule::Bars) m.rgba = psp_relief_layers(px.data(), sw, sh, rule, &m.w, &m.h);
+        else {   // r = the height, a = the room to the picture's ends
+            const std::vector<uint8_t> z = psp_relief_height(px.data(), sw, sh, rule, &m.w, &m.h), room = psp_relief_ends(m.w, m.h, m.repeats, rule);
+            m.rgba.resize(z.size() * 4); for (size_t i = 0; i < z.size(); i++) { std::memset(&m.rgba[i * 4], z[i], 3); m.rgba[i * 4 + 3] = room[i]; }
+        }
+        std::lock_guard<std::mutex> l(d.lock); d.maps.push_back(std::move(m)); g_relief_ready.fetch_add(1, std::memory_order_release);
+    }).detach();
 }
-unsigned ge_texture_bound_height(int* repeats, float* scale) {
+static void relief_upload() {
+    std::vector<ReliefMap> maps; { ReliefDone& d = relief_done(); std::lock_guard<std::mutex> l(d.lock); maps.swap(d.maps); }
+    g_relief_ready.fetch_sub(int(maps.size()));
+    glActiveTexture(GL_TEXTURE1);   // the relief program's own unit
+    for (const ReliefMap& m : maps) {
+        const auto it = relief_rules().find(m.tid); ReliefTex& t = g_relief_tex[m.tid];
+        if (it == relief_rules().end() || m.rgba.empty() || t.src_w > m.src_w) { if (it == relief_rules().end()) t.asked_w = t.src_w; continue; }
+        const bool layers = it->second.kind == ReliefRule::Bars;
+        if (!t.tex) glGenTextures(1, &t.tex);
+        t.src_w = m.src_w; t.repeats = m.repeats; t.scale = layers ? it->second.depth : it->second.scale(); t.layers = layers ? k_relief_edge / 512 : 0.0f;
+        glBindTexture(GL_TEXTURE_2D, t.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m.w, m.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, m.rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers) {
     if (relief_rules().empty()) return 0;
+    if (g_relief_ready.load(std::memory_order_acquire) > 0) relief_upload();
     const auto it = g_relief_tex.find(g_bound_pack_id);
-    if (it != g_relief_tex.end()) { *repeats = it->second.repeats; *scale = it->second.scale; return it->second.tex; }
+    if (it != g_relief_tex.end()) { *repeats = it->second.repeats; *scale = it->second.scale; *layers = it->second.layers; return it->second.tex; }
     static const bool log = ENV_HOT("PSPRECOMP_RELIEF_LOG") != nullptr;   // the stage textures that still need a rule
     if (log && g_bound_pack_id) { static std::unordered_map<uint64_t, int> seen; if (++seen[g_bound_pack_id] == 300) std::fprintf(stderr, "[RELIEF] no rule: %016llx\n", (unsigned long long)g_bound_pack_id); }
     return 0;

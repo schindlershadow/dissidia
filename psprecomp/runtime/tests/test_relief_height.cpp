@@ -1,5 +1,7 @@
 #include "psp_relief_height.h"
+#include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 static int bad = 0;
 #define CHECK(x) do { if (!(x)) { std::printf("line %d: %s\n", __LINE__, #x); bad++; } } while (0)
 
@@ -63,12 +65,34 @@ int main() {
     m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
     CHECK(at(90, 220) > at(130, 220) + 40); CHECK(at(300, 220) > at(300, 195) + 40);
 
-    CHECK(!psp_relief_parse("1 bars 1 0 10 10", &id, &r)); CHECK(!psp_relief_parse("1 bars 1 0 10 10 20 20 0", &id, &r));   // gain, then x0 y0 x1 y1 half width
-    CHECK(psp_relief_parse("1 bars 1 2 50 0 50 512 20 200 200 300 300 10", &id, &r));   // a grate: named bars and thin bright wires stay up, all else is deep, bright or not
+    CHECK(!psp_relief_parse("1 bars 1 10 10", &id, &r)); CHECK(!psp_relief_parse("1 bars 1 10 10 20 20 0", &id, &r));   // x0 y0 x1 y1 half width
+    CHECK(psp_relief_parse("1 bars 1 50 0 50 512 20 200 200 300 300 10", &id, &r));   // a grate: the bars stay up, all else is deep, bright or not
     for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, x > 380 ? 150 : 40);
     for (int y = 0; y < 512; y++) for (int x = 120; x < 126; x++) put(x, y, 220);
     m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
-    CHECK(at(50, 100) == 255); CHECK(at(250, 250) == 255); CHECK(at(250, 280) < 20); CHECK(at(123, 400) > 200); CHECK(at(450, 100) < 20); CHECK(at(160, 100) < 20);
+    CHECK(at(50, 100) == 255); CHECK(at(250, 250) == 255); CHECK(at(250, 280) < 20);  CHECK(at(123, 400) < 20); CHECK(at(450, 100) < 20); CHECK(at(160, 100) < 20);
+
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, std::abs(x - 50) < 20 ? 230 : 40);   // ... as two layers: what the metal hides is filled in with the ground beside it
+    CHECK(psp_relief_parse("1 bars 1 50 0 50 512 20", &id, &r)); m = psp_relief_layers(px.data(), 512, 512, r, &w, &h);
+    auto two = [&](int x, int y, int k) { return int(m[(size_t(y) * size_t(w) + size_t(x)) * 4 + size_t(k)]); };
+    CHECK(w == 512 && m.size() == size_t(w) * h * 4); CHECK(two(50, 200, 0) < 60); CHECK(two(300, 200, 0) == 40);
+    CHECK(two(50, 200, 3) == 255); CHECK(two(300, 200, 3) == 1); CHECK(two(65, 200, 3) > 140); CHECK(two(75, 200, 3) < 110); CHECK(std::abs(two(69, 200, 3) - 128) < 8);
+
+    CHECK(!psp_relief_parse("1 plates 1 0", &id, &r)); CHECK(!psp_relief_parse("1 plates 1 40 200 0", &id, &r));   // coarseness, then r g b level
+    CHECK(psp_relief_parse("1 plates 1 40 200 60 60 0.4", &id, &r));            // a mottled red panel in a dark frame, a groove in the frame: each is flat
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) {
+        const bool red = x > 100 && x < 300 && y > 100 && y < 400, groove = x > 400 && x < 420; const int n = (x / 12 * 7 + y / 12 * 5) % 4 * 6;   // blotches
+        uint8_t* p = &px[size_t(y * 512 + x) * 4]; p[0] = uint8_t(red ? 200 + n : groove ? 20 : 90); p[1] = p[2] = uint8_t(red ? 60 + n / 3 : groove ? 20 : 90);
+    }
+    m = psp_relief_height(px.data(), 512, 512, r, &w, &h); int lo = 255, hi = 0;
+    for (int y = 120; y < 380; y += 4) for (int x = 120; x < 280; x += 4) { lo = std::min(lo, int(at(x, y))); hi = std::max(hi, int(at(x, y))); }
+    CHECK(hi - lo <= 2); CHECK(std::abs(lo - 102) < 4); CHECK(at(410, 250) < 60); CHECK(at(350, 250) > at(410, 250) + 80); CHECK(at(350, 250) == at(460, 450));
+
+    CHECK(!psp_relief_parse("1 ends 0 9", &id, &r)); CHECK(!psp_relief_parse("1 ends 0 9 9 0 0", &id, &r));   // where the picture stops the surface comes up to its painted level
+    ReliefRule e; CHECK(psp_relief_parse("1 ends 1 20 20 0 512 512 512", &id, &e)); CHECK(e.kind == ReliefRule::Ends && e.ends.repeats == 1 && e.ends.lines.size() == 4);
+    CHECK(psp_relief_parse("1 rects 1 0 0 200 512", &id, &r)); r.ends = e.ends; m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
+    CHECK(at(300, 511) == 0);                                                   // the shape itself stays, only the shift ends
+    m = psp_relief_ends(w, h, 1, r); CHECK(at(300, 511) == 0); CHECK(at(300, 480) == 255); CHECK(at(300, 500) > 20 && at(300, 500) < 235); CHECK(at(300, 2) == 255);
 
     CHECK(psp_relief_parse("1 joints 1 -5", &id, &r));                          // below 0: the lines are light (white mortar)
     for (auto& c : px) c = 100;

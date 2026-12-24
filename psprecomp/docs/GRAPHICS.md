@@ -630,13 +630,24 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 - **It never writes depth.** A sunk wall with its own depth lets whatever is just behind it show through. So ray tracing
   and ambient occlusion still see flat walls.
 - A picture that does not repeat (`psp_relief_repeats`) keeps the ray inside it; else a dark line shows at its edge.
-- The height map is made from the texture at load time (`psp_relief_height.cpp`) by a rule per texture id: flat slabs with
+- Seams: where a picture stops on a wall (or is mirrored) the neighbour is shifted differently and a line shows. An `ends` line per texture
+  says where that is (1/512 of the texture, with the margin in x and y); in the margin the shift goes down to nothing, the light on the shape stays.
+  The game module's `ends` were measured on the stage models: borders between two triangles in one plane whose picture does not go on.
+- A see-through draw (blended, alpha under 0.6: glass, light) stays as painted; a wall the game fades out flattens on the way.
+- The height map is made from the texture when it loads (`psp_relief_height.cpp`), on a thread, one after the other (0.05 to 0.2 s each; flat until then), by a rule per texture id: flat slabs with
   joints (`grid`, `rects`), narrow lines cut in (`joints`), bright parts standing out (`raised`), both (`framed`: brick
-  between pillars), craters (`bowls`), a grate with deep gaps (`bars`). No rule = flat. The game
+  between pillars), craters (`bowls`), machined metal and carved blocks (`plates`), a grate (`bars`). No rule = flat. The game
   module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
+- `plates` cuts the picture into patches of one colour; each patch is flat, the darker the deeper, so cloudy paint does not turn into bumps. The main
+  face is the painted level. `r g b level` puts every patch of that tint (its share of each colour, half to nearly twice as bright) at one level: the
+  red panels of a floor all lie 0.3 up, a dark inlay is flush.
+- `joints`, `raised`, `framed` and `plates` smooth the picture along its own lines first, so that a straight edge comes out straight.
+- `bars` lists every bar and wire. The grate is drawn in two layers on every level: the metal on top with hard edges and straight sides, the ground
+  behind it one full depth lower, in the metal's shadow and filled in where the metal hides it. Its map (`psp_relief_layers`) holds that ground
+  and the distance to the metal's edge.
 - The number after the depth of `joints` and `framed` is the gain: 2-3 for faint lines, below 0 for light mortar.
 - In `joints` a dark place shorter than an eighth of the picture is a stain, not a joint, and stays flat. Stone with faint
-  joints and blotchy faces still comes out crumpled: give it `rects`, stone by stone.
+  joints and blotchy faces still comes out crumpled: give it `plates`, or `rects`, stone by stone.
 - The height map leaves outlines as the model has them. Where a real outline is needed the stage's draw gets another mesh (`GeStageMeshes`,
   `ge_draw_set_stage_meshes`, any level but Off; `games/dissidia/runtime/stage_meshes.cpp`): the teeth of the gears in Ultimecia's Castle
   (`gear_teeth.cpp`) and round corners on everything solid (`stone_corners.cpp`). The picture, the ray-traced scene and the reflection mask all
