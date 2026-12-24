@@ -56,10 +56,9 @@ of the fork.
 4. **Wizard** (`setup/`, program `DissidiaRecomp`; first version built and driven on Linux 2026-11-10). Requirement (user): it
    runs on **Windows as well as Linux**. It is a C++/SDL2 program built with the bundle for each platform, using portable code
    only (`std::filesystem`, a small process helper `setup/proc.cpp` with POSIX fork/pipes or Win32 CreateProcess + a job object so
-   Cancel kills ninja/zig too), and it reuses the runtime's menu renderer (`render_menu`, `KeyboardDialog` from
-   `runtime/src/hle/psp_savedata_dialog.cpp`: the settings-menu look in its generic theme; the game's own art does not exist
-   yet before the disc is read). Keyboard or controller (d-pad/stick, A = select, B = back). Pages: welcome (or Play / Rebuild /
-   Install again once installed), choose the game file, where to install, options, progress, done / failed.
+   Cancel kills ninja/zig too). Mouse, keyboard or controller, each alone is enough. Pages: home (install, or Play / Change extras /
+   maintenance once installed), choose the game file, where to install, options, progress, log, done / failed, updates, report,
+   uninstall. How they are drawn and how to add one: "The wizard's look" below.
    - **System file dialogs**: the game file, the install folder and the undub file are picked with the platform's own dialog
      (`setup/third_party/portable-file-dialogs.h`, WTFPL, pinned commit: Win32 on Windows, `zenity` or `kdialog` on Linux). Where
      there is none (no zenity/kdialog) or on request ("Use the simple browser instead") the wizard's built-in browser, which
@@ -83,10 +82,10 @@ of the fork.
      the picked file's `PSP_GAME/PARAM.SFO` says which game it is. The Dissidia 1 pick must be `ULUS10437` (a Dissidia 012 image, another
      D1 release or another game is refused with what it is). The undub pick must be Dissidia 012 and must not carry the English voices:
      Bartz's battle bank (`voice/en/battle/voice_p_fiv100_00.scd`, package CRC `4300D781`) is 302368 bytes with CRC-32 `6EE2B876` on the
-     EU and US discs, and differs on an undub. A refused pick shows a WRONG DISC page (the Android app: a dialog) whose OK goes back to choosing that file; the checks are the extras' `disc.check`, so both installers run them.
+     EU and US discs, and differs on an undub. A refused pick shows a Wrong disc dialog that goes back to choosing that file; the checks are the extras' `disc.check`, so both installers run them.
      `tools/d1_moves.py install` refuses a disc whose DISC_ID is not `ULUS10437` too. `tests/test_install.cpp` builds small ISO / CSO
      images; `SETUP_TEST_DISCS="<D1 iso>|<English 012 iso>|<undub iso>"` adds the real ones.
-   - **Options** (one page in the game's Settings-screen look, without the category sidebar: HD textures on / off, Add your own texture pack, Japanese voices, Android version, Import saves, update check, install folder, Start installing): check for updates; HD textures (on / off) (Dissidia Recomp HD into `mods/texpacks/recomp-hd`); Add your own texture pack (an action: asks for a .zip (.7z / .rar with 7-Zip) and adds it next to the installed packs; off again after the run); Japanese voices (undub; asks for the undub disc image first); **Bartz: Dissidia 1 moves** (`d1_moves=1`; asks for a Dissidia Final Fantasy (2008) disc image, then `tools/d1_moves.py install --d1 <iso> --work <game>` rebuilds the mod's six files from the shipped patches in `game/d1_moves/` and the player's two discs, checks each against its SHA-256, adds the abilities to main.bin and writes `mods/retail_moves.txt`; also offered by Change extras); Android
+   - **Options** (one page: the extras, the player's own files, Steam, update check, install folder, Start building. The Android version's options are hidden on the PC for now: `kShowAndroid` in `setup_main.cpp`; an install that had it turned on keeps that choice in `install.ini`, but updates and rebuilds do not rebuild its APK while they are hidden): check for updates; HD textures (on / off) (Dissidia Recomp HD into `mods/texpacks/recomp-hd`); Add your own texture pack (an action: asks for a .zip (.7z / .rar with 7-Zip) and adds it next to the installed packs; off again after the run); Japanese voices (undub; asks for the undub disc image first); **Bartz: Dissidia 1 moves** (`d1_moves=1`; asks for a Dissidia Final Fantasy (2008) disc image, then `tools/d1_moves.py install --d1 <iso> --work <game>` rebuilds the mod's six files from the shipped patches in `game/d1_moves/` and the player's two discs, checks each against its SHA-256, adds the abilities to main.bin and writes `mods/retail_moves.txt`; also offered by Change extras); Android
      version; **Import saves** (cycles Off / each PPSSPP or memory-stick SAVEDATA folder found with Dissidia 012 saves, found by
      `psp_savemgr::detect_sources`; it adds the last install step, `DissidiaRecomp --import-saves FROM --dir WORK`, which copies the
      saves under the installed game's disc ID, re-signed, and never replaces a save that already exists in the install; verified
@@ -101,7 +100,7 @@ of the fork.
    - Release layout the wizard expects (see `setup/install.h`): `DissidiaRecomp`, `bin/psprecomp`, `toolchain/`, `sdk/`,
      `game/` (= `games/dissidia`), `python/` on Windows. It remembers the install in the user's pref dir (`install.ini`).
    - Command line: `--play [DIR]` starts the installed game; `--headless --iso F --dir D` runs the install steps without a window
-     (used for tests); `--root DIR`; `--screenshots DIR` renders every page to PPM without a display (look checks).
+     (used for tests); `--root DIR`; `--screenshots DIR` draws every page without a display (look checks, "The wizard's look").
    - Not yet: the update check (a welcome-page row is reserved), Windows run, per-step failure hints, an installer exe / desktop
      shortcut.
 5. **Release workflow** (written 2026-11-10; the local run below works, the GitHub Actions run itself has not been run yet because nothing is pushed).
@@ -208,6 +207,36 @@ Fixes after the first look (2026-11-10): (1) no TrueType font on Android -> ever
 storage (streaks, sprites from other screens, text swapped). On ES the ring now waits (`glFinish`) at a wrap and reuses the buffer, 512 K vertices per ring
 (found by bisecting: legacy renderer fine, `PSPRECOMP_GE_SYNC=1` fine, a ring that never wraps fine). (3) speed: `glBufferSubData` into the ring cost ~0.5 ms per call on Adreno (battle: upload 62 of 77 ms per frame, 11 fps); ES now defaults to the unsynchronised mapping (`PSPRECOMP_GE_RING=map`): the RP6 holds 30 fps at 4x render scale, 60 fps in the 120 fps mode at 4x (user, 2026-11-10). `<work folder>/env.txt` (KEY=VALUE lines) sets `PSPRECOMP_*` flags on Android.
 `android/redeploy.sh <adb serial>` rebuilds the library + APK on the build machine and reinstalls.
+
+## The wizard's look (installer 1.1.0, 2026-12)
+
+The PC wizard and the Android setup app share one design language: night sky, turning crystal, chamfered cards with a gold frame, Cinzel titles, Noto Sans
+text, teal while working, gold when done, red when failed. The Android side is `android/setup/java/org/psprecomp/setup/` (`Theme`, `BackdropView`,
+`Card`, `ProgressEmblem`, `Icons`); a change of palette or wording there belongs in the wizard too. The PC version is laid out for a wide
+window: header and details left, cards right, build log beside the progress.
+
+| File | What it does |
+|---|---|
+| `setup/ui_gfx.{h,cpp}` | Drawing: palette, shapes as triangles with a soft edge (`SDL_RenderGeometry`), text (FreeType) and line icons in a texture atlas. All in window pixels. |
+| `setup/ui_view.{h,cpp}` | `ui::Page` and `ui::Card` (plain data) and `ui::View`, which lays a page out, animates it, says what is under the pointer and where the focus goes next. |
+| `setup/setup_main.cpp` | The flow: the `Screen` list, input, and one `*_page(ui::Page&)` function per screen that fills in the page. |
+
+- **Sizes** are in units: 1 unit is 1/720 of the window height (1/1280 of the width when that is less), kept near the display scaling on large
+  windows, so text is drawn at its real size at every resolution. No image is scaled up.
+- **Without a GPU driver** the same code draws with SDL's software renderer; the sky is then drawn once and kept, and nothing moves by itself. Software
+  OpenGL (llvmpipe and the like) is treated the same way. `render.try` in the pref dir exists while the renderer starts: if it is still there at the next start,
+  the driver crashed and the software renderer is used for a week. `SDL_RENDER_DRIVER=software` forces it.
+- **Frame rate**: 60 a second while something changes, 30 for the background, 10 while another window has the focus, none when minimised. Reduced
+  motion (M on the home page, kept in `ui.ini`; the system's setting is the default) draws only when something changed.
+- **The in-game menus** (`runtime/src/hle/psp_savedata_dialog.*`) are no longer part of the wizard; changing them does not touch it.
+
+**Adding a page:** add a value to `Screen`, write `void my_page(ui::Page& p)` (title, body, mood, `p.cards.push_back(card(icon, title, summary, action))`),
+call it from the switch in `page_for()`, and say in `cancel()` where Esc / B leads. Mouse, keyboard, controller, scrolling, focus and
+hints come from the view. Then add the state to `run_screenshots()`. An extra needs none of this: it is one entry in `setup/extras.cpp`.
+
+**Checking pages:** `DissidiaRecomp --screenshots DIR [--shot-size WxH]... [--shot-only TEXT]` writes a PNG of every page and state (long texts, errors, every
+option focused), one folder per size when several are given, and exits with 1 when a text did not fit. Look at 1280x720, 1280x800, 1920x1080 and
+3840x2160. `setup/tests/test_ui.cpp` checks focus moves, hit tests and text wrapping.
 
 ## Included mods (how they update)
 
