@@ -94,6 +94,8 @@ bool create_timeline(FgHandle* h);
 void destroy_timeline();   // not while another thread is in timeline_reached
 /// CPU wait until the timeline is at `v`; false after `ms` milliseconds or on an error. Any thread.
 bool timeline_reached(uint64_t v, uint32_t ms);
+/// The next write replaces the whole image: what it holds (the host's by now) is not taken over.
+void discard_contents(unsigned tex);
 /// GENERAL + EXTERNAL ownership, then submits. Always signals `signal` (there is no release without a signal); does
 /// nothing for an unknown texture or without a timeline.
 void release_to_host(unsigned tex, uint64_t signal);

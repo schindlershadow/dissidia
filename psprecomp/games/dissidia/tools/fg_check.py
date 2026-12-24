@@ -1,13 +1,25 @@
 #!/usr/bin/env python3
 """Frame generation checks (Vulkan renderer), on an Xvfb display of its own.
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
+  fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
+run: frame generation in a direct battle, mode 2x with the game at 60 fps (cases: 2x pause cut kill kill3 resize scale long off).
+  2x      [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the host's
+          output (pictures in <out>/2x/dump)
+  pause   no generated frame once the pause menu is open
+  cut     a camera cut is logged ([FG] cut) and generation goes on
+  kill    the host is killed: no gap between presents of 150 ms, then a restart
+  kill3   three kills within 60 s: off for the session, with the toast (<out>/kill3/toast.tga)
+  resize  the window is resized: the context is reopened at the new size
+  scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
+  long    10 minutes: memory grows less than 20 MB
+  off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
   (b) scene * (1 - hud.a) + hud.rgb equals the presented picture within 2 per channel;
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga next to the split=1 one."""
-import argparse, os, re, shutil, sys, tempfile, threading, time
+import argparse, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
 from PIL import Image
 
@@ -155,9 +167,315 @@ def hud(a):
     return 1 if bad else 0
 
 
+class Run:
+    """One game with frame generation, its own log and its own copy (links) of MAKO FG's folder, so that the host it starts
+    can be told apart from any other by its command line."""
+
+    def __init__(self, a, name, seconds, env=None, window='960x544', scale=2, work=None, extra_script=''):
+        import battle_test as bt
+        self.out = os.path.join(a.out, name)
+        shutil.rmtree(self.out, ignore_errors=True)
+        os.makedirs(os.path.join(self.out, 'dump'))
+        mako = os.path.join(self.out, 'mako')
+        os.makedirs(mako)
+        for f in ('LICENSE', 'model', 'runtime'):
+            os.symlink(os.path.join(os.path.abspath(a.mako), f), os.path.join(mako, f))
+        self.host = os.path.join(mako, 'runtime/x64/bin/mako-fg-host')
+        # a fight on the spot for `seconds`: walk about and attack (no HP attack: the fight must not end)
+        lines = ['14000 home 3 -8 8']
+        for t in range(15000, 15000 + seconds * 1000, 700):
+            k = (t // 700) % 8
+            lines.append('%d %s' % (t, 'home %d -8 8' % (2 + k % 3) if k == 7 else 'tap CIRCLE' if k % 2 else 'analog %d 128' % (40 if k < 4 else 215)))
+        script = os.path.join(self.out, 'script.txt')
+        with open(script, 'w') as f:
+            f.write(extra_script or '\n'.join(lines) + '\n')
+        e = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
+             'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_L30_PACE': 'clock',
+             'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
+             'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+        e.update(env or {})
+        e.update(kv.split('=', 1) for kv in a.env)
+        os.environ.update(BT_RENDER_SCALE='%g' % scale, BT_WIDESCREEN='0', BT_WINDOW=window)
+        self.xp, self.display = bt.start_xvfb()
+        self.g = bt.Game(os.path.abspath(os.path.expanduser(work or a.work)), 60, self.out, self.display, bt.free_port(), script=script, extra_env=e)
+        self.g.start()
+        self.g.touch_go()
+
+    def log(self):
+        return open(self.g.log, errors='replace').read() if os.path.exists(self.g.log) else ''
+
+    def wait(self, pattern, count=1, timeout=240, after=0):
+        """The text length at which `pattern` occurred `count` times after position `after`."""
+        end = time.time() + timeout
+        while True:
+            m = list(re.finditer(pattern, self.log()[after:]))
+            if len(m) >= count:
+                return after + m[count - 1].end()
+            if not self.g.alive() or time.time() > end:
+                raise RuntimeError('%s: no %r x%d (%s)' % (os.path.basename(self.out), pattern, count,
+                                                         'the game is gone' if not self.g.alive() else 'timeout'))
+            time.sleep(0.2)
+
+    def lines(self, after=0):
+        return [tuple(map(int, m)) for m in re.findall(r'\[FG\] real (\d+) shown (\d+) generated (\d+)', self.log()[after:])]
+
+    def pids(self):   # the hosts this run started
+        out = []
+        for p in os.listdir('/proc'):
+            try:
+                if p.isdigit() and open('/proc/%s/cmdline' % p, 'rb').read().split(b'\0')[0] == self.host.encode():
+                    out.append(int(p))
+            except OSError:
+                pass
+        return out
+
+    def game_pid(self):
+        for p in os.listdir('/proc'):
+            try:
+                if p.isdigit() and os.getpgid(int(p)) == self.g.proc.pid and os.readlink('/proc/%s/exe' % p).endswith('psprecomp_runtime'):
+                    return int(p)
+            except OSError:
+                pass
+        raise RuntimeError('no game process')
+
+    def close(self):
+        self.g.stop()
+        self.xp.terminate()
+
+
+def generating(r, after=0):
+    r.wait(r'\[FG\] generating at', after=after)
+    return r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=after)
+
+
+def near(line):
+    return abs(line[0] - 60) <= 2 and abs(line[1] - 120) <= 2 and abs(line[2] - 60) <= 2
+
+
+def case_2x(a, bad):
+    r = Run(a, '2x', 60)
+    try:
+        first = generating(r)
+        open(os.path.join(r.out, 'dump', 'go'), 'w').close()
+        r.wait(r'\[FG\] real ', count=6, after=first)
+        lines = r.lines(first)
+        print('2x: real / shown / generated', lines)
+        if not all(near(l) for l in lines):
+            bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
+    finally:
+        r.close()
+    d = os.path.join(r.out, 'dump')
+    n, worst, over, opaque, moved = 0, 0, 0, 0, 0
+    while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
+        raw, hud, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'gen', 'prev', 'next'))
+        comp = np.clip((raw[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], 0, 255)
+        diff = np.abs(comp - gen[..., :3]).max(2)
+        full = hud[..., 3] == 255
+        worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
+        if full.any():
+            worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
+        moved += int((np.abs(gen - prev)[..., :3].max(2) > 16).sum() > 500 and (np.abs(gen - nxt)[..., :3].max(2) > 16).sum() > 500)
+        n += 1
+    print('2x: %d generated frames dumped; HUD over the host output: max difference %d, %d pixels over 2, %d opaque HUD pixels; '
+          '%d differ from both real frames around them' % (n, worst, over, opaque, moved))
+    if n < 24 or over or worst > 2 or not opaque:
+        bad.append('2x: generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
+
+
+def case_pause(a, bad):
+    r = Run(a, 'pause', 90)
+    try:
+        generating(r)
+        time.sleep(3)
+        r.g.press('START', ms=150)
+        at = r.wait(r'\[FG\] real frames: not in a running fight', timeout=30)
+        time.sleep(17)
+        r.g.cmd('V ' + os.path.join(r.out, 'menu.tga'))
+        later = r.log()[at:]
+        print('pause: after the menu opened:', r.lines(at), '"generating at" lines:', later.count('[FG] generating at'))
+        if '[FG] generating at' in later or any(l[2] for l in r.lines(at)[1:]):
+            bad.append('pause: frames generated after the pause menu opened')
+    finally:
+        r.close()
+
+
+def case_cut(a, bad):
+    r = Run(a, 'cut', 90)
+    try:
+        first = generating(r)
+        at = r.wait(r'\[FG\] cut', after=first, timeout=90)
+        r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', after=at)
+        print('cut: %d cuts logged, lines' % r.log().count('[FG] cut'), r.lines(first))
+    finally:
+        r.close()
+
+
+def gaps(text):
+    return [float(x) for x in re.findall(r'\[PRESENT_STATS\].*?max ([\d.]+)', text)]
+
+
+def kill(r):
+    pids = r.pids()
+    if len(pids) != 1:
+        raise RuntimeError('expected one host of this run, found %s' % pids)
+    at = len(r.log())
+    os.kill(pids[0], signal.SIGKILL)
+    return at
+
+
+def case_kill(a, bad):
+    r = Run(a, 'kill', 90)
+    try:
+        first = generating(r)
+        r.wait(r'\[PRESENT_STATS\]', after=first)
+        at = kill(r)
+        r.wait(r'\[FG\] host lost', after=at, timeout=20)
+        again = r.wait(r'\[FG\] host started', after=at, timeout=60)
+        generating(r, again - 200)
+        r.wait(r'\[PRESENT_STATS\]', count=2, after=at, timeout=30)
+        g = gaps(r.log()[at:])[:2]
+        print('kill: worst gap between presents in the two windows after the kill %s ms; restarted, lines' % g, r.lines(at))
+        if max(g) >= 150:
+            bad.append('kill: %.0f ms between presents' % max(g))
+    finally:
+        r.close()
+
+
+def case_kill3(a, bad):
+    r = Run(a, 'kill3', 120)
+    try:
+        at = 0
+        generating(r)
+        t0 = time.time()
+        for i in range(3):
+            if i:
+                generating(r, r.wait(r'\[FG\] host started', after=at, timeout=30) - 200)
+            at = kill(r)
+            r.wait(r'\[FG\] host lost', after=at, timeout=20)
+        r.wait(r'\[FG\] off for this session', after=at, timeout=20)
+        took = time.time() - t0
+        time.sleep(1)
+        r.g.cmd('V ' + os.path.join(r.out, 'toast.tga'))
+        time.sleep(12)
+        print('kill3: off after three kills in %.0f s; hosts left %s; lines after' % (took, r.pids()), r.lines(at))
+        if r.pids() or '[FG] host started' in r.log()[at:] or any(l[2] for l in r.lines(at)[1:]):
+            bad.append('kill3: not off after the third loss')
+    finally:
+        r.close()
+
+
+def sizes(r):
+    return re.findall(r'\[FG\] generating at (\d+x\d+)', r.log())
+
+
+def case_resize(a, bad):
+    r = Run(a, 'resize', 90, window='960x544', scale=3)
+    try:
+        generating(r)
+        env = dict(os.environ, DISPLAY=r.display)
+        wid = subprocess.check_output(['xdotool', 'search', '--onlyvisible', '--name', '.'], env=env).split()[-1]
+        at = len(r.log())
+        subprocess.check_call(['xdotool', 'windowsize', wid, '640', '360'], env=env)
+        r.wait(r'\[FG\] real frames: the size changed', after=at, timeout=30)
+        generating(r, at)
+        print('resize: generating at', sizes(r), r.lines(at))
+        if len(set(sizes(r))) < 2:
+            bad.append('resize: the size did not change (%s)' % sizes(r))
+    finally:
+        r.close()
+
+
+def case_scale(a, bad):
+    for name, window, scale, want in (('scale4', '960x544', 4, '960x544'), ('scale1', '1280x720', 1, '480x272')):
+        r = Run(a, name, 60, window=window, scale=scale)
+        try:
+            first = generating(r)
+            r.wait(r'\[FG\] real ', count=2, after=first)
+            print('%s: render scale %d in %s: generating at %s' % (name, scale, window, sizes(r)), r.lines(first))
+            if sizes(r)[-1] != want:
+                bad.append('%s: size %s, expected %s' % (name, sizes(r)[-1], want))
+        finally:
+            r.close()
+
+
+def rss(pid):
+    return int(re.search(r'VmRSS:\s+(\d+)', open('/proc/%d/status' % pid).read()).group(1)) / 1024.0
+
+
+def vram(pid):
+    q = subprocess.run(['nvidia-smi'], capture_output=True, text=True).stdout
+    m = re.search(r'\s%d\s+\S+\s+.*?(\d+)MiB' % pid, q)
+    return int(m.group(1)) if m else -1
+
+
+def case_long(a, bad):
+    r = Run(a, 'long', 660)
+    try:
+        first = generating(r)
+        time.sleep(60)
+        game, host = r.game_pid(), r.pids()[0]
+        start = (rss(game), rss(host), vram(game), vram(host))
+        samples = [start]
+        for _ in range(10):
+            time.sleep(60)
+            samples.append((rss(game), rss(host), vram(game), vram(host)))
+        print('long: MB (game RSS, host RSS, game GPU, host GPU) each minute', [tuple(int(v) for v in s) for s in samples])
+        grew = [samples[-1][i] - start[i] for i in range(4)]
+        lines = r.lines(first)
+        print('long: grew %s; %d lines, generated %d..%d' % ([round(g, 1) for g in grew], len(lines), min(l[2] for l in lines), max(l[2] for l in lines)))
+        if max(grew[0] + grew[1], grew[2] + grew[3]) >= 20:
+            bad.append('long: memory grew %s MB' % [round(g, 1) for g in grew])
+        if '[FG] host lost' in r.log():
+            bad.append('long: the host was lost')
+    finally:
+        r.close()
+
+
+def case_off(a, bad):
+    res = {}
+    for name, work in [('off', a.work)] + ([('base', a.base)] if a.base else []):
+        r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': 'off'}, work=work)
+        try:
+            r.wait(r' home: dummy at')
+            at = len(r.log())
+            r.wait(r'\[FPS\] [\d.]+ GE frames', count=6, after=at)
+            fps = [float(x) for x in re.findall(r'\[FPS\] ([\d.]+) GE frames', r.log()[at:])][1:]
+            threads = len(os.listdir('/proc/%d/task' % r.game_pid()))
+            res[name] = (sum(fps) / len(fps), threads)
+            print('%s: [FPS] %.2f, %d threads, hosts %s, [FG] lines %d' % (name, res[name][0], threads, r.pids(), r.log().count('[FG]')))
+            if name == 'off' and (r.pids() or '[FG]' in r.log()):
+                bad.append('off: frame generation did something')
+        finally:
+            r.close()
+    if a.base and (abs(res['off'][0] - res['base'][0]) > 0.5 or res['off'][1] != res['base'][1]):
+        bad.append('off: differs from the base build: %s' % res)
+
+
+CASES = {'2x': case_2x, 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
+         'scale': case_scale, 'long': case_long, 'off': case_off}
+
+
+def run(a):
+    bad = []
+    for name in a.cases.split(','):
+        print('=== %s (load %.1f %.1f %.1f)' % ((name,) + os.getloadavg()), flush=True)
+        try:
+            CASES[name](a, bad)
+        except Exception as e:
+            bad.append('%s: %s' % (name, e))
+        sys.stdout.flush()
+    for l in bad:
+        print('FAIL', l)
+    print('PASS' if not bad else 'FAIL (%d)' % len(bad))
+    return 1 if bad else 0
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument('check', choices=['hud'])
+    p.add_argument('check', choices=['hud', 'run'])
+    p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
+    p.add_argument('--cases', default=','.join(CASES))
+    p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)
     p.add_argument('--out', default=tempfile.mkdtemp(prefix='fg_check_', dir='/var/tmp'))
     p.add_argument('--scale', type=float, default=1)
@@ -174,7 +492,7 @@ def main():
                       BT_WINDOW=os.environ.get('BT_WINDOW', '1280x544' if a.wide else '960x544'))
     os.environ.pop('BT_GPU', None)
     print('out:', a.out)
-    return hud(a)
+    return run(a) if a.check == 'run' else hud(a)
 
 
 if __name__ == '__main__':

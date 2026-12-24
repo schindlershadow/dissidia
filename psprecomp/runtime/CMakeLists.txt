@@ -691,6 +691,9 @@ add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
 target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME fg_pace COMMAND test_fg_pace)
+add_executable(test_fg_logic tests/test_fg_logic.cpp)
+target_include_directories(test_fg_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME fg_logic COMMAND test_fg_logic)
 if(NOT WIN32)
     # The finder of the player's Lossless.dll (fg_helper/lossless_find.h) on made-up files.
     add_executable(test_lossless_find tests/test_lossless_find.cpp fg_helper/lossless_find.cpp

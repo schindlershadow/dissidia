@@ -141,6 +141,10 @@ bool timeline_reached(uint64_t v, uint32_t ms) {
     return vkWaitSemaphoresKHR(core_context().device(), &wi, ms * 1000000ull) == VK_SUCCESS;
 }
 
+void discard_contents(unsigned tex) {
+    if (Tex* t = G ? get_tex(tex) : nullptr) t->img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
+}
+
 void release_to_host(unsigned tex, uint64_t signal) {
     Tex* t = G ? get_tex(tex) : nullptr;
     if (!t || !g_timeline) return;
@@ -170,6 +174,7 @@ void destroy_shared_image(SharedImage*) {}
 bool create_timeline(FgHandle*) { return false; }
 void destroy_timeline() {}
 bool timeline_reached(uint64_t, uint32_t) { return false; }
+void discard_contents(unsigned) {}
 void release_to_host(unsigned, uint64_t) {}
 bool acquire_from_host(unsigned, uint64_t) { return false; }
 }  // namespace vkgl
