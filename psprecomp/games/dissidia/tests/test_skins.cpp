@@ -56,7 +56,7 @@ int main(int argc, char** argv) {
     CHECK(dlc_file_name("dlc/obj/dlc_001oe.bin") == "eac7bf53.edat");
     const B disc = model();
     RetailRows rows; for (int f : {13, 14}) { std::array<uint8_t, 0x44> a{}; a[2] = uint8_t(f + 40); a[6] = uint8_t(f); a[7] = 1; const char* c = f == 13 ? "P_SEV100_1P" : "P_SEV200_1P"; std::memcpy(&a[36], c, 11); std::memcpy(&a[52], f == 13 ? "p_sev100" : "p_sev200", 8); rows[f] = a; a[8] = 8; std::memcpy(&a[36 + 11], "_A", 2); std::memcpy(&a[52 + 8], "_a", 2); rows[f + 0x100] = a; }
-    const ReadRetail read = [&](const std::string& n, Bytes* o) { if (n.size() > 5 && n.substr(n.size() - 5) == ".cosx") { *o = B(68, 7); return true; } if (n == "obj/p_sev100_1p.gmo" || n == "obj/p_sev200_1p.gmo" || n == "obj/p_sev100_1p_a.gmo") { *o = disc; return true; } return false; };
+    const ReadRetail read = [&](const std::string& n, Bytes* o) { if (n.size() > 5 && n.substr(n.size() - 5) == ".cosx") { *o = B(68, 7); return true; } if (n == "obj/p_sev100_1p.gmo" || n == "obj/p_sev200_1p.gmo" || n == "obj/p_sev100_1p_a.gmo") { *o = disc; return true; } if (n == "obj/p_sev100.objx" || n == "obj/p_sev200.objx" || n == "obj/p_sev100_a.objx") { *o = objx(1); return true; } return false; };
 
     // two packs that use the same row and costume: both are there, with rows, costumes and names of their own
     pack(W / "one", {{1, 13, 4, "sev100", look(1), true}}); pack(W / "two", {{1, 13, 4, "sev100", look(2)}, {7, 14, 4, "sev200", look(3)}});
@@ -79,11 +79,15 @@ int main(int argc, char** argv) {
         CHECK(F.count(rowname(s.row)) && F.count(dlc_file_name("obj/" + n + ".gmo")) && F.count(dlc_file_name("obj/" + n + ".cosx")) && F.count(dlc_file_name("obj/" + n + ".exex")) && F.count(dlc_file_name("menu/jp/battle/chara_image/" + n + ".gim")));
         const B b = load(F[rowname(s.row)]); CHECK(b.size() == 76 && b[14] == s.fighter && b[15] == s.costume && b[16] == 0 && b[10] == s.fighter + 40 && (b[8] | b[9] << 8) == 703 + s.row);
         std::string up = n; for (char& c : up) c = char(std::toupper((unsigned char)c)); CHECK(!std::strcmp(reinterpret_cast<const char*>(&b[44]), up.c_str()));
-        const B m = load(F[dlc_file_name("obj/" + n + ".gmo")]); CHECK(skin_model_same_travel(m, disc));   // the disc's travel, the pack's look
+        const B m = load(F[dlc_file_name("obj/" + n + ".gmo")]); CHECK(skin_model_same_travel(m, disc)); CHECK(skin_model_same_hits(m, disc, {1}));   // the disc's travel and hits, the pack's look
         CHECK(m != disc);
-        if (s.assist) { CHECK(F.count(rowname(s.assist_row)) && F.count(dlc_file_name("obj/" + n + "_a.gmo"))); const B a = load(F[rowname(s.assist_row)]); CHECK(a[16] == 8 && !std::strcmp(reinterpret_cast<const char*>(&a[44]), (up + "_A").c_str()) && !std::strcmp(reinterpret_cast<const char*>(&a[60]), "p_sev100_a")); }
+        if (s.assist) { CHECK(F.count(rowname(s.assist_row)) && F.count(dlc_file_name("obj/" + n + "_a.gmo"))); const B a = load(F[rowname(s.assist_row)]); CHECK(a[16] == 8 && !std::strcmp(reinterpret_cast<const char*>(&a[44]), (up + "_A").c_str()) && !std::strcmp(reinterpret_cast<const char*>(&a[60]), "p_sev100_a")); CHECK(skin_model_same_hits(load(F[dlc_file_name("obj/" + n + "_a.gmo")]), disc, {1})); }
     }
     CHECK(skins_dlc_files(mods, rows, read) == F);
+    {   // one that an older version prepared (travel only) is done again
+        const fs::path d = fs::path(mods) / "skins" / L[0].id; const B now = load(d / "model.gmo"); B old = model(look(1)); std::string w; CHECK(skin_model_travel(&old, disc, &w)); CHECK(now != old);
+        save(d / "model.gmo", old); save(d / "model.ok", {'1'}); skins_dlc_files(mods, rows, read); CHECK(skin_model_same_hits(load(d / "model.gmo"), disc, {1}));
+    }
 
     {   // the disc's rows: the first costume itself, not its other objects (fighter 29's weapon comes before the assist and the player is type 16)
         B t; put<uint32_t>(t, 12); put<uint32_t>(t, 5);

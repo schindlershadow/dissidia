@@ -55,9 +55,10 @@ bool skin_delete(const std::string& mods_dir, const std::string& id);
 using ReadRetail = std::function<bool(const std::string& asset, Bytes* out)>;   // a file of the disc's package
 using RetailRows = std::map<int, std::array<uint8_t, 0x44>>;                    // fighter -> the disc's row of the first costume (+0x100: the assist's)
 std::string row_code(const std::array<uint8_t, 0x44>& row);                     // "P_SEV100_1P" -> "sev100"
+std::string row_objx(const std::array<uint8_t, 0x44>& row);                     // the hit volumes: "obj/p_sev100.objx", of an assist "obj/p_sev100_a.objx"
 RetailRows retail_rows(const Bytes& objentry);                                  // main.bin's objentry.bin
 
-/// What the game finds as DLC for the skins that are on: file name -> host path. Gives each model the retail travel the first time.
+/// What the game finds as DLC for the skins that are on: file name -> host path. Gives each model the disc's travel and hit bones the first time.
 std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, const RetailRows& rows, const ReadRetail& retail);
 
 /// The 76-byte row file of a skin (test hook).

@@ -25,7 +25,7 @@ struct Line {   // A <-> Z
     size_t most = 0;
     std::function<bool(Bytes&)> edit;       // changes / drops what A sends
     Line() {
-        const auto r = [](int f, Bytes* m) { if (f != 14) return false; *m = model(); return true; };
+        const auto r = [](int f, Bytes* m, std::vector<int>* bones) { if (f != 14) return false; *m = model(); *bones = {1}; return true; };
         a.retail = z.retail = r; a.sha256 = z.sha256 = fake_sha;
         a.send = [this](const Mac&, Bytes b) { if (!edit || edit(b)) q.emplace_back(true, std::move(b)); };
         z.send = [this](const Mac&, Bytes b) { q.emplace_back(false, std::move(b)); };
@@ -54,7 +54,7 @@ static SkinFiles skin(Opt o = {}) {
 int main() {
     const SkinFiles good = skin();
     std::string why;
-    CHECK(skin_net_check(good, model(), &why)); if (!why.empty()) std::printf("%s\n", why.c_str());
+    CHECK(skin_net_check(good, model(), {1}, &why)); if (!why.empty()) std::printf("%s\n", why.c_str());
 
     {   // a whole skin through 10 % loss, byte for byte, and A learns that Z has it
         Line l; l.loss = 0.1;
@@ -98,6 +98,7 @@ int main() {
     fails("a fighter the disc does not have", good, nullptr, 77);
     { Opt o; o.index = 200; fails("a broken model", skin(o), nullptr); }
     { Opt o; o.travel = 9; fails("other travel", skin(o), nullptr); }
+    { Opt o; o.other = 9; fails("other hits", skin(o), nullptr); }
     { SkinFiles f = good; f.aura.resize(50); fails("a cut aura", f, nullptr); }
     { SkinFiles f = good; f.face.resize(70); fails("a broken picture", f, nullptr); }
     { SkinFiles f = good; f.face.clear(); f.aura.clear(); Line l; l.a.pick(0, 14, &f); l.run(100); CHECK(l.z.state(A, 0) == SkinState::Ready); }   // both are optional

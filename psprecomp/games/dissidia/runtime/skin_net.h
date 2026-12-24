@@ -1,7 +1,8 @@
 // games/dissidia/runtime/skin_net.h - the picked skins of an online group, sent over the ad-hoc side channel (docs/multiplayer.md "Skins").
 //
 // Every player announces the skins of his picks; the others fetch what they do not have. Nothing a peer says is trusted: sizes are capped
-// before anything is allocated, the hash must fit, and the model must pass the same checks as a local one, with the disc's travel to the byte.
+// before anything is allocated, the hash must fit, and the model must pass the same checks as a local one, with the disc's travel and
+// hit bones to the byte.
 // This class has no dependency on the running game (host test: tests/run_skin_net_test.sh). Not thread safe: the caller locks.
 #pragma once
 #include <array>
@@ -26,13 +27,13 @@ enum class SkinState { None, Waiting, Ready, Failed };
 
 Bytes skin_net_pack(const SkinFiles& f);                               // raw form: 3 x u32 size, then the files
 bool skin_net_unpack(const Bytes& raw, SkinFiles* out);                // false: the sizes do not add up
-/// Everything a received skin must be. `retail` is the disc's model of that fighter.
-bool skin_net_check(const SkinFiles& f, const Bytes& retail, std::string* why);
+/// Everything a received skin must be. `retail` is the disc's model of that fighter, `hit_bones` the bones its hits read (skin_hit_bones).
+bool skin_net_check(const SkinFiles& f, const Bytes& retail, const std::vector<int>& hit_bones, std::string* why);
 
 class SkinNet {
 public:
     std::function<void(const Mac&, Bytes)> send;                       // ff:ff:ff:ff:ff:ff = everyone in the group
-    std::function<bool(int fighter, Bytes* model)> retail;             // the disc's first costume model
+    std::function<bool(int fighter, Bytes* model, std::vector<int>* hit_bones)> retail;   // the disc's first costume
     std::function<Sha(const Bytes&)> sha256;
 
     /// This player's pick for a slot. fighter 0 = no skin there. False: the skin is too big to send.

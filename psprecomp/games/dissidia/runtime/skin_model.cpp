@@ -9,6 +9,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <map>
 
 namespace dissidia_skins {
 namespace {
@@ -236,11 +237,12 @@ bool travel_of(const Chunk& motion, int bone, Travel* t) {
     std::sort(t->curves.begin(), t->curves.end(), [](auto& a, auto& b) { return a.first < b.first; });
     return true;
 }
-bool same(const Travel& a, const Travel& b) {
-    if (a.loop != b.loop || a.rate != b.rate || a.curves.size() != b.curves.size()) return false;
+bool same_curves(const Travel& a, const Travel& b) {
+    if (a.curves.size() != b.curves.size()) return false;
     for (size_t i = 0; i < a.curves.size(); i++) if (a.curves[i].first != b.curves[i].first || *a.curves[i].second != *b.curves[i].second) return false;
     return true;
 }
+bool same(const Travel& a, const Travel& b) { return a.loop == b.loop && a.rate == b.rate && same_curves(a, b); }
 
 }  // namespace
 
@@ -336,6 +338,271 @@ bool skin_model_travel(Bytes* gmo, const Bytes& retail, std::string* why) {
     if (out.size() > kMaxBytes) return fail(why, "larger than 3 MB");
     *gmo = std::move(out);
     return true;
+}
+
+// ---- hits: the disc's bones as hidden copies ----
+namespace {
+constexpr char kPadBone[] = "_hit_pad";   // fills a model up to the place of the copies
+int parent_of(const Chunk& bone) {   // the last one counts, as in the game
+    int p = -1;
+    for (auto& k : bone.kids) if (k.type == PARENT && k.data.size() >= 4) p = u32(k.data, 0) == kNone ? -1 : int(u32(k.data, 0) & 0xFFFu);
+    return p;
+}
+bool is_place(const Chunk& c) { return (c.type >= 0x8046 && c.type <= 0x804D) || c.type == 0x80E1; }
+uint32_t channel_of(uint32_t type) { type &= 0xFFu; return type == 0x49 || type == 0x4A ? 0x4Bu : type; }   // the game keeps every kind of turn as one
+/// What the motions move of one bone (a mask of channels). A motion that leaves such a channel out takes it from the place in the model with the motions;
+/// a channel that none moves stays at the place in the model with the mesh. So a bone has two places, and each counts for its own channels.
+enum : int { STILL = 1, MOVED = 2 };
+int side_of(const Chunk& c, const std::vector<bool>& moved) { return moved[channel_of(c.type)] ? MOVED : STILL; }
+// a bone's own place: everything but its parent and what it draws
+std::vector<Chunk> place_of(const Chunk& bone, const std::vector<bool>& moved, int sides) {
+    std::vector<Chunk> v;
+    for (auto& k : bone.kids) if (is_place(k) && (side_of(k, moved) & sides)) v.push_back(k);
+    std::stable_sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.type < b.type; });
+    return v;
+}
+// The same movement: packs were written by other tools, which round the disc's values another way. 0.001 of a unit, or of a turn's sine.
+bool near(float a, float b) { return std::fabs(a - b) <= 1e-3f * std::max(1.f, std::fabs(b)); }
+bool near_curve(const Bytes& a, const Bytes& b) {
+    if (a == b) return true;
+    if (a.size() < 16 || b.size() < 16 || (u32(a, 0) & ~0x80u) != (u32(b, 0) & ~0x80u) || u32(a, 4) != u32(b, 4) || u32(a, 8) != u32(b, 8)) return false;
+    const size_t n = size_t(u32(a, 8)) * (1 + size_t(u32(a, 4)) * ((u32(a, 0) & 0x7F) == 2 ? 3 : 1)), ua = u32(a, 0) & 0x80 ? 2 : 4, ub = u32(b, 0) & 0x80 ? 2 : 4;
+    if (n > (a.size() - 16) / ua || n > (b.size() - 16) / ub) return false;
+    const auto at = [](const Bytes& c, size_t unit, size_t i) { return unit == 2 ? half(u16(c, 16 + 2 * i)) : f32(c, 16 + 4 * i); };
+    for (size_t i = 0; i < n; i++) if (!near(at(a, ua, i), at(b, ub, i))) return false;
+    return true;
+}
+bool near_words(const Bytes& a, const Bytes& b) {
+    if (a.size() != b.size()) return false;
+    for (size_t i = 0; i + 4 <= a.size(); i += 4) if (std::memcmp(&a[i], &b[i], 4) && !near(f32(a, i), f32(b, i))) return false;
+    return true;
+}
+bool same_place(const std::vector<Chunk>& x, const std::vector<Chunk>& y) {
+    if (x.size() != y.size()) return false;
+    for (size_t i = 0; i < x.size(); i++) if (x[i].type != y[i].type || x[i].data != y[i].data) return false;
+    return true;
+}
+// What moves a bone in one motion: all but the lines that show or hide it (these would also overwrite a hidden bone's mark).
+constexpr uint32_t kShow = 0x42;
+bool moves_of(const Chunk& motion, int bone, Travel* t) {
+    if (!travel_of(motion, bone, t)) return false;
+    t->curves.erase(std::remove_if(t->curves.begin(), t->curves.end(), [](auto& c) { return c.first >> 32 == kShow; }), t->curves.end());
+    return true;
+}
+bool same_moves(const std::vector<const Chunk*>& own, int a, const std::vector<const Chunk*>& want, int b) {
+    for (size_t i = 0; i < want.size(); i++) {
+        Travel ta, tb;
+        if (!moves_of(*own[i], a, &ta) || !moves_of(*want[i], b, &tb) || !same_curves(ta, tb)) return false;
+    }
+    return true;
+}
+// The next two give the skin's bone the disc's own numbers wherever the two are the same movement.
+void take_place(Chunk* bone, const std::vector<bool>& moved, int sides, const std::vector<Chunk>& disc) {
+    std::vector<Chunk*> place;
+    for (auto& k : bone->kids) if (is_place(k) && (side_of(k, moved) & sides)) place.push_back(&k);
+    std::stable_sort(place.begin(), place.end(), [](auto* a, auto* b) { return a->type < b->type; });
+    for (size_t i = 0; i < place.size() && place.size() == disc.size(); i++) if (place[i]->type == disc[i].type && near_words(place[i]->data, disc[i].data)) place[i]->data = disc[i].data;
+}
+bool take_moves(const std::vector<Chunk*>& own, int bone, const std::vector<const Chunk*>& want) {
+    for (size_t i = 0; i < want.size(); i++) {
+        Travel ta, tb;
+        if (!moves_of(*own[i], bone, &ta) || !moves_of(*want[i], bone, &tb)) return false;
+        for (auto& x : ta.curves) for (auto& y : tb.curves)
+            if (x.first == y.first && *x.second != *y.second && near_curve(*x.second, *y.second)) *const_cast<Bytes*>(x.second) = *y.second;   // own[i] is ours to change
+    }
+    return true;
+}
+uint32_t mark_of(const Chunk& bone) {   // 0: none
+    uint32_t v = 0;
+    for (auto& k : bone.kids) if (k.type == VISIBILITY && k.data.size() >= 4) v = u32(k.data, 0);
+    return (v & 0xFFFFFF00u) == kHitMark ? v : 0;
+}
+bool drop_spare_curves(Chunk* motion) {   // room for the copies: a curve that nothing uses, or a second equal one
+    std::vector<Chunk> all, keep, kids;
+    for (auto& k : motion->kids) if (k.type == FCURVE) all.push_back(std::move(k)); else kids.push_back(std::move(k));
+    std::map<Bytes, uint32_t> at;
+    std::vector<bool> kept(all.size(), false);
+    std::vector<uint32_t> to(all.size(), 0);
+    for (auto& k : kids) {
+        if (k.type != ANIMATE || k.data.size() < 16) continue;
+        const uint32_t ref = u32(k.data, 12), from = ref & 0xFFFu;
+        if (from >= all.size()) return false;
+        if (!kept[from]) {
+            const auto [it, first] = at.emplace(all[from].data, uint32_t(keep.size()));
+            if (first) keep.push_back(all[from]);
+            to[from] = it->second; kept[from] = true;
+        }
+        const uint32_t v = (ref & ~0xFFFu) | to[from];
+        std::memcpy(&k.data[12], &v, 4);
+    }
+    kids.insert(kids.end(), std::make_move_iterator(keep.begin()), std::make_move_iterator(keep.end()));
+    motion->kids = std::move(kids);
+    return true;
+}
+bool hidden(const Chunk& bone) { return bone.name().rfind(kHitBone, 0) == 0; }
+Chunk block_named(uint16_t type, std::string name) {
+    name.push_back('\0'); while (name.size() % 4) name.push_back('\0');
+    Chunk c; c.type = type; c.head.resize(8);
+    c.head.insert(c.head.end(), name.begin(), name.end());
+    const uint32_t hs = uint32_t(8 + c.head.size());
+    std::memcpy(&c.head[0], &hs, 4); std::memcpy(&c.head[4], &hs, 4);
+    return c;
+}
+}  // namespace
+
+bool skin_model_hits(Bytes* gmo, const Bytes& retail, const std::vector<int>& bones, std::string* why) {
+    Chunk a, b;
+    if (!parse_file(*gmo, &a, why) || !parse_file(retail, &b, why)) return false;
+    Chunk* ma = motion_model(&a);
+    const Chunk* mb = motion_model(&b);
+    if (!ma || !mb) return fail(why, "no motions inside");
+    // The motions can be in a model of their own; the game poses the bones of the one with the mesh (which places count: place_of).
+    const auto drawn = [](const Chunk& m) { return m.type == MODEL && m.first(PART); };
+    const Chunk* posed = mb;
+    for (auto& m : b.kids) if (drawn(m)) { posed = &m; break; }
+    const auto rb = posed->all(BONE), rm = mb->all(BONE), want = mb->all(MOTION), own = ma->all(MOTION);
+    if (own.size() < want.size()) return fail(why, "motions are missing");
+    std::vector<std::vector<bool>> moved(rb.size(), std::vector<bool>(256, false));
+    for (auto* m : want) for (auto& c : m->kids)
+        if (c.type == ANIMATE && c.data.size() >= 16 && u32(c.data, 0) >> 16 == BONE && (u32(c.data, 0) & 0xFFFu) < rb.size()) moved[u32(c.data, 0) & 0xFFFu][channel_of(u32(c.data, 4))] = true;
+    const auto disc_place = [&](size_t i, int sides) {
+        auto v = place_of(*rb[i], moved[i], sides & STILL);
+        if (i < rm.size()) for (auto& k : place_of(*rm[i], moved[i], sides & MOVED)) v.push_back(k);
+        std::stable_sort(v.begin(), v.end(), [](auto& x, auto& y) { return x.type < y.type; });
+        return v;
+    };
+    std::vector<Chunk*> my_motions;
+    for (auto& k : ma->kids) if (k.type == MOTION) my_motions.push_back(&k);
+    struct Skel { Chunk* model; std::vector<Chunk*> bones; size_t own; bool counts; int sides; };   // own: without the hidden ones at the end; sides: whose places count here
+    std::vector<Skel> skels;
+    const bool any_drawn = std::any_of(a.kids.begin(), a.kids.end(), drawn);
+    size_t nb = 0;   // every model gets the copies at the same places: behind the longest one's own bones
+    bool had = false;
+    for (auto& m : a.kids) {
+        if (m.type != MODEL) continue;
+        Skel k{&m, {}, 0, any_drawn ? drawn(m) : &m == ma, 0};
+        k.sides = (k.counts ? STILL : 0) | (&m == ma ? MOVED : 0);
+        for (auto& c : m.kids) if (c.type == BONE) k.bones.push_back(&c);
+        for (k.own = k.bones.size(); k.own && hidden(*k.bones[k.own - 1]);) k.own--;
+        for (size_t i = 0; i < k.own; i++) if (mark_of(*k.bones[i])) return fail(why, "a bone has the mark of a hidden hit bone");
+        had |= k.own < k.bones.size();
+        nb = std::max(nb, k.own);
+        skels.push_back(std::move(k));
+    }
+    std::vector<bool> used(rb.size(), false);
+    for (int h : bones) for (int i = h; i >= 0 && i < int(rb.size()) && !used[size_t(i)]; i = parent_of(*rb[size_t(i)])) used[size_t(i)] = true;
+    for (size_t i = 0; i < rb.size(); i++) {
+        if (!used[i]) continue;
+        for (auto& k : skels) if (i < k.own) take_place(k.bones[i], moved[i], k.sides, disc_place(i, k.sides));
+        if (!take_moves(my_motions, int(i), want)) return fail(why, "a motion uses a missing curve");
+    }
+    // which bones need a copy: one is different when it or any parent is
+    std::vector<int> state(rb.size(), 0);   // 1 the same, 2 different
+    for (size_t i = 0; i < rb.size(); i++) {
+        const int p = parent_of(*rb[i]);
+        if (p >= int(i)) return fail(why, "the disc's bones are out of order");
+        bool same = used[i] && (p < 0 || state[size_t(p)] == 1);
+        for (auto& k : skels) if (same && k.sides) same = i < k.own && (!k.counts || parent_of(*k.bones[i]) == p) && same_place(place_of(*k.bones[i], moved[i], k.sides), disc_place(i, k.sides));
+        state[i] = same && same_moves(own, int(i), want, int(i)) ? 1 : 2;
+    }
+    // One that differs brings all: the game turns the waist, the chest and the head after the motion (aim, look), and does it to a whole skeleton.
+    bool all_same = true;
+    for (size_t i = 0; i < rb.size(); i++) all_same = all_same && (!used[i] || state[i] == 1);
+    std::vector<int> copy(rb.size(), -1);
+    std::vector<Chunk> add;
+    for (size_t i = 0; i < rb.size(); i++) {
+        if (!used[i] || all_same) continue;
+        char name[16]; std::snprintf(name, sizeof name, "%s%03d", kHitBone, int(i));
+        Chunk c = block_named(BONE, name);
+        if (const int p = parent_of(*rb[i]); p >= 0) {
+            Chunk k; k.type = PARENT; k.data.resize(4);
+            const uint32_t r = uint32_t(BONE) << 16 | 1u << 12 | uint32_t(copy[size_t(p)]);
+            std::memcpy(&k.data[0], &r, 4); c.kids.push_back(std::move(k));
+        }
+        for (auto& k : disc_place(i, STILL | MOVED)) c.kids.push_back(std::move(k));
+        Chunk mark; mark.type = VISIBILITY; mark.data.resize(4);
+        const uint32_t v = kHitMark + uint32_t(i) + 1;
+        std::memcpy(&mark.data[0], &v, 4); c.kids.push_back(std::move(mark));
+        copy[i] = int(nb + add.size());
+        add.push_back(std::move(c));
+    }
+    if (nb + add.size() > kMaxBones) return fail(why, "too many bones to add the disc's for hits");
+    if (had) {   // it has hidden bones already: they must be exactly these
+        bool ok = true;
+        const std::vector<bool> none(256, false);
+        for (auto& k : skels) {
+            const size_t pad = nb - k.own;
+            ok = ok && !add.empty() && k.bones.size() == nb + add.size();
+            for (size_t i = 0; ok && i < pad; i++) ok = k.bones[k.own + i]->name() == kPadBone && parent_of(*k.bones[k.own + i]) < 0 && std::none_of(k.bones[k.own + i]->kids.begin(), k.bones[k.own + i]->kids.end(), is_place);
+            for (size_t i = 0; ok && i < add.size(); i++) ok = k.bones[nb + i]->name() == add[i].name() && parent_of(*k.bones[nb + i]) == parent_of(add[i]) && mark_of(*k.bones[nb + i]) == mark_of(add[i]) && same_place(place_of(*k.bones[nb + i], none, STILL), place_of(add[i], none, STILL));
+        }
+        for (size_t i = 0; ok && i < rb.size(); i++) if (copy[i] >= 0) ok = same_moves(own, copy[i], want, int(i));
+        if (!ok) return fail(why, "its hidden hit bones are not the disc's");
+        add.clear();
+    }
+    for (auto& k : skels) {
+        if (add.empty()) break;
+        size_t at = 0, seen = 0;
+        while (seen < k.own) if (k.model->kids[at++].type == BONE) seen++;
+        k.model->kids.insert(k.model->kids.begin() + long(at), add.begin(), add.end());
+        k.model->kids.insert(k.model->kids.begin() + long(at), nb - k.own, block_named(BONE, kPadBone));
+    }
+    std::vector<Chunk*> mine;
+    for (auto& k : ma->kids) if (k.type == MOTION) mine.push_back(&k);
+    for (size_t i = 0; i < want.size() && !add.empty(); i++) {
+        Chunk& m = *mine[i];
+        const auto rc = want[i]->all(FCURVE);
+        std::vector<Bytes> have; std::vector<Chunk> lines, curves;
+        for (auto* c : m.all(FCURVE)) have.push_back(c->data);
+        for (auto& c : want[i]->kids) {
+            if (c.type != ANIMATE || c.data.size() < 16 || u32(c.data, 0) >> 16 != BONE) continue;
+            const uint32_t bone = u32(c.data, 0) & 0xFFFu, from = u32(c.data, 12) & 0xFFFu;
+            if (bone >= copy.size() || copy[bone] < 0 || u32(c.data, 4) == kShow) continue;
+            if (from >= rc.size()) return fail(why, "a motion uses a missing curve");
+            size_t to = size_t(std::find(have.begin(), have.end(), rc[from]->data) - have.begin());   // the skin mostly has the same curve
+            if (to == have.size()) { have.push_back(rc[from]->data); curves.push_back(*rc[from]); }
+            if (to > 0xFFFu) return fail(why, "too many curves");
+            Chunk line = c;
+            const uint32_t target = (u32(c.data, 0) & ~0xFFFu) | uint32_t(copy[bone]), ref = (u32(c.data, 12) & ~0xFFFu) | uint32_t(to);
+            std::memcpy(&line.data[0], &target, 4); std::memcpy(&line.data[12], &ref, 4);
+            lines.push_back(std::move(line));
+        }
+        size_t first = 0;
+        while (first < m.kids.size() && m.kids[first].type != FCURVE) first++;
+        m.kids.insert(m.kids.begin() + long(first), lines.begin(), lines.end());
+        m.kids.insert(m.kids.end(), curves.begin(), curves.end());
+        if (!drop_spare_curves(&m)) return fail(why, "a motion uses a missing curve");
+    }
+    Bytes out(gmo->begin(), gmo->begin() + 16);
+    write(a, &out);
+    if (out.size() > kMaxBytes) return fail(why, "larger than 3 MB");
+    *gmo = std::move(out);
+    return true;
+}
+
+bool skin_model_same_hits(const Bytes& gmo, const Bytes& retail, const std::vector<int>& bones) {
+    Bytes b = gmo;
+    return skin_model_hits(&b, retail, bones, nullptr) && b == gmo;
+}
+
+std::vector<int> skin_hit_bones(const Bytes& objx, const Bytes& retail) {
+    std::vector<int> v;
+    // "ASC\1", u32 entries, then 16 bytes each from 16: u32 type, tag, offset, size
+    const size_t n = objx.size() < 16 ? 0 : std::min<size_t>(u32(objx, 4), (objx.size() - 16) / 16);
+    for (size_t i = 0; i < n; i++) {
+        const size_t at = u32(objx, 16 + i * 16 + 8), size = u32(objx, 16 + i * 16 + 12);
+        if (u32(objx, 16 + i * 16) != 5 || size < 16 || at > objx.size() || size > objx.size() - at) continue;
+        const size_t count = std::min<size_t>(u32(objx, at + 8), (size - 16) / 32);
+        for (size_t k = 0; k < count; k++) if (const uint16_t b = u16(objx, at + 16 + k * 32 + 6); !(b & 0x4000)) v.push_back(b);
+    }
+    Chunk f;
+    if (const Chunk* m = parse_file(retail, &f, nullptr) ? motion_model(&f) : nullptr) {
+        const auto b = m->all(BONE);
+        for (size_t i = 0; i < b.size(); i++) for (const char* w : {"head", "waist", "l_foot", "r_foot"}) if (b[i]->name() == w) v.push_back(int(i));
+    }
+    std::sort(v.begin(), v.end());
+    v.erase(std::unique(v.begin(), v.end()), v.end());
+    return v;
 }
 
 }  // namespace dissidia_skins

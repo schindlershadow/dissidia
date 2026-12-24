@@ -2,6 +2,7 @@
 #include "skin_share.h"
 #include "ability_merge.h"
 #include "package_mods.h"
+#include "skin_model.h"
 #include "skins.h"
 
 #include "hle/psp_hle_adhoc.h"
@@ -25,7 +26,7 @@ std::vector<std::pair<Mac, Bytes>> g_out;
 
 int64_t now_us() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-bool disc_model(int fighter, Bytes* out) {   // the disc's first costume model of a fighter
+bool disc_model(int fighter, Bytes* out, std::vector<int>* hit_bones) {   // the disc's first costume of a fighter
     static RetailRows rows;
     const std::string dir = dissidia_package_dir();
     if (rows.empty()) {
@@ -34,7 +35,10 @@ bool disc_model(int fighter, Bytes* out) {   // the disc's first costume model o
         rows = retail_rows(dissidia::main_bin_objentry(main));
     }
     const auto r = rows.find(fighter);
-    return r != rows.end() && dissidia::read_asset(dir, "", "obj/p_" + row_code(r->second) + "_1p.gmo", out);
+    Bytes objx;
+    if (r == rows.end() || !dissidia::read_asset(dir, "", "obj/p_" + row_code(r->second) + "_1p.gmo", out) || !dissidia::read_asset(dir, "", row_objx(r->second), &objx)) return false;
+    *hit_bones = skin_hit_bones(objx, *out);
+    return true;
 }
 
 void setup() {   // g_mu held

@@ -271,6 +271,10 @@ std::string row_code(const std::array<uint8_t, 0x44>& row) {
     return c;
 }
 
+std::string row_objx(const std::array<uint8_t, 0x44>& row) {
+    return "obj/" + std::string(reinterpret_cast<const char*>(&row[52]), strnlen(reinterpret_cast<const char*>(&row[52]), 16)) + ".objx";
+}
+
 Bytes skin_row_file(const std::array<uint8_t, 0x44>& retail, int row, int costume, const std::string& code, bool assist) {
     Bytes b(kRowFile, 0);
     b[0] = 12; b[4] = 1;
@@ -295,23 +299,24 @@ std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, 
         const std::string code = row_code(row->second);
         const fs::path dir = base / s.id;
         const std::string name = "p_" + code + "_" + char(std::tolower(costume_char(s.costume))) + "p", first = "obj/p_" + code + "_1p";
-        // the first time: the disc's travel, and its .cosx next to the model (without one the fighter has no voice)
-        const auto prepare = [&](const char* file, const std::string& asset) {
+        // the first time: the disc's travel and hits (a "1" is from a version without the hits), and its .cosx next to the model (without one the fighter has no voice)
+        const auto prepare = [&](const char* file, const std::string& asset, const std::array<uint8_t, 0x44>& r) {
             const fs::path done = dir / (std::string(file) + ".ok");
-            if (fs::exists(done, ec)) return true;
-            Bytes disc, m = read_file(dir / (std::string(file) + ".gmo"), kMaxModel);
+            if (read_file(done, 16) == Bytes{'2'}) return true;
+            Bytes disc, objx, m = read_file(dir / (std::string(file) + ".gmo"), kMaxModel);
             std::string why;
             if (skin_model_check(m, &why)) {
                 if (!retail(asset, &disc)) why = "the disc has no " + asset;
-                else if (skin_model_travel(&m, disc, &why) && skin_model_check(m, &why)) {
-                    if (write_file(dir / (std::string(file) + ".gmo"), m) && write_file(done, "1", 1)) return true;
+                else if (!retail(row_objx(r), &objx)) why = "the disc has no " + row_objx(r);
+                else if (skin_model_travel(&m, disc, &why) && skin_model_hits(&m, disc, skin_hit_bones(objx, disc), &why) && skin_model_check(m, &why)) {
+                    if (write_file(dir / (std::string(file) + ".gmo"), m) && write_file(done, "2", 1)) return true;
                     why = "its folder cannot be written";
                 }
             }
             std::fprintf(stderr, "[SKINS] %s (%s, %s) not used: %s\n", s.id.c_str(), s.pack.c_str(), file, why.c_str());
             return false;
         };
-        if (!prepare("model", first + ".gmo")) continue;
+        if (!prepare("model", first + ".gmo", row->second)) continue;
         if (!fs::exists(dir / "model.cosx", ec)) { Bytes c; if (retail(first + ".cosx", &c)) write_file(dir / "model.cosx", c); }
         fs::create_directories(gen, ec);
         const auto add = [&](const std::string& asset, const fs::path& p) { if (fs::exists(p, ec)) out[dlc_file_name(asset)] = p.u8string(); };
@@ -325,7 +330,7 @@ std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, 
         add("obj/" + name + ".exex", dir / "aura.exex");
         add("menu/jp/battle/chara_image/" + name + ".gim", dir / "face.gim");
         const auto arow = rows.find(s.fighter + 0x100);
-        if (s.assist_row && arow != rows.end() && prepare("assist", first + "_a.gmo")) {
+        if (s.assist_row && arow != rows.end() && prepare("assist", first + "_a.gmo", arow->second)) {
             add_row(arow->second, s.assist_row, true);
             add("obj/" + name + "_a.gmo", dir / "assist.gmo");
         }

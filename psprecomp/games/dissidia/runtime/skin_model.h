@@ -1,4 +1,4 @@
-// games/dissidia/runtime/skin_model.h - checks a costume model (GMO) from outside and gives it the retail travel (docs/formats.md).
+// games/dissidia/runtime/skin_model.h - checks a costume model (GMO) from outside and gives it the retail travel and hit bones (docs/formats.md).
 //
 // A costume model carries every animation of its fighter. The `trans_include` bone holds how far the fighter travels, so a costume with
 // other curves there changes a fight. skin_model_travel puts the curves of the disc's own model back.
@@ -16,5 +16,17 @@ bool skin_model_check(const std::vector<uint8_t>& gmo, std::string* why);
 bool skin_model_travel(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& retail, std::string* why);
 /// True when every retail motion is there with the same length, rate and `trans_include` curves, to the byte.
 bool skin_model_same_travel(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& retail);
+
+/// Hits follow the disc's skeleton, never the skin's: when one of `bones` (or a parent) is another one or moves in another way than on the
+/// disc, all of them get a hidden copy of the disc's bone with all its curves, at the end of the bones of every model in the file
+/// (docs/formats.md "Hit bones"). skin_hits.cpp makes the game read those. Curves that nothing uses go, to make room.
+/// Call it after skin_model_travel. False (gmo unchanged): no room, or it came with hidden bones that are not the disc's.
+bool skin_model_hits(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& retail, const std::vector<int>& bones, std::string* why);
+/// True when the model has exactly the hidden bones it needs.
+bool skin_model_same_hits(const std::vector<uint8_t>& gmo, const std::vector<uint8_t>& retail, const std::vector<int>& bones);
+/// The bones that hit volumes, throws and aim read: from the fighter's .objx (section 5) and the disc's model (head, waist, feet). Sorted.
+std::vector<int> skin_hit_bones(const std::vector<uint8_t>& objx, const std::vector<uint8_t>& retail);
+inline constexpr char kHitBone[] = "_hit_";
+inline constexpr uint32_t kHitMark = 0x54480000u;   // + its number + 1: the mask of drawn parts of a hidden bone (it has none). The names are gone once the game has loaded a model.
 
 }  // namespace dissidia_skins

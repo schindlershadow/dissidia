@@ -55,10 +55,22 @@ DissDlcToolkit (github.com/adriangl/DissDlcToolkit) builds costume DLC: 9 DLC co
 - `.cosx` of a costume carries the voice; without one the fighter is silent.
 
 ### Hit volumes (objx section 5)
-A 16-byte header, then 32-byte records: u32 group, u8 kind, u8 shape, u16 bone, 3 floats offset, float y offset, float radius 1, float radius 2. The bone is an **index** into the model's bones (0x4000 = the root), read from the model that is drawn: `FUN_08812664` places each volume with `FUN_088369A4`, the one place collision reads a bone matrix. So a costume with other body proportions has its hit volumes in other places. The disc's second and third costumes have them exactly where the first has them (within 0.001 units, every fighter).
+A 16-byte header, then 32-byte records: u32 group, u8 kind, u8 shape, u16 bone, 3 floats offset, float y offset, float radius 1, float radius 2. The bone is an **index** into the model's bones (0x4000 = the root), read from the model that is drawn: `FUN_08812664` places each volume with `FUN_088369A4`, the one place collision reads a bone matrix. So a costume with other body proportions would have its hit volumes in other places (see "Hit bones"). The disc's second and third costumes have them exactly where the first has them (within 0.001 units, every fighter).
 
 ### Costume packs: what a model may change
-Movement over the ground comes from the root bone's translation curves in the GMO, so a costume with other curves travels differently. `runtime/skin_model.cpp` puts the disc's curves into a pack's model; it also refuses a model with a broken structure. Of the 665 player costumes in three large packs 10 are damaged and 655 pass; all 655 then loaded and fought without a freeze. After that correction 318 of the 655 have every hit volume within 0.05 units of the disc's, 265 have at least one more than 1 unit away.
+Movement over the ground comes from the root bone's translation curves in the GMO, so a costume with other curves travels differently. `runtime/skin_model.cpp` puts the disc's curves into a pack's model; it also refuses a model with a broken structure. Of the 665 player costumes in three large packs 10 are damaged and 655 pass. Without the next section's bones only 318 of the 655 would have every hit volume within 0.05 units of the disc's.
+
+### Hit bones: hidden copies of the disc's skeleton
+A costume only changes looks: its hits are the disc's to the bone. When any bone that hits read (section 5, plus head, waist and feet for throws and aim) differs from the disc's in place, parent or movement, `skin_model_hits` adds hidden copies of all of them:
+
+- In **every** MODEL of the file, behind the longest bone list (`_hit_pad` bones fill a shorter one up), so the copies have the same numbers everywhere: `_hit_NNN`, NNN = the bone on the disc, parents among the copies, all of the disc's curves for that bone in every motion.
+- A file has one model with the motions and one or more with the mesh; the game poses the bones of the mesh model. A bone's rest place has two sources: a channel (place, turn, size) that some motion moves takes the value of the model **with the motions** while a motion leaves it out; a channel that no motion moves keeps the value of the **mesh** model. A copy carries the disc's value of each.
+- The names are unusable in a fight (the file's memory is reused), so a copy is told by its visibility word (bone +0x24, chunk 0x8042) = 0x54480000 + NNN + 1. It draws nothing. Motions that show and hide a bone (channel 0x42) are left out for copies.
+- The limit is 128 bones and 3 MB. Curves that no motion uses, and doubles, are dropped. Largest of the 655: 3,013,172 bytes, 37 copies; 41 need none.
+
+`runtime/skin_hits.cpp` makes the game use them: `FUN_088369A4` (actor, out, bone) reads the copy, except for the weapon trail (`FUN_0884D658`), which stays on the costume. After the motion the game turns waist, chest, arms and head towards the target and the looked-at point (`FUN_088050E0`, `FUN_08830D6C`, battle overlay `FUN_08A62390`): these run a second time on the copies. `FUN_0886CB0C` (bone +0xC4: do not blend between motions) marks the copy too.
+
+Checked in fights with the disc's own models with copies forced on, all 31 fighters: a copy is within 2.4e-7 of its bone at every read (rounding). `PSPRECOMP_SKIN_HITS_LOG=1` prints the largest difference per bone.
 
 ## Dissidia 012: character effects (effe) format notes
 

@@ -44,9 +44,10 @@ bool skin_net_unpack(const Bytes& raw, SkinFiles* out) {
     return true;
 }
 
-bool skin_net_check(const SkinFiles& f, const Bytes& retail, std::string* why) {
+bool skin_net_check(const SkinFiles& f, const Bytes& retail, const std::vector<int>& hit_bones, std::string* why) {
     if (!skin_model_check(f.model, why)) return false;
     if (!skin_model_same_travel(f.model, retail)) { *why = "it moves in another way than the disc's model"; return false; }
+    if (!skin_model_same_hits(f.model, retail, hit_bones)) { *why = "it has other hit bones than the disc's model"; return false; }
     if (!f.aura.empty() && (f.aura.size() > kMaxAura || f.aura.size() < 8 || f.aura.size() != 8 + uint64_t(get32(&f.aura[4])) * 80)) { *why = "a damaged aura file"; return false; }
     dissidia::GimImage g;
     if (!f.face.empty() && (f.face.size() > kMaxFace || !dissidia::gim_decode(f.face.data(), f.face.size(), 0, &g) || g.w > 256 || g.h > 256)) { *why = "a damaged picture"; return false; }
@@ -138,9 +139,10 @@ void SkinNet::finish(Got& g) {
     Bytes raw(g.raw), disc;
     uLongf n = g.raw;
     SkinFiles f;
+    std::vector<int> bones;
     if (uncompress(raw.data(), &n, g.data.data(), uLong(g.data.size())) != Z_OK || n != g.raw || sha256(raw) != g.sha || !skin_net_unpack(raw, &f)) g.why = "its bytes are not what was announced";
-    else if (!retail(g.fighter, &disc)) g.why = "the disc has no such fighter";
-    else if (skin_net_check(f, disc, &g.why)) g.why.clear();
+    else if (!retail(g.fighter, &disc, &bones)) g.why = "the disc has no such fighter";
+    else if (skin_net_check(f, disc, bones, &g.why)) g.why.clear();
     else if (g.why.empty()) g.why = "it is damaged";
     g.state = g.why.empty() ? SkinState::Ready : SkinState::Failed;
     if (g.state == SkinState::Failed) Bytes().swap(g.data);
