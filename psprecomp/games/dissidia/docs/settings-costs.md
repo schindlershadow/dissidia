@@ -54,7 +54,8 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 
 The Frame Generation row has no badge: the generator runs as its own program beside the game, and what it costs depends on the engine,
 the picture size and the number of generated frames. Its measured GPU times are in [frame-rate.md](frame-rate.md#measured). The
-game's own side, on a GTX 1660 SUPER (`[VKGL]` GPU ms per frame): about 0.45 to 0.5 with Off, 0.7 to 0.9 with 2x.
+game's own side, on a GTX 1660 SUPER with MAKO FG, resolution not recorded (`[VKGL]` GPU ms per frame): about 0.45 to 0.5 with Off,
+0.7 to 0.9 with 2x.
 
 ## How the rows use it
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).

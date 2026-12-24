@@ -73,8 +73,10 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
 - The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
-  that does not fit under it drops to the whole number that does (a change has to hold for 30 real frames). With no room for any
-  generated frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to the generator.
+  that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
+  frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
+  With no room for one generated frame per real frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  the generator.
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
@@ -96,9 +98,15 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   smear in a generated frame.
 - Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
   Picking a mode on OpenGL switches the renderer (restart).
-- **Not supported:** OpenGL, Android, macOS (the row is not listed on Android and macOS).
+- MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
+  does not check either beforehand. If the host does not start (an old glibc), the row keeps the chosen mode, the host is tried three
+  times, 2 s apart, then a toast says "MAKO FG stopped. Frames are no longer generated." and real frames stay for the session, again at
+  every start; the log has `[FG] host lost: start failed: ...`. A host that starts and then refuses the card for the missing extension
+  may show "Size WxH not supported: ..." on the Result row instead. Neither was tried on such a system.
+- **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
-  NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer.
+  NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
+  tests used a model folder copied by hand); Steam Deck (not tested yet).
 
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
@@ -123,26 +131,29 @@ Every failure leaves real frames on screen; the render thread never waits more t
 |---|---|
 | Download fails | The mode goes back to Off; "Not installed: <reason>. Choose a mode to try again." on a Result row (and a toast). Details: `[FG] download:` in the log. Unverified files are never installed |
 | Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
-| Installed files changed or damaged | The changed files are fetched again. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
+| Installed files changed or damaged | Fetched again at the next start with a mode on, not during the game. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
 | Reply late | Real frames until it comes |
 | Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
 | Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |
-| lsfg-vk or MAKO Vulkan layer active (Linux) | Nothing is generated: both layers are disabled at a start with a mode on; never two generators |
+| lsfg-vk or MAKO Vulkan layer active (Linux) | Both are disabled at a start with a mode on. One loaded because the mode was Off at the start: picking a mode asks for a restart. One that loads anyway: nothing is generated and the Result row says to turn it off |
 | Picture size the generator refuses | Real frames; said once on screen and on the Result row |
 | Driver cannot share images | The row is greyed with the reason |
 
-It can cost frames on a GPU that is already full. Measured with a fight held at about 16 fps under load (desktop, RX 7900 GRE): 2x
-gave 11 real fps and 11 to 15 shown against 14.6 to 16.1 with Off; Fill 13.7 to 14.7 real and 15 to 18 shown.
+It can cost frames on a GPU that is already full. Measured with LSFG, offscreen, on a desktop RX 7900 GRE that the test's own GPU load
+kept 88 to 99 % busy, with a test sleep (`PSPRECOMP_GE_SLOW=55:1`) bringing the game to about 16 fps, so not a purely GPU-limited
+case: 2x gave 11 real fps and 11 to 15 shown against 14.6 to 16.1 with Off; Fill 13.7 to 14.7 real and 13 to 18 shown.
 
 ### Measured
 
-`[FG]` lines: real / shown / generated per second.
+`[FG]` lines: real / shown / generated per second. The 3440 x 1440 rows are from an early build on X11 with vertical sync on and no
+other game on the card.
 
 | Machine | Case | Result |
 |---|---|---|
 | Desktop, RX 7900 GRE, Linux, 3440 x 1440 at 175 Hz | 2x, cap 120 | 60 / 120 / 60, present interval sd 0.10 ms, 16.7 ms added |
 | same | 4x, real 30 | 30 / 120 / 90, sd 0.09 ms, 33.3 ms added |
-| Laptop, RTX 3070, Windows, 960 x 544 | 2x | 60 / 120 / 60, 16.7 ms added; generator GPU time 1.56 ms median |
+| Laptop, RTX 3070, Windows, 960 x 544, no window on a screen (ssh) | 2x | 60 / 120 / 60, 16.7 ms added; generator GPU time 1.56 ms median |
+| same laptop, 1280 x 720 window on its screen | 2x, vsync on | 60 / 120 / 60, 16.7 ms added |
 
 GPU time of the generator alone per real frame (ms), for 1 / 3 / 7 generated frames (the game asks for at most 3):
 
