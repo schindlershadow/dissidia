@@ -334,10 +334,11 @@ def moved(text):
 
 
 def case_2x(a, bad):
-    # the player circles the dummy and attacks without a rest, so that the dumped frames are of a moving scene whenever they are taken
+    # the player circles the dummy without a rest, so that the dumped frames are of a moving scene whenever they are taken (no attacks:
+    # a hit can start a cut-in that holds the fight, and the script with it)
     lines = ['14000 home 3 -8 8']
     for t in range(15000, 105000, 4000):
-        lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)] + ['%d tap CIRCLE' % (t + d) for d in range(300, 4000, 700)]
+        lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)]
         lines += ['%d where' % (t + d) for d in range(0, 4000, 500)]
     lines.sort(key=lambda l: int(l.split()[0]))
     r = Run(a, '2x', 90, window=a.window, fps=120, extra_script='\n'.join(lines) + '\n')
