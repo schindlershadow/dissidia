@@ -50,6 +50,12 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 | Anisotropic filtering | 4 | 6.33 | 0 |
 | HDR, highlights on (any level) | on | | about +1.6 GPU ms in a fight with effects (109 to 100 fps); Steam Deck +1.1 |
 
+## Frame generation
+
+The Frame Generation row has no badge: the generator runs as its own program beside the game, and what it costs depends on the engine,
+the picture size and the number of generated frames. Its measured GPU times are in [frame-rate.md](frame-rate.md#measured). The
+game's own side, on a GTX 1660 SUPER (`[VKGL]` GPU ms per frame): about 0.45 to 0.5 with Off, 0.7 to 0.9 with 2x.
+
 ## How the rows use it
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).
 - FSR: the cost is the upscale pass (Upscale row = High). The FSR sharpness row (it replaces the normal Sharpness slider while FSR is on) carries only the

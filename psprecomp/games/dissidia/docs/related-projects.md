@@ -16,6 +16,17 @@ load at the same addresses as ours, so they can be used directly (checked: their
 - **[RocherBrockas/DissidiaDecompProject](https://github.com/RocherBrockas/DissidiaDecompProject)**, by Pierre
   Brossy. An early decompilation setup (splat, Ghidra scripts, a `PACKAGE.BIN` extractor, per-format notes). MIT.
   Some format notes in it are credited to Sky Noxt.
+- Frame generation ([frame-rate.md](frame-rate.md#frame-generation)) builds on:
+  - **[MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG)** by Eugenio Segala,
+    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for non-commercial use. The player's game downloads the author's
+    files, unchanged; none of them is in this repository or a release.
+  - **[LSFG4-VK](https://github.com/AreChen/LSFG4-VK)** by AreChen, GPL-3.0-only: `psprecomp-fg-lsfg`, a program of its own with its
+    licence and source, never linked into the game (which is GPL-2.0). It reads the player's own `Lossless.dll` of Lossless Scaling;
+    nothing of that is copied or shipped.
+  - **[Bloodframe](https://github.com/ducvd89/bloodframe)** by ducvd89, MIT: the MAKO runtime in `psprecomp-fg-mako`, and the idea
+    of using a player's Lossless Scaling from a game.
+  - **[lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)** by PancakeTAS: the Linux layer that first ran Lossless Scaling's frame
+    generation on Vulkan. No code of it is used; the game disables it while its own frame generation is on.
 - **[RecompLauncher](https://recomplauncher.com/game/dissidia012-pc)**: a launcher that lists recomps from their
   GitHub repos, installs them, and runs their setup from the player's disc image. VCKing101's port is listed there.
 

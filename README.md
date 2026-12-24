@@ -43,6 +43,8 @@ Change notes for every version are on the [Releases page](https://github.com/sch
 - Any resolution and screen shape: render scale, widescreen, ultrawide (HUD spread to the edges) and tall / folding-phone screens
 - HD textures: the Dissidia Recomp HD pack from the setup, plus your own packs; install several and switch in Settings
   ([texture packs](psprecomp/games/dissidia/docs/texture-packs.md))
+- Frame generation in battles (Vulkan, Linux and Windows; off by default): [MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG), downloaded on your
+  click, or LSFG with your own Lossless Scaling ([frame generation](psprecomp/games/dissidia/docs/frame-rate.md#frame-generation))
 - Vulkan or OpenGL; ray-traced shadows and reflections (Vulkan; on by default on GPUs with ray tracing, at a level that fits the GPU), ambient occlusion, HDR output and anti-aliasing
   <img width="924" height="1024" alt="image" src="https://github.com/user-attachments/assets/a3859890-f597-47ec-9072-84580993f20e" />
   <img width="2048" height="859" alt="image" src="https://github.com/user-attachments/assets/04351488-ff8a-45a2-8992-cacc45365728" />
@@ -180,6 +182,9 @@ The same list is in the game under Settings > System > Credits, and each setting
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).
+- [MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG) by Eugenio Segala ([CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), unchanged, non-commercial
+  use): the default frame generation model, downloaded from the author by your game, never shipped. [lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)
+  (PancakeTAS) showed the way for Lossless Scaling on Linux.
 - [LSFG4-VK](https://github.com/AreChen/LSFG4-VK) (AreChen, GPL-3.0-only, with DXVK's DXBC translator, zlib, and PicoSHA2, MIT;
   `psprecomp/runtime/third_party/lsfg4-vk`) and [Bloodframe](https://github.com/ducvd89/bloodframe)'s MAKO runtime with
   [volk](https://github.com/zeux/volk) (MIT; `psprecomp/runtime/third_party/bloodframe-mako`): only in the separate frame generation
