@@ -500,9 +500,20 @@ bool psp_fg_present(GLuint fbo) {
         return false;
     }
     if (!vkgl::active()) return false;
+    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako" or "lsfg" written there changes the engine in a running game, as the
+    // settings row does (fg_check.py, case switch). Looked at twice a second.
+    if (static const char* file = std::getenv("PSPRECOMP_FG_ENGINE_FILE"); file) {
+        static double at = 0;
+        if (present_now_ms() - at > 500) {
+            at = present_now_ms();
+            std::string want;
+            if (std::ifstream(file) >> want) g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+        }
+    }
     if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
         if (S.on) drop_host();
         S.engine = e;
+        std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
         S.off = S.no_dll = false;
         S.losses = {};
         S.restart_at = 0;
