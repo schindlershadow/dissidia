@@ -1,5 +1,6 @@
 void dissidia_cheats_register();   // cheats.cpp: System > Cheats
 void dissidia_credits_register();  // credits.cpp: System > Credits
+#include "psp_mark.h"
 #include "psp_screenfx.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -101,6 +102,7 @@ extern void dissidia_xmods_overlay_loaded(int ovl);
 extern void dissidia_netplay_install(uint8_t* rdram);
 
 bool dissidia_player_pos(float* P);   // camera.cpp
+std::string dissidia_mark_info();     // discord_presence.cpp
 int dissidia_ex_cores(float (*P)[3], int max);   // framerate.cpp
 
 namespace {
@@ -356,6 +358,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_stage_id_provider(dissidia_stage_id);
     dissidia_register_reflectivity();
     dissidia_register_relief();
+    psp_mark_set_info(dissidia_mark_info);
     psp_set_player_pos_provider(dissidia_player_pos);
     psp_set_pickup_lights_provider(dissidia_ex_cores);
     psp_settings_add_debug_toggle({"Light Editor", "Stage light editor (debug)\nShows a marker at every stage light and turns on the editing keys: F6 adds a light, F7 removes the selected one, J/L I/K U/O move it. Needs Ray-Traced Shadows. The lights and the full key list are in stage_lights.txt in the game folder. This session only.",

@@ -637,3 +637,16 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
   built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
+
+## Marking a spot
+
+F2 (or `MARK` on the debug socket) records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
+folder, named after the time, and a message names them:
+
+- `.png`: the window as shown.
+- `.txt`: version, stage, where the fighters stand, the camera as a `DCAM LOOK` line for the debug socket (after `DCAM 1`, it brings the
+  view back), the graphics settings that were saved, the surface in the middle of the screen (texture id, distance, place in the world) and
+  every other surface of the 3D scene with the part of the screen it covers. Raised-surface rules and texture packs use the same ids.
+
+It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
+Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).

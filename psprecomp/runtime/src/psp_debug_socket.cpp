@@ -1,6 +1,7 @@
 #include "psp_memory.h"
 #include "psp_env_hot.h"
 #include "psp_debug_cam.h"
+#include "psp_mark.h"
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
@@ -622,6 +623,7 @@ PspDebugReply psp_debug_handle_line(const char* line,
         psp_mem_watch_set(static_cast<uint32_t>(std::strtoul(line + 2, nullptr, 16)));
         return make_ok_empty();
     }
+    if (std::strcmp(line, "MARK") == 0) { psp_mark_request(); return make_ok_empty(); }   // the F2 key
     if (std::strncmp(line, "DCAM", 4) == 0) {
         // DCAM: debug camera on / off; DCAM 0|1; DCAM RUN (game runs / stops); DCAM POSE <yaw deg> <pitch deg> <x> <y> <z> (in the game camera's eye space); DCAM LOOK <eye xyz> <target xyz> [zoom] (world space)
         const char* a = skip_spaces(line + 4);

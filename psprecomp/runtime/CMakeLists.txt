@@ -290,6 +290,8 @@ set(RUNTIME_SOURCES
     src/psp_ge_texture.cpp
     src/psp_relief.cpp
     src/psp_relief_height.cpp
+    src/psp_mark.cpp
+    src/psp_mark_pick.cpp
     src/psp_tex_pack.cpp
     src/psp_astc.cpp
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
@@ -713,6 +715,9 @@ add_test(NAME dynres COMMAND test_dynres)
 add_executable(test_relief_height tests/test_relief_height.cpp src/psp_relief_height.cpp)
 target_include_directories(test_relief_height PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME relief_height COMMAND test_relief_height)
+add_executable(test_mark tests/test_mark.cpp src/psp_mark_pick.cpp)
+target_include_directories(test_mark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME mark COMMAND test_mark)
 add_executable(test_splash tests/test_splash.cpp)
 target_include_directories(test_splash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME splash COMMAND test_splash)
