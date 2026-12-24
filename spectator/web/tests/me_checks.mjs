@@ -17,7 +17,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'me_checks_'));
 const http = 20000 + Math.floor(Math.random() * 10000), udp = 30000 + Math.floor(Math.random() * 10000);
 const base = `http://127.0.0.1:${http}/watch`;
 const fakeDiscord = httpMod.createServer((rq, rs) => { const t = (rq.headers.authorization || '').replace('Bearer ', ''); const id = t.startsWith('tok-linked-') ? '111111111111111111' : t.startsWith('tok-other-') ? '222222222222222222' : '';
-  rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { id, username: 'x' } : { message: '401: Unauthorized' })); });
+  rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { application: { id: '1571969529272213605' }, scopes: ['identify'], user: { id, username: 'x' } } : { message: '401: Unauthorized' })); });
 await new Promise((r) => fakeDiscord.listen(0, '127.0.0.1', r));
 const cfg = { discord_api: `http://127.0.0.1:${fakeDiscord.address().port}`, http_port: http, udp_host: '127.0.0.1', udp_port: udp, base_path: '/watch', db_path: tmp + '/t.db', static_dir: dist, delay_ms: 150, idle_timeout_s: 3,
   min_store_frames: 30, cookie_secure: false, webcode_minutes: 0.04, code_attempts_per_ip_hour: 30, register_per_ip_hour: 1000, weblogin_per_pub_hour: 1000, replay_jobs_dir: tmp + '/jobs' };

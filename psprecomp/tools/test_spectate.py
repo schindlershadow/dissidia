@@ -607,6 +607,31 @@ class T(unittest.TestCase):
         log = "".join(list(s.lines.queue))
         for sec in secrets_: self.assertNotIn(sec, log)
 
+    def test_z4_discord_token_of_another_app(self):
+        """A Discord token signs in / links only when it was issued to our own app: any other app holds valid tokens of its users too."""
+        import http.server
+        apps = {"tok-ours-000001": "1571969529272213605", "tok-theirs-0001": "999999999999999999", "tok-nouser-0001": "1571969529272213605"}
+
+        class Discord(http.server.BaseHTTPRequestHandler):   # answers like Discord: /users/@me takes a token of any app
+            def do_GET(self):
+                t = self.headers.get("Authorization", "").replace("Bearer ", ""); user = {"id": "111111111111111111"}
+                body = user if self.path == "/users/@me" else {"application": {"id": apps.get(t)}, "scopes": ["identify"], **({} if "nouser" in t else {"user": user})}
+                self.send_response(200 if t in apps else 401); self.end_headers(); self.wfile.write(json.dumps(body).encode())
+            def log_message(self, *a): pass
+        dc = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Discord); threading.Thread(target=dc.serve_forever, daemon=True).start()
+        api = {"discord_api": "http://127.0.0.1:%d" % dc.server_port}
+        s = Srv(**api); n = Srv(discord_client_id="", **api)
+        try:
+            theirs = self._post(s, "/api/session", {"discord_token": "tok-theirs-0001"})
+            self.assertEqual((theirs[0], theirs[1].get("error"), "Set-Cookie" in theirs[2]), (403, "discord_rejected", False))
+            self.assertEqual(self._post(s, "/api/session", {"discord_token": "tok-nouser-0001"})[0], 403)
+            c, _, hh = self._post(s, "/api/session", {"discord_token": "tok-ours-000001"}); self.assertEqual(c, 200)
+            H = {"Origin": "http://127.0.0.1:%d" % s.http, "Cookie": hh["Set-Cookie"].split(";")[0]}
+            self.assertEqual(self._post(s, "/api/me/discord", {"access_token": "tok-theirs-0001"}, H)[0], 403)
+            self.assertEqual(self._post(s, "/api/me/discord", {"access_token": "tok-ours-000001"}, H)[0], 200)
+            self.assertEqual(self._post(n, "/api/session", {"discord_token": "tok-ours-000001"})[0], 403)   # no app set: nobody, not everybody
+        finally: s.stop(); n.stop(); dc.shutdown(); dc.server_close()
+
     def test_z4_web_sessions(self):
         s = Srv(webcode_minutes=0.03, code_attempts_per_ip_hour=8, weblogin_per_pub_hour=100)
         try:

@@ -1455,7 +1455,7 @@ class Server:
                 tok = str(data["discord_token"])
                 if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                     await R(400, {"error": "bad_token"}); return True
-                did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+                did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_client_id"), self.cfg.get("discord_api", "https://discord.com/api/v10"))
                 if not did:
                     await R(403, {"error": "discord_rejected"}); return True
                 dh = ID.discord_hash(self.secret, did)
@@ -1536,7 +1536,7 @@ class Server:
             tok = str(data.get("access_token", ""))
             if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                 await R(400, {"error": "bad_token"}); return True
-            did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+            did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_client_id"), self.cfg.get("discord_api", "https://discord.com/api/v10"))
             if not did:
                 await R(403, {"error": "discord_rejected"}); return True
             if not self.apply_ident(pub, {"discord_id": did}):
@@ -1582,12 +1582,15 @@ class Server:
     def dev_id(pub): return hashlib.sha256(b"dev|" + pub.encode()).hexdigest()[:8]
 
     @staticmethod
-    def discord_user_id(tok, api="https://discord.com/api/v10"):
-        """the numeric Discord user id for an OAuth access token ('' = rejected); blocking: run it in an executor"""
+    def discord_user_id(tok, client_id, api="https://discord.com/api/v10"):
+        """the numeric Discord user id for an OAuth access token issued to our own app ('' = rejected); blocking: run it in an executor.
+        /oauth2/@me names the app: /users/@me takes a token of any app, so whoever runs one could sign in here as its users"""
         import urllib.request
         try:
-            rq = urllib.request.Request(api.rstrip("/") + "/users/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
-            with urllib.request.urlopen(rq, timeout=8) as r: did = str(json.loads(r.read().decode("utf-8", "replace")).get("id", ""))
+            rq = urllib.request.Request(api.rstrip("/") + "/oauth2/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
+            with urllib.request.urlopen(rq, timeout=8) as r: a = json.loads(r.read().decode("utf-8", "replace"))
+            if not client_id or str(a["application"]["id"]) != str(client_id): return ""
+            did = str(a["user"]["id"])
         except Exception: return ""
         return did if re.fullmatch(r"\d{5,25}", did) else ""
 
