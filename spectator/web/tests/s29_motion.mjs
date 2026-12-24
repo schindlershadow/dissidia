@@ -37,7 +37,7 @@ try {
   ok(s.every((x, i) => !i || x.p >= s[i - 1].p), 'the progress only goes forward');
   const sw = await swapped(p, 'figures after the run'); const i1 = sw.findIndex((x) => x.p === 1), im = sw.findIndex((x) => x.made);
   ok(i1 >= 0 && im > i1, 'the figures are set up only after the frame with the last diamond has been shown (frame ' + i1 + ', set-up seen in frame ' + im + ')');
-  const fit = +(await p.$eval('.dl-stage', (e) => e.dataset.fit)); ok(fit >= 0.8 && fit <= 1, 'the pair shares one size factor between 0.8 and 1: ' + fit); ok(sw.some((x) => x.face[0] > 0.05 && x.face[0] < 0.95), 'the initials and the figures cross-fade');
+  const fit = +(await p.$eval('.dl-stage', (e) => e.dataset.fit)); ok(fit >= 0.7 && fit <= 1, 'the pair shares one size factor, and no figure is a speck (0.7 to 1): ' + fit); ok(sw.some((x) => x.face[0] > 0.05 && x.face[0] < 0.95), 'the initials and the figures cross-fade');
   // leaving in the middle of the count and coming back: no error, and the count ends on the truth again
   await p.evaluate(() => { location.hash = '#/players'; }); await p.waitForSelector('.prow'); await p.evaluate(() => { window.__s.length = 0; location.hash = '#/'; });
   await p.waitForSelector('.duel.enter'); await p.waitForTimeout(150); await p.evaluate(() => { location.hash = '#/history'; }); await p.waitForSelector('.hrow');
@@ -62,10 +62,23 @@ try {
   s = await p.evaluate(() => window.__s); ok(s.length > 3 && s.every((x) => x.mode === '' && x.face.join() === '1,1'), 'no WebGL: the initials stay, fully shown, on every frame (' + s.length + ' frames)');
   await p.context().close();
 
-  // ---- phone: the score is painted above the figures
-  p = await page(env, { w: 390, h: 844 }); await p.goto(env.url); await p.waitForSelector('.duel');
-  const z = await p.evaluate(() => { const s = getComputedStyle(document.querySelector('.dl-score')), st = getComputedStyle(document.querySelector('.dl-stage')); return [innerWidth, s.position, s.zIndex, st.zIndex]; });
-  ok(z[0] <= 760 && z[1] === 'relative' && +z[2] > (+z[3] || 0), 'phone: the score lies above the figures\' canvas ' + JSON.stringify(z)); await p.context().close();
+  // ---- phone: the score has its own row above the figures' canvas, so nothing drawn there can reach a digit; the figures stay inside the canvas over the whole turn
+  p = await page(env, { w: 390, h: 844 }); await p.goto(env.url); await p.waitForSelector('.duel'); await p.evaluate(() => document.querySelector('.duel').scrollIntoView({ block: 'center' }));
+  await p.waitForFunction(() => document.querySelector('.duel').dataset.mode === '3d', null, { timeout: 30000 }).catch(() => {});
+  const ph = await p.evaluate(() => { const R = (e) => e.getBoundingClientRect(), st = R(document.querySelector('.dl-stage')); return { vw: innerWidth, stage: st.top, digits: Math.max(...[...document.querySelectorAll('.dl-score b')].map((e) => R(e).bottom)), fig: window.__spectator.duel.reach().map((x) => x && [x.l, x.r, x.t, x.w].map(Math.round)), fit: document.querySelector('.dl-stage').dataset.fit }; });
+  ok(ph.vw <= 760 && ph.digits <= ph.stage, 'phone: the score ends above the figures\' canvas (digits end at ' + Math.round(ph.digits) + ', canvas starts at ' + Math.round(ph.stage) + ')');
+  ok(ph.fig.length === 2 && ph.fig.every((f) => f && f[0] >= 0 && f[1] <= f[3] && f[2] >= 0) && ph.fig[0][1] <= ph.fig[1][0], 'phone: both figures stay inside the canvas and apart over the whole turn [left, right, top, width] ' + JSON.stringify(ph.fig) + ', size factor ' + ph.fit);
+  await p.context().close();
+
+  // ---- a disc becomes known, then goes away: the page on screen stays until the rebuilt one has its data (no placeholder in between)
+  p = await page(env); await p.goto(env.url); await p.waitForSelector('.duel'); await p.waitForFunction(() => !document.querySelector('main .sk'));
+  const rebuilt = (sel) => p.evaluate(async (sel) => { const vis = (q) => [...document.querySelectorAll(q)].filter((e) => e.getClientRects().length).length, fr = []; let run = true; const f = () => { fr.push([vis('main .sk'), vis(sel)]); if (run) requestAnimationFrame(f); }; requestAnimationFrame(f);
+    const known = !!localStorage.getItem('dissidia-disc'); if (known) localStorage.removeItem('dissidia-disc'); else localStorage.setItem('dissidia-disc', '1'); window.__spectator.isoState.emit();
+    const m = document.getElementById('main'), had = 'swap' in m.dataset; const t0 = performance.now(); while ('swap' in m.dataset && performance.now() - t0 < 5000) await new Promise((r) => requestAnimationFrame(r)); await new Promise((r) => setTimeout(r, 200)); run = false;
+    return { had, ms: Math.round(performance.now() - t0 - 200), frames: fr.length, sk: fr.filter((x) => x[0]).length, none: fr.filter((x) => !x[1]).length, left: document.querySelectorAll('main [data-old]').length, now: vis(sel), on: !!localStorage.getItem('dissidia-disc') }; }, sel);
+  for (const [hash, sel, n] of [['#/', '.duel', 1], ['#/players', '.prow', 0], ['#/history', '.hrow', 0]]) { await p.evaluate((h) => { location.hash = h; }, hash); await p.waitForSelector('main ' + sel); await p.waitForFunction(() => !document.querySelector('main .sk'));
+    for (const what of ['known', 'removed']) { const r = await rebuilt(sel); ok(r.had && r.ms < 3000 && !r.sk && !r.none && !r.left && r.now > 0 && (!n || r.now === n) && r.on === (what === 'known'), hash + ', disc ' + what + ': rebuilt behind the page on screen, no placeholder and never empty ' + JSON.stringify(r)); } }
+  ok(!p.errs.length, 'disc known and removed on three pages: no errors ' + p.errs.join(' | ')); await p.context().close();
 
   // ---- reduced motion: the end state at once
   p = await page(env, { reduced: true }); await p.addInitScript(sampler); await p.goto(env.url); await p.waitForSelector('.duel'); await p.waitForTimeout(300);

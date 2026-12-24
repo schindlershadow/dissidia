@@ -62,14 +62,28 @@ function floorOf(f) {
   return min;
 }
 /** keep a figure's feet on its pedestal in whatever pose it is in (the animations move the body, so bounds taken once would leave it floating) */
-/** duel plate: how much smaller a figure wider than its corner (Garland's cape and sword) would have to be for the plate's edge to cut nothing; x = its place, edge = half the visible width.
- *  The pair then shares the smaller of the two factors (pairFit), so their sizes stay true to each other; what still passes the edge fades out there (CSS mask on .dl-stage).
- *  shortcut: measured once in the first pose, so a much wider plate later (a turned phone) keeps the size; measure again in resize() if that shows */
-function fitDuel(f, x, edge) {
-  f.root.updateMatrixWorld(true); let out = 0, inn = 0;   // furthest reach towards the plate's edge and towards its middle
-  f.object.traverse((o) => { if (!o.isMesh || !o.geometry.attributes.position) return; for (let v = o; v; v = v.parent) if (!v.visible) return;   // (a hidden weapon set or form does not count)
-    for (let k = 0, n = o.geometry.attributes.position.count; k < n; k += 3) { o.getVertexPosition(k, gv); gv.applyMatrix4(o.matrixWorld); const d = (gv.x - x) * Math.sign(x); if (d > out) out = d; else if (-d > inn) inn = -d; } });
-  const room = edge - Math.abs(x); f.own = Math.max(0.8, Math.min(1, 0.85 * room / (out || 1), 2.2 * room / (inn || 1)));   // (0.85: the slow turn swings a cape a little further out; inwards a long blade may reach behind the score; never below 0.8: a tip that leaves the plate is better than a tiny figure)
+const TURN = 0.12, FACE = 0.55, VIEW = Math.tan(7 * Math.PI / 180) * 13.4;   // duel plate: the two stand turned towards each other (FACE) and turn slowly a little each way (TURN), radians; VIEW = half the visible height, world units
+/** duel plate: the figure's points around its place, at full size and not turned (x, y, z triples), taken at `poses` moments of its idle pose (it sways: Garland's cape by a few px), each with the soles put back on the pedestal as frame() does.
+ *  fitPair() works on these, so a resize needs no new pose. */
+function shape(f, poses = 1) {
+  const r = f.root, rot = r.rotation.y, sc = r.scale.x, pts = [], from = [], far = [], idle = f.iso && f.rig.c.motions[f.rig.idle], len = idle ? Math.max(1, idle.end - idle.start) : 120; r.rotation.y = 0; r.scale.setScalar(1);
+  if (poses > 1) { poses = Math.max(poses, Math.ceil(len / 3)); f.calm = null; } const step = Math.ceil(poses / 24);   // (the disc's idle motion is measured every 3 frames of its whole loop. Longer loops take every step-th point, a different one each time, so the work stays the same)
+  for (let m = 0; m < poses; m++) { if (poses > 1) { f.pose(m * len / poses / 30, 0.1); ground(f); } r.updateMatrixWorld(true); from.push(pts.length); let d = 0;
+    f.object.traverse((o) => { if (!o.isMesh || !o.geometry.attributes.position) return; for (let v = o; v && v !== r; v = v.parent) if (!v.visible) return;   // (a hidden weapon set or form does not count)
+      for (let k = m % step, n = o.geometry.attributes.position.count; k < n; k += step) { o.getVertexPosition(k, gv); gv.applyMatrix4(o.matrixWorld); const x = gv.x - r.position.x; pts.push(x, gv.y - r.position.y, gv.z); d = Math.max(d, x * x + gv.z * gv.z); } }); far.push(d); }
+  r.rotation.y = rot; r.scale.setScalar(sc); r.updateMatrixWorld(true);
+  // Feral Chaos throws his wings out for 28 of his 235 frames, far past his corner: the plate shows such a figure only in the longest calm part of its loop (pose() plays it back and forth)
+  const lim = [...far].sort((x, y) => x - y)[poses >> 1] * 1.9; let a = 0, b = 0;
+  if (f.iso && far.some((d) => d > lim)) { for (let m = 0, s = 0; m <= poses; m++) if (m === poses || far[m] > lim) { if (m - s > b - a) { a = s; b = m; } s = m + 1; }
+    if (b - a > 8) { a += 2; b -= 2; f.calm = [Math.round(a * len / poses), Math.round((b - 1) * len / poses)]; return new Float32Array(pts.slice(from[a], from[b] ?? pts.length)); } }
+  return new Float32Array(pts);
+}
+/** how far those points are drawn to the left (lo) and right (hi) of the place x when the figure stands at `yaw` and turns slowly each way (world units in the plane of the pedestals: what is nearer to the camera is drawn larger) */
+function span(pts, yaw, x) {
+  let lo = 0, hi = 0;
+  for (const a of [yaw - TURN, yaw, yaw + TURN]) { const c = Math.cos(a), sn = Math.sin(a);
+    for (let k = 0; k < pts.length; k += 3) { const u = (x + pts[k] * c + pts[k + 2] * sn) * 13.4 / (13.4 + pts[k] * sn - pts[k + 2] * c) - x; if (u > hi) hi = u; else if (-u > lo) lo = -u; } }   // (13.4 = the camera's distance)
+  return { lo, hi };
 }
 function ground(f) {
   if (!f.rig || !f.root) return;
@@ -150,8 +164,22 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
   const taken = (i, char) => (move) => figs.some((o, j) => j !== i && o && o.reel && o.char === char && o.reel.playing() === move);
   // duel plate: both figures get the smaller of their two factors, and neither is shown (or reported to onReady) before both are there: no change of size on screen
   const pairDone = () => !places.some((_, k) => want[k] && !figs[k]);
-  const pairFit = () => { const all = pairDone(), fit = Math.min(1, ...figs.filter((o) => o && o.own).map((o) => o.own)); host.dataset.fit = fit.toFixed(2);
-    figs.forEach((o) => { if (!o || !o.root) return; o.fit = fit; if (o.rise < 0) o.root.scale.setScalar(fit); o.root.visible = all && !o.crystal; }); };   // (no stand-in crystal either: the plate keeps its initials there)
+  // Each stands at the angle nearest to facing its rival at which it fits its corner: a long blade then points at the viewer and not across the plate or out of it.
+  // Where no angle is enough the pair is made smaller together, so their sizes stay true to each other. Measured again on every resize (a turned phone).
+  const YAWS = [0, -0.2, 0.2, -0.4, 0.4, -0.6, 0.6, 0.8, 1, 1.2];   // away from FACE, in the order they are tried (less = more towards the viewer; FACE + 1 = in profile, looking at the rival)
+  const fitPair = () => {
+    const all = pairDone(), edge = VIEW * cam.aspect, narrow = host.clientWidth < 740, two = figs.slice(0, 2).map((f, i) => (f && f.pts ? { f, x: places[i].x, left: places[i].x < 0 } : null));
+    // out = towards the plate's edge, inn = towards its middle. On a wide plate the score stands in the middle: a figure keeps to its corner on both sides.
+    // On a narrow one the score is above, so a blade may point across the middle as far as the rival leaves room (Sephiroth at Cloud).
+    const io = (o, yaw) => { const sp = span(o.f.pts, yaw, o.x); return o.left ? { out: sp.lo, inn: sp.hi } : { out: sp.hi, inn: sp.lo }; };
+    two.forEach((o) => { if (o) o.at = io(o, o.left ? FACE : -FACE); });
+    two.forEach((o, i) => { if (!o) return; const room = (edge - Math.abs(o.x)) * 0.92, other = two[1 - i], mid = narrow ? Math.abs(o.x) * 1.84 - Math.min(other ? other.at.inn : 0, Math.abs(o.x) * 0.92) : room; let best = null;   // (0.92: the idle pose sways a little more than the moments that were measured)
+      for (const d of YAWS) { const yaw = (o.left ? 1 : -1) * (FACE + d), r = io(o, yaw), need = Math.max(r.out / room, r.inn / mid); if (!best || need < best.need) best = { yaw, need, r }; if (need <= 1) break; }
+      o.f.yaw = best.yaw; o.r = best.r; o.need = Math.max(best.r.out / room, o.f.top / ((1.36 + VIEW - ped[i].top) * 0.92), narrow ? 0 : best.r.inn / room); });
+    const on = two.filter(Boolean), fit = Math.min(1, ...on.map((o) => 1 / o.need), narrow && on.length ? Math.abs(on[0].x) * 1.84 / on.reduce((n, o) => n + o.r.inn, 0) : 1);
+    host.dataset.fit = fit.toFixed(2);
+    figs.forEach((f) => { if (!f || !f.root) return; f.fit = fit; if (f.rise < 0) f.root.scale.setScalar(fit); if (f.yaw != null) f.root.rotation.y = f.yaw; f.root.visible = all && !f.crystal; });   // (no stand-in crystal either: the plate keeps its initials there)
+  };
   async function setFig(i, pl) {   // i = podium index (0 gold, 1 silver, 2 bronze); pl = player json (top_costume {char, costume}) or null
     const tc = pl && pl.top_costume, sig = tc ? pl.id + ':' + tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
     if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i, !!first[i]); first[i] = true; if (!tc) { draw(); return; }
@@ -160,7 +188,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
         const rig = await createIsoRig(tc.char, tc.costume), reel = still || duel ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
         const bl = blender(() => rig.view.bones), ex = i === 0 && !solo && !duel;   // first place stands in its EX Mode form (the EX weapon set)
-        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false, exMode: ex }); bl.after(t); note(i, r && r.move); } };
+        f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else { const c = f.calm, n = Math.floor(t * 30); rig.pose({ script: 1, motion: -1, mt: c ? c[0] + Math.abs((n + c[1] - c[0]) % (2 * (c[1] - c[0])) - (c[1] - c[0])) : n, air: false, exMode: ex }); } bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
       }
       else {
@@ -171,11 +199,12 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     const root = new THREE.Group();
     if (f) { f.object.scale.multiplyScalar(dispH(f.height) / f.height); root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); if (duel) { if (f.object) fitDuel(f, places[i].x, Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect); pairFit(); } ground(f); draw();
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); if (duel) { if (f.object) { f.pts = shape(f, 12); f.pose(0, 0.016); f.top = 0.1; for (let k = 1; k < f.pts.length; k += 3) if (f.pts[k] > f.top) f.top = f.pts[k]; } fitPair(); } ground(f); draw();
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = duel ? 14 : w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36;
-    if (duel) places.forEach((p, i) => { p.x = (i ? 1 : -1) * Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect * (cam.aspect > 2.2 ? 0.76 : mobile ? 0.72 : 0.66); ped[i].g.position.x = p.x; if (figs[i] && figs[i].root) figs[i].root.position.x = p.x; }); cam.updateProjectionMatrix(); draw(); }
+    if (duel) places.forEach((p, i) => { p.x = (i ? 1 : -1) * VIEW * cam.aspect * (w < 740 ? 0.5 : cam.aspect > 2.2 ? 0.76 : 0.66); ped[i].g.position.x = p.x; if (figs[i] && figs[i].root) figs[i].root.position.x = p.x; });   // (a narrow plate has the score above the figures: each stands in the middle of its half)
+    cam.updateProjectionMatrix(); if (duel) fitPair(); draw(); }
   function frame(t, dt) {
     tNow = t;
     if (!still) {
@@ -190,7 +219,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
     figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar((0.85 + 0.15 * ease(k)) * (f.fit || 1)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(f.fit || 1); } } });
     leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
-    figs.forEach((f, i) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; if (duel && f && !still) f.root.rotation.y = (i ? -0.55 : 0.55) + Math.sin(t * 0.8 + i * 2) * 0.12; });   // (duel plate: no attacks, the two only stand and turn a little towards each other, so they stay on their pedestals)
+    figs.forEach((f, i) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; if (duel && f && !still) f.root.rotation.y = (f.yaw ?? (i ? -FACE : FACE)) + Math.sin(t * 0.8 + i * 2) * TURN; });   // (duel plate: no attacks, the two only stand and turn a little towards each other, so they stay on their pedestals)
     host.dataset.floor = figs.slice(0, places.length).map((f, i) => (f && f.soles && f.rise < 0 ? (floorOf(f) - ped[i].top).toFixed(2) : '-')).join(' ');   // soles above the pedestal (tests)
     renderer.render(scene, cam);
     if (!duel || pairDone()) figs.forEach((f, i) => { if (f && !f.told) { f.told = true; if (onReady) onReady(i, !!f.iso, !f.crystal); } });   // told only now: the figure is on screen (real = not the crystal that stands in for a figure that failed)
@@ -209,7 +238,11 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
   const api = {
     still, canvas, get frames() { return tNow; },
     /** players: the ranked top three in order (index 0 = first place) */
-    set(players) { for (let i = 0; i < places.length; i++) setFig(i, players[i] || null); },
+    set(players) { return Promise.all(places.map((_, i) => setFig(i, players[i] || null))); },
+    /** duel plate (tests): each figure's drawn box inside the stage over its slow turn, CSS px (l, r, t), with its size factor and angle; fresh = from the pose of this moment */
+    reach(fresh) { const px = host.clientHeight / (2 * VIEW), W = host.clientWidth; return figs.slice(0, places.length).map((f, i) => { if (!f || !f.pts) return null;
+      const pts = fresh ? shape(f) : f.pts, sp = span(pts, f.yaw, places[i].x), cx = W / 2 + places[i].x * px; let top = 0; for (let k = 1; k < pts.length; k += 3) if (pts[k] > top) top = pts[k];
+      return { l: cx - sp.lo * f.fit * px, r: cx + sp.hi * f.fit * px, t: host.clientHeight / 2 - (ped[i].top + top * f.fit - 1.36) * px, fit: f.fit, yaw: f.yaw, w: W, h: host.clientHeight }; }); },
     /** the viewer's ISO became ready / went away: rebuild the figures with real models */
     refresh(players) { want = [null, null, null]; api.set(players); },
     dispose() { alive = false; if (raf) cancelAnimationFrame(raf); if (io) io.disconnect(); ro.disconnect(); for (let i = 0; i < 3; i++) clearFig(i); leaving.forEach((l) => scene.remove(l.f.root)); renderer.dispose(); canvas.remove(); },

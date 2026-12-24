@@ -19,7 +19,6 @@ main h2 { font-size: 1.05rem; letter-spacing: .05em; text-transform: none; text-
 .dl-face { flex: 1; display: grid; place-items: center start; } .dl-side.b .dl-face { place-items: center end; }
 .dl-face .ci-s { width: 150px; height: 170px; margin: 0; filter: none; --tc: var(--a); } .dl-face .ci-s[data-icon=initials]:not(:empty) { width: 150px; height: 170px; font-size: 2.6rem; } .dl-side.b .dl-face .ci-s { --tc: var(--b); }
 .dl-face { transition: opacity .35s; } .duel[data-mode="3d"] .dl-face { opacity: 0; visibility: hidden; transition: opacity .35s, visibility 0s .35s; }
-.dl-stage { -webkit-mask-image: linear-gradient(90deg, #0000, #000 28px, #000 calc(100% - 28px), #0000); mask-image: linear-gradient(90deg, #0000, #000 28px, #000 calc(100% - 28px), #0000); }   /* (a blade or cape that passes the plate's edge fades out there) */
 .dl-stage canvas { opacity: 0; transition: opacity .35s; } .duel[data-mode="3d"] .dl-stage canvas { opacity: 1; }   /* (the figures are built after the run has played; once both are drawn they cross-fade with the initials, so a corner is never empty) */
 .dl-mid { position: relative; text-align: center; display: flex; flex-direction: column; align-items: center; min-width: 0; }
 .dl-mid h1 { font-size: 1.25rem; letter-spacing: .05em; text-transform: none; }
@@ -143,10 +142,11 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
 @media (max-width: 1100px) { .fr-cols { grid-template-columns: 1fr 1fr; } .fr-cols > :last-child { grid-column: 1 / -1; } .pl-cols:has(> .beats:not([hidden])), .pl-head:has(> .podium:not([hidden])):has(> .race:not([hidden])) { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 760px) {
   .sk-duel { min-height: 560px; } .sk-player { min-height: 780px; } .prows > .sk i { height: 85px; } .picks { min-height: 44px; } .pod-plates { min-height: 140px; }
-  .duel { grid-template-columns: 1fr 1fr; padding: 14px 14px 18px; min-height: 0; gap: 0 12px; } .dl-stage { inset: 44px 0 auto; height: 200px; } .dl-mid { display: contents; }
-  .dl-mid h1 { grid-column: 1 / -1; grid-row: 1; text-align: center; font-size: 1.1rem; } .dl-score { grid-column: 1 / -1; grid-row: 2; height: 200px; align-items: center; font-size: 4.2rem; position: relative; z-index: 1; }   /* (above the figures: a blade passes behind the digits) */
+  .duel { grid-template-columns: 1fr 1fr; padding: 14px 14px 18px; min-height: 0; gap: 0 12px; } .dl-stage { inset: 112px 0 auto; height: 190px; } .dl-mid { display: contents; }
+  .dl-mid h1 { grid-column: 1 / -1; grid-row: 1; text-align: center; font-size: 1.1rem; } .dl-score { grid-column: 1 / -1; grid-row: 2; height: 68px; margin-bottom: 190px; align-items: center; font-size: 3.6rem; }   /* (the score has its own row above the figures: each figure gets half the plate, and no weapon reaches a digit) */
   .dl-side { grid-row: 3; justify-content: flex-start; padding-top: 6px; } .dl-name { font-size: 1.15rem; } .dl-fact { font-size: .92rem; }
   .duel .runline { grid-column: 1 / -1; height: 100px; margin: 14px 0; } .dl-do { grid-column: 1 / -1; } .dl-do .btn { min-height: 46px; flex: 1 1 auto; justify-content: center; }
+  @media (max-width: 400px) { .sk-duel { min-height: 638px; } }   /* (the two buttons and the rank line wrap there) */
   .dl-face { position: absolute; bottom: 100%; left: 0; height: 170px; } .dl-side.b .dl-face { left: auto; right: 0; } .dl-face .ci-s, .dl-face .ci-s[data-icon=initials]:not(:empty) { width: 76px; height: 86px; font-size: 1.4rem; }
   .fr-cols, .pl-cols.even, .pl-top:has(> .hero:not([hidden])) { grid-template-columns: minmax(0, 1fr); gap: 28px; } .pl-top .podium-stage { height: 270px; } .pl-top .hero { order: 2; }
   .picks { flex-wrap: nowrap; overflow-x: auto; margin-inline: -12px; padding: 0 12px; scrollbar-width: none; } .pick, .picks > span { flex: none; } .pick { min-height: 44px; }

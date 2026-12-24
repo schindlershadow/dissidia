@@ -77,7 +77,7 @@ export function duelPlate(r, { own = false, fresh } = {}) {
   if (webglOK() && r.players.every((p) => p.top_costume)) Promise.all([import('./podium.js'), run && run.done, discRead()]).then(([m]) => {
     if (dead) return; disc = isoState.ready;
     pod = m.createPodium(stage, { duel: true, onReady: (i, iso, real) => { timing('fig3d', { models: iso ? 'iso' : 'standin' }); el.dataset.models = iso ? 'iso' : 'standin'; if (real) drawn.add(i); else { drawn.delete(i); better(); } swap(); } });
-    pod.set(r.players);
+    pod.set(r.players); if (window.__spectator) window.__spectator.duel = pod;   // test hook
   }).catch((e) => { console.warn('3D figures unavailable', e); better(); }); else better();
   return { el, stop() { dead = true; off(); if (run) run.stop(); if (pod) pod.dispose(); } };
 }

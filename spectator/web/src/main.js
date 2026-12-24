@@ -49,15 +49,26 @@ const routes = [
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
   [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => import('./debug/index.js').then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
 ];
-let dispose = null, token = 0, shown = null, fade = null, st = 0;
+let dispose = null, token = 0, shown = null, fade = null, st = 0, old = null;
+// a page that is only rebuilt (a disc became known) stays on screen until its successor has its data: no placeholder in between
+const endSwap = () => { if (!old) return; const o = old; old = null; o.mo.disconnect(); clearTimeout(o.t); try { if (o.dispose) o.dispose(); } catch (e) { console.error(e); } o.nodes.forEach((x) => x.remove()); delete main.dataset.swap; };
+const fresh = () => [...main.childNodes].filter((x) => !old.nodes.includes(x));
+const swapWhenReady = () => { if (old && fresh().length && !fresh().some((x) => x.nodeType === 1 && (x.matches('.sk') || x.querySelector('.sk')))) endSwap(); };
 // every history entry remembers how far it was scrolled: Back and Forward return there, a new page starts at the top
 history.scrollRestoration = 'manual';
 addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => history.replaceState({ ...history.state, y: scrollY }, ''), 120); }, { passive: true });
 async function route() {
   const my = ++token;
-  if (dispose) { try { dispose(); } catch (e) { console.error(e); } dispose = null; }
-  main.replaceChildren(); mark();
   const hash = location.hash || '#/';
+  if (hash === shown && main.firstChild && !old) {
+    old = { dispose, nodes: [...main.childNodes], mo: new MutationObserver(swapWhenReady), t: setTimeout(endSwap, 3000) }; dispose = null;
+    old.nodes.forEach((x) => { if (x.nodeType === 1) x.dataset.old = ''; }); main.dataset.swap = ''; old.mo.observe(main, { childList: true, subtree: true });
+  } else {
+    if (hash !== shown) endSwap();
+    if (dispose) { try { dispose(); } catch (e) { console.error(e); } dispose = null; }
+    if (old) fresh().forEach((x) => x.remove()); else main.replaceChildren();   // (rebuilt twice in a row: the first successor is dropped, the page on screen stays)
+  }
+  mark();
   if (hash !== shown) {   // (not when the same page is only rebuilt)
     shown = hash; clearTimeout(st); if (fade) fade.cancel();
     const y = (history.state && history.state.y) || 0; main.style.minHeight = y ? y + innerHeight + 'px' : ''; scrollTo(0, y);   // (tall enough to return to the place before the data is back)
@@ -67,7 +78,7 @@ async function route() {
   }
   for (const [re, fn] of routes) {
     const m = re.exec(hash); if (!m) continue;
-    const d = await fn(m, main); if (my !== token) { if (d) d(); return; } dispose = d || null;
+    const d = await fn(m, main); if (my !== token) { if (d) d(); return; } dispose = d || null; swapWhenReady();
     if (!/^#\/(live|file)/.test(hash)) document.title = 'Dissidia 012 Spectator';
     pageView(hash, { disc: isoState.ready ? isoState.via || 'file' : '' });
     (window.requestIdleCallback || setTimeout)(restoreLater);
