@@ -288,12 +288,12 @@ def case_2x(a, bad):
 
 
 def case_pause(a, bad):
-    r = Run(a, 'pause', 90)
+    # the pad script presses START itself: a socket press is overridden by it, and its attacks would close the menu
+    script = '14000 home 3 -8 8\n15000 analog 40 128\n20000 analog 215 128\n25000 analog 128 128\n30000 tap START 150\n'
+    r = Run(a, 'pause', 90, extra_script=script)
     try:
-        generating(r)
-        time.sleep(3)
-        r.g.press('START', ms=150)
-        at = r.wait(r'\[FG\] real frames: not in a running fight', timeout=30)
+        first = generating(r)   # START comes after 16 s of fight
+        at = r.wait(r'\[FG\] real frames: not in a running fight', after=first, timeout=90)
         time.sleep(17)
         r.g.cmd('V ' + os.path.join(r.out, 'menu.tga'))
         later = r.log()[at:]
