@@ -23,6 +23,11 @@ assert m.images[0] is m.images[m.mat[1]] and m.images[1] is not m.images[0]   # 
 assert [m.slot_names.get(s) for s in m.mat] == [None, None, 'mouth0', 'mouth1', 'mouth1', None, None], m.slot_names
 assert 1 not in np.unique(B._lidless(m).tri // 3)                             # a body without face animation: no lashes
 
+# back faces: a triangle NT already has the back of (0, 1) gets none, the next one does
+co = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0], [0, 1, 0], [1, 1, 0]], float)
+b = Mesh(co, [[0, 1, 2], [5, 4, 3], [1, 6, 2]], co[[0, 1, 2, 5, 4, 3, 1, 6, 2], :2])
+assert b.double_sided(np.ones(7, bool), tag='back', skip=b.has_back()) == 1 and len(b.tri) == 4
+
 sheet = np.random.default_rng(1).integers(120, 256, (64, 64, 4)).astype(np.uint8); sheet[..., 3] = 255   # lid skin
 sheet[0] = 0
 for k in range(1, 6):

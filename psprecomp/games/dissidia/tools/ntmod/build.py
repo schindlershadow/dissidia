@@ -314,7 +314,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             extra[id(face_pic)] = extra[id(pics[fc['texture']])]
     prep.tag(meshes, recipe['tags'])
     ds = set(recipe.get('double_sided', ()))
-    n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back') for m in meshes
+    n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back', skip=m.has_back()) for m in meshes   # (NT has some backs already: 22 % of Garland's triangles were drawn twice)
                if m.attrs['part'][0] in ds)
     if n_ds:
         log('double-sided: %d triangles' % n_ds)

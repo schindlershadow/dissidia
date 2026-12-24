@@ -75,11 +75,22 @@ class Mesh:
             np.add.at(n, self.tri[:, k], fn)
         return n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
 
-    def double_sided(self, verts, tag=None):
+    def has_back(self):
+        """per triangle: the mesh also has it with the same corners (positions and UVs), turned the other way"""
+        key = np.concatenate([self.co[self.tri], self.uv], 2).round(5) + 0.0          # (+ 0.0: no -0)
+        ids = np.unique(key.reshape(-1, 5), axis=0, return_inverse=True)[1].reshape(-1, 3)
+        turn = lambda t: t[np.arange(len(t))[:, None], (t.argmin(1)[:, None] + np.arange(3)) % 3]
+        have = set(map(tuple, turn(ids).tolist()))
+        return np.fromiter((t in have for t in map(tuple, turn(ids[:, ::-1]).tolist())), bool, len(ids))
+
+    def double_sided(self, verts, tag=None, skip=None):
         """every triangle whose corners are all in `verts` (bool mask) gets a reversed copy (the game culls back
         faces). tag None: the copy shares the vertices (thin cards: lashes). tag 'name': the copy gets its own vertices,
-        marked 1 in attrs[name], so a later step can draw the copies apart (build._eyelid_material: after the rest)"""
+        marked 1 in attrs[name], so a later step can draw the copies apart (build._eyelid_material: after the rest).
+        skip: triangles (bool mask) that get no copy"""
         sel = verts[self.tri].all(1)
+        if skip is not None:
+            sel &= ~skip
         if tag is not None and sel.any():
             used = np.unique(self.tri[sel])
             remap = np.full(len(self.co), -1, np.int64)

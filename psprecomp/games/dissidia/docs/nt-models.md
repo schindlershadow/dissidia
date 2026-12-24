@@ -74,7 +74,7 @@ see whether they changed: a source that was the same for 30 draws is now checked
 | ms a frame | before | cache | + steady check |
 |---|---|---|---|
 | heaviest 3v3 | 47-48 | 9.7 | 8.0 |
-| typical 3v3 (Lightning, Tidus...) | 27 | | 7-9 |
+| typical 3v3 (Kain, Terra, Exdeath, Squall, Bartz, Tifa) | 27 | | 7-9 |
 | same 3v3, retail models | 4 | | |
 
 Captures for the RT scene and the fighter mask (same day): the game expands every model into draws without indices, so a worker skinned each
@@ -83,6 +83,10 @@ vertex ~4 times. `ge_decode_vertices_unique` skins each different vertex once (m
 mask is drawn without culling). The scene limits counted strip joins as triangles, so an Emperor vs Gabranth 1v1 left 94 fighter draws a frame out
 of the RT shadows / reflections; now 8.5 at the same frame time (`[CAPLIMIT]` lines; `PSPRECOMP_RT_MAX_TRIS` 400000, `PSPRECOMP_RML_MAX_TRIS`
 200000: 1 million each costs 7 -> 17 ms). The lists are copied by a few threads (`psp_par_copy`, `PSPRECOMP_COPY_THREADS=0` = one).
+
+Mod version 12 (`mesh.has_back`): the back-face step also copied NT triangles that already have a back, so these were stored and drawn twice
+(Garland 22 % of all triangles). Compared with version 11, no triangle position is lost and UVs, weights and texture slots are the same; normals
+differ only where a front and a back share a vertex (mostly eyelash cards, where version 11 had twice as many wrong ones).
 
 Model files that do not fit in video memory log `[MODELS] heap 0x04110000 alloc(...) FAILED`: the game asks that 2 MB heap first and then takes
 the model pool, so the line is normal for an NT model.
