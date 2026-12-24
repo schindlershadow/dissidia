@@ -465,6 +465,9 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     (`g_rot_back`, in the rollback snapshot); seats that never played come first, then the line in order. A seat with nothing left has
     played. Opt-out `PSPRECOMP_TAGTEAM_ROTBACK_OLD=1` (a fallen seat has played, as before).
   - A player rotating into a SLOT now fields his party row, so his own tag-in later is his NEXT row, not the same fighter again.
+    (24 Dec: since `ONSTAGEOWNER` the slot, which already held him, counted him as on the stage and the row was never marked: he came back with
+    the same fighter after every KO and the match never ended. The slot is left out of that count now, as for a normal call-in. Opt-out
+    `PSPRECOMP_TAGTEAM_ROTSELF_OLD=1`, check `mp_rotate_humans`.)
   - Result rows: a seat coming back keeps ONE row (the row it started on, else 120 + seat); its second fighter is that row's tag. Before,
     Golbez landed on Yuna's row (the fid's seat had changed) and the first rotated fighter's row was overwritten.
   - Test aid `PSPRECOMP_TAGTEAM_TEST_HUMANAI=1`: every human fighter is AI-driven (the copies have no pads), so human-only battles end.

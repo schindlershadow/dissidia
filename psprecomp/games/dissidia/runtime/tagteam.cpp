@@ -6047,6 +6047,18 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     // second or two. Its camera position words (+0x00..+0xCF: eye / look-at and their previous / goal copies,
     // velocities) are carried over from the old block.
     std::vector<uint32_t> lbcam; if (j.newlb && !ENV_HOT("PSPRECOMP_TAGTEAM_NOLBCARRY")) for (uint32_t o = 0; o < 0xD0u; o += 4) lbcam.push_back(rd(j.L + o));
+    // A KO'd fighter waits for his next member parked at (5000, 5000), and his unseen camera sits there with him (the
+    // screen spectates another fighter): carried over as it was, the view flew 700 m out and back when the member
+    // arrived. Words at the park go to the member's place by the same offset. PSPRECOMP_TAGTEAM_PARKCAM_OLD=1: carried
+    // as they are.
+    static const bool parkcam_old = ENV_HOT("PSPRECOMP_TAGTEAM_PARKCAM_OLD") != nullptr;
+    const auto unpark = [&](uint32_t o, uint32_t w) {   // o: offset in 16-byte vectors (x, y, z, w)
+        float v; std::memcpy(&v, &w, 4);
+        if ((o & 4u) || !(std::fabs(v - 5000.f) < 500.f)) return w;
+        v += ((o & 8u) ? j.z : j.x) - 5000.f; std::memcpy(&w, &v, 4); return w; };
+    const bool unpark_cam = !lbcam.empty() && !parkcam_old && std::fabs(pre_pos[0] - 5000.f) < 1.f;
+    if (unpark_cam) { int n = 0; for (uint32_t i = 0; i < lbcam.size(); i++) { const uint32_t w = unpark(4u * i, lbcam[i]); n += w != lbcam[i]; lbcam[i] = w; }
+        if (g_log) std::fprintf(stderr, "[TAGTEAM] rebuild %08X: his camera waited at the park, %d words moved to (%.1f, %.1f)\n", A, n, j.x, j.z); }
     auto hidden = j.newlb ? std::vector<std::pair<uint32_t, uint32_t>>() : camslot_hide(j.L);
     // An extra's camera slot holds its side's SLOT fighter's lock block. The constructor would destroy and free it
     // (FUN_08B3BCF4 -> FUN_08B3AD98) while still in use (a later double free), so it is hidden as spawn_fighter does
@@ -6083,6 +6095,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     if (g_log) { world_dump("after the constructor"); world_state("after the constructor", A); }
     const uint32_t new_lb = rd(A + ACT_LOCKBLK);
     if (!lbcam.empty() && ok(new_lb, 0x310) && new_lb != j.L) for (uint32_t i = 0; i < lbcam.size(); i++) wr(new_lb + 4u * i, lbcam[i]);
+    if (unpark_cam) for (uint32_t o = 0; o < 0xB0u; o += 4) { const uint32_t a = mgr + 0x110u + 0xB0u * camslot + o, w = rd(a), u = unpark(o, w); if (u != w) wr(a, u); }   // (and the manager's copy of it)
     j.cam = lbcam;
     if (comms_handover() && ok(j.B, 0x300)) {   // diagnostic: who references the slot's old brain (a pad brain vs one that has been through CPU_MODE: AI -> pad stays frozen, a1-a5)
         std::string refs; int n = 0; const uint32_t sp = static_cast<uint32_t>(g_ctx->r[29]);
@@ -11297,7 +11310,13 @@ void ko_oneround() {
             g_ko_mark.erase(c.S);
             const auto rsl = g_rot_slot.find(c.S); const int rot_seat = rsl != g_rot_slot.end() ? rsl->second : -1;
             if (rot_seat >= 0) { g_rot_slot.erase(rsl); g_ffa_slot_tag.erase(c.S); g_ffa_slot_pl.erase(c.S); rot_seat_set(c.S, rot_seat); rot_reset_gen(); if (!rotback_on() || (!g_rot_in.count(rot_seat) && !g_rot_seat_key0.count(rot_seat))) g_rot_in[rot_seat] = cid;   /* (a seat back from the line: its row keeps its first fighter) */ g_rot_body[(static_cast<uint64_t>(c.S) << 8) | static_cast<uint64_t>(cid & 0xFF)] = rot_seat; const int hum = dissidia_tagteam_humans_now();
-                if (rot_seat < hum && rotback_on()) { int drv = -1; for (int sd = 0; sd < 2; sd++) if (comms_next_char(sd, &drv, true, rot_seat)) break; }   // (his row is fielded: his own tag-in later is his NEXT row)
+                if (rot_seat < hum && rotback_on()) {   // (his row is fielded: his own tag-in later is his NEXT row)
+                    // The slot already holds him: counted as "on the stage" his row was never marked, and he came back
+                    // with the same fighter after every KO (the match never ended). PSPRECOMP_TAGTEAM_ROTSELF_OLD=1: as before.
+                    static const bool rotself_old = ENV_HOT("PSPRECOMP_TAGTEAM_ROTSELF_OLD") != nullptr;
+                    int drv = -1; if (!rotself_old) g_onstage_skip = c.S;
+                    for (int sd = 0; sd < 2; sd++) if (comms_next_char(sd, &drv, true, rot_seat)) break;
+                    g_onstage_skip = 0; }
                 slot_handover(c.S, rot_seat < hum && !ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI") ? rot_seat : -1);   // (a player's seat: his pad drives the slot; a CPU seat: the AI)
                 if (!ENV_HOT("PSPRECOMP_TAGTEAM_ROTPLAYERBIT_OLD") && !g_rebuild.empty() && g_rebuild.back().A == c.S) {
                     const bool mine = rot_seat < hum && !ENV_HOT("PSPRECOMP_TAGTEAM_TEST_HUMANAI") && rot_seat == my_player_index();
@@ -21516,6 +21535,12 @@ void dissidia_tagteam_lobby_team_step(int seat, int nseat, int dir) {   // the h
     g_lobby.teams = deflt ? 0 : teams_pack(t, 4);
     std::string txt; for (int i = 0; i < nseat; i++) { if (i) txt += ","; txt += std::to_string(int(w[static_cast<size_t>(i)])); }
     std::fprintf(stderr, "[LOBBY] team layout of %d seats: %s\n", nseat, deflt ? "default (every player his own team)" : txt.c_str());
+}
+// The battle's player list outlives a battle whose host is gone; only the setup screen dropped it. In the next room the lobby was then read from the dead
+// host's entry (no lobby bytes): not Free-for-all, so Party Select was not skipped and the setup screen never came. PSPRECOMP_TAGTEAM_SNAPDROP_OLD=1: kept.
+void dissidia_tagteam_snap_drop() {
+    if (!g_snap_valid || ENV_HOT("PSPRECOMP_TAGTEAM_SNAPDROP_OLD")) return;
+    g_snap_valid = false; std::fprintf(stderr, "[TAGTEAM] another group: the last battle's player list (%zu) is dropped\n", g_snap.size());
 }
 void dissidia_tagteam_gb_setup_frame(int cursor_row) { test_adj_patch(); g_snap_valid = false; gb_read_local(true); ffa_inject_layout(); gb_read_regs(cursor_row); bp_inject_rows(); {    
         static bool applied = false; static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD") != nullptr;

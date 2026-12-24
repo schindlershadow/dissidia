@@ -55,6 +55,7 @@ class Remote:
         # priority); TT_REMOTE_EXCLUSIVE=1: old rule.
         if m[3].strip() and os.environ.get('TT_REMOTE_EXCLUSIVE'):
             return False, 'the user\'s game or another runtime is running there (%s)' % m[3].strip()
+        max_load_frac = float(os.environ.get('TT_REMOTE_MAXLOAD', max_load_frac))   # TT_REMOTE_MAXLOAD=2: share it with other low-priority work
         if float(m[2]) > self.cores * max_load_frac:
             return False, 'load %s on %d cores' % (m[2], self.cores)
         return True, 'idle (load %s on %d cores)' % (m[2], self.cores)
@@ -108,6 +109,10 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
         """The remote shell command running one check (a child of the parallel run: result in the exit status, report on stdout)."""
         # nice: the desktop is the user's; SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: the test games must not open the user's real pad (its input would steer them)
         env = 'nice -n 10 env -u DISPLAY PSPRECOMP_NO_PADS=1 PSPRECOMP_SPECTATE_DEBUG=1 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001 BT_GPU=1 BT_EGL_VENDOR=/usr/share/glvnd/egl_vendor.d/50_mesa.json SDL_AUDIODRIVER=dummy PSPRECOMP_CLOUD=0 TT_CHILD=1 ' + os.environ.get('TT_REMOTE_ENV', '')   # TT_REMOTE_ENV='K=V ..': extra variables for the remote checks (e.g. PSPRECOMP_NETSYNC_DUMP=D00)
+        # the desktop's second EGL device is its RX 7900; SDL's offscreen driver takes the first, the processor's graphics (3 frames a second with three checks). TT_REMOTE_EGL=N: another one
+        env = 'SDL_HINT_EGL_DEVICE=%s ' % os.environ.get('TT_REMOTE_EGL', '1') + env
+        # no Vulkan without a window, and the game's OpenGL sends every small batch to the GPU on its own (issue #131's workaround): eight games wait for each other at 5-12 fps instead of 30/120
+        env = 'PSPRECOMP_GE_SYNC=off ' + env
         out = '$HOME/%s/out/%s' % (BASE, self.run_id)   # (absolute: every command line of the run carries it, kill() finds them by it)
         return 'cd ~/%s && mkdir -p %s && %s python3 psprecomp/games/dissidia/tools/tagteam_test.py --work work --out %s --only %s %s --save-b saves/deck/ms0' % (
             BASE, out, env, out, name, ' '.join(shlex.quote(x) for x in args))
@@ -115,11 +120,13 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
     def start(self, name, args, logfile):
         return subprocess.Popen(SSH + [self.host, self.command(name, args)], stdout=logfile, stderr=subprocess.STDOUT, start_new_session=True)
 
-    def fetch(self, out):
-        """Copy the run's check dirs (<name>, <name>_retry) into the local out dir, then remove them from the remote."""
+    def fetch(self, out, name):
+        """Copy one finished check's dirs (<name>, <name>_retry) into the local out dir (not the running checks': their files come and go under the copy)."""
         src = '%s:%s/out/%s/' % (self.host, BASE, self.run_id)
-        r = subprocess.run(['rsync', '-a', '-e', ' '.join(SSH), src, out + '/'], capture_output=True, text=True)
-        return r.returncode == 0
+        r = subprocess.run(['rsync', '-a', '-e', ' '.join(SSH), '--include', '/%s/***' % name, '--include', '/%s_retry/***' % name, '--exclude', '*', src, out + '/'], capture_output=True, text=True)
+        if r.returncode not in (0, 24):   # (24: a file vanished meanwhile)
+            self.log('remote %s: rsync of %s: rc %d %s' % (self.host, name, r.returncode, r.stderr.strip()[-200:]))
+        return r.returncode in (0, 24)
 
     def kill(self):
         """Stop everything of this run on the remote (games, python, relay): the run id is in every command line / log path."""

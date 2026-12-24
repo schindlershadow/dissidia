@@ -3176,7 +3176,7 @@ void rs_apply(uint8_t* rdram, recomp_context* ctx) {
                 if (sph) { if (rs_orbword_old()) sph_left++; else sph_taken++; }
                 const bool sptr = (sph && !rs_orbword_old()) || (ptrw && sl_line && theirs_w != mine_w && !(nw >> (w / 4) & 1) && sptr_ok(0x08000000u + static_cast<uint32_t>(off + w), mine_w, theirs_w));
                 const bool bbw = sl_line && theirs_w != mine_w && orb_bb_word(0x08000000u + static_cast<uint32_t>(off + w));   // (the sphere billboard buffer: per copy)
-                if (side >> (w / 4) & 1) { if (theirs_w != mine_w) side_kept++; continue; }
+                if (!bbw && (side >> (w / 4) & 1)) { if (theirs_w != mine_w) side_kept++; continue; }   // (the billboard words have their own rule and count below)
                 if (theirs_w != mine_w && sl_line && !rs_flags_old() && flag_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;   // (by bits, below)
                 if (theirs_w != mine_w && !trail_old() && trail_word(0x08000000u + static_cast<uint32_t>(off + w))) continue;
                 if (bbw && orb_bb_old()) bb_patched++;

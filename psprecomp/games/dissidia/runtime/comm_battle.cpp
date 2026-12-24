@@ -1193,6 +1193,10 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_link.ts_slipping && !pin_old) {
             g_link.ts_ep_ms += 3.0;
             if (!peak_old) g_link.ts_ep_adv = std::max(g_link.ts_ep_adv, adv);
+            // The measured lead is a slow average, so it can still be coming down when the budget is used up. Down to half
+            // or less: a new budget from here. PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1: given up all the same.
+            static const bool renew_old = ENV_HOT("PSPRECOMP_ROLLBACK_TS_RENEW_OLD") != nullptr;
+            if (!renew_old && !peak_old && !pinned && g_link.ts_ep_ms > 100.0 * std::max(1.0, g_link.ts_ep_adv) && adv <= g_link.ts_ep_adv * 0.5) { g_link.ts_ep_ms = 0; g_link.ts_ep_adv = adv; }
             if (pinned || g_link.ts_ep_ms > 100.0 * std::max(1.0, g_link.ts_ep_adv)) {
                 gave_up = !peak_old;
                 g_link.ts_slipping = false;

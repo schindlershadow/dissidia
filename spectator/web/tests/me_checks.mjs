@@ -17,10 +17,10 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'me_checks_'));
 const http = 20000 + Math.floor(Math.random() * 10000), udp = 30000 + Math.floor(Math.random() * 10000);
 const base = `http://127.0.0.1:${http}/watch`;
 const fakeDiscord = httpMod.createServer((rq, rs) => { const t = (rq.headers.authorization || '').replace('Bearer ', ''); const id = t.startsWith('tok-linked-') ? '111111111111111111' : t.startsWith('tok-other-') ? '222222222222222222' : '';
-  rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { id, username: 'x' } : { message: '401: Unauthorized' })); });
+  rs.writeHead(id ? 200 : 401, { 'content-type': 'application/json' }); rs.end(JSON.stringify(id ? { application: { id: '1571969529272213605' }, scopes: ['identify'], user: { id, username: 'x' } } : { message: '401: Unauthorized' })); });
 await new Promise((r) => fakeDiscord.listen(0, '127.0.0.1', r));
 const cfg = { discord_api: `http://127.0.0.1:${fakeDiscord.address().port}`, http_port: http, udp_host: '127.0.0.1', udp_port: udp, base_path: '/watch', db_path: tmp + '/t.db', static_dir: dist, delay_ms: 150, idle_timeout_s: 3,
-  min_store_frames: 30, cookie_secure: false, webcode_minutes: 0.04, code_attempts_per_ip_hour: 30, register_per_ip_hour: 1000, weblogin_per_pub_hour: 1000 };
+  min_store_frames: 30, cookie_secure: false, webcode_minutes: 0.04, code_attempts_per_ip_hour: 30, register_per_ip_hour: 1000, weblogin_per_pub_hour: 1000, replay_jobs_dir: tmp + '/jobs' };
 fs.writeFileSync(tmp + '/c.json', JSON.stringify(cfg));
 const srv = spawn('python3', ['-I', path.join(tools, 'spectate_server/spectate_server.py'), 'serve', '--config', tmp + '/c.json'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 await new Promise((res, rej) => { srv.stderr.on('data', (d) => { if (String(d).includes('listening')) res(); }); srv.on('exit', (c) => rej(new Error('server exited ' + c))); });
@@ -124,11 +124,31 @@ try {
   const dl = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-linked-0000000002' }) });
   const dck = cookieOf(dl); ok(dl.status === 200 && dck.startsWith('dsid='), 'sign in with the linked Discord account: ' + dl.status);
   const me2 = await fetch(base + '/api/me', { headers: { cookie: dck } }); ok(me2.status === 200 && (await me2.json()).discord.linked === true, 'that session is the linked player (Discord shows as linked)');
-  const dn = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-other-00000000003' }) });
-  ok(dn.status === 404 && (await dn.json()).error === 'discord_not_linked', 'an unlinked Discord account is told so (404)');
+  const other = () => fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-other-0000000001' }) });
+  const meOf = async (r) => (await fetch(base + '/api/me', { headers: { cookie: cookieOf(r) } })).json();
+  const dn = await other(), newMe = await meOf(dn);
+  ok(dn.status === 200 && newMe.discord.linked === true && newMe.matches.length === 0 && Array.isArray(newMe.uploads), 'an unknown Discord account gets a new, empty player that can upload replays: ' + dn.status);
+  const again = await meOf(await other());
+  ok(again.devices.length === 1 && again.devices[0].id === newMe.devices[0].id, 'signing in again is the same player, not another one');
   const dr = await fetch(base + '/api/session', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ discord_token: 'tok-bad-000000000004' }) });
   ok(dr.status === 403, 'a token Discord rejects gives 403');
   ok((await api('/api/discord/client')).j.client_id === '1571969529272213605', 'the public client id endpoint answers');
+  // the whole browser round trip; Discord answers with token_type FIRST in the fragment
+  const roundTrip = async (p, sel, token) => {
+    await p.route('https://discord.com/**', (r) => { const u = new URL(r.request().url()).searchParams;
+      return r.fulfill({ status: 302, headers: { location: `${u.get('redirect_uri')}#token_type=Bearer&access_token=${token}&expires_in=604800&scope=identify&state=${u.get('state')}` } }); });
+    await p.click(sel); await p.locator('#me-player').waitFor({ timeout: 8000 });
+  };
+  const p6 = await newPage(); await p6.goto(base + '/#/me'); await p6.locator('#me-discord-login').waitFor();
+  await roundTrip(p6, '#me-discord-login', 'tok-other-0000000003').catch(() => {});
+  ok(/Your Discord account is linked/.test(await p6.locator('body').innerText()), 'Sign in with Discord lands on My matches, signed in');
+  // the game's Link My Discord link: signs in, asks once, links. It must never go to Discord without a press (a link somebody else sent)
+  const fresh = (await api('/api/register', { method: 'POST', body: '{}' })).j;
+  const wlq = (await api('/api/weblogin', { method: 'POST', headers: { 'X-Spectate-Publisher': fresh.publisher_id, 'X-Spectate-Token': fresh.token } })).j, p7 = await newPage(); let left = 0; p7.on('request', (r) => { if (r.url().startsWith('https://discord.com/')) left++; });
+  await p7.goto(wlq.link + '&link=discord'); await p7.locator('#me-link-now').waitFor({ timeout: 8000 }).catch(() => {});
+  ok(left === 0 && await p7.locator('#me-link-now').count() === 1, 'the link from the game asks before it goes to Discord');
+  if (await p7.locator('#me-link-now').count()) await roundTrip(p7, '#me-link-now', 'tok-linked-0000000004').catch(() => {});
+  ok(/Discord linked\./.test(await p7.locator('body').innerText()), 'one press links the Discord account');
   const p5 = await newPage(); await p5.goto(base + '/#/me'); await p5.locator('#me-discord-login').waitFor();
   ok(/client_id=1571969529272213605/.test(await p5.getAttribute('#me-discord-login', 'href')) && /response_type=token/.test(await p5.getAttribute('#me-discord-login', 'href')), 'the sign-in page offers Sign in with Discord');
   await p5.ctx.close();

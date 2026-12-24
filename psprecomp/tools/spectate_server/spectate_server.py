@@ -29,7 +29,7 @@ DEFAULTS = {
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
     "decimate_above_live": 300, "k_max": 4, "motd": "", "base_path": "",
-    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 24, "webcode_minutes": 10,
+    "elect_hysteresis": 15, "elect_dwell_s": 3.0, "viewer_degrade_bytes": 65536, "public_url": "", "cookie_secure": True, "session_hours": 2160, "webcode_minutes": 10,
     "weblogin_per_pub_hour": 10, "code_attempts_per_ip_hour": 30, "viewer_kick_bytes": 4194304, "viewer_sndbuf": 0,
     "keep_days": 90, "max_matches": 20000, "max_db_mb": 4096, "purge_every_s": 3600,
     "min_rated_matches": 5, "link_per_ip_hour": 30, "discord_client_id": "1571969529272213605", "rank_per_pub_hour": 240, "ident_per_pub_hour": 120,
@@ -507,7 +507,7 @@ class Server:
         self.rank_lock = threading.Lock()
         self.rank_pending = self.store.rank_pending_pubs()       # pubs with unacknowledged rank-change events (the UDP ACK says so)
         self.secret = self.store.secret()      # hashes Discord ids at rest
-        self.sessions, self.webcodes = {}, {}
+        self.webcodes = {}
         self.transport = None
         self.m = {k: 0 for k in ("rx_pkts", "rx_bytes", "bad", "bad_tag", "rate_drop", "no_match", "denied", "header_after_result", "result_early_ignored", "tx_bytes", "tx_msgs", "stored",
                                  "dropped_short", "dropped_unfinished", "slow_kicked", "dup_ticks", "late_ticks", "http_reqs", "ws_total", "replay_drop", "result_mismatch",
@@ -934,9 +934,8 @@ class Server:
                 last_lobby = t
                 msgs = {d: ws_frame(1, json.dumps({"type": "lobby", "matches": self.live_headers(d)}).encode()) for d in {v["debug"] for v in self.lobbywatch}}
                 for v in list(self.lobbywatch): self.vwrite(v, msgs[v["debug"]])
-            if t - last_rev > 14.9 and len(self.sessions) > 0:
+            if t - last_rev > 14.9 and self.webcodes:
                 now = time.time()
-                for k in [k for k, v in self.sessions.items() if v[1] < now]: del self.sessions[k]
                 for k in [k for k, v in self.webcodes.items() if v[1] < now]: del self.webcodes[k]
             if t - last_ping > 25:
                 last_ping = t
@@ -948,7 +947,7 @@ class Server:
                 rv = self.store.revoked_set()
                 for k, r in self.pubs.items(): r[2] = k in rv
             if t - last_purge > c["purge_every_s"]:
-                last_purge = t
+                last_purge = t; self.store.purge_sessions()
                 await asyncio.get_running_loop().run_in_executor(None, self.purge)
             if t - last_stat > 60:
                 last_stat = t
@@ -1274,16 +1273,12 @@ class Server:
     def session_pub(self, hd):
         ck = hd.get("cookie", "")
         sid = next((c.split("=", 1)[1] for c in (x.strip() for x in ck.split(";")) if c.startswith("dsid=")), "")
-        s = self.sessions.get(sid)
-        if not s: return None, sid
-        if s[1] < time.time():
-            self.sessions.pop(sid, None); return None, sid
-        return s[0], sid
+        s = self.store.session(sid)
+        return (s[0] if s and self.pub_ok_status(s[0]) else None), sid
 
     def make_session(self, pub):
-        if len(self.sessions) > 20000: self.sessions.clear()
         sid = secrets.token_urlsafe(32)
-        self.sessions[sid] = (pub, time.time() + self.cfg["session_hours"] * 3600)
+        self.store.set_session(sid, pub, time.time() + self.cfg["session_hours"] * 3600)
         return sid
 
     def pub_ok_status(self, pub):
@@ -1297,6 +1292,17 @@ class Server:
             r[0] = tok; r[3], r[4] = None, 0
         return tok
 
+    async def create_pub(self, debug=False):
+        """a new publisher (an install that registers, or a player who first signs in on the site with Discord) -> (id, token, recovery code)"""
+        pub = "%016x" % secrets.randbits(64)
+        while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
+        tok, code = secrets.token_bytes(16), self.newcode(5)
+        await asyncio.get_running_loop().run_in_executor(None, self.store.register_pub, pub, tok, code, time.time(), debug)
+        self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
+        if debug: self.debug_pubs.add(pub)
+        self.m["registered"] += 1
+        return pub, tok, code
+
     async def private_route(self, w, method, path, q, hd, body, ip):
         loop = asyncio.get_running_loop()
         c, m = self.cfg, self.m
@@ -1307,13 +1313,7 @@ class Server:
         if path == "/api/register" and method == "POST":
             if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
                 m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
-            pub = "%016x" % secrets.randbits(64)
-            while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
-            tok, code = secrets.token_bytes(16), self.newcode(5)
-            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time(), bool(data.get("debug")))
-            self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
-            if data.get("debug"): self.debug_pubs.add(pub)
-            m["registered"] += 1
+            pub, tok, code = await self.create_pub(bool(data.get("debug")))
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": code, "udp_port": c["udp_port"]}); return True
         # --- recover: recovery code -> new token (old one dies) + a fresh recovery code
@@ -1411,7 +1411,7 @@ class Server:
             if not self.apply_ident(pub, data):
                 await R(400, {"error": "bad_identity"}); return True
             rk = await self.ranking()
-            await R(200, {"ok": True, "regenerate": pub in rk["regen"]}); return True
+            await R(200, {"ok": True, "regenerate": pub in rk["regen"], "linked": self.discord_linked(rk["members"].get(rk["pubmap"].get(pub), [pub]))}); return True
         # --- delete with the recovery code alone (lost install)
         if path == "/api/my/matches/delete" and method == "POST":
             if not self.bucket(self.recb, ip, c["recover_per_ip_hour"] / 3600, c["recover_per_ip_hour"]).take():
@@ -1446,18 +1446,23 @@ class Server:
             if data.get("code"):
                 ent = self.webcodes.pop(str(data["code"]).upper().strip(), None)         # single use, popped before the expiry check
                 if ent and ent[1] >= time.time() and self.pub_ok_status(ent[0]): pub = ent[0]
-            elif data.get("discord_token"):               # sign in with Discord: the player whose game / site linked this account
+            elif data.get("discord_token"):               # sign in with Discord: the player who linked this account, or a new one
                 tok = str(data["discord_token"])
                 if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                     await R(400, {"error": "bad_token"}); return True
-                did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+                did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_client_id"), self.cfg.get("discord_api", "https://discord.com/api/v10"))
                 if not did:
                     await R(403, {"error": "discord_rejected"}); return True
                 dh = ID.discord_hash(self.secret, did)
-                cand = [x for x in await loop.run_in_executor(None, self.store.pubs_by_discord, dh) if self.pub_ok_status(x)]
-                if not cand:
-                    await R(404, {"error": "discord_not_linked"}); return True
-                pub = cand[0]
+                known = await loop.run_in_executor(None, self.store.pubs_by_discord, dh)
+                pub = next((x for x in known if self.pub_ok_status(x)), None)
+                if not pub:
+                    if known or not dh:                   # blocked installs only: no fresh account around the block
+                        await R(403, {"error": "discord_rejected"}); return True
+                    if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
+                        m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
+                    pub = (await self.create_pub())[0]
+                    self.prove_discord(pub, did)
             elif data.get("recovery_code"):
                 p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
                 if p2 and not revoked: pub = p2
@@ -1469,7 +1474,7 @@ class Server:
         pub, sid = self.session_pub(hd)
         if path == "/api/session/logout" and method == "POST":
             if pub and not self.origin_ok(hd): await R(403, {"error": "origin"}); return True
-            self.sessions.pop(sid, None)
+            self.store.drop_session(sid)
             await R(200, {"ok": True}, [self.cookie_hdr("", 0)]); return True
         if not pub:
             await R(401, {"error": "not_signed_in"}); return True
@@ -1487,6 +1492,7 @@ class Server:
                 self.jobs.add(pub, files)
             await R(200, {"uploads": self.jobs.view(pub)}); return True
         if path == "/api/me" and method == "GET":
+            self.store.set_session(sid, pub, time.time() + c["session_hours"] * 3600)      # every visit starts the time over
             rk = await self.ranking()
             ent = rk["pubmap"].get(pub)
             mem = sorted(rk["members"].get(ent, [pub]))
@@ -1496,11 +1502,11 @@ class Server:
                 hdr = self.row_header(row)
                 hdr["my_slot"] = slot; hdr["others"] = others
                 ms.append(hdr)
-            nm = self.store.name_rows(); idn = self.store.idents()
+            nm = self.store.name_rows()
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
             await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
-                          "discord": {"linked": any(idn.get(p, ("", ""))[0] for p in mem), "client_id": c.get("discord_client_id", "")},
-                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}); return True
+                          "discord": {"linked": self.discord_linked(mem), "client_id": c.get("discord_client_id", "")},
+                          "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}, [self.cookie_hdr(sid, c["session_hours"] * 3600)]); return True
         if path == "/api/me/link" and method == "POST":
             # merge another install into this player: its one-time web-login code (Settings > Network > Manage my matches on the web) or its recovery code
             if not self.bucket(self.recb, ("link", ip), c["link_per_ip_hour"] / 3600, c["link_per_ip_hour"]).take():
@@ -1526,10 +1532,10 @@ class Server:
             tok = str(data.get("access_token", ""))
             if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                 await R(400, {"error": "bad_token"}); return True
-            did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_api", "https://discord.com/api/v10"))
+            did = await loop.run_in_executor(None, self.discord_user_id, tok, self.cfg.get("discord_client_id"), self.cfg.get("discord_api", "https://discord.com/api/v10"))
             if not did:
                 await R(403, {"error": "discord_rejected"}); return True
-            if not self.apply_ident(pub, {"discord_id": did}):
+            if not self.prove_discord(pub, did):
                 await R(400, {"error": "bad_id"}); return True
             await R(200, {"ok": True}); return True
         if path == "/api/me/unlink" and method == "POST":
@@ -1538,11 +1544,11 @@ class Server:
             tgt = next((p for p in mem if self.dev_id(p) == str(data.get("device", ""))), None)
             if not tgt:
                 await R(404, {"error": "no_such_device"}); return True
-            idn = self.store.idents().get(tgt, ("", ""))
+            uid = self.store.idents().get(tgt, ("", "", ""))[1]
             await loop.run_in_executor(None, self.store.remove_manual, [tgt])
-            await loop.run_in_executor(None, self.store.set_ident, tgt, "", "")          # also cut its Discord / sidecar links; it re-links only when it reports them again
+            await loop.run_in_executor(None, self.store.set_ident, tgt, "", "", "")      # also cut its Discord / sidecar links; the sidecar links again when it is reported again, Discord needs a new sign-in
             self.on_changed()
-            await R(200, {"ok": True, "may_relink": bool(idn[0] or idn[1])}); return True
+            await R(200, {"ok": True, "may_relink": bool(uid)}); return True
         mm = re.match(r"^/api/me/matches/(\d+)$", path)
         if mm and method == "DELETE":
             d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub, int(mm.group(1))); self.on_changed()
@@ -1565,6 +1571,7 @@ class Server:
             tok = self.pubs[pub][0]
             await loop.run_in_executor(None, self.store.rekey, pub, tok, ncode)
             for k in [k for k, v in self.webcodes.items() if v[0] == pub]: del self.webcodes[k]
+            self.store.drop_other_sessions(pub, sid)       # somebody else may have had the code: only this browser stays signed in
             await R(200, {"ok": True, "recovery_code": ncode}); return True
         await R(404, {"error": "not_found"}); return True
 
@@ -1572,17 +1579,20 @@ class Server:
     def dev_id(pub): return hashlib.sha256(b"dev|" + pub.encode()).hexdigest()[:8]
 
     @staticmethod
-    def discord_user_id(tok, api="https://discord.com/api/v10"):
-        """the numeric Discord user id for an OAuth access token ('' = rejected); blocking: run it in an executor"""
+    def discord_user_id(tok, client_id, api="https://discord.com/api/v10"):
+        """the numeric Discord user id for an OAuth access token issued to our own app ('' = rejected); blocking: run it in an executor.
+        /oauth2/@me names the app: /users/@me takes a token of any app, so whoever runs one could sign in here as its users"""
         import urllib.request
         try:
-            rq = urllib.request.Request(api.rstrip("/") + "/users/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
-            with urllib.request.urlopen(rq, timeout=8) as r: did = str(json.loads(r.read().decode("utf-8", "replace")).get("id", ""))
+            rq = urllib.request.Request(api.rstrip("/") + "/oauth2/@me", headers={"Authorization": "Bearer " + tok, "User-Agent": "DissidiaSpectate (link)"})
+            with urllib.request.urlopen(rq, timeout=8) as r: a = json.loads(r.read().decode("utf-8", "replace"))
+            if not client_id or str(a["application"]["id"]) != str(client_id): return ""
+            did = str(a["user"]["id"])
         except Exception: return ""
         return did if re.fullmatch(r"\d{5,25}", did) else ""
 
     def apply_ident(self, pub, data):
-        """store the Discord id (hashed) / sidecar uuid a publisher reported; False = a malformed value"""
+        """store the Discord id (hashed; a claim, see identity.py) / sidecar uuid a publisher reported; False = a malformed value"""
         did, uid = data.get("discord_id"), data.get("link_uuid")
         dh = ID.discord_hash(self.secret, did) if did else None
         if did and not dh: return False
@@ -1594,14 +1604,25 @@ class Server:
         self.store.set_ident(pub, dh, uid); self.on_changed()
         return True
 
+    def prove_discord(self, pub, did):
+        """did came from Discord itself (discord_user_id): this install belongs to that account; False = a malformed id"""
+        dh = ID.discord_hash(self.secret, did)
+        if not dh: return False
+        self.store.set_ident(pub, proven=dh); self.on_changed()
+        return True
+
+    def discord_linked(self, mem):
+        idn = self.store.idents()
+        return any(idn[p][0] for p in mem if p in idn)
+
     def devices_of(self, rk, me, mem):
         idn = self.store.idents(); man = self.store.manual_links()
         out = []
         for p in mem:
-            d, u = idn.get(p, ("", ""))
+            d, u, _ = idn.get(p, ("", "", ""))
             via = []
-            if d and sum(1 for q in mem if q != p and idn.get(q, ("", ""))[0] == d): via.append("discord")
-            if u and sum(1 for q in mem if q != p and idn.get(q, ("", ""))[1] == u): via.append("sidecar")
+            if d and sum(1 for q in mem if q != p and idn.get(q, ("", "", ""))[0] == d): via.append("discord")
+            if u and sum(1 for q in mem if q != p and idn.get(q, ("", "", ""))[1] == u): via.append("sidecar")
             if any(p in e for e in man): via.append("manual")
             r = self.store.x("SELECT first_seen,last_seen FROM pubs WHERE pub=?", (p,))
             out.append({"id": self.dev_id(p), "this": p == me, "via": via, "first_seen": int((r[0][0] if r else 0) * 1000), "last_seen": int((r[0][1] if r else 0) * 1000)})
