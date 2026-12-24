@@ -1,5 +1,5 @@
 // The end-of-match screen (live and replay) and the standalone "this match has finished" page: winner banner, per-fighter tally, buttons.
-import { h, fmtClock } from './dom.js';
+import { h, fmtClock, tick } from './dom.js';
 import { charName, modeName, fighterColor, hasRealTeams } from '../protocol.js';
 import { faceIcon } from './common.js';
 import { playerTag, winLettering, rankLettering } from '../art.js';
@@ -32,13 +32,14 @@ export function buildEnd(match, result, opts = {}) {
   const winner = !won.length ? 'No winner' : hasRealTeams(match) ? `${team ? team.name + ': ' : ''}${won.map((f) => charName(f.charId)).join(' & ')}` : `${won.map(named).join(' & ')} wins`;
   // `l` = the column's name: on a narrow stage every fighter is a block of labelled values, and a count of 0 is left out there
   const num = (l, v, cls = '') => h('td', { class: 'num ' + cls + (v === 0 && !cls ? ' zero' : ''), 'data-l': l }, v);
+  const total = (l, v) => { const s = h('span', null, v); if (v > 9) tick(s, 0, v, (x) => Math.round(x), 600); return num(l, s, 'main'); };   // only the two damage totals settle; the rest of the table reads at once
   const th = (t) => h('th', { style: { textAlign: 'right' } }, t);
   const body = noResult ? h('p', { class: 'end-note' }, 'The match ended. The result was not received (a player may have left or lost connection).')
     : h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { padding: '8px 14px', overflowX: 'auto' } }, h('table', { class: 'data end-tally' },
       h('thead', null, h('tr', null, h('th', null, 'Place'), h('th', null, 'Fighter'), ['KOs', 'BRV dealt', 'HP dealt', 'Breaks', 'EX bursts', 'Summons', 'Assists', 'Time alive'].map(th))),
       h('tbody', null, [...rows].sort((a, b) => a.place - b.place || a.i - b.i).flatMap((r) => [h('tr', { class: (r.f.team === win ? 'win' : '') + (r.entered ? '' : ' dim') },
         h('td', { class: 'e-place' }, rankLettering(r.place, ord(r.place))), h('td', { class: 'e-who', style: { color: fighterColor(match, r.f) } }, faceIcon(r.f.charId, r.f.costume), charName(r.f.charId), r.f.human && r.f.player ? [' ', playerTag(r.f)] : null),
-        num('KOs', r.kills, 'main'), num('BRV dealt', r.brv, 'main'), num('HP dealt', r.hp, 'main'), num('Breaks', r.breaks), num('EX bursts', r.ex),
+        num('KOs', r.kills, 'main'), total('BRV dealt', r.brv), total('HP dealt', r.hp), num('Breaks', r.breaks), num('EX bursts', r.ex),
         num('Summons', r.summons), num('Assists', r.assists), num('Time alive', r.entered ? (r.ko ? fmtClock(r.alive) : 'survived') : 'did not enter')),
         ...planned.filter((q) => q.slot === r.f.slot).map((q) => h('tr', { class: 'dim planned' }, h('td', null, ''), h('td', { class: 'e-who', style: { color: fighterColor(match, r.f) } }, '+ ' + charName(q.charId) + ' (partner)'),
           h('td', { class: 'num', colspan: 7 }, 'did not enter'), h('td', null, '')))])))));

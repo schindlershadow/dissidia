@@ -1,10 +1,12 @@
 // Two players against each other: the big plate (front page, #/rivals/<id>/<id>), the run of their battles as a line, one row per pair, the who-beats-whom table and the rating chart.
-import { h, fmtNum } from './dom.js';
+import { h, $, $$, fmtNum } from './dom.js';
 import { getRivalry, listRivals, charName, showRating } from '../protocol.js';
 import { sidesOf, faceIcon, matchRow, emptyState, spinner } from './common.js';
 import { named } from './names.js';
 import { webglOK, reducedMotion } from '../settings.js';
 import { isoState } from '../iso/state.js';
+import { discKnown } from '../art.js';
+import { releaseIcon } from '../charicon.js';
 import { timing } from '../analytics.js';
 import { lobbyEvents } from '../alerts.js';
 
@@ -20,19 +22,43 @@ export function runLine(r, { max = innerWidth < 760 ? 8 : 24, current } = {}) {
   let d = r.wins[0] - r.wins[1] - r.battles.slice(from).reduce((s, b) => s + step(b), 0);
   const ys = [d, ...bs.map((b) => (d += step(b)))], lo = Math.min(0, ...ys), hi = Math.max(0, ...ys), y = (v) => (hi === lo ? 50 : 88 - (v - lo) / (hi - lo) * 76), x = (i) => 2 + i / bs.length * 96;
   const svg = `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path class="rl-even" d="M0 ${y(0)}H100"/><path class="rl-path" pathLength="1" d="M${ys.map((v, i) => `${x(i)} ${y(v)}`).join('L')}"/></svg>`;
-  return h('div', { class: 'runline', style: { '--n': bs.length } }, h('span', { html: svg }), h('ol', { 'aria-label': 'Their battles, oldest first' }, bs.map((b, i) => {
-    const text = `${b.winner < 0 ? 'Draw' : `${r.players[b.winner].name} won`}, ${date(b.t)}`, at = { style: { left: x(i + 1) + '%', top: y(ys[i + 1]) + '%', '--i': i }, class: 'rl-b w' + b.winner, title: text };
+  const el = h('div', { class: 'runline' }, h('span', { html: svg }), h('ol', { 'aria-label': 'Their battles, oldest first' }, bs.map((b, i) => {
+    const text = `${b.winner < 0 ? 'Draw' : `${r.players[b.winner].name} won`}, ${date(b.t)}`, at = { style: { left: x(i + 1) + '%', top: y(ys[i + 1]) + '%' }, class: 'rl-b w' + b.winner, title: text };
     return h('li', at, b.id == null ? h('span', { class: 'sr-only' }, text) : h('a', { href: `#/match/${encodeURIComponent(b.id)}`, 'aria-current': String(b.id) === String(current) ? 'page' : null, 'aria-label': `${text}. Watch the replay` }));
   })));
+  el.marks = bs.map((b, i) => [x(i + 1) / 100, b.winner]);   // for playRun: how far along the line each battle sits, and who won it
+  return el;
+}
+
+/** the score after `n` of the line's battles (marks: [x, winner]), counted back from the true score, so it always ends on it */
+export const scoreAt = (wins, marks, n) => [0, 1].map((k) => wins[k] - marks.slice(n).filter((m) => m[1] === k).length);
+/** The plate's one authored moment: a single progress value draws the line, lands each diamond as the line reaches it and counts the score in the order the battles were won.
+ *  fresh = how many battles at the end are new (a refresh plays only those). The score's own text is never touched (dom.js tick). -> {stop, done} */
+let memo = null; addEventListener('hashchange', () => { memo = null; });   // a page that is only rebuilt (the disc's pictures arrived) goes on where the run was; it does not start again
+function playRun(el, wins, fresh, key) {
+  const line = $('.runline', el), lis = $$('.rl-b', line), nums = $$('.dl-score b', el), marks = line.marks;
+  const first = fresh == null ? 0 : Math.max(0, marks.length - fresh), p0 = Math.max(first ? marks[first - 1][0] : 0, memo && memo.key === key ? memo.p : 0), ms = Math.min(1500, 350 + 130 * marks.filter((m) => m[0] > p0).length);
+  let raf = 0, t0 = 0, shown = -1; let resolve; const done = new Promise((f) => { resolve = f; }), end = () => requestAnimationFrame(() => setTimeout(resolve));   // done = the last frame of the run has been painted (the figures' set-up, which waits for it, holds the page for ~0.2 s)
+  const set = (p) => {
+    memo = { key, p }; line.style.setProperty('--p', p); let n = 0; while (n < marks.length && marks[n][0] <= p + 1e-6) n++; if (n === shown && p < 1) return; shown = n;
+    lis.forEach((li, i) => li.classList.toggle('on', i < n)); scoreAt(wins, marks, n).forEach((v, k) => { if (p < 1) nums[k].dataset.v = v; else delete nums[k].dataset.v; });
+  };
+  const step = (t) => { t0 = t0 || t; const k = Math.min(1, (t - t0) / ms); set(p0 + (1 - p0) * k); raf = k < 1 ? requestAnimationFrame(step) : end(); };
+  el.classList.add('enter'); set(p0); if (p0 < 1) raf = requestAnimationFrame(step); else end();
+  return { stop: () => cancelAnimationFrame(raf), done };
 }
 
 const facts = (p) => [p.rank ? `Rank ${p.rank}, rating ${showRating(p.rating.score)}` : 'No rank yet', p.top_costume ? `Plays ${charName(p.top_costume.char)}` : ''].filter(Boolean);
 const corner = (p, side) => h('div', { class: 'dl-side ' + side },
-  h('span', { class: 'dl-face', 'aria-hidden': 'true' }, p.top_costume ? faceIcon(p.top_costume.char, p.top_costume.costume) : null),
+  h('span', { class: 'dl-face', 'aria-hidden': 'true' }, p.top_costume ? faceIcon(p.top_costume.char, p.top_costume.costume, true) : null),
   h('a', { class: 'dl-name', href: playerHref(p) }, ...named(p)), ...facts(p).map((t) => h('span', { class: 'dl-fact' }, t)));
 
-/** The plate of one pair. `own` = it is the pair's own page, which lists the battles itself. -> {el, stop} */
-export function duelPlate(r, { own = false } = {}) {
+// a disc that is known but still being read: the figures wait for it (at most 4 s), or the stand-ins would show and at once give way to the disc's figures
+const discRead = () => new Promise((res) => { const ok = () => !discKnown() || isoState.ready || (isoState.restored && !isoState.busy); if (ok()) return res();
+  const un = isoState.on(() => { if (ok()) { un(); res(); } }); setTimeout(res, 4000); });
+
+/** The plate of one pair. `own` = it is the pair's own page, which lists the battles itself; `fresh` = see playRun (0: nothing new, no entrance). -> {el, stop} */
+export function duelPlate(r, { own = false, fresh } = {}) {
   const [a, b] = r.players, last = [...r.battles].reverse().find((x) => x.id != null);
   const title = a.rank && b.rank ? `Rank ${a.rank} against rank ${b.rank}` : 'Rivals';
   const stage = h('div', { class: 'dl-stage', 'aria-hidden': 'true' });
@@ -42,14 +68,18 @@ export function duelPlate(r, { own = false } = {}) {
     runLine(r),
     h('div', { class: 'dl-do' }, last ? h('a', { class: 'btn primary', href: `#/match/${encodeURIComponent(last.id)}` }, 'Watch the latest') : null,
       own ? null : h('a', { class: 'btn', href: rivalHref(r) }, r.total === 1 ? 'Their battle' : `All ${fmtNum(r.total)} battles`))), corner(b, 'b'));
-  let pod = null, dead = false; const off = isoState.on(() => { if (pod) pod.refresh(r.players); });
-  if (webglOK() && r.players.every((p) => p.top_costume)) import('./podium.js').then((m) => {
-    if (dead) return;
-    pod = m.createPodium(stage, { duel: true, onReady: (i, iso) => { timing('fig3d', { models: iso ? 'iso' : 'standin' }); el.dataset.models = iso ? 'iso' : 'standin'; } });
-    el.dataset.mode = '3d'; pod.set(r.players);
-  }).catch((e) => console.warn('3D figures unavailable', e));
-  if (!reducedMotion()) el.classList.add('enter');
-  return { el, stop() { dead = true; off(); if (pod) pod.dispose(); } };
+  // the initials or portraits stay until both figures have really been drawn, then the two cross-fade (CSS data-mode); a figure that fails, or no WebGL, leaves them
+  let pod = null, dead = false, disc = isoState.ready; const drawn = new Set(), swap = () => { if (drawn.size === 2) el.dataset.mode = '3d'; else delete el.dataset.mode; };
+  const better = () => $$('.dl-face .ci', el).forEach(releaseIcon);   // no figure will come for this plate: its badges may take the better picture
+  const off = isoState.on(() => { if (!pod) return; if (isoState.ready !== disc) { disc = isoState.ready; drawn.clear(); swap(); } pod.refresh(r.players); });   // (the disc came or went: the figures are built again)
+  const run = !reducedMotion() && fresh !== 0 && r.battles.length ? playRun(el, r.wins, fresh, [a.id, b.id, r.total, own].join()) : null;
+  // the figures are set up after the run has played: building them holds the page for a moment, which would stall the count
+  if (webglOK() && r.players.every((p) => p.top_costume)) Promise.all([import('./podium.js'), run && run.done, discRead()]).then(([m]) => {
+    if (dead) return; disc = isoState.ready;
+    pod = m.createPodium(stage, { duel: true, onReady: (i, iso, real) => { timing('fig3d', { models: iso ? 'iso' : 'standin' }); el.dataset.models = iso ? 'iso' : 'standin'; if (real) drawn.add(i); else { drawn.delete(i); better(); } swap(); } });
+    pod.set(r.players);
+  }).catch((e) => { console.warn('3D figures unavailable', e); better(); }); else better();
+  return { el, stop() { dead = true; off(); if (run) run.stop(); if (pod) pod.dispose(); } };
 }
 
 const turned = (r) => ({ ...r, players: [...r.players].reverse(), wins: [...r.wins].reverse(), battles: r.battles.map((b) => ({ ...b, winner: b.winner < 0 ? b.winner : 1 - b.winner })) });
@@ -120,13 +150,13 @@ export function ratingChart(players, { label = true } = {}) {
 /** #/rivals/<id>/<id>: the pair's plate and all their battles */
 export function rivalryPage(root, a, b) {
   document.title = 'Rivals - Dissidia 012 Spectator';
-  const body = h('div', null, spinner('Loading the battles')); root.append(body);
-  let alive = true, plate = null, seen = '';
+  const body = h('div', null, spinner('Loading the battles', 'duel'), h('section', { class: 'sec' }, h('h2', null, 'Their battles'), spinner('Loading the battles'))); root.append(body);
+  let alive = true, plate = null, seen = '', total = null;
   const load = (silent) => getRivalry(a, b).then((r) => {
     const key = r.total + ':' + r.matches.length; if (!alive || key === seen) return; seen = key; 
     // players rename themselves: on this page both go by the name they have now
     for (const m of r.matches) { const b = r.battles.find((x) => String(x.id) === String(m.id)), hu = m.fighters.filter((f) => f.human); if (b && b.winner >= 0 && hu.length === 2) for (const f of hu) f.player = r.players[f.team === m.result.winner ? b.winner : 1 - b.winner].name; }
-    if (plate) plate.stop(); plate = duelPlate(r, { own: true });
+    if (plate) plate.stop(); plate = duelPlate(r, { own: true, fresh: total == null ? undefined : Math.max(0, r.total - total) }); total = r.total;
     document.title = `${r.players[0].name} against ${r.players[1].name} - Dissidia 012 Spectator`;
     body.replaceChildren(plate.el, h('section', { class: 'sec' }, h('h2', null, 'Their battles'), r.matches.length ? h('div', { class: 'rows' }, r.matches.map((m) => { const el = matchRow(m), b = r.battles.find((x) => String(x.id) === String(m.id)); if (b && b.winner === 1) el.classList.add('by-b'); return el; })) : emptyState('No replays left', 'The players deleted the replays of these battles. The score still counts them.')));
   }).catch((e) => {

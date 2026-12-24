@@ -1,5 +1,6 @@
 import { analyticsOff, setAnalyticsOff } from '../analytics.js';
-import { h, $, icon, logoSvg } from './dom.js';
+import { h, $, icon, logoSvg, flip } from './dom.js';
+import { discKnown } from '../art.js';
 import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
 import { audioSettingsRows } from '../audio/settingsui.js';
@@ -117,7 +118,8 @@ export function buildShell(root, { onReplayFile }) {
     h('div', { class: 'iso-banner-in' },
       h('p', null, h('b', null, 'Have the game? '), h('span', { class: 'ib-long' }, 'Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.'), h('span', { class: 'ib-short' }, 'Have the game? It is never uploaded.')),
       banLoad, banNo));
-  const refreshBanner = () => { banner.hidden = !(isoState.restored && !isoState.ready && !isoState.busy && !banHidden()); };
+  // no disc known in this browser: nothing to wait for, the banner is there from the first paint. When it comes or goes later, the page slides instead of jumping.
+  const refreshBanner = () => { const hide = !((isoState.restored || !discKnown()) && !isoState.ready && !isoState.busy && !banHidden()); if (hide !== banner.hidden) flip([main, foot], () => { banner.hidden = hide; }); };
   banLoad.addEventListener('click', () => isoHelp());
   banNo.addEventListener('click', () => { try { if (never.checked) localStorage.setItem(BAN_NEVER, '1'); else sessionStorage.setItem(BAN_SESSION, '1'); } catch (e) { /* private mode */ } refreshBanner(); });
   isoState.on(refreshBanner); refreshBanner();

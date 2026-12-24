@@ -17,7 +17,7 @@ export function historyPage(root, params) {
   const countFilters = () => { const n = Object.keys(q0()).length; filtBtn.textContent = n ? `Filters (${n})` : 'Filters'; filtBtn.classList.toggle('on', n > 0); };
   const player = h('input', { type: 'search', placeholder: 'Any player', 'aria-label': 'Player', value: state.player });
   let t; player.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => { state.player = player.value; state.offset = 0; load(true); }, 250); });
-  const list = h('div', { class: 'rows' }, spinner()), picks = h('nav', { class: 'picks', 'aria-label': 'Most picked fighters', hidden: true }), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
+  const list = h('div', { class: 'rows' }, spinner('Loading the battles', 'rows', 12)), picks = h('nav', { class: 'picks', 'aria-label': 'Most picked fighters' }), pill = h('button', { class: 'newpill', type: 'button', hidden: true, id: 'newpill' }), pager = h('div', { class: 'pager' });
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Battles'), h('p', null, 'Every finished battle, with a full replay.')), h('a', { class: 'btn small', id: 'up-link', href: '#/me' }, h('span', null, 'Upload a replay'))), picks, filtBtn, filters, pill, list, pager);
   // a menu only offers what some stored battle has (and what the address asks for); a menu without a choice is not shown
   const choice = {};
@@ -39,9 +39,9 @@ export function historyPage(root, params) {
   const markPick = () => picks.querySelectorAll('a').forEach((a) => { if (a.dataset.char === state.char) a.setAttribute('aria-current', 'true'); else a.removeAttribute('aria-current'); });
   listPlayers({ sort: 'rank', limit: 100 }).then((r) => {
     if (!alive) return; const n = new Map(); for (const p of r.players) for (const [c, k] of Object.entries(p.chars || {})) if (+c) n.set(+c, (n.get(+c) || 0) + k);
-    const top = [...n].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 8); if (!top.length) return;
-    picks.replaceChildren(h('span', null, 'Most picked'), ...top.map(([c]) => h('a', { class: 'pick', href: `#/history?char=${c}`, 'data-char': String(c) }, faceIcon(c, 1), charName(c)))); picks.hidden = false; markPick();
-  }).catch(() => {});
+    const top = [...n].sort((a, b) => b[1] - a[1] || a[0] - b[0]).slice(0, 8); if (!top.length) { picks.hidden = true; return; }
+    picks.replaceChildren(h('span', null, 'Most picked'), ...top.map(([c]) => h('a', { class: 'pick', href: `#/history?char=${c}`, 'data-char': String(c) }, faceIcon(c, 1), charName(c)))); markPick();
+  }).catch(() => { picks.hidden = true; });
   // newest first: the first battle of a day carries the day
   const markDays = () => { let prev = ''; for (const el of list.children) { const t = el.querySelector && el.querySelector('time'); if (!t) continue; const d = new Date(t.dateTime).toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric' }); if (state.sort !== 'long' && d !== prev) el.dataset.day = d; else delete el.dataset.day; prev = d; } list.classList.toggle('by-day', state.sort !== 'long'); };
   let alive = true, total = 0; const rowEls = new Map();      // match id -> row element: updates reuse rows (diff), never rebuild the whole list

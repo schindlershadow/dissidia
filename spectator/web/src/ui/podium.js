@@ -62,6 +62,15 @@ function floorOf(f) {
   return min;
 }
 /** keep a figure's feet on its pedestal in whatever pose it is in (the animations move the body, so bounds taken once would leave it floating) */
+/** duel plate: how much smaller a figure wider than its corner (Garland's cape and sword) would have to be for the plate's edge to cut nothing; x = its place, edge = half the visible width.
+ *  The pair then shares the smaller of the two factors (pairFit), so their sizes stay true to each other; what still passes the edge fades out there (CSS mask on .dl-stage).
+ *  shortcut: measured once in the first pose, so a much wider plate later (a turned phone) keeps the size; measure again in resize() if that shows */
+function fitDuel(f, x, edge) {
+  f.root.updateMatrixWorld(true); let out = 0, inn = 0;   // furthest reach towards the plate's edge and towards its middle
+  f.object.traverse((o) => { if (!o.isMesh || !o.geometry.attributes.position) return; for (let v = o; v; v = v.parent) if (!v.visible) return;   // (a hidden weapon set or form does not count)
+    for (let k = 0, n = o.geometry.attributes.position.count; k < n; k += 3) { o.getVertexPosition(k, gv); gv.applyMatrix4(o.matrixWorld); const d = (gv.x - x) * Math.sign(x); if (d > out) out = d; else if (-d > inn) inn = -d; } });
+  const room = edge - Math.abs(x); f.own = Math.max(0.8, Math.min(1, 0.85 * room / (out || 1), 2.2 * room / (inn || 1)));   // (0.85: the slow turn swings a cape a little further out; inwards a long blade may reach behind the score; never below 0.8: a tip that leaves the plate is better than a tiny figure)
+}
 function ground(f) {
   if (!f.rig || !f.root) return;
   f.soles = f.soles || soles(f);
@@ -139,30 +148,34 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
   const now = ['idle', 'idle', 'idle'];   // what each figure plays (host data-move: tests)
   const note = (i, move) => { now[i] = move == null ? 'idle' : move; host.dataset.move = now.slice(0, places.length).join(' '); };
   const taken = (i, char) => (move) => figs.some((o, j) => j !== i && o && o.reel && o.char === char && o.reel.playing() === move);
+  // duel plate: both figures get the smaller of their two factors, and neither is shown (or reported to onReady) before both are there: no change of size on screen
+  const pairDone = () => !places.some((_, k) => want[k] && !figs[k]);
+  const pairFit = () => { const all = pairDone(), fit = Math.min(1, ...figs.filter((o) => o && o.own).map((o) => o.own)); host.dataset.fit = fit.toFixed(2);
+    figs.forEach((o) => { if (!o || !o.root) return; o.fit = fit; if (o.rise < 0) o.root.scale.setScalar(fit); o.root.visible = all && !o.crystal; }); };   // (no stand-in crystal either: the plate keeps its initials there)
   async function setFig(i, pl) {   // i = podium index (0 gold, 1 silver, 2 bronze); pl = player json (top_costume {char, costume}) or null
     const tc = pl && pl.top_costume, sig = tc ? pl.id + ':' + tc.char + ':' + tc.costume + ':' + (isoState.ready ? 'iso' : 'si') : '';
     if ((want[i] || '') === sig) return; want[i] = sig; const tok = ++tokens[i]; clearFig(i, !!first[i]); first[i] = true; if (!tc) { draw(); return; }
     let f = null;
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
-        const rig = await createIsoRig(tc.char, tc.costume), reel = still ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
+        const rig = await createIsoRig(tc.char, tc.costume), reel = still || duel ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
         const bl = blender(() => rig.view.bones), ex = i === 0 && !solo && !duel;   // first place stands in its EX Mode form (the EX weapon set)
         f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false, exMode: ex }); bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
       }
       else {
-        const si = await createStandIn(tc.char, tc.costume), names = still ? [] : si.playNames().filter((n) => n.startsWith('brv:') || (n.startsWith('hp:') && n !== 'hp:fists')), reel = still ? null : showreel(names, (m) => { si.play(m); return si.actLength() + 0.2; }, taken(i, tc.char));   // every move of the figure's set (play() starts it; the figure fades into it itself)
+        const si = await createStandIn(tc.char, tc.costume), names = still || duel ? [] : si.playNames().filter((n) => n.startsWith('brv:') || (n.startsWith('hp:') && n !== 'hp:fists')), reel = still || duel ? null : showreel(names, (m) => { si.play(m); return si.actLength() + 0.2; }, taken(i, tc.char));   // every move of the figure's set (play() starts it; the figure fades into it itself)
         f = { rig: si, object: si.object, height: ISO_BODY_H[tc.char] || 1.8 * si.scale, pose(t, dt) { const r = reel && reel(t), on = r && r.move != null; if (!on && si.forced) { si.forced = null; } si.update({ x: 0, y: 0, z: 0, script: 1, mt: 0, ko: false }, dt); note(i, on ? r.move : null); } }; f.reel = reel; f.char = tc.char; }
     } catch (err) { f = null; }
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
     if (f) { f.object.scale.multiplyScalar(dispH(f.height) / f.height); root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); if (duel) { if (f.object) fitDuel(f, places[i].x, Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect); pairFit(); } ground(f); draw();
   }
 
   function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = duel ? 14 : w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36;
-    if (duel) places.forEach((p, i) => { p.x = (i ? 1 : -1) * Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect * (cam.aspect > 2.2 ? 0.8 : 0.66); ped[i].g.position.x = p.x; if (figs[i] && figs[i].root) figs[i].root.position.x = p.x; }); cam.updateProjectionMatrix(); draw(); }
+    if (duel) places.forEach((p, i) => { p.x = (i ? 1 : -1) * Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect * (cam.aspect > 2.2 ? 0.76 : mobile ? 0.72 : 0.66); ped[i].g.position.x = p.x; if (figs[i] && figs[i].root) figs[i].root.position.x = p.x; }); cam.updateProjectionMatrix(); draw(); }
   function frame(t, dt) {
     tNow = t;
     if (!still) {
@@ -175,11 +188,12 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
       for (let i = 0; i < ns; i++) { const s = sd[i], a = s.a; v3.set(Math.cos(a) * s.r, s.y, Math.sin(a) * s.r - 1.2); e.set(0.4 * s.s, 0.7 * s.s, 0); q.setFromEuler(e); m4.compose(v3, q, one.set(1, 1, 1)); shards.setMatrixAt(i, m4); } shards.instanceMatrix.needsUpdate = true;
     }
     const ease = (k) => 1 - Math.pow(1 - Math.min(1, Math.max(0, k)), 3);
-    figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar(0.85 + 0.15 * ease(k)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(1); } } });
+    figs.forEach((f, i) => { if (f && f.root) { const k = f.rise >= 0 ? (t - f.rise) / 0.9 : 1; if (k < 1) { f.root.position.y = ped[i].top - (1 - ease(k)) * (FIG_H + 0.4); f.root.scale.setScalar((0.85 + 0.15 * ease(k)) * (f.fit || 1)); } else if (f.rise >= 0) { f.rise = -1; f.root.position.y = ped[i].top; f.root.scale.setScalar(f.fit || 1); } } });
     leaving = leaving.filter((l) => { const k = (t - l.t0) / 0.45; if (k >= 1) { scene.remove(l.f.root); if (l.f.rig && l.f.rig.dispose) l.f.rig.dispose(); return false; } l.f.root.position.y = ped[l.i].top - ease(k) * (FIG_H + 0.4); return true; });
-    figs.forEach((f) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; });
+    figs.forEach((f, i) => { if (f && f.pose) { f.pose(t, dt); ground(f); } if (f && f.crystal && !still) f.crystal.rotation.y = t; if (duel && f && !still) f.root.rotation.y = (i ? -0.55 : 0.55) + Math.sin(t * 0.8 + i * 2) * 0.12; });   // (duel plate: no attacks, the two only stand and turn a little towards each other, so they stay on their pedestals)
     host.dataset.floor = figs.slice(0, places.length).map((f, i) => (f && f.soles && f.rise < 0 ? (floorOf(f) - ped[i].top).toFixed(2) : '-')).join(' ');   // soles above the pedestal (tests)
     renderer.render(scene, cam);
+    if (!duel || pairDone()) figs.forEach((f, i) => { if (f && !f.told) { f.told = true; if (onReady) onReady(i, !!f.iso, !f.crystal); } });   // told only now: the figure is on screen (real = not the crystal that stands in for a figure that failed)
   }
   function draw() { if (alive && still) frame(tNow, 0.016); }
   function loop(ts) {

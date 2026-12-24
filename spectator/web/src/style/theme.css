@@ -195,6 +195,9 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   body::before { animation: none; }
 }
 @media (forced-colors: active) { .plate, .btn { border: 1px solid CanvasText; } }
+/* a number that is settling (dom.js tick): its real text keeps its place unpainted and the moving figure is drawn over it */
+[data-v] { position: relative; -webkit-text-fill-color: transparent; } span[data-v] { display: inline-block; }
+[data-v]::after { content: attr(data-v); position: absolute; inset: 0; text-align: inherit; white-space: nowrap; -webkit-text-fill-color: currentColor; }
 
 .sub-fighters { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sub-room { margin: 2px 0 0; color: var(--dim); font-size: .85em; }

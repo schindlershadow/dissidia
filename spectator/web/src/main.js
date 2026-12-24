@@ -18,6 +18,7 @@ import { discKnown } from './art.js';
 import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, menuArtCurrent, onMenuArt } from './menuart.js';
 import { isoGet } from './iso/isofs.js';
 import { pageView, timing } from './analytics.js';
+import { reducedMotion } from './settings.js';
 
 // back from Discord's sign-in (#access_token=...): link the account, then show My matches
 if (/^#access_token=|^#error=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
@@ -48,12 +49,22 @@ const routes = [
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],
   [/^#\/debug(?:\/([a-z]+))?(?:\?(.*))?$/, (m, r) => import('./debug/index.js').then((x) => x.debugPage(r, m[1], new URLSearchParams(m[2] || '')))],
 ];
-let dispose = null, token = 0;
+let dispose = null, token = 0, shown = null, fade = null, st = 0;
+// every history entry remembers how far it was scrolled: Back and Forward return there, a new page starts at the top
+history.scrollRestoration = 'manual';
+addEventListener('scroll', () => { clearTimeout(st); st = setTimeout(() => history.replaceState({ ...history.state, y: scrollY }, ''), 120); }, { passive: true });
 async function route() {
   const my = ++token;
   if (dispose) { try { dispose(); } catch (e) { console.error(e); } dispose = null; }
   main.replaceChildren(); mark();
   const hash = location.hash || '#/';
+  if (hash !== shown) {   // (not when the same page is only rebuilt)
+    shown = hash; clearTimeout(st); if (fade) fade.cancel();
+    const y = (history.state && history.state.y) || 0; main.style.minHeight = y ? y + innerHeight + 'px' : ''; scrollTo(0, y);   // (tall enough to return to the place before the data is back)
+    if (y) setTimeout(() => { if (my === token) main.style.minHeight = ''; }, 3000);
+    // the new page comes in over 180 ms while it loads: nothing waits for it, and a faster click simply starts over. A battle keeps its place (no transform on its stage).
+    fade = main.animate(reducedMotion() || /^#\/(live|file|match)/.test(hash) ? { opacity: [0, 1] } : { opacity: [0, 1], transform: ['translateY(8px)', 'none'] }, { duration: 180, easing: 'cubic-bezier(.16,1,.3,1)' });
+  }
   for (const [re, fn] of routes) {
     const m = re.exec(hash); if (!m) continue;
     const d = await fn(m, main); if (my !== token) { if (d) d(); return; } dispose = d || null;

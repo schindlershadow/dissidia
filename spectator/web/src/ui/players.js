@@ -1,4 +1,4 @@
-import { h, fmtNum, fmtAgo } from './dom.js';
+import { h, fmtNum, fmtAgo, tick } from './dom.js';
 import { listRivals, listPlayers, getPlayer, charName, costumeLabel, showRating } from '../protocol.js';
 import { beatTable, ratingChart, rivalHref } from './rivals.js';
 import { named } from './names.js';
@@ -28,10 +28,11 @@ const rankText = (p) => (p.rank ? '#' + p.rank : 'Unranked');
 function playerRow(p, demo) {
   const rank = h('span', { class: 'pr-rank' }), name = h('b', { class: 'pr-name' }), plays = h('span', { class: 'pr-plays' }), rec = h('span', { class: 'pr-rec' }), rate = h('span', { class: 'pr-rate' }), seen = h('span', { class: 'pr-seen' });
   const el = h('a', { class: 'prow', href: demo ? '#/players?demo=1' : `#/player/${encodeURIComponent(p.id)}`, 'data-id': p.id }, h('div', { class: 'pr-in' }, rank, h('div', { class: 'pr-who' }, name, plays), rec, rate, seen));
-  const set = (n, t) => { if (n.textContent !== t) n.textContent = t; };
+  const set = (n, t) => { if (n.textContent !== t) n.textContent = t; }; let was = null;
   const update = (q) => {
     set(rank, rankText(q)); el.dataset.rank = q.rank || ''; el.classList.toggle('unranked', !q.rank); { const k = (q.icon || 0) + ':' + q.name + ':' + (q.tag || ''); if (name.dataset.k !== k) { name.dataset.k = k; name.replaceChildren(...named(q)); } } { const tc = q.top_costume, k = tc ? tc.char + ':' + tc.costume : '-'; if (plays.dataset.k !== k) { plays.dataset.k = k; const t = playsText(q); plays.replaceChildren('Plays ', ...(Array.isArray(t) ? t : [t])); } }
     set(rec, `${matches(q.matches)} · ${q.wins}W ${q.losses}L${q.draws ? ' ' + q.draws + 'D' : ''}`); set(rate, q.rank ? 'Rating ' + showRating(q.rating.score) : toRank(q)); set(seen, fmtAgo(q.last));
+    { const now = q.rank ? q.rating.score : null; if (was != null && now != null && showRating(was) !== showRating(now)) tick(rate, was, now, (v) => 'Rating ' + showRating(v), 700); was = now; }   // a rating that changed while the list is open settles on its new value
     if (!demo) el.setAttribute('href', `#/player/${encodeURIComponent(q.id)}`);
   };
   update(p); return { el, update };
@@ -54,22 +55,23 @@ export function playersPage(root, params) {
   const demo = !!params && params.get('demo') === '1';
   const fetchPlayers = demo ? demoList : listPlayers;
   document.title = 'Players - Dissidia 012 Spectator';
-  const body = h('div', { class: 'rows prows' }, spinner());
+  const body = h('div', { class: 'rows prows' }, spinner('Loading the players', 'rows', 8));
   const inp = h('input', { type: 'search', placeholder: 'Find a player', 'aria-label': 'Find a player' });
   const sortSel = h('select', { 'aria-label': 'Order' }, [['rank', 'Rank'], ['matches', 'Most matches'], ['recent', 'Last seen'], ['name', 'Name']].map(([v, l]) => h('option', { value: v }, l)));
-  const info = h('p', { class: 'pr-info' });
+  const info = h('p', { class: 'pr-info' }, `The rating goes up as you win, and settles as you play more. A rank takes ${minRated} matches against other players.`);   // (there from the start: the count of ranked players joins it, and nothing below moves)
   const demoBar = h('div', { class: 'demo-bar', id: 'demo-bar', hidden: !demo });
   const simBtn = h('button', { class: 'btn small primary', type: 'button', id: 'sim-rank', onclick: async () => { demoSimulate(); await load(true, true); } }, 'Simulate rank change');
   const resetBtn = h('button', { class: 'btn small', type: 'button', id: 'sim-reset', onclick: async () => { demoReset(); await load(true, true); } }, 'Reset');
   demoBar.append(h('span', null, 'DEMO: made-up players, kept in this browser only. Nothing is read from or written to the server.'), simBtn, resetBtn);
-  const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players', hidden: true });
-  const race = h('section', { class: 'race', hidden: true }), beats = h('section', { class: 'beats', hidden: true });
+  // the podium, the rating lines and the table hold their place from the start (and go when there is nothing for them): the list does not jump when they arrive
+  const podium = h('section', { class: 'podium', id: 'podium', 'aria-label': 'Top three players' });
+  const race = h('section', { class: 'race', hidden: demo }, h('h2', null, 'Rating after each battle'), spinner('Loading the ratings', 'chart')), beats = h('section', { class: 'beats', hidden: demo }, h('h2', null, 'Who beats whom'), spinner('Loading the table', 'chart'));
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Players'), info)), demoBar, h('div', { class: 'pl-head' }, podium, race),
     h('div', { class: 'pl-cols' }, h('section', { class: 'pl-list' }, h('h2', null, 'Ranking'), h('div', { class: 'filters' }, h('label', { class: 'field' }, h('span', null, 'Name'), inp), h('label', { class: 'field' }, h('span', null, 'Order'), sortSel)), body), beats));
   // the rating lines and the who-beats-whom table: extras, so a failure leaves them out
   const extras = () => { if (demo) return;
-    listPlayers({ sort: 'rank', limit: 6, history: 1 }).then((r) => { const c = ratingChart(r.players.filter((p) => p.ranked)); if (alive && c) { race.replaceChildren(h('h2', null, 'Rating after each battle'), c); race.hidden = false; } }).catch(() => {});
-    listRivals({ limit: 100 }).then((r) => { if (alive && r.rivals.length) { beats.replaceChildren(h('h2', null, 'Who beats whom'), h('p', { class: 'beat-note' }, 'Won and lost, read from the left. Open a score to see the battles.'), beatTable(r.rivals)); beats.hidden = false; } }).catch(() => {});
+    listPlayers({ sort: 'rank', limit: 6, history: 1 }).then((r) => { const c = ratingChart(r.players.filter((p) => p.ranked)); if (!alive) return; if (c) race.replaceChildren(h('h2', null, 'Rating after each battle'), c); race.hidden = !c; }).catch(() => { race.hidden = true; });
+    listRivals({ limit: 100 }).then((r) => { if (!alive) return; if (r.rivals.length) beats.replaceChildren(h('h2', null, 'Who beats whom'), h('p', { class: 'beat-note' }, 'Won and lost, read from the left. Open a score to see the battles.'), beatTable(r.rivals)); beats.hidden = !r.rivals.length; }).catch(() => { beats.hidden = true; });
   };
   let alive = true, t, timer = 0, pod = null, podLoading = false, podKey = ''; const rows = new Map();
 
@@ -124,7 +126,7 @@ export function playersPage(root, params) {
         if (Math.abs(dy) > 1) o.el.animate([{ transform: `translateY(${dy}px)` }, { transform: 'none' }], { duration: 750, easing: 'cubic-bezier(.2,.8,.2,1)' });
         const was = oldRank.get(p.id); if (p.rank && was && p.rank < was) riseEffect(o, was, p.rank);
       }
-    } catch (e) { if (!silent) body.replaceChildren(emptyState('Cannot load players', e.message)); }
+    } catch (e) { if (!silent) { body.replaceChildren(emptyState('Cannot load players', e.message)); podium.hidden = !podKey; } }
   };
   inp.addEventListener('input', () => { clearTimeout(t); t = setTimeout(() => load(), 250); });
   sortSel.addEventListener('change', () => load());
@@ -137,7 +139,7 @@ export function playersPage(root, params) {
 export function playerPage(root, name) {
   if (webglOK()) import('./podium.js').catch(() => {});   // the 3D code starts loading with the page, not after the player's data
   document.title = `${name} - Dissidia 012 Spectator`;
-  const body = h('div', null, spinner());
+  const body = h('div', null, spinner('Loading the player', 'player'), h('section', { class: 'sec' }, h('h2', null, 'Battles'), spinner('Loading the battles')));
   root.append(h('a', { class: 'btn small', href: '#/players' }, 'All players'), body);
   let alive = true, pod = null, player = null;
   // the player's most played character in the costume they use most, on a pedestal (needs WebGL; the lazy 3D chunk)
@@ -170,12 +172,13 @@ export function playerPage(root, name) {
     const chars = Object.entries(p.chars).sort((a, b) => b[1] - a[1]);
     document.title = `${p.name} - Dissidia 012 Spectator`;
     const stat = (l, v) => h('div', null, h('dt', null, l), h('dd', null, v)), rivals = p.rivals || [];
-    const chart = ratingChart([p], { label: false });
+    const chart = ratingChart([p], { label: false }), hist = p.history || [], rating = stat('Rating', p.rank ? showRating(p.rating.score) : 'Not yet');
+    if (p.rank && hist.length > 1) tick(rating.lastChild, hist[hist.length - 2][1], p.rating.score, showRating, 700);   // from the rating before the last battle: the latest change is seen
     body.replaceChildren(
       h('section', { class: 'pl-top' }, hero, h('div', { class: 'pl-about' },
         h('h1', { class: 'pl-title' }, playerIcon(p.icon, 'picon big'), p.name), cardLine(p),
         h('p', { class: 'pl-place' }, p.rank ? ['Rank ', h('b', null, p.rank)] : toRank(p)),
-        h('dl', { class: 'pl-stats' }, stat('Rating', p.rank ? showRating(p.rating.score) : 'Not yet'), stat('Battles', fmtNum(p.matches)), stat('Won', fmtNum(p.wins)), stat('Lost', fmtNum(p.losses ?? p.matches - p.wins)), stat('Win rate', winRate(p))),
+        h('dl', { class: 'pl-stats' }, rating, stat('Battles', fmtNum(p.matches)), stat('Won', fmtNum(p.wins)), stat('Lost', fmtNum(p.losses ?? p.matches - p.wins)), stat('Win rate', winRate(p))),
         chart ? h('div', { class: 'pl-line' }, h('h2', null, 'Rating after each battle'), chart) : null)),
       h('div', { class: 'pl-cols even' },
         h('section', null, h('h2', null, 'Against each rival'), rivals.length ? h('div', { class: 'rv-list' }, rivals.map((r) => { const o = r.players[1], [w, l] = r.wins;
