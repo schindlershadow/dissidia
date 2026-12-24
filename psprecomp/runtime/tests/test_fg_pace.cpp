@@ -3,105 +3,169 @@
 
 #include <cmath>
 #include <cstdio>
+#include <limits>
 #include <vector>
 
 static int g_fail = 0;
-#define CHECK(c) do { if (!(c)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __func__, __LINE__, #c); } } while (0)
+#define CHECK(c) do { if (!(c) && ++g_fail <= 20) std::printf("FAIL %s:%d: %s\n", __func__, __LINE__, #c); } while (0)
 
-static constexpr int kSettle = 10;   // the first real frames: the rate is not known yet
+static constexpr double kP = 1000.0 / 120;
 
-static std::vector<FgShow> push(FgPace& p, double t, double period) {
+static std::vector<FgShow> push(FgPace& p, double t, double period, int fixed = 0) {
     FgShow out[64];
-    const int n = p.push(t, period, out, 64);
+    const int n = p.push(t, period, fixed, out, 64);
     return std::vector<FgShow>(out, out + n);
+}
+
+// Real frames at a steady rate, each timestamp off by up to +-jitter ms.
+struct Source {
+    double jitter, next = 0;
+    unsigned seed = 1;
+    double at(double fps) {
+        seed = seed * 1103515245u + 12345u;
+        const double t = next + jitter * (double((seed >> 16) % 2001) / 1000.0 - 1.0);
+        next += 1000.0 / fps;
+        return t;
+    }
+};
+
+// Every group: the generated frames at k/n in order, then the real frame, once.
+static void check_group(const std::vector<FgShow>& v) {
+    CHECK(!v.empty());
+    for (size_t k = 0; k < v.size(); k++) {
+        CHECK(v[k].kind == (k + 1 < v.size() ? FgShow::Gen : FgShow::Cur));
+        CHECK(std::fabs(v[k].t - float(k + 1) / float(v.size())) < 1e-5f);
+    }
 }
 
 static void on_target_generates_nothing() {
     for (const double jitter : {0.0, 1.0}) {
         FgPace p;
-        unsigned seed = 1;
-        int gen = 0;
-        for (int i = 0; i < 1000; i++) {
-            seed = seed * 1103515245u + 12345u;
-            const double j = jitter * (double((seed >> 16) % 2001) / 1000.0 - 1.0);
-            const auto v = push(p, i * 1000.0 / 120 + j, 1000.0 / 120);
-            CHECK(v.size() == 1 && v[0].kind == FgShow::Cur);
-            for (const FgShow& s : v) gen += s.kind == FgShow::Gen;
-        }
-        CHECK(gen == 0);
-        // the same with the worst case, one frame early and the next late
-        for (int i = 1000; i < 2000; i++) {
-            const auto v = push(p, i * 1000.0 / 120 + jitter * (i & 1 ? 1 : -1), 1000.0 / 120);
-            CHECK(v.size() == 1 && v[0].kind == FgShow::Cur);
-        }
+        Source src{jitter};
+        for (int i = 0; i < 1000; i++) CHECK(push(p, src.at(120), kP).size() == 1);
+        // the worst case: one frame early and the next late
+        for (int i = 1000; i < 2000; i++) CHECK(push(p, i * kP + jitter * (i & 1 ? 1 : -1), kP).size() == 1);
     }
 }
 
 static void half_rate() {
-    FgPace p;
-    for (int i = 0; i < 300; i++) {
-        const auto v = push(p, i * 1000.0 / 60, 1000.0 / 120);
-        if (i < kSettle) continue;
-        CHECK(v.size() == 2);
-        if (v.size() != 2) return;
-        CHECK(v[0].kind == FgShow::Gen && std::fabs(v[0].t - 0.5f) < 0.01f);
-        CHECK(v[1].kind == FgShow::Cur);
+    for (const double jitter : {0.0, 1.0}) {
+        FgPace p;
+        Source src{jitter};
+        for (int i = 0; i < 1800; i++) {
+            const auto v = push(p, src.at(60), kP);
+            check_group(v);
+            if (i) CHECK(v.size() == 2);
+        }
     }
 }
 
-static void uneven() {
-    FgPace p;
-    int shows = 0;
-    for (int i = 0; i < 70 * 11; i++) {
-        const auto v = push(p, i * 1000.0 / 70, 1000.0 / 120);
-        float last = -1;
-        for (const FgShow& s : v) {
-            CHECK(s.t > last);
-            last = s.t;
-            if (s.kind == FgShow::Gen) CHECK(s.t > 0 && s.t < 1);
+// 30 s of fill: every real frame once, 120 shows a second, the missing ones generated, due times even.
+static void fill_only_missing() {
+    for (const double fps : {113.0, 100.0, 70.0, 60.0, 59.94})
+        for (const double jitter : {0.0, 1.0}) {
+            FgPace p;
+            Source src{jitter};
+            const int window = int(std::lround(fps));   // real frames in about a second
+            int shows = 0, gen = 0;
+            double last = 0;
+            for (int i = 0; i < 30 * window; i++) {
+                const auto v = push(p, src.at(fps), kP);
+                check_group(v);
+                for (const FgShow& s : v) {
+                    if (i >= window) CHECK(std::fabs(s.due_ms - last - kP) <= 0.1 * kP);
+                    last = s.due_ms;
+                }
+                shows += int(v.size());
+                gen += int(v.size()) - 1;
+                if (i % window == window - 1) {
+                    const double sec = window / fps;
+                    if (i >= window) {
+                        CHECK(std::fabs(shows / sec - 120) <= 1.0 + 1e-9);
+                        CHECK(std::fabs(gen / sec - (120 - fps)) <= 1.0 + 1e-9);
+                    }
+                    shows = gen = 0;
+                }
+            }
         }
-        if (i >= 70) shows += int(v.size());
-        if (i >= 70 && i % 70 == 69) { CHECK(shows >= 119 && shows <= 121); shows = 0; }
+}
+
+static void faster_than_target() {
+    for (const double jitter : {0.0, 1.0}) {
+        FgPace p;
+        Source src{jitter};
+        for (int i = 0; i < 3750; i++) CHECK(push(p, src.at(125), kP).size() == 1);
+        for (int i = 0; i < 1200; i++) CHECK(push(p, src.at(120), kP).size() == 1);
     }
+}
+
+static void fixed_multiples() {
+    for (int n = 2; n <= 4; n++)
+        for (const double off : {0.99, 1.01})
+            for (const double jitter : {0.0, 1.0}) {
+                FgPace p;
+                Source src{jitter};
+                const double fps = 120.0 / n * off;
+                double last = 0;
+                for (int i = 0; i < 1000; i++) {
+                    const auto v = push(p, src.at(fps), kP, n);
+                    check_group(v);
+                    if (i) CHECK(int(v.size()) == n);
+                    for (const FgShow& s : v) {
+                        if (i > 10 && !jitter) CHECK(std::fabs(s.due_ms - last - 1000.0 / fps / n) < 0.01);
+                        last = s.due_ms;
+                    }
+                }
+            }
 }
 
 static void steps_4x() {
-    FgPace p;
-    for (int i = 0; i < 100; i++) {
-        const auto v = push(p, i * 1000.0 / 30, 1000.0 / 120);
-        if (i < kSettle) continue;
-        CHECK(v.size() == 4);
-        if (v.size() != 4) return;
-        for (int k = 0; k < 3; k++) CHECK(v[k].kind == FgShow::Gen && std::fabs(v[k].t - 0.25f * (k + 1)) < 0.01f);
-        CHECK(v[3].kind == FgShow::Cur);
+    for (const double jitter : {0.0, 1.0}) {
+        FgPace p;
+        Source src{jitter};
+        for (int i = 0; i < 900; i++) {
+            const auto v = push(p, src.at(30), kP);
+            check_group(v);
+            if (i) CHECK(v.size() == 4);
+        }
     }
 }
 
-static void due_is_even() {
-    for (const double fps : {30.0, 60.0, 70.0}) {
-        FgPace p;
-        double last = -1;
-        for (int i = 0; i < 300; i++) {
-            const auto v = push(p, i * 1000.0 / fps, 1000.0 / 120);
-            for (const FgShow& s : v) {
-                if (i >= kSettle) {
-                    CHECK(std::fabs(s.due_ms - last - 1000.0 / 120) < 1.0);
-                    CHECK(s.due_ms >= i * 1000.0 / fps - 1000.0 / 120);   // never due long before it was made
-                }
-                last = s.due_ms;
-            }
-        }
+// A game far faster than the target: the output clock must not run away from the real frames.
+static void due_follows_a_fast_game() {
+    FgPace p;
+    for (int i = 0; i < 1000; i++) {
+        const double t = i * 1000.0 / 144;
+        for (const FgShow& s : push(p, t, kP)) CHECK(std::fabs(s.due_ms - t) < 50);
     }
+}
+
+static void period_change() {
+    FgPace p;
+    for (int i = 0; i < 600; i++) push(p, i * 1000.0 / 60, kP);
+    for (int i = 600; i < 700; i++) CHECK(push(p, i * 1000.0 / 60, kP / 2).size() == 4);
+}
+
+static bool only_cur_now(const std::vector<FgShow>& v, double now) {
+    return v.size() == 1 && v[0].kind == FgShow::Cur && v[0].due_ms == now;
+}
+
+static void bad_period() {
+    for (const double bad : {0.0, -1.0, std::numeric_limits<double>::quiet_NaN()})
+        for (const int fixed : {0, 2}) {
+            FgPace p;
+            for (int i = 0; i < 20; i++) push(p, i * 1000.0 / 60, kP, fixed);
+            for (int i = 20; i < 23; i++) CHECK(only_cur_now(push(p, i * 1000.0 / 60, bad, fixed), i * 1000.0 / 60));
+        }
 }
 
 static void gap_resets() {
     FgPace p;
-    for (int i = 0; i < 20; i++) push(p, i * 1000.0 / 60, 1000.0 / 120);
-    const auto v = push(p, 19 * 1000.0 / 60 + 150, 1000.0 / 120);
-    CHECK(v.size() == 1 && v[0].kind == FgShow::Cur);
+    for (int i = 0; i < 20; i++) push(p, i * 1000.0 / 60, kP);
+    const double t = 19 * 1000.0 / 60 + 150;
+    CHECK(only_cur_now(push(p, t, kP), t));
     p.reset();
-    const auto w = push(p, 10000, 1000.0 / 120);
-    CHECK(w.size() == 1 && w[0].kind == FgShow::Cur);
+    CHECK(only_cur_now(push(p, 10000, kP), 10000));
 }
 
 static void need_hysteresis() {
@@ -127,11 +191,16 @@ static void need_hysteresis() {
 int main() {
     on_target_generates_nothing();
     half_rate();
-    uneven();
+    fill_only_missing();
+    faster_than_target();
+    fixed_multiples();
     steps_4x();
-    due_is_even();
+    due_follows_a_fast_game();
+    period_change();
+    bad_period();
     gap_resets();
     need_hysteresis();
     if (!g_fail) std::printf("fg_pace: all checks passed\n");
+    else std::printf("%d check(s) failed\n", g_fail);
     return g_fail != 0;
 }
