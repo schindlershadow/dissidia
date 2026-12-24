@@ -4,6 +4,7 @@
 #include "vkgl.h"
 #include "vkgl_internal.h"
 #include "../../include/psp_perfline.h"
+#include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
 #include "../../include/psp_rt.h"
 #include <SDL.h>
@@ -343,7 +344,7 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
 }
 
 void flush() { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, false); }
-void finish() { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, true); g().completed_serial = g().serial - 1; }
+void finish() { mirror_run(); submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, true); g().completed_serial = g().serial - 1; }
 
 // ------------------------------------------------------------------------------------------------------------------
 // Formats
@@ -355,6 +356,7 @@ bool fmt_for_internal(GLenum ifmt, FmtInfo* o) {
     case GL_R8: case GL_RED: *o = {VK_FORMAT_R8_UNORM, 1, false}; return true;
     case GL_RG8: case GL_RG: *o = {VK_FORMAT_R8G8_UNORM, 2, false}; return true;
     case GL_RGBA16F: *o = {VK_FORMAT_R16G16B16A16_SFLOAT, 8, false}; return true;
+    case GL_R11F_G11F_B10F: *o = {VK_FORMAT_B10G11R11_UFLOAT_PACK32, 4, false}; return true;
     case GL_RGBA32F: *o = {VK_FORMAT_R32G32B32A32_SFLOAT, 16, false}; return true;
     case GL_R16F: *o = {VK_FORMAT_R16_SFLOAT, 2, false}; return true;
     case GL_RG16F: *o = {VK_FORMAT_R16G16_SFLOAT, 4, false}; return true;
@@ -507,15 +509,23 @@ void buf_data(GLuint id, size_t size, const void* data) {
 }
 // Make [off, off+len) of the store safe to write: if recorded-but-unfinished draws read an overlapping range, move the buffer
 // to a fresh copy (the old store lives on until the GPU is done with it).
+static uint64_t g_mirror_epoch = 1;   // counts the runs of noted draws (mirror_run)
+static bool buf_busy(const Buffer& b) { return b.read_serial > g().completed_serial; }
+static void note_read(Buffer& b, size_t lo, size_t hi) {   // the draw being recorded reads [lo, hi)
+    if (!buf_busy(b) || b.read_hi <= b.read_lo) { b.read_lo = lo; b.read_hi = hi; }
+    else { b.read_lo = std::min(b.read_lo, lo); b.read_hi = std::max(b.read_hi, hi); }
+    b.read_serial = g().serial;
+}
 static void make_writable(Buffer& b, size_t off, size_t len) {
-    if (b.read_hi > b.read_lo && b.read_serial > g().completed_serial && off < b.read_hi && off + len > b.read_lo) {
+    const bool noted = b.mirror_epoch == g_mirror_epoch && off < b.note_hi && off + len > b.note_lo;
+    if (noted || (b.read_hi > b.read_lo && buf_busy(b) && off < b.read_hi && off + len > b.read_lo)) {
         Buffer nb;
         if (!alloc_buffer(nb, b.size, kBufUsage)) return;
         g().conflict_copies++; g().conflict_bytes += b.size;
         std::memcpy(nb.map, b.map, b.size);
         defer_destroy(b);
         b = nb;
-    } else if (b.read_serial <= g().completed_serial) {
+    } else if (!buf_busy(b)) {
         b.read_lo = b.read_hi = 0;
     }
 }
@@ -1395,6 +1405,87 @@ static Img* snapshot_of(Img& src) {
     return &sn;
 }
 
+// ---- noted draws (mirror_to, vkgl.h) ----
+struct MirrorDraw {
+    VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref;
+    uint32_t ubo_off; VkDescriptorSet set1;
+    GLuint tex[kMaxSamplerBindings]; uint64_t tex_gen[kMaxSamplerBindings]; int ntex;   // to bring back to the sampled layout; 0 = not a GL texture
+    GLuint vb_gl[kMaxAttribs]; VkBuffer vb[kMaxAttribs]; int nb;
+    uint32_t first_seg, nseg;
+};
+struct Mirror {
+    bool on = false, clear = false, depth = true;
+    GLuint fbo = 0; GLenum src = 0, dst = 0; int times = 1;
+    std::vector<MirrorDraw> draws;
+    std::vector<VkMultiDrawInfoEXT> segs;
+};
+static Mirror g_mirror;
+void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth) {
+    Mirror& m = g_mirror;
+    if (m.fbo != fbo) { mirror_run(); m.fbo = fbo; }
+    if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
+    m.src = src; m.dst = dst; m.times = times; m.depth = depth; m.on = true;
+}
+void mirror_end() { g_mirror.on = false; }
+uint64_t mirror_epoch() { return g_mirror_epoch; }
+void mirror_forget(GLuint fbo) {
+    Mirror& m = g_mirror;
+    if (m.fbo != fbo) return;
+    m.draws.clear(); m.segs.clear(); m.clear = false;
+    g_mirror_epoch++;
+}
+void mirror_run() {
+    Mirror& m = g_mirror;
+    m.on = false;
+    if (m.draws.empty() && !m.clear) return;
+    const Target t = resolve(m.fbo);
+    if (t.color) {
+        bool ended = false;
+        for (MirrorDraw& d : m.draws) for (int b = 0; b < d.ntex; b++) {   // a texture drawn into or uploaded since
+            Tex* x = d.tex[b] ? get_tex(d.tex[b]) : nullptr;
+            if (!x || x->img.gen != d.tex_gen[b]) continue;
+            if (x->img.layout != VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL) {
+                if (!ended) { g_end_reason = "mirror"; end_pass(); ended = true; }
+                barrier(main_cb(), x->img, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+            }
+            x->img.used_serial = g().serial;
+        }
+        ClearReq c{}; c.flags = 1;
+        begin_pass(m.fbo, t, m.clear ? &c : nullptr, true);
+        VkCommandBuffer cb = fr().main;
+        const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
+        vkCmdSetScissor(cb, 0, 1, &sc);
+        vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
+        const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
+        for (const MirrorDraw& d : m.draws) {
+            if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
+            if (!p || std::memcmp(p->vp, d.vp, sizeof d.vp) != 0 || std::memcmp(p->dr, d.dr, sizeof d.dr) != 0) {
+                const VkViewport v{d.vp[0], d.vp[1], d.vp[2], d.vp[3], d.dr[0], d.dr[1]};
+                vkCmdSetViewport(cb, 0, 1, &v);
+            }
+            if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
+            if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
+            if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
+            if (!p || p->ubo_off != d.ubo_off) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &fr().set0, 1, &d.ubo_off);
+            if (!p || p->set1 != d.set1) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &d.set1, 0, nullptr);
+            if (d.nb && (!p || p->nb < d.nb || std::memcmp(p->vb, d.vb, sizeof(VkBuffer) * d.nb) != 0)) {
+                const VkDeviceSize zero[kMaxAttribs] = {};
+                vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
+            }
+            for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
+            if (g().multi_draw && d.nseg > 1) {
+                for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
+            } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
+            p = &d;
+        }
+        g().draws += m.segs.size();
+        // begin_pass's state cache does not know what was set here
+        g_end_reason = "mirror"; end_pass();
+    }
+    m.draws.clear(); m.segs.clear(); m.clear = false;
+    g_mirror_epoch++;
+}
+
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
 void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) {
@@ -1616,9 +1707,12 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             if (!bf) continue;
             const size_t stride = a->stride ? (size_t)a->stride : attr_bytes(a->size, a->type);
             const size_t r0 = a->offset + (size_t)lo * stride, r1 = a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
-            if (bf->read_serial <= g().completed_serial || bf->read_hi <= bf->read_lo) { bf->read_lo = r0; bf->read_hi = r1; }
-            else { bf->read_lo = std::min(bf->read_lo, r0); bf->read_hi = std::max(bf->read_hi, r1); }
-            bf->read_serial = g().serial;
+            note_read(*bf, r0, r1);
+            if (g_mirror.on) {
+                const bool more = bf->mirror_epoch == g_mirror_epoch;
+                bf->note_lo = more ? std::min(bf->note_lo, r0) : r0; bf->note_hi = more ? std::max(bf->note_hi, r1) : r1;
+                bf->mirror_epoch = g_mirror_epoch;
+            }
         }
     }
     bool vb_changed = false;
@@ -1641,6 +1735,44 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
+    if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer
+        const Target mt = resolve(g_mirror.fbo);
+        if (mt.color && mt.depth) {
+            PipeKey mk = k;
+            mk.rp = (uint64_t)(uintptr_t)get_rp(mt.color->fmt, VK_FORMAT_UNDEFINED, mt.depth->fmt);
+            mk.ncolor = 1; mk.cmask = 15;
+            mk.flags = (uint8_t)((k.flags & ~(g_mirror.depth ? 2 : 3)) | 8 | 32);
+            // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
+            if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
+            if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
+            mk.sfail = mk.zfail = mk.zpass = VK_STENCIL_OP_KEEP;
+            mk.bsrc_rgb = mk.bsrc_a = (uint8_t)bfactor(g_mirror.src); mk.bdst_rgb = mk.bdst_a = (uint8_t)bfactor(g_mirror.dst);
+            mk.beq_rgb = mk.beq_a = VK_BLEND_OP_ADD;
+            canonical_key(mk);
+            auto it = g().pipelines.find(mk);
+            if (it == g().pipelines.end()) it = g().pipelines.emplace(mk, make_pipeline(mk, *p)).first;
+            if (it->second) {
+                MirrorDraw d{};
+                d.pipe = it->second;
+                for (int i = 0; i < 4; i++) { d.vp[i] = (float)vp[i]; d.bc[i] = s.blend_color[i]; }
+                d.dr[0] = (float)std::clamp(s.depth_range[0], 0.0, 1.0); d.dr[1] = (float)std::clamp(s.depth_range[1], 0.0, 1.0);
+                d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF;
+                d.ubo_off = p->last_offset; d.set1 = set1;
+                d.ntex = (int)nsamp;
+                for (size_t b = 0; b < nsamp; b++) {
+                    Tex* tx = get_tex(s.unit_tex[p->unit[b]]);
+                    if (tx && simg[b] == &tx->img) { d.tex[b] = s.unit_tex[p->unit[b]]; d.tex_gen[b] = tx->img.gen; }
+                }
+                d.nb = nb;
+                for (int i = 0; i < nb; i++) { d.vb[i] = vbufs[i]; d.vb_gl[i] = vbuf_gl[i] == ~0u ? 0 : vbuf_gl[i]; }
+                d.first_seg = (uint32_t)g_mirror.segs.size();
+                for (int n = 0; n < g_mirror.times; n++)
+                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) g_mirror.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
+                d.nseg = (uint32_t)g_mirror.segs.size() - d.first_seg;
+                g_mirror.draws.push_back(d);
+            }
+        }
+    }
     // Let the GPU start on what is recorded while the CPU keeps recording (GL drivers stream like this; a frame submitted
     // only at the end would run the CPU and the GPU one after the other).
     if (++g().draws_since_submit >= kSubmitEvery) { g().draws_since_submit = 0; flush(); }
@@ -1652,6 +1784,7 @@ void clear(GLbitfield mask) {
     if (!t.color) return;
     if (s.color_mask != 15 && (mask & GL_COLOR_BUFFER_BIT) && !g().warned_mask) { g().warned_mask = true; std::fprintf(stderr, "[VKGL] glClear with a partial colour mask is cleared in full\n"); }
     const bool clr_depth = (mask & (GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT)) != 0;
+    if ((mask & GL_DEPTH_BUFFER_BIT) && !g_mirror.draws.empty() && t.depth && resolve(g_mirror.fbo).depth == t.depth) mirror_run();   // they are tested against this depth
     // A scissored clear (the flash bars along the screen edge) covers only the rectangle: no load-op folding, a clear inside a pass.
     VkClearRect cr{{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}}, 0, 1};
     bool partial = false;
@@ -1727,7 +1860,7 @@ void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1
     }
 }
 
-// IEEE half -> float (the fp16 scene targets of HDR Scene are read back as 8-bit screenshots: clamped to 0..1).
+// IEEE half -> float (the fp16 HDR framebuffer is read back as 8-bit screenshots: clamped to 0..1).
 static float half_to_float(uint16_t h) {
     const uint32_t e = (h >> 10) & 31, m = h & 1023;
     float v = e == 0 ? std::ldexp((float)m, -24) : e == 31 ? (m ? 0.f : 65504.f) : std::ldexp((float)(m | 1024), (int)e - 25);
@@ -1753,7 +1886,17 @@ bool read_pixels(int x, int y, int w, int h, GLenum fmt, GLenum type, void* out)
     const uint8_t* p = (const uint8_t*)rb.map;
     uint8_t* o = (uint8_t*)out;
     const size_t npx = (size_t)w * h;
-    if (f16 && type == GL_FLOAT) {   // raw values (HDR Scene statistics): fp16 -> float, not clamped
+    if (src.color->fmt == VK_FORMAT_B10G11R11_UFLOAT_PACK32 && type == GL_FLOAT) {   // 11/11/10-bit floats: halves without the sign and low mantissa bits
+        const uint32_t* hp = (const uint32_t*)rb.map;
+        float* of = (float*)out;
+        for (size_t i = 0; i < npx; i++) {
+            of[i * 4] = half_to_float((uint16_t)((hp[i] & 0x7FF) << 4)); of[i * 4 + 1] = half_to_float((uint16_t)(((hp[i] >> 11) & 0x7FF) << 4));
+            of[i * 4 + 2] = half_to_float((uint16_t)((hp[i] >> 22) << 5)); of[i * 4 + 3] = 1.f;
+        }
+        destroy_buffer_now(rb);
+        return true;
+    }
+    if (f16 && type == GL_FLOAT) {   // raw values (highlight layer statistics): fp16 -> float, not clamped
         const uint16_t* hp = (const uint16_t*)rb.map;
         float* of = (float*)out;
         for (size_t i = 0; i < npx * 4; i++) of[i] = half_to_float(hp[i]);
@@ -1821,7 +1964,8 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     gl.vma = (VmaAllocator)gl.ctx.allocator();
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(w, &dw, &dh);
-    { const char* he = ENV_HOT("PSPRECOMP_HDR"); gl.ctx.set_hdr_wanted(he && he[0] && he[0] != '0'); }
+    if (const char* he = ENV_HOT("PSPRECOMP_HDR"); he && he[0]) gl.ctx.set_hdr_wanted(he[0] != '0');
+    else gl.ctx.set_hdr_auto();
     if (!gl.ctx.create_swapchain(dw, dh, vsync, err)) { core_shutdown(); return false; }
     gl.ts_period = gl.ctx.props().limits.timestampPeriod;
     gl.passprof_env = ENV_HOT("PSPRECOMP_VK_PASSPROF") != nullptr;
@@ -1990,6 +2134,7 @@ const char* rt_unavailable_reason() {
 void core_shutdown() {
     if (!G) return;
     Globals& gl = *G;
+    hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
     if (gl.dev) vkDeviceWaitIdle(gl.dev);
     for (auto& r : gl.rt) r.destroy();
@@ -2091,6 +2236,10 @@ static bool g_hdr_dirty = false;
 static bool g_vsync_dirty = false;   // vertical sync switched in the settings: new present mode (psp_present_sync.cpp)
 void core_set_vsync(bool v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
 void core_set_hdr(bool on) { if (!G) return; G->ctx.set_hdr_wanted(on); g_hdr_dirty = true; }
+std::string core_hdr_display_id() { return G ? G->ctx.hdr_display_id() : std::string(); }
+int core_hdr_white() { return G ? G->ctx.hdr_white() : 0; }
+int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
+bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
 bool core_take_perf(PerfSample* out) {
@@ -2134,11 +2283,13 @@ void core_swap() {
     Globals& gl = *G;
     { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
+    mirror_run();   // notes point into this frame's rings
     end_pass();
     // Window resized: new swapchain and default framebuffer (the content of the old one is dropped, like a GL resize).
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
     Frame& f = fr();
+    if (hdr_display_changed()) g_hdr_dirty = true;
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
         vkDeviceWaitIdle(gl.dev);
@@ -2160,6 +2311,7 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
     static const bool swap_log = ENV_HOT("PSPRECOMP_VK_SWAP_LOG") != nullptr;

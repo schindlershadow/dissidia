@@ -74,6 +74,8 @@ static const int kMaxLights = 24;
 static std::map<int, std::vector<StageLight>> g_light_file;   // from the file (overrides the built-in table of a stage)
 struct StageGlow { uint32_t hash, vt; float c[3], radius, intensity; };   // a glowing stage piece: texture hash + vertex format -> a light per part
 static std::map<int, std::vector<StageGlow>> g_glow_file;                    // `glow` lines (render thread only, like g_light_file)
+struct StageShine { uint32_t hash, vt; int times; };   // a stage piece that shines in HDR (psp_stage_shine)
+static std::map<int, std::vector<StageShine>> g_shine_file;                  // `shine` lines (render thread only)
 static std::atomic<int> g_light_req{0};                       // 1 drop, 2 remove the selected light (set by the event loop)
 static std::atomic<int> g_light_dist10{80};                   // placement distance x10
 static std::atomic<bool> g_light_edit{ENV_HOT("PSPRECOMP_LIGHT_EDIT") != nullptr};                 // edit mode: markers shown, the movement keys are live
@@ -89,7 +91,7 @@ static const char* light_path() { const char* e = ENV_HOT("PSPRECOMP_STAGE_LIGHT
 static void lights_save_file();
 static long file_mtime(const char* p);
 static void lights_load_file() {
-    g_light_file.clear(); g_glow_file.clear();
+    g_light_file.clear(); g_glow_file.clear(); g_shine_file.clear();
     FILE* f = std::fopen(light_path(), "r");
     if (!f) return;
     char line[256]; int stage = -1; bool has_help = false;
@@ -100,7 +102,8 @@ static void lights_load_file() {
         else if (stage >= 0 && std::sscanf(line, "light %f %f %f %f %f %f %f %f", &l.p[0], &l.p[1], &l.p[2], &l.c[0], &l.c[1], &l.c[2], &l.radius, &l.intensity) == 8)
             g_light_file[stage].push_back(l);
         else { unsigned h, vt; StageGlow g;
-            if (stage >= 0 && std::sscanf(line, "glow %x %x %f %f %f %f %f", &h, &vt, &g.c[0], &g.c[1], &g.c[2], &g.radius, &g.intensity) == 7) { g.hash = h; g.vt = vt; g_glow_file[stage].push_back(g); } }
+            if (stage >= 0 && std::sscanf(line, "glow %x %x %f %f %f %f %f", &h, &vt, &g.c[0], &g.c[1], &g.c[2], &g.radius, &g.intensity) == 7) { g.hash = h; g.vt = vt; g_glow_file[stage].push_back(g); }
+            int n; if (stage >= 0 && std::sscanf(line, "shine %x %x %d", &h, &vt, &n) == 3) g_shine_file[stage].push_back({h, vt, std::clamp(n, 0, 4)}); }
     }
     std::fclose(f);
     if (!has_help) { lights_save_file(); g_light_mtime = file_mtime(light_path()); }   // add the controls note
@@ -125,17 +128,21 @@ static void lights_save_file() {
         "#     G  mark the stage piece nearest the selected light as glowing (press again on it to unmark): every drawn piece with its texture\n"
         "#        gets a light per part, with the selected light's colour / radius / intensity, until it breaks (Crystal World, Empyreal Paradox)\n"
         "# glow <texture hash> <vertex format> <r> <g> <b> <radius> <intensity>   a glowing piece (written by G)\n"
+        "# shine <texture hash> <vertex format> <1..4>     this piece shines in HDR, that many times its own light (0: not at all)\n"
         "#   The same edit mode can be switched on in Settings > Debug > Light Editor.\n"
         "#\n", f);
     std::map<int, bool> ids;
     for (const auto& kv : g_light_file) ids[kv.first] = true;
     for (const auto& kv : g_glow_file) ids[kv.first] = true;
+    for (const auto& kv : g_shine_file) ids[kv.first] = true;
     for (const auto& id : ids) {
         std::fprintf(f, "stage %d\n", id.first);
         auto li = g_light_file.find(id.first);
         if (li != g_light_file.end()) for (const StageLight& l : li->second) std::fprintf(f, "light %.2f %.2f %.2f %.2f %.2f %.2f %.1f %.2f\n", l.p[0], l.p[1], l.p[2], l.c[0], l.c[1], l.c[2], l.radius, l.intensity);
         auto gi = g_glow_file.find(id.first);
         if (gi != g_glow_file.end()) for (const StageGlow& g : gi->second) std::fprintf(f, "glow %08x %08x %.2f %.2f %.2f %.1f %.2f\n", g.hash, g.vt, g.c[0], g.c[1], g.c[2], g.radius, g.intensity);
+        auto si = g_shine_file.find(id.first);
+        if (si != g_shine_file.end()) for (const StageShine& s : si->second) std::fprintf(f, "shine %08x %08x %d\n", s.hash, s.vt, s.times);
     }
     std::fclose(f);
 }
@@ -234,15 +241,43 @@ static const std::vector<StageGlow>* builtin_glows(int id) {
     const auto it = t.find(id);
     return it == t.end() ? nullptr : &it->second;
 }
-// The stage's lights now (file entries, re-read about once a second when the file changed).
-static const std::vector<StageLight>& stage_lights(int id) {
-    static const std::vector<StageLight> none;
+// Re-reads the file about once a second when it changed.
+static void lights_refresh() {
     const double now = double(std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count()) / 1000.0;
     if (now - g_light_check > 1.0) {
         g_light_check = now;
         const long m = file_mtime(light_path());
         if (m != g_light_mtime && !g_light_dirty) { g_light_mtime = m; lights_load_file(); }
     }
+}
+// Stage pieces that are light sources and shine in HDR.
+static const std::vector<StageShine>* builtin_shines(int id) {
+    static const std::map<int, std::vector<StageShine>> t = {
+        {4, {{0x8fe50621u, 0x11au, 1}}},   // Lunar Subterrane: the Earth
+        {9, {{0x1bca4469u, 0x11au, 1}, {0x61edd277u, 0x11au, 1}, {0x72707798u, 0x99u, 1}}},   // Crystal World: crystals
+        {16, {{0xfbb00424u, 0x11au, 2}, {0xf255fe1du, 0x11au, 2}, {0x2547788bu, 0x11au, 2}, {0x793b0b1au, 0x11au, 2}, {0x5086b1e6u, 0x11au, 2},   // Sky Fortress Bahamut: red panels,
+              {0x2968c471u, 0x11au, 2}, {0xb866d92bu, 0x11au, 2}, {0x2b44749bu, 0x11au, 2}, {0x2b44749bu, 0x99u, 2}, {0x60baef74u, 0x99u, 2},      // energy lines,
+              {0x7469c119u, 0x11au, 2}}},                                                                                                       // wall lamps
+        {18, {{0x77b09fc7u, 0x11au, 2}}},   // Phantom Train: ceiling lamps
+        {21, {{0xedec06b1u, 0x11au, 2}, {0xce7bfde2u, 0x11au, 2}, {0x7f4c5635u, 0x11au, 2}, {0x33547faau, 0x11au, 2},
+              {0x8cd63785u, 0x11au, 2}, {0x5e99cf00u, 0x11au, 2}}},   // Pandaemonium, Top Floor: galaxies and nebulae
+    };
+    const auto it = t.find(id);
+    return it == t.end() ? nullptr : &it->second;
+}
+int psp_stage_shine(uint32_t h, uint32_t vt) {
+    const int id = psp_stage_id();
+    if (id < 0 || !h) return 0;
+    lights_refresh();
+    const auto it = g_shine_file.find(id);
+    const std::vector<StageShine>* S = it != g_shine_file.end() ? &it->second : builtin_shines(id);
+    if (S) for (const StageShine& s : *S) if (s.hash == h && s.vt == vt) return s.times;
+    return 0;
+}
+// The stage's lights now.
+static const std::vector<StageLight>& stage_lights(int id) {
+    static const std::vector<StageLight> none;
+    lights_refresh();
     auto it = g_light_file.find(id);
     if (it != g_light_file.end() && !it->second.empty()) return it->second;
     const std::vector<StageLight>* b = builtin_lights(id);
@@ -1318,7 +1353,6 @@ GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity ma
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
 GLuint g_rm_vao = 0, g_rm_vbo = 0;
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
-bool g_env_fp16 = false;
 int g_env_stage = -2;
 constexpr int kEnvW = 512, kEnvH = 256;
 
@@ -1421,34 +1455,30 @@ void free_targets() {
     g_depth_tex = g_color_tex = g_fx_tex[0] = g_fx_tex[1] = g_refl_tex = 0;
 }
 
-bool g_fp16 = false;
-
 bool complete() { return glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE; }
 
 bool ensure_targets(int w, int h) {
-    const bool fp16 = psp_hdr_scene_live();   // HDR Scene: the colour copies / effect buffers are fp16 so values above 1.0 survive
-    if (g_w == w && g_h == h && g_depth_fbo && g_fp16 == fp16) return true;
+    if (g_w == w && g_h == h && g_depth_fbo) return true;
     free_targets();
-    g_fp16 = fp16;
     g_w = w; g_h = h; g_hw = (w + 1) / 2; g_hh = (h + 1) / 2;
     g_depth_tex = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
     glGenFramebuffers(1, &g_depth_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_depth_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_depth_tex, 0);
     bool ok = complete();
-    g_color_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+    g_color_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
     glGenFramebuffers(1, &g_color_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_color_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_color_tex, 0);
     ok = ok && complete();
     for (int i = 0; i < 2; ++i) {
-        g_fx_tex[i] = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+        g_fx_tex[i] = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
         glGenFramebuffers(1, &g_fx_fbo[i]);
         glBindFramebuffer(GL_FRAMEBUFFER, g_fx_fbo[i]);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fx_tex[i], 0);
         ok = ok && complete();
     }
-    g_refl_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
+    g_refl_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_hw, g_hh, GL_LINEAR);
     glGenFramebuffers(1, &g_main_fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, g_main_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_fx_tex[0], 0);
@@ -1813,11 +1843,10 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bool have_env = false;
     if (use_rt && use_rt_refl && build(g_env_p, k_fs_env)) {
         const int sid = psp_stage_id();
-        if (!g_env_fbo || g_env_fp16 != g_fp16) {
+        if (!g_env_fbo) {
             if (g_env_fbo) glDeleteFramebuffers(1, &g_env_fbo);
             if (g_env_tex) glDeleteTextures(1, &g_env_tex);
-            g_env_fp16 = g_fp16;
-            g_env_tex = make_tex(g_fp16 ? GL_RGBA16F : GL_RGBA8, GL_RGBA, g_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, kEnvW, kEnvH, GL_LINEAR);
+            g_env_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, kEnvW, kEnvH, GL_LINEAR);
             glGenFramebuffers(1, &g_env_fbo);
             glBindFramebuffer(GL_FRAMEBUFFER, g_env_fbo);
             glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_env_tex, 0);

@@ -37,6 +37,7 @@ Short guides next to the tools, and the full reference here:
 - [../blender/README.md](../../../../blender/README.md): the Blender add-on. Reference: [blender-addon.md](blender-addon.md) (Moves & events, Character mods panel, control rig, base body).
 
 ## Reference
+- [stage-light-sources.md](stage-light-sources.md): which stage pieces are light sources (texture hash, colour), for HDR and ray-traced lighting.
 - [battle-engine/](battle-engine/README.md): the retail battle engine, read from the code (scene, actor, damage, camera, AI, menus).
 - [recompiler-delay-slot-entries.md](recompiler-delay-slot-entries.md): function entries in a delay slot (open recompiler case).
 - [roster.md](roster.md): roster tables, extra charIds, the Quick Battle grid, main.bin records, `new_character.py`, model size budget, ability names.

@@ -103,6 +103,10 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 - **Input**: the pad changes only on gameplay frames; a press that comes and goes between two of them is latched and shown once.
 - **Camera**: the camera manager update (FUN_08B3CA24) is in the gameplay part of the battle list: it runs on gameplay frames only
   (counted), and the renderer blends the view between them.
+- **Copies of one mesh** (floating crystals, pillars, lamps) share their draw key and were told apart by their order in the list only. One entering or leaving the view
+  shifted the rest, each met a neighbour more than 3 m away and was drawn without a blend: it stood still for a gameplay frame while the stage moved on, a fast flicker
+  while the camera turns (23 Dec, user, RP6 at 120). `ip_pair` (psp_ge_draw.cpp) now pairs by place, and a piece with nothing to continue is drawn through the blended camera.
+  `PSPRECOMP_INTERP_PAIR_OLD=1` = old; check `tools/interp_pairs_test.py`.
 - **Random sequences** (0x09AF84D0, 0x09AFB89C) are put back after drawn-only frames (measured: not drawn from there; a guard).
 - **"Not updated for N frames" = gone is wrong above 120 fps.** With 30 Hz logic an object updates every rate / 30 frames (5 at 150, 8 at 240), so
   a check like `g_tick - seen > 4` drops it on the last frame(s) before each update: it flickers at 150+ fps and is fine at 120 (4 frames). Two such bugs so

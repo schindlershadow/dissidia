@@ -35,6 +35,17 @@ struct DeviceInfo {
 bool device_info(DeviceInfo* out);
 /// The device samples ASTC LDR blocks of this GL_COMPRESSED_RGBA_ASTC_*_KHR format (glCompressedTexImage2D works; issue #145).
 bool astc_ldr(unsigned gl_format);
+/// Deferred second copy of draws, for the HDR highlight layer (psp_ge_draw.cpp). Between mirror_to and mirror_off every draw is also
+/// noted for framebuffer `fbo`, blended there with (src, dst), without depth writes. The notes are drawn in one render pass by
+/// mirror_flush(), or by itself before the depth buffer they are tested against is cleared and in
+/// glFinish: a pass per draw would cost a tiled GPU a full tile load and store each time. `clear`: the layer is cleared to 0 first. mirror_drop: forget what was noted for `fbo`.
+/// `times`: each draw is drawn that often (a stage piece that shines stronger than its own colour).
+/// `depth`: keep the draw's depth test (against the depth buffer as it is when the notes are drawn).
+void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times = 1, bool depth = true);
+void mirror_off();
+void mirror_flush();
+void mirror_drop(unsigned fbo);
+unsigned long long mirror_runs();   // changes with every replay
 /// GPU time, for the performance overlay. take_perf() returns the averages since its last call: gpu_ms = GPU time per frame (timestamp
 /// queries around every submission), passes = the most expensive render passes / other GPU work, per frame, largest first.
 /// set_profile(true) turns the per-pass recording on (a few timestamps per pass), off again when the overlay is closed.

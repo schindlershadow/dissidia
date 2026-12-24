@@ -63,7 +63,7 @@ Asked: would a true Vulkan renderer (no GL translation), or PPSSPP's Vulkan back
   (~88 -> ~100 fps), at the cost of rewriting the draw / post / HDR / RT / SSAO paths and new visual bugs everywhere.
 - The Deck already runs ~88 fps on its 90 Hz screen (avg 11.3 ms, worst ~16 ms after the #159 fixes); the GPU is not the limit.
 - PPSSPP's Vulkan backend (GPL-2.0+, licence fine) is a whole PSP GPU emulator (its own list processing, texture cache, shader generator,
-  framebuffer manager), not a GL replacement: taking it means replacing our renderer and re-porting RT shadows / reflections, HDR scene,
+  framebuffer manager), not a GL replacement: taking it means replacing our renderer and re-porting RT shadows / reflections, HDR highlights,
   SSAO, the 30 Hz interpolation, texture packs, HUD smoothing, FSR and every game hook that keys on draws. Huge, for the same ~1-2 ms.
 - If it ever pays off (e.g. for FSR 2/3 or frame generation, see the tag-team TODOs), take only PPSSPP's Vulkan plumbing
   (VulkanRenderManager: render-pass merging, pipeline cache, descriptor handling) under our renderer, not its GPU emulation.

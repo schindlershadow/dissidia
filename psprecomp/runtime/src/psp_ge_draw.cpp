@@ -85,11 +85,6 @@ struct GeTarget {
 static float g_rs = 1;   // 1, 1.5, 2, 3 ...
 // Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
 static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
-// HDR Scene (psp_post.h): the scene targets are fp16 while it is live, so additive effects keep values above 1.0.
-// g_scene_fp16 is the format the targets currently have; ge_draw_sync_scene_format() reallocates them when it changes.
-static bool g_scene_fp16 = false, g_scene_inited = false;
-static GLint scene_ifmt() { return g_scene_fp16 ? GL_RGBA16F : GL_RGBA8; }
-static GLenum scene_type() { return g_scene_fp16 ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE; }
 static GeTarget g_targets[GE_MAX_TARGETS];
 // Only the buffers that reach the screen are rendered at the render scale; other targets (the glow / bloom blur chain)
 // stay at PSP resolution, or the game's fixed blur steps leave a ghosted copy at high scales.
@@ -317,7 +312,7 @@ static GLuint feedback_snapshot(int* w, int* h) {
         se->w = W; se->h = H;
         glGenTextures(1, &se->tex);
         glBindTexture(GL_TEXTURE_2D, se->tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), W, H, 0, GL_RGBA, scene_type(), nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glGenFramebuffers(1, &se->fbo);
@@ -938,7 +933,6 @@ static int g_ab_dumped = 0;
 // 480x272, NEAREST) for the given normalized key. Clears it to black. The
 // pool owns the GL objects; ge_draw_shutdown deletes them.
 static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
-    if (!g_scene_inited) { g_scene_inited = true; g_scene_fp16 = psp_hdr_scene_live(); std::fprintf(stderr, "[DRAW] scene targets: %s\n", g_scene_fp16 ? "RGBA16F (HDR Scene)" : "RGBA8"); }
     GeTarget t;
     t.key = key;
     t.rs = rs;
@@ -949,8 +943,8 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
 
     glGenTextures(1, &t.color_tex);
     glBindTexture(GL_TEXTURE_2D, t.color_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), w480 * rs, h272 * rs, 0,
-                 GL_RGBA, scene_type(), nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs, h272 * rs, 0,
+                 GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
@@ -1038,6 +1032,7 @@ static void mark_main_key(uint32_t key) {
     }
 }
 
+static void glow_release(int slot);   // frees the slot's HDR highlight layer
 // Find the pool slot for key, or allocate one (LRU-evicting if full).
 static int acquire_target(uint32_t key) {
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
@@ -1066,6 +1061,7 @@ static int acquire_target(uint32_t key) {
             glDeleteTextures(1, &g_targets[slot].ab_tex);
             glDeleteRenderbuffers(1, &g_targets[slot].ab_depth);
         }
+        glow_release(slot);
     }
     const bool mainbuf = is_main_key(key);
     g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
@@ -1650,7 +1646,9 @@ struct Batch {
     std::vector<GLint> firsts;
     std::vector<GLsizei> counts;
     bool fx_timed = false;   // FX shader override batch, GPU-timed (PSPRECOMP_FX_SHADER_LOG=2)
+    bool through = false;    // 2D (through-mode) vertices: never a source of HDR highlights (glow_draw)
     bool fxl = false;        // an effects draw: also drawn into the screen-space effects layer (fxl_*)
+    int shine = 0;           // > 0: a stage piece that shines in HDR, times its own light (psp_stage_shine)
     float refl = 0.f;        // > 0: a reflective surface (material byte / 255): its triangles go to the reflectivity mask (g_rml_tris)
     GLuint persist_vao = 0;  // != 0: one draw from a resident vertex buffer (gpu_vcache): no staging, no upload
     size_t persist_n = 0;
@@ -1765,6 +1763,106 @@ static void fxl_free(FxLayer& L) {
     if (L.depth) glDeleteTextures(1, &L.depth);
     L = FxLayer{};
 }
+// ---- HDR highlight layer ----
+// The PSP clips every blend at white and its effects are built on that (a white core with darker smoke blended over it), so
+// the scene itself stays 8-bit and identical to SDR. While HDR highlights are on, each additive 3D draw is also drawn into
+// this fp16 layer, which shares the target's depth (all of them in one go, vkgl::mirror_to): it holds how much light the effects piled up. Later draws only cover it
+// (they multiply it by their destination factor). The final pass (psp_post.cpp) brightens the pixels that are near white in
+// the picture by it. Through-mode (2D) draws never add light: text, menus and logos stay at paper white.
+struct GlowLayer {
+    GLuint fbo = 0, color = 0, depth_rb = 0;   // depth_rb: the target's, not owned
+    int w = 0, h = 0;
+    bool used = false;     // holds light of the picture being drawn; false = to be cleared before the next draw
+    uint64_t runs = 0;     // vkgl::mirror_runs() when this picture's first light was noted
+    bool untested = false; // some of that light was drawn without a depth test
+    bool failed = false;
+};
+static GlowLayer g_glow[GE_MAX_TARGETS];
+static int g_glow_draws = 0;   // since the last [HDRSTATS] line
+static void glow_free(GlowLayer& L) {
+    if (L.fbo) glDeleteFramebuffers(1, &L.fbo);
+    if (L.color) glDeleteTextures(1, &L.color);
+    L = GlowLayer{};
+}
+static void glow_release(int slot) { glow_free(g_glow[slot]); }
+// Creates / resizes the glow layer of target `ti`; false = unavailable. Leaves the target bound.
+static bool glow_ensure(int ti) {
+    const GeTarget& t = g_targets[ti];
+    GlowLayer& L = g_glow[ti];
+    const int w = rs_px(t.w480, t.rs), h = rs_px(t.h272, t.rs);
+    if (L.failed) return false;
+    if (L.fbo && (L.w != w || L.h != h || L.depth_rb != t.depth_rb)) glow_free(L);
+    if (L.fbo) return true;
+    L.w = w; L.h = h; L.depth_rb = t.depth_rb;
+    GLint bound = 0;   // the batch about to be drawn has its texture bound already
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGenTextures(1, &L.color);
+    glBindTexture(GL_TEXTURE_2D, L.color);
+#ifdef PSP_GLES
+    const GLenum fmt = GL_R11F_G11F_B10F;   // half the size: the Retroid Pocket 6 runs 100 fps instead of 89 (109 with HDR off)
+#else
+    const GLenum fmt = GL_RGBA16F;          // finer steps; the layer's alpha is never used
+#endif
+    glTexImage2D(GL_TEXTURE_2D, 0, fmt, w, h, 0, GL_RGBA, GL_HALF_FLOAT, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glGenFramebuffers(1, &L.fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, L.fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, L.color, 0);
+    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, L.depth_rb);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE) {
+        std::fprintf(stderr, "[HDR] highlight layer framebuffer incomplete (%dx%d), off\n", w, h);
+        glow_free(L); L.failed = true;
+    } else std::fprintf(stderr, "[HDR] highlight layer %dx%d for target 0x%06X\n", w, h, t.key);
+    glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
+    return !L.failed;
+}
+// Before the current batch is issued: true = it is also noted for the glow layer (see above; the caller ends that with
+// vkgl::mirror_off). `through`: a 2D draw.
+static bool glow_note(int ti, bool through, int shine) {
+    if (ti < 0) return false;
+    if (!psp_hdr_highlights_live()) { g_glow[ti].used = false; return false; }
+    if (!is_main_key(g_targets[ti].key) || (glc::cmask & 7) == 0) return false;
+    const GLenum eq = glc::beq & 0xFFFFu;
+    GLenum s = GL_ZERO, d = GL_ZERO;   // an opaque draw hides the light behind it
+    bool add = false;
+    if (glc::blend_en == 1) {
+        d = glc::bdst;
+        if ((eq != GL_FUNC_ADD && eq != GL_FUNC_REVERSE_SUBTRACT) || d == GL_DST_ALPHA || d == GL_ONE_MINUS_DST_ALPHA) return false;
+        const bool bright = d == GL_ONE || (d == GL_CONSTANT_COLOR && std::min({glc::bcol[0], glc::bcol[1], glc::bcol[2]}) >= 0.5f);
+        const bool src_ok = glc::bsrc != GL_DST_COLOR && glc::bsrc != GL_ONE_MINUS_DST_COLOR && glc::bsrc != GL_DST_ALPHA && glc::bsrc != GL_ONE_MINUS_DST_ALPHA;
+        add = bright && src_ok && !through && eq == GL_FUNC_ADD;
+        if (add) s = glc::bsrc;
+        else if (d == GL_ONE) return false;
+    }
+    if (shine && glc::depth_en == 1) {   // without a depth test it would shine through what is drawn over it later
+        if (!glc::blend_en || glc::bsrc != GL_SRC_ALPHA) s = GL_ONE;
+        else s = GL_SRC_ALPHA;
+        d = GL_ONE; add = true;
+    } else shine = 1;
+    GlowLayer& L = g_glow[ti];
+    // A 3D draw that writes its depth needs no note: the noted light is tested against the finished depth buffer, so what is behind it is
+    // gone anyway. (Not "blending off": the game draws its opaque models with alpha blending on. Noting those cost the RP6 a third of its speed.) Only light that was drawn without a depth test, or was replayed already (a depth clear in the
+    // middle of the picture), must be covered by hand.
+    if (!add && !L.used) return false;   // nothing to cover yet: the stage and the fighters are normally drawn first
+    if (!glow_ensure(ti)) return false;
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (!L.used) L.untested = false;
+    if (!add && !through && glc::depth_en == 1 && glc::dmask == 1 && !L.untested && L.runs == vkgl::mirror_runs()) return false;
+    if (add && !(glc::depth_en == 1 && glc::dfunc != GL_ALWAYS)) L.untested = true;
+    // 2D draws cover without a depth test: a later HUD quad writes nearer depth where it is transparent too, which left the portrait uncovered.
+    vkgl::mirror_to(L.fbo, s, d, !L.used, shine, !through);
+    if (!L.used) L.runs = vkgl::mirror_runs();   // after mirror_to: it may replay another target's notes
+    L.used = true;
+    g_glow_draws++;
+    return true;
+#else
+    return false;
+#endif
+}
 // Binds the layer of target `ti` as the draw framebuffer (created / resized / cleared as needed); false = unavailable.
 static bool fxl_bind(int ti) {
     const GeTarget& t = g_targets[ti];
@@ -1776,7 +1874,7 @@ static bool fxl_bind(int ti) {
         L.w = w; L.h = h;
         glGenTextures(1, &L.color);
         glBindTexture(GL_TEXTURE_2D, L.color);
-        glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), w, h, 0, GL_RGBA, scene_type(), nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glGenTextures(1, &L.depth);
@@ -1823,6 +1921,9 @@ static void flush_batch() {
     g_batch.fx_timed = false;
     const bool fxl_draw = g_batch.fxl;
     g_batch.fxl = false;
+    const bool through = g_batch.through;
+    const int shine = g_batch.shine;
+    g_batch.shine = 0;
     g_batch.refl = 0.f;
     const size_t persist_n = g_batch.persist_n;
     const GLuint persist_vao = g_batch.persist_vao;
@@ -1902,7 +2003,13 @@ static void flush_batch() {
                     if (single) glDrawArrays(m, first, static_cast<GLsizei>(n));
                     else glMultiDrawArrays(m, g_batch.firsts.data(), g_batch.counts.data(), static_cast<GLsizei>(nseg));
                 };
+                const bool glow = glow_note(g_current_target, through, shine);
                 issue();
+#if defined(PSPRECOMP_HAVE_VKGL)
+                if (glow) vkgl::mirror_off();
+#else
+                (void)glow;
+#endif
                 if (fxl_draw && g_current_target >= 0 && glc::bsrc && glc::bdst) {
                     // The same draw again into the effects layer: the game's blend for colour; alpha = coverage (additive: unchanged).
                     const GLenum s = glc::bsrc, d = glc::bdst;
@@ -2095,7 +2202,7 @@ static unsigned fx_screen_copy(int* w, int* h) {
     if (!g_fx_screen_tex || g_fx_screen_w != W || g_fx_screen_h != H) {
         if (!g_fx_screen_tex) glGenTextures(1, &g_fx_screen_tex);
         glBindTexture(GL_TEXTURE_2D, g_fx_screen_tex);   // caller's unit (not unit 0)
-        glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), W, H, 0, GL_RGBA, scene_type(), nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, W, H, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -2190,8 +2297,17 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
     g_batch.vao = vao;
     g_batch.active = true;
     g_batch.fxl = g_fxl_flag;
+    g_batch.through = ge_vtype_through(state.vertex_type);
     psp_prof::batches++;
     apply_gl_pipeline(rdram, state, prim_type, fbo_tex, xf != nullptr);
+    if (!g_batch.through && state.texture_enable && !fbo_tex && psp_hdr_highlights_live() && !ge_vtype_weight(state.vertex_type)) {
+        g_batch.shine = psp_stage_shine(ge_texture_bound_hash(), state.vertex_type);
+        static const bool lg = ENV_HOT("PSPRECOMP_SHINE_LOG") != nullptr;   // each stage piece once, to fill the `shine` lines (stage_shine.py)
+        static std::unordered_set<uint64_t> seen;
+        if (lg && ge_texture_bound_hash() && seen.insert(uint64_t(ge_texture_bound_hash()) << 32 | state.vertex_type).second)
+            std::fprintf(stderr, "[SHINE] stage %d piece %08x %08x depth=%d blend=%X\n", psp_stage_id(), ge_texture_bound_hash(), state.vertex_type, state.depth_test_enable ? 1 : 0,
+                         state.alpha_blend_enable ? (unsigned)state.blend_mode : 0xFFFFu);
+    }
     g_batch.refl = g_rml_flag && state.texture_enable && !fbo_tex ? ge_texture_bound_refl() : 0.f;
     if (g_rml_flag && state.texture_enable && !fbo_tex) {   // PSPRECOMP_REFL_LOG=1: each surface texture once, to fill reflectivity.txt
         static const bool lg = ENV_HOT("PSPRECOMP_REFL_LOG") != nullptr;
@@ -2798,6 +2914,7 @@ void ge_draw_shutdown() {
         if (t.color_tex) glDeleteTextures(1, &t.color_tex);
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
         fxl_free(g_fxl[i]);
+        glow_free(g_glow[i]);
         t = GeTarget{};
     }
     g_current_target = -1;
@@ -2906,6 +3023,29 @@ bool ip_cut(const float* a, const float* b) {   // the camera moved more than 3 
 
 void ge_interp_set_frame(const GeInterpTag& tag) { std::lock_guard<std::mutex> lk(g_ip_set_mu); g_ip_set = tag; }
 GeInterpTag ge_interp_current_tag() { std::lock_guard<std::mutex> lk(g_ip_set_mu); return g_ip_set; }
+// The draw of the gameplay frame before that this one continues. Copies of one mesh share their key and are told apart by their order only, which shifts when one
+// enters or leaves the view: every later copy then met its neighbour (user, 23 Dec: Pandaemonium's floating crystals stood still for a gameplay frame while the camera
+// turned). So a copy that is not where the one of its order was is looked for by place: the same place first, then its order, then the nearest.
+constexpr uint64_t kIpOcc = 0x9E3779B97F4A7C15ull;
+static bool ip_pair_old() { static const bool o = ENV_HOT("PSPRECOMP_INTERP_PAIR_OLD") != nullptr; return o; }
+static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64_t lkey, const IpMats& cur, bool skinned) {
+    const IpMats* o = g_ip_prev.find(key);
+    if (!o) o = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
+    if (skinned || ip_pair_old() || (o && std::memcmp(o->w, cur.w, sizeof cur.w) == 0)) return o;   // (skinned: the place is in the bones)
+    const IpMats* near = nullptr; float nd = 9.0f;   // 3 m, as ip_far
+    for (const uint64_t b : {base, lbase}) {
+        uint64_t j = 0;
+        for (; j < 64; j++) {   // shortcut: the first 64 copies, more when a stage repeats a mesh more often
+            const IpMats* m = g_ip_prev.find(b ^ (j * kIpOcc));
+            if (!m) break;
+            if (std::memcmp(m->w, cur.w, sizeof cur.w) == 0) return m;
+            const float dx = m->w[9] - cur.w[9], dy = m->w[10] - cur.w[10], dz = m->w[11] - cur.w[11], d = dx * dx + dy * dy + dz * dz;
+            if (d < nd) { nd = d; near = m; }
+        }
+        if (j) break;
+    }
+    return o && !ip_far(o->w, cur.w) ? o : near ? near : o;
+}
 static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the drawn (blended) position of the biggest skinned draw and the camera; 2 = also the lists' tags and one stage draw's live / previous / blended view
     static const int l = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && e[0] ? std::max(1, std::atoi(e)) : 0; }();
     return l;
@@ -2916,7 +3056,7 @@ void ge_interp_list_tag(const GeInterpTag& tag) {
 }
 
 // Swap the draw's matrices for interpolated ones (restored by the caller); false = drawn as issued.
-struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, noprev = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxprims = 0;
+struct IpStat { float pw[3] = {}, eye[3] = {}; int pcount = -1; uint32_t gen = 0, seq = ~0u; float phase = -2.f; int draws = 0, applied = 0, nomatch = 0, cut_n = 0, viewonly = 0, noprev = 0, flat = 0, skinned = 0, matmove = 0, vtxonly = 0, vtxprims = 0;
     int scount = -1; float s_live[3] = {}, s_prev[3] = {}, s_blend[3] = {}; uint32_t s_key = 0; int s_how = 0; bool s_rec = false; };   // trace 2: the biggest unskinned 3D draw (stage): eye of its live / previous / blended view
 std::unordered_map<uint64_t, uint64_t> g_ip_vhash_prev, g_ip_vhash_cur;   // diagnostic (PSPRECOMP_INTERP_LOG): vertex bytes per draw key on gameplay frames
 uint8_t* g_ip_rdram = nullptr;
@@ -2942,10 +3082,20 @@ bool ip_screen(const float* w, const float* v, const float* p, const float* b, f
     return true;
 }
 static IpStat g_ip_stat;
+// A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
+struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
+IpView g_ip_view;
+static bool ip_apply_view(GeState& st, const IpMats& cur, IpMats* saved) {
+    if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
+    *saved = cur;
+    std::memcpy(st.view_matrix, g_ip_view.v1, sizeof cur.v); std::memcpy(st.proj_matrix, g_ip_view.p1, sizeof cur.p);
+    g_ge_state_gen++; g_ip_stat.viewonly++;
+    return true;
+}
 static void ip_stat_flush() {
     static int left = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? std::atoi(e) : 0; }();
-    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far, %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
-        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
+    if (left > 0 && g_ip_stat.draws > 0) { left--; std::fprintf(stderr, "[INTERP] gen %u phase %.2f: %d 3D draws, %d blended, %d no match, %d far (%d of both with the blended camera), %d no previous frame, %d 2D; %d skinned, %d moved by matrix, %d moved by vertices only (%d prims)\n",
+        g_ip_stat.gen, g_ip_stat.phase, g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.cut_n, g_ip_stat.viewonly, g_ip_stat.noprev, g_ip_stat.flat, g_ip_stat.skinned, g_ip_stat.matmove, g_ip_stat.vtxonly, g_ip_stat.vtxprims); }
     static const bool trace = ENV_HOT("PSPRECOMP_INTERP_TRACE") != nullptr;   // per frame: where the biggest skinned draw (a fighter) and the camera are drawn
     if (trace && g_ip_stat.pcount >= 0) std::fprintf(stderr, "[IPTRACE] seq %u gen %u phase %.3f rec %d model %.4f %.4f %.4f eye %.4f %.4f %.4f draws %d blended %d nomatch %d noprev %d 2d %d\n", g_ip_stat.seq, g_ip_stat.gen, g_ip_stat.phase,
         0, g_ip_stat.pw[0], g_ip_stat.pw[1], g_ip_stat.pw[2], g_ip_stat.eye[0], g_ip_stat.eye[1], g_ip_stat.eye[2], g_ip_stat.draws, g_ip_stat.applied, g_ip_stat.nomatch, g_ip_stat.noprev, g_ip_stat.flat);
@@ -3051,16 +3201,16 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * 0x9E3779B97F4A7C15ull);
-    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * 0x9E3779B97F4A7C15ull);
+    const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * kIpOcc);
+    const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * kIpOcc);
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
+    const IpMats* pvp = g_ip_have ? ip_pair(base, lbase, key, lkey, cur, (st.vertex_type & 0x1C000u) != 0) : nullptr;
     if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
-        const IpMats* q = g_ip_have ? g_ip_prev.find(key) : nullptr; if (!q && g_ip_have) q = g_ip_prev.find(lkey);
-        if (q) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
+        if (const IpMats* q = pvp) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
         g_ip_cur.put(key, lkey, cur);
     }
     static const bool diag = ENV_HOT("PSPRECOMP_INTERP_LOG") != nullptr;
@@ -3081,18 +3231,15 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
     }
     if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    const IpMats* pvp = g_ip_prev.find(key);
-    const bool exact = pvp != nullptr;
-    if (!pvp) pvp = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
-    if (!pvp) { g_ip_stat.nomatch++; return false; }
+    if (!pvp) { g_ip_stat.nomatch++; return ip_apply_view(st, cur, saved); }
     const IpMats& pv = *pvp;
-    if (stage_tr) { g_ip_stat.s_how = exact ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
+    if (stage_tr) { g_ip_stat.s_how = pvp == g_ip_prev.find(key) ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
     if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
         static int lg = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
         if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
             std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
                 pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
-        g_ip_stat.cut_n++; return false; }
+        g_ip_stat.cut_n++; return !ip_cut(pv.v, cur.v) && ip_apply_view(st, cur, saved); }
     g_ip_stat.applied++;
     *saved = cur;
     if (st.vertex_type & 0x1C000u) {   // a skinned draw (fighter): its root on screen, newest and blended (for following 2D draws)
@@ -3109,6 +3256,8 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
+    g_ip_view.seq = g_ip_seq; std::memcpy(g_ip_view.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_view.p0, cur.p, sizeof cur.p);
+    std::memcpy(g_ip_view.v1, st.view_matrix, sizeof cur.v); std::memcpy(g_ip_view.p1, st.proj_matrix, sizeof cur.p);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
     // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a
     // scroll: the same change as on the two gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking
@@ -5014,6 +5163,12 @@ static void ge_draw_prim_one(
             const int sv = clear_verts.empty() ? 0 : (int)clear_verts[0].color[3];
             glClearStencil(sv & 0xFF);
         }
+        if ((clear_bits & GL_COLOR_BUFFER_BIT) && g_current_target >= 0) {   // a new picture
+#if defined(PSPRECOMP_HAVE_VKGL)
+            if (g_glow[g_current_target].used) vkgl::mirror_drop(g_glow[g_current_target].fbo);
+#endif
+            g_glow[g_current_target].used = false;
+        }
         glClear(clear_bits);
         if (g_dyn_trace_n.load() > 0) {
             g_dyn_trace_n--;
@@ -5532,6 +5687,15 @@ bool ge_draw_capture_window(const char* path, int timeout_ms) {
     return ok;
 }
 
+// The 8-bit captures clamp at SDR white, so HDR faults do not show in them: the HDR output as it is sent goes to <path>.f32 too
+// (RGBA float, bottom row first). Reads the bound read framebuffer; nothing while HDR is off.
+static void write_hdr_f32(const char* path, int w, int h) {
+    if (psp_hdr_encoding() == 0) return;
+    std::vector<float> px(size_t(w) * h * 4);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_FLOAT, px.data());
+    if (FILE* f = std::fopen((std::string(path) + ".f32").c_str(), "wb")) { std::fwrite(px.data(), sizeof(float), px.size(), f); std::fclose(f); }
+}
+
 static void present_service_window_capture() {
     char path[sizeof(g_wc_path)];
     {
@@ -5549,6 +5713,7 @@ static void present_service_window_capture() {
     for (int y = 0; y < dh; y++)
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
     write_tga(path, fl.data(), dw, dh);
+    write_hdr_f32(path, dw, dh);
     std::lock_guard<std::mutex> lock(g_wc_mutex);
     if (g_wc_state == 1) { g_wc_state = 2; g_wc_cv.notify_all(); }
 }
@@ -5579,6 +5744,7 @@ static void present_service_record() {
     if (ENV_HOT("PSPRECOMP_INTERP_TRACE")) std::fprintf(stderr, "[RECF] f%05d list seq %u gen %u\n", g_rec_n, g_ip_seq, g_ip_gen);
     std::snprintf(path, sizeof path, "%s/f%05d_%lld.tga", g_rec_dir, g_rec_n++, ms);
     write_tga(path, fl.data(), dw, dh);
+    write_hdr_f32(path, dw, dh);
     g_rec_left.fetch_sub(1);
 }
 
@@ -7459,25 +7625,31 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     } else if (srs > 1.f && pf == GL_NEAREST && (pr.x1 - pr.x0) != rs_px(spw, srs)) {
         if (!(fl && (!std::strcmp(fl, "nearest") || !std::strcmp(fl, "integer")))) pf = GL_LINEAR;
     }
-    {   // How much of the scene is above 1.0 while HDR Scene is on: one [HDRSTATS] line every 15 presents with
-        // PSPRECOMP_HDR_STATS=1, off by default: the full-frame read back (GPU drain + 2 M halves converted) stalled
-        // the render thread ~35 ms every 120 presents on the Steam Deck, the one ~38 ms frame in every [PERF] window.
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::mirror_flush();   // the effects noted since
+#endif
+    const GlowLayer* glow = nullptr;   // the shown buffer's HDR highlight layer
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo && g_glow[i].used) glow = &g_glow[i];
+    psp_post_set_glow(glow ? glow->color : 0, pr.x0, pr.y0, pr.x1, pr.y1);
+    {   // PSPRECOMP_HDR_STATS=1: one [HDRSTATS] line every 15 presents on the light in the highlight layer. Off by default:
+        // the read back stalls the render thread (~35 ms on the Steam Deck).
         static const char* e = ENV_HOT("PSPRECOMP_HDR_STATS");
         static const int every = (e && e[0] == '1') ? 15 : 0;
         static int n = 0;
-        if (every && g_scene_fp16 && (++n % every) == 0) {
-            const int fw = rs_px(spw, srs), fh = rs_px(h272_of_fbo(fbo), srs);
-            std::vector<float> px(size_t(fw) * fh * 4);
+        if (every && glow && (++n % every) == 0) {
+            std::vector<float> px(size_t(glow->w) * glow->h * 4);
+            glBindFramebuffer(GL_READ_FRAMEBUFFER, glow->fbo);
+            glReadPixels(0, 0, glow->w, glow->h, GL_RGBA, GL_FLOAT, px.data());
             glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
-            glReadPixels(0, 0, fw, fh, GL_RGBA, GL_FLOAT, px.data());
             float mx = 0.f; size_t above = 0, bright = 0;
-            for (size_t i = 0; i < size_t(fw) * fh; i++) {
-                const float m = std::max(px[i * 4], std::max(px[i * 4 + 1], px[i * 4 + 2]));
+            for (size_t i = 0; i < px.size(); i += 4) {
+                const float m = std::max(px[i], std::max(px[i + 1], px[i + 2]));
                 if (m > mx) mx = m;
                 if (m > 1.001f) above++;
                 if (m > 1.5f) bright++;
             }
-            std::fprintf(stderr, "[HDRSTATS] max=%.3f above1=%zu above1.5=%zu of %zu\n", mx, above, bright, size_t(fw) * fh);
+            std::fprintf(stderr, "[HDRSTATS] max=%.3f above1=%zu above1.5=%zu of %zu draws=%d\n", mx, above, bright, px.size() / 4, g_glow_draws);
+            g_glow_draws = 0;
         }
     }
     bool post_done = false;
@@ -7853,7 +8025,7 @@ bool ge_draw_set_render_scale(float n) {
         GLuint tex = 0, rb = 0;
         glGenTextures(1, &tex);
         glBindTexture(GL_TEXTURE_2D, tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), nw, nh, 0, GL_RGBA, scene_type(), nullptr);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, nw, nh, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
         glBindFramebuffer(GL_FRAMEBUFFER, tmp);
@@ -7886,57 +8058,6 @@ bool ge_draw_set_render_scale(float n) {
     glc::invalidate();
     ge_texture_invalidate_bind_cache();
     std::fprintf(stderr, "[DRAW] render scale %gx (targets %dx%d), %d target(s) resized\n", g_rs, rs_px(g_wide_px, g_rs), rs_px(g_tall_px, g_rs), resized);
-    return true;
-}
-
-// HDR Scene toggle (or the HDR output going live / off): give every scene target the right colour format, carrying the
-// picture over. Same constraints as ge_draw_set_render_scale (game parked, no display list in flight). Cheap no-op when
-// nothing changed. Returns true when the targets were reallocated.
-bool ge_draw_scene_format_stale() { return !g_ab && psp_hdr_scene_live() != g_scene_fp16; }
-
-bool ge_draw_sync_scene_format() {
-    const bool want = psp_hdr_scene_live();
-    if (want == g_scene_fp16 || g_ab) return false;
-    flush_batch();
-    const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
-    if (sc) glDisable(GL_SCISSOR_TEST);
-    glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
-    g_scene_fp16 = want;
-    GLuint tmp = 0;
-    glGenFramebuffers(1, &tmp);
-    int n = 0;
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) {
-        GeTarget& t = g_targets[i];
-        if (!t.fbo) continue;
-        const int w = rs_px(t.w480, t.rs), h = rs_px(t.h272, t.rs);
-        GLuint tex = 0;
-        glGenTextures(1, &tex);
-        glBindTexture(GL_TEXTURE_2D, tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, scene_ifmt(), w, h, 0, GL_RGBA, scene_type(), nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, tmp);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
-        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, tmp);
-        glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-        glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
-        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glDeleteTextures(1, &t.color_tex);
-        t.color_tex = tex;
-        t.mip_dirty = true;
-        n++;
-    }
-    glDeleteFramebuffers(1, &tmp);
-    delete_scratch();
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) fxl_free(g_fxl[i]);
-    g_fx_screen_w = 0;   // recreated in the new format on next use
-    while (glGetError() != GL_NO_ERROR) {}
-    if (sc) glEnable(GL_SCISSOR_TEST);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_current_target >= 0 ? g_targets[g_current_target].fbo : 0);
-    glc::invalidate();
-    ge_texture_invalidate_bind_cache();
-    std::fprintf(stderr, "[DRAW] HDR Scene %s: %d target(s) now %s\n", want ? "on" : "off", n, want ? "RGBA16F" : "RGBA8");
     return true;
 }
 

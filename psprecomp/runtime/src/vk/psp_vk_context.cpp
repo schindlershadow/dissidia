@@ -145,6 +145,8 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         vkGetPhysicalDeviceFeatures2(phys_, &f2);
         if (mdf.multiDraw) { dext.push_back(VK_EXT_MULTI_DRAW_EXTENSION_NAME); multi_draw_ = true; }
     }
+    const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
+    if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
     VkDeviceQueueCreateInfo qi{VK_STRUCTURE_TYPE_DEVICE_QUEUE_CREATE_INFO};
     qi.queueFamilyIndex = qfam_; qi.queueCount = 1; qi.pQueuePriorities = &prio;
@@ -168,6 +170,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     r = vkCreateDevice(phys_, &di, nullptr, &dev_);
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed", r);
     load_device(dev_);
+    if (meta) set_metadata_ = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_, "vkSetHdrMetadataEXT");
     vkGetDeviceQueue(dev_, qfam_, 0, &queue_);
 
     VkCommandPoolCreateInfo pi{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
@@ -244,18 +247,31 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
         hdr_supported_ = scrgb || hdr10;
         std::string android_reason;
 #ifdef __ANDROID__
-        // Android offers an scRGB surface on any wide-colour screen, but HDR only helps when the panel has brightness to spare: the window
-        // then reserves headroom, which dims SDR white. A panel whose HDR peak is about its SDR maximum (the Retroid Pocket 6 reports 420
-        // nits) would only get a dimmer, less vivid picture.
+        // Android offers an scRGB surface on any wide-colour screen, but on a panel whose HDR peak is about its SDR maximum (the Retroid
+        // Pocket 6 reports 420 nits) the system never raises the brightness for it: an HDR window only gets a dimmer, duller picture.
+        // Such a panel still has headroom whenever the user runs it below full brightness. Encoding 3 uses that: the window asks for
+        // full brightness and the final pass (psp_post.cpp) draws ordinary white at the brightness the user has set.
+        bool panel = false;
         if (hdr_supported_) {
             const int peak = psp_android_display_hdr_peak_nits();
             if (peak < 600) {
-                hdr_supported_ = false;
-                android_reason = peak < 0 ? "This display does not report HDR support."
-                                       : "This display's HDR peak is only " + std::to_string(peak) + " nits, no brighter than its normal picture, so HDR would only make it dimmer.";
+                panel = peak > 0 && psp_android_system_brightness() >= 0.f;
+                hdr_supported_ = panel;
+                android_reason = peak < 0 ? "This display does not report HDR support." : "This app version cannot set the screen's brightness, which HDR needs on this display.";
             }
         }
 #endif
+        const HdrDisplay disp = hdr_display_now();
+        hdr_asked_ = hdr_supported_;
+        if (hdr_supported_) {
+            static int said = -1;
+#ifdef __ANDROID__
+            hdr_peak_ = psp_android_display_hdr_peak_nits();
+#endif
+            if (said != int(disp.on)) std::fprintf(stderr, "[VK] display: %s, peak %d nits, white %d nits (0 = unknown)%s\n", disp.on ? "HDR" : "no HDR mode on", hdr_peak(), hdr_white(), hdr_auto_ ? "; HDR Output not set by the user, so it follows the display" : "");
+            said = disp.on;
+            if (hdr_auto_) hdr_wanted_ = disp.on;
+        } else if (hdr_auto_) hdr_wanted_ = false;
         if (hdr_supported_) hdr_reason_.clear();
         else if (!android_reason.empty()) hdr_reason_ = android_reason;
         else if (!colorspace_ext_) hdr_reason_ = "The Vulkan driver has no VK_EXT_swapchain_colorspace.";
@@ -265,6 +281,12 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
             hdr_reason_ = "The game window runs through XWayland (X11), which has no HDR. Start the game without SDL_VIDEODRIVER=x11 so it opens as a native Wayland window.";
 #endif
         else hdr_reason_ = "The display or the window system offers no HDR format. Turn HDR on in the system display settings, and use Wayland, Windows or gamescope (X11 has no HDR).";
+#ifdef __ANDROID__
+        if (hdr_wanted_ && panel) {
+            hdr = 3;   // 10 bits if there is such a format: the ordinary picture uses only part of the range
+            for (auto& f : fm) if (f.format == VK_FORMAT_A2B10G10R10_UNORM_PACK32 && f.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR) sf = f;
+        } else
+#endif
         if (hdr_wanted_ && hdr_supported_) {
             // PSPRECOMP_HDR_FORMAT=hdr10|scrgb picks by hand; scRGB first otherwise.
             const char* hf = ENV_HOT("PSPRECOMP_HDR_FORMAT");
@@ -273,6 +295,10 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
             else if (scrgb) { sf = *scrgb; hdr = 1; }
             else { sf = *hdr10; hdr = 2; }
         }
+    }
+    if (const char* te = ENV_HOT("PSPRECOMP_VK_TEST_HDR")) {   // 1 scRGB, 2 HDR10, 3 panel headroom: run the HDR path on an SDR swapchain (tests: the 'V' capture dumps the float picture)
+        hdr_supported_ = true;
+        if (hdr_wanted_ && hdr == 0) hdr = std::clamp(std::atoi(te), 0, 3);
     }
     VkExtent2D ext = caps.currentExtent;
     // Android reports the panel's native (portrait) orientation as currentTransform ROTATE_90/270: ask for the identity
@@ -307,14 +333,44 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
     VkResult r = vkCreateSwapchainKHR(dev_, &si, nullptr, &nsc);
     if (r != VK_SUCCESS) { if (err) *err = "vkCreateSwapchainKHR failed (" + std::to_string(r) + ")"; return false; }
     if (sc_.handle) vkDestroySwapchainKHR(dev_, sc_.handle, nullptr);
+    meta_for_ = VK_NULL_HANDLE;   // a new swapchain may get the old one's handle
     sc_.handle = nsc; sc_.format = sf.format; sc_.extent = ext; sc_.hdr = hdr;
-    std::fprintf(stderr, "[VK] swapchain format %d colour space %d (%s)\n", (int)sf.format, (int)sf.colorSpace, hdr == 1 ? "HDR scRGB" : hdr == 2 ? "HDR10 PQ" : "SDR");
+    std::fprintf(stderr, "[VK] swapchain format %d colour space %d (%s)\n", (int)sf.format, (int)sf.colorSpace, hdr == 1 ? "HDR scRGB" : hdr == 2 ? "HDR10 PQ" : hdr == 3 ? "HDR in the panel's headroom" : "SDR");
+#ifdef __ANDROID__
+    static bool raised = false;
+    if ((hdr == 3) != raised) { raised = hdr == 3; psp_android_window_brightness(raised ? 1.f : -1.f); }
+#endif
     uint32_t ni = 0; vkGetSwapchainImagesKHR(dev_, nsc, &ni, nullptr);
     sc_.images.resize(ni); vkGetSwapchainImagesKHR(dev_, nsc, &ni, sc_.images.data());
     return true;
 }
 
+int Context::hdr_peak() const {
+#ifdef __ANDROID__
+    return hdr_peak_;
+#else
+    return hdr_asked_ ? hdr_display_now().peak : 0;
+#endif
+}
+std::string Context::hdr_display_id() const { return hdr_display_now().id; }
+int Context::hdr_white() const { return hdr_asked_ ? hdr_display_now().white : 0; }
+
+void Context::set_hdr_metadata(int peak, int paper) {
+    if (!set_metadata_ || !sc_.handle || (sc_.hdr != 1 && sc_.hdr != 2)) return;
+    if (sc_.format != VK_FORMAT_R16G16B16A16_SFLOAT && sc_.format != VK_FORMAT_A2B10G10R10_UNORM_PACK32) return;   // PSPRECOMP_VK_TEST_HDR: an SDR swapchain
+    if (meta_for_ == sc_.handle && meta_peak_ == peak && meta_paper_ == paper) return;
+    VkHdrMetadataEXT m{VK_STRUCTURE_TYPE_HDR_METADATA_EXT};
+    m.displayPrimaryRed = {0.708f, 0.292f}; m.displayPrimaryGreen = {0.170f, 0.797f}; m.displayPrimaryBlue = {0.131f, 0.046f};   // BT.2020
+    m.whitePoint = {0.3127f, 0.3290f};
+    m.maxLuminance = m.maxContentLightLevel = float(peak);
+    m.maxFrameAverageLightLevel = float(paper);
+    set_metadata_(dev_, 1, &sc_.handle, &m);
+    if (meta_peak_ != peak || meta_paper_ != paper) std::fprintf(stderr, "[VK] HDR metadata: peak %d, average %d nits\n", peak, paper);
+    meta_for_ = sc_.handle; meta_peak_ = peak; meta_paper_ = paper;
+}
+
 void Context::destroy_swapchain() {
+    meta_for_ = VK_NULL_HANDLE;
     if (sc_.handle) vkDestroySwapchainKHR(dev_, sc_.handle, nullptr);
     sc_ = Swapchain{};
 }

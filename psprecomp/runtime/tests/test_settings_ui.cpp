@@ -30,7 +30,6 @@ static SetScene scene() {
     SetRow t = row(SetKind::Toggle, 6, "HDR Output", "", "HDR output (PSPRECOMP_HDR)\nSends the picture to an HDR display: highlights (glows, spell flashes, the sky) are expanded past SDR white up to the peak brightness below; the HUD and menus stay at paper white. The game itself is SDR, so this is an inverse tone map, not native HDR. Turn on HDR in your system's display settings first. Saved.");
     t.on = true; t.badge = "Saved"; s.rows.push_back(t);
     SetRow ch = row(SetKind::Choice, 7, "HDR Highlights", "Medium", "HDR highlights\nHow far small bright features rise above paper white."); ch.can_dec = ch.can_inc = true; s.rows.push_back(ch);
-    SetRow tt = row(SetKind::Toggle, 8, "HDR Scene", "On (needs HDR)", "HDR scene\nRenders in 16-bit float."); s.rows.push_back(tt);
     s.rows.push_back(row(SetKind::Submenu, 9, "HDR Advanced", "", "Advanced HDR\nPeak brightness, paper white and colour."));
     s.rows.push_back(row(SetKind::Text, 10, "Server", "party.schindlershadow.com:27500", "Party server\nPress to edit."));
     s.rows.push_back(row(SetKind::Action, 11, "Sync Now", "", "Sync now\nUpload changed saves."));

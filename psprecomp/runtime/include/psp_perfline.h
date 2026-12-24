@@ -215,7 +215,7 @@ inline void count_present() { if (enabled) detail::st().presents.fetch_add(1, st
 inline void log_config() {
     if (!enabled) return;
     static bool done = false; if (done) return; done = true;
-    static const char* const keys[] = {"RENDERER", "VK_RT", "VK_RT_REFL", "VK_RT_SOFT", "SSAO", "CONTACT_SHADOWS", "HDR", "HDR_SCENE", "UPSCALE", "RENDER_SCALE", "SCALE",
+    static const char* const keys[] = {"RENDERER", "VK_RT", "VK_RT_REFL", "VK_RT_SOFT", "SSAO", "CONTACT_SHADOWS", "HDR", "HDR_BOOST", "UPSCALE", "RENDER_SCALE", "SCALE",
                                        "FPS", "VSYNC", "VK_PRESENT", "POST_AA", "ANISO", "HD_TEXTURES", "LOGIC30", "INTERP", "GE_SYNC", "FULLSCREEN", "SOFT_FOCUS", "FPS_COUNTER", "ASYNC_PRESENT"};
     std::string s;
     for (const char* k : keys) { char n[64]; std::snprintf(n, sizeof n, "PSPRECOMP_%s", k); if (const char* v = std::getenv(n)) { s += " "; s += k; s += "="; s += v; } }

@@ -1201,10 +1201,12 @@ GLuint ge_texture_bind(
         if (dump_env && !rgba.empty()) {
             char tok[16]; snprintf(tok, sizeof tok, "%X", psp_addr);
             std::string list = std::string(",") + dump_env + ",";
-            if (list.find(std::string(",") + tok + ",") != std::string::npos) {
+            const bool by_hash = !std::strcmp(dump_env, "hash");   // every texture, named by ge_texture_bound_hash (stage_shine.py)
+            if (by_hash || list.find(std::string(",") + tok + ",") != std::string::npos) {
                 static int dn = 0;
                 const char* dir = ENV_HOT("PSPRECOMP_TEX_DUMP_DIR");
                 char path[512]; snprintf(path, sizeof path, "%s/tex_%X_%d.tga", dir ? dir : "/tmp", psp_addr, dn++);
+                if (by_hash) snprintf(path, sizeof path, "%s/%08x.tga", dir ? dir : "/tmp", g_bound_hash);
                 if (FILE* f = fopen(path, "wb")) {
                     uint8_t h[18] = {0, 0, 2, 0,0,0,0,0, 0,0,0,0, (uint8_t)(width & 255), (uint8_t)(width >> 8),
                                      (uint8_t)(height & 255), (uint8_t)(height >> 8), 32, 8 | 0x20};

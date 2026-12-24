@@ -120,17 +120,16 @@ class AndroidGame(bt.Game):
         self.adb('pull', DEV + '/bt_keep.tga', os.path.join(self.out, name + '.tga'))
 
 
-def hdr_summary(log, scene):
+def hdr_summary(log):
     import re
     txt = open(log, errors='replace').read()
     st = [(float(m[0]), int(m[1]), int(m[2]), int(m[3])) for m in re.findall(r'\[HDRSTATS\] max=([\d.]+) above1=(\d+) above1\.5=(\d+) of (\d+)', txt)]
-    print('[hdr] HDR Scene=%s: scene targets %s; HDR swapchain %s' % (scene, ','.join(re.findall(r'scene targets: (\S+)', txt)) or '?',
-          'live' if 'HDR scRGB' in txt or 'HDR10' in txt else 'NOT live'))
+    print('[hdr] swapchain: ' + (', '.join(re.findall(r'\[VK\] swapchain format .*\((.*)\)', txt)) or '?'))
     if st:
-        print('[hdr] %d samples: max channel %.2f, peak pixels above 1.0: %d (above 1.5: %d) of %d' %
+        print('[hdr] highlight layer, %d samples: brightest %.2f, most pixels above 1.0: %d (above 1.5: %d) of %d' %
               (len(st), max(x[0] for x in st), max(x[1] for x in st), max(x[2] for x in st), st[0][3]))
     else:
-        print('[hdr] no [HDRSTATS] samples (expected with HDR Scene off: the targets are 8-bit and cannot exceed 1.0)')
+        print('[hdr] no [HDRSTATS] samples (expected with highlights off)')
 
 
 def main():
@@ -157,8 +156,8 @@ def main():
     ap.add_argument('--ai', action='store_true', help='let the CPU fighter act (default: PSPRECOMP_TEST_NO_AI=1, it stands still)')
     ap.add_argument('--env', action='append', default=[], metavar='KEY=VALUE', help='extra PSPRECOMP_* variable for the run')
     ap.add_argument('--wait-script', action='store_true', help='wait for the script to quit the game before finishing')
-    ap.add_argument('--hdr-scene', choices=['0', '1'], help='HDR output on with HDR Scene off/on; logs [HDRSTATS] (pixels above 1.0 in the scene target) '
-                    'and prints a summary. Use with --script tests/hdr_scene_spells.txt --char lightning --wait-script')
+    ap.add_argument('--hdr', choices=['0', '1', '2', '3'], help='HDR output on with this HDR Highlights level; logs [HDRSTATS] (the light in the highlight layer; '
+                    'its read back stalls frames, so not for timing) and prints a summary. Use with --script tests/hdr_spells.txt --char lightning --wait-script')
     ap.add_argument('--port', type=int, default=19999)
     ap.add_argument('--timeout', type=int, default=120)
     ap.add_argument('--out', required=True)
@@ -174,8 +173,8 @@ def main():
     extra.update(bt.remote_boot_env(a))
     if not a.ai:
         extra['PSPRECOMP_TEST_NO_AI'] = '1'      # the CPU fighter does nothing (like the desktop harness's dummy, but from the first frame)
-    if a.hdr_scene is not None:
-        extra.update({'PSPRECOMP_HDR': '1', 'PSPRECOMP_HDR_SCENE': a.hdr_scene, 'PSPRECOMP_HDR_STATS': '1'})
+    if a.hdr is not None:
+        extra.update({'PSPRECOMP_HDR': '1', 'PSPRECOMP_HDR_BOOST': a.hdr, 'PSPRECOMP_HDR_STATS': '1'})
     extra.update(kv.split('=', 1) for kv in a.env)
     global DEV
     for d in ('/sdcard/Android/media/%s/game' % PKG, DEV):   # newer builds keep the game folder under Android/media
@@ -203,8 +202,8 @@ def main():
         log = os.path.join(a.out, 'run.log')
         g.adb('pull', DEV + '/last_run.log', log, check=False)
         print(log)
-        if a.hdr_scene is not None:
-            hdr_summary(log, a.hdr_scene)
+        if a.hdr is not None:
+            hdr_summary(log)
     finally:
         g.stop()
         g.restore()

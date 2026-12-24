@@ -111,8 +111,6 @@ int ge_draw_tall_rows();
 /// Change the render scale live (settings menu): resizes every render target,
 /// keeping its picture. Main (GL) thread, game paused. False if refused.
 bool ge_draw_set_render_scale(float n);
-bool ge_draw_scene_format_stale();  // the targets' format no longer matches psp_hdr_scene_live()
-bool ge_draw_sync_scene_format();   // HDR Scene on/off (psp_post.h): reallocate the scene targets in fp16 / RGBA8. Game parked.
 
 /// Settings menu, Debug page (main/GL thread, game paused; not saved).
 /// GPU sync mode, as PSPRECOMP_GE_SYNC: 0 off, 1 glFinish per batch, 2 per
@@ -295,6 +293,8 @@ bool ge_draw_capture_screenshot(const char* path, int timeout_ms);
 /// Debug socket V command: capture the whole window (drawable size, with
 /// letterbox bars) as a TGA. Same blocking contract as the screenshot call.
 bool ge_draw_capture_window(const char* path, int timeout_ms);
+/// Debug socket REC / test script rec: write the next n presented frames into dir (returns at once).
+void ge_draw_record_frames(int n, const char* dir);
 
 /// Render-thread side of ge_draw_capture_screenshot: if a capture request
 /// is pending, read the FBO and write the TGA. MUST be called from the

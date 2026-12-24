@@ -111,7 +111,7 @@ const EnvOpt k_env_opts[] = {
     {"STRETCH", EC_GRAPHICS, 'e', "", "Fill the window with the picture, ignoring the 16:9 shape (no black bars)."},
     {"FILTER", EC_GRAPHICS, 'c', "nearest|linear|integer", "How the picture is scaled to the window. Default: crisp when the window is an exact multiple, smooth otherwise."},
     {"INTEGER_SCALE", EC_GRAPHICS, 'e', "", "Show the picture at the largest whole multiple of 480x272 that fits, centred with black borders."},
-    {"HDR_STATS", EC_GRAPHICS, 'e', "", "While HDR Scene is on, log how much of the scene is above white."},
+    {"HDR_STATS", EC_GRAPHICS, 'e', "", "With HDR highlights on, log how much light the effects pile up above white."},
     {"SHOT_FULL", EC_GRAPHICS, 'e', "", "Screenshots capture the whole window instead of just the game picture."},
     {"GL_DEBUG", EC_GRAPHICS, 'e', "", "OpenGL: print the driver's own debug messages (KHR_debug)."},
     {"GL_STATS", EC_GRAPHICS, 'c', "1|2", "OpenGL: count calls (1) and also poll for errors after each (2). Slow."},

@@ -59,9 +59,14 @@ public:
     const Swapchain& swapchain() const { return sc_; }
     // HDR output: the swapchain takes an HDR format when the user wants it and the surface offers one (needs
     // VK_EXT_swapchain_colorspace, enabled at instance creation when present). Takes effect at the next create_swapchain.
-    void set_hdr_wanted(bool on) { hdr_wanted_ = on; }
+    void set_hdr_wanted(bool on) { hdr_wanted_ = on; hdr_auto_ = false; }
+    void set_hdr_auto() { hdr_auto_ = true; }   // on when the display is in HDR mode; create_swapchain decides
     bool hdr_wanted() const { return hdr_wanted_; }
     bool hdr_supported() const { return hdr_supported_; }   // as of the last create_swapchain
+    int hdr_peak() const;    // the display's peak in nits, 0 = unknown
+    std::string hdr_display_id() const;   // HdrDisplay::id
+    int hdr_white() const;   // HdrDisplay::white
+    void set_hdr_metadata(int peak, int paper);   // tells the display how bright the picture gets (scRGB / HDR10 only); cheap when nothing changed
     const std::string& hdr_reason() const { return hdr_reason_; }
 
     // One-shot command buffer helpers (init-time and tests; the frame path uses its own ring).
@@ -84,12 +89,31 @@ private:
     bool ray_query_ = false;
     bool multi_draw_ = false;           // VK_EXT_multi_draw enabled (one command for a batch of strip segments)
     Swapchain sc_;
-    bool hdr_wanted_ = false, hdr_supported_ = false, colorspace_ext_ = false;
+    bool hdr_wanted_ = false, hdr_auto_ = false, hdr_supported_ = false, colorspace_ext_ = false;
+    int hdr_peak_ = 0;                  // Android only: the others follow hdr_display_now
+    PFN_vkSetHdrMetadataEXT set_metadata_ = nullptr;
+    VkSwapchainKHR meta_for_ = VK_NULL_HANDLE; int meta_peak_ = 0, meta_paper_ = 0;   // what set_hdr_metadata sent last
+    bool hdr_asked_ = false;            // the surface offers HDR itself (not PSPRECOMP_VK_TEST_HDR)
     std::string hdr_reason_ = "The Vulkan swapchain has not been created yet.";
     SDL_Window* window_ = nullptr;
 };
 
 /// Quick probe used for backend selection: true if a Vulkan 1.1 device with a graphics queue exists.
 bool vulkan_available(std::string* why);
+
+// psp_hdr_display.cpp
+struct HdrDisplay {
+    bool on = false;   // a display of the desktop is in HDR mode now
+    int peak = 0;      // its peak brightness in nits, 0 = unknown. With several HDR displays the lowest: too high a value clips the highlights
+    std::string id;    // gamescope only: maker, product and name of the screen (SDL sees gamescope's own virtual one there)
+    int white = 0;     // nits to send for ordinary white so that it looks like the system's own, 0 = unknown
+    void add(int p) { peak = !on || !peak ? p : p && p < peak ? p : peak; on = true; }
+};
+HdrDisplay hdr_display();           // asks the system
+HdrDisplay hdr_display_now();       // the last answer; the first call asks, and starts a thread that asks again every 2 s (not on Android)
+bool hdr_display_changed();         // HDR mode went on or off since the last call: the swapchain's formats are out of date
+void hdr_display_stop();
+int edid_hdr_peak(const uint8_t* edid, size_t n);
+std::string edid_id(const uint8_t* edid, size_t n);   // "VLV 3003 ANX7530 U"; empty = not an EDID
 
 }  // namespace pspvk
