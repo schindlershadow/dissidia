@@ -223,7 +223,7 @@ bool Context::recreate_surface(std::string* err) {
     // Android destroys the native window when the app is paused and hands SDL a new one on resume: the old VkSurfaceKHR
     // is lost for good (VK_ERROR_SURFACE_LOST_KHR). Drop the swapchain and surface and build them again.
     if (!window_) { if (err) *err = "no window"; return false; }
-    if (dev_) vkDeviceWaitIdle(dev_);
+    wait_idle();
     destroy_swapchain();
     if (surface_) { vkDestroySurfaceKHR(instance_, surface_, nullptr); surface_ = VK_NULL_HANDLE; }
     return create_surface(err);
@@ -389,14 +389,16 @@ bool Context::end_once(VkCommandBuffer cb) {
     vkEndCommandBuffer(cb);
     VkSubmitInfo si{VK_STRUCTURE_TYPE_SUBMIT_INFO}; si.commandBufferCount = 1; si.pCommandBuffers = &cb;
     VkFence f; VkFenceCreateInfo fi{VK_STRUCTURE_TYPE_FENCE_CREATE_INFO}; vkCreateFence(dev_, &fi, nullptr, &f);
-    bool ok = vkQueueSubmit(queue_, 1, &si, f) == VK_SUCCESS && vkWaitForFences(dev_, 1, &f, VK_TRUE, 10ull * 1000 * 1000 * 1000) == VK_SUCCESS;
+    bool ok;
+    { std::lock_guard<std::mutex> lk(queue_mutex_); ok = vkQueueSubmit(queue_, 1, &si, f) == VK_SUCCESS; }
+    ok = ok && vkWaitForFences(dev_, 1, &f, VK_TRUE, 10ull * 1000 * 1000 * 1000) == VK_SUCCESS;
     vkDestroyFence(dev_, f, nullptr);
     vkFreeCommandBuffers(dev_, pool_, 1, &cb);
     return ok;
 }
 
 void Context::destroy() {
-    if (dev_) vkDeviceWaitIdle(dev_);
+    wait_idle();
     destroy_swapchain();
     if (vma_) { vmaDestroyAllocator((VmaAllocator)vma_); vma_ = nullptr; }
     if (pool_) { vkDestroyCommandPool(dev_, pool_, nullptr); pool_ = VK_NULL_HANDLE; }

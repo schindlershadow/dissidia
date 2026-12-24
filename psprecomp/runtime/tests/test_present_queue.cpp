@@ -1,0 +1,111 @@
+// The presenter thread's queue (src/vk/vkgl_present_queue.h), without a GPU: order kept, late frames skipped, a full
+// queue waits at most its timeout, drop() empties it and returns while the presenter waits or works.
+#include "vk/vkgl_present_queue.h"
+#include <atomic>
+#include <cstdio>
+#include <cstdlib>
+#include <thread>
+#include <vector>
+
+using namespace vkgl;
+
+#define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
+
+static void queue_one(PresentQueue& q, double due, int tag, double late = 1000) {
+    PresentItem it;
+    it.slot = q.acquire_slot(100);
+    CHECK(it.slot >= 0);
+    it.due_ms = due; it.late_ms = late; it.w = tag;
+    q.push(it);
+}
+static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+int main() {
+    {   // order kept, each no earlier than due
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 10 * (i + 1), i);
+        PresentItem it;
+        for (int i = 0; i < 4; i++) { CHECK(q.next(&it)); CHECK(it.w == i); CHECK(present_now_ms() >= it.due_ms - 0.01); q.done(it.slot, true); }
+    }
+    {   // a frame more than late_ms past due is skipped and its slot freed
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 - 50, 1, 16);
+        queue_one(q, t0, 2, 16);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
+        uint64_t shown, late, full;
+        q.counts(&shown, &late, &full);
+        CHECK(shown == 1 && late == 1 && full == 0);
+    }
+    {   // full queue: waits its timeout and gives up; a freed slot ends the wait early
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        for (int i = 0; i < PresentQueue::kSlots; i++) queue_one(q, t0 + 60000, i);
+        const double a = present_now_ms();
+        CHECK(q.acquire_slot(100) == -1);
+        const double waited = present_now_ms() - a;
+        std::printf("full queue waited %.1f ms\n", waited);
+        CHECK(waited >= 99 && waited < 1000);
+        // drop() empties it, also while the presenter sleeps towards a due time far away
+        std::atomic<int> got{0};
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { got = it.w; q.done(it.slot, true); } });
+        sleep_ms(20);
+        const double b = present_now_ms();
+        q.drop();
+        CHECK(present_now_ms() - b < 1000);
+        CHECK(got == 0);
+        for (int i = 0; i < PresentQueue::kSlots; i++) CHECK(q.acquire_slot(0) >= 0);   // every slot free again
+        q.stop();
+        th.join();
+    }
+    {   // drop() waits for the frame in hand, which sees that it was dropped
+        PresentQueue q;
+        queue_one(q, present_now_ms(), 7);
+        std::atomic<bool> in_hand{false}, finished{false};
+        std::thread th([&] {
+            PresentItem it;
+            CHECK(q.next(&it));
+            CHECK(!q.dropped());
+            in_hand = true;
+            while (!q.dropped()) sleep_ms(1);   // like the acquire loop
+            sleep_ms(10);
+            finished = true;
+            q.done(it.slot, false);
+            CHECK(!q.next(&it));
+        });
+        while (!in_hand) sleep_ms(1);
+        q.drop();
+        CHECK(finished);
+        q.stop();
+        th.join();
+    }
+    {   // a failed presenter blocks nobody
+        PresentQueue q;
+        for (int i = 0; i < PresentQueue::kSlots; i++) queue_one(q, present_now_ms() + 60000, i);
+        std::thread th([&] { sleep_ms(20); q.fail(); });
+        CHECK(q.acquire_slot(5000) == -1);
+        q.drop();
+        CHECK(q.dead());
+        th.join();
+    }
+    {   // the producer and consumer together: order kept across many frames and drops
+        PresentQueue q;
+        std::vector<int> seen;
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); q.done(it.slot, true); } });
+        for (int i = 0; i < 3000; i++) { queue_one(q, present_now_ms(), i, 1e9); if (i % 97 == 0) q.drop(); }
+        sleep_ms(50);
+        q.stop();
+        th.join();
+        for (size_t i = 1; i < seen.size(); i++) CHECK(seen[i] > seen[i - 1]);
+        CHECK(!seen.empty());
+    }
+    // grid due times
+    CHECK(present_grid_due(1000, 0, 1005, 10) == 1005);      // first frame: the next boundary
+    CHECK(present_grid_due(1001, 1005, 1010, 10) == 1015);   // on time: one period after the last
+    CHECK(present_grid_due(1016, 1005, 1020, 10) == 1020);   // late: the grid again
+    CHECK(present_grid_due(1000, 1015, 1010, 10) == 1010);   // too far ahead: the grid again
+    std::puts("present queue: OK");
+    return 0;
+}

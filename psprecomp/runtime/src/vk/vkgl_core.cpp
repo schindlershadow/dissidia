@@ -6,6 +6,7 @@
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
+#include "psp_present_sync.h"
 #include "../../include/psp_rt.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -125,6 +126,11 @@ struct Globals {
     uint64_t n_submit = 0;
     float ts_period = 1.0f;
     bool no_present = false;
+    // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
+    bool timed = false, timed_env = false, queued = false;
+    std::unique_ptr<Presenter> presenter;
+    Img present_img[PresentQueue::kSlots];
+    double next_due = 0, last_due = 0;
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -336,7 +342,10 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
     si.commandBufferCount = n; si.pCommandBuffers = cbs;
     if (wait_sem) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &wait_sem; si.pWaitDstStageMask = &wait_stage; }
     if (signal) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &signal; }
-    if (n || wait_sem || signal || fence) vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
+    if (n || wait_sem || signal || fence) {
+        std::lock_guard<std::mutex> lk(g().ctx.queue_mutex());
+        vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
+    }
     g().serial++;
     g().bound_pipe = VK_NULL_HANDLE;
     g().draws_since_submit = 0;
@@ -1974,6 +1983,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     }
     std::fprintf(stderr, "[VKGL] multi-draw: %s\n", gl.multi_draw ? "VK_EXT_multi_draw" : "loop of vkCmdDraw");
     gl.no_present = ENV_HOT("PSPRECOMP_VK_NO_PRESENT") != nullptr;
+    { const char* e = ENV_HOT("PSPRECOMP_PRESENT_TIMED"); gl.timed_env = e && *e && std::strcmp(e, "0") != 0; }
     if (const char* e = ENV_HOT("PSPRECOMP_VK_SUBMIT_EVERY")) kSubmitEvery = std::atoi(e) > 0 ? std::atoi(e) : 1 << 30;
     gl.ubo_align = (uint32_t)std::max<VkDeviceSize>(256, gl.ctx.props().limits.minUniformBufferOffsetAlignment);
 
@@ -2142,7 +2152,9 @@ void core_shutdown() {
     Globals& gl = *G;
     hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
-    if (gl.dev) vkDeviceWaitIdle(gl.dev);
+    gl.presenter.reset();
+    gl.ctx.wait_idle();
+    for (auto& im : gl.present_img) destroy_img_now(im);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);
     if (gl.set2_layout) vkDestroyDescriptorSetLayout(gl.dev, gl.set2_layout, nullptr);
@@ -2233,6 +2245,10 @@ static void log_stats() {
                 std::fprintf(stderr, "[VKPASS]   %-34s %6.2f ms/frame  (%.1f x/frame)\n", v[i].first.c_str(), v[i].second.first / 600.0, (double)v[i].second.second / 600.0);
             gl.pp_acc.clear();
         }
+        if (gl.presenter) {
+            uint64_t shown, late, full; gl.presenter->queue.counts(&shown, &late, &full);
+            std::fprintf(stderr, "[VKGL] presenter: %llu shown, %llu skipped as late, %llu dropped on a full queue (totals)\n", (unsigned long long)shown, (unsigned long long)late, (unsigned long long)full);
+        }
         gl.gpu_ms_sum = 0; gl.gpu_ms_n = 0; gl.t_draw = gl.t_submit = gl.t_wait = gl.t_upload = 0; gl.n_submit = 0;
         last_draws = gl.draws; last_fb = gl.feedback_draws;
     }
@@ -2285,8 +2301,97 @@ bool core_device_info(DeviceInfo* out) {
 int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
+void core_present_due(double due_ms) { if (G) G->next_due = due_ms; }
+void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
+bool core_present_queued() { return G && G->queued; }
+static void present_stop() {
+    Globals& gl = *G;
+    gl.presenter.reset();
+    for (auto& im : gl.present_img) { defer_destroy(im); im = Img{}; }
+}
+void core_present_timed(bool on) {
+    if (!G) return;
+    G->timed = on;
+    if (!on && !G->timed_env && G->presenter) present_stop();
+}
+
+void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e) {
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.image = dst; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    VkImageBlit bl{};
+    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.srcOffsets[0] = {0, sh, 0}; bl.srcOffsets[1] = {sw, 0, 1};      // GL orientation -> window: flip y
+    bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+    bl.dstOffsets[1] = {(int32_t)e.width, (int32_t)e.height, 1};
+    vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
+    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+// The timed half of core_swap: copy fb0 into a queue image and hand it to the presenter thread. false: present this
+// frame directly (timed presentation off, or the swapchain needs a rebuild, which the direct path does).
+static bool swap_timed(int dw, int dh) {
+    Globals& gl = *G;
+    if (!gl.timed && !gl.timed_env) return false;
+    Context& c = gl.ctx;
+    if (gl.presenter && gl.presenter->queue.dead()) { gl.timed = gl.timed_env = false; present_stop(); return false; }
+    if (!gl.presenter) {
+        auto p = std::make_unique<Presenter>();
+        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); gl.timed = gl.timed_env = false; return false; }
+        gl.presenter = std::move(p);
+    }
+    Presenter& p = *gl.presenter;
+    const VkExtent2D e = c.swapchain().extent;
+    if (p.stale.exchange(false) || !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height))) {
+        p.queue.drop();   // the swapchain is about to be replaced: the thread must be off it
+        return false;
+    }
+    double grid_next = 0, period = 0;
+    psp_display_grid(&grid_next, &period);
+    PresentItem it;
+    it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
+    const double step = it.due_ms - gl.last_due;
+    it.late_ms = step > 1 && step < period ? step : period;   // generated frames are closer together than the game's
+    gl.next_due = 0; gl.last_due = it.due_ms;
+    it.slot = p.queue.acquire_slot(100);
+    Img& src = gl.fb0_color;
+    if (it.slot >= 0) {
+        Img& dst = gl.present_img[it.slot];
+        if (!dst.valid() || dst.w != src.w || dst.h != src.h || dst.fmt != src.fmt) {
+            defer_destroy(dst); dst = Img{};
+            if (!create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) { p.queue.release(it.slot); it.slot = -1; }
+        }
+    }
+    if (it.slot >= 0) {
+        Img& dst = gl.present_img[it.slot];
+        VkCommandBuffer cb = main_cb();
+        barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);   // also waits for the presenter's last read of it
+        src.used_serial = gl.serial;
+        VkImageCopy cp{};
+        cp.srcSubresource = cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        cp.extent = {(uint32_t)src.w, (uint32_t)src.h, 1};
+        vkCmdCopyImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+        barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        it.image = (uint64_t)dst.image; it.w = dst.w; it.h = dst.h;
+        it.hdr_peak = std::max(psp_hdr_peak(), psp_hdr_paper()); it.hdr_paper = psp_hdr_paper();
+    }
+    Frame& f = fr();
+    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);   // before push: the presenter's blit must come after the copy
+    f.end_serial = gl.serial - 1;
+    f.fence_pending = true;
+    if (it.slot >= 0) p.queue.push(it);
+    gl.queued = true;
+    return true;
+}
+
 void core_swap() {
     Globals& gl = *G;
+    gl.queued = false;
     { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
     mirror_run();   // notes point into this frame's rings
@@ -2298,7 +2403,8 @@ void core_swap() {
     if (hdr_display_changed()) g_hdr_dirty = true;
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
-        vkDeviceWaitIdle(gl.dev);
+        core_present_drop();
+        c.wait_idle();
         std::string herr;
         if (c.create_swapchain(dw, dh, gl.vsync, &herr)) create_fb0(dw, dh);
         else std::fprintf(stderr, "[VKGL] swapchain switch (HDR / vertical sync) failed: %s\n", herr.c_str());
@@ -2317,6 +2423,13 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    if (swap_timed(dw, dh)) {
+        log_stats();
+        gl.cur = (gl.cur + 1) % kFrames;
+        frame_begin(gl.cur);
+        return;
+    }
+    gl.next_due = 0;
     c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
@@ -2350,7 +2463,7 @@ void core_swap() {
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || (dw > 0 && dh > 0 && ((uint32_t)dw != c.swapchain().extent.width || (uint32_t)dh != c.swapchain().extent.height))) {
         // acquire semaphore may be signalled if r == SUBOPTIMAL; recreate everything and skip this present
-        vkDeviceWaitIdle(gl.dev);
+        c.wait_idle();
         std::string err;
         if (dw > 0 && dh > 0) {
             c.create_swapchain(dw, dh, gl.vsync, &err);
@@ -2370,22 +2483,7 @@ void core_swap() {
     Img& src = gl.fb0_color;
     barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     src.used_serial = gl.serial;
-    VkImage simg = c.swapchain().images[idx];
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.image = simg; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-    const VkExtent2D e = c.swapchain().extent;
-    VkImageBlit bl{};
-    bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};      // GL orientation -> window: flip y
-    bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.dstOffsets[1] = {(int32_t)e.width, (int32_t)e.height, 1};
-    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
-    b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
-    b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    blit_to_swapchain(cb, src.image, src.w, src.h, c.swapchain().images[idx], c.swapchain().extent);
     while (gl.render_sems.size() < c.swapchain().images.size()) {
         VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; VkSemaphore sm; vkCreateSemaphore(gl.dev, &sci, nullptr, &sm); gl.render_sems.push_back(sm);
     }
@@ -2399,6 +2497,7 @@ void core_swap() {
     const double t_pr0 = swap_log ? nowms() : 0;
     VkResult pr;
     { psp_perfline::RtScope pf_qp(psp_perfline::RT_QPRESENT);
+    std::lock_guard<std::mutex> lk(c.queue_mutex());
     pr = vkQueuePresentKHR(c.queue(), &pi); }
     psp_perfline::count_present();
     if (swap_log) {
@@ -2417,7 +2516,7 @@ void core_swap() {
             acq_ms = pres_ms = wait_ms = 0; swaps = 0;
         }
     }
-    if (pr == VK_ERROR_SURFACE_LOST_KHR) { vkDeviceWaitIdle(gl.dev); c.destroy_swapchain(); }   // rebuilt on the next swap
+    if (pr == VK_ERROR_SURFACE_LOST_KHR) { c.wait_idle(); c.destroy_swapchain(); }   // rebuilt on the next swap
     else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR && pr != VK_ERROR_OUT_OF_DATE_KHR) std::fprintf(stderr, "[VKGL] present failed (%d)\n", (int)pr);
     log_stats();
     gl.cur = (gl.cur + 1) % kFrames;

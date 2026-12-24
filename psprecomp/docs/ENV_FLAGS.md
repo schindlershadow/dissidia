@@ -128,6 +128,12 @@ swap interval 0). Also Settings > Display > Vertical Sync (saved as `vsync=0|1`,
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 
+### `PSPRECOMP_PRESENT_TIMED`
+`1` = timed presentation (a test switch, Vulkan only; off by default). Each swap copies the picture into one of 6 queue images and a
+presenter thread shows it at its due time: the next step of the current frame rate's grid. A frame more than one period late is skipped;
+with the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown and skipped frames (every 600 swaps).
+`runtime/src/vk/vkgl_present.cpp`.
+
 ### `PSPRECOMP_DISC0`
 - **Read in:** `runtime/src/main.cpp`
 - **Type:** env (path string).

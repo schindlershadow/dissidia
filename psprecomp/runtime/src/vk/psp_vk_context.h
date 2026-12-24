@@ -8,6 +8,7 @@
 #endif
 #include "psp_vk_loader.h"   // <vulkan/vulkan.h> with function pointers resolved at run time
 #include <cstdint>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,9 @@ public:
     VkPhysicalDevice physical() const { return phys_; }
     VkDevice device() const { return dev_; }
     VkQueue queue() const { return queue_; }
+    /// Held for every vkQueueSubmit / vkQueuePresentKHR / vkDeviceWaitIdle: the presenter thread (vkgl_present.cpp) shares the queue.
+    std::mutex& queue_mutex() { return queue_mutex_; }
+    void wait_idle() { std::lock_guard<std::mutex> lk(queue_mutex_); if (dev_) vkDeviceWaitIdle(dev_); }
     uint32_t queue_family() const { return qfam_; }
     VkCommandPool command_pool() const { return pool_; }
     VmaAllocator_T* allocator() const { return vma_; }
@@ -81,6 +85,7 @@ private:
     bool astc_ldr_ = false;
     VkDevice dev_ = VK_NULL_HANDLE;
     VkQueue queue_ = VK_NULL_HANDLE;
+    std::mutex queue_mutex_;
     uint32_t qfam_ = 0;
     VkCommandPool pool_ = VK_NULL_HANDLE;
     VmaAllocator_T* vma_ = nullptr;
