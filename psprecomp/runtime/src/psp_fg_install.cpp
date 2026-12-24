@@ -9,8 +9,17 @@
 #include <fstream>
 #include <mutex>
 #ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 #include <process.h>
 #else
+#include <cerrno>
+#include <csignal>
 #include <unistd.h>
 #endif
 
@@ -56,6 +65,33 @@ void remove_ours(const fs::path& root, const FgManifest& m) {
         for (fs::path d = fs::path(f.path).parent_path(); !d.empty(); d = d.parent_path()) fs::remove(root / d, ec);
     }
     fs::remove(root, ec);
+}
+
+bool process_alive(unsigned long pid) {
+#ifdef _WIN32
+    HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, DWORD(pid));
+    if (!h) return GetLastError() == ERROR_ACCESS_DENIED;
+    const bool alive = WaitForSingleObject(h, 0) == WAIT_TIMEOUT;
+    CloseHandle(h);
+    return alive;
+#else
+    return kill(pid_t(pid), 0) == 0 || errno == EPERM;
+#endif
+}
+
+// The <dir>.part-<pid> folders of downloads whose game has quit or was killed.
+void sweep_staging(const fs::path& dir, const FgManifest& m) {
+    const std::string prefix = dir.filename().u8string() + ".part-";
+    std::vector<fs::path> dead;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::string pid = name.substr(prefix.size());
+        if (pid.empty() || pid.size() > 9 || pid.find_first_not_of("0123456789") != std::string::npos) continue;
+        if (!process_alive(std::stoul(pid))) dead.push_back(it->path());
+    }
+    for (const fs::path& p : dead) remove_ours(p, m);
 }
 
 }  // namespace
@@ -113,7 +149,6 @@ bool psp_fg_installed(const FgManifest& m) {
 }
 
 // Downloads what is missing into a staging folder, checks it there, and only then moves it into place.
-// shortcut: a killed process leaves its <dir>.part-<pid> behind; sweep old ones if that ever matters.
 bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err) {
     static std::mutex one_at_a_time;
     std::lock_guard<std::mutex> lock(one_at_a_time);
@@ -126,6 +161,7 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
     part += ".part-" + process_suffix();
     const bool users_dir = !env("PSPRECOMP_MAKO_FG_DIR").empty();
     std::error_code ec;
+    sweep_staging(dir, m);
 
     const auto make_exec = [&](const fs::path& p) {
 #ifndef _WIN32

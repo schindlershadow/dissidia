@@ -153,6 +153,27 @@ static void odd_cases() {
     psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
 }
 
+// A download cut off by a quit leaves its staging folder: the next one removes it, but not a running game's.
+static void dead_staging_is_swept() {
+    fs::remove_all(g_dir);
+    const fs::path dead = g_dir.string() + ".part-999999999";   // above any pid
+#ifndef _WIN32
+    const fs::path live = g_dir.string() + ".part-" + std::to_string(getppid());   // the script running us
+#else
+    const fs::path live = g_dir.string() + ".part-4";            // the System process
+#endif
+    for (const fs::path& p : {dead, live}) {
+        fs::create_directories(p / "model");
+        std::ofstream(p / "model/weights.bin") << "half";
+    }
+    std::string err;
+    CHECK(psp_fg_install(manifest("/fg"), nullptr, &err));
+    CHECK(!fs::exists(dead));
+    CHECK(fs::exists(live / "model/weights.bin"));
+    fs::remove_all(live);
+    fs::remove_all(g_dir);
+}
+
 // A correct folder we may not chmod (read-only, root's): an already executable file is left as it is. Stood in for by a
 // link to root's /bin/true, which needs no root to set up.
 static void unchangeable_but_correct() {
@@ -208,6 +229,7 @@ int main() {
     installs_all();
     users_folder_is_left_alone();
     odd_cases();
+    dead_staging_is_swept();
     unchangeable_but_correct();
     non_ascii_folder();
     own_folder_is_repaired();

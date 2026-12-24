@@ -1320,7 +1320,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Result";
             m.value = frame_gen_result();
             m.help = "Frame Generation\n" + m.value;
-            if (m.value == psp_fg_refusal()) m.value = m.value.substr(0, m.value.find(':'));   // the reason is in the description
+            if (m.value == psp_fg_refusal() || m.value.rfind("Not installed:", 0) == 0)
+                m.value = m.value.substr(0, m.value.find(':'));   // too long for the row: the reason is in the description
             break;
         case ROW_RENDERER: {
             std::string why;

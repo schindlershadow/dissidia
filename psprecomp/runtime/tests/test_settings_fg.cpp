@@ -226,7 +226,8 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     CHECK(saved("frame_gen") == "off" && g_applied == FgMode::Off);
     CHECK(fg().value == "Off" && !fg().disabled && fg().can_inc);
-    CHECK(row_of("Result").value == "Not installed: model/ops.spv: offline");
+    CHECK(row_of("Result").value == "Not installed");
+    CHECK(row_of("Result").help == "Frame Generation\nNot installed: model/ops.spv: offline");
     const int before = g_installs;
     right();
     CHECK(row_of("Result").label.empty());
@@ -503,7 +504,8 @@ int main() {
     g_release = 2;
     tick_until([] { return !g_fg_busy && saved("frame_gen") == "off"; });
     CHECK(g_toast == "Frame Generation: Not installed: model/ops.spv: offline");
-    CHECK(row_of("Result").value == "Not installed: model/ops.spv: offline");
+    CHECK(row_of("Result").value == "Not installed");
+    CHECK(row_of("Result").help == "Frame Generation\nNot installed: model/ops.spv: offline");
     next_start();
     installs = g_installs;
     ticks();
