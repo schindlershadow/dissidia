@@ -8,6 +8,11 @@
 #include <filesystem>
 #include <fstream>
 #include <mutex>
+#ifdef _WIN32
+#include <process.h>
+#else
+#include <unistd.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -23,6 +28,14 @@ std::string env(const char* name) {   // UTF-8
 #else
     const char* e = std::getenv(name);
     return e ? e : "";
+#endif
+}
+
+std::string process_suffix() {
+#ifdef _WIN32
+    return std::to_string(_getpid());
+#else
+    return std::to_string(getpid());
 #endif
 }
 
@@ -99,21 +112,33 @@ bool psp_fg_installed(const FgManifest& m) {
     return true;
 }
 
-// Downloads what is missing into <dir>.part, checks it there, and only then moves it into place.
+// Downloads what is missing into a staging folder, checks it there, and only then moves it into place.
+// shortcut: a killed process leaves its <dir>.part-<pid> behind; sweep old ones if that ever matters.
 bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err) {
     static std::mutex one_at_a_time;
     std::lock_guard<std::mutex> lock(one_at_a_time);
     const auto fail = [&](const std::string& why) { if (err) *err = why; return false; };
     const std::string d = psp_fg_dir();
     if (d.empty()) return fail("no folder to install into (the home folder is unknown)");
-    const fs::path dir = fs::u8path(d), part = fs::u8path(d + ".part");
+    fs::path dir = fs::u8path(d);
+    if (!dir.has_filename()) dir = dir.parent_path();   // a trailing slash
+    fs::path part = dir;
+    part += ".part-" + process_suffix();
+    const bool users_dir = !env("PSPRECOMP_MAKO_FG_DIR").empty();
     std::error_code ec;
+
+    const auto make_exec = [&](const fs::path& p) { fs::permissions(p, fs::perms(0755), ec); return !ec; };
 
     std::vector<const FgFile*> missing;
     uint64_t total = 0, done = 0;
     for (const FgFile& f : m.files) {
-        if (file_ok(dir / f.path, f)) continue;
-        fs::remove(dir / f.path, ec);   // a file that does not match is not kept
+        if (file_ok(dir / f.path, f)) {
+            if (f.exec && !make_exec(dir / f.path)) return fail(std::string(f.path) + ": could not make it executable: " + ec.message());
+            continue;
+        }
+        // In a folder the user named, a file that is not ours to the byte may be theirs: never replace it.
+        if (users_dir && fs::exists(fs::symlink_status(dir / f.path, ec)))
+            return fail((dir / f.path).u8string() + " is not the expected file; move it away, or unset PSPRECOMP_MAKO_FG_DIR");
         missing.push_back(&f);
         total += f.bytes;
     }
@@ -132,20 +157,17 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
             if (!psp_download_to_file(m.base_url + "/" + f->path, to.u8string(), progress, &why))
                 return give_up(std::string(f->path) + ": " + why);
             if (!file_ok(to, *f)) return give_up(std::string(f->path) + ": the downloaded file does not match (changed or damaged)");
-            if (f->exec) {
-                fs::permissions(to, fs::perms(0755), ec);
-                if (ec) return give_up(std::string(f->path) + ": could not make it executable: " + ec.message());
-            }
+            if (f->exec && !make_exec(to)) return give_up(std::string(f->path) + ": could not make it executable: " + ec.message());
             done += f->bytes;
         }
         if (!fs::exists(dir, ec)) {
             fs::rename(part, dir, ec);
-            if (ec) return give_up("could not move the files into " + d + ": " + ec.message());
+            if (ec) return give_up("could not move the files into " + dir.u8string() + ": " + ec.message());
         } else {   // a repair: keep the folder and what else is in it
             for (const FgFile* f : missing) {
                 fs::create_directories((dir / f->path).parent_path(), ec);
                 fs::rename(part / f->path, dir / f->path, ec);
-                if (ec) return give_up("could not move " + std::string(f->path) + " into " + d + ": " + ec.message());
+                if (ec) return give_up("could not move " + std::string(f->path) + " into " + dir.u8string() + ": " + ec.message());
             }
             remove_ours(part, m);
         }
