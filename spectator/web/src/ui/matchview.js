@@ -110,7 +110,7 @@ export class MatchView {
     this.fighterSel = h('select', { 'aria-label': 'Fighter to follow', class: 'btn small', style: { appearance: 'none', minWidth: '100px' } }, this.match.fighters.map((f, i) => h('option', { value: i }, charName(f.charId))));
     this.fighterSel.addEventListener('change', () => { this.focus = +this.fighterSel.value; this.setCam('fighter'); });
     this.fsBtn = h('button', { class: 'btn small cam-keep fs-btn', type: 'button', 'aria-label': 'Fullscreen', onclick: () => this.toggleFs(), html: icon.full });
-    this.menuBtn = h('button', { class: 'btn small cam-keep menu-btn', type: 'button', 'aria-label': 'Camera and view options', 'aria-expanded': 'false', onclick: () => { const o = this.camBar.classList.toggle('open'); this.menuBtn.setAttribute('aria-expanded', String(o)); this.poke(); } }, '\u22EF');
+    this.menuBtn = h('button', { class: 'btn small cam-keep menu-btn', type: 'button', 'aria-label': 'Camera and view options', 'aria-expanded': 'false', onclick: () => { const o = this.camBar.classList.toggle('open'); this.menuBtn.setAttribute('aria-expanded', String(o)); this.poke(); }, html: icon.cam });
     this.camBar.append(this.menuBtn, this.viewBtn, ...this.camBtns, this.fighterSel, this.fsBtn);
     document.addEventListener('fullscreenchange', this._fs = () => { if (!document.fullscreenElement && this.fsMode === 'native') this.setFs(false); else if (document.fullscreenElement === this.frame) this.setFs(true, 'native'); });
     addEventListener('resize', this._rs = () => this.updateCompact()); addEventListener('orientationchange', this._rs);
@@ -203,8 +203,9 @@ export class MatchView {
     this.tcode = h('span', { class: 'tcode' }, '0:00 / 0:00');
     this.track = h('div', { class: 'track' }); this.fill = h('div', { class: 'fill' }); this.knob = h('div', { class: 'knob' });
     this.seekEl = h('div', { class: 'seek', role: 'slider', tabindex: '0', 'aria-label': 'Seek', 'aria-valuemin': 0, 'aria-valuemax': 100, 'aria-valuenow': 0 }, this.track, this.fill, this.knob);
-    this.marks = h('div'); this.seekEl.append(this.marks);
+    this.marks = h('div'); this.tip = h('span', { class: 'seek-tip', 'aria-hidden': 'true' }); this.seekEl.append(this.marks, this.tip);
     const seekTo = (ev) => { const r = this.seekEl.getBoundingClientRect(); const k = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); s.seek(s.t0 + k * (s.duration - s.t0)); };
+    this.seekEl.addEventListener('pointermove', (ev) => { const r = this.seekEl.getBoundingClientRect(), k = Math.min(1, Math.max(0, (ev.clientX - r.left) / r.width)); this.tip.style.left = k * 100 + '%'; this.tip.textContent = fmtClock(k * (s.duration - s.t0)); });   // the time under the pointer
     let dragging = false, from = null;   // (a press on a marker jumps to it, a drag that starts on one still seeks)
     this.seekEl.addEventListener('pointerdown', (ev) => { if (ev.target.closest('.mk')) { from = ev.clientX; return; } dragging = true; this.seekEl.setPointerCapture(ev.pointerId); seekTo(ev); });
     this.seekEl.addEventListener('pointermove', (ev) => { if (from != null && Math.abs(ev.clientX - from) > 5) { from = null; dragging = true; this.seekEl.setPointerCapture(ev.pointerId); } if (dragging) seekTo(ev); });

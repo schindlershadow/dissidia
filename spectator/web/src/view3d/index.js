@@ -29,11 +29,11 @@ import { Glass, glassVariant } from './glass.js';
 import { MT_TO_ANIM } from '../protocol.js';
 
 const CM = 1;   // positions are metres
-const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
-const AURA_FS = `varying vec2 vUv; uniform float t; uniform vec3 col;
+const AURA_VS = `varying vec2 vUv; varying vec3 vN, vP; void main(){ vUv = uv; vN = normalMatrix * normal; vec4 p = modelViewMatrix * vec4(position,1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`;
+const AURA_FS = `varying vec2 vUv; varying vec3 vN, vP; uniform float t; uniform vec3 col;
  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
- void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); gl_FragColor = vec4(col * (0.8 + flame), a); }`;
+ void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); float rim = 1.0 - abs(dot(normalize(vN), normalize(vP))); a *= 0.08 + 0.6 * rim * rim;   /* a shell of light: clear in the middle, so the fighter inside stays visible */ gl_FragColor = vec4(col * (0.8 + flame), a); }`;
 
 /** the name tag over a fighter: the player (with their icon), or the character for a CPU */
 const tagKids = (f) => (f.human && f.player ? playerBits(f) : [charName(f.charId)]);

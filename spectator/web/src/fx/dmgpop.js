@@ -5,7 +5,7 @@ import { h, fmtNum } from '../ui/dom.js';
 import { charName, fighterColor } from '../protocol.js';
 import { charAt } from '../chartrack.js';
 
-const STACK_MS = 1000, MAX_PER_VICTIM = 4, LIFE = { hp: 1900, brv: 1100 }, MERGE_S = 0.6;   // MERGE_S: HP hits on one victim this close (stream time) are one multi-hit attack: one popup, total updated
+const MAX_PER_VICTIM = 4, LIFE = { hp: 1900, brv: 1100 }, MERGE_S = 0.6;   // MERGE_S: HP hits on one victim this close (stream time) are one multi-hit attack: one popup, total updated
 
 /** the name line text for an HP hit: "Cloud -> Tidus" (+ move name). Exported for tests. */
 export function popupWho(match, e, move) {
@@ -20,7 +20,7 @@ export function setAmt(b, total, n) { b.textContent = '-' + fmtNum(total); if (n
 export function spawnPop(fx, e, move) {
   const hp = e.kind === 'hp'; if (!e.amount || (!hp && fx.level === 'off')) return null;
   const pops = fx.pops || (fx.pops = new Map()), now = performance.now();
-  const list = (pops.get(e.dst) || []).filter((p) => p.el.isConnected && now - p.t < STACK_MS * 1.2);
+  const list = (pops.get(e.dst) || []).filter((p) => p.el.isConnected);   // (every number still on screen: one left out would no longer be moved clear of the new ones)
   const p = fx.pos(e.dst);
   while (list.length >= MAX_PER_VICTIM) { const o = list.shift(); o.el.remove(); fx.live.delete(o.el); }
   if (hp && e.t != null) {   // another stage / part of the same HP attack: update the live popup instead of a second one
@@ -48,7 +48,7 @@ export function spawnPop(fx, e, move) {
   return el;
 }
 
-const HUD_SEL = '.hud .fplate, .hud .rp, .hud-clock, .cambar, .fs-bar, .fx-move, .wtag';
+const HUD_SEL = '.hud .fplate, .hud .rp, .hud-clock, .cambar, .fs-bar, .fx-move, .fx-tag, .fx-banner.break b, .cx-bar, .cx-splash, .wtag';
 const GAP = 4;
 /** Every frame: anchors each live popup to its victim's head (drifting up with age), stacks popups of one victim without overlap, then pushes popups out of the HUD
  *  plates, camera bar, name tags and out of each other (vertical push away from the obstacle, sideways when there is no room), and clamps them into the stage. */
