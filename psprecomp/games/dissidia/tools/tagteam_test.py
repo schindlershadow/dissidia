@@ -4611,7 +4611,7 @@ def check_mp_extra_summon(a, out):
 def check_mp_extra_exburst(a, out):
     """19 Dec (#232, "extras need to be fully feature complete"): a human-driven extra's EX Mode and EX Burst (no fix needed: this pins it). Free-for-all of 3
     humans, tag on: C drives side 1's extra, EX gauge 10000 at 8 s (PSPRECOMP_TAGTEAM_GAUGESET). C holds R, then R + Square at 14 s (EX Mode), then Square every
-    1.5 s (an HP attack in EX Mode starts the burst). Asserts on every copy: [EXMODE] "EX Mode on" for C's extra (its address from C's [LOCALPL] "now" line),
+    1.5 s (an HP attack that lands in EX Mode starts the burst; --main-rights: C plays Prishe, whose Square reaches the idle foe, Yuna's does not). Asserts on every copy: [EXMODE] "EX Mode on" for C's extra (its address from C's [LOCALPL] "now" line),
     an EX Burst with that extra as the attacker, at the same battle time on every copy; NETSYNC 0."""
     v = Verdict()
     lock = mp_slot()
@@ -4621,7 +4621,7 @@ def check_mp_extra_exburst(a, out):
     env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_TEST_STAGE_RULES=11,0', 'PSPRECOMP_TAGTEAM_GAUGESET=extra1:8:10000:-1'] + list(a.env_extra))
     press = ';'.join(['C:14:200,8200,200:300:exmode'] + ['C:%.1f:8000:150' % (15.5 + 1.5 * k) for k in range(9)] + ['C:26.5:0:10:burst'])
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
-           '--secs', '36', '--press', press, '--slot', str(lock[0]), '--out', out, '--env', env]
+           '--secs', '36', '--main-rights', '0,1,2', '--press', press, '--slot', str(lock[0]), '--out', out, '--env', env]
     try:
         r = subprocess.run(cmd, capture_output=True, text=True, timeout=1200)
         v.check(r.returncode == 0, 'the battle ran (rc %d)' % r.returncode)
