@@ -449,7 +449,7 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
     std::fprintf(stderr, "[VKGL] GL-on-Vulkan active (%dx%d)\n", w, h);
     return true;
 }
-void shutdown() { if (g_active) { core_shutdown(); g_active = false; } }
+void shutdown() { if (g_active) { destroy_timeline(); core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
 void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(fbo, src, dst, clear, times, depth); }
 unsigned long long mirror_runs() { return mirror_epoch(); }

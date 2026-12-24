@@ -248,6 +248,7 @@ static void destroy_img_now(Img& im) {
     if (im.att_view && im.att_view != im.view) vkDestroyImageView(g().dev, im.att_view, nullptr);
     if (im.view) vkDestroyImageView(g().dev, im.view, nullptr);
     if (im.image) vmaDestroyImage(g().vma, im.image, im.alloc);
+    if (im.own) vkFreeMemory(g().dev, im.own, nullptr);
     im = Img{};
 }
 static void defer_destroy(Img im) { if (im.valid()) defer([im]() mutable { destroy_img_now(im); }); }
@@ -399,6 +400,19 @@ static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
     }
     vkCmdPipelineBarrier(cb, ss, ds, 0, 0, nullptr, 0, nullptr, 1, &b);
     im.layout = nl;
+}
+
+pspvk::Context& core_context() { return g().ctx; }
+uint64_t core_new_gen() { return g().next_gen++; }
+void core_image_barrier(Img& im, VkImageLayout nl, uint32_t src_family, uint32_t dst_family) {
+    g_end_reason = "share"; end_pass();
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT; b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    b.oldLayout = im.layout; b.newLayout = nl;
+    b.srcQueueFamilyIndex = src_family; b.dstQueueFamilyIndex = dst_family;
+    b.image = im.image; b.subresourceRange = {im.aspect, 0, (uint32_t)im.levels, 0, 1};
+    vkCmdPipelineBarrier(main_cb(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    im.layout = nl; im.used_serial = g().serial;
 }
 
 static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect) {

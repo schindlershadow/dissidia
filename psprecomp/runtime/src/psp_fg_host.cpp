@@ -1,0 +1,222 @@
+// The client of psp_fg_host.h. Linux: a SOCK_SEQPACKET control socket as the host's fd 3, one more per context, fds passed with
+// SCM_RIGHTS. Written from the protocol 3 message layout (psp_fg_protocol.h).
+#include "psp_fg_host.h"
+
+#ifdef PSPRECOMP_HAVE_FG
+#include "psp_fg_protocol.h"
+#include <dirent.h>
+#include <poll.h>
+#include <spawn.h>
+#include <sys/eventfd.h>
+#include <sys/socket.h>
+#include <sys/wait.h>
+#include <signal.h>
+#include <unistd.h>
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+namespace {
+constexpr int kSetupMs = 120000, kScheduleMs = 100;   // the first start compiles the model's shaders
+
+bool send_request(int fd, const FgRequest& q, const int* fds = nullptr, int nfds = 0) {
+    iovec io{const_cast<FgRequest*>(&q), sizeof q};
+    msghdr m{};
+    m.msg_iov = &io; m.msg_iovlen = 1;
+    alignas(cmsghdr) char cbuf[CMSG_SPACE((4 + kFgMaxTimes) * sizeof(int))] = {};
+    if (nfds) {
+        m.msg_control = cbuf; m.msg_controllen = CMSG_SPACE(nfds * sizeof(int));
+        cmsghdr* c = CMSG_FIRSTHDR(&m);
+        c->cmsg_level = SOL_SOCKET; c->cmsg_type = SCM_RIGHTS; c->cmsg_len = CMSG_LEN(nfds * sizeof(int));
+        std::memcpy(CMSG_DATA(c), fds, nfds * sizeof(int));
+    }
+    ssize_t n;
+    do n = sendmsg(fd, &m, MSG_NOSIGNAL | MSG_DONTWAIT); while (n < 0 && errno == EINTR);
+    return n == (ssize_t)sizeof q;
+}
+
+bool recv_reply(int fd, FgReply& r, int timeout_ms) {
+    using clock = std::chrono::steady_clock;
+    const auto end = clock::now() + std::chrono::milliseconds(timeout_ms);
+    for (;;) {
+        const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(end - clock::now()).count();
+        pollfd p{fd, POLLIN, 0};
+        const int k = poll(&p, 1, left > 0 ? (int)left : 0);
+        if (k < 0 && errno == EINTR) continue;
+        if (k <= 0) return false;
+        r = {};
+        const ssize_t n = recv(fd, &r, sizeof r, MSG_DONTWAIT);
+        if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        r.text[sizeof r.text - 1] = 0;
+        return n >= kFgReplyMin;
+    }
+}
+
+/// Sends q and waits for the reply. 1 = done, 0 = the host said no, -1 = no answer (dead or hung).
+int exchange(int fd, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err, const int* fds = nullptr, int nfds = 0, int reply_fd = -1) {
+    if (!send_request(fd, q, fds, nfds) || !recv_reply(reply_fd < 0 ? fd : reply_fd, r, timeout_ms)) {
+        if (err) *err = "the frame generation host does not answer";
+        return -1;
+    }
+    if (!r.failed) return 1;
+    if (err) *err = r.text[0] ? r.text : "the frame generation host refused the request";
+    return 0;
+}
+
+void close_fd(std::intptr_t& fd) { if (fd >= 0) close((int)fd); fd = -1; }
+
+/// posix_spawn with `child_fd` as fd 3 and nothing above it (not every socket of the game is CLOEXEC), without LD_PRELOAD and the Steam overlay layers (they are meant for the game).
+pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::string* err) {
+    static const char* const set[] = {"DISABLE_VK_LAYER_VALVE_steam_overlay_1=1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1"};
+    std::vector<char*> env;
+    for (char** e = environ; *e; e++) {
+        bool drop = !std::strncmp(*e, "LD_PRELOAD=", 11);
+        for (const char* s : set) drop = drop || !std::strncmp(*e, s, std::strchr(s, '=') + 1 - s);
+        if (!drop) env.push_back(*e);
+    }
+    for (const char* s : set) env.push_back(const_cast<char*>(s));
+    env.push_back(nullptr);
+    char* argv[] = {const_cast<char*>(program), const_cast<char*>(model_dir), nullptr};
+    posix_spawn_file_actions_t fa;
+    posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_adddup2(&fa, child_fd, 3);
+    // Releases target glibc 2.28: no addclosefrom_np (2.34). A close of an fd that is gone by then is ignored by posix_spawn.
+    // shortcut: an fd another thread opens between this list and the spawn still gets through; use closefrom once glibc allows.
+    if (DIR* d = opendir("/proc/self/fd")) {
+        while (dirent* e = readdir(d)) if (const int fd = std::atoi(e->d_name); fd > 3) posix_spawn_file_actions_addclose(&fa, fd);
+        closedir(d);
+    }
+    pid_t pid = -1;
+    const int rc = posix_spawn(&pid, program, &fa, nullptr, argv, env.data());
+    posix_spawn_file_actions_destroy(&fa);
+    if (rc) { if (err) *err = std::string("cannot start ") + program + ": " + std::strerror(rc); return -1; }
+    return pid;
+}
+}  // namespace
+
+bool FgHost::start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err) {
+    stop();
+    lost_ = false; quit_ = false;
+    int sp[2];
+    if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sp)) { if (err) *err = std::strerror(errno); return false; }
+    ctrl_ = sp[0];
+    const pid_t pid = spawn_host(program.c_str(), model_dir.c_str(), sp[1], err);
+    close(sp[1]);
+    if (pid < 0) { stop(); return false; }
+
+    FgRequest q{};
+    q.op = kFgHello;
+    FgReply r{};
+    bool ok = exchange((int)ctrl_, q, r, kSetupMs, err) == 1;
+    // The first process exits at once (the host runs on in another one): reap it. One that neither answered nor left is killed.
+    if (!ok && waitpid(pid, nullptr, WNOHANG) == 0) kill(pid, SIGKILL);
+    while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+    if (ok && (r.first != kFgProtocol || r.second != sizeof(FgRequest))) {
+        if (err) *err = "the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(kFgProtocol);
+        ok = false;
+    }
+    q.op = kFgDevices;
+    if (ok && exchange((int)ctrl_, q, r, kSetupMs, err) == 1) {
+        device_ = -1;
+        const FgDevice* d = reinterpret_cast<const FgDevice*>(r.text);
+        for (uint32_t i = 0; i < std::min<uint32_t>(r.first, kFgMaxDevices); i++)
+            if (!std::memcmp(d[i].driver_uuid, gpu.driver_uuid, 16) && !std::memcmp(d[i].device_uuid, gpu.device_uuid, 16)) device_ = d[i].index;
+        if (device_ < 0) { if (err) *err = "the host does not see the game's GPU"; ok = false; }
+    } else ok = false;
+    if (ok) { wake_ = eventfd(0, EFD_CLOEXEC); ok = wake_ >= 0; if (!ok && err) *err = std::strerror(errno); }
+    if (!ok) { stop(); return false; }
+    watch_ = std::thread([this] { watch(); });
+    return true;
+}
+
+bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err) {
+    std::vector<int> fds{-1, (int)src[0], (int)src[1], (int)timeline};   // [0] = the context socket
+    for (int i = 0; i < n_out; i++) fds.push_back((int)out[i]);
+    auto done = [&](bool ok) { for (size_t i = 1; i < fds.size(); i++) if (fds[i] >= 0) close(fds[i]); return ok; };
+    close_context();
+    if (ctrl_ < 0 || lost_) { if (err) *err = "the frame generation host is not running"; return done(false); }
+    int sp[2];
+    if (n_out < 0 || n_out > kFgMaxTimes || std::any_of(fds.begin() + 1, fds.end(), [](int f) { return f < 0; })
+        || socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sp)) {
+        if (err) *err = "cannot open a frame generation context: bad images";
+        return done(false);
+    }
+    fds[0] = sp[1];
+    FgRequest q{};
+    q.op = kFgOpen; q.count = (uint32_t)n_out;
+    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = 2 /* Balanced */; q.half = 1;
+    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = 0.8f;
+    FgReply r{};
+    const int res = exchange((int)ctrl_, q, r, kSetupMs, err, fds.data(), (int)fds.size(), sp[0]);
+    close(sp[1]);
+    if (res == 1) ctx_ = sp[0];
+    else { close(sp[0]); if (res < 0) set_lost(); }
+    return done(res == 1);
+}
+
+bool FgHost::schedule(const float* t, int n, float interval_s) {
+    if (lost_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
+    FgRequest q{};
+    q.op = kFgSchedule; q.count = (uint32_t)n; q.interval = interval_s;
+    if (n) std::memcpy(q.times, t, n * sizeof(float));
+    FgReply r{};
+    std::string err;
+    if (exchange((int)ctx_, q, r, kScheduleMs, &err) == 1) return true;
+    std::fprintf(stderr, "[FG] %s\n", err.c_str());
+    set_lost();   // the timeline values are out of step now, whatever the reason
+    return false;
+}
+
+void FgHost::set_lost() {
+    lost_ = true;
+    const uint64_t one = 1;
+    if (wake_ >= 0 && write((int)wake_, &one, sizeof one) < 0) {}
+}
+
+// The host is not our child (it left the process we started), so its death shows as the control socket hanging up.
+void FgHost::watch() {
+    for (;;) {
+        pollfd p[2] = {{(int)ctrl_, POLLRDHUP, 0}, {(int)wake_, POLLIN, 0}};
+        if (poll(p, 2, -1) < 0 && errno == EINTR) continue;
+        if (p[0].revents) lost_ = true;
+        if (lost_ || quit_) break;
+    }
+    if (!lost_) return;   // a loss that stop() came right behind still calls the handler
+    std::function<void()> f;
+    { std::lock_guard<std::mutex> l(mu_); f = on_loss_; }
+    if (f) f();
+}
+
+void FgHost::set_loss_handler(std::function<void()> f) {
+    std::lock_guard<std::mutex> l(mu_);
+    on_loss_ = std::move(f);
+}
+
+void FgHost::close_context() { close_fd(ctx_); }
+
+void FgHost::stop() {
+    if (watch_.joinable()) {
+        quit_ = true;
+        const uint64_t one = 1;
+        if (write((int)wake_, &one, sizeof one) < 0) {}
+        watch_.join();
+    }
+    close_context();
+    close_fd(ctrl_);   // the host leaves when its control socket closes
+    close_fd(wake_);
+}
+
+#else  // no frame generation on this platform
+
+bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
+bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
+bool FgHost::schedule(const float*, int, float) { return false; }
+void FgHost::set_loss_handler(std::function<void()>) {}
+void FgHost::close_context() {}
+void FgHost::stop() {}
+
+#endif

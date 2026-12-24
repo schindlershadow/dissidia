@@ -2,6 +2,8 @@
 // vkgl_api.cpp. Images are stored in GL orientation (row 0 = bottom), so coordinates behave as in GL; only the window
 // present flips, culling front-face is inverted, and clip depth is remapped to [0,w] in the vertex shader.
 #pragma once
+#include "../../include/psp_fg_host.h"   // FgHandle, FgGpu
+#include <cstdint>
 #include <string>
 #include <vector>
 
@@ -65,5 +67,25 @@ void warmup_shaders();
 /// compile mid-fight: in the background when the driver's cache was loaded, else behind the same progress screen. Call
 /// after warmup_shaders().
 void warmup_pipelines();
+
+// Frame generation: images and a timeline semaphore shared with the host program (vkgl_share.cpp; psp_fg_host.h moves the
+// handles). Without PSPRECOMP_HAVE_FG all of these fail. Render thread only, except timeline_reached. The GPU never waits
+// for the host (it may die at any time): the CPU asks first.
+bool fg_supported(std::string* why);
+bool fg_gpu(FgGpu* out);
+/// An RGBA8 texture whose memory the host can import. `handle` is the caller's until FgHost::open takes it: set it to -1 then.
+struct SharedImage { unsigned tex = 0; FgHandle handle = -1; };
+bool create_shared_image(int w, int h, SharedImage* out);
+void destroy_shared_image(SharedImage* s);
+/// The one timeline semaphore. The handle belongs to the caller like an image's.
+bool create_timeline(FgHandle* h);
+void destroy_timeline();   // not while another thread is in timeline_reached
+/// CPU wait until the timeline is at `v`; false after `ms` milliseconds or on an error. Any thread.
+bool timeline_reached(uint64_t v, uint32_t ms);
+/// GENERAL + EXTERNAL ownership, then submits. Always signals `signal` (there is no release without a signal); does
+/// nothing for an unknown texture or without a timeline.
+void release_to_host(unsigned tex, uint64_t signal);
+/// Takes the image back after the host's signal `wait`. False, with nothing queued, unless `wait` is already reached.
+bool acquire_from_host(unsigned tex, uint64_t wait);
 
 }  // namespace vkgl
