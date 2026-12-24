@@ -81,6 +81,8 @@ private:
     uint32_t cap_ = 0, capv_ = 0, cap2_ = 0, cap3_ = 0, tris_ = 0, fx_tris_ = 0, gen_ = 0, st_tris_ = 0;
     uint64_t st_built_ = ~0ull;   // the static version the static structure holds (~0: none)
     uint32_t built_n_[2] = {0, 0}, since_build_[2] = {0, 0};   // dynamic / effects: triangles at the last full build, updates since (refits)
+    struct PartIx { uint64_t sig; uint32_t nv, nt; };
+    std::vector<PartIx> ix_has_;   // the parts whose triangles index_ holds, in order
     uint64_t built_sig_ = 0;   // the dynamic part's triangles at the last full build (a refit may only move vertices)
 };
 

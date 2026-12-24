@@ -311,6 +311,7 @@ void RtAccel::free_all() {
     free_buffer(&verts_); free_buffer(&blas_buf_); free_buffer(&tlas_buf_); free_buffer(&inst_buf_); free_buffer(&scratch_); free_buffer(&cols_); free_buffer(&verts2_); free_buffer(&blas2_buf_); free_buffer(&cols2_);
     free_buffer(&verts3_); free_buffer(&blas3_buf_); free_buffer(&index_);
     cap_ = 0; capv_ = 0; cap2_ = 0; cap3_ = 0; fx_tris_ = 0; tris_ = 0; st_tris_ = 0; st_built_ = ~0ull;
+    ix_has_.clear();
     built_n_[0] = built_n_[1] = 0; since_build_[0] = since_build_[1] = 0;
 }
 
@@ -422,22 +423,26 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     }
     if (!st_n) st_built_ = ~0ull;
     uint32_t* dcols = static_cast<uint32_t*>(cols_.map) + st_n;
-    {   // the dynamic part: xyz's triangles have the vertex numbers 0, 1, 2...; the parts' vertices follow
+    {   // the dynamic part: the parts, then xyz's triangles. The triangles of the parts are mostly the ones this buffer has from last time:
+        // written from the first part that differs on (the vertices and colours always)
         static std::vector<PspCopyPart> cp;
         cp.clear();
         float* v = static_cast<float*>(verts_.map); uint32_t* ix = static_cast<uint32_t*>(index_.map);
-        if (list_n) cp.push_back({v, xyz, (size_t)list_n * 36});
-        for (uint32_t i = 0; i < list_n * 3; i++) ix[i] = i;
-        if (list_n && tri_cols) cp.push_back({dcols, tri_cols, (size_t)list_n * 4});
-        else for (uint32_t i = 0; i < list_n; i++) dcols[i] = 0xFF808080u;
-        uint32_t tv = list_n * 3, tt = list_n;
+        uint32_t tv = 0, tt = 0;
+        size_t same = 0;
+        while (same < nparts && same < ix_has_.size() && ix_has_[same].sig == parts[same].sig && ix_has_[same].nv == parts[same].nv && ix_has_[same].nt == parts[same].nt) same++;
+        ix_has_.resize(same);
         for (size_t i = 0; i < nparts; i++) {
             const PspTriPart& p = parts[i];
             cp.push_back({v + (size_t)tv * 3, p.v, (size_t)p.nv * 12});
-            cp.push_back({ix + (size_t)tt * 3, p.ix, (size_t)p.nt * 12, tv});
+            if (i >= same) { cp.push_back({ix + (size_t)tt * 3, p.ix, (size_t)p.nt * 12, tv}); ix_has_.push_back({p.sig, p.nv, p.nt}); }
             cp.push_back({dcols + tt, p.col, (size_t)p.nt * 4});
             tv += p.nv; tt += p.nt;
         }
+        if (list_n) cp.push_back({v + (size_t)tv * 3, xyz, (size_t)list_n * 36});
+        for (uint32_t i = 0; i < list_n * 3; i++) ix[(size_t)tt * 3 + i] = tv + i;
+        if (list_n && tri_cols) cp.push_back({dcols + tt, tri_cols, (size_t)list_n * 4});
+        else for (uint32_t i = 0; i < list_n; i++) dcols[tt + i] = 0xFF808080u;
         psp_par_copy(cp.data(), cp.size());
     }
     if (fx_n) { std::memcpy(verts2_.map, fx_xyz, (size_t)fx_n * 36); if (fx_cols) std::memcpy(cols2_.map, fx_cols, (size_t)fx_n * 4); }

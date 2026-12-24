@@ -1302,13 +1302,13 @@ const char* const k_rt_lights = R"GLSL(
                 continue;
             }
             if (self_l) {   // every triangle a candidate; a fighter's own (low bit of its coverage) within u_rt_self_len: passed through (Off) / part of the light (Soft)
-                rayQueryInitializeEXT(rl, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Pw + nw * 0.06, 0.0, L, max(dist - 0.1 - u_lc[li].w, 0.01));
+                rayQueryInitializeEXT(rl, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Pw + nw * 0.06, 0.12, L, max(dist - 0.1 - u_lc[li].w, 0.13));
                 while (rayQueryProceedEXT(rl)) {
                     if (rayQueryGetIntersectionTypeEXT(rl, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
                     uint pc = rt_tri_col[rayQueryGetIntersectionInstanceCustomIndexEXT(rl, false) + rayQueryGetIntersectionPrimitiveIndexEXT(rl, false)];
                     float th = rayQueryGetIntersectionTEXT(rl, false);
                     if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
-                        if (u_char_mode == 1 && th > 0.12) ltrans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                        if (u_char_mode == 1) ltrans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
                         if (ltrans < 0.02) { ltrans = 0.0; rayQueryTerminateEXT(rl); }
                         continue;
                     }
@@ -1353,15 +1353,15 @@ const char* const k_rt_code = R"GLSL(
                     if (self_rx) {
                         // on a fighter: every triangle is a candidate; a fighter's triangle (low bit of its coverage, psp_ge_draw.cpp
                         // rt_capture) within u_rt_self_len is its own body: passed through (Off) or taking part of the light (Soft:
-                        // coverage x u_char_amt, hits right at the start skipped: the faceted body's own surface), anything else blocks
+                        // coverage x u_char_amt), anything else blocks. The ray starts a little off the body: its own surface does not count
                         float trans = 1.0;
-                        rayQueryInitializeEXT(rq, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Ow, 0.0, ld, u_rt_len);
+                        rayQueryInitializeEXT(rq, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Ow, 0.12, ld, u_rt_len);   // (an HD fighter has many layers right at the skin)
                         while (rayQueryProceedEXT(rq)) {
                             if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
                             uint pc = rt_tri_col[rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false) + rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)];
                             float th = rayQueryGetIntersectionTEXT(rq, false);
                             if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
-                                if (u_char_mode == 1 && th > 0.12) trans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                                if (u_char_mode == 1) trans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
                                 if (trans < 0.02) { trans = 0.0; rayQueryTerminateEXT(rq); }   // dark already: an HD fighter has dozens of layers
                                 continue;
                             }
@@ -1416,29 +1416,35 @@ void draw_fighter_parts(const ScreenFxScene& sc) {
     size_t nv = 0, nt = 0;
     for (size_t i = 0; i < sc.n_fighter_parts; i++) { nv += sc.fighter_parts[i].nv; nt += sc.fighter_parts[i].nt; }
     if (!nt) return;
-    if (!g_rm_part_vao) { glGenVertexArrays(1, &g_rm_part_vao); glGenBuffers(1, &g_rm_part_vbo); glGenBuffers(1, &g_rm_part_ibo); }
+    static uint64_t ix_sig = 0;   // what g_rm_part_ibo holds
+    if (!g_rm_part_vao) { ix_sig = 0; glGenVertexArrays(1, &g_rm_part_vao); glGenBuffers(1, &g_rm_part_vbo); glGenBuffers(1, &g_rm_part_ibo); }
     glBindVertexArray(g_rm_part_vao);
     glBindBuffer(GL_ARRAY_BUFFER, g_rm_part_vbo);
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_part_ibo);
     glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nv * 20), nullptr, GL_STREAM_DRAW);
-    glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(nt * 12), nullptr, GL_STREAM_DRAW);
+    // the triangles are the same from frame to frame until a draw comes or goes: sent only then
+    uint64_t sig = nt;
+    for (size_t i = 0; i < sc.n_fighter_parts; i++) sig = ((sig ^ sc.fighter_parts[i].sig) * 0x9E3779B97F4A7C15ull) ^ sc.fighter_parts[i].nv;
+    const bool send_ix = sig != ix_sig;
+    if (send_ix) glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(nt * 12), nullptr, GL_STREAM_DRAW);
     char* v = (char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(nv * 20), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-    char* ix = (char*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)(nt * 12), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
-    if (v && ix) {
+    char* ix = !send_ix ? nullptr : (char*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)(nt * 12), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (v && (ix || !send_ix)) {
         static std::vector<PspCopyPart> cp;
         cp.clear();
         size_t av = 0, at = 0;
         for (size_t i = 0; i < sc.n_fighter_parts; i++) {
             const PspTriPart& p = sc.fighter_parts[i];
             cp.push_back({v + av * 20, p.v, (size_t)p.nv * 20});
-            cp.push_back({ix + at * 12, p.ix, (size_t)p.nt * 12, (uint32_t)av});
+            if (ix) cp.push_back({ix + at * 12, p.ix, (size_t)p.nt * 12, (uint32_t)av});
             av += p.nv; at += p.nt;
         }
         psp_par_copy(cp.data(), cp.size());
+        ix_sig = sig;
     }
     if (v) glUnmapBuffer(GL_ARRAY_BUFFER);
     if (ix) glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
-    if (!v || !ix) return;
+    if (!v || (send_ix && !ix)) return;
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 20, (const void*)0);
     glEnableVertexAttribArray(1);

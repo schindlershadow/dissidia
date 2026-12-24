@@ -3673,7 +3673,7 @@ static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refre
 }
 static float cap_radius(const CapDec& d) {
     float r2 = 0;
-    if (d.indexed) { for (uint32_t k : d.ix) { const DecodedVertex& x = d.v[k]; r2 = std::max(r2, x.pos[0] * x.pos[0] + x.pos[1] * x.pos[1] + x.pos[2] * x.pos[2]); } }
+    if (d.indexed && !d.uniq) { for (uint32_t k : d.ix) { const DecodedVertex& x = d.v[k]; r2 = std::max(r2, x.pos[0] * x.pos[0] + x.pos[1] * x.pos[1] + x.pos[2] * x.pos[2]); } }
     else for (const DecodedVertex& x : d.v) r2 = std::max(r2, x.pos[0] * x.pos[0] + x.pos[1] * x.pos[1] + x.pos[2] * x.pos[2]);
     return std::sqrt(r2);
 }
@@ -3816,7 +3816,20 @@ static void capuniq_check(const char* what, const CapDec& dv, int prim_type, con
 static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx, uint32_t tex, CapTris& out);
 static bool cap_defer_ok(const GeState& st, int target);
 static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool rt, uint32_t tex, const float* fix_vm);
-static const size_t g_rt_max_tris = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : 400000u, g_rml_max_tris = ENV_HOT("PSPRECOMP_RML_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RML_MAX_TRIS"))) : 200000u;
+// Triangles a scene may hold: the ray-traced one and the fighter mask. Six NT fighters with their assists are 1.5 million (RX 7900: 4 ms a frame more than
+// with the small limits), so graphics cards take them all; the Deck's graphics and phones keep the small limits.
+static size_t cap_max_tris(bool mask) {
+    static const bool big = [] {
+#ifdef __ANDROID__
+        return false;
+#else
+        return !(psp_rt_available() && g_psp_rt.default_level && g_psp_rt.default_level() == 1);   // 1: integrated graphics
+#endif
+    }();
+    static const size_t rt = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : big ? 3000000u : 400000u;
+    static const size_t rml = ENV_HOT("PSPRECOMP_RML_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RML_MAX_TRIS"))) : big ? 3000000u : 200000u;
+    return mask ? rml : rt;
+}
 static long g_cap_left_rt = 0, g_cap_left_rml = 0;   // draws left out at the limit since the last [CAPLIMIT] line
 static size_t g_cap_pend_rt[GE_MAX_TARGETS], g_cap_pend_rml[GE_MAX_TARGETS];   // triangles the pending capture jobs may still add (the size limits)
 static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool fx = false, const float* fix_vm = nullptr) {
@@ -3831,7 +3844,7 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     // The caller only passes depth-testing, depth-writing 3D draws, which leaves out particles / glass. The game keeps
     // GE_BLEND on for nearly every draw (opaque blend function), so blending cannot be used as a filter.
     PspRawVec<float>& out = fx ? g_rt_fx_tris[target] : g_rt_tris[target];
-    if (out.size() / 9 + (fx ? 0u : g_cap_pend_rt[target] + g_rt_parts[target].tris) > (fx ? size_t(100000) : g_rt_max_tris)) { g_rt_why = "limit"; if (!fx) g_cap_left_rt++; return; }
+    if (out.size() / 9 + (fx ? 0u : g_cap_pend_rt[target] + g_rt_parts[target].tris) > (fx ? size_t(100000) : cap_max_tris(false))) { g_rt_why = "limit"; if (!fx) g_cap_left_rt++; return; }
     // What a reflection shows where it hits one of these triangles (cheap hit shade, docs/VULKAN_PORT.md): the average of the
     // texture bound for the draw times the vertex colour (or the lit material), one RGBA8 per triangle.
     const uint32_t tex = st.texture_enable ? ge_texture_bound_avg_color() : 0xFFFFFFFFu;
@@ -3926,7 +3939,10 @@ static void rt_emit(const GeState& st, const CapDec& dv, int prim_type, bool fx,
         const std::vector<uint32_t>& ti = dv.uniq->tri;
         t.u = dv.uniq; t.sig = dv.uniq->tri_sig;
         cols.resize(ti.size() / 3);
-        // most fighters are one vertex colour all over: a triangle coloured like the one before it is not worked out again
+        size_t nc = 1;   // one vertex colour all over (most fighters): one colour for the draw
+        while (nc < dv.v.size() && !std::memcmp(dv.v[nc].color, dv.v[0].color, 4)) nc++;
+        if (nc == dv.v.size()) { std::fill(cols.begin(), cols.end(), tri_color(dv.v[0], dv.v[0], dv.v[0])); return; }
+        // else a triangle coloured like the one before it is not worked out again
         uint32_t last[3] = {}, lc = 0; bool any = false;
         for (size_t i = 0; i + 2 < ti.size(); i += 3) {
             const DecodedVertex &a = dv.v[ti[i]], &b = dv.v[ti[i + 1]], &c = dv.v[ti[i + 2]];
@@ -4078,52 +4094,54 @@ static bool self_shadow_on() { static const bool on = [] { const char* e = ENV_H
 static bool fighter_metal_wanted() { return (psp_fx_ssr() > 0 || psp_rt_refl_active()) && psp_refl_table_active(); }
 // One material byte per triangle of the draw (in the order fighter_capture walks them, degenerate ones included), from the material
 // map at the triangle's UV centroid. UVs do not change with the pose, so it is worked out once per vertex source and kept.
-static const std::vector<uint8_t>* fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim_type, int count, uint64_t tex_id) {
+using TriMats = std::shared_ptr<const std::vector<uint8_t>>;
+static TriMats fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim_type, int count, uint64_t tex_id) {
     const PspFxMaterialMap* mm = psp_fx_material_map(tex_id);
     if (!mm) return nullptr;
-    struct Ent { uint32_t gen = 0; std::vector<uint8_t> b; };
+    struct Ent { uint32_t gen = 0; TriMats b; };
     static std::unordered_map<uint64_t, Ent> cache;
     const uint64_t key = ((uint64_t(st.vertex_addr) << 32) ^ (uint64_t(st.index_addr) * 2654435761u) ^ (uint64_t(count) << 8) ^ uint64_t(prim_type))
                          * 1000003u ^ tex_id ^ (uint64_t(st.vertex_type) << 40);
     if (cache.size() > 4096 && !cache.count(key)) cache.clear();   // bound memory (vertex buffers move between fights)
     Ent& e = cache[key];
-    if (e.gen == psp_fx_material_generation() && !e.b.empty()) return &e.b;
+    if (e.gen == psp_fx_material_generation() && e.b) return e.b;
     static const float refl = [] { const char* v = ENV_HOT("PSPRECOMP_FIGHTER_REFL"); return v && v[0] ? float(std::atof(v)) : 0.45f; }();
     static thread_local std::vector<DecodedVertex> dv;
     ge_decode_vertices(rdram, st, prim_type, count, dv);
     const size_t n = dv.size();
     e.gen = psp_fx_material_generation();
-    e.b.clear();
-    auto mat = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
-        float u = (a.uv[0] + b.uv[0] + c.uv[0]) / 3.f * st.tex_scale_u + st.tex_offset_u;
-        float v = (a.uv[1] + b.uv[1] + c.uv[1]) / 3.f * st.tex_scale_v + st.tex_offset_v;
+    auto b = std::make_shared<std::vector<uint8_t>>();
+    auto mat = [&](const DecodedVertex& p, const DecodedVertex& q, const DecodedVertex& r) {
+        float u = (p.uv[0] + q.uv[0] + r.uv[0]) / 3.f * st.tex_scale_u + st.tex_offset_u;
+        float v = (p.uv[1] + q.uv[1] + r.uv[1]) / 3.f * st.tex_scale_v + st.tex_offset_v;
         u = std::min(std::max(u, 0.f), 1.f); v = std::min(std::max(v, 0.f), 1.f);
         const int x = std::min(mm->w - 1, int(u * float(mm->w))), y = std::min(mm->h - 1, int(v * float(mm->h)));
         const uint8_t* t = &mm->rgba[(size_t(y) * mm->w + x) * 4];
         const float metal = t[2] / 255.f;
-        if (metal < 0.5f || refl <= 0.f) { e.b.push_back(1); return; }
+        if (metal < 0.5f || refl <= 0.f) { b->push_back(1); return; }
         PspReflMaterial m;
         m.refl = std::max(refl * metal, 1.f / 7.f); m.rough = t[3] / 255.f; m.metal = true; m.water = true;
-        e.b.push_back(psp_refl_encode(m));
+        b->push_back(psp_refl_encode(m));
     };
     if (prim_type == GE_PRIM_TRIANGLES) { for (size_t i = 0; i + 2 < n; i += 3) mat(dv[i], dv[i + 1], dv[i + 2]); }
     else if (prim_type == GE_PRIM_TRIANGLE_STRIP) { for (size_t i = 0; i + 2 < n; i++) mat(dv[i], dv[i + 1], dv[i + 2]); }
     else { for (size_t i = 1; i + 1 < n; i++) mat(dv[0], dv[i], dv[i + 1]); }
-    return &e.b;
+    e.b = std::move(b);
+    return e.b;
 }
 static bool fighter_mask_wanted(const GeState& st) {
     return !self_shadow_on() && g_current_target >= 0 && !g_ab_shadow && !st.clear_mode && (psp_fx_contact() > 0 || psp_fx_ssao() > 0 || psp_rt_active() || fighter_metal_wanted())
            && ge_vtype_weight(st.vertex_type) != 0 && !ge_vtype_through(st.vertex_type) && st.depth_test_enable && !st.depth_write_disable
            && is_main_key(g_targets[g_current_target].key);
 }
-static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, float wx, const std::vector<uint8_t>* tm, CapTris& t);
-static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, float wx, const std::vector<uint8_t>* tm);
+static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, float wx, const TriMats& tm, CapTris& t);
+static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, float wx, const TriMats& tm);
 static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, int count) {
     if (count < 3 || prim_type < GE_PRIM_TRIANGLES || prim_type > GE_PRIM_TRIANGLE_FAN) return;
     PspRawVec<float>& out = g_rml_tris[g_current_target];
-    if (out.size() / 15 + g_cap_pend_rml[g_current_target] + g_rml_parts[g_current_target].tris > g_rml_max_tris) { g_cap_left_rml++; return; }
+    if (out.size() / 15 + g_cap_pend_rml[g_current_target] + g_rml_parts[g_current_target].tris > cap_max_tris(true)) { g_cap_left_rml++; return; }
     const float wx = draw_wide_x(st);
-    const std::vector<uint8_t>* tm = st.texture_enable && fighter_metal_wanted()
+    const TriMats tm = st.texture_enable && fighter_metal_wanted()
                                          ? fighter_tri_materials(st, rdram, prim_type, count, ge_texture_bound_pack_id()) : nullptr;
     g_rml_fighters[g_current_target] = true;
     if (cap_defer_ok(st, g_current_target)) { cap_defer_fighter(st, rdram, prim_type, count, g_current_target, wx, tm); return; }   // by a capture worker (CapPool)
@@ -4143,11 +4161,59 @@ static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, in
             const float vx = v[0] * x + v[3] * y + v[6] * z + v[9], vy = v[1] * x + v[4] * y + v[7] * z + v[10], vz = v[2] * x + v[5] * y + v[8] * z + v[11];
             float c[4];
             for (int r = 0; r < 4; ++r) c[r] = p[r] * vx + p[4 + r] * vy + p[8 + r] * vz + p[12 + r];
-            o[0] = c[0] * wx; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; }, tm);
+            o[0] = c[0] * wx; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; }, tm.get());
+}
+// A fighter's triangle list with its material bytes: a vertex belongs to the first byte that uses it, another byte gets a copy of it. Neither
+// changes with the pose, so it is worked out once per triangle list and material list (it was half of the capture workers' time).
+struct CapSplit {
+    GeVertexUniq g;               // the triangles (tri, tri_sig)
+    std::vector<uint32_t> from;   // the copies, after the draw's own vertices: what each one copies
+    std::vector<float> mb;        // the material byte of every vertex, copies included
+    std::shared_ptr<const GeVertexUniq> u; TriMats tm;   // what it was made from (held: their addresses are the key)
+};
+static std::shared_ptr<const CapSplit> cap_split(const std::shared_ptr<const GeVertexUniq>& u, const TriMats& tm) {
+    struct Hash { size_t operator()(const std::pair<const void*, const void*>& k) const { return (size_t(k.first) >> 4) * 0x9E3779B97F4A7C15ull ^ (size_t(k.second) >> 4); } };
+    static std::mutex mu;
+    static std::unordered_map<std::pair<const void*, const void*>, std::shared_ptr<const CapSplit>, Hash> made;
+    const std::pair<const void*, const void*> key{u.get(), tm.get()};
+    { std::lock_guard<std::mutex> lk(mu); auto it = made.find(key); if (it != made.end()) return it->second; }
+    auto s = std::make_shared<CapSplit>();
+    s->u = u; s->tm = tm;
+    const uint32_t nv = uint32_t(u->pick.size());
+    s->mb.assign(nv, 0.f);   // 0: not used yet (a material byte is never 0)
+    std::vector<uint32_t> next(nv, ~0u);   // from a vertex to its next copy
+    s->g.tri.reserve(u->tri.size());
+    for (size_t i = 0; i < u->tri.size(); i++) {
+        const uint32_t src = u->tri_src[i / 3];
+        const float b = src < tm->size() ? float((*tm)[src]) : 1.f;
+        uint32_t k = u->tri[i];
+        if (s->mb[k] == 0.f) s->mb[k] = b;
+        while (s->mb[k] != b && next[k] != ~0u) k = next[k];
+        if (s->mb[k] != b) {
+            const uint32_t c = uint32_t(s->mb.size());
+            s->from.push_back(u->tri[i]); s->mb.push_back(b); next.push_back(~0u);
+            next[k] = c; k = c;
+        }
+        s->g.tri.push_back(k);
+    }
+    s->g.tri_sig = ge_index_sig(s->g.tri.data(), s->g.tri.size());
+    if (ENV_HOT("PSPRECOMP_CAPTURE_MT_VERIFY")) {   // every corner is its own vertex or a copy of it, with its triangle's byte
+        static std::atomic<long> n{0}, bad{0};
+        bool same = s->g.tri.size() == u->tri.size() && s->mb.size() == nv + s->from.size();
+        for (size_t i = 0; same && i < u->tri.size(); i++) {
+            const uint32_t k = s->g.tri[i], src = u->tri_src[i / 3];
+            same = (k < nv ? k : s->from[k - nv]) == u->tri[i] && s->mb[k] == (src < tm->size() ? float((*tm)[src]) : 1.f);
+        }
+        if (!same) bad++;
+        if (++n % 100 == 1 || !same) std::fprintf(stderr, "[CAPSPLIT] %ld lists made, %ld wrong (%u vertices, %zu copies)\n", n.load(), bad.load(), nv, s->from.size());
+    }
+    std::lock_guard<std::mutex> lk(mu);
+    if (made.size() > 4096) made.clear();   // (vertex buffers move between fights)
+    return made[key] = s;
 }
 // One fighter draw's triangles for the mask (clip x y z w + material byte per vertex), into t (its old contents go). Run by fighter_capture,
 // or by a capture worker (CapPool): it only reads its other arguments.
-static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, float wx, const std::vector<uint8_t>* tm, CapTris& t) {
+static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, float wx, const TriMats& tm, CapTris& t) {
     t.v.clear(); t.own.clear(); t.u.reset(); t.sig = 0;
     const size_t n = dv.size();
     if (n < 3) return;
@@ -4171,7 +4237,16 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
     static const bool keep_degen = ENV_HOT("PSPRECOMP_RT_KEEP_DEGENERATE") != nullptr;   // zero-area strip joins cover no pixel (see rt_capture)
     const bool list = dv.uniq && !keep_degen && !g_capuniq_verify;   // the draw's own triangle list: no joins, no back faces (the mask is drawn without culling)
     if (list && !tm) { t.u = dv.uniq; t.sig = dv.uniq->tri_sig; return; }
-    t.own.resize(list ? dv.uniq->tri.size() : (prim_type == GE_PRIM_TRIANGLES ? n / 3 : n - 2) * 3);
+    if (list) {
+        const std::shared_ptr<const CapSplit> s = cap_split(dv.uniq, tm);
+        cp.resize(s->mb.size() * 5);
+        float* c = cp.data();
+        for (size_t k = 0; k < s->from.size(); k++) std::memcpy(c + (nv + k) * 5, c + size_t(s->from[k]) * 5, 4 * sizeof(float));
+        for (size_t k = 0; k < s->mb.size(); k++) c[k * 5 + 4] = s->mb[k];
+        t.u = std::shared_ptr<const GeVertexUniq>(s, &s->g); t.sig = s->g.tri_sig;
+        return;
+    }
+    t.own.resize((prim_type == GE_PRIM_TRIANGLES ? n / 3 : n - 2) * 3);
     uint32_t* op = t.own.data();
     // A vertex belongs to the first material byte that uses it; another byte gets a copy of it. next: from a vertex to its next copy.
     static thread_local std::vector<uint32_t> next;
@@ -4200,9 +4275,7 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
         if (!keep_degen && (same(dv.v[ia], dv.v[ib]) || same(dv.v[ib], dv.v[ic]) || same(dv.v[ia], dv.v[ic]))) return;
         op[0] = vert(ia, mb); op[1] = vert(ib, mb); op[2] = vert(ic, mb); op += 3;
     };
-    if (list) {
-        for (size_t i = 0; i < dv.uniq->tri_src.size(); i++) { ti = dv.uniq->tri_src[i]; tri(dv.uniq->tri[3 * i], dv.uniq->tri[3 * i + 1], dv.uniq->tri[3 * i + 2]); }
-    } else if (prim_type == GE_PRIM_TRIANGLES) {
+    if (prim_type == GE_PRIM_TRIANGLES) {
         for (size_t i = 0; i + 2 < n; i += 3) tri(dv.id(i), dv.id(i + 1), dv.id(i + 2));
     } else if (prim_type == GE_PRIM_TRIANGLE_STRIP) {
         for (size_t i = 0; i + 2 < n; i++) tri(dv.id(i), dv.id(i + 1), dv.id(i + 2));
@@ -4224,7 +4297,7 @@ struct CapJob {
     CapDec own; CapDec* dec = nullptr; bool refresh = false; float* radius = nullptr;
     bool rt = false; uint32_t tex = 0; bool fix = false; float fix_vm[12] = {};
     CapTris rt_out;
-    bool fm = false; float wx = 1.f; bool has_tm = false; std::vector<uint8_t> tm; CapTris rml_out;
+    bool fm = false; float wx = 1.f; TriMats tm; CapTris rml_out;
     CapTris ref_rt, ref_rml;   // MT_VERIFY: the inline capture of the same draw
 };
 // Jobs start on the workers as they are queued, handed out once the next draw starts its own (both captures of a draw
@@ -4248,7 +4321,7 @@ static void cap_run_job(CapJob& j) {
         rt_emit(j.st, *j.dec, j.prim, false, j.tex, j.rt_out);
         if (j.fix) rt_fix_view(j.rt_out.v, 0, j.st.view_matrix, j.fix_vm);
     }
-    if (j.fm) fighter_emit(j.st, *j.dec, j.prim, j.wx, j.has_tm ? &j.tm : nullptr, j.rml_out);
+    if (j.fm) fighter_emit(j.st, *j.dec, j.prim, j.wx, j.tm, j.rml_out);
 }
 struct CapPool {
     std::vector<std::thread> th;
@@ -4350,8 +4423,9 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
     CapJob& j = *up;   // (its last job is below g_cap_lag0 / g_cap_scene0: finished and added)
     j.fin.store(false, std::memory_order_relaxed); j.idx.store(i, std::memory_order_release);
     j.st = st; j.rdram = rdram; j.prim = prim_type; j.count = count; j.target = target; j.seq = g_draw_seq;
-    j.rt = false; j.fm = false; j.fix = false; j.has_tm = false;
-    j.dec = dec ? dec : &j.own; j.refresh = refresh; j.radius = radius;
+    j.rt = false; j.fm = false; j.fix = false; j.tm.reset();
+    j.dec = dec ? dec : &j.own; j.refresh = refresh;
+    j.radius = radius && (*radius == 0.f || ((g_frame_counter + (st.vertex_addr >> 4)) & 7) == 0) ? radius : nullptr;   // (it hardly changes: worked out every 8 frames)
     j.after = last ? *last : SIZE_MAX;
     if (last) *last = i;
     return j;
@@ -4371,11 +4445,10 @@ static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int coun
         if (fix_vm) rt_fix_view(j.ref_rt.v, 0, st.view_matrix, fix_vm);
     }
 }
-static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, float wx, const std::vector<uint8_t>* tm) {
+static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, float wx, const TriMats& tm) {
     CapJob& j = cap_job_for(st, rdram, prim_type, count, target);
     j.fm = true; j.wx = wx;
-    j.has_tm = tm != nullptr;
-    if (tm) j.tm = *tm;   // (the material cache may be cleared before the join)
+    j.tm = tm;
     g_cap_pend_rml[target] += cap_ntri(prim_type, count);
     if (g_capmt_verify) {
         static CapDec dv;   // decoded now (the job decodes at the join: the vertex data must still be there)

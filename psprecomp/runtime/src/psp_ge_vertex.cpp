@@ -347,7 +347,8 @@ bool decoded_same(const DecodedVertex& a, const DecodedVertex& b) {   // field b
 
 // The game expands an indexed model into one draw without indices, so an NT fighter's vertices come ~2.7 times each, with up to 8 weights
 // to skin. The map (which vertices differ in weights, colour or position, and which of them each one is) is made once per source; every
-// use compares the bytes, so it is never outdated.
+// use compares the bytes, or one eighth of them in turn once they were the same for 30 uses (as in the decode cache; PSPRECOMP_DECODE_STEADY=0: always all).
+// Positions and weights are always read fresh, so an outdated map can only join the wrong vertices, for at most 8 uses.
 bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_type, int count, std::vector<DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map) {
 #if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
     const uint32_t vtype = state.vertex_type;
@@ -363,20 +364,23 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
         const uint8_t *p = vb + size_t(a) * L.stride, *q = vb + size_t(b) * L.stride;
         return !std::memcmp(p + L.weight_off, q + L.weight_off, wsz) && !std::memcmp(p + L.pos_off, q + L.pos_off, psz) && (!csz || !std::memcmp(p + L.col_off, q + L.col_off, csz));
     };
-    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; };
+    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; uint32_t steady = 0; };
     static std::mutex mu;
     static std::unordered_map<uint64_t, Ent> maps;
     const uint64_t key = ((uint64_t(state.vertex_addr) << 32) | uint32_t(count)) ^ ((uint64_t(vtype) << 3 | uint64_t(prim_type & 7)) * 0x9E3779B97F4A7C15ull);
+    static const bool steady_on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_STEADY"); return !(e && e[0] == '0'); }();
     std::shared_ptr<const GeVertexUniq> u;
+    int from = 0, to = count;
     {
         std::lock_guard<std::mutex> lk(mu);
         if (maps.size() > 4096) maps.clear();
         Ent& e = maps[key];
         if (e.made > 8) return false;   // its vertices change all the time
         u = e.u;
+        if (u && ++e.steady > 30 && steady_on) { const int64_t k = e.steady % 8; from = int(count * k / 8); to = int(count * (k + 1) / 8); }
     }
     bool ok = u != nullptr;
-    for (int i = 0; ok && i < count; i++) { const uint32_t k = u->pick[u->ix[size_t(i)]]; ok = k == uint32_t(i) || same(uint32_t(i), k); }
+    for (int i = from; ok && i < to; i++) { const uint32_t k = u->pick[u->ix[size_t(i)]]; ok = k == uint32_t(i) || same(uint32_t(i), k); }
     if (!ok) {
         auto n = std::make_shared<GeVertexUniq>();
         n->ix.resize(size_t(count));
@@ -413,7 +417,7 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
         u = n;
         std::lock_guard<std::mutex> lk(mu);
         Ent& e = maps[key];
-        e.u = u; e.made++;
+        e.u = u; e.made++; e.steady = 0;
     }
     if (!decode_poscolor_fast(rdram, state, count, L, out, &u->pick)) return false;
     map = std::move(u);
