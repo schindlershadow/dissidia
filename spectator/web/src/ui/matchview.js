@@ -1,5 +1,7 @@
 // The match viewer widget: stage (3D or 2D) + HUD + effects + controls. Used by the live page, the replay page and local files.
 import { buildEnd } from './endscreen.js';
+import { sidesOf } from './common.js';
+import { rivalStrip } from './rivals.js';
 import { stageArt, playerBits } from '../art.js';
 import { matchIntro } from './intro.js';
 import { h, fmtClock, icon } from './dom.js';
@@ -14,7 +16,7 @@ import { Fx } from '../fx/engine.js';
 import { Viewer2D } from '../view2d/index.js';
 import { Governor, knobs } from '../quality.js';
 import { settings, set, use3D, fxLevel, onSettings, webglOK, reducedMotion } from '../settings.js';
-import { charName, modeName, stageName, serialiseReplay } from '../protocol.js';
+import { fighterColor, charName, modeName, stageName, serialiseReplay } from '../protocol.js';
 import { charIdAt } from '../chartrack.js';
 import { VICTORY_CAM } from '../banter/lines.js';
 
@@ -28,6 +30,13 @@ export { MARK_KINDS, MARK_LABEL };
 
 const fighterLine = (match) => match.fighters.flatMap((f, i) => [i ? '  vs  ' : null, charName(f.charId), ...(f.human ? [' (', ...playerBits(f), ')'] : [])].filter(Boolean));
 
+/** two sides of players: their names; a crowd or CPUs only: what kind of battle it is */
+function headline(match) {
+  const names = sidesOf(match).map((s) => s.fs.filter((f) => f.human && f.player));
+  if (names.length !== 2 || names.some((n) => !n.length || n.length > 2)) return [modeName(match.mode)];
+  return names.flatMap((fs, i) => [i ? ' against ' : null, h('span', { style: { color: fighterColor(match, fs[0]) } }, fs.map((f) => f.player).join(' and '))]).filter(Boolean);
+}
+
 export class MatchView {
   constructor(root, { match, session, mode }) {
     this.root = root; this.match = match; this.session = session; this.mode = mode;   // 'live' | 'replay'
@@ -40,12 +49,13 @@ export class MatchView {
     matchIntro(this.stage, this.frame, match);
     this.camBar = h('div', { class: 'cambar', role: 'toolbar', 'aria-label': 'Camera and view' }); this.stage.append(this.camBar);
     this.feed = h('div', { class: 'sr-only', 'aria-live': 'polite' });
-    this.title = h('div', { class: 'page-head mt' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, h('div', { class: 'eyebrow' }, mode === 'live' ? 'Live now' : 'Replay'), h('h1', null, `${modeName(match.mode)} · ${stageName(match.stage)}`),
-      h('p', { class: 'sub-fighters' }, ...fighterLine(match)),
+    this.title = h('div', { class: 'page-head mt' }, h('div', { class: 'mt-head' }, stageArt(match.stage), h('div', null, mode === 'live' ? h('span', { class: 'badge live mt-live' }, h('i'), 'Live') : null, h('h1', null, ...headline(match)),
+      h('p', { class: 'sub-fighters' }, ...fighterLine(match)), h('p', { class: 'sub-where' }, `${modeName(match.mode)}, ${stageName(match.stage)}`),
       match.mode === 'group' ? h('p', { class: 'sub-room' }, `Group Battle room of ${match.roomSize || '?'}`, match.watchers && match.watchers.length ? ` · watching: ${match.watchers.join(', ')}` : '') : null)));
     root.append(this.title, h('div', { class: 'match-wrap' }, this.frame, this.feed));
     if (mode === 'replay') this.buildReplayBar();
-    this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap'); this.wrap.append(this.log.el);
+    this.log = new EventLog({ match, session, getMode: () => this.mode }); this.wrap = root.querySelector('.match-wrap');
+    this.rail = h('div', { class: 'rail' }, mode === 'replay' && match.id != null ? rivalStrip(match) : null, this.log.el); this.wrap.append(this.rail);   // beside the picture on a wide screen, under it on others
     this.music = musicPicker(); this.wrap.append(this.music.el);   // under the match log
     this.details = hasDetails(match) ? new DetailsPanel(match) : null; if (this.details) this.wrap.append(this.details.el);   // rules + builds (ui/details.js)
     this.fx = null; this.viewer = null;
@@ -161,7 +171,7 @@ export class MatchView {
     this.fsOn = on; this.fsMode = on ? mode : null; if (this.coarse && !on) { this._fsDeclined = true; requestAnimationFrame(() => { this.fit(); this.scrollToPlayer(); }); }
     this.frame.classList.toggle('fs-on', on); this.frame.classList.toggle('pfs', on && mode === 'pseudo'); document.documentElement.classList.toggle('pfs-lock', on && mode === 'pseudo');
     if (on) { this.frame.append(this.camBar); if (this.bar) { this.bar.classList.add('fs-bar'); this.frame.append(this.bar); } this.poke(); }
-    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.log ? this.log.el : null); } }
+    else { clearTimeout(this._idle); this.frame.classList.remove('idle'); this.stage.append(this.camBar); this.camBar.classList.remove('open'); if (this.bar) { this.bar.classList.remove('fs-bar'); this.root.querySelector('.match-wrap').insertBefore(this.bar, this.rail || null); } }
     this.fitTop(); this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize();
     requestAnimationFrame(() => { this.updateCompact(); if (this.viewer && this.viewer.resize) this.viewer.resize(); });
   }
@@ -302,7 +312,7 @@ export class MatchView {
   }
   startLocalReplay() {
     const s = this.session; this.resultShown = false;
-    if (this.mode === 'live') { this.mode = 'replay'; this.wasLive = true; s.live = false; s.trim(); this.title.querySelector('.eyebrow').textContent = 'Replay'; this.buildReplayBar(); this._fro.observe(this.bar); if (this.log) this.log.modeChanged(); }
+    if (this.mode === 'live') { this.mode = 'replay'; this.wasLive = true; s.live = false; s.trim(); this.title.querySelector('.mt-live').remove(); this.buildReplayBar(); this._fro.observe(this.bar); if (this.log) this.log.modeChanged(); }
     s.ended = false; s.paused = false; s.seek(s.t0); this.syncPlay(); this.buildMarks();
   }
   dispose() {

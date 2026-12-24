@@ -8,7 +8,7 @@ import { emptyState, spinner } from './common.js';
 /** Match detail page = replay player. */
 export function detailPage(root, id) {
   document.title = 'Replay - Dissidia 012 Spectator';
-  const back = h('a', { class: 'btn small', href: '#/history', 'aria-label': 'Back to history' }, h('span', { html: icon.back }), h('span', { class: 'bk' }, 'History'));
+  const back = h('a', { class: 'btn small', href: '#/history', 'aria-label': 'All battles' }, h('span', { html: icon.back }), h('span', { class: 'bk' }, 'Battles'));
   root.append(back, h('div', { id: 'det' }, spinner('Loading replay')));
   let view = null, dead = false;
   getReplay(id).then(async ({ match, frames }) => { frames = await finishBurst(match, frames).catch(() => frames);

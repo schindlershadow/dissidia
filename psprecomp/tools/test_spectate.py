@@ -1005,6 +1005,16 @@ class TResume(unittest.TestCase):
                     self.assertIn(m["my_slot"], [f["owner"] for f in m["fighters"]])
                 self.assertEqual(len(s.j("/api/players/%s?recent=1" % p["id"])[1]["recent"]), 1)
                 self.assertEqual(s.j("/api/players/%s?recent=x" % p["id"])[0], 200)
+                self.assertEqual(d["history"], s.j("/api/players?history=1&q=" + p["name"].replace(" ", "%20"))[1]["players"][0]["history"])
+                for r in d["rivals"]: self.assertEqual(r["players"][0]["id"], p["id"])
+            c, r = s.j("/api/rivals"); self.assertEqual((c, len(r["rivals"])), (200, r["total"]))
+            for x in r["rivals"]:
+                self.assertEqual(x["total"], len(x["battles"]))
+                self.assertNotIn(old, [b["id"] for b in x["battles"]])
+                c, y = s.j("/api/rivals/%s/%s" % (x["players"][1]["id"], x["players"][0]["id"])); self.assertEqual((c, y["wins"]), (200, x["wins"]))
+                self.assertEqual([m["id"] for m in y["matches"]], [b["id"] for b in reversed(x["battles"]) if b["id"]])
+                self.assertEqual(x["wins"], [sum(1 for b in x["battles"] if b["winner"] == i) for i in (0, 1)])
+            self.assertTrue(r["rivals"]); self.assertEqual(s.j("/api/rivals/a/b")[0], 404)
         finally: s.stop()
 
     def test_admin_mark_debug_moves_old_matches(self):

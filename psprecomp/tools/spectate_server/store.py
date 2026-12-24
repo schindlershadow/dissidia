@@ -466,6 +466,10 @@ class Store:
         out.sort(key=lambda x: -x[0]["started"])
         return out
 
+    def match_ids(self):
+        """{match key: id} of the public matches whose replay is still stored"""
+        return {r[0]: r[1] for r in self.x("SELECT key, id FROM matches WHERE debug=0 OR debug IS NULL")}
+
     def recent_for_pubs(self, pubs, n):
         """-> ([(row, slot)] newest first, how many there are in all)"""
         rows = [(r[0], r[1]) for r in self.my_matches(pubs) if not r[0]["debug"]]     # a player page never lists test-run (debug) matches

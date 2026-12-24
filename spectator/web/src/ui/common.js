@@ -62,22 +62,36 @@ export function sidesOf(m) {
 
 const outcome = (m, team) => (!m.result ? '' : m.result.winner < 0 ? 'Draw' : m.result.winner === team ? 'Win' : 'Loss');
 
-/** History row. `me` = the player whose page it is on ({name}): their side comes first, with the result, the change of their rating and the name they used then. */
+const sideNames = (fs) => fs.map((f, i) => [i ? (i === fs.length - 1 ? ' and ' : ', ') : null, f.human && f.player ? h('b', null, ...playerBits(f)) : 'CPU']).flat().filter(Boolean);
+const list = (parts) => parts.flatMap((p, i) => (i ? [', ', ...p] : p));
+/** who beat whom, as a sentence; `mine` = the side whose page it is on, which is then left out */
+function battleLine(m, sides, mine) {
+  const w = sides.find((s) => s.win), rest = sides.filter((s) => s !== (mine || w));
+  if (mine) return ['Against ', ...list(rest.map((s) => sideNames(s.fs)))];
+  if (w) return [h('span', { class: 'won' }, ...sideNames(w.fs)), ' beat ', ...list(rest.map((s) => sideNames(s.fs)))];
+  return sides.flatMap((s, i) => [i ? ' against ' : null, ...sideNames(s.fs)]).filter(Boolean).concat(m.result ? ', a draw' : '');
+}
+
+/** One battle in a list. `me` = the player whose page it is on ({name}): their side comes first, with the result, the change of their rating and the name they used then. */
 export function matchRow(m, me = null) {
   const sides = sidesOf(m), n = m.fighters.length;
   // the server says which side was theirs; an older one does not: then the name decides
   const mine = me ? m.fighters.filter((f) => f.human && (m.mySlot != null && m.mySlot >= 0 ? f.pid === m.mySlot : f.player === me.name)) : [];
-  if (mine.length) sides.sort((a, b) => (b.team === mine[0].team) - (a.team === mine[0].team));
+  if (mine.length) sides.sort((a, b) => (b.team === mine[0].team) - (a.team === mine[0].team)); else sides.sort((a, b) => b.win - a.win);
   const res = mine.length ? outcome(m, mine[0].team) : m.mySlot >= 0 ? 'Watched' : '', d = m.ratingDelta;
-  const who = (f) => (!f.human ? null : !mine.includes(f) ? h('small', null, ' ', ...playerBits(f)) : f.player && f.player !== me.name ? h('small', null, ` as ${f.player}`) : null);
-  return h('a', { class: 'plate link-plate hrow' + (me ? ' mine' : ''), href: `#/match/${encodeURIComponent(m.id)}` },
-    h('div', { class: 'plate-in' },
-      me ? h('div', { class: 'h-res', 'data-res': res }, h('b', null, res), d != null ? h('small', { title: 'Change of the rating' }, `${d < 0 ? '\u2212' : '+'}${Math.abs(d).toFixed(1)}`) : null) : null,
-      h('div', { class: 'when h-mode' }, h('b', null, modeName(m.mode)), m.mode === 'group' && m.roomSize ? h('small', { class: 'room-n', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, ` · room of ${m.roomSize}`) : null, h('br'), fmtAgo(m.startedAt)),
-      h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), `${fmtClock(m.duration || 0)} ${m.result && m.result.reason === 'time' ? 'time up' : 'KO finish'}${n > 2 ? ` · ${n} fighters` : ''}`)),
-      h('div', { class: 'sides' }, sides.map((s) => h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': fighterColor(m, s.fs[0]) } },
-        s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), who(f)]).flat()))),
-      h('span', { class: 'btn small h-go' }, h('span', { html: icon.play }), h('span', { class: 'lbl' }, 'Replay'))));
+  const as = (f) => (mine.includes(f) && f.player && f.player !== me.name ? h('small', null, ` as ${f.player}`) : null);
+  const day = new Date(m.startedAt);
+  return h('a', { class: 'hrow' + (me ? ' mine' : ''), href: `#/match/${encodeURIComponent(m.id)}` },
+    h('div', { class: 'hr-in' },
+      me ? h('div', { class: 'h-res', 'data-res': res }, h('b', null, res), d != null ? h('small', { title: 'Change of the rating' }, `${d < 0 ? '\u2212' : '+'}${Math.abs(d).toFixed(1)}`) : null)
+        : h('span', { class: 'h-play', 'aria-hidden': 'true', html: icon.play }),
+      h('div', { class: 'h-main' },
+        h('p', { class: 'h-line' }, ...battleLine(m, sides, mine.length ? sides[0] : null)),
+        h('div', { class: 'sides' }, sides.flatMap((s, k) => [k ? h('i', null, 'vs') : null, h('span', { class: 'side' + (s.win ? ' win' : ''), style: { '--tc': fighterColor(m, s.fs[0]) } },
+          s.fs.map((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId)), as(f)]).flat())]))),
+      h('div', { class: 'stage-cell' }, stageArt(m.stage), h('span', null, h('span', { class: 'h-stage' }, stageName(m.stage)),
+        h('small', { class: 'h-mode', title: m.watchers && m.watchers.length ? `Watching: ${m.watchers.join(', ')}` : '' }, modeName(m.mode), m.mode === 'group' && m.roomSize ? ` · room of ${m.roomSize}` : '', m.result && m.result.reason === 'time' ? ' · time up' : '', n > 2 ? ` · ${n} fighters` : ''))),
+      h('div', { class: 'when' }, h('time', { datetime: day.toISOString() }, h('span', { class: 't-ago' }, fmtAgo(m.startedAt)), h('span', { class: 't-day' }, day.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' }))), h('span', null, fmtClock(m.duration || 0)))));
 }
 export const emptyState = (title, text) => h('div', { class: 'plate' }, h('div', { class: 'plate-in empty' }, h('b', null, title), text));
 export const spinner = (t = 'Loading') => h('div', { class: 'empty', role: 'status' }, h('b', null, t + '...'));

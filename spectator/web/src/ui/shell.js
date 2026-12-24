@@ -4,12 +4,14 @@ import { settings, set } from '../settings.js';
 import { readReplayFile } from '../protocol.js';
 import { audioSettingsRows } from '../audio/settingsui.js';
 import { audioUrl } from '../audio/samples.js';
-import { bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
+import { feed, bellButton, askNotify, notifyState, onSoundChange } from '../alerts.js';
 import { isoState, pickIso, isoSupported, keepCopy, canKeepCopy, useSavedDisc, forgetDisc } from '../iso/state.js';
 
-const links = [['/', 'Home', /^$/], ['#/', 'Live', /^#\/(live\/.*)?$/], ['#/history', 'History', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
+const links = [['#/', 'Rivals', /^#\/((live|rivals)\/.*)?$/], ['#/history', 'Battles', /^#\/(history|match)/], ['#/players', 'Players', /^#\/player/], ['#/me', 'My matches', /^#\/me/]];
 export function buildShell(root, { onReplayFile }) {
   const nav = h('nav', { class: 'nav', 'aria-label': 'Main' }, links.map(([href, label]) => h('a', { href }, label)));
+  const liveN = h('span', { class: 'badge live nav-live', hidden: true }); nav.firstChild.append(liveN);
+  feed.on((list) => { liveN.hidden = !list.length; liveN.textContent = `${list.length} live`; });
   const fileIn = h('input', { type: 'file', accept: '.json,.gz,.json.gz,application/json', hidden: true, id: 'replay-file', 'aria-label': 'Open a replay file' });
   fileIn.addEventListener('change', async () => {
     const f = fileIn.files[0]; if (!f) return;
@@ -97,10 +99,10 @@ export function buildShell(root, { onReplayFile }) {
     h('button', { class: 'btn small', type: 'button', onclick: () => fileIn.click(), title: 'Open a saved replay file (works offline)' }, h('span', { html: icon.open }), h('span', { class: 'lbl' }, 'Open replay'))];
   const tools = h('div', { class: 'tools' }, gearBtn);
   const header = h('header', { class: 'top' }, h('div', { class: 'top-in' },
-    h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
+    h('a', { class: 'logo', href: '/', 'aria-label': 'Dissidia 012 home page' }, h('span', { html: logoSvg }), h('span', null, h('b', null, 'DISSIDIA'), h('small', null, 'SPECTATOR'))),
     nav, h('span', { class: 'top-sp' }),
     tools, fileIn), gear);
-  const narrow = matchMedia('(max-width: 900px)'), place = () => { if (narrow.matches) gearTools.append(...toolBtns); else tools.prepend(...toolBtns); };
+  const narrow = matchMedia('(max-width: 900px)'), place = () => { gearTools.append(...toolBtns); if (!narrow.matches) tools.prepend(savedBtn, isoBtn); };   // (a phone keeps only the settings button)
   narrow.addEventListener('change', place); place();
   const main = h('main', { id: 'main', tabindex: '-1' });
   const foot = h('footer', { class: 'foot' }, 'Fan-made viewer \u00b7 ', h('a', { href: audioUrl('CREDITS.txt'), target: '_blank', rel: 'noopener' }, 'Credits'), ' \u00b7 ', h('a', { href: '#/debug', class: 'foot-dbg', title: 'Developer tools' }, 'debug'));

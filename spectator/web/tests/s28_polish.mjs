@@ -24,7 +24,7 @@ try {
   await p.route(/\/api\/live(\?|$)/, (r) => r.fulfill({ json: { matches: [] } })); await p.routeWebSocket('**/ws/lobby*', (ws) => ws.send(JSON.stringify({ type: 'lobby', matches: [] }))); await p.route('**/api/matches?*', (r) => (down ? r.abort() : r.continue()));
   await p.goto(env.url);
   await p.waitForSelector('.idle-err button', { timeout: 15000 }); ok((await p.$eval('.idle-err', (e) => e.textContent)).includes('Could not load recent battles'), 'a failed request is named');
-  ok(!!(await p.waitForSelector('.idle-player', { timeout: 8000 }).catch(() => null)), 'the players still show');
+  ok(!!(await p.waitForSelector('.idle-player, .fr-none', { timeout: 8000 }).catch(() => null)), 'the players still show');
   await shot(p, 's28_lobby_error'); down = false; await p.click('.idle-err button'); ok(!!(await p.waitForSelector('.idle .hrow', { timeout: 8000 }).catch(() => null)), 'Retry loads the battles');
   await p.context().close();
 } finally { await env.stop(); }

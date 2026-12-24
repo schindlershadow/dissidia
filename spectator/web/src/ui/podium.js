@@ -15,6 +15,10 @@ const PLACES = [   // x, pedestal height, colour (metal), emissive trim
   { x: -2.35, h: 0.85, metal: 0xc9d4e6, trim: 0xeaf4ff },    // 2 silver
   { x: 2.35, h: 0.6, metal: 0xc98a52, trim: 0xffc99a },      // 3 bronze
 ];
+const DUEL = [   // two rivals, one at each side of a wide plate (x is set in resize())
+  { x: -3, h: 0.2, metal: 0xe8c45c, trim: 0xffe9a0 },
+  { x: 3, h: 0.2, metal: 0x4f9fd0, trim: 0xbfeaff },
+];
 const FIG_H = 1.9;
 /** how tall a fighter is drawn: a real body height (m) -> podium height. The fighters keep their relative sizes (Shantotto is small, Golbez a giant), squeezed so the tallest still fits the frame */
 const dispH = (h) => FIG_H * Math.min(1.45, Math.max(0.55, Math.pow(h / 1.95, 0.75)));
@@ -83,13 +87,14 @@ function showreel(moves, seconds, taken) {
   return at;
 }
 
-export function createPodium(host, { onReady, solo } = {}) {
-  const places = solo ? [PLACES[0]] : PLACES;
+export function createPodium(host, { onReady, solo, duel } = {}) {
+  const places = duel ? DUEL : solo ? [PLACES[0]] : PLACES;
   const mobile = matchMedia('(pointer: coarse)').matches || innerWidth < 760, still = reducedMotion();
   const canvas = document.createElement('canvas'); canvas.className = 'podium-canvas'; canvas.setAttribute('aria-hidden', 'true'); host.append(canvas);
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'default' });
   renderer.setPixelRatio(Math.min(devicePixelRatio || 1, mobile ? 2 : 2.5)); renderer.toneMapping = THREE.ACESFilmicToneMapping; renderer.toneMappingExposure = 1.05; renderer.setClearColor(0x000000, 0);
   const scene = new THREE.Scene(), cam = new THREE.PerspectiveCamera(36, 1, 0.1, 60); cam.position.set(0, solo ? 2.7 : 2.6, solo ? 6.7 : 7.1); cam.lookAt(0, solo ? 1.75 : 1.95, 0);
+  if (duel) { cam.position.set(0, 1.9, 13.4); cam.lookAt(0, 1.36, 0); }   // a long lens: figures far from the middle are not stretched
   { const pm = new THREE.PMREMGenerator(renderer); scene.environment = pm.fromScene(new RoomEnvironment(), 0.04).texture; scene.environmentIntensity = 0.55; pm.dispose(); }   // reflections for the metal
   scene.add(new THREE.HemisphereLight(0xbcd0ff, 0x10163f, 1.5));
   const key = new THREE.DirectionalLight(0xfff0c8, 2.6); key.position.set(3, 7, 6); scene.add(key);
@@ -122,6 +127,8 @@ export function createPodium(host, { onReady, solo } = {}) {
   for (let i = 0; i < nsp; i++) { sp[i * 3] = (Math.random() - 0.5) * 7; sp[i * 3 + 1] = Math.random() * 4.5; sp[i * 3 + 2] = (Math.random() - 0.5) * 3 - 0.5; spd[i] = 0.2 + Math.random() * 0.4; }
   const sparks = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(sp, 3)), new THREE.PointsMaterial({ color: 0xffe9a0, map: crystalPoint(), size: 0.1, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false })); scene.add(sparks);
 
+  if (duel) { floor.visible = big.visible = rays.visible = shards.visible = sparks.visible = false; ped.forEach((p) => { p.gem.visible = false; p.g.scale.set(0.62, 1, 0.62); }); }   // (text stands between the two)
+
   // figures --------------------------------------------------------------------------------------------------------------------------
   const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler(), v3 = new THREE.Vector3(), one = new THREE.Vector3();
   let risen = [false, false, false], first = [false, false, false], leaving = [], tNow = 0, alive = true, visible = true, raf = 0, last = 0, acc = 0, want = [null, null, null], tokens = [0, 0, 0];
@@ -139,7 +146,7 @@ export function createPodium(host, { onReady, solo } = {}) {
     try {
       if (isoState.ready && rigAvailable(tc.char, tc.costume)) {
         const rig = await createIsoRig(tc.char, tc.costume), reel = still ? null : showreel(rig.attackMotions(), (mi) => (rig.c.motions[mi].end - rig.c.motions[mi].start) / 30, taken(i, tc.char));
-        const bl = blender(() => rig.view.bones), ex = i === 0 && !solo;   // first place stands in its EX Mode form (the EX weapon set)
+        const bl = blender(() => rig.view.bones), ex = i === 0 && !solo && !duel;   // first place stands in its EX Mode form (the EX weapon set)
         f = { rig, object: rig.object, height: rig.height, iso: true, pose(t) { const r = reel && reel(t); bl.before(r && r.move != null ? r.move : 'idle', t); if (r && r.move != null) rig.playMotion(r.move, Math.floor(r.age * 30), ex); else rig.pose({ script: 1, motion: -1, mt: Math.floor(t * 30), air: false, exMode: ex }); bl.after(t); note(i, r && r.move); } };
         f.reel = reel; f.char = tc.char;
       }
@@ -151,10 +158,11 @@ export function createPodium(host, { onReady, solo } = {}) {
     const root = new THREE.Group();
     if (f) { f.object.scale.multiplyScalar(dispH(f.height) / f.height); root.add(f.object); }
     else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
-    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
+    root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); ground(f); draw(); if (onReady) onReady(i, !!f.iso);
   }
 
-  function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36; cam.updateProjectionMatrix(); draw(); }
+  function resize() { const w = Math.max(10, host.clientWidth), h = Math.max(10, host.clientHeight); renderer.setSize(w, h, false); cam.aspect = w / h; cam.fov = duel ? 14 : w / h < 1.1 ? 50 : w / h < 1.6 ? 42 : 36;
+    if (duel) places.forEach((p, i) => { p.x = (i ? 1 : -1) * Math.tan(7 * Math.PI / 180) * 13.4 * cam.aspect * (cam.aspect > 2.2 ? 0.8 : 0.66); ped[i].g.position.x = p.x; if (figs[i] && figs[i].root) figs[i].root.position.x = p.x; }); cam.updateProjectionMatrix(); draw(); }
   function frame(t, dt) {
     tNow = t;
     if (!still) {

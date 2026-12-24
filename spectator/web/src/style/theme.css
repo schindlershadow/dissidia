@@ -108,7 +108,6 @@ h1 { font-size: clamp(1.4rem, 3.2vw, 2.1rem); } h2 { font-size: 1.15rem; } h3 { 
 main { max-width: 1480px; margin: 0 auto; padding: 22px 20px 70px; }
 .page-head { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; flex-wrap: wrap; margin-bottom: 8px; }
 .page-head p { margin: 4px 0 0; color: var(--mist); }
-.eyebrow { font-family: var(--font-display); letter-spacing: .4em; font-size: .68rem; color: var(--crystal); text-transform: uppercase; }
 footer.foot { text-align: center; color: var(--dim); font-size: .8rem; padding: 10px 16px calc(10px + env(safe-area-inset-bottom, 0px)); }
 footer.foot a { color: var(--mist); }
 
@@ -156,14 +155,10 @@ footer.foot a { color: var(--mist); }
 
 /* ------------------------------------------------------------------ data rows / tables */
 .rows { display: grid; gap: 10px; }
-.hrow .plate-in { padding: 10px 16px; display: grid; grid-template-columns: 96px minmax(170px, 1.1fr) minmax(0, 2.4fr) auto; gap: 14px; align-items: center; }
-.hrow.mine .plate-in { grid-template-columns: 62px 96px minmax(170px, 1.1fr) minmax(0, 2.4fr) auto; }
 .h-res { display: grid; line-height: 1.15; } .h-res b { font: 700 .95rem var(--font-display); letter-spacing: .06em; color: var(--mist); } .h-res small { color: var(--mist); font-size: .85rem; font-variant-numeric: tabular-nums; }
 .h-res[data-res=Win] b { color: var(--ok); } .h-res[data-res=Loss] b { color: #ff9aa2; }
 .h-mode b { color: var(--gold-1); font-family: var(--font-display); letter-spacing: .08em; }
 .side small { color: var(--mist); }
-.hrow .when { font-size: .88rem; color: var(--mist); line-height: 1.2; }
-.hrow .sides { display: flex; flex-wrap: wrap; gap: 6px 14px; }
 .side { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px 2px 0; border-left: 3px solid var(--tc); padding-left: 8px; font-size: .95rem; }
 .side.win { background: linear-gradient(90deg, rgba(255,214,106,.18), transparent); } .side.win::after { content: '\2605'; color: var(--gold-1); font-size: .8rem; }
 .pager { display: flex; gap: 10px; justify-content: center; margin: 22px 0 0; align-items: center; color: var(--mist); }
@@ -191,7 +186,6 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .nav { order: 5; width: 100%; margin: 0; justify-content: space-between; overflow-x: auto; }
   .nav a { padding: 14px 6px; font-size: .72rem; letter-spacing: .06em; white-space: nowrap; } .nav a::after { left: 8px; right: 8px; }
   @media (max-width: 380px) { .nav a { padding: 14px 4px; letter-spacing: .02em; } .nav a::after { left: 5px; right: 5px; } }
-  .hrow .plate-in { grid-template-columns: 1fr 1fr; } .hrow.mine .plate-in { grid-template-columns: 62px 1fr 1fr; } .hrow .sides { grid-column: 1 / -1; grid-row: 2; } .hrow .h-go { display: none; }   /* (the whole row is the link) */
   main { padding: 16px 12px 60px; }
   .grid { grid-template-columns: 1fr; }
   .btn .lbl { display: none; }
@@ -257,13 +251,11 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
   .link-plate { transition: none; } .link-plate:hover, .link-plate:focus-visible { transform: none; filter: none; }
   .logo svg { filter: none; } .logo b, .stat b { text-shadow: none; } .mc-tc { box-shadow: none; } .badge.live i { animation: none; }
   .btn { transition: none; } .btn:hover { filter: none; }
-  .hrow, .mcard, .me-row, .prow { contain: layout paint style; }
+  .mcard, .me-row { contain: layout paint style; } .hrow, .prow { contain: layout style; }   /* (a row shows its day above itself) */
   /* s8: a STATIC list. No content-visibility (its skipped rows showed the plate's GOLD frame gradient for a moment on a fast scroll in Chrome), no per-row gradients, clip-paths or sheens:
      every plate is one flat navy box with a hairline gold border, a row is as tall as its fighters need (nothing reflows while scrolling), pictures in the lists are small, lazy and decoded off the main thread. */
   .plate, .plate.hot, .plate.tc { background: #0c1346; border: 1px solid rgba(217,180,90,.55); clip-path: none; padding: 0; filter: none; --plate-clip: none; }
   .plate > .plate-in { background: none; clip-path: none; }
-  .hrow { box-sizing: border-box; } .hrow .plate-in { box-sizing: border-box; padding: 10px 12px; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 8px 10px; } .hrow.mine .plate-in { grid-template-columns: 52px minmax(0, 1fr) minmax(0, 1.4fr); }
-  .hrow .stage-cell { text-align: right; } .hrow .sides { grid-column: 1 / -1; grid-row: 2; } .hrow .h-go { display: none; } .hrow .when { overflow: hidden; }
   .newpill { position: sticky; top: 52px; }
 }
 .newpill { z-index: 6; display: block; margin: 0 auto 10px; font: 700 .85rem var(--font-display); letter-spacing: .06em; padding: 8px 18px; color: #1a1204; background: linear-gradient(145deg, #ffe08a, #d4a63a); border: 0; cursor: pointer; }
@@ -297,7 +289,6 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 /* ------------------------------------------------------------------ s7: players: podium + ranked list */
 .pr-info { text-wrap: pretty; max-width: 70ch; font-size: .95rem; } .page-head .pr-info { color: var(--mist); }
 .pr-tag { font: 400 .78em var(--font-body); letter-spacing: 0; color: var(--mist); }
-.prow .plate-in { padding: 10px 16px; display: grid; grid-template-columns: 78px minmax(0, 1.6fr) minmax(0, 1.3fr) 196px 72px; gap: 14px; align-items: center; }
 .pr-rank { font: 900 1.25rem var(--font-display); color: var(--gold-1); } .prow.unranked .pr-rank { font-size: .72rem; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); font-weight: 700; }
 .prow[data-rank="1"] .pr-rank { color: #ffe08a; } .prow[data-rank="2"] .pr-rank { color: #dfe8f7; } .prow[data-rank="3"] .pr-rank { color: #e0a070; }
 .pr-who { min-width: 0; display: grid; } .pr-name { font: 700 1.05rem var(--font-display); letter-spacing: .05em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -316,8 +307,6 @@ table.data td { padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.06
 .pod-rate { font: 700 .9rem var(--font-display); color: var(--gold-1); } .pod-plays, .pod-rec { color: var(--mist); font-size: .85rem; }
 .pod-plate.empty { opacity: .6; }
 @media (max-width: 760px) {
-  .prow .plate-in { grid-template-columns: 64px minmax(0, 1fr) auto; gap: 4px 10px; padding: 10px 12px; } .prow.unranked .pr-rank { font-size: .66rem; letter-spacing: .02em; } .prow .pr-rec { grid-column: 2 / -1; grid-row: 2; } .prow .pr-seen { display: none; } .prow .pr-rate { grid-row: 1; grid-column: 3; font-size: .85rem; }
-  .prow.unranked .pr-who { grid-column: 2 / -1; } .prow.unranked .pr-rate { grid-row: 3; grid-column: 2 / -1; font-size: .9rem; } .prow .pr-name { white-space: normal; overflow-wrap: anywhere; }
   .filt-btn { display: inline-flex; min-height: 44px; margin: 12px 0 14px; } .filt-btn ~ .filters:not(.open) { display: none; } .filters .field { flex: 1 1 150px; }
   .podium-stage { height: 250px; } .pod-plates { gap: 6px; } .pod-plate { padding: 8px 6px; } .pod-name { font-size: .78rem; letter-spacing: .02em; } .pod-name .pr-tag { display: block; } .pod-plays, .pod-rec { font-size: .7rem; } .pod-rate { font-size: .75rem; }
   .pod-plate { clip-path: none; }
@@ -345,7 +334,6 @@ img.ci-hd { width: 100%; height: 100%; object-fit: cover; object-position: 50% 1
 .stage-cell { display: flex; align-items: center; gap: 10px; } .stage-cell > span { min-width: 0; }
 .mc-head .stage-art { width: 34px; height: 26px; }
 .page-head .stage-art { width: 96px; height: 64px; margin-right: 12px; }
-@media (max-width: 760px) { .hrow .stage-cell { justify-content: flex-end; gap: 8px; } .hrow .stage-art { width: 48px; height: 36px; } }
 /* (html has a background, so body's own paints over negative layers: a page with portraits makes its own layer; match pages have none, their fullscreen is unaffected) */
 main:has(.bg-art) { position: relative; z-index: 0; }
 .bg-art { position: fixed; left: 0; right: 0; bottom: 0; z-index: -1; pointer-events: none; height: min(86vh, 900px); overflow: hidden; }
@@ -361,16 +349,6 @@ main:has(.bg-art) { position: relative; z-index: 0; }
 @media (max-width: 900px) { .bg-p0 { height: 70%; max-width: 100%; opacity: .26; } .bg-p1 { display: none; } }
 .mt-head { display: flex; align-items: center; min-width: 0; max-width: 100%; } .mt-head > div { min-width: 0; }
 @media (max-width: 760px) { .mt-head .stage-art { display: none; } }
-/* live page with nothing live: the quiet tile in the middle, then something to look at */
-.grid > .quiet { grid-column: 1 / -1; justify-self: center; width: min(640px, 100%); }
-.idle[hidden] { display: none; }
-.idle-body { display: grid; gap: 26px; margin-top: 26px; }
-.idle-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; flex-wrap: wrap; } .idle-head h2 { margin: 0; }
-.idle-cols { display: grid; gap: 26px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr)); align-items: start; }
-.idle-player .plate-in { display: flex; align-items: center; gap: 12px; padding: 10px 16px; } .idle-rank { font-family: var(--font-display); color: var(--gold-1); } .idle-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.idle-picks { display: grid; gap: 8px; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); }
-.idle-pick .plate-in { display: grid; justify-items: center; gap: 2px; padding: 10px 8px; text-align: center; } .idle-pick .ci-s { width: 56px; height: 56px; margin: 0; } .idle-pick small { color: var(--mist); } .idle-pick .ci-s:empty { display: none; }
-.idle-how p { margin: 6px 0; } .idle-how { padding: 10px 16px; }
 .pl-card { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 16px; margin-top: 4px; }
 .pl-msg { font-style: italic; color: var(--gold-1); overflow-wrap: anywhere; } .pl-time { color: var(--mist); }
 /* player-typed text: it cannot push the page wider or reorder the text around it */
@@ -383,7 +361,7 @@ main:has(.bg-art) { position: relative; z-index: 0; }
 .series { height: 18px; margin-left: 6px; border-radius: 3px; opacity: .9; }
 .series-d { mix-blend-mode: screen; }   /* Chaos' plates have a black ground */
 table.data .series { height: 24px; margin-left: 10px; }
-.hrow .sides .side > span, .me-row .sides .side > span, .who { white-space: nowrap; }
+.me-row .sides .side > span, .who { white-space: nowrap; }
 .lt-rank { height: 1.6em; } .lt-win { height: 1.1em; }
 .pod-lt { justify-self: center; font: 900 1rem var(--font-display); } .pod-lt .lt-rank { height: 30px; }
 .mc-vs { display: flex; align-items: center; gap: 6px; padding: 8px 16px 0; }

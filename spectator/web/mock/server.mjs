@@ -68,6 +68,21 @@ const playerIndex = () => {
   return new Map(all.map((p) => [p.name, p]));
 };
 
+// who beat whom, and a rating line per player (made up from the wins, like the rating itself)
+const duels = (pi) => {
+  const map = new Map();
+  for (const { info } of [...history].reverse()) {
+    const hu = info.fighters.filter((f) => f.human && f.player); if (hu.length !== 2 || hu[0].team === hu[1].team || hu[0].player === hu[1].player) continue;
+    const ps = hu.map((f) => pi.get(f.player)).sort((a, b) => a.order - b.order), k = ps.map((p) => p.id).join();
+    if (!map.has(k)) map.set(k, { players: ps, wins: [0, 0], total: 0, battles: [] });
+    const r = map.get(k), w = hu.find((f) => info.result && f.team === info.result.winner), i = w ? ps.findIndex((p) => p.name === w.player) : -1;
+    r.total++; if (i >= 0) r.wins[i]++; r.battles.push({ t: info.startedAt, winner: i, id: info.id });
+  }
+  return [...map.values()].sort((a, b) => b.players.every((p) => p.ranked) - a.players.every((p) => p.ranked) || b.total - a.total);
+};
+const flipDuel = (r) => ({ ...r, players: [...r.players].reverse(), wins: [...r.wins].reverse(), battles: r.battles.map((b) => ({ ...b, winner: b.winner < 0 ? -1 : 1 - b.winner })) });
+const ratingLine = (p) => { const ms = [...history].reverse().filter((x) => x.info.fighters.some((f) => f.player === p.name)); let v = 0; return ms.map((x, i) => { const f = x.info.fighters.find((y) => y.player === p.name); v += x.info.result && x.info.result.winner === f.team ? 2 : -1; return [x.info.startedAt, i === ms.length - 1 ? p.rating.score : v]; }); };
+
 const json = (res, code, obj) => { res.writeHead(code, { 'content-type': 'application/json', 'access-control-allow-origin': '*' }); res.end(JSON.stringify(obj)); };
 const server = http.createServer((req, res) => {
   const u = new URL(req.url, 'http://x'), p = u.pathname, q = u.searchParams;
@@ -114,18 +129,22 @@ const server = http.createServer((req, res) => {
     const model = fromWireMatch(hdr);
     return json(res, 200, { format: 'dissidia-spectator-replay', version: 1, match: hdr, frames: frames.map((f) => toWireTick(f, model, info.id)) });
   }
+  if (p === '/api/rivals') { const all = duels(playerIndex()); return json(res, 200, { rivals: all.slice(0, +(q.get('limit') || 20)), total: all.length }); }
+  m = p.match(/^\/api\/rivals\/([^/]+)\/([^/]+)$/);
+  if (m) { const r = duels(playerIndex()).find((x) => x.players.every((y) => y.id === m[1] || y.id === m[2])); if (!r) return json(res, 404, { error: 'unknown pair' });
+    return json(res, 200, { ...r, matches: r.battles.map((b) => { const i = history.find((x) => x.info.id === b.id).info; return { ...header(i), duration: i.duration }; }).reverse() }); }
   if (p === '/api/players') {
     const f = (q.get('q') || '').toLowerCase();
     const all = [...playerIndex().values()].filter((x) => x.name.toLowerCase().includes(f)), srt = q.get('sort') || 'rank';
     if (srt === 'matches') all.sort((a, b) => b.matches - a.matches); else if (srt === 'name') all.sort((a, b) => a.name.localeCompare(b.name)); else if (srt === 'recent') all.sort((a, b) => b.last - a.last);
-    return json(res, 200, { players: all, total: all.length, min_rated: 5, ranked: all.filter((x) => x.ranked).length });
+    return json(res, 200, { players: q.get('history') === '1' ? all.map((x) => ({ ...x, history: ratingLine(x) })) : all, total: all.length, min_rated: 5, ranked: all.filter((x) => x.ranked).length });
   }
   m = p.match(/^\/api\/players\/([^/]+)$/);
   if (m) {
     const key = decodeURIComponent(m[1]), pi = [...playerIndex().values()].find((x) => x.id === key || x.name === key), name = pi && pi.name;
     if (!pi) return json(res, 404, { error: 'unknown player' });
     const recent = history.map((h) => h.info).filter((x) => x.fighters.some((f) => f.player === name)).slice(0, 12).map((x) => ({ ...header(x), duration: x.duration }));
-    return json(res, 200, { ...pi, losses: pi.matches - pi.wins, recent });
+    return json(res, 200, { ...pi, losses: pi.matches - pi.wins, recent, history: ratingLine(pi), rivals: duels(playerIndex()).filter((r) => r.players.some((x) => x.id === pi.id)).map((r) => (r.players[0].id === pi.id ? r : flipDuel(r))) });
   }
   json(res, 404, { error: 'not found' });
 });
