@@ -17,6 +17,7 @@
 #include "vk/vkgl.h"
 #include "vk/vkgl_present_queue.h"   // vkgl::present_now_ms
 #include <SDL.h>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -73,6 +74,7 @@ struct State {
     Images im;
     FgTimeline tl;
     FgPace pace;
+    FgHostTime host_time;
     FgNeed need;
     FgLosses losses;
     FgFixed fixed_n;
@@ -297,8 +299,8 @@ void summary(double now) {
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms)\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0);
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms), host %.1f ms\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead());
     S.t0 = now; S.delay = S.waited = 0;
     S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late_shows = S.replaced = S.real_lost = 0;
 }
@@ -418,7 +420,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -455,9 +457,17 @@ bool present(GLuint fbo) {
 
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
-        if (fg_past_due(shows[k].due_ms, t0)) { S.dropped++; continue; }
-        const bool done = vkgl::timeline_reached(b.first_out + k, uint32_t(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))));
+        const bool there = vkgl::timeline_reached(b.first_out + k, 0);
+        const bool past = fg_past_due(shows[k].due_ms, t0);
+        // whole ms, rounded up: rounded down, a frame finished within the last ms before its due time would be dropped
+        const bool done = !past && (there || vkgl::timeline_reached(b.first_out + k, uint32_t(std::ceil(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))))));
         host.charge(present_now_ms() - t0);
+        if (k == 0) {   // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
+            if (there) S.host_time.add(t0 - now, FgHostTime::Within);
+            else if (done) S.host_time.add(present_now_ms() - now, FgHostTime::Took);
+            else S.host_time.add(shows[k].due_ms - now, FgHostTime::Over);
+        }
+        if (past) { S.dropped++; continue; }
         S.waited += present_now_ms() - t0;
         if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
         const std::string dump = dump_sources(S.im.out[k].tex, prev, cur);
@@ -478,6 +488,8 @@ void teardown() {
     S.no_dll.on = false;
     g_refusal.clear();
     S.fixed_n = FgFixed{};
+    S.pace = FgPace{};   // another engine or GPU: its host's time is measured anew
+    S.host_time = FgHostTime{};
     ge_draw_want_scene(false);
     S.on = false;
     S.prev = GeSceneFrame{};

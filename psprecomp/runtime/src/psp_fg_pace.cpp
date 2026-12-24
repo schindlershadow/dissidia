@@ -8,11 +8,34 @@ constexpr double kGapMs = 100;   // a longer interval is a pause, a load or a hi
 constexpr double kPull = 0.05;   // periods: how far one show may move the output clock
 constexpr double kBack = 0.9;    // periods: the same when the clock is far ahead; under 1, so it still advances
 constexpr double kSame = 1e-6;   // relative: periods this close are one period (rounding)
+constexpr double kMaxHost = 12;  // ms: a slower host drops frames (and the schedule is not shifted further for it)
+constexpr double kMaxShift = 16; // ms
+constexpr double kUp = 0.1;      // ms a real frame: the shift growing
+constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
+constexpr double kWindowMs = 1000;   // the lead runs through its range as the two clocks slide: the lowest of 1-2 s counts
+}
+
+void FgHostTime::add(double ms, Seen seen) {
+    constexpr double kStep = 0.5;   // up this much for a longer time, down a 19th of it for a shorter one: the 95th percentile
+    if (ms > est_ ? seen != Within : seen == Over && ms == est_) est_ = std::min(est_ + kStep, kMaxHost);
+    else if (ms <= est_ && seen != Over) est_ = std::max(0.0, est_ - kStep / 19);
+}
+
+void FgPace::steer(double t_ms, double lead, double want) {
+    if (t_ms - window_ >= kWindowMs) {
+        low_[1] = t_ms - window_ < 2 * kWindowMs ? low_[0] : 1e9;
+        low_[0] = 1e9;
+        window_ = t_ms;
+    }
+    if (lead >= 0) low_[0] = std::min(low_[0], lead);
+    const double low = std::min(low_[0], low_[1]);
+    if (lead >= 0 && lead < want) shift_ = std::min(shift_ + kUp, kMaxShift);
+    else if (low > want + 0.5) shift_ = std::max(0.0, shift_ - std::min(kDown, low - want - 0.5));
 }
 
 void FgPace::reset() { n_ = -1; }
 
-int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max) {
+int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms) {
     if (max <= 0) return 0;
     const double prev = prev_, dt = t_ms - prev;
     prev_ = t_ms;
@@ -52,19 +75,21 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
 
     // Due times never go backwards: clock_ is the last one handed out, in either mode.
     // Fixed: from then (or now, if later) to one interval from now, never squeezed under half an interval.
-    const double from = std::max(t_ms, clock_), to = std::max(t_ms + smooth_, from + smooth_ / 2);
+    const double from = std::max(t_ms, clock_), to = std::max(t_ms + smooth_ + shift_, from + smooth_ / 2);
     for (int k = 1; k <= n; k++) {
         if (fixed_n > 0) {
             clock_ = from + (to - from) * k / n;
         } else {   // even steps, pulled toward the real frame being due one real interval after it came
-            const double want = t_ms + smooth_ - (n - k) * period_ms, step = clock_ + period_ms, off = want - step;
-            const double far = 2 * period_ms + smooth_;
+            const double want = t_ms + smooth_ + shift_ - (n - k) * period_ms, step = clock_ + period_ms, off = want - step;
+            const double far = 2 * period_ms + smooth_ + kMaxShift;
             if (!clocked_ || off > far) clock_ = std::max(want, clock_ + (1 - kBack) * period_ms);   // jump forward only
             else clock_ = step + std::clamp(off, -(off < -far ? kBack : kPull) * period_ms, kPull * period_ms);
             clocked_ = true;
         }
         out[k - 1] = {k < n ? FgShow::Gen : FgShow::Cur, float(k) / float(n), clock_};
     }
+    // no generated frame in this one: its lead counts for nothing, and with none for long the shift goes
+    steer(t_ms, n > 1 ? out[0].due_ms - t_ms : -1, std::min(lead_ms, kMaxHost + 1));
     return n;
 }
 
