@@ -1,0 +1,194 @@
+// Frame generation's download (psp_fg_install.h) against a local server, run by tests/run_fg_install.sh:
+// PSPRECOMP_TEST_FG_URL is the server, PSPRECOMP_MAKO_FG_DIR a scratch folder.
+#include "psp_fg_install.h"
+#include "psp_cloudsync.h"
+#include "psp_platform.h"
+
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#ifndef _WIN32
+#include <unistd.h>
+#endif
+
+namespace fs = std::filesystem;
+
+static int g_fail = 0;
+#define CHECK(c) do { if (!(c)) { ++g_fail; std::printf("FAIL %s:%d: %s\n", __func__, __LINE__, #c); } } while (0)
+
+static std::string g_url;
+static fs::path g_dir;
+
+// What the server sends for .../<name>: "<name>\n" 1000 times.
+static std::string content(const std::string& name) {
+    std::string s;
+    for (int i = 0; i < 1000; i++) s += name + "\n";
+    return s;
+}
+
+static FgManifest manifest(const std::string& route) {
+    static std::vector<std::string> hashes;   // kept alive for FgFile's pointers
+    hashes.clear();
+    hashes.reserve(3);
+    FgManifest m{g_url + route, {}};
+    for (const char* path : {"runtime/x64/bin/host", "model/weights.bin", "LICENSE"}) {
+        const std::string c = content(fs::path(path).filename().string());
+        hashes.push_back(psp_cloud::sha256_hex(psp_cloud::Bytes(c.begin(), c.end())));
+        m.files.push_back({path, c.size(), hashes.back().c_str(), std::string(path) == "runtime/x64/bin/host"});
+    }
+    return m;
+}
+
+// A staging folder of ours beside (or, wrongly, inside) the target.
+static bool staging_left() {
+    for (const fs::directory_entry& e : fs::recursive_directory_iterator(g_dir.parent_path()))
+        if (e.path().filename().string().find(".part") != std::string::npos) return true;
+    return false;
+}
+
+static bool nothing_installed() { return !fs::exists(g_dir) && !staging_left(); }
+
+static std::string read(const fs::path& p) {
+    std::ifstream in(p, std::ios::binary);
+    return std::string(std::istreambuf_iterator<char>(in), {});
+}
+
+static void bad_hash_installs_nothing() {
+    FgManifest m = manifest("/fg");
+    m.files[1].sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
+    std::string err;
+    CHECK(!psp_fg_install(m, nullptr, &err));
+    CHECK(err.find("model/weights.bin") != std::string::npos);
+    CHECK(nothing_installed());
+    CHECK(!psp_fg_installed(m));
+}
+
+static void cut_connection_then_retry() {
+    const FgManifest m = manifest("/fgcut");   // the server cuts the first request of each file short
+    std::string err;
+    int tries = 0;
+    for (; tries < 4; tries++) {
+        if (psp_fg_install(m, nullptr, &err)) break;
+        CHECK(err.find("download failed") != std::string::npos);
+        CHECK(nothing_installed());
+    }
+    CHECK(tries == 3);                         // one failure per file, then it goes through
+    CHECK(psp_fg_installed(m));
+    fs::remove_all(g_dir);
+}
+
+static void installs_all() {
+    const FgManifest m = manifest("/fg");
+    std::atomic<int> pct{0};
+    std::string err;
+    CHECK(psp_fg_install(m, &pct, &err));
+    CHECK(pct == 100);
+    for (const FgFile& f : m.files) CHECK(fs::exists(g_dir / f.path) && fs::file_size(g_dir / f.path) == f.bytes);
+#ifndef _WIN32
+    CHECK(fs::status(g_dir / m.files[0].path).permissions() == fs::perms(0755));
+#endif
+    CHECK(!staging_left());
+    CHECK(psp_fg_installed(m));
+}
+
+// $PSPRECOMP_MAKO_FG_DIR is the user's folder: a file of theirs with one of our names is never deleted or replaced.
+static void users_folder_is_left_alone() {
+    const FgManifest m = manifest("/fg");
+    const std::string mine(m.files[1].bytes, 'x');   // same size as ours
+    std::ofstream(g_dir / "model/weights.bin", std::ios::binary) << mine;
+    std::ofstream(g_dir / "model/other.txt") << "not ours";
+    fs::remove(g_dir / "LICENSE");                   // something to download as well
+    CHECK(!psp_fg_installed(m));
+    for (const char* route : {"/nowhere", "/fg"}) {
+        std::string err;
+        CHECK(!psp_fg_install(manifest(route), nullptr, &err));
+        CHECK(err.find("model/weights.bin") != std::string::npos && err.find("PSPRECOMP_MAKO_FG_DIR") != std::string::npos);
+        CHECK(read(g_dir / "model/weights.bin") == mine);
+        CHECK(!fs::exists(g_dir / "LICENSE") && !staging_left());
+    }
+    fs::remove(g_dir / "model/weights.bin");         // moved away by the user
+    std::string err;
+    CHECK(psp_fg_install(manifest("/fg"), nullptr, &err));
+    CHECK(psp_fg_installed(manifest("/fg")));
+    CHECK(read(g_dir / "model/other.txt") == "not ours");
+}
+
+// A trailing slash, a file that already matches without its mode, and another instance's staging folder.
+static void odd_cases() {
+    fs::remove_all(g_dir);
+    const fs::path other = g_dir.string() + ".part";   // not this process's
+    fs::create_directories(other);
+    std::ofstream(other / "LICENSE") << "theirs";
+    psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", (g_dir.string() + "/").c_str());
+    const FgManifest m = manifest("/fg");
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(psp_fg_installed(m));
+    CHECK(read(other / "LICENSE") == "theirs");
+    fs::remove_all(other);
+    CHECK(!staging_left());
+#ifndef _WIN32
+    fs::permissions(g_dir / m.files[0].path, fs::perms(0644));
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(fs::status(g_dir / m.files[0].path).permissions() == fs::perms(0755));
+#endif
+    psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
+}
+
+// A correct folder we may not chmod (read-only, root's): an already executable file is left as it is. Stood in for by a
+// link to root's /bin/true, which needs no root to set up.
+static void unchangeable_but_correct() {
+#ifndef _WIN32
+    if (geteuid() == 0 || !fs::exists("/bin/true")) return;
+    fs::remove_all(g_dir);
+    fs::create_directories(g_dir);
+    fs::create_symlink("/bin/true", g_dir / "host");
+    const std::string c = read("/bin/true");
+    const std::string hash = psp_cloud::sha256_hex(psp_cloud::Bytes(c.begin(), c.end()));
+    const FgManifest m{g_url + "/nowhere", {{"host", c.size(), hash.c_str(), true}}};
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(err.empty());
+    fs::remove_all(g_dir);
+#endif
+}
+
+// The game's own folder is repaired, by moving a verified file over the wrong one.
+static void own_folder_is_repaired() {
+    const fs::path data = g_dir.parent_path() / "data";
+    psp_plat::unsetenv_("PSPRECOMP_MAKO_FG_DIR");
+    psp_plat::setenv_("XDG_DATA_HOME", data.string().c_str());
+    const fs::path own = psp_fg_dir();
+    CHECK(own.string().find((data / "psprecomp" / "mako-fg").string()) == 0);
+    FgManifest m = manifest("/fg");
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    const std::string bad(m.files[1].bytes, 'x');
+    std::ofstream(own / "model/weights.bin", std::ios::binary) << bad;
+    CHECK(!psp_fg_installed(m));
+    CHECK(!psp_fg_install(manifest("/nowhere"), nullptr, &err));   // no verified replacement: nothing is removed
+    CHECK(read(own / "model/weights.bin") == bad);
+    CHECK(psp_fg_install(manifest("/fg"), nullptr, &err));         // a second click repairs it
+    CHECK(psp_fg_installed(manifest("/fg")));
+    CHECK(!staging_left());
+}
+
+int main() {
+    const char* url = std::getenv("PSPRECOMP_TEST_FG_URL");
+    const char* dir = std::getenv("PSPRECOMP_MAKO_FG_DIR");
+    if (!url || !dir) { std::printf("run tests/run_fg_install.sh\n"); return 2; }
+    g_url = url;
+    g_dir = dir;
+    CHECK(psp_fg_dir() == dir);
+    CHECK(!psp_fg_installed());   // the real manifest, an empty folder
+    bad_hash_installs_nothing();
+    cut_connection_then_retry();
+    installs_all();
+    users_folder_is_left_alone();
+    odd_cases();
+    unchangeable_but_correct();
+    own_folder_is_repaired();
+    if (!g_fail) std::printf("fg_install: all checks passed\n");
+    return g_fail != 0;
+}

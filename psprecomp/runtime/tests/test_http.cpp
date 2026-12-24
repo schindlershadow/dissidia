@@ -124,6 +124,18 @@ int main(int argc, char** argv) {
     r = perform(px);
     CHECK(r.ok() && r.header("X-Auth").empty());                                   // dropped: different host name
 
+    for (const std::string& base : {H, mode == "trusted" ? S : H}) {          // relative redirect: same scheme, host, port
+        Request rel = get(base + "/rel"); rel.max_redirects = 2;
+        r = perform(rel);
+        CHECK(r.ok() && r.text() == "/rel-target?x=%2Fa");
+    }
+    if (mode == "trusted") {                                                   // https -> http is refused
+        Request down = get(S + "/to-http"); down.max_redirects = 2;
+        down.headers = {{"Authorization", "secret"}};
+        r = perform(down);
+        CHECK(r.status == 0 && r.error.find("redirect") != std::string::npos && r.body.empty());
+    }
+
     // timeouts and refused connections
     {
         Request s = get(H + "/slow"); s.timeout_ms = 500;
