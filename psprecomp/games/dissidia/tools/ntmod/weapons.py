@@ -660,7 +660,9 @@ def weapon_spec(G, rig, slots):
     P = {p.name: i for i, p in enumerate(m.parts)}
     names = [n for n in slots if n in P]
     spec = {'parts': {n: n for n in names}, 'skin_materials': {n: list(m.part_materials(P[n])) for n in names}}
-    own = G.own_weapon_textures(m, spec)
+    r = G.model_ranges(m)
+    empty = [n for n in P if n.startswith('wep') and _empty(G.part_extent(m.parts[P[n]].to_bytes(), r))]
+    own = G.own_weapon_textures(m, {'parts': names + empty})   # (an empty slot shows no picture: the assists' point at the sword's)
     # a slot on a picture that a kept part also shows (Bartz's EX cape shares his swords' sheet) goes on one only weapons use
     mine = lambda mt: all(t in own for t in m.mat_textures(mt))
     free = next((mt for v in spec['skin_materials'].values() for mt in v if mine(mt)), None)
@@ -668,8 +670,7 @@ def weapon_spec(G, rig, slots):
         spec['skin_materials'] = {n: [mt if mine(mt) else free for mt in v] for n, v in spec['skin_materials'].items()}
     # a slot the retail model leaves empty (a part shrunk to a point, often without a picture: Exdeath's 3rd costume has no
     # hip sword, the assists drop second weapons) stays empty; its textures still count as the weapons' own
-    r = G.model_ranges(m)
-    names = [n for n in names if not _empty(G.part_extent(m.parts[P[n]].to_bytes(), r))]
+    names = [n for n in names if n not in empty]
     spec = {k: {n: spec[k][n] for n in names} for k in spec}
     used = {t for v in spec['skin_materials'].values() for mt in v for t in m.mat_textures(mt)}
     spec['textures'] = [t for t in own if t in used]

@@ -120,6 +120,7 @@ CLOUD = {
     'weapons': {
         'items': {'sword': 'item/w_sev100_00.gmpk'},
         'slots': [('fit', 'wep0', 'sword')],   # wep1 is his EX sword (Ultima Weapon): NT has none, retail's stays
+        'keep': {'2p': ('wep0',)},             # Advent Children: retail's own swords (NT has only the Buster Sword)
     },
 }
 SQUALL = {
@@ -2435,6 +2436,9 @@ def build_weapons(nt, mod_dir, recipe, log=log):
                 continue
             rig = open(os.path.join(mod_dir, rel), 'rb').read()
             kept = {s_ for c, ks in spec_w.get('keep', {}).items() if stem in costume_stems(recipe, c) for s_ in ks}   # retail's there
+            if kept >= set(slots):
+                done += 1
+                continue
             spec = W.weapon_spec(Gm, rig, [s_ for s_ in slots if s_ not in kept])
             try:
                 data = W.save(Gm, rig, ex, spec, Gm.skin_from_bytes(open(p, 'rb').read()))

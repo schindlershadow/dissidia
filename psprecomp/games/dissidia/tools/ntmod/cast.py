@@ -849,6 +849,7 @@ KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, doub
     face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
     glow={'glow': 0.8, 'glow_colour': '#ff2850'})
 ONION_NINJA = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
+    ride={26: 8},      # the scarf's fringe with the scarf (a thread lay on the chest's bone and floated off)
     double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[25, 200],      # (0 = the face, 6 = the red mask)
     hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 16, 'part': 0, 'keep': []},
     lids={'caps': [10, 12], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, tags={9: 'bone_2'})
@@ -1339,6 +1340,7 @@ OUTFIT['thr100_2p'] = {'cape': {'chain': [], 'parts': [9, 10, 21], 'top': 0.15},
   'rebind': {},
   'tags': {21: 'bone_10'}}
 OUTFIT['thr101_2p'] = {'cape': {'chain': [], 'parts': [9], 'top': 0.15},
+  'ride': {26: 8},
   'double_sided': [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
   'drop': [25, 200],
   'face': {'keep': [], 'part': 0, 'texture': 25},
