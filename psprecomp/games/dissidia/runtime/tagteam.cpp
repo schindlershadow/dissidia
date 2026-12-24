@@ -24,6 +24,7 @@
 #include "tagteam_teams.h"
 #include "tagteam_lobby.h"
 #include "skins.h"
+#include "skin_share.h"
 #include "psp_ge_draw.h"
 #include "package_mods.h"
 #include "hle/psp_hle.h"
@@ -607,7 +608,7 @@ int save_look(int charId) {
     if (const char* t = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_SAVELOOK")) return std::atoi(t);   // test aid: every character of this machine's save wears that look
     const uint32_t base = static_cast<uint32_t>(g_ram[psp_off(0x089D712Cu)]) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Du)]) << 8) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Eu)]) << 16) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Fu)]) << 24);
     if (base < 0x08800000u || base >= 0x0A000000u) return 0;
-    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) { const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))]; return dissidia_skins::costume_ok(lk) ? lk : 0; }
+    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) { const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))]; return lk <= dissidia_skins::kLastCostume && dissidia_skins::costume_ok(lk) ? lk : 0; }
     return 0;
 }
 bool ownteams_on();   // below
@@ -1244,7 +1245,7 @@ std::string face_code(int ch, uint32_t actor = 0) {
 // Looks: Alt 1 / Alt 2 (2 / 3) are other model entries (P_<code>_2P / _3P), and DLC looks (4..) are model entries too
 // (P_<code>_4P ..), with the look also in the record's +0x774. In a single player Free-for-all every lookup of a picked
 // character's entry (model load, extras, slot rebuilds, file finds) gives the look's entry.
-int look_entry_max() { static const int m = ENV_HOT("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : dissidia_skins::kLastCostume; return m; }
+int look_entry_max() { static const int m = ENV_HOT("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : dissidia_skins::kLastNetCostume; return m; }
 uint32_t info_for_char_look(int charId, int look) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
     if (!ok(h, 16) || look < 2 || look > look_entry_max()) return 0;
@@ -20752,6 +20753,11 @@ int own_member_look(int charId) {
 }
 int dissidia_tagteam_look_model_id(int charId, int look) { const uint32_t r = info_for_char_look(charId, look); return r ? static_cast<int>(rdh(r)) : -1; }
 int dissidia_tagteam_look_entry_max() { return look_entry_max(); }   // direct_battle.cpp: the highest look that is a model entry of its own (P_<code>_<n>P)
+bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]) {   // this player's own fighters among his first two rows, as look2 sends them
+    if (!g_me.n || !g_me.own_mask) return false;
+    for (int r = 0, k = 0; r < 5 && k < 2; r++) if ((g_me.own_mask >> r) & 1) { if (!((g_me.cpu_mask >> r) & 1)) out[k] = {g_me.regs[r], save_look(g_me.regs[r])}; k++; }
+    return true;
+}
 int dissidia_tagteam_ffa_char_look(int charId) {
     if (g_watch.on) { int look = 0; if (g_watch.look.ch == charId) watch_info(charId, g_watch.look.costume, look); return look; }   // (never this player's own outfits)
     if (const char* tl = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LOOKS")) {   // test aid "<charId>:<look>[,..]": the human's own look of that character (his side only), whatever his save has
@@ -20763,7 +20769,7 @@ int dissidia_tagteam_ffa_char_look(int charId) {
     // the battle's roster owns wears that player's outfit, on every copy. Otherwise (several owners, unknown driver)
     // the default, then the same-outfit rule.
     if ((psp_adhoc_in_session() || comms_battle()) && charId > 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONLOOK_OLD") && g_snap_valid) {
-        auto row_look = [&](const NetPlayer& p) { int k = 0; for (int r = 0; r < p.n && r < 5; r++) if ((p.own_mask >> r) & 1) { if (p.regs[r] == charId && !((p.cpu_mask >> r) & 1)) return k < 2 ? (p.look2 >> (4 * k)) & 15 : 1; k++; } return 0; };
+        auto row_look = [&](const NetPlayer& p) { int k = 0; for (int r = 0; r < p.n && r < 5; r++) if ((p.own_mask >> r) & 1) { if (p.regs[r] == charId && !((p.cpu_mask >> r) & 1)) { const int lk = k < 2 ? (p.look2 >> (4 * k)) & 15 : 1; return lk >= dissidia_skins::kFirstCostume ? dissidia_skin_match_look(p.mac, charId) : lk; } k++; } return 0; };   // (an added skin: what the group agreed on)
         int owners = 0, look = 0;
         if (g_look_driver >= 0) {   // the fighter's driver is known (an extra made for a player's row): his outfit for that character
             const std::vector<const NetPlayer*> ps = players_sorted(g_snap);

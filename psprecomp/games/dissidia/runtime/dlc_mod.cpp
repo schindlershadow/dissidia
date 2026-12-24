@@ -34,6 +34,7 @@
 namespace fs = std::filesystem;
 
 std::string dissidia_mods_dir();   // hooks_io.cpp
+std::string dissidia_net_skins_dir();   // below
 bool dissidia_retail_gate();       // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no mod folders
 const char* dissidia_fighter_name(int id);   // save_summary.cpp
 
@@ -52,7 +53,8 @@ struct DlcState {
     // on, e.g. Bartz's Dissidia 1 moves). Used only where the player has that DLC file (a DLC mod folder that is on, or
     // a memory stick copy); otherwise players without the DLC would get it and desync online.
     std::map<std::string, std::string> overrides;
-    std::map<std::string, std::string> skins;      // the made-up DLC files of the skins that are on (skins.h)
+    std::map<std::string, std::string> skins;      // the made-up DLC files of the skins that are on (skins.h), and the empty rows for online matches
+    std::map<std::string, std::string> net;        // the skins of the running online match (skin_share.cpp)
 };
 std::mutex g_mu;
 DlcState g_st;
@@ -102,6 +104,9 @@ void build_state() {
         g_st.skins = skin_files();
         std::fprintf(stderr, "[SKINS] %zu file(s) of added skins\n", g_st.skins.size());
     }
+    const auto net = dissidia_skins::skins_net_rows(dissidia_net_skins_dir());
+    if (net.empty()) std::fprintf(stderr, "[SKINS] %s cannot be written: no skins online\n", dissidia_net_skins_dir().c_str());
+    g_st.skins.insert(net.begin(), net.end());
     std::vector<fs::path> dirs;
     for (auto it = fs::directory_iterator(mods, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
         std::error_code e2;
@@ -168,6 +173,7 @@ std::string remap_ms_path(const std::string& host) {
         std::lock_guard<std::mutex> lk(g_mu);
         if (!g_st.built) build_state();
         if (const auto s = g_st.skins.find(name); s != g_st.skins.end()) return s->second;
+        if (const auto s = g_st.net.find(name); s != g_st.net.end()) return s->second;
         if (const auto o = g_st.overrides.find(name); o != g_st.overrides.end()) ov = o->second;
     }
     const std::string base = resolve_owned(host, ms0, slash, name);
@@ -303,6 +309,8 @@ std::shared_ptr<const PspModPicture> skin_picture(const std::string& id) {
 
 }  // namespace
 
+std::string dissidia_net_skins_dir() { return dissidia_mods_dir() + "/.net_skins"; }
+void dissidia_dlc_net_files(std::map<std::string, std::string> files) { std::lock_guard<std::mutex> lk(g_mu); g_st.net = std::move(files); }
 // hooks_io.cpp: the ms0 look-up of the game's open / stat
 std::string dissidia_dlc_remap_ms(const std::string& host) { return remap_ms_path(host); }
 

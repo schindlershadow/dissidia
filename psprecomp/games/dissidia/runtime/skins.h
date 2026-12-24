@@ -19,7 +19,8 @@ using Bytes = std::vector<uint8_t>;
 constexpr const char* kFolder = "skins";                 // <mods>/<this>/
 constexpr int kFirstCostume = 5, kPerFighter = 8;        // costumes 5..12 (4 is the official DLC's)
 constexpr int kLastCostume = kFirstCostume + kPerFighter - 1;
-constexpr bool costume_ok(int c) { return c >= 1 && c <= kLastCostume; }
+constexpr int kNetRows = 6, kFirstNetRow = 250, kFirstNetCostume = kLastCostume + 1, kLastNetCostume = kLastCostume + kNetRows;   // of an online match (skin_share.h)
+constexpr bool costume_ok(int c) { return c >= 1 && c <= kLastNetCostume; }
 constexpr char costume_char(int c) { return char(c < 10 ? '0' + c : 'A' + c - 10); }   // of a row name: P_SEV100_4P, P_SEV100_AP
 constexpr int kFirstRow = 55, kLastRow = 249;            // rows 1..54 are the official DLC's, 250..255 are kept for online matches
 
@@ -60,6 +61,12 @@ RetailRows retail_rows(const Bytes& objentry);                                  
 
 /// What the game finds as DLC for the skins that are on: file name -> host path. Gives each model the disc's travel and hit bones the first time.
 std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, const RetailRows& rows, const ReadRetail& retail);
+
+/// The rows kept for online matches, empty (no fighter), written to `dir`: file name -> host path. Every copy has them, so a match can fill them.
+/// Whatever else was in `dir` is removed. Empty when it cannot be written.
+std::map<std::string, std::string> skins_net_rows(const std::string& dir);
+/// The files of the skin in place `k` of an online match, by the names the game asks for. `file` is the path of one without its ending.
+std::map<std::string, std::string> skins_net_files(const std::string& code, int k, const std::string& file);
 
 /// The 76-byte row file of a skin (test hook).
 Bytes skin_row_file(const std::array<uint8_t, 0x44>& retail, int row, int costume, const std::string& code, bool assist);

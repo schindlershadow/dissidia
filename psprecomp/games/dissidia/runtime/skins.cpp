@@ -289,6 +289,29 @@ Bytes skin_row_file(const std::array<uint8_t, 0x44>& retail, int row, int costum
     return b;
 }
 
+std::map<std::string, std::string> skins_net_rows(const std::string& dir) {
+    std::map<std::string, std::string> out;
+    std::error_code ec;
+    fs::remove_all(fs::u8path(dir), ec);
+    fs::create_directories(fs::u8path(dir), ec);
+    for (int k = 0; k < kNetRows; k++) {
+        const std::string f = dlc_file_name(row_asset(kFirstNetRow + k));
+        if (!write_file(fs::u8path(dir) / f, skin_row_file({}, kFirstNetRow + k, kFirstNetCostume + k, "net", false))) return {};
+        out[f] = (fs::u8path(dir) / f).u8string();
+    }
+    return out;
+}
+
+std::map<std::string, std::string> skins_net_files(const std::string& code, int k, const std::string& file) {
+    std::map<std::string, std::string> out;
+    const std::string name = "p_" + code + "_" + char(std::tolower(costume_char(kFirstNetCostume + k))) + "p";
+    for (const char* x : {"gmo", "cosx", "exex"}) out[dlc_file_name("obj/" + name + "." + x)] = file + "." + x;
+    out[dlc_file_name("menu/jp/battle/chara_image/" + name + ".gim")] = file + ".gim";
+    std::error_code ec;
+    for (auto it = out.begin(); it != out.end();) it = fs::exists(fs::u8path(it->second), ec) ? std::next(it) : out.erase(it);
+    return out;
+}
+
 std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, const RetailRows& rows, const ReadRetail& retail) {
     std::map<std::string, std::string> out;
     const fs::path base = root(mods_dir), gen = base / ".rows";

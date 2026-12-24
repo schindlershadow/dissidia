@@ -5,6 +5,9 @@
 //   's' sha256[32] u32 offset u16 length                     request a piece of the packed skin (at most kPiece bytes)
 //   'd' sha256[32] u32 offset bytes                          a piece
 //   'K' sha256[32]                                           I hold this skin and checked it, once a second
+//   'X' sha256[32]                                           I got this skin and it did not pass the checks, once a second
+//   'q' 1 u8 member u32 nonce 2 x (u8 fighter sha256[32])    which skins does this match use? My picks are final. 5 times a second until answered
+//   'k' 1 u32 nonce u8 n, n x (mac[6] u8 member u8 fighter u8 use sha256[32])   the host's answer to the question with that nonce
 // The hash is of the unpacked form (skin_net_pack).
 #include "skin_net.h"
 #include "gim_decode.h"
@@ -17,7 +20,7 @@
 
 namespace dissidia_skins {
 namespace {
-constexpr size_t kPiece = 1024, kWindow = 24, kMaxAura = 4096, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
+constexpr size_t kPiece = 1024, kWindow = 64, kMaxAura = 4096, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
 constexpr int64_t kResendUs = 400000, kSayUs = 1000000, kGoneUs = 2500000;   // (the group list can blink while a room is joined)
 const Mac kAll{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 const Sha kNoSha{};
@@ -112,8 +115,8 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
     }
     const auto it = peers_.find(from);
     if (it == peers_.end()) return;
-    if (d[0] == 'K' && n == 33) {
-        auto& h = it->second.has;
+    if ((d[0] == 'K' || d[0] == 'X') && n == 33) {
+        auto& h = d[0] == 'K' ? it->second.has : it->second.refused;
         if (std::find(h.begin(), h.end(), s) != h.end()) return;
         if (h.size() >= kMaxHas) h.erase(h.begin());
         h.push_back(s);
@@ -168,7 +171,7 @@ void SkinNet::tick(const std::vector<Mac>& group, int64_t now) {
         }
         std::vector<Sha> said;
         for (const auto& [m, p] : peers_) for (const Got& g : p.slot)
-            if (g.state == SkinState::Ready && std::find(said.begin(), said.end(), g.sha) == said.end()) { said.push_back(g.sha); send(kAll, head('K', g.sha)); }
+            if ((g.state == SkinState::Ready || g.state == SkinState::Failed) && std::find(said.begin(), said.end(), g.sha) == said.end()) { said.push_back(g.sha); send(kAll, head(g.state == SkinState::Ready ? 'K' : 'X', g.sha)); }
     }
     for (auto& [m, p] : peers_) for (Got& g : p.slot) {
         if (g.state != SkinState::Waiting) continue;
@@ -214,6 +217,137 @@ size_t SkinNet::held(const Mac& who) const {
     if (it != peers_.end()) for (const Got& g : it->second.slot) n += g.data.size();
     return n;
 }
+bool SkinNet::peer_refused(const Mac& who, const Sha& sha) const {
+    const auto it = peers_.find(who);
+    return it != peers_.end() && std::find(it->second.refused.begin(), it->second.refused.end(), sha) != it->second.refused.end();
+}
+SkinNet::Here SkinNet::here(const Sha& sha, int fighter) const {
+    Here h = Here::No;
+    if (fighter <= 0) return h;
+    for (const Own& o : own_) if (o.fighter == fighter && o.sha == sha) return Here::Yes;
+    for (const auto& [m, p] : peers_) for (const Got& g : p.slot) {
+        if (g.state == SkinState::None || g.fighter != fighter || g.sha != sha) continue;
+        if (g.state == SkinState::Ready) return Here::Yes;
+        if (g.state == SkinState::Failed) h = Here::Refused;
+    }
+    return h;
+}
+bool SkinNet::find(const Sha& sha, int fighter, SkinFiles* out) const {
+    if (fighter <= 0) return false;
+    const auto open = [&](const Bytes& packed, uint32_t size) {
+        Bytes raw(size);
+        uLongf n = size;
+        return uncompress(raw.data(), &n, packed.data(), uLong(packed.size())) == Z_OK && n == size && skin_net_unpack(raw, out);
+    };
+    for (const Own& o : own_) if (o.fighter == fighter && o.sha == sha) return open(o.packed, o.raw);
+    for (const auto& [m, p] : peers_) for (const Got& g : p.slot) if (g.state == SkinState::Ready && g.fighter == fighter && g.sha == sha) return open(g.data, g.raw);
+    return false;
+}
+bool SkinNet::any() const {
+    for (const Own& o : own_) if (o.fighter) return true;
+    for (const auto& [m, p] : peers_) for (const Got& g : p.slot) if (g.fighter) return true;
+    return false;
+}
+float SkinNet::progress() const {
+    size_t got = 0, all = 0;
+    for (const auto& [m, p] : peers_) for (const Got& g : p.slot) if (g.state == SkinState::Waiting) { all += (g.packed + kPiece - 1) / kPiece; got += g.pieces; }
+    return all ? float(got) / float(all) : 1.f;
+}
 void SkinNet::clear() { peers_.clear(); own_ = {}; next_say_ = 0; }
+
+// ---- which skins a match uses ----
+namespace {
+constexpr size_t kAsk = 7 + kNetSlots * 33, kEntry = 41, kMaxEntries = 12;
+constexpr int64_t kAskUs = 200000, kFreshUs = 3000000;
+}  // namespace
+
+void SkinMatch::begin(const Mac& self, int member, uint32_t nonce, int64_t now) {
+    end();
+    self_ = self; member_ = member; nonce_ = nonce; began_ = now; next_ask_ = 0;
+    on_ = true;
+}
+
+void SkinMatch::answer(const Mac& to, uint32_t nonce) {
+    Bytes b{'k', 1};
+    put32(b, nonce);
+    b.push_back(uint8_t(entries_.size()));
+    for (const Entry& e : entries_) {
+        b.insert(b.end(), e.who.begin(), e.who.end());
+        b.push_back(uint8_t(e.member)); b.push_back(uint8_t(e.fighter)); b.push_back(e.use ? 1 : 0);
+        b.insert(b.end(), e.sha.begin(), e.sha.end());
+    }
+    net_.send(to, std::move(b));
+}
+
+void SkinMatch::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t now) {
+    if (n < 2 || d[1] != 1) return;
+    if (d[0] == 'q' && n == kAsk) {
+        if (!asks_.count(from) && asks_.size() >= kMaxPeers) return;
+        Ask& a = asks_[from];
+        a.member = d[2]; a.nonce = get32(d + 3); a.when = now;
+        for (size_t i = 0; i < a.pick.size(); i++) { a.pick[i].first = d[7 + i * 33]; std::memcpy(a.pick[i].second.data(), d + 8 + i * 33, 32); }
+        if (!on_ || member_ != 0 || !decided_) return;
+        const auto b = basis_.emplace(from, a.nonce).first;   // (a player that comes too late gets the answer too)
+        if (b->second == a.nonce) answer(from, a.nonce);      // another number: his next match, which is not decided yet
+        return;
+    }
+    if (d[0] != 'k' || n < 7 || !on_ || decided_ || member_ == 0 || get32(d + 2) != nonce_ || d[6] > kMaxEntries || n != 7 + d[6] * kEntry) return;
+    const auto host = asks_.find(from);
+    if (host == asks_.end() || host->second.member != 0) return;
+    int used = 0;
+    entries_.clear();
+    for (const uint8_t* p = d + 7; p != d + n; p += kEntry) {
+        Entry e;
+        std::memcpy(e.who.data(), p, 6); std::memcpy(e.sha.data(), p + 9, 32);
+        e.member = p[6]; e.fighter = p[7];
+        e.use = p[8] == 1 && ++used <= kMatchSkins;
+        entries_.push_back(e);
+    }
+    decided_ = true;
+}
+
+void SkinMatch::tick(const std::vector<Mac>& group, int64_t now) {
+    if (!on_ || decided_) return;
+    if (now >= next_ask_) {
+        next_ask_ = now + kAskUs;
+        Bytes b{'q', 1, uint8_t(member_)};
+        put32(b, nonce_);
+        for (int i = 0; i < kNetSlots; i++) { b.push_back(uint8_t(net_.own_fighter(i))); b.insert(b.end(), net_.own_sha(i).begin(), net_.own_sha(i).end()); }
+        net_.send(kAll, std::move(b));
+    }
+    if (member_ != 0) {
+        if (now - began_ > kMatchWaitUs + 10000000) decided_ = true;   // the host is gone: no skins
+        return;
+    }
+    bool wait = false;
+    std::vector<Entry> list;
+    for (int slot = 0; slot < kNetSlots; slot++) {   // every main before any tag-in, by address
+        std::vector<Entry> row;
+        if (net_.own_fighter(slot)) row.push_back({self_, member_, net_.own_fighter(slot), net_.own_sha(slot), false});
+        for (const Mac& m : group) {
+            const auto a = asks_.find(m);
+            if (a == asks_.end() || now - a->second.when > kFreshUs) { wait = true; continue; }
+            if (const auto& [f, sha] = a->second.pick[size_t(slot)]; f) row.push_back({m, a->second.member, f, sha, false});
+        }
+        std::sort(row.begin(), row.end(), [](const Entry& x, const Entry& y) { return x.who < y.who; });
+        list.insert(list.end(), row.begin(), row.end());
+    }
+    if (list.size() > kMaxEntries) list.resize(kMaxEntries);
+    int used = 0;
+    for (Entry& e : list) {
+        if (used == kMatchSkins) break;
+        bool all = true, refused = false;
+        const auto me = net_.here(e.sha, e.fighter);
+        all = me == SkinNet::Here::Yes; refused = me == SkinNet::Here::Refused;
+        for (const Mac& m : group) if (m != e.who && !net_.peer_has(m, e.sha)) { all = false; refused = refused || net_.peer_refused(m, e.sha); }
+        e.use = all;
+        used += all;
+        wait = wait || (!all && !refused);
+    }
+    if (wait && now - began_ < (list.empty() && !net_.any() ? kMatchQuietUs : kMatchWaitUs)) return;
+    entries_ = std::move(list);
+    decided_ = true;
+    for (const Mac& m : group) if (const auto a = asks_.find(m); a != asks_.end() && now - a->second.when <= kFreshUs) { basis_[m] = a->second.nonce; answer(m, a->second.nonce); }
+}
 
 }  // namespace dissidia_skins

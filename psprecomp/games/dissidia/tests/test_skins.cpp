@@ -124,6 +124,17 @@ int main(int argc, char** argv) {
 
     // a damaged skin.json or a missing model: not shown to the game, no crash
     L = skins_list(mods); save(fs::path(mods) / "skins" / L[0].id / "skin.json", B(5, '{')); fs::remove(fs::path(mods) / "skins" / L[1].id / "model.gmo"); skins_list(mods); skins_dlc_files(mods, rows, read);
+    {   // the places kept for online matches
+        const fs::path d = W / ".net_skins";
+        fs::create_directories(d); std::ofstream(d / "left.gmo") << "x";
+        const auto rows = skins_net_rows(d.u8string());
+        CHECK(rows.size() == 6 && !fs::exists(d / "left.gmo") && rows.count(dlc_file_name("dlc/obj/dlc_250oe.bin")) && rows.count(dlc_file_name("dlc/obj/dlc_255oe.bin")));
+        for (const auto& [n, p] : rows) CHECK(fs::file_size(fs::u8path(p)) == 76);
+        std::ofstream(d / "2.gmo") << "x"; std::ofstream(d / "2.gim") << "x";
+        const auto f = skins_net_files("sev100", 2, (d / "2").u8string());
+        CHECK(f.size() == 2 && f.count(dlc_file_name("obj/p_sev100_fp.gmo")) && f.count(dlc_file_name("menu/jp/battle/chara_image/p_sev100_fp.gim")));
+        CHECK(costume_ok(18) && !costume_ok(19));
+    }
     std::printf("skins: %s\n", g_bad ? "FAILED" : "ok");
     return g_bad != 0;
 }

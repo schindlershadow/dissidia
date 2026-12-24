@@ -6,7 +6,9 @@
 #include <cstdio>
 #include <cstring>
 #include <deque>
+#include <memory>
 #include <random>
+#include <tuple>
 #include <zlib.h>
 
 using namespace dissidia_skins;
@@ -117,6 +119,77 @@ int main() {
         l.edit = [&](Bytes& b) { seen.push_back(b); return true; }; l.run(40); l.edit = nullptr;
         for (int i = 0; i < 40000; i++) { Bytes b = seen[r() % seen.size()]; for (int k = r() % 4; k >= 0; k--) b[r() % b.size()] = uint8_t(r()); if (r() % 2) b.resize(r() % (b.size() + 1)); if (b.empty()) continue; Bytes c(b); l.z.on_message(A, c.data(), c.size(), l.t); if (i % 50 == 0) l.run(1); }
         CHECK(l.z.held(A) <= 4u << 20);
+    }
+    // ---- which skins a match uses ----
+    struct Room {   // player 0 is the host
+        struct P { SkinNet net; SkinMatch match{net}; bool gone = false; std::vector<Mac> group; };
+        std::vector<std::unique_ptr<P>> p;
+        std::deque<std::tuple<size_t, Mac, Bytes>> q;
+        std::mt19937 rnd{11}; double loss = 0; int64_t t = 0; uint32_t nonce = 100;
+        std::function<bool(size_t from, const Bytes&)> drop;
+        static Mac mac(size_t i) { return {2, 0, 0, 0, 0, uint8_t(9 - i)}; }   // the host's address is the highest
+        explicit Room(size_t n) {
+            for (size_t i = 0; i < n; i++) {
+                p.push_back(std::make_unique<P>());
+                p[i]->net.retail = [](int f, Bytes* m, std::vector<int>* b) { if (f != 14) return false; *m = model(); *b = {1}; return true; };
+                p[i]->net.sha256 = fake_sha;
+                p[i]->net.send = [this, i](const Mac& to, Bytes b) { if (!drop || !drop(i, b)) q.emplace_back(i, to, std::move(b)); };
+                for (size_t k = 0; k < n; k++) if (k != i) p[i]->group.push_back(mac(k));
+            }
+        }
+        void run(int ticks) {
+            for (int k = 0; k < ticks; k++) {
+                t += 30000;
+                for (size_t i = 0; i < p.size(); i++) if (!p[i]->gone) { p[i]->net.tick(p[i]->group, t); p[i]->match.tick(p[i]->group, t); }
+                for (size_t n = q.size(); n; n--) {
+                    const auto [from, to, b] = std::move(q.front()); q.pop_front();
+                    for (size_t i = 0; i < p.size(); i++) {
+                        if (i == from || p[i]->gone || (to != mac(i) && to[0] != 0xff) || std::uniform_real_distribution<>(0, 1)(rnd) < loss) continue;
+                        p[i]->net.on_message(mac(from), b.data(), b.size(), t); p[i]->match.on_message(mac(from), b.data(), b.size(), t);
+                    }
+                }
+            }
+        }
+        void begin(size_t i) { p[i]->match.begin(mac(i), int(i), nonce++, t); }
+        std::string text(size_t i) { std::string s; if (!p[i]->match.decided()) return "?"; for (auto& e : p[i]->match.entries()) s += std::to_string(e.member) + (e.use ? "+" : "-"); return s; }
+        bool all(const std::string& want) { bool ok = true; for (size_t i = 0; i < p.size(); i++) if (!p[i]->gone && text(i) != want) { std::printf("player %zu: '%s', not '%s'\n", i, text(i).c_str(), want.c_str()); ok = false; } return ok; }
+    };
+    {   // nobody has a skin: decided in a moment; and for the next match too
+        Room r(3); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(10); CHECK(r.all(""));
+    }
+    {   // the host has none, both others wear one (the same skin): used by all, in the same order, through loss, however late one comes
+        Room r(3); r.loss = 0.2; r.p[1]->net.pick(0, 14, &good); r.p[2]->net.pick(0, 14, &good); r.begin(2); r.begin(1); r.run(40); CHECK(!r.p[1]->match.decided()); r.begin(0); r.run(300);
+        CHECK(r.all("2+1+")); SkinFiles f; CHECK(r.p[0]->net.find(r.p[0]->match.entries()[0].sha, 14, &f) && f.model == good.model);
+        // the next match: a player who is there early must not get the last answer
+        r.loss = 0; r.p[2]->match.end(); r.p[2]->net.pick(0, 0, nullptr); r.begin(2); r.run(20); CHECK(r.text(2) == "?");
+        r.begin(1); r.begin(0); r.run(100); CHECK(r.all("1+"));
+    }
+    {   // a skin that one player refuses, or that never arrives in time, is used by nobody
+        Opt o; o.travel = 9; const SkinFiles bad = skin(o);
+        Room r(3); r.p[1]->net.pick(0, 14, &bad); r.p[2]->net.pick(1, 14, &good); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(200); CHECK(r.all("1-2+"));
+        Room s(3); s.p[1]->net.pick(0, 14, &good); s.drop = [&](size_t from, const Bytes& b) { return from == 1 && b[0] == 'd'; };
+        for (size_t i = 0; i < 3; i++) s.begin(i); s.run(500); CHECK(!s.p[0]->match.decided()); s.run(600); CHECK(s.all("1-"));
+    }
+    {   // the one who sends leaves in the middle
+        Room r(3); r.p[1]->net.pick(0, 14, &good); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(2);
+        r.p[1]->gone = true; r.p[0]->group = {Room::mac(2)}; r.p[2]->group = {Room::mac(0)}; r.run(300); CHECK(r.all(""));
+        Room h(3); h.p[1]->net.pick(0, 14, &good); h.begin(1); h.begin(2); h.p[0]->gone = true; h.run(1400); CHECK(h.all(""));   // no host: nobody waits for good
+    }
+    {   // a skin that was checked for one fighter is never put on another, whoever says so
+        Room r(2); r.p[1]->net.pick(0, 14, &good); r.begin(1); r.begin(0); r.run(100); CHECK(r.all("1+"));
+        const Sha& sha = r.p[0]->match.entries()[0].sha; SkinFiles f;
+        CHECK(r.p[0]->net.find(sha, 14, &f) && !r.p[0]->net.find(sha, 15, &f) && r.p[1]->net.find(sha, 14, &f) && !r.p[1]->net.find(sha, 15, &f));
+        CHECK(r.p[0]->net.here(sha, 14) == SkinNet::Here::Yes && r.p[0]->net.here(sha, 15) == SkinNet::Here::No);
+    }
+    {   // four players with two each: six are used, every main first
+        Room r(4); for (size_t i = 0; i < 4; i++) for (int s = 0; s < 2; s++) { SkinFiles f = good; f.aura[8] = uint8_t(i * 2 + size_t(s) + 1); r.p[i]->net.pick(s, 14, &f); }
+        for (size_t i = 0; i < 4; i++) r.begin(i); r.run(400); CHECK(r.all("3+2+1+0+3+2+1-0-"));
+    }
+    {   // only the host's answer counts; noise
+        Room r(2); r.p[1]->net.pick(0, 14, &good); r.begin(1); r.run(2);
+        Bytes k{'k', 1, 0, 0, 0, 0, 0}; const uint32_t n = r.nonce - 1; std::memcpy(&k[2], &n, 4); r.p[1]->match.on_message({2, 0, 0, 0, 0, 77}, k.data(), k.size(), r.t); CHECK(!r.p[1]->match.decided());
+        std::vector<Bytes> seen; r.drop = [&](size_t, const Bytes& b) { if (b[0] == 'q' || b[0] == 'k') seen.push_back(b); return false; }; r.begin(0); r.run(100); CHECK(r.all("1+")); r.drop = nullptr;
+        for (int i = 0; i < 20000; i++) { Bytes b = seen[r.rnd() % seen.size()]; b[r.rnd() % b.size()] = uint8_t(r.rnd()); if (r.rnd() % 2) b.resize(r.rnd() % b.size()); if (b.empty()) continue; const size_t to = r.rnd() % 2; if (i % 100 == 0) r.begin(to); const Bytes c(b); r.p[to]->match.on_message(Room::mac(1 - to), c.data(), c.size(), r.t); }
     }
     std::printf(g_bad ? "skin_net: %d FAILED\n" : "skin_net: ok\n", g_bad);
     return g_bad != 0;
