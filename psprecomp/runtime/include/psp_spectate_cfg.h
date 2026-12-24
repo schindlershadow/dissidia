@@ -37,13 +37,14 @@ std::string http_base();          // PSPRECOMP_SPECTATE_HTTP, else https://<serv
 void register_async(bool force = false);   // force: the server said "register first" (ERROR 6): register again even though a key file exists
 /// Background: POST <base>/api/recover {"recovery_code"} (the code alone) -> same id, NEW token and NEW code: replaces all three in the key file.
 void recover_async(const std::string& text);
-/// Background: POST <base>/api/weblogin with the token -> a short-lived single-use code and a link (result in web_link()).
-void weblogin_async();
+/// Background: POST <base>/api/weblogin with the token -> a short-lived single-use code and a link (result in web_link()). Registers this
+/// install first when it has no identity yet. discord: the link opens the page that links a Discord account.
+void weblogin_async(bool discord = false);
 uint32_t key_generation();           // +1 whenever the key file was rewritten (register / recover): the sender reloads its identity and says HELLO again
 bool recovery_notice_pending();   // a new code was issued and not shown yet
 bool take_recovery_notice(std::string* code);   // true once after a register / recover: show the recovery code to the player ONCE
 std::string registration_status();   // one non-secret line: "" / "registering..." / "registered" / "restored" / error text
-struct WebLink { std::string url, code; bool fresh = false; };
+struct WebLink { std::string url, code; bool fresh = false, discord = false; };
 WebLink web_link(bool consume);      // the last weblogin result (consume = clear it once read)
 std::string web_status();            // "" / "working..." / error text
 /// Anyone who needs the credentials as hex (the sender's HELLO, the delete request): publisher id as 16 hex digits, token as 32.
@@ -61,7 +62,9 @@ constexpr const char* kSidecarName = "DSPLAYER.UID";
 /// Background: POST <base>/api/identity {discord_id?, link_uuid?} (publisher headers). Skips when nothing changed since
 /// the last success (re-sent every 30 min); on {"regenerate":true} (the sidecar was copied between players) a new UUID
 /// is made and sent. Test env: PSPRECOMP_SPECTATE_DISCORD_ID, PSPRECOMP_SPECTATE_SIDECAR_DIR.
-void identity_sync_async(bool force = false);   // force: the Link My Discord button (skips the 30-minute duplicate filter)
+void identity_sync_async(bool force = false);   // force: skips the 30-minute duplicate filter
+bool discord_running();          // the Discord app is connected: the link needs no browser
+void discord_link_async();       // "Link My Discord": straight from the Discord app when it runs, else a web link + QR code (web_link()); registers first when needed
 std::string discord_link_state();
 bool discord_offer_pending();    // registered, not linked to Discord, and the one-time offer dialog was not shown yet
 void discord_offer_done();       // the offer was shown (never again)
