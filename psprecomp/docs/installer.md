@@ -110,6 +110,8 @@ of the fork.
      (`toolchain/build_bundle.py`) -> header stub -> core + SDK -> wizard -> `release/assemble.py` -> `DissidiaRecomp-V-P.tar.xz`
      (Linux) / `.zip` (Windows) + `.sha256`. Windows is cross-built; `build_bundle.py` keeps `<bundle>.host/` (host-runnable zig,
      cmake, ninja + `toolchain-cross.cmake`) for that, and the Windows recompiler comes from a Windows runner.
+     The build host needs `glslangValidator` (package `glslang-tools`): it compiles the MAKO shaders of `psprecomp-fg-mako`.
+     Without it that helper is left out and the build fails. CI installs it; a self-hosted runner, which skips that step, needs it.
    - **Header stub** (the open question of milestone 3, solved): `psprecomp recompile <shipped analysis> --config game.toml
      --headers-only` writes the four small generated headers (`recomp.h`, `recomp_module.h`, `recomp_game_config.h`,
      `recomp_fingerprint.h`) plus a CMakeLists defining `psp::recomp` as an empty interface target, from the shipped analysis

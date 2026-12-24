@@ -82,8 +82,10 @@ IN_REPO = [
 FG_HELPERS = [
     ("LSFG4-VK (AreChen, github.com/AreChen/LSFG4-VK)", "GPL-3.0-only",
      "psprecomp-fg-lsfg, which as a whole is under the GPL version 3. Its complete corresponding source is the folders "
-     "psprecomp/runtime/fg_helper and psprecomp/runtime/third_party/lsfg4-vk (and psprecomp/runtime/CMakeLists.txt, which builds "
-     "it) of https://github.com/schindlershadow/dissidia at the commit in release.json (components.game.commit). Nothing of "
+     "psprecomp/runtime/fg_helper, psprecomp/runtime/third_party/lsfg4-vk and psprecomp/runtime/third_party/bloodframe-mako/volk, "
+     "and the file psprecomp/runtime/include/psp_fg_protocol.h (psprecomp/runtime/CMakeLists.txt "
+     "adds them to the build), of https://github.com/schindlershadow/dissidia at the commit in release.json "
+     "(components.game.commit). Nothing of "
      "Lossless Scaling is part of a release: it reads your own copy", "runtime/third_party/lsfg4-vk/LICENSE"),
     ("DXBC translator (from DXVK; in LSFG4-VK)", "zlib", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/dxbc/LICENSE.md"),
     ("PicoSHA2 (okdshin; in LSFG4-VK)", "MIT", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/picosha2/LICENSE"),
