@@ -13,6 +13,7 @@ import battle_test as bt
 WORK = os.environ.get('MENU_WORK', os.path.expanduser('~/dissidia/work_qol_menus'))
 
 def boot(out, env, ms0=None):
+    env = {'PSPRECOMP_ADHOC_SERVER': os.environ.get('PSPRECOMP_ADHOC_SERVER', '127.0.0.1:9'), **(env or {})}   # never a room on the public server
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out, exist_ok=True)
     if ms0:
