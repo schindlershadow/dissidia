@@ -109,6 +109,7 @@ class Game:
             env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
+        env.setdefault('PSPRECOMP_ADHOC_SERVER', '127.0.0.1:9')   # nor join the public multiplayer server (24 Dec: single-player runs sat in its player list); a test that needs a server names one
         if gpu_headless():
             env.update(gpu_env())
         env.setdefault('PSPRECOMP_VK_RT', '0'); env.setdefault('PSPRECOMP_VK_RT_REFL', '0')   # on by default in the game; a test asks for it (builds before 23 Dec crash with both at 0)
