@@ -55,6 +55,7 @@ class Remote:
         # priority); TT_REMOTE_EXCLUSIVE=1: old rule.
         if m[3].strip() and os.environ.get('TT_REMOTE_EXCLUSIVE'):
             return False, 'the user\'s game or another runtime is running there (%s)' % m[3].strip()
+        max_load_frac = float(os.environ.get('TT_REMOTE_MAXLOAD', max_load_frac))   # TT_REMOTE_MAXLOAD=2: share it with other low-priority work
         if float(m[2]) > self.cores * max_load_frac:
             return False, 'load %s on %d cores' % (m[2], self.cores)
         return True, 'idle (load %s on %d cores)' % (m[2], self.cores)
