@@ -11,6 +11,8 @@ import sys
 
 import numpy as np
 
+from . import gpu
+
 
 def load(data, section=0):
     from .body import Character
@@ -87,8 +89,9 @@ def bind_rest(ch):
     return np.array([np.linalg.inv(normalised(m)) for m in bind_worlds(ch)])
 
 
-def scan(ch, rest, co, tri, D, step=4, motions=None):
-    """every motion: D (vertices, bones) weights -> per triangle the worst growth (torn) and the pose it was in; [(sum, motion, frame)]"""
+def scan(ch, rest, co, tri, D, step=4, motions=None, sums=True):
+    """every motion: D (vertices, bones) weights -> per triangle the worst growth (torn) and the pose it was in; [(sum, motion, frame)]
+    (sums=False: may be empty, for the graphics card)"""
     # only edges between differently weighted corners can tear; the rest move as one piece
     ed = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), 1)
     ed, back = np.unique(ed[:, 0] * len(co) + ed[:, 1], return_inverse=True); ed = np.stack([ed // len(co), ed % len(co)], 1)
@@ -97,11 +100,13 @@ def scan(ch, rest, co, tri, D, step=4, motions=None):
     use, inv = np.unique(ed[live], return_inverse=True); le = inv.reshape(-1, 2); D = D[use]; h = np.c_[co[use], np.ones(len(use))].astype(np.float32)
     rest2 = ((h[le[:, 0], :3] - h[le[:, 1], :3]) ** 2).sum(1); rl = np.sqrt(rest2)
     es, ea = np.zeros(len(ed)), np.full(len(ed), -1); ls, la, seen = np.zeros(len(live)), np.full(len(live), -1), []
-    for m in ch.motions:
-        if motions and m.name not in motions:
-            continue
-        fr = np.arange(m.frame_start, m.frame_end + .5, step)
-        for f, M in zip(fr, (poses(ch, m, fr) @ rest)[:, :, :3].reshape(len(fr), len(ch.bones), 12).astype(np.float32)):
+    fr = [(m, np.arange(m.frame_start, m.frame_end + .5, step)) for m in ch.motions if not motions or m.name in motions]
+    if not sums and fr and len(live):
+        got = gpu.stretch(D, h, np.concatenate([(poses(ch, m, f) @ rest)[:, :, :3] for m, f in fr]), le, rest2, rl)
+        if got:
+            (ls, la), fr = got, []
+    for m, fs in fr:
+        for f, M in zip(fs, (poses(ch, m, fs) @ rest)[:, :, :3].reshape(len(fs), len(ch.bones), 12).astype(np.float32)):
             p = np.einsum('nij,nj->ni', (D @ M).reshape(-1, 3, 4), h)
             d = p[le[:, 0]] - p[le[:, 1]]; e2 = (d * d).sum(1)
             t = np.where(e2 > 3.24 * rest2, np.sqrt(e2) - rl, 0)
@@ -191,7 +196,7 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     M /= np.maximum(M.sum(1, keepdims=True), 1e-12)
     t = inv[tri]; t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
     rest = bind_rest(ch)
-    score, _, _ = scan(ch, rest, P, t, M, step)
+    score, _, _ = scan(ch, rest, P, t, M, step, sums=False)
     torn = np.unique(t[score > .03])
     if not len(torn):
         return
@@ -225,7 +230,7 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     for i, v in enumerate(inv):
         if v in new:
             W[i] = dict(new[v])
-    s2 = scan(ch, rest, P, t, M2, step)[0]
+    s2 = scan(ch, rest, P, t, M2, step, sums=False)[0]
     log('mended: %d torn triangles -> %d (over 4 cm; %d vertices spread)' % ((score > .04).sum(), (s2 > .04).sum(), len(I)))
 
 

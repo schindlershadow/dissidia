@@ -2,6 +2,7 @@
 that order on 012's skeleton: `cover` finds who covers whom in NT's shape, `settle` gives both the same weights there."""
 import numpy as np
 
+from . import gpu
 from .motion import bind_rest, worlds
 
 REACH = 0.03      # m: layers further apart than this move on their own
@@ -32,6 +33,18 @@ def _solid(mesh, ti, sh):
     return out
 
 
+def _nearest(co, tri, fn, n, p, sg, t, has, r):
+    """from p along sg * n: the nearest of the triangles t (where has) that faces as n does -> distance, triangle, corner shares"""
+    A = co[tri[t]]; N = sg * n[:, None]
+    e1, e2 = A[:, :, 1] - A[:, :, 0], A[:, :, 2] - A[:, :, 0]
+    h = np.cross(np.broadcast_to(N, e2.shape), e2); a = (e1 * h).sum(-1); a = np.where(np.abs(a) < 1e-30, np.nan, a)
+    s = p[:, None] - A[:, :, 0]; q = np.cross(s, e1)
+    u, v, g = (s * h).sum(-1) / a, (N * q).sum(-1) / a, (e2 * q).sum(-1) / a
+    g = np.where(has & (u > -.01) & (v > -.01) & (u + v < 1.01) & (g > 1e-3 * r) & (g < r) & ((fn[t] * n[:, None]).sum(-1) > 0), g, np.inf)
+    x = g.argmin(1); R = np.arange(len(p))
+    return g[R, x], t[R, x], np.stack([1 - u - v, u, v], -1)[R, x]
+
+
 def cover(mesh, skip, height=1.75):
     """in NT's own shape: from each vertex along its normal, out and in, the first solid triangle of another part that faces the
     same way within REACH. skip: vertices that take no part (face, hair, lids). -> dict(v, tri, sh (corner shares), gap (share
@@ -44,6 +57,7 @@ def cover(mesh, skip, height=1.75):
     skip = skip | (mesh.attrs['back'] > 0) if 'back' in mesh.attrs else skip
     ok_t = ~skip[tri].any(1) & (np.linalg.norm(fn, axis=1) > 0)
     use = np.unique(tri[ok_t])
+    mid = co.mean(0); corners = co[tri] - mid if gpu.device() else None
     best = np.full((2, len(co)), np.inf); bt = np.full((2, len(co)), -1); bs = np.zeros((2, len(co), 3))
     for b in np.unique(part[tri[ok_t, 0]]):
         ts = np.flatnonzero(ok_t & (part[tri[:, 0]] == b))
@@ -64,15 +78,14 @@ def cover(mesh, skip, height=1.75):
             for side, sg in ((0, 1.0), (1, -1.0)):
                 d, j = tree.query(co[z] + sg * n[z] * r * 0.5, k=m, distance_upper_bound=r)
                 j = j.reshape(len(z), m); has = j < len(own); t = own[np.where(has, j, 0)]
-                A = co[tri[t]]; N = sg * n[z][:, None]
-                e1, e2 = A[:, :, 1] - A[:, :, 0], A[:, :, 2] - A[:, :, 0]
-                h = np.cross(np.broadcast_to(N, e2.shape), e2); a = (e1 * h).sum(-1); a = np.where(np.abs(a) < 1e-30, np.nan, a)
-                s = co[z][:, None] - A[:, :, 0]; q = np.cross(s, e1)
-                u, v, g = (s * h).sum(-1) / a, (N * q).sum(-1) / a, (e2 * q).sum(-1) / a
-                g = np.where(has & (u > -.01) & (v > -.01) & (u + v < 1.01) & (g > 1e-3 * r) & (g < r) & ((fn[t] * n[z][:, None]).sum(-1) > 0), g, np.inf)
-                x = g.argmin(1); R = np.arange(len(z)); x, g = (x, g[R, x]); new = np.flatnonzero(g < best[side, z])
+                got = gpu.hits(co[z] - mid, sg * n[z], sg, np.where(has, t, -1), corners, r)
+                if got:
+                    g, x, u, v = got; tt, sh = t[np.arange(len(z)), x], np.stack([1 - u - v, u, v], -1)
+                else:
+                    g, tt, sh = _nearest(co, tri, fn, n[z], co[z], sg, t, has, r)
+                new = np.flatnonzero(g < best[side, z])
                 if len(new):
-                    tt, sh = t[new, x[new]], np.stack([1 - u - v, u, v], -1)[new, x[new]]
+                    tt, sh = tt[new], sh[new]
                     good = _solid(mesh, tt, sh); new, tt, sh = new[good], tt[good], sh[good]
                     best[side, z[new]], bt[side, z[new]], bs[side, z[new]] = g[new], tt, sh
     s, v = np.nonzero(bt >= 0)
@@ -93,8 +106,11 @@ def through(ch, co, tri, M, c, inv, n, poses=None):
     use, x = np.unique(np.r_[inv[c['v']], t.ravel()], return_inverse=True)            # only the places the contacts need
     vi, t = x[:len(c['v'])], x[len(c['v']):].reshape(-1, 3); ct = t[ti]
     D = M[use].astype(np.float32); h = np.c_[co[first[use]], np.ones(len(use))].astype(np.float32); deep = np.full(len(vi), -1.0)
-    for mo, f in poses or _poses(ch):
-        X = (worlds(ch, mo, f) @ rest)[:, :3].reshape(len(ch.bones), 12).astype(np.float32)
+    X = np.stack([(worlds(ch, mo, f) @ rest)[:, :3] for mo, f in poses or _poses(ch)]).astype(np.float32)
+    got = gpu.depth(D, h, X, vi, ct, c['sh'], sg)
+    if got is not None:
+        return got
+    for X in X.reshape(len(X), len(ch.bones), 12):
         p = np.einsum('nij,nj->ni', (D @ X).reshape(-1, 3, 4), h)
         nf = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[ti]
         nf = nf / np.maximum(np.linalg.norm(nf, axis=1, keepdims=True), 1e-12)
