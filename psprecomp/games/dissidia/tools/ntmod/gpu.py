@@ -1,6 +1,7 @@
 """The builder's heaviest sums on the graphics card (wgpu: Vulkan, DirectX 12 or Metal; tools/requirements-gpu.txt). Every function
 gives None where there is no card, no wgpu or the card fails: the caller then does the same sum on the processor. NTMOD_GPU=0: never."""
 import os
+import time
 
 import numpy as np
 
@@ -180,3 +181,34 @@ def hits(p, way, sign, cand, corners, reach):
     _run(HITS, head, [_buffer(r), _buffer(cand.astype(np.int32)), _buffer(c), out], len(p))
     h = np.frombuffer(device().queue.read_buffer(out), np.float32).reshape(-1, 4).astype(float)
     return np.where(h[:, 0] < 0, np.inf, h[:, 0]), h[:, 1].astype(int), h[:, 2], h[:, 3]
+
+
+def _depth_numpy(D, pos, mats, v, tri, sh, side):
+    """`depth` on the processor (as layers.through does it), for `gain`"""
+    deep = np.full(len(v), -1.0)
+    for X in mats.reshape(len(mats), -1, 12):
+        p = np.einsum('nij,nj->ni', (D @ X).reshape(-1, 3, 4), pos); a, b, c = p[tri[:, 0]], p[tri[:, 1]], p[tri[:, 2]]
+        n = np.cross(b - a, c - a); n = n / np.maximum(np.linalg.norm(n, axis=1, keepdims=True), 1e-12)
+        deep = np.maximum(deep, -side * (((p[tri] * sh[..., None]).sum(1) - p[v]) * n).sum(1))
+    return deep
+
+
+def gain():
+    """how many times faster than one processor core the card does a sum the size of a build's, copies included (0: no card)"""
+    if device() is None:
+        return 0.0
+    r = np.random.default_rng(1); n, bones, poses, m = 12000, 100, 24, 20000
+    D = np.zeros((n, bones), np.float32); D[np.arange(n), r.integers(0, bones, n)] = 1
+    a = (D, np.c_[r.random((n, 3)), np.ones(n)].astype(np.float32), r.random((poses, bones, 3, 4)).astype(np.float32), r.integers(0, n, m),
+         r.integers(0, n, (m, 3)), r.dirichlet([1, 1, 1], m), np.ones(m))
+
+    def best(f):
+        out = []
+        for _ in range(3):                # (the first one also builds the shader, and wakes the card)
+            t = time.perf_counter()
+            if f(*a) is None:
+                return None
+            out.append(time.perf_counter() - t)
+        return min(out)
+    card = best(depth)
+    return best(_depth_numpy) / card if card else 0.0
