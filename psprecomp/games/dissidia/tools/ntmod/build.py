@@ -438,6 +438,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         for i in sel:
             src.weights[i] = dict(ws)
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
+    for k, on in (recipe.get('ride') or {}).items():
+        _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
@@ -949,6 +951,55 @@ def _drape(co, W, part, specs, log):
                     w[b] = w.get(b, 0.0) + a / len(sp['bones'])
             W[i] = {b: x for b, x in w.items() if x > 1e-4}
         log('drape: part %d (%d vertices) from %s to %s' % (sp['part'], len(sel), sp['top'], '+'.join(sp['bones'])))
+
+
+def _closest(p, t):
+    """the point of each triangle t (n, 3, 3) closest to p, as its corners' shares (n, 3), and its distance (n,)"""
+    a, b, c = t[:, 0], t[:, 1], t[:, 2]
+    n = np.cross(b - a, c - a); nn = np.maximum((n * n).sum(1), 1e-18)
+    sh = np.stack([(np.cross(c - b, p - b) * n).sum(1), (np.cross(a - c, p - c) * n).sum(1), (np.cross(b - a, p - a) * n).sum(1)], 1) / nn[:, None]
+    d = np.where((sh >= 0).all(1), np.linalg.norm(p - (sh[..., None] * t).sum(1), axis=1), np.inf)
+    for x, y in ((0, 1), (1, 2), (2, 0)):                    # outside the triangle: the closest point of its edges
+        e = t[:, y] - t[:, x]
+        f = np.clip(((p - t[:, x]) * e).sum(1) / np.maximum((e * e).sum(1), 1e-18), 0, 1)
+        de = np.linalg.norm(p - t[:, x] - f[:, None] * e, axis=1)
+        q = np.zeros_like(sh); q[:, x], q[:, y] = 1 - f, f
+        sh, d = np.where((de < d)[:, None], q, sh), np.minimum(d, de)
+    return sh, d
+
+
+def _ride(co, tri, W, part, k, on, log):
+    """part k moves with part `on`, the cloth it lies on: each vertex takes the weights at the closest point of that cloth's
+    surface (an ornament split between the swing bones sank into the apron it hangs on); a small piece (a bead) moves as one"""
+    from scipy.spatial import cKDTree
+    sel, ct = np.flatnonzero(part == k), tri[(part[tri] == on).all(1)]
+    if not len(sel) or not len(ct):
+        return
+    n = min(48, len(ct))
+    near = cKDTree(co[ct].mean(1)).query(co[sel], k=n)[1].reshape(len(sel), n)
+    ride = {}
+    for i, js in zip(sel, near):
+        sh, d = _closest(co[i], co[ct[js]])
+        q = int(np.argmin(d))
+        w = ride[i] = {}
+        for v, x in zip(ct[js[q]], sh[q]):
+            for b, y in W[v].items():
+                if x > 1e-4:
+                    w[b] = w.get(b, 0.0) + float(x) * y
+    t = tri[(part[tri] == k).all(1)]
+    at = np.unique(co.round(6), axis=0, return_inverse=True)[1].reshape(-1)      # (a piece's texture seams don't split it)
+    lab = _islands(at[t], len(co))
+    for q in np.unique(lab):
+        vs = np.unique(t[lab == q])
+        if np.ptp(co[vs], axis=0).max() < 0.03 * np.ptp(co, axis=0).max():
+            m = {}
+            for i in vs:
+                for b, y in ride[i].items():
+                    m[b] = m.get(b, 0.0) + y / len(vs)
+            ride.update((i, dict(m)) for i in vs)
+    for i, w in ride.items():
+        W[i] = w
+    log('ride: part %d (%d vertices) with part %d' % (k, len(sel), on))
 
 
 def _attach(co, W, part, parts, log, top=0.15):

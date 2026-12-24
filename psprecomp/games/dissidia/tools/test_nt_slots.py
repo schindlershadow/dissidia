@@ -117,4 +117,16 @@ import charmod_gmo as Gm
 new = Gm.widen_ranges({'pos': ((1.0, 2.0, 1.0), (2.0,) * 3)}, {'pos': (np.array([-2.0, 0, -1.2]), np.array([1.0, 4, 1]), Gm._KLIM['pos'][2])})['pos']
 o, sc = map(np.array, new)
 assert len(set(new[1])) == 1 and (o - sc <= [-2, 0, -1.2]).all() and (o + sc >= [3, 4, 3]).all(), new
+
+# an ornament rides on its cloth's weights
+if importlib.util.find_spec('scipy'):
+    c_ = np.array([[0.0, 0, 0], [1, 0, 0], [0.25, -1, 0], [0, 1, 0], [0.5, 0, 0], [0.51, 0, 0], [0.5, 0, 0.01], [0.25, 0.25, 9]])
+    W_ = [{'a': 1.0}, {'b': 1.0}, {'z': 1.0}, {'c': 1.0}] + [{'z': 1.0} for _ in range(4)]
+    B._ride(c_, np.array([[0, 1, 3], [4, 5, 6]]), W_, np.array([5, 5, 1, 5, 1, 1, 1, 1]), 1, 5, lambda *a: None)
+    near = lambda w, **q: set(w) == set(q) and all(abs(w[b] - x) < 1e-9 for b, x in q.items())
+    assert near(W_[2], a=0.75, b=0.25) and near(W_[7], a=0.5, b=0.25, c=0.25) and W_[0] == {'a': 1.0}, W_   # off its edge, over its face
+    assert W_[4] == W_[5] == W_[6] and abs(sum(W_[4].values()) - 1) < 1e-9, W_                # a bead in one piece
+# a weapon slot the retail model shrank to a point counts as empty
+from ntmod import weapons as WE
+assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})
 print('ok')

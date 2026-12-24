@@ -47,6 +47,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
             {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
  'bone_map': [{'nt': 'bone_420', 'game': 'l_hair'}, {'nt': 'bone_421', 'game': 'r_hair'}],   # her long side strands (in the hair's one piece)
+ 'ride': {2: 3, 12: 3},   # the train's lining and its fur hem with the skirt (a tuft floated off it, the lining came through the red)
  'cape': None,
  'mod': {'folder': 'ultimecia-nt',
          'code': 'eht200',
@@ -1139,7 +1140,8 @@ OUTFIT['nin201_2p'] = {'cape': None,
   'package': 'character/p_nin201_2p1c/p_nin201_2p1c.gmpk',
   'rebind': {},
   'tags': {}}
-OUTFIT['one100_2p'] = {'cape': None,
+OUTFIT['one100_2p'] = {'ride': {1: 5},   # the bead chain and feather, on the apron they hang in front of
+  'cape': None,
   'double_sided': [13, 14, 15, 17],
   'drop': [8, 16, 205],
   'face': {'keep': [], 'part': 6, 'texture': 16},
@@ -1493,7 +1495,7 @@ OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
-  'double_sided': [4, 106, 107],   # (4: the cape, seen from behind)
+  'double_sided': [106, 107],   # (not the cape, 4: it has its lining, under 1 cm off; doubled, purple and pink fought in blocks)
   'drop': [202, 203, 206, 207],
   'face': {'keep': [], 'part': 103, 'texture': 16},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
@@ -1550,7 +1552,7 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

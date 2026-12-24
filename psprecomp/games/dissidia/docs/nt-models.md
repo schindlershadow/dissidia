@@ -265,8 +265,14 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'drape'` ({part, top, bones, max}): a hanging panel on `top`, fading down to the mean of `bones` (up to
   `max`), the same across its width (the Emperor's front tabard: stiff it clipped his legs, on his hip cloth it
   stretched). With `'split': w`, bones = [left, right]: each side on its own leg, blended over w either side of x = 0
-  (on both legs' mean the leg stepping forward went through the tabard). Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from
-  his shoulder mantle).
+  (on both legs' mean the leg stepping forward went through the tabard).
+- Recipe `'ride'` ({part: cloth part}): an ornament takes the weights at the closest point of the cloth it lies on;
+  small pieces move rigidly (red Warrior of Light's beads sank into his apron, Ultimecia's hem fur floated).
+- A weapon slot the retail model leaves empty (Exdeath 3P's hip sword, second weapons in the `_a` / `_w` files) stays
+  empty.
+- A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
+- Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
+  shoulder mantle).
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on

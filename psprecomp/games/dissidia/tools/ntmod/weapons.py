@@ -541,6 +541,12 @@ def double_blade(model_mesh):
 
 # ---------------------------------------------------------------- into the skin
 
+def _empty(extent):
+    """a part with no size (part_extent's result): nothing of it shows"""
+    e = extent.get('pos')
+    return e is None or float(np.max(e[1] - e[0])) < 0.02
+
+
 def weapon_spec(G, rig, slots):
     """the skin's weapon spec for these slots only (charmod_gmo / own_model.weapon_spec): their parts, materials and
     the pictures only they use (others, e.g. a weapon not replaced, keep theirs)"""
@@ -548,7 +554,14 @@ def weapon_spec(G, rig, slots):
     P = {p.name: i for i, p in enumerate(m.parts)}
     names = [n for n in slots if n in P]
     spec = {'parts': {n: n for n in names}, 'skin_materials': {n: list(m.part_materials(P[n])) for n in names}}
-    spec['textures'] = G.own_weapon_textures(m, spec)
+    own = G.own_weapon_textures(m, spec)
+    # a slot the retail model leaves empty (a part shrunk to a point, often without a picture: Exdeath's 3rd costume has no
+    # hip sword, the assists drop second weapons) stays empty; its textures still count as the weapons' own
+    r = G.model_ranges(m)
+    names = [n for n in names if not _empty(G.part_extent(m.parts[P[n]].to_bytes(), r))]
+    spec = {k: {n: spec[k][n] for n in names} for k in spec}
+    used = {t for v in spec['skin_materials'].values() for mt in v for t in m.mat_textures(mt)}
+    spec['textures'] = [t for t in own if t in used]
     return spec
 
 
