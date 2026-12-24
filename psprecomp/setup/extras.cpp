@@ -202,9 +202,9 @@ std::vector<Extra> make_extras() {
         e.need_bytes = 5LL << 30;
         e.feature = "nt_models";
         e.title = "Dissidia NT models";
-        e.help = "Builds the models of 27 fighters from Dissidia Final Fantasy NT. Needs Dissidia NT installed through Steam on this PC: the free "
-                 "edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Takes about half an hour on a fast PC with 16 GB of "
-                 "memory and an hour or more on others; needs 3 GB of free memory. You can cancel and go on later. For your own use only.";
+        e.help = "Builds the models of 27 fighters, or of those you choose, from Dissidia Final Fantasy NT. Needs Dissidia NT installed through Steam on "
+                 "this PC: the free edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Needs 3 GB of free memory. You can "
+                 "cancel and go on later. For your own use only.";
         e.icon = "crystal";
         e.android = false;   // built on a PC (memory, time); a phone gets it from the PC later
         e.reapply = Extra::Redo;
@@ -216,9 +216,11 @@ std::vector<Extra> make_extras() {
         e.off_steps = [marker](const ExtraCtx& c, std::vector<Step>& p) {
             if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
         };
-        e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
-            Step st = c.tool("Building the Dissidia NT models", "Builds 27 fighters from your Dissidia NT install. This takes long; finished fighters are kept if you cancel.",
-                             "nt_mod.py", {"install", "--work", c.workdir}, 2.0);
+        e.steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
+            std::vector<std::string> args = {"install", "--work", c.workdir, "--only", o.get("nt_fighters")};
+            if (!o.on("nt_gpu")) args.push_back("--no-gpu");
+            Step st = c.tool("Building the Dissidia NT models", "Builds the fighters from your Dissidia NT install. This takes long; finished fighters are kept if you cancel.",
+                             "nt_mod.py", args, 2.0);
             st.optional = true;   // no NT install, a fighter that fails: the game and the other fighters are fine, and the end page says what is missing
             p.push_back(st);
         };
@@ -230,6 +232,28 @@ std::vector<Extra> make_extras() {
         };
         e.update_at_start = false;
         v.push_back(e);
+        Extra f;
+        f.key = "nt_fighters";
+        f.parent = "nt_models";
+        f.feature = "nt_models";
+        f.title = "Fighters";
+        f.help = "Press Confirm to choose which fighters get their Dissidia NT model. The others keep the original one.";
+        f.icon = "crystal";
+        f.android = false;
+        f.picks = true;
+        f.def = "all";
+        v.push_back(f);
+        Extra g;
+        g.key = "nt_gpu";
+        g.parent = "nt_models";
+        g.feature = "nt_models";
+        g.title = "Use the graphics card";
+        g.help = "Builds the models faster with your graphics card (a 6 MB download). Without a usable one the processor does it all, by itself. Turn it off if "
+                 "your graphics driver makes trouble.";
+        g.icon = "crystal";
+        g.android = false;
+        g.def = "1";
+        v.push_back(g);
     }
     return v;
 }

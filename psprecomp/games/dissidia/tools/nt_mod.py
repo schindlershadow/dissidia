@@ -3,17 +3,19 @@
 enough). Nothing of NT ships with the game: the models are built on the player's machine, into <work>/mods/<fighter>-nt/.
 
     nt_mod.py find                                   # where the NT install is (exit 1: none)
-    nt_mod.py install --work WORK [--nt DIR] [--recipe cloud] [--if-outdated]
+    nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--no-gpu]
+    nt_mod.py estimate --work WORK [--no-gpu]        # how long that takes on this computer (for the installer; downloads nothing)
     nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting; no other mod
 
 install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
-so a run that was stopped goes on where it was. --recipe: only that one, built again even when it is current. --if-outdated: only
+so a run that was stopped goes on where it was. --only: the fighters the player wants; the others of ours are removed. --recipe: only that one, built again even when it is current. --if-outdated: only
 fighters that are installed and older (app updates); it never adds one. One failing fighter does not stop the others: exit 1
 and a last line that names it.
 Each fighter is built by a process of its own ("build"; as many at a time as memory and cores allow) in mods/.ntsrc/<fighter>/:
 the retail models from the install's disc, the NT model fitted onto them (ntmod.build), the packaged mod folder. This process then
 moves the finished ones into mods/ one after the other, so nothing shared is written by two. mods/.nt_models says that the player
-chose all the fighters: "all" (every one is current) or "part" (setup/extras.cpp reads it). Prints "PROGRESS n" lines for the
+chose this extra: "all" (every chosen one is current) or "part" (setup/extras.cpp reads it), then the chosen fighters when not all.
+The heaviest sums run on the graphics card when there is one (ntmod/gpu.py; its library is downloaded with the others, 6 MB). Prints "PROGRESS n" lines for the
 installers. numpy, Pillow and scipy come from tools/pydeps.py (downloaded the first time). Desktop only.
 """
 import argparse
@@ -39,13 +41,24 @@ LIT_FRAG = 'lit/character.frag'                     # the shader every lit mod s
 BUILD_BYTES = 3 << 30                               # memory of one build (Bartz, with 14 weapons, peaks at 2.7 GB)
 DISK_BYTES = 120 << 20                              # a finished fighter
 SCRATCH_BYTES = 400 << 20                           # one build's scratch files
-MAX_JOBS = 4
+MAX_JOBS = 8
 RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
     from ntmod.cast import CAST as _CAST
     RECIPE_FOLDERS.update({_r['mod']['folder'][:-3]: _r['mod']['folder'] for _r in _CAST.values()})
 except ImportError:
     pass
+
+
+# seconds of one build beside others, as many as the desktop these are from takes (Ryzen 5 9600X, Radeon RX 7900 GRE; installs of v14).
+# After a change that makes builds much faster or slower: the "ready" lines of a full install
+COST = {
+    'bartz': 78, 'cecil': 75, 'cloud': 64, 'cloud-of-darkness': 104, 'emperor': 114, 'exdeath': 32, 'firion': 51,
+    'gabranth': 63, 'garland': 32, 'golbez': 25, 'jecht': 59, 'kain': 71, 'kefka': 104, 'kuja': 134, 'lightning': 67,
+    'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
+    'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
+SPEED = 0.0083                                      # speed_test() there
+NO_GPU = 1.2                                        # times this without a graphics card
 
 
 def progress(n):
@@ -267,6 +280,9 @@ def jobs_for(free, cores, count):
     return max(1, min(MAX_JOBS, count, free // BUILD_BYTES, (cores or 2) - 1))
 
 
+CRASH = 'the build stopped with an error (details: setup.log)'
+
+
 def reason(code, tail):
     """why a build failed, in words for the player"""
     text = '\n'.join(tail)
@@ -278,16 +294,16 @@ def reason(code, tail):
         return 'its files are in use (close the game)'
     if 'Dissidia NT file' in text:
         return 'Dissidia NT is not complete (in Steam: Properties > Installed Files > Verify)'
-    return 'the build stopped with an error (details: setup.log)'
+    return CRASH
 
 
-def build_one(a, nt, recipe, out, on_progress):
+def build_one(a, nt, recipe, out, on_progress, gpu=True):
     """runs `build` for one fighter in a process of its own -> (exit code, its last lines)"""
     shutil.rmtree(out, ignore_errors=True)
     os.makedirs(out)
     p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out],
                          stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
-                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1',
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1', **({} if gpu else {'NTMOD_GPU': '0'}),
                                   OPENBLAS_NUM_THREADS='1'))   # small matrices: more threads take 5 times the CPU and longer (Cecil 357 s, not 284)
     tail = []
     for line in p.stdout:
@@ -299,14 +315,15 @@ def build_one(a, nt, recipe, out, on_progress):
     return p.wait(), tail
 
 
-def cmd_install(a, todo, nt, jobs):
+def cmd_install(a, todo, nt, jobs, gpu=False):
     mods = os.path.join(a.work, 'mods')
     scratch = os.path.join(mods, '.ntsrc')
     shutil.rmtree(scratch, ignore_errors=True)            # what a stopped run left
     os.makedirs(scratch)
-    chose_all = os.path.isfile(os.path.join(mods, MARKER)) or not (a.recipe or a.if_outdated)
-    if chose_all:
-        mark(mods, 'part')
+    want = chosen(mods) if a.recipe or a.if_outdated else only(a.only)      # None: the player did not choose this extra
+    if want is not None:
+        mark(mods, 'part', want)
+    todo = sorted(todo, key=lambda r: -cost(r))            # the longest first: none is left running alone at the end
     print('Dissidia NT: %s' % nt, flush=True)
     t0, lock = time.time(), threading.Lock()
     share, busy, done, failed, said = {}, [], [], {}, [-1]
@@ -318,7 +335,7 @@ def cmd_install(a, todo, nt, jobs):
             progress(n)
             print('%d of %d ready%s' % (len(done), len(todo), '. Building ' + ', '.join(map(title, busy)) if busy else ''), flush=True)
 
-    def one(recipe):
+    def one(recipe, gpu=gpu):
         out = os.path.join(scratch, '%s-%d' % (recipe, os.getpid()))   # (a run whose wizard was killed may still be going)
 
         def on_progress(n):
@@ -331,7 +348,8 @@ def cmd_install(a, todo, nt, jobs):
                 return
             busy.append(recipe)
         try:
-            code, tail = build_one(a, nt, recipe, out, on_progress)
+            t = time.time()
+            code, tail = build_one(a, nt, recipe, out, on_progress, gpu)
         except OSError as e:
             code, tail = 1, [str(e)]
         with lock:
@@ -340,6 +358,7 @@ def cmd_install(a, todo, nt, jobs):
                 try:
                     put_in_place(mods, RECIPE_FOLDERS[recipe], out)
                     done.append(recipe)
+                    print('%s: ready (%.0f s)' % (recipe, time.time() - t), flush=True)
                     failed.pop(recipe, None)
                 except OSError as e:                       # Windows: a running game holds the old files
                     code, tail = 1, [str(e)]
@@ -354,12 +373,12 @@ def cmd_install(a, todo, nt, jobs):
 
     with ThreadPoolExecutor(jobs) as ex:
         list(ex.map(one, todo))
-    if jobs > 1:
-        for r in [r for r, why in failed.items() if why == 'not enough memory']:   # once more, alone
-            one(r)
+    for r, why in list(failed.items()):                   # once more, alone; a build that crashed: without the graphics card
+        if why == 'not enough memory' and jobs > 1 or why == CRASH and gpu:
+            one(r, gpu and why != CRASH)
     shutil.rmtree(scratch, ignore_errors=True)
-    if chose_all and all((installed_version(os.path.join(mods, d)) or 0) >= MOD_VERSION for d in RECIPE_FOLDERS.values()):
-        mark(mods, 'all')
+    if want is not None and all((installed_version(os.path.join(mods, RECIPE_FOLDERS[r])) or 0) >= MOD_VERSION for r in want):
+        mark(mods, 'all', want)
     progress(100)
     print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
     if not failed:
@@ -370,10 +389,79 @@ def cmd_install(a, todo, nt, jobs):
     return 1
 
 
-def mark(mods, text):
+def mark(mods, text, want):
     os.makedirs(mods, exist_ok=True)
     with open(os.path.join(mods, MARKER), 'w') as f:
-        f.write(text)
+        f.write(text + ('' if len(want) == len(RECIPE_FOLDERS) else '\n' + ','.join(want)))
+
+
+def only(text):
+    """--only's fighters ("all" or nothing: every one; a name this release does not know is left out)"""
+    names = set((text or 'all').split(','))
+    return [r for r in RECIPE_FOLDERS if 'all' in names or r in names]
+
+
+def chosen(mods):
+    """the fighters mods/.nt_models says the player chose, or None"""
+    try:
+        with open(os.path.join(mods, MARKER)) as f:
+            return only(''.join(f.read().split('\n')[1:2]))
+    except OSError:
+        return None
+
+
+def cost(recipe):
+    return COST.get(recipe, sum(COST.values()) / max(len(COST), 1))
+
+
+def speed_test():
+    """seconds of a fixed piece of work, the best of a few: one core of this computer against the one COST is from"""
+    def work():
+        t, x = time.perf_counter(), 0
+        for i in range(400000):
+            x = (x * 31 + i) & 0xffffff
+        return time.perf_counter() - t
+    return min(work() for _ in range(5))
+
+
+def has_gpu():
+    """will the builds use a graphics card? A guess while its library is not downloaded yet"""
+    import pydeps
+    if os.environ.get('NTMOD_GPU') == '0':
+        return False
+    if sys.platform.startswith('linux') and not any(f.startswith('renderD') for f in (os.listdir('/dev/dri') if os.path.isdir('/dev/dri') else [])):
+        return False
+    if not pydeps.gpu():
+        return True
+    try:
+        import wgpu
+        card = wgpu.gpu.request_adapter_sync(power_preference='high-performance')
+        return bool(card) and card.info['adapter_type'] != 'CPU'
+    except Exception:
+        return False
+
+
+def cmd_estimate(a):
+    """for the installer: "ESTIMATE jobs=N setup=S gpu=0/1", then "FIGHTER id seconds name" for each (0: it is there and current)"""
+    import pydeps
+    mods, gpu = os.path.join(a.work, 'mods'), not a.no_gpu and has_gpu()
+    k = speed_test() / SPEED * (1 if gpu else NO_GPU)
+    ready = os.path.isdir(pydeps.venv_dir()) or os.path.isdir(pydeps.libs_dir())
+    print('ESTIMATE jobs=%d setup=%d gpu=%d' % (jobs_for(free_memory(), os.cpu_count(), len(RECIPE_FOLDERS)), 5 if ready else 60, gpu))
+    for r, d in sorted(RECIPE_FOLDERS.items(), key=lambda x: title(x[0])):
+        there = ours(mods, d) and (installed_version(os.path.join(mods, d)) or 0) >= MOD_VERSION
+        print('FIGHTER %s %d %s' % (r, 0 if there else max(1, round(cost(r) * k)), title(r)))
+    return 0
+
+
+def drop(mods, folder):
+    """one fighter of ours out of mods/, with its looks and its lighting"""
+    scratch = os.path.join(mods, '.ntsrc')
+    print('Removing %s' % folder, flush=True)
+    merge_fx(mods, folder, None)
+    swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
+    swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
+    shutil.rmtree(scratch, ignore_errors=True)
 
 
 def cmd_remove(a):
@@ -381,11 +469,7 @@ def cmd_remove(a):
     scratch = os.path.join(mods, '.ntsrc')
     shutil.rmtree(scratch, ignore_errors=True)
     for folder in sorted(d for d in (os.listdir(mods) if os.path.isdir(mods) else []) if ours(mods, d)):   # not a mod of the player's own
-        print('Removing %s' % folder, flush=True)
-        merge_fx(mods, folder, None)
-        swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
-        swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
-        shutil.rmtree(scratch, ignore_errors=True)
+        drop(mods, folder)
     if os.path.isfile(os.path.join(mods, MARKER)):
         os.remove(os.path.join(mods, MARKER))
     print('The Dissidia NT models are removed', flush=True)
@@ -444,12 +528,16 @@ def main(argv):
     i = sub.add_parser('install', help='build and install the mods')
     r = sub.add_parser('remove', help='take every NT model out again')
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
-    for x in (i, r, b):
+    e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
+    for x in (i, r, b, e):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
     for x in (f, i, b):
         x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
     for x in (i, b):
         x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
+    for x in (i, e):
+        x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
+    i.add_argument('--only', help='the fighters to have, with commas between (default: all); others this tool built are removed')
     i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
     b.add_argument('--out', required=True)
     a = ap.parse_args(argv)
@@ -457,13 +545,23 @@ def main(argv):
         return cmd_find(a)
     if a.cmd == 'remove':
         return cmd_remove(a)
+    if a.cmd == 'estimate':
+        return cmd_estimate(a)
     if a.cmd == 'build':
         import pydeps
         pydeps.require()
+        pydeps.gpu()
         return cmd_build(a)
     mods = os.path.join(a.work, 'mods')
-    todo = []
-    for n in [a.recipe] if a.recipe else RECIPE_FOLDERS:
+    todo, want = [], [a.recipe] if a.recipe else RECIPE_FOLDERS if a.if_outdated else only(a.only)
+    if not want:
+        error('--only names no fighter: ' + a.only)
+        return 2
+    if not a.recipe and not a.if_outdated:
+        for n, d in RECIPE_FOLDERS.items():
+            if n not in want and ours(mods, d):
+                drop(mods, d)
+    for n in want:
         folder = os.path.join(mods, RECIPE_FOLDERS[n])
         v = installed_version(folder)
         if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, RECIPE_FOLDERS[n]):
@@ -472,7 +570,7 @@ def main(argv):
             todo.append(n)
     if not todo:   # before pydeps: nothing to build sets nothing up
         if not a.recipe and not a.if_outdated:
-            mark(mods, 'all')
+            mark(mods, 'all', want)
         print('The Dissidia NT models are up to date', flush=True)
         return 0
     nt = find_nt(a.nt)
@@ -499,7 +597,7 @@ def main(argv):
         print(e.code, flush=True)
         error(pydeps.for_player(e.code))
         return 2
-    return cmd_install(a, todo, nt, jobs)
+    return cmd_install(a, todo, nt, jobs, not a.no_gpu and pydeps.gpu(download=True))
 
 
 if __name__ == '__main__':

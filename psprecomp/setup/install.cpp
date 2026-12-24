@@ -1082,6 +1082,8 @@ long long needed_bytes(bool android, const std::string& workdir, const Options& 
         n = 256LL << 20;   // the copy step
     }
     for (const Extra& e : extras()) if (o.on(e.key) && (e.parent.empty() || o.on(e.parent))) n += e.need_bytes;
+    const std::string few = o.get("nt_fighters");   // some of the 27: 0.12 GB less for each other one
+    if (o.on("nt_models") && few != "all") n -= std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ',')) * (120LL << 20);
     return n;
 }
 

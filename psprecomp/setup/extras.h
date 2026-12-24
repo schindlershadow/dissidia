@@ -61,6 +61,8 @@ struct Extra {
     std::string icon;           // the Android app's icon name: texture, voice, sword, sliders, disc, download, crystal
     std::vector<ExtraChoice> choices;   // empty: an on / off switch ("1" / "0")
     std::string def = "0";      // default value
+    // The value is "all" or a comma list the player ticks on a page of its own (desktop: Screen::Fighters); not a switch or a choice.
+    bool picks = false;
     std::string parent;         // shown (and used) only while this switch is on (e.g. the texture pack under HD textures)
     ExtraDisc disc;
     bool desktop = true, android = true;

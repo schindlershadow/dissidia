@@ -460,7 +460,7 @@ int main() {
             Options off, on; off.set("hd_textures", "0"); on.set("hd_textures", "0"); on.set("nt_models", "1");
             const auto plan1 = [&](const Options& was, const Options& now, const char* cmd) {   // exactly that one step ("": none)
                 auto q = plan_extras(l, w, was, now);
-                return !*cmd ? q.empty() : q.size() == 1 && q[0].argv.size() == 5 && q[0].argv[1].find("nt_mod.py") != std::string::npos && q[0].argv[2] == cmd && q[0].argv[4] == w;
+                return !*cmd ? q.empty() : q.size() == 1 && q[0].argv.size() == (std::string(cmd) == "install" ? 7u : 5u) && q[0].argv[1].find("nt_mod.py") != std::string::npos && q[0].argv[2] == cmd && q[0].argv[4] == w;
             };
             CHECK(plan1(off, off, ""));              // a single fighter built by hand: left alone
             CHECK(plan1(off, on, "install") && plan_extras(l, w, off, on)[0].optional);
@@ -468,6 +468,11 @@ int main() {
             CHECK(plan1(off, on, "install") && plan1(on, on, "install") && plan1(off, off, "remove") && plan1(on, off, "remove"));
             mark("all");
             CHECK(plan1(on, on, "") && plan1(on, off, "remove"));
+            Options few = on, slow = on;             // the chosen fighters and the graphics card switch
+            few.set("nt_fighters", "cloud,tifa"); slow.set("nt_gpu", "0");
+            CHECK(plan1(on, few, "install") && plan1(few, few, "") && plan_extras(l, w, on, few)[0].argv[6] == "cloud,tifa" && plan_extras(l, w, few, on)[0].argv[6] == "all");
+            CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
+            CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
             UpdateInfo uu; uu.available = true;
             CHECK(plan_update(l, w, on, uu).size() == 2 && !find_extra("nt_models")->update_at_start);
             { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }

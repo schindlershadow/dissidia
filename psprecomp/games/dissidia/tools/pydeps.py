@@ -35,6 +35,7 @@ import zipfile
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REQUIREMENTS = os.path.join(HERE, 'requirements.txt')
+GPU_REQUIREMENTS = os.path.join(HERE, 'requirements-gpu.txt')
 MIN_PYTHON = (3, 11)                  # numpy 2.3, scipy 1.16
 GUARD = 'DISSIDIA_PYDEPS'             # set for the restarted tool, which must not restart again
 
@@ -43,10 +44,10 @@ def log(msg):
     print('[pydeps] ' + msg, file=sys.stderr, flush=True)
 
 
-def pins():
+def pins(req=REQUIREMENTS):
     """[(distribution, version)] from the name==version lines of requirements.txt."""
     out = []
-    with open(REQUIREMENTS) as f:
+    with open(req) as f:
         for line in f:
             m = re.match(r'\s*([A-Za-z0-9_.\-]+)==([^\s\\;#]+)', line.split('#', 1)[0])    # "name==version \" (then --hash lines)
             if m:
@@ -204,10 +205,14 @@ def libs_dir():
 
 
 def wheel_fits(name):
-    """Is this wheel file for this Python on this machine? (Windows and glibc Linux: where has_venv() can be False)"""
+    """Is this wheel file for this Python on this machine? (macOS: only the optional ones, unpack_wheels(GPU_REQUIREMENTS, ...))"""
     cp, cpu = 'cp%d%d' % sys.version_info[:2], platform.machine().lower()
-    if '-%s-%s-' % (cp, cp) not in name:
+    if name.endswith('-py3-none-any.whl'):
+        return True
+    if '-%s-%s-' % (cp, cp) not in name and '-py3-none-' not in name:
         return False
+    if sys.platform == 'darwin':
+        return 'macosx' in name and name.endswith(('_%s.whl' % cpu, '_universal2.whl'))
     return name.endswith('win_%s.whl' % cpu) if os.name == 'nt' else 'manylinux' in name and name.endswith('_%s.whl' % cpu)
 
 
@@ -219,19 +224,44 @@ def fetch(url):
         return r.read()
 
 
-def unpack_wheels():
-    """The pinned wheels from PyPI into libs_dir(), without pip: only files whose sha256 requirements.txt lists."""
-    d = libs_dir()
+def gpu_dir():
+    """where the optional graphics-card library goes: a folder of its own for each set of pins"""
+    with open(GPU_REQUIREMENTS, 'rb') as f:
+        return '%s-gpu-%s' % (libs_dir(), hashlib.sha256(f.read().replace(b'\r', b'')).hexdigest()[:8])
+
+
+def gpu(download=False):
+    """makes the graphics-card library (wgpu) importable when it is there, or can be downloaded. It only saves time: no internet, no
+    build for this computer or anything else that fails is False, never an error"""
+    if os.environ.get('NTMOD_GPU') == '0':
+        return False
+    d = gpu_dir()
+    try:
+        if not os.path.isdir(d):
+            if not download:
+                return False
+            unpack_wheels(GPU_REQUIREMENTS, d, 'the graphics card library', 6)
+    except (SystemExit, Exception) as e:
+        log('no graphics card library, the processor does it all: %s' % e)
+        return False
+    if d not in sys.path:
+        sys.path.append(d)
+    return True
+
+
+def unpack_wheels(req=REQUIREMENTS, d=None, what='numpy, Pillow and scipy', mb=60):
+    """The pinned wheels from PyPI into d (libs_dir()), without pip: only files whose sha256 the requirements file lists."""
+    d = d or libs_dir()
     if sys.version_info[:2] < MIN_PYTHON:
         raise SystemExit('[pydeps] setting up numpy / Pillow / scipy needs Python %d.%d or newer' % MIN_PYTHON)
     lock = _lock(d)
     try:
-        log('getting numpy, Pillow and scipy for the Dissidia tools (one time, about 60 MB): %s' % d)
-        with open(REQUIREMENTS) as f:
+        log('getting %s for the Dissidia tools (one time, about %d MB): %s' % (what, mb, d))
+        with open(req) as f:
             allowed = set(re.findall(r'--hash=sha256:([0-9a-f]{64})', f.read()))
         tmp = d + '.new'
         shutil.rmtree(tmp, ignore_errors=True)
-        for name, ver in pins():
+        for name, ver in pins(req):
             files = json.loads(fetch('https://pypi.org/pypi/%s/%s/json' % (name, ver)))['urls']
             w = next((x for x in files if wheel_fits(x['filename'])), None)
             if w is None:
@@ -239,7 +269,7 @@ def unpack_wheels():
             log('downloading %s' % w['filename'])
             data = fetch(w['url'])
             if hashlib.sha256(data).hexdigest() not in allowed:
-                raise SystemExit('[pydeps] download failed: %s is not the file requirements.txt lists' % w['filename'])
+                raise SystemExit('[pydeps] download failed: %s is not the file %s lists' % (w['filename'], os.path.basename(req)))
             with zipfile.ZipFile(io.BytesIO(data)) as z:
                 z.extractall(tmp)
         shutil.rmtree(d, ignore_errors=True)               # of older pins
