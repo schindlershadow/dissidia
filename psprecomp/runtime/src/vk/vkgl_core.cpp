@@ -1414,7 +1414,7 @@ struct MirrorDraw {
     uint32_t first_seg, nseg;
 };
 struct Mirror {   // one of two: the HDR highlight layer and the HUD layer note draws at the same time
-    bool on = false, clear = false, depth = true;
+    bool on = false, clear = false, depth = true, solid = false;
     GLuint fbo = 0; GLenum src = 0, dst = 0, asrc = 0, adst = 0; int times = 1;
     uint64_t runs = 1;   // counts this mirror's replays
     std::vector<MirrorDraw> draws;
@@ -1424,11 +1424,11 @@ static Mirror g_mirrors[2];
 static void run_one(Mirror& m);
 // The noted vertex ranges are released only when neither mirror has draws left to read them.
 static void mirror_done(Mirror& m) { m.runs++; if (g_mirrors[0].draws.empty() && g_mirrors[1].draws.empty()) g_mirror_epoch++; }
-void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth) {
+void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid) {
     Mirror& m = g_mirrors[slot];
     if (m.fbo != fbo) { run_one(m); m.fbo = fbo; }
     if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
-    m.src = src; m.dst = dst; m.asrc = asrc; m.adst = adst; m.times = times; m.depth = depth; m.on = true;
+    m.src = src; m.dst = dst; m.asrc = asrc; m.adst = adst; m.times = times; m.depth = depth; m.solid = solid; m.on = true;
 }
 void mirror_end() { for (Mirror& m : g_mirrors) m.on = false; }
 uint64_t mirror_run_count() { return g_mirrors[0].runs; }
@@ -1768,6 +1768,15 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 d.dr[0] = (float)std::clamp(s.depth_range[0], 0.0, 1.0); d.dr[1] = (float)std::clamp(s.depth_range[1], 0.0, 1.0);
                 d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF; d.st_wmask = &m == &g_mirrors[1] ? s.stencil_wmask & 0xFF : 0;
                 d.ubo_off = p->last_offset; d.set1 = set1;
+                if (const pspvk::UniformMember* u = m.solid ? p->conv.find("u_alpha_override") : nullptr) {   // its own uniforms: alpha 1
+                    const size_t sz = (p->shadow.size() + g().ubo_align - 1) & ~size_t(g().ubo_align - 1);
+                    if (f.ubo_off + sz > f.ubo.size) f.ubo_off = 0;
+                    std::memcpy((char*)f.ubo.map + f.ubo_off, p->shadow.data(), p->shadow.size());
+                    const float one = 2.0f;   // 1 + the replacement alpha
+                    std::memcpy((char*)f.ubo.map + f.ubo_off + u->offset, &one, 4);
+                    d.ubo_off = (uint32_t)f.ubo_off;
+                    f.ubo_off += sz;
+                }
                 d.ntex = (int)nsamp;
                 for (size_t b = 0; b < nsamp; b++) {
                     Tex* tx = get_tex(s.unit_tex[p->unit[b]]);

@@ -44,7 +44,7 @@ bool astc_ldr(unsigned gl_format);
 void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times = 1, bool depth = true);
 /// The same for a second layer (the HUD over the scene, psp_ge_draw.cpp), with alpha factors of its own; its draws keep their
 /// depth / stencil tests and writes, so `fbo` has a depth-stencil of its own.
-void mirror_hud(unsigned fbo, unsigned src, unsigned dst, unsigned asrc, unsigned adst, bool clear);
+void mirror_hud(unsigned fbo, unsigned src, unsigned dst, unsigned asrc, unsigned adst, bool clear, bool solid = false);   // solid: the noted draw writes alpha 1
 void mirror_off();   // both
 void mirror_flush();
 void mirror_drop(unsigned fbo);

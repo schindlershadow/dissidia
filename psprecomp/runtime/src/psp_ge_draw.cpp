@@ -1878,6 +1878,7 @@ struct HudLayer {
     int w = 0, h = 0;
     bool split = false;    // holds the picture being drawn (or, `shown`, the presented one)
     bool shown = false;    // presented: the next draw into the target starts a new picture
+    bool usable = false;   // `shown` and good to report
     const char* bad = nullptr;   // why this picture is unusable
     double t_ms = 0;
     bool cut = false;
@@ -1892,6 +1893,9 @@ static void hud_free(int ti) {
     HudLayer& L = g_hud[ti];
     if (L.scene_tex && g_scene_out.scene_tex == L.scene_tex) g_scene_out = GeSceneFrame{};
     if (L.scene_fbo) {
+#if defined(PSPRECOMP_HAVE_VKGL)
+        vkgl::mirror_drop(L.hud_fbo);
+#endif
         glDeleteFramebuffers(1, &L.scene_fbo); glDeleteFramebuffers(1, &L.hud_fbo);
         glDeleteTextures(1, &L.scene_tex); glDeleteTextures(1, &L.hud_tex);
         glDeleteRenderbuffers(1, &L.depth_rb);
@@ -1936,7 +1940,8 @@ static bool hud_note(int ti, bool rt_src) {
             hud_bad(ti, "blend"); return false;
         }
     }
-    vkgl::mirror_hud(L.hud_fbo, s, d, as, ad, false);
+    // unblended: the shader alpha can be below 1 (texture, stencil value) but the draw covers the scene
+    vkgl::mirror_hud(L.hud_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
     return true;
 #else
     (void)ti; (void)rt_src;
@@ -2998,6 +3003,7 @@ void ge_draw_shutdown() {
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
         fxl_free(g_fxl[i]);
         glow_free(g_glow[i]);
+        hud_free(i);
         t = GeTarget{};
     }
     g_current_target = -1;
@@ -4700,19 +4706,21 @@ static void hud_present(int slot) {
     HudLayer& L = g_hud[slot];
     static uint64_t usable = 0, total = 0, unmarked = 0;
     static const char* why = "none";
-    if (L.split && L.shown) return;   // the same picture again
+    const bool again = L.split && L.shown;   // the same picture: reported again, counted once
     if (!L.split) { g_scene_out = GeSceneFrame{}; unmarked++; }
-    else {
+    else if (!again) {
 #if defined(PSPRECOMP_HAVE_VKGL)
         vkgl::mirror_flush();
 #endif
         L.shown = true; total++;
+        L.usable = !L.bad;
         if (L.bad) {
-            g_scene_out = GeSceneFrame{};
             why = L.bad;
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[FGSPLIT] frame unusable: %s\n", L.bad);
-        } else { usable++; g_scene_out = GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut}; }
+        } else usable++;
     }
+    if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut} : GeSceneFrame{};
+    if (again) return;
     if ((total + unmarked) % 60 == 0) std::fprintf(stderr, "[FGSPLIT] usable %llu / %llu (%llu presents without a mark, last unusable: %s)\n",
         (unsigned long long)usable, (unsigned long long)total, (unsigned long long)unmarked, why);
 }
@@ -5365,8 +5373,7 @@ static void ge_draw_prim_one(
             if (g_glow[g_current_target].used) vkgl::mirror_drop(g_glow[g_current_target].fbo);
 #endif
             g_glow[g_current_target].used = false;
-            if (g_hud[g_current_target].shown) g_hud[g_current_target].split = false;
-            else hud_bad(g_current_target, "colour clear in the HUD");
+            g_hud[g_current_target].split = false;   // also a split that was never presented (rollback hold, dropped present)
         }
         glClear(clear_bits);
 #if defined(PSPRECOMP_HAVE_VKGL)
