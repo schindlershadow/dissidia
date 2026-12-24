@@ -1447,9 +1447,15 @@ struct KeyBuf {
     inline void a(const float* p, int c) { std::memcpy(&w[n], p, (size_t)c * 4); n += c; }
     uint64_t h = 0;   // nonzero after seal(): 64-bit hash of w[0..n), a pure function of the contents (copies keep it). Different hashes = different keys, so the 2 KB memcmp only runs on a hash match.
     inline void seal() {
-        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 0;
-        for (; i + 2 <= n; i += 2) { uint64_t v; std::memcpy(&v, &w[i], 8); x = (x ^ v) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
-        if (i < n) { x = (x ^ w[i]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
+        constexpr uint64_t K = 0xFF51AFD7ED558CCDull;
+        const auto mix = [](uint64_t x, uint64_t v) { x = (x ^ v) * K; return x ^ x >> 32; };
+        const uint64_t s = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; uint64_t a = s, b = s + K, c = s + 2 * K, d = s + 3 * K; int i = 0;
+        for (; i + 8 <= n; i += 8) {   // four chains side by side: a single one waits for each multiply (it was two thirds of fast_prim's own time)
+            uint64_t v[4]; std::memcpy(v, &w[i], 32);
+            a = mix(a, v[0]); b = mix(b, v[1]); c = mix(c, v[2]); d = mix(d, v[3]);
+        }
+        uint64_t x = mix(mix(mix(a, b), c), d);
+        for (; i < n; i++) x = mix(x, w[i]);
         h = x ? x : 1;
     }
     bool operator==(const KeyBuf& o) const {
@@ -2950,7 +2956,8 @@ static void ge_draw_prim_one(uint8_t* rdram, int prim_type, int count);
 // ---- Frame interpolation (ge_interp_set_frame, psp_ge_draw.h) ----
 namespace {
 static void ip_note_vp_tag();
-struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; };   // uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
+struct IpBones { float b[96]; };   // kept apart: only skinned draws have them, and most of a fight's draws are not
+struct IpMats { float w[12], v[12], p[16], tg[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; uint32_t bone = 0; uint64_t key = 0; };   // bone: its entry in IpTab::bones (skinned draws); uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
 std::mutex g_ip_set_mu;
 GeInterpTag g_ip_set;                  // the tag the game thread set for the frame it is building
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
@@ -2963,33 +2970,41 @@ bool g_ip_have = false;
 // filled per primitive and emptied every gameplay frame, where std::unordered_map costs too much in allocation and node
 // chasing.
 struct IpFlat {
-    std::vector<uint64_t> k; std::vector<uint32_t> v, ep; uint32_t epoch = 1, n = 0, mask = 0;
+    struct E { uint64_t k; uint32_t v, ep; };   // (together: one cache miss per look-up)
+    std::vector<E> e; uint32_t epoch = 1, n = 0, mask = 0;
     static uint64_t mix(uint64_t x) { x ^= x >> 31; x *= 0x7FB5D329728EA185ull; x ^= x >> 27; return x; }
     void grow() {
-        std::vector<uint64_t> ok; std::vector<uint32_t> ov, oe; ok.swap(k); ov.swap(v); oe.swap(ep);
+        std::vector<E> old; old.swap(e);
         const uint32_t cap = mask ? (mask + 1) * 2 : 4096;
-        k.assign(cap, 0); v.assign(cap, 0); ep.assign(cap, 0); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
-        for (size_t i = 0; i < ok.size(); i++) if (oe[i] == oldep) slot(ok[i]) = ov[i];
+        e.assign(cap, E{}); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
+        for (const E& o : old) if (o.ep == oldep) slot(o.k) = o.v;
     }
+    void prefetch(uint64_t key) const { if (mask) __builtin_prefetch(&e[uint32_t(mix(key)) & mask]); }
     uint32_t* find(uint64_t key) {
         if (!mask) return nullptr;
-        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (ep[i] != epoch) return nullptr; if (k[i] == key) return &v[i]; }
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (e[i].ep != epoch) return nullptr; if (e[i].k == key) return &e[i].v; }
     }
     uint32_t& slot(uint64_t key) {   // insert (value 0) or get
         if ((n + 1) * 2 > mask + 1) grow();
         for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) {
-            if (ep[i] != epoch) { ep[i] = epoch; k[i] = key; v[i] = 0; n++; return v[i]; }
-            if (k[i] == key) return v[i];
+            if (e[i].ep != epoch) { e[i] = {key, 0, epoch}; n++; return e[i].v; }
+            if (e[i].k == key) return e[i].v;
         }
     }
-    void clear() { n = 0; if (++epoch == 0) { std::fill(ep.begin(), ep.end(), 0u); epoch = 1; } }
+    void clear() { n = 0; if (++epoch == 0) { for (E& o : e) o.ep = 0; epoch = 1; } }
 };
 struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
-    IpFlat idx; std::vector<IpMats> mats;
-    void clear() { idx.clear(); mats.clear(); }
-    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); }
+    IpFlat idx; std::vector<IpMats> mats; std::vector<IpBones> bones;
+    uint32_t next = 0;   // the entry after the last one found: draws come in nearly the same order every frame, so mostly the one asked for next
+    void clear() { idx.clear(); mats.clear(); bones.clear(); next = 0; }
+    const IpMats* find_next(uint64_t key) {   // = find, for a draw's exact key
+        if (next < mats.size() && mats[next].key == key) return &mats[next++];
+        const uint32_t* i = idx.find(key); if (!i) return nullptr;
+        next = *i + 1; return &mats[*i];
+    }
+    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); bones.swap(o.bones); }
     const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
-    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
+    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); mats.back().key = a; idx.slot(a) = i; idx.slot(b) = i; }
 };
 IpTab g_ip_prev, g_ip_cur;
 IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
@@ -3030,7 +3045,7 @@ GeInterpTag ge_interp_current_tag() { std::lock_guard<std::mutex> lk(g_ip_set_mu
 constexpr uint64_t kIpOcc = 0x9E3779B97F4A7C15ull;
 static bool ip_pair_old() { static const bool o = ENV_HOT("PSPRECOMP_INTERP_PAIR_OLD") != nullptr; return o; }
 static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64_t lkey, const IpMats& cur, bool skinned) {
-    const IpMats* o = g_ip_prev.find(key);
+    const IpMats* o = g_ip_prev.find_next(key);
     if (!o) o = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
     if (skinned || ip_pair_old() || (o && std::memcmp(o->w, cur.w, sizeof cur.w) == 0)) return o;   // (skinned: the place is in the bones)
     const IpMats* nearest = nullptr; float nd = 9.0f;   // 3 m, as ip_far
@@ -3086,9 +3101,10 @@ static IpStat g_ip_stat;
 // A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
 struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
 IpView g_ip_view;
-static bool ip_apply_view(GeState& st, const IpMats& cur, IpMats* saved) {
+struct IpSaved { IpMats m; bool skin = false; float b[96]; };   // what ip_apply changed in the draw's state, as it was
+static bool ip_apply_view(GeState& st, const IpMats& cur, IpSaved* saved) {
     if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
-    *saved = cur;
+    saved->m = cur;
     std::memcpy(st.view_matrix, g_ip_view.v1, sizeof cur.v); std::memcpy(st.proj_matrix, g_ip_view.p1, sizeof cur.p);
     g_ge_state_gen++; g_ip_stat.viewonly++;
     return true;
@@ -3140,7 +3156,7 @@ static bool rb_tgtlog_on() { static const bool on = ENV_HOT("PSPRECOMP_RB_TGTLOG
 static uint32_t rb_cur_tag() { return g_ip_seq; }
 void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
-static bool ip_apply(int prim_type, int count, IpMats* saved) {
+static bool ip_apply(int prim_type, int count, IpSaved* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
     { static const bool tx = ENV_HOT("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
       if (tx) { static std::map<uint32_t, uint32_t> cur, prev; static uint32_t cseq = ~0u; static uint32_t pn = 0, cn = 0;
@@ -3194,7 +3210,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         g_ip_have = g_ip_tab_gen + 1 == g_ip_gen;                       // the previous table is the gameplay frame just before
         g_ip_tab_gen = g_ip_gen;
     }
-    if (g_ip_seq != g_ip_occ_seq) { g_ip_occ.clear(); g_ip_occ_seq = g_ip_seq; }
+    if (g_ip_seq != g_ip_occ_seq) { g_ip_occ.clear(); g_ip_occ_seq = g_ip_seq; g_ip_prev.next = 0; }
     if (ge_vtype_through(st.vertex_type)) {   // 2D (HUD, screen copies): no matrices. The HUD that follows a fighter (lock-on ring, target
         g_ip_stat.flat++;                     // pointer: hud_fixed_tex) is placed by the game on gameplay frames only: its screen position is
         if (hud_fixed_tex(st)) g_ip2d_on = true;   // moved with the blended fighter it is on (ge_draw_through_ip, called by the vertex decoder)
@@ -3202,16 +3218,19 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
+    g_ip_occ.prefetch(lbase);
     const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * kIpOcc);
     const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * kIpOcc);
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
-    std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
+    std::memcpy(cur.p, st.proj_matrix, sizeof cur.p);
+    const bool skin = ge_vtype_weight(st.vertex_type) != 0 || (st.vertex_type & 0x1C000u) != 0;   // (without weights nothing reads the bones)
     std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
     cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
     const IpMats* pvp = g_ip_have ? ip_pair(base, lbase, key, lkey, cur, (st.vertex_type & 0x1C000u) != 0) : nullptr;
     if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
         if (const IpMats* q = pvp) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
+        if (skin) { cur.bone = static_cast<uint32_t>(g_ip_cur.bones.size()); std::memcpy(g_ip_cur.bones.emplace_back().b, st.bone_matrix, sizeof(IpBones)); }
         g_ip_cur.put(key, lkey, cur);
     }
     static const bool diag = ENV_HOT("PSPRECOMP_INTERP_LOG") != nullptr;
@@ -3222,7 +3241,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
         const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
         if (pm && ph != g_ip_vhash_prev.end()) {
-            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || std::memcmp(pm->b, cur.b, sizeof cur.b);
+            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || (skin && std::memcmp(g_ip_prev.bones[pm->bone].b, st.bone_matrix, sizeof(IpBones)));
             if (mat) g_ip_stat.matmove++; else if (ph->second != vh) { g_ip_stat.vtxonly++; g_ip_stat.vtxprims += count; }
         }
     }
@@ -3242,20 +3261,22 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
                 pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
         g_ip_stat.cut_n++; return !ip_cut(pv.v, cur.v) && ip_apply_view(st, cur, saved); }
     g_ip_stat.applied++;
-    *saved = cur;
+    saved->m = cur;
+    const float* const pb = skin ? g_ip_prev.bones[pv.bone].b : nullptr;   // (both keys hold the vertex type: the one before is skinned too)
+    if ((saved->skin = skin)) std::memcpy(saved->b, st.bone_matrix, sizeof saved->b);
     if (st.vertex_type & 0x1C000u) {   // a skinned draw (fighter): its root on screen, newest and blended (for following 2D draws)
         if (g_ip_anchor_seq != g_ip_seq) { g_ip_anchors.clear(); g_ip_anchor_seq = g_ip_seq; }
         float bw[12], bv[12], bp[16], bb[12];
         ip_lerp(bw, pv.w, cur.w, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12); ip_lerp(bv, pv.v, cur.v, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
-        ip_lerp(bp, pv.p, cur.p, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 16); ip_lerp(bb, pv.b, cur.b, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
+        ip_lerp(bp, pv.p, cur.p, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 16); ip_lerp(bb, pb, saved->b, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
         IpAnchor a;
-        if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cur.p, cur.b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
+        if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cur.p, saved->b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
         if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cur.p, sizeof cur.p); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
     }
     g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
     const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
     ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
-    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
+    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); if (skin) ip_lerp(st.bone_matrix, pb, saved->b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
     g_ip_view.seq = g_ip_seq; std::memcpy(g_ip_view.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_view.p0, cur.p, sizeof cur.p);
     std::memcpy(g_ip_view.v1, st.view_matrix, sizeof cur.v); std::memcpy(g_ip_view.p1, st.proj_matrix, sizeof cur.p);
@@ -3345,10 +3366,10 @@ bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     g_ip_rdram = rdram;
     struct Ip2dOff { ~Ip2dOff() { g_ip2d_on = false; } } ip2d_off;
-    IpMats ip_saved;
-    struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
+    IpSaved ip_saved;
+    struct IpRestore { IpSaved* s; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut(); const IpMats* m = &s->m;
         std::memcpy(st.world_matrix, m->w, sizeof m->w); std::memcpy(st.view_matrix, m->v, sizeof m->v);
-        std::memcpy(st.proj_matrix, m->p, sizeof m->p); std::memcpy(st.bone_matrix, m->b, sizeof m->b);
+        std::memcpy(st.proj_matrix, m->p, sizeof m->p); if (s->skin) std::memcpy(st.bone_matrix, s->b, sizeof s->b);
         std::memcpy(st.tgen_matrix, m->tg, sizeof m->tg);
         st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3]; g_ge_state_gen++; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
