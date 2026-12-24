@@ -58,7 +58,7 @@ COST = {
     'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
     'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
 SPEED = 0.0083                                      # speed_test() there
-NO_GPU = 1.2                                        # times this without a graphics card
+NO_GPU = 1.16                                       # times this without a graphics card
 
 
 def progress(n):

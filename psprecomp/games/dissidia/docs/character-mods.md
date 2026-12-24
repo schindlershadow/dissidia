@@ -561,10 +561,10 @@ all 27 fighters, or those the player ticks (**Fighters**), on the player's machi
 6. `remove` deletes the folders this tool made with their `-looks` folders, their draws in `fx_shaders/` and the marker; nothing else.
 
 - `PROGRESS n` lines feed the installer's bar. Measured with v14 on a Ryzen 5 9600X with 16 GB free (5 at a time): all 27 in 7
-  minutes with a Radeon RX 7900 GRE, CPUTIME without; at most 2.7 GB of memory for one build (Bartz); up to 320 MB of scratch files each, 3.0 GB for the finished 27 and 250 MB for the
+  minutes (410 s) with a Radeon RX 7900 GRE, 8 (466 s) without; at most 2.7 GB of memory for one build (Bartz); up to 320 MB of scratch files each, 3.0 GB for the finished 27 and 250 MB for the
   Python libraries.
 - **Graphics card** (`ntmod/gpu.py`, extra `nt_gpu`): compute shaders do the three heaviest sums (Vulkan, DirectX 12 or Metal); fitting,
-  packing and everything else stay on the processor, so the gain is about a fifth. The models differ from the processor's by rounding.
+  packing and everything else stay on the processor, so the gain is about a seventh. The models differ from the processor's by rounding.
 - **Estimate**: `COST` (seconds of each build, measured) times this computer's `speed_test()` against `SPEED`, over the builds that run at a
   time. After a change to the builder's speed copy the `<fighter>: ready (N s)` lines of a full install into `COST`.
 - Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
