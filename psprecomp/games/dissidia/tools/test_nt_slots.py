@@ -28,6 +28,12 @@ co = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [0, 0, 0], [1, 0, 0], [0, 1, 0],
 b = Mesh(co, [[0, 1, 2], [5, 4, 3], [1, 6, 2]], co[[0, 1, 2, 5, 4, 3, 1, 6, 2], :2])
 assert b.double_sided(np.ones(7, bool), tag='back', skip=b.has_back()) == 1 and len(b.tri) == 4
 
+# a repeated triangle goes (whichever corner it starts at) unless it is see-through, turned round or weighted otherwise
+r = Mesh(co, [[0, 1, 2], [4, 5, 3], [2, 1, 0], [1, 2, 0], [0, 1, 2]], co[[0, 1, 2, 4, 5, 3, 2, 1, 0, 1, 2, 0, 0, 1, 2], :2], weights=[{'a': 1.0}] * 3 + [{'a': 1.0}] * 4)
+r2 = r.copy(); r2.weights[3] = {'b': 1.0}
+assert r.drop_repeats(np.array([1, 1, 1, 1, 0], bool)) == 2 and r.tri.tolist() == [[0, 1, 2], [2, 1, 0], [0, 1, 2]], r.tri
+assert r2.drop_repeats(np.ones(5, bool)) == 2 and [4, 5, 3] in r2.tri.tolist()
+
 sheet = np.random.default_rng(1).integers(120, 256, (64, 64, 4)).astype(np.uint8); sheet[..., 3] = 255   # lid skin
 sheet[0] = 0
 for k in range(1, 6):

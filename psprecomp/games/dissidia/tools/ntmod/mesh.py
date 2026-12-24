@@ -83,6 +83,19 @@ class Mesh:
         have = set(map(tuple, turn(ids).tolist()))
         return np.fromiter((t in have for t in map(tuple, turn(ids[:, ::-1]).tolist())), bool, len(ids))
 
+    def drop_repeats(self, solid):
+        """triangles (of the bool mask `solid`: opaque ones) that are there twice go: same corners, UVs, weights and slot, same
+        way round. A see-through one stays: drawn twice it is denser. -> how many"""
+        ws = {}
+        wid = np.array([ws.setdefault(tuple(sorted((b, round(x, 2)) for b, x in w.items() if x >= 0.005)), len(ws)) for w in self.weights])
+        key = np.concatenate([self.co[self.tri], self.uv, wid[self.tri][..., None], np.broadcast_to(self.mat[:, None, None], (len(self.tri), 3, 1))], 2)
+        ids = np.unique(key.round(5).reshape(-1, 7) + 0.0, axis=0, return_inverse=True)[1].reshape(-1, 3)
+        ids = ids[np.arange(len(ids))[:, None], (ids.argmin(1)[:, None] + np.arange(3)) % 3]
+        keep = ~solid
+        keep[np.unique(ids, axis=0, return_index=True)[1]] = True
+        self.tri, self.uv, self.mat = self.tri[keep], self.uv[keep], self.mat[keep]
+        return int((~keep).sum())
+
     def double_sided(self, verts, tag=None, skip=None):
         """every triangle whose corners are all in `verts` (bool mask) gets a reversed copy (the game culls back
         faces). tag None: the copy shares the vertices (thin cards: lashes). tag 'name': the copy gets its own vertices,

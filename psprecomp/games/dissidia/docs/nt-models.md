@@ -84,9 +84,9 @@ mask is drawn without culling). The scene limits counted strip joins as triangle
 of the RT shadows / reflections; now 8.5 at the same frame time (`[CAPLIMIT]` lines; `PSPRECOMP_RT_MAX_TRIS` 400000, `PSPRECOMP_RML_MAX_TRIS`
 200000: 1 million each costs 7 -> 17 ms). The lists are copied by a few threads (`psp_par_copy`, `PSPRECOMP_COPY_THREADS=0` = one).
 
-Mod version 12 (`mesh.has_back`): the back-face step also copied NT triangles that already have a back, so these were stored and drawn twice
-(Garland 22 % of all triangles). Compared with version 11, no triangle position is lost and UVs, weights and texture slots are the same; normals
-differ only where a front and a back share a vertex (mostly eyelash cards, where version 11 had twice as many wrong ones).
+Mod version 12: triangles that were stored and drawn twice are left out (`mesh.drop_repeats`, last step of `fit_body`: opaque, same corners, UVs,
+weights and slot). Where they came from: NT's own body has them twice (Garland, 22 % of all triangles), or two outfit sets of a recipe's
+`extra` share them (Emperor, Gabranth, Kuja, Vaan). The back-face step also no longer copies lash cards that have their own backs (`has_back`).
 
 Model files that do not fit in video memory log `[MODELS] heap 0x04110000 alloc(...) FAILED`: the game asks that 2 MB heap first and then takes
 the model pool, so the line is normal for an NT model.

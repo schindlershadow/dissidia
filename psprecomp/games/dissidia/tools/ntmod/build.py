@@ -314,7 +314,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
             extra[id(face_pic)] = extra[id(pics[fc['texture']])]
     prep.tag(meshes, recipe['tags'])
     ds = set(recipe.get('double_sided', ()))
-    n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back', skip=m.has_back()) for m in meshes   # (NT has some backs already: 22 % of Garland's triangles were drawn twice)
+    n_ds = sum(m.double_sided(np.ones(len(m), bool), tag='back', skip=m.has_back()) for m in meshes   # (NT's lash cards have their backs already)
                if m.attrs['part'][0] in ds)
     if n_ds:
         log('double-sided: %d triangles' % n_ds)
@@ -426,6 +426,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         if os.environ.get('NTMOD_FIT_ONLY'):
             raise SystemExit('fit dumped')
     log('fitted onto the game skeleton (%.1f s)' % (time.time() - t0))
+    solid = ~np.array(src.cutout, bool)[src.mat]
     F.atlas(src, tex_size, extra, max(512, tex_size // 2))  # material map at half size: NT's maps are soft
     log('%dx%d texture (%.1f s)' % (tex_size, tex_size, time.time() - t0))
     if recipe.get('cape') and recipe['cape'].get('chain'):   # (a survey draft's cape with no chain yet: the part keeps its own weights)
@@ -451,6 +452,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         for k, on in (recipe.get('ride') or {}).items():    # again: mend changed what they ride on (the Ninja's fringe floated off)
             _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     _eyelid_material(src)
+    # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
+    log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
 
