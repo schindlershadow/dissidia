@@ -25,6 +25,7 @@
 #include <windows.h>
 #include <direct.h>
 #include <io.h>
+#undef near   // windows.h makes it an empty macro that eats variables of that name
 #else
 #include <sys/statvfs.h>
 #include <sys/mman.h>

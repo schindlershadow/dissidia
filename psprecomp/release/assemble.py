@@ -338,9 +338,11 @@ def main():
     if os.path.isdir(tlic):
         for fn in os.listdir(tlic):
             shutil.copy2(os.path.join(tlic, fn), os.path.join(out, "licenses", fn))
+    fg_bin = os.path.join(out, "sdk", "bin")   # frame generation's helper programs, where this release has them
+    has_fg = os.path.isdir(fg_bin) and any(n.startswith("psprecomp-fg-") for n in os.listdir(fg_bin))
     subprocess.check_call([sys.executable, os.path.join(a.repo, "release", "third_party_notices.py"),
                            "--versions", os.path.join(a.repo, "toolchain", "versions.json"),
-                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")])
+                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")] + (["--fg-helpers"] if has_fg else []))
     keyfile = os.path.join(a.repo, "games", "dissidia", "update_key.pub")
     if os.path.isfile(keyfile):
         shutil.copy2(keyfile, os.path.join(out, "game", "update_key.pub"))

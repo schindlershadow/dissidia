@@ -1,5 +1,6 @@
 // Client for the frame generation host program (MAKO FG's mako-fg-host, or our helpers that speak the same messages).
 // Images and the timeline semaphore are shared with it (vkgl_share.cpp); this file only moves messages and handles. No GL.
+// Linux: psp_fg_host.cpp; Windows: psp_fg_host_win.cpp.
 // Without PSPRECOMP_HAVE_FG every call fails (psp_fg_host.cpp).
 #pragma once
 #include <atomic>
@@ -31,6 +32,7 @@ private:
     void watch();
     void set_lost();
     std::intptr_t ctrl_ = -1, ctx_ = -1, wake_ = -1;
+    std::intptr_t proc_ = -1, job_ = -1;   // Windows: the helper, and the job that ends it with us
     int device_ = -1;
     std::atomic<bool> lost_{false}, quit_{false};
     std::mutex mu_;

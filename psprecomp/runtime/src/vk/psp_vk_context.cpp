@@ -148,7 +148,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     // Frame generation: images and a timeline semaphore shared with the host program (vkgl_share.cpp).
     VkPhysicalDeviceTimelineSemaphoreFeatures tsf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_TIMELINE_SEMAPHORE_FEATURES};
 #ifdef PSPRECOMP_HAVE_FG   // elsewhere the device is created as without the feature
+#ifdef _WIN32
+    static const char* const fg_exts[] = {"VK_KHR_external_memory_win32", "VK_KHR_external_semaphore_win32", "VK_KHR_timeline_semaphore"};
+#else
     static const char* const fg_exts[] = {"VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd", "VK_KHR_timeline_semaphore"};
+#endif
     if (std::all_of(std::begin(fg_exts), std::end(fg_exts), [&](const char* n) { return has_ext(dep, n); }) && vkGetPhysicalDeviceFeatures2) {
         VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f2.pNext = &tsf;
         vkGetPhysicalDeviceFeatures2(phys_, &f2);

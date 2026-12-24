@@ -8,16 +8,29 @@ endif()
 
 # Vulkan is opened at run time: a release has no libvulkan to link (and these programs need none at build time).
 add_library(volk STATIC ${third}/bloodframe-mako/volk/volk.c)
+if(WIN32)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+    set(channel channel_win.cpp)
+else()
+    set(channel channel_posix.cpp)
+endif()
 target_include_directories(volk SYSTEM PUBLIC ${third}/bloodframe-mako/volk ${vk_includes})
 target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
 target_link_libraries(volk PUBLIC ${CMAKE_DL_LIBS})
 
 function(psp_fg_helper name)
-    add_executable(${name} main.cpp ${ARGN})
+    add_executable(${name} main.cpp ${channel} ${ARGN})
     target_compile_features(${name} PRIVATE cxx_std_20)
     target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
     target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
     target_link_libraries(${name} PRIVATE volk)
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE shell32)
+    endif()
+    if(PSPRECOMP_BUNDLED_DEPS)
+        target_link_options(${name} PRIVATE -s)   # no debug info in a release
+    endif()
+    install(TARGETS ${name} RUNTIME DESTINATION bin COMPONENT fg)   # release/build_release.py puts them into sdk/bin
 endfunction()
 
 file(GLOB translator CONFIGURE_DEPENDS ${third}/lsfg4-vk/third_party/dxbc/src/*/*.cpp)

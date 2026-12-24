@@ -12,6 +12,12 @@
 #include <fstream>
 #include <stdexcept>
 #include <vector>
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+#endif
 
 namespace fs = std::filesystem;
 
@@ -145,19 +151,47 @@ std::vector<std::string> vdf_values(const fs::path& file, const std::string& key
     return out;
 }
 
+#ifdef _WIN32
+std::string env(const char* name) {   // UTF-8
+    const std::wstring w(name, name + std::char_traits<char>::length(name));
+    const wchar_t* e = _wgetenv(w.c_str());
+    return e ? fs::path(e).u8string() : "";
+}
+
+// Where Steam says it is installed.
+std::vector<fs::path> steam_roots() {
+    wchar_t value[1024];
+    DWORD size = sizeof value;
+    if (RegGetValueW(HKEY_CURRENT_USER, L"Software\\Valve\\Steam", L"SteamPath", RRF_RT_REG_SZ, nullptr, value, &size) != ERROR_SUCCESS || !value[0])
+        return {};
+    return {fs::path(value)};
+}
+#else
+std::string env(const char* name) {
+    const char* e = std::getenv(name);
+    return e ? e : "";
+}
+
+std::vector<fs::path> steam_roots() {
+    const std::string home = env("HOME");
+    if (home.empty()) return {};
+    std::vector<fs::path> roots;
+    for (const char* root : {".steam/steam", ".local/share/Steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"})
+        roots.push_back(fs::u8path(home) / root);
+    return roots;
+}
+#endif
+
 }  // namespace
 
-Lossless psp_find_lossless() {
+Lossless psp_find_lossless(const std::string& steam_path) {
     Lossless first;
     first.why = "Lossless Scaling was not found";
     try {
         std::error_code ec;
-        if (const char* e = std::getenv("PSPRECOMP_LSFG_DLL"); e && *e)
+        if (const std::string e = env("PSPRECOMP_LSFG_DLL"); !e.empty())
             return fs::exists(fs::u8path(e), ec) ? check(fs::u8path(e)) : first;
-        const char* home = std::getenv("HOME");
-        if (!home || !*home) return first;
-        for (const char* root : {".steam/steam", ".local/share/Steam", ".var/app/com.valvesoftware.Steam/.local/share/Steam"}) {
-            const fs::path steam = fs::u8path(home) / root;
+        for (const fs::path& steam : steam_path.empty() ? steam_roots() : std::vector<fs::path>{fs::u8path(steam_path)}) {
             std::vector<std::string> libraries = vdf_values(steam / "steamapps/libraryfolders.vdf", "path");
             libraries.insert(libraries.begin(), steam.u8string());
             for (const std::string& library : libraries) {

@@ -1,6 +1,9 @@
-// Messages of the frame generation host, protocol 3: host byte order, one message per socket packet.
+// Messages of the frame generation host, protocol 3: host byte order, one message per socket packet (Windows: per message of a
+// message mode named pipe). Handles travel beside the request: SCM_RIGHTS on Linux; on Windows the client duplicates them into the
+// host and appends their values to the request, one uint64_t each, in the same order.
 #pragma once
 #include <cstdint>
+#include <string>
 
 constexpr uint32_t kFgProtocol = 3;
 enum : uint32_t { kFgHello = 1, kFgDevices = 2, kFgOpen = 4, kFgSchedule = 5, kFgReady = 6 };
@@ -30,3 +33,6 @@ struct FgDevice {         // FgReply::text of kFgDevices holds FgReply::first of
     uint8_t driver_uuid[16], device_uuid[16];
 };
 static_assert(sizeof(FgDevice) == 332 && kFgMaxDevices * sizeof(FgDevice) <= sizeof(FgReply::text), "protocol layout");
+
+/// The client's one request and reply, per platform. 1 = done, 0 = the host said no, -1 = no answer (dead or hung).
+int fg_exchange(std::intptr_t channel, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err);

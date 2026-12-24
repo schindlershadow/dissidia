@@ -3,8 +3,8 @@
 // messages of psp_fg_protocol.h, so the game's client (psp_fg_host.cpp) treats it like mako-fg-host. The game signals the
 // timeline to v after writing a source (A, B, A, ...), we signal v+n after writing its n outputs; the next input is v+n+1.
 // Every GPU wait here is on a value the game signals. PSPRECOMP_FG_TIMING=1 prints each batch's GPU time when its context closes.
+#include "channel.h"
 #include "engine.h"
-#include "psp_fg_protocol.h"
 
 #include <algorithm>
 #include <cmath>
@@ -15,79 +15,12 @@
 #include <string>
 #include <vector>
 
-// ---- Platform: the sockets and the handles (Windows comes with its pipe and NT handles) --------------------------------------
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 namespace {
-
-constexpr int kMaxFds = 4 + kFgMaxTimes;
-constexpr VkExternalMemoryHandleTypeFlagBits kMemoryHandle = VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT;
-const char* const kDeviceExtensions[] = {"VK_KHR_external_memory_fd", "VK_KHR_external_semaphore_fd"};
-
-/// The game waits for the process it started to exit: we go on in a second one.
-void detach() {
-    setenv("DISABLE_LSFGVK", "1", 1);   // the lsfg-vk layer must not generate on top of us
-    const pid_t pid = fork();
-    if (pid) _exit(pid < 0 ? 1 : 0);
-}
-
-/// Waits for a request on either socket (ctx may be -1). Returns the one that has something.
-int wait_socket(int ctrl, int ctx) {
-    pollfd p[2] = {{ctrl, POLLIN, 0}, {ctx, POLLIN, 0}};
-    while (poll(p, 2, -1) < 0) {}
-    return p[0].revents ? ctrl : ctx;
-}
-
-/// One request and the descriptors that came with it (ours to close). False: the other side is gone.
-bool receive(int fd, FgRequest& q, std::vector<int>& fds, bool& whole) {
-    iovec io{&q, sizeof q};
-    alignas(cmsghdr) char cbuf[CMSG_SPACE(kMaxFds * sizeof(int))];
-    msghdr m{};
-    m.msg_iov = &io; m.msg_iovlen = 1; m.msg_control = cbuf; m.msg_controllen = sizeof cbuf;
-    const ssize_t n = recvmsg(fd, &m, MSG_CMSG_CLOEXEC);
-    if (n <= 0) return false;
-    fds.clear();
-    for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))
-        if (c->cmsg_level == SOL_SOCKET && c->cmsg_type == SCM_RIGHTS) {
-            fds.resize((c->cmsg_len - CMSG_LEN(0)) / sizeof(int));
-            std::memcpy(fds.data(), CMSG_DATA(c), fds.size() * sizeof(int));
-        }
-    whole = n == (ssize_t)sizeof q && !(m.msg_flags & (MSG_TRUNC | MSG_CTRUNC));
-    return true;
-}
-
-/// Whether the client's socket is closed: then nothing of ours matters any more.
-bool hung_up(int fd) {
-    pollfd p{fd, POLLRDHUP, 0};
-    return poll(&p, 1, 0) > 0;
-}
-
-void send_reply(int fd, const FgReply& r, size_t text) { send(fd, &r, kFgReplyMin + text, MSG_NOSIGNAL); }
-void close_handle(int fd) { if (fd >= 0) close(fd); }
-
-/// Imports `fd` as the memory of `image`. The descriptor is Vulkan's on success.
-bool import_memory(VkDevice dev, VkImage image, VkDeviceSize size, uint32_t type, int fd, VkDeviceMemory* out) {
-    VkMemoryDedicatedAllocateInfo ded{VK_STRUCTURE_TYPE_MEMORY_DEDICATED_ALLOCATE_INFO};
-    ded.image = image;
-    VkImportMemoryFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_MEMORY_FD_INFO_KHR};
-    imp.pNext = &ded; imp.handleType = kMemoryHandle; imp.fd = fd;
-    VkMemoryAllocateInfo ai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
-    ai.pNext = &imp; ai.allocationSize = size; ai.memoryTypeIndex = type;
-    return vkAllocateMemory(dev, &ai, nullptr, out) == VK_SUCCESS;
-}
-
-bool import_semaphore(VkDevice dev, VkSemaphore s, int fd) {
-    VkImportSemaphoreFdInfoKHR imp{VK_STRUCTURE_TYPE_IMPORT_SEMAPHORE_FD_INFO_KHR};
-    imp.semaphore = s; imp.handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_OPAQUE_FD_BIT; imp.fd = fd;
-    return vkImportSemaphoreFdKHR(dev, &imp) == VK_SUCCESS;
-}
 
 // ---- Vulkan -----------------------------------------------------------------------------------------------------------------
 constexpr int kBatches = 3;
 constexpr uint64_t kBatchTimeoutNs = 2000000000ull;
-constexpr int kCtrl = 3;   // the client's socket
+intptr_t g_ctrl = -1;   // the game's control channel
 constexpr VkImageSubresourceRange kColor{VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
 
 void check(VkResult r, const char* what) {
@@ -198,7 +131,7 @@ struct Context {
         for (int i = 0; i < kBatches; i++) {
             Batch& b = batches[(count + i) % kBatches];
             for (int ms = 0; !wait(b, 10000000); ms += 10)
-                if (ms >= 1000 || hung_up(kCtrl)) _exit(0);
+                if (ms >= 1000 || channel_hung_up(g_ctrl)) leave(0);
         }
         for (const auto& [n, ms] : times) std::printf("[FG] batch n=%d gpu %.3f ms\n", n, ms);
         std::fflush(stdout);
@@ -228,7 +161,7 @@ struct Context {
     }
 
     /// Imports an image the game created (vkgl_share.cpp: the create info has to be the same). Takes `fd`.
-    void add_image(uint32_t w, uint32_t h, int& fd) {
+    void add_image(uint32_t w, uint32_t h, intptr_t& fd) {
         const VkDevice dev = g.gpu.device;
         images.emplace_back();
         Image& im = images.back();
@@ -251,8 +184,8 @@ struct Context {
         check(vkCreateImageView(dev, &vi, nullptr, &im.view), "image view");
     }
 
-    /// fds: context socket (the caller's), source A, source B, timeline, outputs. What is imported is set to -1.
-    void open(const FgRequest& q, std::vector<int>& fds, const char* arg) {
+    /// fds: context channel (the caller's), source A, source B, timeline, outputs. What is imported is set to -1.
+    void open(const FgRequest& q, std::vector<intptr_t>& fds, const char* arg) {
         const VkDevice dev = g.gpu.device;
         if (!q.count || q.count > uint32_t(kFgMaxTimes) || fds.size() != 4 + q.count || q.encoding != 0 || !q.width || !q.height ||
             q.width > 16384 || q.height > 16384)
@@ -359,21 +292,21 @@ struct Context {
 }  // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) { std::fprintf(stderr, "usage: %s <%s>\n", argv[0], "Lossless.dll or model folder"); return 2; }
-    std::setvbuf(stdout, nullptr, _IOLBF, 0);   // we leave with _exit: what the layers print must be out already
-    detach();
+    std::setvbuf(stdout, nullptr, _IOLBF, 0);   // we leave with leave(): what the layers print must be out already
+    std::string arg;
+    if (!channel_open(argc, argv, &arg, &g_ctrl)) { std::fprintf(stderr, "usage: %s <%s> (started by the game)\n", argv[0], "Lossless.dll or model folder"); return 2; }
     Gpu gpu;
     std::unique_ptr<Context> context;
-    int ctx = -1;
+    intptr_t ctx = -1;
     static FgReply reply;
-    std::vector<int> fds;
-    // Leaving is always _exit: a submitted batch may wait for a value that will never come.
+    std::vector<intptr_t> fds;
+    // Leaving is always leave(): a submitted batch may wait for a value that will never come.
     for (;;) {
-        const int fd = wait_socket(kCtrl, ctx);
+        const intptr_t fd = channel_wait(g_ctrl, ctx);
         FgRequest q{};
         bool whole = false;
-        if (!receive(fd, q, fds, whole)) {
-            if (fd == kCtrl) _exit(0);
+        if (!channel_receive(fd, q, fds, whole)) {
+            if (fd == g_ctrl) leave(0);
             context.reset();
             close_handle(ctx);
             ctx = -1;
@@ -381,7 +314,7 @@ int main(int argc, char** argv) {
         }
         reply = {};
         size_t text = 0;
-        int to = fd;
+        intptr_t to = fd;
         try {
             if (!whole) throw std::runtime_error("bad request");
             if (q.op == kFgHello) {
@@ -390,7 +323,7 @@ int main(int argc, char** argv) {
                 if (!gpu.instance) gpu.open_instance();
                 reply.first = gpu.devices(reinterpret_cast<FgDevice(&)[kFgMaxDevices]>(reply.text));
                 text = reply.first * sizeof(FgDevice);
-            } else if (q.op == kFgOpen && fd == kCtrl && !fds.empty()) {
+            } else if (q.op == kFgOpen && fd == g_ctrl && !fds.empty()) {
                 context.reset();
                 close_handle(ctx);
                 ctx = to = fds[0];
@@ -398,7 +331,7 @@ int main(int argc, char** argv) {
                 if (!gpu.instance) gpu.open_instance();
                 gpu.open_device(q.device);
                 context = std::make_unique<Context>(gpu);
-                context->open(q, fds, argv[1]);
+                context->open(q, fds, arg.c_str());
             } else if (q.op == kFgSchedule && fd == ctx && context) {
                 context->schedule(q);
             } else throw std::runtime_error("unknown request");
@@ -409,8 +342,8 @@ int main(int argc, char** argv) {
             text = std::strlen(reply.text) + 1;
             std::fprintf(stderr, "[FG] %s\n", e.what());
         }
-        send_reply(to, reply, text);
-        for (int f : fds) close_handle(f);
+        channel_send(to, reply, text);
+        for (intptr_t f : fds) close_handle(f);
         fds.clear();
     }
 }

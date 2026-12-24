@@ -2,20 +2,36 @@
 // real program, with images shared from the Vulkan layer. That part needs a display for its (hidden) window: xvfb-run works.
 // PSPRECOMP_FG_HELPER=<psprecomp-fg-lsfg|-mako> with PSPRECOMP_FG_ARG=<Lossless.dll|model folder> runs it against our own
 // helpers (fg_helper/) instead. PSPRECOMP_FG_TIMING=1 adds GPU times. An argument runs only the test of that name.
+// On Windows the handle count stands in for /proc/self/fd, and a test of the job object is added.
 #include "psp_fg_host.h"
+#ifdef _WIN32
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <tlhelp32.h>
+#include <filesystem>
+#else
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <string>
 #include <thread>
+#include <vector>
 #ifdef TEST_FG_REAL
 #include "../src/vk/vkgl.h"
 #include "psp_gl.h"
+#define SDL_MAIN_HANDLED   // our main(), also on Windows
 #include <SDL.h>
 #include <cmath>
 #include <vector>
@@ -26,32 +42,109 @@ static int g_failed = 0;
 
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+
+// ---- Platform: handles, and looking at the host's process -------------------------------------------------------------------
+#ifdef _WIN32
+static int fd_count() { DWORD n = 0; GetProcessHandleCount(GetCurrentProcess(), &n); return (int)n; }
+static FgHandle any_handle() { return reinterpret_cast<FgHandle>(CreateEventW(nullptr, TRUE, FALSE, nullptr)); }
+static void close_any(FgHandle h) { CloseHandle(reinterpret_cast<HANDLE>(h)); }
+
+static std::string utf8(const wchar_t* w) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, w, -1, nullptr, 0, nullptr, nullptr);
+    std::string s(n > 0 ? n - 1 : 0, 0);
+    if (n > 1) WideCharToMultiByte(CP_UTF8, 0, w, -1, s.data(), n - 1, nullptr, nullptr);
+    return s;
+}
+// Beside this program: the build folder may have been copied to another machine.
+static const std::string& fake_host() {
+    static const std::string path = [] {
+        wchar_t self[MAX_PATH];
+        GetModuleFileNameW(nullptr, self, MAX_PATH);
+        return (std::filesystem::path(self).parent_path() / L"fake_fg_host.exe").u8string();
+    }();
+    return path;
+}
+static std::string env_utf8(const char* name) {
+    const std::wstring w(name, name + std::strlen(name));
+    const wchar_t* e = _wgetenv(w.c_str());
+    return e ? utf8(e) : "";
+}
+static std::string base_name(const std::string& path) { return path.substr(path.find_last_of("/\\") + 1); }
+// Processes of this program's file name that `parent` started.
+static std::vector<DWORD> children(const std::string& program, DWORD parent) {
+    std::vector<DWORD> out;
+    const HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    PROCESSENTRY32 e{};
+    e.dwSize = sizeof e;
+    for (BOOL ok = Process32First(snap, &e); ok; ok = Process32Next(snap, &e))
+        if (e.th32ParentProcessID == parent && !_stricmp(e.szExeFile, base_name(program).c_str())) out.push_back(e.th32ProcessID);
+    CloseHandle(snap);
+    return out;
+}
+static int running(const std::string& program, const std::string&) { return (int)children(program, GetCurrentProcessId()).size(); }
+// Handles open in the one host that is running; 0 = not looked at.
+static int host_handles(const std::string& program) {
+    const std::vector<DWORD> p = children(program, GetCurrentProcessId());
+    DWORD n = 0;
+    if (p.size() == 1)
+        if (const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p[0])) { GetProcessHandleCount(h, &n); CloseHandle(h); }
+    return (int)n;
+}
+#else
 static int fd_count() {
     int n = 0;
     if (DIR* d = opendir("/proc/self/fd")) { while (readdir(d)) n++; closedir(d); }
     return n;
 }
+static FgHandle any_handle() { return eventfd(0, EFD_CLOEXEC); }
+static void close_any(FgHandle h) { close((int)h); }
+static int host_handles(const std::string&) { return 0; }   // the host left our process tree
+static std::string fake_host() { return FAKE_FG_HOST; }
+static std::string env_utf8(const char* name) { const char* e = std::getenv(name); return e ? e : ""; }
+static int running(const std::string& program, const std::string& arg) {
+    int n = 0;
+    const std::string want = program + '\0' + arg + '\0';
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/cmdline").c_str(), "rb")) {
+                std::string got(want.size() + 1, 0);
+                got.resize(std::fread(got.data(), 1, got.size(), f));
+                std::fclose(f);
+                n += got == want;
+            }
+        }
+        closedir(d);
+    }
+    return n;
+}
+#endif
 
 static FgGpu test_gpu() { FgGpu g; std::memset(g.driver_uuid, 0x11, 16); std::memset(g.device_uuid, 0x22, 16); return g; }
 
-static bool start_fake(FgHost& h, const char* flags, std::string* err) { return h.start(FAKE_FG_HOST, flags, test_gpu(), err); }
+static bool start_fake(FgHost& h, const char* flags, std::string* err) { return h.start(fake_host(), flags, test_gpu(), err); }
 
 // stand-ins for the images and the timeline: any descriptor can be passed
 static bool open_fake(FgHost& h, int w, std::string* err) {
-    const FgHandle src[2] = {eventfd(0, EFD_CLOEXEC), eventfd(0, EFD_CLOEXEC)};
-    const FgHandle out[2] = {eventfd(0, EFD_CLOEXEC), eventfd(0, EFD_CLOEXEC)};
-    return h.open(w, 720, src, out, 2, eventfd(0, EFD_CLOEXEC), err);
+    const FgHandle src[2] = {any_handle(), any_handle()};
+    const FgHandle out[2] = {any_handle(), any_handle()};
+    return h.open(w, 720, src, out, 2, any_handle(), err);
 }
 
 static void rejects_wrong_protocol() {
     FgHost h; std::string err;
     CHECK(!start_fake(h, "--bad-protocol", &err));
     CHECK(err.find("protocol") != std::string::npos);
+#ifdef _WIN32
+    CHECK(!h.start("C:\\nonexistent\\fg-host.exe", "", test_gpu(), &err));
+    CHECK(!h.start("fake_fg_host.exe", "", test_gpu(), &err));   // never searched for: a full path only
+#else
     CHECK(!h.start("/nonexistent/fg-host", "", test_gpu(), &err));
+#endif
     CHECK(!err.empty());
     FgGpu other = test_gpu(); other.device_uuid[0] = 0;
     err.clear();
-    CHECK(!h.start(FAKE_FG_HOST, "", other, &err));
+    CHECK(!h.start(fake_host(), "", other, &err));
     CHECK(err.find("GPU") != std::string::npos);
 }
 
@@ -115,10 +208,20 @@ static void no_fd_leak() {
     {
         FgHost h; std::string err;
         CHECK(start_fake(h, "", &err));
-        const int before = fd_count();
+        CHECK(open_fake(h, 1280, &err));   // once first: whatever is made only once is there before counting
+        h.close_context();
+        sleep_ms(50);
+        const int before = fd_count(), host_before = host_handles(fake_host());
+#ifdef _WIN32
+        CHECK(before > 0 && host_before > 0);   // or nothing was measured
+#endif
         for (int i = 0; i < 50; i++) { CHECK(open_fake(h, 1280, &err)); h.close_context(); }
         for (int i = 0; i < 50; i++) { err.clear(); CHECK(!open_fake(h, 0, &err)); CHECK(err == "bad size"); }
+        sleep_ms(50);   // the host closes a context's pipe after we did
+        std::printf("  handles: ours %d -> %d, the host's %d -> %d\n", before, fd_count(), host_before, host_handles(fake_host()));
         CHECK(fd_count() == before);
+        // the last refused context's pipe is still open there (it goes with the next open)
+        CHECK(host_handles(fake_host()) <= host_before + 1);
         CHECK(!h.lost());   // a refused context is not a lost host
         CHECK(open_fake(h, 1280, &err));
         h.stop();
@@ -126,6 +229,58 @@ static void no_fd_leak() {
     }
     CHECK(fd_count() == before_start);
 }
+
+#ifdef _WIN32
+// A host in a folder with spaces and names outside ASCII, and an argument (the model folder) with names outside ASCII, quotes and
+// a trailing backslash. The fake expects the same bytes (UTF-8).
+static const char kEchoArg[] = "--echo a \"b\" \xc3\xbc\xc3\xb1 \xe3\x83\x95\xe3\x82\xa9 c\\\\ d\\";
+static void odd_paths_and_arguments() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / L"psp fg \u00fc\u00f1 \u30d5\u30a9";
+    const fs::path exe = dir / L"host \u00e9 \u30db.exe";
+    fs::create_directories(dir);
+    fs::copy_file(fs::u8path(fake_host()), exe, fs::copy_options::overwrite_existing);
+    FgHost h; std::string err;
+    CHECK(h.start(exe.u8string(), kEchoArg, test_gpu(), &err));
+    if (!err.empty()) std::printf("  %s\n", err.c_str());
+    h.stop();
+    std::error_code ec;
+    for (const double t0 = now_ms(); !fs::remove_all(dir, ec) || ec;) { if (now_ms() - t0 > 2000) break; sleep_ms(20); }
+}
+
+// The job object: a host that stays when its pipe closes still ends with stop(), and with a game that dies without stop().
+static void cannot_outlive_the_game() {
+    const std::vector<DWORD> before = children(fake_host(), GetCurrentProcessId());
+    {
+        FgHost h; std::string err;
+        CHECK(start_fake(h, "--linger", &err));
+        CHECK(running(fake_host(), "") == (int)before.size() + 1);
+        const double t0 = now_ms();
+        h.stop();
+        CHECK(now_ms() - t0 < 500);
+        while (running(fake_host(), "") > (int)before.size() && now_ms() - t0 < 5000) sleep_ms(10);
+        CHECK(running(fake_host(), "") == (int)before.size());
+        std::printf("  a lingering host: stop() took %.0f ms\n", now_ms() - t0);
+    }
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::wstring cmd = L"\"" + std::wstring(self) + L"\" --die-with-a-host";
+    STARTUPINFOW si{};
+    si.cb = sizeof si;
+    PROCESS_INFORMATION pi{};
+    CHECK(CreateProcessW(self, cmd.data(), nullptr, nullptr, FALSE, 0, nullptr, nullptr, &si, &pi));
+    DWORD code = 0;
+    WaitForSingleObject(pi.hProcess, 30000);
+    GetExitCodeProcess(pi.hProcess, &code);
+    CHECK(code == 77);   // it had a host running when it was killed
+    const double t0 = now_ms();
+    while (!children(fake_host(), pi.dwProcessId).empty() && now_ms() - t0 < 5000) sleep_ms(10);
+    CHECK(children(fake_host(), pi.dwProcessId).empty());
+    std::printf("  host of a killed game gone after %.0f ms\n", now_ms() - t0);
+    CloseHandle(pi.hProcess);
+    CloseHandle(pi.hThread);
+}
+#endif
 
 #ifdef TEST_FG_REAL
 constexpr int kSquare = 64, kY = 328, kXa = 400, kXb = 440, kCheckX = 900, kCheckY = 100;
@@ -152,6 +307,7 @@ static void upload(unsigned tex, int W, int H, const std::vector<uint8_t>& p) {
 static SDL_Window* g_window = nullptr;
 static bool vulkan_up(std::string* why) {
     if (g_window) return true;
+    SDL_SetMainReady();
     if (SDL_Init(SDL_INIT_VIDEO) != 0) { *why = SDL_GetError(); return false; }
     SDL_Window* win = SDL_CreateWindow("fg test", 0, 0, 64, 64, SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN);
     if (!win) { *why = SDL_GetError(); return false; }
@@ -179,20 +335,19 @@ static void unsignalled_timeline_never_blocks() {
     vkgl::destroy_timeline();
     CHECK(now_ms() - t0 < 2000);
     CHECK(!vkgl::timeline_reached(1, 0));   // no timeline any more
-    if (timeline >= 0) close((int)timeline);
+    if (timeline != -1) close_any(timeline);
     vkgl::destroy_shared_image(&img);
 }
 
 // The program under test and its argument: one of our helpers, or MAKO FG's own host.
 static bool real_host(std::string* program, std::string* arg) {
-    if (const char* helper = std::getenv("PSPRECOMP_FG_HELPER")) {
-        const char* a = std::getenv("PSPRECOMP_FG_ARG");
-        *program = helper; *arg = a ? a : "";
+    if (const std::string helper = env_utf8("PSPRECOMP_FG_HELPER"); !helper.empty()) {
+        *program = helper; *arg = env_utf8("PSPRECOMP_FG_ARG");
         return true;
     }
-    const char* dir = std::getenv("PSPRECOMP_MAKO_FG_DIR");
-    if (!dir) return false;
-    *program = std::string(dir) + "/runtime/x64/bin/mako-fg-host"; *arg = std::string(dir) + "/model";
+    const std::string dir = env_utf8("PSPRECOMP_MAKO_FG_DIR");
+    if (dir.empty()) return false;
+    *program = dir + "/runtime/x64/bin/mako-fg-host"; *arg = dir + "/model";
     return true;
 }
 
@@ -308,24 +463,6 @@ static void refuses_bad_times(const std::string& program, const std::string& arg
         CHECK(host.schedule(nullptr, 0, 1.f / 30));
         CHECK(!host.schedule(t.data(), (int)t.size(), 1.f / 30));   // the last one: more times than outputs
     }
-}
-
-static int running(const std::string& program, const std::string& arg) {
-    int n = 0;
-    const std::string want = program + '\0' + arg + '\0';
-    if (DIR* d = opendir("/proc")) {
-        while (dirent* e = readdir(d)) {
-            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
-            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/cmdline").c_str(), "rb")) {
-                std::string got(want.size() + 1, 0);
-                got.resize(std::fread(got.data(), 1, got.size(), f));
-                std::fclose(f);
-                n += got == want;
-            }
-        }
-        closedir(d);
-    }
-    return n;
 }
 
 // A batch that waits for an input nobody will signal: closing the sockets still ends the host.
@@ -444,11 +581,27 @@ static void real_host_midpoint() {
 #endif
 
 int main(int argc, char** argv) {
+#ifdef _WIN32
+    std::setvbuf(stdout, nullptr, _IONBF, 0);
+    if (argc > 1 && !std::strcmp(argv[1], "--die-with-a-host")) {
+        FgHost h; std::string err;
+        const bool ok = start_fake(h, "--linger", &err);
+        TerminateProcess(GetCurrentProcess(), ok ? 77 : 1);   // no destructor, no stop(): as a crash
+    }
+    // an inheritable handle of ours that the host must not get (the fake sets it if it did)
+    SECURITY_ATTRIBUTES inherit{sizeof inherit, nullptr, TRUE};
+    const HANDLE stray = CreateEventW(&inherit, TRUE, FALSE, nullptr);
+    _putenv_s("PSP_TEST_STRAY", std::to_string(reinterpret_cast<intptr_t>(stray)).c_str());
+#else
     setenv("LD_PRELOAD", "/nonexistent-preload.so", 1);   // must not reach the host (the fake checks)
     const int stray = fcntl(open("/dev/null", O_RDONLY), F_DUPFD, 100);   // no O_CLOEXEC, above 3: must not reach it either
+#endif
     const struct { const char* name; void (*fn)(); } tests[] = {
         {"rejects_wrong_protocol", rejects_wrong_protocol}, {"reports_loss", reports_loss},
         {"hang_is_loss", hang_is_loss}, {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
+#ifdef _WIN32
+        {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
+#endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
 #endif
@@ -461,7 +614,12 @@ int main(int argc, char** argv) {
         t.fn();
         std::printf("%s %s\n", g_failed == before ? "PASS" : "FAIL", t.name);
     }
+#ifdef _WIN32
+    if (WaitForSingleObject(stray, 0) == WAIT_OBJECT_0) { std::printf("FAIL: a host inherited a handle it was not given\n"); g_failed++; }
+    CloseHandle(stray);
+#else
     close(stray);
+#endif
 #ifdef TEST_FG_REAL
     if (g_window) { vkgl::shutdown(); SDL_DestroyWindow(g_window); SDL_Quit(); }
 #endif
