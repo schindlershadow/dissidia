@@ -820,14 +820,15 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
 def _form(code, **kw):
     """a form recipe from the survey draft fields"""
     d = dict(grip={'fingers': [0, 55, 35], 'thumb': [0, 25]}, tags={}, rebind={}, cape=None, lashes=[],
-             package='character/p_%s_1p1c/p_%s_1p1c.gmpk' % (code, code))
-    d.update(kw)
+             package='character/p_%s_1p1c/p_%s_1p1c.gmpk' % (code, code), **{k: {} for k in _PACKAGE_KEYS})   # (not the main
+    d.update(kw)                                                 # body's: the Sage's robe rode on his hat by the Knight's `ride`)
     return d
 
 
@@ -925,6 +926,7 @@ OUTFIT['eht100_3p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['eht200_2p'] = {'cape': None,
+  'pin': {100: {'head': 1.0}, 101: {'head': 1.0}, 103: {'head': 1.0}},   # the headdress: its own model with no bone, it stayed at her hip
   'double_sided': [11, 12],
   'drop': [8, 10, 203],
   'face': {'keep': [], 'part': 2, 'texture': 21},
@@ -1528,7 +1530,6 @@ COSTUMES = {
 NEW_LOOKS = {'gst130': {'5p': (26, 27)}}
 # NT's other form for an EX Mode section where 012 has one (the section otherwise keeps the main NT body)
 EX_OUTFITS = {'two200': 'two200_3p', 'thr200': 'thr200_3p', 'for110': 'for110_2p', 'six200': 'six200_3p', 'sev200': 'sev200_2p'}
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride')   # tuned on the main package's texture / part / bone numbers
 
 
 def outfit(name, base, **kw):

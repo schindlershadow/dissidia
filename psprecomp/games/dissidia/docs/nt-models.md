@@ -445,6 +445,19 @@ them itself.
   to retail's line, seen from the side. Default: the `mant` bones; recipe `lean` names others (the Emperor's hair).
 - Long hair modelled streaming out (Kuja) is first turned to hang as retail's with `repose`.
 
+## Skin through clothes: `ntmod/layers.py` (every recipe, 24 Dec)
+
+Vaan's vest and Lightning's armband and shirt back looked missing in game: skin stood out through them. NT moves helper
+bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones by themselves and parted in motion.
+
+- `cover` finds, in NT's own shape, which layer lies on which (another part, same facing, within 3 cm). `settle` (after `mend`)
+  gives both sides the same weights and spreads the change about 6 cm. Log: `layers: N contacts; through another in
+  motion (over 2 mm): A -> B`. `NTMOD_NO_LAYERS=1` leaves it out. Test: `test_nt_layers.py`.
+- Left alone: face, hair, lids, helmets, hands, pinned parts, left against right leg, and swinging cloth except a cape on its lining.
+- The Emperor's `_805A`, `_806A` and `_809A` moves tear his whole body with or without it.
+- A piece that floats off or streaks is usually on the wrong bone. An outfit model of its own with no bone lands on the hip (`pin` it:
+  Ultimecia's headdress). Part numbers belong to one NT package: a form must not inherit them (`_PACKAGE_KEYS`; the Sage's robe rode on his hat).
+
 ## Weapon slots: who wears what (24 Dec)
 
 - Slots with an equal retail mesh are copies: Firion's `wep10`-`16` are his hand weapons as he wears them. `('same', slot,

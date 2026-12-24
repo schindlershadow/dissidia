@@ -29,7 +29,7 @@ if TOOLS not in sys.path:
 
 from . import fit as F, prep, face  # noqa: E402
 from .archive import NTArchive, gmpk_split  # noqa: E402
-from . import g1m, g1t  # noqa: E402
+from . import g1m, g1t, layers  # noqa: E402
 from .mesh import Mesh, from_world, to_world  # noqa: E402
 
 # What every NT character shares (checked 10 Dec on 34 NT skeletons: the 21 core bones and the finger chains bone_27..57 have the
@@ -338,6 +338,13 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
+    contacts = None
+    if not os.environ.get('NTMOD_NO_LAYERS'):
+        still = np.isin(src.attrs['part'], list(faces))
+        for a in ('lash', 'lid', 'hair', 'mouth'):
+            if a in src.attrs:
+                still |= np.asarray(src.attrs[a]).reshape(len(still), -1).any(1)
+        contacts = layers.cover(src, still)
     # skeleton frames
     names, gmo_pos = _rig_frame(rig_bytes)
     G = lambda n: to_world(gmo_pos[n])
@@ -443,14 +450,17 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         log('pin: part %d (%d vertices) -> %s' % (k, len(sel), ws))
     for k, on in (recipe.get('ride') or {}).items():
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    from .body import Character
+    from .motion import lean, mend
+    ch, swings = Character.load(rig_bytes), lambda b: _loose_bone(b) and _loose_bone(re.sub('_c$', '', b))
     if not os.environ.get('NTMOD_NO_MEND'):
-        from .body import Character
-        from .motion import lean, mend
         src.co = to_world(lean(rig_bytes, from_world(np.asarray(src.co, float)), src.weights, recipe.get('lean', ('mant',)), log))
-        mend(Character.load(rig_bytes), from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights,
-             lambda b: _loose_bone(b) and _loose_bone(re.sub('_c$', '', b)), log)
-        for k, on in (recipe.get('ride') or {}).items():    # again: mend changed what they ride on (the Ninja's fringe floated off)
-            _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+        mend(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, swings, log)
+    if contacts:
+        layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
+                      still | np.isin(src.attrs['part'], list(recipe.get('pin') or {})), swings, log)
+    for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
+        _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
