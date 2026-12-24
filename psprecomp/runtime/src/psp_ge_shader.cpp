@@ -75,7 +75,7 @@ static const char* const k_relief_tc = R"GLSL(
                 float sh = 0.0;
                 if (z > 0.1) for (int i = 1; i <= 5; i++) { float q = z * float(i) / 6.0; sh = max(sh, (z - q) - relief_z(tc + luv * q, l)); }
                 float lit = clamp(dot(m, L) / max(dot(n, L), 0.3), 0.0, 1.8) * (1.0 - 0.75 * smoothstep(0.0, 0.25, sh));
-                r_shade = mix(1.0, (0.35 + 0.65 * lit) * mix(1.0, 0.7, z), min(fade * 1.2, 1.0)); r_h = 1.0 - z;
+                r_shade = mix(1.0, (0.35 + 0.65 * lit) * mix(1.0, 0.85, z), min(fade * 1.2, 1.0)); r_h = 1.0 - z;
                 vec4 c0 = u_proj * (u_view * vec4(v_fx_wpos, 1.0)), c1 = u_proj * (u_view * vec4(v_fx_wpos + v * (z * depth / down), 1.0));
                 if (c1.w > 0.0) gl_FragDepth = clamp(gl_FragCoord.z + (c1.z / c1.w - c0.z / c0.w) * u_relief_dbg.z, 0.0, 1.0);
             }
@@ -96,7 +96,7 @@ static std::string relief_fragment_src() {
     return s;
 }
 bool ge_shader_relief_on() { return relief_strength() > 0.0f; }
-float ge_shader_relief_depth() { static const float d = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_DEPTH"); return e ? float(std::atof(e)) : 0.2f; }(); return relief_strength() * d; }
+float ge_shader_relief_depth() { static const float d = [] { const char* e = ENV_HOT("PSPRECOMP_RELIEF_DEPTH"); return e ? float(std::atof(e)) : 0.1f; }(); return relief_strength() * d; }
 
 // ---- Module state ----
 static GLuint g_program = 0;
