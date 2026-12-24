@@ -809,7 +809,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             if (a && start && ok(ctl)) {
                 const recomp_context after = *ctx;
                 const uint32_t info = r32(a + 1348u) + 288u;   // the caller's own query: the foe, through the actor's vtable-like entry
-                recomp_context c = *ctx;
+                static recomp_context c;   // static: the hooks the burst's start runs keep a pointer to it (tagteam.cpp g_ctx)
+                c = *ctx;
                 c.r[4] = static_cast<int32_t>(a + static_cast<uint32_t>(static_cast<int16_t>(r32(info) & 0xFFFFu)));
                 FuncPtr getter = ok(info) ? (dissidia_ovl_battle_lookup(r32(info + 4u)) ? dissidia_ovl_battle_lookup(r32(info + 4u)) : psp_dispatch_probe_lookup(r32(info + 4u))) : nullptr;
                 if (getter) getter(rdram, &c);
