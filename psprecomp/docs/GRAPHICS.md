@@ -624,7 +624,7 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
 Settings row Raised Surfaces (Effects), Off / Low / Medium / High = 0-3, saved as `relief`, env `PSPRECOMP_RELIEF`. Without
 a saved value the GPU picks: High on a graphics card, Low on phones and GPUs that share memory with the CPU.
 
-- A stage draw whose texture has a height map is drawn with its own program (`runtime/src/psp_relief.cpp`): the view ray is
+- A stage draw (the stage itself or a moving prop, vertex types 0x11A and 0x99) whose texture has a height map is drawn with its own program (`runtime/src/psp_relief.cpp`): the view ray is
   followed into the surface (parallax occlusion mapping, 0.1 world units deep; a rule may ask for up to 3 times that) and the slope is lit. Low takes 5
   steps, Medium 8-16 and 3 shadow steps, High 10-24 and 5 shadow steps; the effect fades out by 20 (Low) or 40 units.
 - **It never writes depth.** A sunk wall with its own depth lets whatever is just behind it show through. So ray tracing
@@ -635,7 +635,12 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   between pillars), craters (`bowls`), a grate with deep gaps (`bars`). No rule = flat. The game
   module supplies the rules (`psp_relief_set_builtin`; `games/dissidia/runtime/relief_materials.cpp`).
 - The number after the depth of `joints` and `framed` is the gain: 2-3 for faint lines, below 0 for light mortar.
-- Outlines stay as the model has them: the teeth of a gear are deep on its rim, but its edge against the sky is round.
+- In `joints` a dark place shorter than an eighth of the picture is a stain, not a joint, and stays flat. Stone with faint
+  joints and blotchy faces still comes out crumpled: give it `rects`, stone by stone.
+- Outlines stay as the model has them. A shape that needs a real outline is drawn as extra triangles with the stage's own
+  draw (`ge_draw_set_mesh_extra`, any level but Off): the teeth of the gears in Ultimecia's Castle
+  (`games/dissidia/runtime/gear_teeth.cpp`). Picture only: nothing is written to the game's memory, so
+  collision does not have them and a player with the setting off stays in sync. The ray-traced scene and the reflection mask do not have them either.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
   Retroid Pocket 6 (1080p, 2x) Low +1.1 / +0.3 ms, Medium +2.1 / +0.5 ms, the frame rate the same with it on and off.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the

@@ -2297,6 +2297,13 @@ static void fx_batch(const GeState& state, GLuint fbo_tex, const GeXform3D* g) {
     g_batch.refl = 0.f;   // an override shader has no alpha override to write the mask with
 }
 
+// Baked scenery: positions, picture and colour, no normals or weights. 0x11A = the stage itself (16 bit), 0x99 = its moving props, like the
+// castle's gears (8 bit). Fighters have weights; anything else in these formats has no relief rule.
+static bool stage_vertices(const GeState& state) {
+    const uint32_t vt = state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT);
+    return vt == 0x11Au || vt == 0x99u;
+}
+
 // Make `k` the active batch (flushing a different one) with room for `need`
 // more vertices in stream `s`, applying the GL pipeline when a new batch starts.
 static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, size_t need,
@@ -2341,7 +2348,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         std::memcpy(g.lc, xf->lc, sizeof g.lc);
         std::memcpy(g.lt, xf->lt, (size_t)xf->nl * 20 * sizeof(float));
         ge_shader_set_xform_3d(g);
-        if ((state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT)) == 0x11Au && !fbo_tex && state.texture_enable && state.depth_test_enable &&
+        if (stage_vertices(state) && !fbo_tex && state.texture_enable && state.depth_test_enable &&
             !state.depth_write_disable && !state.color_test_enable && (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32))   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
             psp_relief_batch(state, g, g_pipe_alpha_double, g_pipe_alpha_override);
     }
@@ -2372,6 +2379,9 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
         }
     }
 }
+
+static std::vector<GeGpuVertex> (*g_mesh_extra)(uint64_t, const GeGpuVertex*, int, bool, const float*) = nullptr;
+void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*fn)(uint64_t, const GeGpuVertex*, int, bool, const float*)) { g_mesh_extra = fn; }
 
 static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int count,
                       GLuint fbo_tex) {
@@ -2463,7 +2473,10 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
-        ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
+        const bool shapes = g_mesh_extra && path == 1 && n < 512 && !fbo_tex && !g_verify && state.texture_enable && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP) &&
+                            stage_vertices(state) && psp_relief_level() > 0;
+        const size_t spare = shapes ? 4096 : 0;   // room in the same batch
+        ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n + spare,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
         // PSPRECOMP_FEP_LOG (psp_fep_log.h): the size / position this draw really has in the world; the batch's
         // texture is bound now, so its pack id is this draw's.
@@ -2541,6 +2554,19 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n));
             g_batch.counts.push_back(n);
             g_s3d.stage_n += (size_t)n;
+            if (shapes) {
+                const std::vector<GeGpuVertex> q = g_mesh_extra(ge_texture_bound_pack_id(), reinterpret_cast<const GeGpuVertex*>(dst), n, mode == GL_TRIANGLE_STRIP, xf.uvxf);
+                const bool tri = mode == GL_TRIANGLES; const size_t m = q.size() / 4 * (tri ? 6 : 4);
+                if (m && m <= spare) {
+                    auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));
+                    for (size_t i = 0; i + 3 < q.size(); i += 4) {
+                        if (tri) for (const int k : {0, 1, 2, 2, 1, 3}) *o++ = q[i + (size_t)k];
+                        else { for (size_t k = 0; k < 4; k++) *o++ = q[i + k]; g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n + i)); g_batch.counts.push_back(4); }
+                    }
+                    if (tri) { g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n)); g_batch.counts.push_back(static_cast<GLsizei>(m)); }
+                    g_s3d.stage_n += m; psp_prof::verts += m;
+                }
+            }
             psp_prof::verts += (uint64_t)n;
             g_has_drawn_prims = true;
             return;

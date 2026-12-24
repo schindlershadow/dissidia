@@ -3,6 +3,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <sstream>
+#include <utility>
 
 bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
     std::istringstream in(line.substr(0, line.find('#')));
@@ -54,6 +55,20 @@ Img around(const Img& in, int w, int h) {   // the mean of the quarter of the te
         o[size_t(y) * w + x] = (at(x0, y0) * (1 - tx) + at(x0 + 1, y0) * tx) * (1 - ty) + (at(x0, y0 + 1) * (1 - tx) + at(x0 + 1, y0 + 1) * tx) * ty;
     }
     return o;
+}
+// a dark place that is no longer than an eighth of the picture is a stain or a chip, not a joint: flat again
+void drop_specks(Img* o, int w, int h) {
+    std::vector<char> seen(o->size()); std::vector<std::pair<int, int>> spot;   // not wrapped, so that its length comes out right
+    auto at = [&](int x, int y) { return size_t((y % h + h) % h) * w + size_t((x % w + w) % w); };
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        if (seen[at(x, y)] || (*o)[at(x, y)] > 0.9f) continue;
+        spot.assign(1, {x, y}); seen[at(x, y)] = 1; int x0 = x, x1 = x, y0 = y, y1 = y;
+        for (size_t i = 0; i < spot.size(); i++) {
+            const auto [px, py] = spot[i]; x0 = std::min(x0, px); x1 = std::max(x1, px); y0 = std::min(y0, py); y1 = std::max(y1, py);
+            for (int d = 0; d < 9; d++) { const int nx = px + d % 3 - 1, ny = py + d / 3 - 1; if (const size_t k = at(nx, ny); !seen[k] && (*o)[k] <= 0.9f) { seen[k] = 1; spot.push_back({nx, ny}); } }
+        }
+        if (std::max((x1 - x0) * 8 / w, (y1 - y0) * 8 / h) < 1) for (const auto& [px, py] : spot) (*o)[at(px, py)] = 1;
+    }
 }
 // how far (1/512) a point lies outside (> 0) or inside (< 0) a slab
 float outside(float x, float y, float x0, float y0, float x1, float y1) { return std::max({x0 - x, x - x1, y0 - y, y - y1}); }
@@ -108,6 +123,7 @@ std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, cons
             const int k = std::max(1, w / 40);
             const bool light = gain < 0; const Img full = light ? lines(lines(l, w, h, k, least), w, h, k, most) : lines(lines(l, w, h, k, most), w, h, k, least);
             for (size_t i = 0; i < o.size(); i++) { const float cut = smooth(0.06f, 0.3f, gain * (full[i] - l[i]) / (mean[i] + 0.08f)); o[i] = raised ? 0.35f * (1 - cut) + 0.65f * o[i] : 1 - cut; }
+            if (!raised) drop_specks(&o, w, h);
         }
         o = blur(o, w, h, 0.7f);
     }

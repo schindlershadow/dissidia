@@ -78,5 +78,11 @@ int main() {
     CHECK(r.scale() == 2.5f); m = psp_relief_height(px.data(), 512, 512, r, &w, &h); CHECK(at(100, 100) == 255); CHECK(at(400, 100) == 0);
     CHECK(psp_relief_parse("1 rects 0.5 0 0 200 512", &id, &r)); CHECK(r.scale() == 1.0f);
     std::puts(bad ? "FAILED" : "relief heights: ok");
+    {   // brick: a stain on a stone's face is no joint, a joint that runs over the edge of the picture is one
+        std::vector<uint8_t> b(256 * 256 * 4, 160); auto dark = [&](int x0, int y0, int x1, int y1) { for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) for (int k = 0; k < 3; k++) b[size_t((y & 255) * 256 + (x & 255)) * 4 + size_t(k)] = 60; };
+        dark(0, 100, 256, 104); dark(60, 40, 66, 46); dark(200, 236, 204, 276);
+        CHECK(psp_relief_parse("1 joints 1", &id, &r)); const auto j = psp_relief_height(b.data(), 256, 256, r, &w, &h); auto at = [&](int x, int y) { return int(j[size_t(y * w + x)]); };
+        CHECK(at(30, 102) < 60); CHECK(at(63, 43) > 240); CHECK(at(202, 245) < 90); CHECK(at(202, 10) < 90);
+    }
     return bad != 0;
 }

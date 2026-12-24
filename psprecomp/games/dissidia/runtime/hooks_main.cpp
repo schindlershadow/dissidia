@@ -34,6 +34,7 @@ void dissidia_pose_install();      // pose_blend.cpp
 void dissidia_skin_hits_install(); // skin_hits.cpp
 void dissidia_register_reflectivity();   // refl_materials.cpp
 void dissidia_register_relief();         // relief_materials.cpp
+void dissidia_register_gear_teeth();     // gear_teeth.cpp
 
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
@@ -359,6 +360,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_stage_id_provider(dissidia_stage_id);
     dissidia_register_reflectivity();
     dissidia_register_relief();
+    dissidia_register_gear_teeth();
     psp_mark_set_info(dissidia_mark_info);
     psp_set_player_pos_provider(dissidia_player_pos);
     psp_set_pickup_lights_provider(dissidia_ex_cores);
