@@ -3212,13 +3212,15 @@ def check_mp_rotate_teams(a, out):
     players screen, NETSYNC 0; the host has every player's own team (PSPRECOMP_TAGTEAM_TEAMSEEN_OLD=1 fails that: the pick row and the team are gone from
     the beacon at the battle's start, so the seats fell back to the default). PSPRECOMP_TAGTEAM_ROTATE_OLD=1 (--env) fails it (six fighters start, nobody rotates); PSPRECOMP_TAGTEAM_TEAMSPANEL_OLD=1
     fails the panel lines (the lobby's panel grouped the seats by the old Free-for-all layout); PSPRECOMP_TAGTEAM_ROTRES_OLD=1 fails the result rows
-    (only the fighters who started had rows); PSPRECOMP_TAGTEAM_ROTLVL_OLD=1 fails the level line when a CPU seat rotates into a slot (no CPU record: Lv1)."""
+    (only the fighters who started had rows); PSPRECOMP_TAGTEAM_ROTTAGROW_OLD=1 fails 'came back with his second fighter' (24 Dec: seat 3's
+    first fighter is KO'd at 15 s and slot 1's at 45 s, so seat 3 comes back from the line with its second one, who had no place on the seat's row); PSPRECOMP_TAGTEAM_ROTLVL_OLD=1 fails the level line when a CPU seat rotates into a slot (no CPU record: Lv1)."""
     v = Verdict()
     lock = mp_slot()
     if not lock:
         v.check(False, 'no free port slot')
         return v.ok, v.lines
-    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1'] + list(a.env_extra))
+    env = ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP=10', 'PSPRECOMP_TAGTEAM_DEBUG_LOWHP_ALL=1',
+                    'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_KOLIST=extra1:15,slot1:45'] + list(a.env_extra))
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'teams', '--battle', '--n', '3', '--cpus', '3',
            '--ffa-teams', '6', '--my-team', 'A:0,B:1,C:0', '--cpu-teams', '1,0,1', '--secs', '150', '--rematch', '1', '--round-secs', '900', '--on-stage', '4', '--slot', str(lock[0]), '--out', out, '--env', env]
     r = subprocess.run(cmd, capture_output=True, text=True)
@@ -3233,7 +3235,9 @@ def check_mp_rotate_teams(a, out):
         for sd in rot:
             if sd in b1: break
             b1.append(sd)
-        v.check('4' in b1 and set(b1) <= {'4', '5'}, 'copy %s: waiting seats rotated in (%s; seat 5 only when its team still fights)' % (side, ','.join(b1) or 'none'))
+        one = lines[:next((i for i, l in enumerate(lines) if '[FFARES] result of the battle' in l), len(lines))]   # the first battle
+        left = [m.groups() for m in (re.search(r'\[ROTATE\] .*seat (\d+) \(\w+, team \d+\) goes to the end of its team.s line with (.+) left', l) for l in one) if m]
+        v.check('4' in b1 and set(b1) <= {'4', '5'} | {sd for sd, _ in left}, 'copy %s: waiting seats rotated in (%s; seat 5 only when its team still fights, a starting seat only back from the line)' % (side, ','.join(b1) or 'none'))
         if side == 'A':
             v.check(any("4 fighters on the stage (the lobby's ON STAGE)" in l for l in lines), "the host's lobby row ON STAGE puts 4 fighters on the stage")
         if side == 'A':
@@ -3252,10 +3256,13 @@ def check_mp_rotate_teams(a, out):
             v.check(bool(hp) and bool(hst) and sorted(hst[0].split(',')[:len(hp)]) == sorted(hp), "copy A: the host's Battle Lobby panel groups the players' seats as the host's layout (panel %s, host %s)" % (pnl[-1] if pnl else 'none', hst[0] if hst else 'none'))
         rch = [m.group(1) for m in (re.search(r'\[ROTATE\] t=[\d.]+s .*waiting seat \d+ \((?:player|CPU), ([^)]+)\) comes', l) for l in lines) if m]
         res = [l for l in lines if '[FFARES] result of the battle' in l]
-        miss = [c for c in dict.fromkeys(rch[:len(b1)]) if not res or not re.search(r'\| \d+\. P\d+ %s[ +]' % re.escape(c), res[0])]
+        miss = [c for c in dict.fromkeys(rch[:len(b1)]) if not res or not re.search(r'\| \d+\. P\d+ (?:[^|+]+\+)?%s[ +]' % re.escape(c), res[0])]
         lv1 = [c for c in dict.fromkeys(rch[:len(b1)]) if res and re.search(r'\| \d+\. P\d+ %s\S* CPU Lv1 ' % re.escape(c), res[0])]
         v.check(bool(res) and not lv1, 'copy %s: CPU seats that rotated in fight at the CPUs\' level, not Lv1 (%s)' % (side, ','.join(lv1) or 'ok'))
         v.check(bool(res) and bool(rch) and not miss, 'copy %s: the result has a row for every seat that rotated in (%s%s)' % (side, ','.join(rch[:len(b1)]) or 'none', '; missing ' + ','.join(miss) if miss else ''))
+        back = [(sd, c) for sd, c in left if any(re.search(r'waiting seat %s \(\w+, %s\) comes' % (sd, re.escape(c)), l) for l in one)]
+        bad = [c for sd, c in back if not res or not re.search(r'\| \d+\. P%d [^|+]+\+%s ' % (int(sd) + 1, re.escape(c)), res[0])]
+        v.check(bool(back) and not bad, 'copy %s: a seat that came back with his second fighter has both on its result row (%s%s)' % (side, ', '.join('seat %s %s' % x for x in back) or 'nobody came back', '; missing ' + ','.join(bad) if bad else ''))
         drop = [l for l in lines if 'a second partner was queued' in l]
         v.check(len(drop) >= 2, 'copy %s: one extra a side at the start (%d second partners dropped)' % (side, len(drop)))
         mm = [int(m.group(1)) for l in lines for m in [re.search(r'\[NETSYNC\] so far: frames compared \d+, mismatched (\d+)', l)] if m]
