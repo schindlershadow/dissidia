@@ -92,7 +92,7 @@ bool emendatus_code(uint8_t* rdram) {
 bool g_emd = false;        // its pool request came
 bool g_emd_req = false;    // alloc_hook runs for that request
 bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile || (g_emd && n == kEmdFile); }
-constexpr uint32_t kMaxStaging = 0x1200000u;   // ceiling: 18 MiB, i.e. GMOs up to 16 MiB plus headroom. What really fits is decided by the fit check against the host heap (see the header comment); the heap is 24 MiB + region 2
+constexpr uint32_t kMaxStaging = 0x1300000u;   // ceiling: 19 MiB (Gabranth's NT body is 18.6 MiB). hooks_io.cpp leaves bigger files out; every MiB more comes off the effect pool behind the file heap
 constexpr uint32_t kRetailMaxGmo = 2280840u;   // largest retail character GMO (p_thr200_1p.gmo)
 constexpr uint32_t kLaterReserve = 4050944u + 0x100000u;   // still to come from the host heap after the pool request: the EFFECT_ALLOCATOR block (4,050,944 B, seen in the boot log) + 1 MiB margin
 constexpr uint32_t kPoolValidatedStaging = 0x440000u;   // the pool extra below is sized for models up to ~4.25 MB; larger files add their growth 1:1

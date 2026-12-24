@@ -283,6 +283,11 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             auto sk = skipped_.find(src.dir);
             if (sk != skipped_.end() && sk->second.count(norm)) { note("[MODS] skip (its mod is off): " + rel); continue; }
         }
+        if (const uint32_t lim = size_limit_ ? size_limit_(norm, (uint32_t)st.st_size) : 0u; lim && (uint64_t)st.st_size > lim) {
+            note("[MODS] skip (" + std::to_string(st.st_size) + " B, the game has room for " + std::to_string(lim) + " B): " + rel);
+            too_big_.push_back({norm, src.dir + "/" + rel, (uint32_t)st.st_size, lim});
+            continue;
+        }
         bool dup = false;
         for (auto& o : overrides_)
             if (o.crc == crc) {
@@ -453,6 +458,7 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     std::string err;
     if (patched_.empty() || !idx.parse(patched_.data(), patched_.size(), &err) || size == 0 || size > kSizeMask) return false;
     const std::string norm = normalize_asset_path(asset);
+    if (const uint32_t lim = size_limit_ ? size_limit_(norm, size) : 0u; lim && size > lim) return false;
     const uint32_t crc = package_crc(norm);
     IndexEntry* e = nullptr;
     for (auto& x : idx.entries) if (x.crc == crc) e = &x;

@@ -735,6 +735,9 @@ void ensure_built(const std::string& host_info_path) {
         if (!reg) { reg = true; dissidia_player_models_register(); }
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
     }
+    // A model over the staging budget would be read past its heap into the effect pool behind it (19.5 MB Gabranth: no effects for the rest of
+    // the session). The request raises the budget where the layout still can.
+    g_mods.set_size_limit([](const std::string& a, uint32_t size) { return a.compare(0, 4, "obj/") == 0 ? dissidia_model_budget_request(size) : 0u; });
     if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
@@ -861,6 +864,10 @@ void ensure_built(const std::string& host_info_path) {
                 txt += folder + "\tConflict: the added characters (roster.txt) use the same character slots as this mod's own characters. Turn this mod or the added characters off.\n";
                 txt += "roster.txt\tConflict: an ISO patch mod (" + folder + ") brings characters of its own in the slots the added characters use. Turn one of them off.\n";
             }
+        for (const auto& t : g_mods.too_big()) {   // the retail model is used instead
+            std::string key; who(t.file, &key);
+            if (!key.empty()) txt += key + "\tNot fully active: " + t.asset + " is too big for the game (" + std::to_string(t.size) + " bytes, at most " + std::to_string(t.limit) + "). The original model is used.\n";
+        }
         for (const std::string& f : dissidia::extras_skipped()) {   // added characters the game has no charId left for
             std::fprintf(stderr, "[MODS] %s: not loaded, the roster is full\n", f.c_str());
             txt += f + "\tNot loaded: the roster is full (at most " + std::to_string(DISSIDIA_ROSTER_MAX - DISSIDIA_RETAIL_SLOTS) + " added characters at once). Turn another added character off to make room.\n";
@@ -893,9 +900,6 @@ void ensure_built(const std::string& host_info_path) {
             std::fprintf(stderr, "[MODS] %s (%u B) exceeds the retail model budget (%u B): staging budget raised to %u B\n",
                          which.c_str(), biggest, retail, b);
         }
-        for (const auto& o : g_mods.overrides())
-            if (o.asset.compare(0, 4, "obj/") == 0 && o.size > dissidia_model_budget())
-                std::fprintf(stderr, "[MODS] warning: %s (%u B) exceeds the game's model budget (%u B)\n", o.asset.c_str(), o.size, dissidia_model_budget());
     }
     if (const char* t = ENV_HOT("PSPRECOMP_MODS_TRACE")) g_trace_left = std::atoi(t);
 }
