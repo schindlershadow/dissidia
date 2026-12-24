@@ -37,6 +37,7 @@ HOST_FILES = {'TT_SHORT_SAVE': '~/dissidia/saves/laptop/ms0', 'TT_ENDER_SAVE': '
               'PSPRECOMP_TEST_SAVE_RP6': '~/dissidia/tt/s2/saves/rp6_slot05/ms0', 'PSPRECOMP_TEST_SAVE_RP6B': '~/dissidia/tt/s2/saves/rp6_1218/ms0',
               'PSPRECOMP_TEST_XDELTA_DIR': '~/dissidia/xdelta'}
 
+
 class Remote:
     def __init__(self, host, log=print):
         self.host, self.log, self.ok, self.run_id = host, log, False, time.strftime('%H%M%S') + '_%d' % os.getpid()
@@ -98,6 +99,7 @@ class Remote:
             return 'mkdir: ' + r.stderr[:200]
         rs = lambda *a: subprocess.run(['rsync', '-a', '-e', ' '.join(SSH)] + list(a), capture_output=True, text=True)
         for src, dst in ((tools_dir + '/', '%s/psprecomp/games/dissidia/tools/' % B), (os.path.join(root, 'games/dissidia/tests/replays') + '/', '%s/psprecomp/games/dissidia/tests/replays/' % B),
+                         (os.path.join(root, 'games/dissidia/net_packs.json'), '%s/psprecomp/games/dissidia/' % B),
                          (os.path.join(root, 'tools/adhoc_relay/adhoc_relay.cpp'), '%s/psprecomp/tools/adhoc_relay/' % B), (rt, '%s/work/build/regrt' % B),
                          (ms0 + '/', '%s/work/ms0/' % B), (os.path.abspath(save_b) + '/', '%s/saves/deck/ms0/' % B)):
             ex = ['--exclude', '__pycache__', '--delete'] if src.endswith('/') else []

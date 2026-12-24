@@ -6362,34 +6362,37 @@ def check_mp_rb_ts_lead(a, out):
     Passes when the suite run passes, A starts slowing down within 90 frames of the hitch and is even again within 400, and B adds no input delay for the lead
     (the delay pick leaves out the part of the lateness that is B running behind on a short link: the time sync takes it off). PSPRECOMP_ROLLBACK_TS_PEAK_OLD=1 (--env)
     makes it fail (the intro lead of the RP6 case, TS_PINTRIP_OLD / DELAY_LEAD_OLD: mp_rb_ts_start). 24 Dec: the slow-down was given up at the end of its budget
-    while the lead was still coming down (a few ms short, by the run); PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1: as before (fails by the run)."""
+    while the lead was still coming down (a few ms short, by the run); PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1: as before (fails by the run: four runs at once, every one has to pass)."""
     v = Verdict()
-    lock = mp_slot()
-    if not lock:
-        v.check(False, 'no free port slot')
+    locks = [l for l in (mp_slot() for _ in range(4)) if l]
+    if not v.check(len(locks) == 4, 'four free port slots (%d)' % len(locks)):
         return v.ok, v.lines
-    env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(list(a.env_extra)))
-    cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_ts_lead', '--repeats', '1', '--jobs', '1', '--out', out]
-    r = subprocess.run(cmd, capture_output=True, text=True, env=env)
-    lock[1].close()
-    txt = r.stdout + r.stderr
-    m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_ts_lead r0 (\[.*?\])', txt)
-    suite_verdict(v, m, txt)
-    try:
-        la = open(os.path.join(out, 'net_ts_lead_r0', 'run_A.log'), errors='replace').read()
-        lb = open(os.path.join(out, 'net_ts_lead_r0', 'run_B.log'), errors='replace').read()
-    except OSError:
-        la = lb = ''
-    v.check('test: a 240 ms hitch at frame 300' in lb, 'B hitched at frame 300')
-    slow = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: this copy runs [\d.]+ frames ahead', la)]
-    even = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: even', la)]
-    s0 = next((f for f in slow if f >= 300), None)
-    e0 = next((f for f in even if s0 is not None and f >= s0), None)
-    v.check(s0 is not None and s0 <= 390, 'A slows down within 90 frames of the hitch (first at %s)' % s0)
-    v.check(e0 is not None and e0 <= 700, 'A is even again within 400 frames (at %s)' % e0)
-    ups = [(int(f), int(d)) for f, d in re.findall(r'\[NETLINK\] frame (\d+): input delay \d+ -> (\d+)', lb) if int(f) >= 300 and int(d) > 0]
-    v.check(not ups, 'B adds no input delay for running behind (%s)' % ups[:3])
+    ps = []
+    for k, lock in enumerate(locks):
+        env = dict(os.environ, RBQA_WORK=os.path.abspath(a.work), RBQA_SLOT0=str(lock[0]), RBQA_ENV=';'.join(list(a.env_extra)))
+        cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'rollback_suite.py'), 'run', '--only', 'net_ts_lead', '--repeats', '1', '--jobs', '1', '--out', os.path.join(out, 'run%d' % k)]
+        ps.append(subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=env))
+    txts = [p.communicate()[0] for p in ps]
+    for lock in locks: lock[1].close()
+    for k, txt in enumerate(txts):
+        m = re.search(r'\[suite\] (PASS|FAIL|ERROR)\s+net_ts_lead r0 (\[.*?\])', txt)
+        suite_verdict(v, m, txt)
+        try:
+            la = open(os.path.join(out, 'run%d' % k, 'net_ts_lead_r0', 'run_A.log'), errors='replace').read()
+            lb = open(os.path.join(out, 'run%d' % k, 'net_ts_lead_r0', 'run_B.log'), errors='replace').read()
+        except OSError:
+            la = lb = ''
+        v.check('test: a 240 ms hitch at frame 300' in lb, 'run %d: B hitched at frame 300' % k)
+        slow = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: this copy runs [\d.]+ frames ahead', la)]
+        even = [int(f) for f in re.findall(r'\[NETLINK\] frame (\d+): time sync: even', la)]
+        s0 = next((f for f in slow if f >= 300), None)
+        e0 = next((f for f in even if s0 is not None and f >= s0), None)
+        v.check(s0 is not None and s0 <= 390, 'run %d: A slows down within 90 frames of the hitch (first at %s)' % (k, s0))
+        v.check(e0 is not None and e0 <= 700, 'run %d: A is even again within 400 frames (at %s)' % (k, e0))
+        ups = [(int(f), int(d)) for f, d in re.findall(r'\[NETLINK\] frame (\d+): input delay \d+ -> (\d+)', lb) if int(f) >= 300 and int(d) > 0]
+        v.check(not ups, 'run %d: B adds no input delay for running behind (%s)' % (k, ups[:3]))
     return v.ok, v.lines
+
 
 def check_mp_rb_hpb_frame(a, out):
     """12 Dec (FFA forced rollback ffa2 r0: split at frame 4590, fighter0.assist_bar 7000 / 8500): the phantom-step guard (tagteam.cpp hpstep, 26 Nov) skips a slot
