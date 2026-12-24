@@ -8643,6 +8643,9 @@ def run_check(a, name, out):
                 return False, lines
             if r.returncode and retryable(lines):   # one retry for a menu step that missed its timing on a loaded host (never for a desync)
                 lines = ['-- first run failed only with: %s; retrying once --' % ('; '.join(l.strip()[:90] for l in lines if l.startswith(('NETSYNC', 'walk failed'))))] + lines
+                for c in 'AB':   # the retry writes over them
+                    if os.path.exists(os.path.join(out, 'run_%s.log' % c)):
+                        shutil.copy(os.path.join(out, 'run_%s.log' % c), os.path.join(out, 'first_run_%s.log' % c))
                 r = subprocess.run(cmd, capture_output=True, text=True)
                 lines += ['-- retry --'] + (r.stdout + r.stderr[-1500:]).splitlines()
             return r.returncode == 0, lines
