@@ -30,5 +30,8 @@ int main() {
     check(x && y && known, "a part that moves has its corners wherever it is");
     g_level = 1; m.next(true); const GeStageMesh* low = m.find(1, w, &known); check(low && low->v.size() < 200, "Low has a lighter mesh"); g_level = 3;
     m.clear(); check(!m.find(1, w, &known) && !known, "another stage starts empty");
+    auto ga = a, gb = b; for (auto* g : {&ga, &gb}) for (auto& q : *g) q.color[3] = 120;
+    m.add(1, w, stone, true, ga.data(), 4, true, uvxf); m.add(2, w, stone, true, gb.data(), 4, true, uvxf); m.next(true);
+    check(!m.find(1, w, &known) && known, "glass with a stone's picture stays as it is");
     std::printf("%d failed\n", bad); return bad != 0;
 }

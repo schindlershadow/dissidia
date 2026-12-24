@@ -176,8 +176,8 @@ cd31308daba0a54a joints 0.6 1.5
 ccf07e2fe95b2f33 framed 1 -2
 4cd297fed744e959 raised 0.7
 04337b366238f077 joints 0.7 1.5
-0ce5c861f1199404 plates 1 40 80 72 60 0.3
-4a60a4266ad85fd4 plates 1 40 80 72 60 0.3
+0ce5c861f1199404 plates 1 40 60 48 21 1 80 72 60 0.3   # the row of dots along the rim is paint
+4a60a4266ad85fd4 plates 1 40 60 48 21 1 80 72 60 0.3   # the row of dots along the rim is paint
 332a04427d033839 plates 1 40 80 72 60 0.3
 bd9d324d754c020e joints 0.8 2
 d202ee8c6360028d raised 0.5

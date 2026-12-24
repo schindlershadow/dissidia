@@ -30,7 +30,8 @@ void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool sol
         return;
     }
     auto p = std::make_shared<Part>();
-    p->shape = shape; p->tex = tex; std::memcpy(p->uvxf, uvxf, 16); std::memcpy(p->draw.world, world, 48); p->draw.solid = solid && stone_solid(tex);
+    p->shape = shape; p->tex = tex; std::memcpy(p->uvxf, uvxf, 16); std::memcpy(p->draw.world, world, 48); p->draw.solid = solid && stone_solid(tex)
+        && std::any_of(v, v + n, [](const GeGpuVertex& q) { return q.color[3] > 153; });   // glass can have a stone's picture: see-through all over, like the relief's limit
     const float vol = world[0] * (world[4] * world[8] - world[5] * world[7]) - world[1] * (world[3] * world[8] - world[5] * world[6]) + world[2] * (world[3] * world[7] - world[4] * world[6]);
     if (vol != 0) for (int i = 0; i + 2 < n; i += strip ? 1 : 3) {
         const int odd = strip && (i & 1);
