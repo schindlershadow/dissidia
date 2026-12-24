@@ -74,11 +74,18 @@ void FgNeed::reset() {
 }
 
 bool FgNeed::update(double real_fps, double target_fps, double now_ms) {
-    const bool other = on_ ? real_fps >= target_fps * 0.99 : real_fps < target_fps * 0.95;
-    if (!other) since_ = -1;
+    if (on_) {   // off when no frame was missing over 3 s: by the mean rate, which jitter does not move
+        if (since_ < 0) { since_ = now_ms; sum_ = 0; count_ = 0; }
+        sum_ += real_fps;
+        count_++;
+        if (now_ms - since_ >= 3000) {
+            on_ = sum_ < target_fps * 0.99 * count_;
+            since_ = -1;
+        }
+    } else if (real_fps >= target_fps * 0.95) since_ = -1;
     else if (since_ < 0) since_ = now_ms;
-    else if (now_ms - since_ >= (on_ ? 3000 : 500)) {
-        on_ = !on_;
+    else if (now_ms - since_ >= 500) {
+        on_ = true;
         since_ = -1;
     }
     return on_;

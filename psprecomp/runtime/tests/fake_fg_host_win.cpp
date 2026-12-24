@@ -50,6 +50,7 @@ int main() {
     if (!WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, args, sizeof args, nullptr, nullptr)) return 2;
     const bool bad = std::strstr(args, "--bad-protocol") != nullptr, linger = std::strstr(args, "--linger") != nullptr;
     const int die_after = flag(args, "--die-after="), hang_after = flag(args, "--hang-after=");
+    const int die_on = flag(args, "--die-on="), slow_at = flag(args, "--slow-at="), slow_ms = flag(args, "--slow-ms=");
     // The test's inheritable event: setting it through the same value only works if we inherited it.
     if (const char* stray = std::getenv("PSP_TEST_STRAY")) SetEvent(reinterpret_cast<HANDLE>(static_cast<intptr_t>(std::strtoll(stray, nullptr, 10))));
 
@@ -113,6 +114,8 @@ int main() {
             else reply(chan[1].pipe, 0, 0, 0, nullptr, 0);
         } else if (q.op == kFgSchedule) {
             if (hang_after >= 0 && schedules >= hang_after) continue;
+            if (schedules == die_on) return 0;
+            if (schedules == slow_at) Sleep(slow_ms);
             schedules++;
             reply(pipe, 0, 0, 0, nullptr, 0);
             if (die_after >= 0 && schedules >= die_after) return 0;

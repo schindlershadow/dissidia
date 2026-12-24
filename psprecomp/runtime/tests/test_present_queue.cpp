@@ -136,6 +136,38 @@ int main() {
     CHECK(present_grid_due(1016, 1005, 1020, 10) == 1020);   // late: the grid again
     CHECK(present_grid_due(1000, 1015, 1010, 10) == 1010);   // too far ahead: the grid again
     CHECK(present_grid_due(1000, 900, 0, 0) == 1000);        // no display grid: due now
+    {   // the game's own frames that never reach the screen are counted: late, replaced, dropped, no slot; generated ones not
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        auto put = [&](double due, bool real) {
+            PresentItem it;
+            it.slot = q.acquire_slot(10000, real);
+            it.due_ms = due; it.late_ms = 10000; it.real = real;
+            q.push(it);
+        };
+        uint64_t shown, late, replaced, full, lost;
+        PresentItem it;
+        put(t0 - 20000, true);     // late
+        put(t0 - 2, true);         // replaced by the next
+        put(t0 - 1, false);        // replaced by the next, generated
+        put(t0, true);             // shown
+        CHECK(q.next(&it)); q.done(it.slot, true);
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(shown == 1 && lost == 2);
+        put(t0 + 60000, true); put(t0 + 60001, false);
+        q.drop();
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 3);
+        put(t0, true);
+        CHECK(q.next(&it)); q.done(it.slot, false);   // taken, then not shown (dropped during the acquire, stale swapchain)
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 4);
+        for (int i = 0; i < PresentQueue::kSlots; i++) put(t0 + 60000 + i, false);
+        CHECK(q.acquire_slot(1, true) == -1 && q.acquire_slot(1) == -1);
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 5);
+    }
+
     std::puts("present queue: OK");
     return 0;
 }

@@ -13,28 +13,66 @@ inline void fg_scene_size(int w, int h, int pic_w, int pic_h, int* out_w, int* o
     *out_h = std::max(1, int(h * k + 1e-6));
 }
 
-// A fixed multiple with vsync on: never more shows a second than the display has refreshes (hz 0: no limit).
-inline int fg_fixed_n(int n, double real_ms, double hz) {
-    if (hz <= 0 || real_ms <= 0) return n;
-    return std::max(1, std::min(n, int(hz * real_ms / 1000.0 + 0.1)));
+// How a fixed multiple n is paced under `limit` shows a second (the player's frame rate, with vsync on also the
+// display's refresh; 0 = none): n or the whole number below it = that many shows per real frame, 1 = no room for a
+// generated one, 0 = fill up to the limit.
+inline int fg_fixed_n(int n, double real_ms, double limit) {
+    if (limit <= 0 || real_ms <= 0) return n;
+    const double fit = limit * real_ms / 1000.0;
+    if (fit >= n - 0.1) return n;
+    const int whole = int(fit + 0.1);
+    if (std::fabs(fit - whole) <= 0.1) return std::max(1, whole);
+    return fit < 1 ? 1 : 0;
 }
 
-// What one real frame may wait for the host, in all. Only time spent waiting on it is charged, never our own work, and a
-// schedule is not started on less than 50 ms: a healthy host is not lost to a budget that something else used up.
+// The game's frame rate for a fixed multiple n: rate / n rounded up to a multiple of 30, at least 30, never above rate.
+inline int fg_real_cap(int n, int rate) {
+    if (n < 2) return rate;
+    return std::min(rate, std::max(30, (rate + 30 * n - 1) / (30 * n) * 30));
+}
+
+// fg_fixed_n without flapping: a changed answer counts only once it has held for 30 real frames. Another mode or limit
+// counts at once.
+struct FgFixed {
+    int n = 0, mode = 0, want = 0, held = 0;   // mode 0: no answer yet
+    double limit = 0;
+    int update(int mode_n, double real_ms, double shows) {
+        if (real_ms <= 0) return mode_n == mode ? n : mode_n;
+        const int w = fg_fixed_n(mode_n, real_ms, shows);
+        if (mode_n != mode || shows != limit) { n = w; mode = mode_n; limit = shows; held = 0; }
+        else if (w == n) held = 0;
+        else {
+            if (w != want) held = 0;
+            want = w;
+            if (++held >= 30) { n = w; held = 0; }
+        }
+        return n;
+    }
+};
+
+// What one real frame may wait for the host, in all. Only time spent waiting on it is charged, never our own work.
 struct FgHostBudget {
     double used = 0;
     void charge(double ms) { used += ms; }
     int left() const { return int(std::max(0.0, 100.0 - used)); }
-    bool can_schedule() const { return left() >= 50; }
 };
 
-// After a schedule was skipped for a slow history reply, nothing is sent for 500 ms: an n = 0 batch signals nothing, so a
-// second one right behind it could overwrite a source the host still reads, and every frame would block on it again.
-struct FgHold {
-    double until = -1e18;
-    bool ok(double now_ms) const { return now_ms >= until; }
-    void start(double now_ms) { until = now_ms + 500; }
-};
+// What to send the host for a real frame that wants generated ones. Nothing while a reply is late or the host still owes a
+// value: it may still read the source the next batch would overwrite. A history-only batch signals nothing, so a second one
+// never follows without a generating batch between: after a late history reply that one goes alone and is not shown (the
+// host's history is old by then).
+//   fed: the host's last source is the previous real frame; history: the last batch sent was history only.
+enum class FgSend { Nothing, Both /* history, then frames */, Frames, Unshown };
+inline FgSend fg_send(bool pending, bool owed_reached, bool fed, bool history, bool have_prev) {
+    if (pending || !owed_reached) return FgSend::Nothing;
+    if (fed) return FgSend::Frames;
+    if (history) return FgSend::Unshown;
+    return have_prev ? FgSend::Both : FgSend::Nothing;
+}
+
+// An output not reached in time is late, not lost (that frame stays real and fg_send sends nothing until the value comes):
+// the host is lost only when the value has not come 2 s after its batch was sent.
+inline bool fg_owed_lost(bool reached, double since_sent_ms) { return !reached && since_sent_ms > 2000; }
 
 // Host losses: the third within 60 s turns frame generation off for the session.
 struct FgLosses {

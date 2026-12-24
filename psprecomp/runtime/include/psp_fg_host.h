@@ -4,6 +4,8 @@
 // Without PSPRECOMP_HAVE_FG every call fails (psp_fg_host.cpp).
 #pragma once
 #include <atomic>
+#include <chrono>
+#include <memory>
 #include <cstdint>
 #include <functional>
 #include <mutex>
@@ -25,8 +27,14 @@ public:
     bool start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err);
     /// New context for w x h images. Owns every handle, also on failure (callers set theirs to -1).
     bool open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err);
-    /// Frames at times t[0..n) between the last two sources; n = 0: history only. False = use real frames.
+    /// Frames at times t[0..n) between the last two sources; n = 0: history only. Waits timeout_ms for the reply.
+    /// False = use real frames: the reply is late (pending()) or the host is lost (lost()).
     bool schedule(const float* t, int n, float interval_s, int timeout_ms = 100);
+    /// A reply is still to come: nothing more may be scheduled until collect() has taken it.
+    bool pending() const { return pending_; }
+    /// Takes a late reply, waiting at most timeout_ms. True = nothing is pending and the host is there. A host that says
+    /// no, or has not replied 2 s after the request, is lost.
+    bool collect(int timeout_ms = 0);
     bool lost() const { return lost_; }
     /// Called once per start, from the watch thread, when the host dies or stops answering. Must not call stop().
     void set_loss_handler(std::function<void()> f);
@@ -36,6 +44,11 @@ public:
 private:
     void watch();
     void set_lost();
+    bool send_schedule(const struct FgRequest& q, int timeout_ms);
+    int read_reply(struct FgReply& r, int timeout_ms);   // 1 = here, 0 = not yet, -1 = never (the channel broke)
+    bool pending_ = false;
+    std::chrono::steady_clock::time_point asked_;
+    std::shared_ptr<struct FgRead> read_;   // Windows: the overlapped read in flight and its buffer
     std::intptr_t ctrl_ = -1, ctx_ = -1, wake_ = -1;
     std::intptr_t proc_ = -1, job_ = -1;   // Windows: the helper, and the job that ends it with us
     int device_ = -1;

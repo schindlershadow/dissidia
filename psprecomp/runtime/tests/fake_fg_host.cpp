@@ -1,6 +1,7 @@
 // Stand-in for mako-fg-host in test_fg_host: protocol 3 from include/psp_fg_protocol.h. Like the real one it gets the control
 // socket as fd 3 and its first process exits at once. argv[1] (the model dir) carries the test flags:
-// --bad-protocol, --die-after=N (exit after N schedules), --hang-after=N (no reply after N schedules).
+// --bad-protocol, --die-after=N (exit after N schedules), --hang-after=N (no reply after N schedules),
+// --die-on=N (exit on schedule number N, from 0, without a reply), --slow-at=N --slow-ms=M (reply to schedule number N after M ms).
 #include "psp_fg_protocol.h"
 #include <dirent.h>
 #include <poll.h>
@@ -22,6 +23,7 @@ static void reply(int fd, int failed, uint32_t first, uint32_t second, const voi
     if (n) std::memcpy(r.text, text, n);
     send(fd, &r, kFgReplyMin + n, MSG_NOSIGNAL);
 }
+static void usleep_ms(int ms) { usleep(ms * 1000); }
 static void refuse(int fd, const char* why) { reply(fd, 1, 0, 0, why, std::strlen(why) + 1); }
 
 // The client hands over fd 3 and nothing else above it.
@@ -38,6 +40,7 @@ int main(int argc, char** argv) {
     const char* args = argc > 1 ? argv[1] : "";
     const bool bad = std::strstr(args, "--bad-protocol") != nullptr;
     const int die_after = flag(args, "--die-after="), hang_after = flag(args, "--hang-after=");
+    const int die_on = flag(args, "--die-on="), slow_at = flag(args, "--slow-at="), slow_ms = flag(args, "--slow-ms=");
     const bool stray = stray_fds();
     if (fork() != 0) _exit(0);
 
@@ -80,6 +83,8 @@ int main(int argc, char** argv) {
             else reply(ctx, 0, 0, 0, nullptr, 0);
         } else if (q.op == kFgSchedule) {
             if (hang_after >= 0 && schedules >= hang_after) continue;
+            if (schedules == die_on) return 0;
+            if (schedules == slow_at) usleep_ms(slow_ms);
             schedules++;
             reply(fd, 0, 0, 0, nullptr, 0);
             if (die_after >= 0 && schedules >= die_after) return 0;

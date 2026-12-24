@@ -10,14 +10,30 @@
 #include <cstring>
 
 bool FgHost::schedule(const float* t, int n, float interval_s, int timeout_ms) {
-    if (lost_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
+    if (lost_ || pending_ || ctx_ < 0 || n < 0 || n > kFgMaxTimes) return false;
     FgRequest q{};
     q.op = kFgSchedule; q.count = (uint32_t)n; q.interval = interval_s;
     if (n) std::memcpy(q.times, t, n * sizeof(float));
+    asked_ = std::chrono::steady_clock::now();
+    if (!send_schedule(q, timeout_ms)) {
+        std::fprintf(stderr, "[FG] cannot send to the frame generation host\n");
+        set_lost();
+        return false;
+    }
+    pending_ = true;
+    return collect(timeout_ms);
+}
+
+bool FgHost::collect(int timeout_ms) {
+    if (!pending_) return !lost_;
+    if (lost_) return false;
     FgReply r{};
-    std::string err;
-    if (fg_exchange(ctx_, q, r, timeout_ms, &err) == 1) return true;
-    std::fprintf(stderr, "[FG] %s\n", err.c_str());
+    const int got = read_reply(r, timeout_ms);
+    if (got == 0 && std::chrono::steady_clock::now() - asked_ < std::chrono::seconds(2)) return false;
+    if (got == 1 && !r.failed) { pending_ = false; return true; }
+    r.text[sizeof r.text - 1] = 0;
+    std::fprintf(stderr, "[FG] %s\n", got == 1 ? (r.text[0] ? r.text : "the frame generation host refused the request")
+                                               : got == 0 ? "the frame generation host did not answer for 2 s" : "the frame generation host does not answer");
     set_lost();   // the timeline values are out of step now, whatever the reason
     return false;
 }
@@ -67,7 +83,8 @@ bool send_request(int fd, const FgRequest& q, const int* fds = nullptr, int nfds
     return n == (ssize_t)sizeof q;
 }
 
-bool recv_reply(int fd, FgReply& r, int timeout_ms) {
+/// 1 = a reply, 0 = none within timeout_ms, -1 = the socket broke.
+int recv_reply(int fd, FgReply& r, int timeout_ms) {
     using clock = std::chrono::steady_clock;
     const auto end = clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
@@ -75,18 +92,18 @@ bool recv_reply(int fd, FgReply& r, int timeout_ms) {
         pollfd p{fd, POLLIN, 0};
         const int k = poll(&p, 1, left > 0 ? (int)left : 0);
         if (k < 0 && errno == EINTR) continue;
-        if (k <= 0) return false;
+        if (k <= 0) return k ? -1 : 0;
         r = {};
         const ssize_t n = recv(fd, &r, sizeof r, MSG_DONTWAIT);
         if (n < 0 && (errno == EINTR || errno == EAGAIN)) continue;
         r.text[sizeof r.text - 1] = 0;
-        return n >= kFgReplyMin;
+        return n >= kFgReplyMin ? 1 : -1;
     }
 }
 
 /// Sends q and waits for the reply. 1 = done, 0 = the host said no, -1 = no answer (dead or hung).
 int exchange(int fd, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err, const int* fds = nullptr, int nfds = 0, int reply_fd = -1) {
-    if (!send_request(fd, q, fds, nfds) || !recv_reply(reply_fd < 0 ? fd : reply_fd, r, timeout_ms)) {
+    if (!send_request(fd, q, fds, nfds) || recv_reply(reply_fd < 0 ? fd : reply_fd, r, timeout_ms) != 1) {
         if (err) *err = "the frame generation host does not answer";
         return -1;
     }
@@ -129,6 +146,9 @@ pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::
 int fg_exchange(std::intptr_t channel, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err) {
     return exchange((int)channel, q, r, timeout_ms, err);
 }
+
+bool FgHost::send_schedule(const FgRequest& q, int) { return send_request((int)ctx_, q); }
+int FgHost::read_reply(FgReply& r, int timeout_ms) { return recv_reply((int)ctx_, r, timeout_ms); }
 
 bool FgHost::start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err) {
     stop();
@@ -239,7 +259,7 @@ bool psp_fg_other_generator() {
     return found == 1;
 }
 
-void FgHost::close_context() { close_fd(ctx_); }
+void FgHost::close_context() { close_fd(ctx_); pending_ = false; }
 
 void FgHost::stop() {
     if (watch_.joinable()) {
@@ -260,6 +280,7 @@ void FgHost::stop() {
 bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::schedule(const float*, int, float, int) { return false; }
+bool FgHost::collect(int) { return false; }
 void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }
 std::string psp_fg_lsfg_program() { return ""; }
 bool psp_fg_other_generator() { return false; }

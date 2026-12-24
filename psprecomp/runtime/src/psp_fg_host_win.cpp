@@ -22,6 +22,7 @@
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
+#include <memory>
 #include <vector>
 
 namespace {
@@ -192,6 +193,47 @@ bool spawn_helper(const std::wstring& program, std::wstring command, HANDLE job,
 }
 }  // namespace
 
+// A schedule's reply may come long after the call that asked for it, so the read and its buffer live in FgHost.
+struct FgRead {
+    OVERLAPPED ov{};
+    FgReply r{};
+    bool in_flight = false;
+    FgRead() { ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr); }
+    ~FgRead() { if (ov.hEvent) CloseHandle(ov.hEvent); }
+};
+
+bool FgHost::send_schedule(const FgRequest& q, int timeout_ms) {
+    const HANDLE event = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    OVERLAPPED ov{};
+    ov.hEvent = event;
+    DWORD n = 0;
+    // the write itself completes at once unless the helper has stopped reading; the floor keeps a spent budget from cancelling it
+    const bool ok = event && finish(H(ctx_), ov, WriteFile(H(ctx_), &q, sizeof q, nullptr, &ov), DWORD(std::max(timeout_ms, 10)), &n) && n == sizeof q;
+    if (event) CloseHandle(event);
+    return ok;
+}
+
+int FgHost::read_reply(FgReply& r, int timeout_ms) {
+    if (!read_) read_ = std::make_shared<FgRead>();
+    FgRead& f = *read_;
+    if (!f.in_flight) {
+        const HANDLE event = f.ov.hEvent;
+        if (!event) return -1;
+        f.ov = {};
+        f.ov.hEvent = event;
+        f.r = {};
+        ResetEvent(event);
+        if (!ReadFile(H(ctx_), &f.r, sizeof f.r, nullptr, &f.ov) && GetLastError() != ERROR_IO_PENDING) return -1;
+        f.in_flight = true;
+    }
+    if (WaitForSingleObject(f.ov.hEvent, DWORD(timeout_ms)) == WAIT_TIMEOUT) return 0;
+    DWORD n = 0;
+    f.in_flight = false;
+    if (!GetOverlappedResult(H(ctx_), &f.ov, &n, FALSE) || n < kFgReplyMin) return -1;
+    r = f.r;
+    return 1;
+}
+
 int fg_exchange(std::intptr_t channel, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err) {
     return exchange(H(channel), q, nullptr, 0, r, timeout_ms, err);
 }
@@ -317,7 +359,16 @@ std::string psp_fg_lsfg_program() {
 
 bool psp_fg_other_generator() { return false; }   // lsfg-vk and MAKO's layer are Linux projects
 
-void FgHost::close_context() { close_handle(ctx_); }
+void FgHost::close_context() {
+    if (read_ && read_->in_flight) {   // the buffer is ours again once the cancel is through
+        DWORD n = 0;
+        CancelIoEx(H(ctx_), &read_->ov);
+        GetOverlappedResult(H(ctx_), &read_->ov, &n, TRUE);
+    }
+    read_.reset();
+    pending_ = false;
+    close_handle(ctx_);
+}
 
 void FgHost::stop() {
     if (watch_.joinable()) {

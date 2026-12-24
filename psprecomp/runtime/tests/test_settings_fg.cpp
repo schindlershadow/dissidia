@@ -63,6 +63,7 @@ std::string psp_fg_refusal() { return g_refused; }
 void psp_fg_dll_found() { ++g_found; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
+int psp_fg_real_cap(int target) { return target; }
 bool psp_fg_present(GLuint) { return false; }
 void psp_fg_interrupt() {}
 void psp_fg_note_rollback() {}

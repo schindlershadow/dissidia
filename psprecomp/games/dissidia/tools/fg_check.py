@@ -3,9 +3,17 @@
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
-run: frame generation in a direct battle, mode 2x with the game at 60 fps (cases: 2x pause cut kill kill3 resize scale long off).
-  2x      [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the host's
-          output (pictures in <out>/2x/dump)
+run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x 3x 4x fill modes
+noroom burst summon pause cut kill kill3 resize scale long off switch).
+  2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
+          host's output (pictures in <out>/2x/dump)
+  3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
+  fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed
+          (--slow) shown 118-120 and generated = 120 - real (+-3)
+  modes   2x at 90: real 60, shown 90; 4x at 60: real 30, shown 60; 30 Hz logic stays at 30.00
+  noroom  2x at 30 (the game cannot go below it): real frames as with Off: nothing generated, added delay 0
+  burst   an EX Burst of Terra (menu-free start): no generated frame while it runs, generation goes on after it
+  summon  a summon cut-in (2 v 2): no generated frame while the game holds the fight
   pause   no generated frame once the pause menu is open
   cut     a camera cut is logged ([FG] cut) and generation goes on
   kill    the host is killed: no gap between presents of 150 ms, then a restart
@@ -67,7 +75,7 @@ def play(a, split, names, res):
     with open(script, 'w') as f:
         f.write(re.sub(r'(?m)^(\+?\d+ shot )(\S+)$', lambda m: m.group(1) + os.path.join(out, m.group(2) + '.tga'), text))
     env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
-           'PSPRECOMP_AUTO_DESYNC': '0', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
+           'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
            'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
@@ -179,7 +187,7 @@ class Run:
     """One game with frame generation, its own log and its own copy (links) of MAKO FG's folder, so that the host it starts
     can be told apart from any other by its command line."""
 
-    def __init__(self, a, name, seconds, env=None, window='960x544', scale=2, work=None, extra_script=''):
+    def __init__(self, a, name, seconds, env=None, window='960x544', scale=2, work=None, extra_script='', fps=60):
         import battle_test as bt
         self.out = os.path.join(a.out, name)
         shutil.rmtree(self.out, ignore_errors=True)
@@ -202,6 +210,8 @@ class Run:
             f.write(extra_script or '\n'.join(lines) + '\n')
         e = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
              'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_L30_PACE': 'clock',
+             'PSPRECOMP_ADHOC_SERVER': '127.0.0.1',   # a test game stays off the public lobby
+             'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
              'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
              'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
@@ -211,7 +221,7 @@ class Run:
             self.host = self.lsfg_host
         os.environ.update(BT_RENDER_SCALE='%g' % scale, BT_WIDESCREEN='0', BT_WINDOW=window)
         self.xp, self.display = bt.start_xvfb()
-        self.g = bt.Game(os.path.abspath(os.path.expanduser(work or a.work)), 60, self.out, self.display, bt.free_port(), script=script, extra_env=e)
+        self.g = bt.Game(os.path.abspath(os.path.expanduser(work or a.work)), fps, self.out, self.display, bt.free_port(), script=script, extra_env=e)
         self.g.start()
         self.g.touch_go()
 
@@ -312,7 +322,7 @@ def check_dumps(d):
 
 
 def case_2x(a, bad):
-    r = Run(a, '2x', 60, window=a.window)
+    r = Run(a, '2x', 60, window=a.window, fps=120)
     try:
         first = generating(r)
         r.wait(r'\[FG\] real ', count=2, after=first)
@@ -330,7 +340,7 @@ def case_2x(a, bad):
 
 def case_nx(n, a, bad):
     name = '%dx' % n
-    r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': str(n)}, window='480x272')
+    r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': str(n)}, window='480x272', fps=60 * n)
     try:
         first = generating(r)
         r.wait(r'\[FG\] real ', count=6, after=first)
@@ -343,6 +353,109 @@ def case_nx(n, a, bad):
             bad.append('%s: fewer than %d frames on screen per real one: %s' % (name, n, lines))
     finally:
         r.close()
+
+
+def full(r, after=0):   # the summary lines with all their numbers: (real, shown, generated, added delay ms)
+    return [(int(a), int(b), int(c), float(d)) for a, b, c, d in
+            re.findall(r'\[FG\] real (\d+) shown (\d+) generated (\d+) .*?added delay ([\d.]+) ms', r.log()[after:])]
+
+
+def logic30(r, after, bad, name):
+    # a game at 30 fps (interval 2) has no drawn-only frames and no "30 Hz logic" line: its frame rate is the logic rate
+    v = [float(a or b) for a, b in re.findall(r'30 Hz logic: ([\d.]+) gameplay|\[FPS\] logic ([\d.]+) Hz, interval 2', r.log()[after:])][1:]
+    print('%s: 30 Hz logic %s' % (name, v))
+    if not v or any(abs(x - 30) > 0.6 for x in v):
+        bad.append('%s: 30 Hz logic not at 30: %s' % (name, v))
+
+
+def case_fill(a, bad):
+    gate = os.path.join(a.out, 'slow_gate')
+    if os.path.exists(gate):
+        os.remove(gate)
+    r = Run(a, 'fill', 90, env={'PSPRECOMP_FRAME_GEN': 'fill', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': gate}, window='480x272', fps=120)
+    try:
+        r.wait(r'\[FG\] real frames: the game is on its frame rate')
+        at = len(r.log())
+        r.wait(r'\[FG\] real ', count=5, after=at)
+        lines = full(r, at)[1:]
+        print('fill: on its rate (real, shown, generated, delay)', lines)
+        if any(l[2] or l[3] for l in lines) or '[FG] generating at' in r.log():
+            bad.append('fill: generated or delayed without a missing frame: %s' % lines)
+        open(gate, 'w').close()
+        at = len(r.log())
+        r.wait(r'\[FG\] real ', count=8, after=at, timeout=60)
+        lines = full(r, at)[2:]   # the window the gate opened in and the one after it are the transition
+        print('fill: slowed (real, shown, generated, delay)', lines)
+        if not all(l[0] <= 110 and 118 <= l[1] <= 120 and abs(l[2] - (120 - l[0])) <= 3 for l in lines):
+            bad.append('fill: not slowed, or not shown 118-120 with generated = 120 - real (+-3): %s' % lines)
+        logic30(r, at, bad, 'fill')
+    finally:
+        if os.path.exists(gate):
+            os.remove(gate)
+        r.close()
+
+
+def case_modes(a, bad):
+    for name, n, fps, real, shown in (('2x_at_90', 2, 90, 60, 90), ('4x_at_60', 4, 60, 30, 60)):
+        r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': str(n)}, window='480x272', fps=fps)
+        try:
+            first = generating(r)
+            r.wait(r'\[FG\] real ', count=6, after=first)
+            lines = r.lines(first)[1:]
+            print('%s: real / shown / generated' % name, lines)
+            if not all(abs(l[0] - real) <= 2 and abs(l[1] - shown) <= 3 for l in lines):
+                bad.append('%s: not real %d shown %d: %s' % (name, real, shown, lines))
+            logic30(r, first, bad, name)
+        finally:
+            r.close()
+
+
+def case_noroom(a, bad):
+    r = Run(a, 'noroom', 60, window='480x272', fps=30)
+    try:
+        at = r.wait(r'\[FG\] real frames: no room', timeout=240)
+        r.wait(r'\[FG\] real ', count=5, after=at)
+        lines = full(r, at)[1:]
+        print('noroom: (real, shown, generated, delay)', lines)
+        if any(l[2] or l[3] or abs(l[1] - l[0]) > 1 for l in lines) or '[FG] generating at' in r.log()[at:]:
+            bad.append('noroom: not presented as with Off: %s' % lines)
+    finally:
+        r.close()
+
+
+def held_case(a, bad, name, script, env, begin, fps=120):
+    """Generation stops after the log line `begin`, stays off for the cut (2.5 s or more) and goes on after it."""
+    r = Run(a, name, 90, env=env, window='480x272', extra_script=script, fps=fps)
+    try:
+        generating(r)
+        t0 = r.wait(begin, timeout=200)
+        off = r.wait(r'\[FG\] real frames: not in a running fight', after=t0 - 400, timeout=30)
+        start = time.time()
+        generating(r, off)   # "generating at" is printed once per restart: the first one ends the hold
+        held = time.time() - start
+        print('%s: held %.1f s, lines %s' % (name, held, r.lines(off)[:3]))
+        if held < 2.5:
+            bad.append('%s: generation went on %.1f s into the held fight' % (name, held))
+    finally:
+        r.close()
+
+
+def case_burst(a, bad):
+    import battle_test as bt
+    lines = ['14000 home 3 -8 8', '24000 exburst player'] + ['%d tap CIRCLE 60' % t for t in range(25000, 34000, 120)]
+    lines += ['%d home %d -8 8' % (t, 2 + t // 1000 % 3) for t in range(36000, 60000, 1400)] + ['%d tap CIRCLE' % t for t in range(36700, 60000, 1400)]
+    script = '\n'.join(sorted(lines, key=lambda l: int(l.split()[0]))) + '\n'
+    env = dict(bt.fast_boot_env(cpu=9), PSPRECOMP_TEST_DIRECT_BATTLE='')   # the menu-free start: Terra against Bartz
+    held_case(a, bad, 'burst', script, env, r'\[TEST\] gt=\d+ exburst on \w+: started')
+
+
+def case_summon(a, bad):
+    import fast_start
+    env = fast_start.build_env(argparse.Namespace(mode='2v2', player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                  stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+    env.update(PSPRECOMP_TAGTEAM_TESTSTONE='18,18', PSPRECOMP_TAGTEAM_TESTSTONE_SLOT0='18', PSPRECOMP_TAGTEAM_FORCESUMMON_SLOT='0:30')
+    lines = ['14000 home 3 -8 8'] + ['%d home %d -8 8' % (t, 2 + t // 1000 % 3) for t in range(15000, 60000, 1400)]
+    held_case(a, bad, 'summon', '\n'.join(lines) + '\n', env, r'summon request let through')
 
 
 def case_pause(a, bad):
@@ -526,7 +639,7 @@ def case_long(a, bad):
 
 
 def case_switch(a, bad):
-    r = Run(a, 'switch', 240, env={'PSPRECOMP_FRAME_GEN_ENGINE': 'lsfg'})
+    r = Run(a, 'switch', 240, env={'PSPRECOMP_FRAME_GEN_ENGINE': 'lsfg'}, fps=120)
     mako_host = os.path.join(r.out, 'mako/runtime/x64/bin/mako-fg-host')
     try:
         generating(r)
@@ -577,7 +690,8 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
+CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'modes': case_modes,
+         'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
 
 
@@ -601,6 +715,7 @@ def main():
     p.add_argument('check', choices=['hud', 'run'])
     p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
     p.add_argument('--cases', default=','.join(CASES))
+    p.add_argument('--slow', default='7:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 70 of 120')
     p.add_argument('--window', default='960x544', help='run, case 2x: the window size')
     p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)

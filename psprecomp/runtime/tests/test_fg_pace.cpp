@@ -233,11 +233,30 @@ static void need_hysteresis() {
     CHECK(!run(120, 1000));
     CHECK(!run(113, 500));    // 113 of 120: not yet at 0.5 s
     CHECK(run(113, 20));      // on at 0.5 s
-    CHECK(run(119, 3000));    // back at 119: not off before 3 s
-    CHECK(!run(119, 20));     // off after 3 s
+    CHECK(run(119, 2900));    // back at 119: not off before 3 s
+    CHECK(!run(119, 200));    // off after 3 s
     CHECK(run(60, 600));
     n.reset();
     CHECK(!run(120, 10));
+
+    // jitter around the full rate must not hold it on: the 3 s mean decides
+    CHECK(run(60, 600));
+    int changes = 0;
+    bool on = true;
+    for (int i = 0; i < 1000; i++, now += 10) {
+        const bool o = n.update(i % 2 ? 108 : 133, 120, now);
+        changes += o != on;
+        on = o;
+    }
+    CHECK(!on && changes == 1);
+    // a steady 70 of 120 goes on once and stays on
+    changes = 0;
+    for (int i = 0; i < 1000; i++, now += 10) {
+        const bool o = n.update(70, 120, now);
+        changes += o != on;
+        on = o;
+    }
+    CHECK(on && changes == 1);
 }
 
 int main() {

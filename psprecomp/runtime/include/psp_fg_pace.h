@@ -29,5 +29,7 @@ public:
 
 private:
     bool on_ = false;
-    double since_ = -1;   // when the rate started asking for the other state; -1: it does not
+    double since_ = -1;   // off: since when the rate is low; on: the start of the 3 s window; -1: neither
+    double sum_ = 0;      // on: the rates of the window
+    int count_ = 0;
 };

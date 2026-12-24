@@ -27,6 +27,7 @@ struct PresentItem {
     uint64_t image = 0;               // VkImage in TRANSFER_SRC_OPTIMAL, GL orientation
     int w = 0, h = 0;
     int hdr_peak = 0, hdr_paper = 0;
+    bool real = true;   // the game's own frame, not a generated one
 };
 
 class PresentQueue {
@@ -35,7 +36,7 @@ public:
 
     // ---- render thread
     /// A free slot, waiting at most timeout_ms for one; -1: none (or the presenter is gone).
-    int acquire_slot(int timeout_ms) {
+    int acquire_slot(int timeout_ms, bool real = false) {
         std::unique_lock<std::mutex> lk(m_);
         int got = -1;
         cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] {
@@ -44,7 +45,7 @@ public:
         });
         if (dead_ || quit_) got = -1;
         if (got >= 0) used_[got] = true;
-        else full_++;
+        else { full_++; real_lost_ += real; }
         return got;
     }
     void push(const PresentItem& it) {
@@ -76,7 +77,7 @@ public:
             const double now = present_now_ms();
             const bool late = now - it.due_ms > it.late_ms;
             if (late || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
-                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++;
+                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++; real_lost_ += it.real;
                 cv_.notify_all();
                 continue;
             }
@@ -85,7 +86,7 @@ public:
                 continue;
             }
             q_.pop_front();
-            busy_ = true; busy_gen_ = gen_;
+            busy_ = true; busy_gen_ = gen_; busy_real_ = it.real;
             *out = it;
             return true;
         }
@@ -99,6 +100,7 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         used_[slot] = false; busy_ = false;
         shown_ += shown;
+        real_lost_ += busy_real_ && !shown;
         cv_.notify_all();
     }
     /// The presenter cannot go on (device lost): nothing waits for it any more.
@@ -108,11 +110,16 @@ public:
         forget();
     }
     bool dead() { std::lock_guard<std::mutex> lk(m_); return dead_; }
-    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full) { std::lock_guard<std::mutex> lk(m_); *shown = shown_; *late = late_; *replaced = replaced_; *full = full_; }
+    /// real_lost: the game's own frames that never reached the screen (no slot, late, replaced, dropped).
+    void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full, uint64_t* real_lost = nullptr) {
+        std::lock_guard<std::mutex> lk(m_);
+        *shown = shown_; *late = late_; *replaced = replaced_; *full = full_;
+        if (real_lost) *real_lost = real_lost_;
+    }
 
 private:
     void forget() {   // m_ held
-        for (const auto& it : q_) used_[it.slot] = false;
+        for (const auto& it : q_) { used_[it.slot] = false; real_lost_ += it.real; }
         q_.clear();
         gen_++;
         cv_.notify_all();
@@ -121,6 +128,8 @@ private:
     std::condition_variable cv_;
     std::deque<PresentItem> q_;
     bool used_[kSlots] = {};
+    bool busy_real_ = false;
+    uint64_t real_lost_ = 0;
     bool busy_ = false, quit_ = false, dead_ = false;
     uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;
 };

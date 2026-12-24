@@ -26,12 +26,12 @@ void swap();
 void present_timed(bool on);
 /// Due time of the next swap(), in std::chrono::steady_clock ms (without one: the next step of the frame rate's grid).
 /// wait_until (same clock): no waiting for a free queue slot after it (0: at most 100 ms).
-void present_due(double due_ms, double wait_until = 0);
+void present_due(double due_ms, double wait_until = 0, bool real = true);
 /// Forget the queued frames and wait until the presenter thread is idle.
 void present_drop();
 /// Since the presenter started (it ends with present_timed(false)): frames on screen, skipped as late, replaced by a
 /// newer one or not queued for want of a free slot.
-void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced);
+void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost = nullptr);
 /// The last swap() was queued: the presenter thread times its present.
 bool present_queued();
 void set_swap_interval(bool vsync);
