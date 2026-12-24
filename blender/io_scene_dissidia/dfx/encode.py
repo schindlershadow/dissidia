@@ -147,6 +147,7 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
     pal_pos = {b: i for i, b in enumerate(palette)}
 
     meshes, arrays = [], []
+    ruv, rcol = np.round(uv, 5).tolist(), [tuple(c) for c in np.round(col, 3).tolist()]
     # one group of draws per slot, in slot order (a part's draws run in order: slots sharing a material, e.g. the back
     # copies of double-sided cards before the rest, are drawn in that order); slots on their own materials: by material
     groups = [(mat_index_of_slot[s], [s]) for s in sorted(set(tmat.tolist()))]
@@ -163,7 +164,7 @@ def encode_part_arrays(name, co, tris, tmat, lv, uv, col, vw, part_chunk, owner_
             for k in batch['tris']:
                 for l in tris[sel[k]]:
                     v = lv[l]
-                    key = (v, round(uv[l, 0], 5), round(uv[l, 1], 5), tuple(np.round(col[l], 3)))
+                    key = (v, ruv[l][0], ruv[l][1], rcol[l])
                     if key not in vmap:
                         vmap[key] = len(P)
                         P.append(co[v]); T.append(uv[l]); C.append(col[l])

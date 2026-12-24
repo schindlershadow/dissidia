@@ -6,7 +6,6 @@ pinned to one leg, a cape corner on an arm). Standing shots do not show them.
 --like: the same measure on the retail body, whose own cloth stretches too: only what exceeds it is a fault. The springs the game adds to the
 cloth bones are not in the motions. mend() is the builder's step against it."""
 import argparse
-import copy
 import os
 import sys
 
@@ -37,18 +36,33 @@ def load(data, section=0):
     return ch, np.concatenate(P), np.concatenate(T), np.concatenate(B), np.concatenate(W), part
 
 
-def worlds(ch, mot, frame):
+def poses(ch, mot, frames):
+    """the bones' world matrices in each of the frames: (frames, bones, 4, 4)"""
     at = {}
     for b in mot.bindings:
-        at.setdefault(b.bone, {})[b.command] = mot.fcurves[b.fcurve].evaluate([frame])[0]
-    out = []
+        at.setdefault(b.bone, {})[b.command] = mot.fcurves[b.fcurve].evaluate(frames)
+    n = len(frames); out = np.empty((n, len(ch.bones), 4, 4))
     for i, b in enumerate(ch.bones):
         k = at.get(i)
         if k:
-            b = copy.copy(b)
-            b.translate, b.rotate, b.scale = k.get(0x48, b.translate), k.get(0x4B, b.rotate), k.get(0x4D, b.scale)
-        out.append(out[b.parent] @ b.local_matrix() if b.parent >= 0 else b.local_matrix())
-    return np.array(out)
+            x, y, z, w = k[0x4B].T if 0x4B in k else np.asarray(b.rotate, float)[:, None]
+            m = np.zeros((n, 4, 4)); m[:, 3, 3] = 1
+            r = ((1 - 2 * (y * y + z * z), 2 * (x * y - z * w), 2 * (x * z + y * w)),       # (as Bone.local_matrix)
+                 (2 * (x * y + z * w), 1 - 2 * (x * x + z * z), 2 * (y * z - x * w)),
+                 (2 * (x * z - y * w), 2 * (y * z + x * w), 1 - 2 * (x * x + y * y)))
+            sc = k[0x4D].T if 0x4D in k else b.scale
+            for u in range(3):
+                for v in range(3):
+                    m[:, u, v] = r[u][v] * sc[v]
+            m[:, :3, 3] = k.get(0x48, b.translate)
+        else:
+            m = b.local_matrix()
+        out[:, i] = out[:, b.parent] @ m if b.parent >= 0 else m
+    return out
+
+
+def worlds(ch, mot, frame):
+    return poses(ch, mot, [frame])[0]
 
 
 def skin(co, B, W, M):
@@ -82,20 +96,20 @@ def scan(ch, rest, co, tri, D, step=4, motions=None):
     live = np.flatnonzero(np.abs(D[ed[:, 0]] - D[ed[:, 1]]).max(1) > 1e-3)
     use, inv = np.unique(ed[live], return_inverse=True); le = inv.reshape(-1, 2); D = D[use]; h = np.c_[co[use], np.ones(len(use))].astype(np.float32)
     rest2 = ((h[le[:, 0], :3] - h[le[:, 1], :3]) ** 2).sum(1); rl = np.sqrt(rest2)
-    es, ea = np.zeros(len(ed)), np.full(len(ed), -1); ls, la, poses = np.zeros(len(live)), np.full(len(live), -1), []
+    es, ea = np.zeros(len(ed)), np.full(len(ed), -1); ls, la, seen = np.zeros(len(live)), np.full(len(live), -1), []
     for m in ch.motions:
         if motions and m.name not in motions:
             continue
-        for f in np.arange(m.frame_start, m.frame_end + .5, step):
-            M = (worlds(ch, m, f) @ rest)[:, :3].reshape(len(ch.bones), 12).astype(np.float32)
+        fr = np.arange(m.frame_start, m.frame_end + .5, step)
+        for f, M in zip(fr, (poses(ch, m, fr) @ rest)[:, :, :3].reshape(len(fr), len(ch.bones), 12).astype(np.float32)):
             p = np.einsum('nij,nj->ni', (D @ M).reshape(-1, 3, 4), h)
             d = p[le[:, 0]] - p[le[:, 1]]; e2 = (d * d).sum(1)
             t = np.where(e2 > 3.24 * rest2, np.sqrt(e2) - rl, 0)
-            la[t > ls] = len(poses); ls = np.maximum(ls, t)
-            poses.append((float(t[t > .04].sum()), m.name, float(f)))
+            la[t > ls] = len(seen); ls = np.maximum(ls, t)
+            seen.append((float(t[t > .04].sum()), m.name, float(f)))
     es[live], ea[live] = ls, la; back = back.reshape(3, -1)
     k = es[back].argmax(0)
-    return es[back][k, np.arange(len(tri))], ea[back][k, np.arange(len(tri))], poses
+    return es[back][k, np.arange(len(tri))], ea[back][k, np.arange(len(tri))], seen
 
 
 def check(data, section=0, step=4, motions=None, weapons=False):

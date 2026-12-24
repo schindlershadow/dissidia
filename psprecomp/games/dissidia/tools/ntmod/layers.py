@@ -88,14 +88,16 @@ def _poses(ch, most=60):
 def through(ch, co, tri, M, c, inv, n, poses=None):
     """per contact of `cover`: how deep (m) the inner layer stands out of the outer one, in the worst pose. co: GMO space, M: (n,
     bones) weights per place"""
-    rest = bind_rest(ch); D = M.astype(np.float32); first = np.zeros(n, int); first[inv] = np.arange(len(inv))
-    h = np.c_[co[first], np.ones(n)].astype(np.float32); deep = np.full(len(c['v']), -1.0); sg = np.where(c['out'], 1.0, -1.0)
-    vi, ct = inv[c['v']], inv[tri[c['tri']]]; t = inv[tri]
+    rest = bind_rest(ch); first = np.zeros(n, int); first[inv] = np.arange(len(inv)); sg = np.where(c['out'], 1.0, -1.0)
+    tu, ti = np.unique(c['tri'], return_inverse=True); t = inv[tri[tu]]
+    use, x = np.unique(np.r_[inv[c['v']], t.ravel()], return_inverse=True)            # only the places the contacts need
+    vi, t = x[:len(c['v'])], x[len(c['v']):].reshape(-1, 3); ct = t[ti]
+    D = M[use].astype(np.float32); h = np.c_[co[first[use]], np.ones(len(use))].astype(np.float32); deep = np.full(len(vi), -1.0)
     for mo, f in poses or _poses(ch):
         X = (worlds(ch, mo, f) @ rest)[:, :3].reshape(len(ch.bones), 12).astype(np.float32)
         p = np.einsum('nij,nj->ni', (D @ X).reshape(-1, 3, 4), h)
-        nn, fn = _normals(p, t, np.arange(n), n)
-        nf = fn[c['tri']]; nf = nf / np.maximum(np.linalg.norm(nf, axis=1, keepdims=True), 1e-12)
+        nf = np.cross(p[t[:, 1]] - p[t[:, 0]], p[t[:, 2]] - p[t[:, 0]])[ti]
+        nf = nf / np.maximum(np.linalg.norm(nf, axis=1, keepdims=True), 1e-12)
         o = (p[ct] * c['sh'][..., None]).sum(1); deep = np.maximum(deep, -sg * ((o - p[vi]) * nf).sum(1))
     return deep
 

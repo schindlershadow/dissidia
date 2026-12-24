@@ -19,6 +19,7 @@ import os
 import re
 import sys
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
 
@@ -2196,13 +2197,27 @@ def _ex_section(Gm, rig, k, recipe, sheet, body, lidless, path, rel, log=log):
     return Gm.swap_section(r, k)
 
 
+_png = ThreadPoolExecutor(2)     # (PNG packing leaves Python's lock: it runs beside the fitting)
+_saving = []
+
+
+def save_png(picture, path):
+    from PIL import Image
+    _saving.append(_png.submit(lambda: Image.fromarray(picture).save(path)))
+
+
+def pngs_done():
+    """wait for save_png's files (before anything reads them, and at the end: a full disk must stop the build)"""
+    while _saving:
+        _saving.pop().result()
+
+
 def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lidless=None, ex_bodies=None, material=None,
               only=None, skip=(), hd_name='hd', grip_rig=None):
     """skins/<skin>/<stem>.skin for every model of the character (weapons already in a skin there stay), the face
     animation (rigs rewritten in place, sheet + eyelid texture on one palette), <hd_name>/1.png (the atlas at full size).
     only / skip: the model stems this body goes on / leaves alone (a costume with an NT outfit of its own: hd_<costume>)"""
     import charmod_gmo as Gm
-    from PIL import Image
     skin = recipe['skin']
     out = os.path.join(mod_dir, 'skins', skin)
     os.makedirs(out, exist_ok=True)
@@ -2212,10 +2227,10 @@ def save_skin(mod_dir, recipe, body_gmo, atlas_hd, lid_pics, strip, log=log, lid
         shutil.rmtree(hd)
     if atlas_hd.shape[0] > 512:
         os.makedirs(hd, exist_ok=True)
-        Image.fromarray(atlas_hd).save(os.path.join(hd, '1.png'))     # the body's 2nd texture (the 1st is the eyelids)
-    if material is not None:                                           # its normal / metal / roughness, for the live lighting
+        save_png(atlas_hd, os.path.join(hd, '1.png'))                  # the body's 2nd texture (the 1st is the eyelids)
+    if material is not None:                                 # its normal / metal / roughness, for the live lighting
         os.makedirs(hd, exist_ok=True)
-        Image.fromarray(material).save(os.path.join(hd, '1_mat.png'))
+        save_png(material, os.path.join(hd, '1_mat.png'))
     sheet = face.make_sheet(lid_pics, strip)
     if lid_pics and os.path.isdir(hd):
         face.save_cells(os.path.join(hd, 'lids.npz'), lid_pics, strip)
@@ -2546,7 +2561,7 @@ def weapon_hd(nt, mod_dir, recipe, built_obj_dir, textures_dir, log=log):
                     best = (d, p, mat)
             if best is None or best[0] > 40:
                 continue
-            Image.fromarray(best[1]).save(os.path.join(textures_dir, '%016x.png' % tid))
+            save_png(best[1], os.path.join(textures_dir, '%016x.png' % tid))
             seen.add(tid)
             if best[2] is not None:
                 mats[tid] = best[2]
@@ -2560,7 +2575,6 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
     from .body import write_body
     import charmod_gmo as Gm
     import shutil
-    from PIL import Image
     adj = (recipe.get('grip_adjust') or {}).get(hd_name)          # the Studio's grip editor (<mod>/grip.json, by set)
     if adj and recipe.get('grip'):
         recipe = {**recipe, 'grip': {**recipe['grip'], 'adjust': adj}}
@@ -2581,10 +2595,10 @@ def _fit_set(nt, mod_dir, recipe, rig, ex_over, hd_name, t0):
         shutil.rmtree(hdk, ignore_errors=True)
         if mk.images[1].shape[0] > 512:
             os.makedirs(hdk, exist_ok=True)
-            Image.fromarray(mk.images[1]).save(os.path.join(hdk, '1.png'))
+            save_png(mk.images[1], os.path.join(hdk, '1.png'))
         if getattr(mk, 'extra_atlas', None) is not None:    # lit like the main body (charmod: hd_ex<k>/1_mat.png), with its own glow
             os.makedirs(hdk, exist_ok=True)
-            Image.fromarray(mk.extra_atlas).save(os.path.join(hdk, '1_mat.png'))
+            save_png(mk.extra_atlas, os.path.join(hdk, '1_mat.png'))
             if over.get('glow'):
                 json.dump(over['glow'], open(os.path.join(hdk, 'light.json'), 'w'))
         if lpk and os.path.isdir(hdk):
@@ -2626,6 +2640,7 @@ def build(nt_root, mod_dir, recipe, weapons=True):
                   only=costume_stems(recipe, c), hd_name='hd_' + c)
     if weapons and recipe.get('weapons'):
         build_weapons(nt, mod_dir, recipe)
+    pngs_done()
     log('done (%.1f s)' % (time.time() - t0))
 
 
@@ -2647,6 +2662,7 @@ def main():
         a.error('--package needs --disc')
     if args.weapon_hd:
         weapon_hd(NTArchive(args.nt), args.mod, RECIPES[args.recipe], *args.weapon_hd)
+        pngs_done()
         return
     r = dict(RECIPES[args.recipe])
     if args.tex:
@@ -2674,6 +2690,7 @@ def package(nt_dir, mod_dir, recipe, disc, out_dir):
         mats = weapon_hd(NTArchive(nt_dir), mod_dir, recipe, os.path.join(inst, 'obj'), os.path.join(inst, 'textures'))
         if mats:
             weapon_fx(inst, name, recipe, mats)
+        pngs_done()
     obj = os.path.join(dest, 'install', 'obj')
     own = set().union(*[costume_stems(recipe, c) for c in recipe.get('costumes') or {}])
     for dst, src in (recipe.get('same_model') or {}).items():   # a costume whose own build does not draw: the main build in its place
@@ -2750,7 +2767,6 @@ def weapon_fx(inst, name, recipe, mats):
     """the weapons' live-lighting draws (lit/<name>/w<k>, matched by their texture-pack ids) and material maps into the
     package's fx_shaders (nt_mod.merge_fx takes them into <mods>/fx_shaders with the body's)"""
     import charmod_light as LT
-    from PIL import Image
     fx = os.path.join(inst, 'fx_shaders')
     mp = os.path.join(fx, 'manifest.json')
     if not os.path.isfile(mp):                               # no body draws: lighting is off in this build
@@ -2762,7 +2778,7 @@ def weapon_fx(inst, name, recipe, mats):
         LT.fx_draws(name, list(mats), LT.settings({'lighting': recipe['lighting']}), files, tag='w')
     for h, m in hexes.items():
         os.makedirs(os.path.dirname(os.path.join(fx, files[h])), exist_ok=True)
-        Image.fromarray(m).save(os.path.join(fx, files[h]))
+        save_png(m, os.path.join(fx, files[h]))
     json.dump(man, open(mp, 'w'), indent=1)
     log('weapons lit live: %d texture%s' % (len(mats), '' if len(mats) == 1 else 's'))
 
