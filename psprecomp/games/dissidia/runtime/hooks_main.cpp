@@ -77,6 +77,7 @@ extern void dissidia_direct_battle_install(uint8_t* rdram);
 extern void dissidia_tagteam_install(uint8_t* rdram);
 // input.cpp: continuous analogue stick direction (the game's own processing is 8-way).
 extern void dissidia_input_install(uint8_t* rdram);
+extern void dissidia_replay_walk_install(uint8_t* rdram);
 extern void dissidia_button_prompts_install();
 extern void dissidia_comm_battle_install(uint8_t* rdram);
 extern void dissidia_rollback_install(uint8_t* rdram);
@@ -428,6 +429,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence
     dissidia_spectate_install(rdram);        // spectate.cpp: spectator-site publisher (online matches only)
     dissidia_input_install(rdram);    // input.cpp
+    dissidia_replay_walk_install(rdram);   // replay_walk.cpp: Battle Replays keep the analogue walk
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
     dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)

@@ -432,7 +432,7 @@ std::string hash_save(const std::string& dir) {
     Sha256 s;
     bool any = false;
     for (const std::string& f : psp_savemgr::save_files(dir)) {
-        if (f == "PARAM.SFO") continue;
+        if (f == "PARAM.SFO" || f == "WALK.BIN") continue;   // (WALK.BIN travels in the container; older builds do not know it and would refuse the hash)
         Bytes b;
         if (!read_file(P(dir) / P(f), &b)) return "";
         const uint64_t n = b.size();
