@@ -197,7 +197,12 @@ reason is shown on the Result row and real frames are presented.
   game inherit both, so lsfg-vk and MAKO are off for them too.
 - If a lsfg-vk or MAKO layer is loaded when a mode is picked, nothing is generated and the restart question comes. A layer that is loaded although
   the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
-- A picture size the generator refuses (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels) is said once on screen and on the Result row.
+- If the generator does not start for a picture size (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels; or any other failure to open),
+  "Could not start at WxH: reason" is said once on screen and on the Result row. Turning the mode off and on, or a successful size, asks again.
+- Generation that does not help steps back (`FgBackoff`, `psp_fg_logic.h`): when 3 s of frames that asked for generated ones got fewer than half of
+  them shown in time (a saturated GPU: 2x lost a third of the real frame rate), frames are as with Off (no delay, nothing sent, no frame-rate cap;
+  the host stays up). It tries again after 30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. Both engines, Fill and
+  Nx; a `[FG] stepping back` / `[FG] trying again` log line, no toast.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses

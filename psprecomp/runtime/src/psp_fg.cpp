@@ -36,6 +36,7 @@ std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_backed_off{false};   // generation did not help: as with Off until the next try (FgBackoff)
 std::atomic<bool> g_capping{false};   // there is an open host context (destroy_images clears it): a fixed multiple may cap the game
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
@@ -76,6 +77,8 @@ struct State {
     FgNeed need;
     FgLosses losses;
     FgFixed fixed_n;
+    FgBackoff backoff;
+    FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
     bool draining = false;   // one more real frame goes through the queue before presentation is direct again
@@ -178,6 +181,13 @@ void stop_output(const char* why) {
     S.why = why;
 }
 
+// Another mode, engine or size is another question: what did not help before is tried afresh.
+void reset_backoff() {
+    if (S.backoff.until > 0) ge_draw_want_scene(true);
+    S.backoff = FgBackoff{};
+    g_backed_off = false;
+}
+
 void drop_host() {
     stop_output(nullptr);
     // Stops the host (or the busy worker does, when it is done) off the render thread: stopping may wait for a hung host.
@@ -201,9 +211,8 @@ void host_lost(double now, const std::string& why) {
 // No context of this size: no retry until it changes; said on screen once, and on the settings' Result row.
 void refuse(int w, int h, const std::string& why) {
     S.refused_w = w; S.refused_h = h;
-    g_capping = false;
     const bool told = !g_refusal.empty();
-    g_refusal = "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: " + why;
+    g_refusal = "Could not start at " + std::to_string(w) + "x" + std::to_string(h) + ": " + why;
     std::fprintf(stderr, "[FG] %s\n", g_refusal.c_str());
     if (!told) ge_draw_toast(("Frame Generation: " + g_refusal).c_str(), 5000);
 }
@@ -249,7 +258,6 @@ void host_step(double now, int w, int h) {
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
             ge_draw_toast(("Frame Generation: " + S.s->err).c_str(), 5000);
             drop_host();
-            g_capping = false;
             S.no_dll.set(g_mode, g_dll_found);
         }
         break;
@@ -259,7 +267,7 @@ void host_step(double now, int w, int h) {
         else { destroy_images(); refuse(w, h, "the shared images cannot be created"); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_capping = true; g_refusal.clear(); }
+        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_capping = true; g_refusal.clear(); S.refused_w = S.refused_h = 0; }
         else if (S.s->done == -1) {
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             refuse(S.im.w, S.im.h, S.s->err);
@@ -270,6 +278,7 @@ void host_step(double now, int w, int h) {
     case Step::Ready:
         if (w && (w != S.im.w || h != S.im.h)) {
             stop_output("the size changed");
+            reset_backoff();
             S.s->host.close_context();
             destroy_images();
             S.step = Step::Idle;
@@ -373,7 +382,14 @@ bool present(GLuint fbo) {
     S.allowed++;
     if (menu) return direct("settings menu");
     if (S.step != Step::Ready || (w && (w != S.im.w || h != S.im.h))) return direct("the host is not ready");
-    if (!usable) {   // a HUD the layer cannot hold: the real picture as it is, now
+    bool retry = false;
+    const bool stepped_back = S.backoff.off(now, &retry);
+    if (retry) {
+        g_backed_off = false;
+        ge_draw_want_scene(true);
+        std::fprintf(stderr, "[FG] trying again\n");
+    }
+    if (!usable && !(stepped_back && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
         S.fed = false;
@@ -391,6 +407,11 @@ bool present(GLuint fbo) {
         g_active = false;
         return true;
     };
+
+    if (stepped_back) {
+        if (!S.timed) ge_draw_want_scene(false);   // once the queue is empty: no split either, as with Off
+        return none("generation does not help here");
+    }
 
     const FgMode mode = g_mode;
     const double hz = refresh_hz();
@@ -452,6 +473,9 @@ bool present(GLuint fbo) {
         S.fed = ok;
         sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
+    // Did this frame ask the host for something? Not while a new context warms up, nor without a frame before to blend from.
+    const bool asked = gens > 0 && !S.warm && (plan != FgSend::Nothing || S.s->host.pending() || (S.tl.owed && !vkgl::timeline_reached(S.tl.owed, 0)));
+    const int before = S.generated;
 
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
@@ -465,6 +489,18 @@ bool present(GLuint fbo) {
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
+    if (asked) {
+        // the presenter's skips since the last look, without the real frames among them
+        const int late = S.late_shows, replaced = S.replaced, lost = S.real_lost;
+        count_presented(true);
+        const int skipped = std::max(0, S.late_shows - late + S.replaced - replaced - (S.real_lost - lost));
+        const int a = S.backoff.asked + gens, got = S.backoff.shown + S.generated - before - skipped;
+        double pause = 0;
+        if (S.backoff.add(now, dt, gens, S.generated - before - skipped, &pause)) {
+            g_backed_off = true;
+            std::fprintf(stderr, "[FG] stepping back: %d of %d generated frames in time; trying again in %.0f s\n", std::max(0, got), a, pause / 1000);
+        }
+    }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
     S.curs++;
@@ -475,8 +511,10 @@ bool present(GLuint fbo) {
 
 void teardown() {
     drop_host();
+    reset_backoff();
     S.no_dll.on = false;
     g_refusal.clear();
+    S.refused_w = S.refused_h = 0;
     S.fixed_n = FgFixed{};
     ge_draw_want_scene(false);
     S.on = false;
@@ -493,7 +531,7 @@ void psp_fg_set_target(int fps) { g_target = fps; }
 void psp_fg_allow(bool fight) { g_allow = fight; }
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;
-    if (!g_capping || m < FgMode::X2) return target;
+    if (!g_capping || g_backed_off || m < FgMode::X2) return target;
 #ifdef PSPRECOMP_HAVE_FG
     const int chosen = g_target;
     return fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target);   // Unlocked: the display's refresh rate
@@ -541,7 +579,7 @@ bool psp_fg_present(GLuint fbo) {
     }
     if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
         if (S.on) { drop_host(); ge_draw_want_scene(true); }   // back on, should the old engine have been "off for this session"
-        g_capping = false;                                     // until the new engine has opened a context
+        reset_backoff();
         S.engine = e;
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
         S.off = S.no_dll.on = false;
@@ -550,6 +588,7 @@ bool psp_fg_present(GLuint fbo) {
         S.restart_at = 0;
         S.refused_w = S.refused_h = 0;
     }
+    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.backoff_mode = m; }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
     return present(fbo);
 #else

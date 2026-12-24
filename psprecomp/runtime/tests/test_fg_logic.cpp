@@ -91,6 +91,46 @@ int main() {
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 
+    {   // FgBackoff at 2x, `real` frames a second, each asking one generated frame, `share` of 10 shown
+        auto run = [](FgBackoff& b, double& now, double seconds, int share, double real = 20) {
+            const double dt = 1000.0 / real;
+            int steps = 0;
+            for (const double end = now + seconds * 1000; now < end; now += dt) {
+                if (b.off(now)) continue;
+                steps += b.add(now, dt, 10, share);
+            }
+            return steps;
+        };
+        { FgBackoff b; double now = 0; CHECK(run(b, now, 120, 10) == 0); }   // healthy
+        { FgBackoff b; double now = 0; CHECK(run(b, now, 120, 5) == 0); }    // half is enough: no flapping on the line
+        { FgBackoff b; double now = 0; CHECK(run(b, now, 2.9, 0) == 0); CHECK(run(b, now, 0.2, 0) == 1); }   // saturated: after 3 s
+        {   // 30 s, then 60, 120, 240, 300, 300
+            FgBackoff b;
+            double now = 0;
+            for (double want : {30.0, 60.0, 120.0, 240.0, 300.0, 300.0}) {
+                double pause = 0;
+                while (!b.add(now, 50, 10, 4, &pause)) now += 50;
+                CHECK(pause == want * 1000);
+                bool retry = false;
+                CHECK(b.off(now + pause - 1, &retry) && !retry);
+                CHECK(!b.off(now += pause, &retry) && retry);
+                CHECK(!b.off(now, &retry) && !retry);
+            }
+            // a try that holds 30 s of wanted generation starts over; a shorter one does not
+            CHECK(run(b, now, 20, 10) == 0 && b.pause == 300000);
+            CHECK(run(b, now, 11, 10) == 0 && b.pause == 30000);
+        }
+        {   // time without wanted generation is not added: it neither counts nor resets
+            FgBackoff b;
+            for (int i = 0; i < 40; i++) CHECK(!b.add(i * 50, 50, 1, 0));
+            double now = 500000;
+            int frames = 0;
+            while (!b.add(now += 50, 50, 1, 0)) frames++;
+            CHECK(frames >= 18 && frames <= 20);
+        }
+        { FgBackoff b; CHECK(!b.add(0, 5000, 1, 0)); }   // a hitch counts as 250 ms
+    }
+
     FgTimeline t;
     FgTimeline::Batch b = t.next(0);                   // history only: nothing is owed
     CHECK(b.src == 0 && b.release == 1 && t.owed == 0);

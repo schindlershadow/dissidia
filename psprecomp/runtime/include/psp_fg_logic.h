@@ -50,6 +50,38 @@ struct FgFixed {
     }
 };
 
+// Generation that does not help steps back (a saturated GPU: it costs real frames and shows few generated ones). Only
+// frames that asked for generated ones are added. 3 s of those with fewer than half of the asked frames shown in time:
+// off for 30 s, doubled on every further failure up to 5 min; a try that holds for 30 s starts again at 30 s.
+struct FgBackoff {
+    double wanted = 0, held = 0, pause = 30000, until = 0;   // until 0: generating
+    int asked = 0, shown = 0;
+    // True while stepped back. *retry: it ends with this call.
+    bool off(double now_ms, bool* retry = nullptr) {
+        const bool over = until > 0 && now_ms >= until;
+        if (over) until = 0;
+        if (retry) *retry = over;
+        return until > 0;
+    }
+    // One real frame, dt_ms after the one before. True: it steps back now, for `pause_ms`.
+    bool add(double now_ms, double dt_ms, int asked_n, int shown_n, double* pause_ms = nullptr) {
+        wanted += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
+        asked += asked_n;
+        shown += shown_n;
+        if (wanted < 3000) return false;
+        const bool fail = 2 * shown < asked;
+        if (fail) {
+            if (pause_ms) *pause_ms = pause;
+            until = now_ms + pause;
+            pause = std::min(2 * pause, 300000.0);
+            held = 0;
+        } else if ((held += wanted) >= 30000) pause = 30000;
+        wanted = 0;
+        asked = shown = 0;
+        return fail;
+    }
+};
+
 // What one real frame may wait for the host, in all. Only time spent waiting on it is charged, never our own work.
 struct FgHostBudget {
     double used = 0;

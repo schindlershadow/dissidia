@@ -357,9 +357,9 @@ int main() {
     dump("engine_lsfg", kEngine);
 
     // a refused picture size: the Result row, and it goes with it
-    g_refused = "Size 5120x1440 not supported: too large";
+    g_refused = "Could not start at 5120x1440: too large";
     ticks();
-    CHECK(row_of("Result").value == "Size 5120x1440 not supported" && row_of("Result").help.find("too large") != std::string::npos);
+    CHECK(row_of("Result").value == "Could not start at 5120x1440" && row_of("Result").help.find("too large") != std::string::npos);
     dump("refused_size", "Result");
     g_refused.clear();
     ticks();
