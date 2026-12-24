@@ -4,6 +4,8 @@
 #include "hle/psp_cloudsync.h"
 
 #include <algorithm>
+#include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
@@ -57,12 +59,32 @@ bool file_ok(const fs::path& p, const FgFile& f) {
     return psp_cloud::sha256_hex(b) == f.sha256;
 }
 
-// Removes the manifest's files under root and the folders that leaves empty; anything else stays.
-void remove_ours(const fs::path& root, const FgManifest& m) {
+// A folder itself, not a link (or a Windows junction, which symlink_status calls a folder) to one elsewhere.
+bool real_dir(const fs::path& p) {
+#ifdef _WIN32
+    const DWORD a = GetFileAttributesW(p.c_str());
+    return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) && !(a & FILE_ATTRIBUTE_REPARSE_POINT);
+#else
     std::error_code ec;
+    return fs::is_directory(fs::symlink_status(p, ec));
+#endif
+}
+
+// Removes the manifest's files under root and the folders that leaves empty; anything else stays, and nothing is
+// reached through a link.
+void remove_ours(const fs::path& root, const FgManifest& m) {
+    if (!real_dir(root)) return;
+    std::error_code ec;
+    const auto real = [&](fs::path d) {
+        for (; !d.empty(); d = d.parent_path())
+            if (!real_dir(root / d)) return false;
+        return true;
+    };
     for (const FgFile& f : m.files) {
-        fs::remove(root / f.path, ec);
-        for (fs::path d = fs::path(f.path).parent_path(); !d.empty(); d = d.parent_path()) fs::remove(root / d, ec);
+        const fs::path parent = fs::path(f.path).parent_path();
+        if (real(parent)) fs::remove(root / f.path, ec);
+        for (fs::path d = parent; !d.empty(); d = d.parent_path())
+            if (real(d)) fs::remove(root / d, ec);
     }
     fs::remove(root, ec);
 }
@@ -77,21 +99,6 @@ bool process_alive(unsigned long pid) {
 #else
     return kill(pid_t(pid), 0) == 0 || errno == EPERM;
 #endif
-}
-
-// The <dir>.part-<pid> folders of downloads whose game has quit or was killed.
-void sweep_staging(const fs::path& dir, const FgManifest& m) {
-    const std::string prefix = dir.filename().u8string() + ".part-";
-    std::vector<fs::path> dead;
-    std::error_code ec;
-    for (fs::directory_iterator it(dir.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
-        const std::string name = it->path().filename().u8string();
-        if (name.compare(0, prefix.size(), prefix) != 0) continue;
-        const std::string pid = name.substr(prefix.size());
-        if (pid.empty() || pid.size() > 9 || pid.find_first_not_of("0123456789") != std::string::npos) continue;
-        if (!process_alive(std::stoul(pid))) dead.push_back(it->path());
-    }
-    for (const fs::path& p : dead) remove_ours(p, m);
 }
 
 }  // namespace
@@ -140,7 +147,42 @@ std::string psp_fg_dir() {
     return (fs::u8path(base) / "psprecomp" / "mako-fg" / version).u8string();
 }
 
+namespace {
+
+// A running download writes every few seconds. The pid alone is not enough: a game in another pid namespace looks dead.
+bool idle_for_an_hour(const fs::path& root, const FgManifest& m) {
+    const auto before = fs::file_time_type::clock::now() - std::chrono::hours(1);
+    std::error_code ec;
+    if (fs::last_write_time(root, ec) > before || ec) return false;
+    for (const FgFile& f : m.files)
+        if (fs::last_write_time(root / f.path, ec) > before && !ec) return false;
+    return true;
+}
+
+// The <dir>.part-<pid> folders of downloads whose game has quit or was killed. Only beside the game's own folder:
+// what is next to a folder the player named is not ours.
+void sweep_staging(const FgManifest& m) {
+    if (!env("PSPRECOMP_MAKO_FG_DIR").empty()) return;
+    const std::string d = psp_fg_dir();
+    if (d.empty()) return;
+    const fs::path dir = fs::u8path(d);
+    const std::string prefix = dir.filename().u8string() + ".part-";
+    std::vector<fs::path> dead;
+    std::error_code ec;
+    for (fs::directory_iterator it(dir.parent_path(), ec), end; !ec && it != end; it.increment(ec)) {
+        const std::string name = it->path().filename().u8string();
+        if (name.compare(0, prefix.size(), prefix) != 0) continue;
+        const std::string pid = name.substr(prefix.size());
+        if (pid.empty() || pid.size() > 9 || pid.find_first_not_of("0123456789") != std::string::npos) continue;
+        if (real_dir(it->path()) && !process_alive(std::stoul(pid)) && idle_for_an_hour(it->path(), m)) dead.push_back(it->path());
+    }
+    for (const fs::path& p : dead) remove_ours(p, m);
+}
+
+}  // namespace
+
 bool psp_fg_installed(const FgManifest& m) {
+    sweep_staging(m);   // here too: once installed, no later download runs
     const std::string dir = psp_fg_dir();
     if (dir.empty()) return false;
     for (const FgFile& f : m.files)
@@ -152,7 +194,13 @@ bool psp_fg_installed(const FgManifest& m) {
 bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err) {
     static std::mutex one_at_a_time;
     std::lock_guard<std::mutex> lock(one_at_a_time);
-    const auto fail = [&](const std::string& why) { if (err) *err = why; return false; };
+    // plain words for the player; the technical reason goes to the log
+    const auto fail = [&](const std::string& why, const std::string& detail = std::string()) {
+        if (!detail.empty()) std::fprintf(stderr, "[FG] download: %s\n", detail.c_str());
+        if (err) *err = why;
+        return false;
+    };
+    const char* unsaved = "the files could not be saved on this device";
     const std::string d = psp_fg_dir();
     if (d.empty()) return fail("no folder to install into (the home folder is unknown)");
     fs::path dir = fs::u8path(d);
@@ -161,7 +209,7 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
     part += ".part-" + process_suffix();
     const bool users_dir = !env("PSPRECOMP_MAKO_FG_DIR").empty();
     std::error_code ec;
-    sweep_staging(dir, m);
+    sweep_staging(m);
 
     const auto make_exec = [&](const fs::path& p) {
 #ifndef _WIN32
@@ -175,41 +223,45 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
     uint64_t total = 0, done = 0;
     for (const FgFile& f : m.files) {
         if (file_ok(dir / f.path, f)) {
-            if (f.exec && !make_exec(dir / f.path)) return fail(std::string(f.path) + ": could not make it executable: " + ec.message());
+            if (f.exec && !make_exec(dir / f.path)) return fail(unsaved, std::string(f.path) + ": could not make it executable: " + ec.message());
             continue;
         }
         // In a folder the user named, a file that is not ours to the byte may be theirs: never replace it.
         if (users_dir && fs::exists(fs::symlink_status(dir / f.path, ec)))
-            return fail((dir / f.path).u8string() + " is not the expected file; move it away, or unset PSPRECOMP_MAKO_FG_DIR");
+            return fail("your PSPRECOMP_MAKO_FG_DIR folder holds a different file",
+                        (dir / f.path).u8string() + " is not the expected file; move it away, or unset PSPRECOMP_MAKO_FG_DIR");
         missing.push_back(&f);
         total += f.bytes;
     }
     if (pct) *pct = 0;
     if (!missing.empty()) {
-        const auto give_up = [&](const std::string& why) { remove_ours(part, m); return fail(why); };
+        const auto give_up = [&](const std::string& why, const std::string& detail = std::string()) { remove_ours(part, m); return fail(why, detail); };
         fs::create_directories(part, ec);
-        if (ec) return fail("could not create " + part.u8string() + ": " + ec.message());
+        if (ec) return fail(unsaved, "could not create " + part.u8string() + ": " + ec.message());
         const fs::space_info space = fs::space(part, ec);
         if (!ec && space.available < kSpaceNeeded) return give_up("not enough free disk space (60 MB needed)");
         for (const FgFile* f : missing) {
             const fs::path to = part / f->path;
             fs::create_directories(to.parent_path(), ec);
             std::string why;
-            const auto progress = [&](uint64_t got) { if (pct) *pct = int(std::min<uint64_t>(99, (done + got) * 100 / total)); };
+            uint64_t received = 0;
+            const auto progress = [&](uint64_t got) { received = got; if (pct) *pct = int(std::min<uint64_t>(99, (done + got) * 100 / total)); };
             if (!psp_download_to_file(m.base_url + "/" + f->path, to.u8string(), progress, &why))
-                return give_up(std::string(f->path) + ": " + why);
-            if (!file_ok(to, *f)) return give_up(std::string(f->path) + ": the downloaded file does not match (changed or damaged)");
-            if (f->exec && !make_exec(to)) return give_up(std::string(f->path) + ": could not make it executable: " + ec.message());
+                return give_up(why.compare(0, 15, "could not write") == 0 ? "the files could not be saved; the disk may be full"
+                               : received ? "the download was interrupted" : "no connection to the download server",
+                               std::string(f->path) + ": " + why);
+            if (!file_ok(to, *f)) return give_up("a downloaded file was damaged", std::string(f->path) + ": the downloaded file does not match (changed or damaged)");
+            if (f->exec && !make_exec(to)) return give_up(unsaved, std::string(f->path) + ": could not make it executable: " + ec.message());
             done += f->bytes;
         }
         if (!fs::exists(dir, ec)) {
             fs::rename(part, dir, ec);
-            if (ec) return give_up("could not move the files into " + dir.u8string() + ": " + ec.message());
+            if (ec) return give_up(unsaved, "could not move the files into " + dir.u8string() + ": " + ec.message());
         } else {   // a repair: keep the folder and what else is in it
             for (const FgFile* f : missing) {
                 fs::create_directories((dir / f->path).parent_path(), ec);
                 fs::rename(part / f->path, dir / f->path, ec);
-                if (ec) return give_up("could not move " + std::string(f->path) + " into " + dir.u8string() + ": " + ec.message());
+                if (ec) return give_up(unsaved, "could not move " + std::string(f->path) + " into " + dir.u8string() + ": " + ec.message());
             }
             remove_ours(part, m);
         }

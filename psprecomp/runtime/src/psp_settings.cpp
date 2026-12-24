@@ -2712,7 +2712,7 @@ void frame_gen_fetch() {
             ok = psp_fg_install(&g_fg_pct, &err);
             std::fprintf(stderr, "[SETTINGS] frame generation download: %s\n", ok ? "installed" : err.c_str());
         }
-        g_fg_failure = ok ? std::string() : "Not installed: " + err;
+        g_fg_failure = ok ? std::string() : "Not installed: " + err + ". Choose a mode to try again.";
         g_fg_done = true;
     }).detach();
 }

@@ -4,6 +4,7 @@
 #include "psp_cloudsync.h"
 #include "psp_platform.h"
 
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
@@ -59,7 +60,7 @@ static void bad_hash_installs_nothing() {
     m.files[1].sha256 = "0000000000000000000000000000000000000000000000000000000000000000";
     std::string err;
     CHECK(!psp_fg_install(m, nullptr, &err));
-    CHECK(err.find("model/weights.bin") != std::string::npos);
+    CHECK(err == "a downloaded file was damaged");
     CHECK(nothing_installed());
     CHECK(!psp_fg_installed(m));
 }
@@ -70,7 +71,7 @@ static void cut_connection_then_retry() {
     int tries = 0;
     for (; tries < 4; tries++) {
         if (psp_fg_install(m, nullptr, &err)) break;
-        CHECK(err.find("download failed") != std::string::npos);
+        CHECK(err == "the download was interrupted");
         CHECK(nothing_installed());
     }
     CHECK(tries == 3);                         // one failure per file, then it goes through
@@ -120,7 +121,7 @@ static void users_folder_is_left_alone() {
     for (const char* route : {"/nowhere", "/fg"}) {
         std::string err;
         CHECK(!psp_fg_install(manifest(route), nullptr, &err));
-        CHECK(err.find("model/weights.bin") != std::string::npos && err.find("PSPRECOMP_MAKO_FG_DIR") != std::string::npos);
+        CHECK(err.find("PSPRECOMP_MAKO_FG_DIR") != std::string::npos);
         CHECK(read(g_dir / "model/weights.bin") == mine);
         CHECK(!fs::exists(g_dir / "LICENSE") && !staging_left());
     }
@@ -153,24 +154,76 @@ static void odd_cases() {
     psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
 }
 
-// A download cut off by a quit leaves its staging folder: the next one removes it, but not a running game's.
-static void dead_staging_is_swept() {
-    fs::remove_all(g_dir);
-    const fs::path dead = g_dir.string() + ".part-999999999";   // above any pid
-#ifndef _WIN32
-    const fs::path live = g_dir.string() + ".part-" + std::to_string(getppid());   // the script running us
+static void age(const fs::path& p) {
+    const auto then = fs::file_time_type::clock::now() - std::chrono::hours(2);
+    for (const fs::directory_entry& e : fs::recursive_directory_iterator(p))
+        if (!e.is_symlink()) fs::last_write_time(e.path(), then);
+    fs::last_write_time(p, then);
+}
+
+static fs::path half_download(const fs::path& p) {
+    fs::create_directories(p / "model");
+    std::ofstream(p / "model/weights.bin") << "half";
+    return p;
+}
+
+static void set_data_home(const fs::path& data) {
+#ifdef _WIN32
+    _wputenv_s(L"LOCALAPPDATA", data.c_str());
 #else
-    const fs::path live = g_dir.string() + ".part-4";            // the System process
+    setenv("XDG_DATA_HOME", data.c_str(), 1);
 #endif
-    for (const fs::path& p : {dead, live}) {
-        fs::create_directories(p / "model");
-        std::ofstream(p / "model/weights.bin") << "half";
-    }
-    std::string err;
-    CHECK(psp_fg_install(manifest("/fg"), nullptr, &err));
+}
+
+// A download cut off by a quit leaves its staging folder: a later start removes it once it is an hour old, but not a
+// running game's, and nothing that is not a real folder of ours.
+static void dead_staging_is_swept() {
+    const fs::path top = g_dir.parent_path() / "sweep";
+    set_data_home(top);
+    psp_plat::unsetenv_("PSPRECOMP_MAKO_FG_DIR");
+    const std::string own = psp_fg_dir();
+    const FgManifest m = manifest("/fg");
+    const auto part = [&](const std::string& pid) { return fs::u8path(own + ".part-" + pid); };
+#ifndef _WIN32
+    const fs::path live = half_download(part(std::to_string(getppid())));   // the script running us
+#else
+    const fs::path live = half_download(part("4"));                         // the System process
+#endif
+    const fs::path dead = half_download(part("999999999"));                 // above any pid
+    const fs::path fresh = half_download(part("999999998"));
+    std::ofstream(part("999999997")) << "a file of theirs";
+    age(live);
+    age(dead);
+    fs::last_write_time(part("999999997"), fs::file_time_type::clock::now() - std::chrono::hours(2));
+#ifndef _WIN32
+    const fs::path linked = half_download(top / "linked"), inner = half_download(top / "inner");
+    age(linked);
+    age(inner);
+    fs::create_directory_symlink(linked, part("999999996"));
+    fs::create_directories(part("999999995"));
+    fs::create_directory_symlink(inner / "model", part("999999995") / "model");
+    age(part("999999995"));
+#endif
+    psp_fg_installed(m);
     CHECK(!fs::exists(dead));
     CHECK(fs::exists(live / "model/weights.bin"));
-    fs::remove_all(live);
+    CHECK(fs::exists(fresh / "model/weights.bin"));
+    CHECK(read(part("999999997")) == "a file of theirs");
+#ifndef _WIN32
+    CHECK(fs::exists(linked / "model/weights.bin"));
+    CHECK(fs::is_symlink(part("999999996")));
+    CHECK(fs::exists(inner / "model/weights.bin"));
+    CHECK(fs::is_symlink(part("999999995") / "model"));
+#endif
+    // beside a folder the player named, nothing is swept
+    psp_plat::setenv_("PSPRECOMP_MAKO_FG_DIR", g_dir.string().c_str());
+    const fs::path theirs = half_download(g_dir.string() + ".part-999999999");
+    age(theirs);
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    CHECK(fs::exists(theirs / "model/weights.bin"));
+    fs::remove_all(theirs);
+    fs::remove_all(top);
     fs::remove_all(g_dir);
 }
 
