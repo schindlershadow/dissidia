@@ -1,5 +1,7 @@
 // Host client (psp_fg_host.h) against fake_fg_host; with PSPRECOMP_MAKO_FG_DIR=<files of the pinned revision> also against the
 // real program, with images shared from the Vulkan layer. That part needs a display for its (hidden) window: xvfb-run works.
+// PSPRECOMP_FG_HELPER=<psprecomp-fg-lsfg|-mako> with PSPRECOMP_FG_ARG=<Lossless.dll|model folder> runs it against our own
+// helpers (fg_helper/) instead. PSPRECOMP_FG_TIMING=1 adds GPU times. An argument runs only the test of that name.
 #include "psp_fg_host.h"
 #include <dirent.h>
 #include <fcntl.h>
@@ -126,10 +128,10 @@ static void no_fd_leak() {
 }
 
 #ifdef TEST_FG_REAL
-constexpr int W = 1280, H = 720, kSquare = 64, kY = 328, kXa = 400, kXb = 440, kCheckX = 900, kCheckY = 100;
+constexpr int kSquare = 64, kY = 328, kXa = 400, kXb = 440, kCheckX = 900, kCheckY = 100;
 
-static std::vector<uint8_t> picture(int square_x) {
-    std::vector<uint8_t> p(W * H * 4, 0);
+static std::vector<uint8_t> picture(int W, int H, int square_x) {
+    std::vector<uint8_t> p((size_t)W * H * 4, 0);
     for (int y = 0; y < H; y++)
         for (int x = 0; x < W; x++) {
             uint8_t v = 0;
@@ -141,7 +143,7 @@ static std::vector<uint8_t> picture(int square_x) {
     return p;
 }
 
-static void upload(unsigned tex, const std::vector<uint8_t>& p) {
+static void upload(unsigned tex, int W, int H, const std::vector<uint8_t>& p) {
     glBindTexture(GL_TEXTURE_2D, tex);
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
 }
@@ -181,9 +183,169 @@ static void unsignalled_timeline_never_blocks() {
     vkgl::destroy_shared_image(&img);
 }
 
-static void real_host_midpoint() {
+// The program under test and its argument: one of our helpers, or MAKO FG's own host.
+static bool real_host(std::string* program, std::string* arg) {
+    if (const char* helper = std::getenv("PSPRECOMP_FG_HELPER")) {
+        const char* a = std::getenv("PSPRECOMP_FG_ARG");
+        *program = helper; *arg = a ? a : "";
+        return true;
+    }
     const char* dir = std::getenv("PSPRECOMP_MAKO_FG_DIR");
-    if (!dir) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR is not set\n"); return; }
+    if (!dir) return false;
+    *program = std::string(dir) + "/runtime/x64/bin/mako-fg-host"; *arg = std::string(dir) + "/model";
+    return true;
+}
+
+// One context with its images; a new one for every size or output count.
+struct Ctx {
+    int W = 0, H = 0;
+    vkgl::SharedImage a, b;
+    std::vector<vkgl::SharedImage> out;
+    bool open(FgHost& host, int w, int h, int n, std::string* err) {
+        W = w; H = h; out.resize(n);
+        FgHandle timeline = -1;
+        bool ok = vkgl::create_shared_image(W, H, &a) && vkgl::create_shared_image(W, H, &b) && vkgl::create_timeline(&timeline);
+        for (auto& o : out) ok = ok && vkgl::create_shared_image(W, H, &o);
+        if (!ok) { *err = "cannot create the shared images"; return false; }
+        const FgHandle src[2] = {a.handle, b.handle};
+        std::vector<FgHandle> handles;
+        for (auto& o : out) handles.push_back(o.handle);
+        ok = host.open(W, H, src, handles.data(), n, timeline, err);
+        a.handle = b.handle = -1;
+        for (auto& o : out) o.handle = -1;
+        return ok;
+    }
+    // history (a, value 1), then b (value 2) with the outputs asked for at 3 .. 2+n
+    bool first_pair(FgHost& host, const float* t, int n, double* ms) {
+        upload(a.tex, W, H, picture(W, H, kXa));
+        vkgl::release_to_host(a.tex, 1);
+        if (!host.schedule(nullptr, 0, 1.f / 30)) return false;
+        upload(b.tex, W, H, picture(W, H, kXb));
+        vkgl::release_to_host(b.tex, 2);
+        const double t0 = now_ms();
+        if (!host.schedule(t, n, 1.f / 30)) return false;
+        if (ms) *ms = now_ms() - t0;
+        return true;
+    }
+    ~Ctx() {
+        vkgl::destroy_shared_image(&a); vkgl::destroy_shared_image(&b);
+        for (auto& o : out) vkgl::destroy_shared_image(&o);
+    }
+};
+
+// Output i at time t: one square, 40*t to the right of A's, and the static checkerboard unchanged.
+static void check_output(unsigned tex, int W, int H, float t, const std::vector<uint8_t>& pa) {
+    GLuint fbo = 0;
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+    std::vector<uint8_t> got((size_t)W * H * 4, 7);
+    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
+    glDeleteFramebuffers(1, &fbo);
+    double sum = 0; int n = 0, x0 = W, x1 = 0;
+    for (int y = kY; y < kY + kSquare; y++)
+        for (int x = 200; x < 700; x++)
+            if (got[(size_t)(y * W + x) * 4] > 128) { sum += x + 0.5; n++; x0 = std::min(x0, x); x1 = std::max(x1, x + 1); }
+    const double cx = n ? sum / n : -1, want = 432 + 40 * t;
+    int worst = 0;
+    for (int y = kCheckY; y < kCheckY + kSquare; y++)
+        for (int x = kCheckX; x < kCheckX + kSquare; x++)
+            for (int c = 0; c < 3; c++) worst = std::max(worst, std::abs(got[(size_t)(y * W + x) * 4 + c] - pa[(size_t)(y * W + x) * 4 + c]));
+    std::printf("  t %.3f: square centre x %.2f (want %.1f, error %+.2f), x %d..%d, %d bright pixels; checkerboard difference %d\n",
+                t, cx, want, cx - want, x0, x1, n, worst);
+    CHECK(std::fabs(cx - want) <= 4);
+    CHECK(x1 - x0 >= kSquare - 8 && x1 - x0 <= kSquare + 8);   // one square, not a blend of both
+    CHECK(worst <= 8);
+}
+
+static void check_times(FgHost& host, const std::vector<float>& t) {
+    const int n = (int)t.size();
+    std::printf("  %d output(s)\n", n);
+    Ctx c;
+    std::string err;
+    if (!c.open(host, 1280, 720, n, &err) || !c.first_pair(host, t.data(), n, nullptr)) { std::printf("  FAIL: %s\n", err.c_str()); g_failed++; return; }
+    glFinish();
+    CHECK(vkgl::timeline_reached(2 + n, 5000));
+    const std::vector<uint8_t> pa = picture(c.W, c.H, kXa);
+    for (int i = 0; i < n; i++) {
+        CHECK(vkgl::acquire_from_host(c.out[i].tex, 3 + i));
+        check_output(c.out[i].tex, c.W, c.H, t[i], pa);
+    }
+}
+
+// GPU time of one batch, the same way for every host: the batch is submitted first and waits for the input's signal; the time
+// from that signal to the outputs' is measured. It includes the submission of the signal and the wake-up of this thread.
+static void timing(FgHost& host, int w, int h, int n) {
+    Ctx c;
+    std::string err;
+    std::vector<float> t;
+    for (int i = 1; i <= n; i++) t.push_back(float(i) / (n + 1));
+    if (!c.open(host, w, h, n, &err) || !c.first_pair(host, t.data(), n, nullptr) || !vkgl::timeline_reached(2 + n, 5000)) {
+        std::printf("  FAIL: timing %dx%d n=%d: %s\n", w, h, n, err.c_str()); g_failed++; return;
+    }
+    std::vector<double> ms;
+    uint64_t v = 3 + n;
+    for (int i = 0; i < 45; i++, v += n + 1) {
+        const vkgl::SharedImage& s = i % 2 ? c.b : c.a;
+        CHECK(vkgl::acquire_from_host(s.tex, v - 1));
+        if (!host.schedule(t.data(), n, 1.f / 30)) { std::printf("  FAIL: timing: schedule\n"); g_failed++; return; }
+        sleep_ms(4);
+        const double t0 = now_ms();
+        vkgl::release_to_host(s.tex, v);
+        if (!vkgl::timeline_reached(v + n, 5000)) { std::printf("  FAIL: timing: no signal\n"); g_failed++; return; }
+        if (i >= 5) ms.push_back(now_ms() - t0);
+    }
+    std::sort(ms.begin(), ms.end());
+    std::printf("  GPU %dx%d, %d output(s): median %.3f ms, 90%% %.3f ms per real frame\n", w, h, n, ms[ms.size() / 2], ms[ms.size() * 9 / 10]);
+}
+
+// Our helpers: times that do not rise, or leave 0..1, are refused.
+static void refuses_bad_times(const std::string& program, const std::string& arg, const FgGpu& gpu) {
+    const std::vector<std::vector<float>> bad = {{0.5f, 0.5f}, {0.75f, 0.25f}, {-0.1f}, {1.5f}, {NAN}, {0.25f, 0.5f, 0.75f}};
+    for (const auto& t : bad) {
+        FgHost host; std::string err; Ctx c;
+        CHECK(host.start(program, arg, gpu, &err) && c.open(host, 1280, 720, 2, &err));
+        CHECK(host.schedule(nullptr, 0, 1.f / 30));
+        CHECK(!host.schedule(t.data(), (int)t.size(), 1.f / 30));   // the last one: more times than outputs
+    }
+}
+
+static int running(const std::string& program, const std::string& arg) {
+    int n = 0;
+    const std::string want = program + '\0' + arg + '\0';
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/cmdline").c_str(), "rb")) {
+                std::string got(want.size() + 1, 0);
+                got.resize(std::fread(got.data(), 1, got.size(), f));
+                std::fclose(f);
+                n += got == want;
+            }
+        }
+        closedir(d);
+    }
+    return n;
+}
+
+// A batch that waits for an input nobody will signal: closing the sockets still ends the host.
+static void leaves_with_a_wait_pending(const std::string& program, const std::string& arg, const FgGpu& gpu) {
+    for (double t = now_ms(); running(program, arg) && now_ms() - t < 5000;) sleep_ms(10);   // the hosts of earlier tests
+    FgHost host; std::string err; Ctx c;
+    CHECK(host.start(program, arg, gpu, &err) && c.open(host, 1280, 720, 1, &err));
+    const float half = 0.5f;
+    CHECK(host.schedule(&half, 1, 1.f / 30));   // waits for value 1, never signalled
+    CHECK(running(program, arg) == 1);
+    const double t0 = now_ms();
+    host.stop();
+    while (running(program, arg) && now_ms() - t0 < 5000) sleep_ms(10);
+    CHECK(!running(program, arg));
+    std::printf("  host gone %.0f ms after the sockets closed, with a wait pending\n", now_ms() - t0);
+}
+
+static void real_host_midpoint() {
+    std::string program, arg;
+    if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); return; }
     std::string err;
     const int before = g_failed;   // earlier tests may have failed: only ours stop this one
     if (!vulkan_up(&err)) { std::printf("  FAIL: Vulkan: %s\n", err.c_str()); g_failed++; return; }
@@ -192,89 +354,76 @@ static void real_host_midpoint() {
     if (!err.empty()) std::printf("  %s\n", err.c_str());
 
     FgHost host;
-    const std::string base = dir;
     double t0 = now_ms();
-    if (g_failed != before || !host.start(base + "/runtime/x64/bin/mako-fg-host", base + "/model", gpu, &err)) { std::printf("  FAIL: start: %s\n", err.c_str()); g_failed++; return; }
+    if (g_failed != before || !host.start(program, arg, gpu, &err)) { std::printf("  FAIL: start: %s\n", err.c_str()); g_failed++; return; }
     std::printf("  host started in %.0f ms\n", now_ms() - t0);
-    vkgl::SharedImage a, b, o;
-    FgHandle timeline = -1;
-    CHECK(vkgl::create_shared_image(W, H, &a) && vkgl::create_shared_image(W, H, &b) && vkgl::create_shared_image(W, H, &o) && vkgl::create_timeline(&timeline));
-    const FgHandle src[2] = {a.handle, b.handle};
-    t0 = now_ms();
-    const bool opened = g_failed == before && host.open(W, H, src, &o.handle, 1, timeline, &err);
-    a.handle = b.handle = o.handle = timeline = -1;
-    if (!opened) { std::printf("  FAIL: open: %s\n", err.c_str()); g_failed++; return; }
-    std::printf("  context opened in %.0f ms\n", now_ms() - t0);
-
-    const std::vector<uint8_t> pa = picture(kXa), pb = picture(kXb);
-    const float half = 0.5f;
-    upload(a.tex, pa);
-    vkgl::release_to_host(a.tex, 1);
-    CHECK(host.schedule(nullptr, 0, 1.f / 30));
-    upload(b.tex, pb);
-    vkgl::release_to_host(b.tex, 2);
-    t0 = now_ms();
-    CHECK(host.schedule(&half, 1, 1.f / 30));
-    std::printf("  first generating schedule: %.3f ms\n", now_ms() - t0);
-    if (g_failed != before) return;
-    // glFinish: the validation layer retires our own signals before it learns from the wait how far the host has got; without
-    // it, it later reports "signaled with value 1 which is smaller than the current value 3" for signals made long before.
-    glFinish();
-    CHECK(vkgl::timeline_reached(3, 5000));
-    CHECK(vkgl::acquire_from_host(o.tex, 3));
-    if (g_failed != before) return;
-    GLuint fbo = 0;
-    glGenFramebuffers(1, &fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, o.tex, 0);
-    std::vector<uint8_t> got(W * H * 4, 7);
-    glReadPixels(0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
-
-    // the square, in the rows it can be in
-    double sum = 0; int n = 0, x0 = W, x1 = 0;
-    for (int y = kY; y < kY + kSquare; y++)
-        for (int x = 200; x < 700; x++)
-            if (got[(size_t)(y * W + x) * 4] > 128) { sum += x + 0.5; n++; x0 = std::min(x0, x); x1 = std::max(x1, x + 1); }
-    const double cx = n ? sum / n : -1;
-    std::printf("  square: centre x %.2f, x %d..%d, %d bright pixels (sources: centres 432 and 472)\n", cx, x0, x1, n);
-    CHECK(std::fabs(cx - 452) <= 4);
-    CHECK(x1 - x0 >= kSquare - 8 && x1 - x0 <= kSquare + 8);   // one square, not a blend of both
-    int worst = 0;
-    for (int y = kCheckY; y < kCheckY + kSquare; y++)
-        for (int x = kCheckX; x < kCheckX + kSquare; x++)
-            for (int c = 0; c < 3; c++) worst = std::max(worst, std::abs(got[(size_t)(y * W + x) * 4 + c] - pa[(size_t)(y * W + x) * 4 + c]));
-    std::printf("  checkerboard: largest difference %d\n", worst);
-    CHECK(worst <= 8);
-
-    // round trip, with the sources handed back and forth as the renderer will: input v, output v+1, next input v+2
-    double total = 0, most = 0;
-    constexpr int kRounds = 60;
-    uint64_t v = 4;
-    for (int i = 0; i < kRounds && g_failed == before; i++, v += 2) {
-        const vkgl::SharedImage& s = i % 2 ? b : a;
-        CHECK(vkgl::acquire_from_host(s.tex, v - 1));   // reached: the previous round waited for it
-        upload(s.tex, i % 2 ? pb : pa);
-        vkgl::release_to_host(s.tex, v);
+    {
+        Ctx c;
+        const float half = 0.5f;
         t0 = now_ms();
-        CHECK(host.schedule(&half, 1, 1.f / 30));
-        const double dt = now_ms() - t0;
-        total += dt; most = std::max(most, dt);
+        if (g_failed != before || !c.open(host, 1280, 720, 1, &err)) { std::printf("  FAIL: open: %s\n", err.c_str()); g_failed++; return; }
+        std::printf("  context opened in %.0f ms\n", now_ms() - t0);
+        const int W = c.W, H = c.H;
+        const std::vector<uint8_t> pa = picture(W, H, kXa), pb = picture(W, H, kXb);
+        double first_ms = 0;
+        if (!c.first_pair(host, &half, 1, &first_ms)) { std::printf("  FAIL: schedule\n"); g_failed++; return; }
+        std::printf("  first generating schedule: %.3f ms\n", first_ms);
+        if (g_failed != before) return;
+        // glFinish: the validation layer retires our own signals before it learns from the wait how far the host has got; without
+        // it, it later reports "signaled with value 1 which is smaller than the current value 3" for signals made long before.
         glFinish();
-        CHECK(vkgl::timeline_reached(v + 1, 5000));
-        CHECK(vkgl::acquire_from_host(o.tex, v + 1));
-        glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
-    }
-    std::printf("  schedule round trip: mean %.3f ms, worst %.3f ms (%d frames)\n", total / kRounds, most, kRounds);
-    CHECK(!host.lost());
+        CHECK(vkgl::timeline_reached(3, 5000));
+        CHECK(vkgl::acquire_from_host(c.out[0].tex, 3));
+        if (g_failed != before) return;
+        check_output(c.out[0].tex, W, H, half, pa);
 
+        // round trip, with the sources handed back and forth as the renderer will: input v, output v+1, next input v+2
+        double total = 0, most = 0;
+        constexpr int kRounds = 60;
+        uint64_t v = 4;
+        for (int i = 0; i < kRounds && g_failed == before; i++, v += 2) {
+            const vkgl::SharedImage& s = i % 2 ? c.b : c.a;
+            CHECK(vkgl::acquire_from_host(s.tex, v - 1));   // reached: the previous round waited for it
+            upload(s.tex, W, H, i % 2 ? pb : pa);
+            vkgl::release_to_host(s.tex, v);
+            t0 = now_ms();
+            CHECK(host.schedule(&half, 1, 1.f / 30));
+            const double dt = now_ms() - t0;
+            total += dt; most = std::max(most, dt);
+            glFinish();
+            CHECK(vkgl::timeline_reached(v + 1, 5000));
+            CHECK(vkgl::acquire_from_host(c.out[0].tex, v + 1));
+            std::vector<uint8_t> got(16 * 4);
+            GLuint fbo = 0;
+            glGenFramebuffers(1, &fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, c.out[0].tex, 0);
+            glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
+            glDeleteFramebuffers(1, &fbo);
+        }
+        std::printf("  schedule round trip: mean %.3f ms, worst %.3f ms (%d frames)\n", total / kRounds, most, kRounds);
+        CHECK(!host.lost());
+    }
+    check_times(host, {0.25f});
+    check_times(host, {0.75f});
+    check_times(host, {0.25f, 0.5f, 0.75f});
+    check_times(host, {1.f / 8, 2.f / 8, 3.f / 8, 4.f / 8, 5.f / 8, 6.f / 8, 7.f / 8});
+    CHECK(!host.lost());
+    if (std::getenv("PSPRECOMP_FG_TIMING"))
+        for (const auto& [w, h] : {std::pair{1280, 720}, std::pair{2560, 1440}})
+            for (int n : {1, 3, 7}) timing(host, w, h, n);
+    host.close_context();
+    if (std::getenv("PSPRECOMP_FG_TIMING")) sleep_ms(200);   // our helpers print a context's GPU times when it closes
     host.stop();
-    glDeleteFramebuffers(1, &fbo);
-    vkgl::destroy_shared_image(&a); vkgl::destroy_shared_image(&b); vkgl::destroy_shared_image(&o);
+    if (std::getenv("PSPRECOMP_FG_HELPER")) {
+        refuses_bad_times(program, arg, gpu);
+        leaves_with_a_wait_pending(program, arg, gpu);
+    }
     vkgl::destroy_timeline();
 }
 #endif
 
-int main() {
+int main(int argc, char** argv) {
     setenv("LD_PRELOAD", "/nonexistent-preload.so", 1);   // must not reach the host (the fake checks)
     const int stray = fcntl(open("/dev/null", O_RDONLY), F_DUPFD, 100);   // no O_CLOEXEC, above 3: must not reach it either
     const struct { const char* name; void (*fn)(); } tests[] = {
@@ -285,6 +434,7 @@ int main() {
 #endif
     };
     for (auto& t : tests) {
+        if (argc > 1 && std::strcmp(argv[1], t.name)) continue;
         const int before = g_failed;
         std::printf("%s\n", t.name);
         std::fflush(stdout);

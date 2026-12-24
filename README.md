@@ -180,6 +180,10 @@ The same list is in the game under Settings > System > Credits, and each setting
 - [atracdenc](https://github.com/dcherednik/atracdenc): ATRAC3 encoding for new BGM.
 - [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR): the EASU / RCAS upscale filter (MIT; `psprecomp/runtime/third_party/fsr1`, ported to GLSL in `psp_post.cpp`).
 - [ARM astc-encoder](https://github.com/ARM-software/astc-encoder): ASTC decoding for the phone texture format (Apache-2.0; `psprecomp/runtime/third_party/astcenc`).
+- [LSFG4-VK](https://github.com/AreChen/LSFG4-VK) (AreChen, GPL-3.0-only, with DXVK's DXBC translator, zlib, and PicoSHA2, MIT;
+  `psprecomp/runtime/third_party/lsfg4-vk`) and [Bloodframe](https://github.com/ducvd89/bloodframe)'s MAKO runtime with
+  [volk](https://github.com/zeux/volk) (MIT; `psprecomp/runtime/third_party/bloodframe-mako`): only in the separate frame generation
+  helper programs.
 - Fonts: Cinzel, Crimson Text and Noto Sans (SIL Open Font License 1.1).
 - Libraries: [SDL2](https://libsdl.org) (zlib), [FreeType](https://freetype.org) (FreeType License), [FFmpeg](https://ffmpeg.org)'s
   libavcodec / libavutil (LGPL-2.1+), [Mbed TLS](https://github.com/Mbed-TLS/mbedtls) (Apache-2.0), [zlib](https://zlib.net),
