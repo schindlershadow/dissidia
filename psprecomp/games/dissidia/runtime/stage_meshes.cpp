@@ -58,7 +58,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
         if (g == 0) {   // the finer models of the fixed stage (stage_models.h): what they give is not rounded again
             std::vector<StageModelDraw> md(draws.size());
             for (size_t i = 0; i < md.size(); i++) { const Part& p = *parts[poses[i]]; md[i].tex = p.tex; md[i].tris = draws[i].v; std::memcpy(md[i].world, p.draw.world, 48); std::memcpy(md[i].uvxf, p.uvxf, 16); }
-            stage_models(md);
+            stage_models(md, coarse);
             for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; }
         }
         std::vector<std::vector<uint8_t>> moved; auto made = round_corners(draws, &moved, coarse);

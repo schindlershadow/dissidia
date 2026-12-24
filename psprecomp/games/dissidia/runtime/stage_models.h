@@ -11,6 +11,7 @@ struct StageModelDraw {
     std::vector<GeGpuVertex> tris;    // the draw's triangles, 3 vertices each, in the draw's own packed numbers, facing out
     float world[12] = {};             // x' = m0 x + m3 y + m6 z + m9 ...
     float uvxf[4] = {};               // picture coordinate = uv * uvxf[0..1] + uvxf[2..3]
+    const uint8_t* luma = nullptr; int luma_w = 0, luma_h = 0;   // the texture's brightness, one byte a texel, any size (only `relief` needs it)
     std::vector<GeGpuVertex> out;     // result: the triangles to draw in place of `tris` (same numbers and winding); empty = draw `tris`
 };
 
@@ -19,16 +20,26 @@ struct StageModelDraw {
 /// the same result, so it can run on a worker thread and the result can be kept. A draw that is missing costs smoothness, never a gap, as
 /// long as it is not part of a model itself: an edge that a triangle outside the model touches stays the straight line it was.
 ///
-/// What a model keeps: every vertex of the game's mesh (only the inside of an edge or of a triangle moves, by at most the model's limit), the
-/// picture coordinates and baked colours (interpolated), and every edge shared with a triangle that is not part of the model.
-void stage_models(std::vector<StageModelDraw>& draws);
+/// What a model keeps: every vertex of the game's mesh unless its style says `relax` or `relief` (only the inside of an edge or of a triangle moves, by at most the model's limit), the
+/// baked colours and picture coordinates (interpolated; on a flat face that stays in its plane the picture stays where it was in the world),
+/// and every edge shared with a triangle that is not part of the model. A point of the model that lies on another of its triangles goes
+/// where that triangle goes (planks that end on the side of a rail).
+/// `coarse` (phones, relief on Low): fewer pieces.
+void stage_models(std::vector<StageModelDraw>& draws, bool coarse = false);
+/// Some models take shape from their own picture (the statues: knuckles, brow and muscles are only painted). stage_models_wants: such a
+/// texture; stage_models_picture: its picture, RGBA, whenever it is known or becomes sharper (any thread). Without a picture those models
+/// are made rounder and nothing else.
+bool stage_models_wants(uint64_t tex);
+void stage_models_picture(uint64_t tex, const uint8_t* rgba, int w, int h);
 
 /// The general step (stage_models calls it with one style per model; also for tests). The chosen triangles become curved pieces:
 /// - faces that meet flatter than `smooth_deg` are one curved surface; a sharper edge stays an edge and is rounded along its own line, unless
 ///   that line turns more than `corner_deg` at a point (a corner stays a corner);
 /// - `n` pieces per edge, lowered until the model has at most `budget` triangles; a triangle with three straight edges stays one triangle;
 /// - `strength` 0..1 scales how far a point leaves the flat triangle, `max_out` (world units) limits it; `level`: heights do not change.
-struct StageModelStyle { float smooth_deg = 50, corner_deg = 50; int n = 4; float strength = 1, max_out = 0.06f; bool level = false; int budget = 20000; };
+/// - `flat_tops`: a level face never blends into a side (a cap keeps its rim); `relax` 0..1: the game's own points inside a smooth surface move
+///   toward their neighbours, by at most 10 cm; `relief` (world units): the picture's light and dark as shape, at most this far along the normal.
+struct StageModelStyle { float smooth_deg = 50, corner_deg = 50; int n = 4; float strength = 1, max_out = 0.06f; bool level = false; int budget = 20000; bool flat_tops = false; float relax = 0, relief = 0; };
 /// `pick`: the style (index) of a triangle, by its draw, the index of its first vertex and its middle in the world; below 0 = not chosen.
 /// Returns the number of triangles the curved ones became (0: nothing changed). An edge between two styles stays a line.
 using StageModelPick = std::function<int(const StageModelDraw& d, size_t first, const float mid[3])>;

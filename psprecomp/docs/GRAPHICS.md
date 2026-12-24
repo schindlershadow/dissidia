@@ -657,10 +657,15 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   vertices in more than 24 places are taken as a part that moves: it is worked out once, in the place it was first seen.
 - A few stage models that were plainly too coarse are made finer first (`games/dissidia/runtime/stage_models.cpp`: the statues of the Old
   Chaos Shrine, the stairs' rails in Ultimecia's Castle, the middle of Order's Sanctuary and its poles with the moons). Each triangle becomes a
-  curved patch through the game's own points; picture coordinates and baked colours are interpolated. No point of the game's mesh moves, an
-  edge next to anything that is not part of the model stays its line, a new point leaves the flat triangle by at most the model's limit (6 cm;
-  16 cm sideways on the stairs, heights unchanged), and a model has at most 20,000 triangles. A model is named by its textures and a box in the
-  world, with a few numbers for how round it is: no vertex data is stored.
+  curved patch through the game's own points; baked colours are interpolated, and so are picture coordinates, except on a flat face that
+  stays in its plane, where the picture stays where it was in the world (a ring painted on a disc stays a ring). An edge next to anything
+  that is not part of the model stays its line. A point that lies on another triangle of the model goes where that triangle goes (the
+  stairs' planks end on the side of the rail). A new point leaves the flat triangle by at most the model's limit (6 cm; 16 cm sideways on
+  the stairs, heights unchanged). A model is named by its textures and a box in the world, with a few numbers: no vertex data is stored.
+- The statues also get the shape that is only painted on them: their picture's light and dark, against its surroundings, moves the surface
+  up to 5 cm along its normal, and the game's own points inside the smooth surface move up to 10 cm toward their neighbours (their bases,
+  where people stand, are left as they are). The picture
+  comes in through `stage_models_picture()`; without it they are only made rounder. On the coarse level a model has fewer pieces.
 - Corners are cut back into the building, never built up: nothing stands out of the model's own walls. Where a point goes depends only on
   where it is (`Field::move`), so draws that touch still touch, whatever their materials; a border gets every point its neighbours have on it.
   The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to
