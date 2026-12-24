@@ -170,7 +170,7 @@ e8378e97d90695db raised 0.4
 # Order's Sanctuary
 f18715b69a3a088f raised 0.5
 a07e3224c4e130e7 raised 0.5
-# Empyreal Paradox
+# Sky Fortress Bahamut
 4e7a776559967739 joints 0.5
 81e0ba1ac64e8d5e joints 0.5
 681d73afbddc7d96 joints 0.6
@@ -196,7 +196,7 @@ f205853ccd657192 joints 0.6
 e22053a906a775c7 joints 0.5
 3b428525a9df40f5 joints 0.5
 c02d7549560347d3 joints 0.6
-# Sky Fortress Bahamut
+# Orphan's Cradle
 ae0de404f719e3ea raised 0.6
 b95dde5bc7442e74 joints 0.5
 0097b1da884f6a51 joints 0.5
@@ -211,7 +211,7 @@ da8d508c364eaaf0 joints 0.5
 b8e7c8798969bbff raised 0.4
 0e983fe85d48437c raised 0.6
 bef46c5d01b497bf raised 0.5
-# Orphan's Cradle
+# Pandaemonium - Top Floor
 103c3babfcbdf561 raised 0.8
 aae8daa33aff4b63 raised 0.8
 f963b3175ce3c7fe raised 0.8
@@ -219,7 +219,7 @@ f963b3175ce3c7fe raised 0.8
 bae420dab239f808 raised 0.4
 38e1e67061e54424 raised 0.5
 d321cf89a8bfea6d raised 0.5
-# Pandaemonium - Top Floor
+# Crystal Tower
 56da3ae1d735ee11 raised 0.4
 0aa52c0375d52fdf raised 0.7
 c668f568a664fbcb raised 0.4
@@ -236,7 +236,7 @@ b7c687fa5c63d2e6 joints 0.8
 30df708d31451a4c raised 0.7
 5e9b6511c074bad3 raised 0.4
 92c41c1c07729bc7 raised 0.5
-# Crystal Tower
+# Phantom Train
 a5fcf3965310a499 raised 0.5
 29efa24d77fcf6c8 raised 0.4
 16836a4f4e9a62cf raised 0.5
@@ -251,7 +251,7 @@ fe972d4a94c70695 joints 0.3
 37bf4956b3e6eb31 raised 0.6
 364761823d27e543 raised 0.8
 dcc56dd129f80345 joints 0.4
-# Phantom Train
+# M.S. Prima Vista
 017e11a21664c5af joints 0.5
 d1d065c29d86cd33 joints 0.5
 4368b4a49f6c6336 joints 0.4
@@ -264,5 +264,27 @@ d1d065c29d86cd33 joints 0.5
 eda02a3fd5474473 joints 0.7
 cfdfdd06661b6fd9 joints 0.5
 dc54968e62c834f9 raised 0.5
+# Edge of Madness (bones and skulls)
+31733275ff0ddc30 raised 0.8
+8cd9f6a9d85d8ade raised 0.8
+93f62772b6de84ac raised 0.8
+ad458f9b77e4d8ac raised 0.8
+c4cfde611dc32395 raised 0.8
+eadab498dc5961f8 raised 0.8
+6cbfbb8d62bbdee0 raised 0.6
+d6b06959c2f3783e raised 0.6
+c3bd52501b7cf337 raised 0.6
+44d34ad248d45a6b raised 0.6
+50ad9835c4f935f9 raised 0.6
+4e1e73f29b505195 raised 0.6
+2a63e7fd5c76a003 raised 0.6
+9f6a3903116604fd raised 0.5
+efd8682565418df4 raised 0.5
+6abc458ff5a554dc raised 0.5
+95ce83244375b195 raised 0.5
+8de54ec9da3a1783 raised 0.5
+dee92d3aa3c670d8 raised 0.5
+a33c253f032c1603 raised 0.5
+a3ac9d7b0743dcf4 raised 0.5
 )RULES";
 void dissidia_register_relief() { psp_relief_set_builtin(k_rules); }
