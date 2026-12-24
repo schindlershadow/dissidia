@@ -48,6 +48,7 @@ void dissidia_tagteam_menu_mode(bool on); void dissidia_tagteam_lobby_pending(bo
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 bool dissidia_tagteam_group_on();
 void dissidia_tagteam_gb_setup_frame(int cursor_row);
+void dissidia_tagteam_snap_drop();   // tagteam.cpp: the last battle's player list is forgotten (another group)
 uint8_t dissidia_tagteam_local_own_mask();
 int dissidia_tagteam_local_regs(uint8_t out[5]);
 int dissidia_tagteam_group_size();
@@ -85,6 +86,7 @@ int dissidia_tagteam_lobby_players(char names[16][32], uint8_t chars[16], int8_t
 void dissidia_tagteam_ffa_teams_set(const uint8_t* team, int count);
 std::string dissidia_tagteam_char_name(int id);
 int dissidia_tagteam_char_level(int ch, bool own = true);
+float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
 int dissidia_tagteam_char_level_of(int ch, bool mine, const uint8_t* mac);
 void dissidia_tagteam_result_tick();
 void dissidia_tagteam_result_done();
@@ -3697,13 +3699,14 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
 }
 // The players screen's actions over the debug socket's G command: "G tt.<action>" is queued for the game thread, run on
 // the screen's next tick and answered with the outcome. state, pick main|tag, job main|tag <0-15>, team <0-5>, cpu_team
-// <k> <0-5>, strength <1-9>, add_cpu, remove_cpu, ready, done.
+// <k> <0-5>, strength <1-9>, add_cpu, remove_cpu, ready, done. clock (any screen): the battle's seconds, for test presses.
 //
 // ERR not-on-players-screen when the screen is not up.
 struct FfaoEvent { std::string cmd, reply; bool done = false, ok = false; };
 std::mutex g_ev_mu; std::condition_variable g_ev_cv; std::vector<FfaoEvent*> g_ev_q;
 bool ffao_event_handler(const char* cmd, std::string* reply) {
     if (std::strncmp(cmd, "tt.", 3) != 0) { *reply = "unknown (tt.<action>)"; return false; }
+    if (std::strcmp(cmd, "tt.clock") == 0) { char b[32]; std::snprintf(b, sizeof b, "%.2f", dissidia_battle_age() / 60.f); *reply = b; return true; }   // answered here, any screen: seconds of battle (0: none runs)
     if (!g_ffao_own.load()) { if (std::strcmp(cmd, "tt.state") == 0) { *reply = "{\"screen\":false}"; return true; } *reply = "not-on-players-screen"; return false; }
     FfaoEvent ev; ev.cmd = cmd + 3;
     std::unique_lock<std::mutex> lk(g_ev_mu); g_ev_q.push_back(&ev);
@@ -4156,6 +4159,7 @@ void ffao_tick() {   // every pad poll, from online_flow_tick
           if (!key.empty() && (step_old || !lobby(key))) { g_ffao_was_ps = false; g_ffao_seen = false; g_ffao_picking.store(false); g_ffao_dlg.store(false); g_ffao_pick_req.store(-1); g_ffao_pick_row = -1; g_ffao_enter_req.store(false);
               g_ffao_lobby = false; g_ffao_pre = false; g_ffao_pre_done = false; g_ffao_started = false; g_ffao_entered = false; g_ffao_go_armed = false; g_ffao_cur = 0; g_ffao_fld = 1;
               g_ffao_cpu_job_set = false; dissidia_tagteam_set_my_ready(false); dissidia_tagteam_lobby_flags_set(false, false);   // (READY: a ready row locks the cursor on READY)
+              dissidia_tagteam_snap_drop();
               std::fprintf(stderr, "[ONLINEMS] free-for-all: a new battle group (%s -> %s): the players screen state from the room before is cleared\n", key.c_str(), k.c_str()); }
           key = k; } }
     if (!ffao_active()) { if (g_pp.open || ce_modal_up() || g_ce.rx_have) { g_pp.open = false; g_cpk.open = false; g_ccf.open = false; dissidia_tagteam_cpuedit() = CpuEdits{}; g_ce = CeState{}; std::fprintf(stderr, "[CPUEDIT] left the Teams lobby: panels closed, CPU edits cleared\n"); }

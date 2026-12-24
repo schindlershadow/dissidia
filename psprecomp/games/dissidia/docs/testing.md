@@ -824,6 +824,7 @@ it stands for, so the same code runs as for a player, and the socket replies `OK
 | Action | What it does |
 |---|---|
 | `tt.state` | JSON: screen up, host, rows (kind, local, main, tag, job, job_tag, team, ready), cursor, field, job drawer open (`{"screen":false}` when the screen is not up) |
+| `tt.clock` | the battle's age in seconds, on any screen (`0.00`: no battle runs). `mp_menus.py` times `--tagmenu`, `--press`, `--lstick`, `--rstick`, `--drive-delay` and the length of the fight by it, so a slow PC gets the same fight |
 | `tt.pick main` / `tt.pick tag` | opens the game's Player Select for the own MAIN / TAG-IN (the character grid itself is still pressed) |
 | `tt.job main <0-15>` / `tt.job tag <0-15>` | sets the job through the job drawer; an advanced job (10-15) is refused: `ERR advanced_job:_combine_...` |
 | `tt.team <0-5>` | the own team (Teams mode) |

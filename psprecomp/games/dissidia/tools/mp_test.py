@@ -120,6 +120,15 @@ class Copy:
             s.sendall(line.encode() + b'\n')
             return s.makefile('rb').readline().decode(errors='replace').strip()
 
+    def clock(self):
+        """Seconds of battle on this copy (the game's own clock, tt.clock); None: no answer (a build without it, a closed copy)."""
+        try:
+            with socket.create_connection(('127.0.0.1', PORT[self.side]), timeout=15) as s:
+                s.sendall(b'G tt.clock\n'); fh = s.makefile('rb'); h = fh.readline().decode(errors='replace').strip()
+                return float(fh.read(int(h[3:]))) if h.startswith('OK ') else None
+        except (OSError, ValueError):
+            return None
+
     def press(self, *names, gap=0.8):
         for n in names:
             self.cmd('B %X 120' % BTN[n])
@@ -144,6 +153,30 @@ SCALE = 1.0   # set by walk()
 
 def nap(secs):
     time.sleep(secs * SCALE)
+
+
+def battle_until(c, at, t0, over=lambda: False):
+    """Sleep until copy c's battle is `at` seconds old: a slow PC runs the battle slower, so wall time put presses at another moment of it. t0 = when the battle
+    was seen to start, for a build without the clock. Ends early when over() or the clock has stood still for 60 s."""
+    last = None; moved = time.time()
+    while not over():
+        now = c.clock()
+        if now is None:
+            if time.time() - t0 >= at: return
+        elif now >= at: return
+        if now != last: last = now; moved = time.time()
+        elif now is not None and time.time() - moved > 60: return
+        time.sleep(min(0.2, max(0.02, at - now)) if now is not None else 0.2)
+
+
+def battle_nap(c, secs):
+    """At least `secs` of wall time, and `secs` of copy c's battle: a slow PC gets more wall time, until the battle is over (its clock stands still for 5 s)."""
+    end = time.time() + secs; run = 0.0; last = c.clock(); moved = time.time()
+    while time.time() < end or (last is not None and run < secs and time.time() - moved < 5):
+        yield
+        now = c.clock()
+        if now is not None and last is not None and now > last: run += now - last; moved = time.time()
+        last = now
 
 
 def wait(pred, timeout, what):
