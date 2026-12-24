@@ -695,7 +695,7 @@ CAST['two200'] = {'name': 'The Emperor',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
  'double_sided': [19, 20, 21, 22, 23, 24],
- 'drop': [10, 12, 13, 16, 18],
+ 'drop': [10, 16, 18],
  'hair': {'texture': 24, 'tint': [0.62, 0.53, 0.41]},   # sandy, violet tips (NT shot; 0.62 0.62 0.66 came out white and lilac)
  'face': {'texture': 20, 'part': 8, 'keep': []},
  'lashes': [],
@@ -704,8 +704,8 @@ CAST['two200'] = {'name': 'The Emperor',
  'rebind': {},
  # the front locks on retail's (f_hair, where NT's lie); the long back hair on b_hair2 as it lies (on b_hair1, which
  # swings retail's hair sticking out behind, it flew up)
- 'hang': [{'part': 23, 'bone': 'f_hair', 'top': 0.65}, {'part': 24, 'bone': 'f_hair', 'top': 0.65},   # (whole on it only where
-          # retail's are, below his chin: higher up they swung across his nose)
+ 'hang': [{'part': [23, 12], 'bone': 'f_hair', 'top': 0.65},   # (each lock with its beads, 12 and 13; whole on the bone only
+          {'part': [24, 13], 'bone': 'f_hair', 'top': 0.65},   # where retail's are, below his chin: higher up they swung across his nose)
           {'part': 22, 'bone': 'b_hair2', 'turn': False}],
  'cape': {'parts': [11, 22], 'chain': [], 'top': 0.15},
  'mod': {'folder': 'emperor-nt',
@@ -881,8 +881,8 @@ KUJA_TRANCE = _form('nin201', g1m={'skeleton': 0, 'body': 1, 'extra': [2]}, doub
     face={'texture': 26, 'part': 6, 'keep': []}, lids={'caps': [25, 27], 'line': 0.6, 'ink': 0.35, 'lift': 0.9},
     glow={'glow': 0.8, 'glow_colour': '#ff2850'})
 ONION_NINJA = _form('thr101', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
-    double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[0, 6, 25, 200],
-    hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 12, 'part': 7, 'keep': []},
+    double_sided=[14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24], drop=[25, 200],      # (0 = the face, 6 = the red mask)
+    hair={'texture': 20, 'tint': [0.465, 0.36, 0.24]}, face={'texture': 16, 'part': 0, 'keep': []},
     lids={'caps': [10, 12], 'line': 0.6, 'ink': 0.35, 'lift': 0.9}, tags={9: 'bone_2'})
 ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
     double_sided=[3, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35], drop=[200],
@@ -930,7 +930,7 @@ OUTFIT['dlc120_2p'] = {'cape': None,
   'tags': {}}
 OUTFIT['eht100_2p'] = {'cape': None,
   'double_sided': [11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 23, 27],
-  'drop': [4, 6, 20, 22, 24, 25, 26, 200, 203],
+  'drop': [4, 20, 22, 24, 25, 26, 200, 203],
   'face': {'keep': [], 'part': 2, 'texture': 16},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
   'hair': {'texture': 20, 'tint': [1.0, 1.0, 1.0]},
@@ -1267,7 +1267,7 @@ OUTFIT['six101_3p'] = {'cape': None,
   'tags': {}}
 OUTFIT['six200_2p'] = {'cape': {'chain': [], 'parts': [21, 22, 36, 37], 'top': 0.15},
   'double_sided': [27],
-  'drop': [3, 17, 34, 35],
+  'drop': [3, 34, 35],
   'face': {'keep': [], 'part': 0, 'texture': 24},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
   'hair': {'texture': 28, 'tint': [1.0, 1.0, 1.0]},
@@ -1367,8 +1367,8 @@ OUTFIT['thr100_2p'] = {'cape': {'chain': [], 'parts': [9, 10, 21], 'top': 0.15},
   'tags': {21: 'bone_10'}}
 OUTFIT['thr101_2p'] = {'cape': {'chain': [], 'parts': [9], 'top': 0.15},
   'double_sided': [14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
-  'drop': [0, 6, 25, 200],
-  'face': {'keep': [], 'part': 7, 'texture': 21},
+  'drop': [25, 200],
+  'face': {'keep': [], 'part': 0, 'texture': 25},
   'g1m': {'body': 1, 'extra': [2], 'skeleton': 0},
   'hair': {'texture': 16, 'tint': [1.0, 1.0, 1.0]},
   'lashes': [24],
@@ -1401,7 +1401,7 @@ OUTFIT['thr200_2p'] = {'cape': None,
 OUTFIT['thr200_3p'] = {'cutout': [4],   # (as the main package's)
   'cape': {'chain': [], 'parts': [10, 11], 'top': 0.15},
   'double_sided': [16],
-  'drop': [9, 10, 13, 15, 202, 203],
+  'drop': [9, 13, 15, 202, 203],
   'face': {'keep': [], 'part': 7, 'texture': 24},
   'g1m': {'body': 1, 'extra': [2, 3], 'skeleton': 0},
   'hair': {'texture': 36, 'tint': [1.0, 1.0, 1.0]},

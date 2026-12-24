@@ -735,7 +735,7 @@ def _hang(co, W, sw0, part, specs, rig_bytes, gmo_pos, log, top=0.25):
         b = sp['bone']
         head = np.asarray(gmo_pos[b], float)
         R = [v for _pi, RP, RWp in rig_parts(rig_bytes, lambda nm: True)[0].values() for v, w in zip(RP, RWp) if w.get(b, 0) > 0.3]
-        sel = np.flatnonzero(part == sp['part'])
+        sel = np.flatnonzero(np.isin(part, np.atleast_1d(sp['part'])))
         if not R or not len(sel):
             log('hang: part %s on %s: nothing to hang (%d retail vertices)' % (sp['part'], b, len(R)))
             continue
@@ -761,7 +761,7 @@ def _hang(co, W, sw0, part, specs, rig_bytes, gmo_pos, log, top=0.25):
                 for k in W[h]:
                     host[k] = host.get(k, 0) + 1
         ang = np.degrees(np.arccos(np.clip(have @ want / np.linalg.norm(have) / np.linalg.norm(want), -1, 1))) if sp.get('turn', True) else 0.0
-        log('hang: part %d (%d vertices) turned %.0f deg about its top onto %s, top blended into %s'
+        log('hang: part %s (%d vertices) turned %.0f deg about its top onto %s, top blended into %s'
             % (sp['part'], len(sel), ang, b, ' '.join('%s:%.2f' % kv for kv in host.items())))
 
 

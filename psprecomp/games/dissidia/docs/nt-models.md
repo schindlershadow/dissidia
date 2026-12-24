@@ -316,15 +316,19 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
     by a patch over each eye and half a centimetre round it, clear while the eye is open. Its picture is the face texture
     as it lies there, with the eye's paint (NT's dark rim) filled in from the skin around, so the lid has the skin's
     colour. The eye opening is where the eyeball shows from the front: the face mesh's own rim can lie tucked in behind
-    the lids (Tifa: 1.65 cm against 2.4). The patch lies over the eyeball, whose cornea can stand out of NT's shell.
+    the lids (Tifa: 1.65 cm against 2.4). The patch lies 1 mm over the eyeball and over the clear shell some eyes have on
+    top (Zidane's is 4.4 cm high; it showed as white corners past the shut lid while pieces over 4 cm did not count).
   - The lash cards are in the model three times (`prep.close_lashes`): as NT has them, on the edge of a half shut lid and
-    on a shut one's (no lower lashes there). A cell is 64 rows of lid and three lash bands (`face.LASHES`), one of them
+    on a shut one's (no lower lashes there), turned 65 degrees at most and never into the skin. A cell is 64 rows of lid and three lash bands (`face.LASHES`), one of them
     shown. Upper lashes inside the hair mesh are found by their mirror image on the other eye (`build._lash_pairs`:
     Kefka, Cloud, Kuja, Cloud of Darkness, the Sage); left there they stayed up over the shut eye.
   - The eyelid texture's contents change with every blink, and shaders match a texture by its contents' id:
     `face.lid_ids` works out the id of every picture the animation can make, and the lids get one `lit/<mod>/lid<k>` draw
     with all of them. The shader leaves clear pixels alone.
   - EX forms blink and move their mouths: their face sheets are named `_11a` / `_21a`, and only `_01a` was looked for.
+  - The survey takes parts with equal vertex counts for copies and drops them, which also threw out things that are not:
+    the red Ninja's face and mask, the Emperor's hair beads, a green lock of Cloud of Darkness' EX form, one of Kefka's
+    and Squall's earrings. Check a new recipe's `drop` list: most of a real copy's vertices lie on a kept part.
   - `bind`: whole NT chains (wings, coat skirts) onto named retail bones, with folds (`build._bind`): Sephiroth's and
     Kefka's EX wings and coat were bound by nearness, half to the chest.
   - The palm (`build._palm`) is square to the knuckle row. From the thumb alone it was up to 51 degrees off, and every

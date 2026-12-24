@@ -78,6 +78,16 @@ if importlib.util.find_spec('scipy'):                                           
     low = np.interp(3, p['x'], p['low'])
     assert len(half) == 6 and len(down) == 3 and abs(down[:2, 2].mean() - low) < 0.15 and down[2, 2] < down[0, 2], (down, low)   # upper ones only, on the shut lid's edge
     assert low < half[0, 2] < 0.65 - 0.2
+    out_ = lash.co[lash.attrs['lash'] == 5]
+    assert (out_[:, 1] < p['surf'](out_[:, 0], out_[:, 2])).all(), 'shut lashes inside the lid'
+    tall = {**p, 'top': p['top'] * 3, 'low': p['low'] * 3}                      # a tall eye (Zidane's): its lashes turned on into the cheek
+    lash = Mesh(card(float(np.interp(3, p['x'], tall['top'])), 0.0), [[0, 1, 2]], np.zeros((1, 3, 2)), attrs={'lash': np.ones(3, int)})
+    prep.close_lashes([lash], {1: tall}, log=lambda *_: None)
+    tip = lash.co[lash.attrs['lash'] == 5][2]
+    assert tip[1] < p['surf'](tip[0], tip[2]) - 0.1, tip
+    ex, ez = grid(1.0, 5.0, -2.2, 2.2, 27)                                      # the clear shell over an eyeball counts as one (Zidane's, 4.4 high)
+    shell = Mesh(np.c_[ex, -8 + ((ex - 3) ** 2 + ez ** 2) / 8, ez], quads(27), np.zeros((26 * 26 * 2, 3, 2)), attrs={})
+    assert len(prep._small_pieces([shell])) == 1
     cells = FA.lid_cells({1: p}, np.full((8, 8, 4), 255, np.uint8))
     shown = lambda e, st: [bool(cells[(e, st)][y:y + h, :, 3].any()) for y, h in FA.LASHES]
     assert shown(0, 'open') == [True, False, False] and shown(0, 'half') == [False, True, False] and shown(0, 'closed') == [False, False, True]

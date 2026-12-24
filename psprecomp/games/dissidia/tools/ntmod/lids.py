@@ -11,6 +11,7 @@ import numpy as np
 
 SIDE, UP, DOWN = 0.5, 0.45, 0.4          # the patch past the opening, cm
 RING = 0.14                              # always taken out round the opening: NT's painted rim, cm
+WORN = 1.4                               # further than this before the eye is no face: the ninja's headband, one mesh with it, cm
 INK = (30, 20, 18)
 HALF = 0.5                               # what the half shut lash copy covers (face.COVER's middle states lie round it)
 
@@ -103,7 +104,7 @@ def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_
     x0, x1, z0, z1 = cap_co[:, 0].min(), cap_co[:, 0].max(), cap_co[:, 2].min(), cap_co[:, 2].max()
     dx, dz = (x1 - x0) * 0.1, (z1 - z0) * 0.18
     rim = face_rim & (face_co[:, 0] > x0 - dx) & (face_co[:, 0] < x1 + dx) & (face_co[:, 2] > z0 - dz) & (face_co[:, 2] < z1 + dz) \
-        & (face_co[:, 1] < cap_co[:, 1].max())
+        & (face_co[:, 1] < cap_co[:, 1].max()) & (face_co[:, 1] > cap_co[:, 1].min() - WORN)
     if rim.sum() < 8:
         raise ValueError('no eye opening under the shell')
     rx, rz = face_co[rim, 0], face_co[rim, 2]
@@ -135,7 +136,7 @@ def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_
     # the surface: the face, and NT's shell across the opening
     pad = 0.6
     near = (face_co[:, 0] > X0 - pad) & (face_co[:, 0] < X1 + pad) & (face_co[:, 2] > Z0 - pad) & (face_co[:, 2] < Z1 + pad) \
-        & (face_n[:, 1] < -0.25) & (face_co[:, 1] < cap_co[:, 1].max() + 1.0)
+        & (face_n[:, 1] < -0.25) & (face_co[:, 1] < cap_co[:, 1].max() + 1.0) & (face_co[:, 1] > cap_co[:, 1].min() - WORN)
     fp = face_co[near]
     c = cap_co[cap_front]
     inside = (c[:, 0] > a) & (c[:, 0] < b) & (c[:, 2] < np.interp(c[:, 0], xs, top)) & (c[:, 2] > np.interp(c[:, 0], xs, low))
@@ -147,9 +148,11 @@ def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_
         y = lin(x, z)
         return np.where(np.isnan(y), nn(x, z), y)
     y = raw(gx, gz)
+    over = []
     for c in eye:                                         # (over the eyeball, whose cornea can stand out of the shell)
         c = c[np.unique(np.round(c[:, [0, 2]], 4), axis=0, return_index=True)[1]]
         q = LinearNDInterpolator(c[:, [0, 2]], c[:, 1])(gx, gz)
+        over.append(q)
         hole = (gx > a) & (gx < b) & (gz < np.interp(gx, xs, top)) & (gz > np.interp(gx, xs, low))
         y = np.where(hole & ~np.isnan(q), np.fmin(y, q), y)
     # a shut lid is smooth over the rim's step; the patch's edge stays on the face
@@ -157,6 +160,8 @@ def make_patch(cap_co, cap_front, face_co, face_n, face_uv, face_rim, tex, face_
                               np.arange(nz)[:, None] * np.ones((1, nx)), np.arange(nz)[::-1, None] * np.ones((1, nx))])
     k = np.clip(edge / 3.0, 0, 1)
     y = np.minimum(y, y * (1 - k) + gaussian_filter(y, 1.2) * k) - (0.03 + (push - 0.03) * k)
+    for q in over:                                        # (the game's depth buffer needs the gap everywhere: Zidane's outer corners)
+        y = np.where(np.isnan(q), y, np.fmin(y, q - push))
     surf_l, surf_n = LinearNDInterpolator(np.c_[gx.ravel(), gz.ravel()], y.ravel()), NearestNDInterpolator(np.c_[gx.ravel(), gz.ravel()], y.ravel())
     def surf(x, z):
         v = surf_l(x, z)
