@@ -12,6 +12,7 @@ def main():
     r = np.random.default_rng(1)
     if gpu.device() is None:
         assert gpu.hits(np.zeros((1, 3)), np.ones((1, 3)), 1, np.zeros((1, 1), int), np.zeros((1, 3, 3)), 1) is None
+        assert gpu.gain() == 0
         print('ok (no card: the processor way only)')
         return
     n, bones, poses = 2000, 60, 150
@@ -32,6 +33,7 @@ def main():
     a, b = gpu.stretch(D, pos, M, e, rest2, rest)
     assert (at >= 0).sum() > 1000 and np.abs(a - grow).max() < 1e-4 and (b != at).mean() < .001
     assert np.abs(gpu.depth(D, pos, M, v, t, sh, side) - deep).max() < 1e-4
+    assert np.abs(gpu._depth_numpy(D, pos, M, v, t, sh, side) - deep).max() < 1e-4 and gpu.gain() > 0
     co = r.random((n, 3)); f = np.cross(co[t[:, 1]] - co[t[:, 0]], co[t[:, 2]] - co[t[:, 0]]); m = 1000
     p = r.random((m, 3)); w = r.normal(size=(m, 3)); w /= np.linalg.norm(w, axis=1, keepdims=True); c = r.integers(0, len(t), (m, 24)); has = r.random(c.shape) > .1
     for sg in (1., -1.):
