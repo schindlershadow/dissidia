@@ -369,6 +369,10 @@ Frame rates on the offscreen path are not the game's (19 Dec, #226): in `det_for
 3 of 4 desktop runs, but held 59.6-60 on the desktop's real display (4 of 4, `MP_VIDEODRIVER=wayland`) and on the RP6. A failed `fps` check in a headless
 30 v 60 run is not a game bug: rerun it on a display before chasing it.
 
+On an AMD card add `PSPRECOMP_GE_SYNC=off` (24 Dec). Without a window there is no Vulkan, and the game's desktop OpenGL sends every small batch to the GPU on its own
+(`glFlush` per batch, the workaround of #131). Each of those submissions waits behind the other games' ones: four pairs on the desktop's RX 7900 ran at 5-12 fps with the
+processor and the GPU mostly idle, and at their full 30 / 120 fps with it off. `tagteam_test.py --remote` sets it. The dips of #226 above may have the same cause (not checked).
+
 - `battle_test.py` (and every tool built on its `Game` / `start_xvfb`: `combo_timing.py`, `fps_parity.py`, ...): `BT_GPU=1` skips Xvfb
   and sets those two variables; `BT_GPU=auto` does so when the NVIDIA EGL vendor file exists; `BT_EGL_VENDOR=<json>` picks another
   vendor. `fps_parity.py --gpu auto|on|off` (default auto).
