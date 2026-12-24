@@ -5,7 +5,6 @@
 #ifdef PSPRECOMP_HAVE_FG
 #include "vkgl_internal.h"
 #include <unistd.h>
-#include <algorithm>
 #include <cstdio>
 #include <cstring>
 
@@ -13,7 +12,6 @@ namespace vkgl {
 namespace {
 
 VkSemaphore g_timeline = VK_NULL_HANDLE;
-uint64_t g_waited = 0;   // highest value a submission waits for
 
 // A submission with no commands: a wait or signal here orders against everything submitted before and after it.
 void submit_timeline(const uint64_t* wait, const uint64_t* signal) {
@@ -131,21 +129,16 @@ bool create_timeline(FgHandle* h) {
 
 void destroy_timeline() {
     if (!g_timeline || !G) return;
-    timeline_release();
-    finish();   // nothing may still wait for or signal it
+    finish();   // our own signals are done; no submission waits for a value that was not reached already
     vkDestroySemaphore(core_context().device(), g_timeline, nullptr);
     g_timeline = VK_NULL_HANDLE;
-    g_waited = 0;
 }
 
-void timeline_release() {
-    if (!g_timeline || !G) return;
-    VkDevice dev = core_context().device();
-    uint64_t now = 0;
-    if (vkGetSemaphoreCounterValueKHR(dev, g_timeline, &now) != VK_SUCCESS || now >= g_waited) return;
-    VkSemaphoreSignalInfo si{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
-    si.semaphore = g_timeline; si.value = g_waited;
-    vkSignalSemaphoreKHR(dev, &si);
+bool timeline_reached(uint64_t v, uint32_t ms) {
+    if (!G || !g_timeline) return false;
+    VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+    wi.semaphoreCount = 1; wi.pSemaphores = &g_timeline; wi.pValues = &v;
+    return vkWaitSemaphoresKHR(core_context().device(), &wi, ms * 1000000ull) == VK_SUCCESS;
 }
 
 void release_to_host(unsigned tex, uint64_t signal) {
@@ -156,13 +149,13 @@ void release_to_host(unsigned tex, uint64_t signal) {
     submit_timeline(nullptr, &signal);
 }
 
-void acquire_from_host(unsigned tex, uint64_t wait) {
+bool acquire_from_host(unsigned tex, uint64_t wait) {
     Tex* t = G ? get_tex(tex) : nullptr;
-    if (!t || !g_timeline) return;
-    flush();   // what is recorded already does not need to wait
-    submit_timeline(&wait, nullptr);
-    g_waited = std::max(g_waited, wait);
+    if (!t || !timeline_reached(wait, 0)) return false;
+    flush();
+    submit_timeline(&wait, nullptr);   // cannot block; it carries the host's writes over to this queue
     core_image_barrier(t->img, VK_IMAGE_LAYOUT_GENERAL, VK_QUEUE_FAMILY_EXTERNAL, core_context().queue_family());
+    return true;
 }
 
 }  // namespace vkgl
@@ -176,9 +169,9 @@ bool create_shared_image(int, int, SharedImage*) { return false; }
 void destroy_shared_image(SharedImage*) {}
 bool create_timeline(FgHandle*) { return false; }
 void destroy_timeline() {}
-void timeline_release() {}
+bool timeline_reached(uint64_t, uint32_t) { return false; }
 void release_to_host(unsigned, uint64_t) {}
-void acquire_from_host(unsigned, uint64_t) {}
+bool acquire_from_host(unsigned, uint64_t) { return false; }
 }  // namespace vkgl
 
 #endif

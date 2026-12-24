@@ -4,6 +4,7 @@
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "psp_fg_protocol.h"
+#include <dirent.h>
 #include <poll.h>
 #include <spawn.h>
 #include <sys/eventfd.h>
@@ -15,6 +16,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 
@@ -67,7 +69,7 @@ int exchange(int fd, const FgRequest& q, FgReply& r, int timeout_ms, std::string
 
 void close_fd(std::intptr_t& fd) { if (fd >= 0) close((int)fd); fd = -1; }
 
-/// posix_spawn with `child_fd` as fd 3, without LD_PRELOAD and the Steam overlay layers (they are meant for the game).
+/// posix_spawn with `child_fd` as fd 3 and nothing above it (not every socket of the game is CLOEXEC), without LD_PRELOAD and the Steam overlay layers (they are meant for the game).
 pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::string* err) {
     static const char* const set[] = {"DISABLE_VK_LAYER_VALVE_steam_overlay_1=1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1"};
     std::vector<char*> env;
@@ -82,6 +84,12 @@ pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, child_fd, 3);
+    // Releases target glibc 2.28: no addclosefrom_np (2.34). A close of an fd that is gone by then is ignored by posix_spawn.
+    // shortcut: an fd another thread opens between this list and the spawn still gets through; use closefrom once glibc allows.
+    if (DIR* d = opendir("/proc/self/fd")) {
+        while (dirent* e = readdir(d)) if (const int fd = std::atoi(e->d_name); fd > 3) posix_spawn_file_actions_addclose(&fa, fd);
+        closedir(d);
+    }
     pid_t pid = -1;
     const int rc = posix_spawn(&pid, program, &fa, nullptr, argv, env.data());
     posix_spawn_file_actions_destroy(&fa);
@@ -174,10 +182,10 @@ void FgHost::watch() {
     for (;;) {
         pollfd p[2] = {{(int)ctrl_, POLLRDHUP, 0}, {(int)wake_, POLLIN, 0}};
         if (poll(p, 2, -1) < 0 && errno == EINTR) continue;
-        if (quit_) return;
-        if (p[0].revents || lost_) break;
+        if (p[0].revents) lost_ = true;
+        if (lost_ || quit_) break;
     }
-    lost_ = true;
+    if (!lost_) return;   // a loss that stop() came right behind still calls the handler
     std::function<void()> f;
     { std::lock_guard<std::mutex> l(mu_); f = on_loss_; }
     if (f) f();

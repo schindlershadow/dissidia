@@ -2,6 +2,7 @@
 // socket as fd 3 and its first process exits at once. argv[1] (the model dir) carries the test flags:
 // --bad-protocol, --die-after=N (exit after N schedules), --hang-after=N (no reply after N schedules).
 #include "psp_fg_protocol.h"
+#include <dirent.h>
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -23,10 +24,21 @@ static void reply(int fd, int failed, uint32_t first, uint32_t second, const voi
 }
 static void refuse(int fd, const char* why) { reply(fd, 1, 0, 0, why, std::strlen(why) + 1); }
 
+// The client hands over fd 3 and nothing else above it.
+static bool stray_fds() {
+    bool stray = false;
+    if (DIR* d = opendir("/proc/self/fd")) {
+        while (dirent* e = readdir(d)) { const int fd = std::atoi(e->d_name); stray = stray || (fd > 3 && fd != dirfd(d)); }
+        closedir(d);
+    }
+    return stray;
+}
+
 int main(int argc, char** argv) {
     const char* args = argc > 1 ? argv[1] : "";
     const bool bad = std::strstr(args, "--bad-protocol") != nullptr;
     const int die_after = flag(args, "--die-after="), hang_after = flag(args, "--hang-after=");
+    const bool stray = stray_fds();
     if (fork() != 0) _exit(0);
 
     int ctx = -1, schedules = 0;
@@ -52,6 +64,7 @@ int main(int argc, char** argv) {
             const char* v1 = std::getenv("DISABLE_VK_LAYER_VALVE_steam_overlay_1");
             const char* v2 = std::getenv("DISABLE_VK_LAYER_VALVE_steam_fossilize_1");
             if (std::getenv("LD_PRELOAD") || !v1 || std::strcmp(v1, "1") || !v2 || std::strcmp(v2, "1")) refuse(fd, "wrong environment");
+            else if (stray) refuse(fd, "inherited file descriptors");
             else reply(fd, 0, bad ? 2 : kFgProtocol, sizeof(FgRequest), nullptr, 0);
         } else if (q.op == kFgDevices) {
             FgDevice d[2] = {};

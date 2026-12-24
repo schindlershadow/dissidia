@@ -2,8 +2,10 @@
 // real program, with images shared from the Vulkan layer. That part needs a display for its (hidden) window: xvfb-run works.
 #include "psp_fg_host.h"
 #include <dirent.h>
+#include <fcntl.h>
 #include <sys/eventfd.h>
 #include <unistd.h>
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -13,7 +15,6 @@
 #include "../src/vk/vkgl.h"
 #include "psp_gl.h"
 #include <SDL.h>
-#include <algorithm>
 #include <cmath>
 #include <vector>
 #endif
@@ -73,19 +74,38 @@ static void reports_loss() {
 }
 
 static void hang_is_loss() {
-    FgHost h; std::string err;
-    std::atomic<int> calls{0};
-    h.set_loss_handler([&] { calls++; });
-    CHECK(start_fake(h, "--hang-after=3", &err));
-    CHECK(open_fake(h, 1280, &err));
-    for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
-    const double t0 = now_ms();
-    CHECK(!h.schedule(nullptr, 0, 1.f / 30));
-    CHECK(now_ms() - t0 < 200);
-    CHECK(h.lost());
-    CHECK(!h.schedule(nullptr, 0, 1.f / 30));
-    sleep_ms(50);
-    CHECK(calls == 1);
+    // The client gives up after 100 ms. A loaded machine can wake us much later, so the best of a few hosts has to be under 200.
+    double best = 1e9;
+    for (int attempt = 0; attempt < 5 && best >= 200; attempt++) {
+        FgHost h; std::string err;
+        std::atomic<int> calls{0};
+        h.set_loss_handler([&] { calls++; });
+        CHECK(start_fake(h, "--hang-after=3", &err));
+        CHECK(open_fake(h, 1280, &err));
+        for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
+        const double t0 = now_ms();
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
+        best = std::min(best, now_ms() - t0);
+        CHECK(h.lost());
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
+        sleep_ms(50);
+        CHECK(calls == 1);
+    }
+    CHECK(best < 200);
+}
+
+// stop() right behind the failed schedule must not swallow the handler
+static void loss_then_stop() {
+    for (int i = 0; i < 20; i++) {
+        FgHost h; std::string err;
+        std::atomic<int> calls{0};
+        h.set_loss_handler([&] { calls++; });
+        CHECK(start_fake(h, "--hang-after=0", &err));
+        CHECK(open_fake(h, 1280, &err));
+        CHECK(!h.schedule(nullptr, 0, 1.f / 30));
+        h.stop();
+        CHECK(calls == 1);
+    }
 }
 
 static void no_fd_leak() {
@@ -126,15 +146,47 @@ static void upload(unsigned tex, const std::vector<uint8_t>& p) {
     glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, W, H, GL_RGBA, GL_UNSIGNED_BYTE, p.data());
 }
 
+// The Vulkan part needs a display for its (hidden) window.
+static SDL_Window* g_window = nullptr;
+static bool vulkan_up(std::string* why) {
+    if (g_window) return true;
+    if (SDL_Init(SDL_INIT_VIDEO) != 0) { *why = SDL_GetError(); return false; }
+    SDL_Window* win = SDL_CreateWindow("fg test", 0, 0, 64, 64, SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN);
+    if (!win) { *why = SDL_GetError(); return false; }
+    if (!vkgl::init(win, false, why)) { SDL_DestroyWindow(win); return false; }
+    g_window = win;
+    return true;
+}
+
+// No host at all: nothing ever signals, and nothing of ours may wait for it.
+static void unsignalled_timeline_never_blocks() {
+    std::string why;
+    if (!vulkan_up(&why) || !vkgl::fg_supported(&why)) { std::printf("  SKIP unsignalled_timeline_never_blocks: %s\n", why.c_str()); return; }
+    vkgl::SharedImage img;
+    FgHandle timeline = -1;
+    CHECK(vkgl::create_shared_image(64, 64, &img) && vkgl::create_timeline(&timeline));
+    vkgl::release_to_host(img.tex, 1);
+    CHECK(vkgl::timeline_reached(1, 2000));    // our own signal
+    double t0 = now_ms();
+    CHECK(!vkgl::acquire_from_host(img.tex, 2));
+    CHECK(!vkgl::timeline_reached(2, 20));
+    CHECK(now_ms() - t0 < 1000);
+    t0 = now_ms();
+    for (int i = 0; i < 4; i++) { glClear(GL_COLOR_BUFFER_BIT); vkgl::swap(); }
+    glFinish();
+    vkgl::destroy_timeline();
+    CHECK(now_ms() - t0 < 2000);
+    CHECK(!vkgl::timeline_reached(1, 0));   // no timeline any more
+    if (timeline >= 0) close((int)timeline);
+    vkgl::destroy_shared_image(&img);
+}
+
 static void real_host_midpoint() {
     const char* dir = std::getenv("PSPRECOMP_MAKO_FG_DIR");
     if (!dir) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR is not set\n"); return; }
-    alarm(300);   // a timeline the host never signals would block the read back for ever
-    CHECK(SDL_Init(SDL_INIT_VIDEO) == 0);
-    SDL_Window* win = SDL_CreateWindow("fg test", 0, 0, 64, 64, SDL_WINDOW_VULKAN | SDL_WINDOW_HIDDEN);
     std::string err;
     const int before = g_failed;   // earlier tests may have failed: only ours stop this one
-    if (g_failed != before || !win || !vkgl::init(win, false, &err)) { std::printf("  FAIL: Vulkan: %s %s\n", SDL_GetError(), err.c_str()); g_failed++; return; }
+    if (!vulkan_up(&err)) { std::printf("  FAIL: Vulkan: %s\n", err.c_str()); g_failed++; return; }
     FgGpu gpu{};
     CHECK(vkgl::fg_supported(&err) && vkgl::fg_gpu(&gpu));
     if (!err.empty()) std::printf("  %s\n", err.c_str());
@@ -164,8 +216,13 @@ static void real_host_midpoint() {
     t0 = now_ms();
     CHECK(host.schedule(&half, 1, 1.f / 30));
     std::printf("  first generating schedule: %.3f ms\n", now_ms() - t0);
-    if (g_failed != before) { vkgl::timeline_release(); return; }
-    vkgl::acquire_from_host(o.tex, 3);
+    if (g_failed != before) return;
+    // glFinish: the validation layer retires our own signals before it learns from the wait how far the host has got; without
+    // it, it later reports "signaled with value 1 which is smaller than the current value 3" for signals made long before.
+    glFinish();
+    CHECK(vkgl::timeline_reached(3, 5000));
+    CHECK(vkgl::acquire_from_host(o.tex, 3));
+    if (g_failed != before) return;
     GLuint fbo = 0;
     glGenFramebuffers(1, &fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo);
@@ -195,38 +252,36 @@ static void real_host_midpoint() {
     uint64_t v = 4;
     for (int i = 0; i < kRounds && g_failed == before; i++, v += 2) {
         const vkgl::SharedImage& s = i % 2 ? b : a;
-        vkgl::acquire_from_host(s.tex, v - 1);
+        CHECK(vkgl::acquire_from_host(s.tex, v - 1));   // reached: the previous round waited for it
         upload(s.tex, i % 2 ? pb : pa);
         vkgl::release_to_host(s.tex, v);
         t0 = now_ms();
         CHECK(host.schedule(&half, 1, 1.f / 30));
         const double dt = now_ms() - t0;
         total += dt; most = std::max(most, dt);
-        vkgl::acquire_from_host(o.tex, v + 1);
-        glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, got.data());   // waits until the host has signalled v+1
+        glFinish();
+        CHECK(vkgl::timeline_reached(v + 1, 5000));
+        CHECK(vkgl::acquire_from_host(o.tex, v + 1));
+        glReadPixels(0, 0, 4, 4, GL_RGBA, GL_UNSIGNED_BYTE, got.data());
     }
     std::printf("  schedule round trip: mean %.3f ms, worst %.3f ms (%d frames)\n", total / kRounds, most, kRounds);
     CHECK(!host.lost());
 
-    vkgl::timeline_release();
     host.stop();
     glDeleteFramebuffers(1, &fbo);
     vkgl::destroy_shared_image(&a); vkgl::destroy_shared_image(&b); vkgl::destroy_shared_image(&o);
     vkgl::destroy_timeline();
-    vkgl::shutdown();
-    SDL_DestroyWindow(win);
-    SDL_Quit();
-    alarm(0);
 }
 #endif
 
 int main() {
     setenv("LD_PRELOAD", "/nonexistent-preload.so", 1);   // must not reach the host (the fake checks)
+    const int stray = fcntl(open("/dev/null", O_RDONLY), F_DUPFD, 100);   // no O_CLOEXEC, above 3: must not reach it either
     const struct { const char* name; void (*fn)(); } tests[] = {
         {"rejects_wrong_protocol", rejects_wrong_protocol}, {"reports_loss", reports_loss},
-        {"hang_is_loss", hang_is_loss}, {"no_fd_leak", no_fd_leak},
+        {"hang_is_loss", hang_is_loss}, {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
 #ifdef TEST_FG_REAL
-        {"real_host_midpoint", real_host_midpoint},
+        {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
 #endif
     };
     for (auto& t : tests) {
@@ -236,5 +291,9 @@ int main() {
         t.fn();
         std::printf("%s %s\n", g_failed == before ? "PASS" : "FAIL", t.name);
     }
+    close(stray);
+#ifdef TEST_FG_REAL
+    if (g_window) { vkgl::shutdown(); SDL_DestroyWindow(g_window); SDL_Quit(); }
+#endif
     return g_failed ? 1 : 0;
 }

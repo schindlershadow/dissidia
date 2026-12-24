@@ -69,7 +69,8 @@ void warmup_shaders();
 void warmup_pipelines();
 
 // Frame generation: images and a timeline semaphore shared with the host program (vkgl_share.cpp; psp_fg_host.h moves the
-// handles). Without PSPRECOMP_HAVE_FG all of these fail. Render thread only.
+// handles). Without PSPRECOMP_HAVE_FG all of these fail. Render thread only, except timeline_reached. The GPU never waits
+// for the host (it may die at any time): the CPU asks first.
 bool fg_supported(std::string* why);
 bool fg_gpu(FgGpu* out);
 /// An RGBA8 texture whose memory the host can import. `handle` is the caller's until FgHost::open takes it: set it to -1 then.
@@ -78,9 +79,13 @@ bool create_shared_image(int w, int h, SharedImage* out);
 void destroy_shared_image(SharedImage* s);
 /// The one timeline semaphore. The handle belongs to the caller like an image's.
 bool create_timeline(FgHandle* h);
-void destroy_timeline();
-void timeline_release();   // CPU signal up to every waited value: a lost host never leaves the GPU waiting
-void release_to_host(unsigned tex, uint64_t signal);   // GENERAL + EXTERNAL ownership, submits and signals
-void acquire_from_host(unsigned tex, uint64_t wait);   // the next submit waits for `wait`
+void destroy_timeline();   // not while another thread is in timeline_reached
+/// CPU wait until the timeline is at `v`; false after `ms` milliseconds or on an error. Any thread.
+bool timeline_reached(uint64_t v, uint32_t ms);
+/// GENERAL + EXTERNAL ownership, then submits. Always signals `signal` (there is no release without a signal); does
+/// nothing for an unknown texture or without a timeline.
+void release_to_host(unsigned tex, uint64_t signal);
+/// Takes the image back after the host's signal `wait`. False, with nothing queued, unless `wait` is already reached.
+bool acquire_from_host(unsigned tex, uint64_t wait);
 
 }  // namespace vkgl

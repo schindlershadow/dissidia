@@ -59,9 +59,8 @@
     X(vkCreateImage) \
     X(vkGetImageMemoryRequirements) \
     X(vkGetMemoryFdKHR) \
-    X(vkGetSemaphoreCounterValueKHR) \
     X(vkGetSemaphoreFdKHR) \
-    X(vkSignalSemaphoreKHR) \
+    X(vkWaitSemaphoresKHR) \
     X(vkCreateImageView) \
     X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) \
