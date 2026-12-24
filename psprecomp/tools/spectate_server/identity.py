@@ -1,6 +1,7 @@
 """Player identity (issue #179): a server-side PLAYER is a set of publisher ids (installs). Pure function of stored facts, so it is recomputed
 whenever a fact changes (and after deletions):
-  1. Discord: publishers that ever reported the same Discord user id (stored only as HMAC-SHA256(server secret, id)) are one player.
+  1. Discord: publishers that signed in to Discord itself (OAuth, on the web page) with the same account are one player. Ids are stored only as
+     HMAC-SHA256(server secret, id). The id a game reports is a claim anybody can make: it links nothing, it only tells copied sidecars apart (2).
   2. Sidecar: a per-player random UUID kept next to the save (carried by cloud sync / save transfer, not by "export save"). Publishers that
      report the same UUID are one player, UNLESS that UUID was reported together with two different Discord ids: that is a copied file, so it
      links nobody (Discord links still apply) and every publisher in that group WITHOUT a Discord id is told to regenerate its sidecar.
@@ -20,7 +21,7 @@ def entity_id(pubs):
 
 
 def resolve(pubs, ident, manual):
-    """pubs: iterable of pub ids; ident: {pub: (discord_hash or '', uuid or '')}; manual: iterable of (a, b).
+    """pubs: iterable of pub ids; ident: {pub: (proven discord hash or '', uuid or '', claimed discord hash or '')}; manual: iterable of (a, b).
     -> (pub -> entity id, set of pubs that must regenerate their sidecar uuid)"""
     par = {p: p for p in pubs}
     def find(x):
@@ -31,7 +32,7 @@ def resolve(pubs, ident, manual):
         ra, rb = find(a), find(b)
         if ra != rb: par[max(ra, rb)] = min(ra, rb)
     by_d, by_u = {}, {}
-    for p, (d, u) in ident.items():
+    for p, (d, u, _) in ident.items():
         if p not in par: continue
         if d: by_d.setdefault(d, []).append(p)
         if u: by_u.setdefault(u, []).append(p)
@@ -39,9 +40,10 @@ def resolve(pubs, ident, manual):
         for q in ps[1:]: union(ps[0], q)
     regen = set()
     for u, ps in by_u.items():
-        ds = {ident[p][0] for p in ps if ident[p][0]}
+        who = {p: ident[p][0] or ident[p][2] for p in ps}
+        ds = {d for d in who.values() if d}
         if len(ds) >= 2:
-            regen.update(p for p in ps if not ident[p][0])       # a copied file: no uuid link; the non-Discord side gets a fresh sidecar
+            regen.update(p for p in ps if not who[p])       # a copied file: no uuid link; the non-Discord side gets a fresh sidecar
             continue
         for q in ps[1:]: union(ps[0], q)
     for a, b in manual: union(a, b)
