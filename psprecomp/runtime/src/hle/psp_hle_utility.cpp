@@ -2444,6 +2444,11 @@ static bool sd_ui_step(uint8_t* rdram, uint32_t p, uint32_t mode,
 // its mode.
 void (*g_psp_savedata_hook)(uint8_t* rdram, uint32_t param, uint32_t mode, bool after, int32_t result) = nullptr;
 static int32_t savedata_dispatch(uint8_t* rdram, uint32_t p, uint32_t mode);
+// The host folder a request reads or writes (for that hook)
+std::string psp_savedata_request_dir(uint8_t* rdram, uint32_t p, uint32_t mode) {
+    const std::string base = sd_base(), name = sd_resolve_dirname(rdram, p, mode);
+    return base.empty() || name.empty() ? std::string() : base + "/" + name;
+}
 static int32_t savedata_dispatch_hooked(uint8_t* rdram, uint32_t p, uint32_t mode) {
     if (g_psp_savedata_hook) g_psp_savedata_hook(rdram, p, mode, false, 0);
     const int32_t r = savedata_dispatch(rdram, p, mode);

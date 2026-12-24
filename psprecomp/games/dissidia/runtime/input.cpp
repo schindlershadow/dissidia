@@ -70,6 +70,8 @@ bool dissidia_comm_link_active();   // comm_battle.cpp
 bool dissidia_ttnet_running();      // tagteam_net.cpp: the tag battle's own lock-step
 
 uint32_t dissidia_tagteam_battle_gen();   // tagteam.cpp
+void dissidia_replay_walk_put(uint32_t pad, float x, float y, bool sync);     // replay_walk.cpp: a recorded battle keeps its walk headings
+bool dissidia_replay_walk_get(uint32_t pad, float* x, float* y, bool* sync);
 namespace {
 
 constexpr uint32_t STICK_PROCESS = 0x08872138u;
@@ -263,13 +265,17 @@ void walk_input_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t out_vec = static_cast<uint32_t>(ctx->r[4]);
     g_last_walker = static_cast<uint32_t>(ctx->r[5]);
     g_last_walk_analog = false;
-    if (!walk_eligible(pad)) { g_orig_walk(rdram, ctx); walk_log_out(pad, out_vec); return; }
+    float rx = 0.f, ry = 0.f; bool rsync = false;
+    const bool replayed = dissidia_replay_walk_get(pad, &rx, &ry, &rsync);   // a replay: the heading this frame was walked with
+    if (!replayed && !walk_eligible(pad)) { g_orig_walk(rdram, ctx); walk_log_out(pad, out_vec); return; }
     const uint32_t prev_sp = g_walk_sp, prev_walker = g_walk_walker;
     const float pdx = g_walk_dx, pdy = g_walk_dy;
     g_walk_sp = static_cast<uint32_t>(ctx->r[29]) - WALK_FRAME;
     g_walk_walker = static_cast<uint32_t>(ctx->r[5]);
     g_walk_dx = rdf(pad + 0x20u); g_walk_dy = rdf(pad + 0x24u); g_walk_sync = false;
-    if (const int hs0 = heading_slot(rdw(pad + 0x40u)); hs0 >= 2 || (rdw(rdw(pad + 0x40u) + 0x50u) == 1u && !dissidia_comm_link_active())) { const int hs = hs0; if (hs >= 0 && g_sync_heading[hs].valid) { g_walk_dx = g_sync_heading[hs].nx; g_walk_dy = g_sync_heading[hs].ny; g_walk_sync = true; } }
+    if (replayed) { g_walk_dx = rx; g_walk_dy = ry; g_walk_sync = rsync; }
+    else if (const int hs0 = heading_slot(rdw(pad + 0x40u)); hs0 >= 2 || (rdw(rdw(pad + 0x40u) + 0x50u) == 1u && !dissidia_comm_link_active())) { const int hs = hs0; if (hs >= 0 && g_sync_heading[hs].valid) { g_walk_dx = g_sync_heading[hs].nx; g_walk_dy = g_sync_heading[hs].ny; g_walk_sync = true; } }
+    if (!replayed) dissidia_replay_walk_put(pad, g_walk_dx, g_walk_dy, g_walk_sync);
     g_orig_walk(rdram, ctx);
     g_walk_sp = prev_sp; g_walk_walker = prev_walker; g_walk_dx = pdx; g_walk_dy = pdy;
     walk_log_out(pad, out_vec);
