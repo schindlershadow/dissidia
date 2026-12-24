@@ -1653,6 +1653,7 @@ static void build_key(KeyBuf& k, const GeState& st, GLenum mode, int path, int p
 
 struct Batch {
     bool active = false;
+    bool plain = false;   // g_mesh_plain when it began
     KeyBuf key;
     GLenum mode = GL_TRIANGLES;
     Stream* s = nullptr;
@@ -2306,12 +2307,14 @@ static bool stage_vertices(const GeState& state) {
 
 // Make `k` the active batch (flushing a different one) with room for `need`
 // more vertices in stream `s`, applying the GL pipeline when a new batch starts.
+static bool g_mesh_plain = false;   // the draw in hand is a stage mesh whose shape is real (GeStageMesh::plain): a batch of its own kind, without relief
 static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, size_t need,
                          uint8_t* rdram, const GeState& state, int prim_type,
                          GLuint fbo_tex, const Xf3D* xf) {
-    if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && s.stage_n + need <= s.cap)
+    if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && g_batch.plain == g_mesh_plain && s.stage_n + need <= s.cap)
         return;
     flush_batch();
+    g_batch.plain = g_mesh_plain;
     g_batch.key.n = k.n; g_batch.key.id = k.id; g_batch.key.h = k.h; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
     g_batch.mode = mode;
     g_batch.s = &s;
@@ -2349,7 +2352,7 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         std::memcpy(g.lt, xf->lt, (size_t)xf->nl * 20 * sizeof(float));
         ge_shader_set_xform_3d(g);
         if (stage_vertices(state) && !fbo_tex && state.texture_enable && state.depth_test_enable &&
-            !state.depth_write_disable && !state.color_test_enable && (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32))   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
+            !state.depth_write_disable && !state.color_test_enable && !g_mesh_plain && (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32))   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
             psp_relief_batch(state, g, g_pipe_alpha_double, g_pipe_alpha_override);
     }
     if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
@@ -2382,6 +2385,7 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
 
 static const GeStageMeshes* g_stage_meshes = nullptr;
 void ge_draw_set_stage_meshes(const GeStageMeshes* m) { g_stage_meshes = m; }
+bool ge_draw_stage_picture(uint64_t tex, const uint8_t* rgba, int w, int h) { return g_stage_meshes && g_stage_meshes->picture && g_stage_meshes->picture(tex, rgba, w, h); }
 static std::atomic<int> g_mesh_extra_mode{1};
 void ge_draw_set_mesh_extra_mode(int m) { g_mesh_extra_mode = m; }   // test aid: 0 = off, 1 = on, 2 = painted green
 static uint64_t g_draw_seq = 0;   // changes with every ge_draw_prim_one
@@ -2513,7 +2517,9 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             const size_t m = mesh->v.size(); const bool paint = g_mesh_extra_mode == 2, own = m >= 512 && gpu_vcache_on() && !paint;
             const GLuint vao = own ? gpu_vcache_get(1ull << 63 | mesh->id, mesh->v.data(), m).vao_plain : g_s3d.vao_plain;
             if (own) flush_batch();   // its own batch, from a buffer that stays
+            g_mesh_plain = mesh->plain;
             ensure_batch(*k, g_s3d, vao, GL_TRIANGLES, own ? 0 : m, rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+            g_mesh_plain = false;
             if (g_batch.refl > 0.f && !vb_on) rml_capture(state, rdram, prim_type, n, g_batch.refl);
             if (own) { g_batch.persist_vao = vao; g_batch.persist_n = m; flush_batch(); }
             else {

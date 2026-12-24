@@ -14,6 +14,7 @@ public:
     void add(uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf);
     void next(bool wait = false);   // a new picture: finished shapes come into use here, all together, so walls that meet always match
     void clear();                   // another stage
+    bool picture(uint64_t tex, const uint8_t* rgba, int w, int h);   // GeStageMeshes::picture
 private:
     static constexpr int MOVING = 24;   // the same vertices in more places than this: a part that moves (or very many copies)
     struct Part { uint64_t shape, tex; float uvxf[4]; StageDraw draw; };

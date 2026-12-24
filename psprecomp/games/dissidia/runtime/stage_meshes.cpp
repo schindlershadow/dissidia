@@ -49,7 +49,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
     Meshes out; const auto t0 = std::chrono::steady_clock::now();
     for (auto& [g, poses] : groups) {
         std::sort(poses.begin(), poses.end());
-        std::vector<StageDraw> draws; std::vector<char> teeth;
+        std::vector<StageDraw> draws; std::vector<char> teeth, plain(poses.size(), 0);
         for (uint64_t pose : poses) {
             const Part& p = *parts[pose]; draws.push_back(p.draw);
             const auto q = gear_teeth(p.tex, p.draw.v.data(), int(p.draw.v.size()), false, p.uvxf); teeth.push_back(!q.empty());
@@ -59,14 +59,14 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             std::vector<StageModelDraw> md(draws.size());
             for (size_t i = 0; i < md.size(); i++) { const Part& p = *parts[poses[i]]; md[i].tex = p.tex; md[i].tris = draws[i].v; std::memcpy(md[i].world, p.draw.world, 48); std::memcpy(md[i].uvxf, p.uvxf, 16); }
             stage_models(md, coarse);
-            for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; }
+            for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; plain[i] = md[i].plain; }
         }
         std::vector<std::vector<uint8_t>> moved; auto made = round_corners(draws, &moved, coarse);
         for (size_t i = 0; i < poses.size(); i++) {
-            if (made[i].empty()) { if (!teeth[i]) continue; made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(parts[poses[i]]->draw.v.size()), moved[i].end(), 1); }
+            if (made[i].empty()) { if (!teeth[i]) continue; made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(std::min(parts[poses[i]]->draw.v.size(), made[i].size())), moved[i].end(), 1); }
             const auto old = before.find(poses[i]);
-            if (old != before.end() && old->second->v.size() == made[i].size() && !std::memcmp(old->second->v.data(), made[i].data(), made[i].size() * sizeof(GeGpuVertex))) { out[poses[i]] = old->second; continue; }   // as it was: its buffers stay
-            auto m = std::make_shared<GeStageMesh>(); m->v = std::move(made[i]); m->moved = std::move(moved[i]); m->id = ++serial; out[poses[i]] = std::move(m);
+            if (old != before.end() && old->second->plain == bool(plain[i]) && old->second->v.size() == made[i].size() && !std::memcmp(old->second->v.data(), made[i].data(), made[i].size() * sizeof(GeGpuVertex))) { out[poses[i]] = old->second; continue; }   // as it was: its buffers stay
+            auto m = std::make_shared<GeStageMesh>(); m->v = std::move(made[i]); m->moved = std::move(moved[i]); m->id = ++serial; m->plain = plain[i]; out[poses[i]] = std::move(m);
         }
     }
     static const bool log = std::getenv("PSPRECOMP_STAGE_MESH_LOG") != nullptr;
@@ -94,9 +94,16 @@ void StageMeshes::next(bool wait) {
 }
 void StageMeshes::clear() { shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }
 
+bool StageMeshes::picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
+    if (!stage_models_wants(tex)) return false;
+    if (rgba) { stage_models_picture(tex, rgba, w, h); dirty_ = !parts_.empty(); }   // the models that were made without it are made again
+    return true;
+}
+
 static StageMeshes g_meshes;
 static const GeStageMeshes k_hook = {
     [](uint64_t shape, const float* world, bool* known) { return g_meshes.find(shape, world, known); },
     [](uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf) { g_meshes.add(shape, world, tex, solid, v, n, strip, uvxf); },
-    [] { g_meshes.next(); }, [] { g_meshes.clear(); }};
+    [] { g_meshes.next(); }, [] { g_meshes.clear(); },
+    [](uint64_t tex, const uint8_t* rgba, int w, int h) { return g_meshes.picture(tex, rgba, w, h); }};
 void dissidia_register_stage_meshes() { ge_draw_set_stage_meshes(&k_hook); }

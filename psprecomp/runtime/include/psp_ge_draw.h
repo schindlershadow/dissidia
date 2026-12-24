@@ -86,7 +86,7 @@ int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch co
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
 // Other triangles for a stage draw while surface relief is on (round corners, gear teeth), from the game module. Render thread. Picture only: the
 // screen, the ray-traced scene and the reflection mask use them; the game's memory never changes.
-struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint8_t> moved; uint32_t id = 0; };   // triangles in the draw's own numbers; moved: 1 = a vertex the model does not have there (MX 2 paints it); id: another mesh, another id
+struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint8_t> moved; uint32_t id = 0; bool plain = false; };   // triangles in the draw's own numbers; moved: 1 = a vertex the model does not have there (MX 2 paints it); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it
 struct GeStageMeshes {
     // `shape`: the draw's vertices (where they are and what they hold), `world`: its matrix (12 numbers, the GE's order). nullptr: draw it as it is
     const GeStageMesh* (*find)(uint64_t shape, const float* world, bool* known);
@@ -94,8 +94,12 @@ struct GeStageMeshes {
     void (*add)(uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf);
     void (*next)();    // once per picture: only here may what `find` gives change
     void (*clear)();   // another stage: every mesh is gone
+    // a texture's pixels as they are uploaded (the pack's or the game's, RGBA, top row first). rgba null: only asks whether the module wants
+    // this texture's. Render thread, so it must be quick. May be null.
+    bool (*picture)(uint64_t tex, const uint8_t* rgba, int w, int h);
 };
 void ge_draw_set_stage_meshes(const GeStageMeshes* m);
+bool ge_draw_stage_picture(uint64_t tex, const uint8_t* rgba, int w, int h);   // GeStageMeshes::picture of the module, false without one
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's
 // gen): newest `cur` and the frame before `prev` (null: unknown); cur null = the target has no usable position: the
 // ring gets no offset.

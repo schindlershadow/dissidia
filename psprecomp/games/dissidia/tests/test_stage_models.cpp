@@ -144,6 +144,21 @@ int main() {
         CHECK(bow > 0.05f); CHECK(on > 12 && gap < 1e-4f);
         for (size_t i = 0; i < plank.size(); i++) CHECK(std::fabs(plank[i].y - (float(d[1].out[i].color[0]) - 40) / 100) < 0.011f);   // the walk stays at its height (the baked colour holds it here)
     }
+    {   // a point that lies on a line of a bent wall which itself stays straight (a post's upright edge) stays where it is, at its height
+        std::vector<StageModelDraw> d = {draw(1), draw(1)}; StageModelStyle st; st.level = true; st.max_out = 0.2f;
+        const auto at = [](float k, float y) { const float a = k * 0.5f; return P3{3 * std::cos(a), y, 3 * std::sin(a)}; };
+        for (int k = 0; k < 6; k++) { tri(d[0], at(float(k), 0), at(float(k + 1), 0.5f), at(float(k + 1), 0)); tri(d[0], at(float(k), 0), at(float(k), 0.5f), at(float(k + 1), 0.5f)); }
+        const auto out = [&](float k) { const P3 q = at(k, 0.5f); return P3{q.x * 1.1f, q.y, q.z * 1.1f}; };   // the wall's top
+        for (int k = 0; k < 6; k++) { tri(d[0], at(float(k), 0.5f), out(float(k + 1)), at(float(k + 1), 0.5f)); tri(d[0], at(float(k), 0.5f), out(float(k)), out(float(k + 1))); }
+        const P3 on = at(0, 0.377f);   // on the wall's end
+        tri(d[1], on, {on.x * 0.7f, on.y, on.z * 0.7f}, {at(0.4f, 0).x * 0.7f, on.y, at(0.4f, 0).z * 0.7f});
+        stage_model_refine(d, st); const auto wall = points(d[0]), p = points(d[1]);
+        float bow = 0, e = 9;
+        for (const P3 q : wall) bow = std::fmax(bow, std::hypot(q.x, q.z) - 3);
+        for (const P3 q : p.empty() ? std::vector<P3>{world(d[1], d[1].tris[0])} : p) e = std::fmin(e, dist(q, on));
+        if (e > 1e-3f) std::printf("the point on the post moved %f\n", e);
+        CHECK(bow > 0.02f); CHECK(e < 1e-3f);
+    }
     {   // shape from the picture's light and dark, and the game's points relaxed: still closed, also where the picture has a seam on every edge
         std::vector<StageModelDraw> flat = {tower(true)}, d = {tower(true)}; StageModelStyle st; st.smooth_deg = 100; st.n = 5; stage_model_refine(flat, st);
         std::vector<uint8_t> luma(32 * 32); for (size_t i = 0; i < luma.size(); i++) luma[i] = uint8_t((i % 32 / 4 + i / 32 / 4) % 2 ? 230 : 20);   // a chessboard
@@ -177,6 +192,55 @@ int main() {
         st.max_out = 1; stage_model_refine(spike, st); float wide = 0;
         for (const P3 x : points(spike[0])) if (x.y > 0.9f) wide = std::fmax(wide, std::hypot(x.x, x.z));
         CHECK(!spike[0].out.empty() && wide < 0.02f);   // near the tip it is as thin as the game's own (0.01 at this height), not a dome
+    }
+    {   // built parts: a square pole becomes a round shaft with a foot and a collar, as high as it was
+        StageModelDraw d = draw(1);
+        const auto sq = [](int k, float y) { const float a = float(k) * 1.570796327f; return P3{0.1f * std::cos(a), y, 0.1f * std::sin(a)}; };
+        for (int k = 0; k < 4; k++) { tri(d, sq(k, 0), sq(k + 1, 6), sq(k + 1, 0)); tri(d, sq(k, 0), sq(k, 6), sq(k + 1, 6)); }
+        const auto box = [&](P3 lo, float s) {   // something that is no pole and no crescent: left alone
+            const auto q = [&](int i) { return P3{lo.x + s * float(i & 1), lo.y + s * float(i >> 1 & 1), lo.z + s * float(i >> 2 & 1)}; };
+            for (const int* f : {(const int[]){0, 2, 3, 1}, (const int[]){4, 5, 7, 6}, (const int[]){0, 1, 5, 4}, (const int[]){2, 6, 7, 3}, (const int[]){0, 4, 6, 2}, (const int[]){1, 3, 7, 5}}) { tri(d, q(f[0]), q(f[1]), q(f[2])); tri(d, q(f[0]), q(f[2]), q(f[3])); }
+        };
+        box({5, 0, 5}, 1);
+        std::vector<StageModelDraw> v = {d}; std::vector<size_t> kept;
+        CHECK(stage_model_build(v, nullptr, false, &kept) > 100 && v[0].plain && kept.size() == 1 && kept[0] == 36);
+        const auto p = points(v[0]); float lo = 9, hi = -9, rmin = 9, rmax = 0, foot = 0, collar = 0; bool box_kept = p.size() > 36;
+        for (size_t i = 0; i < 36 && box_kept; i++) box_kept = dist(p[i], world(d, d.tris[24 + i])) < 1e-6f;
+        CHECK(box_kept);
+        for (size_t i = 36; i < p.size(); i++) {
+            const float r = std::hypot(p[i].x, p[i].z); lo = std::fmin(lo, p[i].y); hi = std::fmax(hi, p[i].y);
+            if (p[i].y > 2.9f && p[i].y < 3.1f) { rmin = std::fmin(rmin, r); rmax = std::fmax(rmax, r); }
+            if (p[i].y < 0.3f) foot = std::fmax(foot, r);
+            if (p[i].y > 5.6f) collar = std::fmax(collar, r);
+            CHECK(v[0].out[i].uv[0] >= -0.1001f && v[0].out[i].uv[0] <= 0.1001f && v[0].out[i].uv[1] >= -1e-4f && v[0].out[i].uv[1] <= 6.0001f);   // the picture's own part, nothing beside it
+        }
+        CHECK(std::fabs(lo) < 0.01f && std::fabs(hi - 6) < 0.01f);
+        CHECK(rmin > 0.07f && rmax < 0.11f && rmax / rmin < 1.15f);   // round (a square: 1.41), no thicker than 1.5 times the square
+        CHECK(foot > 1.4f * rmax && foot < 0.3f && collar > 1.2f * rmax && collar < 0.2f);
+        CHECK(closed(std::vector<P3>(p.begin() + 36, p.end())));
+        std::vector<StageModelDraw> c = {d}; CHECK(stage_model_build(c, nullptr, true) < stage_model_build(v, nullptr, false));   // coarse: fewer
+    }
+    {   // built parts: a crescent of diamonds between two arcs keeps its tips and outline and gets a lens for a cross-section, thin at the tips
+        StageModelDraw d = draw(1); const float Ro = 1.319f, Co = 0.67f, Ri = 1.337f, Ci = 1.087f, T = 0.055f;
+        const P3 tip[2] = {{-1.31f, 0.819f, 0}, {1.31f, 0.819f, 0}};
+        const auto at = [&](float a, bool outer) { return outer ? P3{Ro * std::sin(a), Co - Ro * std::cos(a), 0} : P3{Ri * std::sin(a * 0.86f), Ci - Ri * std::cos(a * 0.86f), 0}; };
+        P3 q[7][4];
+        for (int k = 0; k < 7; k++) { const float a = (float(k) - 3) * 0.48f; const P3 o = at(a, true), i = at(a, false), m = {(o.x + i.x) / 2, (o.y + i.y) / 2, 0}; q[k][0] = o; q[k][1] = {m.x, m.y, T}; q[k][2] = i; q[k][3] = {m.x, m.y, -T}; }
+        for (int k = 0; k < 6; k++) for (int j = 0; j < 4; j++) { tri(d, q[k][j], q[k + 1][j], q[k + 1][(j + 1) % 4]); tri(d, q[k][j], q[k + 1][(j + 1) % 4], q[k][(j + 1) % 4]); }
+        for (int j = 0; j < 4; j++) { tri(d, tip[0], q[0][j], q[0][(j + 1) % 4]); tri(d, tip[1], q[6][(j + 1) % 4], q[6][j]); }
+        std::vector<StageModelDraw> v = {d};
+        CHECK(stage_model_build(v) > 100 && v[0].plain);
+        const auto p = points(v[0]); CHECK(closed(p));
+        float tips[2] = {9, 9}, thick_mid = 0, thick_tip = 0;
+        for (const P3 x : p) {
+            for (int k = 0; k < 2; k++) tips[k] = std::fmin(tips[k], dist(x, tip[k]));
+            const float ro = std::hypot(x.x, x.y - Co), ri = std::hypot(x.x, x.y - Ci);
+            CHECK(ro < Ro + 0.02f && ri > Ri - 0.02f);   // inside the outline
+            if (std::fabs(x.x) < 0.2f) thick_mid = std::fmax(thick_mid, std::fabs(x.z));
+            if (x.y > 0.6f) thick_tip = std::fmax(thick_tip, std::fabs(x.z));
+        }
+        CHECK(tips[0] < 0.01f && tips[1] < 0.01f);
+        CHECK(thick_mid > 0.8f * T && thick_mid < 1.01f * T && thick_tip < 0.6f * T);
     }
     {   // the stage's rules: a stage without a known model is left alone, and so is everything that is not a model
         std::vector<StageModelDraw> d = {tower(true), tower(false)}; d[1].tex = 0;

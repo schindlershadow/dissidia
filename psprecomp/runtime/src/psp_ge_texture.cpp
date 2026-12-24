@@ -9,6 +9,7 @@
 #include <cstdlib>
 #include <cstring>
 #include "psp_ge_texture.h"
+#include "psp_ge_draw.h"
 #include "psp_perf.h"
 #include "hle/psp_hle_mpeg.h"
 #include "hle/psp_hle_font.h"
@@ -1363,6 +1364,9 @@ GLuint ge_texture_bind(
         if (entry.mips) glGenerateMipmap(GL_TEXTURE_2D);
     }
     entry.reuse = entry.astc ? 0 : entry.mips ? 2 : 1;
+    if (tid && ge_draw_stage_picture(tid, nullptr, 0, 0)) {   // a stage model that takes shape from its picture
+        if (!pack_px.empty()) ge_draw_stage_picture(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) ge_draw_stage_picture(tid, rgba.data(), width, height);
+    }
     if (tid && !relief_rules().empty()) { if (!pack_px.empty()) relief_make(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) relief_make(tid, rgba.data(), width, height); bind_tex2d(0); bind_tex2d(entry.gl_tex); }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;

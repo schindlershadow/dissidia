@@ -2,9 +2,11 @@
 // triangles") whose edge curves are worked out once per edge from both of its sides, so neighbours always agree and nothing opens up.
 #include "stage_models.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -21,6 +23,7 @@ V3 unit(V3 a) { const float l = len(a); return l > 1e-12f ? a * (1 / l) : V3{0, 
 
 constexpr float k_weld = 0.002f;       // world units: the same point in two draws (16-bit positions with their own scale)
 constexpr float k_relax_most = 0.10f;   // `relax` moves one of the game's points by no more than this
+constexpr float k_relief_least = 0.03f;   // `relief`: light and dark this near to the surroundings' (of the whole range) is left flat
 constexpr float k_relief_gain = 4;      // `relief`: a quarter of the way from black to white against its surroundings is the whole depth
 constexpr float k_straight = 0.0005f;  // an edge whose curve stays this near its line is left as it is
 
@@ -47,6 +50,229 @@ struct Edge { int a, b; int f[2] = {-1, -1}; int faces = 0; bool flipped = false
 
 float dist_to_segment(V3 q, V3 a, V3 b) { const V3 d = b - a; const float t = std::clamp(dot(q - a, d) / std::max(dot(d, d), 1e-20f), 0.0f, 1.0f); return len(q - (a + d * t)); }
 }   // namespace
+
+// ---- parts that are built anew ----
+namespace {
+constexpr int k_build_budget = 20000;   // more triangles than this: everything is built on the coarse level
+
+// The axes of a cloud of points, the longest first (the eigenvectors of its covariance, by Jacobi rotations).
+void axes_of(const std::vector<V3>& p, V3 mid, V3 ax[3]) {
+    double a[3][3] = {}, v[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    for (const V3 q : p) { const double d[3] = {q.x - mid.x, q.y - mid.y, q.z - mid.z}; for (int i = 0; i < 3; i++) for (int j = 0; j < 3; j++) a[i][j] += d[i] * d[j]; }
+    for (int sweep = 0; sweep < 12; sweep++) for (int i = 0; i < 2; i++) for (int j = i + 1; j < 3; j++) {
+        if (std::fabs(a[i][j]) < 1e-14) continue;
+        const double th = 0.5 * std::atan2(2 * a[i][j], a[j][j] - a[i][i]), c = std::cos(th), sn = std::sin(th);
+        for (int k = 0; k < 3; k++) { const double x = a[k][i], y = a[k][j]; a[k][i] = c * x - sn * y; a[k][j] = sn * x + c * y; }
+        for (int k = 0; k < 3; k++) { const double x = a[i][k], y = a[j][k]; a[i][k] = c * x - sn * y; a[j][k] = sn * x + c * y; }
+        for (int k = 0; k < 3; k++) { const double x = v[k][i], y = v[k][j]; v[k][i] = c * x - sn * y; v[k][j] = sn * x + c * y; }
+    }
+    int o[3] = {0, 1, 2}; std::sort(o, o + 3, [&](int x, int y) { return a[x][x] > a[y][y]; });
+    for (int k = 0; k < 2; k++) ax[k] = unit(V3{float(v[0][o[k]]), float(v[1][o[k]]), float(v[2][o[k]])});
+    ax[2] = unit(cross(ax[0], ax[1]));
+}
+
+// The place of a triangle that is nearest to a point, as the weights of its corners (never outside it).
+void nearest_on(V3 p, V3 a, V3 b, V3 c, float w[3]) {
+    const auto set = [&](float x, float y, float z) { w[0] = x; w[1] = y; w[2] = z; };
+    const V3 ab = b - a, ac = c - a, ap = p - a; const float d1 = dot(ab, ap), d2 = dot(ac, ap);
+    if (d1 <= 0 && d2 <= 0) return set(1, 0, 0);
+    const V3 bp = p - b; const float d3 = dot(ab, bp), d4 = dot(ac, bp);
+    if (d3 >= 0 && d4 <= d3) return set(0, 1, 0);
+    const float vc = d1 * d4 - d3 * d2;
+    if (vc <= 0 && d1 >= 0 && d3 <= 0) { const float t = d1 / (d1 - d3); return set(1 - t, t, 0); }
+    const V3 cp = p - c; const float d5 = dot(ab, cp), d6 = dot(ac, cp);
+    if (d6 >= 0 && d5 <= d6) return set(0, 0, 1);
+    const float vb = d5 * d2 - d1 * d6;
+    if (vb <= 0 && d2 >= 0 && d6 <= 0) { const float t = d2 / (d2 - d6); return set(1 - t, 0, t); }
+    const float va = d3 * d6 - d5 * d4;
+    if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { const float t = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return set(0, 1 - t, t); }
+    const float sum = va + vb + vc; if (!(std::fabs(sum) > 1e-30f)) return set(1, 0, 0);
+    set(va / sum, vb / sum, vc / sum);
+}
+
+struct NewTri { V3 p[3]; };   // facing out, counter-clockwise
+
+// A pole: every point of the part lies on one of a few rings around one axis (the last may be a single point). Built as rings of
+// ellipses through the rings' corners: a long thin one as a shaft (slight taper, shallow flutes, a stepped foot, a collar under its top),
+// a short one as a cap with a round rim and a bead, one that ends in a point as a needle.
+bool build_pole(const std::vector<V3>& P, V3 mid, V3 ax[3], bool coarse, std::vector<NewTri>& out) {
+    if (ax[0].y < 0) { ax[0] = ax[0] * -1; ax[1] = ax[1] * -1; }   // from the lower end up
+    struct Q { float t, u, v; }; std::vector<Q> q;
+    for (const V3 x : P) q.push_back({dot(x - mid, ax[0]), dot(x - mid, ax[1]), dot(x - mid, ax[2])});
+    std::sort(q.begin(), q.end(), [](const Q& a, const Q& b) { return a.t < b.t; });
+    const float L = q.back().t - q.front().t; if (L < 0.05f) return false;
+    struct Ring { float t, u, v, a, b; }; std::vector<Ring> rings;
+    for (size_t i = 0; i < q.size();) {
+        size_t j = i; Ring r{0, 0, 0, 0, 0};
+        while (j < q.size() && q[j].t - q[i].t < 0.02f * L + 1e-4f) { r.t += q[j].t; r.u += q[j].u; r.v += q[j].v; j++; }
+        const float n = float(j - i); r.t /= n; r.u /= n; r.v /= n;
+        float near = 1e9f, far = 0;
+        for (size_t k = i; k < j; k++) { const float du = q[k].u - r.u, dv = q[k].v - r.v; r.a += du * du; r.b += dv * dv; const float d = std::hypot(du, dv); near = std::min(near, d); far = std::max(far, d); }
+        r.a = std::sqrt(2 * r.a / n); r.b = std::sqrt(2 * r.b / n);   // the ellipse through the corners of a rectangle or of a square, however it is turned
+        const bool point = j - i == 1 && (i == 0 || j == q.size());
+        if (!point && (j - i < 3 || far > 1.3f * near)) return false;
+        if (point) r.a = r.b = 0;
+        rings.push_back(r); i = j;
+    }
+    if (rings.size() < 2 || rings.size() > 8) return false;
+    float wide = 0, mean = 0; int full = 0;
+    for (const Ring& r : rings) { wide = std::max(wide, std::max(r.a, r.b)); if (r.a > 0) { mean += (r.a + r.b) / 2; full++; } }
+    if (!full || wide > 0.6f * L) return false;   // a cap is half as wide as it is high; a block is no pole
+    mean /= float(full);
+    const bool tip = rings.front().a == 0 || rings.back().a == 0, shaft = !tip && L > 8 * wide, upright = ax[0].y > 0.7f;
+    const float s = shaft ? 1.06f : tip ? 1.0f : 0.9f, rr = mean * s, t0 = rings.front().t;   // a shaft: 1.5 times as thick as the square across its flats
+    struct Station { float t, m; bool flute; }; std::vector<Station> st;
+    const auto add = [&](float t, float m, bool flute = false) { st.push_back({t, m, flute}); };
+    if (shaft) {
+        const bool foot = upright && L > 14 * rr;   // two low steps (people walk past them: 0.6 of the shaft's radius out and up each)
+        if (foot) { add(0, 1.6f); add(0.6f * rr, 1.6f); add(0.6f * rr, 1.3f); add(1.2f * rr, 1.3f); add(1.2f * rr, 1); add(2.6f * rr, 1, true); add(L - 4.0f * rr, 1, true); add(L - 2.4f * rr, 1); }
+        else { add(0, 1); add(1.5f * rr, 1, true); add(L - 1.5f * rr, 1, true); }
+        if (foot) { add(L - 2.2f * rr, 1.3f); add(L - 1.8f * rr, 1.45f); add(L - 1.4f * rr, 1.3f); add(L - 1.2f * rr, 1); }   // the collar under what the shaft carries
+        add(L, 1);
+        for (Station& x : st) x.m *= 1 - 0.12f * x.t / L;
+    } else if (tip) {
+        const bool up = rings.back().a == 0;   // the point is the upper end
+        for (size_t i = 0; i < rings.size(); i++) {
+            add(rings[i].t - t0, 1);
+            const bool last = up ? i + 2 == rings.size() : i == 0;   // the piece that runs into the point: a bullet's curve, not a cone
+            if (last) for (int k = 1; k < (coarse ? 3 : 6); k++) { const float x = float(k) / float(coarse ? 3 : 6), f = up ? x : 1 - x; add(rings[i].t - t0 + (rings[i + 1].t - rings[i].t) * f, (1 - std::pow(x, 1.6f)) / (1 - x)); }
+        }
+        std::sort(st.begin(), st.end(), [](const Station& a, const Station& b) { return a.t < b.t; });
+    } else {   // a cap: a round rim at both ends and a bead above the lower one
+        add(0, 0.92f); add(0.03f * L, 1); add(0.10f * L, 1); add(0.13f * L, 1.07f); add(0.16f * L, 1); add(0.97f * L, 1); add(L, 0.92f);
+    }
+    const bool flutes = shaft && !coarse && rr > 0.08f;
+    const int n = coarse || (shaft && !flutes) ? 10 : shaft ? 24 : 14;
+    std::vector<V3> pt(st.size() * size_t(n)), centre(st.size()); std::vector<char> thin(st.size());
+    for (size_t i = 0; i < st.size(); i++) {
+        const float t = st[i].t + t0; size_t k = 0; while (k + 2 < rings.size() && t > rings[k + 1].t) k++;
+        const Ring &A = rings[k], &B = rings[k + 1]; const float f = std::clamp((t - A.t) / std::max(B.t - A.t, 1e-6f), 0.0f, 1.0f);
+        centre[i] = mid + ax[0] * t + ax[1] * (A.u + (B.u - A.u) * f) + ax[2] * (A.v + (B.v - A.v) * f);
+        const float a = (A.a + (B.a - A.a) * f) * s * st[i].m, b = (A.b + (B.b - A.b) * f) * s * st[i].m; thin[i] = a < 1e-5f && b < 1e-5f;
+        for (int j = 0; j < n; j++) {
+            const float th = 6.2831853f * float(j) / float(n), g = flutes && st[i].flute ? 1 - 0.09f * (0.5f - 0.5f * std::cos(8 * th)) : 1;
+            pt[i * size_t(n) + size_t(j)] = centre[i] + ax[1] * (a * g * std::cos(th)) + ax[2] * (b * g * std::sin(th));
+        }
+    }
+    const auto at = [&](size_t i, int j) { return pt[i * size_t(n) + size_t(j % n)]; };
+    for (int j = 0; j < n; j++) {
+        if (!thin[0]) out.push_back({{centre[0], at(0, j + 1), at(0, j)}});
+        for (size_t i = 0; i + 1 < st.size(); i++) {
+            if (!thin[i]) out.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}});
+            if (!thin[i + 1]) out.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}});
+        }
+        if (!thin.back()) out.push_back({{centre.back(), at(st.size() - 1, j), at(st.size() - 1, j + 1)}});
+    }
+    return true;
+}
+
+// A crescent: a flat part whose outline is two arcs between two tips. Built between the same arcs with a lens for a cross-section, as thick
+// in the middle as the part was and running out thin and smooth into the tips.
+bool build_crescent(const std::vector<V3>& P, V3 mid, const V3 ax[3], float thick, bool coarse, std::vector<NewTri>& out) {
+    V3 tip[2] = {mid, mid};
+    for (int k = 0; k < 2; k++) { float far = 0; for (const V3 x : P) if ((dot(x - mid, ax[0]) > 0) == (k == 1) && len(x - mid) > far) { far = len(x - mid); tip[k] = x; } }
+    V3 along = tip[1] - tip[0]; along = along - ax[2] * dot(along, ax[2]); const float c = len(along) / 2; if (c < 0.05f) return false;
+    along = unit(along); const V3 c0 = (tip[0] + tip[1]) * 0.5f;
+    V3 deep = unit(cross(ax[2], along)); if (dot(mid - c0, deep) < 0) deep = deep * -1;   // from the tips' line to the belly
+    const V3 up = unit(cross(along, deep));
+    float ho = 0, near = 1e9f, hi = 1e9f;
+    for (const V3 x : P) { ho = std::max(ho, dot(x - c0, deep)); near = std::min(near, std::fabs(dot(x - c0, along))); }
+    for (const V3 x : P) if (std::fabs(dot(x - c0, along)) < near + 0.04f * c) hi = std::min(hi, dot(x - c0, deep));
+    if (hi < 0.05f * c || ho < 1.05f * hi) return false;
+    struct Arc { V3 mid; float r, half; };
+    const auto arc = [&](float h) { const float r = (c * c + h * h) / (2 * h); return Arc{c0 + deep * (h - r), r, std::atan2(c, r - h)}; };
+    const Arc outer = arc(ho), inner = arc(hi);
+    for (const V3 x : P) if (std::fabs(dot(x - mid, up)) < 0.2f * thick && std::min(std::fabs(len(x - outer.mid) - outer.r), std::fabs(len(x - inner.mid) - inner.r)) > 0.08f * c) return false;   // another outline
+    const int S = coarse ? 10 : 24, M = coarse ? 6 : 12;
+    std::vector<V3> pt(size_t(S + 1) * size_t(M));
+    for (int i = 0; i <= S; i++) {
+        const float f = 2 * float(i) / float(S) - 1;
+        const auto on = [&](const Arc& a) { const float th = f * a.half; return a.mid + (along * std::sin(th) + deep * std::cos(th)) * a.r; };
+        const V3 o = i == 0 ? tip[0] : i == S ? tip[1] : on(outer), in = i == 0 ? tip[0] : i == S ? tip[1] : on(inner);
+        const float th = thick * std::min(1.0f, std::pow(len(o - in) / (ho - hi), 0.75f));
+        for (int j = 0; j < M; j++) { const float a = 6.2831853f * float(j) / float(M), sn = std::sin(a); pt[size_t(i * M + j)] = (o + in) * 0.5f + (o - in) * (0.5f * std::cos(a)) + up * (th * 0.5f * sn * std::fabs(sn)); }
+    }
+    const auto at = [&](int i, int j) { return pt[size_t(i * M + j % M)]; };
+    for (int i = 0; i < S; i++) for (int j = 0; j < M; j++) {
+        if (i > 0) out.push_back({{at(i, j), at(i, j + 1), at(i + 1, j + 1)}});
+        if (i + 1 < S) out.push_back({{at(i, j), at(i + 1, j + 1), at(i + 1, j)}});
+    }
+    return true;
+}
+}   // namespace
+
+int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bool(const StageModelDraw&, size_t, const float*)>& pick, bool coarse, std::vector<size_t>* kept) {
+    struct Tri { int draw; size_t first; int v[3]; V3 w[3]; };
+    Points pts; std::vector<Tri> tris; std::vector<std::array<float, 9>> inv(draws.size());
+    for (size_t d = 0; d < draws.size(); d++) {
+        const auto& D = draws[d]; const float* m = D.world;
+        const float det = m[0] * (m[4] * m[8] - m[5] * m[7]) - m[3] * (m[1] * m[8] - m[2] * m[7]) + m[6] * (m[1] * m[5] - m[2] * m[4]);
+        if (std::fabs(det) < 1e-20f) continue;
+        inv[d] = {(m[4] * m[8] - m[5] * m[7]) / det, (m[2] * m[7] - m[1] * m[8]) / det, (m[1] * m[5] - m[2] * m[4]) / det,
+                  (m[5] * m[6] - m[3] * m[8]) / det, (m[0] * m[8] - m[2] * m[6]) / det, (m[2] * m[3] - m[0] * m[5]) / det,
+                  (m[3] * m[7] - m[4] * m[6]) / det, (m[1] * m[6] - m[0] * m[7]) / det, (m[0] * m[4] - m[1] * m[3]) / det};
+        for (size_t i = 0; i + 2 < D.tris.size(); i += 3) {
+            Tri t{int(d), i, {}, {}};
+            for (int k = 0; k < 3; k++) { const float* p = D.tris[i + size_t(k)].pos; t.w[k] = {m[0] * p[0] + m[3] * p[1] + m[6] * p[2] + m[9], m[1] * p[0] + m[4] * p[1] + m[7] * p[2] + m[10], m[2] * p[0] + m[5] * p[1] + m[8] * p[2] + m[11]}; }
+            const V3 c = (t.w[0] + t.w[1] + t.w[2]) * (1 / 3.0f); const float at[3] = {c.x, c.y, c.z};
+            if (pick && !pick(D, i, at)) continue;
+            for (int k = 0; k < 3; k++) t.v[k] = pts.add(t.w[k]);
+            if (t.v[0] != t.v[1] && t.v[1] != t.v[2] && t.v[0] != t.v[2]) tris.push_back(t);
+        }
+    }
+    if (kept) kept->assign(draws.size(), 0);
+    std::vector<int> root(pts.p.size()); for (size_t i = 0; i < root.size(); i++) root[i] = int(i);
+    const auto find = [&](int a) { while (root[size_t(a)] != a) a = root[size_t(a)] = root[size_t(root[size_t(a)])]; return a; };
+    for (const Tri& t : tris) { root[size_t(find(t.v[1]))] = find(t.v[0]); root[size_t(find(t.v[2]))] = find(t.v[0]); }
+    std::map<int, std::vector<int>> parts;   // in the order of the points: the same draws give the same result
+    for (size_t i = 0; i < tris.size(); i++) parts[find(tris[i].v[0])].push_back(int(i));
+    struct Made { V3 p[3]; int host; }; std::vector<Made> made; std::vector<char> gone(tris.size(), 0);
+    for (const auto& [id, part] : parts) {
+        std::vector<int> ids; for (const int t : part) for (const int v : tris[size_t(t)].v) ids.push_back(v);
+        std::sort(ids.begin(), ids.end()); ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        std::vector<V3> P; V3 mid{0, 0, 0}; for (const int v : ids) { P.push_back(pts.p[size_t(v)]); mid = mid + P.back(); }
+        mid = mid * (1 / float(P.size()));
+        V3 ax[3]; axes_of(P, mid, ax);
+        float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}, vol = 0;
+        for (const V3 x : P) for (int k = 0; k < 3; k++) { const float t = dot(x - mid, ax[k]); lo[k] = std::min(lo[k], t); hi[k] = std::max(hi[k], t); }
+        for (const int t : part) { const Tri& T = tris[size_t(t)]; vol += dot(T.w[0] - mid, cross(T.w[1] - mid, T.w[2] - mid)); }
+        std::vector<NewTri> fresh;
+        const bool flat = hi[2] - lo[2] < 0.25f * (hi[1] - lo[1]);
+        if (!(flat ? part.size() >= 24 && build_crescent(P, mid, ax, hi[2] - lo[2], coarse, fresh) : build_pole(P, mid, ax, coarse, fresh))) continue;
+        for (const int t : part) gone[size_t(t)] = 1;
+        for (const NewTri& n : fresh) {
+            if (len(cross(n.p[1] - n.p[0], n.p[2] - n.p[0])) < 1e-10f) continue;
+            const V3 c = (n.p[0] + n.p[1] + n.p[2]) * (1 / 3.0f); Made m{{n.p[0], n.p[vol < 0 ? 2 : 1], n.p[vol < 0 ? 1 : 2]}, part[0]}; float best = 1e30f;   // the part's own facing
+            for (const int t : part) { const Tri& T = tris[size_t(t)]; float w[3]; nearest_on(c, T.w[0], T.w[1], T.w[2], w); const float d = len(T.w[0] * w[0] + T.w[1] * w[1] + T.w[2] * w[2] - c); if (d < best) { best = d; m.host = t; } }
+            made.push_back(m);
+        }
+    }
+    if (made.empty()) return 0;
+    if (!coarse && made.size() > size_t(k_build_budget)) return stage_model_build(draws, pick, true, kept);
+    std::vector<std::vector<GeGpuVertex>> out(draws.size()); std::vector<char> touched(draws.size(), 0); std::vector<std::vector<char>> drop(draws.size());
+    for (size_t i = 0; i < tris.size(); i++) if (gone[i]) { auto& x = drop[size_t(tris[i].draw)]; x.resize(draws[size_t(tris[i].draw)].tris.size() / 3); x[tris[i].first / 3] = 1; touched[size_t(tris[i].draw)] = 1; }
+    for (size_t d = 0; d < draws.size(); d++) if (touched[d]) {
+        for (size_t i = 0; i + 2 < draws[d].tris.size(); i += 3) if (!drop[d][i / 3]) out[d].insert(out[d].end(), draws[d].tris.begin() + long(i), draws[d].tris.begin() + long(i) + 3);
+        if (kept) (*kept)[d] = out[d].size();
+    }
+    for (const Made& m : made) {
+        const Tri& T = tris[size_t(m.host)]; const StageModelDraw& D = draws[size_t(T.draw)]; const GeGpuVertex* g = &D.tris[T.first]; const float* im = inv[size_t(T.draw)].data();
+        for (const V3 p : m.p) {
+            float w[3]; nearest_on(p, T.w[0], T.w[1], T.w[2], w);   // the picture and the baked light of the nearest place of the part itself
+            GeGpuVertex r = g[0]; const V3 q = p - V3{D.world[9], D.world[10], D.world[11]};
+            r.pos[0] = im[0] * q.x + im[3] * q.y + im[6] * q.z; r.pos[1] = im[1] * q.x + im[4] * q.y + im[7] * q.z; r.pos[2] = im[2] * q.x + im[5] * q.y + im[8] * q.z;
+            for (int k = 0; k < 4; k++) r.color[k] = uint8_t(std::lround(float(g[0].color[k]) * w[0] + float(g[1].color[k]) * w[1] + float(g[2].color[k]) * w[2]));
+            for (int k = 0; k < 2; k++) r.uv[k] = g[0].uv[k] * w[0] + g[1].uv[k] * w[1] + g[2].uv[k] * w[2];
+            out[size_t(T.draw)].push_back(r);
+        }
+    }
+    for (size_t d = 0; d < draws.size(); d++) if (touched[d]) {
+        if (out[d].empty()) out[d].assign(3, draws[d].tris[0]);   // all of it went into other draws: a triangle without a size, since an empty answer means the game's own
+        draws[d].out = std::move(out[d]); draws[d].plain = true;
+    }
+    return int(made.size());
+}
+
 
 int stage_model_refine(std::vector<StageModelDraw>& draws, const StageModelStyle& style, const std::function<bool(const StageModelDraw&, size_t, const float*)>& pick) {
     return stage_model_refine(draws, &style, 1, [&](const StageModelDraw& d, size_t first, const float* mid) { return !pick || pick(d, first, mid) ? 0 : -1; });
@@ -229,10 +455,16 @@ int stage_model_refine(std::vector<StageModelDraw>& draws, const StageModelStyle
         const int k = std::max(1, std::max(D.luma_w, D.luma_h) / 128); H.w = D.luma_w / k; H.h = D.luma_h / k;   // a small picture: the shape's detail is no finer
         std::vector<float> a(size_t(H.w * H.h)), b(a.size());
         for (int y = 0; y < H.h; y++) for (int x = 0; x < H.w; x++) { int t = 0; for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) t += D.luma[(y * k + j) * D.luma_w + x * k + i]; a[size_t(y * H.w + x)] = float(t) / float(k * k * 255); }
+        // fine marks (cracks, the stone's grain) are no shape: smoothed away first. shortcut: in texels, 2 of 128 (about 10 cm on the statues); from the triangles' own size when a model with another texel size needs it
+        const auto blur = [&](const std::vector<float>& in, std::vector<float>& out, int r, bool down) {
+            for (int y = 0; y < H.h; y++) for (int x = 0; x < H.w; x++) { float t = 0; for (int i = -r; i <= r; i++) t += down ? in[size_t(((y + i) % H.h + H.h) % H.h * H.w + x)] : in[size_t(y * H.w + ((x + i) % H.w + H.w) % H.w)]; out[size_t(y * H.w + x)] = t / float(2 * r + 1); }
+        };
+        const int fine = std::max(1, H.w / 64);
+        for (int pass = 0; pass < 2; pass++) { blur(a, b, fine, false); blur(b, a, fine, true); }
         const int r = std::max(2, H.w / 8);   // light against the light around it: a bright part of the picture as a whole does not swell
         for (int y = 0; y < H.h; y++) for (int x = 0; x < H.w; x++) { float t = 0; for (int i = -r; i <= r; i++) t += a[size_t(y * H.w + ((x + i) % H.w + H.w) % H.w)]; b[size_t(y * H.w + x)] = t / float(2 * r + 1); }
         H.v.resize(a.size());
-        for (int y = 0; y < H.h; y++) for (int x = 0; x < H.w; x++) { float t = 0; for (int i = -r; i <= r; i++) t += b[size_t(((y + i) % H.h + H.h) % H.h * H.w + x)]; H.v[size_t(y * H.w + x)] = a[size_t(y * H.w + x)] - t / float(2 * r + 1); }
+        for (int y = 0; y < H.h; y++) for (int x = 0; x < H.w; x++) { float t = 0; for (int i = -r; i <= r; i++) t += b[size_t(((y + i) % H.h + H.h) % H.h * H.w + x)]; const float d = a[size_t(y * H.w + x)] - t / float(2 * r + 1); H.v[size_t(y * H.w + x)] = d > 0 ? std::max(d - k_relief_least, 0.0f) : std::min(d + k_relief_least, 0.0f); }   // faint mottling is no shape either
         return &H;
     };
     const auto bump = [&](int f, const float* bary) -> float {   // -1..1 at a place of a triangle
@@ -308,6 +540,12 @@ int stage_model_refine(std::vector<StageModelDraw>& draws, const StageModelStyle
     surface = [&](int h, float v, float w) -> V3 {   // a place on a triangle as it is drawn: on its flat pieces, so what rides on it lies on them
         const Face& F = faces[size_t(h)]; const int N = pieces[size_t(F.style)];
         if (!curved[size_t(h)] || N < 2) return at[size_t(F.v[0])] * (1 - v - w) + at[size_t(F.v[1])] * v + at[size_t(F.v[2])] * w;
+        {   // on (or a hair beside) an edge that stays a straight line (it has no points of its own): the same place along it, not one of its ends
+            const int* e = &fe[size_t(h) * 3]; const auto corner = [&](int k) { return world(h, k == 0 ? Step{0, 0} : k == 1 ? Step{N, 0} : Step{0, N}, false); };
+            if (std::fabs(w) < 0.01f && edges[size_t(e[0])].straight) return corner(0) * (1 - v) + corner(1) * v;
+            if (std::fabs(1 - v - w) < 0.01f && edges[size_t(e[1])].straight) return corner(1) * (1 - w) + corner(2) * w;
+            if (std::fabs(v) < 0.01f && edges[size_t(e[2])].straight) return corner(0) * (1 - w) + corner(2) * w;
+        }
         const float x = std::clamp(v, 0.0f, 1.0f) * float(N), y = std::clamp(w, 0.0f, 1.0f) * float(N);
         const int a = std::min(int(x), N - 1), b = std::max(std::min(int(y), N - 1 - a), 0); const float fa = x - float(a), fb = y - float(b);
         const V3 p10 = world(h, snap(h, {a + 1, b}), false), p01 = world(h, snap(h, {a, b + 1}), false);
@@ -376,14 +614,17 @@ int stage_model_refine(std::vector<StageModelDraw>& draws, const StageModelStyle
 
 namespace {
 // A model: its materials, the part of the world it stands in (the GE's world, the triangle's middle), and how it is made finer.
-struct Model { uint64_t tex[4]; float lo[3], hi[3]; StageModelStyle style; };
+struct Model { uint64_t tex[4]; float lo[3], hi[3]; StageModelStyle style; bool build = false; };   // build: stage_model_build first, the style for what it leaves
 constexpr float k_all = 1e9f;
 constexpr int k_coarse_n = 4;   // the most pieces per edge on the coarse level
 const Model k_models[] = {
     // Order's Sanctuary: the two shells, the basin and the stepped disc in the middle
+    // its basin: one smooth hull and a round rim (the floor inside stays the level it is)
+    {{0xa07e3224c4e130e7ull}, {-2.2f, 0.3f, -1.6f}, {2.2f, 1.6f, 1.1f}, {90, 90, 6, 1, 0.06f, false, 20000, true}},
     {{0xa07e3224c4e130e7ull, 0xe9415e578c454048ull, 0xf18715b69a3a088full}, {-7, -1, -7}, {7, 6, 7}, {75, 75, 4, 1, 0.06f, false, 20000}},
-    // Order's Sanctuary: the poles with the moons, wherever they stand: round shafts, moons with a round body, caps with a round rim
-    {{0xe9415e578c454048ull, 0xf18715b69a3a088full}, {-k_all, -k_all, -k_all}, {k_all, k_all, k_all}, {100, 100, 4, 1, 0.06f, false, 20000, true}},
+    // Order's Sanctuary: the poles with the moons, wherever they stand, built anew: fluted shafts with a foot and a collar, round caps and
+    // needles, moons with a lens for a cross-section (what is none of these: a round body, a round rim)
+    {{0xe9415e578c454048ull, 0xf18715b69a3a088full}, {-k_all, -k_all, -k_all}, {k_all, k_all, k_all}, {100, 100, 4, 1, 0.06f, false, 20000, true}, true},
     // Ultimecia's Castle: the rails of the spiral stairs become sweeps through their own points; the planks follow them, at the heights they had
     {{0xe2f58004ca93d280ull, 0x04337b366238f077ull}, {-k_all, -k_all, -k_all}, {k_all, k_all, k_all}, {50, 50, 4, 1, 0.16f, true, 20000}},
     // Old Chaos Shrine: the two statues above their bases (people stand on those), carved round (even their square fists and knees are one surface), with the shape their picture
@@ -402,13 +643,19 @@ bool stage_models_wants(uint64_t tex) {
 
 void stage_models_picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
     if (!stage_models_wants(tex) || !rgba || w < 4 || h < 4) return;
-    auto p = std::make_shared<Picture>(); p->w = w; p->h = h; p->luma.resize(size_t(w) * size_t(h));
-    for (size_t i = 0; i < p->luma.size(); i++) p->luma[i] = uint8_t((rgba[i * 4] * 77 + rgba[i * 4 + 1] * 150 + rgba[i * 4 + 2] * 29) >> 8);
+    // small (the shape's detail is no finer) and from a few samples of each cell: this is the render thread
+    const int k = std::max(1, std::max(w, h) / 128), s = std::max(1, k / 4);
+    auto p = std::make_shared<Picture>(); p->w = w / k; p->h = h / k; p->luma.resize(size_t(p->w) * size_t(p->h));
+    for (int y = 0; y < p->h; y++) for (int x = 0; x < p->w; x++) {
+        int t = 0, n = 0;
+        for (int j = s / 2; j < k; j += s) for (int i = s / 2; i < k; i += s, n++) { const uint8_t* c = rgba + (size_t(y * k + j) * size_t(w) + size_t(x * k + i)) * 4; t += c[0] * 77 + c[1] * 150 + c[2] * 29; }
+        p->luma[size_t(y * p->w + x)] = uint8_t(t / (n * 256));
+    }
     const std::lock_guard<std::mutex> lock(g_pictures_lock); g_pictures[tex] = std::move(p);
 }
 
 void stage_models(std::vector<StageModelDraw>& draws, bool coarse) {
-    for (auto& d : draws) d.out.clear();
+    for (auto& d : draws) { d.out.clear(); d.plain = false; }
     constexpr int n = int(std::size(k_models)); StageModelStyle styles[n]; bool any = false;
     for (int k = 0; k < n; k++) { styles[k] = k_models[k].style; if (coarse) styles[k].n = std::min(styles[k].n, k_coarse_n); }
     const auto mine = [](const Model& m, uint64_t tex) { return tex && std::find(std::begin(m.tex), std::end(m.tex), tex) != std::end(m.tex); };
@@ -417,9 +664,21 @@ void stage_models(std::vector<StageModelDraw>& draws, bool coarse) {
     std::unordered_map<uint64_t, std::shared_ptr<const Picture>> pictures;   // held while the work goes on
     { const std::lock_guard<std::mutex> lock(g_pictures_lock); pictures = g_pictures; }
     for (auto& d : draws) if (const auto it = pictures.find(d.tex); it != pictures.end()) { d.luma = it->second->luma.data(); d.luma_w = it->second->w; d.luma_h = it->second->h; }
-    stage_model_refine(draws, styles, n, [&](const StageModelDraw& d, size_t, const float* c) {   // the first model that has the triangle
+    const auto model = [&](const StageModelDraw& d, size_t, const float* c) {   // the first model that has the triangle
         for (int k = 0; k < n; k++) { const Model& m = k_models[k]; if (mine(m, d.tex) && c[0] >= m.lo[0] && c[1] >= m.lo[1] && c[2] >= m.lo[2] && c[0] <= m.hi[0] && c[1] <= m.hi[1] && c[2] <= m.hi[2]) return k; }
         return -1;
-    });
+    };
+    // built parts first; the rest of their draws is bent like any other model, and the two are put together again
+    std::vector<size_t> kept; std::vector<std::vector<GeGpuVertex>> whole(draws.size()), built(draws.size());
+    if (stage_model_build(draws, [&](const StageModelDraw& d, size_t i, const float* c) { const int k = model(d, i, c); return k >= 0 && k_models[k].build; }, coarse, &kept))
+        for (size_t i = 0; i < draws.size(); i++) if (!draws[i].out.empty()) {
+            auto& D = draws[i]; built[i].assign(D.out.begin() + long(kept[i]), D.out.end()); D.out.resize(kept[i]);
+            whole[i] = std::move(D.tris); D.tris = std::move(D.out); D.out.clear();
+        }
+    stage_model_refine(draws, styles, n, model);
+    for (size_t i = 0; i < draws.size(); i++) if (!built[i].empty()) {
+        auto& D = draws[i]; if (D.out.empty()) D.out = D.tris;
+        D.out.insert(D.out.end(), built[i].begin(), built[i].end()); D.tris = std::move(whole[i]);
+    }
     for (auto& d : draws) { d.luma = nullptr; d.luma_w = d.luma_h = 0; }
 }
