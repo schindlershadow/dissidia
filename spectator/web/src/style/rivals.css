@@ -4,7 +4,6 @@
 main h2 { font-size: 1.05rem; letter-spacing: .05em; text-transform: none; text-wrap: balance; }
 .sec { margin-top: 34px; } .sec > h2 { margin-bottom: 8px; }
 .rk-who { min-width: 0; display: grid; line-height: 1.2; } .rk-who small { color: var(--mist); font-size: .88rem; }
-.lead { color: var(--gold-1); }
 
 /* ---- the plate of one pair */
 .duel { position: relative; display: grid; grid-template-columns: minmax(200px, 1fr) minmax(0, 2.6fr) minmax(200px, 1fr); min-height: 452px; padding: 22px 28px 24px; border: 1px solid rgba(217,180,90,.6);
@@ -67,7 +66,7 @@ main h2 { font-size: 1.05rem; letter-spacing: .05em; text-transform: none; text-
 .rk-n { font: 700 1.35rem var(--font-display); color: var(--gold-1); width: 1.1em; flex: none; } .rk-row .rk-who { flex: 1; } .rk-row strong { font: italic 700 1.45rem var(--font-display); }
 .rk-row .ci-s { width: 1.5em; height: 1.5em; margin-right: .3em; } .rk-row .ci-s[data-icon=initials] { display: none; }
 .idle-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; }
-.rv-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; } .rv-row .b { text-align: right; } .rv-row .b.lead { color: var(--b); } .rv-row b { font: 700 1.35rem var(--font-display); color: var(--gold-0); }
+.rv-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; unicode-bidi: isolate; } .rv-row .b { text-align: right; } .rv-row b { font: 700 1.35rem var(--font-display); color: var(--gold-0); }
 .nav .nav-live { margin-left: 8px; padding: 2px 7px; letter-spacing: .06em; } .nav .nav-live[hidden] { display: none; }
 
 /* ---- one battle in a list */
@@ -167,8 +166,7 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
 }
 
 /* ------------------------------------------------------------------ polish pass (critique 2026-12-24) */
-/* lists of mixed pairs: gold marks who leads, whichever side they stand on (crystal stays with the right rival of the plate) */
-.rv-row .b.lead { color: var(--gold-1); }
+
 /* one ranking row: Players reads like the front page's ranking (name in the body face, the rating as an italic figure) */
 .prow .pr-rank { font: 700 1.35rem var(--font-display); color: var(--gold-1); } .prow .pr-name { font: 400 1.05rem/1.2 var(--font-body); letter-spacing: 0; color: var(--white); }
 .prow:not(.unranked) .pr-rate { font: italic 700 1.2rem var(--font-display); letter-spacing: 0; color: var(--white); }
@@ -184,9 +182,15 @@ table.data .num { font: inherit; min-width: 0; text-align: right; color: var(--w
 .rc-x { position: relative; } .rc-mid { position: absolute; translate: -50% 0; }
 @media (max-width: 760px) { .beat tbody .pr-tag { display: block; } .beat tbody th { white-space: normal; } }
 
-/* the podium caption on a phone: the character alone (the costume number wrapped onto a line of its own) */
-@media (max-width: 600px) { .pod-plays .cos { display: none; } }
+/* the podium caption on a phone: "· Style 1" stays in one piece when the line breaks */
+@media (max-width: 600px) { .pod-plays .cos { white-space: nowrap; } }
 /* the status line reads as the label of the live section, not as a loose sentence */
 .fr-live { text-align: left; font: 700 .8rem var(--font-display); letter-spacing: .1em; text-transform: uppercase; } .has-live .fr-live { letter-spacing: 0; text-transform: none; }
 /* a little more air between the run line and the figures (a long weapon reached the last diamond) */
 .duel .runline { width: min(100%, 700px); }
+
+/* medal colours mean rank (DESIGN.md, The Medal Rule): rank 1 gold, 2 silver, 3 bronze, any other or no rank neutral. Who leads a rivalry is the brighter figure, not a medal colour */
+:root { --rank-1: #ffe08a; --rank-2: #dfe8f7; --rank-3: #e0a070; }
+.rk-n, .prow .pr-rank, .pl-place b { color: var(--mist); }
+.rv-row .a, .rv-row .b { color: var(--white); } .rv-row b { color: var(--white); } .rv-row b i { font-style: normal; } .rv-row b:has(.lead) i:not(.lead) { color: #8f96c4; }   /* (the display face has one weight: the figure that trails is the quieter one, 6.8:1 on the page) */
+.rk1.rk1, .rv-row .rk1, .pl-place b.rk1, .prow[data-rank="1"] .pr-rank { color: var(--rank-1); } .rk2.rk2, .rv-row .rk2, .pl-place b.rk2, .prow[data-rank="2"] .pr-rank { color: var(--rank-2); } .rk3.rk3, .rv-row .rk3, .pl-place b.rk3, .prow[data-rank="3"] .pr-rank { color: var(--rank-3); }

@@ -1,6 +1,7 @@
 // The polish pass of 24 December 2026: skip link, the way to upload, the disc dialog keeps the focus, and what a stored replay's end card adds
 // (rating change, the pair's score, the next battle), each shown only when the data holds it.   node tests/s30_polish2.mjs
 import { start, page, shot } from './lib2.mjs';
+import { rankCls } from '../src/ui/names.js';
 const env = await start(); let fails = 0; const ok = (c, m) => { console.log((c ? 'PASS ' : 'FAIL ') + m); if (!c) fails++; };
 const api = async (u) => (await fetch(`http://127.0.0.1:${env.mockPort}${u}`)).json();
 const toEnd = async (p, id) => { await p.goto('about:blank'); await p.goto(env.url + '#/match/' + id); await p.waitForFunction(() => window.__spectator && window.__spectator.view && window.__spectator.view.session && window.__spectator.view.session.duration > 0, null, { timeout: 30000 });
@@ -15,6 +16,19 @@ try {
   ok(await href(p, '.ph-acts a') === '#/me?upload=1' && !!(await p.$('.ph-acts #open-file')), 'Battles: "Upload a replay" and "Open a replay file" in the page head');
   await p.click('.ph-acts a'); await p.waitForSelector('#me-why'); ok(/upload a Battle Replay/.test(await text(p, '#me-why')), 'signed out, the upload link says what signing in is for');
   await p.context().close();
+  // medal colours mean rank: 1 gold, 2 silver, 3 bronze, any other or none neutral (rank numbers, names in "Other rivalries", pedestals)
+  ok(rankCls({ rank: 1 }) === ' rk1' && rankCls({ rank: 3 }) === ' rk3' && rankCls({ rank: 4 }) === '' && rankCls({ rank: null }) === '' && rankCls({}) === '' && rankCls(null) === '', 'rank class: only ranks 1 to 3 get one');
+  p = await page(env); await p.goto(env.url); await p.waitForSelector('.rk-row'); await p.waitForSelector('.rv-row');
+  const col = await p.evaluate(() => { const css = (e) => getComputedStyle(e).color, probe = (v) => { const d = document.createElement('i'); d.style.color = `var(${v})`; document.body.append(d); const c = css(d); d.remove(); return c; };
+    return { want: [probe('--rank-1'), probe('--rank-2'), probe('--rank-3'), probe('--mist'), probe('--white')], nums: [...document.querySelectorAll('.rk-row .rk-n')].map((e) => [+e.textContent, css(e)]), names: [...document.querySelectorAll('.rv-row > span')].map((e) => [e.className, css(e)]), heavy: [...document.querySelectorAll('.rv-row b')].map((b) => [...b.querySelectorAll('i')].map((i) => [+i.textContent, getComputedStyle(i).color])) }; });
+  ok(col.nums.length >= 4 && col.nums.every(([n, c]) => c === col.want[Math.min(n, 4) - 1]), 'front ranking: 1 gold, 2 silver, 3 bronze, the rest neutral ' + JSON.stringify(col.nums));
+  ok(col.names.length > 2 && col.names.every(([k, c]) => c === col.want[/rk(\d)/.test(k) ? +k.match(/rk(\d)/)[1] - 1 : 4]) && new Set(col.want).size === 5, 'other rivalries: a name is coloured by rank, neutral without a medal rank ' + JSON.stringify(col.names.slice(0, 4)));
+  ok(col.heavy.every(([a, b]) => (a[0] === b[0] ? a[1] === col.want[4] && b[1] === col.want[4] : (a[0] > b[0] ? a : b)[1] === col.want[4] && (a[0] > b[0] ? b : a)[1] !== col.want[4])), 'other rivalries: the leading figure is bright, the trailing one dimmed, level scores both bright ' + JSON.stringify(col.heavy.slice(0, 3)));
+  const top = (await api('/api/rivals?limit=1')).rivals[0].players, hex = (r) => ({ 1: 'e8c45c', 2: 'c9d4e6', 3: 'c98a52' }[r] || '2a3360');
+  await p.waitForSelector('.duel [data-ped1]', { timeout: 30000 }); const peds = await p.$eval('.duel [data-ped1]', (e) => [e.dataset.ped0, e.dataset.ped1]);
+  ok(peds[0] === hex(top[0].rank) && peds[1] === hex(top[1].rank), `rivalry plate: pedestals by rank (${top.map((x) => x.rank)}): ${peds}`);
+  const first = (await api('/api/players?sort=rank&limit=1')).players[0]; await p.goto('about:blank'); await p.goto(env.url + '#/player/' + encodeURIComponent(first.id)); await p.waitForSelector('[data-ped0]', { timeout: 30000 });
+  ok(await p.$eval('[data-ped0]', (e) => e.dataset.ped0) === 'e8c45c' && await p.$eval('.pl-place b', (e) => e.className) === 'rk1', 'rank 1 on their own page: gold pedestal and rank number'); await p.context().close();
   // the disc dialog keeps the focus
   p = await page(env); await p.goto(env.url); await p.waitForSelector('.tools #iso-btn'); await p.click('.tools #iso-btn'); await p.waitForSelector('#iso-help'); let inside = true;
   for (let i = 0; i < 8; i++) { await p.keyboard.press(i === 5 ? 'Shift+Tab' : 'Tab'); inside = inside && await p.evaluate(() => !!document.activeElement.closest('.modal-back, [role=dialog]')); }

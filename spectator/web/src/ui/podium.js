@@ -19,6 +19,9 @@ const DUEL = [   // two rivals, one at each side of a wide plate (x is set in re
   { x: -3, h: 0.2, metal: 0xe8c45c, trim: 0xffe9a0 },
   { x: 3, h: 0.2, metal: 0x4f9fd0, trim: 0xbfeaff },
 ];
+const PLAIN = { metal: 0x2a3360, trim: 0x56629e, matte: true };   // a pedestal that says nothing about rank: dark slate stone, not a metal (a light or shiny one reads as silver)
+/** medal colours mean rank: 1 gold, 2 silver, 3 bronze; any other rank, or none, is plain */
+export const rankMetal = (rank) => PLACES[rank - 1] || PLAIN;
 const FIG_H = 1.9;
 /** how tall a fighter is drawn: a real body height (m) -> podium height. The fighters keep their relative sizes (Shantotto is small, Golbez a giant), squeezed so the tallest still fits the frame */
 const dispH = (h) => FIG_H * Math.min(1.45, Math.max(0.55, Math.pow(h / 1.95, 0.75)));
@@ -127,7 +130,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
   const ped = [], figs = [null, null, null];
   places.forEach((p, i) => {
     const g = new THREE.Group(); g.position.x = p.x;
-    const mat = (k = 1) => new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.85, roughness: 0.3 * k, emissive: p.metal, emissiveIntensity: 0.06 });
+    const mats = [], mat = (k = 1) => { const m = new THREE.MeshStandardMaterial({ color: p.metal, metalness: 0.85, roughness: 0.3 * k, emissive: p.metal, emissiveIntensity: 0.06 }); m.userData.k = k; mats.push(m); return m; };
     const body = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 1.05, p.h, 6, 1), mat()); body.position.y = p.h / 2; g.add(body);
     const foot = new THREE.Mesh(new THREE.CylinderGeometry(1.2, 1.32, 0.16, 6), mat(1.3)); foot.position.y = 0.08; g.add(foot);
     const collar = new THREE.Mesh(new THREE.CylinderGeometry(1.08, 0.97, 0.12, 6), mat(0.8)); collar.position.y = p.h - 0.06; g.add(collar);
@@ -136,7 +139,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     const top = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 0.06, 6), new THREE.MeshBasicMaterial({ color: p.trim })); top.position.y = p.h + 0.03; g.add(top);
     const ring = new THREE.Mesh(new THREE.RingGeometry(1.15, 1.28, 6), new THREE.MeshBasicMaterial({ color: p.trim, transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide })); ring.rotation.x = -Math.PI / 2; ring.position.y = 0.02; g.add(ring);
     const gem = new THREE.Mesh(new THREE.OctahedronGeometry(0.22), new THREE.MeshBasicMaterial({ color: p.trim })); gem.scale.set(0.7, 1.2, 0.7); gem.position.set(0, p.h * 0.5, 1.02); g.add(gem);
-    scene.add(g); ped.push({ g, p, gem, top: p.h + 0.06 });
+    scene.add(g); ped.push({ g, p, gem, top: p.h + 0.06, metal: p.metal, mats, trims: [band, top, ring, gem].map((o) => o.material) });
   });
   const floor = new THREE.Mesh(new THREE.CircleGeometry(6.5, 48), new THREE.MeshBasicMaterial({ color: 0x1b2a86, transparent: true, opacity: 0.35 })); floor.rotation.x = -Math.PI / 2; scene.add(floor);
   // the large crystal behind the winner + light rays + floating shards + sparks
@@ -198,7 +201,7 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
     if (tok !== tokens[i] || !alive) { if (f && f.rig && f.rig.dispose) f.rig.dispose(); return; }
     const root = new THREE.Group();
     if (f) { f.object.scale.multiplyScalar(dispH(f.height) / f.height); root.add(f.object); }
-    else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: PLACES[i].metal, emissive: PLACES[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
+    else { const c = new THREE.Mesh(new THREE.OctahedronGeometry(0.55), new THREE.MeshStandardMaterial({ color: ped[i].metal, emissive: ped[i].metal, emissiveIntensity: 0.6, roughness: 0.2 })); c.scale.set(0.8, 1.5, 0.8); c.position.y = 1; root.add(c); f = { crystal: c, pose() {} }; f.owns = true; }
     root.position.set(places[i].x, ped[i].top, 0); root.rotation.y = duel ? (i ? -0.55 : 0.55) : i === 1 ? 0.25 : i === 2 ? -0.25 : 0; scene.add(root); f.root = root; f.rise = (!still && f.fresh !== false && risen[i]) ? tNow : -1; risen[i] = true; figs[i] = f; if (f.pose) f.pose(0, 0.016); if (duel) { if (f.object) { f.pts = shape(f, 12); f.pose(0, 0.016); f.top = 0.1; for (let k = 1; k < f.pts.length; k += 3) if (f.pts[k] > f.top) f.top = f.pts[k]; } fitPair(); } ground(f); draw();
   }
 
@@ -238,7 +241,10 @@ export function createPodium(host, { onReady, solo, duel } = {}) {
   const api = {
     still, canvas, get frames() { return tNow; },
     /** players: the ranked top three in order (index 0 = first place) */
-    set(players) { return Promise.all(places.map((_, i) => setFig(i, players[i] || null))); },
+    set(players) {
+      // the rivalry plate and a player's own page: the pedestal takes the colour of the player's rank (the podium of three is in rank order already)
+      if (duel || solo) ped.forEach((d, i) => { const c = rankMetal(players[i] && players[i].rank); d.metal = c.metal; d.mats.forEach((m) => { m.color.set(c.metal); m.emissive.set(c.metal); m.metalness = c.matte ? 0.05 : 0.85; m.roughness = c.matte ? 0.95 : 0.3 * m.userData.k; }); d.trims.forEach((m) => m.color.set(c.trim)); host.dataset['ped' + i] = c.metal.toString(16); });
+      return Promise.all(places.map((_, i) => setFig(i, players[i] || null))); },
     /** duel plate (tests): each figure's drawn box inside the stage over its slow turn, CSS px (l, r, t), with its size factor and angle; fresh = from the pose of this moment */
     reach(fresh) { const px = host.clientHeight / (2 * VIEW), W = host.clientWidth; return figs.slice(0, places.length).map((f, i) => { if (!f || !f.pts) return null;
       const pts = fresh ? shape(f) : f.pts, sp = span(pts, f.yaw, places[i].x), cx = W / 2 + places[i].x * px; let top = 0; for (let k = 1; k < pts.length; k += 3) if (pts[k] > top) top = pts[k];

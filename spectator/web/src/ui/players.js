@@ -1,7 +1,7 @@
 import { h, fmtNum, fmtAgo, tick } from './dom.js';
 import { listRivals, listPlayers, getPlayer, charName, costumeLabel, showRating } from '../protocol.js';
 import { beatTable, ratingChart, rivalHref } from './rivals.js';
-import { named } from './names.js';
+import { named, rankCls } from './names.js';
 import { matchRow, emptyState, spinner, faceIcon } from './common.js';
 import { lobbyEvents } from '../alerts.js';
 import { webglOK } from '../settings.js';
@@ -179,7 +179,7 @@ export function playerPage(root, name) {
     body.replaceChildren(
       h('section', { class: 'pl-top' }, hero, h('div', { class: 'pl-about' },
         h('h1', { class: 'pl-title' }, playerIcon(p.icon, 'picon big'), p.name), cardLine(p),
-        h('p', { class: 'pl-place' }, p.rank ? ['Rank ', h('b', null, p.rank)] : toRank(p)),
+        h('p', { class: 'pl-place' }, p.rank ? ['Rank ', h('b', { class: rankCls(p).trim() || null }, p.rank)] : toRank(p)),
         h('dl', { class: 'pl-stats' }, rating, stat('Battles', fmtNum(p.matches)), stat('Won', fmtNum(p.wins)), stat('Lost', fmtNum(p.losses ?? p.matches - p.wins)), stat('Win rate', winRate(p))),
         chart ? h('div', { class: 'pl-line' }, h('h2', null, 'Rating after each battle'), chart) : null)),
       h('div', { class: 'pl-cols even' },

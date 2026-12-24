@@ -3,7 +3,7 @@ import { h, fmtNum, flip } from './dom.js';
 import { listRivals, listLive, listHistory, listPlayers, charName, showRating } from '../protocol.js';
 import { feed, lobbyEvents } from '../alerts.js';
 import { matchCard, matchRow, faceIcon, emptyState, spinner } from './common.js';
-import { named } from './names.js';
+import { named, rankCls } from './names.js';
 import { duelPlate, rivalRow, playerHref } from './rivals.js';
 import { reducedMotion } from '../settings.js';
 
@@ -69,7 +69,7 @@ export function lobbyPage(root) {
     part(ranks, 'the ranking', () => listPlayers({ sort: 'rank', limit: 100 }), (pl) => {
       const best = pl.players.filter((p) => p.ranked).slice(0, 5);
       return [column('Ranking', ['#/players', `All ${fmtNum(pl.total)} players`], best.length ? h('div', { class: 'rk-list' }, best.map((p) => h('a', { class: 'idle-player rk-row', href: playerHref(p) },
-        h('b', { class: 'rk-n' }, String(p.rank)), h('span', { class: 'rk-who' }, h('span', { class: 'idle-name' }, ...named(p, best)), h('small', null, p.top_costume ? [faceIcon(p.top_costume.char, p.top_costume.costume), charName(p.top_costume.char), ', '] : null, `${p.wins} won, ${p.losses} lost`)),
+        h('b', { class: 'rk-n' + rankCls(p) }, String(p.rank)), h('span', { class: 'rk-who' }, h('span', { class: 'idle-name' }, ...named(p, best)), h('small', null, p.top_costume ? [faceIcon(p.top_costume.char, p.top_costume.costume), charName(p.top_costume.char), ', '] : null, `${p.wins} won, ${p.losses} lost`)),
         h('strong', { title: 'Rating' }, showRating(p.rating.score))))) : h('p', { class: 'fr-none' }, `Nobody has a rank yet. It takes ${pl.min_rated} battles against other players.`))];
     }, (s) => column('Ranking', null, s)),
     part(others, 'the rivalries', rivals, ({ rivals: rs }) => { const rest = rs.slice(1), among = rest.flatMap((r) => r.players); return [column('Other rivalries', ['#/players', 'Who beats whom'], rest.length ? h('div', { class: 'rv-list' }, rest.map((r) => rivalRow(r, among))) : h('p', { class: 'fr-none' }, 'No other pair has met yet.'))]; }, (s) => column('Other rivalries', null, s)),

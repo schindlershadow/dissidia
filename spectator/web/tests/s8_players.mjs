@@ -14,7 +14,7 @@ try {
   ok(await p.$$eval('.prow', (e) => e.length) === 25, 'demo: 25 players');
   ok((await p.$$eval('.prow', (e) => e.map((x) => +x.dataset.rank))).every((r, i) => r === i + 1), 'demo: ranks 1..25 in order');
   ok(await p.isVisible('#demo-bar') && await p.isVisible('#sim-rank'), 'demo bar + Simulate button visible');
-  ok(await p.$$eval('.prow .pr-plays', (e) => e.every((x) => /Plays .+ · Costume \d/.test(x.textContent))), 'rows show most-played character and costume');
+  ok(await p.$$eval('.prow .pr-plays', (e) => e.every((x) => /Plays .+ · Style \d/.test(x.textContent))), 'rows show most-played character and costume');
   await p.waitForSelector('#podium[data-mode="3d"]', { timeout: 30000 }); await p.waitForSelector('#podium[data-models="standin"]', { timeout: 60000 });
   ok(!reqs.some((r) => r.includes('/api/players')) && reqs.every((r) => r.startsWith('GET')), 'demo: no /api/players request, only GETs (' + reqs.join(',') + ')');
   await p.evaluate(() => new Promise((r) => setTimeout(r, 2500))); await shot(p, 's8_players_demo_desktop');

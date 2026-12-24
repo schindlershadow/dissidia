@@ -2,7 +2,7 @@
 import { h, $, $$, fmtNum } from './dom.js';
 import { getRivalry, listRivals, listPlayers, getPlayer, charName, showRating } from '../protocol.js';
 import { sidesOf, faceIcon, matchRow, emptyState, spinner } from './common.js';
-import { named } from './names.js';
+import { named, rankCls } from './names.js';
 import { webglOK, reducedMotion } from '../settings.js';
 import { isoState } from '../iso/state.js';
 import { discKnown } from '../art.js';
@@ -121,7 +121,7 @@ export function rivalStrip(match) {
 }
 
 /** one pair in a list */
-export const rivalRow = (r, among) => h('a', { class: 'rv-row', href: rivalHref(r) }, h('span', { class: 'a' + (r.wins[0] > r.wins[1] ? ' lead' : '') }, ...named(r.players[0], among)), h('b', null, score(r)), h('span', { class: 'b' + (r.wins[1] > r.wins[0] ? ' lead' : '') }, ...named(r.players[1], among)));
+export const rivalRow = (r, among) => h('a', { class: 'rv-row', href: rivalHref(r) }, h('span', { class: 'a' + rankCls(r.players[0]) }, ...named(r.players[0], among)), h('b', null, h('i', { class: r.wins[0] > r.wins[1] ? 'lead' : null }, r.wins[0]), '\u2013', h('i', { class: r.wins[1] > r.wins[0] ? 'lead' : null }, r.wins[1])), h('span', { class: 'b' + rankCls(r.players[1]) }, ...named(r.players[1], among)));   // (name colour = rank; the trailing figure is the quieter one)
 
 /** who beats whom: rows and columns are the same players; a cell is the row player's wins and losses against the column player */
 export function beatTable(rivals) {
