@@ -65,13 +65,17 @@ Measured with a watched match recorded again (`PSPRECOMP_SPECTATE_RECORD`) and c
 Bravery equal on every tick, motion time equal. At 60 and 120 fps the frames between two ticks show positions between them; in the first 616 ticks of a match every sample after the first tick lies between two neighbouring source ticks. `PSPRECOMP_WATCH_LOG=1` prints how far the game's own movement was off before each correction (0.000-0.018 m).
 
 With more than two fighters (`watch_test.py --compare`; recordings of CPU fights with forced KOs): a 2 vs 2 (1777 ticks, a slot fighter replaced by a tag-in), a 3 vs 3 (1896 ticks, three
-copies of one character a side) and a Free-for-all of four (1938 ticks, two tag-ins): position within 0.25 unit, yaw, script, motion time, HP and Bravery equal for every fighter
-on the stage, except up to 2 ticks at a tag-in, while the new body stands up, and single ticks of motion time. An extra's assist gauge is off until its assist is loaded (1 to 7 s).
+copies of one character a side) and two Free-for-alls of four (2722 and 2711 ticks, three tag-ins each): position within 0.25 unit, yaw, script, motion time, HP and Bravery equal for every
+fighter on the stage, except up to 2 ticks at a tag-in, while the new body stands up. An extra's assist gauge is off until its assist is loaded (1 to 7 s).
+
+The stream's motion time is cut down to quarters, so the game's own value is kept only from there up to 0.25 above it. The tag code's break rules (a broken fighter's Bravery loss is given back)
+do not run in a watched match: they took the stream's Bravery for a hit.
 
 ## Testing
 
     tools/watch_test.py --work W RECORDING.dspcrec        # local server, menu row, match, leaving, a normal fight after it; no menu walk, ~40 s
     tools/watch_test.py --work W RECORDING.dspcrec --compare    # watched to its end, recorded again and compared with its source, tick by tick
+    tools/watch_test.py --work W RECORDING.dspcrec --compare --no-draw    # the same without drawing or pictures: does not wait for a busy graphics card
     tools/watch_test.py --work W RECORDING.dspcrec --live --seconds 45    # published to the local server while it is watched
     tests/run_watch_stream_test.sh [replay.bin]           # the decoders, with sanitizers and damaged data
     psprecomp/tools/test_spectate.py TResume.test_live_replay_bin

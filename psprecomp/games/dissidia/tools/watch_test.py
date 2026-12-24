@@ -103,7 +103,7 @@ def compare(src, got, start=0):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('recording'); ap.add_argument('--work', required=True); ap.add_argument('--out'); ap.add_argument('--seconds', type=float, default=8, help='how long to watch')
-    ap.add_argument('--compare', action='store_true'); ap.add_argument('--live', action='store_true'); ap.add_argument('--keys', default='', help='buttons (hex, comma separated) pressed 2 s apart: 80 = 5 s back, 20 = 5 s on'); ap.add_argument('--from', dest='start', type=int, default=0, help='start at this tick')
+    ap.add_argument('--compare', action='store_true'); ap.add_argument('--no-draw', action='store_true', help='nothing is drawn, no pictures: much faster when the graphics card is busy'); ap.add_argument('--live', action='store_true'); ap.add_argument('--keys', default='', help='buttons (hex, comma separated) pressed 2 s apart: 80 = 5 s back, 20 = 5 s on'); ap.add_argument('--from', dest='start', type=int, default=0, help='start at this tick')
     a = ap.parse_args(); work = os.path.abspath(a.work); out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='watch_test_')); os.makedirs(out, exist_ok=True)
     import battle_test as bt, spectate_fake_pub as FP, test_spectate as T
     srv = T.Srv(store_cpu_matches=True); base = 'http://127.0.0.1:%d' % srv.http; tmp = tempfile.mkdtemp(prefix='watch_run_'); p = None; stop = threading.Event(); log = os.path.join(out, 'run.log')
@@ -127,6 +127,7 @@ def main():
         env.update(PSPRECOMP_SPECTATE_HTTP=base, PSPRECOMP_SPECTATE_DEBUG='1', PSPRECOMP_TEST_FAST_WATCH='live,fight' if a.live else 'stored,fight', PSPRECOMP_WATCH_LOG='1', PSPRECOMP_DEBUG_PORT=str(port))
         if a.start: env['PSPRECOMP_WATCH_FROM'] = str(a.start)
         if a.compare: env['PSPRECOMP_SPECTATE_RECORD'] = again
+        if a.no_draw: env['PSPRECOMP_NO_RASTER'] = '2'
         with open(log, 'wb') as lf:
             p = subprocess.Popen(['nice', '-n', '19', os.path.join(work, 'build', 'psprecomp_runtime')], cwd=work, stdout=lf, stderr=lf, env=env, start_new_session=True)
         pos = 0
@@ -137,22 +138,23 @@ def main():
 
         def r32(at): return int.from_bytes(cmd('RAW %08x 4' % at)[-4:], 'little')
 
-        def wait(rx, secs):
+        def wait(rx, secs, moving=None):                                   # `moving`: `secs` count from the last new line with this in it
             nonlocal pos
-            end = time.time() + secs
+            end = time.time() + secs; seen = 0
             while time.time() < end:
-                with open(log, 'rb') as f: f.seek(pos); m = re.search(rx.encode(), f.read())
+                with open(log, 'rb') as f: f.seek(pos); text = f.read(); m = re.search(rx.encode(), text)
                 if m: pos += m.end(); print('ok:', m.group(0).decode(errors='replace')); return m
                 if p.poll() is not None: break
-                time.sleep(0.05)
+                if moving and text.count(moving) > seen: seen = text.count(moving); end = time.time() + secs
+                time.sleep(0.5 if moving else 0.05)
             raise SystemExit('FAILED: no /%s/ (game %s), log %s' % (rx, 'running' if p.poll() is None else 'exited %s' % p.poll(), log))
         if a.live: threading.Thread(target=publish, args=(blob, srv.udp, cr, stop), daemon=True).start()
         wait(r'\[MENUSET\] Watch chosen', 60); wait(r'\[WATCH\] test: match \S+ chosen', 15); wait(r'\[WATCH\] puppets [^\n]*', 60)
-        t0 = time.time(); time.sleep(min(a.seconds, 6)); cmd('S ' + os.path.join(out, 'watch.tga'))
-        for k in range(fighters if fighters > 2 else 0): cmd('B 1000 250'); time.sleep(1.5); cmd('V ' + os.path.join(out, 'watch_%d.tga' % (k + 1)))
+        t0 = time.time(); time.sleep(min(a.seconds, 6)); a.no_draw or cmd('S ' + os.path.join(out, 'watch.tga'))
+        for k in range(fighters if fighters > 2 and not a.no_draw else 0): cmd('B 1000 250'); time.sleep(1.5); cmd('V ' + os.path.join(out, 'watch_%d.tga' % (k + 1)))
         for k in filter(None, a.keys.split(',')): cmd('B %s 250' % k); time.sleep(2)
         time.sleep(max(0, t0 + a.seconds - time.time()))
-        if a.compare: wait(r'\[WATCH\] leaving at tick (\d+)', (max(src[1]) - max(a.start, min(src[1]))) / 30 * 4 + 40)   # at its end it leaves by itself
+        if a.compare: wait(r'\[WATCH\] leaving at tick (\d+)', 120, b'[WATCH] tick ')   # at its end it leaves by itself; a busy machine may be slow, a match that stands still is a failure
         else: cmd('B 2000 600'); wait(r'\[WATCH\] leaving at tick (\d+)', 15)
         wait(r'\[WATCH\] save data in memory put back', 15); wait(r'\[WATCH\] back to the start menu', 5)
         end = time.time() + 120                                            # the normal fight: Cross passes its VS page; the scene manager's phase says when it runs
@@ -163,7 +165,7 @@ def main():
                 if r32(m + 0x48) < 2: cmd('B 4000 60')
             time.sleep(0.25)
         else: raise SystemExit('FAILED: no normal fight after the watched match, log ' + log)
-        cmd('S ' + os.path.join(out, 'fight.tga')); print('ok: a normal fight runs (mode %d)' % r32(r32(0x089D6A10) + 0x4C))
+        a.no_draw or cmd('S ' + os.path.join(out, 'fight.tga')); print('ok: a normal fight runs (mode %d)' % r32(r32(0x089D6A10) + 0x4C))
         time.sleep(2)
         if p.poll() is not None: raise SystemExit('FAILED: the game exited (%s) in the normal fight, log %s' % (p.poll(), log))
         if a.compare:

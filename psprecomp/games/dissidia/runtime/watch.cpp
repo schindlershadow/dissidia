@@ -302,7 +302,7 @@ void fighter_update(uint8_t* rdram, recomp_context* ctx, uint32_t a, int i, cons
         if (next->script == f.script && next->mtime > f.mtime && next->mtime - f.mtime < 16) want += (next->mtime - f.mtime) / 4.f * u;
     }
     place(a, v); face(rdram, ctx, a, f.yaw);
-    if (std::fabs(rdf(a + 0x1A8u) - want) > 0.26f) { wrf(a + 0x1A8u, want); g_err.late++; }   // this update poses the model at the motion time it finds
+    if (const float ahead = rdf(a + 0x1A8u) - want; !(ahead >= 0.f && ahead < 0.25f)) { wrf(a + 0x1A8u, want); g_err.late++; }   // this update poses the model at the motion time it finds. The stream's is cut down to quarters: the true one is up to 0.25 above it, never below
     g_o_update(rdram, ctx);
     const float dx = rdf(a + 0x80u) - v[0], dy = rdf(a + 0x84u) - v[1], dz = rdf(a + 0x88u) - v[2];
     g_err.pos += std::sqrt(dx * dx + dy * dy + dz * dz); g_err.mt += std::fabs(rdf(a + 0x1A8u) - want); g_err.n++;
