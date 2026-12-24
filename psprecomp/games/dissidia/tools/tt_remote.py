@@ -109,8 +109,8 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
         """The remote shell command running one check (a child of the parallel run: result in the exit status, report on stdout)."""
         # nice: the desktop is the user's; SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT: the test games must not open the user's real pad (its input would steer them)
         env = 'nice -n 10 env -u DISPLAY PSPRECOMP_NO_PADS=1 PSPRECOMP_SPECTATE_DEBUG=1 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x0001/0x0001 BT_GPU=1 BT_EGL_VENDOR=/usr/share/glvnd/egl_vendor.d/50_mesa.json SDL_AUDIODRIVER=dummy PSPRECOMP_CLOUD=0 TT_CHILD=1 ' + os.environ.get('TT_REMOTE_ENV', '')   # TT_REMOTE_ENV='K=V ..': extra variables for the remote checks (e.g. PSPRECOMP_NETSYNC_DUMP=D00)
-        # the card with the most memory: offscreen GL took the desktop's processor graphics (3 frames a second with three checks) while its RX 7900 stood idle
-        env = 'DRI_PRIME=$(for d in /sys/class/drm/card?/device; do [ -e $d/mem_info_vram_total ] && echo $(cat $d/mem_info_vram_total) pci-$(basename $(readlink -f $d) | tr :. __); done | sort -n | tail -n 1 | cut -d" " -f2) ' + env
+        # the desktop's second EGL device is its RX 7900; SDL's offscreen driver takes the first, the processor's graphics (3 frames a second with three checks). TT_REMOTE_EGL=N: another one
+        env = 'SDL_HINT_EGL_DEVICE=%s ' % os.environ.get('TT_REMOTE_EGL', '1') + env
         out = '$HOME/%s/out/%s' % (BASE, self.run_id)   # (absolute: every command line of the run carries it, kill() finds them by it)
         return 'cd ~/%s && mkdir -p %s && %s python3 psprecomp/games/dissidia/tools/tagteam_test.py --work work --out %s --only %s %s --save-b saves/deck/ms0' % (
             BASE, out, env, out, name, ' '.join(shlex.quote(x) for x in args))
