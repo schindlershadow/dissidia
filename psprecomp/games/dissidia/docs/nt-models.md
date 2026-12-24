@@ -87,7 +87,7 @@ when a draw came or went. Which vertex carries which material byte in the mask i
 
 The scenes have a triangle limit; draws over it get no RT shadow / reflection and no fighter mask (`[CAPLIMIT]` lines). It was 400,000 (RT) and
 200,000 (mask), which left out draws even in a 1v1. Graphics cards now take 3 million (`cap_max_tris`); integrated graphics (Deck) and Android keep the small
-limits, not measured there. `PSPRECOMP_RT_MAX_TRIS` / `PSPRECOMP_RML_MAX_TRIS` override. RX 7900 GRE, user settings, 180 fps cap, ms a frame:
+limits (below). `PSPRECOMP_RT_MAX_TRIS` / `PSPRECOMP_RML_MAX_TRIS` override. RX 7900 GRE, user settings, 180 fps cap, ms a frame:
 
 | | before, small limits | before, all drawn | now, all drawn |
 |---|---|---|---|
@@ -97,6 +97,20 @@ limits, not measured there. `PSPRECOMP_RT_MAX_TRIS` / `PSPRECOMP_RML_MAX_TRIS` o
 | heaviest 3v3, OpenGL (no ray tracing) | | | 8.7-10.2 |
 
 All drawn takes ~0.9 GB more graphics memory in the heaviest 3v3.
+
+The same fights on the small devices (24 Dec, the player's own settings, ms a frame; Deck: Vulkan, RT level 3, render scale 3 of 1280x720; RP6: RT level 1):
+
+| | original models | NT, small limits | NT, all drawn |
+|---|---|---|---|
+| Deck, heaviest 3v3 | 9-11 | 13-23 | 25-62 |
+| Deck, typical 3v3 | | 13-36 | 26-38 |
+| Deck, Gabranth vs Kuja 1v1 | 9-10 | 16-20, 48-52 with Kuja close up; RT level 1: 12-13 | 18-55 |
+| Deck, heaviest 3v3, OpenGL | 27-34 | 16-29 | 24-37 |
+| RP6, heaviest 3v3 | 16-17 | 19-22 (RT off 17.5-19, OpenGL 16-17) | runs out of memory |
+| RP6, typical 3v3 | | 19-23 | |
+| RP6, Gabranth vs Kuja 1v1 | 11.6 | 18-19 | |
+
+On the Deck, ray-traced shadows on High are what costs near a fighter: Low (its default) is the setting to use with NT models.
 
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
