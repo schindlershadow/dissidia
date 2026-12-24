@@ -30,6 +30,7 @@
 #include "hle/psp_hle.h"
 #include "psp_platform.h"
 #include "psp_runtime.h"
+#include "watch.h"
 #include "recomp.h"
 #include "psp_scheduler.h"
 #include <atomic>
@@ -257,7 +258,7 @@ uint32_t dissidia_walk_filter(uint32_t buttons) {
         return 0;
     case 3: {
         const uint64_t rel = n - g_base;
-        if (g_fast && dissidia_test_fastcomm()) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
+        if (g_fast && (dissidia_test_fastcomm() || dissidia_watch_test_on())) return buttons;   // PSPRECOMP_TEST_FAST_COMM: the lobby is driven by the harness's pad
         if (g_fast) return fast_boot_step(rel);
         {   // PSPRECOMP_TEST_FB_HOLD_PAGES=N with a recorded walk too: once Opponent Info is up, the walk stops and Square is pressed N times, 4 s apart
             static const int hold = [] { const char* h = ENV_HOT("PSPRECOMP_TEST_FB_HOLD_PAGES"); return h && *h ? std::atoi(h) : 0; }();

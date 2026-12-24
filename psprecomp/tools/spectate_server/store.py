@@ -159,6 +159,7 @@ class Store:
         return (0 if end.get("incomplete") else 1), info.get("mode", 9), {"p": pl, "w": end.get("winner_team", 255)}
 
     def put_rating(self, key, started, info, end, slots):
+        if (info.get("details") or {}).get("replay"): return      # a converted Battle Replay save: nobody's ranked match
         fin, mode, rec = self.rating_rec(info, end, slots)
         old = self.x("SELECT rec FROM rating_records WHERE key=?", (key,))
         if old:                                    # an appended / re-written match: keep publisher ids the new data lacks (their match_pubs link may be gone)

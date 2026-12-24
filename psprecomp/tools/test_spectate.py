@@ -948,6 +948,72 @@ class TResume(unittest.TestCase):
             self.assertEqual([(p["play_s"], p["msg"]) for p in mine], [(840885, "Sweet Meats")])
         finally: s.stop()
 
+    def _recording(self, m, replay={"frames": 300, "recorded": "05/24/2013 9:26:16"}, cut=None, skip=None):
+        """a recording file (spectate.cpp PSPRECOMP_SPECTATE_RECORD) of a generated match"""
+        h = m["header"]; h["card"], h["rev"] = {"icon": 44}, 1
+        h["details"] = {"judgement": 1, "rule_header": [0] * 4, "scalers": [100] * 21, **({"replay": replay} if replay else {})}
+        out, seq = [S.REC_MAGIC], 0
+        def put(ty, p):
+            nonlocal seq
+            d = S.make_datagram(bytes(16), ty, 0, m["mid"], seq, p); seq += 1; out.append(struct.pack("<I", len(d)) + d)
+        put(S.T_HEADER, S.enc_header(h))
+        for i, (_, st) in enumerate(m["ticks"]):
+            if i != skip: put(S.T_TICKS, S.enc_ticks(i + 1, [st]))
+        put(S.T_RESULT, S.enc_result({"end_kind": 1, "winner_team": 0, "end_tick": len(m["ticks"]), "fighters": [], "players": [{"pid": 0, "placement": 1, "score": 0}, {"pid": 1, "placement": 2, "score": 0}]}))
+        return b"".join(out)[:cut]
+
+    def test_replay_upload(self):
+        """POST /api/replays: a converted Battle Replay save is listed and plays like any match, once per save, and is never rated"""
+        s = Srv(replays_per_pub_hour=8)
+        try:
+            cr = FP.register("http://127.0.0.1:%d" % s.http); hd = {"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]}
+            m = FP.gen_match(930, 1, 10); f = self._recording(m)
+            up = lambda b, h=hd: s.j("/api/replays", data=b, headers=h, method="POST")
+            self.assertEqual(up(f[:5000], {})[0], 401)
+            self.assertEqual(up(bytes(70000), {})[0], 413)                       # a stranger's large body is refused unread
+            self.assertEqual(up(f[:5000], dict(hd, **{"X-Spectate-Token": "00" * 16}))[0], 401)
+            c, d = up(f); self.assertEqual((c, d["duplicate"]), (200, False)); mid = d["id"]
+            c, d = up(f); self.assertEqual((c, d), (200, {"id": mid, "duplicate": True}))
+            for bad in (self._recording(m, replay=None), self._recording(m, cut=-3), self._recording(m, skip=5), b"junk"):
+                self.assertEqual(up(bad)[0], 400)
+            l = s.j("/api/matches")[1]; self.assertEqual(l["total"], 1)
+            self.assertEqual(l["matches"][0]["details"]["replay"], {"frames": 300, "recorded": "05/24/2013 9:26:16"})
+            raw, o, recs = s.get("/api/matches/%s/replay.bin" % mid)[1], 0, []
+            while o < len(raw): n = struct.unpack_from("<I", raw, o)[0]; recs.append(raw[o + 4:o + 4 + n]); o += 4 + n
+            got, _ = decode_stream(recs, len(m["header"]["fighters"]))
+            self.assertEqual([got[i + 1] for i in range(len(m["ticks"]))], [st for _, st in m["ticks"]])
+            time.sleep(0.5); self.assertEqual(s.j("/api/players")[1]["total"], 0)
+            s.restart(); time.sleep(0.5); self.assertEqual(s.j("/api/players")[1]["total"], 0)       # (the start-up backfill does not rate it either)
+            self.assertEqual(up(f)[0], 200); self.assertEqual(up(f)[0], 200)
+        finally: s.stop()
+
+    def test_live_replay_bin(self):
+        """GET /api/live/KEY/replay.bin?from=N: a viewer that asks again and again gets every record once, and 404 when the match is over"""
+        s = Srv()
+        try:
+            http = "http://127.0.0.1:%d" % s.http; m = FP.gen_match(931, 1, 8); recs, frm, out = [], 0, []
+            th = threading.Thread(target=lambda: out.append(asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http=http, creds=[FP.register(http)])))); th.start()
+            end = time.time() + 25; seen = 0
+            while time.time() < end:
+                l = s.j("/api/live")[1]["matches"]
+                if not l and seen: break
+                if l:
+                    try:
+                        with urllib.request.urlopen(http + "/api/live/%s/replay.bin?from=%d" % (l[0]["id"], frm), timeout=5) as r: raw, nxt = r.read(), int(r.headers["X-Next"])
+                    except urllib.error.HTTPError as e:
+                        self.assertEqual(e.code, 404); break
+                    o = n0 = 0
+                    while o < len(raw): n = struct.unpack_from("<I", raw, o)[0]; recs.append(raw[o + 4:o + 4 + n]); o += 4 + n; n0 += 1
+                    self.assertEqual(nxt, frm + n0); frm = nxt; seen += 1
+                time.sleep(0.4)
+            th.join()
+            self.assertGreater(seen, 5)
+            got, _ = decode_stream(recs, len(m["header"]["fighters"])); self.assertGreater(len(got), 150)
+            want = dict(m["ticks"])
+            for t, st in got.items(): self.assertEqual(st, want[t])
+            self.assertEqual(s.j("/api/live/0123456789abcdef/replay.bin")[0], 404)
+        finally: s.stop()
+
     def test_match_details(self):
         """rules / judgement and each fighter's build (spectate.cpp put_details) reach the match header; a broken trailer is ignored"""
         build = {"level": 100, "set": 0, "equip": [0x19A, 0x224, 0x229, 0x232], "acc": [1, 3, 2], "assist": 18, "assist_costume": 1, "stone": 3,

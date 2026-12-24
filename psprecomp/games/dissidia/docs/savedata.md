@@ -6,7 +6,7 @@ Saves are PSP save folders in `<workdir>/ms0/PSP/SAVEDATA/`, named `<disc ID><su
 |---|---|
 | `ULUS10566GameData00` | the game data (player, progress); the same on every disc, only the ID differs |
 | `ULUS10566FCard00` .. | friend cards (the ghost data of other players) |
-| `ULUS10566Quest00`, `...Replay00` | quest and replay saves |
+| `ULUS10566Quest00`, `...Replay00` | quest and replay saves (a replay's format and its own key: [battle-replay.md](battle-replay.md)) |
 
 Each holds `PARAM.SFO`, `ICON0.PNG` and the game's encrypted files (`DISSIDIA.BIN`, `FCARD.BIN` ...). The files are
 the same for every region (the key and the format are shared); a disc only looks for the folder with its own ID. Disc IDs:

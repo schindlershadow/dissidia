@@ -48,6 +48,8 @@ the extra binary stream below).
 | `GET /api/matches/ID` | header + `keys` (keyframe ticks) |
 | `GET /api/matches/ID/replay` | web replay file `{format:'dissidia-spectator-replay',version:1,match,frames:[tick json]}` |
 | `GET /api/matches/ID/replay.bin` | stored binary records, each prefixed u32 LE length |
+| `GET /api/live/KEY/replay.bin?from=N` | the records of a live match from record N on, same form; header `X-Next` = the next `from`. 404 when it is not live (the game's Watch mode polls it) |
+| `POST /api/replays` | a recording of a Battle Replay save (`docs/SPECTATOR_PROTOCOL.md` "Recording files"), headers `X-Spectate-Publisher` + `X-Spectate-Token` -> `{id, duplicate}`. 400 not a whole replay recording, 401, 413 above `max_replay_bytes` (4000000), 429 above `replays_per_pub_hour` (60). One match per replay; never rated |
 | `GET /api/players?q=`, `/api/players/NAME` | `{players:[{name,matches,wins,last,chars}]}`, detail + `losses`, `recent` |
 | `WS /ws/live?match=ID` (binary) | native compact stream: list json, `{"op":"sub"|"unsub"|"list"|"watch"}`, records |
 | `WS /ws/replay/ID[?speed=2&seek=TICK]` (binary) | native replay at 1x/2x/seek: `{"op":"speed","x":2}`, `pause`, `play`, `{"op":"seek","frame":TICK}` (answered by text `{"t":"seek"}` + keyframe/deltas) |

@@ -29,6 +29,8 @@ Everything about the game itself, the native build and the modding tools, in one
 - [own-session.md](own-session.md): online tag modes on our own session (#232), with its work log. [ffa-roster-picks.md](ffa-roster-picks.md): the pick rows before it (#231).
 - [rollback-qa.md](rollback-qa.md): the rollback test suite and known failures. [l30-frame-spread.md](l30-frame-spread.md): why the slow-tick frame spread is off.
 - [spectator.md](spectator.md): the game-side publisher; protocol: [SPECTATOR_PROTOCOL](../../../docs/SPECTATOR_PROTOCOL.md).
+- [watch-mode.md](watch-mode.md): Communications > Watch: live and past matches from the spectator site, shown by the game itself.
+- [battle-replay.md](battle-replay.md): the game's Battle Replay saves: format, playing one without menus, putting one on the spectator site.
 
 ## Making characters
 Short guides next to the tools, and the full reference here:

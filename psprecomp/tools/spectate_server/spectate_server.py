@@ -23,7 +23,7 @@ TICK = 1 / 30
 DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
-    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_match_s": 3600,
+    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_replay_bytes": 4000000, "replays_per_pub_hour": 60, "max_match_s": 3600,
     "active_silence_s": 3.0, "merge_window_s": 90, "resume_window_s": 600,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
@@ -446,6 +446,40 @@ class Live:
         return self.records[:1] + self.records[self.kidx:]
 
 
+def replay_match(data, max_ticks=108000):
+    """A recording file of a Battle Replay save -> the match dict and records insert_match() stores. No state is touched (runs in an executor); raises S.Bad."""
+    lm = res = None
+    try:
+        for d in S.rec_file(data):
+            typ, p = d["type"], d["payload"]
+            if typ == S.T_HEADER:
+                hdr = S.parse_header(p)
+                if lm is None:
+                    S._need((hdr.get("details") or {}).get("replay"), "not a replay")
+                    lm = Live(d["match_id"], hdr, 0, {}); lm.key = "r" + lm.key; lm.refresh_info(force=True)
+                    lm.pubs[""] = Pub("", 255, "")
+                else: S._need(lm.apply_header(hdr), "header")
+                continue
+            S._need(lm is not None and res is None and d["match_id"] == lm.mid, "order")
+            if typ == S.T_TICKS:
+                _, _, evs, ticks = S.decode_ticks(p, lm.n, lm.base)
+                S._need(ticks[0][0] == lm.max_seen + 1 or lm.max_seen < 0, "gap")
+                S._need(ticks[-1][0] < max_ticks, "too long")
+                lm.release(0, force=True)                    # (the tick before: its ENTITIES came after it)
+                lm.add_ticks("", ticks, 0, 0)
+                for e in evs: lm.add_event(e, "")
+            elif typ == S.T_ENTS: lm.add_ents(S.decode_ents(p))
+            elif typ == S.T_RESULT: res = S.parse_result(p)
+            else: raise S.Bad("type")
+        S._need(lm is not None and res is not None and lm.max_seen >= 0, "unfinished")
+    except (struct.error, IndexError, ValueError) as e:
+        raise S.Bad(str(e))
+    lm.release(0, force=True)
+    lm.records.append(S.rec_end(res))
+    return {"key": lm.key, "started": lm.started, "info": lm.info, "end": res, "first_frame": lm.first_tick, "last_frame": lm.last_tick,
+            "key_frames": lm.key_frames, "n_events": lm.n_events}, lm.records
+
+
 class Server:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -462,6 +496,7 @@ class Server:
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
         self.links = {}                      # pub hex -> Link
         self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
+        self.replayb, self.replay_lock = {}, asyncio.Lock()
         self.viewers = {}
         self.ip_viewers = {}
         self.listwatch, self.lobbywatch = set(), set()
@@ -967,7 +1002,9 @@ class Server:
                     ip = hd["x-forwarded-for"].split(",")[0].strip()
                 body = b""
                 cl = int(hd.get("content-length", "0") or 0)
-                if cl > 65536:
+                # a replay upload is the one large body: only for a registered publisher, checked before it is read
+                big = method == "POST" and target.split("?")[0].endswith("/api/replays") and self.auth_pub(hd) is not None
+                if cl > (self.cfg["max_replay_bytes"] if big else 65536):
                     await self.reply(writer, 413, {"error": "too_big"}); return
                 if cl: body = await reader.readexactly(cl)
                 self.m["http_reqs"] += 1
@@ -1010,7 +1047,7 @@ class Server:
 
     async def route(self, w, method, path, q, hd, body, ip):
         loop = asyncio.get_running_loop()
-        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session", "/api/identity") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
+        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session", "/api/identity", "/api/replays") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
         if method == "OPTIONS":
             await self.reply(w, 204, b"", cors=not private); return True
         head = method == "HEAD"
@@ -1044,6 +1081,15 @@ class Server:
         if path.startswith("/api/live/") and len(path) > 10:
             # state of one match id (the live key): live / finished (+ stored id and header) / ended and not saved / unknown
             key = unquote(path[10:])
+            if key.endswith("/replay.bin"):     # the records so far, for a viewer that asks again and again (the game's Watch mode); X-Next = the next call's `from`
+                lm = self.live.get(key[:-11])
+                if lm is None or lm.first_tick is None:
+                    await self.reply(w, 404, {"error": "not_found"}, head=head); return True
+                try: frm = max(0, int(q.get("from", 0)))
+                except ValueError:
+                    await self.reply(w, 400, {"error": "bad_query"}); return True
+                recs = lm.records[frm:]; lm.watched = True
+                await self.reply(w, 200, b"".join(struct.pack("<I", len(r)) + r for r in recs), "application/octet-stream", ["X-Next: %d" % (frm + len(recs))], head=head); return True
             if key in self.live and self.live[key].end is None:
                 await self.reply(w, 200, {"state": "live", "id": key}, head=head); return True
             sid = await loop.run_in_executor(None, self.store.id_by_key, key)
@@ -1248,6 +1294,24 @@ class Server:
             m["recovered"] += 1
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": ncode, "udp_port": c["udp_port"]}); return True
+        # --- a converted Battle Replay save (games/dissidia/tools/replay_convert.py): one recording file, stored as a finished match, never rated
+        if path == "/api/replays" and method == "POST":
+            pub = self.auth_pub(hd)
+            if pub is None: await R(401, {"error": "auth"}); return True
+            n = c["replays_per_pub_hour"]
+            if not self.bucket(self.replayb, pub, n / 3600, n).take() or not self.bucket(self.replayb, ("ip", ip), n / 3600, n).take():
+                await R(429, {"error": "rate_limited"}); return True
+            try: mm, recs = await loop.run_in_executor(None, replay_match, body)
+            except S.Bad as e: await R(400, {"error": "bad_recording", "why": str(e)}); return True
+            if mm["last_frame"] - mm["first_frame"] + 1 < c["min_store_frames"]: await R(400, {"error": "too_short"}); return True
+            async with self.replay_lock:                    # the same save uploaded twice is one match
+                old = await loop.run_in_executor(None, self.store.id_by_key, mm["key"])
+                if old is not None: await R(200, {"id": str(old), "duplicate": True}); return True
+                mm["debug"] = pub in self.debug_pubs
+                mid = await loop.run_in_executor(None, self.store.insert_match, mm, recs, [(pub, -1)])
+            m["stored"] += 1; log.info("stored replay %d (%s)", mid, mm["key"])
+            self.on_stored(mid)
+            await R(200, {"id": str(mid), "duplicate": False}); return True
         # --- game-authenticated delete (token in headers, HTTPS only)
         if path == "/api/my/matches" and method in ("DELETE", "POST"):
             pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")

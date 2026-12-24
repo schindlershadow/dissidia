@@ -1809,6 +1809,29 @@ static void sd_load_sfo(uint8_t* rdram, uint32_t p, const std::string& dir) {
         psp_mem_write<uint8_t>(rdram, sfo + 0x500, it->second.data[0]);
 }
 
+// A save's data file for the host's own use (no savedata dialog), decrypted with `key`. `dir` may be any folder. False with `err` when it cannot be read or its hash does not match.
+bool psp_savedata_read_secure(const std::string& dir, const char* file, const uint8_t key[16],
+                              std::vector<uint8_t>& out, std::string& detail, std::string& err) {
+    std::vector<uint8_t> d;
+    SfoMap m;
+    if (!sd_read_file(dir + "/" + file, d)) { err = std::string("no ") + file; return false; }
+    if (!sd_read_sfo_map(dir, m)) { err = "no PARAM.SFO"; return false; }
+    detail = sfo_get_str(m, "SAVEDATA_DETAIL");
+    const auto pr = m.find("SAVEDATA_PARAMS");
+    const int mode = pr != m.end() && !pr->second.data.empty()
+        ? psp_sdcrypto::crypt_mode_from_params_flag(pr->second.data[0]) : 0;
+    if (mode == 0) { out.swap(d); return true; }
+    const uint8_t* expected = nullptr;
+    const auto fl = m.find("SAVEDATA_FILE_LIST");
+    if (fl != m.end())
+        for (size_t o = 0; o + SD_FILELIST_ENTRY <= fl->second.data.size(); o += SD_FILELIST_ENTRY)
+            if (strncmp(reinterpret_cast<const char*>(&fl->second.data[o]), file, 13) == 0) { expected = &fl->second.data[o + 13]; break; }
+    bool hash_ok = false;
+    if (psp_sdcrypto::decrypt_file(mode, mode, d.data(), d.size(), key, expected, out, &hash_ok) != 0) { err = "decryption failed"; return false; }
+    if (expected && !hash_ok) { err = "damaged (hash mismatch)"; return false; }
+    return true;
+}
+
 // secure = LOAD/AUTOLOAD/LISTLOAD/READDATASECURE (data file is encrypted
 // when PARAM.SFO's SAVEDATA_PARAMS says so); plain reads pass through.
 static int32_t savedata_do_load(uint8_t* rdram, uint32_t p,
