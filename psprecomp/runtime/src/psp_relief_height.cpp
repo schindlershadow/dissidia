@@ -92,3 +92,21 @@ std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, cons
     for (size_t i = 0; i < o.size(); i++) out[i] = uint8_t(std::lround(255 * (1 - r.depth * (1 - std::clamp(o[i], 0.0f, 1.0f)))));
     return out;
 }
+
+int psp_relief_repeats(const uint8_t* rgba, int w, int h) {
+    auto diff = [&](int x0, int y0, int x1, int y1) { int d = 0; for (int c = 0; c < 3; c++) d += std::abs(int(rgba[(size_t(y0) * w + x0) * 4 + c]) - int(rgba[(size_t(y1) * w + x1) * 4 + c])); return d; };
+    int out = 0;
+    for (int axis = 0; axis < 2; axis++) {
+        const int len = axis ? h : w, side = axis ? w : h; long over = 0, next = 0;   // the step over the edge against the steps just inside it
+        if (len >= 4) for (int k = 0; k < side; k++) {
+            auto d = [&](int a, int b) { return axis ? diff(k, a, k, b) : diff(a, k, b, k); };
+            over += d(0, len - 1); next += std::max(d(0, 1), d(len - 2, len - 1));
+        }
+        if (over <= 3 * next + 12l * side) out |= 1 << axis;
+    }
+    return out;
+}
+int psp_relief_default(bool phone, bool discrete_gpu) { return !phone && discrete_gpu ? 3 : 1; }
+static const char* g_builtin = "";
+void psp_relief_set_builtin(const char* rules) { g_builtin = rules; }
+const char* psp_relief_builtin() { return g_builtin; }

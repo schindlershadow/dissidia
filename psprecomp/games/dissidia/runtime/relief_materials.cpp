@@ -1,4 +1,7 @@
-# Relief of the stage textures (trial, PSPRECOMP_RELIEF_MAP): texture id, rule, depth 0..1, numbers in 1/512 of the texture (runtime/include/psp_relief_height.h).
+// Dissidia 012: the shape of the stage textures for the surface relief (psp_relief_height.h). A texture that is not listed stays flat.
+#include "psp_relief_height.h"
+
+static const char k_rules[] = R"RULES(
 # Think of the real thing: a floor is flat slabs with cut joints (inlay lies flush), a lattice or a frame stands out, brick has sunk mortar.
 # Old Chaos Shrine
 e9a1672dcb6eced8 grid 0.6 256 256 16 7 7 0 104 149 13   # floor: four slabs, their edge is the gold line with its notches
@@ -58,3 +61,5 @@ c5beac95b2c23cec raised 0.6
 3965c607d5227d62 raised 0.6                       # ribbed wings
 b4232ea849aaaf07 raised 0.6
 e9415e578c454048 raised 0.6
+)RULES";
+void dissidia_register_relief() { psp_relief_set_builtin(k_rules); }

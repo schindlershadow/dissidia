@@ -10,7 +10,6 @@
 //   3. composite: AO * (1 - shadow) multiplied into the scene (depth-aware 2x2 upsample), then the reflection blended
 //      over the result (so a shadow darkens the floor but not the reflection in it).
 // RGB only: the buffer's alpha is the GE stencil.
-#include "psp_ge_shader.h"
 #include "psp_perf.h"
 #include "psp_env_hot.h"
 #include "psp_post.h"
@@ -1318,15 +1317,6 @@ std::string rt_main_source(bool sky) {
     rep("//@RT_CODE", k_rt_code);
     rep("//@RT_REFL", k_rt_refl);
     rep("//@RT_LIGHTS", k_rt_lights);
-    if (const float d = ge_shader_relief_depth(); d > 0.0f) {   // relief trial: a groove's pixel lies up to d behind the real triangle, which would block every ray from it
-        char l[24]; std::snprintf(l, sizeof l, "%.3f", d * 1.3f); const std::string lift = l;
-        auto all = [&](const std::string& from, const std::string& to) { for (size_t i = 0; (i = s.find(from, i)) != std::string::npos; i += to.size()) s.replace(i, from.size(), to); };
-        all("Pw + nw * 0.06", "Pw + nw * (self_l ? 0.06 : " + lift + ")");
-        const std::string ow = "vec3 Ow = (u_view_inv * vec4(O, 1.0)).xyz;";
-        const size_t r = s.find(ow, s.find("bool refl_self =")), c = s.find(ow, s.find("if (u_sun != 0 && !(self_rx"));
-        for (auto [at, self] : {std::pair{std::max(r, c), r > c ? "refl_self" : "self_rx"}, std::pair{std::min(r, c), r > c ? "self_rx" : "refl_self"}})
-            if (at != std::string::npos) s.replace(at, ow.size(), std::string("vec3 Ow = (u_view_inv * vec4(O + n * (") + self + " ? 0.0 : " + lift + "), 1.0)).xyz;");
-    }
     rep("//@RT_MARK", k_rt_mark);
     return s;
 }

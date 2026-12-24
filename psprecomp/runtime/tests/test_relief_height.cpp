@@ -39,8 +39,14 @@ int main() {
     for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, x % 128 < 24 ? 220 : 70);
     m = psp_relief_height(px.data(), 512, 512, r, &w, &h);
     CHECK(at(140, 200) > at(200, 200) + 100);
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, (x + 32) % 128 < 24 ? 220 : 70);   // no bar starts right on the edge
+    CHECK(psp_relief_repeats(px.data(), 512, 512) == 3);                        // bars every 128 texels go on over both edges
+    for (int y = 0; y < 512; y++) for (int x = 0; x < 512; x++) put(x, y, (y < 256) == ((x + 32) % 128 < 64) ? 220 : 70);
+    CHECK(psp_relief_repeats(px.data(), 512, 512) == 1);                        // the top edge does not go on where the bottom one ends
+    CHECK(psp_relief_repeats(px.data(), 1, 1) == 3);
     m = psp_relief_height(px.data(), 1, 1, r, &w, &h); CHECK(w == 1 && h == 1 && m.size() == 1);
     CHECK(psp_relief_height(px.data(), 0, 0, r, &w, &h).empty());
+    CHECK(psp_relief_default(true, true) == 1); CHECK(psp_relief_default(false, false) == 1); CHECK(psp_relief_default(false, true) == 3);
     std::puts(bad ? "FAILED" : "relief heights: ok");
     return bad != 0;
 }

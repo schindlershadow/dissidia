@@ -16,7 +16,6 @@ struct ShaderUniforms {
     GLint u_alpha_double;
     GLint u_alpha_override;
     GLint u_tex_remap;
-    GLint u_relief = -1, u_relief_from = -1, u_relief_dbg = -1;
     GLint u_alpha_test_mask;
     GLint u_color_test_enable;
     GLint u_color_test_func;
@@ -70,10 +69,6 @@ void ge_shader_set_alpha_double(bool enable);
 /// Per-draw: replace the fragment alpha by `a` (0..1) when a >= 0 (GE stencil
 /// REPLACE / ZERO keeps the alpha-resident stencil in step). Pass -1 for none.
 void ge_shader_set_alpha_override(float a);
-/// Trial (PSPRECOMP_RELIEF=<1..100>): shade this draw's surface from its texture's brightness. Without the variable the shader has no such code.
-bool ge_shader_relief_on();
-float ge_shader_relief_depth();   // world units, 0 = off
-void ge_shader_set_relief(bool stage_surface, float depth_range = 1.0f);   // depth_range: glDepthRange far - near
 
 /// Per-draw UV remap applied after normalisation (FBO-as-texture):
 /// s' = s*sx, t' = flip ? 1 - t*sy : t. Identity is (1, 1, false).
@@ -88,6 +83,7 @@ GLuint ge_shader_get_program();
 /// with "#define PSP_FX 1" in between adds the v_fx_* outputs.
 const char* ge_shader_vertex_version();
 const char* ge_shader_vertex_body();
+const char* ge_shader_fragment_body();
 
 /// Look up the uber-shader's uniform names in `prog` (missing ones are -1).
 void ge_shader_query_locations(GLuint prog, ShaderUniforms* u);

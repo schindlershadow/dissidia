@@ -288,6 +288,7 @@ set(RUNTIME_SOURCES
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
     src/psp_ge_texture.cpp
+    src/psp_relief.cpp
     src/psp_relief_height.cpp
     src/psp_tex_pack.cpp
     src/psp_astc.cpp

@@ -30,6 +30,7 @@ struct DeviceInfo {
     std::string api;             // "Vulkan 1.2.xxx"
     std::string driver;          // decoded driverVersion
     unsigned vendor = 0;
+    bool discrete = false;       // a graphics card, not a GPU sharing the memory with the CPU
     double vram_total_gb = -1;   // largest device-local heap
 };
 bool device_info(DeviceInfo* out);

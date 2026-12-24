@@ -2,6 +2,7 @@
 #include "psp_env_hot.h"
 #include "psp_splash.h"
 #include "vk/vkgl.h"
+#include "psp_relief.h"
 #include "psp_dynres.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
@@ -1120,6 +1121,7 @@ void ge_draw_mark_dirty() {
 // range is reversed.
 static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int prim_type,
                               GLuint fbo_tex, bool gpu_xform);
+static float g_pipe_alpha_override = -1.0f;
 static bool g_pipe_alpha_double = false;   // last apply_gl_pipeline: GE 2*As emulated by doubling alpha
 static bool apply_gl_pipeline(uint8_t* rdram, const GeState& state, int prim_type,
                               GLuint fbo_tex, bool gpu_xform) {
@@ -1191,7 +1193,7 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
         ge_shader_use();
         ge_shader_set_uniforms(state);
         // gpu_xform: the caller sets the 3D transform uniforms afterwards.
-        if (!gpu_xform) { ge_shader_set_xform_passthrough(); ge_shader_set_relief(false); }
+        if (!gpu_xform) { ge_shader_set_xform_passthrough(); }
     }
     {
         psp_prof::Scope ps(psp_prof::S_TEX);
@@ -1308,6 +1310,7 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
     }
     ge_shader_set_alpha_double(alpha_double);
     ge_shader_set_alpha_override(stencil_alpha);
+    g_pipe_alpha_override = stencil_alpha;
     g_pipe_alpha_double = alpha_double;   // FX shader overrides re-apply it (psp_fx_shader.h)
 
     // Colour write mask (MASKRGB 0xBBGGRR / MASKALPHA): the PSP writes a
@@ -2337,9 +2340,9 @@ static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, si
         std::memcpy(g.lc, xf->lc, sizeof g.lc);
         std::memcpy(g.lt, xf->lt, (size_t)xf->nl * 20 * sizeof(float));
         ge_shader_set_xform_3d(g);
-        ge_shader_set_relief((state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT)) == 0x11Au && !fbo_tex && state.texture_enable &&
-                             state.depth_test_enable && !state.depth_write_disable &&
-                             (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32), float(glc::dr[1] - glc::dr[0]));   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
+        if ((state.vertex_type & ~(uint32_t)(GE_VTYPE_IDX_MASK << GE_VTYPE_IDX_SHIFT)) == 0x11Au && !fbo_tex && state.texture_enable && state.depth_test_enable &&
+            !state.depth_write_disable && !state.color_test_enable && (!state.alpha_blend_enable || (state.blend_mode & 0x7FF) == 0x32))   // baked stage surfaces (the game leaves ordinary alpha blending on for solid ones)
+            psp_relief_batch(state, g, g_pipe_alpha_double, g_pipe_alpha_override);
     }
     if (g_fx_on != 0) fx_batch(state, fbo_tex, xf ? &g : nullptr);
 }
