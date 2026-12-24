@@ -1,0 +1,9 @@
+LSFG4-VK, https://github.com/AreChen/LSFG4-VK, commit f77fa3d24ac9efbea5b921414f78064809937004. GPL-3.0-only (LICENSE, NOTICE.md;
+dxbc zlib and PicoSHA2 MIT in third_party/). Linked only into psprecomp-fg-lsfg, a separate program, never into the game.
+
+Copied: include/, src/, third_party/, LICENSE, NOTICE.md (no example, tests or docs).
+
+Changes, each marked "// psprecomp:" (include/ff4/session.hpp, src/session.cpp, src/vk4.hpp):
+- Session::record takes the time of every output (they were fixed at i/n), so the constants are one set per output and batch
+  in flight (3), with their own descriptor sets.
+- Up to 7 outputs (multiplier 8, was 4).

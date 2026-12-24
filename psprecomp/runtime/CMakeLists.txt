@@ -687,6 +687,12 @@ add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
 target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME fg_pace COMMAND test_fg_pace)
 if(NOT WIN32)
+    # The finder of the player's Lossless.dll (fg_helper/lossless_find.h) on made-up files.
+    add_executable(test_lossless_find tests/test_lossless_find.cpp fg_helper/lossless_find.cpp
+        src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
+    target_include_directories(test_lossless_find PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+    target_link_libraries(test_lossless_find PRIVATE pthread)
+    add_test(NAME lossless_find COMMAND test_lossless_find)
     add_executable(test_fg_install tests/test_fg_install.cpp src/psp_fg_install.cpp src/psp_download.cpp src/hle/psp_http.cpp ${PSP_CACERT_CPP}
         src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
     target_include_directories(test_fg_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
@@ -961,6 +967,7 @@ if(PSP_HAVE_FG)
     add_dependencies(test_fg_host fake_fg_host)
     add_test(NAME fg_host COMMAND test_fg_host)
     set_tests_properties(fg_host PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600)
+    add_subdirectory(fg_helper)   # psprecomp-fg-lsfg / -mako; test_fg_host runs them with PSPRECOMP_FG_HELPER set
 endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).

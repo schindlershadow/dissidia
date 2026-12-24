@@ -1,0 +1,9 @@
+Bloodframe, https://github.com/ducvd89/bloodframe, commit 2eff8c871a7dadc59dc42afd2ebaac9b6c4def79: its MAKO runtime (mako/)
+and volk (volk/, from its thirdparty/). MIT (LICENSE.md, volk/LICENSE.md). Linked into psprecomp-fg-mako; volk also into
+psprecomp-fg-lsfg. Never into the game. No MAKO file is here: the model is downloaded by the player.
+
+Changes, each marked "// psprecomp:" (mako/runtime.hpp, mako/runtime.cpp):
+- Runtime::record records a batch into the caller's command buffer; run() uses it.
+- Up to 7 outputs (was 3).
+- The GPU-only buffers are in device-local memory and zeroed by the setup batch (in host memory, as upstream has them, a batch
+  took several times longer on a discrete card).
