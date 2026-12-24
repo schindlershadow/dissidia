@@ -16,13 +16,15 @@ struct Fighter {   // one fighter at one tick (schema.py FIGHTER, 22 bytes, litt
     int16_t brv = 0;
     uint8_t yaw = 0, ex = 0, assist = 255, target = 255;
 };
+enum Ev : uint8_t { E_TAG_IN = 11 };
 enum Flag : uint16_t { F_KO = 1, F_DOWN = 2, F_BROKEN = 4, F_EX = 8, F_OUT = 0x80 };
 
 struct Event { uint32_t tick = 0; uint8_t type = 0, a = 255, b = 255; int32_t value = 0; std::string extra; };
 
 // What the ENTITIES records say about the assists and the stage Bravery, from one tick on
 struct Assist { bool on = false; float x = 0, y = 0, z = 0; uint8_t yaw = 0; uint16_t script = 0; };
-struct Ents { uint32_t tick = 0; uint16_t stage_brv = 0; Assist assist[2]; };   // assist[i] = fighter i's
+constexpr int MAXF = 16;             // the most fighters a match has (spectate.cpp)
+struct Ents { uint32_t tick = 0; uint16_t stage_brv = 0; Assist assist[MAXF]; };   // assist[i] = fighter i's
 
 struct Tick { uint32_t tick = 0; uint32_t first = 0; uint8_t n = 0; };   // `n` fighters from `first` in Stream::fighters
 
@@ -67,6 +69,27 @@ public:
     const Ents* ents_at(uint32_t t) const {
         auto it = std::upper_bound(ents.begin(), ents.end(), t, [](uint32_t v, const Ents& k) { return v < k.tick; });
         return it == ents.begin() ? nullptr : &*(it - 1);
+    }
+    // The characters fighter `f` was, in order. `first` = the character in the match's header, which is the LAST one: a TAG_IN whose value names another
+    // character that stood there before (in | out << 8 | highest HP << 16) says where each one ended.
+    struct Body { uint32_t from = 0; int ch = 0, hp_max = 0; };
+    std::vector<Body> bodies(int f, int header_char, int header_hp) const {
+        std::vector<Body> v;
+        for (const Event& e : events) {
+            if (e.type != E_TAG_IN || e.a != f) continue;
+            const int in = e.value & 255, out = e.value >> 8 & 255, hp = e.value >> 16 & 0xFFFF;
+            if (!in || !out || in == out) continue;
+            if (v.empty()) v.push_back({0, out, 0});
+            if (v.back().ch != in) v.push_back({e.tick, in, hp});
+        }
+        if (v.empty()) v.push_back({0, header_char, header_hp});
+        else if (v.back().ch == header_char && !v.back().hp_max) v.back().hp_max = header_hp;
+        for (size_t i = 0; i < v.size(); i++) {   // a highest HP nobody sent: the most he had
+            if (v[i].hp_max) continue;
+            for (int t = std::max(0, find(v[i].from)); t < static_cast<int>(ticks.size()) && (i + 1 == v.size() || ticks[t].tick < v[i + 1].from); t++)
+                if (const Fighter* p = at(t, f)) v[i].hp_max = std::max<int>(v[i].hp_max, p->hp);
+        }
+        return v;
     }
     const Fighter* at(int i, int f) const {
         if (i < 0 || i >= static_cast<int>(ticks.size()) || f < 0 || f >= ticks[i].n) return nullptr;
@@ -122,7 +145,7 @@ private:
         for (const uint8_t* p = r + 6; p < r + n; p += 17) {
             const uint16_t type = static_cast<uint16_t>(p[3] | p[4] << 8);
             if (p[2] == 7) e.stage_brv = type;
-            if (p[2] == 4 && p[1] < 2 && p[16] == 1) {   // an assist, its script id in state / life
+            if (p[2] == 4 && p[1] < MAXF && p[16] == 1) {   // an assist, its script id in state / life
                 Assist& a = e.assist[p[1]]; int16_t v[3]; std::memcpy(v, p + 6, 6);
                 a.on = true; a.x = v[0] / 32.f; a.y = v[1] / 32.f; a.z = v[2] / 32.f; a.yaw = p[12]; a.script = static_cast<uint16_t>(p[14] | p[15] << 8);
             }

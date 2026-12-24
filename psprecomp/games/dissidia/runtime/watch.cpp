@@ -1,8 +1,8 @@
 // games/dissidia/runtime/watch.cpp: Watch mode, a match from the spectator server shown by the game's own engine (docs/watch-mode.md).
 //
-// Start menu > Communications > Watch lists the live and the stored one-on-one matches. The chosen one is fought on its stage by its two
-// fighters in the game's replay mode (mode 9: no lobby, no session, no lock-step) with a record made here whose pads are empty. The two
-// fighters are puppets: every logic frame each one gets the position, facing, script, motion time, HP, Bravery and gauges the stream has
+// Start menu > Communications > Watch lists the live and the stored matches. The chosen one is fought on its stage by two of its fighters
+// in the game's replay mode (mode 9: no lobby, no session, no lock-step) with a record made here whose pads are empty; the further fighters
+// of a Tag Team or Free-for-all match are added by the tag code (watch_tag.h). All of them are puppets: every logic frame each one gets the position, facing, script, motion time, HP, Bravery and gauges the stream has
 // for that moment, and nothing in the game may steer, hit or restart it. Their scripts still run, so their moves bring their own effects,
 // projectiles, voices and sounds; what only a real hit would cause is taken from the stream's events.
 //
@@ -28,8 +28,10 @@
 #include "watch.h"
 #include "watch_json.h"
 #include "watch_stream.h"
+#include "watch_tag.h"
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -57,11 +59,12 @@ namespace {
 
 using watch::Json;
 constexpr uint32_t BS_PTR = 0x089D6A10u, FRAME_STEP = 0x089D5EACu, SETUP = 0x09AFB8A0u, SETUP_SIDE = 0x1060u, STAGE_BRV = 0x08AE7CA0u;
-constexpr uint32_t UPDATE = 0x0883C2E8u, SCRIPT_PLAY = 0x0882F0D4u, STATE_SET = 0x08834C10u, FACE = 0x08835BA4u;   // EBOOT
+constexpr uint32_t UPDATE = 0x0883C2E8u, SCRIPT_PLAY = 0x0882F0D4u, STATE_SET = 0x08834C10u, FACE = 0x08835BA4u, YAW_SET = 0x08835C54u;   // EBOOT
 constexpr uint32_t SOUND = 0x088A24D4u, BGM_START = 0x0889F234u, CPU_RECORD = 0x088FA2ACu, STAGE_MAP = 0x08AB23A0u;
 constexpr uint32_t CONTROL = 0x08B3526Cu, TAKE_HIT = 0x08B2DE00u, EX_ENTER = 0x08ACAFACu, EX_LEAVE = 0x08ACA77Cu;   // battle overlay
 constexpr uint32_t EXC = 0x784u;                                                                                    // the fighter's EX controller
 constexpr uint32_t B_START = 0x8, B_UP = 0x10, B_RIGHT = 0x20, B_DOWN = 0x40, B_LEFT = 0x80, B_L = 0x100, B_R = 0x200, B_TRI = 0x1000, B_CIRCLE = 0x2000, B_CROSS = 0x4000, B_SQUARE = 0x8000;
+constexpr int MAXF = watch::MAXF, kMostFighters = 12;                                                                // two slots and the ten extras the tag code has room for
 enum : uint8_t { E_HP_MOVE = 23, E_SE = 24, E_VOICE = 25, E_BGM = 26 };
 
 uint8_t* g_ram = nullptr;
@@ -76,8 +79,18 @@ bool ok(uint32_t a) { return psp_guest_user_ok(a); }
 // ================= the match =================
 struct Match {
     watch::Stream s;
-    int stage = -1, chars[2] = {}, costumes[2] = {}, levels[2] = {100, 100}, assists[2] = {-1, -1}, assist_costumes[2] = {1, 1}, hp_max[2] = {};
-    std::string names[2];
+    struct Who { int team = 0, ch = 0, costume = 1, level = 100, assist = -1, assist_costume = 1, hp_max = 0; std::vector<watch::Stream::Body> bodies; std::string name; };
+    std::vector<Who> f;              // by the stream's fighter number
+    std::vector<std::array<int, 3>> outfits;   // fighter, character, costume: every character a fighter was
+    int slot[2] = {0, 1};            // the fighters who are the battle's own two; the others are extras
+    int stage = -1; bool ffa = false;
+    bool multi() const { return f.size() > 2; }
+    void set_bodies(size_t i) { f[i].bodies = multi() ? s.bodies(int(i), f[i].ch, f[i].hp_max) : std::vector<watch::Stream::Body>{{0, f[i].ch, f[i].hp_max}}; }
+    const watch::Stream::Body& body(int i, double t) const { const auto& b = f[size_t(i)].bodies; size_t k = b.size() - 1; while (k && b[k].from > t) k--; return b[k]; }
+    int costume(int i, int ch) const {
+        for (const auto& o : outfits) if (o[0] == i && o[1] == ch && o[2] >= 0 && o[2] < 64) return o[2];
+        return ch == f[size_t(i)].ch ? f[size_t(i)].costume : 1;
+    }
     int16_t scalers[21];
     bool live = false, ended = false;
 };
@@ -109,28 +122,38 @@ bool http_done(int& status, std::vector<uint8_t>& body, std::string& err, int& n
     return true;
 }
 
+bool known_char(int c) { return c >= 1 && c <= 255 && (c <= 33 || !dissidia_roster_name(c).empty()); }
 // Why the game cannot show this match ("" = it can)
-std::string refuse(const Json& fighters) {
-    if (fighters.size() != 2) return "Only one-on-one matches can be shown in the game. This one is on the website.";
-    for (size_t i = 0; i < 2; i++) {
-        const int c = fighters[i]["char"].i();
-        if (c < 1 || c > 255 || (c > 33 && dissidia_roster_name(c).empty())) return "A fighter in this match is not in your game.";
-    }
+std::string refuse(const Json& fighters, int mode) {
+    if (fighters.size() < 2 || (fighters.size() > 2 && ((mode != 3 && mode != 4 && mode != 5) || fighters.size() > size_t(kMostFighters)))) return "Only 1 vs 1, 2 vs 2, 3 vs 3 and Free-for-all matches can be shown in the game. This one is on the website.";
+    for (size_t i = 0; i < fighters.size(); i++) if (!known_char(fighters[i]["char"].i())) return "A fighter in this match is not in your game.";
     return {};
 }
 // Reads the INFO record into the match. "" = fine, else why not
 std::string read_info(Match& m) {
     Json j; if (!Json::parse(m.s.info, j)) return "The match could not be read.";
-    const Json& f = j["fighters"];
-    if (std::string w = refuse(f); !w.empty()) return w;
-    m.stage = j["stage"].i(-1);
-    for (size_t i = 0; i < 2; i++) {
-        m.chars[i] = f[i]["char"].i(); m.costumes[i] = std::clamp(f[i]["costume"].i(1), 0, 63); m.hp_max[i] = std::clamp(f[i]["hp_max"].i(), 0, 99999);
+    const Json& f = j["fighters"]; const int mode = j["mode"].i(9);
+    if (std::string w = refuse(f, mode); !w.empty()) return w;
+    m.stage = j["stage"].i(-1); m.ffa = mode == 5; m.f.assign(f.size(), {});
+    for (const Json& u : j["used"].arr) if (u.size() >= 3) m.outfits.push_back({u[size_t(0)].i(-1), u[size_t(1)].i(), u[size_t(2)].i(255)});
+    for (size_t i = 0; i < f.size(); i++) {
+        Match::Who& w = m.f[i];
+        w.team = f[i]["team"].i(int(i)); w.ch = f[i]["char"].i(); w.costume = std::clamp(f[i]["costume"].i(1), 0, 63); w.hp_max = std::clamp(f[i]["hp_max"].i(), 0, 99999);
         const Json& b = f[i]["build"];
-        m.levels[i] = std::clamp(b["level"].i(100), 1, 100); m.assists[i] = b["assist"].i(-1); m.assist_costumes[i] = std::clamp(b["assist_costume"].i(1), 0, 63);
-        if (m.assists[i] <= 0 || m.assists[i] > 127) m.assists[i] = -1;
-        for (const Json& p : j["players"].arr) if (p["pid"].i(-1) == f[i]["owner"].i(-2)) m.names[i] = p["name"].s();
-        if (m.names[i].empty()) m.names[i] = "CPU";
+        w.level = std::clamp(b["level"].i(100), 1, 100); w.assist = b["assist"].i(-1); w.assist_costume = std::clamp(b["assist_costume"].i(1), 0, 63);
+        if (w.assist <= 0 || w.assist > 127) w.assist = -1;
+        for (const Json& p : j["players"].arr) if (p["pid"].i(-1) == f[i]["owner"].i(-2)) w.name = p["name"].s();
+        if (w.name.empty()) w.name = "CPU";
+        m.set_bodies(i);
+        for (const auto& k : w.bodies) if (!known_char(k.ch)) return "A fighter in this match is not in your game.";
+    }
+    if (m.multi() && !m.s.ticks.empty()) {   // the battle's own two: on the stage from the first tick on, one of each side
+        auto on = [&](size_t i) { const watch::Fighter* p = m.s.at(0, int(i)); return p && !(p->flags & watch::F_OUT); };
+        size_t a = 0; while (a + 1 < m.f.size() && !on(a)) a++;
+        int b = -1; for (size_t i = 0; i < m.f.size() && b < 0; i++) if (i != a && on(i) && m.f[i].team != m.f[a].team) b = int(i);
+        for (size_t i = 0; i < m.f.size() && b < 0; i++) if (m.f[i].team != m.f[a].team) b = int(i);
+        if (b < 0) return "The match could not be read.";
+        m.slot[0] = int(a); m.slot[1] = b;
     }
     static const int16_t kScalers[21] = {100, 100, 100, 100, 100, 100, 2, 100, 100, 20, 25, 10, 100, 100, 100, 100, 100, 100, 100, 100, 5};   // the rules "None"
     const Json& sc = j["details"]["scalers"];
@@ -157,9 +180,10 @@ bool fighter_record(uint8_t* rdram, recomp_context* ctx, const Match& m, uint32_
     const recomp_context save = *ctx;
     const uint32_t sp = static_cast<uint32_t>(ctx->r[29]) - 0x100u;
     ctx->r[29] = static_cast<int32_t>(sp);
+    const Match::Who& w = m.f[size_t(m.slot[side])]; const int ch = w.bodies[0].ch;
     w32(sp + 0x80u, 0xFFFFFFFFu); w32(sp + 0x84u, 0xFFFFFFFFu);           // no item overrides
-    w32(sp, sp + 0x80u); w32(sp + 4u, static_cast<uint32_t>(m.costumes[side]));
-    const int32_t a[8] = {static_cast<int32_t>(side), m.chars[side], 8, m.levels[side], 0, m.levels[side], m.assists[side], m.assists[side] < 0 ? -1 : m.assist_costumes[side]};
+    w32(sp, sp + 0x80u); w32(sp + 4u, static_cast<uint32_t>(m.costume(m.slot[side], ch)));
+    const int32_t a[8] = {static_cast<int32_t>(side), ch, 8, w.level, 0, w.level, w.assist, w.assist < 0 ? -1 : w.assist_costume};
     for (int i = 0; i < 8; i++) ctx->r[4 + i] = a[i];
     f(rdram, ctx);
     *ctx = save;
@@ -184,7 +208,7 @@ bool make_record(uint8_t* rdram, recomp_context* ctx, const Match& m, std::vecto
     p32(t + 360, 0x0000FFFFu); p32(t + 364, 0x0000FFFFu);                       // no quest judges
     for (uint32_t s = 0; s < 2; s++) {                                          // the team lists: one member each
         uint8_t* q = &rec[t + 399 + 56 * s];
-        q[0] = 1; q[6] = static_cast<uint8_t>(m.chars[s]); std::memset(q + 7, 0xFF, 9); std::memset(q + 21, 0xFF, 3); std::memset(q + 25, 0xFF, 3);
+        q[0] = 1; q[6] = static_cast<uint8_t>(m.f[size_t(m.slot[s])].bodies[0].ch); std::memset(q + 7, 0xFF, 9); std::memset(q + 21, 0xFF, 3); std::memset(q + 25, 0xFF, 3);
         std::memset(&rec[t + 496 + 16 * s], 0xFF, 14);
     }
     rec[t + 528] = 0x64;
@@ -200,13 +224,17 @@ bool make_record(uint8_t* rdram, recomp_context* ctx, const Match& m, std::vecto
 bool g_on = false, g_starting = false;
 double g_pos = 0, g_base = 0;    // the tick shown; its value at the last 30 Hz step
 uint32_t g_counter = 0;          // the replay mode's own frame counter, at the last frame
-int g_idx = -1, g_view = 0;
+int g_idx = -1, g_view = 0;     // g_view = the fighter the camera shows
+bool g_ready = false;            // the battle runs, its puppets are being gathered
 float g_speed = 1.f; bool g_paused = false;
 uint32_t g_scratch = 0;
 size_t g_event = 0;              // the next event
-bool g_ours = false;             // a script started by this file is let through
-FuncPtr g_o_update = nullptr, g_o_play = nullptr, g_o_state = nullptr, g_o_control = nullptr, g_o_hit = nullptr;
-struct Puppet { uint32_t actor = 0; uint16_t script = 0, mtime = 0; bool ex = false; } g_p[4];   // two fighters, their two assists
+bool g_ours = false;             // a script started or a facing set by this file is let through
+FuncPtr g_o_update = nullptr, g_o_play = nullptr, g_o_state = nullptr, g_o_yaw = nullptr, g_o_control = nullptr, g_o_hit = nullptr;
+struct Puppet {
+    uint32_t actor = 0; uint16_t script = 0, mtime = 0; bool ex = false;
+    int add = -1, ch = 0; bool asked = false, changing = false;      // an extra's number (watch_tag.h); the character it is now; made / being made into another one
+} g_p[MAXF], g_a[MAXF];              // the fighters, by the stream's number; their assists
 struct Err { double pos = 0, mt = 0; uint32_t n = 0, late = 0, scripts = 0; } g_err;
 struct Cue { uint8_t kind; uint32_t cue; double at; };
 std::vector<Cue> g_heard, g_wait;            // sounds the game made by itself; the stream's, waiting to see whether the game makes them
@@ -214,7 +242,10 @@ uint32_t g_bgm[4] = {};                      // the last track start's arguments
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 std::string g_banner; int g_banner_side = 0; int64_t g_banner_until = 0, g_bar_until = 0;
 
-int puppet(uint32_t actor) { if (g_on && actor) for (int i = 0; i < 4; i++) if (g_p[i].actor == actor) return i; return -1; }
+int fighters() { return g_m ? int(g_m->f.size()) : 0; }
+int puppet(uint32_t actor) { if (g_on && actor) for (int i = 0, n = fighters(); i < n; i++) if (g_p[i].actor == actor) return g_p[i].changing ? -1 : i; return -1; }   // (one that becomes another character is the tag code's until it stands)
+int assist_of(uint32_t actor) { if (g_on && actor) for (int i = 0, n = fighters(); i < n; i++) if (g_a[i].actor == actor) return i; return -1; }
+bool shown(const watch::Fighter* f) { return f && !((f->flags & watch::F_OUT) && (std::fabs(f->x) >= 900.f || std::fabs(f->z) >= 900.f || f->y < -500.f)); }   // (a fallen fighter stays where he lies until he is parked)
 
 void place(uint32_t a, const float v[3]) {
     for (uint32_t i = 0; i < 3; i++) {
@@ -227,7 +258,7 @@ void face(uint8_t* rdram, recomp_context* ctx, uint32_t a, uint8_t yaw) {
     const float t = yaw / 256.f * 6.2831853f; const recomp_context in = *ctx;
     wrf(g_scratch, std::sin(t)); wrf(g_scratch + 4, 0.f); wrf(g_scratch + 8, std::cos(t));
     ctx->r[4] = static_cast<int32_t>(a); ctx->r[5] = static_cast<int32_t>(g_scratch);
-    if (FuncPtr f = psp_dispatch_probe_lookup(FACE)) f(rdram, ctx);
+    const bool was = g_ours; g_ours = true; if (FuncPtr f = psp_dispatch_probe_lookup(FACE)) f(rdram, ctx); g_ours = was;
     *ctx = in;
 }
 void start_script(uint8_t* rdram, recomp_context* ctx, uint32_t a, uint16_t script) {
@@ -264,6 +295,7 @@ void fighter_update(uint8_t* rdram, recomp_context* ctx, uint32_t a, int i, cons
     p.script = f.script; p.mtime = f.mtime;
     const float u = static_cast<float>(g_pos - std::floor(g_pos));
     float v[3] = {f.x, f.y, f.z}, want = f.mtime / 4.f;
+    if (g_m->multi() && !shown(&f)) { v[0] = v[2] = 5000.f; next = nullptr; }   // where the tag code parks a fighter (the stream's numbers end at 1023)
     if (next && u > 0.f) {   // between two ticks (60 frames a second, slow motion); a jump is not smoothed
         const float dx = next->x - f.x, dy = next->y - f.y, dz = next->z - f.z;
         if (dx * dx + dy * dy + dz * dz < 25.f) { v[0] += dx * u; v[1] += dy * u; v[2] += dz * u; }
@@ -274,35 +306,107 @@ void fighter_update(uint8_t* rdram, recomp_context* ctx, uint32_t a, int i, cons
     g_o_update(rdram, ctx);
     const float dx = rdf(a + 0x80u) - v[0], dy = rdf(a + 0x84u) - v[1], dz = rdf(a + 0x88u) - v[2];
     g_err.pos += std::sqrt(dx * dx + dy * dy + dz * dz); g_err.mt += std::fabs(rdf(a + 0x1A8u) - want); g_err.n++;
-    place(a, v); stats(a, f, g_m->hp_max[i]);
+    place(a, v); stats(a, f, g_m->body(i, g_pos).hp_max);
 }
 void update_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t a = static_cast<uint32_t>(ctx->r[4]);
     const int i = puppet(a);
-    if (i >= 0 && i < 2) if (const watch::Fighter* f = g_m->s.at(g_idx, i)) { fighter_update(rdram, ctx, a, i, *f, g_m->s.at(g_idx + 1, i)); return; }
-    if (i >= 2) if (const watch::Ents* e = g_m->s.ents_at(uint32_t(g_pos)); e && e->assist[i - 2].on) {   // the assist: no motion time in the stream, its script plays from where it starts
-        const watch::Assist& s = e->assist[i - 2]; const float v[3] = {s.x, s.y, s.z};
-        if (s.script && s.script != g_p[i].script) start_script(rdram, ctx, a, s.script);
-        g_p[i].script = s.script;
+    if (i >= 0) if (const watch::Fighter* f = g_m->s.at(g_idx, i)) { fighter_update(rdram, ctx, a, i, *f, g_m->s.at(g_idx + 1, i)); return; }
+    if (const int k = i < 0 ? assist_of(a) : -1; k >= 0) if (const watch::Ents* e = g_m->s.ents_at(uint32_t(g_pos)); e && e->assist[k].on) {   // the assist: no motion time in the stream, its script plays from where it starts
+        const watch::Assist& s = e->assist[k]; const float v[3] = {s.x, s.y, s.z};
+        if (s.script && s.script != g_a[k].script) start_script(rdram, ctx, a, s.script);
+        g_a[k].script = s.script;
         place(a, v); face(rdram, ctx, a, s.yaw); g_o_update(rdram, ctx); place(a, v);
         return;
     }
     g_o_update(rdram, ctx);
 }
 // FUN_0882F0D4 is the one place every script start goes through (FUN_0882FA10, the state logic, a script's own follow-up)
-void play_hook(uint8_t* rdram, recomp_context* ctx) { const int i = puppet(static_cast<uint32_t>(ctx->r[4]) - 0x130u); if (g_ours || i < 0 || i > 1) g_o_play(rdram, ctx); }
-void state_hook(uint8_t* rdram, recomp_context* ctx) { const int i = puppet(static_cast<uint32_t>(ctx->r[4])); if (i < 0 || i > 1) g_o_state(rdram, ctx); }
-void control_hook(uint8_t* rdram, recomp_context* ctx) { if (puppet(static_cast<uint32_t>(ctx->r[4])) < 0) g_o_control(rdram, ctx); }
-void hit_hook(uint8_t* rdram, recomp_context* ctx) { if (puppet(static_cast<uint32_t>(ctx->r[4])) < 0) g_o_hit(rdram, ctx); }
-void hook(FuncPtr& o, uint32_t at, FuncPtr h) { o = psp_dispatch_probe_lookup(at); if (o) psp_dispatch_register(at, h); else std::fprintf(stderr, "[WATCH] %08X not found\n", at); }
-void hook_ovl(FuncPtr& o, uint32_t at, FuncPtr h) { o = dissidia_ovl_battle_lookup(at); if (o) psp_dispatch_register(at, h); else std::fprintf(stderr, "[WATCH] overlay %08X not found\n", at); }
-// The hooks are only there while a watched battle runs: every other battle runs the original functions
+void play_hook(uint8_t* rdram, recomp_context* ctx) { const int i = puppet(static_cast<uint32_t>(ctx->r[4]) - 0x130u); if (g_ours || i < 0) g_o_play(rdram, ctx); }
+void state_hook(uint8_t* rdram, recomp_context* ctx) { const int i = puppet(static_cast<uint32_t>(ctx->r[4])); if (i < 0) g_o_state(rdram, ctx); }
+// Every facing goes through FUN_08835C54, also a homing move's turn to its target after the update
+void yaw_hook(uint8_t* rdram, recomp_context* ctx) { if (g_ours || puppet(static_cast<uint32_t>(ctx->r[4])) < 0) g_o_yaw(rdram, ctx); }
+bool ours(uint32_t a) { return puppet(a) >= 0 || assist_of(a) >= 0; }
+void control_hook(uint8_t* rdram, recomp_context* ctx) { if (!ours(static_cast<uint32_t>(ctx->r[4]))) g_o_control(rdram, ctx); }
+void hit_hook(uint8_t* rdram, recomp_context* ctx) { if (!ours(static_cast<uint32_t>(ctx->r[4]))) g_o_hit(rdram, ctx); }
+// The hooks are only there while a watched battle runs: every other battle runs what was registered before (the original function, or the tag code's own hook)
+struct Hook { uint32_t at; FuncPtr* o; FuncPtr h; bool ovl; FuncPtr before = nullptr; };
+Hook g_hooks[] = {{UPDATE, &g_o_update, update_hook, false}, {SCRIPT_PLAY, &g_o_play, play_hook, false}, {STATE_SET, &g_o_state, state_hook, false}, {YAW_SET, &g_o_yaw, yaw_hook, false}, {CONTROL, &g_o_control, control_hook, true}, {TAKE_HIT, &g_o_hit, hit_hook, true}};
 bool g_leaving = false;   // the viewer left: the battle is being taken down
 void hooks(bool on) {
     static bool in = false; if (in == on) return;
     in = on;
-    if (on) { hook(g_o_update, UPDATE, update_hook); hook(g_o_play, SCRIPT_PLAY, play_hook); hook(g_o_state, STATE_SET, state_hook); hook_ovl(g_o_control, CONTROL, control_hook); hook_ovl(g_o_hit, TAKE_HIT, hit_hook); return; }
-    for (const auto& h : {std::pair<uint32_t, FuncPtr>{UPDATE, g_o_update}, {SCRIPT_PLAY, g_o_play}, {STATE_SET, g_o_state}, {CONTROL, g_o_control}, {TAKE_HIT, g_o_hit}}) if (h.second) psp_dispatch_register(h.first, h.second);
+    for (Hook& k : g_hooks) {
+        if (on) {
+            k.before = psp_dispatch_probe_lookup(k.at); if (!k.before && k.ovl) k.before = dissidia_ovl_battle_lookup(k.at);
+            *k.o = k.before;
+            if (!k.before) { std::fprintf(stderr, "[WATCH] %08X not found\n", k.at); continue; }
+            psp_dispatch_register(k.at, k.h);
+        } else if (k.before) psp_dispatch_register(k.at, k.before);
+    }
+}
+
+// ================= more than two fighters =================
+// Adds the extras the stream is about to need, and takes over those that stand. True: everyone on the stage at `t` is there.
+bool cast(double t, double ahead) {
+    if (!g_m->multi()) return true;
+    const watch::Stream& s = g_m->s; bool all = true;
+    const int now = std::max(0, s.find(uint32_t(t))), soon = std::max(0, s.find(uint32_t(t + ahead)));
+    int side = 0;
+    for (int i = 0, n = fighters(); i < n; i++) {
+        Puppet& p = g_p[i];
+        if (i == g_m->slot[0] || i == g_m->slot[1]) continue;
+        const int in_team = g_m->ffa ? side++ & 1 : g_m->f[size_t(i)].team == g_m->f[size_t(g_m->slot[1])].team;   // the game has two sides: a team is one of them, a Free-for-all's fighters are on either
+        bool want = shown(s.at(now, i)); for (int k = now; k <= soon && !want; k += 10) want = shown(s.at(k, i));
+        if (!want && !p.asked) continue;
+        if (!p.asked) {
+            p.asked = true; p.ch = g_m->body(i, t + ahead).ch;
+            p.add = dissidia_tagteam_watch_add(uint32_t(in_team), p.ch, g_m->costume(i, p.ch), g_m->f[size_t(i)].assist, g_m->f[size_t(i)].assist_costume);
+            std::fprintf(stderr, "[WATCH] tick %.0f: fighter %d (char %d, team %d) comes in as extra %d\n", t, i, p.ch, g_m->f[size_t(i)].team, p.add);
+        }
+        if (p.actor || p.add < 0) continue;
+        const uint32_t a = dissidia_tagteam_watch_actor(p.add);
+        if (a == 0xFFFFFFFFu) { std::fprintf(stderr, "[WATCH] FAILED: fighter %d could not be made\n", i); p.add = -1; continue; }
+        if (!a) { all = false; continue; }
+        p.actor = a; p.script = p.mtime = 0; p.ex = false;
+        std::fprintf(stderr, "[WATCH] tick %.0f: fighter %d is %08X\n", t, i, a);
+    }
+    for (int i = 0, n = fighters(); i < n; i++) {   // a tag-in: the same fighter as another character, also after a jump back
+        Puppet& p = g_p[i]; if (!p.actor) continue;
+        if (p.changing) { if (dissidia_tagteam_watch_changing(p.actor)) { all = false; continue; } p.changing = false; p.script = p.mtime = 0; p.ex = false; }
+        const auto& b = g_m->body(i, t);
+        if (b.ch != p.ch) {
+            const watch::Fighter* f = s.at(now, i);
+            std::fprintf(stderr, "[WATCH] tick %.0f: fighter %d changes from char %d to %d\n", t, i, p.ch, b.ch);
+            p.ch = b.ch; p.changing = true; all = false; dissidia_tagteam_watch_body(p.actor, b.ch, g_m->costume(i, b.ch), f ? f->hp : 1);
+        }
+    }
+    return all;
+}
+void follow(uint8_t* rdram, recomp_context* ctx) {   // per frame: the assists, who is locked on whom, whom the camera shows
+    if (!g_m->multi()) return;
+    const int n = fighters();
+    for (int i = 0; i < n; i++) {
+        const uint32_t a = g_p[i].actor; if (!a || g_p[i].changing) { g_a[i].actor = 0; continue; }
+        const uint32_t as = r32(a + 0x1108u); if (g_a[i].actor != as) { g_a[i] = Puppet{}; if (ok(as)) g_a[i].actor = as; }
+        const watch::Fighter* f = g_m->s.at(g_idx, i); if (!f || f->target >= n || f->target == i) continue;
+        const uint32_t foe = g_p[f->target].actor;
+        if (foe && !g_p[f->target].changing && (r32(a + 0x300u) != foe || r32(a + 0x2FCu) != foe)) dissidia_tagteam_watch_target(rdram, ctx, a, foe);
+    }
+    for (int k = 0; k < n && !(shown(g_m->s.at(g_idx, g_view)) && g_p[g_view].actor); k++) g_view = (g_view + 1) % n;   // the one shown has left the stage
+    dissidia_tagteam_watch_view(g_p[g_view].actor);
+}
+std::string short_name(const std::string& s) { size_t n = std::min<size_t>(s.size(), 12); while (n && n < s.size() && (s[n] & 0xC0) == 0x80) n--; return s.substr(0, n); }
+std::string team_names(int team) {   // its players, each once (a team of CPUs: its characters)
+    std::vector<std::string> v;
+    for (int i = 0; i < fighters(); i++) { const Match::Who& w = g_m->f[size_t(i)]; if (w.team != team) continue; const std::string t = w.name == "CPU" ? dissidia_tagteam_char_name(g_m->body(i, g_pos).ch) : short_name(w.name); if (std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t); }
+    std::string o; for (size_t i = 0; i < v.size() && i < 3; i++) o += (i ? ", " : "") + v[i];
+    return o;
+}
+std::string head_text() {
+    if (!g_m->multi()) return g_m->f[0].name + "  vs  " + g_m->f[1].name;
+    if (g_m->ffa) return "Free-for-all, " + std::to_string(fighters()) + " fighters";
+    return team_names(g_m->f[size_t(g_m->slot[0])].team) + "  vs  " + team_names(g_m->f[size_t(g_m->slot[1])].team);
 }
 
 // ================= the stream's events =================
@@ -328,7 +432,7 @@ void events(uint8_t* rdram, recomp_context* ctx, bool quiet) {
         }
         if (quiet) continue;
         if (e.type == E_SE || e.type == E_VOICE) g_wait.push_back({uint8_t(e.type == E_SE ? 1 : 2), uint32_t(e.value), double(e.tick)});
-        if (e.type == E_HP_MOVE && e.a < 2) { g_banner = e.extra; g_banner_side = e.a; g_banner_until = now_ms() + 2500; }
+        if (e.type == E_HP_MOVE && e.a < fighters()) { g_banner = e.extra; g_banner_side = g_m->multi() ? g_m->f[e.a].team != g_m->f[size_t(g_view)].team : e.a; g_banner_until = now_ms() + 2500; }
     }
     // The puppets' scripts ask for their own sounds within a few ticks of the recorded ones. What has not come by then is a sound of a hit, a guard, an orb: made here.
     for (size_t i = 0; i < g_wait.size();) {
@@ -352,7 +456,7 @@ void seek(double to) {
     const auto& ev = g_m->s.events;
     g_event = static_cast<size_t>(std::upper_bound(ev.begin(), ev.end(), g_pos, [](double v, const watch::Event& e) { return v < e.tick; }) - ev.begin());
     if (g_event) for (size_t i = g_event; i-- > 0;) if (ev[i].type == E_BGM) { g_event = i; break; }   // the track playing there (events() runs over the rest quietly)
-    g_wait.clear(); g_heard.clear(); g_banner_until = 0; for (Puppet& p : g_p) { p.script = 0; p.mtime = 0; }
+    g_wait.clear(); g_heard.clear(); g_banner_until = 0; for (Puppet& p : g_p) p.script = p.mtime = 0; for (Puppet& p : g_a) p.script = p.mtime = 0;
 }
 void controls() {
     const uint32_t b = g_pressed.exchange(0); if (!b) return;
@@ -361,7 +465,7 @@ void controls() {
     if (b & B_RIGHT) seek(g_pos + 150);
     if (b & B_CROSS) g_paused = !g_paused;
     if (b & (B_UP | B_DOWN)) { int i = 0; while (i < 4 && kSpeeds[i] < g_speed) i++; g_speed = kSpeeds[std::clamp(i + ((b & B_UP) ? 1 : -1), 0, 4)]; }
-    if (b & B_TRI) { g_view ^= 1; dissidia_camera_set_view_slot(g_view); }
+    if (b & B_TRI) { g_view = (g_view + 1) % fighters(); if (!g_m->multi()) dissidia_camera_set_view_slot(g_view); }   // (more than two: follow() skips those who are not on the stage)
     if (b & B_SQUARE) { psp_debug_cam_set(true); if (psp_debug_cam_frozen()) psp_debug_cam_toggle_freeze(); }
 }
 std::string clock_text(double ticks) { char b[24]; const int s = int(std::max(0.0, ticks) / 30); std::snprintf(b, sizeof b, "%d:%02d", s / 60, s % 60); return b; }
@@ -373,7 +477,7 @@ void overlay() {
     const bool bar = t < g_bar_until || g_paused, ban = t < g_banner_until;
     const double a = first_tick(), z = last_tick(); const float part = z > a ? float((g_pos - a) / (z - a)) : 0.f;
     char sp[16]; std::snprintf(sp, sizeof sp, "%gx", g_speed);
-    std::string head = g_m->names[0] + "  vs  " + g_m->names[1], state = std::string(g_paused ? "Paused" : g_m->live && !g_m->ended ? "Live" : "Replay") + "  " + sp + "  " + clock_text(g_pos - a) + " / " + clock_text(z - a);
+    std::string head = head_text(), state = (g_m->multi() ? dissidia_tagteam_char_name(g_p[g_view].ch) + "  -  " : std::string()) + std::string(g_paused ? "Paused" : g_m->live && !g_m->ended ? "Live" : "Replay") + "  " + sp + "  " + clock_text(g_pos - a) + " / " + clock_text(z - a);
     const std::string banner = ban ? g_banner : std::string(); const int side = g_banner_side;
     const std::string key = (bar ? head + state : std::string()) + "|" + banner + "|" + std::to_string(side);
     if (key == last) return;
@@ -389,11 +493,11 @@ void overlay() {
             l.text(head, true, 7.f, 240.f - l.text(head, true, 7.f, 0, 0, w, true) / 2, 33.f, w);
             l.text(state, true, 6.f, 240.f - l.text(state, true, 6.f, 0, 0, w, true) / 2, 42.f, C{190, 205, 255, 0.95f});
             l.band(112.f, 46.f, 368.f, 48.f, [&](float x, float) { return x < 112.f + 256.f * part ? C{120, 170, 255, 0.95f} : C{255, 255, 255, 0.25f}; });
-            const char* const h[2] = {"Cross: pause    Left / Right: 5 s    Up / Down: speed", "Triangle: other fighter    Square: free camera    Circle: leave"};
+            const char* const h[2] = {"Cross: pause    Left / Right: 5 s    Up / Down: speed", "Triangle: next fighter    Square: free camera    Circle: leave"};
             for (int i = 0; i < 2; i++) l.text(h[i], false, 6.f, 240.f - l.text(h[i], false, 6.f, 0, 0, w, true) / 2, 57.f + 8.f * float(i), C{220, 224, 240, 0.9f});
         }
         if (!banner.empty()) {
-            const float bw = l.text(banner, true, 8.f, 0, 0, C{0, 0, 0, 0}, true), x = side == 0 ? 14.f : 466.f - bw;
+            const float bw = l.text(banner, true, 8.f, 0, 0, C{0, 0, 0, 0}, true), x = side == 0 ? 14.f : side == 1 ? 466.f - bw : 240.f - bw / 2;
             l.band(x - 8.f, 73.f, x + bw + 8.f, 86.f, [](float, float) { return C{14, 18, 50, 0.6f}; });
             l.text(banner, true, 8.f, x, 82.5f, C{255, 255, 255, 0.95f});
         }
@@ -407,16 +511,25 @@ void live_poll() {
     int st = 0, next = 0; std::vector<uint8_t> b; std::string err;
     if (http_done(st, b, err, next)) {
         if (st == 200) {
-            g_live_fail = 0; g_live_from = next;
+            g_live_fail = 0; g_live_from = next; const std::string info = g_m->s.info;
             for (size_t o = 0; o + 4 <= b.size();) { uint32_t n; std::memcpy(&n, &b[o], 4); o += 4; if (!n || n > b.size() - o) break; g_m->s.add(&b[o], n); o += n; }
             if (!g_m->s.end.empty()) g_m->ended = true;
+            if (g_m->multi()) {
+                if (g_m->s.info != info) {   // a new header: a fighter called in later has a number of its own
+                    const auto f = g_m->f; const auto o = g_m->outfits; const int a = g_m->slot[0], z = g_m->slot[1];
+                    g_m->outfits.clear();
+                    if (std::string why = read_info(*g_m); !why.empty() || g_m->f.size() < f.size() || g_m->slot[0] != a || g_m->slot[1] != z) { std::fprintf(stderr, "[WATCH] the match's new header is not used: %s\n", why.c_str()); g_m->f = f; g_m->outfits = o; g_m->slot[0] = a; g_m->slot[1] = z; }
+                    else std::fprintf(stderr, "[WATCH] a new header: %zu fighters\n", g_m->f.size());
+                }
+                for (size_t i = 0; i < g_m->f.size(); i++) g_m->set_bodies(i);
+            }
         } else if (st == 404 || st == 410 || ++g_live_fail > 20) { g_m->ended = true; std::fprintf(stderr, "[WATCH] the live match is over (%d %s)\n", st, err.c_str()); }
     }
     if (const auto t = std::chrono::steady_clock::now(); !g_dl && t >= g_live_next) { g_live_next = t + std::chrono::milliseconds(500); http_get("/api/live/" + g_live_id + "/replay.bin?from=" + std::to_string(g_live_from)); }
 }
 
 void leave_battle() {
-    g_on = false; hooks(false); g_paused = false; g_speed = 1.f; g_view = 0; dissidia_camera_set_view_slot(-1);
+    g_on = false; hooks(false); dissidia_tagteam_watch_end(); g_paused = false; g_speed = 1.f; g_view = 0; dissidia_camera_set_view_slot(-1);
     if (psp_debug_cam_active()) psp_debug_cam_set(false);
     if (g_bar_shown) { g_bar_shown = false; dissidia_layer_job_post(0, [] { ge_draw_set_game_overlay(nullptr, 0, 0); }); }
 }
@@ -434,7 +547,7 @@ void add_items(const std::vector<uint8_t>& body, bool live) {
     for (const Json& m : j["matches"].arr) {
         Item it; it.live = live; it.id = m["id"].s(); const Json& f = m["fighters"];
         if (it.id.empty() || it.id.find_first_not_of("0123456789abcdefr") != std::string::npos) continue;
-        it.why = refuse(f);
+        it.why = refuse(f, m["mode"].i(9));
         if (f.size() == 2) it.left = row_name(f[size_t(0)]) + " vs " + row_name(f[size_t(1)]); else it.left = m["mode_name"].s() + ", " + std::to_string(f.size()) + " fighters";
         it.right = f[size_t(0)]["name"].s() + " / " + f[f.size() > 1 ? f.size() - 1 : 0]["name"].s();
         it.right = (live ? "LIVE  " : clock_text(m["duration"].d() * 30) + "  ") + it.right.substr(0, 40);
@@ -558,11 +671,13 @@ bool dissidia_watch_launch(uint8_t* rdram, recomp_context* ctx) {
         m->ended = true; g_m = std::move(m);
     }
     std::vector<uint8_t> rec;
-    if (!g_m || !make_record(rdram, ctx, *g_m, rec) || !dissidia_replay_play_record(rdram, ctx, rec.data())) { std::fprintf(stderr, "[WATCH] FAILED: the battle could not be made\n"); g_m.reset(); return false; }
-    g_starting = g_watched = true;
+    if (g_m && g_m->multi()) dissidia_tagteam_watch_begin(fighters(), g_m->ffa);
+    if (!g_m || !make_record(rdram, ctx, *g_m, rec) || !dissidia_replay_play_record(rdram, ctx, rec.data())) { std::fprintf(stderr, "[WATCH] FAILED: the battle could not be made\n"); dissidia_tagteam_watch_end(); g_m.reset(); return false; }
+    g_starting = g_watched = true; g_ready = false;
     { const uint8_t* at = rdram + psp_off(SAVE_AT); g_save.assign(at, at + SAVE_LEN); }
     if (!g_o_leave && (g_o_leave = psp_dispatch_probe_lookup(0x0888A8C8u))) psp_dispatch_register(0x0888A8C8u, leave_hook);
-    std::fprintf(stderr, "[WATCH] %s match: chars %d and %d, costumes %d and %d, stage %d, %zu ticks, %zu events\n", g_m->live ? "live" : "stored", g_m->chars[0], g_m->chars[1], g_m->costumes[0], g_m->costumes[1], g_m->stage, g_m->s.ticks.size(), g_m->s.events.size());
+    std::string who; for (int i = 0; i < fighters(); i++) for (const auto& k : g_m->f[size_t(i)].bodies) who += " " + std::to_string(i) + ":" + std::to_string(k.ch) + "/" + std::to_string(g_m->costume(i, k.ch));
+    std::fprintf(stderr, "[WATCH] %s match: fighters (number:char/costume)%s, slots %d and %d, stage %d, %zu ticks, %zu events\n", g_m->live ? "live" : "stored", who.c_str(), g_m->slot[0], g_m->slot[1], g_m->stage, g_m->s.ticks.size(), g_m->s.events.size());
     return true;
 }
 
@@ -578,20 +693,35 @@ void dissidia_watch_frame(uint8_t* rdram, recomp_context* ctx) {
     uint32_t counter = 0; bool pads = false; dissidia_replay_progress(&counter, &pads);
     if (!g_on) {
         if (!fight) return;
-        for (uint32_t i = 0; i < 2; i++) { g_p[i] = Puppet{}; g_p[i].actor = r32(bs + 56u + 4u * i); g_p[2 + i] = Puppet{}; g_p[2 + i].actor = ok(r32(g_p[i].actor + 0x1108u)) ? r32(g_p[i].actor + 0x1108u) : 0u; }
+        static const char* from = std::getenv("PSPRECOMP_WATCH_FROM");   // test aid: a stored match starts at this tick
+        const double start = std::clamp(g_m->live ? double(last_tick()) - 30 : from ? std::atof(from) : 0, double(first_tick()), double(last_tick()));
+        static int64_t since = 0;
+        if (!g_ready) {
+            g_ready = true; since = now_ms(); g_pos = start;
+            for (Puppet& p : g_p) p = Puppet{}; for (Puppet& p : g_a) p = Puppet{};
+            for (uint32_t i = 0; i < 2; i++) {
+                const int f = g_m->slot[i]; Puppet& p = g_p[f]; p.actor = r32(bs + 56u + 4u * i); p.ch = g_m->f[size_t(f)].bodies[0].ch;
+                const uint32_t as = r32(p.actor + 0x1108u); g_a[f].actor = ok(as) ? as : 0u;
+            }
+            g_view = g_m->slot[0];
+        }
+        if (!cast(start, 300) && now_ms() - since < 15000) return;   // the others load; the two stand and wait
         if (!g_scratch) g_scratch = psp_kmem_bump_alloc_named(16, "WATCH_VEC");
         g_on = true; g_starting = g_leaving = false; g_counter = counter; g_pressed = 0; g_bar_until = now_ms() + 6000;
-        static const char* from = std::getenv("PSPRECOMP_WATCH_FROM");   // test aid: a stored match starts at this tick
-        seek(g_m->live ? double(last_tick()) - 30 : from ? std::atof(from) : 0);
+        seek(start);
         g_idx = std::max(0, g_m->s.find(uint32_t(g_pos)));
         hooks(true);
-        std::fprintf(stderr, "[WATCH] puppets %08X %08X, assists %08X %08X, from tick %.0f\n", g_p[0].actor, g_p[1].actor, g_p[2].actor, g_p[3].actor, g_pos);
+        std::string who; for (int i = 0; i < fighters(); i++) { char t[40]; std::snprintf(t, sizeof t, " %08X/%08X", g_p[i].actor, g_a[i].actor); who += t; }
+        std::fprintf(stderr, "[WATCH] puppets (fighter/assist)%s, from tick %.0f\n", who.c_str(), g_pos);
         return;
     }
     {   // Circle / Start leaves; the end of the fight is left after its VICTORY, before the rewards. FUN_0888A8EC = "Return to Creation" in the replay editor's menu
         static int64_t over = 0; const uint32_t ph = r32(bs + 0x48u), b = g_pressed.load();
         if (ph != 4u) over = 0; else if (!over) over = now_ms();
-        const bool go = ph == 3u ? (b & (B_CIRCLE | B_START)) != 0 : ph == 4u && ((b & (B_CIRCLE | B_START | B_CROSS)) || now_ms() - over > 7000);
+        // (more than two: the rules see nobody fall, so the end of the stream is the end; its last picture stays with the winner's name)
+        static int64_t done = 0; const bool end = g_m->multi() && ph == 3u && g_m->ended && !g_paused && g_base >= last_tick();
+        if (!end) done = 0; else if (!done) { done = now_ms(); Json j; const int t = Json::parse(g_m->s.end, j) ? j["winner_team"].i(255) : 255; if (std::string w = team_names(t); !w.empty()) { g_banner = "Winner: " + w; g_banner_side = 2; g_banner_until = done + 6000; std::fprintf(stderr, "[WATCH] the stream is over, winner team %d (%s)\n", t, w.c_str()); } }
+        const bool go = ph == 3u ? (b & (B_CIRCLE | B_START)) != 0 || (done && now_ms() - done > 6000) : ph == 4u && ((b & (B_CIRCLE | B_START | B_CROSS)) || now_ms() - over > 7000);
         if (go && !g_leaving) {
             g_leaving = true; g_paused = false;
             const recomp_context save = *ctx;
@@ -611,6 +741,7 @@ void dissidia_watch_frame(uint8_t* rdram, recomp_context* ctx) {
         if (g_pos > last_tick()) g_pos = last_tick();
     } else g_counter = counter;
     g_idx = std::max(0, g_m->s.find(uint32_t(g_pos)));
+    cast(g_pos, 150); follow(rdram, ctx);
     events(rdram, ctx, g_speed > 2.f || g_pos - before > 30);
     if (const watch::Ents* e = g_m->s.ents_at(uint32_t(g_pos))) if (const uint32_t b = r32(STAGE_BRV); ok(b)) w32(b + 8u, e->stage_brv);
     overlay();
