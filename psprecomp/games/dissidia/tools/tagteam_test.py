@@ -956,26 +956,31 @@ def check_tagin_xcopies(a, out):
 def check_entrcam_ease(a, out):
     """21 Dec (user video: the spectate camera "jumps between two views"): a called-in fighter's warp-in turned the camera to him with a hard cut (the look-at
     moved 27 m in one camera update), and at his pose the view snapped back to the game's camera for a frame before the close-up cut in. FFA of four, the human
-    KO'd at 15 s (spectate), CPU slots fall at 22 s and 34 s (KOLIST) so their tag-ins warp in; 30 fps; PSPRECOMP_CAM_EYELOG logs every camera update. From each
-    "warp-in then pose" line to its "shot over", no look-at step between two updates may exceed 12 m. PSPRECOMP_ENTRCAM_WARPEASE_OLD=1 (--env) fails it.
-    24 Dec: the human's own next fighter came in with the camera that had waited at the park (5000, 5000) (270 m a step); PSPRECOMP_TAGTEAM_PARKCAM_OLD=1 (--env) fails it."""
+    KO'd at 12 s (spectate; still in the intro lines: no kill cam, he waits at the park), CPU slots fall at 22 s and 34 s (KOLIST) so their tag-ins warp in; 30 fps;
+    PSPRECOMP_CAM_EYELOG logs every camera update. From each "warp-in then pose" line to its "shot over", no look-at step between two updates may exceed 12 m.
+    PSPRECOMP_ENTRCAM_WARPEASE_OLD=1 (--env) fails it.
+    24 Dec: a next fighter came in with the camera that had waited at the park (5000, 5000) (270 m a step); PSPRECOMP_TAGTEAM_PARKCAM_OLD=1 (--env) fails it. Whether the
+    camera waits there depends on the fighters drawn: four runs at once, one of them must have moved it back."""
     v = Verdict()
-    env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_CAM_EYELOG=1', 'PSPRECOMP_ENTRCAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=human:15,cpu:22,enemy2:34']
-    lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env + a.env_extra, 50, fps=30)])[0])
-    on, prev, worst, n_ent, where = False, None, 0.0, 0, ''
-    for l in lines:
-        if 'warp-in then pose' in l and '[TAGTEAM] entrance' in l: on = True; n_ent += 1; prev = None; continue
-        if '[ENTRCAM] shot over' in l: on = False; continue
-        m = re.match(r'\[EYE\] \d+ t=([\d.]+) .* at ([-\d.]+),([-\d.]+),([-\d.]+)', l)
-        if not (on and m): continue
-        p = tuple(float(x) for x in m.groups()[1:])
-        if prev:
-            d = sum((x - y) ** 2 for x, y in zip(p, prev)) ** .5
-            if d > worst: worst, where = d, m.group(1)
-        prev = p
+    env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_CAM_EYELOG=1', 'PSPRECOMP_ENTRCAM_LOG=1', 'PSPRECOMP_TAGTEAM_KOLIST=human:12,cpu:22,enemy2:34']
+    worst, n_ent, n_park, where = 0.0, 0, 0, ''
+    for k, log in enumerate(fast_wait([fast_run(a, os.path.join(out, 'run%d' % k), 'ffa4', env + a.env_extra, 50, fps=30) for k in range(4)])):
+        on, prev = False, None
+        for l in log_lines(log):
+            if 'his camera waited at the park' in l: n_park += 1; continue
+            if 'warp-in then pose' in l and '[TAGTEAM] entrance' in l: on = True; n_ent += 1; prev = None; continue
+            if '[ENTRCAM] shot over' in l: on = False; continue
+            m = re.match(r'\[EYE\] \d+ t=([\d.]+) .* at ([-\d.]+),([-\d.]+),([-\d.]+)', l)
+            if not (on and m): continue
+            p = tuple(float(x) for x in m.groups()[1:])
+            if prev:
+                d = sum((x - y) ** 2 for x, y in zip(p, prev)) ** .5
+                if d > worst: worst, where = d, 'run%d t=%s' % (k, m.group(1))
+            prev = p
     if not v.check(n_ent > 0, 'a warp-in entrance happened (%d)' % n_ent):
         return v.ok, v.lines
-    v.check(worst <= 12.0, 'the look-at never jumps more than 12 m between two camera updates during an entrance (worst %.1f m at t=%s)' % (worst, where))
+    v.check(n_park > 0, "a next fighter's camera was brought back from the park (%d)" % n_park)
+    v.check(worst <= 12.0, 'the look-at never jumps more than 12 m between two camera updates during an entrance (worst %.1f m, %s)' % (worst, where))
     return v.ok, v.lines
 
 CHASE_FULL = 5   # the attack and dodge prompt: as far as one chase gets on 290da947 before it ends (states 7, 8)
