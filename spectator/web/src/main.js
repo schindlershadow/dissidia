@@ -19,8 +19,8 @@ import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, menuArtCur
 import { isoGet } from './iso/isofs.js';
 import { pageView, timing } from './analytics.js';
 
-// back from Discord's sign-in (#access_token=...): link the account, then show My matches
-if (/^#access_token=|^#error=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
+// back from Discord's sign-in (#token_type=Bearer&access_token=..., in any order): link the account, then show My matches
+if (/^#(?!\/)(.*&)?(access_token|error)=/.test(location.hash)) { const frag = location.hash; history.replaceState(null, '', location.pathname + location.search + '#/me'); finishDiscordLink(frag).then((res) => { location.hash = '#/me?discord=' + res; }); }
 const q = new URLSearchParams(location.search);
 if (q.get('api')) API.base = q.get('api');
 const { main, mark } = buildShell(document.getElementById('app'), {

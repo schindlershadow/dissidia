@@ -140,18 +140,24 @@ static void adopt(const std::string& js, const char* done) {   // {publisher_id,
     k.recovery = json_str(js, "recovery_code"); k.registered = true; k.have = true; key_store(k); set_reg(done);
     std::lock_guard<std::mutex> l(g_mu); g_recov_notice = true;
 }
+static void register_now(const std::string& base) {   // blocking: on a worker thread, with g_reg_status = "registering..." set by the caller
+    const psp_http::Response r = post_json(base + "/api/register", debug_mode() ? "{\"debug\":1}" : "{}"); log_http("register", r);
+    if (r.ok()) adopt(r.text(), "registered");
+    else if (r.status == 429) { std::lock_guard<std::mutex> l(g_mu); g_reg_status = "registration rate limited, retrying later"; g_reg_next_ms += 600000; }
+    else set_reg(r.status ? "registration refused (" + std::to_string(r.status) + ")" : "not reached: " + r.error.substr(0, 50));
+}
+static bool ensure_registered(const std::string& base) {   // blocking: the player pressed a button that needs an identity, so no online match has to come first
+    Key k = key(); if (k.have && k.registered) return true;
+    { std::lock_guard<std::mutex> l(g_mu); if (g_reg_status == "registering...") return false; g_reg_status = "registering..."; }
+    register_now(base); k = key(); return k.have && k.registered;
+}
 void register_async(bool force) {
     const std::string base = http_base(); if (base.empty()) return;
     const int64_t now = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
     { std::lock_guard<std::mutex> l(g_mu); if (g_reg_status == "registering..." || now < g_reg_next_ms) return; g_reg_next_ms = now + 30000; }   // at most one attempt per 30 s (429: do not loop)
     const Key k = key(); if (!force && k.have && k.registered) return;
     set_reg("registering...");
-    std::thread([base] {
-        const psp_http::Response r = post_json(base + "/api/register", debug_mode() ? "{\"debug\":1}" : "{}"); log_http("register", r);
-        if (r.ok()) adopt(r.text(), "registered");
-        else if (r.status == 429) { std::lock_guard<std::mutex> l(g_mu); g_reg_status = "registration rate limited, retrying later"; g_reg_next_ms += 600000; }
-        else set_reg(r.status ? "registration refused (" + std::to_string(r.status) + ")" : "not reached: " + r.error.substr(0, 50));
-    }).detach();
+    std::thread([base] { register_now(base); }).detach();
 }
 void recover_async(const std::string& text) {
     const std::string base = http_base(); if (base.empty()) { set_reg("no spectator server set"); return; }
@@ -164,16 +170,19 @@ void recover_async(const std::string& text) {
         else set_reg(r.status == 403 ? "wrong recovery code" : r.status == 429 ? "too many tries, try again later" : r.status ? "restore refused (" + std::to_string(r.status) + ")" : "not reached");
     }).detach();
 }
-void weblogin_async() {
-    const std::string base = http_base(); const Key k = key();
-    { std::lock_guard<std::mutex> l(g_mu); if (base.empty()) { g_web_status = "no spectator server set"; return; } if (!k.have) { g_web_status = "nothing shared yet"; return; } g_web_status = "working..."; }
-    std::thread([base, k] {
+void weblogin_async(bool discord) {
+    const std::string base = http_base();
+    { std::lock_guard<std::mutex> l(g_mu); if (base.empty()) { g_web_status = "no spectator server set"; return; } if (g_web_status == "working...") return; g_web_status = "working..."; }
+    std::thread([base, discord] {
+        if (!ensure_registered(base)) { std::lock_guard<std::mutex> l(g_mu); g_web_status = g_reg_status; return; }
+        const Key k = key();
         const psp_http::Response r = post_json(base + "/api/weblogin", "{}", {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}});
         std::lock_guard<std::mutex> l(g_mu);
         if (!r.ok()) { g_web_status = r.status ? "refused (" + std::to_string(r.status) + ")" : "not reached"; return; }
         const std::string js = r.text(); WebLink w; w.code = json_str(js, "code"); w.url = json_str(js, "link");
         if (w.url.empty()) w.url = base + "/#/me?code=" + w.code;
-        w.fresh = !w.code.empty(); g_web = w; g_web_status = w.fresh ? "" : "the server's answer was not understood";
+        if (discord) w.url += "&link=discord";
+        w.discord = discord; w.fresh = !w.code.empty(); g_web = w; g_web_status = w.fresh ? "" : "the server's answer was not understood";
     }).detach();
 }
 std::string http_delete_matches(const std::string& base, const std::string& id_hex, const std::string& token_hex) {
@@ -227,9 +236,13 @@ std::string sidecar_uuid(bool create, bool regenerate) {
     return "";
 }
 std::string discord_link_state() {   // the Network page's "Link My Discord" row
-    if (discord_id_for_identity().empty()) return "Discord Not Running";
-    const std::string s = identity_status(); return s.empty() ? "Press Cross" : (s == "sent" || s == "regenerated") ? "Linked" : s;
+    const std::string did = discord_id_for_identity();
+    std::lock_guard<std::mutex> l(g_mu);
+    if (did.empty()) return g_web_status.empty() ? "Press Cross" : g_web_status;
+    if (g_ident_status == "sent" || g_ident_status == "regenerated") return g_ident_sent.rfind(did + "|", 0) == 0 ? "Linked" : "Press Cross";   // (sent before Discord was up: not linked yet)
+    return g_ident_status.empty() ? "Press Cross" : g_ident_status;
 }
+bool discord_running() { return !discord_id_for_identity().empty(); }
 // The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
 static std::string offer_marker() { return key_path() + ".discord_offered"; }
 bool discord_offer_pending() {   // (debug builds get the offer too: their own debug identity can be linked)
@@ -257,6 +270,16 @@ void identity_sync_async(bool force) {
             if (!nu.empty()) { psp_http::Response r2 = post_json(base + "/api/identity", std::string("{\"link_uuid\":\"") + nu + "\"}", {{"X-Spectate-Publisher", id_hex(k)}, {"X-Spectate-Token", token_hex(k)}}); log_http("identity", r2); status = r2.ok() ? "regenerated" : "regenerate failed"; sent = did + "|" + nu; }
         }
         std::lock_guard<std::mutex> l(g_mu); g_ident_busy = false; g_ident_status = status; if (r.ok()) { g_ident_sent = sent; g_ident_t = now; }
+    }).detach();
+}
+void discord_link_async() {
+    discord_offer_done();   // asked for: the one-time offer has nothing left to say
+    if (!discord_running()) { weblogin_async(true); return; }
+    const std::string base = http_base();
+    { std::lock_guard<std::mutex> l(g_mu); if (g_ident_busy) return; if (base.empty()) { g_ident_status = "no spectator server set"; return; } g_ident_status = "working..."; }
+    std::thread([base] {
+        if (ensure_registered(base)) { identity_sync_async(true); return; }
+        std::lock_guard<std::mutex> l(g_mu); g_ident_status = g_reg_status;
     }).detach();
 }
 std::string http_erase_profile(const std::string& base, const std::string& id_hex, const std::string& token_hex) {

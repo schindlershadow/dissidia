@@ -1663,7 +1663,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SPEC_DISCORD_LINK:
             m.label = "Link My Discord";
             m.value = psp_spectate_cfg::discord_link_state();
-            m.help = "Link my Discord to my matches\nSends your Discord user id (the account Discord is running as; stored hashed, nothing else is read) to the spectator site so all your installs count as one player and show on your My matches page. Needs Discord running on this device and the spectator server set. Press Cross.";
+            m.help = "Link my Discord to my matches\nTies your Discord account to your player on the spectator site, so all your installs count as one player and you can sign in there with Discord. With Discord running on this device it is done at once; otherwise you get a link and a QR code to do it in a browser or on your phone. Only your Discord user id is read, and it is stored hashed. No online match is needed first. Press Cross.";
             break;
         case ROW_SPEC_WEB:
             m.label = "Manage My Matches On The Web";
@@ -3853,7 +3853,7 @@ bool signin_qr_dlg(psp_sddialog::SetDialog* d = nullptr) {
 // Spectator site: the recovery code (kind 1) and the web sign-in link as text + QR code (kind 2), in the dialog slot; neither is logged.
 bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
     if (g_dlg_open) return false;
-    if (g_spec_dlg == 0) { if (psp_spectate_cfg::web_link(false).fresh) g_spec_dlg = 2; else return false; }
+    if (g_spec_dlg == 0) { if (!psp_spectate_cfg::web_link(false).fresh) return false; g_spec_dlg = 2; g_dlg_sel = 0; }
     static std::string cached; static int n = 0; static std::vector<uint8_t> mods; static psp_spectate_cfg::WebLink link;
     if (g_spec_dlg == 2) { const psp_spectate_cfg::WebLink w = psp_spectate_cfg::web_link(true); if (w.fresh) link = w; }
     if (g_spec_dlg == 2) g_spec_link_url = link.url;
@@ -3865,22 +3865,24 @@ bool spec_dlg(psp_sddialog::SetDialog* d = nullptr) {
             d->text = "Write this down. It lets you get your match history back after a reinstall, and delete your matches if you lose the game.\n\n" + g_spec_notice;
         } else if (g_spec_dlg == 4) {
             d->title = "Link your Discord?";
-            if (psp_spectate_cfg::discord_link_state() == "Discord Not Running")   // Android, or no Discord app running (e.g. the Deck's Game Mode): link through the website
-                d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nPick Open link for a sign-in link and QR code: on the website, open My matches and press Link Discord. (On a PC or the Deck's Desktop Mode with Discord running, Network > Link My Discord does it directly.)";
-            else
-                d->text = "Linking your Discord account puts your name and avatar on your spectator profile and rankings.\n\nDiscord is running: pick Link to do it now (it is also under Network > Link My Discord).";
+            d->text = std::string("All your devices then count as one player on the spectator site, and you can sign in there with Discord.\n\n") +
+                      (psp_spectate_cfg::discord_running() ? "Discord is running: Link Now does it at once. To do it on your phone, pick Show QR Code."
+                                                           : "Link Now shows a link and a QR code: open it here or scan it with your phone.") +
+                      "\n\nYou can also do it later: Network > Link My Discord.";
         } else if (g_spec_dlg == 1) {
             const psp_spectate_cfg::Key k = psp_spectate_cfg::key();
             d->title = "Recovery code";
-            d->text = k.recovery.empty() ? std::string("There is no recovery code yet: it is issued when your install registers with the spectator server (the first online match you share).")
+            d->text = k.recovery.empty() ? std::string("There is no recovery code yet: it is issued when your install registers with the spectator server (the first online match you share, or Link My Discord).")
                                          : "Keep this private. Anyone with it can take over your shared matches.\n\n" + k.recovery;
         } else {
-            d->title = "Manage my matches on the web";
-            d->text = "Valid 10 minutes, one use. Open this link (or scan the QR code):\n" + link.url;
+            d->title = link.discord ? "Link your Discord" : "Manage my matches on the web";
+            d->text = std::string("Valid 10 minutes, one use. Open this link (or scan the QR code)") + (link.discord ? ", then press Link my Discord:\n" : ":\n") + link.url;
+            if (const size_t h = d->text.find("#/me"); h != std::string::npos) d->text.insert(h, "\n");   // one line is too long for the dialog: the code would be cut off
             d->qr_n = n; d->qr = mods;
         }
         if (g_spec_dlg == 2) d->buttons = {"Open On This Device", "Close"};
-        else d->buttons = {g_spec_dlg == 4 ? (psp_spectate_cfg::discord_link_state() == "Discord Not Running" ? "Open link" : "Link") : "Close"};
+        else if (g_spec_dlg == 4) { d->buttons = {"Link Now"}; if (psp_spectate_cfg::discord_running()) d->buttons.push_back("Show QR Code"); d->buttons.push_back("Not Now"); }   // (Back picks the last one)
+        else d->buttons = {"Close"};
     }
     return true;
 }
@@ -3902,9 +3904,9 @@ void dlg_pick(int i) {
             g_dirty = true;
             return;
         }
-        const int was = g_spec_dlg; g_spec_dlg = 0; g_dirty = true;
-        if (was == 4) { if (psp_spectate_cfg::discord_link_state() == "Discord Not Running") psp_spectate_cfg::weblogin_async(); else psp_spectate_cfg::identity_sync_async(true); }
-        else if (was == 3 && psp_spectate_cfg::discord_offer_pending()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; }   // after the first recovery code: offer the Discord link once
+        const int was = g_spec_dlg, last = dlg_n() - 1; g_spec_dlg = 0; g_dirty = true;
+        if (was == 4) { if (i == 0) psp_spectate_cfg::discord_link_async(); else if (i < last) psp_spectate_cfg::weblogin_async(true); }
+        else if (was == 3 && psp_spectate_cfg::discord_offer_pending()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; g_dlg_sel = 0; }   // after the first recovery code: offer the Discord link once
         return;
     }
     if (g_dlg_open) { dialog_choose(i); return; }
@@ -4434,7 +4436,7 @@ void confirm_row() {
     case ROW_SPEC_RECOVERY: g_spec_dlg = 1; g_dlg_sel = 0; g_dirty = true; break;
     case ROW_SPEC_RESTORE: edit_begin(14); return;
     case ROW_SPEC_WEB: psp_spectate_cfg::weblogin_async(); g_dirty = true; break;
-    case ROW_SPEC_DISCORD_LINK: psp_spectate_cfg::identity_sync_async(true); g_dirty = true; break;
+    case ROW_SPEC_DISCORD_LINK: psp_spectate_cfg::discord_link_async(); g_dirty = true; break;
     case ROW_CLOUD_NOW:
         if (psp_cloud_svc::configured() && psp_cloud_svc::status().state != psp_cloud_svc::Status::Syncing) psp_cloud_svc::sync_now();
         break;
@@ -5385,7 +5387,7 @@ void psp_settings_tick() {
     } else if (signin_qr_dlg(&sc.dlg)) {
         sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
     } else if (spec_dlg(&sc.dlg)) {
-        sc.dlg.sel = 0; sc.dlg.hover = g_dlg_hover;
+        sc.dlg.sel = std::clamp(g_dlg_sel, 0, int(sc.dlg.buttons.size()) - 1); sc.dlg.hover = g_dlg_hover;
     } else if (psp_saves::Dialog d; saves_dlg(&d)) {
         sc.dlg.active = true;
         sc.dlg.title = d.title;

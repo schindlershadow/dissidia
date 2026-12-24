@@ -1297,6 +1297,17 @@ class Server:
             r[0] = tok; r[3], r[4] = None, 0
         return tok
 
+    async def create_pub(self, debug=False):
+        """a new publisher (an install that registers, or a player who first signs in on the site with Discord) -> (id, token, recovery code)"""
+        pub = "%016x" % secrets.randbits(64)
+        while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
+        tok, code = secrets.token_bytes(16), self.newcode(5)
+        await asyncio.get_running_loop().run_in_executor(None, self.store.register_pub, pub, tok, code, time.time(), debug)
+        self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
+        if debug: self.debug_pubs.add(pub)
+        self.m["registered"] += 1
+        return pub, tok, code
+
     async def private_route(self, w, method, path, q, hd, body, ip):
         loop = asyncio.get_running_loop()
         c, m = self.cfg, self.m
@@ -1307,13 +1318,7 @@ class Server:
         if path == "/api/register" and method == "POST":
             if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
                 m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
-            pub = "%016x" % secrets.randbits(64)
-            while pub in self.pubs or int(pub, 16) == 0: pub = "%016x" % secrets.randbits(64)
-            tok, code = secrets.token_bytes(16), self.newcode(5)
-            await loop.run_in_executor(None, self.store.register_pub, pub, tok, code, time.time(), bool(data.get("debug")))
-            self.pubs[pub] = [tok, time.time(), False, None, 0, 0]
-            if data.get("debug"): self.debug_pubs.add(pub)
-            m["registered"] += 1
+            pub, tok, code = await self.create_pub(bool(data.get("debug")))
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": code, "udp_port": c["udp_port"]}); return True
         # --- recover: recovery code -> new token (old one dies) + a fresh recovery code
@@ -1446,7 +1451,7 @@ class Server:
             if data.get("code"):
                 ent = self.webcodes.pop(str(data["code"]).upper().strip(), None)         # single use, popped before the expiry check
                 if ent and ent[1] >= time.time() and self.pub_ok_status(ent[0]): pub = ent[0]
-            elif data.get("discord_token"):               # sign in with Discord: the player whose game / site linked this account
+            elif data.get("discord_token"):               # sign in with Discord: the player who linked this account, or a new one
                 tok = str(data["discord_token"])
                 if not re.fullmatch(r"[A-Za-z0-9._~+/=-]{10,200}", tok):
                     await R(400, {"error": "bad_token"}); return True
@@ -1454,10 +1459,15 @@ class Server:
                 if not did:
                     await R(403, {"error": "discord_rejected"}); return True
                 dh = ID.discord_hash(self.secret, did)
-                cand = [x for x in await loop.run_in_executor(None, self.store.pubs_by_discord, dh) if self.pub_ok_status(x)]
-                if not cand:
-                    await R(404, {"error": "discord_not_linked"}); return True
-                pub = cand[0]
+                known = await loop.run_in_executor(None, self.store.pubs_by_discord, dh)
+                pub = next((x for x in known if self.pub_ok_status(x)), None)
+                if not pub:
+                    if known or not dh:                   # blocked installs only: no fresh account around the block
+                        await R(403, {"error": "discord_rejected"}); return True
+                    if not self.bucket(self.regb, ("reg", ip), c["register_per_ip_hour"] / 3600, c["register_per_ip_hour"]).take():
+                        m["reg_denied"] += 1; await R(429, {"error": "rate_limited"}); return True
+                    pub = (await self.create_pub())[0]
+                    self.apply_ident(pub, {"discord_id": did})      # a game that reports the same Discord account later joins this player
             elif data.get("recovery_code"):
                 p2, revoked = await loop.run_in_executor(None, self.store.pub_by_recovery, str(data["recovery_code"]))
                 if p2 and not revoked: pub = p2
