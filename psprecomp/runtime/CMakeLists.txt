@@ -293,6 +293,7 @@ set(RUNTIME_SOURCES
     src/psp_download.cpp
     src/psp_fg_install.cpp
     src/psp_fg_pace.cpp
+    src/psp_fg.cpp
     src/psp_fx_manifest.cpp
     src/psp_fx_shader.cpp
     src/psp_fep_log.cpp
@@ -721,6 +722,18 @@ add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_
 target_include_directories(test_settings_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_settings_ui PRIVATE PkgConfig::FREETYPE)
 add_test(NAME settings_ui COMMAND test_settings_ui)
+if(NOT WIN32 AND NOT ANDROID)
+    # The Frame Generation row of the real menu, with the download and the GPU faked; once more as a build without it.
+    foreach(t test_settings_fg test_settings_nofg)
+        add_executable(${t} tests/test_settings_fg.cpp)
+        target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${PSPRECOMP_OUTPUT_DIR}/include ${PSP_VKGL_INCLUDES})
+        target_compile_definitions(${t} PRIVATE GL_SILENCE_DEPRECATION $<$<BOOL:${PSP_VKGL_SOURCES}>:VK_NO_PROTOTYPES>)
+        target_link_libraries(${t} PRIVATE psprecomp_core)
+    endforeach()
+    target_compile_definitions(test_settings_nofg PRIVATE TEST_NO_FG)
+    add_test(NAME settings_fg COMMAND test_settings_fg)
+    add_test(NAME settings_fg_unsupported COMMAND test_settings_nofg)
+endif()
 add_executable(test_savedata_hle tests/test_savedata_hle.cpp tests/stub_spectate_key.cpp tests/stub_wmap.cpp
     src/hle/psp_savedata_crypto.cpp src/hle/psp_savedata_dialog.cpp
     ${PSP_SAVE_SOURCES} ${PSP_CLOUD_SOURCES} ${PSP_UI_FONTS_CPP})
