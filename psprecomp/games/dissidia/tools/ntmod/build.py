@@ -448,6 +448,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         src.co = to_world(lean(rig_bytes, from_world(np.asarray(src.co, float)), src.weights, recipe.get('lean', ('mant',)), log))
         mend(Character.load(rig_bytes), from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights,
              lambda b: _loose_bone(b) and _loose_bone(re.sub('_c$', '', b)), log)
+        for k, on in (recipe.get('ride') or {}).items():    # again: mend changed what they ride on (the Ninja's fringe floated off)
+            _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     _eyelid_material(src)
     return src, lid_pics, strip, {'gain': gain.tolist() if has_hair else None, 'grip': grip_rig}
 
