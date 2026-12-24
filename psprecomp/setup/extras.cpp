@@ -237,7 +237,7 @@ std::vector<Extra> make_extras() {
         f.parent = "nt_models";
         f.feature = "nt_models";
         f.title = "Fighters";
-        f.help = "Press Confirm to choose which fighters get their Dissidia NT model. The others keep the original one.";
+        f.help = "Choose which fighters get their Dissidia NT model. The others keep the original one.";
         f.icon = "crystal";
         f.android = false;
         f.picks = true;

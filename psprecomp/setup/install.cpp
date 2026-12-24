@@ -1080,6 +1080,12 @@ bool disc_files_present(const std::string& workdir, const std::string& game_dir)
 
 static long long tree_has(const std::string& p, long long bytes) { return is_dir(p) || is_file(p) ? bytes : 0; }
 
+long long extra_bytes(const Extra& e, const Options& o) {
+    const std::string few = o.get("nt_fighters");
+    if (e.key != "nt_models" || few == "all") return e.need_bytes;
+    return e.need_bytes - std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ',')) * (120LL << 20);   // of 27, 0.12 GB each
+}
+
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only) {
     long long n = 0;
     if (!extras_only) {
@@ -1095,9 +1101,7 @@ long long needed_bytes(bool android, const std::string& workdir, const Options& 
     } else {
         n = 256LL << 20;   // the copy step
     }
-    for (const Extra& e : extras()) if (o.on(e.key) && (e.parent.empty() || o.on(e.parent))) n += e.need_bytes;
-    const std::string few = o.get("nt_fighters");   // some of the 27: 0.12 GB less for each other one
-    if (o.on("nt_models") && few != "all") n -= std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ',')) * (120LL << 20);
+    for (const Extra& e : extras()) if (o.on(e.key) && (e.parent.empty() || o.on(e.parent))) n += extra_bytes(e, o);
     return n;
 }
 

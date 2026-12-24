@@ -169,7 +169,7 @@ struct Browser {
 // -------------------------------------------------------------------------------------------------------------- app
 constexpr bool kShowAndroid = false;   // the Android version's options are hidden on PC for now; true brings them back
 
-enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Log, Done, Failed, Checking, Working, UpdateAvail, Message, Report, ReportText, UninstallConfirm, DiscNeeded };
+enum class Screen { Welcome, PickInfo, PickIso, PickUndub, Waiting, InstallDir, BrowseDir, TypePath, Options, Build, Log, Done, Failed, Checking, Working, UpdateAvail, Message, Report, ReportText, UninstallConfirm, DiscNeeded, Fighters };
 // What a file/folder pick is for.
 enum class Pick { Iso, Disc, Dir };   // Disc: the second disc image of an extra (pick_extra; setup/extras.cpp)
 
@@ -279,6 +279,61 @@ struct App {
     std::string step_note;      // what the optional steps (Steam, extras) reported, shown at the end
     bool step_failed = false;   // one of them failed
     bool extras_mode = false;   // the Options page opened from "Change extras" on an installed game: only the extras, applied without a rebuild
+
+    // ---- the Dissidia NT fighters and how long they take here (nt_mod.py estimate; docs/installer.md) ----
+    struct Fighter { std::string id, name; int seconds = 0; bool on = true; };   // seconds: 0 = it is there already
+    std::vector<Fighter> fighters;
+    setup::Proc est_proc;
+    std::string est_for;        // what the running / last estimate was asked for (folder, graphics card)
+    int est_jobs = 1, est_setup = 0;
+    bool est_gpu = false;
+
+    void ask_estimate() {   // when the Options page shows the NT row turned on, and again when the folder or the card switch changed
+        const std::string dir = extras_mode ? cur_workdir() : workdir, want = dir + (opt.on("nt_gpu") ? "|gpu" : "|cpu");
+        if (est_for == want || est_proc.busy() || !opt.on("nt_models")) return;
+        est_for = want;
+        std::vector<std::string> argv = {layout.python, (fs::path(layout.game_dir) / "tools/nt_mod.py").string(), "estimate", "--work", dir};
+        if (!opt.on("nt_gpu")) argv.push_back("--no-gpu");
+        fighters.clear();
+        est_proc.start(argv, {{"PYTHONUNBUFFERED", "1"}}, "");
+    }
+    void pump_estimate() {
+        std::string line;
+        while (est_proc.read_line(line)) {
+            int gpu = 0, at = 0;
+            char id[64];
+            Fighter f;
+            if (std::sscanf(line.c_str(), "ESTIMATE jobs=%d setup=%d gpu=%d", &est_jobs, &est_setup, &gpu) == 3) est_gpu = gpu != 0;
+            else if (std::sscanf(line.c_str(), "FIGHTER %63s %d %n", id, &f.seconds, &at) == 2 && at > 0) {
+                f.id = id; f.name = line.substr((size_t)at);
+                const std::string v = opt.get("nt_fighters");
+                f.on = v == "all" || ("," + v + ",").find("," + f.id + ",") != std::string::npos;
+                fighters.push_back(f);
+            }
+            dirty = true;
+        }
+    }
+    int fighters_on() const { return (int)std::count_if(fighters.begin(), fighters.end(), [](const Fighter& f) { return f.on; }); }
+    // "about 12 minutes" ("": nothing to build): the fighters that are on and not there yet, est_jobs of them at a time
+    std::string fighters_time() const {
+        int sum = 0, longest = 0;
+        for (auto& f : fighters) if (f.on) { sum += f.seconds; longest = std::max(longest, f.seconds); }
+        if (!sum) return "";
+        const int m = (est_setup + std::max(longest, sum / std::max(est_jobs, 1)) + 59) / 60;
+        if (m < 90) return m < 2 ? "about a minute" : "about " + std::to_string(m) + " minutes";
+        char h[32];
+        std::snprintf(h, sizeof h, "about %.1f hours", m / 60.0);
+        return h;
+    }
+    void keep_fighters() {   // the page's ticks into the options
+        std::string v;
+        for (auto& f : fighters) if (f.on) v += (v.empty() ? "" : ",") + f.id;
+        opt.set("nt_fighters", fighters_on() == (int)fighters.size() ? "all" : v);
+        if (v.empty()) {   // none: the extra is off, and turned on again it means all
+            opt.set("nt_fighters", "all"); opt.set("nt_models", "0");
+            for (auto& f : fighters) f.on = true;
+        }
+    }
 
     // "Report an issue" (psp_report.cpp, the game's code)
     std::string rep_text;                 // what the player typed
@@ -1031,6 +1086,7 @@ struct App {
         extras_mode = true;
         workdir = state.workdir;
         opt = state.options;
+        est_for.clear();   // (what is installed may have changed)
         opt.clear_discs();   // a saved path from the install is no longer valid
         go(Screen::Options, setup::extras().empty() ? "" : setup::extras()[0].title);
     }
@@ -1102,6 +1158,7 @@ struct App {
 
     void toggle_extra(const setup::Extra& e, int dir) {
         dirty = true;
+        if (e.picks) { if (!fighters.empty() && !est_proc.busy()) go(Screen::Fighters); return; }
         if (e.choices.empty()) {
             opt.set(e.key, opt.on(e.key) ? "0" : "1");
             if (!opt.on(e.key) && !e.disc.key.empty()) opt.set(e.disc.key, "");   // its disc is picked again when turned on
@@ -1160,6 +1217,7 @@ struct App {
         case Screen::TypePath: back(Screen::BrowseDir); break;
         case Screen::ReportText: back(Screen::Report); break;
         case Screen::InstallDir: pick = Pick::Iso; before_pick = Screen::Welcome; back(Screen::PickInfo); break;
+        case Screen::Fighters: keep_fighters(); back(Screen::Options); break;
         case Screen::Options: if (extras_mode) { extras_mode = false; back(Screen::Welcome); } else back(Screen::InstallDir); break;
         case Screen::Build: ask_cancel(false); break;
         case Screen::Log: back(log_back == Screen::Build && !building ? Screen::Welcome : log_back); break;
@@ -1254,6 +1312,7 @@ struct App {
         case Screen::ReportText: text_page(p, "Report an issue", "What went wrong?", "A few words are enough: what you did, what you expected, what happened."); break;
         case Screen::InstallDir: folder_page(p); break;
         case Screen::Options: options_page(p); break;
+        case Screen::Fighters: fighters_page(p); break;
         case Screen::Build: build_page(p); break;
         case Screen::Log: log_page(p); break;
         case Screen::Done: done_page(p); break;
@@ -1421,6 +1480,7 @@ struct App {
         using ui::Icon;
         p.key = extras_mode ? "extras" : "options";
         p.back = p.compact = p.details = p.big_crystal = true;
+        ask_estimate();
         if (extras_mode) head(p, "Installed game", "Change extras", "Turn extras on or off without a rebuild. Extras from a second disc keep their files when off.");
         else head(p, "Step 3", "Options", (iso.empty() ? std::string() : "Game file: " + fs::path(iso).filename().string() + ". ") + "Extras can be changed later without building again.");
         if (!save_sources_scanned) {
@@ -1446,7 +1506,10 @@ struct App {
             c.enabled = available;
             c.indent = e.parent.empty() ? 0.f : 28.f;
             std::string help = e.help;
-            if (e.choices.empty()) { c.kind = ui::Kind::Toggle; c.on = available && opt.on(e.key); }
+            if (e.picks) {
+                c.value = fighters.empty() ? (opt.get(e.key) == "all" ? "All" : "Some") : fighters_on() == (int)fighters.size() ? "All" : std::to_string(fighters_on()) + " of " + std::to_string(fighters.size());
+                c.adjust = nullptr;
+            } else if (e.choices.empty()) { c.kind = ui::Kind::Toggle; c.on = available && opt.on(e.key); }
             else {
                 c.kind = ui::Kind::Choice;
                 for (const auto& ch : e.choices) if (ch.value == opt.get(e.key)) { c.value = ch.label; help += (help.empty() ? "" : " ") + ch.help; }
@@ -1456,7 +1519,12 @@ struct App {
                 const std::string have = opt.get(e.disc.key);
                 c.note = !have.empty() ? "Uses " + shorten(fs::path(have).filename().string(), e.need_bytes > 0 ? 27 : 42) : e.disc.patterns.front() == ".iso" ? "Needs a second disc image" : "You choose the file next";
             }
-            if (e.need_bytes > 0) c.note += (c.note.empty() ? "Needs about " : "  \xC2\xB7  ") + human_size((uintmax_t)e.need_bytes) + " of space";
+            if (e.need_bytes > 0) c.note += (c.note.empty() ? "Needs about " : "  \xC2\xB7  ") + human_size((uintmax_t)setup::extra_bytes(e, opt)) + " of space";
+            if (e.key == "nt_models" && c.on && !fighters.empty()) {
+                const std::string t = fighters_time();
+                c.note = t.empty() ? "All built already" : "A" + t.substr(1) + " on this PC  \xC2\xB7  " + human_size((uintmax_t)setup::extra_bytes(e, opt)) + " of space";
+                if (!t.empty()) help += " Here " + std::to_string(est_jobs) + (est_jobs == 1 ? " fighter is" : " fighters are") + " built at a time, " + (est_gpu ? "with" : "without") + " the graphics card.";
+            }
             add(c, help);
         }
         section = extras_mode ? "MORE" : "YOUR GAME";
@@ -1516,6 +1584,28 @@ struct App {
         start.detail = extras_mode ? std::string("Adds the extras you turned on and removes the HD textures if you turned them off. The game is not rebuilt.")
                                    : "Reads your game file and builds the game in " + workdir + ". You can cancel and continue later.";
         p.cards.push_back(start);
+    }
+
+    void fighters_page(ui::Page& p) {
+        using ui::Icon;
+        p.key = "fighters";
+        p.back = p.compact = p.big_crystal = true;
+        const int n = fighters_on();
+        const std::string t = fighters_time();
+        head(p, "Dissidia NT models", "Choose fighters", "The others keep their original model. A fighter that is built already is removed when you turn it off.");
+        ui::Card all = button(Icon::Check, "Choose all", [this] { for (auto& f : fighters) f.on = true; changed(); }, ui::Style::Normal, 2);
+        ui::Card none = button(Icon::Close, "Choose none", [this] { for (auto& f : fighters) f.on = false; changed(); }, ui::Style::Normal, 2);
+        p.cards = {all, none};
+        for (size_t i = 0; i < fighters.size(); i++) {
+            const Fighter& f = fighters[i];
+            const int m = (f.seconds + 59) / 60;
+            ui::Card c = card(Icon::None, f.name, !f.seconds ? "Built already" : m == 1 ? "1 minute" : std::to_string(m) + " minutes", [this, i] { fighters[i].on = !fighters[i].on; changed(); });
+            c.kind = ui::Kind::Toggle; c.on = f.on; c.cols = 2;
+            p.cards.push_back(c);
+        }
+        ui::Card done = primary(Icon::Check, "Done", !n ? "No fighter: the Dissidia NT models are turned off." : std::to_string(n) + " of " + std::to_string(fighters.size()) + (t.empty() ? ". All built already." : ". A" + t.substr(1) + " on this PC."), [this] { cancel(); });
+        done.pinned = true;
+        p.cards.push_back(done);
     }
 
     std::string run_title() const {
@@ -2059,7 +2149,7 @@ struct App {
         while (!quit) {
             const Uint32 fl = SDL_GetWindowFlags(win);
             const bool visible = shown && !(fl & (SDL_WINDOW_MINIMIZED | SDL_WINDOW_HIDDEN)), focused = fl & SDL_WINDOW_INPUT_FOCUS;
-            const bool busy = building || checking || work.valid() || rep_working || dialogs_pending() || notes_proc.busy();
+            const bool busy = building || checking || work.valid() || rep_working || dialogs_pending() || notes_proc.busy() || est_proc.busy();
             // How often to draw: 60 a second for changes, 30 for the slow motion of the background, 10 in the background, else only when something changed.
             const bool draws = dirty || dirty_draw || v.animating || flash_until;
             const int64_t gap = draws ? (focused || dirty || dirty_draw ? 16 : 100) : v.still ? -1 : focused ? 33 : 100;
@@ -2073,6 +2163,7 @@ struct App {
             poll_native();
             pump_report();
             pump_notes();
+            pump_estimate();
             if (checking) pump_check();
             if (building) pump_build();
             pump_work();
@@ -2230,7 +2321,7 @@ static bool write_png(SDL_Surface* s, const std::string& path) {
 static int run_screenshots(App& app, const std::string& out, std::vector<std::pair<int, int>> sizes, const std::string& only) {
     std::error_code ec;
     fs::create_directories(out + "/game", ec);
-    { std::ofstream(out + "/game/features.ini") << "hd_textures=1\njp_audio=1\nd1_moves=1\nandroid=1\nsteam=1\n"; }
+    { std::ofstream(out + "/game/features.ini") << "hd_textures=1\njp_audio=1\nd1_moves=1\nnt_models=1\nandroid=1\nsteam=1\n"; }
     fs::create_directories(out + "/browse/Dissidia 012 (Europe)", ec);
     for (const char* d : {"Music", "Saves", "A folder with a rather long name that does not end where one expects it to end, but goes on for a while"}) fs::create_directories(out + "/browse/" + d, ec);
     { std::ofstream(out + "/browse/Dissidia 012 (Europe).iso") << std::string(3000, ' '); std::ofstream(out + "/browse/Dissidia 012 undub.cso") << std::string(2000, ' '); }
@@ -2335,6 +2426,13 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.go(Screen::Options, "Import saves"); shot("06b_options_more");
         app.v.pad = true; app.go(Screen::Options, "Japanese voices (undub)"); shot("06c_options_controller"); app.v.pad = false;
         app.opt.set("hd_textures", "0"); app.go(Screen::Options); shot("06d_options_no_textures"); app.opt.set("hd_textures", "1");
+        app.opt.set("nt_models", "1"); app.est_for = app.workdir + "|gpu"; app.est_jobs = 5; app.est_setup = 60; app.est_gpu = true; app.fighters.clear();   // (no tool runs here)
+        for (const char* f : {"Bartz", "Cecil", "Cloud", "Cloud of Darkness", "Emperor", "Exdeath", "Firion", "Gabranth", "Garland", "Golbez", "Jecht", "Kain", "Kefka", "Kuja", "Lightning", "Onion Knight", "Warrior of Light"})
+            app.fighters.push_back({f, f, 80, app.fighters.size() % 4 != 1});
+        app.go(Screen::Options, "Dissidia NT models"); shot("06e_options_nt");
+        app.go(Screen::Options, "Fighters"); shot("06f_options_fighters");
+        app.go(Screen::Fighters, "Cloud"); shot("06g_fighters");
+        app.opt.set("nt_models", "0");
         app.extras_mode = true; app.go(Screen::Options); shot("07_extras"); app.extras_mode = false;
         app.message("Extras", "Nothing needed to be added: the extras you chose are already in place.", Screen::Welcome); shot("07b_message");
         {
