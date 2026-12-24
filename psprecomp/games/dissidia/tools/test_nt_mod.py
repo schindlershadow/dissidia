@@ -116,4 +116,20 @@ assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory'
 cp = 'cp%d%d' % sys.version_info[:2]
 assert not pydeps.wheel_fits('numpy-2.3.4-cp39-cp39-win_amd64.whl') and not pydeps.wheel_fits('numpy-2.3.4-%s-%s-musllinux_1_2_x86_64.whl' % (cp, cp))
 assert pydeps.wheel_fits('pycparser-3.12-py3-none-any.whl') and not pydeps.wheel_fits('wgpu-1-py3-none-sunos_sparc.whl')
+import charmod  # noqa: E402
+with tempfile.TemporaryDirectory() as t:                  # Windows calls every file executable: a data file of an unknown type passes, a program does not
+    for name in ('lids.npz', 'x.exe'):
+        put(os.path.join(t, 'm', name), {})
+    was, access = (os.name, charmod.MODS_SRC), os.access
+    charmod.MODS_SRC, os.access = t, lambda *a, **k: True
+    try:
+        for system, bad in (('nt', 'x.exe'), ('posix', 'lids.npz')):
+            os.name = system
+            try:
+                charmod.check_mod_files('m')
+                raise AssertionError('x.exe passed')
+            except SystemExit as e:
+                assert bad in str(e) and ('lids.npz' in str(e)) == (system == 'posix')
+    finally:
+        (os.name, charmod.MODS_SRC), os.access = was, access
 print('ok')

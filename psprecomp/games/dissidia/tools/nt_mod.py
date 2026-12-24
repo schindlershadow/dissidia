@@ -415,13 +415,17 @@ def cost(recipe):
 
 
 def speed_test():
-    """seconds of a fixed piece of work, the best of a few: one core of this computer against the one COST is from"""
+    """seconds of a fixed piece of work, the best in one second (a laptop needs that to reach its full clock): one core of this
+    computer against the one COST is from"""
     def work():
         t, x = time.perf_counter(), 0
         for i in range(400000):
             x = (x * 31 + i) & 0xffffff
         return time.perf_counter() - t
-    return min(work() for _ in range(5))
+    end, best = time.perf_counter() + 1, work()
+    while time.perf_counter() < end:
+        best = min(best, work())
+    return best
 
 
 def has_gpu():

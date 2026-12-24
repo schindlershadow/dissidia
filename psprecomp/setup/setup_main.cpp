@@ -2261,10 +2261,12 @@ int run_report_cli(const setup::Layout& l, const std::string& dir, const std::st
 // The wizard is a GUI-subsystem program (no console window when started from Explorer). When started from a terminal its
 // --headless / --play output still goes there: attach to the parent console.
 static void attach_parent_console() {
+    auto redirected = [](DWORD h) { const DWORD t = GetFileType(GetStdHandle(h)); return t == FILE_TYPE_DISK || t == FILE_TYPE_PIPE; };   // > file, | program: keep it
+    const bool out = redirected(STD_OUTPUT_HANDLE), err = redirected(STD_ERROR_HANDLE);   // (before AttachConsole, which can replace them)
     if (AttachConsole(ATTACH_PARENT_PROCESS)) {
         FILE* f;
-        freopen_s(&f, "CONOUT$", "w", stdout);
-        freopen_s(&f, "CONOUT$", "w", stderr);
+        if (!out) freopen_s(&f, "CONOUT$", "w", stdout);
+        if (!err) freopen_s(&f, "CONOUT$", "w", stderr);
     }
 }
 #else
