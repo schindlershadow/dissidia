@@ -1,11 +1,13 @@
 // fake_fg_host.cpp on Windows: the same protocol 3 over the named pipe the client made (argv[2]); handle values follow the
 // request. argv[1] (the model dir) carries the same test flags, plus --linger (stay after the pipe closed, like a hung host).
+// The arguments are read from the wide command line and checked as UTF-8, as channel_win.cpp does.
 // It refuses Hello if it was given a console or inherited a handle it should not have.
 #include "psp_fg_protocol.h"
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+#include <shellapi.h>   // CommandLineToArgvW
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -40,16 +42,19 @@ static void reply(HANDLE pipe, int failed, uint32_t first, uint32_t second, cons
 }
 static void refuse(HANDLE pipe, const char* why) { reply(pipe, 1, 0, 0, why, std::strlen(why) + 1); }
 
-int main(int argc, char** argv) {
-    if (argc != 3) return 2;
-    const char* args = argv[1];
+int main() {
+    int argc = 0;
+    wchar_t** argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (!argv || argc != 3) return 2;
+    static char args[4096];
+    if (!WideCharToMultiByte(CP_UTF8, 0, argv[1], -1, args, sizeof args, nullptr, nullptr)) return 2;
     const bool bad = std::strstr(args, "--bad-protocol") != nullptr, linger = std::strstr(args, "--linger") != nullptr;
     const int die_after = flag(args, "--die-after="), hang_after = flag(args, "--hang-after=");
     // The test's inheritable event: setting it through the same value only works if we inherited it.
     if (const char* stray = std::getenv("PSP_TEST_STRAY")) SetEvent(reinterpret_cast<HANDLE>(static_cast<intptr_t>(std::strtoll(stray, nullptr, 10))));
 
     Channel chan[2];
-    chan[0].pipe = CreateFileA(argv[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+    chan[0].pipe = CreateFileW(argv[2], GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
     DWORD mode = PIPE_READMODE_MESSAGE;
     if (chan[0].pipe == INVALID_HANDLE_VALUE || !SetNamedPipeHandleState(chan[0].pipe, &mode, nullptr, nullptr)) return 1;
     for (Channel& c : chan) c.ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
@@ -88,7 +93,7 @@ int main(int argc, char** argv) {
             const char* v2 = std::getenv("DISABLE_VK_LAYER_VALVE_steam_fossilize_1");
             if (!v1 || std::strcmp(v1, "1") || !v2 || std::strcmp(v2, "1")) refuse(pipe, "wrong environment");
             else if (GetConsoleWindow()) refuse(pipe, "has a console window");
-            else if (!std::strncmp(args, "--echo ", 7) && std::strcmp(args, "--echo a \"b\" c\\\\ d\\")) refuse(pipe, "the argument arrived changed");
+            else if (!std::strncmp(args, "--echo ", 7) && std::strcmp(args, "--echo a \"b\" \xc3\xbc\xc3\xb1 \xe3\x83\x95\xe3\x82\xa9 c\\\\ d\\")) refuse(pipe, "the argument arrived changed");
             else reply(pipe, 0, bad ? 2 : kFgProtocol, sizeof(FgRequest), nullptr, 0);
         } else if (q.op == kFgDevices) {
             FgDevice d[2] = {};

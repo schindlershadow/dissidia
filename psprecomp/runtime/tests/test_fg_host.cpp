@@ -212,6 +212,9 @@ static void no_fd_leak() {
         h.close_context();
         sleep_ms(50);
         const int before = fd_count(), host_before = host_handles(fake_host());
+#ifdef _WIN32
+        CHECK(before > 0 && host_before > 0);   // or nothing was measured
+#endif
         for (int i = 0; i < 50; i++) { CHECK(open_fake(h, 1280, &err)); h.close_context(); }
         for (int i = 0; i < 50; i++) { err.clear(); CHECK(!open_fake(h, 0, &err)); CHECK(err == "bad size"); }
         sleep_ms(50);   // the host closes a context's pipe after we did
@@ -228,7 +231,9 @@ static void no_fd_leak() {
 }
 
 #ifdef _WIN32
-// A host in a folder with spaces and names outside ASCII, and an argument with quotes and a trailing backslash.
+// A host in a folder with spaces and names outside ASCII, and an argument (the model folder) with names outside ASCII, quotes and
+// a trailing backslash. The fake expects the same bytes (UTF-8).
+static const char kEchoArg[] = "--echo a \"b\" \xc3\xbc\xc3\xb1 \xe3\x83\x95\xe3\x82\xa9 c\\\\ d\\";
 static void odd_paths_and_arguments() {
     namespace fs = std::filesystem;
     const fs::path dir = fs::temp_directory_path() / L"psp fg \u00fc\u00f1 \u30d5\u30a9";
@@ -236,7 +241,7 @@ static void odd_paths_and_arguments() {
     fs::create_directories(dir);
     fs::copy_file(fs::u8path(fake_host()), exe, fs::copy_options::overwrite_existing);
     FgHost h; std::string err;
-    CHECK(h.start(exe.u8string(), "--echo a \"b\" c\\\\ d\\", test_gpu(), &err));
+    CHECK(h.start(exe.u8string(), kEchoArg, test_gpu(), &err));
     if (!err.empty()) std::printf("  %s\n", err.c_str());
     h.stop();
     std::error_code ec;

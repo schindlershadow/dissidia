@@ -153,8 +153,9 @@ std::wstring environment() {
     return block;
 }
 
-/// The helper, suspended: no console window, and of our handles only copies of stdout / stderr (its messages reach our log).
-bool spawn_helper(const std::wstring& program, std::wstring command, PROCESS_INFORMATION* pi, std::string* err) {
+/// The helper, in `job` from its first instant: no console window, and of our handles only copies of stdout / stderr (its messages
+/// reach our log).
+bool spawn_helper(const std::wstring& program, std::wstring command, HANDLE job, PROCESS_INFORMATION* pi, std::string* err) {
     HANDLE std_handles[2] = {};
     DWORD n_std = 0;
     STARTUPINFOEXW si{};
@@ -168,18 +169,19 @@ bool spawn_helper(const std::wstring& program, std::wstring command, PROCESS_INF
             std_handles[n_std++] = *slots[i] = copy;
     }
     SIZE_T bytes = 0;
-    InitializeProcThreadAttributeList(nullptr, 1, 0, &bytes);
+    InitializeProcThreadAttributeList(nullptr, 2, 0, &bytes);
     std::vector<unsigned char> list(bytes);
     si.lpAttributeList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list.data());
-    bool ok = InitializeProcThreadAttributeList(si.lpAttributeList, 1, 0, &bytes);
+    bool ok = InitializeProcThreadAttributeList(si.lpAttributeList, 2, 0, &bytes);
     const bool made = ok;
+    ok = ok && UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_JOB_LIST, &job, sizeof job, nullptr, nullptr);
     if (ok && n_std) {
         si.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
         ok = UpdateProcThreadAttribute(si.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, std_handles, n_std * sizeof(HANDLE), nullptr, nullptr);
     }
     std::wstring env = environment();
     ok = ok && CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, n_std ? TRUE : FALSE,
-                              CREATE_SUSPENDED | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
+                              CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | EXTENDED_STARTUPINFO_PRESENT,
                               env.data(), nullptr, &si.StartupInfo, pi);
     if (!ok && err) *err = last_error("starting the frame generation helper");
     if (made) DeleteProcThreadAttributeList(si.lpAttributeList);
@@ -209,13 +211,9 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
 
     PROCESS_INFORMATION pi{};
     std::string why;
-    if (!spawn_helper(exe, command_arg(exe) + L" " + command_arg(wide(model_dir)) + L" " + command_arg(name), &pi, &why)) return fail("cannot start " + program + ": " + why);
+    if (!spawn_helper(exe, command_arg(exe) + L" " + command_arg(wide(model_dir)) + L" " + command_arg(name), H(job_), &pi, &why)) return fail("cannot start " + program + ": " + why);
     proc_ = I(pi.hProcess);
-    const bool in_job = AssignProcessToJobObject(H(job_), pi.hProcess);
-    if (!in_job) { why = last_error("putting the helper in the job object"); TerminateProcess(pi.hProcess, 1); }
-    else ResumeThread(pi.hThread);
     CloseHandle(pi.hThread);
-    if (!in_job) return fail(why);
 
     OVERLAPPED ov{};
     ov.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr);
