@@ -2078,10 +2078,9 @@ void ge_draw_set_perf_overlay(bool on) {
 
 // ---- Resident vertex buffers for cached decodes (PSPRECOMP_GPU_VCACHE=0 turns them off) ----
 // One static VBO + the two 3D layouts per decode-cache entry (psp_ge_vertex.cpp), made on first use and dropped when
-// the cache drops its entries (its generation changes).
+// the cache drops that entry.
 struct GpuVBuf { GLuint vbo = 0, vao = 0, vao_plain = 0; };
 static std::unordered_map<uint64_t, GpuVBuf> g_vcache;
-static uint64_t g_vcache_gen = 0;
 static bool gpu_vcache_on() {
     static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_GPU_VCACHE"); return !(e && e[0] == '0'); }();
     return on;
@@ -2103,18 +2102,21 @@ static void vcache_layout(bool weights) {
         glEnableVertexAttribArray(5);
     }
 }
-static void gpu_vcache_drop_all() {
-    for (auto& kv : g_vcache) {
-        GLuint vaos[2] = {kv.second.vao, kv.second.vao_plain};
-        glDeleteVertexArrays(2, vaos);
-        glDeleteBuffers(1, &kv.second.vbo);
-    }
-    g_vcache.clear();
-    glc::vao = ~0u;                                       // a deleted array may be the cached binding: bind afresh next time
-}
 static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n) {
-    const uint64_t gen = ge_decode_cache_generation();
-    if (gen != g_vcache_gen) { flush_batch(); gpu_vcache_drop_all(); g_vcache_gen = gen; }
+    static std::vector<uint64_t> dropped;
+    ge_decode_cache_take_dropped(dropped);
+    if (!dropped.empty()) {
+        flush_batch();
+        for (uint64_t d : dropped) {
+            auto o = g_vcache.find(d);
+            if (o == g_vcache.end()) continue;
+            GLuint vaos[2] = {o->second.vao, o->second.vao_plain};
+            glDeleteVertexArrays(2, vaos);
+            glDeleteBuffers(1, &o->second.vbo);
+            g_vcache.erase(o);
+        }
+        glc::vao = ~0u;                                   // a deleted array may be the cached binding: bind afresh next time
+    }
     auto it = g_vcache.find(id);
     if (it != g_vcache.end()) return it->second;
     flush_batch();                                        // the buffer and layout bindings below change GL state
@@ -2936,6 +2938,7 @@ void ge_draw_begin_list() {
     // from the live registers, which may be set after begin_list.
     gl_viewport(0, 0, rs_px(cur_w480(), cur_rs()), rs_px(cur_h272(), cur_rs()));
     g_frame_counter++;
+    ge_decode_cache_new_frame();
 }
 
 void ge_draw_end_list() {

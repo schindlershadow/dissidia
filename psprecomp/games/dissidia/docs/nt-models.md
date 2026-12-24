@@ -62,6 +62,24 @@ Debug-only switches tried, no gain: `PSPRECOMP_RT_DYN_TRACE=1` (fighters' tree b
 11.8 / 12.6 vs 10.5 / 11.1 ms) and `PSPRECOMP_RT_REBUILD_EVERY=N` (full rebuild period, default 30). GPU skinning for the RT / mask
 captures was not done: both machines are GPU-bound, so it would not raise the frame rate.
 
+### Six NT fighters (24 Dec)
+
+Heaviest 3v3 (Gabranth, Emperor, Kuja, Ultimecia, Jecht, Kefka + two assists), Vulkan, render scale 2, RT shadows / reflections 3: 48 ms a
+frame. The decode cache (`psp_ge_vertex.cpp`, 64 MB, emptied when full) was smaller than what six NT fighters draw in one frame (up to
+~250 MB decoded), so every model was decoded and uploaded again on every frame: 0 hits (`[DECODE_CACHE]` lines). It now drops only entries
+not drawn for 30 frames and keeps what is in use (limit 512 MB). Then a third of the render thread was hashing the vertices of every draw to
+see whether they changed: a source that was the same for 30 draws is now checked one eighth at a time (`PSPRECOMP_DECODE_STEADY=0` = in full;
+`PSPRECOMP_DECODE_STEADY_VERIFY=1` counts outdated draws: 2 of 800,000).
+
+| ms a frame | before | cache | + steady check |
+|---|---|---|---|
+| heaviest 3v3 | 47-48 | 9.7 | 8.0 |
+| typical 3v3 (Lightning, Tidus...) | 27 | | 7-9 |
+| same 3v3, retail models | 4 | | |
+
+Model files that do not fit in video memory log `[MODELS] heap 0x04110000 alloc(...) FAILED`: the game asks that 2 MB heap first and then takes
+the model pool, so the line is normal for an NT model.
+
 ## Mouth shapes (18 Dec)
 
 012 changes a fighter's mouth with its TexAnm LIP group (cells of a mouth picture); an NT face is a mesh with its own jaw,

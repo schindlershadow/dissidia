@@ -363,8 +363,55 @@ static void test_wild_index_is_refused() {
     std::free(ram);
 }
 
+// The decode cache: a frame's draws beyond the budget stay cached while they are drawn, unused ones are dropped, and a
+// change of a source that was steady for long is seen within 8 draws, wherever it is.
+static void test_decode_cache() {
+    uint8_t* ram = static_cast<uint8_t*>(std::calloc(PSP_MEM_SIZE, 1));
+    if (!ram) { std::fprintf(stderr, "FAIL: no memory for the test RAM\n"); failures++; return; }
+    GeState s;
+    s.reset();
+    s.vertex_type = 3u << 7;   // float position
+    const int count = 10000, models = 120;   // 78 MB decoded, over the 64 MB budget
+    const uint32_t bytes = count * 12;
+    std::vector<uint64_t> first(models), dropped, all;
+    auto draw = [&](int m) {
+        uint64_t id = 0;
+        s.vertex_addr = 0x08900000u + uint32_t(m) * bytes;
+        const GeGpuVertex* v = ge_decode_vertices_gpu_cached(ram, s, count, &id);
+        ASSERT_NEAR(v != nullptr, 1, "the draw is cached");
+        return id;
+    };
+    ge_decode_cache_take_dropped(dropped);
+    int changed = 0;
+    for (int f = 0; f < 40; f++) {
+        ge_decode_cache_new_frame();
+        for (int m = 0; m < models; m++) { const uint64_t id = draw(m); if (f == 0) first[m] = id; else changed += id != first[m]; }
+    }
+    ASSERT_NEAR(changed, 0, "draws of every frame stay cached over the budget");
+    ge_decode_cache_take_dropped(dropped);
+    ASSERT_NEAR(dropped.size(), 0, "nothing in use is dropped");
+    for (int at : {0, count / 2, count - 1}) {
+        const uint64_t before = draw(0);
+        const float x = 1.f + at;
+        std::memcpy(ram + psp_off(0x08900000u) + at * 12, &x, 4);
+        int n = 1;
+        while (n < 20 && draw(0) == before) n++;
+        ASSERT_NEAR(n <= 8, 1, "a change is seen within 8 draws");
+        uint64_t id = 0;
+        s.vertex_addr = 0x08900000u;
+        ASSERT_NEAR(ge_decode_vertices_gpu_cached(ram, s, count, &id)[at].pos[0], x, "and the new vertices are drawn");
+        for (int k = 0; k < 40; k++) draw(0);
+    }
+    for (int f = 0; f < 40; f++) { ge_decode_cache_new_frame(); draw(0); }
+    draw(models);   // over the budget: the models not drawn for 30 frames go
+    ge_decode_cache_take_dropped(dropped);
+    ASSERT_NEAR(dropped.size() >= size_t(models - 1), 1, "unused entries are dropped");
+    std::free(ram);
+}
+
 int main() {
     test_wild_index_is_refused();
+    test_decode_cache();
     test_through_textured_normalizes();
     test_through_untextured_unchanged();
     test_through_scale_offset_then_normalize();

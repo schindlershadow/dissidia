@@ -106,10 +106,11 @@ static_assert(sizeof(GeGpuVertex) == 68, "GeGpuVertex layout is shared with the 
 
 /// The decode cache's copy of a draw's decoded vertices (decoded and stored on a miss): nullptr when not cached (fewer
 /// than 512 vertices, PSPRECOMP_DECODE_CACHE=0, memory out of range). *id is the entry's serial;
-/// ge_decode_cache_generation() changes when entries are dropped, so drop per-entry data then. The pointer is valid
-/// until the next call.
+/// ge_decode_cache_take_dropped() gives the serials of the entries dropped since the last call, so drop per-entry data
+/// then. The pointer is valid until the next call. ge_decode_cache_new_frame(): once a frame, for the entries' age.
 const struct GeGpuVertex* ge_decode_vertices_gpu_cached(uint8_t* rdram, const struct GeState& state, int count, uint64_t* id);
-uint64_t ge_decode_cache_generation();
+void ge_decode_cache_take_dropped(std::vector<uint64_t>& ids);
+void ge_decode_cache_new_frame();
 
 /// Decode `count` non-through vertices (honouring the index buffer) into model-space GeGpuVertex records with no CPU
 /// skinning / lighting / transform; weights only for weighted vertex types. Returns false (nothing written) if guest
