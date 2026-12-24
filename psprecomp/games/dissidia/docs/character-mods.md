@@ -550,6 +550,8 @@ all 27 fighters, or those the player ticks (**Fighters**), on the player's machi
    Windows release's embeddable Python has no `venv` / `ensurepip`, nor has a Debian / Ubuntu without python3-venv: those get the
    same wheels unpacked by `pydeps.unpack_wheels`. The graphics card's library (`requirements-gpu.txt`: wgpu, 6 MB) is optional:
    `pydeps.gpu()` unpacks it into a folder of its own, and a failed download only means that the processor does the work.
+   The card does about a tenth of a build's work, so `pick_gpu` takes it only where it saves a minute (`GPU_PAYS`) on the fighters to
+   build: from the speed test first (no download for less), then from `gpu.gain()`, measured in a process of its own.
 4. Each fighter is built by a process of its own (`nt_mod.py build`), as many at a time as free memory (`BUILD_BYTES` each) and cores allow,
    at most `MAX_JOBS`; one that ran out of memory is tried once more alone, one that crashed
    with the graphics card on once more without it. It works in `<work>/mods/.ntsrc/<fighter>-<pid>/`: pristine

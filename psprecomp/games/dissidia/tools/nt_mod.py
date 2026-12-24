@@ -21,6 +21,7 @@ installers. numpy, Pillow and scipy come from tools/pydeps.py (downloaded the fi
 import argparse
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -58,7 +59,9 @@ COST = {
     'onion-knight': 110, 'sephiroth': 105, 'shantotto': 47, 'squall': 58, 'terra': 88, 'tidus': 39, 'tifa': 57,
     'ultimecia': 60, 'vaan': 52, 'warrior-of-light': 56, 'yuna': 104, 'zidane': 108}
 SPEED = 0.0083                                      # speed_test() there
-NO_GPU = 1.16                                       # times this without a graphics card
+NO_GPU = 1.12                                       # times this without a graphics card (1.14 there, 1.10 on a laptop with an RTX 3070)
+GPU_PAYS = 60                                       # seconds the card has to save: for less, no download and no driver to trust
+GPU_GAIN = 20                                       # ntmod.gpu.gain() of a usual card (GTX 1660 Super 26, Intel UHD 630 14)
 
 
 def progress(n):
@@ -428,6 +431,38 @@ def speed_test():
     return best
 
 
+def gpu_pays(todo, jobs, slow, gain=GPU_GAIN):
+    """does the card (`gain` times one core, shared by the builds) save enough on these fighters? slow: this computer against COST's"""
+    t = max(max(map(cost, todo), default=0), sum(map(cost, todo)) / jobs) * slow
+    return t * (NO_GPU - 1) * (1 - min(1, jobs / max(gain, 1e-9))) >= GPU_PAYS
+
+
+def card_gain():
+    """ntmod.gpu.gain() in a process of its own: a driver that hangs or crashes is no card"""
+    try:
+        out = subprocess.run([sys.executable, os.path.abspath(__file__), 'gain'], stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             encoding='utf-8', errors='replace', timeout=60, env=dict(os.environ, OPENBLAS_NUM_THREADS='1')).stdout
+        return float(re.search(r'^GAIN ([\d.]+)', out, re.M).group(1))
+    except (OSError, subprocess.SubprocessError, AttributeError):
+        return 0.0
+
+
+def pick_gpu(todo, jobs):
+    """the card or the processor, whichever is worth it on this computer"""
+    import pydeps
+    slow = speed_test() / SPEED
+    if not gpu_pays(todo, jobs, slow):
+        print('The processor builds the models: a graphics card would save less than a minute', flush=True)
+        return False
+    if not pydeps.gpu(download=True):
+        return False
+    gain = card_gain()
+    use = gpu_pays(todo, jobs, slow, gain)
+    print('The graphics card helps to build the models' if use else
+          'The processor builds the models: the graphics card is %s' % ('too slow to help' if gain else 'not usable'), flush=True)
+    return use
+
+
 def has_gpu():
     """will the builds use a graphics card? A guess while its library is not downloaded yet"""
     import pydeps
@@ -448,13 +483,14 @@ def has_gpu():
 def cmd_estimate(a):
     """for the installer: "ESTIMATE jobs=N setup=S gpu=0/1", then "FIGHTER id seconds name" for each (0: it is there and current)"""
     import pydeps
-    mods, gpu = os.path.join(a.work, 'mods'), not a.no_gpu and has_gpu()
-    k = speed_test() / SPEED * (1 if gpu else NO_GPU)
+    mods, k, jobs = os.path.join(a.work, 'mods'), speed_test() / SPEED, jobs_for(free_memory(), os.cpu_count(), len(RECIPE_FOLDERS))
+    there = {r for r, d in RECIPE_FOLDERS.items() if ours(mods, d) and (installed_version(os.path.join(mods, d)) or 0) >= MOD_VERSION}
+    gpu = not a.no_gpu and gpu_pays([r for r in only(a.only) if r not in there], jobs, k) and has_gpu()
+    k *= 1 if gpu else NO_GPU
     ready = os.path.isdir(pydeps.venv_dir()) or os.path.isdir(pydeps.libs_dir())
-    print('ESTIMATE jobs=%d setup=%d gpu=%d' % (jobs_for(free_memory(), os.cpu_count(), len(RECIPE_FOLDERS)), 5 if ready else 60, gpu))
+    print('ESTIMATE jobs=%d setup=%d gpu=%d' % (jobs, 5 if ready else 60, gpu))
     for r, d in sorted(RECIPE_FOLDERS.items(), key=lambda x: title(x[0])):
-        there = ours(mods, d) and (installed_version(os.path.join(mods, d)) or 0) >= MOD_VERSION
-        print('FIGHTER %s %d %s' % (r, 0 if there else max(1, round(cost(r) * k)), title(r)))
+        print('FIGHTER %s %d %s' % (r, 0 if r in there else max(1, round(cost(r) * k)), title(r)))
     return 0
 
 
@@ -533,6 +569,7 @@ def main(argv):
     r = sub.add_parser('remove', help='take every NT model out again')
     b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
     e = sub.add_parser('estimate', help='(used by the installer) how long the builds take on this computer')
+    sub.add_parser('gain', help='(used by install) how much faster than one processor core the graphics card is')
     for x in (i, r, b, e):
         x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
     for x in (f, i, b):
@@ -542,9 +579,17 @@ def main(argv):
     for x in (i, e):
         x.add_argument('--no-gpu', action='store_true', help='build on the processor alone')
     i.add_argument('--only', help='the fighters to have, with commas between (default: all); others this tool built are removed')
+    e.add_argument('--only', help='the fighters that will be built (default: all): they decide whether the graphics card is worth it')
     i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
     b.add_argument('--out', required=True)
     a = ap.parse_args(argv)
+    if a.cmd == 'gain':
+        import pydeps
+        pydeps.require()
+        if pydeps.gpu():
+            from ntmod import gpu
+            print('GAIN %.2f' % gpu.gain(), flush=True)
+        return 0
     if a.cmd == 'find':
         return cmd_find(a)
     if a.cmd == 'remove':
@@ -601,7 +646,7 @@ def main(argv):
         print(e.code, flush=True)
         error(pydeps.for_player(e.code))
         return 2
-    return cmd_install(a, todo, nt, jobs, not a.no_gpu and pydeps.gpu(download=True))
+    return cmd_install(a, todo, nt, jobs, not a.no_gpu and pick_gpu(todo, jobs))
 
 
 if __name__ == '__main__':

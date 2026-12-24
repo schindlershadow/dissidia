@@ -16,6 +16,8 @@ import pydeps  # noqa: E402
 
 sys.modules['pydeps'] = types.SimpleNamespace(require=lambda: None, gpu=lambda download=False: True, venv_dir=pydeps.venv_dir, libs_dir=pydeps.libs_dir)
 N.free_memory = lambda: 64 << 30
+card_gain = N.card_gain
+N.speed_test, N.card_gain = lambda: N.SPEED * 1000, lambda: 20.0       # a slow computer: the card pays for one fighter already
 N.DISK_BYTES = N.SCRATCH_BYTES = 0
 ALL = sorted(N.RECIPE_FOLDERS)
 assert len(ALL) == 27
@@ -110,6 +112,17 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     os.remove(mods + '/fx_shaders/manifest.json')                                              # nothing of the player's in it: no empty folder stays
     assert run('install', '--recipe', 'kuja') == 0 and has('fx_shaders') and run('remove') == 0 and not has('fx_shaders')
 
+# the card only where it saves a minute: not for the desktop's 27, a slower computer's yes, its two fighters no, a weak or no card never
+assert not N.gpu_pays(ALL, 5, 1) and N.gpu_pays(ALL, 3, 2.6) and not N.gpu_pays(['tifa', 'cloud'], 2, 2.6) and not N.gpu_pays([], 1, 9)
+assert not N.gpu_pays(ALL, 3, 2.6, 2) and not N.gpu_pays(ALL, 3, 2.6, 0)
+assert N.pick_gpu(ALL, 3)
+for N.card_gain in (lambda: 0.0, lambda: 1.5):
+    assert not N.pick_gpu(ALL, 3)
+run_was, N.subprocess.run = N.subprocess.run, lambda *a, **k: types.SimpleNamespace(stdout='a driver message\nGAIN 12.50\n')
+assert card_gain() == 12.5
+N.subprocess.run = lambda *a, **k: types.SimpleNamespace(stdout='')                        # it crashed
+assert card_gain() == 0
+N.subprocess.run = run_was
 G = 1 << 30
 assert [N.jobs_for(f * G, c, n) for f, c, n in ((32, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
 assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'

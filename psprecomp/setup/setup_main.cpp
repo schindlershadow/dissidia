@@ -284,15 +284,16 @@ struct App {
     struct Fighter { std::string id, name; int seconds = 0; bool on = true; };   // seconds: 0 = it is there already
     std::vector<Fighter> fighters;
     setup::Proc est_proc;
-    std::string est_for;        // what the running / last estimate was asked for (folder, graphics card)
+    std::string est_for;        // what the running / last estimate was asked for (folder, graphics card, fighters)
     int est_jobs = 1, est_setup = 0;
     bool est_gpu = false;
 
-    void ask_estimate() {   // when the Options page shows the NT row turned on, and again when the folder or the card switch changed
-        const std::string dir = extras_mode ? cur_workdir() : workdir, want = dir + (opt.on("nt_gpu") ? "|gpu" : "|cpu");
+    std::string est_key(const std::string& dir) const { return dir + (opt.on("nt_gpu") ? "|gpu|" : "|cpu|") + opt.get("nt_fighters"); }
+    void ask_estimate() {   // when the Options page shows the NT row turned on, and again when the folder, the card switch or the fighters changed
+        const std::string dir = extras_mode ? cur_workdir() : workdir, want = est_key(dir);
         if (est_for == want || est_proc.busy() || !opt.on("nt_models")) return;
         est_for = want;
-        std::vector<std::string> argv = {layout.python, (fs::path(layout.game_dir) / "tools/nt_mod.py").string(), "estimate", "--work", dir};
+        std::vector<std::string> argv = {layout.python, (fs::path(layout.game_dir) / "tools/nt_mod.py").string(), "estimate", "--work", dir, "--only", opt.get("nt_fighters")};
         if (!opt.on("nt_gpu")) argv.push_back("--no-gpu");
         fighters.clear();
         est_proc.start(argv, {{"PYTHONUNBUFFERED", "1"}}, "");
@@ -1524,6 +1525,7 @@ struct App {
                 const std::string t = fighters_time();
                 c.note = t.empty() ? "All built already" : "A" + t.substr(1) + " on this PC  \xC2\xB7  " + human_size((uintmax_t)setup::extra_bytes(e, opt)) + " of space";
                 if (!t.empty()) help += " Here " + std::to_string(est_jobs) + (est_jobs == 1 ? " fighter is" : " fighters are") + " built at a time, " + (est_gpu ? "with" : "without") + " the graphics card.";
+                if (!t.empty() && !est_gpu && opt.on("nt_gpu")) help += " (It would save less than a minute.)";
             }
             add(c, help);
         }
@@ -2428,7 +2430,7 @@ static int run_screenshots(App& app, const std::string& out, std::vector<std::pa
         app.go(Screen::Options, "Import saves"); shot("06b_options_more");
         app.v.pad = true; app.go(Screen::Options, "Japanese voices (undub)"); shot("06c_options_controller"); app.v.pad = false;
         app.opt.set("hd_textures", "0"); app.go(Screen::Options); shot("06d_options_no_textures"); app.opt.set("hd_textures", "1");
-        app.opt.set("nt_models", "1"); app.est_for = app.workdir + "|gpu"; app.est_jobs = 5; app.est_setup = 60; app.est_gpu = true; app.fighters.clear();   // (no tool runs here)
+        app.opt.set("nt_models", "1"); app.est_for = app.est_key(app.workdir); app.est_jobs = 5; app.est_setup = 60; app.est_gpu = true; app.fighters.clear();   // (no tool runs here)
         for (const char* f : {"Bartz", "Cecil", "Cloud", "Cloud of Darkness", "Emperor", "Exdeath", "Firion", "Gabranth", "Garland", "Golbez", "Jecht", "Kain", "Kefka", "Kuja", "Lightning", "Onion Knight", "Warrior of Light"})
             app.fighters.push_back({f, f, 80, app.fighters.size() % 4 != 1});
         app.go(Screen::Options, "Dissidia NT models"); shot("06e_options_nt");
