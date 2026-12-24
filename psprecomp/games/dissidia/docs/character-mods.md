@@ -556,8 +556,8 @@ all 27 fighters on the player's machine from their own Dissidia NT install. Noth
    extra on builds the rest. Without the file (single fighters built with `--recipe`) the installer neither adds nor removes any.
 6. `remove` deletes the folders this tool made with their `-looks` folders, their draws in `fx_shaders/` and the marker; nothing else.
 
-- `PROGRESS n` lines feed the installer's bar. Measured with v11: 3 hours of one core for all 27 (75 minutes at 4 at a time on a busy
-  20-core server; about half an hour expected on an idle Ryzen 5 9600X, where v10 took 20 minutes); at most 2.7 GB of memory for one build
+- `PROGRESS n` lines feed the installer's bar. Measured with v11, 4 at a time on a 20-core server: 75 minutes for all 27 while it was
+  busy, 4 of them in 7 minutes when it was not (about 4 minutes of one core each, so about half an hour for all); at most 2.7 GB of memory for one build
   (Bartz; the others 0.6 to 1.5 GB), 4.6 GB for four; up to 320 MB of scratch files each, 3.0 GB for the finished 27 and 250 MB for the
   Python libraries.
 - Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
