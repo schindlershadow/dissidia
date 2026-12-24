@@ -29,7 +29,7 @@ bool psp_download_to_file(const std::string& url, const std::string& path, const
         return true;
     };
     const psp_http::Response r = psp_http::perform(rq);
-    std::fclose(f);
+    if (std::fclose(f) != 0) write_ok = false;   // a full disk may only show here
     std::string why;
     if (!write_ok) why = "could not write " + path + " (is the disk full?)";
     else if (!r.ok()) why = "the download failed: " + (r.error.empty() ? "HTTP " + std::to_string(r.status) : r.error);
