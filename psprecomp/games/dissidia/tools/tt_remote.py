@@ -31,10 +31,17 @@ echo "cores=$cores load=$load busy=[$busy]"
 '''
 
 
+# saves and mods some checks need besides the work folder (env variable of the check: its default place on this machine); copied to <BASE>/host/<variable>, the variable set there
+HOST_FILES = {'TT_SHORT_SAVE': '~/dissidia/saves/laptop/ms0', 'TT_ENDER_SAVE': '~/dissidia/saves/ender/ms0', 'TT_DLC_MODS': '~/dissidia/dlclook_mods',
+              'PSPRECOMP_TEST_PACK_MODS': '~/dissidia/tt/s2/packmods_bartz', 'PSPRECOMP_TEST_SAVE_DESK': '~/dissidia/tt/s2/saves/desk131/ms0',
+              'PSPRECOMP_TEST_SAVE_RP6': '~/dissidia/tt/s2/saves/rp6_slot05/ms0', 'PSPRECOMP_TEST_SAVE_RP6B': '~/dissidia/tt/s2/saves/rp6_1218/ms0',
+              'PSPRECOMP_TEST_XDELTA_DIR': '~/dissidia/xdelta'}
+
 class Remote:
     def __init__(self, host, log=print):
         self.host, self.log, self.ok, self.run_id = host, log, False, time.strftime('%H%M%S') + '_%d' % os.getpid()
         self.cores = 0
+        self.host_env = {}   # HOST_FILES present here
 
     def ssh(self, cmd, **kw):
         return subprocess.run(SSH + [self.host, cmd], capture_output=True, text=True, **kw)
@@ -97,6 +104,13 @@ class Remote:
             r = rs(*ex, src, '%s:%s' % (h, dst))
             if r.returncode:
                 return 'rsync %s: %s' % (src, r.stderr[:200])
+        for var, src in HOST_FILES.items():
+            src = os.path.expanduser(os.environ.get(var, src))
+            if not os.path.isdir(src): continue
+            self.host_env[var] = '$HOME/%s/host/%s' % (B, var)
+            r = rs('--mkpath', '--delete', *(['--include', '*.xdelta', '--exclude', '*'] if var.endswith('XDELTA_DIR') else []), src + '/', '%s:%s/host/%s/' % (h, B, var))
+            if r.returncode:
+                return 'rsync %s: %s' % (src, r.stderr[:200])
         setup = r'''cd ~/%s/work && for f in ~/dissidia/work/*; do n=$(basename $f); case $n in build|build_*|ms0|cloud*|mods|last_run.log|frame.tga|settings.ini|play.sh) continue;; esac; ln -sfn $f $n; done
 printf '#!/bin/bash\nexec -a regrt "$(dirname "$0")/regrt" "$@"\n' > build/psprecomp_runtime; chmod +x build/psprecomp_runtime build/regrt
 rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && echo SETUP_OK''' % B
@@ -112,7 +126,7 @@ rm -rf cloud cloud.ini ms0/cloud.ini; test ! -e cloud.ini && test ! -e cloud && 
         # the desktop's second EGL device is its RX 7900; SDL's offscreen driver takes the first, the processor's graphics (3 frames a second with three checks). TT_REMOTE_EGL=N: another one
         env = 'SDL_HINT_EGL_DEVICE=%s ' % os.environ.get('TT_REMOTE_EGL', '1') + env
         # no Vulkan without a window, and the game's OpenGL sends every small batch to the GPU on its own (issue #131's workaround): eight games wait for each other at 5-12 fps instead of 30/120
-        env = 'PSPRECOMP_GE_SYNC=off ' + env
+        env = 'PSPRECOMP_GE_SYNC=off ' + ''.join('%s=%s ' % kv for kv in self.host_env.items()) + env
         out = '$HOME/%s/out/%s' % (BASE, self.run_id)   # (absolute: every command line of the run carries it, kill() finds them by it)
         return 'cd ~/%s && mkdir -p %s && %s python3 psprecomp/games/dissidia/tools/tagteam_test.py --work work --out %s --only %s %s --save-b saves/deck/ms0' % (
             BASE, out, env, out, name, ' '.join(shlex.quote(x) for x in args))
