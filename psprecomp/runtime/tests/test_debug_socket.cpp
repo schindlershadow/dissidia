@@ -37,6 +37,7 @@ void ge_draw_set_fb_prefilter(bool) {}
 void psp_debug_cam_set(bool) {}
 void psp_debug_cam_toggle() {}
 void psp_debug_cam_toggle_freeze() {}
+void psp_mark_request() {}
 void psp_debug_cam_pose(double, double, double, double, double) {}
 void psp_debug_cam_look(const double*, const double*, double) {}
 // texture commands TS / TR (psp_ge_texture.cpp, psp_tex_pack.cpp)

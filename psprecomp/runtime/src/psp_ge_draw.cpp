@@ -8,6 +8,7 @@
 #include "hle/psp_savedata_dialog.h"
 #include "psp_ge_draw.h"
 #include "psp_glow_set.h"
+#include "psp_mark.h"
 #include "hle/psp_hle_adhoc.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
@@ -4732,6 +4733,33 @@ static void main_camera_vote(const GeState& st) {
     if (same) { if (n < 1000) n++; } else if (n > 0) n--; else { std::memcpy(vp, proj, sizeof vp); std::memcpy(vv, st.view_matrix, sizeof vv); n = 1; }
     if (same && n >= 8) { std::memcpy(g_last_view, vv, sizeof g_last_view); std::memcpy(g_last_proj, vp, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }
 }
+// The F2 mark (psp_mark.h): one frame's 3D draws of the displayed picture, by texture.
+static void mark_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
+    if (g_current_target < 0 || g_ab_shadow || !is_main_key(g_targets[g_current_target].key)) return;
+    if (st.clear_mode) { if (st.clear_flags == 0 || (st.clear_flags & 4)) psp_mark_scene_begin(); return; }
+    std::vector<MarkSurface>* list = psp_mark_list();
+    if (!list || ge_vtype_through(st.vertex_type) || prim_type < GE_PRIM_TRIANGLES || prim_type > 5) return;
+    const CapDec& dv = decode_pos_color(st, rdram, prim_type, count);
+    const size_t n = dv.size();
+    if (n < 3) return;
+    float p[16];
+    std::memcpy(p, st.proj_matrix, sizeof p);
+    if (const float wx = draw_wide_x(st); wx != 1.0f) for (int c = 0; c < 4; ++c) p[c * 4] *= wx;
+    tall_proj(p, draw_tall_y(st));
+    const float *m = st.world_matrix, *v = st.view_matrix;
+    std::vector<float> out;
+    auto push = [&](size_t i) {
+        const float* q = dv.at(i).pos;
+        float w[3], e[3];
+        for (int k = 0; k < 3; ++k) w[k] = m[k] * q[0] + m[3 + k] * q[1] + m[6 + k] * q[2] + m[9 + k];
+        for (int k = 0; k < 3; ++k) e[k] = v[k] * w[0] + v[3 + k] * w[1] + v[6 + k] * w[2] + v[9 + k];
+        for (int k = 0; k < 4; ++k) out.push_back(p[k] * e[0] + p[4 + k] * e[1] + p[8 + k] * e[2] + p[12 + k]);
+        out.insert(out.end(), w, w + 3);
+    };
+    const bool tris = prim_type == GE_PRIM_TRIANGLES, fan = prim_type == 5;
+    for (size_t i = 0; i + 2 < n; i += tris ? 3 : 1) { push(fan ? 0 : i); push(i + 1); push(i + 2); }
+    psp_mark_add(list, st.texture_enable ? ge_texture_bound_pack_id() : 0, !st.depth_write_disable, out.data(), int(out.size() / 21));
+}
 static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
     psp_spike::Scope pf_spk_(psp_spike::P_FX);
     {   // effects draws (blended, depth tested, not depth writing) are also drawn into the SSR effects layer (fxl_*)
@@ -5258,6 +5286,7 @@ static void ge_draw_prim_one(
             fbo_tex ? 1 : 0, fbo_tex ? g_fbtex_w480 : 0, state.alpha_blend_enable ? 1 : 0, (unsigned)state.blend_mode, (unsigned)state.blend_fix_a,
             fvp.x, fvp.y, fvp.w, fvp.h, draw_wide_x(state));
     }
+    mark_track(state, rdram, prim_type, count);
     if (psp_screenfx_active()) fx_track(state, rdram, prim_type, count);
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
     static const bool draw_trace_mat_env = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;
@@ -5875,22 +5904,26 @@ static void write_hdr_f32(const char* path, int w, int h) {
     if (FILE* f = std::fopen((std::string(path) + ".f32").c_str(), "wb")) { std::fwrite(px.data(), sizeof(float), px.size(), f); std::fclose(f); }
 }
 
-static void present_service_window_capture() {
-    char path[sizeof(g_wc_path)];
-    {
-        std::lock_guard<std::mutex> lock(g_wc_mutex);
-        if (g_wc_state != 1) return;
-        std::memcpy(path, g_wc_path, sizeof(path));
-    }
-    SDL_Window* window = psp_get_sdl_window();
-    int dw = 0, dh = 0;
-    psp_gl_drawable_size(window, &dw, &dh);
+static std::vector<uint8_t> read_window(int& dw, int& dh) {   // the finished picture in the back buffer, RGBA, top row first
+    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     std::vector<uint8_t> px(size_t(dw) * dh * 4), fl(px.size());
     glBindFramebuffer(GL_READ_FRAMEBUFFER, 0);
     glReadBuffer(GL_BACK);
     glReadPixels(0, 0, dw, dh, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
     for (int y = 0; y < dh; y++)
         std::memcpy(fl.data() + size_t(y) * dw * 4, px.data() + size_t(dh - 1 - y) * dw * 4, size_t(dw) * 4);
+    return fl;
+}
+static void present_service_window_capture() {
+    int dw = 0, dh = 0;
+    if (psp_mark_due()) { std::vector<uint8_t> px = read_window(dw, dh); psp_mark_save(std::move(px), dw, dh); }
+    char path[sizeof(g_wc_path)];
+    {
+        std::lock_guard<std::mutex> lock(g_wc_mutex);
+        if (g_wc_state != 1) return;
+        std::memcpy(path, g_wc_path, sizeof(path));
+    }
+    const std::vector<uint8_t> fl = read_window(dw, dh);
     write_tga(path, fl.data(), dw, dh);
     write_hdr_f32(path, dw, dh);
     std::lock_guard<std::mutex> lock(g_wc_mutex);
