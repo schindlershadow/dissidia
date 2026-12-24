@@ -115,7 +115,7 @@ export function buildShell(root, { onReplayFile }) {
   const banNo = h('button', { class: 'ib-btn no', type: 'button', id: 'iso-banner-no' }, 'Not now');
   const banner = h('div', { class: 'iso-banner', id: 'iso-banner', role: 'region', 'aria-label': 'Game disc', hidden: true },
     h('div', { class: 'iso-banner-in' },
-      h('p', null, h('b', null, 'Have the game? '), h('span', { class: 'ib-long' }, 'Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.'), h('span', { class: 'ib-short' }, 'Have the game?')),
+      h('p', null, h('b', null, 'Have the game? '), h('span', { class: 'ib-long' }, 'Load your Dissidia 012 ISO to see the real characters, stages, sounds and music. It is read in this browser only, never uploaded.'), h('span', { class: 'ib-short' }, 'Have the game? It is never uploaded.')),
       banLoad, banNo));
   const refreshBanner = () => { banner.hidden = !(isoState.restored && !isoState.ready && !isoState.busy && !banHidden()); };
   banLoad.addEventListener('click', () => isoHelp());

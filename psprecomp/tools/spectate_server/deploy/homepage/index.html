@@ -74,11 +74,11 @@ border-bottom:1px solid rgba(217,180,90,.35);background:linear-gradient(90deg,rg
 .disc .err{color:#ff9b9b}.disc .short{display:none}
 footer button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
 @media (max-width:760px){.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
-@media (max-width:1000px){.fighter,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
+@media (max-width:1000px){.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
 @media (max-width:560px){.go .btn{flex:1 1 100%}.duel{gap:6px 14px}.duel span{font-size:1rem}.duel b{font-size:2.5rem}}
 </style></head>
 <body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
-<div class="disc" id="disc" hidden role="region" aria-label="Game disc"><span><b>Have the game?</b> <span class="long" id="disctxt">Load your Dissidia 012 ISO to see the real character art. It is read in this browser only, never uploaded.</span><span class="short">Have the game?</span></span>
+<div class="disc" id="disc" hidden role="region" aria-label="Game disc"><span><b>Have the game?</b> <span class="long" id="disctxt">Load your Dissidia 012 ISO to see the real character art. It is read in this browser only, never uploaded.</span><span class="short">Have the game? It is never uploaded.</span></span>
 <button type="button" id="discload">Load your disc</button><button type="button" class="no" id="discno">Not now</button><input type="file" id="discfile" accept=".iso,application/x-iso9660-image" hidden></div>
 <main>
 <section class="first">

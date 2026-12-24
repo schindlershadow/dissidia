@@ -87,14 +87,14 @@ export function beatTable(rivals) {
     }))))));
 }
 
-/** The ratings over time. First and second place wear the site's two rival colours, the others are quiet lines; every line carries its player's name at its end. */
+/** The ratings over time. First and second place wear the site's two rival colours, the others two more, then the same two dashed; every line carries its player's name at its end. */
 export function ratingChart(players, { label = true } = {}) {
   const ps = players.filter((p) => p.history && p.history.length > 1).slice(0, 6); if (!ps.length) return null;
   const times = [...new Set(ps.flatMap((p) => p.history.map((x) => x[0])))].sort((a, b) => a - b), ix = new Map(times.map((t, i) => [t, i]));   // the battles are evenly spaced: they come in bursts, days apart
   const all = ps.flatMap((p) => p.history.map((x) => x[1] + 25)), lo = Math.floor(Math.min(...all) / 5) * 5, hi = Math.max(lo + 5, Math.ceil(Math.max(...all) / 5) * 5);
   const X = (t) => ix.get(t) / Math.max(1, times.length - 1) * 100, Y = (v) => (1 - (v + 25 - lo) / (hi - lo)) * 100, at = (p, t) => { let v = null; for (const x of p.history) if (x[0] <= t) v = x[1]; return v; };
   const step = hi - lo > 25 ? 10 : 5, ticks = []; for (let v = lo; v <= hi; v += step) ticks.push(v);
-  const cls = (i) => 'rc-' + (i < 2 ? i : 'n');
+  const cls = (i) => 'rc-' + i;
   const line = (p) => 'M' + p.history.map(([t, v]) => `${X(t).toFixed(2)} ${Y(v).toFixed(2)}`).join('L') + (label ? `H100` : '');
   const plot = h('div', { class: 'rc-plot', tabindex: '0', role: 'img', 'aria-label': `Ratings after each battle. ${ps.map((p) => `${p.name} ${showRating(p.history[p.history.length - 1][1])}`).join(', ')}` },
     h('span', { html: `<svg viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true">${ps.map((p, i) => `<path class="${cls(i)}" d="${line(p)}"/>`).reverse().join('')}</svg>` }));
@@ -128,7 +128,7 @@ export function rivalryPage(root, a, b) {
     for (const m of r.matches) { const b = r.battles.find((x) => String(x.id) === String(m.id)), hu = m.fighters.filter((f) => f.human); if (b && b.winner >= 0 && hu.length === 2) for (const f of hu) f.player = r.players[f.team === m.result.winner ? b.winner : 1 - b.winner].name; }
     if (plate) plate.stop(); plate = duelPlate(r, { own: true });
     document.title = `${r.players[0].name} against ${r.players[1].name} - Dissidia 012 Spectator`;
-    body.replaceChildren(plate.el, h('section', { class: 'sec' }, h('h2', null, 'Their battles'), r.matches.length ? h('div', { class: 'rows' }, r.matches.map((m) => matchRow(m))) : emptyState('No replays left', 'The players deleted the replays of these battles. The score still counts them.')));
+    body.replaceChildren(plate.el, h('section', { class: 'sec' }, h('h2', null, 'Their battles'), r.matches.length ? h('div', { class: 'rows' }, r.matches.map((m) => { const el = matchRow(m), b = r.battles.find((x) => String(x.id) === String(m.id)); if (b && b.winner === 1) el.classList.add('by-b'); return el; })) : emptyState('No replays left', 'The players deleted the replays of these battles. The score still counts them.')));
   }).catch((e) => {
     if (!alive || silent) return;
     body.replaceChildren(e.status === 404 ? emptyState('These two have not met', 'Pick a pair from the ranking.') : emptyState('Could not load the battles', e.status ? e.message : 'Check your connection, then try again.'),

@@ -68,7 +68,7 @@ const list = (parts) => parts.flatMap((p, i) => (i ? [', ', ...p] : p));
 function battleLine(m, sides, mine) {
   const w = sides.find((s) => s.win), rest = sides.filter((s) => s !== (mine || w));
   if (mine) return ['Against ', ...list(rest.map((s) => sideNames(s.fs)))];
-  if (w) return [h('span', { class: 'won' }, ...sideNames(w.fs)), ' beat ', ...list(rest.map((s) => sideNames(s.fs)))];
+  if (w) return [h('span', { class: 'won' }, ...sideNames(w.fs)), h('span', { class: 'ag' }, ' beat '), ...list(rest.map((s) => sideNames(s.fs)))];
   return sides.flatMap((s, i) => [i ? ' against ' : null, ...sideNames(s.fs)]).filter(Boolean).concat(m.result ? ', a draw' : '');
 }
 
