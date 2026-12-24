@@ -45,8 +45,8 @@ def main():
                 time.sleep(0.05)
             raise SystemExit('FAILED: no /%s/ (game %s), log %s' % (rx, 'running' if p.poll() is None else 'exited %s' % p.poll(), log))
         wait(r'\[MENUSET\] Watch chosen', 60); wait(r'\[WATCH\] test: match \S+ chosen', 15); wait(r'\[WATCH\] puppets [^\n]*', 40)
-        time.sleep(a.seconds); cmd('S ' + os.path.join(out, 'watch.tga')); cmd('B 2000 120')
-        wait(r'\[WATCH\] leaving at tick (\d+)', 5); wait(r'\[WATCH\] save data in memory put back', 15); wait(r'\[WATCH\] back to the start menu', 5)
+        time.sleep(a.seconds); cmd('S ' + os.path.join(out, 'watch.tga')); cmd('B 2000 600')
+        wait(r'\[WATCH\] leaving at tick (\d+)', 15); wait(r'\[WATCH\] save data in memory put back', 15); wait(r'\[WATCH\] back to the start menu', 5)
         end = time.time() + 45                                             # the normal fight: Cross passes its VS page; the scene manager's phase says when it runs
         while time.time() < end:
             m = r32(0x089D6A10)

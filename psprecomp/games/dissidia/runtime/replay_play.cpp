@@ -69,6 +69,7 @@ bool inspect(const uint8_t* rec) {
 }
 }  // namespace
 
+void dissidia_replay_walk_load(const char* dir);   // replay_walk.cpp
 bool dissidia_replay_on() { static const bool on = [] { const char* e = std::getenv("PSPRECOMP_REPLAY_PLAY"); return e && e[0]; }(); return on; }
 const DissidiaReplay* dissidia_replay_info() { return g_started && dissidia_replay_on() ? &g_info : nullptr; }
 
@@ -81,6 +82,7 @@ bool dissidia_replay_launch(uint8_t* rdram, recomp_context* ctx) {
     if (g_file.size() < HEAD + REC || !inspect(g_file.data() + HEAD)) { std::fprintf(stderr, "[REPLAY] FAILED: %s: not a Battle Replay (%zu bytes)\n", dir, g_file.size()); return false; }
     std::string d = g_info.detail; for (char& c : d) if (c == '\n' || c == '\r') c = ' ';
     std::fprintf(stderr, "[REPLAY] playing %s: '%s' id %016llx, %u frames\n", dir, d.c_str(), static_cast<unsigned long long>(g_info.hash), g_info.frames);
+    dissidia_replay_walk_load(dir);   // WALK.BIN, the angles the fighters walked at (docs/replay-fidelity.md)
     return dissidia_replay_play_record(rdram, ctx, g_file.data() + HEAD);
 }
 

@@ -12,8 +12,10 @@ It runs the game hidden, muted, at low priority and as fast as it goes (a 3-minu
 `--ff N` limits the speed to N times real time, `--jobs N` runs several at once. The save is only read.
 
 - A replay holds pad presses, not positions, so it is right only if the game plays it exactly as it was recorded. If the fight ends before the recorded pads are used up, or
-  goes on after them, the tool warns and does **not** upload it. A replay recorded on a PSP in 2013 plays exactly; two recorded in this build's online matches in November 2026
-  do not (cause unknown). Mods are off during the run, since a replay is of the retail game.
+  goes on after them, the tool warns and does **not** upload it. A replay recorded on a PSP plays exactly.
+- A replay recorded by this build plays exactly when its `WALK.BIN` (the angles the fighters walked at, [replay-fidelity.md](replay-fidelity.md)) is in the folder: pass the
+  whole save folder. Without it a fight walked with the analogue stick drifts, which the check above does not always notice. Tag battles cannot be converted.
+- Mods are off during the run, since a replay is of the retail game.
 - The save's player names are not sent: the fighters are "Player 1" and "Player 2".
 - The site marks the match as a saved replay with its recording date, keeps one match per replay (a second upload answers with the first), and never rates it.
 - Server: `POST /api/replays` (`psprecomp/tools/spectate_server/README.md`), details entry type 3 (`PROTOCOL_V2.md`).

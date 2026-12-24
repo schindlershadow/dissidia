@@ -54,6 +54,8 @@ def convert(save, a):
         over = re.search(r'\[REPLAY\] over at frame (\d+) of (\d+), recorded pads (used up|left over)', text)
         if not (m and done and os.path.exists(rec)):
             bad = FAIL.search(text)
+            if m and not bad and '[REPLAY] recorded pads used up' in text:
+                return save, None, 'the fight goes on after the recorded pads: it did not play back as recorded, or it was saved before it ended'
             return save, None, bad.group(0) if bad else 'the replay did not finish (exit %s, %.0f s)' % (rc, time.time() - t0)
         out = os.path.join(a.out, '%s-%s.dspcrec' % (name, m.group(1)))
         shutil.move(rec, out)
