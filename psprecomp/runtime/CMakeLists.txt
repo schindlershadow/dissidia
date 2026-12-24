@@ -287,6 +287,7 @@ set(RUNTIME_SOURCES
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
     src/psp_texpacks.cpp
     src/psp_download.cpp
+    src/psp_fg_pace.cpp
     src/psp_fx_manifest.cpp
     src/psp_fx_shader.cpp
     src/psp_fep_log.cpp
@@ -673,6 +674,9 @@ add_test(NAME glow_set COMMAND test_glow_set)
 add_executable(test_rt_level tests/test_rt_level.cpp)
 target_include_directories(test_rt_level PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME rt_level COMMAND test_rt_level)
+add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
+target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME fg_pace COMMAND test_fg_pace)
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
