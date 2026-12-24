@@ -75,7 +75,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
   that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
   frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
-  With no room for one generated frame per real frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  With room for no generated frames at all (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
   the generator.
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.

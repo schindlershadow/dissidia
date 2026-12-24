@@ -124,7 +124,7 @@ backend is not built in or no device is usable the runtime stops at start-up (se
 swap interval -1 where the driver offers adaptive sync, else 1), so the picture never tears, and on a variable refresh rate display
 (FreeSync, G-Sync, HDMI VRR) the refresh follows the game's frame rate. With `0` frames are shown at once (Vulkan IMMEDIATE / MAILBOX, GL
 swap interval 0). Also Settings > Display > Vertical Sync (saved as `vsync=0|1`, changes at the next frame, wins over this variable).
-`runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
+`runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=2` adds a line per present (`[PRESENT_T] <steady clock ms> <1 = real frame, 0 = generated>`, for `tools/fg_delay.py`). `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 

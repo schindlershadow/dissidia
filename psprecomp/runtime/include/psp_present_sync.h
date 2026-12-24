@@ -25,4 +25,4 @@ void psp_display_set_grid(void (*fn)(double* next_ms, double* period_ms));
 
 /// Called by psp_gl_swap on the presenting thread, right before / after the swap (after a queued swap: by the presenter thread).
 void psp_present_before_swap(SDL_Window* w);
-void psp_present_after_swap();
+void psp_present_after_swap(bool real = true);   // real: the game's own frame, not a generated one
