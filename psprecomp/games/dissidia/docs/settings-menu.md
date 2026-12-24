@@ -200,12 +200,16 @@ reason is shown on the Result row and real frames are presented.
   the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
 - If the generator does not start for a picture size (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels; or any other failure to open),
   "Could not start at WxH: reason" is said once on screen and on the Result row. Turning the mode off and on, or a successful size, asks again.
-- Generation must be better than Off (`FgBackoff`, `psp_fg_logic.h`). The rate without generation under the player's full target is measured
-  first (frames as with Off, no cap, 0.5 s to settle and 2 s). Then every 3 s of frames that wanted generated ones are judged: shown under
-  min(1.15 x that rate, 0.95 x the target), or under half of the wanted generated frames in time, and it steps back: as with Off (the host stays
-  up) for 30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. The rate is measured again at every retry, after 10 s
-  without wanted generation, and once per 30 s when the real rate moves by a quarter (a heavier or lighter scene). Both engines, Fill and Nx;
-  `[FG] N real fps without generation`, `[FG] stepping back` and `[FG] trying again` in the log, no toast.
+- Generation must be better than Off (`FgBackoff`, `psp_fg_logic.h`). The rate without generation comes from frames presented as with Off:
+  Fill takes the last quarter to half second before it switches on (no pause, it starts at once); 2x/3x/4x measure 2 s before they start
+  (no cap, after 2 s to settle). Nothing from the first 5 s of a fight, or the 2 s after a cut or after generation, counts. Every 3 s of
+  generating frames are judged: shown under min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for
+  30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. A step back ends early when the rate seen meanwhile is under
+  0.9 x the old one and what generation showed would beat it (a heavier scene). A real rate above the baseline while generating raises it.
+  It is measured again, in a pause, after 2 min of generation (Fill: only if its real rate stayed under 0.9 x the baseline). Fill's idle
+  time, the pause menu, EX Bursts and cuts neither count nor reset; a new fight, mode, engine, target, refresh rate, vsync or size starts
+  afresh. Frames the presenter lost do not count as shown. Both engines, Fill and Nx; `[FG] N real fps without generation`, `[FG] stepping
+  back` and `[FG] trying again` in the log, no toast.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses

@@ -31,6 +31,12 @@ inline int fg_real_cap(int n, int rate) {
     return std::min(rate, std::max(30, (rate + 30 * n - 1) / (30 * n) * 30));
 }
 
+// The real frame time to ask fg_fixed_n with: under fg_real_cap the game is no faster than the cap, so a time from before
+// the cap (a measuring pause) must not say "no room".
+inline double fg_capped_ms(int n, double real_ms, double shows) {
+    return real_ms > 0 && shows > 0 ? std::max(real_ms, 1000.0 / fg_real_cap(n, int(shows))) : real_ms;
+}
+
 // fg_fixed_n without flapping: a changed answer counts only once it has held for 30 real frames. Another mode or limit
 // counts at once.
 struct FgFixed {
@@ -50,73 +56,87 @@ struct FgFixed {
     }
 };
 
-// Generation must be better than Off, or it steps back. `base` is the rate the game reaches with real frames only under
-// the player's full target: measured (0.5 s to settle, then 2 s) before generation starts, at every retry, after 10 s
-// without wanted generation, and once more when the real rate moves by a quarter (another scene).
-// 3 s of real frames that wanted generated ones are judged: shown under min(1.15 x base, 0.95 x target), or under half of
-// the wanted generated frames in time, and it is off for 30 s, doubled on every further failure up to 5 min.
+// Generation must be better than Off, or it steps back. `base` is the rate the game reaches with real frames only, from
+// frames presented as with Off: for Fill, the last quarter to half second before it switches on (the frames that were
+// missing, so it starts at once); else 2 s of them, in a measuring pause (before Nx starts; after 2 min of generation, Fill
+// only if its real rate stayed under 0.9 x base all that time) or while stepped back. Never from the first 5 s of a fight,
+// or the 2 s after a cut or after generation.
+// 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x target) and it is off for 30 s, doubled on every
+// further failure up to 5 min. A real rate above base while generating raises it. Time that is neither (Fill idle, pause,
+// menus) neither counts nor resets.
 struct FgBackoff {
-    double base = 0;                                                     // 0: being measured
-    double settle = 0, ms = 0, wanted = 0, held = 0, pause = 30000, until = 0, ref = 0, last = 0;   // until 0: not stepped back
-    double saw_shown = 0, saw_wanted = 0;                                // the judged window that stepped back: fps, frames
-    int frames = 0, shown = 0, saw_in_time = 0;
-    bool rechecked = false;                                              // the one new baseline for a moved rate is used up
-    void measure_again() { base = settle = ms = wanted = ref = 0; frames = shown = 0; }
+    static constexpr double kFight = 5000, kSettle = 2000, kBucket = 250, kMeasure = 2000, kAgain = 120000;
+    struct Rate { double ms = 0; int n = 0; };
+    double base = 0;                 // 0: not known
+    bool again = false;              // a measuring pause is due (2 min of generation)
+    double settle = kSettle;         // ms of frames to go before a rate counts
+    Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
+    double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
+    double saw_shown = 0, saw_base = 0;                                 // fps of the window that stepped back
+    int frames = 0, shown = 0;
+
+    void new_fight() { *this = FgBackoff{}; settle = kFight; }
+    // Frames must be presented as with Off, to learn the rate. nx: a fixed multiple, which does not start without it.
+    bool pausing(bool nx) const { return again || (nx && base <= 0); }
+    void cut() { settle = std::max(settle, kSettle); }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
         const bool over = until > 0 && now_ms >= until;
-        if (over) { until = 0; rechecked = false; measure_again(); }
+        if (over) until = 0;
         if (retry) *retry = over;
         return until > 0;
     }
-    // Every real frame that wants generation, measured or generated: after a long break the baseline is another fight's.
-    void seen(double now_ms) {
-        if (last > 0 && now_ms - last > 10000) measure_again();
-        last = now_ms;
-    }
-    // A real frame presented as with Off while base is 0. True: the baseline is there now.
-    bool measure(double dt_ms) {
+    // A real frame presented as with Off, dt_ms after the one before. True: a baseline that was waited for is there now.
+    // Stepped back against a much lighter scene, so that what generation showed would do in this one, ends the step back.
+    bool off_frame(double dt_ms, double target) {
         const double dt = std::clamp(dt_ms, 0.0, 250.0);
-        if (settle < 500) { settle += dt; return false; }
-        ms += dt;
-        frames++;
-        if (ms < 2000) return false;
-        base = frames * 1000.0 / ms;
-        ms = 0;
-        frames = 0;
-        return true;
+        if (settle > 0) { settle -= dt; return false; }
+        cur.ms += dt;
+        cur.n++;
+        meas.ms += dt;
+        meas.n++;
+        if (cur.ms >= kBucket) { prev = cur; cur = Rate{}; }
+        if (meas.ms < kMeasure) return false;
+        const double rate = meas.n * 1000.0 / meas.ms;
+        const bool waited = again || base <= 0;
+        meas = Rate{};
+        if (until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * target)) {
+            until = 0;
+            pause = std::max(30000.0, pause / 2);
+        }
+        base = rate;
+        again = false;
+        return waited;
     }
-    // A real frame of generation, dt_ms after the one before: the generated frames the mode wanted of it (filling: the
-    // frames missing against the target, below 0 for an early one, so that jitter cancels) and those shown. True: it
-    // steps back now.
-    bool add(double now_ms, double dt_ms, double wanted_n, int shown_n, double target, double* pause_ms = nullptr) {
+    // Every real frame that is generated from: the Off frames before are used up. fill: they are the baseline.
+    void generating(double dt_ms, bool fill) {
+        if (fill && prev.n) base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms);
+        settle = std::max(settle - std::clamp(dt_ms, 0.0, 250.0), kSettle);
+        cur = prev = meas = Rate{};
+    }
+    // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
+    // (less than 0: real frames were lost). True: it steps back now.
+    bool add(double now_ms, double dt_ms, int shown_n, double target, bool nx, double* pause_ms = nullptr) {
         ms += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
         frames++;
-        wanted += wanted_n;
         shown += shown_n;
         if (ms < 3000) return false;
         const double real = frames * 1000.0 / ms, out = (frames + shown) * 1000.0 / ms;
-        const bool worse = out < std::min(1.15 * base, 0.95 * target) || (wanted >= 6 && 2 * shown < wanted);
-        if (ref <= 0) ref = real;   // the first window after a baseline
-        if (!rechecked && (real > 1.25 * ref || real < 0.75 * ref)) {   // another scene, or ours slowed it: ask Off again
-            rechecked = true;
-            measure_again();
-            return false;
-        }
+        if (base > 0) base = std::max(base, real);   // generating evidently does not hold it down
+        const bool worse = out < std::min(1.15 * base, 0.95 * target);
+        unchecked = !nx && base > 0 && real >= 0.9 * base ? 0 : unchecked + ms;
         if (worse) {
             saw_shown = out;
-            saw_wanted = wanted;
-            saw_in_time = shown;
+            saw_base = base;
             if (pause_ms) *pause_ms = pause;
             until = now_ms + pause;
             pause = std::min(2 * pause, 300000.0);
-            held = 0;
-        } else if ((held += ms) >= 30000) {
-            pause = 30000;
-            rechecked = false;
-            held = 0;
+            held = unchecked = 0;
+        } else {
+            if ((held += ms) >= 30000) { pause = 30000; held = 0; }
+            if (unchecked >= kAgain) { again = true; unchecked = 0; }
         }
-        ms = wanted = 0;
+        ms = 0;
         frames = shown = 0;
         return worse;
     }

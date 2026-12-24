@@ -32,6 +32,7 @@ struct FgNoDll {
 };
 void psp_fg_set_target(int fps);            // what the player chose (Unlocked: the display's refresh rate)
 void psp_fg_allow(bool fight);              // game module, any thread
+void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);

@@ -17,6 +17,7 @@
 #include "vk/vkgl.h"
 #include "vk/vkgl_present_queue.h"   // vkgl::present_now_ms
 #include <SDL.h>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -33,7 +34,7 @@ std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_allow{false};
-std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
+std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_fights{0};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
@@ -81,6 +82,8 @@ struct State {
     FgFixed fixed_n;
     FgBackoff backoff;
     FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
+    std::array<double, 5> judged{};      // and the target, refresh rate, picture size and render scale
+    unsigned fights = 0;
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
     bool draining = false;   // one more real frame goes through the queue before presentation is direct again
@@ -282,7 +285,6 @@ void host_step(double now, int w, int h) {
     case Step::Ready:
         if (w && (w != S.im.w || h != S.im.h)) {
             stop_output("the size changed");
-            reset_backoff();
             S.s->host.close_context();
             destroy_images();
             S.step = Step::Idle;
@@ -375,10 +377,9 @@ bool present(GLuint fbo) {
         return direct("off for this session");
     }
     const bool allow = g_allow, menu = psp_settings_menu_open();
-    int w = 0, h = 0;
+    int w = 0, h = 0, pw = 0, ph = 0;
+    ge_draw_picture_size(fbo, &pw, &ph);
     if (usable) {
-        int pw = 0, ph = 0;
-        ge_draw_picture_size(fbo, &pw, &ph);
         fg_scene_size(cur.w, cur.h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
@@ -390,13 +391,25 @@ bool present(GLuint fbo) {
     const double hz = refresh_hz();
     double target = g_target > 0 ? double(g_target) : 60.0;
     if (hz > 0) target = std::min(target, hz);
+    // another target, refresh rate (or vsync) or size is another question; a new fight also has to settle first
+    if (const std::array<double, 5> judged{target, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
+        S.judged = judged;
+        reset_backoff();
+    }
+    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); }
+    if (usable && cur.cut) S.backoff.cut();
+    const bool nx = mode != FgMode::Fill;
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
-    const bool wants = !stepped_back && (mode != FgMode::Fill || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
-    if (wants) S.backoff.seen(now);
-    const bool measuring = wants && S.backoff.base <= 0, real_only = stepped_back || measuring;
-    g_real_only = stepped_back || S.backoff.base <= 0;
+    const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
+    const bool real_only = stepped_back || (wants && S.backoff.pausing(nx));
+    if ((real_only || !wants) && !S.timed && dt > 0 && dt < 100) {   // presented as with Off
+        if (S.backoff.off_frame(dt, target)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
+        if (stepped_back && S.backoff.until <= 0) std::fprintf(stderr, "[FG] trying again: the scene got heavier\n");
+    }
+    g_real_only = S.backoff.until > 0 || S.backoff.pausing(nx);
+    ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     if (!usable && !(real_only && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
@@ -417,20 +430,12 @@ bool present(GLuint fbo) {
     };
 
     if (real_only) {
-        if (!S.timed) {   // once the queue is empty: no split either, as with Off
-            ge_draw_want_scene(false);
-            if (measuring && S.backoff.measure(dt)) {
-                g_real_only = false;
-                ge_draw_want_scene(true);
-                std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
-            }
-        }
         return none(stepped_back ? "generation does not help here" : "measuring the rate without generation");
     }
     if (!wants) return none("the game is on its frame rate");
 
     const double period = 1000.0 / target;
-    const int fixed = mode == FgMode::Fill ? 0 : S.fixed_n.update(int(mode), S.real_ms, target);
+    const int fixed = mode == FgMode::Fill ? 0 : S.fixed_n.update(int(mode), fg_capped_ms(int(mode), S.real_ms, target), target);
     if (fixed == 1) return none("no room for a generated frame under the frame rate and refresh rate");
     if (!S.timed) {
         vkgl::present_timed(true);
@@ -438,6 +443,7 @@ bool present(GLuint fbo) {
         count_presented(false);
         std::fprintf(stderr, "[FG] generating at %dx%d\n", S.im.w, S.im.h);
     }
+    S.backoff.generating(dt, !nx);
     S.why = nullptr;
     S.draining = false;
     g_active = true;
@@ -513,15 +519,13 @@ bool present(GLuint fbo) {
         // the presenter's skips since the last look, without the real frames among them
         const int late = S.late_shows, replaced = S.replaced, lost = S.real_lost;
         count_presented(true);
-        const int skipped = std::max(0, S.late_shows - late + S.replaced - replaced - (S.real_lost - lost));
-        const double wanted = fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
-        const int got = S.generated - before - skipped;
-        S.wanted += wanted;
+        const int skipped = std::max(S.late_shows - late + S.replaced - replaced, S.real_lost - lost);   // a lost real frame was not shown either
+        S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (S.backoff.add(now, dt, wanted, got, target, &pause))
-            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown against %.0f without generation (%d of %.0f wanted generated frames in time); trying again in %.0f s\n",
-                         S.backoff.saw_shown, S.backoff.base, std::max(0, S.backoff.saw_in_time), S.backoff.saw_wanted, pause / 1000);
-        g_real_only = S.backoff.until > 0 || S.backoff.base <= 0;
+        if (S.backoff.add(now, dt, S.generated - before - skipped, target, nx, &pause))
+            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown against %.0f without generation; trying again in %.0f s\n",
+                         S.backoff.saw_shown, S.backoff.saw_base, pause / 1000);
+        g_real_only = S.backoff.until > 0 || S.backoff.pausing(nx);
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
@@ -553,6 +557,7 @@ void psp_fg_set_engine(FgEngine e) { g_engine = e; }
 FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps) { g_target = fps; }
 void psp_fg_allow(bool fight) { g_allow = fight; }
+void psp_fg_new_fight() { g_fights++; }
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;
     if (!g_capping || g_real_only || m < FgMode::X2) return target;
@@ -602,11 +607,11 @@ bool psp_fg_present(GLuint fbo) {
         }
     }
     if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
-        if (S.on) { drop_host(); ge_draw_want_scene(true); }   // back on, should the old engine have been "off for this session"
+        S.off = S.no_dll.on = false;   // first: what drop_host and reset_backoff ask of the scene split depends on it
+        if (S.on) drop_host();
         reset_backoff();
         S.engine = e;
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
-        S.off = S.no_dll.on = false;
         g_refusal.clear();
         S.losses = {};
         S.restart_at = 0;
