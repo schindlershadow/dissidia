@@ -343,6 +343,25 @@ static void leaves_with_a_wait_pending(const std::string& program, const std::st
     std::printf("  host gone %.0f ms after the sockets closed, with a wait pending\n", now_ms() - t0);
 }
 
+// Fewer times than outputs, changing from batch to batch (frame generation's fill mode): the host advances by the times it was
+// given, not by the outputs of the context.
+static void fewer_times_than_outputs(FgHost& host) {
+    Ctx c;
+    std::string err;
+    if (!c.open(host, 1280, 720, 3, &err)) { std::printf("  FAIL: open: %s\n", err.c_str()); g_failed++; return; }
+    const float t[3] = {0.25f, 0.5f, 0.75f};
+    uint64_t v = 0;
+    int src = 0;
+    for (int n : {0, 1, 1, 0, 3, 1, 2, 1}) {
+        vkgl::release_to_host((src++ & 1 ? c.b : c.a).tex, ++v);
+        CHECK(host.schedule(t, n, 1.f / 30));
+        v += n;
+        glFinish();
+        if (n && !vkgl::timeline_reached(v, 2000)) { std::printf("  FAIL: %d time(s) of 3 outputs: value %llu not reached\n", n, (unsigned long long)v); g_failed++; return; }
+    }
+    std::printf("  batches of 0, 1, 1, 0, 3, 1, 2, 1 times in a context of 3 outputs: every value reached\n");
+}
+
 static void real_host_midpoint() {
     std::string program, arg;
     if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); return; }
@@ -408,6 +427,7 @@ static void real_host_midpoint() {
     check_times(host, {0.75f});
     check_times(host, {0.25f, 0.5f, 0.75f});
     check_times(host, {1.f / 8, 2.f / 8, 3.f / 8, 4.f / 8, 5.f / 8, 6.f / 8, 7.f / 8});
+    fewer_times_than_outputs(host);
     CHECK(!host.lost());
     if (std::getenv("PSPRECOMP_FG_TIMING"))
         for (const auto& [w, h] : {std::pair{1280, 720}, std::pair{2560, 1440}})
