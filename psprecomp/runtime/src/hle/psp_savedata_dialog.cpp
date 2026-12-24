@@ -1169,6 +1169,11 @@ static std::vector<std::string> wrap_text(Painter& P, FT_Face f, float size, con
             const std::string cand = str.substr(pos, e - pos);
             if (!line.empty() && P.text_width(f, size, cand) > max_w) break;
             line = cand; best = e;
+            if (P.text_width(f, size, line) > max_w) {   // one word wider than the line (a path, a URL): cut it, the rest goes on
+                while (line.size() > 1 && P.text_width(f, size, line) > max_w) { char ch; do { ch = line.back(); line.pop_back(); } while ((ch & 0xC0) == 0x80 && line.size() > 1); }
+                best = pos + line.size();
+                break;
+            }
             if (e >= str.size()) break;
             i = e + 1;
         }

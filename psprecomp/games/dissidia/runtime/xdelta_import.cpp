@@ -1162,10 +1162,9 @@ void import_status(unsigned* revision, bool* busy, std::string* text) {
 void dissidia_xdelta_register_installer() {
     static const PspModInstaller inst = {
         "Install ISO Patch (.xdelta)",
-        "Install ISO patch\nChoose an .xdelta / VCDIFF patch made for the US or EU disc (a community mod such as Emendatus). The game "
-        "applies it to your own game files and installs what it changes as a mod below, where it can be turned off and on. An update of "
-        "an installed mod replaces it. Takes effect the next time the game starts; code the patch changes runs in an interpreter until "
-        "the game is rebuilt (Rebuild in the setup).",
+        "Install ISO patch\nChoose an .xdelta / VCDIFF patch made for the US or EU disc (a community mod such as Emendatus). It is "
+        "applied to your own game files and listed below as a mod. An update replaces the installed one. Takes effect the next time "
+        "the game starts. Code the patch changes runs slower until you rebuild the game in the setup.",
         "Choose an ISO patch (.xdelta)",
         ".xdelta",
         start_import,

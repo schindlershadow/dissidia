@@ -237,7 +237,7 @@ std::string sidecar_uuid(bool create, bool regenerate) {
 }
 std::string discord_link_state() {   // the Network page's "Link My Discord" row
     std::lock_guard<std::mutex> l(g_mu);
-    return g_linked ? "Linked" : g_web_status.empty() ? "Press Cross" : g_web_status;
+    return g_linked ? "Linked" : g_web_status.empty() ? "Not linked" : g_web_status;
 }
 // The one-time "link your Discord?" offer: a marker file next to the key says it was shown.
 static std::string offer_marker() { return key_path() + ".discord_offered"; }

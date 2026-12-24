@@ -660,7 +660,7 @@ void rb_tell_delay() {
     if (g_delay > g_rb_delay) {   // (only a rise past what was said: a delay going 3 -> 2 -> 3 is not news)
         if (g_delay <= g_link.rb_delay_told) return;
         g_link.rb_delay_told = g_delay;
-        psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", name, psp_adhoc_ping_ms(), g_delay, g_delay == 1 ? "" : "s");
+        psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay is now %u frame%s", name, psp_adhoc_ping_ms(), g_delay, g_delay == 1 ? "" : "s");
     } else if (g_link.rb_delay_told) {
         g_link.rb_delay_told = 0;
         psp_net_notice("rb_delay_ok", 20, "Connection to %s is steady again: no input delay", name);
@@ -675,7 +675,7 @@ void rb_tell_unstable(int64_t t) {
     if (deep < 4 || psp_net_notice_showing()) return;   // (not over another network notice: the next look, a second later)
     const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
     std::fprintf(stderr, "[NETLINK] %u rollbacks of 6+ frames in 3 s (%zu in all, %u frames re-simulated; ping %d ms, jitter %d ms)\n", deep, g_link.rb_recent.size(), frames, psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
-    psp_net_notice("rb_unstable", 30, "Unstable connection to %s (ping %d ms, jitter %d ms): the fight is corrected often", who.empty() ? "the other player" : who.c_str(), psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
+    psp_net_notice("rb_unstable", 30, "Unstable connection to %s (ping %d ms, jitter %d ms)", who.empty() ? "the other player" : who.c_str(), psp_adhoc_ping_ms(), psp_adhoc_ping_jitter_ms());
     g_link.rb_recent.clear();
 }
 
@@ -696,8 +696,8 @@ void note_wait() {
         const std::string who = g_link.peer_known ? psp_adhoc_peer_nick(g_link.peer.data()) : std::string();
         const char* name = who.empty() ? (g_link.watcher ? "the fighters" : "the other player") : who.c_str();
         if (g_link.watcher) psp_net_notice("link_wait", 15, "Watching: the fight is late from %s (ping %d ms)", name, psp_adhoc_ping_ms());
-        else if (g_link.rb) psp_net_notice("link_wait", 15, "Connection to %s stalls: the game waits for their input (ping %d ms)", name, psp_adhoc_ping_ms());
-        else psp_net_notice("link_wait", 15, "Waiting for %s's input: slow or lossy connection (ping %d ms)", name, psp_adhoc_ping_ms());
+        else if (g_link.rb) psp_net_notice("link_wait", 15, "Waiting for %s's input (ping %d ms)", name, psp_adhoc_ping_ms());
+        else psp_net_notice("link_wait", 15, "Waiting for %s's input (ping %d ms)", name, psp_adhoc_ping_ms());
     }
 }
 
@@ -1130,8 +1130,8 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
                 const bool others = g_link.peer_known;
                 std::fprintf(stderr, "[NETLINK] %s in 5 s: the game's own exchange\n",
                              !others ? "no answer from the other fighter's copy (an older build?)" : "not every watcher answered (an older build?)");
-                psp_net_notice("link_old", 30, others ? "Online: a watcher's game is an older version, so this fight uses the game's own netcode (8-way stick)."
-                                                      : "Online: the other player's game is an older version, so this fight uses the game's own netcode (8-way stick).");
+                psp_net_notice("link_old", 30, others ? "A watcher has an older version: this fight uses the game's own netcode."
+                                                      : "The other player has an older version: this fight uses the game's own netcode.");
                 g_link.state = Link::GAME;
                 g_orig(rdram, ctx);
                 return;

@@ -756,7 +756,7 @@ void ensure_built(const std::string& host_info_path) {
     {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
         // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
         static const PspModOption kLodOpt{"HD Models: Simple When Far",
-            "On: a fighter with an HD model that is far away is drawn with its original model, which is much faster (4-player matches, phones). Off: always the HD model.",
+            "On: a far-away fighter with an HD model is drawn with its original model, which is much faster. Off: always the HD model.",
             "model_lod", true};
         static bool lod_reg = false;
         for (const auto& o : g_mods.overrides()) {
@@ -1086,9 +1086,12 @@ uint32_t dissidia_package_index_bytes(const std::string& psp_info_path) {
     }
     return g_active ? (uint32_t)g_mods.patched_index().size() : 0;
 }
+bool dissidia_in_battle_overlay();   // framerate.cpp: a fight is loaded
 void dissidia_package_index_extend(bool on) { g_index_capacity = on ? dissidia::kIndexExtendedBytes : dissidia::kIndexBufferBytes; }
 
 void dissidia_install_mod_io() {
+    // network notices: in a fight under the top edge (clear of the HUD), in the menus at the bottom edge (every other place holds a heading or a list there)
+    if (!ENV_HOT("PSPRECOMP_NET_NOTICE_Y_OLD")) psp_net_notice_set_y_fn(+[]() -> int { return dissidia_in_battle_overlay() ? 34 : -4; });
     psp_adhoc_set_retail_veto(+[]() -> const char* {   // sceNetAdhocInit in PPSSPP-compatible mode: a gameplay mod that was applied at start would desync the match
         const char* k = ENV_HOT("PSPRECOMP_RETAIL_MODS");
         if (k && k[0] == '1') return nullptr;

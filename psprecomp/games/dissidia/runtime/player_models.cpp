@@ -42,9 +42,8 @@ namespace {
 
 const PspModOption kOpt = {
     "HD Models: Player Only",
-    "Only your own fighter (and its assist) uses a mod's model; the opponents use the retail model. Model mods ported from "
-    "newer games are several times heavier than retail models, and phones lose most of their frame rate drawing more than one "
-    "(contact shadows and reflections redo every vertex on the CPU). Off: every fighter uses the mod's model. Online each player chooses for their own screen.",
+    "On: only your own fighter and its assist use a mod's model, which is much faster on phones. Off: every fighter uses it. "
+    "Online each player chooses for their own screen.",
     "player_only_models",
     false,
 };

@@ -54,7 +54,7 @@ void record(uint32_t frame) {
     if (g_ring_n == 1 && psp_adhoc_retail_mode())
         std::fprintf(stderr, "[RETAILBATTLE] first battle frame with the game's own exchange (net frame %u)\n", frame);
     if (g_ring_n == 1 && psp_adhoc_retail_mode())
-        psp_net_notice("retail_match", 10, "Online: PPSSPP-compatible match (the game's own netcode; gameplay mods are off).");
+        psp_net_notice("retail_match", 10, "PPSSPP Compatible match: gameplay mods are off.");
 }
 
 void report(uint32_t net) {
@@ -75,10 +75,10 @@ void report(uint32_t net) {
         std::fprintf(stderr, "[RETAILSYNC] failed at net frame %u (within the first %u): the other player's game data differs from ours (ours: %s%s%s)\n",
                      frame, kEarlyFrames, mine.c_str(), peers.empty() ? "" : "; others: ", peers.c_str());
         dissidia_modinfo_peer_hint(mine.compare(0, 6, "retail") == 0 ? 2 : 3);   // we run retail: they look modded; we run a patch: they differ (retail or another patch)
-        psp_net_notice("retail_desync", 0, "The PPSSPP player's game data differs from yours (yours: %s): check you both use the same ISO patch. The match ends.", mine.c_str());
+        psp_net_notice("retail_desync", 0, "The PPSSPP player's game data differs from yours (%s). Use the same ISO patch. The match ends.", mine.c_str());
         return;
     }
-    psp_net_notice("retail_desync", 0, "Online: out of sync with the other player at frame %u (the game's check word differs). The match ends.", frame);
+    psp_net_notice("retail_desync", 0, "Out of sync with the other player (frame %u). The match ends.", frame);
 }
 
 void trace_hook(uint8_t* rdram, recomp_context* ctx) {

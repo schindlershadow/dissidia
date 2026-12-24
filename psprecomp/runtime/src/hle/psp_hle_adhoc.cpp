@@ -1265,9 +1265,9 @@ void conn_toasts(int64_t t) {
             ct.mode = 2;
             std::string cause = dp && dp->state == 0 && dp->started ? nat_cause(*dp, who) : "";
             if (cause.empty()) cause = std::string("No direct connection to ") + who + ": " + why + ".";
-            else cause += ",\nso the game goes through the relay.";
+            else cause += ".";
             const int jit = pit != g_ping.end() ? (int)(pit->second.var_ms + 0.5) : 0;
-            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay adds ping compared with a direct link";
+            std::string m = std::string("Playing through the relay with ") + who + (ping >= 0 ? std::string(" (ping ") + std::to_string((int)ping) + " ms)" : "") + "\n" + cause + "\nThe relay adds ping.";
             if (ping > 120 && !psp_netplay_rollback()) m += "\n" + delay_tip((int)ping, jit);
             psp_net_notice(("conn:" + id).c_str(), 60, "%s", m.c_str());
         }
@@ -1280,7 +1280,7 @@ void conn_toasts(int64_t t) {
 void net_check(int64_t t) {
     // the party server
     if (g_relay_mode && g_ctl_init && !g_relay_ok && t - g_ctl_init_at > 6000000)
-        psp_net_notice("server", 30, "No answer from the server %s: check your internet connection or the server setting", g_cfg_server.c_str());
+        psp_net_notice("server", 30, "No answer from the server %s. Check your internet connection or the server setting.", g_cfg_server.c_str());
     if (g_relay_mode && g_relay_ok && g_relay_last_rx && t - g_relay_last_rx > 6000000)
         psp_net_notice("server_lost", 30, "Lost the connection to the server (nothing for %d s)", (int)((t - g_relay_last_rx) / 1000000));
     if (!g_connected) { g_ping.clear(); g_direct.clear(); g_conn_told.clear(); return; }
@@ -1332,7 +1332,7 @@ void net_check(int64_t t) {
                 auto dit = g_direct.find(mac);
                 const bool direct = !g_relay_mode || (dit != g_direct.end() && dit->second.state == 2);
                 const std::string tip = delay_tip((int)st.srtt_ms, (int)(st.var_ms + 0.5));
-                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s): fights will have input lag\n%s",
+                psp_net_notice(("lat:" + id).c_str(), 45, "Ping to %s is %d ms (%s): expect input lag\n%s",
                                who, (int)st.srtt_ms, direct ? "direct" : g_relay_mode ? "through the relay" : "LAN", tip.c_str());
             }
         }
@@ -2800,6 +2800,8 @@ void psp_adhoc_test_drop_window(int64_t from_us, int64_t until_us) {   // test a
     g_test_drop_from.store(from_us); g_test_drop_until.store(until_us);
 }
 static std::atomic<int64_t> g_notice_at{-100000000};
+static int (*g_notice_y_fn)() = nullptr;   // the game says where a notice is out of the way right now (ge_draw_toast's y; negative = from the bottom)
+void psp_net_notice_set_y_fn(int (*fn)()) { g_notice_y_fn = fn; }
 // ---- network notices: one line on screen (and in the log), at most once per min_interval_s per key ----
 void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...) {
     static std::mutex mu;
@@ -2830,7 +2832,7 @@ void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...) {
         last[key ? key : ""] = t;
     }
     std::fprintf(stderr, "[NET] %s\n", msg.c_str());
-    ge_draw_toast(msg.c_str(), msg.find('\n') == std::string::npos ? 6000 : 9000);
+    ge_draw_toast(msg.c_str(), msg.find('\n') == std::string::npos ? 6000 : 9000, g_notice_y_fn ? g_notice_y_fn() : 34);   // 34: under a menu's heading, not over it
     g_notice_at.store(t, std::memory_order_relaxed);
 }
 bool psp_net_notice_showing() { return now_us() - g_notice_at.load(std::memory_order_relaxed) < 6000000; }

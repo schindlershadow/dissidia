@@ -7,6 +7,7 @@
 #include "tagteam_lobby.h"
 #include "gim_decode.h"
 #include "menu_layer.h"
+#include "menu_hints.h"
 #include "package_mods.h"
 #include "psp_ge_draw.h"
 #include "hle/psp_hle_io.h"
@@ -35,6 +36,7 @@ namespace {
 using dissidia::LayerColor;
 using dissidia::GimImage;
 dissidia::MenuLayer g_L("ffa_result", true);
+const bool g_min_em = (g_L.min_em = 6.f, true);   // ("KO'd by" and the page line: nothing under 6)
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // ---- the retail result scene's picture parts ----
@@ -185,7 +187,8 @@ void draw_screen(const FfaResult& R, float t, float white, bool waiting = false)
     g_L.band(0.f, 0.f, 480.f, 272.f, [&](float x, float y) { const float dx = (x - 240.f) / 240.f, dy = (y - 136.f) / 136.f; return LayerColor{0.f, 0.f, 0.f, std::clamp((dx * dx + dy * dy - 0.35f) * 0.45f, 0.f, 0.55f)}; });
     g_L.pin_here(1);   // (the ground is the costly part of a whole frame: kept, a whole frame gets it back as a copy)
     // the heading: the pale "Tournament" label of the retail result, ours says what this is; below it the band across the screen (retail: Player Party | score | Enemy Party)
-    { const std::string h = dissidia_tagteam_lobby_teamplay() ? "Teams" : "Free-for-all"; const float w = tw(h, 7.4f); label(h, 7.4f, 240.f - w / 2.f, 13.f, LayerColor{236, 240, 255, 1.f}); }
+    { static const char* const kPre[4] = {"", "Team 1 vs 1", "Team 2 vs 2", "Team 3 vs 3"}; const int pr = dissidia_tagteam_lobby_preset();   // the mode as the Mode Select named it
+      const std::string h = pr >= 1 && pr <= 3 ? kPre[pr] : dissidia_tagteam_lobby_teamplay() ? "Custom" : "Free-for-all"; const float w = tw(h, 7.4f); label(h, 7.4f, 240.f - w / 2.f, 13.f, LayerColor{236, 240, 255, 1.f}); }
     const float ba = std::min(1.f, t / 300.f);
     g_L.band(0.f, 20.f, 480.f, 36.f, [&](float x, float y) {
         const float u = x / 480.f, v = (y - 20.f) / 16.f, edge = std::min(u, 1.f - u) < 0.05f ? std::min(u, 1.f - u) / 0.05f : 1.f;
@@ -220,10 +223,10 @@ void draw_screen(const FfaResult& R, float t, float white, bool waiting = false)
     // the prompt, when it is over
     if (t >= ready_t(n)) {
         const float pa = 0.65f + 0.35f * std::sin(t / 260.f);
-        const std::string k = waiting ? "" : "Cross:", a = waiting ? "Waiting for the other players" : " Continue"; const float w = tw(k + a, 6.6f);
+        const std::string hint = waiting ? "Waiting for the other players" : "Cross: Continue"; const LayerColor hc{255, 255, 255, pa};
+        const float w = dissidia::hints(g_L, hint, 0.f, 0.f, 6.6f, hc, hc, true);
         g_L.band(240.f - w / 2.f - 12.f, 255.f, 240.f + w / 2.f + 12.f, 269.f, [&](float x, float y) { const float rr = 7.f, cx2 = std::clamp(x, 240.f - w / 2.f - 5.f, 240.f + w / 2.f + 5.f), d = std::sqrt((x - cx2) * (x - cx2) + (y - 262.f) * (y - 262.f)); return LayerColor{22.f, 22.f, 70.f, 0.8f * std::clamp((rr - d) * 2.f, 0.f, 1.f)}; });
-        const float kw = g_L.text(k, true, 6.6f, 240.f - w / 2.f, 264.6f, LayerColor{110, 232, 240, pa});
-        g_L.text(a, true, 6.6f, 240.f - w / 2.f + kw, 264.6f, LayerColor{255, 255, 255, pa});
+        dissidia::hints(g_L, hint, 240.f - w / 2.f, 264.6f, 6.6f, hc, hc, false);
     }
     if (white > 0.f) g_L.band(0.f, 0.f, 480.f, 272.f, [&](float, float) { return LayerColor{255, 255, 255, std::min(1.f, white)}; });
     ge_draw_set_game_layer_ttl(150);

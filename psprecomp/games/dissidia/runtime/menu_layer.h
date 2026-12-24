@@ -31,6 +31,7 @@ public:
     // instead of rasterising it again; the primitives up to the pin are still hashed (and compared with the pinned ones: a mismatch drops the frame).
     void use_pin(uint64_t key);
     void pin_here(uint64_t key);
+    float min_em = 0.f;   // text() never draws smaller than this (a screen read from a couch: the menus set 6)
     const char* name = "layer";   // log label (the layer); tag() names the screen drawn this frame
     void tag(const char* t) { tag_ = t; }
     // An animated part (a hand's bob, a light sweep, a glow) drawn mid-frame would make the incremental frame redraw
