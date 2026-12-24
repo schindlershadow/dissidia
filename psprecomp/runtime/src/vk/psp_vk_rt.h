@@ -68,7 +68,7 @@ public:
     uint32_t tris() const { return tris_; }
 private:
     struct Buf { VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkDeviceAddress addr = 0; void* map = nullptr; VkDeviceSize size = 0; };
-    bool make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err);
+    bool make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err, bool on_card = false);
     void free_buffer(Buf* b);
     bool allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err);
     void free_all();

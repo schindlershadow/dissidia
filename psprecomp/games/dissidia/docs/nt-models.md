@@ -84,6 +84,12 @@ mask is drawn without culling). The scene limits counted strip joins as triangle
 of the RT shadows / reflections; now 8.5 at the same frame time (`[CAPLIMIT]` lines; `PSPRECOMP_RT_MAX_TRIS` 400000, `PSPRECOMP_RML_MAX_TRIS`
 200000: 1 million each costs 7 -> 17 ms). The lists are copied by a few threads (`psp_par_copy`, `PSPRECOMP_COPY_THREADS=0` = one).
 
+Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
+the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
+light is left: 4-5 ms for both, same picture. The per-triangle colours those rays read are in the card's memory where the CPU can write it
+(`RtAccel::make_buffer` on_card), ~0.7 ms. `PSPRECOMP_VK_PASSPROF=1` shows it as the `mrt` pass. A tighter ray structure (`PSPRECOMP_RT_DYN_TRACE`,
+`PSPRECOMP_RT_NO_REFIT`) made no difference.
+
 Mod version 12: triangles that were stored and drawn twice are left out (`mesh.drop_repeats`, last step of `fit_body`: opaque, same corners, UVs,
 weights and slot). Where they came from: NT's own body has them twice (Garland, 22 % of all triangles), or two outfit sets of a recipe's
 `extra` share them (Emperor, Gabranth, Kuja, Vaan). The back-face step also no longer copies lash cards that have their own backs (`has_back`).

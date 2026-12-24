@@ -1309,6 +1309,7 @@ const char* const k_rt_lights = R"GLSL(
                     float th = rayQueryGetIntersectionTEXT(rl, false);
                     if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
                         if (u_char_mode == 1 && th > 0.12) ltrans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                        if (ltrans < 0.02) { ltrans = 0.0; rayQueryTerminateEXT(rl); }
                         continue;
                     }
                     rayQueryConfirmIntersectionEXT(rl);
@@ -1361,6 +1362,7 @@ const char* const k_rt_code = R"GLSL(
                             float th = rayQueryGetIntersectionTEXT(rq, false);
                             if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
                                 if (u_char_mode == 1 && th > 0.12) trans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                                if (trans < 0.02) { trans = 0.0; rayQueryTerminateEXT(rq); }   // dark already: an HD fighter has dozens of layers
                                 continue;
                             }
                             rayQueryConfirmIntersectionEXT(rq);

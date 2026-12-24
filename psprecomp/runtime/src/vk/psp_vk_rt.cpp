@@ -263,7 +263,7 @@ bool RtShadow::trace_points(const float* pts, uint32_t n, const float dir[3], fl
 // RtAccel
 // ---------------------------------------------------------------------------------------------------------------------
 
-bool RtAccel::make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err) {
+bool RtAccel::make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err, bool on_card) {
     VkDevice d = ctx_->device();
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size; bi.usage = usage | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
@@ -272,14 +272,20 @@ bool RtAccel::make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, b
     VkPhysicalDeviceMemoryProperties mp; vkGetPhysicalDeviceMemoryProperties(ctx_->physical(), &mp);
     const VkMemoryPropertyFlags want = host ? (VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT) : VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT;
     int type = -1;
-    for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
+    if (on_card)   // the card's own memory, written by the CPU (resizable BAR)
+        for (uint32_t i = 0; i < mp.memoryTypeCount && type < 0; i++)
+            if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & (want | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) == (want | VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) type = (int)i;
+    if (type < 0) for (uint32_t i = 0; i < mp.memoryTypeCount; i++)
         if ((mr.memoryTypeBits & (1u << i)) && (mp.memoryTypes[i].propertyFlags & want) == want) { type = (int)i; break; }
     if (type < 0 && !host)
         for (uint32_t i = 0; i < mp.memoryTypeCount; i++) if (mr.memoryTypeBits & (1u << i)) { type = (int)i; break; }
     if (type < 0) { *err = "no memory type"; return false; }
     VkMemoryAllocateFlagsInfo fi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_FLAGS_INFO}; fi.flags = VK_MEMORY_ALLOCATE_DEVICE_ADDRESS_BIT;
     VkMemoryAllocateInfo mi{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO}; mi.pNext = &fi; mi.allocationSize = mr.size; mi.memoryTypeIndex = (uint32_t)type;
-    if (vkAllocateMemory(d, &mi, nullptr, &b->mem) != VK_SUCCESS) { *err = "vkAllocateMemory"; return false; }
+    if (vkAllocateMemory(d, &mi, nullptr, &b->mem) != VK_SUCCESS) {
+        if (on_card) { vkDestroyBuffer(d, b->buf, nullptr); *b = Buf{}; return make_buffer(b, size, usage, host, err); }   // a small window (256 MB) that is full
+        *err = "vkAllocateMemory"; return false;
+    }
     vkBindBufferMemory(d, b->buf, b->mem, 0);
     VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO}; ai.buffer = b->buf;
     b->addr = vkGetBufferDeviceAddress(d, &ai);
@@ -375,8 +381,9 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
         || !make_buffer(&tlas_buf_, tsz.accelerationStructureSize, asu, false, err)
         || !make_buffer(&scratch_, scratch_sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, err)
         || !make_buffer(&verts3_, (VkDeviceSize)cap3 * 36, bi, true, err) || !make_buffer(&blas3_buf_, bsz3.accelerationStructureSize, asu, false, err)
-        || !make_buffer(&cols_, (VkDeviceSize)(cap3 + cap) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err)   // static colours, then dynamic
-        || !make_buffer(&cols2_, (VkDeviceSize)cap2 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err)
+        // read for every triangle a ray meets: in system memory a fighter's own shadow took 13 ms a frame (HD models, 24 Dec), so on the card
+        || !make_buffer(&cols_, (VkDeviceSize)(cap3 + cap) * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err, true)   // static colours, then dynamic
+        || !make_buffer(&cols2_, (VkDeviceSize)cap2 * 4, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err, true)
         || !make_buffer(&inst_buf_, 3 * sizeof(VkAccelerationStructureInstanceKHR), bi, true, err)) { free_all(); return false; }
     VkAccelerationStructureCreateInfoKHR ci{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_CREATE_INFO_KHR};
     ci.buffer = blas_buf_.buf; ci.size = bsz.accelerationStructureSize; ci.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR;
