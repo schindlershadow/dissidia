@@ -1,5 +1,4 @@
 #include "gear_teeth.h"
-#include "psp_ge_draw.h"
 #include "psp_ge_vertex.h"
 #include <algorithm>
 #include <cmath>
@@ -51,4 +50,3 @@ std::vector<GeGpuVertex> gear_teeth(uint64_t tex, const GeGpuVertex* v, int n, b
     }
     return out;
 }
-void dissidia_register_gear_teeth() { ge_draw_set_mesh_extra(gear_teeth); }

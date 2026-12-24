@@ -145,7 +145,7 @@ std::string Import::text() const {
     return t;
 }
 
-Import skins_import(const std::vector<std::string>& files, const std::string& pack, const std::string& mods_dir) {
+Import skins_import(const std::vector<std::string>& files, const std::string& pack, const std::string& mods_dir, const std::function<void(int done, int of)>& progress) {
     Import r;
     std::map<std::string, fs::path> in;   // lower-case name -> path
     for (const std::string& f : files) {
@@ -179,8 +179,11 @@ Import skins_import(const std::vector<std::string>& files, const std::string& pa
     std::set<std::string> have;
     for (const Skin& s : all) have.insert(s.id);
     std::error_code ec;
+    const int of = int(std::count_if(rows.begin(), rows.end(), [](const Row& w) { return w.type == 0 || w.type == 16; }));
+    int done = 0;
     for (const Row& w : rows) {
         if (w.type != 0 && w.type != 16) continue;   // 8: an assist, taken with its costume below
+        if (progress) progress(done++, of);
         const Bytes model = get("obj/" + w.name + ".gmo", kMaxModel + 1);
         std::string why;
         if (!skin_model_check(model, &why)) {

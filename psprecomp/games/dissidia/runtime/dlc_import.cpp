@@ -123,7 +123,7 @@ std::vector<Source> detect() {
     return out;
 }
 
-Result import_folder(const std::string& src, const std::string& mods_dir, std::string pack) {
+Result import_folder(const std::string& src, const std::string& mods_dir, std::string pack, const std::function<void(int done, int of)>& progress) {
     Result r;
     std::error_code ec;
     if (src.empty() || !fs::is_directory(fs::u8path(src), ec)) { r.text = "Not installed: that is not a folder."; return r; }
@@ -141,10 +141,10 @@ Result import_folder(const std::string& src, const std::string& mods_dir, std::s
         return r;
     }
     if (pack.empty()) pack = fs::u8path(src).filename().u8string();
-    const dissidia_skins::Import skins = dissidia_skins::skins_import(files, pack, mods_dir);
+    const dissidia_skins::Import skins = dissidia_skins::skins_import(files, pack, mods_dir, progress);
     std::string skins_text;
     if (skins.skins || skins.damaged) {
-        skins_text = skins.text() + " Choose which are on in Settings > Mods > Skins.";
+        skins_text = skins.text() + " Settings > Mods > Skins shows them and switches each on or off.";
         for (const std::string& n : skins.damaged_names) skins_text += (&n == &skins.damaged_names[0] ? "\nDamaged: " : ", ") + n;
         r.files = skins.added;
         if (skins.official.empty() || !skins.error.empty()) { r.ok = skins.error.empty(); r.text = skins_text + (r.ok && skins.added ? "\nTakes effect the next time the game starts." : ""); return r; }

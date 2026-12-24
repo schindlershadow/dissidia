@@ -144,7 +144,7 @@ int g_cheat_armed = -1;   // the cheat the open question (g_dlg_kind 8) is about
 std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
 PspModPicks g_picks{};                  // Mods > the game module's own page of things in groups (psp_settings_set_mod_picks)
-std::vector<std::string> g_pick_groups; std::vector<PspModPick> g_pick_items; int g_pick_group = 0, g_pick_del = 0; bool g_pick_del_armed = false; std::string g_pick_note;
+std::vector<std::string> g_pick_groups; std::vector<PspModPick> g_pick_items; int g_pick_group = 0, g_pick_del = 0; bool g_pick_del_armed = false, g_pick_clean_armed = false; std::string g_pick_note;
 std::vector<PspModOption> g_mod_opts;   // Mods page: a game module's on/off options (psp_settings_add_mod_option)
 std::vector<PspModInstaller> g_installers;   // Mods page: one Install row each (an ISO patch, a DLC folder, a DLC zip ...)
 // Installers with the same group share one row: its value picks the member (left / right), Confirm runs it. g_inst_choice[i] (on the group's first member) = the member shown.
@@ -293,7 +293,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS,
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
-           ROW_SUB_PICKS, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 63,   // Mods > a game module's picks
+           ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 63,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
            ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
@@ -342,7 +342,7 @@ const std::vector<int>& page_list() {
 int page_id() { return g_sub >= 0 ? g_sub : page_list()[size_t(g_page)]; }
 bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; }   // the texture pack rows live on both
 bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
-bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST; }
+bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST || page_id() == PAGE_PICKS; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
 int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST || page == PAGE_PICKS ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CREDITS ? PAGE_SYSTEM : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
@@ -915,26 +915,51 @@ const char* action_help(int a) {
 }
 bool is_mod_row(Row r) { return r >= ROW_MOD0 && r <= ROW_MOD_END; }
 // ---- Mods > a game module's page of things in groups (PspModPicks) --------------------------------------------------------
+void mod_install_choose(int which);
+void build_rows();
 void picks_load() {   // the groups and the shown group's items, after anything changed
     g_pick_groups = g_picks.groups ? g_picks.groups() : std::vector<std::string>();
     g_pick_group = std::clamp(g_pick_group, 0, std::max(0, int(g_pick_groups.size()) - 1));
     g_pick_items = g_pick_groups.empty() ? std::vector<PspModPick>() : g_picks.items(size_t(g_pick_group));
     g_pick_del = std::clamp(g_pick_del, 0, std::max(0, int(g_pick_items.size()) - 1));
 }
+size_t picks_off() {   // how many of all groups are off
+    size_t n = 0;
+    for (size_t k = 0; k < g_pick_groups.size(); k++) for (const PspModPick& i : g_picks.items(k)) n += !i.on;
+    return n;
+}
+const PspModPick* pick_shown() {   // the one the big view shows: the selected row's, else the group's first
+    if (g_pick_items.empty() || g_sel < 0 || g_sel >= int(g_rows.size())) return nullptr;
+    const Row r = g_rows[size_t(g_sel)];
+    const size_t i = r == ROW_PICK_DEL ? size_t(g_pick_del) : r >= ROW_PICK0 && r <= ROW_PICK_END ? size_t(r - ROW_PICK0) : 0;
+    return i < g_pick_items.size() ? &g_pick_items[i] : nullptr;
+}
 void pick_picture(const std::string& id, psp_sddialog::SetRow* o) {
-    static std::string last; static std::shared_ptr<const PspModPicture> pic;   // (the rows are rebuilt all the time: only the selected one's picture is read, once)
-    if (last != id) { last = id; pic = g_picks.picture ? g_picks.picture(id) : nullptr; }
+    static std::map<std::string, std::shared_ptr<const PspModPicture>> read;   // (the rows are rebuilt all the time)
+    static std::string group;
+    const std::string now = g_pick_groups.empty() ? std::string() : g_pick_groups[size_t(g_pick_group)];
+    if (group != now) { group = now; read.clear(); }
+    const auto it = read.find(id);
+    const std::shared_ptr<const PspModPicture> pic = it != read.end() ? it->second : (read[id] = g_picks.picture ? g_picks.picture(id) : nullptr);
     if (pic && pic->w > 0) { o->pic = std::shared_ptr<const std::vector<uint8_t>>(pic, &pic->rgba); o->pic_w = pic->w; o->pic_h = pic->h; }
 }
 void pick_row(Row r, psp_sddialog::MenuRow* m) {
     const bool sel = g_sel >= 0 && g_sel < int(g_rows.size()) && g_rows[size_t(g_sel)] == r;
     if (r == ROW_SUB_PICKS) { m->label = g_picks.label; m->help = g_picks.help; return; }
+    if (r == ROW_PICK_INSTALL) { m->label = g_picks.install_label; m->help = g_picks.install_help; return; }
+    if (r == ROW_PICK_CLEAN) {
+        const size_t n = picks_off();
+        m->label = "Delete All That Are Off";
+        m->value = g_pick_clean_armed ? "Delete " + std::to_string(n) + "?" : std::to_string(n);
+        m->help = "Delete all that are off\nConfirm, then Confirm again, deletes the files of every one that is switched off, of all groups, to free the space. To use them again, install the pack again.";
+        return;
+    }
     if (r == ROW_PICK_GROUP) {
         int on = 0; for (const PspModPick& i : g_pick_items) on += i.on;
         m->label = g_picks.group_label;
-        m->value = g_pick_groups.empty() ? "none" : g_pick_groups[size_t(g_pick_group)] + " (" + std::to_string(on) + " of " + std::to_string(g_pick_items.size()) + " on)";
+        m->value = g_pick_groups.empty() ? "none" : g_pick_groups[size_t(g_pick_group)] + "  " + std::to_string(on) + "/" + std::to_string(g_pick_items.size());
         m->can_dec = m->can_inc = g_pick_groups.size() > 1;
-        m->help = g_picks.help;
+        m->help = std::string(g_picks.group_label) + "\n" + std::to_string(on) + " of " + std::to_string(g_pick_items.size()) + " are on. Left / right: another one.";
         return;
     }
     const size_t i = r == ROW_PICK_DEL ? size_t(g_pick_del) : size_t(r - ROW_PICK0);
@@ -954,7 +979,19 @@ void pick_act(Row r, int d) {   // d: left / right; 0: confirm
     g_dirty = true;
     g_pick_note.clear();
     if (r == ROW_SUB_PICKS) { if (!d) { g_pick_del_armed = false; enter_sub(PAGE_PICKS); } return; }
-    const bool was_armed = std::exchange(g_pick_del_armed, false);
+    const bool was_armed = std::exchange(g_pick_del_armed, false), clean_armed = std::exchange(g_pick_clean_armed, false);
+    if (r == ROW_PICK_INSTALL) {
+        for (size_t i = 0; !d && i < g_installers.size(); i++) if (g_installers[i].start == g_picks.install && g_installers[i].pick == 2) { mod_install_choose(int(i)); break; }
+        return;
+    }
+    if (r == ROW_PICK_CLEAN) {
+        if (d || !picks_off()) return;
+        if (!clean_armed) { g_pick_clean_armed = true; return; }
+        for (size_t k = 0; k < g_pick_groups.size(); k++) for (const PspModPick& i : g_picks.items(k)) if (!i.on) g_picks.remove(i.id);
+        g_sel_page[page_id()] = g_sel;
+        build_rows();
+        return;
+    }
     if (r == ROW_PICK_GROUP) {
         const int n = int(g_pick_groups.size());
         if (n > 1) { g_pick_group = (g_pick_group + (d ? d : 1) + n) % n; g_pick_del = 0; }
@@ -2006,7 +2043,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_SEC_CHEATS: m.label = "Cheats"; break;
-        case ROW_SUB_PICKS: case ROW_PICK_GROUP: case ROW_PICK_DEL: case ROW_PICK0: case ROW_PICK_END:
+        case ROW_SUB_PICKS: case ROW_PICK_INSTALL: case ROW_PICK_GROUP: case ROW_PICK_DEL: case ROW_PICK_CLEAN: case ROW_PICK0: case ROW_PICK_END:
         case ROW_COUNT: case ROW_CREDITS_PAGE: case ROW_CREDIT0: case ROW_CREDIT_END: break;   // (credits: handled above)
         case ROW_DBG_CHORD: {
             const int ms = psp_ctrl_chord_ms();
@@ -2481,7 +2518,8 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_PICK0 && r <= ROW_PICK_END) return K::Toggle;
     if (r == ROW_SUB_PICKS) return K::Submenu;
     if (r == ROW_PICK_GROUP) return K::Choice;
-    if (r == ROW_PICK_DEL) return K::Danger;
+    if (r == ROW_PICK_DEL || r == ROW_PICK_CLEAN) return K::Danger;
+    if (r == ROW_PICK_INSTALL) return K::Action;
     if (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END) return K::Info;
     if (r == ROW_VIB_RESET) return K::Action;
     if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
@@ -2640,7 +2678,7 @@ std::vector<psp_sddialog::SetRow> make_set_rows() {
         }
         polish_help(o.help, o.badge);
         cost_of(r, o.cost);
-        if (i == size_t(std::max(0, g_sel)) && (r == ROW_PICK_DEL || (r >= ROW_PICK0 && r <= ROW_PICK_END))) { const size_t k = r == ROW_PICK_DEL ? size_t(g_pick_del) : size_t(r - ROW_PICK0); if (k < g_pick_items.size()) pick_picture(g_pick_items[k].id, &o); }
+        if (r >= ROW_PICK0 && r <= ROW_PICK_END) if (const size_t k = size_t(r - ROW_PICK0); k < g_pick_items.size()) pick_picture(g_pick_items[k].id, &o);
         if (m.value.find("next start") != std::string::npos || m.value.find("next launch") != std::string::npos) o.badge = "Next start";
         out.push_back(std::move(o));
     }
@@ -3593,7 +3631,7 @@ void build_rows() {
     case PAGE_MODS:
         mods_load();
         if (!g_installers.empty() || !uninstallable().empty()) add(ROW_SUB_MODINST);
-        if (g_picks.groups) { g_pick_groups = g_picks.groups(); if (!g_pick_groups.empty()) add(ROW_SUB_PICKS); }
+        if (g_picks.groups) add(ROW_SUB_PICKS);
         if (g_mods_info) add(ROW_MODS_FP);
         for (size_t i = 0; i < g_mod_opts.size() && i < 8; i++) add(Row(ROW_MODOPT0 + int(i)));   // options first: they are not installed mods
         add(ROW_SEC_MODS);
@@ -3651,9 +3689,11 @@ void build_rows() {
         break;
     case PAGE_PICKS:
         picks_load();
-        add(ROW_PICK_GROUP);
+        add(ROW_PICK_INSTALL);
+        if (!g_install_text.empty()) add(ROW_MOD_INSTALL_STATUS);
+        if (!g_pick_items.empty()) add(ROW_PICK_GROUP);
         for (size_t i = 0; i < g_pick_items.size() && i <= size_t(ROW_PICK_END - ROW_PICK0); i++) add(Row(ROW_PICK0 + int(i)));
-        if (!g_pick_items.empty()) add(ROW_PICK_DEL);
+        if (!g_pick_items.empty()) { add(ROW_PICK_DEL); if (picks_off()) add(ROW_PICK_CLEAN); }
         break;
     case PAGE_CREDITS:
         for (size_t i = 0; i < g_credits.size() && i <= size_t(ROW_CREDIT_END - ROW_CREDIT0); i++) add(Row(ROW_CREDIT0 + int(i)));
@@ -5621,6 +5661,17 @@ void psp_settings_tick() {
     if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }
     if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back(g_dlg_kind == 5 ? "Cloud sync" : "Save conflict"); }   // the crash question stands alone
     sc.sel = g_sel;
+    std::shared_ptr<const PspModPicture> view_pic;
+    if (const PspModPick* p = page_id() == PAGE_PICKS && g_picks.view ? pick_shown() : nullptr) {
+        static std::string id; static int64_t since = 0;
+        if (id != p->id) { id = p->id; since = t; }
+        sc.view = true;
+        sc.view_note = t - since > 1500 ? "No picture" : "";
+        const psp_sddialog::SetGeom& g = g_view.geom();
+        if (g.view_w > 0 && (view_pic = g_picks.view(id, double(t - since) / 1000.0, g.view_w, g.view_h))) {
+            sc.view_px = std::shared_ptr<const std::vector<uint8_t>>(view_pic, &view_pic->rgba); sc.view_w = view_pic->w; sc.view_h = view_pic->h;
+        }
+    }
     sc.hover_row = g_hover_row; sc.hover_cat = g_hover_cat; sc.hover_part = g_hover_part; sc.hover_back = g_hover_back;
     sc.press_row = g_press_row;
     sc.device = g_device;

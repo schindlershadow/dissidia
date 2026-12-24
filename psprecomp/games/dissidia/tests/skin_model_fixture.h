@@ -1,6 +1,7 @@
 // A small costume model built in memory, for the host tests of skin_model.cpp and skins.cpp.
 #pragma once
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 #include <vector>
@@ -33,7 +34,7 @@ B objx(uint16_t bone) {   // one volume list (section 5) with one volume on that
     const B list = cat({words({0, 0, 1, 0}), vol});
     return cat({words({0x01435341, 1, 0, 0}), words({5, 0, 32, uint32_t(list.size())}), list});
 }
-struct Opt { int bones = 3; float travel = 1.f; float frames = 20.f; uint32_t curve = 0xFFFF; uint16_t index = 2; uint32_t tex = 0; size_t pad = 0; int motions = 2; float other = 5.f; bool trans = true; int size = 16; uint32_t order = 0; uint16_t first = 0; int mesh_bones = 0; float place = 0.f; uint32_t shown = 0; bool blink = false; float rest = 0.f; int spare = 0; };
+struct Opt { bool tri = false; /* the triangle has a size */  int bones = 3; float travel = 1.f; float frames = 20.f; uint32_t curve = 0xFFFF; uint16_t index = 2; uint32_t tex = 0; size_t pad = 0; int motions = 2; float other = 5.f; bool trans = true; int size = 16; uint32_t order = 0; uint16_t first = 0; int mesh_bones = 0; float place = 0.f; uint32_t shown = 0; bool blink = false; float rest = 0.f; int spare = 0; };
 B curve(int dims, std::initializer_list<float> k) { return block(0x000C, "c", cat({words({1, uint32_t(dims), uint32_t(k.size() / (dims + 1)), 0}), floats(k)})); }
 // `mesh_bones`: as on the disc, the motions in one model and the mesh in a second one, with that many bones (more than `bones`: a costume's own).
 // `spare`: curves that nothing uses, behind the others.
@@ -59,6 +60,7 @@ B model(const Opt& o = {}) {
     }
     // u8 weights x1, float positions: format word weight 1, position 3
     const uint32_t fmt = 3u << 7 | 1u << 9 | 16u << 24; B va = words({fmt, 3, 1, 0}); va.resize(va.size() + 48, 0);
+    if (o.tri) for (int i = 0; i < 3; i++) { const float p[3] = {i == 1 ? 1.f : 0.f, i == 2 ? 2.f : 0.f, 0.f}; std::memcpy(&va[16 + size_t(i) * 16 + 4], p, 12); }
     B draw = words({ref(7, 0), 3 | o.order, 3, 1}); for (uint16_t i : {o.first, uint16_t(1), o.index, uint16_t(0)}) put(draw, i);
     const B part = block(5, "p", cat({block(6, "m", cat({cmd(0x8061, words({ref(8, 0)})), cmd(0x8062, words({1, 0})), cmd(0x8066, draw)})), block(7, "a", va)}));
     B img = gim(o.size, 16); img.resize(img.size() + o.pad, 0); img = cat({words({uint32_t(img.size())}), img});

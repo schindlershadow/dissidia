@@ -78,6 +78,7 @@ struct Writer {
     fs::path dest;
     uint64_t total = 0, max_total = kMaxTotal;
     int entries = 0;
+    std::function<void(unsigned long long)> progress;
     std::string file(const std::string& name, const uint8_t* data, size_t n) {
         std::string rel;
         if (!safe_rel(name, &rel)) return "the archive has an unsafe file name (" + name + ")";
@@ -89,7 +90,10 @@ struct Writer {
         fs::create_directories(p.parent_path(), ec);
         std::ofstream f(p, std::ios::binary | std::ios::trunc);
         if (n) f.write(reinterpret_cast<const char*>(data), std::streamsize(n));
-        return f ? "" : "cannot write " + rel;
+        f.close();   // (a full disk shows here)
+        if (!f) return "cannot write " + rel + " (is the disk full?)";
+        if (progress) progress(total);
+        return "";
     }
     void dir(const std::string& name) {
         std::string rel;
@@ -348,7 +352,7 @@ Kind detect(const std::string& path) {
     return Kind::None;
 }
 
-std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total) {
+std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total, const std::function<void(unsigned long long)>& progress) {
     const Kind k = detect(archive);
     if (k == Kind::None) return "this file is not an archive this game knows (.zip, .7z, .rar, .tar.gz)";
     std::error_code ec;
@@ -357,6 +361,7 @@ std::string extract(const std::string& archive, const std::string& dest, unsigne
     Writer w;
     w.dest = P(dest);
     w.max_total = max_total;
+    w.progress = progress;
     if (k == Kind::Zip) { ZipFile z; return z.open(P(archive)) ? extract_zip(z, w) : "cannot read the archive"; }
     if (k == Kind::Tar || k == Kind::TarGz) {
         Bytes d;

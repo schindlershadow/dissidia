@@ -2380,8 +2380,8 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
     }
 }
 
-static std::vector<GeGpuVertex> (*g_mesh_extra)(uint64_t, const GeGpuVertex*, int, bool, const float*) = nullptr;
-void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*fn)(uint64_t, const GeGpuVertex*, int, bool, const float*)) { g_mesh_extra = fn; }
+static std::vector<GeGpuVertex> (*g_mesh_extra)(uint64_t, const GeGpuVertex*, int, bool, const float*, const float*, const float*) = nullptr;
+void ge_draw_set_mesh_extra(std::vector<GeGpuVertex> (*fn)(uint64_t, const GeGpuVertex*, int, bool, const float*, const float*, const float*)) { g_mesh_extra = fn; }
 
 static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int count,
                       GLuint fbo_tex) {
@@ -2475,7 +2475,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         }
         const bool shapes = g_mesh_extra && path == 1 && n < 512 && !fbo_tex && !g_verify && state.texture_enable && (mode == GL_TRIANGLES || mode == GL_TRIANGLE_STRIP) &&
                             stage_vertices(state) && psp_relief_level() > 0;
-        const size_t spare = shapes ? 4096 : 0;   // room in the same batch
+        const size_t spare = shapes ? 16384 : 0;   // room in the same batch
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n + spare,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
         // PSPRECOMP_FEP_LOG (psp_fep_log.h): the size / position this draw really has in the world; the batch's
@@ -2555,7 +2555,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             g_batch.counts.push_back(n);
             g_s3d.stage_n += (size_t)n;
             if (shapes) {
-                const std::vector<GeGpuVertex> q = g_mesh_extra(ge_texture_bound_pack_id(), reinterpret_cast<const GeGpuVertex*>(dst), n, mode == GL_TRIANGLE_STRIP, xf.uvxf);
+                const std::vector<GeGpuVertex> q = g_mesh_extra(ge_texture_bound_pack_id(), reinterpret_cast<const GeGpuVertex*>(dst), n, mode == GL_TRIANGLE_STRIP, xf.uvxf, xf.world, xf.view);
                 const bool tri = mode == GL_TRIANGLES; const size_t m = q.size() / 4 * (tri ? 6 : 4);
                 if (m && m <= spare) {
                     auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));

@@ -47,7 +47,8 @@ struct Import {
 std::string dlc_file_name(const std::string& asset);   // "dlc/obj/dlc_001oe.bin" -> "eac7bf53.edat"
 
 /// Takes the DLC files `files` (paths, named <hash>.edat) apart. New skins are turned on while their fighter has room.
-Import skins_import(const std::vector<std::string>& files, const std::string& pack, const std::string& mods_dir);
+/// `progress` (optional): called before each with how many of how many are done.
+Import skins_import(const std::vector<std::string>& files, const std::string& pack, const std::string& mods_dir, const std::function<void(int done, int of)>& progress = {});
 
 std::vector<Skin> skins_list(const std::string& mods_dir);   // by fighter, then pack
 bool skin_set_on(const std::string& mods_dir, const std::string& id, bool on, std::string* why);

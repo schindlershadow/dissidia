@@ -639,7 +639,9 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   joints and blotchy faces still comes out crumpled: give it `rects`, stone by stone.
 - Outlines stay as the model has them. A shape that needs a real outline is drawn as extra triangles with the stage's own
   draw (`ge_draw_set_mesh_extra`, any level but Off): the teeth of the gears in Ultimecia's Castle
-  (`games/dissidia/runtime/gear_teeth.cpp`). Picture only: nothing is written to the game's memory, so
+  (`games/dissidia/runtime/gear_teeth.cpp`) and the outward corners of buildings (`stone_corners.cpp`: corner stones where two walls
+  of the castle's bricks meet, a rounded edge on the other solid materials; both walls must have a relief rule; gone past 45 units).
+  Picture only: nothing is written to the game's memory, so
   collision does not have them and a player with the setting off stays in sync. The ray-traced scene and the reflection mask do not have them either.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
   Retroid Pocket 6 (1080p, 2x) Low +1.1 / +0.3 ms, Medium +2.1 / +0.5 ms, the frame rate the same with it on and off.

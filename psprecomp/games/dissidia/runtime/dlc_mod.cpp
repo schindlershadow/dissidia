@@ -8,6 +8,7 @@
 #include "ability_merge.h"
 #include "gim_decode.h"
 #include "package_mods.h"
+#include "skin_view.h"
 #include "skins.h"
 #include "psp_env_hot.h"
 
@@ -19,6 +20,7 @@
 #include <atomic>
 #include <cctype>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -228,14 +230,16 @@ std::string import_any(const std::string& src, const std::string& mods) {
         tmp = mods + "/.dlc_unpack";
         fs::remove_all(fs::u8path(tmp), ec);
         g_prog.set("Unpacking the archive ...");
-        const std::string err = psp_savearchive::extract(src, tmp, 4ull << 30);   // (a costume pack unpacks to about 1 GB)
+        const std::string err = psp_savearchive::extract(src, tmp, 4ull << 30, [last = 0ull](unsigned long long n) mutable {   // (a costume pack unpacks to about 1 GB)
+            if (n - last >= 16u << 20) { last = n; g_prog.set("Unpacking the archive ... " + std::to_string(n >> 20) + " MB"); }
+        });
         if (!err.empty()) { fs::remove_all(fs::u8path(tmp), ec); return "Not installed: " + err; }
         folder = tmp;
         pack = fs::u8path(src).stem().u8string();
         if (pack.empty() || pack == "picked") pack = "Costume pack";
     }
     g_prog.set("Copying the DLC files ...");
-    const dissidia_dlc::Result r = dissidia_dlc::import_folder(folder, mods, pack);
+    const dissidia_dlc::Result r = dissidia_dlc::import_folder(folder, mods, pack, [](int k, int n) { g_prog.set("Installing skin " + std::to_string(k + 1) + " of " + std::to_string(n) + " ..."); });
     if (!tmp.empty()) fs::remove_all(fs::u8path(tmp), ec);
     if (r.text.find(" skin") != std::string::npos) { g_prog.set("Preparing the skins ..."); skin_files(); }
     return r.text;
@@ -301,10 +305,68 @@ std::shared_ptr<const PspModPicture> skin_picture(const std::string& id) {
     const std::string b = read_text(fs::u8path(dissidia_mods_dir()) / dissidia_skins::kFolder / id / "face.gim");
     dissidia::GimImage g;
     if (b.empty() || !dissidia::gim_decode(reinterpret_cast<const uint8_t*>(b.data()), b.size(), 0, &g)) return nullptr;
+    int x0 = g.w, y0 = g.h, x1 = 0, y1 = 0;   // without the empty border: a square around what is drawn
+    for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) if (g.rgba[size_t(y * g.w + x)] >> 24 > 40) { x0 = std::min(x0, x); x1 = std::max(x1, x + 1); y0 = std::min(y0, y); y1 = std::max(y1, y + 1); }
+    if (x0 >= x1) return nullptr;
+    const int n = std::max(x1 - x0, y1 - y0), left = (x0 + x1 - n) / 2, top = (y0 + y1 - n) / 2;
     auto p = std::make_shared<PspModPicture>();
-    p->w = g.w; p->h = g.h; p->rgba.resize(g.rgba.size() * 4);
-    std::memcpy(p->rgba.data(), g.rgba.data(), p->rgba.size());
+    p->w = p->h = n; p->rgba.assign(size_t(n) * size_t(n) * 4, 0);
+    for (int y = 0; y < n; y++) for (int x = 0; x < n; x++)
+        if (const int sx = x + left, sy = y + top; sx >= 0 && sy >= 0 && sx < g.w && sy < g.h) std::memcpy(&p->rgba[size_t(y * n + x) * 4], &g.rgba[size_t(sy * g.w + sx)], 4);
     return p;
+}
+
+// The turning model of the selected skin, drawn on a thread of its own (a big model takes tens of milliseconds): the settings screen shows the
+// newest finished picture. Never destroyed: the thread may still draw when the game quits.
+struct Viewer {
+    std::mutex mu;
+    std::condition_variable cv;
+    bool started = false, asked = false;
+    std::string want, dir;
+    double at = 0;
+    int w = 0, h = 0;
+    std::shared_ptr<const PspModPicture> last;
+    std::string last_id;
+
+    void run() {
+        dissidia_skins::SkinView view;
+        std::string have;
+        bool ok = false, smooth = true;
+        for (;;) {
+            std::string id, folder; double t; int pw, ph;
+            {
+                std::unique_lock<std::mutex> lk(mu);
+                if (!cv.wait_for(lk, std::chrono::seconds(5), [&] { return asked; })) {   // the page is closed: let go of the model
+                    view = dissidia_skins::SkinView(); have.clear(); last = nullptr;
+                    cv.wait(lk, [&] { return asked; });
+                }
+                asked = false; id = want; folder = dir; t = at; pw = w; ph = h;
+            }
+            if (id != have) {
+                const std::string b = read_text(fs::u8path(folder) / id / "model.gmo");
+                ok = view.load(std::vector<uint8_t>(b.begin(), b.end()));
+                have = id;
+            }
+            if (!ok) continue;
+            auto p = std::make_shared<PspModPicture>();
+            const auto t0 = std::chrono::steady_clock::now();
+            view.render(0.35f + float(t) * 0.6f, t, pw, ph, &p->rgba, smooth);   // once around in ten seconds
+            if (std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(70)) smooth = false;   // a slow device: turning evenly matters more than clean edges
+            p->w = pw; p->h = ph;
+            std::lock_guard<std::mutex> lk(mu);
+            last = std::move(p); last_id = id;
+        }
+    }
+};
+std::shared_ptr<const PspModPicture> skin_view(const std::string& id, double seconds, int w, int h) {
+    static Viewer* const v = new Viewer;
+    std::lock_guard<std::mutex> lk(v->mu);
+    if (!v->started) { v->started = true; std::thread([] (Viewer* x) { x->run(); }, v).detach(); }
+    if (seconds > 0.12) {   // (not while the cursor runs down the list)
+        v->want = id; v->dir = (fs::u8path(dissidia_mods_dir()) / dissidia_skins::kFolder).u8string(); v->at = seconds; v->w = w; v->h = h; v->asked = true;
+        v->cv.notify_one();
+    }
+    return v->last_id == id ? v->last : nullptr;
 }
 
 }  // namespace
@@ -342,9 +404,13 @@ void dissidia_dlc_register_installers() {
     psp_settings_add_mod_installer(folder);
     static const PspModPicks skins = {
         "Skins",
-        "Skins\nThe costumes of the packs you installed, by fighter. They are added to the fighter's own costumes; up to 8 per fighter can be on. "
-        "A pack is installed like DLC: Install / Remove Mods > Install DLC. Changes take effect the next time the game starts.",
-        "Fighter", skin_groups, skin_items, skin_pick_on, skin_pick_remove, skin_picture,
+        "Skins\nInstall costume packs made for the PSP game (.zip), look at each skin and choose which ones are on: up to 8 per fighter, beside the "
+        "fighter's own costumes. Looks only: a skin never changes how a fighter plays.",
+        "Fighter", skin_groups, skin_items, skin_pick_on, skin_pick_remove, skin_picture, skin_view,
+        "Install a Skin Pack",
+        "Install a skin pack\nChoose the .zip of a costume pack made for the PSP game (files named like eac7bf53.edat inside). Big packs with hundreds "
+        "of skins are fine: it takes about a minute and its size again in free space. New skins are on while there is room.",
+        start_import,
     };
     psp_settings_set_mod_picks(skins);
     // PSPRECOMP_DLC_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit

@@ -3,6 +3,7 @@
 // else the error says to unpack first. Pure library, host-testable (tests/test_savemgr.cpp).
 #pragma once
 
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -19,7 +20,8 @@ bool looks_like_archive(const std::string& file_name);   // by the name: .zip .7
 // "..") are refused, as are archives over the limits (save archives are small). "" on success, else an error text.
 constexpr unsigned long long kMaxTotal = 512ull << 20;   // bytes unpacked
 // `max_total`: another limit (game content instead of saves). A .zip is read entry by entry, so its own size does not matter.
-std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total = kMaxTotal);
+// `progress` (optional, .zip and .tar): called after each file with the bytes unpacked so far.
+std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total = kMaxTotal, const std::function<void(unsigned long long)>& progress = {});
 constexpr int kMaxEntries = 20000;
 
 // Writes a .zip of the folders `dirs` (each stored under its own folder name, files only, one level). "" on success.
