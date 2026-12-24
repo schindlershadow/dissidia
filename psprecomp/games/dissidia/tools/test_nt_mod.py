@@ -1,0 +1,96 @@
+#!/usr/bin/env python3
+"""nt_mod.py install / update / remove with a stand-in for the build: what is built, what is left alone, the shared lighting manifest."""
+import json
+import os
+import sys
+import tempfile
+import types
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.dont_write_bytecode = True
+import nt_mod as N  # noqa: E402
+import pydeps  # noqa: E402
+
+sys.modules['pydeps'] = types.SimpleNamespace(require=lambda: None)
+N.free_memory = lambda: 64 << 30
+N.DISK_BYTES = N.SCRATCH_BYTES = 0
+ALL = sorted(N.RECIPE_FOLDERS)
+assert len(ALL) == 27
+built, broken = [], {}
+
+
+def put(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, 'w') as f:
+        f.write(data if isinstance(data, str) else json.dumps(data))
+
+
+def fake_build(a, nt, recipe, out, on_progress):
+    on_progress(50)
+    built.append(recipe)
+    if recipe in broken:
+        return 1, [broken[recipe]]
+    n = N.RECIPE_FOLDERS[recipe]
+    put(out + '/%s/mod.json' % n, {'installed_version': N.MOD_VERSION, 'source': N.SOURCE + ' (x)'})
+    put(out + '/%s/install/obj/a.gmo' % n, 'new')
+    put(out + '/%s/install/fx_shaders/manifest.json' % n, {'draws': [{'name': 'lit/%s/0' % n, 'frag': N.LIT_FRAG}]})
+    put(out + '/%s/install/fx_shaders/%s' % (n, N.LIT_FRAG), 'shader')
+    put(out + '/%s/install/fx_shaders/lit/%s/m.png' % (n, n), 'png')
+    if recipe == 'lightning':
+        put(out + '/%s-looks/mod.json' % n, {'kind': 'dlc'})
+    return 0, []
+
+
+N.build_one = fake_build
+with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
+    nt, work = t + '/NT Free Edition', t + '/My Game'
+    mods = work + '/mods'
+    put(nt + '/COMMON/' + N.INDEX_PREFIX, '')
+    has = lambda p: os.path.exists(os.path.join(mods, p))
+    man = lambda: [d['name'] for d in json.load(open(mods + '/fx_shaders/manifest.json'))['draws']]
+    marker = lambda: open(mods + '/.nt_models').read()
+
+    def run(*args):
+        built.clear()
+        return N.main([args[0], '--work', work] + (['--nt', nt] if args[0] == 'install' else []) + list(args[1:]))
+
+    # the player's own things, one of them named like ours
+    put(mods + '/fx_shaders/manifest.json', {'version': 1, 'textures': {}, 'draws': [{'name': 'mine/0', 'frag': 'mine.frag'}]})
+    put(mods + '/fan-nt/mod.json', {'name': 'fan'})
+    # one fighter on its own, from an older version: an update rebuilds it, adds none, and the installer does not call it "all fighters"
+    put(mods + '/cloud-nt/mod.json', {'installed_version': N.MOD_VERSION - 1, 'source': N.SOURCE, 'enabled': False})
+    assert run('install', '--if-outdated') == 0 and built == ['cloud'] and not has('.nt_models')
+    assert json.load(open(mods + '/cloud-nt/mod.json'))['enabled'] is False                    # still switched off
+    assert run('install', '--if-outdated') == 0 and not built
+    # all of them; one fails: the others are there, and the next run builds only that one
+    broken['kefka'] = 'OSError: Dissidia NT file missing: x'
+    assert run('install') == 1 and sorted(built + ['cloud']) == ALL and marker() == 'part' and not has('kefka-nt') and has('kuja-nt')
+    broken.clear()
+    assert run('install') == 0 and built == ['kefka'] and marker() == 'all' and not has('.ntsrc')
+    assert sorted(man()) == sorted(['mine/0'] + ['lit/%s/0' % n for n in N.RECIPE_FOLDERS.values()])
+    assert has('lightning-nt-looks') and has('fx_shaders/lit/kuja-nt/m.png') and not has('kuja-nt/install/fx_shaders')
+    assert run('install') == 0 and not built and run('install', '--recipe', 'cloud') == 0 and built == ['cloud']
+    # an update that fails for one: the old model stays, and the installer builds it the next time
+    N.MOD_VERSION += 1
+    broken['cloud'] = 'numpy: Unable to allocate 1 GiB'
+    assert run('install', '--if-outdated') == 1 and has('cloud-nt/install/obj/a.gmo') and marker() == 'part'
+    assert built.count('cloud') == 2                                                           # out of memory: once more, alone
+    # no NT: nothing changes
+    assert N.main(['install', '--work', work, '--nt', t]) == 2 and marker() == 'part'
+    # removed: every NT model with its looks and lighting, nothing else
+    assert run('remove') == 0
+    assert sorted(os.listdir(mods)) == ['fan-nt', 'fx_shaders'] and man() == ['mine/0'] and os.listdir(mods + '/fx_shaders') == ['manifest.json']
+    assert run('remove') == 0
+    # a mod of the player's own in the place of a fighter is never replaced
+    put(mods + '/cloud-nt/mod.json', {'name': 'mine'})
+    assert run('install') == 0 and 'cloud' not in built and json.load(open(mods + '/cloud-nt/mod.json')) == {'name': 'mine'}
+    assert run('remove') == 0
+    os.remove(mods + '/fx_shaders/manifest.json')                                              # nothing of the player's in it: no empty folder stays
+    assert run('install', '--recipe', 'kuja') == 0 and has('fx_shaders') and run('remove') == 0 and not has('fx_shaders')
+
+G = 1 << 30
+assert [N.jobs_for(f * G, c, n) for f, c, n in ((16, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
+assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
+cp = 'cp%d%d' % sys.version_info[:2]
+assert not pydeps.wheel_fits('numpy-2.3.4-cp39-cp39-win_amd64.whl') and not pydeps.wheel_fits('numpy-2.3.4-%s-%s-musllinux_1_2_x86_64.whl' % (cp, cp))
+print('ok')

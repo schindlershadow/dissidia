@@ -452,6 +452,26 @@ int main() {
                 CHECK(gated);
             }
         }
+        {   // the Dissidia NT models: one step for all fighters, resumed after a cancel, taken out by their own tool, never rebuilt when the game starts
+            { std::ofstream f(tmp / "game" / "features.ini"); f << "nt_models=1\n"; }
+            const std::string w = (tmp / "nt w").string();
+            fs::create_directories(fs::path(w) / "mods/cloud-nt");
+            const auto mark = [&](const char* t) { std::ofstream(fs::path(w) / "mods/.nt_models") << t; };
+            Options off, on; off.set("hd_textures", "0"); on.set("hd_textures", "0"); on.set("nt_models", "1");
+            const auto plan1 = [&](const Options& was, const Options& now, const char* cmd) {   // exactly that one step ("": none)
+                auto q = plan_extras(l, w, was, now);
+                return !*cmd ? q.empty() : q.size() == 1 && q[0].argv.size() == 5 && q[0].argv[1].find("nt_mod.py") != std::string::npos && q[0].argv[2] == cmd && q[0].argv[4] == w;
+            };
+            CHECK(plan1(off, off, ""));              // a single fighter built by hand: left alone
+            CHECK(plan1(off, on, "install") && plan_extras(l, w, off, on)[0].optional);
+            mark("part");                            // cancelled, or a fighter failed
+            CHECK(plan1(off, on, "install") && plan1(on, on, "install") && plan1(off, off, "remove") && plan1(on, off, "remove"));
+            mark("all");
+            CHECK(plan1(on, on, "") && plan1(on, off, "remove"));
+            UpdateInfo uu; uu.available = true;
+            CHECK(plan_update(l, w, on, uu).size() == 2 && !find_extra("nt_models")->update_at_start);
+            { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }
+        }
         e.set("d1_iso", "");
         CHECK(plan_extras(l, "/w", prev, e).empty());                     // no disc picked: nothing
         CHECK(extras_needing_disc(l, false, e, &prev) == std::vector<std::string>{"d1_moves"});   // the wizard asks for it

@@ -83,10 +83,14 @@ struct Extra {
     // Redo: the paths to delete (turned off, or about to be redone). Only LISTED while planning (the plan runs on the app's UI thread): the
     // deleting is a step of its own on the build thread (tools/remove_paths.py), with the progress page up (a 4,300 file pack froze the Android app).
     std::function<std::vector<std::string>(const ExtraCtx&)> remove;
+    // Redo, instead of `remove`: the steps that take it out again when it is turned off, for files only its own tool can remove. It looks at
+    // what is there itself (nothing there: no step), so a cancelled install is cleaned up too.
+    std::function<void(const ExtraCtx&, std::vector<Step>&)> off_steps;
     // After an app update (plan_update): refreshes what this extra put into the game when the release carries a newer version of it. Called
     // only while it is on; the step's tool must do nothing when the install is current (or the extra was never installed), and the step
     // is optional (a failure, e.g. its disc image has moved, is reported in the end note and the update goes on).
     std::function<void(const ExtraCtx&, const Options&, std::vector<Step>&)> update_steps;
+    bool update_at_start = true;   // also run them before every start of the game (migrate_included_mods); false: they take too long for that
 };
 
 const std::vector<Extra>& extras();

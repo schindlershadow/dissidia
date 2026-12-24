@@ -1,23 +1,30 @@
 #!/usr/bin/env python3
-"""Install a Dissidia NT character model as a 012 mod, from the player's own Dissidia NT install (the free edition on Steam is
-enough). Nothing of NT ships with the game: the model is built on the player's machine, into <work>/mods/<folder>/.
+"""Install the Dissidia NT character models as 012 mods, from the player's own Dissidia NT install (the free edition on Steam is
+enough). Nothing of NT ships with the game: the models are built on the player's machine, into <work>/mods/<fighter>-nt/.
 
     nt_mod.py find                                   # where the NT install is (exit 1: none)
-    nt_mod.py install --work WORK [--nt DIR] [--recipe lightning] [--if-outdated]
+    nt_mod.py install --work WORK [--nt DIR] [--recipe cloud] [--if-outdated]
+    nt_mod.py remove --work WORK                     # every NT model, its new looks and its lighting; no other mod
 
-install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries), copies the retail models the recipe changes from the
-install's disc into a source folder (<work>/mods/.ntsrc/<folder>/), builds the NT model onto them (ntmod.build) and packages
-the result as an installable mod folder (<work>/mods/<folder>/, a Settings > Mods row), recording MOD_VERSION in its
-mod.json. --if-outdated: only when that folder is there and was built by an older MOD_VERSION (app updates). Prints
-"PROGRESS n" lines for the installers. numpy and Pillow come from tools/pydeps.py (downloaded the first time).
-Desktop only: the build needs about 2 GB of memory and a few minutes.
+install: finds NT (--nt, $DISSIDIA_NT, or the Steam libraries) and builds every fighter that is not installed at MOD_VERSION yet,
+so a run that was stopped goes on where it was. --recipe: only that one, built again even when it is current. --if-outdated: only
+fighters that are installed and older (app updates); it never adds one. One failing fighter does not stop the others: exit 1
+and a last line that names it.
+Each fighter is built by a process of its own ("build"; as many at a time as memory and cores allow) in mods/.ntsrc/<fighter>/:
+the retail models from the install's disc, the NT model fitted onto them (ntmod.build), the packaged mod folder. This process then
+moves the finished ones into mods/ one after the other, so nothing shared is written by two. mods/.nt_models says that the player
+chose all the fighters: "all" (every one is current) or "part" (setup/extras.cpp reads it). Prints "PROGRESS n" lines for the
+installers. numpy, Pillow and scipy come from tools/pydeps.py (downloaded the first time). Desktop only.
 """
 import argparse
 import json
 import os
 import shutil
+import subprocess
 import sys
+import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -25,8 +32,15 @@ sys.dont_write_bytecode = True
 
 MOD_VERSION = 14          # bump when a change to ntmod gives a different model: --if-outdated rebuilds installs of older versions
 NT_DIRS = ('DISSIDIA FINAL FANTASY NT Free Edition', 'DISSIDIA FINAL FANTASY NT')
-INDEX_PREFIX = 'dafb4dd6'
-RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)   # ntmod/archive.py: the index file in COMMON/
+INDEX_PREFIX = 'dafb4dd6'                           # ntmod/archive.py: the index file in COMMON/
+MARKER = '.nt_models'                               # <mods>/.nt_models (see above)
+SOURCE = 'Dissidia NT install'                      # mod.json "source" of a folder this tool made starts with this
+LIT_FRAG = 'lit/character.frag'                     # the shader every lit mod shares
+BUILD_BYTES = 2 << 30                               # memory of one build
+DISK_BYTES = 110 << 20                              # a finished fighter
+SCRATCH_BYTES = 400 << 20                           # one build's scratch files
+MAX_JOBS = 4
+RECIPE_FOLDERS = {'lightning': 'lightning-nt', 'cloud': 'cloud-nt', 'squall': 'squall-nt'}   # ntmod.build RECIPES[...]['mod']['folder'] (read without numpy)
 try:   # the rest of the cast (ntmod/cast.py is data only)
     from ntmod.cast import CAST as _CAST
     RECIPE_FOLDERS.update({_r['mod']['folder'][:-3]: _r['mod']['folder'] for _r in _CAST.values()})
@@ -106,11 +120,32 @@ def find_nt(given=None):
     return None
 
 
-def installed_version(folder):
+def read_json(path):
     try:
-        return json.load(open(os.path.join(folder, 'mod.json'))).get('installed_version')
+        with open(path, encoding='utf-8') as f:
+            return json.load(f)
     except (OSError, ValueError):
-        return None
+        return {}
+
+
+def write_json(path, data):
+    """whole or not at all: a stopped run must not leave half a manifest"""
+    with open(path + '.new', 'w', encoding='utf-8') as f:
+        json.dump(data, f, indent=2)
+    os.replace(path + '.new', path)
+
+
+def installed_version(folder):
+    return read_json(os.path.join(folder, 'mod.json')).get('installed_version')
+
+
+def title(recipe):
+    return recipe.replace('-', ' ').title().replace(' Of ', ' of ')
+
+
+def error(text):
+    """the last line of a failed run: what the installers show the player"""
+    print('error: ' + ' '.join(str(text).split()), flush=True)
 
 
 def cmd_find(a):
@@ -122,25 +157,16 @@ def cmd_find(a):
     return 0
 
 
-def cmd_install(a):
+def cmd_build(a):
+    """one fighter into <out>/<folder>/ (and <folder>-looks/), ready to be moved into mods/"""
     from ntmod import build as B
+    import charmod
     import discdir
     recipe = dict(B.RECIPES[a.recipe])
     mod = recipe['mod']
-    mods = os.path.join(os.path.abspath(a.work), 'mods')
-    dest = os.path.join(mods, mod['folder'])
-    nt = find_nt(a.nt)
-    if not nt:
-        print('ERROR: Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (free), then run this '
-              'again%s.' % ('' if a.nt else ', or give its folder with --nt'), flush=True)
-        return 2
-    print('Dissidia NT: %s' % nt, flush=True)
     disc = discdir.disc_dir(a.work)
     progress(3)
-    t0 = time.time()
-    import charmod
-    src = os.path.join(mods, '.ntsrc', mod['folder'])
-    shutil.rmtree(src, ignore_errors=True)
+    src = os.path.join(a.out, 'src', mod['folder'])
     os.makedirs(os.path.join(src, 'models'))
     d = charmod.Disc(disc)
     files = {}
@@ -161,60 +187,228 @@ def cmd_install(a):
     with open(os.path.join(src, 'mod.json'), 'w') as f:
         json.dump({'kind': 'retail', 'display': mod['display'], 'character': {'name': recipe['name'], 'code': mod['code']},
                    'files': files, 'body': {'models': list(mod['models']) + looks}}, f, indent=1)
-    gj = os.path.join(dest, 'grip.json')                # the Studio's grip editor: kept across rebuilds, turned on in the fit
+    gj = os.path.join(a.work, 'mods', mod['folder'], 'grip.json')   # the Studio's grip editor: kept across rebuilds, turned on in the fit
     grip_adj = json.load(open(gj)) if os.path.isfile(gj) else None
     progress(8)
-    B.build(nt, src, {**recipe, 'grip_adjust': grip_adj} if grip_adj else recipe)
+    B.build(a.nt, src, {**recipe, 'grip_adjust': grip_adj} if grip_adj else recipe)
     progress(85)
-    stage = os.path.join(mods, '.ntsrc', 'out')
-    shutil.rmtree(stage, ignore_errors=True)
-    os.makedirs(stage)
-    B.package(nt, src, recipe, disc, stage)
-    progress(95)
-    built = os.path.join(stage, mod['folder'])
+    B.package(a.nt, src, recipe, disc, a.out)
+    built = os.path.join(a.out, mod['folder'])
+    if os.path.isfile(os.path.join(src, 'grip_rig.json')):   # the fitted hands' joints (the Studio's grip editor previews on them)
+        shutil.copy(os.path.join(src, 'grip_rig.json'), built)
+    if grip_adj:
+        with open(os.path.join(built, 'grip.json'), 'w') as f:
+            json.dump(grip_adj, f, indent=1)
     mj_p = os.path.join(built, 'mod.json')
     mj = json.load(open(mj_p))
-    mj.update({'installed_version': MOD_VERSION, 'source': 'Dissidia NT install (%s)' % nt,
+    mj.update({'installed_version': MOD_VERSION, 'source': '%s (%s)' % (SOURCE, a.nt),
                'about': '%s\'s model from Dissidia Final Fantasy NT, built from your own NT install. For your own use only: do not share '
                         'this folder. Settings > Mods > HD Models: Player Only keeps the opponents on the retail model (phones).'
                         % recipe['name']})
     with open(mj_p, 'w') as f:
         json.dump(mj, f, indent=1)
-    shutil.rmtree(dest, ignore_errors=True)
-    shutil.move(built, dest)
-    if os.path.isfile(os.path.join(src, 'grip_rig.json')):   # the fitted hands' joints (the Studio's grip editor previews on them)
-        shutil.copy(os.path.join(src, 'grip_rig.json'), dest)
-    if grip_adj:
-        with open(gj, 'w') as f:
-            json.dump(grip_adj, f, indent=1)
-    shutil.rmtree(dest + '-looks', ignore_errors=True)    # the new looks: a DLC folder of their own (build.dlc_looks)
-    if os.path.isdir(built + '-looks'):
-        shutil.move(built + '-looks', dest + '-looks')
-    merge_fx(mods, mod['folder'])
-    # the runtime reads lit draws only from <mods>/fx_shaders; the mod's own copy, an install/ file like any other, was
-    # listed as a second version of every shared file ("conflict" on every NT mod in Settings > Mods)
-    shutil.rmtree(os.path.join(dest, 'install', 'fx_shaders'), ignore_errors=True)
-    shutil.rmtree(os.path.join(mods, '.ntsrc'), ignore_errors=True)
-    progress(100)
-    print('%s: installed into %s (%.0f s)' % (mod['display'], dest, time.time() - t0), flush=True)
     return 0
 
 
-def merge_fx(mods, folder):
-    """the mod's live-lighting draws (install/fx_shaders: manifest + shader) into <mods>/fx_shaders, the one folder the
-    runtime reads FX shaders from (a mod folder's own copy is never loaded). Its earlier draws (lit/<folder>/...) are
-    replaced, so a rebuild or a lighting-off build leaves no stale ones; a draw only matches the mod's own texture ids,
+def swap_in(new, dest):
+    """`new` (a folder, or nothing) in the place of `dest`, by renames: a stopped run never leaves a mix of both"""
+    if os.path.lexists(dest):
+        old = new + '.old'
+        shutil.rmtree(old, ignore_errors=True)
+        os.makedirs(os.path.dirname(old), exist_ok=True)
+        os.rename(dest, old)
+    if os.path.isdir(new):
+        os.rename(new, dest)
+
+
+def put_in_place(mods, folder, out):
+    """a finished build from its scratch folder into mods/. The mod folder itself goes last: its version says that all is there."""
+    built, dest = os.path.join(out, folder), os.path.join(mods, folder)
+    if not os.path.isfile(os.path.join(built, 'mod.json')):
+        raise FileNotFoundError('%s is gone' % built)
+    for n in (folder, folder + '-looks'):               # switched off in Settings > Mods: it stays off
+        if os.path.isdir(os.path.join(out, n)) and read_json(os.path.join(mods, n, 'mod.json')).get('enabled') is False:
+            mj = os.path.join(out, n, 'mod.json')
+            write_json(mj, {**read_json(mj), 'enabled': False})
+    swap_in(built + '-looks', dest + '-looks')           # the new looks: a DLC folder of their own (build.dlc_looks)
+    fx = os.path.join(built, 'install', 'fx_shaders')
+    merge_fx(mods, folder, fx)
+    # the runtime reads lit draws only from <mods>/fx_shaders; the mod's own copy, an install/ file like any other, was
+    # listed as a second version of every shared file ("conflict" on every NT mod in Settings > Mods)
+    shutil.rmtree(fx, ignore_errors=True)
+    swap_in(built, dest)
+
+
+def ours(mods, folder):
+    return str(read_json(os.path.join(mods, folder, 'mod.json')).get('source', '')).startswith(SOURCE)
+
+
+def free_memory():
+    """bytes that new programs can use without swapping, or None (unknown)"""
+    try:
+        if sys.platform == 'win32':
+            import ctypes
+
+            class Status(ctypes.Structure):
+                _fields_ = [('size', ctypes.c_ulong), ('load', ctypes.c_ulong)] + [(n, ctypes.c_ulonglong) for n in (
+                    'total', 'avail', 'total_page', 'avail_page', 'total_virtual', 'avail_virtual', 'avail_ext')]
+            st = Status(size=ctypes.sizeof(Status))
+            return st.avail if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(st)) else None
+        with open('/proc/meminfo') as f:
+            return next(int(line.split()[1]) << 10 for line in f if line.startswith('MemAvailable:'))
+    except (OSError, StopIteration, ValueError):
+        return None
+
+
+def jobs_for(free, cores, count):
+    """how many builds at a time: each has its memory free, one core stays free for the player; at least one"""
+    if free is None:
+        return 1
+    return max(1, min(MAX_JOBS, count, free // BUILD_BYTES, (cores or 2) - 1))
+
+
+def reason(code, tail):
+    """why a build failed, in words for the player"""
+    text = '\n'.join(tail)
+    if 'No space left' in text or 'WinError 112' in text:
+        return 'the drive is full'
+    if code in (-9, 137) or 'MemoryError' in text or 'Unable to allocate' in text:
+        return 'not enough memory'
+    if tail[-1:] == ['files in use']:
+        return 'its files are in use (close the game)'
+    if 'Dissidia NT file' in text:
+        return 'Dissidia NT is not complete (in Steam: Properties > Installed Files > Verify)'
+    return 'the build stopped with an error (details: setup.log)'
+
+
+def build_one(a, nt, recipe, out, on_progress):
+    """runs `build` for one fighter in a process of its own -> (exit code, its last lines)"""
+    shutil.rmtree(out, ignore_errors=True)
+    os.makedirs(out)
+    p = subprocess.Popen([sys.executable, os.path.abspath(__file__), 'build', '--work', a.work, '--nt', nt, '--recipe', recipe, '--out', out],
+                         stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, encoding='utf-8', errors='replace',
+                         env=dict(os.environ, PYTHONIOENCODING='utf-8', PYTHONUNBUFFERED='1'))
+    tail = []
+    for line in p.stdout:
+        line = line.rstrip()
+        if line.startswith('PROGRESS '):
+            on_progress(int(line.split()[1]))
+        elif line:
+            tail = (tail + [line])[-25:]
+    return p.wait(), tail
+
+
+def cmd_install(a, todo, nt, jobs):
+    mods = os.path.join(a.work, 'mods')
+    scratch = os.path.join(mods, '.ntsrc')
+    shutil.rmtree(scratch, ignore_errors=True)            # what a stopped run left
+    os.makedirs(scratch)
+    chose_all = os.path.isfile(os.path.join(mods, MARKER)) or not (a.recipe or a.if_outdated)
+    if chose_all:
+        mark(mods, 'part')
+    print('Dissidia NT: %s' % nt, flush=True)
+    t0, lock = time.time(), threading.Lock()
+    share, busy, done, failed, said = {}, [], [], {}, [-1]
+
+    def status():
+        n = int(sum(share.values()) / len(todo))
+        if n > said[0]:
+            said[0] = n
+            progress(n)
+            print('%d of %d ready%s' % (len(done), len(todo), '. Building ' + ', '.join(map(title, busy)) if busy else ''), flush=True)
+
+    def one(recipe):
+        out = os.path.join(scratch, '%s-%d' % (recipe, os.getpid()))   # (a run whose wizard was killed may still be going)
+
+        def on_progress(n):
+            with lock:
+                share[recipe] = max(share.get(recipe, 0), min(n, 99))
+                status()
+        with lock:
+            if 'the drive is full' in failed.values():     # nothing else fits either
+                failed[recipe] = 'the drive is full'
+                return
+            busy.append(recipe)
+        try:
+            code, tail = build_one(a, nt, recipe, out, on_progress)
+        except OSError as e:
+            code, tail = 1, [str(e)]
+        with lock:
+            busy.remove(recipe)
+            if code == 0:
+                try:
+                    put_in_place(mods, RECIPE_FOLDERS[recipe], out)
+                    done.append(recipe)
+                    failed.pop(recipe, None)
+                except OSError as e:                       # Windows: a running game holds the old files
+                    code, tail = 1, [str(e)]
+                    if isinstance(e, PermissionError):
+                        tail.append('files in use')
+            if code:
+                failed[recipe] = reason(code, tail)
+                print('\n'.join('%s: %s' % (recipe, x) for x in tail + ['FAILED: ' + failed[recipe]]), flush=True)
+            shutil.rmtree(out, ignore_errors=True)
+            share[recipe] = 100
+            status()
+
+    with ThreadPoolExecutor(jobs) as ex:
+        list(ex.map(one, todo))
+    if jobs > 1:
+        for r in [r for r, why in failed.items() if why == 'not enough memory']:   # once more, alone
+            one(r)
+    shutil.rmtree(scratch, ignore_errors=True)
+    if chose_all and all((installed_version(os.path.join(mods, d)) or 0) >= MOD_VERSION for d in RECIPE_FOLDERS.values()):
+        mark(mods, 'all')
+    progress(100)
+    print('%d of %d ready (%.0f s, %d at a time)' % (len(done), len(todo), time.time() - t0, jobs), flush=True)
+    if not failed:
+        return 0
+    names = [title(r) for r in failed]
+    more = ' and %d more' % (len(names) - 3) if len(names) > 3 else ''
+    error('%s%s failed: %s%s' % (', '.join(names[:3]), more, next(iter(failed.values())), '. The other models are ready' if done else ''))
+    return 1
+
+
+def mark(mods, text):
+    os.makedirs(mods, exist_ok=True)
+    with open(os.path.join(mods, MARKER), 'w') as f:
+        f.write(text)
+
+
+def cmd_remove(a):
+    mods = os.path.join(a.work, 'mods')
+    scratch = os.path.join(mods, '.ntsrc')
+    shutil.rmtree(scratch, ignore_errors=True)
+    for folder in sorted(d for d in (os.listdir(mods) if os.path.isdir(mods) else []) if ours(mods, d)):   # not a mod of the player's own
+        print('Removing %s' % folder, flush=True)
+        merge_fx(mods, folder, None)
+        swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
+        swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
+        shutil.rmtree(scratch, ignore_errors=True)
+    if os.path.isfile(os.path.join(mods, MARKER)):
+        os.remove(os.path.join(mods, MARKER))
+    print('The Dissidia NT models are removed', flush=True)
+    return 0
+
+
+def merge_fx(mods, folder, src):
+    """the mod's live-lighting draws (`src`, its install/fx_shaders: manifest + shader; None: the mod goes) into <mods>/fx_shaders,
+    the one folder the runtime reads FX shaders from (a mod folder's own copy is never loaded). Its earlier draws (lit/<folder>/...)
+    are replaced, so a rebuild or a lighting-off build leaves no stale ones; a draw only matches the mod's own texture ids,
     so a disabled mod's draws do nothing."""
-    src = os.path.join(mods, folder, 'install', 'fx_shaders')
     dst = os.path.join(mods, 'fx_shaders')
     mp = os.path.join(dst, 'manifest.json')
-    man = json.load(open(mp)) if os.path.isfile(mp) else {'version': 1, 'textures': {}, 'draws': []}
+    if os.path.isfile(mp):
+        with open(mp, encoding='utf-8') as f:
+            man = json.load(f)
+    else:
+        man = {'version': 1, 'textures': {}, 'draws': []}
     mine = 'lit/%s/' % folder
     draws = [d for d in man.get('draws', []) if not d.get('name', '').startswith(mine)]
     changed = len(draws) != len(man.get('draws', []))
-    sp = os.path.join(src, 'manifest.json')
-    if os.path.isfile(sp):
-        new = json.load(open(sp))
+    shutil.rmtree(os.path.join(dst, 'lit', folder), ignore_errors=True)
+    if src and os.path.isfile(os.path.join(src, 'manifest.json')):
+        new = read_json(os.path.join(src, 'manifest.json'))
         draws += [d for d in new.get('draws', []) if d.get('name', '').startswith(mine)]
         man.setdefault('textures', {}).update(new.get('textures', {}))
         for dp, _, fs in os.walk(src):
@@ -224,43 +418,87 @@ def merge_fx(mods, folder):
                     os.makedirs(os.path.dirname(os.path.join(dst, rel)), exist_ok=True)
                     shutil.copyfile(os.path.join(dp, f), os.path.join(dst, rel))
         changed = True
-    if changed:
-        for d in draws:                                     # the draws share one program: one without the glow would keep a Trance's
-            if d.get('frag') == 'lit/character.frag':
-                d.setdefault('uniforms', {}).setdefault('u_glow', 0.0)
-        man['draws'] = draws
-        os.makedirs(dst, exist_ok=True)
-        with open(mp, 'w') as f:
-            json.dump(man, f, indent=2)
-        print('live lighting: %d draw(s) of %s in %s' % (sum(d.get('name', '').startswith(mine) for d in draws), folder, mp), flush=True)
+    if not changed:
+        return
+    for d in draws:                                         # the draws share one program: one without the glow would keep a Trance's
+        if d.get('frag') == LIT_FRAG:
+            d.setdefault('uniforms', {}).setdefault('u_glow', 0.0)
+    man['draws'] = draws
+    os.makedirs(dst, exist_ok=True)
+    write_json(mp, man)
+    if src is None and not any(d.get('frag') == LIT_FRAG for d in draws):   # the last lit model is gone: so is its shader
+        if os.path.isfile(os.path.join(dst, LIT_FRAG)):
+            os.remove(os.path.join(dst, LIT_FRAG))
+        if not draws and not man.get('textures') and set(man) <= {'version', 'textures', 'draws'}:
+            os.remove(mp)
+        for d in (os.path.join(dst, 'lit'), dst):
+            if os.path.isdir(d) and not os.listdir(d):
+                os.rmdir(d)
 
 
 def main(argv):
     ap = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     sub = ap.add_subparsers(dest='cmd', required=True)
     f = sub.add_parser('find', help='print the Dissidia NT install folder')
-    f.add_argument('--nt')
-    i = sub.add_parser('install', help='build and install the mod')
-    i.add_argument('--work', required=True, help='the installed game folder (disc0/, mods/)')
-    i.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
-    i.add_argument('--recipe', default='lightning')
-    i.add_argument('--if-outdated', action='store_true', help='only rebuild an install of an older MOD_VERSION')
+    i = sub.add_parser('install', help='build and install the mods')
+    r = sub.add_parser('remove', help='take every NT model out again')
+    b = sub.add_parser('build', help='(used by install) one fighter into a scratch folder')
+    for x in (i, r, b):
+        x.add_argument('--work', required=True, type=os.path.abspath, help='the installed game folder (disc0/, mods/)')
+    for x in (f, i, b):
+        x.add_argument('--nt', help='the Dissidia NT install (default: found in the Steam libraries)')
+    for x in (i, b):
+        x.add_argument('--recipe', choices=sorted(RECIPE_FOLDERS), help='only this fighter')
+    i.add_argument('--if-outdated', action='store_true', help='only rebuild installed fighters of an older MOD_VERSION')
+    b.add_argument('--out', required=True)
     a = ap.parse_args(argv)
     if a.cmd == 'find':
         return cmd_find(a)
-    if a.if_outdated:   # before pydeps: an update with nothing to rebuild sets nothing up
-        folder = os.path.join(os.path.abspath(a.work), 'mods', RECIPE_FOLDERS.get(a.recipe, ''))
+    if a.cmd == 'remove':
+        return cmd_remove(a)
+    if a.cmd == 'build':
+        import pydeps
+        pydeps.require()
+        return cmd_build(a)
+    mods = os.path.join(a.work, 'mods')
+    todo = []
+    for n in [a.recipe] if a.recipe else RECIPE_FOLDERS:
+        folder = os.path.join(mods, RECIPE_FOLDERS[n])
         v = installed_version(folder)
-        if v is None or v >= MOD_VERSION:
-            print('%s: %s' % (os.path.basename(folder), 'not installed' if v is None else 'current'))
-            return 0
-    if not find_nt(a.nt):   # before pydeps: no download when there is nothing to build from
-        print('ERROR: Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (free), then run this '
-              'again%s.' % ('' if a.nt else ', or give its folder with --nt'), flush=True)
+        if os.path.isfile(os.path.join(folder, 'mod.json')) and not ours(mods, RECIPE_FOLDERS[n]):
+            print('%s is a mod of your own: left alone' % folder, flush=True)
+        elif v is not None and v < MOD_VERSION if a.if_outdated else a.recipe or (v or 0) < MOD_VERSION:
+            todo.append(n)
+    if not todo:   # before pydeps: nothing to build sets nothing up
+        if not a.recipe and not a.if_outdated:
+            mark(mods, 'all')
+        print('The Dissidia NT models are up to date', flush=True)
+        return 0
+    nt = find_nt(a.nt)
+    if not nt:
+        error('Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (it is free), then try again')
+        return 2
+    free = free_memory()
+    if free is not None and free < BUILD_BYTES:
+        error('not enough free memory: a model needs %.1f GB, %.1f GB is free. Close other programs, then try again'
+              % (BUILD_BYTES / 2 ** 30, free / 2 ** 30))
+        return 2
+    jobs = jobs_for(free, os.cpu_count(), len(todo))
+    os.makedirs(mods, exist_ok=True)
+    need, room = len(todo) * DISK_BYTES + jobs * SCRATCH_BYTES, shutil.disk_usage(mods).free
+    if room < need:
+        error('not enough free disk space: %d models need %.1f GB, %.1f GB is free' % (len(todo), need / 2 ** 30, room / 2 ** 30))
         return 2
     import pydeps
-    pydeps.require()
-    return cmd_install(a)
+    try:
+        pydeps.require()
+    except SystemExit as e:
+        if not isinstance(e.code, str):                       # Windows with a venv: the run in it is over
+            raise
+        print(e.code, flush=True)
+        error(pydeps.for_player(e.code))
+        return 2
+    return cmd_install(a, todo, nt, jobs)
 
 
 if __name__ == '__main__':

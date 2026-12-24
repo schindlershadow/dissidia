@@ -196,35 +196,39 @@ std::vector<Extra> make_extras() {
         };
         v.push_back(e);
     }
-    {   // a Dissidia NT character model, built on this machine from the player's own NT install (tools/nt_mod.py; nothing of NT ships)
+    {   // the Dissidia NT character models, built on this machine from the player's own NT install (tools/nt_mod.py; nothing of NT ships)
         Extra e;
-        e.key = "nt_lightning";
-        e.need_bytes = 3LL << 30;   // the tools' numpy / Pillow / scipy (first time) and the build's scratch files
+        e.key = "nt_models";
+        e.need_bytes = 5LL << 30;
         e.feature = "nt_models";
-        e.title = "Lightning: Dissidia NT model";
-        e.help = "Builds Lightning's model from Dissidia Final Fantasy NT into the game (every costume and her assist). Needs Dissidia NT "
-                 "installed through Steam: the free edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough; it is found by itself. "
-                 "Takes a few minutes and downloads about 60 MB of Python libraries the first time. For your own use only. "
-                 "Settings > Mods in the game turns it off and on.";
+        e.title = "Dissidia NT models";
+        e.help = "Builds the models of 27 fighters from Dissidia Final Fantasy NT. Needs Dissidia NT installed through Steam on this PC: the free "
+                 "edition (DISSIDIA FINAL FANTASY NT Free Edition) is enough and is found by itself. Takes about 20 minutes on a fast PC with 16 GB of "
+                 "memory and an hour or more on others; needs 2 GB of free memory. You can cancel and go on later. For your own use only.";
         e.icon = "crystal";
         e.android = false;   // built on a PC (memory, time); a phone gets it from the PC later
         e.reapply = Extra::Redo;
-        e.present = [](const ExtraCtx& c) { std::error_code ec; return fs::is_regular_file(fs::path(c.workdir) / "mods/lightning-nt/mod.json", ec); };
-        e.remove = [](const ExtraCtx& c) {   // and its new looks (a DLC folder of their own: ntmod build.dlc_looks)
-            std::error_code ec;
-            fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt", ec);
-            fs::remove_all(fs::path(c.workdir) / "mods/lightning-nt-looks", ec);
+        // mods/.nt_models: written once the player chose this extra; "all" = every fighter is there and current. "part" (cancelled, a fighter
+        // failed, an update made some outdated): the next Change extras with it on builds the rest. Without it (single fighters built with
+        // nt_mod.py --recipe) nothing here touches those.
+        const auto marker = [](const ExtraCtx& c) { std::string s; std::ifstream(fs::path(c.workdir) / "mods/.nt_models") >> s; return s; };
+        e.present = [marker](const ExtraCtx& c) { return marker(c) == "all"; };
+        e.off_steps = [marker](const ExtraCtx& c, std::vector<Step>& p) {
+            if (!marker(c).empty()) p.push_back(c.tool("Removing the Dissidia NT models", "Deletes the NT models. Your own mods stay.", "nt_mod.py", {"remove", "--work", c.workdir}, 0.02));
         };
         e.steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
-            p.push_back(c.tool("Building Lightning's Dissidia NT model", "Finds your Dissidia NT install and builds Lightning's model from it.",
-                               "nt_mod.py", {"install", "--work", c.workdir, "--recipe", "lightning"}, 0.12));
+            Step st = c.tool("Building the Dissidia NT models", "Builds 27 fighters from your Dissidia NT install. This takes long; finished fighters are kept if you cancel.",
+                             "nt_mod.py", {"install", "--work", c.workdir}, 2.0);
+            st.optional = true;   // no NT install, a fighter that fails: the game and the other fighters are fine, and the end page says what is missing
+            p.push_back(st);
         };
         e.update_steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
-            Step st = c.tool("Updating Lightning's Dissidia NT model", "Rebuilds the model when this release makes it differently.",
-                             "nt_mod.py", {"install", "--work", c.workdir, "--recipe", "lightning", "--if-outdated"}, 0.12);
+            Step st = c.tool("Updating the Dissidia NT models", "Rebuilds the installed fighters this release improves. The old ones keep working if you cancel.",
+                             "nt_mod.py", {"install", "--work", c.workdir, "--if-outdated"}, 0.12);
             st.optional = true;
             p.push_back(st);
         };
+        e.update_at_start = false;
         v.push_back(e);
     }
     return v;
@@ -378,6 +382,7 @@ void plan_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Options& 
                     p.push_back(ctx.tool("Removing " + e.title, "Deletes the files of " + e.title + " that are installed (turned off, or about to be installed again).",
                                          "remove_paths.py", paths, 0.02));
             }
+            if (e.off_steps && !on) e.off_steps(ctx, p);
             if (!on || (!changed && there)) continue;
         } else if (!on) {
             continue;
@@ -397,7 +402,8 @@ void plan_update_extra_steps(std::vector<Step>& p, const ExtraCtx& ctx, const Op
 std::string migrate_included_mods(const Layout& l, const std::string& workdir, const std::string& near_disc) {
     ExtraCtx ctx{l, workdir, false, near_disc};
     std::vector<Step> steps;
-    plan_update_extra_steps(steps, ctx, Options());
+    for (const Extra& e : extras())
+        if (e.update_steps && e.update_at_start && e.parent.empty() && offered(e, l, false)) e.update_steps(ctx, Options(), steps);
     std::string notes;
     for (const Step& st : steps) {
         Proc pr;

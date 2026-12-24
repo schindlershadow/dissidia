@@ -99,8 +99,8 @@ class NTArchive:
         self.by_path = {e['path']: e for e in self.entries}
 
     def has(self, path):
-        e = self.by_path.get(path)
-        return e is not None and os.path.isfile(os.path.join(self.common, os.path.basename(e['name'])))
+        """listed in the index (a listed file that is not on the disk is an error: read)"""
+        return path in self.by_path
 
     def file_of(self, path):
         """the COMMON file holding an original path (to copy just what a build needs)"""
@@ -113,8 +113,14 @@ class NTArchive:
         e = self.by_path.get(path)
         if e is None:
             raise KeyError('not in the NT index: %s' % path)
-        with open(self.file_of(path), 'rb') as f:
-            return unpack(f.read(), e['dsize'], e['flags'])
+        try:
+            with open(self.file_of(path), 'rb') as f:
+                raw = f.read()
+        except FileNotFoundError:
+            raise FileNotFoundError('Dissidia NT file missing: %s (%s)' % (path, e['name'])) from None
+        if len(raw) != e['csize']:                          # an install that Steam has not finished
+            raise OSError('Dissidia NT file damaged: %s (%s: %d of %d bytes)' % (path, e['name'], len(raw), e['csize']))
+        return unpack(raw, e['dsize'], e['flags'])
 
 
 def gmpk_split(data):
