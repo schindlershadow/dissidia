@@ -24,7 +24,7 @@ const cfg = { discord_api: `http://127.0.0.1:${fakeDiscord.address().port}`, htt
 fs.writeFileSync(tmp + '/c.json', JSON.stringify(cfg));
 const srv = spawn('python3', ['-I', path.join(tools, 'spectate_server/spectate_server.py'), 'serve', '--config', tmp + '/c.json'], { stdio: ['ignore', 'ignore', 'pipe'], detached: true });
 await new Promise((res, rej) => { srv.stderr.on('data', (d) => { if (String(d).includes('listening')) res(); }); srv.on('exit', (c) => rej(new Error('server exited ' + c))); });
-const stored = []; srv.stderr.on('data', (d) => { if (String(d).includes('stored match')) stored.push(1); });
+const stored = []; srv.stderr.on('data', (d) => { for (const _ of String(d).matchAll(/stored match/g)) stored.push(1); });
 const pub = (args) => { const r = spawnSync('python3', ['-I', path.join(tools, 'spectate_fake_pub.py'), '--server', `127.0.0.1:${udp}`, '--http', base, '--mode', '1v1', '--seconds', '4', '--speed', '3', ...args], { encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
 const api = async (p, opt = {}) => { const r = await fetch(base + p, opt); return { s: r.status, j: await r.json().catch(() => ({})) }; };
 let browser;

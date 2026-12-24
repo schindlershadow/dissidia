@@ -1,6 +1,6 @@
 import '@fontsource/cinzel/400.css'; import '@fontsource/cinzel/700.css'; import '@fontsource/cinzel/900.css';
 import '@fontsource/eb-garamond/400.css'; import '@fontsource/eb-garamond/500.css'; import '@fontsource/eb-garamond/700.css';
-import './style/theme.css'; import './style/match.css'; import './style/hud2.css'; import './style/hud_layout.css'; import './style/cine.css'; import './style/banter.css';
+import './style/theme.css'; import './style/match.css'; import './style/hud2.css'; import './style/hud_layout.css'; import './style/cine.css'; import './style/banter.css'; import './style/rivals.css';
 import { API } from './protocol.js';
 import { buildShell } from './ui/shell.js';
 import { useIsoFile, restoreIso, isoState, keepCopy } from './iso/state.js';
@@ -13,6 +13,7 @@ import { memory } from './memory.js';
 import { mePage, finishDiscordLink } from './ui/me.js';
 import { startFeed, alerts } from './alerts.js';
 import { wantPerf, startPerfHud } from './perfhud.js';
+import { rivalryPage } from './ui/rivals.js';
 import { discKnown } from './art.js';
 import { loadCachedMenuArt, buildMenuArt, clearMenuArt, menuArtReady, menuArtCurrent, onMenuArt } from './menuart.js';
 import { isoGet } from './iso/isofs.js';
@@ -41,6 +42,7 @@ const routes = [
   [/^#\/match\/(.+)$/, (m, r) => detailPage(r, decodeURIComponent(m[1]))],
   [/^#\/players(?:\?(.*))?$/, (m, r) => playersPage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/player\/(.+)$/, (m, r) => playerPage(r, decodeURIComponent(m[1]))],
+  [/^#\/rivals\/([^/]+)\/([^/]+)$/, (m, r) => rivalryPage(r, decodeURIComponent(m[1]), decodeURIComponent(m[2]))],
   [/^#\/me(?:\?(.*))?$/, (m, r) => mePage(r, new URLSearchParams(m[1] || ''))],
   [/^#\/stats(?:\?(.*))?$/, (m, r) => import('./ui/stats.js').then((x) => x.statsPage(r, new URLSearchParams(m[1] || '')))],
   [/^#\/file$/, (m, r) => import('./ui/match.js').then((x) => x.filePage(r))],

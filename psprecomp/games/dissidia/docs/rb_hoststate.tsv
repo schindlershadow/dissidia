@@ -2533,3 +2533,5 @@ on_world_map:on	framerate.cpp:3120	VIEW	Story Mode world map is up: caps the fra
 g_orig_finpose	tagteam.cpp:11832	CONST	trampoline to the original function, set at hook install
 g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only by the results pose (finpose_hook), after the lock-step has stood down
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
+g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
+g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.

@@ -15,6 +15,7 @@ import webcompat as W
 import ranking as R
 import ranknotify as RN
 import identity as ID
+import replay_jobs as RJ
 from store import Store, unpack_records
 from analytics import Analytics
 
@@ -23,7 +24,7 @@ TICK = 1 / 30
 DEFAULTS = {
     "http_host": "127.0.0.1", "http_port": 8800, "udp_host": "0.0.0.0", "udp_port": 27610,
     "db_path": "~/.local/state/dissidia-spectate/spectate.db", "static_dir": "", "cors": True,
-    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_match_s": 3600,
+    "delay_ms": 750, "idle_timeout_s": 15, "min_store_frames": 300, "max_replay_bytes": 4000000, "replays_per_pub_hour": 60, "replay_jobs_dir": "", "replay_saves_per_pub_hour": 10, "replay_saves_waiting": 5, "replay_saves_waiting_all": 100, "max_match_s": 3600,
     "active_silence_s": 3.0, "merge_window_s": 90, "resume_window_s": 600,
     "max_live_matches": 200, "max_live_per_pub": 2, "max_viewers": 3000, "max_viewers_per_ip": 100,
     "pub_pps": 40, "pub_burst": 120, "pub_bps": 8192, "ip_pps": 1500, "ip_burst": 3000, "register_per_ip_hour": 10, "recover_per_ip_hour": 20, "recover_per_pub_hour": 5,
@@ -446,6 +447,40 @@ class Live:
         return self.records[:1] + self.records[self.kidx:]
 
 
+def replay_match(data, max_ticks=108000):
+    """A recording file of a Battle Replay save -> the match dict and records insert_match() stores. No state is touched (runs in an executor); raises S.Bad."""
+    lm = res = None
+    try:
+        for d in S.rec_file(data):
+            typ, p = d["type"], d["payload"]
+            if typ == S.T_HEADER:
+                hdr = S.parse_header(p)
+                if lm is None:
+                    S._need((hdr.get("details") or {}).get("replay"), "not a replay")
+                    lm = Live(d["match_id"], hdr, 0, {}); lm.key = "r" + lm.key; lm.refresh_info(force=True)
+                    lm.pubs[""] = Pub("", 255, "")
+                else: S._need(lm.apply_header(hdr), "header")
+                continue
+            S._need(lm is not None and res is None and d["match_id"] == lm.mid, "order")
+            if typ == S.T_TICKS:
+                _, _, evs, ticks = S.decode_ticks(p, lm.n, lm.base)
+                S._need(ticks[0][0] == lm.max_seen + 1 or lm.max_seen < 0, "gap")
+                S._need(ticks[-1][0] < max_ticks, "too long")
+                lm.release(0, force=True)                    # (the tick before: its ENTITIES came after it)
+                lm.add_ticks("", ticks, 0, 0)
+                for e in evs: lm.add_event(e, "")
+            elif typ == S.T_ENTS: lm.add_ents(S.decode_ents(p))
+            elif typ == S.T_RESULT: res = S.parse_result(p)
+            else: raise S.Bad("type")
+        S._need(lm is not None and res is not None and lm.max_seen >= 0, "unfinished")
+    except (struct.error, IndexError, ValueError) as e:
+        raise S.Bad(str(e))
+    lm.release(0, force=True)
+    lm.records.append(S.rec_end(res))
+    return {"key": lm.key, "started": lm.started, "info": lm.info, "end": res, "first_frame": lm.first_tick, "last_frame": lm.last_tick,
+            "key_frames": lm.key_frames, "n_events": lm.n_events}, lm.records
+
+
 class Server:
     def __init__(self, cfg):
         self.cfg = cfg
@@ -462,6 +497,8 @@ class Server:
         self.pubs = {}                       # pub hex -> [token, last_seen, revoked, seq_max, seq_bits, tx_seq]
         self.links = {}                      # pub hex -> Link
         self.hello_name = {}                 # pub hex -> (name, mac_hash hex)
+        self.replayb, self.replay_lock = {}, asyncio.Lock()
+        self.jobs = RJ.ReplayJobs(cfg["replay_jobs_dir"]) if cfg["replay_jobs_dir"] else None      # Battle Replay saves uploaded on the site
         self.viewers = {}
         self.ip_viewers = {}
         self.listwatch, self.lobbywatch = set(), set()
@@ -964,10 +1001,14 @@ class Server:
                     if ":" in ln:
                         k, v = ln.split(":", 1); hd[k.strip().lower()] = v.strip()
                 if self.cfg["trust_proxy_header"] and ip in ("127.0.0.1", "::1") and hd.get("x-forwarded-for"):
-                    ip = hd["x-forwarded-for"].split(",")[0].strip()
+                    ip = hd["x-forwarded-for"].split(",")[-1].strip()      # the last one is the proxy's own; those before it are whatever the client sent
                 body = b""
                 cl = int(hd.get("content-length", "0") or 0)
-                if cl > 65536:
+                # a replay upload is the one large body: only for a registered publisher, checked before it is read
+                big = method == "POST" and target.split("?")[0].endswith("/api/replays") and self.auth_pub(hd) is not None
+                # (the other one: a Battle Replay save from a signed-in player)
+                save = self.jobs is not None and method == "POST" and target.split("?")[0].endswith("/api/me/replays") and self.session_pub(hd)[0] is not None
+                if cl > (self.cfg["max_replay_bytes"] if big else RJ.MAX_BODY if save else 65536):
                     await self.reply(writer, 413, {"error": "too_big"}); return
                 if cl: body = await reader.readexactly(cl)
                 self.m["http_reqs"] += 1
@@ -1010,7 +1051,7 @@ class Server:
 
     async def route(self, w, method, path, q, hd, body, ip):
         loop = asyncio.get_running_loop()
-        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session", "/api/identity") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
+        private = path in ("/api/me", "/api/register", "/api/recover", "/api/weblogin", "/api/session", "/api/identity", "/api/replays") or path.startswith(("/api/me/", "/api/session/", "/api/my/"))
         if method == "OPTIONS":
             await self.reply(w, 204, b"", cors=not private); return True
         head = method == "HEAD"
@@ -1044,6 +1085,15 @@ class Server:
         if path.startswith("/api/live/") and len(path) > 10:
             # state of one match id (the live key): live / finished (+ stored id and header) / ended and not saved / unknown
             key = unquote(path[10:])
+            if key.endswith("/replay.bin"):     # the records so far, for a viewer that asks again and again (the game's Watch mode); X-Next = the next call's `from`
+                lm = self.live.get(key[:-11])
+                if lm is None or lm.first_tick is None:
+                    await self.reply(w, 404, {"error": "not_found"}, head=head); return True
+                try: frm = max(0, int(q.get("from", 0)))
+                except ValueError:
+                    await self.reply(w, 400, {"error": "bad_query"}); return True
+                recs = lm.records[frm:]; lm.watched = True
+                await self.reply(w, 200, b"".join(struct.pack("<I", len(r)) + r for r in recs), "application/octet-stream", ["X-Next: %d" % (frm + len(recs))], head=head); return True
             if key in self.live and self.live[key].end is None:
                 await self.reply(w, 200, {"state": "live", "id": key}, head=head); return True
             sid = await loop.run_in_executor(None, self.store.id_by_key, key)
@@ -1063,11 +1113,29 @@ class Server:
             except (ValueError, KeyError):
                 await self.reply(w, 400, {"error": "bad_query"}); return True
             await self.reply(w, 200, {"total": total, "matches": [self.row_header(r) for r in rows]}, head=head); return True
+        if path == "/api/filters":
+            f = await loop.run_in_executor(None, self.store.filters)
+            await self.reply(w, 200, dict(f, modes=[k for k, n in W.SHORT.items() if n in f["modes"]]), head=head); return True
+        if path == "/api/rivals":
+            rk = await self.ranking()
+            try: n = max(1, min(100, int(q.get("limit", 20))))
+            except ValueError: n = 20
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            await self.reply(w, 200, {"rivals": [self.rival_json(rk, k, ids) for k in rk["rivals"][:n]], "total": len(rk["rivals"])}, head=head); return True
+        if path.startswith("/api/rivals/"):
+            rk = await self.ranking(); two = path[len("/api/rivals/"):].split("/")
+            pair = tuple(sorted(two))
+            if len(two) != 2 or pair not in rk["pairs"]:
+                await self.reply(w, 404, {"error": "unknown pair"}); return True
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            keys = [k for _, k, _ in reversed(rk["pairs"][pair]) if k in ids][:100]
+            rows = await loop.run_in_executor(None, lambda: [self.store.get_match(ids[k]) for k in keys])
+            await self.reply(w, 200, dict(self.rival_json(rk, pair, ids), matches=[self.row_header(r) for r in rows if r]), head=head); return True
         if path == "/api/players" or path.startswith("/api/players/"):
             rk = await self.ranking()
             if path == "/api/players":
                 f = q.get("q", "").lower()
-                lst = [self.player_json(e, i) for i, e in enumerate(rk["order"]) if f in (e["name"] or "Anonymous player").lower()]
+                lst = [dict(self.player_json(e, i), **({"history": self.history_json(e)} if q.get("history") == "1" else {})) for i, e in enumerate(rk["order"]) if f in (e["name"] or "Anonymous player").lower()]
                 srt = q.get("sort", "rank")
                 if srt == "matches": lst.sort(key=lambda x: (-x["matches"], x["order"]))
                 elif srt == "recent": lst.sort(key=lambda x: (-x["last"], x["order"]))
@@ -1080,8 +1148,17 @@ class Server:
             if idx is None:
                 await self.reply(w, 404, {"error": "unknown player"}); return True
             e = rk["order"][idx]
-            rows = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], 12)
-            await self.reply(w, 200, dict(self.player_json(e, idx), recent=[self.row_header(r) for r in rows]), head=head); return True
+            try: n = max(1, min(500, int(q.get("recent", 12))))
+            except ValueError: n = 12
+            rows, total = await loop.run_in_executor(None, self.store.recent_for_pubs, rk["members"][e["id"]], n)
+            recent = []
+            for r, slot in rows:
+                x = self.row_header(r); x["my_slot"] = slot; d = e["deltas"].get(r["key"])
+                if d is not None: x["rating_delta"] = round(d, 2)
+                recent.append(x)
+            ids = await loop.run_in_executor(None, self.store.match_ids)
+            riv = [self.rival_json(rk, k, ids, e["id"]) for k in sorted((k for k in rk["pairs"] if e["id"] in k), key=lambda k: (-len(rk["pairs"][k]), -rk["pairs"][k][-1][0]))[:20]]
+            await self.reply(w, 200, dict(self.player_json(e, idx), char_wl=e["char_wl"], history=self.history_json(e), rivals=riv, min_rated=self.cfg["min_rated_matches"], recent=recent, recent_total=total), head=head); return True
         if path.startswith("/api/matches/"):
             parts = path[len("/api/matches/"):].split("/")
             try: mid = int(parts[0])
@@ -1130,6 +1207,42 @@ class Server:
             await self.serve_static(w, path, head, hd)
             return True
         await self.reply(w, 405, {"error": "method"}); return True
+
+    # ------------------------------------------------------------ Battle Replay saves
+    async def store_replay(self, pub, body):
+        """a recording of a replay save -> the stored match: (HTTP status, answer)"""
+        loop, c = asyncio.get_running_loop(), self.cfg
+        try: mm, recs = await loop.run_in_executor(None, replay_match, body)
+        except S.Bad as e: return 400, {"error": "bad_recording", "why": str(e)}
+        if mm["last_frame"] - mm["first_frame"] + 1 < c["min_store_frames"]: return 400, {"error": "too_short"}
+        async with self.replay_lock:                    # the same save uploaded twice is one match
+            old = await loop.run_in_executor(None, self.store.id_by_key, mm["key"])
+            if old is not None: return 200, {"id": str(old), "duplicate": True}
+            mm["debug"] = pub in self.debug_pubs
+            mid = await loop.run_in_executor(None, self.store.insert_match, mm, recs, [(pub, -1)])
+        self.m["stored"] += 1; log.info("stored replay %d (%s)", mid, mm["key"])
+        self.on_stored(mid)
+        return 200, {"id": str(mid), "duplicate": False}
+
+    async def jobs_loop(self):
+        """takes in what the converter (replay_worker.py) has finished"""
+        while True:
+            await asyncio.sleep(1)
+            try:
+                for jid, pub, rec, err in self.jobs.finished():
+                    if rec and not self.pub_ok_status(pub): rec, err = None, "failed"       # (erased or blocked meanwhile)
+                    if rec:
+                        try: body = RJ.read_result(rec, "replay.dspcrec", self.cfg["max_replay_bytes"])
+                        except OSError: body = b""
+                        code, d = (400, {"error": "too_big"}) if len(body) > self.cfg["max_replay_bytes"] else await self.store_replay(pub, body)
+                        if jid not in self.jobs.jobs:                                            # erased while it was being stored
+                            if code == 200: await asyncio.get_running_loop().run_in_executor(None, self.store.delete_by_pub, pub); self.on_changed()
+                            continue
+                        if code == 200: self.jobs.close(jid, match=d["id"], duplicate=d["duplicate"]); continue
+                        log.warning("replay save %s: %s", jid[:8], d); err = "too_short" if d["error"] == "too_short" else "failed"
+                    self.jobs.close(jid, error=err)
+                self.jobs.forget()
+            except Exception: log.exception("replay jobs")
 
     # ------------------------------------------------------------ accounts: register / recover / web sessions
     ALPHA = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"
@@ -1221,6 +1334,14 @@ class Server:
             m["recovered"] += 1
             self.apply_ident(pub, data)
             await R(200, {"proto": 2, "publisher_id": pub, "token": tok.hex(), "recovery_code": ncode, "udp_port": c["udp_port"]}); return True
+        # --- a converted Battle Replay save (games/dissidia/tools/replay_convert.py): one recording file, stored as a finished match, never rated
+        if path == "/api/replays" and method == "POST":
+            pub = self.auth_pub(hd)
+            if pub is None: await R(401, {"error": "auth"}); return True
+            n = c["replays_per_pub_hour"]
+            if not self.bucket(self.replayb, pub, n / 3600, n).take() or not self.bucket(self.replayb, ("ip", ip), n / 3600, n).take():
+                await R(429, {"error": "rate_limited"}); return True
+            await R(*await self.store_replay(pub, body)); return True
         # --- game-authenticated delete (token in headers, HTTPS only)
         if path == "/api/my/matches" and method in ("DELETE", "POST"):
             pub, tok = hd.get("x-spectate-publisher", ""), hd.get("x-spectate-token", "")
@@ -1241,6 +1362,7 @@ class Server:
             if r is None or len(tokb) != 16 or not hmac.compare_digest(r[0], tokb):
                 await R(401, {"error": "publisher/token"}); return True
             d, a = await loop.run_in_executor(None, self.store.delete_by_pub, pub)
+            if self.jobs is not None: self.jobs.drop(pub)
             n = await loop.run_in_executor(None, self.store.erase_profile, [pub]); self.on_changed()
             await R(200, {"ok": True, "deleted": d, "anonymised": a, "ratings_erased": n}); return True
         # --- rank-change notifications (PROTOCOL_V2.md D.6): poll, ack, settings; publisher-authenticated, HTTPS only
@@ -1353,6 +1475,17 @@ class Server:
             await R(401, {"error": "not_signed_in"}); return True
         if method in ("POST", "DELETE") and not self.origin_ok(hd):
             await R(403, {"error": "origin"}); return True
+        if path == "/api/me/replays" and self.jobs is not None and method in ("GET", "POST"):
+            if method == "POST":
+                try: files = RJ.read_files(data)
+                except RJ.BadSave as e: await R(400, {"error": str(e)}); return True
+                if self.jobs.waiting(pub) >= c["replay_saves_waiting"] or self.jobs.waiting() >= c["replay_saves_waiting_all"]:
+                    await R(503, {"error": "queue_full"}); return True
+                n = c["replay_saves_per_pub_hour"]
+                if not self.bucket(self.replayb, ("save", pub), n / 3600, n).take() or not self.bucket(self.replayb, ("saveip", ip), 2 * n / 3600, 2 * n).take():
+                    await R(429, {"error": "rate_limited"}); return True
+                self.jobs.add(pub, files)
+            await R(200, {"uploads": self.jobs.view(pub)}); return True
         if path == "/api/me" and method == "GET":
             rk = await self.ranking()
             ent = rk["pubmap"].get(pub)
@@ -1365,7 +1498,7 @@ class Server:
                 ms.append(hdr)
             nm = self.store.name_rows(); idn = self.store.idents()
             names = sorted(({"device": self.dev_id(p), "this": p == pub, "name": nm[p][0], "at": int(nm[p][1] * 1000)} for p in mem if p in nm and nm[p][0]), key=lambda x: -x["at"])
-            await R(200, {"matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
+            await R(200, {"uploads": self.jobs.view(pub) if self.jobs is not None else None, "matches": ms, "devices": self.devices_of(rk, pub, mem), "names": names,
                           "discord": {"linked": any(idn.get(p, ("", ""))[0] for p in mem), "client_id": c.get("discord_client_id", "")},
                           "player": next((self.player_json(e, i) for i, e in enumerate(rk["order"]) if e["id"] == ent), None)}); return True
         if path == "/api/me/link" and method == "POST":
@@ -1422,7 +1555,9 @@ class Server:
             # full erasure: matches (as in delete-all), then the player's ratings, names and every identity link; ranks recompute
             rk = await self.ranking()
             mem = list(rk["members"].get(rk["pubmap"].get(pub), [pub]))
-            for p in mem: await loop.run_in_executor(None, self.store.delete_by_pub, p)
+            for p in mem:
+                if self.jobs is not None: self.jobs.drop(p)
+                await loop.run_in_executor(None, self.store.delete_by_pub, p)
             n = await loop.run_in_executor(None, self.store.erase_profile, mem); self.on_changed()
             await R(200, {"ok": True, "devices": len(mem), "ratings_erased": n}); return True
         if path == "/api/me/rotate" and method == "POST":
@@ -1479,10 +1614,22 @@ class Server:
         if keys: x["keys"] = r["keys"]
         return x
 
+    @staticmethod
+    def history_json(e):
+        return [[int(t * 1000), round(v, 2)] for t, v in e["history"][-200:]]
+
+    def rival_json(self, rk, pair, ids, first=None):
+        """one pair of players. `first` = the entity that comes first (a player's own page), else the better placed one. ids {match key: id} of the replays that still exist"""
+        pos = {e["id"]: i for i, e in enumerate(rk["order"])}
+        a, b = sorted(pair, key=lambda k: (k != first, pos[k]))
+        bt = rk["pairs"][pair]
+        return {"players": [self.player_json(rk["ent"][k], pos[k]) for k in (a, b)], "wins": [sum(1 for x in bt if x[2] == k) for k in (a, b)], "total": len(bt),
+                "battles": [{"t": int(t * 1000), "winner": 0 if win == a else 1 if win == b else -1, "id": ids.get(key)} for t, key, win in bt[-24:]]}
+
     def player_json(self, e, order):
         top = sorted(e["chars"].items(), key=lambda kv: (-kv[1], int(kv[0])))[:3]
         tc = R.top_costume(e)
-        return {"id": e["id"], "name": e["name"] or "Anonymous player", **(e["card"] if e["name"] else {}), "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
+        return {"id": e["id"], "name": e["name"] or "Anonymous player", "tag": e["tag"], **(e["card"] if e["name"] else {}), "top_costume": ({"char": tc[0], "costume": tc[1]} if tc else None), "rank": e["rank"], "ranked": e["ranked"], "order": order,
                 "rating": {"mu": round(e["mu"], 3), "sigma": round(e["sigma"], 3), "score": round(e["score"], 3)},
                 "matches": e["matches"], "rated": e["rated"], "wins": e["wins"], "losses": e["losses"], "draws": e["draws"],
                 "last": int(e["last"] * 1000), "chars": e["chars"], "top_chars": [int(c) for c, _ in top]}
@@ -1490,13 +1637,15 @@ class Server:
     def _rank_compute(self):
         st = self.store
         pubmap, regen = ID.resolve(st.all_pubs(), st.idents(), st.manual_links())
-        ent = R.compute(st.rating_rows(), lambda p: pubmap.get(p) or ID.entity_id([p]), self.cfg["min_rated_matches"])
+        rows, who = st.rating_rows(), lambda p: pubmap.get(p) or ID.entity_id([p])
+        ent = R.compute(rows, who, self.cfg["min_rated_matches"])
+        pairs = R.rivals(rows, who)
         members = {}
         for p, e in pubmap.items(): members.setdefault(e, []).append(p)
         R.pick_names(ent, members, st.name_rows())
         R.pick_cards(ent, members, st.card_rows())
         self._rank_events(ent, pubmap)
-        return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members}
+        return {"ent": ent, "order": R.order(ent), "pubmap": pubmap, "regen": regen, "members": members, "pairs": pairs, "rivals": R.rival_order(pairs, ent)}
 
     def _rank_events(self, ent, pubmap):
         """after a re-rating: every publisher's old rank -> new rank becomes an event (ranknotify.diff); runs in the compute thread"""
@@ -1804,10 +1953,11 @@ class Server:
         stop = asyncio.Event()
         for sg in (signal.SIGINT, signal.SIGTERM): loop.add_signal_handler(sg, stop.set)
         self.restore_suspended()
-        tl = asyncio.ensure_future(self.tick_loop())
+        tl = asyncio.ensure_future(self.tick_loop()); jl = asyncio.ensure_future(self.jobs_loop()) if self.jobs is not None else None
         await stop.wait()
         log.info("shutting down: suspending %d live matches", len(self.live))
         tl.cancel()
+        if jl: jl.cancel()
         for lm in list(self.live.values()): self.suspend(lm)
         http.close()
         await asyncio.sleep(0.3)

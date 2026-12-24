@@ -21,6 +21,8 @@
 #include "tagteam_result.h"
 #include "tagteam_lobby.h"
 #include "tagteam_teams.h"
+#include "replay_play.h"
+#include "watch.h"
 void dissidia_tagteam_result_install(FuncPtr orig_request);
 #include "psp_ge_draw.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
@@ -2418,6 +2420,18 @@ void sm_push_hook(uint8_t* rdram, recomp_context* ctx) {
     if (r32(OVL_BASE) != 2 || g_fb_pushed || ctx->r[5] != 0 || !qb || !okp(app)) { if (r32(OVL_BASE) != 2) { if (FuncPtr f = ovl_battle_lookup(SM_PUSH)) f(rdram, ctx); return; } g_orig_sm_push(rdram, ctx); return; }
     g_fb_pushed = true;
     const recomp_context save = *ctx;
+    if (dissidia_watch_test_on()) {   // PSPRECOMP_TEST_FAST_WATCH (watch.cpp): the start menu comes up with its Communications list open, as after leaving a Communications screen
+        w32(0x09B6D830u, 2u); w32(0x09B6D834u, 0u); w32(0x09B6D838u, 0xFFFFFFFFu); w32(0x09B6D83Cu, 1u);
+        g_fb_step = 3; g_orig_sm_push(rdram, ctx); return;
+    }
+    if (dissidia_watch_file_on()) {   // PSPRECOMP_WATCH_FILE (watch.cpp): a match from the spectator server
+        if (dissidia_watch_launch(rdram, ctx)) { g_fb_step = 3; return; }
+        std::fflush(stderr); std::_Exit(3);
+    }
+    if (dissidia_replay_on()) {   // PSPRECOMP_REPLAY_PLAY (replay_play.cpp): a Battle Replay save instead of a fight
+        if (dissidia_replay_launch(rdram, ctx)) { g_fb_step = 3; return; }
+        std::fflush(stderr); std::_Exit(3);
+    }
     if (const int fc = fc_mode(); fc >= 0) {   // PSPRECOMP_TEST_FAST_COMM=<launcher arg>: the Communications list's own launch (FUN_089E0CEC cases 6/8/9/10: FUN_088ECF90, FUN_0890E61C, then
         // FUN_08A1B278(*0x08A23FF0, arg, 0) with the start menu's selector word 0x09B6D848 = 0; arg 0 / 2 / 4 / 5) instead of the Quick Battle (Party) app: straight into the lobby, no menu walk
         if (FuncPtr f = psp_dispatch_probe_lookup(0x088ECF90u)) f(rdram, ctx);
@@ -4682,5 +4696,6 @@ bool dissidia_test_fastboot_left() { return g_fb_step >= 3; }   // direct_battle
 bool dissidia_test_fastboot_pushed() { return g_fb_pushed; }
 bool dissidia_test_fastcomm() { return g_fb_comm; }   // direct_battle.cpp: the Communications list was launched (the pad is the harness's)   // direct_battle.cpp: the Quick Battle app has been pushed
 bool dissidia_test_fastboot_on() { return fb_cfg().on; }
+void dissidia_test_fastboot_again() { g_fb_step = 0; }   // the next Quick Battle (Party) app is taken to its fight as the first one is
 bool dissidia_tagteam_ffao_picking() { return g_ffao_dlg.load() && g_ffao_picking.load() && steady_ms() - g_ffao_pick_ms.load() < 60000; }   // (roster4: g_ffao_picking alone stays set seconds after YES; the harness gave up and picked again)   // FFAROSTER (tagteam.cpp ffa_inject_layout): this machine's Player Select is open for an FFA pick
 bool dissidia_tagteam_ffao_on() { return ffao_active(); }   // own_session.cpp (#232 phase 1): the online Free-for-all flow is running

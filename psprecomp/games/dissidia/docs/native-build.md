@@ -174,8 +174,8 @@ and for the player's fighter in battle) builds its step from the four walk bits 
 of eight ways (found by VCKing101, [related-projects.md](related-projects.md)). `input.cpp` turns that step to the stick's own direction
 just before the game applies the camera to it, for the hardware pad's walker with the stick past the dead zone; when the walk starts, the
 walk speed and everything after it stay the game's. On the world map and in battle; never while the pads are fed by the game's online
-exchange or a replay. A saved battle replay stores just the 8-way bits, so a fight steered by the stick can play back a little
-differently; `PSPRECOMP_ANALOG_WALK_BATTLE=0` keeps battle 8-way (and replays exact). `PSPRECOMP_ANALOG_WALK=0` turns it all off,
+exchange or a replay. A saved battle replay stores just the 8-way bits; the walk's headings are kept next to it so it still plays
+back as recorded ([replay-fidelity.md](replay-fidelity.md)). `PSPRECOMP_ANALOG_WALK_BATTLE=0` keeps battle 8-way. `PSPRECOMP_ANALOG_WALK=0` turns it all off,
 `PSPRECOMP_ANALOG_WALK_LOG=<n>` logs n replaced steps, `PSPRECOMP_ANALOG_WALK_OUTLOG=<n>` the walk's world-space output.
 Measured 18-19 November 2026: on the prologue field (debug socket `A` pushes of 0.4 s, walker position at `+0x110`) 15, -15 and 30
 degrees of stick turned the walk by 14.8, 15.0 and 30.2 degrees against a straight push, where the 8-way walk jumps by 20 to 45. In

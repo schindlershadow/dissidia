@@ -385,6 +385,10 @@ class T(unittest.TestCase):
             c, d = s.j("/api/matches?mode=tag3v3&event=%s&limit=200" % k); self.assertEqual(c, 200)
             self.assertTrue(all(k in x["event_kinds"] for x in d["matches"]))
         c, d = s.j("/api/matches?event=bogus"); self.assertEqual(c, 400)
+        c, f = s.j("/api/filters"); self.assertEqual(c, 200); self.assertTrue(f["modes"] and f["stages"] and f["chars"])
+        for arg, key in (("mode", "modes"), ("stage", "stages"), ("char", "chars"), ("event", "events")):     # every offered filter finds something, every other mode nothing
+            for v in f[key]: self.assertGreater(s.j("/api/matches?limit=1&%s=%s" % (arg, v))[1]["total"], 0, (arg, v))
+        for v in {"duel", "group", "tag2", "tag3", "ffa", "party", "pve", "assist", "other"} - set(f["modes"]): self.assertEqual(s.j("/api/matches?mode=" + v)[1]["total"], 0, v)
         c, b = s.get("/"); self.assertIn(b"spectate", b)
         c, b = s.get("/match/12"); self.assertIn(b"spectate", b)          # SPA fallback
         c, b = s.get("/assets/a.js"); self.assertEqual(b, b"1")
@@ -774,6 +778,16 @@ class T(unittest.TestCase):
         self.assertEqual(sorted(S.player_chars(info, end, 0)), [(5, 2), (11, 1), (24, 255)])
         self.assertEqual(S.player_chars(info, end, 1), [])
 
+    def test_z5d_rating_change_and_character_results(self):
+        import ranking as R
+        rec = lambda i, win, a, b: {"id": i, "key": "k%d" % i, "started": i, "finished": True, "win": win, "players": [
+            {"pid": 0, "team": 0, "pub": "A", "placement": 0, "chars": [[a, 1]]}, {"pid": 1, "team": 1, "pub": "B", "placement": 0, "chars": [[b, 1]]}]}
+        e = R.compute([rec(1, 0, 3, 5), rec(2, 1, 3, 5), rec(3, 0, 4, 5), rec(4, 255, 4, 5)], lambda p: p)
+        self.assertEqual(e["A"]["char_wl"], {"3": [1, 1], "4": [1, 0]}); self.assertEqual(e["B"]["char_wl"], {"5": [1, 2]})
+        for x in e.values():     # the changes add up to the score (a new player starts at 0)
+            self.assertEqual(sorted(x["deltas"]), ["k1", "k2", "k3", "k4"]); self.assertAlmostEqual(sum(x["deltas"].values()), x["score"], places=6)
+        self.assertGreater(e["A"]["deltas"]["k1"], 0); self.assertLess(e["B"]["deltas"]["k3"], e["A"]["deltas"]["k3"])
+
     def test_z5b_event_dedupe_across_publishers(self):
         sys.path.insert(0, os.path.join(HERE, "spectate_server"))
         import spectate_server as SS
@@ -934,6 +948,130 @@ class TResume(unittest.TestCase):
             self.assertEqual([(p["play_s"], p["msg"]) for p in mine], [(840885, "Sweet Meats")])
         finally: s.stop()
 
+    def _recording(self, m, replay={"frames": 300, "recorded": "05/24/2013 9:26:16"}, cut=None, skip=None):
+        """a recording file (spectate.cpp PSPRECOMP_SPECTATE_RECORD) of a generated match"""
+        h = m["header"]; h["card"], h["rev"] = {"icon": 44}, 1
+        h["details"] = {"judgement": 1, "rule_header": [0] * 4, "scalers": [100] * 21, **({"replay": replay} if replay else {})}
+        out, seq = [S.REC_MAGIC], 0
+        def put(ty, p):
+            nonlocal seq
+            d = S.make_datagram(bytes(16), ty, 0, m["mid"], seq, p); seq += 1; out.append(struct.pack("<I", len(d)) + d)
+        put(S.T_HEADER, S.enc_header(h))
+        for i, (_, st) in enumerate(m["ticks"]):
+            if i != skip: put(S.T_TICKS, S.enc_ticks(i + 1, [st]))
+        put(S.T_RESULT, S.enc_result({"end_kind": 1, "winner_team": 0, "end_tick": len(m["ticks"]), "fighters": [], "players": [{"pid": 0, "placement": 1, "score": 0}, {"pid": 1, "placement": 2, "score": 0}]}))
+        return b"".join(out)[:cut]
+
+    def test_replay_upload(self):
+        """POST /api/replays: a converted Battle Replay save is listed and plays like any match, once per save, and is never rated"""
+        s = Srv(replays_per_pub_hour=8)
+        try:
+            cr = FP.register("http://127.0.0.1:%d" % s.http); hd = {"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]}
+            m = FP.gen_match(930, 1, 10); f = self._recording(m)
+            up = lambda b, h=hd: s.j("/api/replays", data=b, headers=h, method="POST")
+            self.assertEqual(up(f[:5000], {})[0], 401)
+            self.assertEqual(up(bytes(70000), {})[0], 413)                       # a stranger's large body is refused unread
+            self.assertEqual(up(f[:5000], dict(hd, **{"X-Spectate-Token": "00" * 16}))[0], 401)
+            c, d = up(f); self.assertEqual((c, d["duplicate"]), (200, False)); mid = d["id"]
+            c, d = up(f); self.assertEqual((c, d), (200, {"id": mid, "duplicate": True}))
+            for bad in (self._recording(m, replay=None), self._recording(m, cut=-3), self._recording(m, skip=5), b"junk"):
+                self.assertEqual(up(bad)[0], 400)
+            l = s.j("/api/matches")[1]; self.assertEqual(l["total"], 1)
+            self.assertEqual(l["matches"][0]["details"]["replay"], {"frames": 300, "recorded": "05/24/2013 9:26:16"})
+            raw, o, recs = s.get("/api/matches/%s/replay.bin" % mid)[1], 0, []
+            while o < len(raw): n = struct.unpack_from("<I", raw, o)[0]; recs.append(raw[o + 4:o + 4 + n]); o += 4 + n
+            got, _ = decode_stream(recs, len(m["header"]["fighters"]))
+            self.assertEqual([got[i + 1] for i in range(len(m["ticks"]))], [st for _, st in m["ticks"]])
+            time.sleep(0.5); self.assertEqual(s.j("/api/players")[1]["total"], 0)
+            s.restart(); time.sleep(0.5); self.assertEqual(s.j("/api/players")[1]["total"], 0)       # (the start-up backfill does not rate it either)
+            self.assertEqual(up(f)[0], 200); self.assertEqual(up(f)[0], 200)
+        finally: s.stop()
+
+    def test_replay_save_queue(self):
+        """/api/me/replays: a save uploaded on the site waits for the converter, becomes a match or gets a reason, and only its player sees it"""
+        import base64, tempfile, shutil
+        root = tempfile.mkdtemp(prefix="replay_jobs."); s = Srv(replay_jobs_dir=root, cookie_secure=False, replay_saves_waiting=3, replay_saves_per_pub_hour=7)
+        try:
+            http = "http://127.0.0.1:%d" % s.http
+            def signin():
+                cr = FP.register(http); code = s.j("/api/weblogin", data=b"{}", method="POST", headers={"X-Spectate-Publisher": cr["publisher_id"], "X-Spectate-Token": cr["token"]})[1]["code"]
+                with urllib.request.urlopen(urllib.request.Request(http + "/api/session", json.dumps({"code": code}).encode(), {"Content-Type": "application/json"}, method="POST")) as r:
+                    return {"Cookie": r.headers["Set-Cookie"].split(";")[0], "Origin": http}
+            me, other = signin(), signin(); b = lambda x: base64.b64encode(x).decode()
+            good = {"REPLAY.BIN": b(bytes(48816)), "PARAM.SFO": b(b"\0PSF" + bytes(500)), "WALK.BIN": b(b"DSPWALK1" + bytes(200000))}
+            up = lambda f, h=me: s.j("/api/me/replays", data=json.dumps({"files": f}).encode(), headers=h, method="POST")
+            ls = lambda h=me: s.j("/api/me/replays", headers=h)[1]["uploads"]
+            def refused(f, h):                                                              # unread: the answer, or the connection closed under a client that still sends
+                try: self.assertEqual(up(f, h)[0], 413)
+                except (urllib.error.URLError, ConnectionError): pass
+            refused({k: v for k, v in good.items() if k != "WALK.BIN"}, {}); self.assertEqual(s.j("/api/me/replays")[0], 401)
+            self.assertEqual(up(good, {"Cookie": me["Cookie"]})[0], 403)                    # another site's page
+            for f in ({}, {"REPLAY.BIN": good["REPLAY.BIN"]}, dict(good, **{"REPLAY.BIN": b(bytes(48799))}), dict(good, **{"PARAM.SFO": b(bytes(500))}), dict(good, **{"../x": b(b"x")}),
+                      dict(good, **{"WALK.BIN": b(bytes(100))}), dict(good, **{"PARAM.SFO": 7}), dict(good, **{"PARAM.SFO": "@@"}), "x"):
+                self.assertEqual(up(f)[0], 400)
+            refused(dict(good, **{"WALK.BIN": b(b"DSPWALK1" + bytes(700000))}), me); self.assertEqual(os.listdir(root + "/in"), [])
+            ids = []
+            for k in range(3): c, d = up(good); self.assertEqual(c, 200); ids.append(d["uploads"][0]["id"])
+            self.assertEqual(up(good)[0], 503); self.assertEqual([u["ahead"] for u in ls()], [2, 1, 0]); self.assertEqual(ls(other), [])
+            self.assertEqual(sorted(os.listdir(root + "/in/" + ids[0])), ["PARAM.SFO", "REPLAY.BIN", "WALK.BIN"])
+            def result(i, rec=None, **r):                                                   # what replay_worker.py leaves
+                t = root + "/work_" + i; os.mkdir(t); json.dump(r, open(t + "/result.json", "w"))
+                if rec is not None: open(t + "/replay.dspcrec", "wb").write(rec)
+                os.rename(t, root + "/out/" + i)
+            open(root + "/run/" + ids[0], "w").write("1"); self.assertEqual(ls()[2]["state"], "converting")
+            s.restart()                                                                     # the queue outlives the server (sign-ins do not)
+            rec = self._recording(FP.gen_match(930, 1, 10)); result(ids[0], rec, ok=True); result(ids[1], b"junk", ok=True); result(ids[2], ok=False, error="inexact")
+            end = time.time() + 10
+            while time.time() < end and os.listdir(root + "/in"): time.sleep(0.2)
+            st = {i: json.load(open(root + "/meta/%s.json" % i)) for i in ids}
+            self.assertEqual([st[i]["state"] for i in ids], ["done", "failed", "failed"]); self.assertEqual([st[i].get("error") for i in ids], [None, "failed", "inexact"])
+            for d in ("in", "out", "run"): self.assertEqual(os.listdir(root + "/" + d), [])
+            l = s.j("/api/matches")[1]; self.assertEqual((l["total"], l["matches"][0]["id"]), (1, int(st[ids[0]]["match"]))); self.assertEqual(s.j("/api/players")[1]["total"], 0)
+            self.assertNotIn(st[ids[0]]["pub"], json.dumps(l))
+            h = signin(); i = up(good, h)[1]["uploads"][0]["id"]; open(root + "/run/" + i, "w").write("1")          # erased while the converter is at it: nothing stays
+            self.assertEqual(s.j("/api/me/erase-profile", data=b"{}", headers=h, method="POST")[0], 200); result(i, rec, ok=True); time.sleep(2.5)
+            for d in ("in", "out", "run"): self.assertEqual(os.listdir(root + "/" + d), [])
+            self.assertFalse(os.path.exists(root + "/meta/%s.json" % i)); self.assertEqual(s.j("/api/matches")[1]["total"], 1)
+        finally: s.stop(); shutil.rmtree(root)
+        s = Srv()                                                                           # without a folder: off
+        try: self.assertEqual(s.j("/api/me/replays")[0], 401)
+        finally: s.stop()
+
+    def test_forwarded_address(self):
+        """behind the proxy the per-address limits go by the address the proxy saw, not by one the client made up"""
+        s = Srv(register_per_ip_hour=3)
+        try:
+            reg = lambda x: s.j("/api/register", data=b"{}", method="POST", headers={"X-Forwarded-For": x})[0]
+            self.assertEqual([reg("10.9.9.%d, 203.0.113.7" % i) for i in range(5)], [200, 200, 200, 429, 429]); self.assertEqual(reg("203.0.113.8"), 200)
+        finally: s.stop()
+
+    def test_live_replay_bin(self):
+        """GET /api/live/KEY/replay.bin?from=N: a viewer that asks again and again gets every record once, and 404 when the match is over"""
+        s = Srv()
+        try:
+            http = "http://127.0.0.1:%d" % s.http; m = FP.gen_match(931, 1, 8); recs, frm, out = [], 0, []
+            th = threading.Thread(target=lambda: out.append(asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [m], http=http, creds=[FP.register(http)])))); th.start()
+            end = time.time() + 25; seen = 0
+            while time.time() < end:
+                l = s.j("/api/live")[1]["matches"]
+                if not l and seen: break
+                if l:
+                    try:
+                        with urllib.request.urlopen(http + "/api/live/%s/replay.bin?from=%d" % (l[0]["id"], frm), timeout=5) as r: raw, nxt = r.read(), int(r.headers["X-Next"])
+                    except urllib.error.HTTPError as e:
+                        self.assertEqual(e.code, 404); break
+                    o = n0 = 0
+                    while o < len(raw): n = struct.unpack_from("<I", raw, o)[0]; recs.append(raw[o + 4:o + 4 + n]); o += 4 + n; n0 += 1
+                    self.assertEqual(nxt, frm + n0); frm = nxt; seen += 1
+                time.sleep(0.4)
+            th.join()
+            self.assertGreater(seen, 5)
+            got, _ = decode_stream(recs, len(m["header"]["fighters"])); self.assertGreater(len(got), 150)
+            want = dict(m["ticks"])
+            for t, st in got.items(): self.assertEqual(st, want[t])
+            self.assertEqual(s.j("/api/live/0123456789abcdef/replay.bin")[0], 404)
+        finally: s.stop()
+
     def test_match_details(self):
         """rules / judgement and each fighter's build (spectate.cpp put_details) reach the match header; a broken trailer is ignored"""
         build = {"level": 100, "set": 0, "equip": [0x19A, 0x224, 0x229, 0x232], "acc": [1, 3, 2], "assist": 18, "assist_costume": 1, "stone": 3,
@@ -978,9 +1116,9 @@ class TResume(unittest.TestCase):
         s = Srv(min_store_frames=100)
         try:
             http = "http://127.0.0.1:%d" % s.http
-            cr = FP.register(http)
+            crs = [FP.register(http), FP.register(http)]
             for n, seed in enumerate((911, 912), 1):
-                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], http=http, creds=[cr], speed=3.0))
+                asyncio.run(FP.run_publishers(("127.0.0.1", s.udp), [FP.gen_match(seed, 1, 10)], dup=2, http=http, creds=crs, speed=3.0))
                 deadline = time.time() + 20
                 while time.time() < deadline and s.j("/api/matches")[1]["total"] < n: time.sleep(0.5)
             old, new = sorted(m["id"] for m in s.j("/api/matches")[1]["matches"])
@@ -988,7 +1126,23 @@ class TResume(unittest.TestCase):
             players = s.j("/api/players")[1]["players"]
             self.assertTrue(players)
             for p in players:
-                self.assertNotIn(old, [m["id"] for m in s.j("/api/players/" + p["id"])[1]["recent"]])
+                d = s.j("/api/players/" + p["id"])[1]
+                self.assertNotIn(old, [m["id"] for m in d["recent"]])
+                self.assertEqual(d["recent_total"], len(d["recent"]))
+                for m in d["recent"]:     # which side was this player's: a member of the match who drove a fighter
+                    self.assertIn(m["my_slot"], [f["owner"] for f in m["fighters"]])
+                self.assertEqual(len(s.j("/api/players/%s?recent=1" % p["id"])[1]["recent"]), 1)
+                self.assertEqual(s.j("/api/players/%s?recent=x" % p["id"])[0], 200)
+                self.assertEqual(d["history"], next(x for x in s.j("/api/players?history=1")[1]["players"] if x["id"] == p["id"])["history"])
+                for r in d["rivals"]: self.assertEqual(r["players"][0]["id"], p["id"])
+            c, r = s.j("/api/rivals"); self.assertEqual((c, len(r["rivals"])), (200, r["total"]))
+            for x in r["rivals"]:
+                self.assertEqual(x["total"], len(x["battles"]))
+                self.assertNotIn(old, [b["id"] for b in x["battles"]])
+                c, y = s.j("/api/rivals/%s/%s" % (x["players"][1]["id"], x["players"][0]["id"])); self.assertEqual((c, y["wins"]), (200, x["wins"]))
+                self.assertEqual([m["id"] for m in y["matches"]], [b["id"] for b in reversed(x["battles"]) if b["id"]])
+                self.assertEqual(x["wins"], [sum(1 for b in x["battles"] if b["winner"] == i) for i in (0, 1)])
+            self.assertTrue(r["rivals"]); self.assertEqual(s.j("/api/rivals/a/b")[0], 404)
         finally: s.stop()
 
     def test_admin_mark_debug_moves_old_matches(self):

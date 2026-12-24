@@ -7,6 +7,7 @@
 //
 // Texts come from FUN_0887AD78(bank, 0, id, ...); a marker id makes the hook use a host string. The selection core
 // (list + 36) confirms in FUN_088D80AC; FUN_088D75F0(list) is the selected label id.
+#include "watch.h"
 #include "psp_runtime.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -38,7 +39,7 @@ std::string dissidia_package_dir();   // hooks_io.cpp
 std::string dissidia_mods_dir();
 extern FuncPtr dissidia_ovl_battle_lookup(uint32_t vaddr);
 extern FuncPtr dissidia_ovl_menu_lookup(uint32_t vaddr);
-bool dissidia_test_fastboot_on();   // tagteam_menu.cpp
+bool dissidia_test_fastboot_on(); void dissidia_test_fastboot_again();   // tagteam_menu.cpp
 void dissidia_presence_title();            // discord_presence.cpp: where the player is
 void dissidia_presence_main(uint32_t state);
 void dissidia_presence_sub(uint32_t state);
@@ -425,7 +426,7 @@ const char* const kTagLabel = "Tag Team Battle";
 const char* const kTagHelp = "Two on two with your party: your team mates join the fight, the fallen are replaced.";
 std::chrono::steady_clock::time_point g_sub_last_draw{};
 float g_sub_sel = 0.f;
-float g_last_row_ox = 0.f, g_last_row_oy = 0.f; int g_last_row_sel = -1; bool g_last_row_two = false;
+float g_last_row_ox = 0.f, g_last_row_oy = 0.f; int g_last_row_sel = -1; bool g_last_row_two = false; bool g_row_watch = false;   // the second added row is Watch (Communications), not Training
 std::chrono::steady_clock::time_point g_rows_fade_t0{}; bool g_rows_fade = false;   // after the list's confirm is called for Training, the added rows fade with the list
 float g_rows_opacity = 1.f;
 void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Team Battle, 1 = Training, -1 = neither; two: the Training row is there too
@@ -441,7 +442,7 @@ void draw_sub_row(float ox, float oy0, int sel, bool two) {   // sel: 0 = Tag Te
     g_layer.begin(std::max(2, psp_sddialog::output_scale()));
     g_layer.opacity = g_rows_opacity;
     for (int rr = 0; rr < (two ? 2 : 1); rr++) {
-        const float oy = oy0 + 16.f * static_cast<float>(rr); const char* label = rr == 0 ? kTagLabel : "Training"; const char* help = rr == 0 ? kTagHelp : "Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, Select).";
+        const float oy = oy0 + 16.f * static_cast<float>(rr); const char* label = rr == 0 ? kTagLabel : g_row_watch ? "Watch" : "Training"; const char* help = rr == 0 ? kTagHelp : g_row_watch ? "See live and past matches from the spectator site, with the game's own fighters." : "Practice in a one-on-one battle: no KO, refills, CPU actions, last-hit numbers (pause, Select).";
     const float sa = rr == sel ? g_sub_sel * appear : 0.f, ia = rr == sel ? (1.f - g_sub_sel) * appear : appear;
     if (ia > 0.f) {   // idle: the thin line under the row, like the retail sub-rows
         g_layer.band(ox + 12.f, oy + 10.4f, 470.f, oy + 11.1f, [&](float x, float) {
@@ -483,10 +484,12 @@ TagGroup kTagGroups[2] = {{1, 4, 1, 0x17}, {2, 5, 1, 0x20}};
 // group clears it. PSPRECOMP_TRAINING_OFF=1: no row. `ext` = the cursor's highest index with the extra rows.
 
 bool train_row_on() { static const bool on = ENV_HOT("PSPRECOMP_TRAINING_OFF") == nullptr; return on; }
+bool watch_row_on() { static const bool on = ENV_HOT("PSPRECOMP_WATCH_OFF") == nullptr; return on; }   // Communications > Watch (watch.cpp), in the same place of that list
+bool second_row_on(const TagGroup* tg) { return tg->group == 1 ? train_row_on() : watch_row_on(); }
 uint32_t tag_ext(const TagGroup* tg);
 bool g_train_go = false; int g_train_go_age = 0;
 const TagGroup* tag_group(uint32_t st) { if (!st) return nullptr; const uint32_t g = r32(st + 0xA88); for (const auto& t : kTagGroups) if (t.group == g) return &t; return nullptr; }
-uint32_t tag_ext(const TagGroup* tg) { return tg->rows + (tg->group == 1 && train_row_on() ? 1u : 0u); }
+uint32_t tag_ext(const TagGroup* tg) { return tg->rows + (second_row_on(tg) ? 1u : 0u); }
 // a confirm on the Tag Team Battle row (called from the start menu's top-level and sub-list updates, before the game's code sees it)
 bool g_ms_go = false; int g_ms_go_age = 0; int g_ms_group = 0;
 // A Mode Select choice does not inject a Cross (the cursor is never forced by input): the sub-list's own confirm step
@@ -510,6 +513,12 @@ void list_confirm_direct(uint8_t* rdram, recomp_context* ctx, uint32_t menu) {
 bool g_ms_reopen = false;
 bool g_ms_hold = false;   // after a Mode Select choice the list cursor jumped to Quick Battle (Party) before the next menu opened: the Mode Select stays drawn until then.
 bool g_ms_flow = false;   // a tag mode was chosen from the Mode Select: when this group's list comes back (Circle out of Party Select / the room screens) the Mode Select opens again. PSPRECOMP_TAGTEAM_MENUBACK_OLD=1: old   // the mode select chose a mode: the confirm is handed to the start menu (injected), the Tag Team Battle mode stays on
+bool g_watch_go = false; FuncPtr g_orig_qb_launch = nullptr;
+void qb_launch_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08A97E34, the Quick Battle app's launcher, called by the start menu on its way out (FUN_089E0CEC)
+    if (overlay_id() != 2) { if (FuncPtr f = dissidia_ovl_battle_lookup(0x08A97E34u)) f(rdram, ctx); return; }
+    if (g_watch_go) { g_watch_go = false; if (dissidia_watch_launch(rdram, ctx)) return; }
+    g_orig_qb_launch(rdram, ctx);
+}
 bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from_main) {
     const TagGroup* tg = tag_group(st); if (!tg) return false;
     const uint32_t cur = st + 0xA58u;
@@ -518,6 +527,14 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     // level only counts while a sub-list is ticking (within the last 0.15 s).
     if (from_main && !dissidia_tagteam_modesel_active() && !ENV_HOT("PSPRECOMP_TAGTEAM_FLOWRESET_OFF") &&
         std::chrono::steady_clock::now() - g_last_sub_tick > std::chrono::milliseconds(150)) return false;
+    if (dissidia_watch_screen_active()) {   // the Watch screen has the pad
+        const int w = dissidia_watch_screen_frame(rdram, ctx);
+        if (w == 1) {   // a match is ready: the list leaves as for Quick Battle (1-on-1) (launch code 2); qb_launch_hook starts the match in that app's place
+            dissidia_tagteam_menu_mode(false); dissidia_training_set(false);
+            list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); w32(0x09B6D838u, 2u); g_watch_go = true;
+        }
+        return true;
+    }
     if (dissidia_tagteam_modesel_active()) {   // the mode select has the pad
         const int r = dissidia_tagteam_modesel_frame(rdram, ctx, g_ms_group == 2);
         if (r == 1) { const uint32_t tgt = dissidia_tagteam_modesel_target(tg->group == 1, tg->target); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tgt, 4); g_ms_go = true; g_direct_pending = !dissidia_tagteam_inject_old(); g_ms_go_age = 0; g_ms_flow = true; g_ms_hold = !ENV_HOT("PSPRECOMP_TAGTEAM_MSHOLD_OFF"); dissidia_tagteam_modesel_confirm(tg->group == 1); std::fprintf(stderr, "[MENUSET] mode select: chosen, the game goes on (group %u)\n", tg->group); }
@@ -530,7 +547,10 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
     const bool c1 = confirm_pressed_at(rdram, ctx, SUB_CONFIRM_ARGS) && (ENV_HOT("PSPRECOMP_TAGTEAM_MENUBACK_OLD") || !(dissidia_tagteam_raw_pad() & 0x2000u)), c2 = confirm_pressed(rdram, ctx);
     if (ENV_HOT("PSPRECOMP_MENU_SUBLOG") && (c1 || c2)) std::fprintf(stderr, "[SUBTICK] confirm seen (sub args %d, main args %d) idx %u\n", c1, c2, r32(cur + 4));
     if (g_ms_go) { if (++g_ms_go_age > 200) g_ms_go = false; if (c1 || c2) { g_ms_go = false; dissidia_tagteam_menu_mode(true); dissidia_tagteam_lobby_pending(true); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); } return false; }
-    if (!(c1 || c2)) return false;
+    const bool test = !from_main && tg->group == 2 && watch_row_on() && dissidia_watch_test_open();   // PSPRECOMP_TEST_FAST_WATCH: the row is chosen by itself
+    if (test && dissidia_watch_test_fight()) { dissidia_test_fastboot_again(); list_confirm_direct(rdram, ctx, static_cast<uint32_t>(ctx->r[4])); w32(0x09B6D838u, 3u); return true; }
+    if (test) w32(cur + 4, tg->rows + 1);
+    if (!(c1 || c2 || test)) return false;
     const uint32_t idx = r32(cur + 4);
     if (tg->group == 1 && train_row_on()) {
         if (g_train_go) { g_train_go = false; return false; }   // (the replayed Cross: the game starts Quick Battle (1-on-1))
@@ -538,6 +558,7 @@ bool tag_row_confirm(uint8_t* rdram, recomp_context* ctx, uint32_t st, bool from
                                                                                                                                                                                                                                                                                                                                                                                                                                                                         Cross */ std::fprintf(stderr, "[MENUSET] Training chosen: Quick Battle (1-on-1)\n"); return true; }
         dissidia_training_set(false);
     }
+    if (tg->group == 2 && watch_row_on() && idx == tg->rows + 1) { dissidia_watch_open(); call(g_play_se, rdram, ctx, {1}); std::fprintf(stderr, "[MENUSET] Watch chosen\n"); return true; }
     dissidia_tagteam_menu_mode(idx == tg->rows);
     if (idx == tg->rows) {
         if (ENV_HOT("PSPRECOMP_TAGTEAM_NOMODESEL")) { gw_memcpy(rdram, rdram + psp_off((cur + 4)), &tg->target, 4); std::fprintf(stderr, "[MENUSET] Tag Team Battle chosen (group %u)\n", tg->group); dissidia_tagteam_lobby_pending(true); return false; }
@@ -616,7 +637,7 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
     const bool lk = tg && tg->group == 1 && tg->rows < 4 && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) >= tg->rows && !ENV_HOT("PSPRECOMP_TAGTEAM_ROWS_OLD");
     const uint32_t real0 = r32(cur + 4);
     if (lk) { const uint32_t q = 4; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &q, 4); }
-    const bool sw = !lk && tg && tg->group == 1 && train_row_on() && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
+    const bool sw = !lk && tg && second_row_on(tg) && r32(cur + 36) == tag_ext(tg) && r32(cur + 4) == tg->rows + 1;
     if (sw) { const uint32_t v = tg->rows; gw_memcpy(rdram, rdram + psp_off((cur + 4)), &v, 4); }
     g_orig_sub_tick(rdram, ctx);
     if (lk) { const uint32_t now = r32(cur + 4), ext = tag_ext(tg); const uint32_t v = now == 4 ? real0 : now == 3 ? real0 - 1 : (real0 >= ext ? 0u : real0 + 1); gw_memcpy(rdram, rdram + psp_off((cur + 4)), &v, 4); }
@@ -627,8 +648,9 @@ void sub_tick_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t inst = r32(st2 + 0x408 + 4 * tg2->first_inst);
         float ox = 271.f, oy = 101.f;
         if (inst >= 0x08800000u && inst < 0x0A000000u) { std::memcpy(&ox, rdram + psp_off((inst + 0x10)), 4); std::memcpy(&oy, rdram + psp_off((inst + 0x14)), 4); }
-        oy += 16.f * static_cast<float>(tg2->rows);
-        if (g_ms_hold) { dissidia_tagteam_modesel_draw_frozen(g_ms_group == 2); if (ENV_HOT("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] frozen draw\n"); }
+        oy += 16.f * static_cast<float>(tg2->rows); g_row_watch = tg2->group == 2;
+        if (dissidia_watch_screen_active()) {}   // (it covers the list)
+        else if (g_ms_hold) { dissidia_tagteam_modesel_draw_frozen(g_ms_group == 2); if (ENV_HOT("PSPRECOMP_MENU_SUBLOG")) std::fprintf(stderr, "[MSHOLD] frozen draw\n"); }
         else if (std::isfinite(ox) && std::isfinite(oy) && ox > 100.f && ox < 400.f && oy > 0.f && oy < 240.f) draw_sub_row(ox, oy, r32(st2 + 0xA58 + 4) == tg2->rows ? 0 : r32(st2 + 0xA58 + 4) == tg2->rows + 1 && tag_ext(tg2) > tg2->rows ? 1 : -1, tag_ext(tg2) > tg2->rows);
     }
 }
@@ -865,6 +887,7 @@ void dissidia_menu_settings_install(uint8_t* rdram) {
         psp_dispatch_register(MAIN_TICK, main_tick_hook);
         g_orig_sub_tick = dissidia_ovl_menu_lookup(SUB_TICK);
         if (g_orig_sub_tick) psp_dispatch_register(SUB_TICK, sub_tick_hook);
+        if ((g_orig_qb_launch = dissidia_ovl_menu_lookup(0x08A97E34u))) psp_dispatch_register(0x08A97E34u, qb_launch_hook);   // Watch (watch.cpp)
     } else {
         std::fprintf(stderr, "[MENUSET] start menu hooks not installed (a function is missing)\n");
     }

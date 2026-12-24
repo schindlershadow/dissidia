@@ -94,6 +94,9 @@ def scan():
                 code = strip(raw.rstrip('\n'))
                 if not code.strip() or code.lstrip().startswith('#'):
                     continue
+                m = re.match(r'\}\s*(g_\w+)\s*[;={\[]', code)   # the end of a struct written over several lines: `} g_name;`
+                if m:
+                    found.setdefault(m.group(1), '%s:%d' % (fn, ln))
                 if raw[:1] not in ' \t}' :
                     m = FUNC.match(code)
                     if m:

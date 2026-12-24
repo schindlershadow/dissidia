@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "watch.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
 #include "psp_perfline.h"
@@ -921,6 +922,7 @@ uint32_t jecht_grid_filter(uint32_t raw) {
     raw = dissidia_tagteam_menu_pad(raw);
     const uint32_t r3 = raw;
     raw = dissidia_training_pad(raw);
+    raw = dissidia_watch_pad(raw);   // watch.cpp: the viewer's controls in a watched match
     raw = dissidia_roster_pad(raw);   // roster.cpp: L / R switch the pages of the character grid
     if (chain_log && (r0 & 0x4000u) && overlay_id() == 1) { static int n = 0; if (n++ < 200) std::fprintf(stderr, "[PADCHAIN] raw %08X walk %08X tag %08X menu %08X training+roster %08X\n", r0, r1, r2, r3, raw); }
     if (l30_active()) {   // 30 Hz logic: the pad changes only on gameplay frames (the PSP reads it once per 30 Hz frame);
@@ -1279,7 +1281,7 @@ void global_step_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     if (dissidia_rb_resim_active()) { g_orig_global_step(rdram, ctx); return; }   // a rollback re-simulation: every pass is a gameplay frame with the game's own step (not the pacing decision of the real time)
     const uint32_t timer = r32(0x089D69E0u);
-    if (psp_debug_cam_frozen()) { wrf(FRAME_STEP, 0.0f); return; }   // debug camera (psp_debug_cam.h): the game stands still, drawn as it is
+    if (psp_debug_cam_frozen() || dissidia_watch_frozen()) { wrf(FRAME_STEP, 0.0f); return; }   // debug camera (psp_debug_cam.h): the game stands still, drawn as it is
     const bool forced = g_step_forced >= 0.0f;
     const float nx = forced ? g_step_forced : ok(timer) && overlay_id() == 1 ? next_frame_step() : -1.0f;
     if (nx < 0.0f) { g_orig_global_step(rdram, ctx); return; }
@@ -1328,7 +1330,7 @@ void dissidia_step_resim(uint8_t* rdram) {
     if (FuncPtr f = psp_dispatch_probe_lookup(0x08864DD8u)) f(rdram, &c);
 }
 void dissidia_xmods_frame();
-void dissidia_spectate_frame(bool running, float battle_age);   // spectate.cpp
+void dissidia_spectate_frame(bool running, float battle_age, recomp_context* ctx);   // spectate.cpp
 void dissidia_spectate_note_actor(uint32_t actor);   // spectate.cpp
 void dissidia_spectate_step_actor(uint32_t actor);   // spectate.cpp: the actor whose step is running (sound requests inside it are its own), 0 = none
 int dissidia_ex_cores(float (*P)[3], int max);   // below
@@ -1471,7 +1473,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
-    dissidia_spectate_frame(battle_running(), g_battle_age);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
+    dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
         int idle = 1 << 20; uint32_t tf[4] = {}; for (int i = 0; i < 4; i++) if (g_fighters[i] && g_tick - g_fighter_seen[i] < 3600) { tf[i] = g_fighters[i]; idle = std::min<int>(idle, static_cast<int>(g_tick - g_fighter_seen[i])); }
         dissidia_training_frame_end(rdram, ctx, tf, idle, g_battle_age > 0.f ? g_battle_age : (overlay_id() == 1 ? 1.f : 0.f));
@@ -2315,7 +2317,7 @@ void actor_dt_hook(uint8_t* rdram, recomp_context* ctx) {
     const float before = ctx->f[0];
     struct NoteDt { recomp_context* c; ~NoteDt() { g_face_dt = c->f[0]; g_face_dt_set = true; } } note_dt{ctx};   // for face_step_hook
     if (ENV_HOT("PSPRECOMP_PAUSELOG") && match_paused_impl() && ok(actor) && actor != g_pause_keep) { static std::unordered_map<uint32_t, float> lgd; auto& lv = lgd[actor]; if (lv != g_pause_from + 1.f && (lv = g_pause_from + 1.f, true)) std::fprintf(stderr, "[PAUSELOG] t=%.2f actor %08X kind %u dt %.3f during the pause\n", dissidia_tagteam_age() / 60.f, actor, static_cast<unsigned>(g_ram[psp_off((actor + 0x542u))]), ctx->f[0]); }
-    if (psp_debug_cam_frozen() && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
+    if ((psp_debug_cam_frozen() || dissidia_watch_frozen()) && ok(actor)) { ctx->f[0] = 0.f; return; }   // debug camera: every actor stands still (an EX Burst's too: they keep their own step)
     if (match_paused_impl() && ok(actor) && g_ram[psp_off((actor + 0x542u))] == 0 && actor != g_pause_keep) { ctx->f[0] = 0.f; return; }
     if (ok(actor) && actor != g_pause_keep && g_ram[psp_off((actor + 0x542u))] != 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_PAUSEALL_OLD")) {
         // Everything but the banter pauses: non-fighter objects (assists, projectiles, summons, cores ...) that existed

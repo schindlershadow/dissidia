@@ -71,6 +71,24 @@ class TRank(unittest.TestCase):
         d = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=None)])               # draw: equal ratings stay equal
         self.assertAlmostEqual(d["pub1"]["mu"], d["pub2"]["mu"]); self.assertEqual(d["pub1"]["draws"], 1)
 
+    def test_rivals_who_beat_whom(self):
+        ms = [mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0), mk(2, 2, [(2, 0, "B"), (1, 1, "A")], winner=0), mk(3, 3, [(1, 0, "A"), (2, 1, "B")]),                # A, B, draw
+              mk(4, 4, [(1, 0, "A"), (2, 0, "B"), (3, 1, "C")], winner=0),                                                                                      # A + B beat C
+              mk(5, 5, [(1, 0, "A"), (2, 1, "B"), (3, 2, "C")], winner=2), mk(6, 6, [(1, 0, "A"), (2, 1, "B")], incomplete=True)]                                 # C won: nothing between A and B
+        recs = []
+        for m in ms:
+            fin, _, rec = Store.rating_rec(m["info"], m["result"], m["slots"])
+            recs.append({"id": m["id"], "key": "k%d" % m["id"], "started": m["started"], "finished": bool(fin), "win": rec["w"], "players": rec["p"]})
+        pairs = R.rivals(reversed(recs), lambda p: p)
+        self.assertEqual(pairs[("pub1", "pub2")], [(1, "k1", "pub1"), (2, "k2", "pub2"), (3, "k3", None)])
+        self.assertEqual([w for _, _, w in pairs[("pub1", "pub3")]], ["pub1", "pub3"])
+        ent = R.compute(recs, lambda p: p, 1)
+        self.assertEqual(R.rival_order(pairs, ent)[0], ("pub1", "pub2"))
+        self.assertEqual([t for t, _ in ent["pub1"]["history"]], [1, 2, 3, 4, 5]); self.assertAlmostEqual(ent["pub1"]["history"][-1][1], ent["pub1"]["score"])
+        R.pick_names(ent, {p: [p] for p in ent}, {"pub1": ("Al", 1), "pub2": ("al", 1), "pub3": ("Bo", 1)})
+        self.assertEqual([ent[p]["tag"] for p in ("pub1", "pub2", "pub3")], ["pub1", "pub2", ""])                     # one name, two players
+        self.assertEqual(R.rivals(recs, lambda p: "one"), {})                       # a merged player is no rival of themselves
+
     def test_cpu_slots_ignored(self):
         with_cpu = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0, cpus=2)])
         without = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0)])

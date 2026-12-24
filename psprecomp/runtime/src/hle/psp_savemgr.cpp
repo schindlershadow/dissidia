@@ -87,7 +87,8 @@ std::string lower(std::string s) { for (auto& c : s) c = char(std::tolower(uint8
 
 // The data files PARAM.SFO lists, plus the well-known extras a PSP folder keeps.
 std::set<std::string> files_to_copy(const Sfo& sfo) {
-    std::set<std::string> f = {"PARAM.SFO", "ICON0.PNG", "ICON1.PMF", "ICON1.PNG", "PIC0.PNG", "PIC1.PNG", "SND0.AT3"};
+    std::set<std::string> f = {"PARAM.SFO", "ICON0.PNG", "ICON1.PMF", "ICON1.PNG", "PIC0.PNG", "PIC1.PNG", "SND0.AT3",
+                               "WALK.BIN"};   // games/dissidia/runtime/replay_walk.cpp: a Battle Replay's analogue walk
     if (const SfoEntry* fl = sfo.find("SAVEDATA_FILE_LIST")) {
         const uint8_t* p = &sfo.d[sfo.datatab + fl->off];
         for (uint32_t o = 0; o + 32 <= fl->max; o += 32) {   // {char name[13]; u8 hash[16]; u8 pad[3]}

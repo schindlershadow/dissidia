@@ -3,6 +3,7 @@
 Online matches can be shown live on the spectator web app (history and replays too). The wire format is
 [psprecomp/docs/SPECTATOR_PROTOCOL.md](../../../docs/SPECTATOR_PROTOCOL.md) (+ the server's v1.1 addendum for link quality); the server and the web app
 are `psprecomp/tools/spectate_server/` and `spectator/web/`. This page is the client: `runtime/spectate.cpp`.
+The game can also show these matches itself ([watch-mode.md](watch-mode.md)), and a Battle Replay save can be put on the site ([battle-replay.md](battle-replay.md)).
 
 ## What it does
 - **Read only.** `frame_end_hook` calls `dissidia_spectate_frame()` every frame; once per 30 Hz logic tick (`floor(battle age / 2)`) the game thread copies
@@ -16,6 +17,9 @@ are `psprecomp/tools/spectate_server/` and `spectator/web/`. This page is the cl
 - **Same match on every client:** `match_id` = hash(room key, sorted MACs, roster signature, stage, battle ordinal). Fighter ids are in a canonical order (owner MAC rank,
   role, character; teams numbered by first appearance), so the header is the same whatever a client's own slot order is (retail puts the local fighter in slot 0).
 - Online matches only (ad-hoc session with >= 2 players); offline and single-player matches are never sent. Tick numbers count the battle age including the intro.
+
+- **Recording to a file:** `PSPRECOMP_SPECTATE_RECORD=<file>` writes the datagrams of one match to a file instead of the network, every tick and with an all-zero tag key, offline
+  fights included (`SPECTATOR_PROTOCOL.md` "Recording files"). `replay_convert.py` and the Watch mode checks use it.
 
 ## Settings (Settings > Network > Spectator Site)
 Share My Online Matches (default ON, `spectate=0|1`), Name On The Site (Discord name | save name, `spectate_name=discord|save`; the Discord name is only read when

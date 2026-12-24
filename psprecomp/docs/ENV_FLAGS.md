@@ -299,7 +299,9 @@ flags toggle individual experimental fixes/band-aids in a game module.
 
 Flags read only by a game module live with that module in `games/<id>/runtime/` and are
 compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
-`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`.
+`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`; the `PSPRECOMP_WATCH_*` flags are in
+`games/dissidia/docs/watch-mode.md`, the `PSPRECOMP_REPLAY_*` flags in `games/dissidia/docs/battle-replay.md`, and
+`PSPRECOMP_SPECTATE_*` in `games/dissidia/docs/spectator.md`.
 
 ## Where each flag is referenced
 

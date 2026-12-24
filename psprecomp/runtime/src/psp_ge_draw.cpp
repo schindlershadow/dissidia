@@ -3033,7 +3033,7 @@ static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64
     const IpMats* o = g_ip_prev.find(key);
     if (!o) o = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
     if (skinned || ip_pair_old() || (o && std::memcmp(o->w, cur.w, sizeof cur.w) == 0)) return o;   // (skinned: the place is in the bones)
-    const IpMats* near = nullptr; float nd = 9.0f;   // 3 m, as ip_far
+    const IpMats* nearest = nullptr; float nd = 9.0f;   // 3 m, as ip_far
     for (const uint64_t b : {base, lbase}) {
         uint64_t j = 0;
         for (; j < 64; j++) {   // shortcut: the first 64 copies, more when a stage repeats a mesh more often
@@ -3041,11 +3041,11 @@ static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64
             if (!m) break;
             if (std::memcmp(m->w, cur.w, sizeof cur.w) == 0) return m;
             const float dx = m->w[9] - cur.w[9], dy = m->w[10] - cur.w[10], dz = m->w[11] - cur.w[11], d = dx * dx + dy * dy + dz * dz;
-            if (d < nd) { nd = d; near = m; }
+            if (d < nd) { nd = d; nearest = m; }
         }
         if (j) break;
     }
-    return o && !ip_far(o->w, cur.w) ? o : near ? near : o;
+    return o && !ip_far(o->w, cur.w) ? o : nearest ? nearest : o;
 }
 static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the drawn (blended) position of the biggest skinned draw and the camera; 2 = also the lists' tags and one stage draw's live / previous / blended view
     static const int l = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && e[0] ? std::max(1, std::atoi(e)) : 0; }();

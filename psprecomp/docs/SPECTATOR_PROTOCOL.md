@@ -420,6 +420,11 @@ the stream halves; the viewer interpolates between ticks (positions linear, yaw 
 
 (Identity, ranking and what is kept on deletion: tools/spectate_server/PROTOCOL_V2.md section D.)
 
+### Recording files (`.dspcrec`)
+`"DSPCREC1"`, then `u32 length` + one datagram of section 1 each, as the game would send them but one tick per TICKS datagram, none left out, and tagged with an all-zero key.
+Order: MATCH_HEADER first (again when it changes), a tick's ENTITIES right after its TICKS, RESULT last. Written with `PSPRECOMP_SPECTATE_RECORD=<file>`;
+`POST /api/replays` takes one whose header has the replay details entry (`tools/spectate_server/PROTOCOL_V2.md`, type 3).
+
 ## 10. Versioning
 `version` byte in every datagram; HELLO carries `proto_min..proto_max`; the server picks and rejects others with ERROR 1. v1 additions
 that keep the version: new event types, new flag bits (readers must ignore unknown), trailing bytes in ACK / WELCOME (readers ignore
