@@ -177,33 +177,34 @@ def lean(rig_bytes, co, W, families, log, least=8):
 def places(co, W):
     """vertices at one place (texture seams, part borders) as one: -> (first of each, place of each vertex). Not where a left
     and a right limb only touch at rest: Zidane's boot tops got each other's weights there, and a spike hung between them.
-    One place = within 0.2 mm: on a grid two such vertices could fall in two cells, and the Emperor's cape tore from its mantle"""
+    One place = within 0.3 mm: on a grid two such vertices could fall in two cells, and the Emperor's cape tore from its mantle"""
     import re
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    one = inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(2e-4, output_type='ndarray')
+    one = inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(3e-4, output_type='ndarray')
     inv = connected_components(sp.coo_matrix((np.ones(len(a)), (a[:, 0], a[:, 1])), shape=(len(first),) * 2), directed=False)[1][inv]
     n = int(inv.max()) + 1; at = co[first]                   # (a run of points each that near the next is no one place: tiny beads, lashes)
     lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf); lab = np.zeros(len(first), int); lab[one] = inv
-    np.minimum.at(lo, lab, at); np.maximum.at(hi, lab, at); run = (hi - lo).max(1) > 5e-4
+    np.minimum.at(lo, lab, at); np.maximum.at(hi, lab, at); run = (hi - lo).max(1) > 8e-4
     inv = np.unique(np.where(run[inv], n + one, inv), return_inverse=True)[1].ravel(); n = int(inv.max()) + 1
     limb = re.compile(r'[lr]_(femur|tibia|foot|toe|uparm|foarm|hand|fing)')
     side = np.array([sum(x * (1 if b[0] == 'l' else -1) for b, x in w.items() if limb.match(b)) for w in W])
-    l, r = (np.bincount(inv, q, n) > 0 for q in (side > .8, side < -.8))
+    l, r = (np.bincount(inv, q, n) > 0 for q in (side > .5, side < -.5))
     _, first, inv = np.unique(inv + n * ((l & r)[inv] & (side < 0)), return_index=True, return_inverse=True)
     return first, inv.ravel()
 
 
-def weld(co, tri, W, hold, log=print, keep=8):
+def weld(co, tri, W, hold, solid, log=print, keep=8):
     """Border points of the mesh at one place (places) get one set of weights, the mean of theirs, or that of those in `hold`
-    (rigid parts, faces, hands): each step before works on its own parts, and a border that two of them share came open in
-    motion (Kuja's second coat, Onion Knight's cape). W ([{bone: weight}]) changed in place."""
+    (faces, hands): each step before works on its own parts, and a border that two of them share came open in
+    motion (Kuja's second coat, Onion Knight's cape). Not those in `solid`, a stiff piece that lies on
+    cloth: Tidus's thigh flap pulled his shorts along. W ([{bone: weight}]) changed in place."""
     _, inv = places(co, W)
     e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), 1)
     e, c = np.unique(e, axis=0, return_counts=True)
-    rim = np.zeros(len(co), bool); rim[e[c == 1].ravel()] = True
+    rim = np.zeros(len(co), bool); rim[e[c == 1].ravel()] = True; rim &= ~solid
     v = np.flatnonzero(rim); v = v[np.argsort(inv[v], kind='stable')]; done = 0
     for g in np.split(v, np.flatnonzero(np.diff(inv[v])) + 1):
         if len(g) < 2 or all(W[i] == W[g[0]] for i in g[1:]):
@@ -281,10 +282,13 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     M2 = M.copy(); M2[np.ix_(I, use)] = X; new = {}
     for i, r in zip(I, X):
         new[i] = {names[use[q]]: float(r[q]) for q in np.flatnonzero(r)}
+    s2 = scan(ch, rest, P, t, M2, step, sums=False)[0]
+    if s2[s2 > .04].sum() >= score[score > .04].sum():
+        log('mend: left alone, no better spread (%d torn triangles, %d after)' % ((score > .04).sum(), (s2 > .04).sum()))
+        return
     for i, v in enumerate(inv):
         if v in new:
             W[i] = dict(new[v])
-    s2 = scan(ch, rest, P, t, M2, step, sums=False)[0]
     log('mended: %d torn triangles -> %d (over 4 cm; %d vertices spread)' % ((score > .04).sum(), (s2 > .04).sum(), len(I)))
 
 

@@ -470,7 +470,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if contacts:
         layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
                       still | hold, swings, log)
-    weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still | hold, log)
+    weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still, hold, log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
