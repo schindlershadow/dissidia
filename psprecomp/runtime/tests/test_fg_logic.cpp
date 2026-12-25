@@ -510,8 +510,34 @@ int main() {
     CHECK(fg_start_fail(true, true, false, "cannot start /x/y: Permission denied", nullptr) == FgFail::NoStart);
     CHECK(fg_start_fail(true, true, false, "the host speaks protocol 2 with 8 byte requests, not protocol 3", nullptr) == FgFail::WrongVersion);
     CHECK(fg_start_fail(true, true, false, "the host does not see the game's GPU", "2.31") == FgFail::Refused);
+    CHECK(fg_start_fail(true, true, false, "vkCreateInstance failed (VkResult -9)", nullptr) == FgFail::Refused);
+    CHECK(fg_start_fail(true, true, false, "Too many open files", "2.39") == FgFail::NoStart);
+    CHECK(fg_start_fail(true, true, false, "unknown request", "2.39") == FgFail::NoStart);
+    {   // three failed starts in a row give up; a damaged or removed file at once; a host that had run "stopped"
+        int fails = 0;
+        FgFail f = FgFail::NoStart;
+        CHECK(!fg_start_gives_up(f, fails, false) && !fg_start_gives_up(f, fails, false));
+        CHECK(fg_start_gives_up(f, fails, false) && f == FgFail::NoStart);
+        fails = 0;
+        CHECK(!fg_start_gives_up(f, fails, true) && !fg_start_gives_up(f, fails, true));
+        CHECK(fg_start_gives_up(f, fails, true) && f == FgFail::Stopped);
+        for (FgFail now : {FgFail::Damaged, FgFail::Removed}) {
+            const FgFail was = now;
+            fails = 0;
+            CHECK(fg_start_gives_up(now, fails, true) && now == was && fails == 0);
+        }
+    }
+    {   // the cold batch: history and frames together, unless the frame before was skipped because the host was busy
+        bool behind = false;
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
+        CHECK(!fg_cold_batch(FgSend::Frames, 1, behind));
+        CHECK(!fg_cold_batch(FgSend::Nothing, 1, behind) && behind);
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind) && !behind);
+        CHECK(!fg_cold_batch(FgSend::Nothing, 0, behind) && !behind);   // nothing wanted: not the host being busy
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
+    }
     // every message: two short lines, the first ends the Result row's part at ':', no path
-    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail(99)}) {
+    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail::BadDll, FgFail(99)}) {
         const std::string t = f == FgFail(99) ? fg_refused_text(5120, 1440) : fg_fail_text("MAKO FG", f, "psprecomp-fg-mako.exe");
         const size_t nl = t.find('\n');
         CHECK(nl != std::string::npos && t.find('\n', nl + 1) == std::string::npos);

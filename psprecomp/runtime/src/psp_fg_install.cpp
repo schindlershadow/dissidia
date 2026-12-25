@@ -185,8 +185,13 @@ bool psp_fg_installed(const FgManifest& m) {
     sweep_staging(m);   // here too: once installed, no later download runs
     const std::string dir = psp_fg_dir();
     if (dir.empty()) return false;
-    for (const FgFile& f : m.files)
-        if (!file_ok(fs::u8path(dir) / f.path, f)) return false;
+    std::error_code ec;
+    for (const FgFile& f : m.files) {
+        const fs::path p = fs::u8path(dir) / f.path;
+        if (!file_ok(p, f)) return false;
+        // a program that lost its exec bit counts as not installed, so that psp_fg_install() runs and sets it again
+        if (f.exec && (fs::status(p, ec).permissions() & fs::perms(0111)) == fs::perms::none) return false;
+    }
     return true;
 }
 

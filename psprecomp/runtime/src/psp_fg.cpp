@@ -329,11 +329,11 @@ void host_step(double now, int w, int h) {
         else if (S.s->done == -1) {
             if (!S.s->no_dll) {
                 std::fprintf(stderr, "[FG] start failed: %s\n", S.s->err.c_str());
-                const FgFail fail = S.s->fail;
+                FgFail fail = S.s->fail;
                 const std::string file = S.s->file;
                 drop_host();
                 S.restart_at = now + 2000;
-                if (fail == FgFail::Damaged || fail == FgFail::Removed || ++S.start_fails >= 3) give_up(fail, file);
+                if (fg_start_gives_up(fail, S.start_fails, S.worked)) give_up(fail, file);
                 return;
             }
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
@@ -352,6 +352,7 @@ void host_step(double now, int w, int h) {
         else if (S.s->done == -1) {
             if (S.s->fail == FgFail::Damaged) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::Damaged, S.s->file); }
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
+            if (S.s->err.find("Lossless.dll") != std::string::npos) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::BadDll, S.s->file); }
             refuse(S.im.w, S.im.h, S.s->err);
             destroy_images();
             S.step = Step::Idle;
@@ -637,6 +638,7 @@ bool present(GLuint fbo) {
     const bool owed_reached = !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0);
     collect(queue_until);
     const FgSend plan = gens <= 0 ? FgSend::Nothing : fg_send(S.s->host.pending(), owed_reached, S.fed, S.history, have_prev);
+    const bool cold = fg_cold_batch(plan, gens, S.behind);
     if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
@@ -662,12 +664,9 @@ bool present(GLuint fbo) {
             S.late = true;
         }
         S.fed = ok;
-        // The host's first batch after a break runs cold. Not one after a frame skipped because it was busy: with every
-        // other batch skipped, the host's time would never be learnt.
-        if (plan == FgSend::Both && !S.behind) S.host_time.restart();
+        if (cold) S.host_time.restart();
         sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
-    S.behind = gens > 0 && plan == FgSend::Nothing;
     // Did the mode want generated frames of this one? Not across a cut, a rollback or a rate step, without a frame before
     // to blend from, or while a new context warms up.
     const bool counts = !S.warm && have_prev && !cur.cut && !rolled && !rate_step;

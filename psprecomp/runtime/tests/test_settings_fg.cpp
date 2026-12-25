@@ -406,7 +406,7 @@ int main() {
     g_refused = fg_refused_text(5120, 1440);
     ticks();
     CHECK(row_of("Result").value == "Size 5120x1440 not supported");
-    CHECK(row_of("Result").help == "Frame Generation\nSize 5120x1440 not supported: the graphics card cannot generate frames at it. Use a smaller window or a lower Render Scale.");
+    CHECK(row_of("Result").help == "Frame Generation\nSize 5120x1440 not supported: frame generation cannot run at it. Use a smaller window or a lower Render Scale.");
     dump("refused_size", "Result");
     // a host that could not start: the Result row says what the toast says
     for (const auto& [f, name] : {std::pair{FgFail::Missing, "fail_missing"}, {FgFail::TooOld, "fail_too_old"}, {FgFail::NoStart, "fail_no_start"},

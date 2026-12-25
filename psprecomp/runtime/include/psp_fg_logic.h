@@ -66,12 +66,12 @@ struct FgFixed {
     }
 };
 
-// The most Off could show: the target (the player's frame rate, with vsync at most the refresh rate). Unlocked without
-// vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
 // SDL_DisplayMode::refresh_rate as SDL2 on Windows gives it: a whole number, 59 for 59.94 Hz and so on. Those known readings
 // are taken as the rate above, so nothing is held or filled to a frame short of the screen.
 inline int fg_screen_hz(int read) { return read == 59 || read == 119 || read == 143 || read == 164 || read == 239 ? read + 1 : read; }
 
+// The most Off could show: the target (the player's frame rate, with vsync at most the refresh rate). Unlocked without
+// vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
 inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
 
 // Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
@@ -222,6 +222,13 @@ inline FgSend fg_send(bool pending, bool owed_reached, bool fed, bool history, b
     if (history) return FgSend::Unshown;
     return have_prev ? FgSend::Both : FgSend::Nothing;
 }
+// The host's first batch after a break runs cold: true = its time is learnt anew. Not after a frame skipped because the host
+// was busy (`behind`): with every other batch skipped, its time would never be learnt. Call once per frame, with what was sent.
+inline bool fg_cold_batch(FgSend plan, int gens, bool& behind) {
+    const bool cold = plan == FgSend::Both && !behind;
+    behind = gens > 0 && plan == FgSend::Nothing;
+    return cold;
+}
 
 // An output not reached in time is late, not lost (that frame stays real and fg_send sends nothing until the value comes):
 // the host is lost only when the value has not come 2 s after its batch was sent.
@@ -254,7 +261,7 @@ struct FgTimeline {
 
 // Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
 // toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.
-enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed, Queue };   // Removed: a downloaded program is gone. Queue: the present queue failed
+enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed, Queue, BadDll };   // Removed: a downloaded program is gone. Queue: the present queue failed. BadDll: LSFG cannot read the player's Lossless.dll
 // The Linux MAKO FG host needs glibc 2.35 ("2.31" -> true). nullptr: not glibc, or the program has no such need.
 inline bool fg_glibc_old(const char* v) {
     int major = 0, minor = 0;
@@ -267,9 +274,16 @@ inline FgFail fg_start_fail(bool files_ok, bool program_there, bool downloaded, 
     if (!files_ok) return FgFail::Damaged;
     if (!program_there) return FgFail::Missing;
     if (has("protocol")) return FgFail::WrongVersion;
-    if (has("does not answer") || has("cannot start") || has("another program") || has("creating "))
-        return fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
-    return FgFail::Refused;
+    // only what names the card is its fault; a socket error or a reply we do not know is not
+    if (has("GPU") || has("Vulkan") || has("VkResult")) return FgFail::Refused;
+    return (has("does not answer") || has("cannot start")) && fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
+}
+// A start failed (`fail`: why; `fails`: how many in a row, counted here). True: give up, with `fail` as what to say.
+inline bool fg_start_gives_up(FgFail& fail, int& fails, bool worked) {
+    if (fail == FgFail::Damaged || fail == FgFail::Removed) return true;   // no use trying again
+    if (++fails < 3) return false;
+    if (worked) fail = FgFail::Stopped;   // it had run: not "could not start"
+    return true;
 }
 inline std::string fg_fail_text(const std::string& engine, FgFail f, const std::string& file) {
     const std::string head = engine + " could not start: ", again = ", then pick it again in Settings.";
@@ -277,17 +291,18 @@ inline std::string fg_fail_text(const std::string& engine, FgFail f, const std::
     case FgFail::Damaged: return head + "its files are damaged, so it is off.\nPick a Frame Generation mode again in Settings to download them.";
     case FgFail::Missing: return head + file + " is missing, so it is off.\nInstall the game again" + again;
     case FgFail::TooOld: return head + "this system is too old (it needs glibc 2.35), so it is off.\nUpdate the system" + again;
-    case FgFail::NoStart: return head + file + " was blocked or crashed, so it is off.\nCheck that no security program blocks it" + again;
+    case FgFail::NoStart: return head + file + " did not run, so it is off.\nRestart the game and check that no security program blocks it.";
     case FgFail::WrongVersion: return head + file + " is from another version, so it is off.\nInstall the game again" + again;
     case FgFail::Refused: return head + "it cannot use this graphics card, so it is off.\nUpdate the graphics driver" + again;
-    case FgFail::Removed: return head + file + " is missing, so it is off.\nPick a Frame Generation mode in Settings to download it. Security software may have removed it.";
+    case FgFail::Removed: return head + file + " is missing, so it is off.\nPick a mode in Settings to download it. Security software may remove it.";
     case FgFail::Queue: return engine + " stopped: the game could not queue its frames, so it is off.\nPick it again in Settings to try again.";
+    case FgFail::BadDll: return head + "it cannot read Lossless.dll, so it is off.\nCheck Lossless Scaling in Steam" + again;
     case FgFail::Stopped: break;
     }
     return engine + " stopped: it failed three times, so it is off.\nPick it again in Settings to try again.";
 }
 inline std::string fg_refused_text(int w, int h) {
-    return "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: the graphics card cannot generate frames at it.\n"
+    return "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: frame generation cannot run at it.\n"
            "Use a smaller window or a lower Render Scale.";
 }
 

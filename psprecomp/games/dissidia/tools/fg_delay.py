@@ -58,7 +58,8 @@ class Screen:
                              (x.XGetGeometry, I, [P, U, C.POINTER(U), C.POINTER(I), C.POINTER(I)] + [C.POINTER(C.c_uint)] * 4),
                              (x.XFree, I, [P]), (x.XFlush, I, [P]), (x.XSync, I, [P, I]),
                              (x.XGetImage, C.POINTER(XImage), [P, U, I, I, C.c_uint, C.c_uint, U, I]), (x.XDestroyImage, I, [P]),
-                             (x.XKeysymToKeycode, C.c_ubyte, [P, U]), (t.XTestFakeKeyEvent, I, [P, C.c_uint, I, U])):
+                             (x.XKeysymToKeycode, C.c_ubyte, [P, U]), (x.XDefaultScreen, I, [P]),
+                             (x.XDisplayWidth, I, [P, I]), (x.XDisplayHeight, I, [P, I]), (t.XTestFakeKeyEvent, I, [P, C.c_uint, I, U])):
             f.restype, f.argtypes = res, args
         self.x, self.t = x, t
         self.d = x.XOpenDisplay(display.encode())
@@ -67,6 +68,10 @@ class Screen:
         ww, wh = (int(v) for v in size.split('x'))
         if wh < 412:   # XGetImage outside the window: Xlib exits the process, and no `finally` stops the game
             raise RuntimeError('cannot read the window: %s, 412 rows or more are needed' % size)
+        s = x.XDefaultScreen(self.d)
+        sw, sh = x.XDisplayWidth(self.d, s), x.XDisplayHeight(self.d, s)
+        if sw < ww or sh < wh:   # the same: a window that reaches past the screen
+            raise RuntimeError('cannot read the window: %s is %dx%d, smaller than the window %s' % (display, sw, sh, size))
         # the window's picture without the HUD rows at its top and bottom (their numbers move)
         self.win, self.w, self.h, self.left, self.top = self.window(ww, wh), ww, 380, 0, 32
         self.key_code = x.XKeysymToKeycode(self.d, ord('x'))   # Cross in the default keyboard layout
