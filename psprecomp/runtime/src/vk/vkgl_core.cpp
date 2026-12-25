@@ -393,7 +393,7 @@ static int src_bpp(GLenum fmt, GLenum type) {
 // ------------------------------------------------------------------------------------------------------------------
 
 static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
-    if (im.layout == nl) return;
+    if (im.layout == nl && nl != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;   // two writes in a row still need the barrier
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.srcAccessMask = im.layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
