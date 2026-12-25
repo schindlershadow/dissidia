@@ -1021,6 +1021,12 @@ that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 
 - The KO that ends a match is booked 300 ticks into its finish (`ko_oneround`, `last_ko`), a point of the simulation, so every machine decides at the same frame.
   `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` = old, check `mp_match_end`.
 
+### The copy of the game's memory at each new fighter
+Making a fighter (`spawn_fighter`, `xas_build`, `apply_drive`, `rebuild_begin`) copies all 24 MB of the game's memory first, to find what the constructor
+changed and put some of it back. `ram_copy.h` keeps the buffer for the next one and searches block by block (25 Dec): about 3 ms for a copy and a search in a
+small benchmark on the server, against 11-12 ms the first times and 4 ms later before. Not measured in a fight. The kept buffers hold 24 MB each, one for every copy that was
+alive at the same time. Test: `tests/run_ram_copy_test.sh`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's

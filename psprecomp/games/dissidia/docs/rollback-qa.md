@@ -76,8 +76,8 @@ Not covered: PvE tag battles (no scripted walk), 3+ humans (`mp_diverge --mode t
 20 runs at SIMLAG 100,20,2; at most 1 resync per run, each < 500 ms, at SIMLAG 250,60,10 (10 runs); every fault scenario PASS; soak PASS with 0 divergences
 and RSS slope <= 8 MB/min; tag 2v2 at SIMLAG 100 in 10 runs with 0 divergences; the `ROLLBACK=0` baselines PASS; 10 Deck-vs-RP6 fights (`device`,
 results under `~/dissidia/rollback_qa/device/`). The gate is INCOMPLETE until the run counts are reached, FAIL as soon as one run breaks a criterion.
-The exactness check is the existing `VERIFY` line (the 66 hashed values); when the full-state hash lands in `rollback.cpp` and prints through the same
-`[ROLLBACK] VERIFY:` line, nothing changes here. Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
+The exactness check is the `[ROLLBACK] VERIFY:` line (the 66 hashed values). `VERIFY-FULL` (the full-state hash, first 30 only) differs on nearly every frame
+and is not a failure: it also covers what the re-simulation does not redo, such as drawing (multiplayer.md). Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
 logic fps p5. EX Burst / summon / assist coverage: `gate_det_chords` presses L+R, R+Circle, Triangle+Circle, Square+Cross chords in the random pads
 (15 % of the presses), but nothing checks that an EX Burst or summon actually happened (the walk has no script player; `PSPRECOMP_TEST_SCRIPT` only
 exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_diverge.py`'s KO list in the `tag2_*` runs).
@@ -2282,3 +2282,10 @@ end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGEC
 
 The harness waits by the battle's own clock now (debug socket `G tt.clock`): on a loaded PC a press at "9 s" of wall time landed at
 another moment of the battle, or after the run.
+
+### 25 Dec: open
+- **Each rollback at 30 fps loses 16.7 ms.** The undo puts back the game's frame timer (`*(0x089D69E0)+0x0C`, the vblank count of the last flip), so the next frame waits
+  one vblank instead of two. Found by the frame generation work, which has a fix with a test on the way.
+- **Out of step at frame 0 of the second online match of a session (seen once).** One word of a fighter (+0x480) was 28 on the host and 30 on the other copy: a counter that
+  already runs before lock-step frame 0. A resync repaired it. Cause of the different start not found.
+- **Not covered by a check:** an online rollback across a `[FINSCRUB]`.

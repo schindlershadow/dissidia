@@ -191,6 +191,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | The display server goes away in a fight (the desktop session ends): the game ends at once, no crash, no stuck process | `tools/x11_gone_test.py --work W` (`--env PSPRECOMP_X11EXIT_OLD=1` fails it) |
 | Online with 30 Hz logic turned off on both copies / on one: the fight still runs at 30 Hz logic and stays in step | `rollback_suite.py run --only det_logic30_off,det_logic30_off_one` (`RBQA_ENV=PSPRECOMP_NET_LOGIC30_OLD=1` fails both; the speed checks need a quiet computer) |
 | Online with a player changing Frame Rate 60 <-> 30 in the fight: in step | `rollback_suite.py run --only det_rate_flip` (`RBQA_ENV=PSPRECOMP_NET_L30RATE_OLD=1` fails it) |
+| HD text: two labels with the same text both stay sharp when one of them is redrawn (the "2 / 20" on Quick Battle) | `runtime/tests/run_hle_font_hd.sh` (no game needed) |
+| Teams with rotation: a CPU seat back from the line shows both its fighters on its result row | `tagteam_test.py --only mp_rotate_teams` (`--env PSPRECOMP_TAGTEAM_ROTTAGROW_OLD=1` fails it) |
 | Android: a crash from an earlier run is not reported for a power loss | ctest `exit_record` |
 | The model memory a battle left behind is freed at the next setup, and its sound banks leave the registry | `tagteam_test.py --only sp_battle_reset` (`PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1` or `PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1` fails it) |
 | The MODEL_MANAGER heap (retail 0x39400 B at 0x09944510, ~20 KB free after a tag setup) has room for many mid-battle loads: FFA of four with two call-ins, every [MEMSUM] line leaves 64 KB free, no alloc FAILED, and the 16 KB manager heap made inside it is enlarged too (21 Dec evening: tag-ins without effects) | `tagteam_test.py --only sp_mgrheap_room` (fails with `PSPRECOMP_TAGTEAM_SMALLMGR_MOVED_OLD=1` or `PSPRECOMP_TAGTEAM_MGRHEAP_OLD=1`; the OBJDATA and texture overflow heaps have room for 26 more characters, fails with `PSPRECOMP_TAGTEAM_OBJDATA_OLD=1`) |
@@ -343,11 +345,11 @@ really needed: recording a walk for another character or stage, a runtime withou
 work folder's memory stick and a private settings file are used, so the user's saves and settings are never touched.
 Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) and a runtime built with the test driver.
 The Xvfb display dies with the process (thread) that called `start_xvfb`, also when that is killed (`tests/run_xvfb_orphan_test.sh`).
+A display that must outlive its starter has to be started by hand.
 
 `tests/run_ram_copy_test.sh` checks the memory copy the tag team takes for every fighter it makes (`runtime/ram_copy.h`) against a plain word-by-word search. No game needed.
 
 Forced rollbacks in a tag team or free-for-all run of `mp_diverge.py` need all of `PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=7` in `--env` (the suite sets the first three itself). Without them the fight is plain lock-step; the run now fails with a `ROLLBACK:` line then.
-A display that must outlive its starter has to be started by hand.
 
     battle_test.py run     --work W --script S --fps 120 --out DIR     # one run
     battle_test.py compare --work W --script S --rates 30,120          # same script at each rate, paths lined up by game time
