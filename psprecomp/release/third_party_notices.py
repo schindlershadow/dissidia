@@ -89,8 +89,9 @@ FG_HELPERS = [
      "Lossless Scaling is part of a release: it reads your own copy", "runtime/third_party/lsfg4-vk/LICENSE"),
     ("DXBC translator (from DXVK; in LSFG4-VK)", "zlib", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/dxbc/LICENSE.md"),
     ("PicoSHA2 (okdshin; in LSFG4-VK)", "MIT", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/picosha2/LICENSE"),
-    ("Bloodframe MAKO runtime", "MIT", "psprecomp-fg-mako. The MAKO FG model it runs is not part of a release: the game downloads it from "
-     "its author when you turn frame generation on", "runtime/third_party/bloodframe-mako/LICENSE.md"),
+    ("Bloodframe MAKO runtime", "MIT", "psprecomp-fg-mako. The model it runs, MAKO FG by Eugenio Segala (https://huggingface.co/eugeniosegala/MAKO-FG, "
+     "CC BY-NC 4.0, https://creativecommons.org/licenses/by-nc/4.0/, unchanged, for non-commercial use), is not part of a release: "
+     "the game downloads it from its author when you turn frame generation on", "runtime/third_party/bloodframe-mako/LICENSE.md"),
     ("volk (Arseny Kapoulkine)", "MIT", "the Vulkan loader of both helper programs", "runtime/third_party/bloodframe-mako/volk/LICENSE.md"),
 ]
 
