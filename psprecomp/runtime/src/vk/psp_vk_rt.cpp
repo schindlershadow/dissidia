@@ -478,11 +478,6 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     static const uint32_t kRebuildEvery = ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY") ? uint32_t(std::max(1, std::atoi(ENV_HOT("PSPRECOMP_RT_REBUILD_EVERY")))) : 30u;
     auto dyn_build = [&](int k, VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt) {
         const bool upd = !no_refit && cnt == built_n_[k] && (k != 0 || sig == built_sig_) && since_build_[k] < kRebuildEvery;
-        // PSPRECOMP_RT_DYN_EVERY=N (test): refit the dynamic part (the fighters) only every N-th frame; in between the last tree is kept
-        // (same triangles in the same order, so the colour buffer still matches), i.e. reflections / RT shadows of fighters lag N-1 frames.
-        static const uint32_t dyn_every = [] { const char* e = ENV_HOT("PSPRECOMP_RT_DYN_EVERY"); return e ? uint32_t(std::max(1, std::atoi(e))) : 1u; }();
-        static uint32_t dyn_tick = 0;
-        if (k == 0 && upd && dyn_every > 1 && (++dyn_tick % dyn_every) != 0) { ++since_build_[k]; return; }
         build_blas(dst, vb, cnt, false, upd, k == 0);
         if (upd) ++since_build_[k]; else { built_n_[k] = cnt; since_build_[k] = 0; if (k == 0) built_sig_ = sig; }
         static const bool lg = ENV_HOT("PSPRECOMP_RT_BUILD_LOG") != nullptr;

@@ -20,6 +20,13 @@ int main() {
     check("over once the frames are in time", run(100, T, 12 * ms) == 0);
     check("no use (too much work for any clock): given up, tried again much later", run(300, 2 * T, 18 * ms) < 40 && run(600, 2 * T, 18 * ms) > 0);
     k = {}; check("a menu or a load gets none", run(100, 2 * T, 5 * ms) == 0 && run(100, 12 * T, 100 * ms) == 0);
+    PspFrameBehind b; const auto stay = [&](int n, int64_t interval, int64_t busy) { int on = 0; while (n--) on += b.next(interval, busy, T); return on; };
+    check("frames in time: it sleeps while it waits", stay(300, T, 14 * ms) == 0);
+    check("late and busy: it stays awake", stay(60, 22 * ms, 15 * ms) > 40 && b.on);
+    check("in time again: it sleeps again", stay(120, T, 12 * ms) < 60 && !b.on);
+    check("but stays on the fastest core until its work is small", b.fast_core && (stay(120, T, 5 * ms), !b.fast_core));
+    b = {}; check("late, but not because of this thread: it sleeps", stay(300, 25 * ms, 6 * ms) == 0);
+    b = {}; check("a menu or a load: it sleeps", stay(100, 12 * T, 150 * ms) == 0);
     std::printf("%d failed\n", bad);
     return bad != 0;
 }

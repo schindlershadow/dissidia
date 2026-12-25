@@ -161,6 +161,10 @@ struct Globals {
     VkBuffer rt_set_cols[kFrames] = {}, rt_set_fx_cols[kFrames] = {};
     uint32_t rt_set_gen[kFrames] = {};   // RtAccel::generation() the descriptors were written for (a freed handle can come back with the same value)
     bool rt_ready[kFrames] = {};
+    int rt_at = 0;                      // the structure (rt[], rt_set[]) built last: the one a frame reads
+    int rt_age = 0;                     // scenes since then that read it again (rt_set_scene)
+    uint64_t rt_sig = 0;                // the scene it was built from
+    bool rt_built_now = false;          // built in the frame being recorded
 };
 static constexpr int kTsPairs = 64;
 static bool g_narrow_sync = false;   // PSPRECOMP_VK_SYNC=narrow: barriers/dependencies limited to the stages the renderer really uses
@@ -330,6 +334,7 @@ static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool 
 }
 
 static void frame_begin(int i) {
+    g().rt_built_now = false;
     Frame& f = g().frames[i];
     g().frame_epoch++;
     if (f.fence_pending) {
@@ -1769,7 +1774,7 @@ static void draw_any(GLenum mode, const GLint* firsts, const GLsizei* counts, GL
     if (p->conv.uses_rt) {
         // ray-query programs need this frame's acceleration structure; without one the draw is skipped (the scene was not built)
         if (!g().rt_on || !g().rt_ready[g().cur]) return;
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().cur], 0, nullptr);
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().rt_at], 0, nullptr);
     }
 
     // 6. vertex buffers + draw
@@ -2152,9 +2157,26 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts) {
     Globals& gl = g();
-    const int i = gl.cur;
-    gl.rt_ready[i] = false;
+    gl.rt_ready[gl.cur] = false;
     if (!gl.rt_on || (!tri_count && !st_count && !nparts)) return false;
+    // The same triangles as the last scene, moved: every second frame reads that structure again, so the fighters in ray-traced shadows and
+    // reflections are one drawn frame behind. A phone's driver takes a full build for every refit: 4 ms of an 11 ms frame for two NT fighters.
+    // PSPRECOMP_RT_DYN_EVERY=N: a build every N frames (1 = every frame; default 2 on Android, 1 elsewhere).
+#ifdef __ANDROID__
+    constexpr int kEvery = 2;
+#else
+    constexpr int kEvery = 1;
+#endif
+    static const int every = ENV_HOT("PSPRECOMP_RT_DYN_EVERY") ? std::max(1, std::atoi(ENV_HOT("PSPRECOMP_RT_DYN_EVERY"))) : kEvery;
+    uint64_t sig = 1469598103934665603ull;
+    auto mix = [&](uint64_t v) { sig = (sig ^ v) * 0x9E3779B97F4A7C15ull; sig ^= sig >> 32; };
+    mix(tri_count); mix(fx_tri_count);   // (not the stage: the game's two targets each have their own copy of it, the same within a few frames)
+    for (size_t k = 0; k < nparts; k++) { mix(parts[k].sig); mix((uint64_t(parts[k].nv) << 32) | parts[k].nt); }
+    if (sig == gl.rt_sig && gl.rt_age + 1 < every) { gl.rt_age++; return gl.rt_ready[gl.cur] = true; }
+    // The next structure in turn: every frame that read it is finished by then, as builds are at most one a frame (a second scene in one frame
+    // takes the same one again).
+    const int i = gl.rt_built_now ? gl.rt_at : (gl.rt_at + 1) % kFrames;
+    gl.rt_at = i; gl.rt_age = 0; gl.rt_sig = 0; gl.rt_built_now = true;
     static const bool dbg = ENV_HOT("PSPRECOMP_RT_DEBUG") != nullptr;
     if (dbg) std::fprintf(stderr, "[RT] set_scene %u tris\n", tri_count);
     end_pass();
@@ -2194,7 +2216,8 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
         gl.rt_set_fx_cols[i] = gl.rt[i].fx_cols_buffer();
     }
     if (dbg) std::fprintf(stderr, "[RT] scene ready\n");
-    gl.rt_ready[i] = true;
+    gl.rt_sig = sig;
+    gl.rt_ready[gl.cur] = true;
     return true;
 }
 bool rt_available() { return G && G->rt_on; }

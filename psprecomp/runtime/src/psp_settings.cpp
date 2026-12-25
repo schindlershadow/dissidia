@@ -4140,7 +4140,7 @@ void mod_install_choose(int which) {
     if (which < 0 || which >= int(g_installers.size()) || g_install_picking || !g_installers[size_t(which)].start) return;
     const PspModInstaller& in = g_installers[size_t(which)];
     if (g_install_busy && !(in.pick == 3 && which == g_install_cur)) return;
-    if (in.pick == 3) { g_install_cur = which; mod_install_start(""); return; }
+    if (in.pick == 3) { g_install_cur = which; mod_install_start(in.extension); return; }
     g_install_cur = which;
     if (psp_filedlg::available()) {
         psp_filedlg::set_scratch_dir(mods_dir_path() + "/.picked");   // Android copies the picked document here
@@ -4759,7 +4759,11 @@ void psp_settings_add_debug_toggle(const PspDebugToggle& t) {
 void psp_settings_set_texpack_hook(const PspTexPackHook& hook) { g_texpack = hook; }
 void psp_settings_set_mods_info(std::string (*info)()) { g_mods_info = info; }
 void psp_settings_set_mod_installer(const PspModInstaller& inst) { g_installers.assign(1, inst); }
-void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 6) g_installers.push_back(inst); }
+void psp_settings_add_mod_installer(const PspModInstaller& inst) {
+    bool has_row = false;
+    for (const PspModInstaller& in : g_installers) has_row = has_row || (in.group && inst.group && !std::strcmp(in.group, inst.group));
+    if (g_installers.size() < 6 || has_row) g_installers.push_back(inst);
+}
 void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size() < 8) g_mod_opts.push_back(opt); }
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 

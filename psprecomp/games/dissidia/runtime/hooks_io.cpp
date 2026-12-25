@@ -76,7 +76,7 @@ void dissidia_dlc_register_installers();
 void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
 bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
-void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Send Mods to a Phone / Get Mods from a PC
+void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Share Mods
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 

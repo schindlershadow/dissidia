@@ -577,7 +577,7 @@ all 27 fighters, or those the player ticks (**Fighters**), on the player's machi
 - A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
 - Another NT character = a recipe with its `mod` block in `ntmod/cast.py`; the installer builds it with the others.
 - Test: `tools/test_nt_mod.py` (what is built, updated and removed, with a stand-in for the build).
-- Android: not built there. *Settings > Mods > Get Mods from a PC* copies them over the network (docs/loose-file-mods.md "From the PC to a phone").
+- Android: not built there. *Settings > Mods > Share Mods* copies them from a PC over the network (docs/loose-file-mods.md "Share Mods").
 
 ### The other fighters (survey of 10 Dec)
 

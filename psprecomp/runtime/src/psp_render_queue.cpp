@@ -474,12 +474,26 @@ void render_queue_process() {
 // ---------------------------------------------------------------------------
 // render_queue_wait_for_work -- main thread idle wait (<= timeout_ms)
 // ---------------------------------------------------------------------------
+bool g_render_stay_awake = false;
+int64_t g_render_awake_ns = 0;
 void render_queue_wait_for_work(int timeout_ms) {
-    std::unique_lock<std::mutex> lock(g_render_mutex);
-    g_work_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), [] {
+    const auto work = [] {
         if (g_render_req.pending || g_should_exit.load()) return true;
         for (const auto& e : g_ge_queue)
             if (!e.stalled) return true;
         return false;
-    });
+    };
+    if (g_render_stay_awake) {
+        const auto t0 = std::chrono::steady_clock::now();
+        auto now = t0;
+        for (bool found = false; !found && now - t0 < std::chrono::milliseconds(timeout_ms); now = std::chrono::steady_clock::now()) {
+            for (const auto t = now; std::chrono::steady_clock::now() - t < std::chrono::microseconds(5);) {}   // leave the lock to the game threads
+            std::lock_guard<std::mutex> lock(g_render_mutex);
+            found = work();
+        }
+        g_render_awake_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(now - t0).count();
+        return;
+    }
+    std::unique_lock<std::mutex> lock(g_render_mutex);
+    g_work_cv.wait_for(lock, std::chrono::milliseconds(timeout_ms), work);
 }

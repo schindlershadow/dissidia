@@ -92,3 +92,5 @@ void render_queue_process();
 
 /// Main-thread idle wait: returns as soon as a list/present is posted, or after timeout_ms.
 void render_queue_wait_for_work(int timeout_ms);
+extern bool g_render_stay_awake;      // wait by looking again and again instead of sleeping (PspFrameBehind; render thread only)
+extern int64_t g_render_awake_ns;     // time spent on that
