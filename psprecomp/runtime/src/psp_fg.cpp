@@ -99,7 +99,7 @@ struct State {
     FgFixed fixed_n;
     FgBackoff backoff;
     FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
-    std::array<double, 5> judged{};      // and the target, refresh rate, picture size and render scale
+    std::array<double, 4> judged{};      // and the target, refresh rate and picture size
     unsigned fights = 0;
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
@@ -231,7 +231,6 @@ void stop_output(const char* why) {
 void reset_backoff() {
     ge_draw_want_scene(!S.off);
     S.backoff = FgBackoff{};
-    S.host_time.backlog_reset();
     g_real_only = true;
 }
 
@@ -560,8 +559,10 @@ bool present(GLuint fbo) {
     if (hz > 0) target = std::min(target, hz);
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
-    // another target, refresh rate (or vsync) or size is another question; a new fight also has to settle first
-    if (const std::array<double, 5> judged{limit, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
+    // another target, refresh rate (or vsync) or window size is another question; a new fight also has to settle first.
+    // Not the render scale: a dynamic one steps under the very load that is judged and measured.
+    if (const std::array<double, 4> judged{limit, hz, double(pw), double(ph)}; judged != S.judged) {
+        if (judged[0] != S.judged[0]) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
         S.judged = judged;
         reset_backoff();
     }
@@ -854,7 +855,7 @@ bool psp_fg_present(GLuint fbo) {
         S.restart_at = 0;
         S.refused_w = S.refused_h = 0;
     }
-    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.backoff_mode = m; }
+    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.host_time.backlog_reset(); S.backoff_mode = m; }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
     // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
     // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a

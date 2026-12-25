@@ -102,7 +102,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
   On a full GPU the game's own picture is done well after it was handed over, with Off too; the lead may be longer by that
-  (measured each batch, smoothed, at most 40 ms, forgotten with another mode, size or target). The `[FG]` line's "added
+  (measured each batch, smoothed, at most 40 ms, forgotten with another mode, engine or target). The `[FG]` line's "added
   delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
