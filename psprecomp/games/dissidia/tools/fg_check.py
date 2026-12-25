@@ -890,7 +890,7 @@ def main():
     p.add_argument('check', choices=['hud', 'run'])
     p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
     p.add_argument('--cases', default=','.join(CASES))
-    p.add_argument('--slow', default='7:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 70 of 120')
+    p.add_argument('--slow', default='9:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 90 of 120')
     p.add_argument('--window', default='960x544', help='run, case 2x: the window size')
     p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)
