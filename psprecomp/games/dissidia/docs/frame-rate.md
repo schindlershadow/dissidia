@@ -109,7 +109,10 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   (measured each batch, smoothed, at most 40 ms, forgotten with another mode, engine or target). The `[FG]` line's "added
   delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   It is approximate: measured while the generator loads the GPU too, with the measured extra capped at 40 ms.
-  Button-to-screen delay: table below. The render thread does not wait for a generated frame.
+  **The true cost against Off at the same target is much larger than the logged figure:** about +40 to +50 ms from button to
+  screen for 2x at 120, because 60 real frames replace 120 (the log says about 10). The log counts only how long a real frame
+  is held; it leaves out that the game runs fewer real frames, so a press waits longer to be read and each step to the screen
+  takes longer. Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   Where the first generated frame's time is more than 4 ms short of the host's, the schedule moves out 1 ms a real frame
   instead of 0.1, and generation is not judged meanwhile (at most 3 s of it until the next judgement).
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).

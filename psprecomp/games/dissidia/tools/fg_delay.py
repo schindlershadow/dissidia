@@ -11,7 +11,9 @@ anywhere in the 30 Hz logic tick), while a region of the screen is read every 1-
 than its own idle noise plus MARGIN of the pixels that stood still while idle differ from every idle picture (one per 50 ms;
 MARGIN is the same for every setting). Not a fixed share: the camera differs from one game start to the next, and where the fighter
 is half out of view the start of the jump moves few pixels, which read as 65 ms of extra delay. results.json keeps each press's
-curve [present ms after the key, share, real], so another threshold can be tried without measuring again. Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
+curve [present ms after the key, share, real], so another threshold can be tried without measuring again. The first faint
+pixels of the jump are about the size of MARGIN, and whether they count differs from boot to boot (50 ms in one setting): to
+compare settings or builds, read the differences at the FIXED shares printed after them. Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
 vkQueuePresentKHR and real / generated). Reported per setting, in ms from the key event: "first changed" (the present of the
 first changed picture, real or generated) and "first real" (the first real frame with it), each with a bootstrap interval over
 blocks and presses, each setting's difference to Off at the same frame rate and slowdown, and 2@60 minus off@30 (the same
@@ -37,6 +39,7 @@ STEP_S, HELD = 0.05, 10   # one idle picture per STEP_S; the last HELD of them m
 # shortcut: in a start whose camera leaves the fighter mostly under the rows read, the jump shows 60 ms late (1 to 3 of 8
 # starts); more --rounds keeps the median in the usual starts. Read more of him if the figure has to be exact.
 MARGIN, NOISY = 0.0015, 0.0025
+FIXED = (0.01, 0.03)   # shares of changed picture that do not depend on a boot's idle noise: compare builds with these
 GEN_S = 1.0   # generated presents are counted in this long before a press
 SPARE = 3     # extra blocks a setting short of presses gets
 
@@ -419,6 +422,11 @@ def main():
         report(s, results[s], skipped[s], a.proof)
     for s, o, key, d, (lo, hi) in differences(results):
         print('%s - %s: first %s %+.1f ms, interval [%+.1f, %+.1f]' % (s, o, key, d, lo, hi))
+    for th in FIXED:   # "first changed" again, at a threshold that is the same in every boot
+        at = {s: [dict(r, changed=onset(r['curve'], th)[1]) for r in res] for s, res in results.items()}
+        for s, o, key, d, (lo, hi) in differences(at):
+            if key == 'changed':
+                print('%s - %s: %g of the picture changed %+.1f ms, interval [%+.1f, %+.1f]' % (s, o, th, d, lo, hi))
     print('logs in', a.out)
     lacking = short(results, a.presses)
     if lacking:
