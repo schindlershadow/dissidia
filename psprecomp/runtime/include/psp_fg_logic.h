@@ -68,24 +68,28 @@ inline double fg_limit(double target, bool nx, bool unlocked, double hz) { retur
 // pause ends after 5 s with what it has. The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
 // 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x limit) and it is off for 30 s, doubled on every
 // further failure up to 5 min. A long frame (100 ms or more) leaves only its own interval out, of the base and of the
-// judged frames alike. A cut, a pause, a menu or a gap over 1 s starts the 3 s anew.
+// judged frames alike. A pause, a menu, the end of a fight or a gap over 1 s starts the 3 s anew; a cut or a cut-in does not.
+// Also worse, whatever is shown: fewer real frames than 0.9 x min(base, 30). Under the PSP's 30 a game may run slower.
 // shortcut: no scene split while measuring or stepped back, so a camera cut there counts in the rate.
 struct FgBackoff {
     static constexpr double kFight = 5000, kSettle = 1000, kBucket = 250, kMeasure = 1000, kAgain = 120000;
     static constexpr double kLong = 100, kPauseMax = 5000;
+    static constexpr double kGameFps = 30;   // the PSP's rate
     struct Rate { double ms = 0; int n = 0; };
     double base = 0;                 // 0: not known
     bool again = false;              // a measuring pause is due: frames must be presented as with Off
     double settle = kSettle;         // ms of frames to go before a rate counts
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
-    double saw_shown = 0, saw_base = 0;                                 // fps of the window that stepped back
-    double asked = 0;                // when the measuring pause began; 0: none
+    double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
+    double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
     void restart_window() { ms = 0; frames = shown = 0; }
-    void cut() { settle = std::max(settle, kSettle); restart_window(); }
+    // the cut frame is not judged; restarting the 3 s here would let frequent cuts hide a harmful mode
+    void cut() { settle = std::max(settle, kSettle); }
+    static bool slower(double real, double base) { return real < 0.9 * std::min(base, kGameFps); }
     // Fill idle: in a light moment a pause is dropped. Not while the game is still slow, or its speed is not known.
     void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }
     // True while stepped back. *retry: it ends with this call.
@@ -93,15 +97,6 @@ struct FgBackoff {
         const bool over = until > 0 && now_ms >= until;
         if (over) until = 0;
         if (retry) *retry = over;
-        // a pause ends by the clock too: with its slow quarter seconds, or (none: all at the limit) the last one as it was
-        if (!again) asked = 0;
-        else if (asked <= 0) asked = now_ms;
-        else if (now_ms - asked >= kPauseMax) {
-            const Rate r = meas.n ? meas : prev;
-            if (r.n) base = r.n * 1000.0 / r.ms;
-            meas = cur = prev = Rate{};
-            again = false;
-        }
         return until > 0;
     }
     // A real frame presented as with Off, dt_ms after the one before. True: a baseline that was waited for is there now.
@@ -109,9 +104,10 @@ struct FgBackoff {
     bool off_frame(double dt_ms, double limit, bool fill) {
         if (dt_ms >= kLong) return false;
         const double dt = std::max(dt_ms, 0.0);
-        if (settle > 0) { settle -= dt; return false; }
-        cur.ms += dt;
-        cur.n++;
+        // a pause ends after 5 s of such frames (a menu's or a burst's time does not come here)
+        const bool late = again && (asked += dt) >= kPauseMax;
+        if (settle > 0) settle -= dt;
+        else { cur.ms += dt; cur.n++; }
         if (cur.ms >= kBucket) {
             // Fill: a quarter second that was missing nothing is from a light moment, where nothing is to be judged. Not
             // frame by frame: with vsync the frames of a slow game are 16.7 or 33.3 ms, and only the slow ones would count.
@@ -119,11 +115,15 @@ struct FgBackoff {
             prev = cur;
             cur = Rate{};
         }
-        if (meas.ms < kMeasure) return false;
-        const double rate = meas.n * 1000.0 / meas.ms;
+        // late: with its slow quarter seconds, or (none: all at the limit) the last one as it was
+        if (meas.ms < kMeasure && !late) return false;
+        const Rate r = meas.n ? meas : prev;
+        if (!r.n) { again = false; return false; }
+        const double rate = r.n * 1000.0 / r.ms;
         const bool waited = again || base <= 0;
         meas = Rate{};
-        const bool early = until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit);
+        const bool early = until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit)
+            && !slower(saw_real, rate);
         if (early) {
             until = 0;
             pause = std::max(30000.0, pause / 2);
@@ -147,11 +147,13 @@ struct FgBackoff {
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
-        const double out = (frames + shown) * 1000.0 / ms;
-        const bool behind = out < 0.95 * limit, worse = out < std::min(1.15 * base, 0.95 * limit);
+        const double out = (frames + shown) * 1000.0 / ms, real = frames * 1000.0 / ms;
+        const bool behind = out < 0.95 * limit || slower(real, kGameFps);
+        const bool worse = out < std::min(1.15 * base, 0.95 * limit) || (base > 0 && slower(real, base));
         if (behind) unchecked += ms;
         if (worse) {
             saw_shown = out;
+            saw_real = real;
             saw_base = base;
             if (pause_ms) *pause_ms = pause;
             until = now_ms + pause;
@@ -160,7 +162,7 @@ struct FgBackoff {
         } else {
             if ((held += ms) >= 30000) { pause = 30000; held = 0; }
             // no base yet: once the fight's first 5 s are over (the settle time is down to its floor)
-            if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; unchecked = 0; }
+            if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; asked = 0; unchecked = 0; }
         }
         ms = 0;
         frames = shown = 0;

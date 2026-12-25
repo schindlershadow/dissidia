@@ -191,9 +191,9 @@ int main() {
             g.nx = nx;
             g.idle(8, 58);
             CHECK(g.run(19, 58, 30, 60, 60) == 0);
-            CHECK(g.run(8, 25, 20, 40, 60) == 1);
+            CHECK(g.run(8, 25, 23, 40, 60) == 1);
             CHECK(g.b.until == 0 && g.b.pause == 30000 && std::fabs(g.b.base - 25) < 0.5);   // the rate just measured
-            CHECK(g.run(30, 25, 20, 40, 60) == 0);
+            CHECK(g.run(30, 25, 23, 40, 60) == 0);
         }
         {   // the same drop with Off as fast as before: generation's own doing, so it stays stepped back
             Rig g;
@@ -264,7 +264,7 @@ int main() {
             int steps = 0;
             for (int i = 0; i < 8; i++) {
                 steps += g.run(11, 60, 60, 60, 60);
-                steps += g.run(4, 30, helps ? 25 : 16, helps ? 55 : 32, 60);
+                steps += g.run(4, 30, helps ? 28 : 16, helps ? 55 : 32, 60);
             }
             CHECK(g.pause_ms == 0);
             if (helps) CHECK(steps == 0 && g.gen_ms > 8 * 3400);
@@ -305,6 +305,36 @@ int main() {
             CHECK(!fg_frame_time(150, &ms) && !fg_frame_time(1000, &ms) && ms == 20);
             CHECK(fg_frame_time(1001, &ms) && ms == 0);
         }
+        // fewer than 0.9 x min(base, 30) real frames: the game would run slower, whatever is shown
+        for (const bool nx : {false, true}) {
+            for (const auto& r : {std::pair{40.0, 26.0}, {17.0, 11.4}, {25.0, 22.0}}) {   // {Off, real}: below the floor
+                Rig g;
+                g.nx = nx;
+                g.b.new_fight();
+                CHECK(g.run(20, r.first, r.second, 2 * r.second + 0.5, 60) >= 1);
+            }
+            for (const auto& r : {std::pair{40.0, 27.5}, {20.0, 18.5}, {62.0, 46.0}, {60.0, 41.0}}) {   // above it
+                Rig g;
+                g.nx = nx;
+                g.b.new_fight();
+                CHECK(g.run(300, r.first, r.second, 2 * r.second, 90) == 0);
+            }
+        }
+        {   // the floor at the target too: 58 shown of 60, but 25 real against 40
+            Rig g;
+            g.nx = true;
+            g.idle(8, 40);
+            CHECK(g.run(12, 40, 25, 58, 60) == 1);
+        }
+        {   // a measuring pause's 5 s are frames' time: an interruption does not use them up
+            FgBackoff b;
+            b.settle = 0;
+            b.again = true;
+            for (int i = 0; i < 6; i++) b.off_frame(1000.0 / 60, 60, true);
+            CHECK(!b.off(1e7) && b.again && b.base == 0);
+            for (int i = 0; i < 400; i++) b.off_frame(1000.0 / 60, 60, true);
+            CHECK(!b.again && std::fabs(b.base - 60) < 0.5);
+        }
         for (const bool helps : {true, false}) {   // a loading hitch (1.5 s), then normal frames: judged by those alone
             Rig g;
             g.nx = true;
@@ -313,7 +343,7 @@ int main() {
             const int steps = helps ? g.run(30, 40, 34, 57, 60) : g.run(30, 56, 21, 41, 60);
             CHECK(helps ? steps == 0 : steps == 1);
         }
-        for (const bool menu : {false, true}) {   // a cut or a menu starts the 3 s anew
+        {   // a menu starts the 3 s anew; a cut neither counts nor resets
             FgBackoff b;
             b.base = 50;
             auto frames = [&](double seconds) {
@@ -322,9 +352,14 @@ int main() {
                 return stepped;
             };
             CHECK(!frames(2.5));
-            menu ? b.restart_window() : b.cut();
+            b.restart_window();
             CHECK(!frames(2.5));
             CHECK(frames(0.6));
+            FgBackoff c;
+            c.base = 50;
+            bool stepped = false;
+            for (int i = 0; i < 80; i++) { if (i % 50 == 0) c.cut(); stepped |= c.add(1000, 50, 0, 60); }
+            CHECK(stepped);
         }
         for (const double fast : {0.7, 0.9, 0.95}) {   // vsync: Off's frames are 16.7 or 33.3 ms; 41 shown is worse than any mix
             Rig g;

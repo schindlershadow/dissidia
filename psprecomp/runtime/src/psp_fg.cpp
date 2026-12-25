@@ -34,7 +34,7 @@ std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
-std::atomic<bool> g_allow{false};
+std::atomic<bool> g_allow{false}, g_cut_in{false};
 std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_fights{0};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
@@ -386,7 +386,9 @@ bool present(GLuint fbo) {
     const bool usable = ge_draw_scene_frame(&cur);
     const double dt = now - S.last;
     S.last = now;
-    if (fg_frame_time(dt, &S.real_ms)) { S.need.reset(); S.backoff.restart_window(); }
+    // an EX Burst or a summon cut-in: its frames are left out, without a restart
+    const bool cut_in = !g_allow && g_cut_in;
+    if (!cut_in && fg_frame_time(dt, &S.real_ms)) { S.need.reset(); S.backoff.restart_window(); }
     const GeSceneFrame prev = S.prev;
     S.prev = usable ? cur : GeSceneFrame{};
     const GLuint prev_fbo = S.prev_fbo;
@@ -406,7 +408,7 @@ bool present(GLuint fbo) {
         fg_scene_size(cur.w, cur.h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
-    if (!allow || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause or a menu is a real break
+    if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause, a menu or a fight's end
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");
@@ -550,8 +552,8 @@ bool present(GLuint fbo) {
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
         if (S.backoff.add(now, dt, S.generated - before - skipped, limit, &pause))
-            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown against %.0f without generation; trying again in %.0f s\n",
-                         S.backoff.saw_shown, S.backoff.saw_base, pause / 1000);
+            std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
+                         S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || S.backoff.again;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
@@ -583,7 +585,7 @@ FgMode psp_fg_mode() { return g_mode; }
 void psp_fg_set_engine(FgEngine e) { g_engine = e; }
 FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
-void psp_fg_allow(bool fight) { g_allow = fight; }
+void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight; }
 void psp_fg_new_fight() { g_fights++; }
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;

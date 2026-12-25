@@ -31,7 +31,8 @@ struct FgNoDll {
     bool holds(FgMode m, unsigned found) { if (m != mode || found != looks) on = false; return on; }
 };
 void psp_fg_set_target(int fps, bool unlocked = false);            // what the player chose (Unlocked: the display's refresh rate)
-void psp_fg_allow(bool fight);              // game module, any thread
+// game module, any thread. cut_in: not allowed for a moment only (the fight goes on): nothing is judged afresh
+void psp_fg_allow(bool fight, bool cut_in = false);
 void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
