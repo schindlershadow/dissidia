@@ -1004,7 +1004,7 @@ such sound (`[SNDX]`). Check: `tagteam_test.py --only sp_ffa_assist_banks`.
 `+0x380` bit 0x20000000 (invincible) is held by six byte flags `+0x1268..+0x126D` (`FUN_08B34E98` sets, `FUN_08B34ED0` clears). `+0x126B` is the finish machine's;
 the others are normal play: 0 EX Burst, 1 EX Mode, 2 the assist-call pose (an Assist Change keeps its caller invincible with it), 4 and 5 evades.
 `own_invincible` tells them apart, so `[EXKOSCRUB]`, `[FINSCRUB]` and `[KOFIX]` leave the bit alone while the game holds it (`exko_scrub` still ends one
-that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 0.75 s, in the middle of the Assist Change.
+that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 0.75 s, in the middle of the Assist Change (human and CPU fighters alike, only in fights with extra fighters).
 
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
