@@ -21,6 +21,8 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include "psp_fg_protocol.h"
 #include <unistd.h>
 #endif
@@ -286,6 +288,84 @@ static void start_failures() {
     const std::string loader = script("echo \"$0: /lib/x86_64-linux-gnu/libc.so.6: version \\`GLIBC_2.35' not found\" >&2; exit 1");
     CHECK(fail(loader, "2.31") == FgFail::TooOld);
     unlink((std::string(FAKE_FG_HOST) + ".fails").c_str());
+}
+
+// Processes of group `group` that still run (a zombie does not).
+static int group_members(int group) {
+    int n = 0;
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/stat").c_str(), "r")) {
+                char line[512] = {};
+                const char* p = std::fgets(line, sizeof line, f) ? std::strrchr(line, ')') : nullptr;
+                std::fclose(f);
+                char state = 0;
+                int ppid = 0, pgrp = 0;
+                n += p && std::sscanf(p + 1, " %c %d %d", &state, &ppid, &pgrp) == 3 && pgrp == group && state != 'Z';
+            }
+        }
+        closedir(d);
+    }
+    return n;
+}
+static int group_of_host(const char* arg) {
+    int group = 0;
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            const int pid = std::atoi(e->d_name);
+            if (pid <= 0) continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/cmdline").c_str(), "rb")) {
+                const std::string want = fake_host() + '\0' + arg + '\0';
+                std::string got(want.size() + 1, 0);
+                got.resize(std::fread(got.data(), 1, got.size(), f));
+                std::fclose(f);
+                if (got == want) group = getpgid(pid);
+            }
+        }
+        closedir(d);
+    }
+    return group;
+}
+
+// A host that stays when its socket closes is killed: after stop(), and after a game that crashed or got Ctrl+C.
+static void cannot_outlive_the_game() {
+    {
+        FgHost h; std::string err;
+        CHECK(start_fake(h, "--linger", &err));
+        const int group = group_of_host("--linger");
+        CHECK(group > 0 && group != getpgrp());
+        const double t0 = now_ms();
+        h.stop();
+        CHECK(now_ms() - t0 < 500);   // the grace is not waited for here
+        while (group_members(group) && now_ms() - t0 < 5000) sleep_ms(10);
+        CHECK(group_members(group) == 0);
+        std::printf("  a lingering host: gone %.0f ms after stop()\n", now_ms() - t0);
+    }
+    for (const int sig : {SIGKILL, SIGINT}) {   // SIGINT to the whole group: what Ctrl+C in a terminal does
+        const std::string arg = "--linger --game=" + std::to_string(sig);
+        int up[2];
+        CHECK(!pipe(up));
+        const pid_t game = fork();
+        if (game == 0) {
+            setpgid(0, 0);
+            FgHost h; std::string err;
+            const int group = start_fake(h, arg.c_str(), &err) ? group_of_host(arg.c_str()) : 0;
+            if (write(up[1], &group, sizeof group) != sizeof group) _exit(1);
+            kill(0, sig);
+            _exit(1);
+        }
+        close(up[1]);
+        int group = 0, status = 0;
+        CHECK(read(up[0], &group, sizeof group) == sizeof group);
+        close(up[0]);
+        CHECK(waitpid(game, &status, 0) == game && WIFSIGNALED(status) && WTERMSIG(status) == sig);
+        CHECK(group > 0 && group != game);
+        const double t0 = now_ms();
+        while (group > 0 && group_members(group) && now_ms() - t0 < 5000) sleep_ms(10);
+        CHECK(group > 0 && group_members(group) == 0);
+        std::printf("  a game ended by signal %d: its lingering host gone after %.0f ms\n", sig, now_ms() - t0);
+    }
 }
 
 // A reply that is already there is taken even with no time left (this thread may wake long after the host answered).
@@ -766,6 +846,7 @@ int main(int argc, char** argv) {
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else
         {"waiting_reply_is_taken", waiting_reply_is_taken}, {"start_failures", start_failures},
+        {"cannot_outlive_the_game", cannot_outlive_the_game},
 #endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
