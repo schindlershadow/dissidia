@@ -3,21 +3,21 @@
 // player has not set (settings.ini) and the environment does not set. docs/GRAPHICS.md "Quality presets".
 #include <cstring>
 
-enum PspQuality { PSP_Q_AUTO = -1, PSP_Q_LOW, PSP_Q_MEDIUM, PSP_Q_HIGH, PSP_Q_ULTRA, PSP_Q_COUNT };
-struct PspQualityRow { const char* key; const char* env; const char* value[PSP_Q_COUNT]; };   // settings.ini key, its variable, Low / Medium / High / Ultra
-/// Low is what a phone and the Steam Deck run comfortably. Looks that are a matter of taste (bloom, colours, sharpness, HDR) are in no preset.
+enum PspQuality { PSP_Q_AUTO = -1, PSP_Q_BATTERY, PSP_Q_LOW, PSP_Q_MEDIUM, PSP_Q_HIGH, PSP_Q_ULTRA, PSP_Q_COUNT };
+struct PspQualityRow { const char* key; const char* env; const char* value[PSP_Q_COUNT]; };   // settings.ini key, its variable, Battery Saver / Low / Medium / High / Ultra
+/// Battery Saver also caps the frame rate (psp_battery_fps), which saves the most. Low is what a phone and the Steam Deck run comfortably. Looks that are a matter of taste (bloom, colours, sharpness, HDR) are in no preset.
 inline constexpr PspQualityRow k_quality_rows[] = {
-    {"render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "3", "4", "6"}},
-    {"menu_render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "3", "4", "6"}},
-    {"aniso", "PSPRECOMP_ANISO", {"1", "4", "8", "16"}},
-    {"post_aa", "PSPRECOMP_POST_AA", {"0", "1", "2", "2"}},
-    {"ssao", "PSPRECOMP_SSAO", {"0", "1", "2", "3"}},
-    {"contact_shadows", "PSPRECOMP_CONTACT_SHADOWS", {"0", "1", "2", "3"}},
-    {"ssr", "PSPRECOMP_SSR", {"0", "0", "1", "3"}},
-    {"rt_shadow_level", "PSPRECOMP_VK_RT", {"0", "1", "2", "3"}},         // Automatic: the GPU's own level (psp_rt_level_for)
-    {"rt_refl_level", "PSPRECOMP_VK_RT_REFL", {"0", "1", "2", "3"}},      // the same
-    {"relief", "PSPRECOMP_RELIEF", {"1", "2", "3", "3"}},
-    {"grass", "PSPRECOMP_GRASS", {"1", "2", "3", "3"}},
+    {"render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "2", "3", "4", "6"}},
+    {"menu_render_scale", "PSPRECOMP_RENDER_SCALE", {"2", "2", "3", "4", "6"}},
+    {"aniso", "PSPRECOMP_ANISO", {"1", "1", "4", "8", "16"}},
+    {"post_aa", "PSPRECOMP_POST_AA", {"0", "0", "1", "2", "2"}},
+    {"ssao", "PSPRECOMP_SSAO", {"0", "0", "1", "2", "3"}},
+    {"contact_shadows", "PSPRECOMP_CONTACT_SHADOWS", {"0", "0", "1", "2", "3"}},
+    {"ssr", "PSPRECOMP_SSR", {"0", "0", "0", "1", "3"}},
+    {"rt_shadow_level", "PSPRECOMP_VK_RT", {"0", "0", "1", "2", "3"}},         // Automatic: the GPU's own level (psp_rt_level_for)
+    {"rt_refl_level", "PSPRECOMP_VK_RT_REFL", {"0", "0", "1", "2", "3"}},      // the same
+    {"relief", "PSPRECOMP_RELIEF", {"0", "1", "2", "3", "3"}},
+    {"grass", "PSPRECOMP_GRASS", {"0", "1", "2", "3", "3"}},
 };
 struct PspHardware { bool phone, discrete; double vram_gb; int threads; double ram_gb; };   // 0 or less: unknown
 /// What Automatic picks: the lowest of what the graphics chip, the processor and the memory can take. Ultra is only chosen by hand.
@@ -29,8 +29,10 @@ inline int psp_quality_auto(const PspHardware& h) {
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
 }
-inline constexpr const char* k_quality_keys[PSP_Q_COUNT] = {"low", "medium", "high", "ultra"};
+inline constexpr const char* k_quality_keys[PSP_Q_COUNT] = {"battery", "low", "medium", "high", "ultra"};
 inline int psp_quality_parse(const char* s) {
     for (int q = 0; q < PSP_Q_COUNT; ++q) if (s && !std::strcmp(s, k_quality_keys[q])) return q;
     return PSP_Q_AUTO;
 }
+/// The frame cap while Battery Saver is on: the one set since then, else 60 or the player's own if that is lower. 0: not set.
+inline int psp_battery_fps(int saved, int own) { return saved > 0 ? saved : own > 0 && own < 60 ? own : 60; }

@@ -369,7 +369,7 @@ float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 // ---- Quality presets (psp_quality.h) ----
 int g_quality = PSP_Q_AUTO;                                       // what was chosen
 bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
-const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
+const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Battery Saver", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
 int quality_level() {   // the preset in use
     if (g_quality != PSP_Q_AUTO) return g_quality;
     PspHardware h{false, false, -1, SDL_GetCPUCount(), SDL_GetSystemRAM() / 1024.0};
@@ -391,7 +391,16 @@ bool quality_own(const PspQualityRow& r) {   // the player's own value: saved un
     return (!std::strcmp(r.key, "menu_render_scale") && g_saved.count("render_scale")) || (!std::strcmp(r.key, "rt_shadow_level") && g_saved.count("rt_shadows"))
         || (!std::strcmp(r.key, "rt_refl_level") && g_saved.count("rt_reflections"));
 }
+// The two frame caps (battles, menus). Battery Saver has its own pair of keys, so the player's caps are back when it is left.
+int g_fps_env[2] = {};                 // from the launch environment
+const char* fps_key(bool menu) { return g_quality == PSP_Q_BATTERY ? (menu ? "battery_menu_fps" : "battery_fps") : (menu ? "menu_fps" : "fps"); }
+int fps_wanted(bool menu) {   // 0: not set
+    auto saved = [](const char* k) { auto it = g_saved.find(k); return it != g_saved.end() ? std::atoi(it->second.c_str()) : 0; };
+    const int own = saved(menu ? "menu_fps" : "fps") > 0 ? saved(menu ? "menu_fps" : "fps") : g_fps_env[menu];
+    return g_quality == PSP_Q_BATTERY ? psp_battery_fps(saved(fps_key(menu)), own) : own;
+}
 bool quality_changed() {
+    if (g_quality == PSP_Q_BATTERY && (g_saved.count("battery_fps") || g_saved.count("battery_menu_fps"))) return true;
     for (const auto& r : k_quality_rows) if (auto it = g_saved.find(r.key); it != g_saved.end() && std::atof(it->second.c_str()) != std::atof(quality_value(r).c_str())) return true;
     return false;
 }
@@ -419,9 +428,14 @@ void quality_apply() {   // main thread, the renderer is up
 void quality_choose(int q) {   // the row: the preset's values replace the player's own
     for (const auto& r : k_quality_rows) unsave(r.key);
     unsave("rt_shadows"); unsave("rt_reflections");
+    unsave("battery_fps"); unsave("battery_menu_fps");
+    const bool caps = q == PSP_Q_BATTERY || g_quality == PSP_Q_BATTERY;
     g_quality = q; std::fill(std::begin(g_quality_env), std::end(g_quality_env), false);
     save("quality", q == PSP_Q_AUTO ? "auto" : k_quality_keys[q]);
     quality_apply();
+    if (!caps || g_fps.count < 1) return;
+    if (const int f = fps_wanted(false); g_fps.set) g_fps.set(f ? f : g_fps.rates[g_fps.count - 1]);   // not set: unlocked (apply_default_frame_rate)
+    if (const int f = fps_wanted(true); g_fps.menu_set) g_fps.menu_set(f ? f : 60);
 }
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
@@ -2077,7 +2091,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
             if (quality_changed()) m.value += ", custom";
             m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
-            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 60 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
             break;
         }
         case ROW_SUB_RT: {
@@ -2840,7 +2854,7 @@ void apply_render_scale(float n, bool menu) {
 void apply_fps(int i) {
     if (!g_fps.set || i < 0 || i >= g_fps.count) return;
     g_fps.set(g_fps.rates[i]);
-    save("fps", std::to_string(g_fps.rates[i]));
+    save(fps_key(false), std::to_string(g_fps.rates[i]));
 }
 
 // Voice language: the saved choice, else the launch environment; changes apply at the next start.
@@ -3354,7 +3368,7 @@ void change(int d) {   // left / right on the selected row
         if (!g_fps.menu_set || g_fps.count < 1) break;
         const int i = std::clamp(menu_fps_index() + (d > 0 ? 1 : -1), 0, g_fps.count - 1);
         g_fps.menu_set(g_fps.rates[i]);
-        save("menu_fps", std::to_string(g_fps.rates[i]));
+        save(fps_key(true), std::to_string(g_fps.rates[i]));
         break;
     }
     case ROW_FPSCOUNT:
@@ -4777,7 +4791,7 @@ void confirm_row() {
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
     case ROW_DYNRES: change(g_dynres ? -1 : 1); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
-    case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save("menu_fps", std::to_string(g_fps.rates[0])); } return; }
+    case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save(fps_key(true), std::to_string(g_fps.rates[0])); } return; }
     case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
     case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
@@ -5096,7 +5110,8 @@ void psp_settings_load_early() {
     }
     { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); }
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
-    if (g_saved.empty()) return;
+    for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
+    if (g_saved.empty() && g_quality != PSP_Q_BATTERY) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
         psp_plat::setenv_(var, v.c_str());
@@ -5167,7 +5182,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
     if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
-    if ((it = g_saved.find("fps")) != g_saved.end() && std::atoi(it->second.c_str()) > 0) put("PSPRECOMP_FPS", it->second);
+    if (const int f = fps_wanted(false)) put("PSPRECOMP_FPS", std::to_string(f));
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
@@ -5219,7 +5234,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
-    if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
+    if (const int f = fps_wanted(true)) put("PSPRECOMP_MENU_FPS", std::to_string(f));
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1" || it->second == "2")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");

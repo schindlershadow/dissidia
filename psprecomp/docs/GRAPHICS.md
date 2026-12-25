@@ -621,21 +621,24 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
 
 ## Quality presets
 
-Settings > Graphics > Quality: Automatic (default) / Low / Medium / High / Ultra, saved as `quality`, env `PSPRECOMP_QUALITY`. The table is
+Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Medium / High / Ultra, saved as `quality`, env `PSPRECOMP_QUALITY`. The table is
 `runtime/include/psp_quality.h`, applied by `quality_apply` in `psp_settings.cpp` at the first tick (the graphics device is up then) and when the row changes.
 
-| Row | Low | Medium | High | Ultra |
-|---|---|---|---|---|
-| Render scale (game and menus) | 2x | 3x | 4x | 6x |
-| Anisotropic filtering | 1 | 4 | 8 | 16 |
-| Anti-aliasing | Off | FXAA | SMAA | SMAA |
-| Ambient Occlusion, Contact Shadows | Off | Low | Medium | High |
-| Reflections (SSR) | Off | Off | Low | High |
-| Ray-traced shadows and reflections | Off | Low | Medium | High |
-| Raised Surfaces, Grass | Low | Medium | High | High |
+| Row | Battery Saver | Low | Medium | High | Ultra |
+|---|---|---|---|---|---|
+| Render scale (game and menus) | 2x | 2x | 3x | 4x | 6x |
+| Anisotropic filtering | 1 | 1 | 4 | 8 | 16 |
+| Anti-aliasing | Off | Off | FXAA | SMAA | SMAA |
+| Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
+| Reflections (SSR) | Off | Off | Off | Low | High |
+| Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
+| Raised Surfaces, Grass | Off | Low | Medium | High | High |
+| Battle and menu frame cap | 60 at most | own | own | own | own |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
+- Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 60, or the
+  player's own cap if that is lower (`psp_battery_fps`). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
