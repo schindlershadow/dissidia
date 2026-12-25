@@ -1,5 +1,5 @@
 #pragma once
-// F2 "something looks wrong here": saves a picture of the window and a text file with where the player is and what is on screen
+// F2 (pad: SELECT + X) "something looks wrong here": saves a picture of the window and a text file with where the player is and what is on screen
 // (docs/GRAPHICS.md "Marking a spot"). The surfaces come from the draws of one frame.
 #include <cstdint>
 #include <string>

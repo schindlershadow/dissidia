@@ -622,7 +622,7 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
 
 ## Marking a spot
 
-F2 (or `MARK` on the debug socket) records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
+F2, or X on a controller while Select is held (or `MARK` on the debug socket), records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
 folder, named after the time, and a message names them:
 
 - `.png`: the window as shown.
@@ -630,6 +630,8 @@ folder, named after the time, and a message names them:
   for the debug socket (after `DCAM 1`, it brings the view back), the graphics settings that were saved, the surface in the middle of
   the screen (texture id, distance, place in the world) and every other surface of the 3D scene with the part of the screen it covers.
   Texture packs and the NT models' `fx_shaders/manifest.json` use the same ids.
+
+The game does not see that X. While the tag-in menu shows a fourth bench place, Select + X picks that place and makes no mark.
 
 It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
 Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).
