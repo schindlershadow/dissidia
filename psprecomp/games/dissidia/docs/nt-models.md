@@ -280,6 +280,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
 - `motion.places` (v15, every fighter): `mend` and `settle` treat vertices at one place as a texture seam, but not where a
   left and a right limb only touch at rest: Zidane's boot tops averaged there, and a spike hung between them.
+  One place = within 0.2 mm. A 0.01 mm grid parted vertices that lie together, they got different weights, and the
+  Emperor's cape tore from his mantle when he was hit.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
   The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run.
@@ -365,7 +367,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   empty.
 - A cape that has its own lining must not be in `'double_sided'`: the two backs flicker in blocks (the Emperor's EX).
 - Recipe `'attach'` (parts): a part's top 15% fades from the weights of the mesh it touches (his cape, from his
-  shoulder mantle).
+  shoulder mantle). A vertex that lies on that mesh (under 1 mm) takes its weights unchanged.
 - Recipe `'carry'` (NT bone -> canonical): moved by that bone's map in the fit (Golbez's pads, on NT's chest bone,
   rode the spine). Recipe `'chest_fit'`: torso vertices near each shoulder move by the gap between the spine-carried
   NT shoulder joint and retail's, fading over the neck-to-shoulder span (Golbez's shoulders sit ~9 cm higher on

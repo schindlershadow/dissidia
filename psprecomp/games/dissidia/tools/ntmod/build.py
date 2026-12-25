@@ -1059,17 +1059,21 @@ def _ride(co, tri, W, part, k, on, log):
 def _attach(co, W, part, parts, log, top=0.15):
     """the top `top` of each part's height fades from the weights of the mesh each vertex touches (its nearest vertex
     off the part) into its own, so it stays joined (the Emperor's cape hangs from the bottom of his shoulder mantle:
-    on the cape bones it came apart from it)"""
+    on the cape bones it came apart from it). A vertex that lies on the other mesh takes just its weights:
+    with nearly the same ones the cape still came apart from it when he was hit"""
     from scipy.spatial import cKDTree
     for q in parts:
         sel = np.flatnonzero(part == q)
         off = np.flatnonzero(part != q)
         if not len(sel) or not len(off):
             continue
-        _, hj = cKDTree(co[off]).query(co[sel])
+        hd, hj = cKDTree(co[off]).query(co[sel])
         y = co[sel, 1]; span = max(float(np.ptp(y)), 1e-6)
         n = 0
-        for i, h, yy in zip(sel, off[hj], y):
+        for i, h, yy, d in zip(sel, off[hj], y, hd):
+            if d < 1e-3:
+                W[i] = dict(W[h]); n += 1
+                continue
             f = (float(y.max()) - yy) / (top * span)
             if f >= 1:
                 continue

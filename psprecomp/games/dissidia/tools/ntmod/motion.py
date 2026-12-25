@@ -176,10 +176,16 @@ def lean(rig_bytes, co, W, families, log, least=8):
 
 def places(co, W):
     """vertices at one place (texture seams, part borders) as one: -> (first of each, place of each vertex). Not where a left
-    and a right limb only touch at rest: Zidane's boot tops got each other's weights there, and a spike hung between them"""
+    and a right limb only touch at rest: Zidane's boot tops got each other's weights there, and a spike hung between them.
+    One place = within 0.2 mm: on a grid two such vertices could fall in two cells, and the Emperor's cape tore from its mantle"""
     import re
+    import scipy.sparse as sp
+    from scipy.sparse.csgraph import connected_components
+    from scipy.spatial import cKDTree
     _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    inv = inv.ravel(); n = len(first)
+    inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(2e-4, output_type='ndarray')
+    inv = connected_components(sp.coo_matrix((np.ones(len(a)), (a[:, 0], a[:, 1])), shape=(len(first),) * 2), directed=False)[1][inv]
+    n = int(inv.max()) + 1
     limb = re.compile(r'[lr]_(femur|tibia|foot|toe|uparm|foarm|hand|fing)')
     side = np.array([sum(x * (1 if b[0] == 'l' else -1) for b, x in w.items() if limb.match(b)) for w in W])
     l, r = (np.bincount(inv, q, n) > 0 for q in (side > .8, side < -.8))
