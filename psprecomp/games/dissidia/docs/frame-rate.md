@@ -73,6 +73,10 @@ frames instead of 88. The price, in such a fight: the chip draws about 16 W inst
 the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
 Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
 
+On a Retroid Pocket 6 (4 runs of 10 minutes, 2v2, on the charger) the rule took the two pairs from 67.0 and 62.0 fps to 69.7 and
+68.6 fps, and the 95th percentile frame time from 24.6-25.0 ms to 21.8-22.5 ms, so it stays on there too. Battery draw was not
+measured.
+
 ## Frame generation
 
 Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
@@ -141,7 +145,7 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
 | Engine | Linux x86_64 | Windows x86_64 (10 or newer) |
 |---|---|---|
 | MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
-| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same; never run on Windows |
+| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same |
 
 - On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux; a fast spinning character can
   smear in a generated frame.
@@ -162,9 +166,15 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
   frames each: no highlight flickered or doubled, the HUD stayed as in the real frame but for at most 53 of about 40000 unchanging
   pixels, and switching HDR off and on with 2x picked kept generating.
-- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; LSFG on Windows and on
-  NVIDIA; the reaction to a really loaded lsfg-vk layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand).
+- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; the reaction to a really
+  loaded lsfg-vk layer; MAKO FG on a real old glibc; a real 59.94 Hz screen; on Windows, finding `Lossless.dll` through Steam
+  (the DLL was copied by hand).
+- **Tested on Windows** (a laptop with an RTX 3070, check package of commit `83d1d0b0`, one run each): the Settings row, MAKO FG's
+  download inside the game and again after its files were deleted, MAKO FG 2x in a battle (60 real, 120 shown, none dropped or
+  late), a missing MAKO helper (three tries, then off with the reason; the battle ran on). LSFG: 2x (60 real, 120 shown, about
+  17 ms added delay), Fill with the game slowed (real 60.3, shown 119.7, delay 18.5 ms), a killed helper (generating again), and
+  `Lossless.dll` removed at start or in a battle (the reason shown; the battle ran on). On the panel at 165 and 60 Hz, MAKO FG 2x
+  showed 60 presents a second from 30 real ones; no visible-window run of LSFG or of Fill.
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
   second, and a 10 minute fight stays level. Under a load that leaves only about 30-40 real frames a second (Internal Resolution 4x
   in a 3v3) Fill and 2x make no frames at all and only add 30-45 ms of delay: turn frame generation off there.
