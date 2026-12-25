@@ -1,6 +1,6 @@
 # Living stages: plan
 
-**Goal:** six picture-only additions after Raised Surfaces and Grass (`docs/GRAPHICS.md`). Nothing here is built yet; costs are unknown until measured.
+**Goal:** six picture-only additions after Raised Surfaces and Grass (`docs/GRAPHICS.md`). The trials are done and approved (see "Real versions"); costs are unknown until measured.
 
 ## Rules for all six
 
@@ -26,3 +26,40 @@
 - [ ] **6. Crystals to see into.** Depth and bent light inside, for Crystal World and Lunar Subterrane's walls. The crystals stay sharp. Check: a fighter behind a crystal is as visible as before.
 
 Marks (3) come before water because every stage gets them. Rounder fighters were left out by the user.
+
+## Real versions (user, 25 Dec: all six approved)
+
+Branches `features-real-a` (R1, R2, R6) and `features-real-b` (R3, R4, R5) from `features-plan`, merged after review. Trial code is a sketch: rewritten,
+not merged. No new settings row for A: R1 and R2 belong to Grass, R6 to Raised Surfaces. B gets one row, Stage Effects, Off / Low / Medium / High.
+
+- [ ] **R1. Grass** as strong as in the clip, **and it visibly sways in the wind** (user). Today's sway is there but too small to see. Gusts travel
+  over the meadow as slow waves, calm between them, blades out of step with each other. A pushed blade still sways less than a free one.
+- [ ] **R2. Trees**, **without the jitter** the user saw. Find its cause first. Thin twigs stay, no edge-on spikes, no floating sprigs, crown and
+  colour close to the original, fade in front of the camera, fewer on Low.
+- [ ] **R3. Marks**: the game's own cracks stay longer, plus dust. Our own crack drawing goes. Check: a rolled-back hit leaves nothing.
+- [ ] **R4. Water**: wakes, rings and splashes on every stage that has water, at that stage's height, with better drops.
+- [ ] **R5. Air**: the effect fits the stage (table). Specks keep away from the camera and never hide a fighter. Limited number.
+- [ ] **R6. Crystals**: pink fully, blue subtle, amber untouched, Lunar Subterrane's walls subtle.
+
+| Stage (index) | In the air | Taken from |
+|---|---|---|
+| Old Chaos Shrine (1) | grey dust off the ruins, a few violet wisps | ruin under a violet rift sky |
+| Pandaemonium (2) | slow red sparks, small crystal glints | the castle risen from Hell, crystalline inside |
+| World of Darkness (3) | dark violet threads that rise and fade | paths of dark energy in a black void |
+| Lunar Subterrane (4) | pale moon dust that rises and sinks very slowly | the Moon, low gravity |
+| The Rift (5) | grass seeds and a few leaves on the wind | open lawn under a blue sky |
+| Kefka's Tower (6) | thin soot, short sparks, green motes at the glass tubes | scrap, running machines, broken esper capsules |
+| Planet's Core (7) | green-white motes and short strands that rise | the Lifestream |
+| Ultimecia's Castle (8) | dust that hangs still, drifts on, stops again | gears turn while the clock stands still: time compression |
+| Crystal World (9) | warm glints of tiny shards | the crystal at the origin |
+| Dream's End (10) | pyreflies: soft lights with a short tail, in slow curves | pyreflies |
+| Order's Sanctuary (11) | fine spray and pale motes that rise from the water | Cosmos and her shallow water |
+| Sky Fortress Bahamut (13) | thin cloud wisps and sparks, fast, one direction | a fortress in flight during an air battle |
+| Orphan's Cradle (14) | small crystal-like particles, magenta and white | the particles that float near its boss, data made solid |
+| Pandaemonium - Top Floor (15) | cold glitter that sinks | ice-blue crystal under the stars |
+| Crystal Tower (16) | petals and leaves with real shapes | meadow and trees |
+| Phantom Train (17) | a few pale wisps that pass through the carriage | the train that carries souls |
+| M.S. Prima Vista (18) | paper confetti, light | the theatre ship's play |
+| Edge of Madness (31) | embers (as in the trial) | Chaos and fire |
+
+The pictures of the stages as they are decide the colours. The game already draws lights of its own on some stages: ours must add to them, not double them.
