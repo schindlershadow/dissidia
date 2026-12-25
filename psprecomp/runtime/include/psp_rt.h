@@ -17,7 +17,7 @@ struct PspRtHooks {
     /// (index = instance custom index + primitive index).
     ///
     /// parts: more triangles of the scene, indexed (the fighters: their vertices go to the graphics card once each,
-    /// straight from where the capture workers wrote them). They come after xyz, their colours too.
+    /// straight from where the capture workers wrote them). They come before xyz, their colours too.
     bool (*set_scene)(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                  const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).
@@ -32,6 +32,13 @@ inline int psp_rt_level_for(PspGpuKind kind, const char* name, double vram_gb) {
     if (kind == PspGpuKind::other || std::strstr(name, "GTX")) return 0;   // a CPU (llvmpipe), a GeForce GTX: ray query without hardware for it
     if (kind == PspGpuKind::integrated) return 1;                          // Steam Deck, phones
     return vram_gb >= 9.5 ? 3 : 2;                                         // memory as the measure of the card's class
+}
+/// Graphics built into the processor, by its GL_RENDERER: "Vulkan: integrated" (our own layer), the Deck ("AMD Custom GPU 0932"), "AMD Radeon
+/// Graphics", "AMD Radeon(TM) Vega 8 Graphics", "AMD Radeon 780M". A card of the RX, Pro or VII line is not; one older than those counts as built in.
+inline bool psp_gpu_integrated_name(const char* n) {
+    if (!n) return false;
+    if (std::strstr(n, "integrated") || std::strstr(n, "Custom GPU") || std::strstr(n, "Intel")) return true;
+    return std::strstr(n, "Radeon") && !std::strstr(n, " RX") && !std::strstr(n, " Pro") && !std::strstr(n, " PRO") && !std::strstr(n, " VII");
 }
 /// User switch (settings row "Ray-Traced Shadows", env PSPRECOMP_VK_RT=0..3 / saved `rt_shadow_level`; not chosen: the GPU's level). Takes effect at once: the layer always
 /// creates the ray-query device when the GPU has it (desktop), this only decides whether scenes are captured and used.

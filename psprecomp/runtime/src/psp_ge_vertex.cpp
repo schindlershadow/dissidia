@@ -364,8 +364,10 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
         const uint8_t *p = vb + size_t(a) * L.stride, *q = vb + size_t(b) * L.stride;
         return !std::memcmp(p + L.weight_off, q + L.weight_off, wsz) && !std::memcmp(p + L.pos_off, q + L.pos_off, psz) && (!csz || !std::memcmp(p + L.col_off, q + L.col_off, csz));
     };
-    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; uint32_t steady = 0; };
+    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; uint32_t steady = 0, used = 0; };
     static std::mutex mu;
+    static size_t bytes = 0; static uint32_t cleaned = 0;
+    const uint32_t now = ge_cache_seconds();
     static std::unordered_map<uint64_t, Ent> maps;
     const uint64_t key = ((uint64_t(state.vertex_addr) << 32) | uint32_t(count)) ^ ((uint64_t(vtype) << 3 | uint64_t(prim_type & 7)) * 0x9E3779B97F4A7C15ull);
     static const bool steady_on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_STEADY"); return !(e && e[0] == '0'); }();
@@ -373,9 +375,11 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
     int from = 0, to = count;
     {
         std::lock_guard<std::mutex> lk(mu);
-        if (maps.size() > 4096) maps.clear();
+        if ((bytes > kGeTableBytes || maps.size() > 4096) && now != cleaned) { cleaned = now; bytes = ge_drop_idle(maps, now, [](const Ent& e) { return e.u ? ge_uniq_bytes(*e.u) : 0; }); }
         Ent& e = maps[key];
-        if (e.made > 8) return false;   // its vertices change all the time
+        e.used = now;
+        if (e.made > 8) { e.u.reset(); return false; }   // its vertices change all the time
+        if (e.steady == 30) e.made = 0;   // they do not: other models came to this address, one after the other
         u = e.u;
         if (u && ++e.steady > 30 && steady_on) { const int64_t k = e.steady % 8; from = int(count * k / 8); to = int(count * (k + 1) / 8); }
     }
@@ -417,7 +421,8 @@ bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_ty
         u = n;
         std::lock_guard<std::mutex> lk(mu);
         Ent& e = maps[key];
-        e.u = u; e.made++; e.steady = 0;
+        e.u = u; e.made++; e.steady = 0; e.used = now;
+        bytes += ge_uniq_bytes(*u);
     }
     if (!decode_poscolor_fast(rdram, state, count, L, out, &u->pick)) return false;
     map = std::move(u);
@@ -1621,7 +1626,8 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     static const bool steady_on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_STEADY"); return !(e && e[0] == '0'); }();
     static const bool steady_verify = ENV_HOT("PSPRECOMP_DECODE_STEADY_VERIFY") != nullptr;
     const int next = int(seen.next++ % kDecodeStripes);
-    if (steady_on && seen.steady >= kDecodeSteady && part_hash(next, seen.nverts) == seen.part[next]) {
+    const bool one_part = steady_on && seen.steady >= kDecodeSteady && part_hash(next, seen.nverts) == seen.part[next];
+    if (one_part) {
         key.h = seen.h;
         if (steady_verify) {
             static uint64_t n = 0, stale = 0;
@@ -1654,6 +1660,7 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     };
     auto it = c.map.find(key);
     if (it != c.map.end()) { c.hits++; report(); it->second.used = c.frame; return &it->second; }
+    if (one_part) { seen.steady = 0; return decode_cache_entry(rdram, state, count); }   // dropped meanwhile: look at all of it, or changed vertices are kept under the old hash
     DecodeEntry e;
     e.v.resize((size_t)count);
     if (!decode_vertices_gpu_uncached(rdram, state, count, e.v.data())) return nullptr;

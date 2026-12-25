@@ -165,6 +165,7 @@ struct Globals {
     int rt_age = 0;                     // scenes since then that read it again (rt_set_scene)
     uint64_t rt_sig = 0;                // the scene it was built from
     bool rt_built_now = false;          // built in the frame being recorded
+    bool rt_reused_now = false;         // that frame reads the structure of an earlier one
 };
 static constexpr int kTsPairs = 64;
 static bool g_narrow_sync = false;   // PSPRECOMP_VK_SYNC=narrow: barriers/dependencies limited to the stages the renderer really uses
@@ -334,7 +335,7 @@ static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool 
 }
 
 static void frame_begin(int i) {
-    g().rt_built_now = false;
+    g().rt_built_now = g().rt_reused_now = false;
     Frame& f = g().frames[i];
     g().frame_epoch++;
     if (f.fence_pending) {
@@ -2172,7 +2173,9 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     auto mix = [&](uint64_t v) { sig = (sig ^ v) * 0x9E3779B97F4A7C15ull; sig ^= sig >> 32; };
     mix(tri_count); mix(fx_tri_count);   // (not the stage: the game's two targets each have their own copy of it, the same within a few frames)
     for (size_t k = 0; k < nparts; k++) { mix(parts[k].sig); mix((uint64_t(parts[k].nv) << 32) | parts[k].nt); }
-    if (sig == gl.rt_sig && gl.rt_age + 1 < every) { gl.rt_age++; return gl.rt_ready[gl.cur] = true; }
+    if (sig == gl.rt_sig && every > 1 && (gl.rt_built_now || gl.rt_reused_now)) return gl.rt_ready[gl.cur] = true;   // the same scene again in this frame
+    if (sig == gl.rt_sig && gl.rt_age + 1 < every) { gl.rt_age++; gl.rt_reused_now = true; return gl.rt_ready[gl.cur] = true; }
+    if (gl.rt_reused_now) return false;   // another scene in a frame that already read the old structure: a build now would reach that one again while this frame is in flight
     // The next structure in turn: every frame that read it is finished by then, as builds are at most one a frame (a second scene in one frame
     // takes the same one again).
     const int i = gl.rt_built_now ? gl.rt_at : (gl.rt_at + 1) % kFrames;
@@ -2221,6 +2224,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     return true;
 }
 bool rt_available() { return G && G->rt_on; }
+bool core_integrated() { return G && G->ctx.props().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
 int rt_default_level() {
     static const int level = [] {
         DeviceInfo d; core_device_info(&d);

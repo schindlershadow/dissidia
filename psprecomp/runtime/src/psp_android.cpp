@@ -291,7 +291,9 @@ static void run_on_fastest_core(bool on) {
         }
     }
     if (CPU_COUNT(&fast) == 0) return;
-    if (on && is_on && ++frames % 120 == 0) {   // a thread started by this one takes over its choice of cores: give it all of them back
+    static bool passed_on = false;
+    if ((on && is_on && ++frames % 120 == 0) || (!on && !is_on && passed_on)) {   // a thread started by this one takes over its choice of cores: give it all of them back
+        passed_on = on;
         if (DIR* d = opendir("/proc/self/task")) {
             while (dirent* e = readdir(d)) {
                 const pid_t t = pid_t(std::atoi(e->d_name)); cpu_set_t c;
@@ -307,7 +309,7 @@ static void run_on_fastest_core(bool on) {
     static int wait = 0;
     if (on == is_on || (wait > 0 && wait--)) return;
     if (sched_setaffinity(0, sizeof any, on ? &fast : &any) != 0) { wait = 30; return; }   // refused while the core is parked: again soon
-    is_on = on;
+    is_on = on; if (on) passed_on = true;
     static int logged = 0;
     if (logged++ < 6) std::fprintf(stderr, "[ANDROID] render thread on %s\n", on ? "the fastest core" : "any core");
 }
@@ -342,7 +344,8 @@ void psp_android_frame_hint() {
     clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
     const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec - g_render_awake_ns;   // (not the time it stayed awake for nothing)
     static PspFrameBehind behind;
-    g_render_stay_awake = on && last && behind.next(now - last, cpu - last_cpu - spun, target);
+    const bool awake = on && last && behind.next(now - last, cpu - last_cpu - spun, target);
+    g_render_awake_until = awake ? std::chrono::steady_clock::now() + std::chrono::milliseconds(100) : std::chrono::steady_clock::time_point{};   // (no frames for longer: loading, paused)
     run_on_fastest_core(behind.fast_core);
     if (const int64_t told = session && last ? psp_frame_hint_ns(now - last, cpu - last_cpu, target) : 0) report(session, told);
     static PspFrameKick kick;

@@ -99,7 +99,7 @@ static const GLubyte* APIENTRY f_GetString(GLenum n) {
     static std::string renderer;
     switch (n) {
     case GL_VENDOR: return (const GLubyte*)"vkgl (GL on Vulkan)";
-    case GL_RENDERER: renderer = "Vulkan: " + std::string(G ? "device" : ""); return (const GLubyte*)renderer.c_str();
+    case GL_RENDERER: renderer = std::string("Vulkan: ") + (!G ? "" : core_integrated() ? "integrated" : "device"); return (const GLubyte*)renderer.c_str();
     case GL_VERSION: return (const GLubyte*)"3.3.0 vkgl";
     case GL_SHADING_LANGUAGE_VERSION: return (const GLubyte*)"3.30 vkgl";
     default: return (const GLubyte*)"";

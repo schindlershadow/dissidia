@@ -1,6 +1,7 @@
 #pragma once
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
+#include <chrono>
 #include <cstdint>
 #include <memory>
 #include <vector>
@@ -96,6 +97,16 @@ void ge_vertex_set_degenerate_fallback(GeDegenerateFallbackFn fn);
 /// into pick each) without the zero-area ones and without a second one on the same corners (a back face); tri_src: which triangle of
 /// the draw each of them is. tri_sig: ge_index_sig of tri.
 struct GeVertexUniq { std::vector<uint32_t> ix, pick, tri, tri_src; uint64_t tri_sig = 0; };
+inline size_t ge_uniq_bytes(const GeVertexUniq& u) { return (u.ix.size() + u.pick.size() + u.tri.size() + u.tri_src.size()) * sizeof(uint32_t); }
+/// The tables kept per draw (a high-detail fighter: some MB): above kGeTableBytes those not used for 10 seconds go (looked at once a second at
+/// most). What is in use always stays: making it again every frame would cost far more than its memory.
+constexpr size_t kGeTableBytes = 48u << 20;
+inline uint32_t ge_cache_seconds() { return uint32_t(std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now().time_since_epoch()).count()); }
+template <class Map, class Size> size_t ge_drop_idle(Map& m, uint32_t now, Size size) {
+    size_t left = 0;
+    for (auto it = m.begin(); it != m.end();) { if (int32_t(now - it->second.used) > 10) it = m.erase(it); else { left += size(it->second); ++it; } }
+    return left;
+}
 inline uint64_t ge_index_sig(const uint32_t* ix, size_t n) { uint64_t h = 0xCBF29CE484222325ull ^ n; for (size_t i = 0; i < n; i++) h = (h ^ ix[i]) * 0x9E3779B97F4A7C15ull; return h; }
 /// Positions and colours of a skinned draw without indices, each different vertex decoded once: out[k] is vertex map->pick[k].
 /// false: not such a draw (or no fast decoder for it), nothing done.
