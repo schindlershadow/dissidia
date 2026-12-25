@@ -408,6 +408,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         rn = [b.name for b in rch.bones]
         _skirt(gco, src.weights, src.attrs['part'], recipe['skirt'],
                (rco, rtri, [{rn[b]: float(x) for b, x in zip(bb, ww) if x > 1e-4} for bb, ww in zip(rb, rw)]), log)
+        src.co = to_world(gco)
     if recipe.get('hang'):
         _hang(gco, src.weights, sw0, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
         src.co = to_world(gco)
@@ -1116,9 +1117,11 @@ def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
 def _skirt(co, W, part, specs, retail, log):
     """a dress on retail's own skirt bones: each vertex of the parts takes the weights at the closest point of retail's dress
     (the triangles on bones named with `bones`, and those next to them), fading in over `y` (from, whole at). On the thighs and shins, as nearness had
-    it, Ultimecia's split round each leg that kicked back. retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
+    it, Ultimecia's split round each leg that kicked back. `out`: m further out from the hips, changing co (cloth that lies too
+    close on what moves under it). retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
     from scipy.spatial import cKDTree
     rco, rtri, RW = retail
+    hip = rco[[w.get('hip', 0) > .5 for w in RW]].mean(0) if any(sp.get('out') for sp in specs) else None
     for sp in specs:
         on = lambda b: sp['bones'] in b
         at = np.unique(rco.round(4), axis=0, return_inverse=True)[1].reshape(-1)[rtri]        # (one place, several vertices)
@@ -1140,6 +1143,9 @@ def _skirt(co, W, part, specs, retail, log):
                 for b, y in RW[v].items():
                     m[b] = m.get(b, 0.0) + f * float(s) * float(y)
             W[i] = {b: x for b, x in m.items() if x > 1e-3}
+            if sp.get('out'):
+                d = (co[i] - hip) * [1, 0, 1]
+                co[i] += d * f * sp['out'] / max(np.linalg.norm(d), 1e-6)
         log('skirt: parts %s, %d vertices on the bones of retail\'s dress' % (sp['parts'], len(sel)))
 
 
