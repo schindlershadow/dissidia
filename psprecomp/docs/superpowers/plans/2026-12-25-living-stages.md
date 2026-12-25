@@ -9,9 +9,11 @@
 - Off / Low / Medium / High where the cost differs; the default comes from a measurement on the phone, the Deck and a desktop card.
 - It must also look right with Ambient Occlusion, ray tracing, the free camera and OpenGL.
 - No game assets in the repository. Game addresses and stage rules stay in `games/dissidia/runtime`, drawing in `runtime/src`.
-- Before and after pictures of each one go to the user before the next starts.
+- **Proof of concept first (user, 25 Dec).** Each one is first a rough trial on one stage, on the branch `features-poc`, never merged. The user sees
+  pictures or a short clip with a first cost. Only what the user approves is built for real on `features-plan`, with tests, settings, all stages and the
+  checks above. All six trials are made; none waits for the answer to another.
 
-## Order
+## Order (of the trials)
 
 - [ ] **0. Grass default on phones** (running): cost of each level on the Retroid Pocket 6, then set the default.
 - [ ] **1. Grass that reacts.** Blades bend away from fighters, flatten under dashes, landings and heavy hits, and stand up again in about a second.
