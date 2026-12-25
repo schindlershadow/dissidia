@@ -20,6 +20,7 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 #include <memory>
 #include <mutex>
@@ -324,22 +325,50 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     return prefix;
 }
 
-// Test aid PSPRECOMP_FG_TEST_HUDHASH=1: a hash of the HUD layers' bytes as each picture is composed (fg_check hudsame:
-// a generated frame must carry, byte for byte, what its real frame carries).
-void log_hud_hash(const GeSceneFrame& f, bool real) {
-    static std::vector<uint8_t> px;
-    px.resize(size_t(f.w) * f.h * 4);
+// Test aid PSPRECOMP_FG_TEST_HUDHASH=1 (fg_check hudsame), read back from what really goes out: a hash of the HUD layers
+// each picture is composed with, for a generated picture how many pixels of the composed one are not those layers over the
+// host's output, and for each input of the host how many pixels are not the scene without HUD.
+const bool g_hud_test = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
+std::vector<uint8_t> read_fbo_px(GLuint fbo, int w, int h) {
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    GLint bound = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return px;
+}
+std::vector<uint8_t> read_tex_px(GLuint tex, int w, int h) {
     GLint bound = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.read_fbo);
-    uint64_t h = 1469598103934665603ull;
-    for (unsigned tex : {f.hud_tex, f.white_tex}) {
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glReadPixels(0, 0, f.w, f.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        for (uint8_t b : px) h = (h ^ b) * 1099511628211ull;
-    }
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return read_fbo_px(S.im.read_fbo, w, h);
+}
+// pixels whose colour differs by more than 2
+int apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    int n = 0;
+    for (size_t i = 0; i + 3 < a.size(); i += 4)
+        n += std::abs(a[i] - b[i]) > 2 || std::abs(a[i + 1] - b[i + 1]) > 2 || std::abs(a[i + 2] - b[i + 2]) > 2;
+    return n;
+}
+void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real) {
+    const auto hud = read_tex_px(f.hud_tex, f.w, f.h), white = read_tex_px(f.white_tex, f.w, f.h);
+    uint64_t h = 1469598103934665603ull;
+    for (const auto* px : {&hud, &white}) for (uint8_t b : *px) h = (h ^ b) * 1099511628211ull;
     std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
+    if (real || f.w != S.im.w || f.h != S.im.h) return;   // shortcut: compared only where layers and output are one size
+    auto want = read_tex_px(scene, f.w, f.h);
+    for (size_t i = 0; i + 3 < want.size(); i += 4)
+        for (int c = 0; c < 3; c++)
+            want[i + c] = uint8_t(std::min<int>(white[i + c], std::min(255, (want[i + c] * (255 - hud[i + 3]) + 127) / 255 + hud[i + c])));
+    std::fprintf(stderr, "[FGHUD] composed %d\n", apart(want, read_fbo_px(S.im.comp_fbo, f.w, f.h)));
+}
+void log_hud_input(const GeSceneFrame& f, GLuint src_fbo) {
+    const auto got = read_fbo_px(src_fbo, S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.comp_fbo, S.im.w, S.im.h);
+    std::fprintf(stderr, "[FGHUD] input %d\n", apart(got, read_fbo_px(S.im.comp_fbo, S.im.w, S.im.h)));
 }
 
 // Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
@@ -347,8 +376,7 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud.hud_tex, hud.white_tex);
     if (!dump.empty()) write_picture(dump + "gen.tga");
-    static const bool hash = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
-    if (hash) log_hud_hash(hud, real);
+    if (g_hud_test) log_hud_picture(scene, hud, real);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
@@ -357,10 +385,20 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 // The scene into a source image, then handed to the host.
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
-    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too (fg_check must fail on it)
-    static const bool hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED") != nullptr;
-    if (hudfeed) ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, f.scene_tex, f.hud_tex, f.white_tex);
-    ge_draw_copy_texture(hudfeed ? S.im.comp_tex : f.scene_tex, hudfeed ? S.im.w : f.w, hudfeed ? S.im.h : f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too, =part: only one element of it, the
+    // player's BRV number (fg_check must fail on both)
+    static const char* hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED");
+    if (hudfeed) {
+        const bool part = std::strcmp(hudfeed, "part") == 0;
+        const int w = S.im.w, h = S.im.h;   // the number's place on the PSP's 480 x 272 screen, rows counted from the bottom
+        const int x0 = part ? w * 60 / 480 : 0, x1 = part ? w * 140 / 480 : w, y0 = part ? h * 32 / 272 : 0, y1 = part ? h * 77 / 272 : h;
+        ge_draw_composite(S.im.comp_fbo, w, h, f.scene_tex, f.hud_tex, f.white_tex);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.comp_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, S.im.src_fbo[b.src]);
+        glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    if (g_hud_test) log_hud_input(f, S.im.src_fbo[b.src]);
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
