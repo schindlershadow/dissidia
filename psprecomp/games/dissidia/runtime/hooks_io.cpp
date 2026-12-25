@@ -585,6 +585,9 @@ bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& 
     return true;
 }
 
+// Stand-in files next to a fighter model x.gmo (tools/model_lod.py): the body, and the EX Mode / second form bodies (ntmod/build.py write_lods)
+constexpr const char* kLodSides[] = {".lod", ".ex1.lod", ".ex2.lod"};
+
 // NT fighter models that replace a model another mod brings with other animations (Bartz's Dissidia (2008) moves): the NT model with that mod's
 // animations, written to <mods>/.merged_models/ and served ahead of all others. Returns that folder, "" when there is nothing to merge.
 // Kept until one of the files changes: a merged model is 8 MB, too much to write at every start of a phone.
@@ -621,10 +624,14 @@ std::string merge_nt_models() {
         jobs.push_back({n, p, o->second});
     });
     std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.asset < b.asset; });
-    for (const Job& j : jobs) for (const std::string& f : {j.model, j.donor, j.model.substr(0, j.model.size() - 4) + ".lod", j.model.substr(0, j.model.size() - 4) + ".face"}) {
-        struct stat st{};   // (zeros: no such side file)
-        ::stat(f.c_str(), &st);
-        stamp += f + "\t" + std::to_string((long long)st.st_size) + "\t" + std::to_string((long long)st.st_mtime) + "\n";
+    for (const Job& j : jobs) {
+        std::vector<std::string> files{j.model, j.donor, j.model.substr(0, j.model.size() - 4) + ".face"};
+        for (const char* side : kLodSides) files.push_back(j.model.substr(0, j.model.size() - 4) + side);
+        for (const std::string& f : files) {
+            struct stat st{};   // (zeros: no such side file)
+            ::stat(f.c_str(), &st);
+            stamp += f + "\t" + std::to_string((long long)st.st_size) + "\t" + std::to_string((long long)st.st_mtime) + "\n";
+        }
     }
     if (jobs.empty()) { fs::remove_all(merged, ec); return ""; }
     std::vector<uint8_t> was;
@@ -647,8 +654,9 @@ std::string merge_nt_models() {
         o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
         o.close();
         if (!o) { std::fprintf(stderr, "[MERGE] cannot write %s: %s keeps the NT model's own animations\n", to.c_str(), j.asset.c_str()); fs::remove_all(merged, ec); return ""; }
-        for (const char* side : {".lod", ".face"})   // looked for next to the model
-            fs::copy_file(j.model.substr(0, j.model.size() - 4) + side, to.substr(0, to.size() - 4) + side, ec);
+        auto copy_side = [&](const char* side) { fs::copy_file(j.model.substr(0, j.model.size() - 4) + side, to.substr(0, to.size() - 4) + side, ec); };   // looked for next to the model
+        copy_side(".face");
+        for (const char* side : kLodSides) copy_side(side);
         ec.clear();
         std::fprintf(stderr, "[MERGE] %s: NT model with the animations of %s (%zu B)\n", j.asset.c_str(), j.donor.c_str(), out.size());
     }
@@ -855,11 +863,13 @@ void ensure_built(const std::string& host_info_path) {
         for (const auto& o : g_mods.overrides()) {
             const std::string& f = o.file;
             if (f.size() < 5 || f.compare(f.size() - 4, 4, ".gmo") != 0) continue;
-            const std::string lod = f.substr(0, f.size() - 4) + ".lod";
-            std::error_code ec;
-            if (!std::filesystem::exists(lod, ec)) continue;
-            psp_model_lod_add(lod);
-            if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+            for (const char* side : kLodSides) {
+                const std::string lod = f.substr(0, f.size() - 4) + side;
+                std::error_code ec;
+                if (!std::filesystem::exists(lod, ec)) continue;
+                psp_model_lod_add(lod);
+                if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+            }
         }
         if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
     }

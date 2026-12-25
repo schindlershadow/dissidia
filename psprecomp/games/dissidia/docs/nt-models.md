@@ -123,6 +123,13 @@ The same fights on the small devices (24 Dec, the player's own settings, ms a fr
 
 On the Deck, ray-traced shadows on High are what costs near a fighter: Low (its default) is the setting to use with NT models.
 
+Small GPUs (integrated graphics, Android) trace their rays against a near fighter's stand-in, the original model of ~2k triangles in the NT model's pose
+(`lod_rays_on` in `psp_ge_draw.cpp`, `psp_model_lod_draw`'s `rays`); the picture itself always shows the full model. It needs "HD Models: Simple When Far"
+on and the `.lod` files, which now also exist for the assists (`_a`) and the EX Mode / second form bodies (`.ex1.lod`, `.ex2.lod`: body sections of the
+same GMO). `PSPRECOMP_MODEL_LOD_RAYS=0|1` forces it. Desktop's built-in GPU (Raphael, 2 CU), 3v3, one run each with other assists: 32.9 -> 16.3 ms
+a frame, ray structure update 10.4 -> 0.5 ms, 406,906 -> 10,738 triangles. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
+full models' shadows, and by drawing the stand-ins themselves (`PSPRECOMP_MODEL_LOD_SIZE=99`) for the 19 fighters with an EX body and Bartz.
+
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
 light is left: 4-5 ms for both, same picture. The per-triangle colours those rays read are in the card's memory where the CPU can write it

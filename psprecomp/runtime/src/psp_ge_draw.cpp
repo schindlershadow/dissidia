@@ -3958,7 +3958,7 @@ static bool cap_defer_ok(const GeState& st, int target);
 static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool rt, uint32_t tex, const float* fix_vm);
 // Triangles a scene may hold: the ray-traced one and the fighter mask. Six NT fighters with their assists are 1.5 million (RX 7900: 4 ms a frame more than
 // with the small limits), so graphics cards take them all; the Deck's graphics and phones keep the small limits.
-static size_t cap_max_tris(bool mask) {
+static bool cap_big_gpu() {
     static const bool big = [] {
 #ifdef __ANDROID__
         return false;
@@ -3967,12 +3967,17 @@ static size_t cap_max_tris(bool mask) {
         return !psp_gpu_integrated_name(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));   // no ray query, or OpenGL (Deck: 16 against 24 ms a frame)
 #endif
     }();
+    return big;
+}
+static size_t cap_max_tris(bool mask) {
+    const bool big = cap_big_gpu();
     static const size_t rt = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : big ? 3000000u : 400000u;
     static const size_t rml = ENV_HOT("PSPRECOMP_RML_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RML_MAX_TRIS"))) : big ? 3000000u : 200000u;
     return mask ? rml : rt;
 }
 static long g_cap_left_rt = 0, g_cap_left_rml = 0;   // draws left out at the limit since the last [CAPLIMIT] line
 static size_t g_cap_pend_rt[GE_MAX_TARGETS], g_cap_pend_rml[GE_MAX_TARGETS];   // triangles the pending capture jobs may still add (the size limits)
+static bool g_rt_stand_in = false;   // rt_capture: a stand-in's draw; the bound texture is the full model's, good for its colour, not for its alpha
 static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool fx = false, const float* fix_vm = nullptr) {
     psp_spike::Scope pf_spk_(psp_spike::P_RTCAP);
     RtCpuT rt_cpu_t_(&g_rt_cpu.cap);
@@ -3988,7 +3993,7 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     if (out.size() / 9 + (fx ? 0u : g_cap_pend_rt[target] + g_rt_parts[target].tris) > (fx ? size_t(100000) : cap_max_tris(false))) { g_rt_why = "limit"; if (!fx) g_cap_left_rt++; return; }
     // What a reflection shows where it hits one of these triangles (cheap hit shade, docs/VULKAN_PORT.md): the average of the
     // texture bound for the draw times the vertex colour (or the lit material), one RGBA8 per triangle.
-    const uint32_t tex = st.texture_enable ? ge_texture_bound_avg_color() : 0xFFFFFFFFu;
+    const uint32_t tex = st.texture_enable ? ge_texture_bound_avg_color() | (g_rt_stand_in ? 0xFF000000u : 0u) : 0xFFFFFFFFu;
     // A mostly transparent texture is a cut-out / glow / haze card; as an opaque reflector it shows as a bright flat
     // quad. Such draws are left out of the scene.
     if (!fx && st.texture_enable && (tex >> 24) < 200 && (st.tex_func_rgba || st.alpha_test_enable)) { g_rt_why = "transparent-texture"; return; }
@@ -4007,6 +4012,23 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
             o[0] = m[0] * v.pos[0] + m[3] * v.pos[1] + m[6] * v.pos[2] + m[9];
             o[1] = m[1] * v.pos[0] + m[4] * v.pos[1] + m[7] * v.pos[2] + m[10];
             o[2] = m[2] * v.pos[0] + m[5] * v.pos[1] + m[8] * v.pos[2] + m[11]; }, nullptr);
+}
+// Small GPUs: the rays see a high-detail fighter as its stand-in (psp_model_lod.h, ~2k triangles instead of ~100k), the picture keeps the full
+// model. Deck, 3v3 of NT fighters: updating 400,000 triangles for the rays took 4 ms of GPU time a frame. PSPRECOMP_MODEL_LOD_RAYS=0|1 forces it.
+static bool g_rt_skip = false;   // the draw being tracked is in the ray-traced scene as its stand-in
+static bool lod_rays_on() {
+    static const int env = ENV_HOT("PSPRECOMP_MODEL_LOD_RAYS") ? std::atoi(ENV_HOT("PSPRECOMP_MODEL_LOD_RAYS")) : -1;
+    return psp_screenfx_active() && psp_rt_scene_wanted() && (env >= 0 ? env != 0 : !cap_big_gpu());
+}
+static void rt_capture_stand_in(uint8_t* rdram, int prim_type, int count) {
+    const GeState& st = ge_get_state();
+    const int cur = g_current_target;
+    if (cur < 0 || g_ab_shadow || st.clear_mode || !st.depth_test_enable || st.depth_write_disable) return;
+    ++g_draw_seq;   // a draw of its own for the capture workers
+    const bool fixed = g_fx_vote[cur].n > 0 && !g_rt_nofix && std::memcmp(st.view_matrix, g_fx_vote[cur].view, 12 * sizeof(float)) != 0;
+    g_rt_stand_in = true;
+    rt_capture(st, rdram, prim_type, count, cur, false, fixed ? g_fx_vote[cur].view : nullptr);
+    g_rt_stand_in = false;
 }
 // The triangles (world space) of one draw and their colours, into t (its old contents go). Run by rt_capture, or for a fighter by a capture
 // worker (CapPool): it only reads its other arguments.
@@ -4949,7 +4971,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         if (st.depth_test_enable && !st.depth_write_disable) {
             g_fx_n[cur]++;
             const size_t dump_t0 = g_rt_tris[cur].size();
-            if (psp_rt_scene_wanted()) { const size_t t0 = g_rt_tris[cur].size(), c0 = g_rt_cols[cur].size(); const bool fixed = g_fx_vote[cur].n > 0 && !g_rt_nofix && std::memcmp(st.view_matrix, g_fx_vote[cur].view, 12 * sizeof(float)) != 0; const bool stage = st.vertex_type == 0x11au; const uint64_t pkey = stage ? rt_persist_key(st, rdram, prim_type, count, fixed) : 0; const auto rt_t0 = g_rt_cpu_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); const bool reused = stage && rt_persist_reuse(cur, pkey); g_rt_reused_seq = reused && !fixed ? g_draw_seq : ~0ull;
+            if (psp_rt_scene_wanted() && !g_rt_skip) { const size_t t0 = g_rt_tris[cur].size(), c0 = g_rt_cols[cur].size(); const bool fixed = g_fx_vote[cur].n > 0 && !g_rt_nofix && std::memcmp(st.view_matrix, g_fx_vote[cur].view, 12 * sizeof(float)) != 0; const bool stage = st.vertex_type == 0x11au; const uint64_t pkey = stage ? rt_persist_key(st, rdram, prim_type, count, fixed) : 0; const auto rt_t0 = g_rt_cpu_log ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point(); const bool reused = stage && rt_persist_reuse(cur, pkey); g_rt_reused_seq = reused && !fixed ? g_draw_seq : ~0ull;
                 if (g_rt_cpu_log && reused) { g_rt_cpu.cat_n[0]++; g_rt_cpu.cat_ms[0] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_t0).count(); }
                 if (!reused) { rt_capture(st, rdram, prim_type, count, cur, false, fixed ? g_fx_vote[cur].view : nullptr); if (g_rt_cpu_log) { const int cat = stage ? 1 : ge_vtype_weight(st.vertex_type) ? 2 : 3; g_rt_cpu.cat_n[cat]++; g_rt_cpu.cat_tris[cat] += long((g_rt_tris[cur].size() - t0) / 9); g_rt_cpu.cat_ms[cat] += std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - rt_t0).count(); } if (fixed) rt_fix_view(g_rt_tris[cur], t0, st.view_matrix, g_fx_vote[cur].view); if (stage) rt_persist_note(cur, t0, c0, pkey); if (g_rt_tris[cur].size() > t0) glow_draw(cur, st, stage ? pkey : rt_persist_key(st, rdram, prim_type, count, fixed), g_rt_tris[cur].data() + t0, g_rt_tris[cur].size() - t0); else if (g_glow_log) glow_log_skipped(st, g_rt_why); }
                 else if (psp_stage_has_glow() || psp_stage_glow_pick_point(nullptr)) glow_draw(cur, st, pkey, g_rt_reused->tris.data(), g_rt_reused->tris.size()); }
@@ -5195,8 +5217,13 @@ static void ge_draw_prim_one(
         // a replacement model's mouth copies (psp_draw_variant.h): only the one its face animation picked is drawn
         if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_draw_variant_skip(rdram, count))
             return;
-        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type) && psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one))
-            return;
+        g_rt_skip = false;
+        if (count > 0 && ge_vtype_weight(sl.vertex_type) != 0 && !ge_vtype_through(sl.vertex_type)) {
+            bool skip = false;
+            if (psp_model_lod_draw(rdram, g_frame_counter, prim_type, count, &ge_draw_prim_one, lod_rays_on() ? &rt_capture_stand_in : nullptr, &skip)) return;
+            g_rt_skip = skip;
+            ++g_draw_seq;   // (not the stand-in's draw)
+        }
     }
     // Phase 11.4 / Plan 02 Task 2 — alternate-path GE PRIM investigation.
     //

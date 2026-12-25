@@ -1,8 +1,8 @@
 // psp_model_lod.h — far-distance stand-in models for high-detail replacement models (format: games/dissidia/tools/model_lod.py).
 //
 // A .lod file pairs a replacement model with the model it replaced (draw recognition, bone mapping, original meshes and
-// textures). While such a fighter is small on screen, the original is drawn instead, posed by the same matrices. Files
-// live in guest memory the game never sees (psp_kmem). Drawing only.
+// textures). While such a fighter is small on screen, the original is drawn instead, posed by the same matrices.
+// Small GPUs also trace their rays against it. Files live in guest memory the game never sees (psp_kmem). Drawing only.
 #pragma once
 #include <cstdint>
 #include <string>
@@ -17,4 +17,7 @@ void psp_model_lod_set_enabled(bool on);
 /// Called by the GE draw path for every skinned, non-through draw before it is drawn. Returns true when the draw is to
 /// be skipped (its fighter is far: the stand-in was, or will be, drawn through `emit`, which draws with the current GE
 /// state).
-bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, void (*emit)(uint8_t* rdram, int prim_type, int count));
+/// rays (or nullptr): a near fighter is drawn in full, but the ray-traced scene gets its stand-in, through this. *rays_done: it did, so this
+/// draw is not captured for the rays.
+using PspModelLodEmit = void (*)(uint8_t* rdram, int prim_type, int count);
+bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, PspModelLodEmit emit, PspModelLodEmit rays, bool* rays_done);

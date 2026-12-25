@@ -22,6 +22,8 @@ uint32_t psp_kmem_bump_alloc_named(uint32_t, const char*) { host++; return 0; } 
 
 static int emitted = 0;
 static void emit(uint8_t*, int, int) { emitted++; }
+static int rays_emitted = 0;
+static void rays(uint8_t*, int, int) { rays_emitted++; }
 
 // one part, one mesh of `count` vertices whose bytes are `fill`, one bone, one stand-in triangle
 static std::string file(int n, uint16_t part, uint32_t count, uint8_t fill) {
@@ -50,20 +52,31 @@ int main() {
     g_st.vertex_type = 0x123; g_st.index_addr = 0;
     g_st.proj_matrix[5] = 1.f; g_st.proj_matrix[15] = 100.f;   // far away
     uint32_t frame = 10;
+    bool skip = true;
     for (int i = 0; i < 12; i++, frame++) {
         g_st.vertex_addr = 0x08900000u + uint32_t(i) * 0x100u;
         std::memset(ram.data() + psp_off(g_st.vertex_addr), i + 1, 64);
         emitted = 0;
-        CHECK(psp_model_lod_draw(ram.data(), frame, 3, 30, emit));
+        CHECK(psp_model_lod_draw(ram.data(), frame, 3, 30, emit, nullptr, &skip));
         CHECK(emitted == 1);
     }
     CHECK(xhi == 12 && host == 0);
     g_st.vertex_addr = 0x08900000u;   // the address now holds another fighter's mesh, then nobody's
     std::memset(ram.data() + psp_off(g_st.vertex_addr), 7, 64);
-    CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit));
+    CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, nullptr, &skip));
     std::memset(ram.data() + psp_off(g_st.vertex_addr), 99, 64);
-    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit));
-    CHECK(!psp_model_lod_draw(ram.data(), frame, 3, 31, emit));
+    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, nullptr, &skip));
+    CHECK(!psp_model_lod_draw(ram.data(), frame, 3, 31, emit, nullptr, &skip));
+    // near: drawn in full; the rays get the stand-in when asked, and the full draw is then not captured for them
+    std::memset(ram.data() + psp_off(g_st.vertex_addr), 7, 64);
+    g_st.proj_matrix[15] = 1.f; emitted = 0;
+    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, nullptr, &skip) && !skip && emitted == 0 && rays_emitted == 0);
+    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && skip && emitted == 0 && rays_emitted == 1);
+    psp_model_lod_set_enabled(false);   // "Simple When Far" off: full models for the rays too
+    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && rays_emitted == 1);
+    psp_model_lod_set_enabled(true);
+    g_st.proj_matrix[15] = 100.f;   // far: drawn as the stand-in, whose own draw is what the rays capture
+    CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && emitted == 1 && rays_emitted == 1);
     for (const auto& p : files) std::remove(p.c_str());
     std::printf(failures ? "%d failed\n" : "ok\n", failures);
     return failures != 0;

@@ -28,7 +28,7 @@ struct TexRow { uint32_t fmt, w, h, px, clut, len; };
 
 struct Model {
     std::string path;
-    std::vector<uint8_t> file;
+    size_t size = 0;           // of the file
     uint32_t blob_guest = 0;   // guest address of the blob (vertex + texture data), once placed
     uint32_t hdr = 0;
     bool place_failed = false;
@@ -44,7 +44,7 @@ struct Inst {
     uint32_t stamp[kMaxBones];
     bool far = false;
     uint32_t far_frame = ~0u;     // frame the far decision was made for
-    bool part_ok[kMaxParts];           // this frame: the part is drawn as the stand-in
+    bool part_ok[kMaxParts];           // this frame: the part is drawn as the stand-in (near: the rays get the stand-in)
 };
 
 std::vector<Model> g_models;
@@ -65,14 +65,20 @@ template <class T> bool rd(const std::vector<uint8_t>& f, size_t& o, T& v) {
 }
 
 bool load(Model& md, uint8_t* rdram) {
-    std::ifstream in(md.path, std::ios::binary);
-    md.file.assign(std::istreambuf_iterator<char>(in), {});
-    const auto& f = md.file;
+    std::ifstream in(md.path, std::ios::binary | std::ios::ate);
+    md.size = in ? size_t(in.tellg()) : 0;
+    uint8_t head[8] = {};
+    in.seekg(0); in.read(reinterpret_cast<char*>(head), 8);
+    uint32_t tables = 0; std::memcpy(&tables, head + 4, 4);
+    if (!in || tables > md.size) return false;
+    std::vector<uint8_t> f(tables);   // the tables only: place() reads the rest once the fighter is in a battle (27 mods: 228 files, 43 MB)
+    in.seekg(0); in.read(reinterpret_cast<char*>(f.data()), std::streamsize(tables));
+    if (!in) return false;
     size_t o = 0; char magic[4]; uint32_t hdr = 0, ver = 0, nh = 0, nb = 0, nd = 0, nt = 0;
     if (f.size() < 28) return false;
     std::memcpy(magic, f.data(), 4); o = 4;
     if (std::memcmp(magic, "DLOD", 4) || !rd(f, o, hdr) || !rd(f, o, ver) || ver != 1 || !rd(f, o, nh) || !rd(f, o, nb) || !rd(f, o, nd) || !rd(f, o, nt)) return false;
-    if (nb > kMaxBones || hdr > f.size()) return false;
+    if (nb > kMaxBones) return false;
     for (uint32_t i = 0; i < nh; i++) {
         HdRow r{}; uint8_t np = 0, pad[3];
         if (!rd(f, o, r.part) || !rd(f, o, r.mesh) || !rd(f, o, r.vt) || !rd(f, o, r.count) || !rd(f, o, r.stride) || o + kKey + 12 > f.size()) return false;
@@ -101,7 +107,7 @@ bool load(Model& md, uint8_t* rdram) {
 // extra region first: the host heap has room for two or three, so later matches drew every far fighter in full.
 bool place(Model& md, uint8_t* rdram) {
     if (md.blob_guest || md.place_failed) return md.blob_guest != 0;
-    const size_t blob = md.file.size() - md.hdr;
+    const size_t blob = md.size - md.hdr;
     static const bool old_heap = ENV_HOT("PSPRECOMP_MODEL_LOD_HEAP_OLD") != nullptr;
     if (!old_heap) md.blob_guest = psp_kmem_bump_alloc_xhi(uint32_t(blob + 64), "MODEL_LOD", true);
     if (!md.blob_guest) md.blob_guest = psp_kmem_bump_alloc_named(uint32_t(blob + 64), "MODEL_LOD");
@@ -111,10 +117,15 @@ bool place(Model& md, uint8_t* rdram) {
         return false;
     }
     md.blob_guest = (md.blob_guest + 15u) & ~15u;
-    std::memcpy(rdram + psp_off(md.blob_guest), md.file.data() + md.hdr, blob);
+    std::ifstream in(md.path, std::ios::binary);
+    in.seekg(std::streamoff(md.hdr)); in.read(reinterpret_cast<char*>(rdram + psp_off(md.blob_guest)), std::streamsize(blob));
+    if (!in) {
+        md.blob_guest = 0; md.place_failed = true;
+        std::fprintf(stderr, "[MODEL_LOD] %s: cannot be read: the full model stays\n", md.path.c_str());
+        return false;
+    }
     std::fprintf(stderr, "[MODEL_LOD] %s: %zu draws recognised, %zu stand-in draws, %zu textures, %zu KB at %08X\n", md.path.c_str(), md.hd.size(),
                  md.draws.size(), md.tex.size(), blob / 1024, md.blob_guest);
-    md.file.clear(); md.file.shrink_to_fit();
     return true;
 }
 
@@ -207,7 +218,8 @@ void psp_model_lod_add(const std::string& path) {
 bool psp_model_lod_any() { return !g_models.empty(); }
 void psp_model_lod_set_enabled(bool on) { g_enabled = on; }
 
-bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, void (*emit)(uint8_t*, int, int)) {
+bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, PspModelLodEmit emit, PspModelLodEmit rays, bool* rays_done) {
+    *rays_done = false;
     if (g_in_emit || g_models.empty() || g_mode == 0) return false;
     for (size_t mi = g_loaded; mi < g_models.size(); mi++) {
         Model& m = g_models[mi];
@@ -245,8 +257,9 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
         const int b = r.pal[s];
         if (b < kMaxBones) { std::memcpy(in.m[b], &st.bone_matrix[s * 12], sizeof in.m[b]); in.stamp[b] = frame; }
     }
-    if (!in.far) return false;
-    if (r.part_first) in.part_ok[r.part] = emit_part(rdram, frame, in, md, r.part, emit);
+    if (!in.far && (!rays || !g_enabled)) return false;
+    if (r.part_first) in.part_ok[r.part] = emit_part(rdram, frame, in, md, r.part, in.far ? emit : rays);
+    if (!in.far) { *rays_done = in.part_ok[r.part]; return false; }
     (void)prim_type;
     return in.part_ok[r.part];
 }
