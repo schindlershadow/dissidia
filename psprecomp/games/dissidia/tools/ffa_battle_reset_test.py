@@ -10,6 +10,7 @@ How: PSPRECOMP_TEST_FB_THEN=ffa2ffa (tagteam_menu.cpp `fb_then_ffa`) with fixed 
 `[TTSIG] battle N <when>: host H guest G` lines (tagteam.cpp tt_state_sig: a hash of the per-battle host state = ttser::battle, and of every fighter block's non-pointer words) at battle ages 2 and 120 ticks.
 Checks: the second battle logs the same host and guest signatures as the first one (the first battle of a process is a fresh launch's battle), the same `[SUMUSED]` / `setup bs=` character lines, and
 [TTRESET] ran for it. The model memory of the first battle is given back (#259): `[POOLGEN] setup: N KB ... freed` (the pool's total is no measure, it differs by 200 KB with the assists drawn); PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1 in --env fails it.
+The sound registry holds as many banks before the second battle as before the first; PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1 in --env fails it.
 PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1 in --env: the old behaviour (the host signature differs: FAIL).
 Exit 0 = PASS, 1 = FAIL, 2 = could not run (the first battle never ended)."""
 import argparse
@@ -41,7 +42,7 @@ def main():
     env.update({'PSPRECOMP_TAGTEAM': '1', 'PSPRECOMP_TAGTEAM_LOG': '1', 'PSPRECOMP_TEST_FB_THEN': 'ffa2ffa', 'PSPRECOMP_TEST_PLAYER_CHAR': '24', 'PSPRECOMP_NO_SAVE': '1',
                 'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_CLOUD': '0',
                 'PSPRECOMP_TAGTEAM_FFA': '4', 'PSPRECOMP_TAGTEAM_TEST_FFACUSTOM': '1', 'PSPRECOMP_TAGTEAM_TEST_FFACFG': '22,255;15,255;20,255', 'PSPRECOMP_TAGTEAM_TEST_FFAP1': '24,255',
-                'PSPRECOMP_TAGTEAM_STATESIG': '1'})   # fixed picks (no random mains / tag-ins), frozen CPU brains (BT_NO_FREEZE unset)
+                'PSPRECOMP_TAGTEAM_STATESIG': '1', 'PSPRECOMP_SNDREG_LOG': '1'})   # fixed picks (no random mains / tag-ins), frozen CPU brains (BT_NO_FREEZE unset)
     for kv in a.env:
         k, v = kv.split('=', 1)
         env[k] = v
@@ -51,7 +52,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars', '[POOLGEN]')
+    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars', '[POOLGEN]', '[SNDREG]')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -138,6 +139,10 @@ def main():
     second = text[cut:] if cut is not None else []
     freed = [re.search(r'\((load [1-9]\d*, spawn \d+, portrait [1-9]\d*) blocks\)', l) for l in second if '[POOLGEN] setup:' in l]
     check(any(freed), 'the first battle\'s model and portrait blocks were freed at the second setup')
+    # the sound banks in the registry when a Free-for-all is handed over: the same before both (the tagged-in fighters' "(rare)" voice banks stayed, with freed data)
+    used = [next((int(m.group(1)) for l in reversed(text[:next((i for i, l in enumerate(text) if '[FB2V2] %s battle' % w in l), 0)]) for m in [re.search(r'(\d+) of 32 used', l)] if m), None) for w in ('first', 'second')]
+    rare = sum(1 for l in text[:cut] if "[voice](rare)'" in l)
+    check(rare > 0 and used[0] is not None and used[0] == used[1], 'no sound bank of the first battle stayed registered (%s before it, %s after; %d rare voice banks loaded)' % (used[0], used[1], rare))
     if not any('setup bs=' in l for l in second):
         lines.append('FAIL  the second Free-for-all never started (no second setup line)')
         print('\n'.join(lines))

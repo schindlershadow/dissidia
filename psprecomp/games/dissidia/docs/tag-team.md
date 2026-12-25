@@ -998,6 +998,11 @@ sound from it, the entry is lent to the library's first slot for that one call, 
 nothing changes. `sndreg_make_room` still decides when more than 32 are needed. `PSPRECOMP_TAGTEAM_SNDBANKS_OLD=1`: 20 only. `PSPRECOMP_SNDREG_LOG=1` logs each
 such sound (`[SNDX]`). Check: `tagteam_test.py --only sp_ffa_assist_banks`.
 
+A member who tags in gets one more bank, his assist lines (`p_<code>[voice](rare)`, `voice_banks_load`, a block of our own in `g_vbanks`). `voice_banks_release` takes it out of the
+registry (`FUN_08842650`) before it frees the data (`FUN_08842450`), as retail's file release does. Left in, each battle filled 1-3 of the 32 entries for good, and a later battle's
+bank of the same name got the old entry with its freed data. The block's unused entries hold index -1: with 0, `FUN_08842650` also took out entry 0, the game's common sounds
+(`sndreg_make_room` calls it in the fight). `PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1`: not taken out. Check: `sp_battle_reset`.
+
 ### Assist Change and the finish-mark scrubs
 
 `+0x380` bit 0x20000000 (invincible) is held by six byte flags `+0x1268..+0x126D` (`FUN_08B34E98` sets, `FUN_08B34ED0` clears). `+0x126B` is the finish machine's;

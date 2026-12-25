@@ -8636,7 +8636,9 @@ std::vector<uint32_t> g_vbanks; std::set<int> g_vbank_chars, g_vbank_released;
 std::map<uint32_t, float> g_callbank_hold;   // bank block -> battle tick until which a call line playing from it must keep its registry slot (sndreg_make_room)
 void voice_banks_release() {
     TtStep tt_step_("voice_banks_release");
-    for (uint32_t o : g_vbanks) if (rd(o + 24u)) call(0x08842450u, o);
+    // Out of the registry first, as retail's file release does: the entry kept its name with freed data, and the next battle's bank of that name only added a reference.
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_VBANKFREE_OLD") != nullptr;
+    for (uint32_t o : g_vbanks) { if (!old) call(0x08842650u, o); if (rd(o + 24u)) call(0x08842450u, o); }
     g_vbanks.clear(); g_vbank_chars.clear(); g_vbank_released.clear(); g_snd_released.clear(); g_fx_holder.clear(); g_fx_released.clear(); g_own_load.clear(); g_gone_since.clear(); g_unref_since.clear();
 }
 // A departed character's effect pack (objx 'effe', 1.06-1.17 MB in the effect pool) is released as the file release
@@ -9164,7 +9166,8 @@ void voice_banks_load(uint32_t A) {
         if (!buf) { if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s: size %u, no buffer\n", path, sz); continue; }
         gw_b(g_ram, psp_off(0x089D5F1Cu)) = 1; const uint32_t got = call(0x088FE708u, scratch, buf, sz, 0); gw_b(g_ram, psp_off(0x089D5F1Cu)) = 0;
         const uint32_t o = psp_kmem_bump_alloc_named(0x60u, "TAGTEAM_VBANK"); 
-        if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, 0); call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
+        if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, q < 36u && q % 12u == 8u ? 0xFFFFFFFFu : 0u);   // (index -1: with 0 FUN_08842650 took the game's common sounds, entry 0, out)
+            call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
             if (rd(o + 24u)) { g_vbanks.push_back(o); if (ok(frec, 0xF0)) call(0x088424C4u, o, rd(frec)); } }
         call(0x08890A00u, buf);
         if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s (char %d): %u bytes, sound block %08X at %08X\n", path, c, sz, o ? rd(o + 24u) : 0u, o && rd(o + 24u) ? call(0x088A0CF8u, rd(o + 24u)) : 0u);
