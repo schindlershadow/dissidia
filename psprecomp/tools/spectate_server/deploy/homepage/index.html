@@ -60,10 +60,10 @@ footer a{color:inherit;text-decoration:underline;text-underline-offset:3px}
 -webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);-webkit-mask-composite:source-in;
 mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%);mask-composite:intersect}
 .fighter.r{right:0}.fighter.l{left:0;transform:scaleX(-1)}
-/* the entrance, once: the title, then a fighter from each side (when its picture is there), then the top pair's score. After it the two fighters drift a little, slowly. Without scripts the page is simply there. */
-@keyframes rise{from{opacity:0;translate:0 14px}}@keyframes fromside{from{opacity:0;translate:var(--from) 0}}@keyframes drift{to{translate:0 -8px}}@keyframes fade{from{opacity:0}}
+/* the entrance, once: the title, then a fighter from each side (when its picture is there), then the top pair's score. After it the fighters stand still. Without scripts the page is simply there. */
+@keyframes rise{from{opacity:0;translate:0 14px}}@keyframes fromside{from{opacity:0;translate:var(--from) 0}}@keyframes fade{from{opacity:0}}
 h1{animation:rise .7s cubic-bezier(.16,1,.3,1) backwards}.intro,.go{animation:rise .6s .12s cubic-bezier(.16,1,.3,1) backwards}.duel.in{animation:rise .6s .45s cubic-bezier(.16,1,.3,1) backwards}
-.fighter:not(.in){visibility:hidden}.fighter.in{--from:40px;animation:fromside .8s cubic-bezier(.16,1,.3,1) backwards,drift 9s 1s ease-in-out infinite alternate}.fighter.l.in{--from:-40px;animation-duration:.8s,11s}
+.fighter:not(.in){visibility:hidden}.fighter.in{--from:40px;animation:fromside .8s cubic-bezier(.16,1,.3,1) backwards}.fighter.l.in{--from:-40px}
 .bg.off *{animation-play-state:paused}
 @media (prefers-reduced-motion:reduce){h1,.intro,.go,.duel.in{animation:none}.fighter.in{animation:fade .3s backwards}}
 .tile img.sh{width:100%;height:100%;left:0;top:0}
@@ -81,7 +81,7 @@ border-bottom:1px solid rgba(217,180,90,.35);background:linear-gradient(90deg,rg
 .disc .err{color:#ff9b9b}.disc .short{display:none}
 footer button{font:inherit;color:inherit;background:none;border:0;padding:0;cursor:pointer;text-decoration:underline dotted}
 @media (max-width:760px){.disc button{min-height:44px;font-size:.75rem}.disc{font-size:.8rem;gap:8px;padding:6px 10px}.disc .long,.disc b{display:none}.disc .short{display:inline}}
-@media (max-width:1000px){.bg{-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}.shade{background:radial-gradient(46% 75% at 50% 45%,rgba(5,7,34,.9),rgba(5,7,34,.3) 80%,transparent)}.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.nodisc .fighter.l{left:2vw}.nodisc .fighter.r{right:2vw}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
+@media (max-width:1000px){.bg{-webkit-mask-image:linear-gradient(#000 72%,transparent);mask-image:linear-gradient(#000 72%,transparent)}.shade{background:radial-gradient(46% 75% at 50% 45%,rgba(5,7,34,.9),rgba(5,7,34,.3) 80%,transparent)}.fighter,.fighter.port,.nodisc .fighter{max-width:46%;height:34vh;opacity:.9;bottom:auto;top:58px}.first{justify-content:flex-start;padding-top:calc(34vh + 70px);min-height:0}.fighter.l,.nodisc .fighter.l{left:max(2vw,50% - 38vh)}.fighter.r,.nodisc .fighter.r{right:max(2vw,50% - 38vh)}.fighter.port{-webkit-mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%,#000 70%,transparent);mask-image:linear-gradient(90deg,transparent 2%,#000 16%,#000 84%,transparent 98%),linear-gradient(180deg,transparent 3%,#000 15%,#000 70%,transparent)}.wall{--tw:max(116px,13vmax)}.about>div{grid-template-columns:1fr}}
 @media (max-width:560px){.go .btn{flex:1 1 100%}.duel{gap:6px 14px;min-height:116px}.duel span{font-size:1rem}.duel b{font-size:2.5rem}}
 </style></head>
 <body><div class="bg" id="bg" aria-hidden="true"><div class="wall" id="wall"></div><div class="shade"></div></div>
