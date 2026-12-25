@@ -1232,6 +1232,7 @@ bool l30_decide_next() {
         if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
     }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
+    if (n == 1) { g_l30_next_t_ms = l30_now_ms() + 1000.0 / 30.0; g_l30_next_phase = 0.0f; return g_l30_next_logic = true; }   // 30 real frames online: never a drawn-only one
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
         g_l30_next_phase = static_cast<float>((g_l30_frame + 1) % n) / static_cast<float>(n);
@@ -1453,6 +1454,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the
         // draw rate: offline, or online when everyone keeps their own rate (30 Hz logic); else it would run other steps.
         if (fg_fight_phase() && (own_rate || (!cap && !dissidia_ttnet_running()))) rate = psp_fg_real_cap(rate);
+        // test aid PSPRECOMP_TEST_RATE_FLIP=<ms>: online, this copy's real rate moves between its own and 30 every <ms> of a fight, as frame generation's cap can
+        { static const int flip = ENV_HOT("PSPRECOMP_TEST_RATE_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_FLIP")) : 0;
+          if (flip > 0 && own_rate && fg_fight_phase() && ((now_ms() / flip) & 1)) rate = 30; }
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
         psp_display_set_vblank_hz(rate > 60 ? rate : 60);
         if (r32(timer + 0x10u) != static_cast<uint32_t>(interval) || g_rate != rate) {
@@ -1494,7 +1498,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
         psp_fg_allow(fighting, fight && !g_hud_pause_hold && (burst || held));   // not allowed for a burst or cut-in, not a pause
         // EX Bursts and summon cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
-        psp_display_set_clock_fight(fg_fight_phase() && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
+        psp_display_set_clock_fight(fg_fight_phase() && g_rate > 30 && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -1629,6 +1633,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_l30_logic_now) gen++;
         static uint32_t seq = 0;
         GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now; tag.t_ms = next_t_ms;
+        if (g_rate <= 30) tag = GeInterpTag{};   // nothing to blend: the frame is shown as it is, as without 30 Hz logic
         ge_interp_set_frame(g_l30_list_tag);
         static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
         if (iptrace2 && g_battle_age > 600.f) std::fprintf(stderr, "[IPF] frame end tick %llu: list tag seq %u rec %d; next frame seq %u gen %u rec %d phase %.3f\n", (unsigned long long)g_tick,
@@ -3205,7 +3210,10 @@ bool on_world_map() {
 bool l30_active() {
     static bool on = false;
     static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
-    const bool want = logic30() && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
+    // Online the logic mode does not follow this copy's real rate (frame generation's cap, a Frame Rate change): switching it in a
+    // fight ran one lock-step frame with a zero step on that copy only: a split. At 30 every frame is then a gameplay frame.
+    const bool rate_ok = g_rate > 30 || psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
+    const bool want = logic30() && rate_ok && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
     // A summon cut-in (also pause, KO cams) stops the fighters' updates for seconds and battle_running() goes false,
@@ -3217,7 +3225,7 @@ bool l30_active() {
     const bool running = battle_running();
     if (running) last_run_ms = now_ms;
     const bool held = !running && now_ms - last_run_ms < hold_ms;
-    on = want || (on && logic30() && g_rate > 30 && overlay_id() == 1 && (running || held) && in_fight());
+    on = want || (on && logic30() && rate_ok && overlay_id() == 1 && (running || held) && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
     psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
