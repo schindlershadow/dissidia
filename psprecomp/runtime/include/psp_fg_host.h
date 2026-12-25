@@ -50,7 +50,7 @@ private:
     std::chrono::steady_clock::time_point asked_;
     std::shared_ptr<struct FgRead> read_;   // Windows: the overlapped read in flight and its buffer
     std::intptr_t ctrl_ = -1, ctx_ = -1, wake_ = -1;
-    std::intptr_t proc_ = -1, job_ = -1;   // Windows: the helper, and the job that ends it with us
+    std::intptr_t proc_ = -1, job_ = -1;   // Windows: the helper, and the job that ends it with us; Linux: job_ = the pipe to its killer
     int device_ = -1;
     std::atomic<bool> lost_{false}, quit_{false};
     std::mutex mu_;

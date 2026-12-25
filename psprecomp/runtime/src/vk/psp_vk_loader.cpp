@@ -2,6 +2,7 @@
 #include <SDL.h>
 #include <SDL_vulkan.h>
 #include <cstdio>
+#include <cstring>
 #include <mutex>
 #ifdef __ANDROID__
 #include "../psp_gpu_driver.h"
@@ -79,7 +80,13 @@ void load_instance(VkInstance instance) {
 
 void load_device(VkDevice device) {
     if (!vkGetDeviceProcAddr) return;
-#define L(n) if (auto p = (PFN_##n)vkGetDeviceProcAddr(device, #n)) n = p;
+    // Only device commands: instance and physical-device ones keep their instance pointers. A loader answers NULL for them
+    // here, a layer may not (MAKO 3.1.0: its hook then ran with the wrong handle and the first surface query crashed).
+    auto device_command = [](const char* n) {
+        return !std::strstr(n, "PhysicalDevice") && std::strcmp(n, "vkDestroyInstance") && std::strcmp(n, "vkDestroySurfaceKHR") &&
+               std::strcmp(n, "vkCreateDevice") && std::strcmp(n, "vkEnumerateDeviceExtensionProperties") && !std::strstr(n, "DebugUtils");
+    };
+#define L(n) if (device_command(#n)) { if (auto p = (PFN_##n)vkGetDeviceProcAddr(device, #n)) n = p; }
     PSP_VK_FUNCS(L)
 #undef L
 }

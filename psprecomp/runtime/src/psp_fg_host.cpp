@@ -48,6 +48,7 @@ void FgHost::set_loss_handler(std::function<void()> f) {
 #include <SDL_filesystem.h>
 #include <SDL_stdinc.h>
 #include <dirent.h>
+#include <fcntl.h>
 #include <fstream>
 #include <poll.h>
 #include <spawn.h>
@@ -115,7 +116,8 @@ int exchange(int fd, const FgRequest& q, FgReply& r, int timeout_ms, std::string
 void close_fd(std::intptr_t& fd) { if (fd >= 0) close((int)fd); fd = -1; }
 
 /// posix_spawn with `child_fd` as fd 3 and nothing above it (not every socket of the game is CLOEXEC), without LD_PRELOAD and the Steam overlay layers (they are meant for the game).
-pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::string* err) {
+/// `group`: the process group it joins, 0 = a new one of its own.
+pid_t spawn(char* const argv[], int child_fd, pid_t group, std::string* err) {
     static const char* const set[] = {"DISABLE_VK_LAYER_VALVE_steam_overlay_1=1", "DISABLE_VK_LAYER_VALVE_steam_fossilize_1=1"};
     std::vector<char*> env;
     for (char** e = environ; *e; e++) {
@@ -125,7 +127,6 @@ pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::
     }
     for (const char* s : set) env.push_back(const_cast<char*>(s));
     env.push_back(nullptr);
-    char* argv[] = {const_cast<char*>(program), const_cast<char*>(model_dir), nullptr};
     posix_spawn_file_actions_t fa;
     posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_adddup2(&fa, child_fd, 3);
@@ -135,11 +136,32 @@ pid_t spawn_host(const char* program, const char* model_dir, int child_fd, std::
         while (dirent* e = readdir(d)) if (const int fd = std::atoi(e->d_name); fd > 3) posix_spawn_file_actions_addclose(&fa, fd);
         closedir(d);
     }
+    posix_spawnattr_t at;
+    posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_SETPGROUP);
+    posix_spawnattr_setpgroup(&at, group);
     pid_t pid = -1;
-    const int rc = posix_spawn(&pid, program, &fa, nullptr, argv, env.data());
+    const int rc = posix_spawn(&pid, argv[0], &fa, &at, argv, env.data());
+    posix_spawnattr_destroy(&at);
     posix_spawn_file_actions_destroy(&fa);
-    if (rc) { if (err) *err = std::string("cannot start ") + program + ": " + std::strerror(rc); return -1; }
+    if (rc) { if (err) *err = std::string("cannot start ") + argv[0] + ": " + std::strerror(rc); return -1; }
     return pid;
+}
+
+// A host hung in the driver never reads the closed socket and keeps its video memory. A shell in the host's group waits for
+// the end of its pipe (stop(), or the game gone in any way: quit, crash, Ctrl+C) and then kills that group, itself included.
+// Its membership keeps the group's number from being reused, so `kill 0` can only ever reach what we started.
+// Returns the pipe's end to close, or -1.
+int spawn_killer(pid_t group) {
+    int p[2];
+    if (pipe2(p, O_CLOEXEC)) return -1;
+    char* argv[] = {const_cast<char*>("/bin/sh"), const_cast<char*>("-c"), const_cast<char*>("read x <&3; sleep 1; kill -9 0"), nullptr};
+    std::string err;
+    const pid_t pid = spawn(argv, p[0], group, &err);
+    close(p[0]);
+    if (pid < 0) { std::fprintf(stderr, "[FG] no watch over the host: %s\n", err.c_str()); close(p[1]); return -1; }
+    std::thread([pid] { while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {} }).detach();
+    return p[1];
 }
 }  // namespace
 
@@ -156,9 +178,11 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     int sp[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sp)) { if (err) *err = std::strerror(errno); return false; }
     ctrl_ = sp[0];
-    const pid_t pid = spawn_host(program.c_str(), model_dir.c_str(), sp[1], err);
+    char* argv[] = {const_cast<char*>(program.c_str()), const_cast<char*>(model_dir.c_str()), nullptr};
+    const pid_t pid = spawn(argv, sp[1], 0, err);
     close(sp[1]);
     if (pid < 0) { stop(); return false; }
+    job_ = spawn_killer(pid);   // before the first process is reaped: it still holds the group
 
     FgRequest q{};
     q.op = kFgHello;
@@ -271,6 +295,7 @@ void FgHost::stop() {
     close_context();
     close_fd(ctrl_);   // the host leaves when its control socket closes
     close_fd(wake_);
+    close_fd(job_);    // and a second later its group is killed, whatever is left of it
 }
 
 #endif  // !_WIN32

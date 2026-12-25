@@ -1,7 +1,7 @@
 // Stand-in for mako-fg-host in test_fg_host: protocol 3 from include/psp_fg_protocol.h. Like the real one it gets the control
 // socket as fd 3 and its first process exits at once. argv[1] (the model dir) carries the test flags:
 // --bad-protocol, --die-after=N (exit after N schedules), --hang-after=N (no reply after N schedules),
-// --die-on=N (exit on schedule number N, from 0, without a reply), --slow-at=N --slow-ms=M (reply to schedule number N after M ms).
+// --linger (stays when its control socket closes, like a host hung in the driver), --die-on=N (exit on schedule number N, from 0, without a reply), --slow-at=N --slow-ms=M (reply to schedule number N after M ms).
 #include "psp_fg_protocol.h"
 #include <dirent.h>
 #include <poll.h>
@@ -55,6 +55,7 @@ int main(int argc, char** argv) {
         msghdr m{};
         m.msg_iov = &io; m.msg_iovlen = 1; m.msg_control = cbuf; m.msg_controllen = sizeof cbuf;
         const ssize_t n = recvmsg(fd, &m, 0);
+        if (n <= 0 && fd == 3 && std::strstr(args, "--linger")) { alarm(60); for (;;) pause(); }
         if (n <= 0) { if (fd == 3) return 0; close(ctx); ctx = -1; continue; }
         int fds[64], nfds = 0;
         for (cmsghdr* c = CMSG_FIRSTHDR(&m); c; c = CMSG_NXTHDR(&m, c))

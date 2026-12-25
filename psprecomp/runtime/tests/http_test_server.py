@@ -34,6 +34,13 @@ class H(http.server.BaseHTTPRequestHandler):
                 self.send_response(200); self.send_header("Content-Length", str(len(data)))
                 self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(data[:len(data) // 2])
             else: self._send(200, data)
+        elif p.startswith("/fgbig/"):                        # test_fg_install: the file and then more, without end (no length)
+            self.send_response(200); self.send_header("Connection", "close"); self.end_headers()
+            self.wfile.write((p.rsplit("/", 1)[1] + "\n").encode() * 1000)
+            try:
+                for _ in range(200): self.wfile.write(b"x" * (1 << 20))
+            except OSError: pass
+            self.close_connection = True
         elif p == "/404": self._send(404, b"nope")
         elif p == "/chunked":
             self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.send_header("Connection", "close")

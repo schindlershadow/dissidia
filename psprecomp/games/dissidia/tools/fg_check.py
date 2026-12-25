@@ -26,7 +26,10 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch).
   resize  the window is resized: the context is reopened at the new size
   scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
   long    10 minutes: memory grows less than 20 MB
-  switch  the engine is changed 10 times in a fight: each one generates, nothing is lost, one host at the end
+  switch  the engine is changed 10 times in a fight: each one generates, nothing is lost, one host at the end; then
+          three kills (off for the session) and one more change: it generates again
+  dips    fill at 120 with the slowdown on for 4 s, off for 11 s, four times: generating within 2 s each time, never a
+          measuring pause, never a step back
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
@@ -479,6 +482,34 @@ def case_fill(a, bad, name='fill', slow=None):
         case_fill(a, bad, 'fill_slower', '11:1')
 
 
+def case_dips(a, bad):
+    gate = os.path.join(a.out, 'dips_gate')
+    if os.path.exists(gate):
+        os.remove(gate)
+    r = Run(a, 'dips', 150, env={'PSPRECOMP_FRAME_GEN': 'fill', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': gate}, window='480x272', fps=120)
+    try:
+        r.wait(r'\[FG\] real frames: the game is on its frame rate')
+        time.sleep(10)
+        took = []
+        for _ in range(4):
+            at, t0 = len(r.log()), time.time()
+            open(gate, 'w').close()
+            r.wait(r'\[FG\] generating at', after=at, timeout=20)
+            took.append(round(time.time() - t0, 1))
+            time.sleep(4)
+            os.remove(gate)
+            time.sleep(11)
+        log = r.log()
+        pauses, steps = log.count('measuring the rate without generation'), log.count('[FG] stepping back')
+        print('dips: generating after %s s; measuring pauses %d, steps back %d, new fights %d; lines' % (took, pauses, steps, log.count('[FG] new fight')), r.lines())
+        if max(took) > 2 or pauses or steps:
+            bad.append('dips: generating after %s s, %d measuring pauses, %d steps back' % (took, pauses, steps))
+    finally:
+        if os.path.exists(gate):
+            os.remove(gate)
+        r.close()
+
+
 def case_modes(a, bad):
     for name, n, fps, real, shown in (('2x_at_90', 2, 90, 60, 90), ('4x_at_60', 4, 60, 30, 60)):
         r = Run(a, name, 60, env={'PSPRECOMP_FRAME_GEN': str(n)}, window='480x272', fps=fps)
@@ -795,6 +826,18 @@ def case_switch(a, bad):
             n = r.log().count(what) - (r.log().count('ClipDistance') if what == '[VK ERROR]' else 0)
             if n > 0:
                 bad.append('switch: %d x %s' % (n, what))
+        r.host = r.lsfg_host   # the last switch left LSFG on: off for the session, and another engine starts afresh
+        for i in range(3):
+            if i:
+                generating(r, r.wait(r'\[FG\] host started', after=at, timeout=30) - 200)
+            at = kill(r)
+            r.wait(r'\[FG\] host lost', after=at, timeout=20)
+        r.wait(r'\[FG\] off for this session', after=at, timeout=20)
+        at = len(r.log())
+        with open(r.engine_file, 'w') as f:
+            f.write('mako')
+        generating(r, r.wait(r'\[FG\] engine ', after=at, timeout=20))
+        print('switch: generating again after off for the session', r.lines(at), flush=True)
     finally:
         r.close()
 
@@ -822,7 +865,7 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'modes': case_modes, 'late': case_late,
+CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
 

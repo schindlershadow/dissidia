@@ -66,6 +66,23 @@ static void bad_hash_installs_nothing() {
     CHECK(!psp_fg_installed(m));
 }
 
+// A server that sends more than the file's size is stopped at it: it cannot fill the disk.
+static void too_long_is_stopped() {
+    FgManifest m = manifest("/fgbig");
+    std::string err;
+    CHECK(!psp_fg_install(m, nullptr, &err));
+    CHECK(err == "a downloaded file was damaged");
+    CHECK(nothing_installed());
+    const fs::path to = g_dir.parent_path() / "capped";
+    uint64_t seen = 0;
+    CHECK(!psp_download_to_file(g_url + "/fgbig/LICENSE", to.string(), [&](uint64_t got) { seen = got; }, &err, m.files[2].bytes));
+    CHECK(err.find("more than expected") != std::string::npos);
+    CHECK(seen <= m.files[2].bytes);
+    CHECK(!fs::exists(to));
+    CHECK(psp_download_to_file(g_url + "/fg/LICENSE", to.string(), nullptr, &err, m.files[2].bytes));   // exactly the size passes
+    fs::remove(to);
+}
+
 static void cut_connection_then_retry() {
     const FgManifest m = manifest("/fgcut");   // the server cuts the first request of each file short
     std::string err;
@@ -317,6 +334,7 @@ int main() {
     CHECK(!psp_fg_installed());   // the real manifest, an empty folder
     bad_hash_installs_nothing();
     cut_connection_then_retry();
+    too_long_is_stopped();
     installs_all();
     users_folder_is_left_alone();
     odd_cases();
