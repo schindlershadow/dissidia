@@ -1284,7 +1284,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = buf;
             m.can_dec = i > 0;
             m.can_inc = i + 1 < g_fps.count;
-            m.help = "Frame rate (multiples of 30)\nBattles run at this many frames a second; the PSP ran 30. Pick a rate your device can hold: if it cannot reach the target, the game will run slower than normal and stutter. Costs CPU and GPU time in proportion. Menus stay at 30. Unlocked: no limit, the battle is drawn as often as the device manages (the game itself still runs at its normal speed, and online it counts as 240 fps); turn Vertical Sync on to cap it at the screen's refresh rate and save power. Saved.";
+            m.help = "Frame rate (multiples of 30)\nBattles are drawn up to this many frames a second; the PSP drew 30. A fight keeps its normal speed on a device that cannot reach the number, as long as it draws at least 30 (with 30 Hz logic switched off it slows down)."
+#ifdef PSPRECOMP_HAVE_FG
+                     " Frame Generation can fill up to this number."
+#endif
+                     " A higher number costs more CPU and GPU time. Menus have their own cap. Unlocked: no limit (online it counts as 240 fps); turn Vertical Sync on to stop at the screen's refresh rate and save power. Saved.";
             break;
         }
         case ROW_FRAME_GEN: {
@@ -1306,10 +1310,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                                    : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
             else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
             else if (avail) why.clear();
-            m.help = m.label + "\n" + (why.empty() ? std::string() : why + " ") +
-                     "Draws extra frames between the real ones in battles. " + fill + ": the game draws as many frames as it can, and only the missing ones up to that number are generated. The number is set with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). " +
-                     (hz > 0 && hz < target && target < 1000 ? "Vertical sync limits what is shown to " + std::to_string(hz) + " fps here. " : std::string()) +
-                     "2x to 4x draw fewer real frames and generate the rest. The HUD and menus are never generated. Adds about one frame of input delay while it works. " +
+            m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "Vertical sync: at most " + std::to_string(hz) + " fps are shown here. " : std::string()) +
+                     (why.empty() ? std::string() : why + " ") +
+                     fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
+                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.")) + " Saved.";
             break;
         }

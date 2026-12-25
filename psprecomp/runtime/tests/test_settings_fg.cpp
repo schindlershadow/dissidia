@@ -136,7 +136,7 @@ static void dump(const char* name, const char* row = kRow) {
     sc.sel = g_sel;
     psp_sddialog::Canvas c(2);
     view.set_open(true);
-    for (int i = 0; i < 200; i++) view.render(c, sc, i * 16.0);
+    for (int i = 0; i < 60; i++) view.render(c, sc, i * 16.0);   // 1 s: the description has not begun to scroll
     if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
         for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
@@ -168,9 +168,9 @@ int main() {
     for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == "Battle Frame Cap") CHECK(rows[i + 1].label == kRow);
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
     CHECK(fg().badge == "Saved");
-    CHECK(fg().help.find("The HUD and menus are never generated.") != std::string::npos);
-    CHECK(fg().help.find("Fill to 60 fps: the game draws as many frames as it can, and only the missing ones up to that number are generated.") != std::string::npos);
-    CHECK(fg().help.find("set with Battle Frame Cap, the row above") != std::string::npos);
+    CHECK(fg().help.find("never the HUD or menus") != std::string::npos);
+    CHECK(fg().help.find(std::string(kRow) + "\nFill to 60 fps: the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above") == 0);   // first, so it shows without scrolling
+    CHECK(row_of("Battle Frame Cap").help.find("Frame Generation can fill up to this number.") != std::string::npos);
     CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.") != std::string::npos);
     psp_settings_tick();
     CHECK(g_installs == 0 && g_applied == FgMode::Off);
@@ -549,7 +549,7 @@ int main() {
     tick_until([] { return g_applied == FgMode::Fill; });
     g_fps_now = 120; ticks();
     CHECK(fg().value == "Fill to 120 fps" && g_target == 120);
-    CHECK(fg().help.find("Vertical sync limits") == std::string::npos);
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);
     dump("fg_fill_120");
     g_fps_now = 30;
     CHECK(fg().value == "Fill to 30 fps");
@@ -557,10 +557,11 @@ int main() {
     CHECK(fg().value == "Fill to 144 fps" && g_target == 144);
     dump("fg_fill_unlocked");
     psp_vsync_set(1);
-    CHECK(fg().help.find("Vertical sync limits") == std::string::npos);   // Unlocked is the refresh rate
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);   // Unlocked is the refresh rate
     g_hz[0] = 75; g_fg_display = -1;
     g_fps_now = 120;
-    CHECK(fg().value == "Fill to 120 fps" && fg().help.find("Vertical sync limits what is shown to 75 fps here.") != std::string::npos);
+    CHECK(fg().value == "Fill to 120 fps" && fg().help.find(std::string(kRow) + "\nVertical sync: at most 75 fps are shown here. ") == 0);
+    dump("fg_fill_vsync");
     g_has_window = false;
     g_fps_now = 1000;
     CHECK(fg().value == "Fill Missing Frames");   // no window to ask

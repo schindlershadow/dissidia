@@ -6,7 +6,8 @@
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
   pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
-  chosen rate. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
+  chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
+  gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
