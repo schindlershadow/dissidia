@@ -1388,7 +1388,7 @@ struct Stream {
     size_t stage_n = 0;      // vertices staged for the active batch
 };
 // The ring is synchronised by orphaning, not fences: vertices are appended and on wrap the buffer is re-specified (on
-// GLES, where Adreno ignores orphaning, glFinish first). PSPRECOMP_GE_RING=sub, map (unsynchronised mapping) or orphan
+// GLES without Vulkan, where Adreno ignores orphaning, glFinish instead: ring_orphans). PSPRECOMP_GE_RING=sub, map (unsynchronised mapping) or orphan
 // (every batch). Default: map on Apple and GLES, sub elsewhere.
 
 // PSPRECOMP_GE_SYNC: 1 = glFinish after every batch, 2 = glFinish at the end
@@ -1427,7 +1427,7 @@ static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim);
 // Ring size in vertices (3D 68 bytes, 2D 28: 8.9 MB + 3.6 MB). Sized for several frames of high-poly characters yet
 // small enough for an APU sharing system memory. A single batch bigger than the ring grows it (see flush_batch).
 #ifdef PSP_GLES
-static constexpr size_t RING_VERTS = 1u << 19;   // see the wrap comment in flush_batch: a wrap costs a glFinish here, so wrap rarely
+static constexpr size_t RING_VERTS = 1u << 19;   // see the wrap comment in flush_batch: a wrap costs a glFinish with OpenGL, so wrap rarely (half of it with Vulkan)
 #else
 static constexpr size_t RING_VERTS = 131072;
 #endif
@@ -1919,6 +1919,20 @@ static bool fxl_bind(int ti) {
     return true;
 }
 
+// A full vertex ring gets a new store: glBufferData leaves the old one to the draws that still read it. Adreno's OpenGL does not do that, so GLES waits for the
+// GPU and reuses the store. With Vulkan (vkgl buf_data) that wait was for nothing and took a whole picture's GPU time (14-16 ms), every tenth picture of a
+// 3v3 on the Quest 3. PSPRECOMP_GE_RINGWAIT_OLD=1: wait on every driver, the PC's too.
+static bool ring_orphans() {
+    static const bool old = ENV_HOT("PSPRECOMP_GE_RINGWAIT_OLD") != nullptr;
+#if defined(PSP_GLES) && defined(PSPRECOMP_HAVE_VKGL)
+    return !old && vkgl::active();
+#elif defined(PSP_GLES)
+    return false;
+#else
+    return !old;
+#endif
+}
+
 static void flush_batch() {
     if (!g_batch.active) return;
     psp_perf::Scope perf_scope_(psp_perf::FLUSH);
@@ -1947,9 +1961,7 @@ static void flush_batch() {
         if (n > s.cap) {
             // Single batch larger than the ring: re-specify (orphan) at the new size.
             s.cap = n;
-#ifdef PSP_GLES
-            glFinish();
-#endif
+            if (!ring_orphans()) glFinish();
             glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
             s.write = 0;
         } else if (g_ring_mode == 2) {
@@ -1958,14 +1970,12 @@ static void flush_batch() {
             glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
             s.write = 0;
         } else if (s.write + n > s.cap) {
-#ifdef PSP_GLES
-            // Adreno does not honour orphaning: draws still pending when the buffer is re-specified read the NEW
-            // storage. Wait for the GPU instead and reuse the buffer; once per ring, which is rare.
-            glFinish();
-#else
-            // Ring wrapped: orphan so in-flight draws keep the old storage.
-            glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
-#endif
+            const bool orphan = ring_orphans();
+            static bool told = false;
+            if (!told) { told = true; std::fprintf(stderr, "[DRAW] vertex ring full: %s\n", orphan ? "new store, no wait" : "waits for the GPU"); }
+            // Adreno's OpenGL: draws still pending when the buffer is re-specified read the NEW storage, so wait and reuse the buffer.
+            if (!orphan) glFinish();
+            else glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(s.cap * s.stride), nullptr, GL_STREAM_DRAW);
             s.write = 0;
         }
         bool done = false;
@@ -2145,6 +2155,9 @@ static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n
 static void setup_stream(Stream& s, size_t stride, bool is3d) {
     s.stride = stride;
     s.cap = RING_VERTS;
+#ifdef PSP_GLES
+    if (ring_orphans()) s.cap /= 2;   // two of them take turns
+#endif
     s.write = 0;
     s.stage.resize(8192 * stride);
     glGenBuffers(1, &s.vbo);
