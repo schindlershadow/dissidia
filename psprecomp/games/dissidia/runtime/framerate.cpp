@@ -1439,7 +1439,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
-        if (fg_fight_phase()) rate = psp_fg_real_cap(rate);   // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h)
+        // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the
+        // draw rate: offline, or online when everyone keeps their own rate (30 Hz logic); else it would run other steps.
+        if (fg_fight_phase() && (own_rate || (!cap && !dissidia_ttnet_running()))) rate = psp_fg_real_cap(rate);
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
         psp_display_set_vblank_hz(rate > 60 ? rate : 60);
         if (r32(timer + 0x10u) != static_cast<uint32_t>(interval) || g_rate != rate) {
