@@ -111,8 +111,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 ### Button-to-screen delay
 
 `tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
-headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. 96 presses over 8 game starts
-each. The interval is a 95 % bootstrap over starts and presses.
+headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. 96 presses per setting (95
+answered for 3x at 120) over 8 game starts (9 for Off at 60). The figures were recomputed from the saved press curves at the
+0.15 % margin; the run itself used 0.10 %, so its own log (`delay2.out`) differs. The interval is a 95 % bootstrap over starts and presses.
 
 | Setting | Real / shown fps | Median ms [interval] | p95 ms | Against Off at the same target |
 |---|---|---|---|---|
