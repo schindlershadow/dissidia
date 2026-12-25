@@ -105,10 +105,13 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
-  does not check either beforehand. If the host does not start (an old glibc), the row keeps the chosen mode, the host is tried three
-  times, 2 s apart, then a toast says "MAKO FG stopped. Frames are no longer generated." and real frames stay for the session, again at
-  every start; the log has `[FG] host lost: start failed: ...`. A host that starts and then refuses the card for the missing extension
-  may show "Size WxH not supported: ..." on the Result row instead. Neither was tried on such a system.
+  does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (program missing, system too old, blocked or crashed,
+  another version, the graphics card); a host that ran and was lost three times within 60 s gives "... stopped". Picking a mode again
+  tries once more; the next run tries again by itself. A damaged model file turns it off at once, and picking a mode downloads the
+  files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
+  `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
+  extension may show "Size WxH not supported: ..." instead.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the

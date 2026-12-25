@@ -120,6 +120,26 @@ int main() {
         else CHECK(resumed_at < 0 && lost_at > 2000 && lost_at < 2020);
     }
 
+    // why a host did not come up
+    CHECK(fg_glibc_old("2.31") && fg_glibc_old("2.34") && !fg_glibc_old("2.35") && !fg_glibc_old("2.39") && !fg_glibc_old("3.0") && !fg_glibc_old(nullptr));
+    const std::string silent = "the frame generation host does not answer";
+    CHECK(fg_start_fail(false, true, silent, "2.31") == FgFail::Damaged);
+    CHECK(fg_start_fail(true, false, "cannot start /x/y: No such file or directory", nullptr) == FgFail::Missing);
+    CHECK(fg_start_fail(true, true, silent, "2.31") == FgFail::TooOld);
+    CHECK(fg_start_fail(true, true, silent, "2.39") == FgFail::NoStart);
+    CHECK(fg_start_fail(true, true, "cannot start /x/y: Permission denied", nullptr) == FgFail::NoStart);
+    CHECK(fg_start_fail(true, true, "the host speaks protocol 2 with 8 byte requests, not protocol 3", nullptr) == FgFail::WrongVersion);
+    CHECK(fg_start_fail(true, true, "the host does not see the game's GPU", "2.31") == FgFail::Refused);
+    // every message: two short lines, the first ends the Result row's part at ':', no path
+    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail(99)}) {
+        const std::string t = f == FgFail(99) ? fg_refused_text(5120, 1440) : fg_fail_text("MAKO FG", f, "psprecomp-fg-mako.exe");
+        const size_t nl = t.find('\n');
+        CHECK(nl != std::string::npos && t.find('\n', nl + 1) == std::string::npos);
+        CHECK(nl <= 100 && t.size() - nl - 1 <= 100);
+        CHECK(t.find(':') < nl && t.find('/') == std::string::npos);
+    }
+    CHECK(fg_fail_text("MAKO FG", FgFail::Missing, "a.exe") == "MAKO FG could not start: a.exe is missing, so it is off.\nInstall the game again, then pick it again in Settings.");
+
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

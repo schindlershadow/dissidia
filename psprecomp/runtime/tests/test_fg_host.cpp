@@ -4,6 +4,7 @@
 // helpers (fg_helper/) instead. PSPRECOMP_FG_TIMING=1 adds GPU times. An argument runs only the test of that name.
 // On Windows the handle count stands in for /proc/self/fd, and a test of the job object is added.
 #include "psp_fg_host.h"
+#include "psp_fg_logic.h"
 #ifdef _WIN32
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
@@ -19,6 +20,7 @@
 #include <fcntl.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include "psp_fg_protocol.h"
 #include <unistd.h>
 #endif
@@ -261,6 +263,29 @@ static void stop_with_reply_pending() {
 }
 
 #ifndef _WIN32
+// What the player is told (psp_fg_logic.h) follows from start()'s real errors.
+static void start_failures() {
+    const auto script = [](const char* body) {
+        const std::string path = std::string(FAKE_FG_HOST) + ".fails";
+        FILE* f = std::fopen(path.c_str(), "w");
+        std::fprintf(f, "#!/bin/sh\n%s\n", body);
+        std::fclose(f);
+        chmod(path.c_str(), 0755);
+        return path;
+    };
+    auto fail = [](const std::string& program, const char* glibc) {
+        FgHost h; std::string err;
+        CHECK(!h.start(program, "", test_gpu(), &err));
+        std::printf("  %s\n", err.c_str());
+        return fg_start_fail(true, access(program.c_str(), F_OK) == 0, err, glibc);
+    };
+    CHECK(fail("/nonexistent/fg-host", "2.39") == FgFail::Missing);
+    CHECK(fail(script("exit 1"), "2.39") == FgFail::NoStart);
+    const std::string loader = script("echo \"$0: /lib/x86_64-linux-gnu/libc.so.6: version \\`GLIBC_2.35' not found\" >&2; exit 1");
+    CHECK(fail(loader, "2.31") == FgFail::TooOld);
+    unlink((std::string(FAKE_FG_HOST) + ".fails").c_str());
+}
+
 // A reply that is already there is taken even with no time left (this thread may wake long after the host answered).
 static void waiting_reply_is_taken() {
     int sp[2];
@@ -738,7 +763,7 @@ int main(int argc, char** argv) {
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else
-        {"waiting_reply_is_taken", waiting_reply_is_taken},
+        {"waiting_reply_is_taken", waiting_reply_is_taken}, {"start_failures", start_failures},
 #endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},

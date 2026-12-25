@@ -3,6 +3,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
+#include <string>
 
 // The size the host works at: the render target's, at most 2560x1440 pixels in total and never above the picture's size in
 // the window.
@@ -98,6 +100,42 @@ struct FgTimeline {
         return b;
     }
 };
+
+// Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
+// toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.
+enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped };
+// The Linux MAKO FG host needs glibc 2.35 ("2.31" -> true). nullptr: not glibc, or the program has no such need.
+inline bool fg_glibc_old(const char* v) {
+    int major = 0, minor = 0;
+    return v && std::sscanf(v, "%d.%d", &major, &minor) == 2 && (major < 2 || (major == 2 && minor < 35));
+}
+// err: FgHost::start's.
+inline FgFail fg_start_fail(bool files_ok, bool program_there, const std::string& err, const char* glibc) {
+    auto has = [&](const char* what) { return err.find(what) != std::string::npos; };
+    if (!files_ok) return FgFail::Damaged;
+    if (!program_there) return FgFail::Missing;
+    if (has("protocol")) return FgFail::WrongVersion;
+    if (has("does not answer") || has("cannot start") || has("another program") || has("creating "))
+        return fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
+    return FgFail::Refused;
+}
+inline std::string fg_fail_text(const std::string& engine, FgFail f, const std::string& file) {
+    const std::string head = engine + " could not start: ", again = ", then pick it again in Settings.";
+    switch (f) {
+    case FgFail::Damaged: return head + "its files are damaged, so it is off.\nPick a Frame Generation mode again in Settings to download them.";
+    case FgFail::Missing: return head + file + " is missing, so it is off.\nInstall the game again" + again;
+    case FgFail::TooOld: return head + "this system is too old (it needs glibc 2.35), so it is off.\nUpdate the system" + again;
+    case FgFail::NoStart: return head + file + " was blocked or crashed, so it is off.\nCheck that no security program blocks it" + again;
+    case FgFail::WrongVersion: return head + file + " is from another version, so it is off.\nInstall the game again" + again;
+    case FgFail::Refused: return head + "it cannot use this graphics card, so it is off.\nUpdate the graphics driver" + again;
+    case FgFail::Stopped: break;
+    }
+    return engine + " stopped: it failed three times, so it is off.\nPick it again in Settings to try again.";
+}
+inline std::string fg_refused_text(int w, int h) {
+    return "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: the graphics card cannot generate frames at it.\n"
+           "Use a smaller window or a lower Render Scale.";
+}
 
 // A generated frame that is already past due when its turn comes (after a hitch) is not shown.
 inline bool fg_past_due(double due_ms, double now_ms) { return now_ms - due_ms > 2.0; }

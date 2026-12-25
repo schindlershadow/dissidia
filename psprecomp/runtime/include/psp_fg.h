@@ -19,8 +19,11 @@ bool psp_fg_other_generator();
 inline bool psp_fg_layer_library(const std::string& file) {
     return file.find(".so") != std::string::npos && (file.find("lsfg") != std::string::npos || file.rfind("libmako-render.so", 0) == 0);
 }
-// Why the current picture size gets no generated frames ("" = nothing to say). Render thread.
+// Why no frames are generated (no host, or not at this picture size; "" = nothing to say): two lines, see fg_fail_text. Render thread.
 std::string psp_fg_refusal();
+// The player picked a mode: a host that was given up on is tried again. True: MAKO FG's files were found damaged, so they are
+// to be checked (and downloaded) again.
+bool psp_fg_retry();
 void psp_fg_dll_found();                    // a look found a usable Lossless.dll: LSFG may be started again
 // LSFG found no usable dll: no more starts until the mode changes or a look finds one (`found` counts those).
 struct FgNoDll {

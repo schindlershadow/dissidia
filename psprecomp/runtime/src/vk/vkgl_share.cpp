@@ -94,7 +94,7 @@ void submit_timeline(const uint64_t* wait, const uint64_t* signal) {
 }  // namespace
 
 bool fg_supported(std::string* why) {
-    const char* reason = !G ? "Frame generation needs the Vulkan renderer." : !core_context().has_fg() ? "The Vulkan driver cannot share images and timeline semaphores with another program." : nullptr;
+    const char* reason = !G ? "Frame generation needs the Vulkan renderer." : !core_context().has_fg() ? "This graphics driver cannot do frame generation. Update the graphics driver." : nullptr;
     if (reason && why) *why = reason;
     return !reason;
 }
