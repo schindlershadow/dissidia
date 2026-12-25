@@ -839,7 +839,6 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - Cost on other machines, 25 Dec. RP6 on Low, clock fixed at 401 MHz, Crystal Tower: +0.02 ms, the same with air and marks on High. RTX 3070 laptop, Ultra with ray
   tracing at 1080p: air and water below what can be measured. RX 7900 GRE at 3440x1440, 5x, ray tracing on Ultra: all seven stage effects on High together
   +0.3 ms on the Crystal Tower, +0.15 ms on the Crystal World (the card lowers its clock at the 240 fps limit: multiply the time by the clock).
-- On the RP6 Order's Sanctuary gets *cheaper* with air on (3.85 -> 2.75 ms, load 51 -> 37 %, the same picture). Cause not known; perhaps the driver draws the scene another way.
 - Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust, splashes
   and air after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
 - `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
