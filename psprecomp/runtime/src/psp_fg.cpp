@@ -90,7 +90,7 @@ struct State {
     FgTimeline tl;
     FgPace pace;
     FgHostTime host_time;
-    uint64_t backlog_seen = 0;   // the batch whose game work was last seen done (see_backlog)
+    FgWork work;               // the last batch's own GPU work, until seen done (see_backlog)
     FgNeed need;
     FgLosses losses;
     int start_fails = 0;   // in a row
@@ -219,6 +219,7 @@ void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
     S.pend = FgPending{};
+    S.work = FgWork{};   // its value is of this host's timeline
     S.fed = false;
     S.draining = false;
     g_active = false;
@@ -492,18 +493,15 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
-// The GPU may be full: the game's own work for the pending batch's real frame is then done long after its hand-over, with
-// generation off too. How long, for the lead. A look only, never a wait.
+// The GPU may be full: the game's own work for a real frame is then done long after its hand-over, with generation off too.
+// How long, for the lead. A look only, never a wait.
 void see_backlog() {
-    if (S.pend.empty() || S.pend.b.release == S.backlog_seen || !vkgl::timeline_reached(S.pend.b.release, 0)) return;
-    S.backlog_seen = S.pend.b.release;
-    S.host_time.backlog(present_now_ms() - S.pend.arrived);
+    S.work.look(present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [](double ms) { S.host_time.backlog(ms); });
 }
 
 // Queues what the host has finished of the pending pictures. Never waits for it.
 void collect(double queue_until) {
     if (S.pend.empty()) return;
-    see_backlog();
     S.dropped += fg_collect(S.pend, S.host_time, present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [&](int k) {
         if (!vkgl::acquire_from_host(S.im.out[k].tex, S.pend.b.first_out + k)) return false;
         // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
@@ -550,6 +548,7 @@ bool present(GLuint fbo) {
         fg_scene_size(cur.w, cur.h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
+    see_backlog();
     if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause, a menu or a fight's end
     if (!allow) return direct("not in a running fight");
     S.allowed++;
@@ -635,7 +634,6 @@ bool present(GLuint fbo) {
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
     const bool broke = cur.cut || rolled || period != S.period;
     if (broke) { vkgl::present_drop_generated(); S.pace.reset(); S.pend = FgPending{}; }
-    if (cur.cut) S.host_time.backlog_reset();
     const bool rate_step = period != S.period;
     S.period = period;
 
@@ -689,6 +687,7 @@ bool present(GLuint fbo) {
         S.pend.b = b;
         S.pend.gens = gens;
         S.pend.arrived = now;
+        S.work = {b.release, now};
         for (int k = 0; k < gens; k++) {
             S.pend.due[k] = shows[k].due_ms;
             S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
@@ -799,12 +798,13 @@ void psp_fg_dll_found() { g_dll_found++; }
 
 void psp_fg_poll() {
 #ifdef PSPRECOMP_HAVE_FG
-    if (S.pend.empty() || !vkgl::active()) return;
+    if (!vkgl::active()) return;
+    see_backlog();   // also with no picture pending any more
+    if (S.pend.empty()) return;
     static bool busy = false;   // queueing draws too
     if (busy) return;
     // Only a look until a picture is there (or given up): this is asked between the game's draws.
     const int k = S.pend.next;
-    see_backlog();
     if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k] + S.pend.slack[k], present_now_ms())) { S.pend.unready = true; return; }
     // In the middle of the game's frame: what it has drawn so far goes out as it is, and the state it left stays.
     busy = true;

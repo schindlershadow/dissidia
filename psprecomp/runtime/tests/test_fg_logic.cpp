@@ -524,6 +524,22 @@ int main() {
     for (const auto& [read, hz] : {std::pair{59, 60}, {60, 60}, {75, 75}, {119, 120}, {120, 120}, {143, 144}, {144, 144}, {164, 165}, {165, 165}, {239, 240}, {240, 240}, {0, 0}})
         CHECK(fg_screen_hz(read) == hz);
 
+    {   // the game's own work is looked for until it is seen, however long after the pictures were given up
+        FgWork w;
+        uint64_t done = 4;
+        double got = -1;
+        int times = 0;
+        const auto look = [&](double now) { w.look(now, [&](uint64_t v) { return v <= done; }, [&](double ms) { got = ms; times++; }); };
+        look(1);
+        CHECK(times == 0);   // nothing sent
+        w = {5, 100};
+        look(110); look(160);
+        CHECK(times == 0);
+        done = 5;
+        look(175); look(200);
+        CHECK(times == 1 && got == 75);
+    }
+
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

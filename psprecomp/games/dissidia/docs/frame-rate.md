@@ -102,7 +102,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
   On a full GPU the game's own picture is done well after it was handed over, with Off too; the lead may be longer by that
-  (measured each batch, smoothed, at most 40 ms, forgotten at a camera cut or another mode). The `[FG]` line's "added
+  (measured each batch, smoothed, at most 40 ms, forgotten with another mode, size or target). The `[FG]` line's "added
   delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
@@ -190,7 +190,8 @@ HUD over each and queues them on the presenter thread. The HUD is kept as two la
 `ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
 While generating, it first waits for the GPU to finish its own previous frame, so that the game is at most one frame ahead:
 a full GPU otherwise has two queued and the generator's work waits behind both (measured on a Steam Deck: no generated frame
-made it in time without this). This is a CPU wait on the game's own work, never on the generator's.
+made it in time without this). This is a CPU wait for the game's own frame, never for a signal of the generator. Where the
+generator's GPU work shares the game's queue engine (LSFG), the frame may sit behind that work, and the wait includes it.
 It does not wait for the generated frames: it keeps the batch
 (`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
 and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for

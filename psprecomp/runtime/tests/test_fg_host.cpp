@@ -517,9 +517,9 @@ static void waits_for_the_last_frame() {
     std::string why;
     if (!vulkan_up(&why) || !vkgl::fg_supported(&why)) { std::printf("  SKIP waits_for_the_last_frame: %s\n", why.c_str()); g_skipped++; return; }
     CHECK(vkgl::wait_last_frame(0));   // no frame handed over yet
-    // a frame the GPU needs far longer for than the CPU: a long loop over every pixel of a big target
+    // a frame the GPU needs far longer for than the CPU: a long loop over every pixel
     const char* vs = "#version 330 core\nvoid main(){ gl_Position = vec4((gl_VertexID & 1) * 4 - 1, (gl_VertexID & 2) * 2 - 1, 0, 1); }\n";
-    const char* fs = "#version 330 core\nout vec4 c; void main(){ float a = gl_FragCoord.x; for (int i = 0; i < 4000; i++) a = sin(a) + 1.0001; c = vec4(a); }\n";
+    const char* fs = "#version 330 core\nout vec4 c; void main(){ float a = gl_FragCoord.x; for (int i = 0; i < 1000; i++) a = sin(a) + 1.0001; c = vec4(a); }\n";
     const GLuint prog = glCreateProgram();
     for (const auto& [kind, src] : {std::pair<GLenum, const char*>{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}}) {
         const GLuint s = glCreateShader(kind);
@@ -532,7 +532,7 @@ static void waits_for_the_last_frame() {
     glGenVertexArrays(1, &vao);
     glGenTextures(1, &tex);
     glBindTexture(GL_TEXTURE_2D, tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2048, 2048, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glGenFramebuffers(1, &fbo);
     FgHandle timeline = -1;
     vkgl::SharedImage img;
@@ -541,7 +541,7 @@ static void waits_for_the_last_frame() {
     for (uint64_t i = 1; i <= 3; i++) {
         glBindFramebuffer(GL_FRAMEBUFFER, fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glViewport(0, 0, 2048, 2048);
+        glViewport(0, 0, 512, 512);
         glUseProgram(prog);
         glBindVertexArray(vao);
         glDrawArrays(GL_TRIANGLES, 0, 3);

@@ -294,6 +294,18 @@ inline std::string fg_refused_text(int w, int h) {
 // A generated frame that is already past due when its turn comes (after a hitch) is not shown.
 inline bool fg_past_due(double due_ms, double now_ms) { return now_ms - due_ms > 2.0; }
 
+// The game's own GPU work for the last batch sent: the value it signals and when the real frame was handed over. Kept apart
+// from FgPending: a batch given up before that work is done is exactly the load the lead has to learn (FgHostTime::backlog).
+struct FgWork {
+    uint64_t release = 0;   // 0: nothing to look for
+    double arrived = 0;
+    template <class Reached, class Seen> void look(double now_ms, Reached reached, Seen seen) {
+        if (!release || !reached(release)) return;
+        release = 0;
+        seen(now_ms - arrived);
+    }
+};
+
 // The generated frames of the last batch that are not queued yet. Nothing waits for them: fg_collect takes what the host has
 // finished, at whatever points the render thread has. One batch is enough: the host shares one timeline, so the game cannot
 // send the next one (fg_send) before every value of this one is there, and then this one is taken first.

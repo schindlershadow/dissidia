@@ -362,7 +362,10 @@ void flush() { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, fal
 bool wait_last_frame(uint32_t ms) {
     if (!G) return true;
     const Frame& f = G->frames[(G->cur + kFrames - 1) % kFrames];   // reset by frame_begin when its turn comes again
-    return !f.fence_pending || vkWaitForFences(G->dev, 1, &f.fence, VK_TRUE, ms * 1000000ull) == VK_SUCCESS;
+    if (!f.fence_pending) return true;
+    Tmr tw(&G->t_wait);   // counted with the other waits for the GPU in the perf line and overlay
+    psp_perfline::RtScope pf_fence(psp_perfline::RT_FENCE);
+    return vkWaitForFences(G->dev, 1, &f.fence, VK_TRUE, ms * 1000000ull) == VK_SUCCESS;
 }
 void finish() { mirror_run(); submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, true); g().completed_serial = g().serial - 1; }
 
