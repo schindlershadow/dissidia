@@ -33,6 +33,7 @@ namespace {
 std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
+std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
 std::atomic<bool> g_allow{false};
 std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_fights{0};
 std::string g_refusal;   // render thread
@@ -391,24 +392,27 @@ bool present(GLuint fbo) {
     const double hz = refresh_hz();
     double target = g_target > 0 ? double(g_target) : 60.0;
     if (hz > 0) target = std::min(target, hz);
+    const bool nx = mode != FgMode::Fill;
+    // Unlocked without vsync: the game may draw more than the target, so no rate shown means that Off cannot be better
+    const double limit = nx && g_unlocked && hz <= 0 ? 1e9 : target;
     // another target, refresh rate (or vsync) or size is another question; a new fight also has to settle first
-    if (const std::array<double, 5> judged{target, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
+    if (const std::array<double, 5> judged{limit, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
         S.judged = judged;
         reset_backoff();
     }
     if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); }
     if (usable && cur.cut) S.backoff.cut();
-    const bool nx = mode != FgMode::Fill;
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
-    const bool real_only = stepped_back || (wants && S.backoff.pausing(nx));
+    if (!wants && !stepped_back) S.backoff.again = false;   // Fill went idle in its pause: asked again another time, not at the next dip
+    const bool real_only = stepped_back || (wants && S.backoff.again);
     if ((real_only || !wants) && !S.timed && dt > 0 && dt < 100) {   // presented as with Off
-        if (S.backoff.off_frame(dt, target)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
+        if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
         if (stepped_back && S.backoff.until <= 0) std::fprintf(stderr, "[FG] trying again: the scene got heavier\n");
     }
-    g_real_only = S.backoff.until > 0 || S.backoff.pausing(nx);
+    g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     if (!usable && !(real_only && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
@@ -522,10 +526,10 @@ bool present(GLuint fbo) {
         const int skipped = std::max(S.late_shows - late + S.replaced - replaced, S.real_lost - lost);   // a lost real frame was not shown either
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (S.backoff.add(now, dt, S.generated - before - skipped, target, nx, &pause))
+        if (S.backoff.add(now, dt, S.generated - before - skipped, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_base, pause / 1000);
-        g_real_only = S.backoff.until > 0 || S.backoff.pausing(nx);
+        g_real_only = S.backoff.until > 0 || S.backoff.again;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
@@ -555,7 +559,7 @@ void psp_fg_set_mode(FgMode m) { g_mode = m; }
 FgMode psp_fg_mode() { return g_mode; }
 void psp_fg_set_engine(FgEngine e) { g_engine = e; }
 FgEngine psp_fg_engine() { return g_engine; }
-void psp_fg_set_target(int fps) { g_target = fps; }
+void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
 void psp_fg_allow(bool fight) { g_allow = fight; }
 void psp_fg_new_fight() { g_fights++; }
 int psp_fg_real_cap(int target) {

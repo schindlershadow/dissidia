@@ -30,7 +30,7 @@ struct FgNoDll {
     void set(FgMode m, unsigned found) { on = true; mode = m; looks = found; }
     bool holds(FgMode m, unsigned found) { if (m != mode || found != looks) on = false; return on; }
 };
-void psp_fg_set_target(int fps);            // what the player chose (Unlocked: the display's refresh rate)
+void psp_fg_set_target(int fps, bool unlocked = false);            // what the player chose (Unlocked: the display's refresh rate)
 void psp_fg_allow(bool fight);              // game module, any thread
 void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped

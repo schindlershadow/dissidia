@@ -56,20 +56,19 @@ struct FgFixed {
     }
 };
 
-// Generation must be better than Off, or it steps back. `base` is the rate the game reaches with real frames only, from
-// frames presented as with Off: for Fill, the last quarter to half second before it switches on (the frames that were
-// missing, so it starts at once); else 2 s of them, in a measuring pause (before Nx starts; after 2 min of generation, Fill
-// only if its real rate stayed under 0.9 x base all that time; at once if Fill has no baseline and shows under 0.95 x target)
-// or while stepped back. Never from the first 5 s of a fight,
-// or the 2 s after a cut or after generation.
-// 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x target) and it is off for 30 s, doubled on every
-// further failure up to 5 min. A real rate above base while generating raises it. Time that is neither (Fill idle, pause,
-// menus) neither counts nor resets.
+// Generation must be better than Off, or it steps back. `limit` is the most Off could show (cap, refresh; 1e9 = no limit):
+// while generation shows 95 % of it, Off cannot be better, and nothing is measured. `base` is the rate the game reaches with
+// real frames only, from frames presented as with Off: for Fill, the last quarter to half second before it switches on (the
+// frames that were missing); else 1 s of them after 1 s to settle (5 s into a fight), in a measuring pause or while stepped
+// back (Fill leaves out the frames of them that reached 99 % of the limit: nothing was missing there). The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
+// 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x limit) and it is off for 30 s, doubled on every
+// further failure up to 5 min. Time that is neither (Fill idle, pause, menus) neither counts nor resets.
+// shortcut: no scene split while measuring or stepped back, so a camera cut there counts in the rate.
 struct FgBackoff {
-    static constexpr double kFight = 5000, kSettle = 2000, kBucket = 250, kMeasure = 2000, kAgain = 120000;
+    static constexpr double kFight = 5000, kSettle = 1000, kBucket = 250, kMeasure = 1000, kAgain = 120000;
     struct Rate { double ms = 0; int n = 0; };
     double base = 0;                 // 0: not known
-    bool again = false;              // a measuring pause is due (2 min of generation)
+    bool again = false;              // a measuring pause is due: frames must be presented as with Off
     double settle = kSettle;         // ms of frames to go before a rate counts
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
@@ -77,8 +76,6 @@ struct FgBackoff {
     int frames = 0, shown = 0;
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
-    // Frames must be presented as with Off, to learn the rate. nx: a fixed multiple, which does not start without it.
-    bool pausing(bool nx) const { return again || (nx && base <= 0); }
     void cut() { settle = std::max(settle, kSettle); }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
@@ -89,22 +86,24 @@ struct FgBackoff {
     }
     // A real frame presented as with Off, dt_ms after the one before. True: a baseline that was waited for is there now.
     // Stepped back against a much lighter scene, so that what generation showed would do in this one, ends the step back.
-    bool off_frame(double dt_ms, double target) {
+    bool off_frame(double dt_ms, double limit, bool fill) {
         const double dt = std::clamp(dt_ms, 0.0, 250.0);
         if (settle > 0) { settle -= dt; return false; }
         cur.ms += dt;
         cur.n++;
-        meas.ms += dt;
-        meas.n++;
+        // Fill: a frame that was not missing anything is from a light moment, where nothing is to be judged
+        if (!fill || dt * 0.99 * limit > 1000) { meas.ms += dt; meas.n++; }
         if (cur.ms >= kBucket) { prev = cur; cur = Rate{}; }
         if (meas.ms < kMeasure) return false;
         const double rate = meas.n * 1000.0 / meas.ms;
         const bool waited = again || base <= 0;
         meas = Rate{};
-        if (until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * target)) {
+        const bool early = until > 0 && rate < 0.9 * saw_base && saw_shown >= std::min(1.15 * rate, 0.95 * limit);
+        if (early) {
             until = 0;
             pause = std::max(30000.0, pause / 2);
         }
+        if (waited || early) cur = prev = Rate{};   // asked for: Fill keeps this one, not the last quarter second
         base = rate;
         again = false;
         return waited;
@@ -117,15 +116,14 @@ struct FgBackoff {
     }
     // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
     // (less than 0: real frames were lost). True: it steps back now.
-    bool add(double now_ms, double dt_ms, int shown_n, double target, bool nx, double* pause_ms = nullptr) {
+    bool add(double now_ms, double dt_ms, int shown_n, double limit, double* pause_ms = nullptr) {
         ms += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
-        const double real = frames * 1000.0 / ms, out = (frames + shown) * 1000.0 / ms;
-        if (base > 0) base = std::max(base, real);   // generating evidently does not hold it down
-        const bool worse = out < std::min(1.15 * base, 0.95 * target);
-        unchecked = !nx && base > 0 && real >= 0.9 * base ? 0 : unchecked + ms;
+        const double out = (frames + shown) * 1000.0 / ms;
+        const bool behind = out < 0.95 * limit, worse = out < std::min(1.15 * base, 0.95 * limit);
+        if (behind) unchecked += ms;
         if (worse) {
             saw_shown = out;
             saw_base = base;
@@ -135,8 +133,8 @@ struct FgBackoff {
             held = unchecked = 0;
         } else {
             if ((held += ms) >= 30000) { pause = 30000; held = 0; }
-            // no baseline (heavy from the start): ask only if one could fail this window
-            if (unchecked >= kAgain || (base <= 0 && out < 0.95 * target)) { again = true; unchecked = 0; }
+            // no base yet: once the fight's first 5 s are over (the settle time is down to its floor)
+            if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; unchecked = 0; }
         }
         ms = 0;
         frames = shown = 0;

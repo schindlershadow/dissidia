@@ -105,6 +105,7 @@ int main() {
             bool nx = false, fill_need = false;   // fill_need: FgNeed decides as in the game; else Fill is on throughout
             double now = 1000, due = 0;
             double gen_ms = 0, pause_ms = 0;      // time spent generating, and in measuring pauses
+            double worse_ms = 0;                  // generating while Off would show more
             // `seconds` in which the game reaches `off_fps` with real frames only; generating, it renders `real` frames a
             // second of which `shown` reach the screen. Returns how often it stepped back.
             int run(double seconds, double off_fps, double real, double shown, double target) {
@@ -113,38 +114,40 @@ int main() {
                 for (const double end = now + seconds * 1000; now < end;) {
                     const bool stepped = b.off(now);
                     const bool wants = !stepped && (nx || !fill_need || need.update(gen ? real : off_fps, target, now));
-                    const bool pausing = wants && b.pausing(nx);
+                    if (!wants && !stepped) b.again = false;
+                    const bool pausing = wants && b.again;
                     gen = wants && !pausing;
                     const double dt = 1000.0 / (gen ? real : off_fps);
                     now += dt;
-                    if (!gen) { b.off_frame(dt, target); if (pausing) pause_ms += dt; continue; }
+                    if (!gen) { b.off_frame(dt, target, !nx); if (pausing) pause_ms += dt; continue; }
                     b.generating(dt, !nx);
                     gen_ms += dt;
+                    if (shown < off_fps) worse_ms += dt;
                     due += shown / real - 1;
                     const int n = int(std::floor(due + 1e-9));
                     due -= n;
-                    steps += b.add(now, dt, n, target, nx);
+                    steps += b.add(now, dt, n, target);
                 }
                 return steps;
             }
             void idle(double seconds, double fps, double target = 60) {   // real frames as with Off, nothing wanted
-                for (const double end = now + seconds * 1000; now < end; now += 1000.0 / fps) b.off_frame(1000.0 / fps, target);
+                for (const double end = now + seconds * 1000; now < end; now += 1000.0 / fps) b.off_frame(1000.0 / fps, target, !nx);
             }
         };
-        {   // the baseline: 2 s to settle (5 s into a fight), then 2 s of real frames; a cut waits 2 s again
+        {   // the baseline: 1 s to settle (5 s into a fight), then 1 s of real frames; a cut waits 1 s again
             Rig g;
-            g.idle(3.5, 50);
+            g.idle(1.5, 50);
             CHECK(g.b.base == 0);
             g.idle(1, 50);
             CHECK(std::fabs(g.b.base - 50) < 0.5);
             g.b.new_fight();
             CHECK(g.b.base == 0 && g.b.until == 0 && g.b.pause == 30000 && !g.b.again);
-            g.idle(6.5, 50);
+            g.idle(5.5, 50);
             CHECK(g.b.base == 0);
             g.idle(1, 50);
             CHECK(std::fabs(g.b.base - 50) < 0.5);
             g.b.cut();
-            g.idle(1.9, 20);
+            g.idle(0.9, 20);
             CHECK(std::fabs(g.b.base - 50) < 0.5);
         }
         // Steam Deck, heavy fight on auto clocks (task-11-deck-report.md): every row is worse than Off
@@ -175,31 +178,77 @@ int main() {
             CHECK(g.run(20, 40, 30, 60, 60) == 0 && g.b.pause == 300000);
             CHECK(g.run(20, 40, 30, 60, 60) == 0 && g.b.pause == 30000);
         }
-        {   // a heavier scene: it steps back against the old baseline, and on again once Off is seen to be as heavy
+        for (const bool nx : {false, true}) {   // a heavier scene: it steps back, and on again once Off is seen to be as heavy
             Rig g;
-            g.nx = true;
+            g.nx = nx;
+            g.idle(8, 58);
             CHECK(g.run(19, 58, 30, 60, 60) == 0);
             CHECK(g.run(8, 25, 20, 40, 60) == 1);
-            CHECK(g.b.until == 0 && g.b.pause == 30000 && std::fabs(g.b.base - 25) < 0.5);
+            CHECK(g.b.until == 0 && g.b.pause == 30000 && std::fabs(g.b.base - 25) < 0.5);   // the rate just measured
             CHECK(g.run(30, 25, 20, 40, 60) == 0);
         }
         {   // the same drop with Off as fast as before: generation's own doing, so it stays stepped back
             Rig g;
             g.nx = true;
-            CHECK(g.run(19, 58, 30, 60, 60) == 0);
+            g.idle(8, 58);
             CHECK(g.run(12, 58, 20, 40, 60) == 1 && g.b.until > g.now);
         }
-        {   // 30 as the baseline of a heavy start: a fight's first seconds give none, and a wrong one is put right
+        {   // a fight's first 5 s give no baseline
             Rig g;
             g.b.new_fight();
             g.idle(4, 30);
             CHECK(g.b.base == 0);
-            g.b.base = 30;   // had one been taken anyway
-            CHECK(g.run(600, 58, 22, 53, 60) >= 1);     // the real rate under 0.9 x 30 for 2 min: asked again
-            CHECK(std::fabs(g.b.base - 58) < 0.5 && g.pause_ms < 10000);
-            Rig h;
-            h.b.base = 30;
-            CHECK(h.run(600, 58, 45, 60, 60) == 0 && std::fabs(h.b.base - 45) < 0.5 && h.pause_ms == 0);   // raised
+        }
+        for (const double heavy : {22.0, 30.0})   // a baseline from a heavy moment, then light, and generating stays slow
+            for (const bool nx : {false, true}) {
+                Rig g;
+                g.nx = nx;
+                g.idle(8, heavy);
+                CHECK(g.run(130, 56, 21, 41, 60) >= 1);   // asked again after 2 min under 95 %, whatever the real rate
+                g.run(770, 56, 21, 41, 60);
+                CHECK(g.worse_ms < 140000);
+            }
+        for (const double dip : {3.0, 4.0}) {   // dips with Off at 30 inside, light between: a Fill showing 56 helps
+            Rig g;
+            g.fill_need = true;
+            int steps = 0;
+            for (int i = 0; i < 40; i++) {
+                steps += g.run(15 - dip, 60, 60, 60, 60);
+                steps += g.run(dip, 30, 28, 56, 60);
+            }
+            CHECK(steps == 0);
+        }
+        for (const double light : {1.0, 2.0, 3.0}) {   // Deck, clock forced high (60 -> 41 / 81 at 90) with light stretches
+            Rig g;
+            g.fill_need = true;
+            int steps = g.run(20, 90, 90, 90, 90);
+            for (int i = 0; i < 40; i++) {
+                steps += g.run(15 - light, 60, 41, 81, 90);
+                steps += g.run(light, 90, 90, 90, 90);
+            }
+            CHECK(steps == 0);
+        }
+        // load swinging between a scene where generation hurts (21 / 41 against 58) and one where it helps (28 / 56 against 30)
+        for (const bool nx : {false, true})
+            for (const double phase : {10.0, 20.0, 40.0, 60.0}) {
+                Rig g;
+                g.nx = nx;
+                for (double t = 0; t < 600; t += 2 * phase) {
+                    g.run(phase, nx ? 58 : 56, 21, 41, 60);
+                    g.run(phase, 30, 28, 56, 60);
+                }
+                // shortcut: one baseline for two scenes, so generation can stay on through the one it hurts; never more than that one's half
+                CHECK(g.worse_ms < 300000);
+            }
+        for (const bool nx : {false, true}) {   // desktop, 93 real and 120 shown: never asked, never stepped back
+            Rig g;
+            g.nx = nx;
+            CHECK(g.run(600, 93, 93, 120, 120) == 0 && g.pause_ms == 0);
+        }
+        {   // Unlocked without vsync: no shown rate is proof, so it is measured and judged against Off alone
+            Rig g;
+            g.nx = true;
+            CHECK(g.run(20, 240, 60, 120, 1e9) == 1 && g.pause_ms > 0);
         }
         for (const bool helps : {true, false}) {   // 4 s dips every 15 s: judged, and no measuring pause
             Rig g;
@@ -232,19 +281,19 @@ int main() {
             g.run(2, 40, 30, 60, 60);
             CHECK(g.gen_ms >= 1450 && g.pause_ms == 0);
         }
-        {   // Fill asks again only after 2 min of generation under 0.9 x base; idle time neither counts nor resets
+        {   // behind the target, Off is asked again after every 2 min of generation; idle time neither counts nor resets
             Rig g;
-            g.idle(8, 60);
-            CHECK(g.run(100, 60, 30, 60, 60) == 0 && g.pause_ms == 0);
-            g.idle(600, 60);
-            CHECK(g.run(19, 60, 30, 60, 60) == 0 && g.pause_ms == 0);
-            CHECK(g.run(10, 60, 30, 60, 60) == 0 && g.pause_ms > 0 && g.pause_ms < 5000);
-            Rig h;
-            h.idle(8, 60);
-            CHECK(h.run(600, 60, 55, 60, 60) == 0 && h.pause_ms == 0);
-            Rig n;   // Nx: measured at the start and every 2 min
+            g.idle(8, 40);
+            CHECK(g.run(100, 40, 30, 55, 60) == 0 && g.pause_ms == 0);
+            g.idle(600, 40);
+            CHECK(g.run(19, 40, 30, 55, 60) == 0 && g.pause_ms == 0);
+            CHECK(g.run(10, 40, 30, 55, 60) == 0 && g.pause_ms >= 1900 && g.pause_ms < 2200);
+            Rig n;   // Nx: at once, and one question at the start when behind; none when it holds the target
             n.nx = true;
-            CHECK(n.run(250, 57, 30, 60, 60) == 0 && n.pause_ms > 8000 && n.pause_ms < 13000);
+            CHECK(n.run(100, 40, 30, 55, 60) == 0 && n.pause_ms >= 1900 && n.pause_ms < 2200 && n.gen_ms > 95000);
+            Rig h;
+            h.nx = true;
+            CHECK(h.run(600, 57, 30, 60, 60) == 0 && h.pause_ms == 0);
         }
     }
 
