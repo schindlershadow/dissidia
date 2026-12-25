@@ -60,6 +60,16 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Late frames in a fight
+
+In a running fight whose 30 Hz logic is paced by the clock a frame that missed its vblank goes out at once instead of waiting for
+the next one (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu, the intro, the victory
+screen and fights that are not clock-paced keep waiting, except above 60 Hz when the frame was under half a period late: there the
+wait paces the game, and online time sync with it.
+
+RP6, NT 2v2 standing, cap 120, 10 minutes each: 67.0 -> 69.7 fps cool, 62.0 -> 68.6 warm; 30 gameplay steps per second and the same
+chip temperature either way. Battery draw there is not measured; on a Steam Deck a heavy fight at 90 drew about twice the chip power.
+
 ## In multiplayer
 
 In an ad-hoc session ([multiplayer.md](multiplayer.md)) the game runs at the lowest rate any player asked for, so a
