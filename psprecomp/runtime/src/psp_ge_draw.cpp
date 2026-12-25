@@ -2490,9 +2490,10 @@ static void ring_note_camera(const GeState& st) {   // the first solid 3D draw o
     static const bool tall_old = ENV_HOT("PSPRECOMP_LOCK_RING_TALL_OLD") != nullptr;
     g_ring_tall = tall_old ? TallY{} : draw_tall_y(st);
 }
-// Before the first 2D of a picture: the marker. True: this draw is a piece of the game's own, which the marker replaces.
-static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex) {
-    if (fbo_tex || g_ring_cam != g_present_count || !ge_vtype_through(hud.vertex_type) || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return false;
+// Before the first 2D of a picture, or before the HUD split (it moves with the scene, so a generated frame must have it
+// there): the marker. True: this draw is a piece of the game's own, which the marker replaces.
+static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool at_split = false) {
+    if (fbo_tex || g_ring_cam != g_present_count || (!at_split && !ge_vtype_through(hud.vertex_type)) || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return false;
     if (g_ring_seen != g_present_count) {
         g_ring_seen = g_present_count; const bool was = g_ring_up; g_ring_up = false;
         float p[3] = {}; bool on;
@@ -4774,7 +4775,7 @@ static bool hud_ensure(int ti) {
     return ok;
 }
 #endif
-void ge_draw_hud_split() {
+void ge_draw_hud_split(uint8_t* rdram, const GeState& state) {
 #if defined(PSPRECOMP_HAVE_VKGL)
     const int ti = g_current_target;
     if (!g_scene_want.load(std::memory_order_relaxed) || g_ge_skip_draws || !vkgl::active() || ti < 0 || !is_main_key(g_targets[ti].key)) return;
@@ -4784,6 +4785,7 @@ void ge_draw_hud_split() {
     L.split = false;
     if (psp_screenfx_active()) fx_scene_complete();   // the screen effects are part of the scene (they would run at the first HUD draw)
     if (!hud_ensure(ti)) return;
+    if (!g_ring_look.replaces.empty() && ge_draw_lock_ring()) ring_draw(rdram, state, 0, true);
     const GeTarget& t = g_targets[ti];
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
     if (sc) glDisable(GL_SCISSOR_TEST);
