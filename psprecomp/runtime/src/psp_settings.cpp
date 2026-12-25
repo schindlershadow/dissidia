@@ -2788,7 +2788,11 @@ void frame_gen_tick() {
         g_ls_known = true;
         g_ls_busy = false;
         if (g_ls.ok) psp_fg_dll_found();
-        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok && !g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok) {
+            static std::string logged;   // once per reason: the log has to say why LSFG is off
+            if (logged != g_ls.why) std::fprintf(stderr, "[FG] LSFG is off: %s\n", (logged = g_ls.why).c_str());
+            if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        }
         frame_gen_rebuild();
         g_dirty = true;
     }
