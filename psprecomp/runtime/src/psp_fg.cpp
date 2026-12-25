@@ -712,7 +712,9 @@ bool present(GLuint fbo) {
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
     // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
-    show(fbo, cur.scene_tex, cur, std::max({due, t1, S.due + (broke ? period : 1)}), queue_until, fbo, true);
+    const double at = std::max({due, t1, S.due + (broke ? period : 1)});
+    S.pace.hold(at);   // a short interval next: its generated frames must not sort ahead of this one
+    show(fbo, cur.scene_tex, cur, at, queue_until, fbo, true);
     return true;
 }
 

@@ -7,6 +7,8 @@ struct FgShow { enum Kind { Gen, Cur } kind; float t; double due_ms; };   // t: 
 class FgPace {
 public:
     void reset();
+    // A frame of the last push() was queued later than it said (due_ms): nothing after it may be due before it.
+    void hold(double due_ms) { if (due_ms > clock_) clock_ = due_ms; }
     // A new real frame; writes the frames to show into out, ending with Cur, and returns how many.
     // fixed_n = 0: fill up to one per period_ms; 2..4: fixed multiple.
     // lead_ms: how long after the real frame the first generated one can be due at the earliest (the host's time). Where

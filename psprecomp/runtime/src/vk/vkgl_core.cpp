@@ -2352,7 +2352,9 @@ void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, ui
     G->presenter->queue.counts(shown, late, replaced, &full, real_lost);
     *replaced += full;
 }
-void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
+static int screen_hz();
+// A refresh apart from what is presented next (60 Hz where the screen's is not known).
+void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(1000.0 / (screen_hz() > 0 ? screen_hz() : 60)); }
 void core_present_drop_generated() { if (G && G->presenter) G->presenter->queue.drop_generated(); }
 bool core_present_queued() { return G && G->queued; }
 bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
@@ -2431,9 +2433,12 @@ static bool swap_timed(int dw, int dh) {
     Presenter& p = *gl.presenter;
     const VkExtent2D e = c.swapchain().extent;
     const bool resized = !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height));
-    if (gl.next_real ? p.stale.exchange(false) || resized : p.stale.load() || resized) {
+    const bool stale = gl.next_real ? p.stale.exchange(false) : p.stale.load();
+    if (stale || resized) {
         if (!gl.next_real) return false;   // core_swap leaves it out; the queued real frame stays for now
-        p.queue.drop();   // the swapchain is about to be replaced: the thread must be off it
+        // the swapchain is about to be replaced: the thread must be off it. An out of date one shows nothing any more.
+        if (stale) p.queue.discard(); else p.queue.drop();
+        p.stale = false;   // draining into a resized window marks it again; the direct path rebuilds it now
         return false;
     }
     double grid_next = 0, period = 0;

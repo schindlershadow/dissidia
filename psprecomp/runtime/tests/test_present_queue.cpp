@@ -252,6 +252,36 @@ int main() {
         th.join();
         CHECK(seen.size() == 1 && seen[0] == 2);
     }
+    {   // ... and the picture that follows it directly waits a refresh from then, or it would replace it before it is seen
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 15, 1, kNever, true);
+        std::atomic<double> at{0};
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { at = present_now_ms(); q.done(it.slot, true); } });
+        q.drop(40);
+        CHECK(at > 0 && present_now_ms() - at >= 39);
+        q.stop();
+        th.join();
+    }
+    {   // a presenter that shows nothing: drop() gives the game's own up after 500 ms and counts them
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 60000, 1, kNever, true);
+        const double a = present_now_ms();
+        q.drop();
+        CHECK(present_now_ms() - a >= 499 && present_now_ms() - a < 60000);
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 1 && q.drained());
+    }
+    {   // discard() (a stale swapchain shows nothing any more): no waiting, everything goes and is counted
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 60000, 1, kNever, true);
+        const double a = present_now_ms();
+        q.discard();
+        CHECK(present_now_ms() - a < 400 && q.drained());
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 1);
+    }
     {   // drained only once the last frame is on screen, not merely past its due time
         PresentQueue q;
         CHECK(q.drained());
