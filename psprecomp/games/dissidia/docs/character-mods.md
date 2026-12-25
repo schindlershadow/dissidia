@@ -55,7 +55,10 @@ and the runtime (`roster.cpp`, retail moves) reads it at start:
 The same placeholders cover a moves line that is on while another mod's main.bin is used (an ISO patch mod's files win
 over loose files, see docs/xdelta-mods.md). Two mods that change the same file are a conflict: the game logs it at start
 and **Settings > Mods** marks both rows "(conflict)", with the files and which version is used in the help text
-(`<mods>/.conflicts.txt`, written at every start).
+(`<mods>/.conflicts.txt`, written at every start). Models made from the
+player's own Dissidia NT come before every other mod, loose files and ISO patches included. Where the other mod's model has other animations on
+the same skeleton (Bartz's Dissidia (2008) moves), the game puts those animations into the NT model (`runtime/model_anims.cpp`, written to
+`<mods>/.merged_models/`, made again when a file changes): both can be on. Test: `tests/run_model_anims_test.sh`.
 
 Mod folders built with `charmod.py package` (and the Bartz Dissidia 1 moves since 5 Dec) do not use `retail_moves.txt`: their
 `install/abilities.add` lists the abilities, the folder's own **Settings > Mods** row is the switch, and roster.cpp treats the
