@@ -29,6 +29,7 @@ struct File { std::string path; uint16_t mx, my; uint8_t table[256]; };
 
 std::vector<File> g_files;
 std::vector<Row> g_rows;
+std::unordered_map<uint64_t, std::vector<int>> g_by_draw;   // vertex type and count -> its rows (with every fighter's file loaded: thousands, most draws have none)
 std::unordered_map<uint32_t, int> g_va_row;   // vertex address -> row (-1 none), checked again on every use
 int g_shape = 0;                               // the shape the last marker draw read
 const bool g_log = ENV_HOT("PSPRECOMP_DRAW_VARIANT_LOG") != nullptr;
@@ -66,7 +67,7 @@ bool load(const std::string& path) {
         rows.push_back(r);
     }
     g_files.push_back(fl);
-    g_rows.insert(g_rows.end(), rows.begin(), rows.end());
+    for (const Row& r : rows) { g_by_draw[(uint64_t(r.vt) << 32) | r.count].push_back(int(g_rows.size())); g_rows.push_back(r); }
     std::fprintf(stderr, "[DRAW_VARIANT] %s: %u draws\n", path.c_str(), n);
     return true;
 }
@@ -78,12 +79,13 @@ bool fits(uint8_t* rdram, const GeState& st, int count, const Row& r) {
 }
 
 int match(uint8_t* rdram, const GeState& st, int count) {
-    auto it = g_va_row.find(st.vertex_addr);
-    if (it != g_va_row.end() && it->second >= 0 && fits(rdram, st, count, g_rows[size_t(it->second)])) return it->second;
-    for (size_t i = 0; i < g_rows.size(); i++)
-        if (fits(rdram, st, count, g_rows[i])) { g_va_row[st.vertex_addr] = int(i); return int(i); }
-    g_va_row[st.vertex_addr] = -1;
-    return -1;
+    const auto rows = g_by_draw.find((uint64_t(st.vertex_type & 0xFFFFFFu) << 32) | uint32_t(count));
+    if (rows == g_by_draw.end()) return -1;
+    int& known = g_va_row.try_emplace(st.vertex_addr, -1).first->second;
+    if (known >= 0 && fits(rdram, st, count, g_rows[size_t(known)])) return known;
+    for (int i : rows->second)
+        if (fits(rdram, st, count, g_rows[size_t(i)])) return known = i;
+    return known = -1;
 }
 
 // the marker texel of the bound texture (8-bit indexed; swizzled or not) -> shape, or 0

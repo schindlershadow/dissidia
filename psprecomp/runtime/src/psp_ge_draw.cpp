@@ -2475,7 +2475,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     // of the render thread's profile: ~100 words per 3D draw).
     static struct {
         bool valid = false;
-        uint32_t gen = 0;
+        uint64_t gen = 0;
         GLenum mode = 0;
         int prim_type = 0, w480 = 0, fbw480 = 0;
         GLuint fbo_tex = 0;
@@ -2521,11 +2521,11 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             xf2.uvxf[2] = xf2.uvxf[2] * fs + fo; xf2.uvxf[0] *= fs;
         }
         build_key(k2, state, mode, kc.path, prim_type, fbo_tex, &xf2);
-        static int bad = 0, total = 0;
-        total++;
+        static int bad = 0, total = 0; static uint32_t last_id = 0; static int again = 0;
+        total++; again += kc.key.id == last_id; last_id = kc.key.id;
         if (!(k2.n == kc.key.n && !std::memcmp(k2.w, kc.key.w, (size_t)k2.n * 4)) && bad++ < 20)
-            std::fprintf(stderr, "[KEYCACHE] MISMATCH draw %d gen %u\n", total, kc.gen);
-        if (total % 20000 == 0) std::fprintf(stderr, "[KEYCACHE] %d draws checked, %d mismatches\n", total, bad);
+            std::fprintf(stderr, "[KEYCACHE] MISMATCH draw %d gen %llx\n", total, (unsigned long long)kc.gen);
+        if (total % 20000 == 0) std::fprintf(stderr, "[KEYCACHE] %d draws checked, %d mismatches, %d keys used again\n", total, bad, again);
     }
     if (gpu) {
         const Xf3D& xf = kc.xf;
@@ -3203,12 +3203,31 @@ static IpStat g_ip_stat;
 // A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
 struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
 IpView g_ip_view;
-struct IpSaved { IpMats m; bool skin = false; float b[96]; };   // what ip_apply changed in the draw's state, as it was
+struct IpSaved { IpMats m; bool skin = false; float b[96]; uint64_t gen = 0; };   // what ip_apply changed in the draw's state, as it was
+// The draw-key cache's number (g_ge_state_gen) for a state with blended matrices: counted apart from the game's own states, whose number comes
+// back with their matrices. The same state blended the same way as the draw before keeps that draw's number, so its key is not built again.
+constexpr uint64_t kIpGen = 1ull << 63;
+uint64_t g_ip_gen_top = kIpGen;   // the highest one used
+struct IpBlended { uint64_t raw = 0, gen = 0; bool skin = false; IpMats m; float b[96]; } g_ip_blended;
+void ip_blended_gen(const GeState& st, IpSaved* saved, bool skin) {
+    IpBlended& l = g_ip_blended;
+    saved->gen = g_ge_state_gen;
+    const float uv[4] = {st.tex_scale_u, st.tex_scale_v, st.tex_offset_u, st.tex_offset_v};
+    if (l.raw != saved->gen || l.skin != skin || std::memcmp(l.m.w, st.world_matrix, sizeof l.m.w) || std::memcmp(l.m.v, st.view_matrix, sizeof l.m.v) ||
+        std::memcmp(l.m.p, st.proj_matrix, sizeof l.m.p) || std::memcmp(l.m.tg, st.tgen_matrix, sizeof l.m.tg) || std::memcmp(l.m.uv, uv, sizeof uv) ||
+        (skin && std::memcmp(l.b, st.bone_matrix, sizeof l.b))) {
+        l.raw = saved->gen; l.gen = ++g_ip_gen_top; l.skin = skin;
+        std::memcpy(l.m.w, st.world_matrix, sizeof l.m.w); std::memcpy(l.m.v, st.view_matrix, sizeof l.m.v);
+        std::memcpy(l.m.p, st.proj_matrix, sizeof l.m.p); std::memcpy(l.m.tg, st.tgen_matrix, sizeof l.m.tg); std::memcpy(l.m.uv, uv, sizeof uv);
+        if (skin) std::memcpy(l.b, st.bone_matrix, sizeof l.b);
+    }
+    g_ge_state_gen = l.gen;
+}
 static bool ip_apply_view(GeState& st, const IpMats& cur, IpSaved* saved) {
     if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
     saved->m = cur;
     std::memcpy(st.view_matrix, g_ip_view.v1, sizeof cur.v); std::memcpy(st.proj_matrix, g_ip_view.p1, sizeof cur.p);
-    g_ge_state_gen++; g_ip_stat.viewonly++;
+    ip_blended_gen(st, saved, ge_vtype_weight(st.vertex_type) != 0); g_ip_stat.viewonly++;
     return true;
 }
 static void ip_stat_flush() {
@@ -3375,7 +3394,6 @@ static bool ip_apply(int prim_type, int count, IpSaved* saved) {
         if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cur.p, saved->b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
         if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cur.p, sizeof cur.p); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
     }
-    g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
     const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
     ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); if (skin) ip_lerp(st.bone_matrix, pb, saved->b, t, 96);
@@ -3404,6 +3422,7 @@ static bool ip_apply(int prim_type, int count, IpSaved* saved) {
             if (now - t0 > std::chrono::seconds(5)) { t0 = now; std::fprintf(stderr, "[IPUV] texture offset steps: %llu scrolls blended, %llu steps blended, %llu steps held\n", (unsigned long long)n_scroll, (unsigned long long)n_step_blend, (unsigned long long)n_step_held); n_scroll = n_step_blend = n_step_held = 0; } }
     }
     st.tex_scale_u = uv[0]; st.tex_scale_v = uv[1]; st.tex_offset_u = uv[2]; st.tex_offset_v = uv[3];
+    ip_blended_gen(st, saved, skin);
     if (stage_tr) ip_eye(st.view_matrix, g_ip_stat.s_blend);
     if ((st.vertex_type & 0x1C000u) && count > g_ip_stat.pcount) {   // trace: the drawn (blended) position of the biggest skinned draw = world x bone 0 translation
         g_ip_stat.pcount = count;
@@ -3473,7 +3492,9 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
         std::memcpy(st.world_matrix, m->w, sizeof m->w); std::memcpy(st.view_matrix, m->v, sizeof m->v);
         std::memcpy(st.proj_matrix, m->p, sizeof m->p); if (s->skin) std::memcpy(st.bone_matrix, s->b, sizeof s->b);
         std::memcpy(st.tgen_matrix, m->tg, sizeof m->tg);
-        st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3]; g_ge_state_gen++; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+        st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3];
+        g_ip_gen_top = std::max(g_ip_gen_top, g_ge_state_gen); g_ge_state_gen = s->gen;   // (the stand-in models count on from a blended number)
+    } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
     if (!g_ab || !g_fast_enabled || g_current_target < 0 || !g_targets[g_current_target].ab_fbo) {
         ge_draw_prim_one(rdram, prim_type, count);

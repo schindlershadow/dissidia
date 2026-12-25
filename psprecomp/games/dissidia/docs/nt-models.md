@@ -43,8 +43,19 @@ Lag test switches (off: they put the fighters' RT reflections / shadows a frame 
 - `PSPRECOMP_CAPTURE_LAG=1`: a scene gets the fighter triangles of the scene before (their jobs had a whole frame), so the render
   thread never waits for them. The game draws frames into two targets in turn, so the triangles go to the target of the scene being
   finished, not the one they were drawn for. RP6 render thread 18.5 -> 14.9 ms, frame 21.0 -> 19.3 (the RP6 is GPU-bound then).
-- `PSPRECOMP_RT_DYN_EVERY=2` (`psp_vk_rt.cpp`): the fighters' RT tree is refitted every other frame. RP6 with the lag above: refit
-  10.5 -> 5.5 ms of GPU, frame 17.5-18 ms (~57 fps).
+RP6 again (24 Dec, NT Terra vs NT Kain standing still, 82k RT triangles, the user's settings with a 120 fps cap): 84 -> 96 fps.
+
+| change | effect |
+|---|---|
+| the RT scene is built every second frame on Android, the frame between reads the last one (`rt_set_scene`; `PSPRECOMP_RT_DYN_EVERY=1` = every frame) | GPU 11.1 -> 9.2 ms. Turnip takes as long for a refit as for a full build (4.0 ms) |
+| a draw blended for an in-between frame keeps the draw key of the one before when both have the same state (`ip_blended_gen`; `PSPRECOMP_KEYCACHE_VERIFY=1` checks) | render thread cycles a frame -16 %; 92 % of the keys used again |
+| `.face` rows looked up by vertex type and count (`psp_draw_variant.cpp`) | -6 % (it went through every model's rows for each fighter draw) |
+| while frames are late the render thread stays awake between lists and runs on the fastest core (`psp_frame_hint.h` `PspFrameBehind`; `PSPRECOMP_ADPF=0` = off) | lists 8.8 -> 6.5 ms |
+
+Without the last one the others do not show: the clock follows how busy the thread is, so less work only meant a lower clock. Compare
+`simpleperf stat -t <render thread> -e cpu-cycles` per frame, not frame times alone. Android parks the fastest core while it is idle, and
+the kernel then gives a thread that chose it all cores back, so the choice is checked twice a second.
+
 Desktop GPU (render scale 5, Emperor vs Golbez, the user's settings): the cost is the RT rays, traced in the half-resolution effects
 pass (`psp_screenfx.cpp` pass 1, the 1210x680 two-output pass that shows as fbo20/fbo21 in `[VKPASS]`; it also does AO and contact
 shadow). The scene itself is drawn at full resolution and takes ~0.2 ms, and FSR 1 only upscales the result to the window.
