@@ -2284,8 +2284,8 @@ The harness waits by the battle's own clock now (debug socket `G tt.clock`): on 
 another moment of the battle, or after the run.
 
 ### 25 Dec: open
-- **Each rollback at 30 fps loses 16.7 ms.** The undo puts back the game's frame timer (`*(0x089D69E0)+0x0C`, the vblank count of the last flip), so the next frame waits
-  one vblank instead of two. Found by the frame generation work, which has a fix with a test on the way.
+- **With 30 Hz logic on at 30 fps, a copy gets 16.7 ms ahead at each rollback.** The undo puts back the game's frame timer (`*(0x089D69E0)+0x0C`, the vblank count of the last flip), so the next frame waits
+  one vblank instead of two. On this branch that can only happen after a drop to 30 during a fight (from reading the code, not tested). Found by the frame generation work, which has a fix with a test on the way.
 - **Out of step at frame 0 of the second online match of a session (seen once).** One word of a fighter (+0x480) was 28 on the host and 30 on the other copy: a counter that
   already runs before lock-step frame 0. A resync repaired it. Cause of the different start not found.
 - **Not covered by a check:** an online rollback across a `[FINSCRUB]`.
