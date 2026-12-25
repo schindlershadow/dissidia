@@ -121,7 +121,7 @@ The same fights on the small devices (24 Dec, the player's own settings, ms a fr
 | RP6, typical 3v3 | | 19-23 | |
 | RP6, Gabranth vs Kuja 1v1 | 11.6 | 18-19 | |
 
-On the Deck, ray-traced shadows on High are what costs near a fighter: Low (its default) is the setting to use with NT models.
+On the Deck, ray-traced shadows on High are what costs near a fighter: Low (its default) is the setting to use with NT models. (Before Original Model Shadows, below: High now runs too.)
 
 Ray-traced shadows and reflections see a near fighter as its stand-in, the original model of ~2k triangles in the NT model's pose
 (`lod_rays_on` in `psp_ge_draw.cpp`, `psp_model_lod_draw`'s `rays`); the picture itself always shows the full model. Settings > Mods > "HD Models: Original
@@ -131,15 +131,21 @@ same GMO). `PSPRECOMP_MODEL_LOD_RAYS=0|1` forces it. Desktop's built-in GPU (Rap
 a frame, 406,285 -> 10,754 triangles in the ray-traced scene. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
 full models' shadows, and by drawing the stand-ins themselves (`PSPRECOMP_MODEL_LOD_SIZE=99`) for the 19 fighters with an EX body and Bartz.
 
-What single options cost (25 Dec, start of a 3v3 of NT fighters, everybody idle, two runs each, ms a frame; Raphael: ray tracing High; RP6: the player's own
-settings, ray tracing Low):
+What single options cost (25 Dec, start of a 3v3 of NT fighters, everybody idle, ms a frame; two runs each on the RP6 and Raphael, one on the Deck; Deck and
+Raphael: ray tracing High; RP6: the player's own settings, ray tracing Low; the Deck runs have rollback-solid's joined strips, the others not):
 
-| | RP6 | Raphael (2 CU) |
-|---|---|---|
-| "Simple When Far" on (default) / off | 12.5 / 13.4 | 19.7 / 21.6 |
-| the same, every fighter far (`PSPRECOMP_MODEL_LOD_SIZE=99`) | 8.8 | 17.9 |
-| "Metal Reflections" on / off (five metal fighters) | 12.8 / 12.6 | 20.6 / 19.2 |
-| the same, Ray-Traced Reflections High | 14.5 / 14.1 | |
+| | Deck | RP6 | Raphael (2 CU) |
+|---|---|---|---|
+| "Simple When Far" on (default) / off | 10.4 / 10.7 | 12.5 / 13.4 | 19.7 / 21.6 |
+| the same, every fighter far (`PSPRECOMP_MODEL_LOD_SIZE=99`) | | 8.8 | 17.9 |
+| "Original Model Shadows" on (default) / off | 10.4 / 13.6 | | 19.7 / 35-41 |
+| "Metal Reflections" on / off (RP6, Raphael: five metal fighters) | 10.4 / 10.3 | 12.8 / 12.6 | 20.6 / 19.2 |
+| the same, Ray-Traced Reflections High | | 14.5 / 14.1 | |
+| both ray-traced settings Low / off | 8.8 / 7.9 | | |
+| Ray-Traced Shadows Low, Reflections High | 9.5 | | |
+| the original models | 9.4 | | |
+
+Joined strips (one run): RP6 12.6 -> 10.7, Raphael 20.5 -> 19.6.
 
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
