@@ -300,8 +300,9 @@ def bake_maps(meshes, pics, decode, ao=0.6, metal=0.5, relief=0.0, log=print):
 
 def material_pic(maps, decode, shape):
     """NT's shading maps for the native build's live lighting, one RGBA picture in the colour picture's UV layout:
-    R, G = the tangent-space normal's x, y (kind 3), B = metal (kind 2 blue), A = kind 2 red (roughness). None when
-    the part has no normal map. Missing metal / roughness: none / rough"""
+    R, G = the tangent-space normal's x, y (kind 3), B = metal (kind 2 blue), A = roughness: kind 2 red turned round (it is
+    smoothness: 0.9 on every fighter's eye gloss, 0.2 to 0.6 on armour, 0.05 on capes; read as roughness, Kefka's cloth, all of it
+    in the metal mask, shone like polished metal). None when the part has no normal map. Missing metal / roughness: none / rough"""
     from PIL import Image
     if not maps or 3 not in maps:
         return None
@@ -312,7 +313,7 @@ def material_pic(maps, decode, shape):
             return np.full((h, w), fill, np.uint8)
         im = Image.fromarray(np.ascontiguousarray(decode(maps[kind])[..., c]))
         return np.asarray(im.resize((w, h), Image.BILINEAR) if im.size != (w, h) else im, np.uint8)
-    return np.dstack([chan(3, 0, 128), chan(3, 1, 128), chan(2, 2, 0), chan(2, 0, 255)])
+    return np.dstack([chan(3, 0, 128), chan(3, 1, 128), chan(2, 2, 0), 255 - chan(2, 0, 0)])
 
 
 def relief_shade(r, g, amount):

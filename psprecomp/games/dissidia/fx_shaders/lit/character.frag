@@ -84,7 +84,7 @@ vec4 fx_shade() {
     if (metal > 0.0) {
         vec3 R = reflect(-Vv, Nv);
         float gloss = 1.0 - clamp(mat.a, 0.0, 1.0);
-        float env = mix(0.25, 1.35, smoothstep(-0.5, 0.9, R.y));
+        float env = mix(0.85, mix(0.25, 1.35, smoothstep(-0.5, 0.9, R.y)), smoothstep(0.0, 0.35, gloss));   // (matte: no mirror of the sky)
         float hm = max(dot(Nv, normalize(u_key_dir + Vv)), 0.0);
         float sp = pow(hm, mix(6.0, 80.0, gloss)) * mix(0.3, 1.6, gloss);
         vec3 tint = clamp(mix(lum, base.rgb, 1.6), 0.0, 1.0);       // reflections off coloured metal: richer than its paint
@@ -103,7 +103,7 @@ vec4 fx_shade() {
     float fres = 1.0 - abs(dot(Nv, Vv));
     float side = clamp(dot(normalize(Nv.xy + 1e-5), normalize(u_rim_dir.xy + 1e-5)) * 0.75 + 0.25, 0.0, 1.0);
     float rw = clamp(u_rim_width, 0.01, 1.0);
-    float rim = lit_step(fres, 1.0 - rw, max(0.03, fwidth(fres))) * side * u_rim;
+    float rim = lit_step(fres, 1.0 - rw, max(u_bands >= 2.0 ? 0.03 : rw, fwidth(fres))) * side * u_rim;   // (smooth looks: no hard streak on flat cloth)
     // the stage's ambient fades darken the game colour (fx_tint 1.0 = normal): the rim fades with them
     float amb = clamp(lit_luma(fx_tint()), 0.0, 1.0);
     col += u_rim_colour * rim * amb * mix(0.45, 1.0, lum.r);

@@ -47,6 +47,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
             {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
  'bone_map': [{'nt': 'bone_420', 'game': 'l_hair'}, {'nt': 'bone_421', 'game': 'r_hair'}],   # her long side strands (in the hair's one piece)
+ 'skirt': [{'parts': [3], 'bones': 'cuffs'}],
  'ride': {2: 3, 12: 3},   # the train's lining and its fur hem with the skirt (a tuft floated off it, the lining came through the red)
  'cape': None,
  'mod': {'folder': 'ultimecia-nt',
@@ -195,7 +196,7 @@ CAST['for110'] = {'name': 'Kain',
  'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))]}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
-               'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
+               'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'bone_map': [{'nt': 'bone_300', 'game': 'l_shoulder', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_shoulder', 'fade': 0}],   # the
@@ -371,6 +372,9 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)]}}
 
 CAST['sev200'] = {'name': 'Sephiroth',
+ 'hang': [{'part': 35, 'bone': 'r_chain1', 'top': 0.1},   # the beads on his wrist: half on the arm they stood out stiff behind it
+          {'part': 36, 'bone': 'r_chain2', 'top': 0.15, 'turn': False}],   # and the long string at his belt
+ 'pin': {37: {'hip': 1.0}, 38: {'hip': 1.0}},   # the two short strings: with the belt (half on the coat's flap they swung off it)
  'package': 'character/p_sev200_1p1c/p_sev200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -813,6 +817,7 @@ CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
                         'w_dlc120_01': 'item/w_dlc120_01.gmpk',
                         'w_dlc120_02': 'item/w_dlc120_02.gmpk'},
               # wep2: the joined swords, the big blade at retail's end
+              'slide': ('wep2',), 'seat_handle': ('wep0', 'wep1'),   # (the two are held end to end in his lines before a fight)
               'slots': [('best', 'wep0'), ('best', 'wep1'), ('fit', 'wep2', 'w_dlc120_02', (False, 0))]}}
 
 for _r in CAST.values():
@@ -820,7 +825,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -926,6 +931,7 @@ OUTFIT['eht100_3p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['eht200_2p'] = {'cape': None,
+  'skirt': [{'parts': [4], 'bones': 'cuffs'}],
   'pin': {100: {'head': 1.0}, 101: {'head': 1.0}, 103: {'head': 1.0}},   # the headdress: its own model with no bone, it stayed at her hip
   'double_sided': [11, 12],
   'drop': [8, 10, 203],
@@ -1460,6 +1466,7 @@ OUTFIT['two100_2p'] = {'hang': [{'part': 21, 'chain': ['hair2', 'hair1']}],   # 
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0.15},
+  'straight': [{'part': 13, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}],
   'double_sided': [13, 21, 22, 23, 24, 100],   # (13: the cape, one-sided it was not there from behind; 100: the shoulder
                                                #  mantle, open underneath: see-through from below, user 18 Dec)
   'drop': [12, 14, 18, 20, 200],          # (200: G1M 3's coat, a second copy over G1M 2's 100)
@@ -1473,6 +1480,7 @@ OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
+  'straight': [{'part': 4, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}],
   'double_sided': [106, 107],   # (not the cape, 4: it has its lining, under 1 cm off; doubled, purple and pink fought in blocks)
   'drop': [202, 203, 206, 207],
   'face': {'keep': [], 'part': 103, 'texture': 16},

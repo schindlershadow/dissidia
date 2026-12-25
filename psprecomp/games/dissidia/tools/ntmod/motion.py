@@ -197,7 +197,13 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     t = inv[tri]; t = t[(t[:, 0] != t[:, 1]) & (t[:, 1] != t[:, 2]) & (t[:, 2] != t[:, 0])]
     rest = bind_rest(ch)
     score, _, _ = scan(ch, rest, P, t, M, step, sums=False)
-    torn = np.unique(t[score > .03])
+    # a knee or elbow that bends is no tear: spread too, it went soft over 25 cm and Tidus's knee left his shorts
+    limb = np.zeros(n, bool)
+    for a, b in (('femur', 'tibia'), ('uparm', 'foarm')):
+        for s in 'lr':
+            k = [[i for i, x in enumerate(names) if x.startswith('%s_%s' % (s, y))] for y in (a, b)]
+            limb |= (M[:, k[1]].sum(1) > .02) & (M[:, k[0] + k[1]].sum(1) > .9)
+    torn = np.unique(t[(score > .03) & ~limb[t].all(1)])
     if not len(torn):
         return
     e = np.unique(np.sort(np.concatenate([t[:, [0, 1]], t[:, [1, 2]], t[:, [2, 0]]]), 1), axis=0)
@@ -214,7 +220,7 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     sym = lambda v: sp.coo_matrix((np.r_[v, v], (np.r_[e[:, 0], e[:, 1]], np.r_[e[:, 1], e[:, 0]])), shape=(n, n)).tocsr()
     far = dijkstra(sym(L), directed=False, indices=torn, min_only=True, limit=reach)
     still = [i for i, x in enumerate(names) if x == 'head' or re.search(r'_(hand|fing|foot|toe)', x)]
-    on = (far < reach) & (M[:, still].sum(1) < .3)
+    on = (far < reach) & (M[:, still].sum(1) < .3) & ~limb
     # u - r^2 lap(u) = u0, implicit: about `radius` m whatever the density of the mesh; the rest of the body holds its own
     G = sym(1 / L ** 2); cnt = np.bincount(e.ravel(), minlength=n).clip(1)
     soft = np.clip(2 * (1 - np.minimum(far, reach) / reach), 0, 1)

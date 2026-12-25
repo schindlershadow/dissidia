@@ -51,6 +51,14 @@ ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
 
+# an emptied slot on the swords' texture is written before them (its white stand-in made Bartz's swords white)
+from types import SimpleNamespace as NS
+from ntmod import weapons as W
+G = NS(Model=lambda b: NS(parts=[NS(name=n, to_bytes=lambda: b'') for n in ('body', 'wep0', 'wep1', 'wep16')], part_materials=lambda i: [min(i, 1)],
+                          mat_textures=lambda mt: [mt]), own_body_slots=lambda b: (b, 0), model_ranges=lambda m: None,
+       part_extent=lambda b, r: {'pos': np.array([[0, 0, 0], [1, 1, 1]])}, own_weapon_textures=lambda m, s: [1])
+assert list(W.weapon_spec(G, b'', ['wep0', 'wep1', 'wep16'], {'wep16'})['parts']) == ['wep16', 'wep0', 'wep1']
+
 # the shut eye (ntmod.lids, prep.lids / close_lashes, face.lid_cells): a skin-coloured patch over the whole eye that shows, the
 # upper lashes on its edge. The face here is a flat sheet with a hole and its rim painted dark, over a ball that bulges out
 import importlib.util
@@ -137,6 +145,20 @@ if importlib.util.find_spec('scipy'):
     near = lambda w, **q: set(w) == set(q) and all(abs(w[b] - x) < 1e-9 for b, x in q.items())
     assert near(W_[2], a=0.75, b=0.25) and near(W_[7], a=0.5, b=0.25, c=0.25) and W_[0] == {'a': 1.0}, W_   # off its edge, over its face
     assert W_[4] == W_[5] == W_[6] and abs(sum(W_[4].values()) - 1) < 1e-9, W_                # a bead in one piece
+    # a cape's hem next to the coat stays the cape's; the coat keeps its own
+    c_ = np.array([[0, 1.0, 0], [0, 0.6, 0], [0.1, 0.5, 0], [0.1, 0.5, 0.1]]); W_ = [{'b_mant2': 1.0}, {'l_mant2a': 1.0}, {'l_cloth': 0.9, 'l_mant2a': 0.1}, {'l_cloth': 1.0}]
+    B._whole_capes(c_, W_, np.array([1, 1, 1, 2]), lambda *a: None)
+    assert W_[2] == {'l_mant2a': 1.0} and W_[3] == {'l_cloth': 1.0}, W_
+    # a cape's point blown out and back hangs down, longer; its top and the other parts stay
+    c_ = np.array([[0.2, 1.6, -0.1], [0.75, 0.5, -0.7], [0.75, 0.5, -0.7]]); o_ = c_.copy()
+    B._hang_straight(c_, np.array([1, 1, 2]), [{'part': 1, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}], lambda *a: None)
+    assert np.allclose(c_[[0, 2]], o_[[0, 2]]) and 0.3 < c_[1, 0] < 0.43 and -0.3 < c_[1, 2] < -0.17 and c_[1, 1] < 0.4, c_
+    # a dress takes the weights of retail's dress where it lies, also from the triangle beside the skirt's; sleeves keep theirs
+    r_ = np.array([[0, 0, 0], [1, 0, 0], [0, .9, 0], [1, .9, 0.]]); rt_ = np.array([[0, 1, 2], [1, 3, 2]])
+    rw_ = [{'b_cuffs1a': 1.0}, {'l_femur': 1.0}, {'hip': 1.0}, {'l_femur': 1.0}]
+    c_ = np.array([[0.5, 0, .02], [.9, .8, .02], [.5, .5, 0]]); W_ = [{'l_tibia': 1.0}, {'r_femur': 1.0}, {'l_hand': 1.0}]
+    B._skirt(c_, W_, np.array([1, 1, 1]), [{'parts': [1], 'bones': 'cuffs'}], (r_, rt_, rw_), lambda *a: None)
+    assert abs(W_[0]['b_cuffs1a'] - .5) < 1e-6 and W_[1].get('l_femur', 0) > .8 and 'r_femur' not in W_[1] and W_[2] == {'l_hand': 1.0}, W_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})
@@ -154,6 +176,19 @@ if importlib.util.find_spec('scipy'):
     c, s_ = np.cos(2.0), np.sin(2.0); R_ = np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]]); t_ = np.array([1.0, -2, 0.5])
     R2, t2, off = WE._copy_move(A_, T_, (A_ @ R_.T + t_)[o_], np.argsort(o_)[T_][::-1])
     assert off < 1e-6 and np.allclose(R2, R_) and np.allclose(t2, t_), (off, R2, t2)
+    # a weapon turned about the hand and slid along its length finds retail's handle and place again
+    yy, uu = [x.ravel() for x in np.meshgrid(np.linspace(-0.2, 0.9, 111), np.arange(8) * np.pi / 4)]
+    rod = np.c_[0.02 * np.cos(uu), yy, np.where(yy > 0.1, 0.05, 0.02) * np.sin(uu)]          # handle below 0.1, a flat blade above
+    rt = np.array([[i, i, i] for i in range(len(rod))]); R3 = WE._rot(np.array([1.0, 0, 0]), np.radians(12))
+    fake = NS(new={'w': NS(co=(rod @ R3.T) + [0, 0.05, 0.08])}, old=lambda s: rod, tris=lambda s: rt, hand=lambda s: 'h', M=lambda b: np.eye(4))
+    WE.Slots.seat_handle(fake, 'w', lambda *_: None)
+    assert np.abs(fake.new['w'].co - rod).max() < 0.02, np.abs(fake.new['w'].co - rod).max()
+    fake.new['w'].co = rod + [0, 0.4, 0]; WE.Slots.slide(fake, 'w', lambda *_: None)
+    assert np.abs(fake.new['w'].co - rod).max() < 0.02
+# NT's smoothness goes into the material map as roughness
+from ntmod import prep as PR
+px = {2: np.uint8([[[230, 0, 255, 255]]]), 3: np.uint8([[[128, 128, 255, 255]]])}
+assert PR.material_pic({2: 2, 3: 3}, px.get, (1, 1))[0, 0].tolist() == [128, 128, 255, 25] and PR.material_pic({3: 3}, px.get, (1, 1))[0, 0, 3] == 255
 # a cape modelled blown back is bent at its top to hang as the rig's does, as one sheet; the body stays
 from ntmod import motion as MO
 y_ = np.linspace(1.5, 0.3, 25); hang = np.c_[np.tile([-0.2, 0.0, 0.2], 25), np.repeat(y_, 3), np.full(75, -0.2)]
