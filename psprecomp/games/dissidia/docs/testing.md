@@ -352,6 +352,8 @@ Tag-team baseline checks that have failed once and passed on a rerun of the same
 | `mp_ffa_out_predicts` | `copy A: NETSYNC mismatched 2` | 15 Dec v0.1.38 tree, 1 of 3 | Passed in the full baseline on 14 and 15 Dec; the rerun took 554 s (slow host) |
 | `mp_rb_finish_ph4` | `mp_diverge rc 1 (results agree, NETSYNC clean)` + `copy A: NETSYNC desyncs 3` | 15 Dec merge regression (2 checks + 2 other pairs running), 1 of 2 | Passed alone on the v0.1.38 tree |
 | `mp_rb_loadresim_tt` | `copy A: a loading-loop re-simulation ran with the playing filter (none)` (no loading-loop re-simulation happened at all) | 15 Dec merge regression, 1 of 2 | Passed alone on the v0.1.38 tree. Timing-dependent: it needs a rollback during a loading loop |
+| `mp_ffa_tagmenu` | `timeout: the players screen on every copy`: the host stays on "Preparing for online battle..." and never logs `PtpListen` | 25 Dec ffa-offline, 2 runs; about 5 passes of the same check | Cause not found. Both times both copies stalled together (0.3 / 3.7 s, almost no CPU) as the battle group formed. Over 100 joins each on that build and on rollback-solid db922b5b had no failure, also with frozen copies, one core per pair and a cold binary |
+| `sp_ffa_solo` | "SELECT + Triangle tags your reserve in" + "no network socket was opened ()": the harness stopped before its socket line | 25 Dec, 1 of 5 | The reason was not logged then; it is in the run's `steps.txt` now |
 
 Not intermittent (they fail every run; open rollback items, rollback-qa.md "Known failures" / HANDOFF): `mp_rb_ts_lead` (`A is even again within 400 frames (at None)`), `mp_rb_intro_replay` (`the intro window was delivered strictly`). Both failed on 14 and 15 Dec before and after the v0.1.38 merges.
 

@@ -733,7 +733,7 @@ int g_dbg_three = 0, g_dbg_ffa = 0;   // the test overrides (env / Settings > De
 bool g_tagduel = false;   // the battle lobby's Tag Duel (2XKO style): one fighter each in ONE battle; SELECT swaps with a bench member (each keeps his HP), a KO brings the next in
 bool g_duel = false;   // the battle lobby's 1 vs 1 Duel: one character each, the first KO decides (no party member comes in)
 bool g_ffa_auto = false;   // the battle lobby's Free-for-all: online, the host sets g_ffa from the players in the room at the battle setup (one fighter each)
-extern bool g_ffa_solo; bool net_battle(); bool ffa_solo_want(); void ffa_solo_records(); void ffa_solo_begin();   // the offline Free-for-all on the online seat rules (below)
+extern bool g_ffa_solo; bool net_battle(); bool ffa_solo_mode(); bool ffa_solo_want(); void ffa_solo_records(); void ffa_solo_begin();   // the offline Free-for-all on the online seat rules (below)
 bool comms_battle();
 int three_now();   // 3 v 3 (below)
 bool stage6_old() { static const bool v = ENV_HOT("PSPRECOMP_TAGTEAM_STAGE6_OLD") != nullptr; return v; }
@@ -4282,7 +4282,7 @@ void hud_update() {
                     if (!mates.names.empty()) shown.push_back(mates); }
                 { const TeamModel& m = team_model(); bool seen[kMaxPlayers] = {}; for (int q = 0; q < m.n; q++) { const int t = m.team[q]; if (t < 0 || t >= kMaxPlayers || t == myt || seen[t]) continue; seen[t] = true;
                     TagHudReserve r; r.side = 1; r.team = t; r.label = std::string("TEAM ") + static_cast<char>('A' + t);
-                    if (!m.custom && !ffatag_old()) { std::string lb = vs_owner_name(q); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; }   // (plain FFA: one player per team)
+                    if (!m.custom && !ffatag_old()) { std::string lb = g_ffa_solo ? "P" + std::to_string(t + 1) : vs_owner_name(q); for (char& ch : lb) ch = static_cast<char>(std::toupper(static_cast<unsigned char>(ch))); if (lb.size() > 10) lb.resize(10); if (!lb.empty()) r.label = lb; }   // (plain FFA: one player per team)
                     if (const std::vector<int>* l = teamtag_team_line(t)) for (int c : *l) { r.names.push_back(char_label(c, false)); r.codes.push_back(face_code(c)); }
                     r.cd = teamtag_cd_team(t, &r.cd_s); if (!r.names.empty() || r.cd > 0.f) shown.push_back(r); } }
                 { static std::string lastko; std::string now; for (const TagHudReserve& r : shown) { now += " | " + r.label + ":"; for (const std::string& n : r.names) now += " " + n; } if (now != lastko) { lastko = now; if (g_log) std::fprintf(stderr, "[TAGMENU] KO order shown:%s\n", nk ? now.c_str() : (" (nobody)" + now).c_str()); } }
@@ -20779,9 +20779,8 @@ bool sp_ffa_custom() { if (g_dbg_ffa && ENV_HOT("PSPRECOMP_TAGTEAM_TEST_FFACUSTO
     return lobby_sp() && g_lobby_init && g_lobby.mode == 3 && !g_dbg_ffa && !dissidia_tagteam_lobby_preset() && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_NOSLOTS"); }
 bool dissidia_tagteam_ffasolo_on() { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_FFASOLO_OLD") != nullptr; return !old && ownteams_on(); }   // =1: the offline Free-for-all keeps its own four-player rules
 namespace {
-bool ffa_solo_want() {
-    return dissidia_tagteam_ffasolo_on() && !g_watch.on && !g_dbg_ffa && ownteams_on() && !psp_adhoc_in_session() && g_me.pick_main && sp_ffa_custom();
-}
+bool ffa_solo_mode() { return dissidia_tagteam_ffasolo_on() && !g_watch.on && !g_dbg_ffa && !psp_adhoc_in_session() && sp_ffa_custom(); }   // (the menus: before the picks too)
+bool ffa_solo_want() { return ffa_solo_mode() && g_me.pick_main; }
 int ffa_solo_picks(uint8_t out[5]) { int n = 0; out[n++] = g_me.pick_main; if (g_me.pick_tag) out[n++] = g_me.pick_tag; const int fpp = dissidia_tagteam_lobby_fpp(); for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (g_me.xp[x]) out[n++] = g_me.xp[x]; return n; }
 void ffa_solo_records() {   // before the battle's setup: your fighters in team record 0, the first CPU's in record 1 (Quick Battle drew five there)
     if (!g_ram || !ffa_solo_want() || !g_ffa_cfg[0].main) return;
@@ -21424,7 +21423,7 @@ bool fighters_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_FIGHTERS_
 // The limit the order lists use: in a battle the host's own lobby (host) / the host's roster (member), fixed for the
 // battle (a member's live lobby follows beacons that change or stop: fp6 desynced when it fell back to 2 on one
 // machine); 2 without a roster tail.
-int fighters_battle_fpp() { if (fighters_old()) return 2; if (g_ffa_solo || (!g_bs && ffa_solo_want())) return dissidia_tagteam_lobby_fpp(); if (!g_bs) return ffaroster_on() ? dissidia_tagteam_lobby_fpp() : 2; if (g_me.host || g_room_host) return ffa_now() ? dissidia_tagteam_lobby_fpp() : 2; return g_shared_fpp ? g_shared_fpp : 2; }
+int fighters_battle_fpp() { if (fighters_old()) return 2; if (g_ffa_solo || (!g_bs && ffa_solo_mode())) return dissidia_tagteam_lobby_fpp(); if (!g_bs) return ffaroster_on() ? dissidia_tagteam_lobby_fpp() : 2; if (g_me.host || g_room_host) return ffa_now() ? dissidia_tagteam_lobby_fpp() : 2; return g_shared_fpp ? g_shared_fpp : 2; }
 int dissidia_tagteam_lobby_fpp() { if (fighters_old()) return 2; LobbyCfg c; if (!lobby_current(c) || c.mode != 3 || !c.teamplay) return 2; return c.fpp ? std::clamp<int>(c.fpp, 1, 5) : 2; }
 void dissidia_tagteam_lobby_fpp_step(int dir) { if ((!g_me.host && !g_room_host && !lobby_sp()) || fighters_old()) return; lobby_init_host(); const int cur = g_lobby.fpp ? std::clamp<int>(g_lobby.fpp, 1, 5) : 2;
     const int nx = (cur - 1 + (dir > 0 ? 1 : 4)) % 5 + 1; g_lobby.fpp = static_cast<uint8_t>(nx); psp_settings_save_value("tagteam_fpp", std::to_string(nx)); mp_sync_mode();

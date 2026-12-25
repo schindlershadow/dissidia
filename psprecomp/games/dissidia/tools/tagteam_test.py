@@ -3648,7 +3648,7 @@ SPS_CASES = {   # sp_shared_<case>: sps_menus.py arguments; fighters 15 / 3 are 
     '1v1': (['--mode', '1v1', '--fight', '30', '--env', 'PSPRECOMP_TAGTEAM_KOLIST=human:14', 'PSPRECOMP_TAGTEAM_KOLIST_NAT=1'], 2, 2),
     '2v2': (['--mode', '2v2', '--fight', '10', '--forfeit'], 4, 4),
     '3v3': (['--mode', '3v3', '--fight', '10'], 5, 5),
-    'ffa': (['--mode', 'ffa', '--fight', '10', '--forfeit'], 2, 1),
+    'ffa': (['--mode', 'ffa', '--fight', '10', '--forfeit'], 2, 2),
     'pick': (['--mode', '2v2', '--pick', 'tag'], 0, 0),
     'circle': (['--mode', '2v2', '--circle'], 0, 0)}
 
@@ -3697,7 +3697,9 @@ def sp_solo_run(a, out, mode, extra, env):
     o = os.path.join(out, 'run')
     r = subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'sps_menus.py'), o, '--work', os.path.abspath(a.work), '--mode', mode, '--shots', '--fight', '2'] + extra +
                        ['--env', 'PSPRECOMP_TAGTEAM_TAGMENU_FREE=1', 'PSPRECOMP_TEST_LOBBYROWS=1'] + env + list(a.env_extra), capture_output=True, text=True, timeout=900)
-    return r.stdout, log_lines(os.path.join(o, 'run_30.log'))
+    err = ('NOT SEEN: the harness stopped: ' + (r.stderr.strip().splitlines() or ['no message'])[-1] + '\n') if r.returncode else ''
+    with open(os.path.join(out, 'steps.txt'), 'w') as f: f.write(r.stdout + r.stderr)
+    return r.stdout + err, log_lines(os.path.join(o, 'run_30.log'))
 
 
 def check_sp_ffa_solo(a, out, mode):

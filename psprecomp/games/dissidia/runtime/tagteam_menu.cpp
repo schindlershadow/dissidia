@@ -1542,7 +1542,7 @@ void lobby_dialog(uint8_t* rdram, recomp_context* ctx, uint32_t pressed, float a
         card_head(cx0, cx1);
         const int spre = L[0] == 3 ? dissidia_tagteam_lobby_preset() : 0;
         g_layer.text(spre ? "TEAMS" : L[0] == 3 ? (dissidia_tagteam_lobby_teamplay() ? "CUSTOM" : "FREE-FOR-ALL") : "YOUR PARTY", true, 7.4f, cx0 + 10.f, 62.f, LayerColor{40, 50, 140, 1.f});
-        g_layer.text(std::string("Fighters on stage  ") + (spre ? std::to_string(2 * spre) : L[0] == 3 ? "up to " + std::to_string(spshared_on() && dissidia_tagteam_lobby_sp() && dissidia_tagteam_ffasolo_on() ? 6 : 4) : std::to_string(2 * per)), true, 6.2f, cx0 + 10.f, 74.f, LayerColor{40, 120, 60, 1.f});
+        g_layer.text(std::string("Fighters on stage  ") + (spre ? std::to_string(2 * spre) : L[0] == 3 ? "up to " + std::to_string(spshared_on() && dissidia_tagteam_lobby_sp() && dissidia_tagteam_ffasolo_on() ? (dissidia_tagteam_lobby_stagecap() ? dissidia_tagteam_lobby_stagecap() : 6) : 4) : std::to_string(2 * per)), true, 6.2f, cx0 + 10.f, 74.f, LayerColor{40, 120, 60, 1.f});
         if (L[0] == 3 && spshared_on()) sps_card(cx0, cx1);
         else if (L[0] == 3) {   // the free-for-all's players
             uint8_t p1[2]; dissidia_tagteam_ffa_p1_get(p1);
