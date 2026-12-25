@@ -441,3 +441,15 @@ i.md-ic { background: rgba(255,255,255,.07); width: 14px; height: 14px; margin: 
 }
 .rbar .btn .lbl { display: inline; } .stage.compact .cambar .btn { min-width: 40px; min-height: 40px; justify-content: center; }
 @container (min-width: 641px) { .e-who { text-align: left; white-space: nowrap; } }
+
+/* ------------------------------------------------------------------ polish pass (critique 2026-12-24) */
+/* the result stands alone: no clock, plates or name tags behind the card */
+.stage:has(> .result) .hud, .stage:has(> .result) .wtag, .stage:has(> .result) .cambar { visibility: hidden; }
+/* what the battle did to the ratings and to the pair's score (endscreen.js) */
+.end-after { margin: 12px 0 0; display: flex; flex-wrap: wrap; justify-content: center; gap: 2px 26px; font-size: 1.05rem; color: var(--mist); } .end-after[hidden] { display: none; } .end-after p { margin: 0; }
+.end-after b { font-weight: 700; unicode-bidi: isolate; } .end-after .up { color: var(--ok); font-variant-numeric: tabular-nums; } .end-after .down { color: #ff9aa2; font-variant-numeric: tabular-nums; }
+.end-after a { text-decoration: underline; text-decoration-color: rgba(217,180,90,.5); text-underline-offset: 4px; }
+/* the match log: "who did what" and "to whom, how much" each wrap as one piece */
+.lg-l { display: inline-block; max-width: 100%; }
+.legend span[hidden], .lg-rows[hidden] { display: none; } .lg-rows { flex-basis: 100%; font-size: 1em; color: var(--mist); } .lg-rows b { font-weight: 700; unicode-bidi: isolate; }
+@media (min-width: 1200px) { .rail .lg-chips { gap: 5px; } .rail .lg-chip { padding: 5px 7px; letter-spacing: .05em; } }
