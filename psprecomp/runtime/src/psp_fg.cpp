@@ -76,6 +76,7 @@ struct State {
     FgTimeline tl;
     FgPace pace;
     FgHostTime host_time;
+    FgRest rest;
     FgNeed need;
     FgLosses losses;
     FgFixed fixed_n;
@@ -462,6 +463,7 @@ bool present(GLuint fbo) {
     if (hz > 0) target = std::min(target, hz);
     if (mode == FgMode::Fill && !(S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now))) return none("the game is on its frame rate");
 
+    if (S.rest.resting(now)) return none("the host is too slow for generated frames: resting");
     const double period = 1000.0 / target;
     const int fixed = mode == FgMode::Fill ? 0 : S.fixed_n.update(int(mode), S.real_ms, target);
     if (fixed == 1) return none("no room for a generated frame under the frame rate and refresh rate");
@@ -521,6 +523,7 @@ bool present(GLuint fbo) {
     } else S.fed = false;
     S.behind = gens > 0 && plan == FgSend::Nothing;
 
+    int gen_shown = 0;
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
         const bool there = vkgl::timeline_reached(b.first_out + k, 0);
@@ -540,7 +543,9 @@ bool present(GLuint fbo) {
         show(fbo, out, cur, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
+        gen_shown++;
     }
+    if (gens > 0 && !S.warm) S.rest.add(now, gens, gen_shown);
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
     S.curs++;
@@ -556,6 +561,7 @@ void teardown() {
     S.fixed_n = FgFixed{};
     S.pace = FgPace{};   // another engine or GPU: its host's time is measured anew
     S.host_time = FgHostTime{};
+    S.rest = FgRest{};
     ge_draw_want_scene(false);
     S.on = false;
     S.prev = GeSceneFrame{};
@@ -623,6 +629,7 @@ bool psp_fg_present(GLuint fbo) {
         S.engine = e;
         S.pace = FgPace{};   // its host's time is measured anew
         S.host_time = FgHostTime{};
+        S.rest = FgRest{};
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
         S.off = S.no_dll.on = false;
         g_refusal.clear();

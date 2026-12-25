@@ -485,6 +485,30 @@ static void cold_batch_counts_for_nothing() {
     CHECK(h.floor() == 3);
 }
 
+// A host that is never in time: a rest after 2 s, a short try, a longer rest; a working one never rests.
+static void useless_generation_rests() {
+    FgRest r;
+    double t = 0;
+    auto run = [&](double ms, int wanted, int every) {   // real frames at 30 fps up to ms; every Nth one gets its frames shown
+        int tried = 0;
+        for (int i = 0; t < ms; i++, t += 1000.0 / 30)
+            if (!r.resting(t)) { r.add(t, wanted, every && i % every == 0 ? wanted : 0); tried++; }
+        return tried;
+    };
+    CHECK(run(60000, 1, 1) >= 1800);
+    CHECK(run(120000, 3, 2) >= 1800);        // less under load is fine
+    const int nothing = run(240000, 1, 0);   // 2 s tries after rests of 5, 10, 20, 40, 40 s
+    CHECK(nothing > 6 * 55 && nothing < 8 * 65);
+    CHECK(run(300000, 1, 1) > 600);          // well again: at most one rest later it generates all the time
+    CHECK(run(360000, 1, 1) >= 1800);
+    for (const double end = t + 4200; t < end && !r.resting(t); t += 1000.0 / 30) r.add(t, 1, 0);
+    CHECK(r.resting(t) && !r.resting(t + 5000));   // and its first rest is short again
+    FgRest p;   // a pause in between does not count as time without frames
+    p.add(0, 1, 0);
+    p.add(10000, 1, 0);
+    CHECK(!p.resting(10001));
+}
+
 // Through every change of state, on one pacer as psp_fg keeps it: due times never go backwards (Pace), no run of late
 // frames, and 30 s later the delay is what a fresh start at the same settings reaches.
 static void changes_settle() {
@@ -529,6 +553,7 @@ int main() {
     spikes();
     cold_batch_counts_for_nothing();
     changes_settle();
+    useless_generation_rests();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();

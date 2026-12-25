@@ -84,6 +84,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
 - Guest memory is never written, so rollback and netplay state do not change.
+- **A host that cannot keep up** (a saturated GPU): under 1 generated frame in 10 shown over 2 s, generation rests (real
+  frames go out directly, the host gets nothing) for 5 s, then tries again; each failed try doubles the rest, up to 40 s.
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
