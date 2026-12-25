@@ -99,7 +99,7 @@ struct State {
     FgFixed fixed_n;
     FgBackoff backoff;
     FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
-    std::array<double, 4> judged{};      // and the target, refresh rate and picture size
+    FgJudged judged;                     // and the question it was asked
     unsigned fights = 0;
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
@@ -559,10 +559,9 @@ bool present(GLuint fbo) {
     if (hz > 0) target = std::min(target, hz);
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
-    // another target, refresh rate (or vsync) or window size is another question; a new fight also has to settle first.
-    // Not the render scale: a dynamic one steps under the very load that is judged and measured.
-    if (const std::array<double, 4> judged{limit, hz, double(pw), double(ph)}; judged != S.judged) {
-        if (judged[0] != S.judged[0]) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
+    // a new fight also has to settle first
+    if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; judged != S.judged) {
+        if (judged.limit != S.judged.limit) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
         S.judged = judged;
         reset_backoff();
     }

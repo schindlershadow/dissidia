@@ -10,6 +10,12 @@ static int g_failed = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
 
 int main() {
+    {   // the back-off's question: the player's scale change is another one; a dynamic scale step and a camera cut are not inputs
+        const FgJudged was{90, 90, 1280, 720, 3};
+        CHECK(!(was != FgJudged{90, 90, 1280, 720, 3}));
+        CHECK(was != (FgJudged{90, 90, 1280, 720, 2}));
+        CHECK(was != (FgJudged{60, 90, 1280, 720, 3}));
+    }
     int w, h;
     fg_scene_size(1920, 1088, 1920, 1088, &w, &h); CHECK(w == 1920 && h == 1088);
     fg_scene_size(1920, 1088, 960, 544, &w, &h); CHECK(w == 960 && h == 544);        // never above the picture in the window

@@ -4988,6 +4988,7 @@ void pointer_release(float ux, float uy) {
 }
 
 }  // namespace
+float psp_settings_render_scale() { return g_rs_game; }
 bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include my names" switch (psp_netplay.cpp, automatic desync report)
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }
