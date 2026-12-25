@@ -14,7 +14,9 @@ struct ReliefRule {
 // `<id> grid|rects|joints|raised <depth 0..3> [numbers]`, # starts a comment. false = not a rule (blank, comment, broken).
 //   grid / rects: flat slabs, everything between them is a joint. joints: a flat face with its narrow dark lines cut in (brick, cracks).
 //     A number after the depth makes it see fainter lines (pale mortar: 3 to 5); below 0 the lines are light (white mortar).
-//   raised: brighter parts stand out (a frame, a lattice, rock). framed: both, for bright pillars or arches with brick between them.
+//   raised: brighter parts stand out (a frame, a lattice, rock), measured against their surroundings. Two numbers (brightness 0..255 of the
+//     bottom and of the top) make it a fixed scale instead: for a wall painted over several textures, whose heights must agree where they meet.
+//   framed: both, for bright pillars or arches with brick between them.
 //   bowls: round hollows in flat ground (craters), x y radius each.
 //   bars: a grate in two layers: x0 y0 x1 y1 and half the width of each bar or wire; between them one sees the ground behind.
 //   plates: machined or carved parts: every patch of one colour is flat, the darker the deeper. An optional number for how coarse the

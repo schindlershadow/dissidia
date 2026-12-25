@@ -633,6 +633,8 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 - Seams: where a picture stops on a wall (or is mirrored) the neighbour is shifted differently and a line shows. An `ends` line per texture
   says where that is (1/512 of the texture, with the margin in x and y); in the margin the shift goes down to nothing, the light on the shape stays.
   The game module's `ends` were measured on the stage models: borders between two triangles in one plane whose picture does not go on.
+  Only the cast shadow is left out there, since the neighbour's shadow is not known. A wall painted over several textures (Pandaemonium's crystal
+  cells) needs `raised <depth> <low> <high>`: one brightness scale for all its tiles, or their heights differ where they meet.
 - A see-through draw (blended, alpha under 0.6: glass, light) stays as painted; a wall the game fades out flattens on the way.
 - The height map is made from the texture when it loads (`psp_relief_height.cpp`), on a thread, one after the other (0.05 to 0.2 s each; flat until then), by a rule per texture id: flat slabs with
   joints (`grid`, `rects`), narrow lines cut in (`joints`), bright parts standing out (`raised`), both (`framed`: brick

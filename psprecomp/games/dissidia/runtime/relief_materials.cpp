@@ -28,8 +28,8 @@ fd60b105971fda12 raised 0.5
 89d4a50ccf71cf29 grid 0.5 126 83.8 8 8 8 63       # brick floor (its joints are painted light)
 e08f5a4fddfed630 rects 0.4 8 8 249 249 263 8 504 249 8 263 249 504 263 263 504 504
 0a987e3f2e882996 joints 0.6                       # cracks
-444628202540e35b raised 0.6                       # stone cells
-5dabeaab73c17563 raised 0.6
+444628202540e35b raised 0.6 120 180               # stone cells
+5dabeaab73c17563 raised 0.6 120 180
 67cc099e23143907 raised 0.7
 e68e44c46da893fa raised 0.5
 cc9a2b1899d3850a raised 0.4
@@ -37,19 +37,19 @@ f196a43734649faf raised 0.8
 3d348b7afe4bcd22 raised 0.8
 bfcfe816e0f253f6 raised 0.8
 a30b804799559002 raised 0.8
-10340e86ba28f6da raised 1                         # crystal cells
-19de3ebb54089e8b raised 1
-1d3fe15e156c1e18 raised 1
-20efaf0d8e5161b7 raised 1
-2754eba465494ef1 raised 1
-2d1bdb2370ee52f1 raised 1
-333198f627f84293 raised 1
-4cdd2dd6227fdc93 raised 1
-5079c9965429a449 raised 1
-55526d9bc73b5a9e raised 1
-ce70e69ed88a8f68 raised 1
-da66d07b34fe26f1 raised 1
-db1c7c5ea8ae2d2d raised 1
+10340e86ba28f6da raised 1 80 190                  # crystal cells
+19de3ebb54089e8b raised 1 80 190
+1d3fe15e156c1e18 raised 1 80 190
+20efaf0d8e5161b7 raised 1 80 190
+2754eba465494ef1 raised 1 80 190
+2d1bdb2370ee52f1 raised 1 80 190
+333198f627f84293 raised 1 80 190
+4cdd2dd6227fdc93 raised 1 80 190
+5079c9965429a449 raised 1 80 190
+55526d9bc73b5a9e raised 1 80 190
+ce70e69ed88a8f68 raised 1 80 190
+da66d07b34fe26f1 raised 1 80 190
+db1c7c5ea8ae2d2d raised 1 80 190
 ac36b1d30b0835cf raised 1
 # Crystal World (its floors are polished: flat, no rule)
 747433f4cfbe9101 joints 0.7

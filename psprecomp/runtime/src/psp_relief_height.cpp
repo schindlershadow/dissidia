@@ -22,7 +22,7 @@ bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
     else if (kind == "bars") { r.kind = ReliefRule::Bars; if (r.v.empty() || r.v.size() % 5) return false; for (size_t i = 4; i < r.v.size(); i += 5) if (!(r.v[i] > 0)) return false; }
     else if (kind == "joints" || kind == "framed") { r.kind = kind == "joints" ? ReliefRule::Joints : ReliefRule::Framed; if (r.v.size() > 1 || (r.v.size() == 1 && r.v[0] == 0)) return false; }
     else if (kind == "plates") { r.kind = ReliefRule::Plates; if (r.v.size() % 4 > 1 || (r.v.size() % 4 == 1 && !(r.v[0] > 0))) return false; }
-    else if (kind == "raised") r.kind = ReliefRule::Raised;
+    else if (kind == "raised") { r.kind = ReliefRule::Raised; if (r.v.size() > 2 || r.v.size() == 1 || (r.v.size() == 2 && !(r.v[0] < r.v[1]))) return false; }
     else return false;
     *id = v; *rule = r;
     return true;
@@ -219,7 +219,8 @@ std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, cons
         l = along(l, z, flow_of(l, z), w / 40.0f);
         const Img mean = around(l, z); l = blur(l, z, 0.8f * w / 256 + 0.2f);
         const bool raised = r.kind == ReliefRule::Raised || r.kind == ReliefRule::Framed;
-        if (raised) for (size_t i = 0; i < o.size(); i++) { const float v = (l[i] - mean[i]) / (mean[i] + 0.08f); o[i] = smooth(-0.6f, 0.6f, v - std::clamp(v, -0.06f, 0.06f)); }   // faint mottling is paint, not shape
+        if (raised && !r.v.empty() && r.kind == ReliefRule::Raised) for (size_t i = 0; i < o.size(); i++) o[i] = smooth(r.v[0], r.v[1], 255 * l[i]);   // the same scale on every tile of a wall: they agree where they meet
+        else if (raised) for (size_t i = 0; i < o.size(); i++) { const float v = (l[i] - mean[i]) / (mean[i] + 0.08f); o[i] = smooth(-0.6f, 0.6f, v - std::clamp(v, -0.06f, 0.06f)); }   // faint mottling is paint, not shape
         if (r.kind == ReliefRule::Joints || r.kind == ReliefRule::Framed) {   // what filling the narrow dark places would add
             const float gain = r.v.empty() ? 1.0f : r.v[0];
             const int k = std::max(1, w / 40);

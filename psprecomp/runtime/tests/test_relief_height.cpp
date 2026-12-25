@@ -108,5 +108,15 @@ int main() {
         CHECK(psp_relief_parse("1 joints 1", &id, &r)); const auto j = psp_relief_height(b.data(), 256, 256, r, &w, &h); auto at = [&](int x, int y) { return int(j[size_t(y * w + x)]); };
         CHECK(at(30, 102) < 60); CHECK(at(63, 43) > 240); CHECK(at(202, 245) < 90); CHECK(at(202, 10) < 90);
     }
+    {   // two tiles cut from one wall, the second with much more frame in it: with a fixed range of brightness they agree where they meet, and the cells are deep
+        const int n = 64; std::vector<uint8_t> a(size_t(n * n * 4), 255), b = a;
+        const auto wall = [](int x, int y) { return x % 40 < 8 || y % 24 < 6 || x > 90 ? 200 : 80; };
+        for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) for (int k = 0; k < 3; k++) { a[size_t((y * n + x) * 4 + k)] = uint8_t(wall(x, y)); b[size_t((y * n + x) * 4 + k)] = uint8_t(wall(x + n, y)); }
+        uint64_t id; ReliefRule r; int w, h; CHECK(psp_relief_parse("1 raised 1 80 190", &id, &r)); CHECK(!psp_relief_parse("1 raised 1 190 80", &id, &r) && !psp_relief_parse("1 raised 1 80", &id, &r));
+        psp_relief_parse("1 raised 1 80 190", &id, &r); r.ends.repeats = 0;
+        const auto ha = psp_relief_height(a.data(), n, n, r, &w, &h), hb = psp_relief_height(b.data(), n, n, r, &w, &h);
+        int worst = 0; for (int y = 10; y < 14; y++) worst = std::max(worst, std::abs(ha[size_t(y * n + n - 1)] - hb[size_t(y * n)]));
+        CHECK(worst < 30); CHECK(ha[size_t(15 * n + 24)] < 20 && ha[size_t(15 * n + 3)] > 230);
+    }
     return bad != 0;
 }

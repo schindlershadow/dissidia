@@ -83,19 +83,19 @@ const char* const k_tc = R"GLSL(
                 z = min(mix(pz, z, t), 1.0);
                 tc = mix(tc + duv * z, clamp(tc + duv * z, min(tc, r_lo), max(tc, r_hi)), u_inside);
                 float e = exp2(l) / max(hs.x, hs.y), room = smoothstep(0.0, 0.3, textureLod(u_height, clamp(tc, r_lo, r_hi), l).a);
-                z = relief_z(tc, l);                                                 // lit by the shape alone: a seam throws no edge
+                z = relief_z(tc, l);                                                 // lit by the shape alone, up to a seam: that is most of what one sees of the depth
 #if SHADOW > 0
-                vec2 du = vec2(e, 0.0), dv = vec2(0.0, e);
-                vec2 g = vec2(relief_z(tc - du, l) - relief_z(tc + du, l), relief_z(tc - dv, l) - relief_z(tc + dv, l)) / (2.0 * e) * room;
+                vec2 g0 = max(tc - e, min(tc, r_lo)), g1 = min(tc + e, max(tc, r_hi));   // at the edge of the picture: the slope on its own side
+                vec2 g = vec2(relief_z(vec2(g0.x, tc.y), l) - relief_z(vec2(g1.x, tc.y), l), relief_z(vec2(tc.x, g0.y), l) - relief_z(vec2(tc.x, g1.y), l)) / max(g1 - g0, vec2(1e-6));
                 vec3 grad = ga * dot(g, tx) + gb * dot(g, ty);
                 vec3 m = normalize(n - grad * depth);
                 luv *= depth / max(dot(L, n), 0.2);
                 float sh = 0.0;
                 if (z > 0.1) for (int i = 1; i <= SHADOW; i++) { float q = z * float(i) / float(SHADOW + 1); sh = max(sh, (z - q) - relief_z(tc + luv * q, l)); }
-                float lit = clamp(dot(m, L) / max(dot(n, L), 0.3), 0.0, 1.8) * (1.0 - 0.75 * smoothstep(0.0, 0.25, sh));
+                float lit = clamp(dot(m, L) / max(dot(n, L), 0.3), 0.0, 1.8) * (1.0 - 0.75 * room * smoothstep(0.0, 0.25, sh));   // (a neighbour's shadow is not known here)
 #else
                 // the slope towards the light alone: one read a soft texel away on that side
-                float ll = max(length(luv), 1e-6), lit = clamp(1.0 + (relief_z(tc + luv * (e * 1.5 / ll), l) - z) * room * depth * ll / (e * 1.5) / max(dot(n, L), 0.3), 0.0, 1.8);
+                float ll = max(length(luv), 1e-6), lit = clamp(1.0 + (relief_z(tc + luv * (e * 1.5 / ll), l) - z) * depth * ll / (e * 1.5) / max(dot(n, L), 0.3), 0.0, 1.8);
 #endif
                 r_shade = mix(1.0, (0.35 + 0.65 * lit) * mix(1.0, 0.85, z), min(fade * 1.2, 1.0));
               }
