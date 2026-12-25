@@ -1,19 +1,21 @@
 #!/usr/bin/env python3
 """Input delay with frame generation: from a key press to the first present whose picture shows it.
   fg_delay.py --work <work folder> --mako <MAKO FG folder> [--settings off@60 fill@120/7:1 ...] [--presses 100] [--rounds 4]
-              [--proof MS] [--env K=V ...] [--out DIR]
+              [--stop-ci 4] [--proof MS] [--env K=V ...] [--out DIR]
 Run it on a display of 1280x720 or more with the window in the middle (fg_check's Xvfb; a headless gamescope through
-BT_DISPLAY). A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Settings are played in turn, --rounds times each
-(one game per block), until each has --presses presses.
+BT_DISPLAY). A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Each round plays every setting
+once (one game per block) in a new random order, until each has --presses presses.
 
 One press: a standing fight (frozen dummy), Cross (jump) sent with XTEST to the game's X server at a random moment (so it falls
-anywhere in the 30 Hz logic tick), while a region of the screen is read every 1-2 ms. A picture "shows the press" when it differs
-from every picture of the idle period just before by more than that period's own noise. Each read picture is matched to the last
-present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of vkQueuePresentKHR and real / generated). Reported per
-setting (a change is at least 0.2 % of the pixels that stand still while idle), in ms from the key event: "first changed" (the present of the first changed picture, real or generated) and "first real"
-(the first real frame with it). Checks printed with them: every tenth trial sends no key (a change there is a false positive),
-presses nothing answered, and read time minus present time (it must stay below the gap between two presents, else the matching
-is off by a picture).
+anywhere in the 30 Hz logic tick), while a region of the screen is read every 1-2 ms. A picture "shows the press" when more
+than LIMIT of the pixels that stood still while idle differ from every idle picture (one per 50 ms; LIMIT is the same for every
+setting). Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
+vkQueuePresentKHR and real / generated). Reported per setting, in ms from the key event: "first changed" (the present of the
+first changed picture, real or generated) and "first real" (the first real frame with it), each with a bootstrap interval over
+blocks and presses, and each setting's difference to Off at the same frame rate and slowdown. In 2x/3x/4x and slowed Fill a
+press with no generated present in the second before it is left out and counted. Checks: every tenth trial sends no key (a change
+there is a false positive), and the median read - present time must be below half a present gap (else the matching is off).
+--stop-ci MS: stop early once every difference to Off has an interval narrower than MS.
 --proof MS: every second press is sent MS late while the clock starts on time; the two medians must differ by MS."""
 import argparse, ctypes as C, json, os, random, re, signal, sys, tempfile, time
 import numpy as np
@@ -25,8 +27,12 @@ import fg_check as fg
 # the fighters stay where the stage puts them (a `home` there can leave the camera looking at the floor); after the intro the live
 # keyboard is the pad
 SCRIPT = '14000 padlive\n'
-LIB_S, WATCH_S, HOLD_S, SETTLE_S = 1.5, 1.0, 0.1, 1.6   # idle pictures kept, watched after a press, key held, jump landed
-FIXED, BUSY = 0.002, 0.02   # share of pixels: the least difference that counts as the press; more than BUSY between idle pictures = not idle
+LIB_S, WATCH_S, HOLD_S, SETTLE_S = 1.5, 1.0, 0.1, 1.6   # idle time, watched after a press, key held, jump landed
+STEP_S, HELD = 0.05, 10   # one idle picture per STEP_S; the last HELD of them measure the noise, the others are the library
+# Share of the still pixels. The same for every setting and press, so that a slow setting is not judged by another measure:
+# a picture shows the press above LIMIT; an idle period whose held-out pictures differ by more than NOISY is not used.
+LIMIT, NOISY = 0.005, 0.0025
+GEN_S = 1.0   # generated presents are counted in this long before a press
 
 
 class XImage(C.Structure):
@@ -91,6 +97,30 @@ def distinct(grabs):
     return out
 
 
+def spaced(grabs, seconds):
+    """One picture per STEP_S over `seconds` from the first read: the one on screen at that moment."""
+    at = np.array([t for t, _ in grabs])
+    return [grabs[max(0, np.searchsorted(at, at[0] + i * STEP_S, side='right') - 1)][1] for i in range(int(round(seconds / STEP_S)))]
+
+
+def generated_before(presents, t_ms):
+    return sum(1 for p, real in presents if not real and t_ms - GEN_S * 1000 <= p < t_ms)
+
+
+def interval(blocks_a, blocks_b=None, n=2000):
+    """95 % bootstrap interval of the median (of the difference of two medians): blocks drawn with replacement, then presses
+    within each. blocks = a list of lists of numbers."""
+    rng = np.random.default_rng(1)
+
+    def draw(blocks):
+        blocks = [np.asarray(b, float) for b in blocks if b]
+        pick = [blocks[i] for i in rng.integers(len(blocks), size=len(blocks))]
+        return np.median(np.concatenate([b[rng.integers(len(b), size=len(b))] for b in pick]))
+
+    v = [draw(blocks_a) - (draw(blocks_b) if blocks_b else 0) for _ in range(n)]
+    return float(np.percentile(v, 2.5)), float(np.percentile(v, 97.5))
+
+
 def match(presents, t_ms):
     """The last present at or before t_ms: (ms, real) or None."""
     i = np.searchsorted([p[0] for p in presents], t_ms, side='right')
@@ -106,6 +136,11 @@ def selftest():
     assert novelty(b, np.stack([a, b]), every) == 0 and novelty(b, np.stack([a]), every) == 0.5
     assert still(np.stack([a, b])).mean() == 0.5 and novelty(b, np.stack([a]), still(np.stack([a, b]))) == 0
     assert [t for t, _ in distinct([(1, a), (2, a), (3, b), (4, b)])] == [1, 3]
+    s = spaced([(0.0, 'a'), (0.07, 'b'), (0.2, 'c')], 0.2)
+    assert s == ['a', 'a', 'b', 'b'], s   # 0, 50, 100, 150 ms
+    assert generated_before([(100.0, 0), (900.0, 1), (950.0, 0), (1200.0, 0)], 1101) == 1
+    lo, hi = interval([[10] * 20, [10] * 20])
+    assert lo == hi == 10 and interval([[10] * 9], [[4] * 9]) == (6, 6)
 
 
 class Presents:
@@ -127,18 +162,17 @@ def read_for(scr, seconds, into):
 
 
 def trial(scr, presents, late_ms, send):
-    """One press (or, with send False, the same without the key). None: the idle period was unusable (under 8 different pictures, or busy)."""
+    """One press (or, with send False, the same without the key). A string: why the idle period was not used."""
     idle = []
     read_for(scr, LIB_S + random.uniform(0, 0.1), idle)
-    pics = distinct(idle)
-    if len(pics) < 8:
-        return None
-    lib = np.stack([a for _, a in pics[:len(pics) * 2 // 3]])
+    if len(distinct(idle)) < 4:
+        return 'still'
+    pics = spaced(idle, LIB_S)
+    lib = np.stack(pics[:-HELD])
     mask = still(lib)
-    noise = max(novelty(a, lib, mask) for _, a in pics[len(pics) * 2 // 3:])   # the last third is not in the library
-    if noise > BUSY:   # a fade, the last jump not over
-        return None
-    limit = max(FIXED, 2 * noise)
+    noise = max(novelty(a, lib, mask) for a in pics[-HELD:])
+    if noise > NOISY:   # a fade, the last jump not over
+        return 'noisy'
     got, t0 = [], time.monotonic()
     if late_ms:
         read_for(scr, late_ms / 1000.0, got)
@@ -153,26 +187,46 @@ def trial(scr, presents, late_ms, send):
     while (not log or log[-1][0] < got[-1][0] * 1000) and time.monotonic() < end:
         time.sleep(0.02)
         log = presents.read()
-    changed = real = lag = None
+    changed = real = lag = gap = None
     for t, a in distinct([idle[-1]] + got)[1:]:
         p = match(log, t * 1000)
         if p is None:
             continue
         if changed is None:
-            if novelty(a, lib, mask) <= limit:
+            if novelty(a, lib, mask) <= LIMIT:
                 continue
             changed, lag = p[0] - t0 * 1000, t * 1000 - p[0]
         if p[1]:
             real = p[0] - t0 * 1000
             break
+    near = [p[0] for p in log if t0 * 1000 - GEN_S * 1000 <= p[0] < t0 * 1000]
+    if len(near) > 1:
+        gap = float(np.median(np.diff(near)))
     read_for(scr, SETTLE_S, [])
-    return {'changed': changed, 'real': real, 'lag': lag, 'noise': noise,
-            'gap': float(np.median(np.diff([p[0] for p in log[-60:]]))) if len(log) > 60 else 0.0}
+    return {'changed': changed, 'real': real, 'lag': lag, 'gap': gap, 'noise': noise, 'limit': LIMIT,
+            'gen': generated_before(log, t0 * 1000)}
 
 
-def block(a, setting, n, rnd, results):
+def parse(setting):
     m = re.fullmatch(r'(off|fill|2|3|4)@(\d+)(?:/(.+))?', setting)
-    mode, fps, slow = m.group(1), int(m.group(2)), m.group(3)
+    if not m:
+        raise SystemExit('not a setting: %s' % setting)
+    return m.group(1), int(m.group(2)), m.group(3)
+
+
+def needs_generation(setting):
+    mode, _, slow = parse(setting)
+    return mode in ('2', '3', '4') or (mode == 'fill' and slow is not None)
+
+
+def against(setting):
+    """The Off setting a setting is compared with (None for Off itself)."""
+    mode, fps, slow = parse(setting)
+    return None if mode == 'off' else 'off@%d%s' % (fps, '/' + slow if slow else '')
+
+
+def block(a, setting, n, rnd, results, skipped):
+    mode, fps, slow = parse(setting)
     env = {'PSPRECOMP_FRAME_GEN': mode, 'PSPRECOMP_PRESENT_STATS': '2', 'PSPRECOMP_KEY_LOG': '1',
            'PSPRECOMP_TEST_PLAYER_CHAR': '15',   # Squall is the player (close to the camera); the freeze holds the other one
            'PSPRECOMP_TEST_FB_STAGE': '4'}       # a still floor: the idle noise is 0.6 % of the region, 6 % on the default stage
@@ -184,7 +238,8 @@ def block(a, setting, n, rnd, results):
         time.sleep(8)
         scr = Screen(r.display)
         presents = Presents(r.g.log)
-        done = k = bad = 0
+        done = k = 0
+        lost = dict.fromkeys(('still', 'noisy', 'not generating'), 0)
         while done < n:
             if not r.g.alive():
                 raise RuntimeError('the game is gone')
@@ -192,18 +247,23 @@ def block(a, setting, n, rnd, results):
             late = a.proof if a.proof and not phantom and done % 2 else 0
             res = trial(scr, presents, late, not phantom)
             k += 1
-            if res is None:
-                bad += 1
-                if bad > 5 + n // 5:
-                    raise RuntimeError('no quiet idle period: the screen stands still (nothing is read) or never settles (%s)' % r.display)
-                continue
-            res.update(phantom=phantom, late=late)
-            results.append(res)
-            done += not phantom
-        if not re.search(r'\[KEYS\] key X down', r.log()):
+            if isinstance(res, str):
+                lost[res] += 1
+            elif not phantom and needs_generation(setting) and not res['gen']:
+                lost['not generating'] += 1
+            else:
+                res.update(phantom=phantom, late=late, block=rnd)
+                results.append(res)
+                done += not phantom
+            if sum(lost.values()) > 5 + n:
+                print('  %s block %d: given up after %d of %d presses' % (setting, rnd, done, n), flush=True)
+                break
+        if done and not re.search(r'\[KEYS\] key X down', r.log()):
             raise RuntimeError('the game received no key')
+        for why, count in lost.items():
+            skipped[why] = skipped.get(why, 0) + count
         lines = re.findall(r'\[FG\] (real \d+ shown \d+ generated \d+).*?added delay ([\d.]+) ms', r.log())
-        print('  %s block %d: %d presses; last [FG]: %s' % (setting, rnd, done, lines[-1] if lines else 'none'), flush=True)
+        print('  %s block %d: %d presses, not used %s; last [FG]: %s' % (setting, rnd, done, lost, lines[-1] if lines else 'none'), flush=True)
     finally:
         r.close()
 
@@ -212,34 +272,67 @@ def pct(v, q):
     return '%6.1f' % np.percentile(v, q) if v else '     -'
 
 
-def report(setting, res, proof):
+def by_block(res, key, late=0):
+    out = {}
+    for r in res:
+        if not r['phantom'] and r['late'] == late and r[key] is not None:
+            out.setdefault(r['block'], []).append(r[key])
+    return list(out.values())
+
+
+def differences(results):
+    """(setting, its Off setting, median difference of "first changed", interval) for every setting that has both."""
+    out = []
+    for s, res in results.items():
+        o = against(s)
+        a, b = by_block(res, 'changed'), by_block(results.get(o, []), 'changed')
+        if a and b:
+            d = float(np.median(np.concatenate(a)) - np.median(np.concatenate(b)))
+            out.append((s, o, d, interval(a, b)))
+    return out
+
+
+def report(setting, res, skipped, proof):
     press = [r for r in res if not r['phantom']]
     groups = [(0, 'sent on time')] + ([(proof, 'sent %d ms late' % proof)] if proof else [])
     med = []
     for late, label in groups:
         g = [r for r in press if r['late'] == late]
-        c, f = [r['changed'] for r in g if r['changed'] is not None], [r['real'] for r in g if r['real'] is not None]
-        print('%-16s %-14s n %3d | first changed median %s p95 %s | first real median %s p95 %s | unanswered %d' %
-              (setting, label if proof else '', len(g), pct(c, 50), pct(c, 95), pct(f, 50), pct(f, 95), len(g) - len(c)))
-        med.append(np.median(c) if c else float('nan'))
+        parts = []
+        for key, name in (('changed', 'first changed'), ('real', 'first real')):
+            v = [r[key] for r in g if r[key] is not None]
+            ci = '[%.1f, %.1f]' % interval(by_block(res, key, late)) if v else ''
+            parts.append('%s median %s %s p95 %s (unanswered %d)' % (name, pct(v, 50), ci, pct(v, 95), len(g) - len(v)))
+            if key == 'changed':
+                med.append(np.median(v) if v else float('nan'))
+        print('%-16s %-14s n %3d | %s | %s' % (setting, label if proof else '', len(g), parts[0], parts[1]))
     ph = [r for r in res if r['phantom']]
     lags = [r['lag'] for r in press if r['lag'] is not None]
-    print('%-16s checks: false positives %d / %d, read - present median %s p95 %s ms, present gap %.1f ms, idle noise p95 %.4f' %
-          ('', sum(r['changed'] is not None for r in ph), len(ph), pct(lags, 50).strip(), pct(lags, 95).strip(),
-           np.median([r['gap'] for r in res]), np.percentile([r['noise'] for r in res], 95)))
+    gaps = [r['gap'] for r in press if r['gap']]
+    if lags and gaps:   # a read matched to the present before its own would be late by about a whole gap
+        lag, half = np.median(lags), np.median(gaps) / 2
+        print('%-16s matching: median read - present %.1f ms against half a present gap %.1f ms: %s' % ('', lag, half, 'ok' if lag < half else 'NOT OK'))
+    print('%-16s false positives %d / %d, idle periods not used: still %d, noisy %d; presses without generation left out: %d; '
+          'idle noise p95 %.4f (limit %.4f), generated presents before a press median %s' %
+          ('', sum(r['changed'] is not None for r in ph), len(ph), skipped.get('still', 0), skipped.get('noisy', 0),
+           skipped.get('not generating', 0), np.percentile([r['noise'] for r in res], 95) if res else 0, LIMIT,
+           '%.0f' % np.median([r['gen'] for r in press]) if press else '-'))
     if proof:
-        print('%-16s proof: late - on time = %.1f ms (%d ms put in)' % ('', med[1] - med[0], proof))
+        print('%-16s proof: late - on time = %.1f ms (%d ms put in), interval [%.1f, %.1f]' %
+              (('', med[1] - med[0], proof) + interval(by_block(res, 'changed', proof), by_block(res, 'changed'))))
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--work', required=True)
     ap.add_argument('--mako', required=True)
-    ap.add_argument('--settings', nargs='+', default=['off@60', 'fill@60', '2@60', 'off@60/14:1', 'fill@60/14:1',
-                                                      'off@120', 'fill@120', '2@120', 'off@120/7:1', 'fill@120/7:1'])
+    # fill without a slowdown generates nothing by design: not in the default set
+    ap.add_argument('--settings', nargs='+', default=['off@60', '2@60', 'off@60/14:1', 'fill@60/14:1',
+                                                      'off@120', '2@120', 'off@120/7:1', 'fill@120/7:1'])
     ap.add_argument('--presses', type=int, default=100)
     ap.add_argument('--rounds', type=int, default=4)
     ap.add_argument('--proof', type=int, default=0)
+    ap.add_argument('--stop-ci', type=float, default=0, help='stop after a round (from the second) once every difference to Off has an interval narrower than this, ms')
     ap.add_argument('--window', default='960x544')
     ap.add_argument('--env', action='append', default=[])
     ap.add_argument('--out', default=None)
@@ -247,16 +340,24 @@ def main():
     selftest()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit('terminated'))   # `timeout`: the game and its X server are still stopped
     a.out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='fg_delay_'))
-    results = {s: [] for s in a.settings}
+    for s in a.settings:
+        parse(s)
+    results, skipped = {s: [] for s in a.settings}, {s: {} for s in a.settings}
     for rnd in range(a.rounds):
-        for s in a.settings:
+        for s in random.sample(a.settings, len(a.settings)):   # another order each round: a drift of the machine hits no setting alone
             n = a.presses // a.rounds + (rnd < a.presses % a.rounds)
             if n:
-                block(a, s, n, rnd, results[s])
+                block(a, s, n, rnd, results[s], skipped[s])
                 with open(os.path.join(a.out, 'results.json'), 'w') as f:   # a long run that dies keeps its blocks
-                    json.dump(results, f)
+                    json.dump({'results': results, 'skipped': skipped}, f)
+        d = differences(results)
+        if a.stop_ci and rnd and len(d) == sum(against(s) in results for s in a.settings) and all(hi - lo < a.stop_ci for _, _, _, (lo, hi) in d):
+            print('stopping after round %d: every difference to Off is known within %.1f ms' % (rnd + 1, a.stop_ci))
+            break
     for s in a.settings:
-        report(s, results[s], a.proof)
+        report(s, results[s], skipped[s], a.proof)
+    for s, o, d, (lo, hi) in differences(results):
+        print('%s - %s: first changed %+.1f ms, interval [%+.1f, %+.1f]' % (s, o, d, lo, hi))
     print('logs in', a.out)
 
 
