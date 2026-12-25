@@ -2269,7 +2269,7 @@ without a check (the serving side did check), so a damaged packet read and wrote
 end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD=1` = old, check `mp_rb_badpage`
 (the host sends one garbage number: `PSPRECOMP_ROLLBACK_TEST_BADPAGE=1`).
 
-## Three bugs behind failing checks (24 Dec)
+## Room, rotation and tag-in bugs found by failing checks
 
 - **The next room after the host dropped mid-fight.** The player list of the old battle (`g_snap`) stayed valid in the new group, so
   Free-for-all counted as off there and a guest stayed on the retail Party Select. The list is dropped when the group changes

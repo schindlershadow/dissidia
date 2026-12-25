@@ -171,7 +171,13 @@ class Game:
         self.n += 1
         p = os.path.join(self.out, 'shot_%d.tga' % (self.n % 3))
         self.cmd('S ' + p)
-        return Image.open(p).convert('RGB')
+        for left in range(9, -1, -1):   # (on a slow host the answer can come before the whole file)
+            try:
+                return Image.open(p).convert('RGB')
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(0.2)
 
     def lines(self):
         try:

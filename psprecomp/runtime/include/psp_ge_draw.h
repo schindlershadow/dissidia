@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <cstdint>
 
 /// Computed GL viewport rectangle (FBO pixels, GL bottom-left origin) and
@@ -102,9 +103,11 @@ void ge_draw_request_no_raster(int mode);
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
-/// A ring in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with these textures. seq: GeInterpTag::seq of the list it belongs to.
+/// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
 void ge_draw_set_lock_ring(const float* pos, uint32_t seq);
-void ge_draw_set_lock_ring_tex(const uint64_t* ids, int n);   // set once: the game has such a ring
+struct GeRingVertex { float x, y; uint8_t rgba[4]; };
+struct GeRingLook { std::vector<GeRingVertex> mesh; float radius = 1.f, min_per_depth = 0.f; std::vector<uint64_t> replaces; };   // mesh: triangles, 1 = radius (world units), never under min_per_depth x its distance; replaces: content ids
+void ge_draw_set_lock_ring_look(GeRingLook look);             // set once, at the install: the game has such a marker
 bool ge_draw_has_lock_ring();                                 // ... so the settings show the row
 bool ge_draw_lock_ring();                                     // PSPRECOMP_LOCK_RING / settings 'lock_ring' (default on)
 void ge_draw_enable_lock_ring(bool on);

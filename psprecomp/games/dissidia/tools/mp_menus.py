@@ -405,6 +405,8 @@ def ffa_flow(a, cs, S, out):
     r2 = getattr(a, 'round2', False)
     S.wait(lambda: all(f.has(c, r'players screen up' + (r'|my row changed: READY cleared|ffao cursor row id' if r2 and c is not A else '')) for c in cs), 60, 'the players screen on every copy')
     f.log('free-for-all players screen up on every copy')
+    if a.stop_at == 'players':
+        return 0
     time.sleep(1.0)
     for c in cs: m.shot(c, out, 'e_%s_players_preparing' % c.side)
     S.wait(lambda: all(f.has(c, r'setup screen ready') or (r2 and c is not A) for c in cs), 60, 'picks enabled on every copy')

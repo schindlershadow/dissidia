@@ -391,8 +391,10 @@ static void install() {
     SET(GetProgramiv); SET(GetProgramInfoLog); SET(DeleteProgram); SET(UseProgram); SET(GetUniformLocation);
     SET(Uniform1i); SET(Uniform1f); SET(Uniform2f); SET(Uniform3f); SET(Uniform4f); SET(Uniform3i); SET(Uniform4fv); SET(UniformMatrix4fv);
     SET(DrawArrays); SET(DrawElements);
-#ifndef PSP_GLES
-    SET(MultiDrawArrays);   // ES: psp_gl.h loops glDrawArrays
+#ifdef PSP_GLES
+    g_psp_multi_draw = f_MultiDrawArrays;
+#else
+    SET(MultiDrawArrays);
 #endif
     SET(GenQueries); SET(DeleteQueries); SET(BeginQuery); SET(EndQuery);
 #ifndef PSP_GLES
