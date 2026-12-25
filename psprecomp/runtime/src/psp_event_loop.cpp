@@ -7,6 +7,7 @@
 #include "psp_gl_window.h"
 #include "psp_event_loop.h"
 #include "psp_debug_cam.h"
+#include "psp_mark.h"
 #include "psp_runtime.h"
 #include "psp_render_queue.h"
 #include "psp_scheduler.h"
@@ -682,6 +683,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
         if (ev.key.repeat) return;  // ignore OS key repeat
         bool down = ev.type == SDL_KEYDOWN;
         SDL_Keycode k = ev.key.keysym.sym;
+        if (down && k == SDLK_F2) { psp_mark_request(); return; }   // "something looks wrong here" (psp_mark.h)
         if (down && k == SDLK_F5) { psp_debug_cam_toggle(); publish_input(); return; }   // debug camera (psp_debug_cam.h)
         if (psp_debug_cam_active()) {
             if (down && k == SDLK_SPACE) psp_debug_cam_toggle_freeze();

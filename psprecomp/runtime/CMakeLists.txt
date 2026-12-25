@@ -282,6 +282,8 @@ set(RUNTIME_SOURCES
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
     src/psp_ge_texture.cpp
+    src/psp_mark.cpp
+    src/psp_mark_pick.cpp
     src/psp_tex_pack.cpp
     src/psp_astc.cpp
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
@@ -682,6 +684,9 @@ if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
 endif()
 add_test(NAME memcmp COMMAND test_memcmp)
+add_executable(test_mark tests/test_mark.cpp src/psp_mark_pick.cpp)
+target_include_directories(test_mark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME mark COMMAND test_mark)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
