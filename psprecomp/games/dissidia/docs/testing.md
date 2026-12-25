@@ -343,6 +343,10 @@ really needed: recording a walk for another character or stage, a runtime withou
 work folder's memory stick and a private settings file are used, so the user's saves and settings are never touched.
 Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) and a runtime built with the test driver.
 The Xvfb display dies with the process (thread) that called `start_xvfb`, also when that is killed (`tests/run_xvfb_orphan_test.sh`).
+
+`tests/run_ram_copy_test.sh` checks the memory copy the tag team takes for every fighter it makes (`runtime/ram_copy.h`) against a plain word-by-word search. No game needed.
+
+Forced rollbacks in a tag team or free-for-all run of `mp_diverge.py` need all of `PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=7` in `--env` (the suite sets the first three itself). Without them the fight is plain lock-step; the run now fails with a `ROLLBACK:` line then.
 A display that must outlive its starter has to be started by hand.
 
     battle_test.py run     --work W --script S --fps 120 --out DIR     # one run

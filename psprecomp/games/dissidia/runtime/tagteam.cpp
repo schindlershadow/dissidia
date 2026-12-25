@@ -16,6 +16,7 @@
 #include "gw.h"
 #include "psp_settings.h"
 #include "tagteam_hud.h"
+#include "ram_copy.h"
 #include "tagteam_party.h"
 #include "tagteam_vs.h"
 #include "menu_layer.h"
@@ -2113,10 +2114,9 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
     // RAM so exactly those writes can be undone.
     const uint32_t old_lb = rd(slot_actor + ACT_LOCKBLK);
     constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap;
     std::vector<std::pair<uint32_t, uint32_t>> undo;   // handed to the caller (g_last_undo)
     const bool guard = !ENV_HOT("PSPRECOMP_TAGTEAM_NOFIX");
-    if (guard) { snap.resize(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4); }
+    const RamCopy snap(g_ram + psp_off(SB), guard ? SN : 0);
     std::vector<uint32_t> cam;   // debug: the camera manager and its mode objects around the constructor
     const uint32_t mgr = dissidia_camera_manager();
     std::vector<uint32_t> modes;
@@ -2163,10 +2163,10 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
         if (ENV_HOT("PSPRECOMP_TAGTEAM_UNDO_LAST")) undo.push_back({LAST_FIGHTER_OBJ, snap[(LAST_FIGHTER_OBJ - SB) / 4]});   // (old behaviour, debug only: it is the object list's tail, see LAST_FIGHTER_OBJ)
         const uint32_t new_lb = rd(mem + ACT_LOCKBLK);
         uint32_t slot_at = 0;
-        for (uint32_t i = 0; i < SN; i++) {
-            const uint32_t a = SB + 4 * i;
-            if (snap[i] == old_lb && rd(a) == new_lb && !(a >= mem && a < mem + 0x12D0u)) { undo.push_back({a, old_lb}); slot_at = a; if (g_log) std::fprintf(stderr, "[TAGTEAM] camera slot %08X: %08X to go back to the retail lock block %08X when the extra starts\n", a, new_lb, old_lb); }
-        }
+        words_equal(g_ram + psp_off(SB), SN, new_lb, [&](size_t i) {
+            const uint32_t a = SB + 4 * uint32_t(i);
+            if (snap[i] == old_lb && !(a >= mem && a < mem + 0x12D0u)) { undo.push_back({a, old_lb}); slot_at = a; if (g_log) std::fprintf(stderr, "[TAGTEAM] camera slot %08X: %08X to go back to the retail lock block %08X when the extra starts\n", a, new_lb, old_lb); }
+        });
         if (slot_at) {
             const uint32_t m = slot_at - 0x6D0u - 4u * side;   // the camera manager
             int n = 0;
@@ -2240,7 +2240,7 @@ uint32_t spawn_fighter(uint32_t bs, uint32_t side, uint32_t foe, uint32_t cpu_si
                 std::fprintf(stderr, "[XCTOR] t=%.2f extra %08X part %d +%03X%s\n", dissidia_battle_age() / 60.f, mem, bi, o, line.c_str()); } }
     }
     g_last_undo = undo;
-    if (guard && ENV_HOT("PSPRECOMP_TAGTEAM_GLOBDIFF")) { g_glob_snap.assign(snap.begin(), snap.begin() + (0x08C40000u - SB) / 4); g_glob_snap_for = mem; }
+    if (guard && ENV_HOT("PSPRECOMP_TAGTEAM_GLOBDIFF")) { g_glob_snap.assign(snap.data(), snap.data() + (0x08C40000u - SB) / 4); g_glob_snap_for = mem; }
     g_own_ctx = 0;
     g_ctx->r[29] = static_cast<int32_t>(sp0);
     look_reg_set(mem, made_look);
@@ -2554,6 +2554,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
     }
     // Slot 0 is side 0 and slot 1 side 1 in the setup, whoever the human is; the CPU brain settings are the CPU slot's.
     const uint32_t cpu_side = human_plan == 0 ? 1 : 0, hum_side = human_plan;
+    if (eff_mask() || g_watch.on) { const RamCopy touch(g_ram + psp_off(0x08800000u), (0x0A000000u - 0x08800000u) / 4); }   // while it still loads: the first fighter made in the fight finds the buffer's pages there
     g_bs = bs;
     if (g_watch.on) { g_late_ready = true; g_planned_gen = g_battle_gen; return; }   // no partners: watch.cpp adds the stream's fighters once the fight runs
     if ((eff_mask() & 1) && g_late) { for (int k = 0; k < late_per_side(); k++) g_late_q.push_back({cpu_side, hum, cpu_side, g_enemy2_char ? static_cast<uint32_t>(100 + g_enemy2_char) : cpu_side, cpu}); g_bs = bs; }
@@ -5256,7 +5257,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     g_owned[mem].clear(); g_owned[mem].push_back({mem, 0x12D0u}); g_own_ctx = mem;
     gw_memset(g_ram, g_ram + psp_off(mem), 0, 0x12D0); gw_memset(g_ram, g_ram + psp_off((sp0 - 0x900u)), 0, 0x900);
     constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+    const RamCopy snap(g_ram + psp_off(SB), SN);
     const uint32_t cs = mgrc + 0x6D0u + 4u * (side + 2u), old_lb = rd(cs), rp0 = rd(REG_PAIR0), rp1 = rd(REG_PAIR1);
     const auto hidden = camslot_hide(old_lb);
     g_in_ctor = true; g_rel_obj = 0;
@@ -5289,7 +5290,7 @@ bool xas_build(XAs& x, uint32_t owner, uint32_t side, uint32_t foe) {
     g_own_ctx = 0;
     // what the constructor registered (camera slot, camera manager words, the old lock block's words): taken back once the assist is ready, as for an extra
     { const uint32_t new_lb = rd(mem + ACT_LOCKBLK);
-      for (uint32_t i = 0; i < SN; i++) { const uint32_t a = SB + 4 * i; if (snap[i] == old_lb && rd(a) == new_lb && !(a >= mem && a < mem + 0x12D0u) && a == cs) undo.push_back({a, old_lb}); }
+      if (rd(cs) == new_lb) undo.push_back({cs, old_lb});
       for (uint32_t o = 0; o < 0xD00u; o += 4) { const uint32_t a = mgrc + o; if (a == cs) continue; const uint32_t ov = snap[(a - SB) / 4]; if (rd(a) != ov) undo.push_back({a, ov}); }
       if (old_lb) for (uint32_t o = 0; o < 0x440u; o += 4) { const uint32_t a = old_lb - 0x40u + o, ov = snap[(a - SB) / 4]; if (rd(a) != ov) undo.push_back({a, ov}); }
       if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_XASSIST_DIFF")) { int n = 0; for (uint32_t i = 0; i < (0x08C40000u - SB) / 4 && n < 200; i++) { const uint32_t a = SB + 4 * i; if (a >= mem && a < mem + 0x12D0u) continue; if (rd(a) != snap[i]) { std::fprintf(stderr, "[XASDIFF] %08X: %08X -> %08X\n", a, snap[i], rd(a)); n++; } } }
@@ -5739,7 +5740,7 @@ void apply_drive(uint32_t A, int drive) {
         // the whole story, the fighter then ignored the pad after the undo (a1)
         (void)regs; (void)names;
         constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-        std::vector<uint32_t> snap(SN); std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+        const RamCopy snap(g_ram + psp_off(SB), SN);
         const uint32_t sp0 = static_cast<uint32_t>(g_ctx->r[29]); g_ctx->r[29] = static_cast<int32_t>(sp0 - 0x100u);
         uint32_t p0 = 0, p1 = 6;
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t cr = REC_BASE + 4192u * sd, t = rdh(cr + 3892u); if (t != 0 && t < 3) { p0 = rdh(cr + 3894u); p1 = rdh(cr + 3896u); break; } }
@@ -5764,10 +5765,10 @@ void apply_drive(uint32_t A, int drive) {
         if (ok(brain, 0x300)) { u.brain = brain; for (uint32_t o = 0; o < 0x300u; o += 4) u.brain_snap.push_back(snap[(brain + o - SB) / 4]); }
         if (ok(lb, 0x600)) { u.lb = lb; for (uint32_t o = 0; o < 0x600u; o += 4) u.lb_snap.push_back(snap[(lb + o - SB) / 4]); }
         if (ok(ctrl, 0x50)) { u.ctrl = ctrl; for (uint32_t o = 0; o < 0x50u; o += 4) u.ctrl_snap.push_back(snap[(ctrl + o - SB) / 4]); const uint32_t ps = snap[(ctrl + 0x40u - SB) / 4]; if (ok(ps, 0x60)) { u.pad = ps; for (uint32_t o = 0; o < 0x60u; o += 4) u.pad_snap.push_back(snap[(ps + o - SB) / 4]); } }
-        for (uint32_t i = 0; i < SN; i++) { const uint32_t a = SB + 4 * i, v = rd(a); if (v == snap[i]) continue; if (a + 0x4000u >= sp0 - 0x2000u && a < sp0 + 0x4000u) continue;   // the guest stack
+        words_changed(g_ram + psp_off(SB), snap.data(), SN, [&](size_t i, uint32_t v) { const uint32_t a = SB + 4 * uint32_t(i); if (a + 0x4000u >= sp0 - 0x2000u && a < sp0 + 0x4000u) return;   // the guest stack
             u.w.push_back({a, snap[i]});
             if (shown++ < 40) { char b[96]; const char* w = (a >= A && a < A + 0x12D0u) ? "actor" : (ok(brain, 0x300) && a >= brain && a < brain + 0x300u) ? "brain" : (ok(ctrl, 0x50) && a >= ctrl && a < ctrl + 0x50u) ? "ctrl" : (ok(lb, 0x600) && a >= lb && a < lb + 0x600u) ? "lb" : "";
-                if (*w) std::snprintf(b, sizeof b, " %s+%X:%08X->%08X", w, a - (!std::strcmp(w, "actor") ? A : !std::strcmp(w, "brain") ? brain : !std::strcmp(w, "ctrl") ? ctrl : lb), snap[i], v); else std::snprintf(b, sizeof b, " %08X:%08X->%08X", a, snap[i], v); diff += b; } }
+                if (*w) std::snprintf(b, sizeof b, " %s+%X:%08X->%08X", w, a - (!std::strcmp(w, "actor") ? A : !std::strcmp(w, "brain") ? brain : !std::strcmp(w, "ctrl") ? ctrl : lb), snap[i], v); else std::snprintf(b, sizeof b, " %08X:%08X->%08X", a, snap[i], v); diff += b; } });
         std::fprintf(stderr, "[TTLOCK] t=%.1fs %08X: CPU_MODE changed %zu words (sp %08X):%s\n", dissidia_battle_age() / 60.0f, A, u.w.size(), sp0, diff.c_str());
         g_cpu_undo[A] = u;
         if (ok(ctrl, 0x50)) { wr(ctrl + 0x48u, 1u); wr(ctrl + 0x30u, 0u); }
@@ -5990,8 +5991,7 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     const uint32_t buf = sp0 - 0x1C0u;
     const uint32_t rec = call(SIDE_REC, side);
     constexpr uint32_t SB = 0x08800000u, SN = (0x0A000000u - SB) / 4;
-    std::vector<uint32_t> snap(SN);
-    std::memcpy(snap.data(), g_ram + psp_off(SB), SN * 4);
+    const RamCopy snap(g_ram + psp_off(SB), SN);
     const uint32_t t0 = rd(REG_PAIR0), t1 = rd(REG_PAIR1), lastfo = rd(LAST_FIGHTER_OBJ);
     const uint32_t mgr = dissidia_camera_manager();
     if (g_log) std::fprintf(stderr, "[KOVOICE] t=%.2fs incoming member (char %d) comes in %.2f s after the defeated line of the fallen (%08X) started; the entrance line follows the warp-in\n", dissidia_battle_age() / 60.0f, charId, (dissidia_battle_age() - g_ko_line_t) / 60.0f, A);
@@ -6137,11 +6137,11 @@ bool rebuild_begin(uint32_t A, int charId, int hp, int brv) {
     const std::set<uint32_t> links = objlist_links();
     int kept = 0;
     auto put = [&](uint32_t a, uint32_t ov) { if (links.count(a) || a == 0x089D4770u || a == 0x089D4774u) { kept++; return; } if (defer) j.undo.push_back({a, ov}); else wr(a, ov); undone++; };
-    if (!j.newlb) for (uint32_t i = 0; i < SN; i++) {   // the camera slot (and any other word) that now holds the new lock block goes back
-        const uint32_t a = SB + 4 * i;
-        if (a >= A && a < A + 0x12D0u) continue;
-        if (snap[i] != new_lb && rd(a) == new_lb && new_lb) put(a, snap[i]);
-    }
+    if (!j.newlb && new_lb) words_equal(g_ram + psp_off(SB), SN, new_lb, [&](size_t i) {   // the camera slot (and any other word) that now holds the new lock block goes back
+        const uint32_t a = SB + 4 * uint32_t(i);
+        if (a >= A && a < A + 0x12D0u) return;
+        if (snap[i] != new_lb) put(a, snap[i]);
+    });
     if (j.newlb) {   // the new block stays: nothing of the constructor's camera registrations is taken back (the old block is freed)
         if (g_log) { int n = 0; std::string d; if (ok(mgr, 0xD00)) for (uint32_t o = 0; o < 0xD00u; o += 4) { const uint32_t a = mgr + o, ov = snap[(a - SB) / 4]; if (rd(a) != ov && n++ < 40) { char t[40]; std::snprintf(t, sizeof t, " +%03X:%08X>%08X", o, ov, rd(a)); d += t; } }
             std::fprintf(stderr, "[TAGTEAM] rebuild %08X: new lock block %08X kept (old %08X freed by the constructor); camera manager words changed by it: %d%s\n", A, new_lb, j.L, n, d.c_str()); }
