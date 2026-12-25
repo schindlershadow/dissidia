@@ -145,6 +145,14 @@ if importlib.util.find_spec('scipy'):
     near = lambda w, **q: set(w) == set(q) and all(abs(w[b] - x) < 1e-9 for b, x in q.items())
     assert near(W_[2], a=0.75, b=0.25) and near(W_[7], a=0.5, b=0.25, c=0.25) and W_[0] == {'a': 1.0}, W_   # off its edge, over its face
     assert W_[4] == W_[5] == W_[6] and abs(sum(W_[4].values()) - 1) < 1e-9, W_                # a bead in one piece
+    # a cape's hem next to the coat stays the cape's; the coat keeps its own
+    c_ = np.array([[0, 1.0, 0], [0, 0.6, 0], [0.1, 0.5, 0], [0.1, 0.5, 0.1]]); W_ = [{'b_mant2': 1.0}, {'l_mant2a': 1.0}, {'l_cloth': 0.9, 'l_mant2a': 0.1}, {'l_cloth': 1.0}]
+    B._whole_capes(c_, W_, np.array([1, 1, 1, 2]), lambda *a: None)
+    assert W_[2] == {'l_mant2a': 1.0} and W_[3] == {'l_cloth': 1.0}, W_
+    # a cape's point blown out and back hangs down, longer; its top and the other parts stay
+    c_ = np.array([[0.2, 1.6, -0.1], [0.75, 0.5, -0.7], [0.75, 0.5, -0.7]]); o_ = c_.copy()
+    B._hang_straight(c_, np.array([1, 1, 2]), [{'part': 1, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}], lambda *a: None)
+    assert np.allclose(c_[[0, 2]], o_[[0, 2]]) and 0.3 < c_[1, 0] < 0.43 and -0.3 < c_[1, 2] < -0.17 and c_[1, 1] < 0.4, c_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})

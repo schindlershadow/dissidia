@@ -265,6 +265,10 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   on the hand); `'seat_handle': (slot, ...)` puts the handle end on end and in line with retail's, for two weapons the
   game joins (Gabranth's). A slot left empty on a shared picture is written first, so its blank stand-in cannot
   overwrite the picture (Bartz's swords were white).
+- `_whole_capes` (v15, every fighter): a cape's hem next to the coat took the coat's bones (up to .97) and stayed behind when
+  the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
+- `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
+  (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
   pads it slid down his back when they tilted.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,

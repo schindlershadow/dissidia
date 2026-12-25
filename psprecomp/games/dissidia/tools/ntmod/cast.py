@@ -824,7 +824,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -1464,6 +1464,7 @@ OUTFIT['two100_2p'] = {'hang': [{'part': 21, 'chain': ['hair2', 'hair1']}],   # 
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0.15},
+  'straight': [{'part': 13, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}],
   'double_sided': [13, 21, 22, 23, 24, 100],   # (13: the cape, one-sided it was not there from behind; 100: the shoulder
                                                #  mantle, open underneath: see-through from below, user 18 Dec)
   'drop': [12, 14, 18, 20, 200],          # (200: G1M 3's coat, a second copy over G1M 2's 100)
@@ -1477,6 +1478,7 @@ OUTFIT['two200_2p'] = {'cape': {'chain': [], 'parts': [13, 15, 16, 24], 'top': 0
   'rebind': {},
   'tags': {}}
 OUTFIT['two200_3p'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
+  'straight': [{'part': 4, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}],
   'double_sided': [106, 107],   # (not the cape, 4: it has its lining, under 1 cm off; doubled, purple and pink fought in blocks)
   'drop': [202, 203, 206, 207],
   'face': {'keep': [], 'part': 103, 'texture': 16},

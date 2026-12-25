@@ -405,6 +405,10 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('hang'):
         _hang(gco, src.weights, sw0, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
         src.co = to_world(gco)
+    _whole_capes(gco, src.weights, src.attrs['part'], log)
+    if recipe.get('straight'):
+        _hang_straight(gco, src.attrs['part'], recipe['straight'], log)
+        src.co = to_world(gco)
     if recipe.get('wrap'):
         _wrap(gco, src.weights, src.attrs['part'], recipe['wrap'], rig_bytes, gmo_pos, log)
         src.co = to_world(gco)
@@ -926,6 +930,38 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
                 W[sel[n]] = {b: x for b, x in w.items() if x > 1e-4}
         log('wrap: part %d, %d of %d vertices round retail\'s cape (half %.2f across, its edge at x %.2f z %.2f)'
             % (sp['part'], int((f > 0).sum()), len(sel), half, line[-1, 0], line[-1, 1]))
+
+
+def _hang_straight(co, part, specs, log):
+    """a cape NT models with its points blown out and back, hung down as retail's is at rest: the game's own motion spreads it,
+    and spread twice the Emperor's points curled up. Each spec: part, x (its half width below) and z (how far behind him) in
+    metres, y (from, whole at). co: GMO space, changed in place"""
+    for sp in specs:
+        sel = np.flatnonzero(part == sp['part'])
+        x, y, z = co[sel].T
+        y1, y0 = sp['y']
+        f = np.clip((y1 - y) / (y1 - y0), 0, 1); f = f * f * (3 - 2 * f)
+        d = np.maximum(-z - sp['z'], 0)
+        back = d - 0.08 * np.tanh(d / 0.08)
+        slim = np.abs(x) - np.abs(x) / (1 + (np.abs(x) / sp['x']) ** 4) ** 0.25
+        co[sel] = np.c_[x - np.sign(x) * slim * f, y - 0.4 * np.hypot(slim, back) * f, z + back * f]     # (what it loses in width, part goes into length)
+        log('straight: part %d, %d vertices hung down (widest %.2f in, %.2f forward)' % (sp['part'], len(sel), (slim * f).max(), (back * f).max()))
+
+
+def _whole_capes(co, W, part, log):
+    """a part that is mostly cape takes nothing from the skirt's or coat's bones: where its hem hung near them it took theirs,
+    and the points of the Emperor's cape stayed at his hips when it flew. Those vertices take the nearest cape vertex's weights"""
+    from scipy.spatial import cKDTree
+    share = lambda sel, pat: np.array([sum(x for b, x in W[i].items() if re.search(pat, b)) for i in sel])
+    for k in np.unique(part):
+        sel = np.flatnonzero(part == k)
+        m, c = share(sel, 'mant'), share(sel, 'cloth|skirt')
+        bad, good = sel[c > 0.02], sel[(c <= 0.02) & (m > 0.5)]
+        if m.mean() < 0.5 or not len(bad) or not len(good):
+            continue
+        for i, j in zip(bad, good[cKDTree(co[good]).query(co[bad])[1]]):
+            W[i] = dict(W[j])
+        log('cape: part %d, %d vertices taken off the skirt\'s bones' % (k, len(bad)))
 
 
 def _rigid(W, co, tri, part, parts, log, keep=4):
