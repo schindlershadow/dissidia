@@ -96,11 +96,12 @@ class Game:
         shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))   # (never a cloud config in a test copy)
         ini = os.path.join(self.out, 'settings_%d.ini' % self.fps)
         with open(ini, 'w') as f:
-            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\n' % (
+            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\nnet_mode=%s\n' % (
                 os.environ.get('BT_DISPLAY_MODE', 'window'),   # BT_DISPLAY_MODE=fullscreen: a real-display test the way players run (VRR, pacing)
                 self.fps, self.render_scale, self.widescreen,
                 os.environ.get('BT_VOICE', 'en'),              # BT_VOICE=jp: the Japanese voices (needs voice_jp/ next to the run's ms0, i.e. in --out)
-                1 if os.environ.get('PSPRECOMP_TEXPACK') or os.environ.get('BT_HD_TEXTURES') == '1' else 0))   # BT_HD_TEXTURES=1: the installed packs
+                1 if os.environ.get('PSPRECOMP_TEXPACK') or os.environ.get('BT_HD_TEXTURES') == '1' else 0,   # BT_HD_TEXTURES=1: the installed packs
+                os.environ.get('PSPRECOMP_ADHOC_MODE') or 'lan'))   # the game's own default is Internet: a test must not show up on the live party server
             for line in filter(None, os.environ.get('BT_SETTINGS_EXTRA', '').split(';')):   # e.g. "texture_pack=red-pack;texture_pack_at=3000"
                 f.write(line.strip() + '\n')
         env = dict(os.environ, DISPLAY=self.display, PSPRECOMP_SETTINGS=ini, PSPRECOMP_MS0=ms0, PSPRECOMP_FIGHTER_LOG='1',

@@ -49,11 +49,11 @@ class AndroidGame(bt.Game):
             self.adb('pull', DEV + '/settings.ini', ini)
             with open(ini) as f: kept = f.read()
             drop = tuple(k + '=' for k in a.drop)
-            kept = ''.join(l + '\n' for l in kept.splitlines() if not l.startswith(drop or ('\0',)) and not l.startswith(('touch=', 'check_updates=', 'display=', 'fps=') if a.fps_override else ('touch=', 'check_updates=', 'display=')))
-            with open(ini, 'w') as f: f.write(kept + 'touch=off\ncheck_updates=0\ndisplay=fullscreen\n' + ('fps=%d\n' % a.fps if a.fps_override else ''))
+            kept = ''.join(l + '\n' for l in kept.splitlines() if not l.startswith(drop or ('\0',)) and not l.startswith(('touch=', 'check_updates=', 'display=', 'net_mode=') + (('fps=',) if a.fps_override else ())))
+            with open(ini, 'w') as f: f.write(kept + 'touch=off\ncheck_updates=0\nnet_mode=lan\ndisplay=fullscreen\n' + ('fps=%d\n' % a.fps if a.fps_override else ''))
         else:
           with open(ini, 'w') as f:
-            f.write('display=fullscreen\ndynamic_res=0\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nhd_textures=0\nrenderer=%s\ngpu_driver=%s\nrt_shadows=%s\n'
+            f.write('display=fullscreen\ndynamic_res=0\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nnet_mode=lan\nhd_textures=0\nrenderer=%s\ngpu_driver=%s\nrt_shadows=%s\n'
                     'contact_shadows=%d\ntouch=off\n' % (a.fps, a.render_scale, a.renderer, a.driver, a.rt, 1 if a.rt == '1' else a.contact))
         env = {'PSPRECOMP_SPECTATE_DEBUG': '1', 'PSPRECOMP_SETTINGS': DEV + '/bt_settings.ini', 'PSPRECOMP_FIGHTER_LOG': '1', 'PSPRECOMP_SAVEDATA_AUTO': '0',
                'PSPRECOMP_TEST_FREEZE_CPU': '1', 'PSPRECOMP_TEST_GO': self.go_file, 'PSPRECOMP_DEBUG_PORT': '9999'}

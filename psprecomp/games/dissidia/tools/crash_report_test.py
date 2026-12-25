@@ -44,7 +44,7 @@ class Rig:
         os.symlink(os.path.join(SRC_WORK, 'disc0'), os.path.join(self.work, 'disc0'))
         shutil.copytree(os.path.join(SRC_WORK, 'ms0'), os.path.join(self.work, 'ms0'), ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))
         with open(os.path.join(self.work, 'settings.ini'), 'w') as f:
-            f.write('display=window\nfps=30\nrender_scale=1\nwidescreen=0\nvoice=en\ncheck_updates=0\nhd_textures=0\n')
+            f.write('display=window\nfps=30\nrender_scale=1\nwidescreen=0\nvoice=en\ncheck_updates=0\nnet_mode=lan\nhd_textures=0\n')
         for cfg in ('cloud.ini',):
             assert not os.path.exists(os.path.join(self.work, cfg))
 
