@@ -62,7 +62,7 @@ static void weld(const std::vector<GeGpuVertex>& tris, const std::vector<uint8_t
     }
 }
 
-StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass) {
+StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees) {
     static std::atomic<uint32_t> serial{0};
     std::map<uint64_t, std::vector<uint64_t>> groups;   // the fixed stage, and the parts that move together: by the place they were first seen in
     for (const auto& [pose, p] : parts) groups[shapes[p->shape].places > MOVING ? mix(1, p->draw.world, 12) | 1 : 0].push_back(pose);
@@ -70,9 +70,10 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
     for (auto& [g, poses] : groups) {
         std::sort(poses.begin(), poses.end());
         std::vector<std::shared_ptr<GeGrass>> blades; std::vector<std::shared_ptr<const GeGrass>> turf;
-        if (g == 0 && grass) {
+        if (g == 0 && (grass || trees)) {
             std::vector<StageGrassPart> gp; for (uint64_t pose : poses) { const Part& p = *parts[pose]; gp.push_back({p.tex, &p.draw.v, p.draw.world, p.uvxf, p.opaque}); }
-            const auto g0 = std::chrono::steady_clock::now(); blades = stage_grass(gp, grass); grass_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
+            const auto g0 = std::chrono::steady_clock::now(); blades = stage_grass(gp, grass); { auto leaves = stage_leaves(gp, trees); for (size_t i = 0; i < leaves.size(); i++) if (leaves[i]) blades[i] = std::move(leaves[i]); }
+            grass_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
             std::unordered_set<std::shared_ptr<const GeGrass>> was; for (const auto& [pose, m] : before) if (m->grass) was.insert(m->grass);
             std::unordered_map<const GeGrass*, std::shared_ptr<const GeGrass>> same;   // blades that are as they were stay where the card has them
             for (auto& b : blades) if (b) {
@@ -82,7 +83,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             } else turf.push_back(nullptr);
         } else turf.resize(poses.size());
         const auto keep = [&](size_t i, std::shared_ptr<const GeStageMesh> m) {   // the mesh and its grass
-            if (m->grass != turf[i]) { auto c = std::make_shared<GeStageMesh>(*m); c->grass = turf[i]; m = std::move(c); }
+            if (m->grass != turf[i]) { auto c = std::make_shared<GeStageMesh>(*m); c->grass = turf[i]; c->hidden = turf[i] && turf[i]->leaves; m = std::move(c); }
             out[poses[i]] = std::move(m);
         };
         if (!relief) {   // no better shapes: only the ground with grass on it gets a mesh, in the game's shape
@@ -134,11 +135,11 @@ void StageMeshes::next(bool wait) {
         drop_ = false;
         const auto now = std::chrono::steady_clock::now(); rest_ = now + 2 * (now - began_);   // the camera shows new parts all the time: at most a third of one core
     }
-    if (const int r = std::min(psp_relief_level(), 2), g = psp_grass_level(); r != relief_ || g != grass_) { relief_ = r; grass_ = g; dirty_ = !parts_.empty(); }
+    if (const int r = std::min(psp_relief_level(), 2), g = psp_grass_level(), t = psp_trees_level(); r != relief_ || g != grass_ || t != trees_) { relief_ = r; grass_ = g; trees_ = t; dirty_ = !parts_.empty(); }
     const bool quiet = added_ == 0 || ++waited_ > 20; added_ = 0;   // the stage comes in over a few pictures: not one job for each
     if (!dirty_ || !(wait || (quiet && std::chrono::steady_clock::now() >= rest_))) return;
     dirty_ = false; waited_ = 0; began_ = std::chrono::steady_clock::now();
-    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_);
+    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_, trees_);
     if (wait) next(true);
 }
 void StageMeshes::clear() { change_++; shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }

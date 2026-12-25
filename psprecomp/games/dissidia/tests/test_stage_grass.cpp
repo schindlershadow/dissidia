@@ -88,5 +88,20 @@ int main() {
         check(c > before && c <= size_t(stage_grass_cap(l)), "never more than the level's limit"); before = c;
     }
     check(psp_grass_share(0, 40) == 1 && psp_grass_share(40, 40) == 0 && psp_grass_share(20, 40) > psp_grass_share(30, 40), "fewer blades with distance, none at the end");
+
+    // trees: sprigs on the flat branches
+    const uint64_t BRANCH = 0x31f1d162daa56583ull; std::vector<uint8_t> px(64 * 64 * 4, 60); for (int i = 0; i < 64 * 64; i++) px[size_t(i) * 4 + 3] = i % 64 < 20 && i / 64 < 20 ? 255 : 0;   // leaves only in this corner
+    Tris crown = quad(vtx(-4, 4, 0), vtx(4, 4, 0), vtx(4, 10, 0), vtx(-4, 10, 0)); crown[0].uv[0] = crown[3].uv[0] = crown[5].uv[0] = 0; crown[1].uv[0] = crown[2].uv[0] = crown[4].uv[0] = 0.5f; for (size_t i = 0; i < 6; i++) crown[i].uv[1] = (crown[i].pos[1] - 4) / 12;
+    check(stage_grass_wants(BRANCH) && !stage_leaves({part(BRANCH, crown, false)}, 3)[0], "no sprigs before the picture is known"); stage_grass_picture(BRANCH, px.data(), 64, 64);
+    const auto l3 = stage_leaves({part(BRANCH, crown, false)}, 3)[0]; check(l3 && l3->leaves && l3->corners == 5 && blades(l3) > 40 && !stage_leaves({part(BRANCH, crown, false)}, 0)[0] && !stage_leaves({part(LAWN, lawn)}, 3)[0], "sprigs on branches alone, none at Off");
+    if (!l3) { std::printf("%d failed\n", ++bad); return 1; }
+    check(!stage_grass({part(BRANCH, crown, false)}, 3)[0], "grass does not grow on trees");
+    bool cards = true; for (size_t i = 0; i < 2; i++) for (size_t k = 0; k < 3; k++) cards = cards && !std::memcmp(l3->v[i * 5 + k].root, crown[i * 3 + k].pos, 12) && !std::memcmp(l3->v[i * 5 + k].uv, crown[i * 3 + k].uv, 8) && !std::memcmp(l3->v[i * 5 + k].color, crown[i * 3 + k].color, 4) && l3->v[i * 5 + k].off[0] == 0;
+    check(cards, "the game's branches are there too, first");
+    bool held = true, rising = true, bends = true; float was = 0; for (size_t i = 10; i < l3->v.size(); i += 5) { const auto& q = l3->v[i]; const float u = q.root[0] / 16 + 0.25f, v = (q.root[1] - 4) / 12, own = q.rank - std::floor(q.rank); held = held && u < 0.33f && v < 0.33f; rising = rising && own >= was; was = own; }
+    for (const auto& q : l3->v) bends = bends && q.rank >= 0 && q.rank < 256; check(held, "a sprig sits where the branch has leaves"); check(rising && bends, "sorted for the distance");
+    const Tris other = floor_at(-3, -3, 3, 3, 8); const auto both = stage_leaves({part(LAWN, lawn), part(BRANCH, other, false), part(BRANCH, crown, false)}, 3)[2];
+    check(both && both->v.size() == l3->v.size() && !std::memcmp(both->v.data(), l3->v.data(), l3->v.size() * sizeof(GeGrassVertex)), "the same tree has the same sprigs, whatever else is in view");
+    const auto l1 = stage_leaves({part(BRANCH, crown, false)}, 1)[0], l2 = stage_leaves({part(BRANCH, crown, false)}, 2)[0]; check(blades(l1) < blades(l2) && blades(l2) < blades(l3), "fewer on Low");
     std::printf("%d failed\n", bad); return bad != 0;
 }

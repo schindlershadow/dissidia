@@ -778,6 +778,27 @@ Quality. It works with Raised Surfaces off too.
 - `PSPRECOMP_WIND_STEP=<ms>` moves the wind by that much every picture, for films and measurements.
 - `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
 
+## Trees
+
+Level 0-3 (`psp_trees_level()`, env `PSPRECOMP_TREES`, `TREES 0..3` on the debug socket), the same automatic choice as Grass, and independent of
+it. The Crystal Tower's big trees (`31f1d162daa56583`) have it; another one is a line in `k_leaves`.
+
+- Leafy sprigs on the game's flat branches (`stage_leaves` in `games/dissidia/runtime/stage_grass.cpp`). A sprig is a square on its corner with
+  the corner of the tree's own picture that shows one twig, sits where the branch's picture has leaves, and is as light as the game's crown. Which sprigs a
+  tree has depends only on its own triangles and the level: other parts that come into view never change them.
+- The branches are drawn in the same mesh, by the same shader (`k_leaf_grow`), in place of the game's draw, so they move with their sprigs.
+  The game's shape stays in `GeStageMesh` (`hidden`) for the ray-traced scene and the reflection mask.
+- The wind is the grass' (`psp_wind.h`), asked at the place of each branch: a gust that crosses the meadow bends the tree it passes. The ends of
+  the branches go up to 0.45 units, the trunk stands still, tips of sprigs move a little more.
+- Cut out at half alpha (no white outlines), a sprig seen from its edge vanishes. Within 3 units of the camera, and in front of the player, a
+  pattern of points shows what is behind: blended, hundreds of sprigs over each other would be solid again.
+
+| Level | Sprigs a square unit of branch | Seen up to |
+|---|---|---|
+| Low | 2 | 70 |
+| Medium | 3.5 | 110 |
+| High | 5.5 | 160 |
+
 ## Marking a spot
 
 F2 (or `MARK` on the debug socket) records what is on screen when something looks wrong. It saves two files in `marks/` in the game's

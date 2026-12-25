@@ -9,6 +9,7 @@ static void check(bool ok, const char* what) { if (!ok) bad++; std::printf("%s %
 void ge_draw_set_stage_meshes(const GeStageMeshes*) {}
 static int g_level = 3; int psp_relief_level() { return g_level; }
 static int g_grass = 0; int psp_grass_level() { return g_grass; }
+static int g_trees = 0; int psp_trees_level() { return g_trees; }
 int main() {
     const uint64_t stone = 0x87217f0cfc828aa6ull; const float uvxf[4] = {1, 1, 0, 0};
     // the two walls of a corner, each a strip of four
@@ -53,5 +54,11 @@ int main() {
     const auto keep = x ? x->grass : nullptr; m.add(3, far, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); check(x && keep && x->grass == keep, "grass that did not change stays where the card has it");
     g_level = 0; m.next(true); x = m.find(1, w, &known); y = m.find(2, w, &known); check(x && same(x, f) && x->grass == keep && !y && known, "raised surfaces off: the grass stays, the rest is drawn by the game's own draw");
     g_grass = 0; m.next(true); check(!m.find(1, w, &known) && known, "both off: no mesh at all"); g_level = 3; m.next(true); x = m.find(1, w, &known); check(x && !x->grass, "grass off: the ground without blades");
+    // trees: with grass and raised surfaces off too; the game's mesh stays, for the ray-traced scene
+    const uint64_t branch = 0x31f1d162daa56583ull; std::vector<uint8_t> leaf(16 * 16 * 4, 200); for (auto& q : f) q.uv[0] = q.pos[0] / 12, q.uv[1] = q.pos[2] / 12;
+    m.clear(); g_level = 0; g_trees = 3; check(m.picture(branch, leaf.data(), 16, 16), "a tree's picture is taken"); m.add(1, w, branch, false, f.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known);
+    check(x && x->hidden && x->grass && x->grass->leaves && x->idx.size() == 6, "a tree has sprigs in place of its branches, its shape is kept"); const auto tree = x ? x->grass : nullptr;
+    g_level = 3; m.add(3, far, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); check(x && tree && x->grass == tree && x->hidden, "sprigs that did not change stay where the card has them");
+    g_trees = 0; g_grass = 3; m.next(true); x = m.find(1, w, &known); check(x && !x->hidden && !x->grass && same(x, f), "trees off: the game's branches"); g_level = g_grass = 0; m.next(true); check(!m.find(1, w, &known), "all off: no mesh");
     std::printf("%d failed\n", bad); return bad != 0;
 }

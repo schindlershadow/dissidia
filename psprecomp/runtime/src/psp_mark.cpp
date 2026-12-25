@@ -62,7 +62,7 @@ std::string describe(int w, int h) {
         }
         line(&s, "camera (debug socket, after DCAM 1): DCAM LOOK %.3f %.3f %.3f %.3f %.3f %.3f", eye[0], eye[1], eye[2], to[0], to[1], to[2]);
     }
-    line(&s, "raised surfaces: level %d, grass: level %d", psp_relief_level(), psp_grass_level());
+    line(&s, "raised surfaces: level %d, grass: level %d, trees: level %d", psp_relief_level(), psp_grass_level(), psp_trees_level());
     s += "saved graphics settings:";
     // only these: settings.ini also holds names and online details
     for (const char* k : {"renderer", "upscale", "dynamic_res", "hd_textures", "aniso", "post_aa", "bloom", "ssao", "ssr", "contact_shadows", "rt_shadow_level",

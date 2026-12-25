@@ -17,7 +17,7 @@
 #include <unordered_map>
 
 namespace {
-std::atomic<int> g_level{-1};
+std::atomic<int> g_level{-1}, g_trees{-1};
 
 const char* const k_decl = R"GLSL(
 uniform vec3 u_wind;   // seconds, how far the grass is seen, how many pushes
@@ -48,15 +48,41 @@ const char* const k_grow = R"GLSL(
     }
 )GLSL";
 
-struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint wind = -1, push = -1, force = -1; } g_prog;
-const Prog& program() {
-    Prog& p = g_prog; if (p.tried) return p;
+// Leaves (GeGrass::leaves). Branch and sprig move by the same smooth numbers of their place, so they stay together; the sprigs' own tips a little more.
+const char* const k_leaf_decl = R"GLSL(
+uniform vec3 u_wind;   // seconds, how far the sprigs are seen, how solid
+)GLSL" PSP_WIND_GLSL;
+const char* const k_leaf_grow = R"GLSL(
+    {
+        float d = length((u_view * vec4(wpos, 1.0)).xyz), t = a_weights0.x, flex = floor(a_weights0.y) / 255.0, own = fract(a_weights0.y);
+        float share = clamp((u_wind.y - d) / (0.75 * u_wind.y), 0.0, 1.0), gust = wind_gust(wpos.x, wpos.z, u_wind.x - 0.3);   // wood answers later than grass
+        vec3 off = a_normal * clamp((share - own) * 8.0, 0.0, 1.0); float len = length(off) * t;
+        float sway = flex * (0.04 + 0.42 * gust + 0.03 * wind_rustle(wpos.x, wpos.z, u_wind.x, wpos.y));
+        off.xz += WIND * (len * (0.05 + 0.35 * gust)); off += vec3(-0.49, 0.6, 0.87) * (len * (0.03 + 0.07 * gust) * wind_rustle(wpos.x, wpos.z, u_wind.x, own * 3.0));
+        wpos.xz += WIND * sway; wpos.y -= 0.3 * sway * sway; wpos += off;
+    }
+)GLSL";
+// a card seen from its edge is a line: it goes. Its share of the screen's directions comes from the picture on it. Close to the camera, and in front of the
+// player, a part of the points stays away
+const char* const k_leaf_cut = R"GLSL(
+        { vec2 jx = dFdx(tc), jy = dFdy(tc); float flat_on = abs(jx.x * jy.y - jx.y * jy.x) / max(dot(jx, jx) + dot(jy, jy), 1e-12);
+          float solid = u_wind.z * smoothstep(1.0, 3.0, 1.0 / gl_FragCoord.w); ivec2 at = ivec2(gl_FragCoord.xy) & 3, lo = at & 1, hi = at >> 1;
+          float dots = (float(((lo.x ^ lo.y) << 1 | lo.y) << 2 | (hi.x ^ hi.y) << 1 | hi.y) + 0.5) / 16.0;
+          if (tex.a < 0.45 + 0.55 * (1.0 - smoothstep(0.04, 0.14, flat_on)) || dots > solid) discard;
+          tex.a = 1.0; }
+)GLSL";
+
+struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint wind = -1, push = -1, force = -1; } g_prog, g_leaf_prog;
+const Prog& program(bool leaves) {
+    Prog& p = leaves ? g_leaf_prog : g_prog; if (p.tried) return p;
     p.tried = true;
     std::string s = ge_shader_vertex_body(); const std::string at = "    vec3 wpos = (u_world * vec4(p, 1.0)).xyz;\n", decl = "uniform int u_xform;\n", colour = "    v_color = col;\n";
     const size_t a = s.find(at); if (a == std::string::npos || s.find(decl) == std::string::npos || s.find(colour) == std::string::npos) { std::fprintf(stderr, "[GRASS] the uber-shader changed: no grass\n"); return p; }
-    s.insert(s.find(colour) + colour.size(), "    v_color.rgb *= shine;\n"); s.insert(a + at.size(), k_grow); s.insert(s.find(decl), k_decl);
+    if (!leaves) s.insert(s.find(colour) + colour.size(), "    v_color.rgb *= shine;\n");
+    s.insert(a + at.size(), leaves ? k_leaf_grow : k_grow); s.insert(s.find(decl), leaves ? k_leaf_decl : k_decl);
     const char* const vsrc[2] = {ge_shader_vertex_version(), s.c_str()}; std::string fs = ge_shader_fragment_body(); const std::string smp = "texture(u_texture, tc)";   // the ground's colour around the root, not one speck of it
-    if (const size_t t = fs.find(smp); t != std::string::npos) fs.replace(t, smp.size(), "textureLod(u_texture, tc, max(log2(float(textureSize(u_texture, 0).x) / 64.0), 0.0))");
+    if (const size_t t = fs.find(";", fs.find(smp)), q = fs.find("uniform bool u_texture_enable;"); leaves && t != std::string::npos && q != std::string::npos) { fs.insert(t + 1, k_leaf_cut); fs.insert(q, "uniform vec3 u_wind;\n"); }
+    else if (const size_t t = fs.find(smp); t != std::string::npos) fs.replace(t, smp.size(), "textureLod(u_texture, tc, max(log2(float(textureSize(u_texture, 0).x) / 64.0), 0.0))");
     const char* const fsrc[2] = {ge_shader_vertex_version(), fs.c_str()};
     const GLuint v = glCreateShader(GL_VERTEX_SHADER), f = glCreateShader(GL_FRAGMENT_SHADER), id = glCreateProgram();
     glShaderSource(v, 2, vsrc, nullptr); glCompileShader(v); glShaderSource(f, 2, fsrc, nullptr); glCompileShader(f);
@@ -78,14 +104,14 @@ void next_picture() {
     float p[24]; const int n = g_walkers ? g_walkers(p, 8) : 0;
     g_pushes.step(p, n, float(step > 0 ? step : now - last), psp_grass_level() * 8); last = now;
 }
-void set_wind(const Prog& p, float far, bool pressed) { glUniform3f(p.wind, g_wind, far, pressed ? float(g_pushes.n) : 0.0f); }
+
 void set_pushes(const Prog& p) { if (g_pushes.n) { glUniform4fv(p.push, g_pushes.n, g_pushes.at[0]); glUniform4fv(p.force, g_pushes.n, g_pushes.force[0]); } }
 struct Buf {   // sent: its bytes that are on the graphics card
     GLuint vbo = 0, vao = 0; Clock::time_point used; size_t sent = 0; uint64_t pass = ~0ull; float view[12] = {}, proj[16] = {};
 };
 std::unordered_map<uint32_t, Buf> g_buf;   // by GeGrass::id
 struct Range { uint32_t first, last; GLsizei n; size_t at; bool pressed; };
-struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float far; std::vector<Range> ranges; };
+struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float far; bool leaves; std::vector<Range> ranges; };
 std::vector<Done> g_done;   // drawn in this picture (psp_grass_draw_again)
 size_t g_drawn = 0, g_corners = 0;   // in this picture, for the log
 GLuint g_ibo[2] = {}; size_t g_ibo_n[2] = {};   // one blade after the other, 3 and 5 corners; the blades there is room for
@@ -99,10 +125,10 @@ GLuint blade_index(int kind, size_t blades) {
     g_ibo_n[kind] = n; return g_ibo[kind];
 }
 // those nobody stands near first: they go without the loop over the pushes
-void draw_ranges(const Prog& p, float far, const std::vector<Range>& ranges) {
+void draw_ranges(const Prog& p, float far, const std::vector<Range>& ranges, float solid) {
     for (const bool pressed : {false, true}) {
         if (std::none_of(ranges.begin(), ranges.end(), [&](const Range& r) { return r.pressed == pressed; })) continue;
-        set_wind(p, far, pressed); if (pressed) set_pushes(p);
+        glUniform3f(p.wind, g_wind, far, &p == &g_leaf_prog ? solid : pressed ? float(g_pushes.n) : 0.0f); if (pressed) set_pushes(p);
         for (const Range& r : ranges) if (r.pressed == pressed) glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at));
     }
 }
@@ -121,10 +147,10 @@ Buf& bind_buffer(const GeGrass& g) {
 }
 }  // namespace
 
-int psp_grass_level() {
-    int v = g_level.load(std::memory_order_relaxed);
+static int level_of(std::atomic<int>& level, const char* env, const char* name) {
+    int v = level.load(std::memory_order_relaxed);
     if (v >= 0) return v;
-    if (const char* e = ENV_HOT("PSPRECOMP_GRASS"); e && e[0]) v = std::clamp(std::atoi(e), 0, 3);
+    if (env && env[0]) v = std::clamp(std::atoi(env), 0, 3);
     else {
 #ifdef __ANDROID__
         v = psp_relief_default(true, false);
@@ -134,10 +160,13 @@ int psp_grass_level() {
         v = psp_relief_default(false, vk && d.discrete);
 #endif
     }
-    g_level.store(v);
-    std::fprintf(stderr, "[GRASS] level %d\n", v);
+    level.store(v);
+    std::fprintf(stderr, "[%s] level %d\n", name, v);
     return v;
 }
+int psp_grass_level() { return level_of(g_level, g_level < 0 ? ENV_HOT("PSPRECOMP_GRASS") : nullptr, "GRASS"); }
+int psp_trees_level() { return level_of(g_trees, g_trees < 0 ? ENV_HOT("PSPRECOMP_TREES") : nullptr, "TREES"); }
+void psp_trees_set_level(int level) { g_trees.store(std::clamp(level, 0, 3)); }
 void psp_grass_set_walkers(int (*fn)(float*, int)) { g_walkers = fn; }
 void psp_grass_set_level(int level) { g_level.store(std::clamp(level, 0, 3)); }
 
@@ -146,7 +175,7 @@ void psp_grass_drop() {
     g_buf.clear(); g_done.clear();
 }
 
-void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, bool alpha_double, float alpha_override, uint64_t pass) {
+void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, bool alpha_double, float alpha_override, uint64_t pass, float fade) {
     if (const auto b = g_buf.find(g.id); b != g_buf.end() && b->second.pass == pass && !std::memcmp(b->second.view, x.view, 48) && !std::memcmp(b->second.proj, x.proj, 64)) return;
     static uint64_t last = ~0ull; static size_t room = 0;
     if (pass >> 32 != last >> 32) next_picture();
@@ -168,45 +197,46 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
     bool ready = false; const size_t tri = g.corners == 5 ? 9 : 3; size_t drawn = 0;
     for (const GeGrassCell& c : g.cells) {
         const float d = std::sqrt((c.mid[0] - eye[0]) * (c.mid[0] - eye[0]) + (c.mid[1] - eye[1]) * (c.mid[1] - eye[1]) + (c.mid[2] - eye[2]) * (c.mid[2] - eye[2])) - c.r;
-        const uint32_t n = uint32_t(std::ceil(psp_grass_share(std::max(d, 0.0f), g.far) * float(c.count))); if (!n) continue;
+        const uint32_t n = g.leaves && !c.first ? c.count : uint32_t(std::ceil(psp_grass_share(std::max(d, 0.0f), g.far) * float(c.count))); if (!n) continue;   // a tree's branches always
         bool seen = true; for (const auto& p : plane) seen = seen && p[0] * c.mid[0] + p[1] * c.mid[1] + p[2] * c.mid[2] + p[3] > -c.r;
         if (!seen) continue;
         if (!ready) {
-            const Prog& p = program(); if (!p.id) return;
+            const Prog& p = program(g.leaves); if (!p.id) { if (g.leaves) psp_trees_set_level(0); return; }   // no sprigs: the game's branches again
             ready = true; Buf& b = bind_buffer(g); b.pass = pass; std::memcpy(b.view, x.view, 48); std::memcpy(b.proj, x.proj, 64);
-            if (const size_t n = std::min(room, g.v.size() * sizeof(GeGrassVertex) - b.sent)) {   // behind everything that is drawn already
+            const size_t left = g.v.size() * sizeof(GeGrassVertex) - b.sent;
+            if (const size_t n = g.leaves ? left : std::min(room, left)) {   // behind everything that is drawn already; a tree at once, its branches are in it
                 glBindBuffer(GL_COPY_WRITE_BUFFER, b.vbo); const char* from = reinterpret_cast<const char*>(g.v.data()) + b.sent;
                 if (void* to = glMapBufferRange(GL_COPY_WRITE_BUFFER, GLintptr(b.sent), GLsizeiptr(n), GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT)) { std::memcpy(to, from, n); glUnmapBuffer(GL_COPY_WRITE_BUFFER); }
                 else glBufferSubData(GL_COPY_WRITE_BUFFER, GLintptr(b.sent), GLsizeiptr(n), from);
-                b.sent += n; room -= n;
+                b.sent += n; room -= std::min(room, n);
             }
             there = b.sent / sizeof(GeGrassVertex); glUseProgram(p.id); ge_shader_note_external_program();
             ge_shader_upload_to(p.u, state, &x, alpha_double);
             glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f);
             if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
             if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
-            Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.far = g.far;
+            Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.far = g.far; o.leaves = g.leaves; if (g.leaves && p.u.u_alpha_test_enable >= 0) glUniform1i(p.u.u_alpha_test_enable, 0);   // the shader cuts
             std::memcpy(o.world, x.world, 48); std::memcpy(o.view, x.view, 48); std::memcpy(o.proj, x.proj, 64);   // x only points at the caller's
         }
         if (size_t(c.first + n) * size_t(g.corners) > there) continue;
-        const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4, near(c)};
+        const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4, !g.leaves && near(c)};
         g_done.back().ranges.push_back(r);
         drawn += n;
     }
-    if (ready) draw_ranges(g_prog, g.far, g_done.back().ranges);
+    if (ready) draw_ranges(g.leaves ? g_leaf_prog : g_prog, g.far, g_done.back().ranges, fade);
     g_drawn += drawn; g_corners += drawn * size_t(g.corners);
 }
 
 bool psp_grass_draw_again(const float view[12]) {
     const Prog& p = g_prog; bool any = false; if (!p.id) return false;
     for (Done& d : g_done) {
-        if (d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
+        if (d.leaves || d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
         d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
         d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
         glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false);
         if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
         glBindVertexArray(d.vao); any = true;
-        draw_ranges(p, d.far, d.ranges);
+        draw_ranges(p, d.far, d.ranges, 1);
     }
     return any;
 }

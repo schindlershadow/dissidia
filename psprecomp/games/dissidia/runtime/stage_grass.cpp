@@ -44,6 +44,16 @@ float noise(float x, float z) {   // smooth, 0..1: taller and lower patches
 }
 V3 place(const float* m, const float* p) { return {m[0] * p[0] + m[3] * p[1] + m[6] * p[2] + m[9], m[1] * p[0] + m[4] * p[1] + m[7] * p[2] + m[10], m[2] * p[0] + m[5] * p[1] + m[8] * p[2] + m[11]}; }
 
+// Sprigs on the flat branches of a tree. One shows a square corner of the tree's own picture: the twig's cut end at `twig`, its tip at 0, 0
+struct LeafKind { uint64_t tex; float size, twig; };
+constexpr LeafKind k_leaves[] = {{0x31f1d162daa56583ull, 1.6f, 0.64f}};   // Crystal Tower: the big trees between the walls. size: root to tip
+const LeafKind* leaf_kind(uint64_t tex) { for (const LeafKind& k : k_leaves) if (k.tex == tex) return &k; return nullptr; }
+struct LeafLevel { float per_unit, far; };   // sprigs on a square unit of branch, how far they are seen (the branches always are)
+constexpr LeafLevel k_leaf_level[4] = {{}, {2.0f, 70}, {3.5f, 110}, {5.5f, 160}};
+constexpr int LEAF_MAP = 128;
+std::unordered_map<uint64_t, std::vector<uint8_t>> g_leaf_map;   // 1 = leaves there
+V3 norm(V3 v) { const float l = std::max(std::sqrt(dot(v, v)), 1e-6f); return {v.x / l, v.y / l, v.z / l}; }
+
 // What blades must not go through, by square
 struct Solids {
     struct Tri { V3 a, e1, e2; float y0, y1; uint64_t tex; };
@@ -75,9 +85,14 @@ struct Blade { int32_t i, j; float rank; float root[3], uv[2]; uint8_t color[4];
 }  // namespace
 
 int stage_grass_cap(int level) { return k_level[std::clamp(level, 0, 3)].cap; }
-bool stage_grass_wants(uint64_t tex) { return kind(tex) != nullptr; }
+bool stage_grass_wants(uint64_t tex) { return kind(tex) || leaf_kind(tex); }
 void stage_grass_picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
     if (!rgba || w < 1 || h < 1) return;
+    if (const LeafKind* k = leaf_kind(tex)) {
+        std::vector<uint8_t> m(size_t(LEAF_MAP) * LEAF_MAP);
+        for (int y = 0; y < LEAF_MAP; y++) for (int x = 0; x < LEAF_MAP; x++) m[size_t(y * LEAF_MAP + x)] = rgba[(size_t(y * h / LEAF_MAP) * size_t(w) + size_t(x * w / LEAF_MAP)) * 4 + 3] > 128 && std::max(x, y) < int(k->twig * LEAF_MAP);
+        std::lock_guard<std::mutex> l(g_mutex); g_leaf_map[tex] = std::move(m); return;
+    }
     std::vector<uint8_t> m(size_t(MASK) * MASK);
     for (int y = 0; y < MASK; y++) for (int x = 0; x < MASK; x++) {
         int c[3] = {}; for (int k = 0; k < 9; k++) {   // nine points around it: a lone green pixel is no grass
@@ -89,13 +104,13 @@ void stage_grass_picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
 
 std::vector<std::shared_ptr<GeGrass>> stage_grass(const std::vector<StageGrassPart>& parts, int level) {
     std::vector<std::shared_ptr<GeGrass>> out(parts.size());
-    if (level <= 0 || std::none_of(parts.begin(), parts.end(), [](const StageGrassPart& p) { return stage_grass_wants(p.tex); })) return out;
+    if (level <= 0 || std::none_of(parts.begin(), parts.end(), [](const StageGrassPart& p) { return kind(p.tex) != nullptr; })) return out;
     const Level& L = k_level[std::min(level, 3)]; const float step = 1 / std::sqrt(L.per_unit);
     std::unordered_map<uint64_t, std::vector<uint8_t>> masks; { std::lock_guard<std::mutex> l(g_mutex); masks = g_mask; }
 
     std::vector<std::vector<Blade>> found(parts.size()); std::vector<float> ranks; std::unordered_set<uint64_t> taken;
     for (size_t n = 0; n < parts.size(); n++) {
-        const StageGrassPart& p = parts[n]; const auto mask = masks.find(p.tex); if (!stage_grass_wants(p.tex) || mask == masks.end()) continue;
+        const StageGrassPart& p = parts[n]; const auto mask = masks.find(p.tex); if (!kind(p.tex) || mask == masks.end()) continue;
         for (size_t t = 0; t + 2 < p.tris->size(); t += 3) {
             const GeGpuVertex* q = p.tris->data() + t; const V3 a = place(p.world, q[0].pos), b = place(p.world, q[1].pos), c = place(p.world, q[2].pos);
             const V3 nrm = cross(b - a, c - a); const float len = std::sqrt(dot(nrm, nrm)); if (!(nrm.y > 0.75f * len) || len < 1e-9f) continue;   // level enough, and its upper side
@@ -157,6 +172,53 @@ std::vector<std::shared_ptr<GeGrass>> stage_grass(const std::vector<StageGrassPa
             cell.mid[0] = (lo.x + hi.x) / 2; cell.mid[1] = (lo.y + hi.y) / 2; cell.mid[2] = (lo.z + hi.z) / 2; const V3 d = hi - lo; cell.r = std::sqrt(dot(d, d)) / 2 + 2 * k->height; m->cells.push_back(cell);
         }
         if (!m->cells.empty()) for (size_t n : ground) out[n] = m;
+    }
+    return out;
+}
+
+std::vector<std::shared_ptr<GeGrass>> stage_leaves(const std::vector<StageGrassPart>& parts, int level) {
+    std::vector<std::shared_ptr<GeGrass>> out(parts.size()); if (level <= 0) return out;
+    std::unordered_map<uint64_t, std::vector<uint8_t>> maps; { std::lock_guard<std::mutex> l(g_mutex); maps = g_leaf_map; }
+    const LeafLevel& L = k_leaf_level[std::min(level, 3)];
+    for (size_t n = 0; n < parts.size(); n++) {
+        const StageGrassPart& p = parts[n]; const LeafKind* k = leaf_kind(p.tex); const auto map = maps.find(p.tex); if (!k || map == maps.end() || p.tris->size() < 3) continue;
+        V3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f}; for (const GeGpuVertex& q : *p.tris) { const V3 v = place(p.world, q.pos); lo = {std::min(lo.x, v.x), std::min(lo.y, v.y), std::min(lo.z, v.z)}; hi = {std::max(hi.x, v.x), std::max(hi.y, v.y), std::max(hi.z, v.z)}; }
+        const V3 mid{(lo.x + hi.x) / 2, lo.y + (hi.y - lo.y) * 0.35f, (lo.z + hi.z) / 2}, half{std::max((hi.x - lo.x) / 2, 0.1f), std::max(hi.y - mid.y, 0.1f), std::max((hi.z - lo.z) / 2, 0.1f)};
+        const auto out_of = [&](V3 v) { return V3{(v.x - mid.x) / half.x, (v.y - mid.y) / half.y, (v.z - mid.z) / half.z}; };   // in the crown: 0 its middle, length 1 its edge
+        const auto flex = [&](V3 v) { const V3 o = out_of(v); return std::round(std::min(dot(o, o), 1.0f) * 255); };   // the wind moves the ends of the branches, the trunk stands still
+        auto m = std::make_shared<GeGrass>(); m->corners = 5; m->far = L.far; m->leaves = true;
+        const auto corner = [&](const GeGpuVertex& q) { GeGrassVertex z{}; std::memcpy(z.root, q.pos, 12); std::memcpy(z.uv, q.uv, 8); std::memcpy(z.color, q.color, 4); z.rank = flex(place(p.world, q.pos)); m->v.push_back(z); };
+        for (size_t t = 0; t + 2 < p.tris->size(); t += 3) for (size_t c : {0, 1, 2, 2, 2}) corner((*p.tris)[t + c]);
+        std::vector<std::array<GeGrassVertex, 5>> sprigs;
+        for (size_t t = 0; t + 2 < p.tris->size(); t += 3) {
+            const GeGpuVertex* q = p.tris->data() + t; const V3 a = place(p.world, q[0].pos), b = place(p.world, q[1].pos), c = place(p.world, q[2].pos), x = cross(b - a, c - a);
+            const int32_t id = int32_t(hash(int32_t(std::lround((a.x + b.x + c.x) * 16)), int32_t(std::lround((a.z + b.z + c.z) * 16)), uint32_t(std::lround((a.y + b.y + c.y) * 16) + 4096)) >> 1);   // by its place: no other part changes it
+            const int count = int(std::sqrt(dot(x, x)) / 2 * L.per_unit + unit(id, 0, 22));
+            for (int i = 0; i < count; i++) {
+                const auto r = [&](uint32_t salt) { return unit(id, i, salt + 30); };
+                const float s = std::sqrt(r(1)), w[3] = {1 - s, s * (1 - r(2)), s * r(2)}; GeGrassVertex z{}; float uv[2] = {}, col[3] = {};
+                for (int j = 0; j < 3; j++) { for (int e = 0; e < 3; e++) { z.root[e] += w[j] * q[j].pos[e]; col[e] += w[j] * q[j].color[e]; } for (int e = 0; e < 2; e++) uv[e] += w[j] * (q[j].uv[e] * p.uvxf[e] + p.uvxf[e + 2]); }
+                const auto px = [](float f) { return size_t(std::clamp(int((f - std::floor(f)) * LEAF_MAP), 0, LEAF_MAP - 1)); }; if (!map->second[px(uv[1]) * LEAF_MAP + px(uv[0])]) continue;
+                const V3 at = place(p.world, z.root), o = out_of(at); const float edge = std::min(std::sqrt(dot(o, o)), 1.0f);
+                const V3 dir = norm({o.x + 1.5f * (r(3) - 0.5f), 0.7f * o.y + 1.3f * (r(4) - 0.55f), o.z + 1.5f * (r(5) - 0.5f)}), side = norm(cross(dir, {r(6) - 0.5f, 0.6f, r(7) - 0.5f}));
+                const float len = k->size * (0.75f + 0.5f * r(8)) * (1.0f - 0.3f * edge), wide = len * 0.5f, back = 0.35f * len;   // a part of it behind its root: the outline keeps its size
+                const float light = (0.6f + 0.5f * edge + 0.3f * std::clamp(o.y, -0.5f, 1.0f)) * (0.85f + 0.3f * r(9)); z.color[3] = 255; constexpr float tint[3] = {1.4f, 1.46f, 1.5f};   // as light as the game's crown, whose outlines are white
+                z.rank = flex(at) + std::min(r(10), 0.99f);
+                for (int e = 0; e < 3; e++) z.color[e] = uint8_t(std::clamp(col[e] * light * tint[e], 0.0f, 255.0f));
+                std::array<GeGrassVertex, 5> five; int g = 0;
+                const auto put = [&](float along, float across, float u, float v) {
+                    GeGrassVertex y = z; const float f = along * len - back, d = across * wide; y.off[0] = dir.x * f + side.x * d; y.off[1] = dir.y * f + side.y * d; y.off[2] = dir.z * f + side.z * d; y.up = along;
+                    y.uv[0] = (u * k->twig - p.uvxf[2]) / p.uvxf[0]; y.uv[1] = (v * k->twig - p.uvxf[3]) / p.uvxf[1]; five[size_t(g++)] = y; };
+                put(0, 0, 1, 1); put(0.5f, -1, 0, 1); put(0.5f, 1, 1, 0); put(1, 0, 0, 0); put(1, 0, 0, 0);   // a square on its corner; the grass' fifth corner is not needed
+                sprigs.push_back(five);
+            }
+        }
+        std::stable_sort(sprigs.begin(), sprigs.end(), [](const auto& a, const auto& b) { return a[0].rank - std::floor(a[0].rank) < b[0].rank - std::floor(b[0].rank); });
+        for (const auto& s : sprigs) m->v.insert(m->v.end(), s.begin(), s.end());
+        const V3 d = hi - lo; const float r = std::sqrt(dot(d, d)) / 2 + k->size + 1; const uint32_t cards = uint32_t(p.tris->size() / 3);
+        m->cells.push_back({{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, r, 0, cards});
+        if (!sprigs.empty()) m->cells.push_back({{(lo.x + hi.x) / 2, (lo.y + hi.y) / 2, (lo.z + hi.z) / 2}, r, cards, uint32_t(sprigs.size())});
+        out[n] = std::move(m);
     }
     return out;
 }

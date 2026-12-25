@@ -566,6 +566,11 @@ PspDebugReply psp_debug_handle_line(const char* line,
         psp_grass_set_level(std::atoi(line + 6));
         return make_ok_empty();
     }
+    if (std::strncmp(line, "TREES ", 6) == 0) {   // the same for the leaves of trees
+        extern void psp_trees_set_level(int level);
+        psp_trees_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
     if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
         // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
         extern void ge_draw_set_mesh_extra_mode(int m);

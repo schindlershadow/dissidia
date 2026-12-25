@@ -1683,7 +1683,7 @@ struct Batch {
     std::vector<std::shared_ptr<const GeGrass>> grass;   // stands on them: drawn after the batch, with its state (g_grass_at)
 };
 static Batch g_batch;
-static struct { GeState state; float world[12], view[12], proj[16]; GeXform3D x; } g_grass_at;   // the ground's batch
+static struct { GeState state; float world[12], view[12], proj[16], fade; GeXform3D x; } g_grass_at;   // the ground's batch; fade: a tree in front of the player
 static uint32_t g_mesh_frame = 1;   // another picture, another number
 static GLuint g_copy_buf_bound = 0;
 
@@ -2076,7 +2076,9 @@ static void flush_batch() {
     if (!g_batch.grass.empty()) {
         if (g_no_raster != 2) {
             psp_prof::Scope ps(psp_prof::S_DRAW); const bool cull = glc::cull_en == 1; gl_cull_enable(false);   // a blade has two sides
-            for (const auto& g : g_batch.grass) psp_grass_draw(*g, g_grass_at.state, g_grass_at.x, g_pipe_alpha_double, g_pipe_alpha_override, uint64_t(g_mesh_frame) << 32 | uint32_t(g_current_target));
+            const bool dots = g_grass_at.fade < 1.f; if (dots) { glDisable(GL_BLEND); glDepthMask(GL_TRUE); }   // the batch is blended without depth: hundreds of sprigs over each other would be solid again
+            for (const auto& g : g_batch.grass) psp_grass_draw(*g, g_grass_at.state, g_grass_at.x, g_pipe_alpha_double, g_pipe_alpha_override, uint64_t(g_mesh_frame) << 32 | uint32_t(g_current_target), g_grass_at.fade);
+            if (dots) { glEnable(GL_BLEND); glDepthMask(GL_FALSE); }
             glc::vao = ~0u; g_copy_buf_bound = 0; gl_cull_enable(cull);
         }
         g_batch.grass.clear();
@@ -2486,7 +2488,7 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
     static uint64_t seq = ~0ull, fresh = 0; static const GeStageMesh* mesh = nullptr;
     if (seq != g_draw_seq) {
         seq = g_draw_seq; mesh = nullptr; fresh = 0;
-        if (g_stage_meshes && g_mesh_extra_mode && (psp_relief_level() > 0 || psp_grass_level() > 0) && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
+        if (g_stage_meshes && g_mesh_extra_mode && (psp_relief_level() > 0 || psp_grass_level() > 0 || psp_trees_level() > 0) && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
             // told apart by address, format, count, picture and samples of the vertices: baked scenery is never rewritten in place
             uint64_t h = 0xCBF29CE484222325ull; const auto add = [&](uint64_t w) { h ^= w; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 31; };
             add(uint64_t(st.vertex_addr) << 32 | st.index_addr); add(uint64_t(st.vertex_type) << 32 | uint64_t(uint32_t(count)) << 3 | uint64_t(prim_type)); add(st.tex_addr[0]);
@@ -2606,9 +2608,10 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                 if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); vb_key.id = key.id ^ 0x60000000u; vb_key.seal(); }
                 else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.rest = key.rest; kc.key_tri.seal_mode(); kc.has_tri = true; } k = &kc.key_tri; }
             }
-            const size_t m = mesh->idx.size(); const bool paint = g_mesh_extra_mode == 2;
+            const bool paint = g_mesh_extra_mode == 2;
             const bool light = state.alpha_blend_enable && (state.blend_mode & 0x7FF) != 0x32;   // may go into the effects and highlight layers too: those take plain draws
-            const bool stored = m <= MESH_IDX && gpu_vcache_on() && !paint && !light;
+            const bool hidden = mesh->hidden && !light; const size_t m = hidden ? 3 : mesh->idx.size();   // hidden: an empty triangle carries the batch, for what is drawn after it
+            const bool stored = m <= MESH_IDX && gpu_vcache_on() && !paint && !light && !hidden;
             const uint32_t base = stored ? mesh_store_at(*mesh) : 0;
             g_mesh_plain = mesh->plain; g_mesh_stored = stored;
             ensure_batch(*k, g_s3d, stored ? g_mesh_store.vao : g_s3d.vao_plain, GL_TRIANGLES, m, rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
@@ -2617,12 +2620,12 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             if (stored) mesh_store_add(*mesh, base);
             else {
                 auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));
-                for (size_t i = 0; i < m; i++) { const uint32_t v = mesh->idx[i]; o[i] = mesh->v[v]; if (paint && mesh->moved[v]) { o[i].color[0] = o[i].color[2] = 0; o[i].color[1] = 255; } }
+                for (size_t i = 0; i < m; i++) { const uint32_t v = mesh->idx[hidden ? 0 : i]; o[i] = mesh->v[v]; if (paint && mesh->moved[v]) { o[i].color[0] = o[i].color[2] = 0; o[i].color[1] = 255; } }
                 g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n)); g_batch.counts.push_back(static_cast<GLsizei>(m)); g_s3d.stage_n += m;
             }
-            if (mesh->grass && !vb_on && !light) {
+            if (mesh->grass && !light && (!vb_on || mesh->grass->leaves)) {
                 if (g_batch.grass.empty()) {
-                    auto& a = g_grass_at; a.state = state; std::memcpy(a.world, xf.world, sizeof a.world); std::memcpy(a.view, xf.view, sizeof a.view); std::memcpy(a.proj, xf.proj, sizeof a.proj);
+                    auto& a = g_grass_at; a.state = state; a.fade = vb_f; std::memcpy(a.world, xf.world, sizeof a.world); std::memcpy(a.view, xf.view, sizeof a.view); std::memcpy(a.proj, xf.proj, sizeof a.proj);
                     a.x = GeXform3D{}; a.x.world = a.world; a.x.view = a.view; a.x.proj = a.proj; std::memcpy(a.x.uvxf, xf.uvxf, sizeof a.x.uvxf);
                     a.x.lit = xf.lit; a.x.lflags = xf.lflags; a.x.nlights = xf.nl; std::memcpy(a.x.lc, xf.lc, sizeof a.x.lc); std::memcpy(a.x.lt, xf.lt, (size_t)xf.nl * 20 * sizeof(float));
                 }
