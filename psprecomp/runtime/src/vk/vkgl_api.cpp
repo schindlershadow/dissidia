@@ -462,6 +462,7 @@ void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_
     if (g_active) core_present_counts(shown, late, replaced, real_lost);
 }
 void present_drop() { if (g_active) core_present_drop(); }
+void present_drop_generated() { if (g_active) core_present_drop_generated(); }
 bool present_queued() { return g_active && core_present_queued(); }
 bool present_drained() { return !g_active || core_present_drained(); }
 bool present_failed() { return g_active && core_present_failed(); }

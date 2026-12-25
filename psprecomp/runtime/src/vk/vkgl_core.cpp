@@ -2353,6 +2353,7 @@ void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, ui
     *replaced += full;
 }
 void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
+void core_present_drop_generated() { if (G && G->presenter) G->presenter->queue.drop_generated(); }
 bool core_present_queued() { return G && G->queued; }
 bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
 bool core_present_failed() { return G && G->present_failed; }

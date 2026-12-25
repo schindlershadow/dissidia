@@ -186,6 +186,7 @@ void core_present_timed(bool on);
 void core_present_due(double due_ms, double wait_until, bool real);
 void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost);
 void core_present_drop();
+void core_present_drop_generated();
 bool core_present_queued();
 bool core_present_drained();
 bool core_present_failed();

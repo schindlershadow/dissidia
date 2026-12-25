@@ -224,6 +224,34 @@ int main() {
         CHECK(lost == 3);
     }
 
+    {   // a drop (cut, rollback, a HUD the layer cannot hold) takes the generated frames only: the game's own stay queued
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 + 15, 1);
+        queue_one(q, t0 + 30, 2, kNever, true);
+        q.drop_generated();
+        CHECK(!q.drained());   // (and next() below would wait for ever)
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(shown == 1 && lost == 0 && q.drained());
+    }
+    {   // drop() (the presenter has to be idle) returns with them shown
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 + 15, 1);
+        queue_one(q, t0 + 30, 2, kNever, true);
+        std::vector<int> seen;
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); q.done(it.slot, true); } });
+        q.drop();
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(shown == 1 && lost == 0 && q.drained());
+        q.stop();
+        th.join();
+        CHECK(seen.size() == 1 && seen[0] == 2);
+    }
     {   // drained only once the last frame is on screen, not merely past its due time
         PresentQueue q;
         CHECK(q.drained());

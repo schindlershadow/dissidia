@@ -73,9 +73,17 @@ public:
         q_.insert(at, it);
         cv_.notify_all();
     }
-    /// Forgets the queued frames and waits until the presenter is idle.
+    /// Forgets the queued generated frames. The game's own stay: every one of them is shown.
+    void drop_generated() {
+        std::lock_guard<std::mutex> lk(m_);
+        forget_generated();
+    }
+    /// The same, then waits until the game's own are shown and the presenter is idle. A presenter that shows nothing for
+    /// 500 ms loses them.
     void drop() {
         std::unique_lock<std::mutex> lk(m_);
+        forget_generated();
+        cv_.wait_for(lk, std::chrono::milliseconds(500), [&] { return (q_.empty() && !busy_) || dead_ || quit_; });
         forget();
         cv_.wait(lk, [&] { return !busy_; });
     }
@@ -149,6 +157,13 @@ public:
     }
 
 private:
+    void forget_generated() {   // m_ held
+        for (auto it = q_.begin(); it != q_.end();)
+            if (it->real) ++it;
+            else { used_[it->slot] = false; it = q_.erase(it); }
+        if (busy_ && !busy_real_) gen_++;   // the one in hand is given up too
+        cv_.notify_all();
+    }
     void forget() {   // m_ held
         for (const auto& it : q_) { used_[it.slot] = false; real_lost_ += it.real; }
         q_.clear();
