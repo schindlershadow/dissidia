@@ -852,20 +852,21 @@ def check_ffa_assist_banks(a, out):
 
 def check_ffa_own_invincible(a, out):
     """24 Dec (user: "assist change doesnt seem to work for the cpus"): during an Assist Change the game keeps its caller invincible (+0x380 bit 0x20000000, held by a byte flag at
-    +0x1268..); exko_scrub took that for a leftover finish mark and ended it after 0.75 s. FFA of four, no AI: the game's own flag and the bit are set on the CPU slot fighter;
+    +0x1268..); exko_scrub took that for a leftover finish mark and ended it after 0.75 s. FFA of four, no AI: the game's own flag and the bit are set on the human and on the CPU slot fighter;
     the scrub leaves them for 5 s. PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1 (--env) fails it."""
     v = Verdict()
     os.makedirs(out, exist_ok=True)
     script = os.path.join(out, 'inv.txt')
     with open(script, 'w') as f:
-        f.write('6000 poke cpu 1268 1\n6000 poke cpu 380 %d\n60000 quit\n' % 0x20000000)
+        f.write(''.join('6000 poke %s 1268 1\n6000 poke %s 380 %d\n' % (w, w, 0x20000000) for w in ('player', 'cpu')) + '60000 quit\n')
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_DBG_NOAI=1'] + a.env_extra, 20, fps=60, script=script)])[0])
-    at = next((i for i, l in enumerate(lines) if 'poke cpu +380' in l), None)
-    if not v.check(at is not None, 'the invincible bit was set on the CPU'):
-        return v.ok, v.lines
-    scrub = [l.strip()[:140] for l in lines[at:] if '[EXKOSCRUB]' in l and 'slotC' in l]
-    v.check(not [l for l in scrub if 'kept 0.75 s' in l], 'not taken off after 0.75 s (%s)' % (' | '.join(scrub) or 'no scrub'))
-    v.check(any('own invincibility kept 5 s' in l for l in scrub), 'one that never ends is taken off after 5 s')
+    for who, role in (('player', 'slotH'), ('cpu', 'slotC')):
+        at = next((i for i, l in enumerate(lines) if 'poke %s +380' % who in l), None)
+        if not v.check(at is not None, '%s: the invincible bit was set' % who):
+            continue
+        scrub = [l.strip()[:140] for l in lines[at:] if '[EXKOSCRUB]' in l and role in l]
+        v.check(not [l for l in scrub if 'kept 0.75 s' in l], '%s: not taken off after 0.75 s (%s)' % (who, ' | '.join(scrub) or 'no scrub'))
+        v.check(any('own invincibility kept 5 s' in l for l in scrub), '%s: one that never ends is taken off after 5 s' % who)
     return v.ok, v.lines
 
 
