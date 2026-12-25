@@ -611,7 +611,24 @@ static void backlog_shifts_the_schedule() {
     }
 }
 
+static void judged_only_once_the_host_is_learned() {
+    FgHostTime h;
+    h.first(false, true, false, 30, 30, 30);   // the cold batch
+    for (int i = 0; i < 200; i++) h.first(true, false, true, 20, 20, 4);   // late: the schedule is still moving out
+    CHECK(!h.learned());
+    for (int i = 0; i < 15; i++) h.first(true, false, false, 20, 20, 25);
+    CHECK(!h.learned());
+    h.first(true, false, false, 20, 20, 25);
+    CHECK(h.learned());
+    h.first(true, false, true, 20, 20, 4);
+    CHECK(h.learned());   // for good: a later late picture is judged like any other
+    FgHostTime never;     // a host that is never in time is judged in the end
+    for (int i = 0; i < 601; i++) never.first(false, false, false, 4, 4, 4);
+    CHECK(never.learned());
+}
+
 int main() {
+    judged_only_once_the_host_is_learned();
     backlog_lifts_the_lead();
     backlog_shifts_the_schedule();
     delay_is_near_the_least();

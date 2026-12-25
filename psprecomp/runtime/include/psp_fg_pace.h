@@ -48,12 +48,18 @@ public:
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
         if (cold_) { cold_ = false; return; }   // the first batch after a start or restart() runs a cold host
+        streak_ = !past && (there || done) ? streak_ + 1 : 0;
+        if (streak_ >= 16 || ++pictures_ >= 600) learned_ = true;
         ready(there || past ? look_ms : done ? done_ms : due_ms + 1);
         if (past) add(look_ms, Over);   // ready or not, it was too late: the lead has to grow
         else if (there) add(look_ms, Within);
         else if (done) add(done_ms, Took);
         else add(due_ms, Over);
     }
+    // False while the schedule is still moving out to the host's time (FgPace's shift grows 0.1 ms a picture, seconds for
+    // a slow host): the pictures are late for that reason, so generation is not to be judged yet. True for good after 16
+    // pictures in time, or after 600 whatever they did.
+    bool learned() const { return learned_; }
     void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     // ms from a real frame's arrival until the GPU had done the game's own work for it. It is not on screen before that
     // with generation off either, so the lead may be that much longer. Smoothed, and at most 40.
@@ -70,7 +76,8 @@ private:
     double est_ = 0, extra_ = 0;
     double last_[256] = {};
     unsigned count_ = 0;
-    bool cold_ = true;
+    bool cold_ = true, learned_ = false;
+    int streak_ = 0, pictures_ = 0;
 };
 
 class FgNeed {   // fill mode: is generation needed?
