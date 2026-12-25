@@ -69,7 +69,9 @@ inline double fg_limit(double target, bool nx, bool unlocked, double hz) { retur
 // 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x limit) and it is off for 30 s, doubled on every
 // further failure up to 5 min. A long frame (100 ms or more) leaves only its own interval out, of the base and of the
 // judged frames alike. A pause, a menu, the end of a fight or a gap over 1 s starts the 3 s anew; a cut or a cut-in does not.
-// Also worse, whatever is shown: fewer real frames than 0.9 x min(base, 30). Under the PSP's 30 a game may run slower.
+// Also worse, whatever is shown: fewer real frames than 0.9 x min(base, 30). Under the PSP's 30 a game may run slower. For
+// this one, long frames count too once they are more than one in five: then they are the frame rate, not hitches (saturated,
+// generating: every other frame).
 // shortcut: no scene split while measuring or stepped back, so a camera cut there counts in the rate.
 struct FgBackoff {
     static constexpr double kFight = 5000, kSettle = 1000, kBucket = 250, kMeasure = 1000, kAgain = 120000;
@@ -84,9 +86,11 @@ struct FgBackoff {
     double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
     double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
+    double long_ms = 0;              // the judged window's long frames, for the real-frame floor
+    int long_n = 0;
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
-    void restart_window() { ms = 0; frames = shown = 0; }
+    void restart_window() { ms = long_ms = 0; frames = shown = long_n = 0; }
     // the cut frame is not judged; restarting the 3 s here would let frequent cuts hide a harmful mode
     void cut() { settle = std::max(settle, kSettle); }
     static bool slower(double real, double base) { return real < 0.9 * std::min(base, kGameFps); }
@@ -142,12 +146,17 @@ struct FgBackoff {
     // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
     // (less than 0: real frames were lost). True: it steps back now.
     bool add(double now_ms, double dt_ms, int shown_n, double limit, double* pause_ms = nullptr) {
-        if (dt_ms >= kLong) return false;
+        if (dt_ms >= kLong) {
+            if (dt_ms <= 1000) { long_ms += dt_ms; long_n++; }
+            return false;
+        }
         ms += std::max(dt_ms, 0.0);
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
-        const double out = (frames + shown) * 1000.0 / ms, real = frames * 1000.0 / ms;
+        const double out = (frames + shown) * 1000.0 / ms;
+        const bool often = long_n * 5 > frames + long_n;
+        const double real = (frames + (often ? long_n : 0)) * 1000.0 / (ms + (often ? long_ms : 0));
         const bool behind = out < 0.95 * limit || slower(real, kGameFps);
         const bool worse = out < std::min(1.15 * base, 0.95 * limit) || (base > 0 && slower(real, base));
         if (behind) unchecked += ms;
@@ -164,8 +173,7 @@ struct FgBackoff {
             // no base yet: once the fight's first 5 s are over (the settle time is down to its floor)
             if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; asked = 0; unchecked = 0; }
         }
-        ms = 0;
-        frames = shown = 0;
+        restart_window();
         return worse;
     }
 };

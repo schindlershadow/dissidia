@@ -215,7 +215,8 @@ reason is shown on the Result row and real frames are presented.
   5 min; 30 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
   under 0.9 x the old one and what generation showed would beat it (a heavier scene). It also steps back, whatever is shown, when the real rate is under 0.9 x min(that rate, 30): the PSP draws 30,
   and below it a game may run slower, not only less smoothly (Dissidia's 30 Hz logic does). With no rate known yet, real frames under 27 ask
-  for the pause too. With "Unlocked" and vsync off the game may draw
+  for the pause too. For this floor only, long frames count once
+  they are more than one in five of the 3 s (saturated, every other generating frame is one). With "Unlocked" and vsync off the game may draw
   more than the refresh rate, so 2x/3x/4x have no "cannot be better" level: they are measured about 6 s in and every 2 min.
   Nothing from the first 5 s of a fight, or the second after a cut or after generation, counts (a camera cut during a pause or step back
   is not seen and counts). A long frame (100 ms or more) leaves only its own

@@ -320,6 +320,13 @@ int main() {
                 CHECK(g.run(300, r.first, r.second, 2 * r.second, 90) == 0);
             }
         }
+        {   // saturated as measured on the 7900: every other generating frame 115 ms, the rest 55; 11.8 real and 23 shown
+            FgBackoff b;                                     // against 17. Without the long ones it would read 18 real
+            b.base = 17;
+            bool stepped = false;
+            for (int i = 0; i < 200 && !stepped; i++) stepped = b.add(1000, i % 2 ? 115 : 55, i % 2 ? 0 : 2, 120);
+            CHECK(stepped && b.saw_real < 13);
+        }
         {   // the floor at the target too: 58 shown of 60, but 25 real against 40
             Rig g;
             g.nx = true;
