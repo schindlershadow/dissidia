@@ -6,7 +6,7 @@ import { buildEnd } from './endscreen.js';
 import { MatchView } from './matchview.js';
 import { settings } from '../settings.js';
 import { memory } from '../memory.js';
-import { emptyState } from './common.js';
+import { emptyState, openReplayBtn } from './common.js';
 
 /** Watching a live match: WebSocket frames feed the session; a short jitter buffer keeps motion smooth.
  *  Never an endless spinner: no match after ~10 s asks the server what became of the id (finished / ended unsaved / unknown / unreachable). */
@@ -16,10 +16,10 @@ export function livePage(root, id) {
   const show = (...kids) => { if (!dead && !view) root.replaceChildren(...kids); };
   const connecting = () => h('div', { class: 'notice', id: 'connecting', style: { position: 'static', transform: 'none', margin: '60px 0' } }, h('b', null, 'Connecting'), h('small', null, 'joining the match'));
   const retryBtn = () => h('button', { class: 'btn primary', id: 'retry', type: 'button', onclick: () => { start(); } }, 'Retry');
-  const resolve = async () => {
+  const resolve = async (known) => {
     if (dead || view) return;
     try {
-      const st = await liveState(id); if (dead || view) return;
+      const st = known || await liveState(id); if (dead || view) return;
       if (st.state === 'finished' && st.match) {
         stop && stop(); stop = null;
         const m = st.match; document.title = 'Finished match - Dissidia 012 Spectator';
@@ -28,7 +28,7 @@ export function livePage(root, id) {
       }
       if (st.state === 'ended') { stop && stop(); stop = null; show(h('div', { id: 'ended-unsaved' }, emptyState('This match has ended', "It wasn't saved (too short, or deleted)."), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Front page'), ' ', h('a', { class: 'btn', href: '#/history' }, 'All battles')))); return; }
       if (st.state === 'unknown') { stop && stop(); stop = null; show(h('div', { id: 'not-found' }, emptyState('Match not found', 'Check the link, or look in the list of battles.'), h('p', null, h('a', { class: 'btn', href: '#/' }, 'Front page')))); return; }
-      show(connecting()); to = setTimeout(resolve, 4000);              // it is live but the stream has not arrived yet: look again shortly
+      show(connecting()); clearTimeout(to); to = setTimeout(resolve, 4000);              // it is live but the stream has not arrived yet: look again shortly
     } catch (e) { stop && stop(); stop = null; show(h('div', { id: 'conn-error' }, emptyState('Cannot reach the server', e.message || 'Connection failed.'), h('p', null, retryBtn()))); }
   };
   const start = () => {
@@ -55,6 +55,8 @@ export function livePage(root, id) {
       else if (m.type === 'status' && m.state === 'open' && view) delete view.stage.dataset.conn;
     });
     to = setTimeout(resolve, 10000);
+    // a link to a battle that is over, or that never was, is answered at once and not after the wait for its stream
+    liveState(id).then((st) => { if (!dead && !view && st.state !== 'live') { clearTimeout(to); resolve(st); } }).catch(() => {});
   };
   start();
   return () => { dead = true; clearTimeout(to); clearTimeout(endTimer); clearInterval(pollIv); stop && stop(); view && view.dispose(); };
@@ -62,7 +64,7 @@ export function livePage(root, id) {
 
 export function filePage(root) {
   const f = memory.file;
-  if (!f) { root.append(emptyState('No replay loaded', 'Use "Open replay" in the header to choose a saved replay file.')); return; }
+  if (!f) { root.append(emptyState('No replay loaded', 'Choose a replay file that you saved from a battle on this site.'), h('p', { class: 'after-empty' }, openReplayBtn('btn primary'), ' ', h('a', { class: 'btn', href: '#/history' }, 'All battles'))); return; }
   document.title = `${f.name} - Dissidia 012 Spectator`;
   let view = null, dead = false;
   finishBurst(f.match, f.frames).catch(() => f.frames).then((frames) => {

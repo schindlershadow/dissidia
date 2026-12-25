@@ -141,10 +141,10 @@ function evalCurve(c, f) {
     qa.slerp(qb, t); return [qa.x, qa.y, qa.z, qa.w];
   }
   if (interp === 2) {
-    const dt = f1 - f0, t2 = t * t, t3 = t2 * t;
+    const u = 1 - t, b0 = u * u * u, b1 = 3 * u * u * t, b2 = 3 * u * t * t, b3 = t * t * t;   // a cubic Bezier: in / out are the handles, as offsets from their key (on the disc in = -out, a third of the slope)
     for (let d = 0; d < dims; d++) {
-      const p0 = valAt(i, d), p1 = valAt(i + 1, d), m0 = keys[i * per + 3 + d * 3] * dt, m1 = keys[(i + 1) * per + 2 + d * 3] * dt;
-      out[d] = (2 * t3 - 3 * t2 + 1) * p0 + (t3 - 2 * t2 + t) * m0 + (-2 * t3 + 3 * t2) * p1 + (t3 - t2) * m1;
+      const p0 = valAt(i, d), p1 = valAt(i + 1, d);
+      out[d] = b0 * p0 + b1 * (p0 + keys[i * per + 3 + d * 3]) + b2 * (p1 + keys[(i + 1) * per + 2 + d * 3]) + b3 * p1;
     }
     return out;
   }
@@ -260,6 +260,9 @@ function buildCharacter(c, view) {
 }
 
 function poseBind(view) { view.bones.forEach(b => { const d = b.userData.bindLocal; b.position.copy(d.p); b.quaternion.copy(d.q); b.scale.copy(d.s); }); }
+/** The curve frame a motion shows `f` frames after it began. `start` is not where it begins but where it goes back to after `end`: a victory pose plays 0..start once, then its idle tail start..end
+ *  over and over (the game's own motion clock in recordings does exactly this). With start 0 only `loop` says whether it goes round; else it holds its last frame. */
+const motionFrame = (m, f, loop = m.start > 0) => { const len = m.end - m.start; f = Math.max(0, f); return f <= m.end ? (loop && f === m.end && len > 0 ? m.start : f) : loop && len > 0 ? m.start + (f - m.end) % len : m.end; };
 function poseMotion(c, view, mi, f) {
   const m = c && c.motions[mi]; if (!m) return poseBind(view);
   const ab = c.animBones;
@@ -275,4 +278,4 @@ function poseMotion(c, view, mi, f) {
 
 /* ============================================================== loading */
 
-export { parseGMO, decodeGIM, evalCurve, buildCharacter, poseBind, poseMotion, normalised, localTRS };
+export { parseGMO, decodeGIM, evalCurve, buildCharacter, poseBind, poseMotion, motionFrame, normalised, localTRS };

@@ -301,6 +301,21 @@ static void free_img(Img& im) {
 }
 static void defer_destroy(Img im) { if (im.valid()) defer([im]() mutable { destroy_img_now(im); }); }
 static void defer_destroy(Buffer b) { if (b.buf) defer([b]() mutable { destroy_buffer_now(b); }); }
+// Large stores the GPU is done with, for the next glBufferData of that size (the vertex ring's wrap): new memory for one can take the driver milliseconds.
+static std::vector<Buffer> g_spare_bufs;
+constexpr size_t kSpareBytes = size_t(1) << 20, kSpareBufs = 4;
+static void defer_spare(Buffer b) {
+    if (b.size < kSpareBytes) { defer_destroy(b); return; }
+    defer([b]() mutable {
+        if (g_spare_bufs.size() >= kSpareBufs) { destroy_buffer_now(g_spare_bufs.front()); g_spare_bufs.erase(g_spare_bufs.begin()); }
+        Buffer n; n.buf = b.buf; n.alloc = b.alloc; n.map = b.map; n.size = b.size;
+        g_spare_bufs.push_back(n);
+    });
+}
+static bool take_spare(Buffer& b, size_t size) {
+    for (size_t i = 0; i < g_spare_bufs.size(); i++) if (g_spare_bufs[i].size == size) { b = g_spare_bufs[i]; g_spare_bufs.erase(g_spare_bufs.begin() + long(i)); return true; }
+    return false;
+}
 
 static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool cpu_read = false) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -555,10 +570,10 @@ void buf_data(GLuint id, size_t size, const void* data) {
     if (!b) return;
     Buffer old = *b;
     Buffer nb;
-    if (!alloc_buffer(nb, size, kBufUsage)) { std::fprintf(stderr, "[VKGL] buffer %zu bytes failed\n", size); return; }
+    if (!take_spare(nb, size) && !alloc_buffer(nb, size, kBufUsage)) { std::fprintf(stderr, "[VKGL] buffer %zu bytes failed\n", size); return; }
     if (data) psp_par_copy(nb.map, data, size);
     *b = nb;
-    defer_destroy(old);
+    defer_spare(old);
 }
 // Make [off, off+len) of the store safe to write: if recorded-but-unfinished draws read an overlapping range, move the buffer
 // to a fresh copy (the old store lives on until the GPU is done with it).
@@ -2229,6 +2244,8 @@ void core_shutdown() {
         if (f.fence) vkDestroyFence(gl.dev, f.fence, nullptr);
         if (f.acquire_sem) vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
     }
+    for (Buffer& b : g_spare_bufs) destroy_buffer_now(b);
+    g_spare_bufs.clear();
     // objects the game left behind
     for (auto& t : gl.tex) if (t) destroy_img_now(t->img);
     for (auto& r : gl.rbo) if (r) destroy_img_now(r->img);
