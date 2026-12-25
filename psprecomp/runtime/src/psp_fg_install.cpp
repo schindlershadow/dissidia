@@ -247,9 +247,10 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
             std::string why;
             uint64_t received = 0;
             const auto progress = [&](uint64_t got) { received = got; if (pct) *pct = int(std::min<uint64_t>(99, (done + got) * 100 / total)); };
-            if (!psp_download_to_file(m.base_url + "/" + f->path, to.u8string(), progress, &why))
+            if (!psp_download_to_file(m.base_url + "/" + f->path, to.u8string(), progress, &why, f->bytes))
                 return give_up(why.compare(0, 15, "could not write") == 0 ? "the files could not be saved; the disk may be full"
                                : why.find("failed: HTTP ") != std::string::npos ? "the server refused the request"
+                               : why.find("more than expected") != std::string::npos ? "a downloaded file was damaged"
                                : received ? "the download was interrupted" : "could not download from the server",
                                std::string(f->path) + ": " + why);
             if (!file_ok(to, *f)) return give_up("a downloaded file was damaged", std::string(f->path) + ": the downloaded file does not match (changed or damaged)");
