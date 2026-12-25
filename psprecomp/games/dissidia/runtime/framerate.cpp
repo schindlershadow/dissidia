@@ -901,6 +901,7 @@ bool human_jecht(uint32_t a) {
 constexpr uint32_t GRID_MASK = 0x2000u | 0x8000u;
 }  // namespace
 uint32_t dissidia_walk_filter(uint32_t buttons);   // direct_battle.cpp
+uint32_t dissidia_tagteam_solo_buttons(uint32_t buttons);   // tagteam.cpp: the offline Free-for-all's tag-in menu
 uint32_t dissidia_tagteam_pad(uint32_t raw);        // tagteam.cpp: the tag swap button
 uint32_t dissidia_tagteam_menu_pad(uint32_t raw);   // tagteam_menu.cpp: the CPU settings dialog takes the pad while it is open
 uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's options panel takes the pad while it is open
@@ -916,6 +917,7 @@ uint32_t jecht_grid_filter(uint32_t raw) {
     static const bool chain_log = ENV_HOT("PSPRECOMP_PADCHAIN_LOG") != nullptr;   // debug: each filter's output while a button is down
     const uint32_t r0 = raw;
     raw = dissidia_walk_filter(raw);   // direct_battle.cpp: test-only pad record / replay of the menu walk (a no-op unless asked for)
+    raw = dissidia_tagteam_solo_buttons(raw);
     const uint32_t r1 = raw;
     raw = dissidia_tagteam_pad(raw);   // tagteam.cpp: takes the swap button out of the input in a tag battle
     const uint32_t r2 = raw;
