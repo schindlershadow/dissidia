@@ -640,6 +640,16 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
 - Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
   (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
+- Steam Deck, 25 Dec, hidden 1280x800 window, a fight on Crystal Tower with a cap of 90 (Battery Saver: its own 30); the chip's power, not the whole Deck's. Automatic picks Low.
+
+  | Quality | fps | GPU ms at clock | Chip |
+  |---|---|---|---|
+  | Battery Saver | 30 | 1.29 at 322 MHz | 3.6 W |
+  | Low | 89 | 1.54 at 565 MHz | 5.1 W |
+  | Medium | 89 | 6.33 at 929 MHz | 7.9 W |
+  | High | 79 | 11.52 at 1534 MHz | 14.1 W |
+
+  All stage effects together at 2x scale, as if at 1600 MHz: Low / Medium / High +0.02 / +0.13 / +0.26 ms on Crystal Tower, nothing measurable on Order's Sanctuary.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
@@ -881,7 +891,7 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - The wind and its clock are the grass' and the trees' (`psp_wind.h`): a gust that bends the grass carries the seeds and leaves over it.
 - Cost on Orphan's Cradle: Low 0.009, Medium 0.019, High 0.039 ms. Edge of Madness: lost in the noise.
 
-Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Not measured on a phone or the Deck.
+Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Other machines: "Cost on other machines" above and [Quality presets](#quality-presets).
 
 ## Marking a spot
 
