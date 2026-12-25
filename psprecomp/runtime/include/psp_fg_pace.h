@@ -18,8 +18,10 @@ public:
     // slowly too, until the first generated frame is due floor_ms (at least lead_ms) after its real one; a frame that
     // would be due sooner moves the schedule back at once.
     // extra_ms: how much longer the lead may be than the host's limit, the game's own backlog (FgHostTime::extra).
-    // learning: FgHostTime::learning, the shift may grow 1 ms a real frame instead of 0.1.
-    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms = 0, double floor_ms = 0, double extra_ms = 0, bool learning = false);
+    // Clearly behind that (behind()), the shift grows 1 ms a real frame instead of 0.1.
+    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms = 0, double floor_ms = 0, double extra_ms = 0);
+    // The last generated frame's lead was clearly short of the host's time: the schedule is catching up.
+    bool behind() const { return behind_; }
 
 private:
     int n_ = -1;           // intervals since the last reset; -1: no frame yet
@@ -34,7 +36,7 @@ private:
     double extra_ = 0;     // the last push's extra_ms
     double low_[2] = {1e9, 1e9};   // the smallest lead of this and the last window
     double window_ = 0;    // when this window began
-    bool learning_ = false;
+    bool behind_ = false;
     void steer(double t_ms, double lead, double want, double floor);
 };
 
@@ -50,24 +52,14 @@ public:
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
         if (cold_) { cold_ = false; return; }   // the first batch after a start or restart() runs a cold host
-        streak_ = !past && (there || done) ? streak_ + 1 : 0;
-        if (streak_ >= 16) learned_ = true;
-        const double step = learned_ ? 0.5 : 2;   // the first measured times already say where the lead has to go
+        late_ = past ? late_ + 1 : 0;
+        const double step = late_ >= 4 ? 2 : 0.5;   // late several in a row is a slower host, not a spike
         ready(there || past ? look_ms : done ? done_ms : due_ms + 1);
         if (past) add(look_ms, Over, step);   // ready or not, it was too late: the lead has to grow
         else if (there) add(look_ms, Within, step);
         else if (done) add(done_ms, Took, step);
         else add(due_ms, Over, step);
     }
-    // True while the schedule is still moving out to the host's time: FgPace then moves fast, and pictures late for that
-    // reason are not to be judged. False after 16 pictures in time in a row, or 3 s of generating (the time of each
-    // generating real frame, 0 while the host warms up), whatever they did.
-    bool learning(double frame_ms) {
-        if (!learned_ && (generating_ms_ += std::clamp(frame_ms, 0.0, 100.0)) >= 3000) learned_ = true;
-        return !learned_;
-    }
-    // the player chose another Internal Resolution: the host's time may be far off what was learnt
-    void learn_again() { learned_ = false; streak_ = 0; generating_ms_ = 0; }
     void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     // ms from a real frame's arrival until the GPU had done the game's own work for it. It is not on screen before that
     // with generation off either, so the lead may be that much longer. Smoothed, and at most 40.
@@ -84,9 +76,8 @@ private:
     double est_ = 0, extra_ = 0;
     double last_[256] = {};
     unsigned count_ = 0;
-    bool cold_ = true, learned_ = false;
-    int streak_ = 0;
-    double generating_ms_ = 0;
+    bool cold_ = true;
+    int late_ = 0;   // first generated frames past their due time, in a row
 };
 
 class FgNeed {   // fill mode: is generation needed?

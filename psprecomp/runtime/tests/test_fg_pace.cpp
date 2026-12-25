@@ -612,83 +612,73 @@ static void backlog_shifts_the_schedule() {
     }
 }
 
-static void a_slow_host_is_in_time_within_a_second() {
-    FgHostTime h;
-    FgPace p;
-    FgShow out[8];
-    const double host = 25, real = 18, period = 1000.0 / 90;   // a full GPU: 16 ms of the game's own backlog
-    for (int i = 0; i < 100; i++) h.backlog(16);
-    double in_time_from = -1;
-    int late = 0, pictures = 0;
-    for (double t = 0; t < 4000; t += real) {
-        const bool learning = h.learning(real);
-        const int n = p.push(t, period, 0, out, 4, h.lead(), h.floor(), h.extra(), learning);
-        if (n < 2) continue;
-        const double due = out[0].due_ms - t, slack = (out[1].due_ms - out[0].due_ms) / 2;
-        const bool past = host > due + slack;
-        h.first(!past, false, past, past ? host : due, host, due);
-        if (!past && in_time_from < 0) in_time_from = t;
-        if (t > 1000) { pictures++; late += past; }
-    }
-    CHECK(in_time_from >= 0 && in_time_from <= 1000);
-    CHECK(pictures > 100 && late * 20 < pictures);
-}
-
-static void a_hopeless_host_is_judged_after_3_s() {
-    FgHostTime h;
-    FgBackoff b;
-    b.base = 60;
-    double out_at = -1;
-    for (double t = 0; t < 10000 && out_at < 0; t += 18) {
-        h.first(false, false, false, 4, 4, 4);   // never in time
-        double pause = 0;
-        if (h.learning(18)) b.restart_window();
-        else if (b.add(t, 18, 0, 90, &pause)) out_at = t;   // no picture makes it: 55 shown
-    }
-    CHECK(out_at > 3000 && out_at < 6500);
-    FgHostTime fast;   // 16 in time: learnt at once
-    fast.first(false, true, false, 4, 4, 4);
-    for (int i = 0; i < 16; i++) fast.first(true, false, false, 4, 4, 5);
-    CHECK(!fast.learning(0));
-    fast.learn_again();   // another Internal Resolution
-    CHECK(fast.learning(0));
-}
-
-// Fill that generates briefly, idles 10 s and then meets the heavy scene is still learning.
-static void idle_time_is_not_learning_time() {
+// psp_fg's loop: 18 ms real frames filled to 90, host(t) ms for each generated frame (< 0: nothing missing), the game's
+// own backlog backlog(t). Times are from `from`.
+struct Sim { double in_time = -1, out = -1; int late = 0, pictures = 0, judged = 0; bool forwards = true; };
+template <class Host, class Backlog> static Sim sim(Host host, Backlog backlog, double from, double until) {
     FgHostTime h;
     FgPace p;
     FgBackoff b;
     b.base = 60;
     FgShow out[8];
-    const double real = 18, period = 1000.0 / 90, heavy = 10200;
-    for (int i = 0; i < 100; i++) h.backlog(16);
-    double in_time_from = -1;
-    bool stepped_back = false;
-    for (double t = 0; t < heavy + 8000; t += real) {
-        if (t >= 180 && t < heavy) { p.reset(); continue; }   // nothing missing: nothing generated
-        const double host = t < heavy ? 4 : 25;
-        const bool learning = h.learning(t >= heavy && t < heavy + real ? heavy - 180 : real);   // the first frame back reports the whole gap
-        const int n = p.push(t, period, 0, out, 4, h.lead(), h.floor(), h.extra(), learning);
+    Sim r;
+    const double real = 18, period = 1000.0 / 90;
+    double last_due = 0;
+    for (double t = 0; t < until && r.out < 0; t += real) {
+        const double took = host(t);
+        if (took < 0) { p.reset(); continue; }
+        h.backlog(backlog(t));
+        const int n = p.push(t, period, 0, out, 4, h.lead(), h.floor(), h.extra());
+        for (int i = 0; i < n; i++) { r.forwards &= out[i].due_ms >= last_due; last_due = out[i].due_ms; }
         bool past = false;
         if (n >= 2) {
             const double due = out[0].due_ms - t, slack = (out[1].due_ms - out[0].due_ms) / 2;
-            past = host > due + slack;
-            h.first(!past, false, past, past ? host : due, host, due);
-            if (t >= heavy && !past && in_time_from < 0) in_time_from = t;
+            past = took > due + slack;
+            h.first(!past, false, past, past ? took : due, took, due);
+            if (t >= from && !past && r.in_time < 0) r.in_time = t - from;
+            if (t > from + 1000) { r.pictures++; r.late += past; }
         }
         double pause = 0;
-        if (learning) b.restart_window();
-        else stepped_back |= b.add(t, real, n >= 2 && !past ? n - 1 : 0, 90, &pause);
+        if (b.catching_up(p.behind(), real)) b.restart_window();
+        else {
+            const double had = b.ms;
+            if (b.add(t, real, n >= 2 && !past ? n - 1 : 0, 90, &pause)) r.out = t - from;
+            r.judged += had + real >= 3000 && b.ms == 0;
+        }
     }
-    CHECK(in_time_from >= 0 && in_time_from - heavy <= 1000);
-    CHECK(!stepped_back);
+    return r;
+}
+
+static void a_slow_host_is_in_time_within_a_second() {
+    const Sim r = sim([](double) { return 25.0; }, [](double) { return 16.0; }, 0, 8000);
+    CHECK(r.in_time >= 0 && r.in_time <= 1000 && r.out < 0);
+    CHECK(r.pictures > 100 && r.late * 20 < r.pictures);
+}
+
+static void a_light_fight_that_turns_heavy_is_caught_up() {
+    const Sim r = sim([](double t) { return t < 30000 ? 5.0 : 25.0; }, [](double t) { return t < 30000 ? 0.0 : 16.0; }, 30000, 40000);
+    CHECK(r.in_time >= 0 && r.in_time <= 1500 && r.out < 0 && r.forwards);
+    std::printf("light->heavy: in time %.0f ms, late %d/%d\n", r.in_time, r.late, r.pictures);
+    CHECK(r.late * 20 < r.pictures);
+    // the same after a Fill that idled 10 s
+    const Sim i = sim([](double t) { return t < 180 ? 4.0 : t < 10200 ? -1.0 : 25.0; }, [](double) { return 16.0; }, 10200, 18000);
+    CHECK(i.in_time >= 0 && i.in_time <= 1000 && i.out < 0);
+}
+
+static void a_hopeless_or_jumping_host_is_judged() {
+    const Sim r = sim([](double) { return 100.0; }, [](double) { return 0.0; }, 0, 20000);
+    CHECK(r.out > 3000 && r.out < 6500);
+    const Sim j = sim([](double t) { return std::fmod(t, 2000) < 1000 ? 5.0 : 80.0; }, [](double) { return 16.0; }, 0, 60000);
+    CHECK((j.judged > 0 || j.out >= 0) && j.forwards);
+    const Sim k = sim([](double t) { return std::fmod(t, 2000) < 1000 ? 5.0 : 25.0; }, [](double) { return 16.0; }, 0, 60000);
+    CHECK((k.judged > 10 || k.out >= 0) && k.forwards);
+    std::printf("jumps: 5/25 judged %d out %.0f late %d/%d; 5/80 judged %d out %.0f\n", k.judged, k.out, k.late, k.pictures, j.judged, j.out);
 }
 
 int main() {
     a_slow_host_is_in_time_within_a_second();
-    a_hopeless_host_is_judged_after_3_s();
-    idle_time_is_not_learning_time();
+    a_light_fight_that_turns_heavy_is_caught_up();
+    a_hopeless_or_jumping_host_is_judged();
     backlog_lifts_the_lead();
     backlog_shifts_the_schedule();
     delay_is_near_the_least();

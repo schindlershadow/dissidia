@@ -108,11 +108,19 @@ struct FgBackoff {
     double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
     double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
+    double caught = 0;               // ms not judged for catching up, since the last judgement
     double long_ms = 0;              // the judged window's long frames, for the real-frame floor
     int long_n = 0;
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
     void restart_window() { ms = long_ms = 0; frames = shown = long_n = 0; }
+    // True: don't judge this frame, the schedule is still moving out to the host's time (FgPace::behind). At most 3 s of
+    // generating, then not again until a judgement is through, so a hopeless or wildly varying host is still judged.
+    bool catching_up(bool behind, double dt_ms) {
+        if (!behind || caught >= 3000) return false;
+        caught += std::clamp(dt_ms, 0.0, 100.0);
+        return true;
+    }
     // the cut frame is not judged; restarting the 3 s here would let frequent cuts hide a harmful mode
     void cut() { settle = std::max(settle, kSettle); }
     static bool slower(double real, double base) { return real < 0.9 * std::min(base, kGameFps); }
@@ -176,6 +184,7 @@ struct FgBackoff {
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
+        caught = 0;
         const double out = (frames + shown) * 1000.0 / ms;
         const bool often = long_n * 5 > frames + long_n;
         const double real = (frames + (often ? long_n : 0)) * 1000.0 / (ms + (often ? long_ms : 0));

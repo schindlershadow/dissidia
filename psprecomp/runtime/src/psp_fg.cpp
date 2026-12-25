@@ -585,7 +585,6 @@ bool present(GLuint fbo) {
     // a new fight also has to settle first
     if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; judged != S.judged) {
         if (judged.limit != S.judged.limit) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
-        if (judged.chosen_scale != S.judged.chosen_scale) S.host_time.learn_again();
         S.judged = judged;
         reset_backoff();
     }
@@ -662,8 +661,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const bool learning = S.host_time.learning(S.warm ? 0 : dt);
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra(), learning), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -736,7 +734,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (learning) S.backoff.restart_window();
+        if (S.backoff.catching_up(S.pace.behind(), dt)) S.backoff.restart_window();
         else if (S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
