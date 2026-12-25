@@ -89,8 +89,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
   Pad-to-screen delay has not been measured.
 - **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
-  (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
-  32 MiB at 4K).
+  (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
+  screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
 
 ### Platforms and engines
 
