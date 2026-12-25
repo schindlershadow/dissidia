@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstring>
 
 // The size the host works at: the render target's, at most 2560x1440 pixels in total and never above the picture's size in
 // the window.
@@ -24,6 +25,12 @@ inline int fg_fixed_n(int n, double real_ms, double limit) {
     const int whole = int(fit + 0.1);
     if (std::fabs(fit - whole) <= 0.1) return std::max(1, whole);
     return fit < 1 ? 1 : 0;
+}
+
+// Frames above the screen's refresh rate are never seen: with vertical sync on, and without it where the swapchain still
+// drops or delays them (MAILBOX: gamescope offers no IMMEDIATE; FIFO). Only IMMEDIATE tears them onto the screen.
+inline bool fg_screen_limited(bool vsync, const char* mode) {
+    return vsync || !std::strcmp(mode, "MAILBOX") || !std::strcmp(mode, "FIFO");
 }
 
 // The game's frame rate for a fixed multiple n: rate / n rounded up to a multiple of 30, at least 30, never above rate.
@@ -128,8 +135,11 @@ template <class Reached, class Show> int fg_collect(FgPending& p, FgHostTime& ho
         const bool there = reached(p.b.first_out + k), past = fg_past_due(p.due[k] + p.slack[k], now_ms);
         if (!there && !past) { p.unready = true; break; }
         if (k == 0) {   // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
-            if (there) host.add(now_ms - p.arrived, p.unready ? FgHostTime::Took : FgHostTime::Within);
-            else host.add(p.due[k] - p.arrived, FgHostTime::Over);   // the schedule asked for it by then
+            // Late only if a look before found it unfinished: a first look after its due time tells nothing about when
+            // the host finished it, so that counts as "by its due time at the latest".
+            const bool late = there && p.unready && fg_past_due(p.due[k], now_ms);
+            const double look = std::min(now_ms, there && !p.unready ? p.due[k] : now_ms) - p.arrived;
+            host.first(there && !p.unready, there && p.unready, late, look, now_ms - p.arrived, p.due[k] - p.arrived);
         }
         if (past || !show(k)) dropped++;
         p.next++;

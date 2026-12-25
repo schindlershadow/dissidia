@@ -13,6 +13,9 @@ int main() {
     fg_scene_size(480, 272, 1920, 1088, &w, &h); CHECK(w == 480 && h == 272);        // never above the render target
     fg_scene_size(3840, 2176, 3840, 2176, &w, &h); CHECK(w * h <= 2560 * 1440 && w > 2500 && h > 1420);
 
+    CHECK(fg_screen_limited(true, "FIFO") && fg_screen_limited(true, "MAILBOX"));
+    CHECK(fg_screen_limited(false, "MAILBOX"));        // gamescope with vsync off: the frames above the refresh rate are dropped
+    CHECK(!fg_screen_limited(false, "IMMEDIATE") && !fg_screen_limited(false, "?"));
     CHECK(fg_fixed_n(4, 1000.0 / 60, 0) == 4);         // vsync off
     CHECK(fg_fixed_n(4, 1000.0 / 60, 120) == 2);
     CHECK(fg_fixed_n(2, 1000.0 / 60, 60) == 1);
@@ -126,6 +129,7 @@ int main() {
         uint64_t done = 0;   // the timeline
         FgHostTime ht;
         FgPending p;
+        ht.first(false, false, false, 0, 0, 0);   // the cold batch
         auto batch = [&] { p = FgPending{}; p.b = {0, 1, 2}; p.gens = 3; p.arrived = 0; p.due[0] = 10; p.due[1] = 15; p.due[2] = 20; shown.clear(); };
         auto take = [&](double now) { return fg_collect(p, ht, now, [&](uint64_t v) { return v <= done; }, [&](int k) { shown.push_back(k); return true; }); };
         batch(); done = 1;
@@ -142,6 +146,14 @@ int main() {
         CHECK(take(13) == 0 && p.next == 0);   // past due, but not yet half way to the next one
         done = 2;
         CHECK(take(15) == 0 && p.next == 1);
+        batch(); done = 2; p.slack[0] = 4;   // first looked at after its due time: not known to be late, the lead stays
+        double lead = ht.lead();
+        CHECK(take(13) == 0 && p.next == 1 && ht.lead() == lead);
+        batch(); done = 1; p.slack[0] = 4;   // seen unfinished, then finished after its due time: late, the lead grows
+        take(9);
+        lead = ht.lead();
+        done = 2;
+        CHECK(take(13) == 0 && p.next == 1 && ht.lead() > lead);
         batch(); done = 2;
         CHECK(take(1) == 0 && p.next == 1);
         p = FgPending{};   // host lost, resize, cut, quit: with two still pending

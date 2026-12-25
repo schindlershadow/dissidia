@@ -115,14 +115,14 @@ void ge_draw_hud_split();                            // render thread: the list 
 /// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
 /// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
 /// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
-struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; };
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; };
 bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
 // What psp_fg.cpp presents with (render thread). The picture's size in the window for the target `fbo`; a scene over the
 // whole of dst_fbo (w x h) with a HUD layer over it (0 = none); and that picture presented in the target's place, with
 // everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
 // frame (dumps, screenshots, recording, the frame counters).
 void ge_draw_picture_size(unsigned fbo, int* w, int* h);
-void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex);
+void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0);
 // tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
 void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);
 void ge_draw_state_clobbered();   // the GL state was changed behind the draw code's caches

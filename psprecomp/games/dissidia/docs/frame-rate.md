@@ -6,7 +6,8 @@
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
   pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
-  chosen rate. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
+  chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
+  gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
@@ -69,13 +70,14 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 
 | Mode | Real frames | Shown |
 |---|---|---|
-| Fill Missing Frames | as many as the game manages | filled up to the Battle Frame Cap. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
+| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
-- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
+- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate) and the refresh rate, except where the screen really tears
+  (vertical sync off with the IMMEDIATE present mode). A multiple
   that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
   frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
-  With no room for one generated frame per real frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  With room for no generated frames at all (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
   the generator.
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
@@ -84,9 +86,14 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
 - Guest memory is never written, so rollback and netplay state do not change.
-- **Delay:** interpolation needs the next real frame, so it adds about one real frame of input delay while it generates. The game's own
-  figure (frame arrival to its due time): 16.7 ms at 60 real fps, 33.3 ms at 30. Pad-to-screen delay has not been measured.
+- **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
+  the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
+  is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
+  Pad-to-screen delay has not been measured.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
+- **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
+  (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
+  32 MiB at 4K).
 
 ### Platforms and engines
 
@@ -121,7 +128,9 @@ The generator is a separate program; the game talks to it over a local socket (W
 up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
 [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
-HUD over each and queues them on the presenter thread. It does not wait for the generated frames: it keeps the batch
+HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
+`ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
+It does not wait for the generated frames: it keeps the batch
 (`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
 and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
 the host's short answer to each request (at most 100 ms per real frame). Generated presents do not use up one of the two
@@ -179,7 +188,8 @@ Memory over 10 minutes on the GTX 1660 SUPER stayed flat; the MAKO FG host used 
 - `ctest -R 'fg_|lossless_find|present_queue|settings_fg'`: no download and no engine needed. `fg_host` runs against a fake host; with
   `PSPRECOMP_MAKO_FG_DIR` set it also runs the real one. `PSPRECOMP_FG_HELPER=<helper> PSPRECOMP_FG_ARG=<model folder or
   Lossless.dll> test_fg_host real_host_midpoint` checks a helper.
-- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture; `tools/fg_check.py run --work <dir> --mako <dir>
+- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture at every pixel; its `run` case `hudsame` that a
+  generated frame carries its real frame's HUD byte for byte, and `2x` that no HUD is in the engine's output; `tools/fg_check.py run --work <dir> --mako <dir>
   --cases ...` plays fights and checks each rule above (its header lists the cases). Rate cases need a GPU that holds the rate: on a
   GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps.
 
