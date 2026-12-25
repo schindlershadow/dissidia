@@ -1794,7 +1794,11 @@ struct LiveKeep {
     uint8_t pres[3][LINE] = {}; uint32_t pwords[3] = {};
     std::vector<uint32_t> sl;   // the sound lines at the capture (snd_line, up to s_end) and their bytes
     std::vector<uint8_t> slist, plist;
+    // The frame timer's vcount of the last flip (*(0x089D69E0)+0x0C) is the real frame's pacing: put back by the undo it was
+    // a whole window old, the next frame waited one vblank only, and at 30 fps the copy gained 16.7 ms per rollback.
+    uint32_t tvc_at = 0, tvc = 0;
     void capture() {
+        { const uint32_t tm = r32(0x089D69E0u); tvc_at = tm >= 0x08800000u && tm < 0x0A000000u ? tm + 0x0Cu : 0; if (tvc_at) tvc = r32(tvc_at); }
         if (pkeep) for (int k = 0; k < 3; k++) std::memcpy(pres[k], g_ram + psp_off(P_LINES[k]), LINE);
         if (wkeep) for (int k = 0; k < 3; k++) pwords[k] = r32(P_WORDS[k]);
         if (skeep) { slist.clear(); sl.clear(); for (int k = 0; k < 4; k++) for (uint32_t a = S_RANGES[k][0], e = s_end(k); a < e; a += LINE) { const uint32_t l = psp_off(a) / LINE;
@@ -1806,6 +1810,7 @@ struct LiveKeep {
         if (wkeep) for (int k = 0; k < 3; k++) w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k]));
     }
     void restore() {
+        if (tvc_at) { const uint32_t o = psp_off(tvc_at); w32(tvc_at, tvc); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
         if (pkeep) for (int k = 0; k < 3; k++) { const uint32_t o = psp_off(P_LINES[k]); std::memcpy(g_ram + o, pres[k], LINE); std::memcpy(shadow + o, pres[k], LINE); h_set(o / LINE, pres[k]); }
         if (wkeep) for (int k = 0; k < 3; k++) { const uint32_t o = psp_off(P_WORDS[k]); w32(P_WORDS[k], pw_merge(k, r32(P_WORDS[k]), pwords[k])); std::memcpy(shadow + o, g_ram + o, 4); const uint32_t lo = o & ~(LINE - 1u); h_set(lo / LINE, shadow + lo); }
         if (skeep) for (size_t i = 0; i < sl.size(); i++) { const uint32_t o = sl[i] * LINE; const uint8_t* b = slist.data() + i * LINE;
