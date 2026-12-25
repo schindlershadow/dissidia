@@ -273,13 +273,15 @@ static void start_failures() {
         chmod(path.c_str(), 0755);
         return path;
     };
-    auto fail = [](const std::string& program, const char* glibc) {
+    auto fail = [](const std::string& program, const char* glibc, bool downloaded = false) {
         FgHost h; std::string err;
         CHECK(!h.start(program, "", test_gpu(), &err));
         std::printf("  %s\n", err.c_str());
-        return fg_start_fail(true, access(program.c_str(), F_OK) == 0, err, glibc);
+        const bool there = access(program.c_str(), F_OK) == 0;
+        return fg_start_fail(there || !downloaded, there, downloaded, err, glibc);   // a missing download fails the file check
     };
     CHECK(fail("/nonexistent/fg-host", "2.39") == FgFail::Missing);
+    CHECK(fail("/nonexistent/fg-host", "2.39", true) == FgFail::Removed);
     CHECK(fail(script("exit 1"), "2.39") == FgFail::NoStart);
     const std::string loader = script("echo \"$0: /lib/x86_64-linux-gnu/libc.so.6: version \\`GLIBC_2.35' not found\" >&2; exit 1");
     CHECK(fail(loader, "2.31") == FgFail::TooOld);

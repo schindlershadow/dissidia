@@ -408,7 +408,8 @@ int main() {
     dump("refused_size", "Result");
     // a host that could not start: the Result row says what the toast says
     for (const auto& [f, name] : {std::pair{FgFail::Missing, "fail_missing"}, {FgFail::TooOld, "fail_too_old"}, {FgFail::NoStart, "fail_no_start"},
-                                  {FgFail::Damaged, "fail_damaged"}, {FgFail::Stopped, "fail_stopped"}}) {
+                                  {FgFail::Damaged, "fail_damaged"}, {FgFail::Stopped, "fail_stopped"},
+                                  {FgFail::Removed, "fail_removed"}}) {
         g_refused = fg_fail_text("LSFG", f, "psprecomp-fg-lsfg");
         ticks();
         CHECK(row_of("Result").value == (f == FgFail::Stopped ? "LSFG stopped" : "LSFG could not start"));

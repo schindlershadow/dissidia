@@ -106,9 +106,10 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
   does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
-  "MAKO FG could not start: ... so it is off." with the reason and what to do (program missing, system too old, blocked or crashed,
-  another version, the graphics card); a host that ran and was lost three times within 60 s gives "... stopped". Picking a mode again
-  tries once more; the next run tries again by itself. A damaged model file turns it off at once, and picking a mode downloads the
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, blocked or crashed, another version,
+  the graphics card, or a program that comes with the game is missing: install again); a host that ran and was lost three times within
+  60 s gives "... stopped". Picking a mode again makes three new attempts; the next run tries again by itself. A damaged model file, or
+  the downloaded Linux host gone (security software may remove it), turns it off at once, and picking a mode downloads the
   files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
   `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
   extension may show "Size WxH not supported: ..." instead.

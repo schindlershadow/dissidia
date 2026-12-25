@@ -103,15 +103,16 @@ struct FgTimeline {
 
 // Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
 // toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.
-enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped };
+enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed };   // Removed: a downloaded program is gone
 // The Linux MAKO FG host needs glibc 2.35 ("2.31" -> true). nullptr: not glibc, or the program has no such need.
 inline bool fg_glibc_old(const char* v) {
     int major = 0, minor = 0;
     return v && std::sscanf(v, "%d.%d", &major, &minor) == 2 && (major < 2 || (major == 2 && minor < 35));
 }
-// err: FgHost::start's.
-inline FgFail fg_start_fail(bool files_ok, bool program_there, const std::string& err, const char* glibc) {
+// err: FgHost::start's. downloaded: the program is one of the downloaded files (Linux MAKO FG), not one we ship.
+inline FgFail fg_start_fail(bool files_ok, bool program_there, bool downloaded, const std::string& err, const char* glibc) {
     auto has = [&](const char* what) { return err.find(what) != std::string::npos; };
+    if (!program_there && downloaded) return FgFail::Removed;   // (before files_ok, which a missing download fails too)
     if (!files_ok) return FgFail::Damaged;
     if (!program_there) return FgFail::Missing;
     if (has("protocol")) return FgFail::WrongVersion;
@@ -128,6 +129,7 @@ inline std::string fg_fail_text(const std::string& engine, FgFail f, const std::
     case FgFail::NoStart: return head + file + " was blocked or crashed, so it is off.\nCheck that no security program blocks it" + again;
     case FgFail::WrongVersion: return head + file + " is from another version, so it is off.\nInstall the game again" + again;
     case FgFail::Refused: return head + "it cannot use this graphics card, so it is off.\nUpdate the graphics driver" + again;
+    case FgFail::Removed: return head + file + " is missing, so it is off.\nPick a Frame Generation mode in Settings to download it. Security software may have removed it.";
     case FgFail::Stopped: break;
     }
     return engine + " stopped: it failed three times, so it is off.\nPick it again in Settings to try again.";

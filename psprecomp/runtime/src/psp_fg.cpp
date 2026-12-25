@@ -210,7 +210,7 @@ const char* engine_name() { return S.engine == FgEngine::Lsfg ? "LSFG" : "MAKO F
 void give_up(FgFail f, const std::string& file) {
     if (S.s) drop_host();
     S.off = true;
-    if (f == FgFail::Damaged) g_damaged = true;
+    if (f == FgFail::Damaged || f == FgFail::Removed) g_damaged = true;   // the next pick downloads again
     g_refusal = fg_fail_text(engine_name(), f, file);
     std::fprintf(stderr, "[FG] off for this session: %s\n", g_refusal.c_str());
     ge_draw_toast(g_refusal.c_str(), 8000);
@@ -276,7 +276,13 @@ void host_step(double now, int w, int h) {
 #endif
             std::error_code ec;
             s.fail = fg_start_fail(engine != FgEngine::Mako || psp_fg_installed(psp_fg_manifest()),
-                                   !program.empty() && std::filesystem::exists(path, ec), s.err, glibc);
+                                   !program.empty() && std::filesystem::exists(path, ec),
+#ifdef _WIN32
+                                   false,
+#else
+                                   engine == FgEngine::Mako,
+#endif
+                                   s.err, glibc);
             return false;
         });
         break;
@@ -290,7 +296,7 @@ void host_step(double now, int w, int h) {
                 const std::string file = S.s->file;
                 drop_host();
                 S.restart_at = now + 2000;
-                if (fail == FgFail::Damaged || ++S.start_fails >= 3) give_up(fail, file);
+                if (fail == FgFail::Damaged || fail == FgFail::Removed || ++S.start_fails >= 3) give_up(fail, file);
                 return;
             }
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
