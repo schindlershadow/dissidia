@@ -619,10 +619,35 @@ reflection 10/16/22 steps). `PSPRECOMP_FX_DEBUG=1` logs the GPU time (desktop) a
 - Tuning: `PSPRECOMP_SSAO_RADIUS` (0.09 of the distance to the camera), `PSPRECOMP_SSR_LEN` (0.6).
   `PSPRECOMP_FX_VIEW` is gone with the single-pass rewrite; use the `FX` socket command to compare.
 
+## Quality presets
+
+Settings > Graphics > Quality: Automatic (default) / Low / Medium / High / Ultra, saved as `quality`, env `PSPRECOMP_QUALITY`. The table is
+`runtime/include/psp_quality.h`, applied by `quality_apply` in `psp_settings.cpp` at the first tick (the graphics device is up then) and when the row changes.
+
+| Row | Low | Medium | High | Ultra |
+|---|---|---|---|---|
+| Render scale (game and menus) | 2x | 3x | 4x | 6x |
+| Anisotropic filtering | 1 | 4 | 8 | 16 |
+| Anti-aliasing | Off | FXAA | SMAA | SMAA |
+| Ambient Occlusion, Contact Shadows | Off | Low | Medium | High |
+| Reflections (SSR) | Off | Off | Low | High |
+| Ray-traced shadows and reflections | Off | Low | Medium | High |
+| Raised Surfaces, Grass | Low | Medium | High | High |
+
+- A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "changed".
+  Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
+- Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
+  under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
+  under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
+  The log says what it saw: `[SETTINGS] hardware: ...` and `[SETTINGS] quality Automatic -> High: ...`.
+- Each stage effect has its own row, with Off, under Effects > Advanced.
+- A new row: one line in `k_quality_rows`, its setter in `quality_apply`.
+- The test tools write `quality=low` into the settings they start the game with, so that a picture or a timing does not depend on the machine.
+
 ## Surface relief
 
-Settings row Raised Surfaces (Effects), Off / Low / Medium / High = 0-3, saved as `relief`, env `PSPRECOMP_RELIEF`. Without
-a saved value the GPU picks: High on a graphics card, Low on phones and GPUs that share memory with the CPU.
+Settings row Raised Surfaces (Effects > Advanced), Off / Low / Medium / High = 0-3, saved as `relief`, env `PSPRECOMP_RELIEF`. Without
+a saved value it follows Quality.
 
 - A stage draw (the stage itself or a moving prop, vertex types 0x11A and 0x99) whose texture has a height map is drawn with its own program (`runtime/src/psp_relief.cpp`): the view ray is
   followed into the surface (parallax occlusion mapping, 0.1 world units deep; a rule may ask for up to 3 times that) and the slope is lit. Low takes 5
@@ -704,8 +729,8 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 
 ## Grass
 
-Settings row Grass (Effects), Off / Low / Medium / High = 0-3, saved as `grass`, env `PSPRECOMP_GRASS`. Without a saved value the GPU picks,
-as for Raised Surfaces: High on a graphics card, Low on phones and GPUs that share memory with the CPU. It works with Raised Surfaces off too.
+Settings row Grass (Effects > Advanced), Off / Low / Medium / High = 0-3, saved as `grass`, env `PSPRECOMP_GRASS`. Without a saved value it follows
+Quality. It works with Raised Surfaces off too.
 
 - Real blades on the grass the game only paints. Two stages have it: The Rift (the lawn `eeff11e537eb4687`, and the grassy edges of its
   paving `3179fa2219c8ccf7` and kerbs `38307583948b3804`) and the Crystal Tower (the meadow `17647b2a48b18a9e`). No other stage has a floor

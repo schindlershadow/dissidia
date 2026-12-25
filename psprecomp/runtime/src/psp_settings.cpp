@@ -40,6 +40,7 @@
 #include "psp_texpacks.h"
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
+#include "psp_quality.h"
 
 #include <SDL.h>
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -264,7 +265,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -275,7 +276,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS,
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
            ROW_GPU, ROW_GPU_GET, ROW_GPU_DEL,   // custom GPU drivers (Android, Adreno): Drivers page
            ROW_SUB_HDR, ROW_SUB_RT,             // rows that open a sub-menu
-           ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls and Graphics
+           ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX, ROW_SUB_ADV_FX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls, Graphics and Effects
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
            ROW_ENV0, ROW_ENV_END = ROW_ENV0 + 63,               // a developer-options category page: one row per environment variable
            ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE, ROW_MODOPT0, ROW_MODOPT_END = ROW_MODOPT0 + 7,   // ROW_MODOPT: a game module's Mods page options (psp_settings_add_mod_option)
@@ -314,10 +315,10 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGE_PICKS, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ADV_FX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGE_PICKS, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
-                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced",
+                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced", "Advanced",
                                          "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength", "Credits", "Skins"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
@@ -365,6 +366,63 @@ bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
+// ---- Quality presets (psp_quality.h) ----
+int g_quality = PSP_Q_AUTO;                                       // what was chosen
+bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
+const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
+int quality_level() {   // the preset in use
+    if (g_quality != PSP_Q_AUTO) return g_quality;
+    PspHardware h{false, false, -1, SDL_GetCPUCount(), SDL_GetSystemRAM() / 1024.0};
+#ifdef __ANDROID__
+    h.phone = true;
+#elif defined(PSPRECOMP_HAVE_VKGL)
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; }
+#endif
+    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
+    (void)said;
+    return psp_quality_auto(h);
+}
+std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
+    if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
+    return r.value[quality_level()];
+}
+bool quality_own(const PspQualityRow& r) {   // the player's own value: saved under this key, or an older one that still counts for it
+    if (g_saved.count(r.key)) return true;
+    return (!std::strcmp(r.key, "menu_render_scale") && g_saved.count("render_scale")) || (!std::strcmp(r.key, "rt_shadow_level") && g_saved.count("rt_shadows"))
+        || (!std::strcmp(r.key, "rt_refl_level") && g_saved.count("rt_reflections"));
+}
+bool quality_changed() {
+    for (const auto& r : k_quality_rows) if (auto it = g_saved.find(r.key); it != g_saved.end() && std::atof(it->second.c_str()) != std::atof(quality_value(r).c_str())) return true;
+    return false;
+}
+void quality_apply() {   // main thread, the renderer is up
+    std::string log;
+    for (size_t i = 0; i < std::size(k_quality_rows); ++i) {
+        const PspQualityRow& r = k_quality_rows[i];
+        if (g_quality_env[i] || quality_own(r)) continue;
+        const std::string v = quality_value(r); const int n = std::atoi(v.c_str()); const std::string_view k = r.key;
+        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(n); }   // the tick switches to it (desired_rs)
+        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(n); }
+        else if (k == "aniso") ge_texture_set_aniso(n);
+        else if (k == "post_aa") psp_post_set_aa(n);
+        else if (k == "ssao") psp_fx_set_ssao(n);
+        else if (k == "contact_shadows") psp_fx_set_contact(n);
+        else if (k == "ssr") psp_fx_set_ssr(n);
+        else if (k == "rt_shadow_level") { if (psp_rt_available()) psp_rt_set_quality(n); }
+        else if (k == "rt_refl_level") { if (psp_rt_available()) psp_rt_refl_set_quality(n); }
+        else if (k == "relief") psp_relief_set_level(n);
+        else if (k == "grass") psp_grass_set_level(n);
+        log += " " + std::string(k) + "=" + v;
+    }
+    std::fprintf(stderr, "[SETTINGS] quality %s -> %s:%s\n", quality_name(g_quality), quality_name(quality_level()), log.c_str());
+}
+void quality_choose(int q) {   // the row: the preset's values replace the player's own
+    for (const auto& r : k_quality_rows) unsave(r.key);
+    unsave("rt_shadows"); unsave("rt_reflections");
+    g_quality = q; std::fill(std::begin(g_quality_env), std::end(g_quality_env), false);
+    save("quality", q == PSP_Q_AUTO ? "auto" : k_quality_keys[q]);
+    quality_apply();
+}
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
 // Display: fullscreen or a window. Window sizes: k x 480x272, or the Steam Deck's 1280 x 800 (k = K_DECK; the
@@ -2009,6 +2067,19 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Advanced";
             m.help = "Advanced graphics settings\nThe graphics API, compressed textures on the GPU, and installing or deleting a texture pack.";
             break;
+        case ROW_SUB_ADV_FX:
+            m.label = "Advanced";
+            m.help = "Advanced effect settings\nEach stage effect with its own level, or off. Quality (Graphics) sets them all at once.";
+            break;
+        case ROW_QUALITY: {
+            m.label = "Quality";
+            m.value = quality_name(g_quality);
+            if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
+            if (quality_changed()) m.value += ", changed";
+            m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Every row can still be changed by itself (\"changed\"); choosing a quality again takes those changes back.";
+            break;
+        }
         case ROW_SUB_RT: {
             static const char* const k_rq[4] = {"Off", "Low", "Medium", "High"};
             const bool avail = psp_rt_available();
@@ -2341,14 +2412,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
             const int v = psp_relief_level();
             m.label = "Raised Surfaces"; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3;
-            m.help = "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. The first start picks the level for your graphics hardware. Looks only: nothing in a fight changes. Saved.";
+            m.help = "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.";
             break;
         }
         case ROW_GRASS: {
             static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
             const int v = psp_grass_level();
             m.label = "Grass"; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3;
-            m.help = "Grass (PSPRECOMP_GRASS)\nReal blades that move in the wind on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. The first start picks the level for your graphics hardware. Looks only: nothing in a fight changes. Saved.";
+            m.help = "Grass (PSPRECOMP_GRASS)\nReal blades that move in the wind on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.";
             break;
         }
         case ROW_RT_SOFT: {
@@ -2558,7 +2629,8 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
-    case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: return K::Submenu;
+    case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: case ROW_SUB_ADV_FX: return K::Submenu;
+    case ROW_QUALITY: return K::Choice;
     case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
@@ -3398,6 +3470,7 @@ void change(int d) {   // left / right on the selected row
         if (v != was) { psp_hdr_set_paper(v < 80 ? 0 : v); save(hdr_key("hdr_paper").c_str(), v < 80 ? "0" : std::to_string(v)); }
         break;
     }
+    case ROW_QUALITY: quality_choose(std::clamp(g_quality + d, int(PSP_Q_AUTO), int(PSP_Q_ULTRA))); break;
     case ROW_SSAO: {
         const int v = std::min(3, std::max(0, psp_fx_ssao() + d));
         if (v != psp_fx_ssao()) { psp_fx_set_ssao(v); save("ssao", std::to_string(v)); }
@@ -3533,6 +3606,7 @@ void build_rows() {
         add(ROW_FPSCOUNT);
         break;
     case PAGE_GRAPHICS:
+        add(ROW_QUALITY);
         add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
@@ -3558,10 +3632,14 @@ void build_rows() {
         add(ROW_HDR); add(ROW_HDR_BOOST); add(ROW_HDR_GAMUT); add(ROW_HDR_PEAK); add(ROW_HDR_PAPER);
         break;
     case PAGE_EFFECTS:
-        add(ROW_SEC_LIGHT); add(ROW_RELIEF); add(ROW_GRASS); add(ROW_SSAO);
+        add(ROW_SEC_LIGHT); add(ROW_SSAO);
         if (!psp_rt_active()) add(ROW_CONTACT);   // ray-traced shadows replace them
         if (!psp_rt_refl_active()) add(ROW_SSR);  // ray-traced reflections replace them
         add(ROW_SEC_RT); add(ROW_SUB_RT);
+        add(ROW_SUB_ADV_FX);
+        break;
+    case PAGE_ADV_FX:
+        add(ROW_RELIEF); add(ROW_GRASS);
         break;
     case PAGE_KEYS:
         add(ROW_SEC_KEYS_BASIC);
@@ -4562,6 +4640,8 @@ void confirm_row() {
     case ROW_SUB_ADV_NET: enter_sub(PAGE_ADV_NET); return;
     case ROW_SUB_ADV_CTRL: enter_sub(PAGE_ADV_CTRL); return;
     case ROW_SUB_ADV_GFX: enter_sub(PAGE_ADV_GFX); return;
+    case ROW_SUB_ADV_FX: enter_sub(PAGE_ADV_FX); return;
+    case ROW_QUALITY: change(g_quality >= PSP_Q_ULTRA ? PSP_Q_AUTO - PSP_Q_ULTRA : 1); return;
     case ROW_KEYS_INFO: enter_sub(PAGE_KEYS); return;
     case ROW_REPORT: enter_sub(PAGE_REPORT); return;
     case ROW_REP_TITLE: edit_begin(8); return;
@@ -5014,6 +5094,8 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
+    { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); }
+    for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
     if (g_saved.empty()) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
@@ -5377,6 +5459,7 @@ static void hdr_display_tick() {
 }
 
 void psp_settings_tick() {
+    if (static bool q = false; !q) { q = true; quality_apply(); }   // Automatic needs the graphics device, which is up now
     apply_default_frame_rate();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
@@ -5453,7 +5536,7 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {

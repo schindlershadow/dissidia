@@ -168,7 +168,7 @@ class XCopy(m.Copy):
         shutil.copytree(self.env.get('MP_SAVE') or os.path.join(self.work, 'ms0'), ms0, ignore=shutil.ignore_patterns('cloud*', 'SAVEDATA_BACKUP'))
         ini = os.path.join(self.out, 'settings_%s.ini' % self.side)
         with open(ini, 'w') as f:
-            f.write('display=window\nfps=%d\nrender_scale=%s\nwidescreen=0\nvoice=en\ncheck_updates=0\nhd_textures=0\nnet_mode=%s\n'
+            f.write('display=window\nfps=%d\nrender_scale=%s\nwidescreen=0\nvoice=en\ncheck_updates=0\nquality=low\nhd_textures=0\nnet_mode=%s\n'
                     % (int(self.env.get('MP_FPS', '30')), self.env.get('MP_RS', '1'), self.env.get('MP_NETMODE', 'internet')))
         return ms0, ini
 

@@ -32,7 +32,7 @@ class DeckGame(bt.Game):
             ini = ''.join(l + '\n' for l in ini.splitlines() if not l.startswith(('check_updates=', 'display=', 'net_mode=')))
             ini += 'check_updates=0\nnet_mode=lan\ndisplay=fullscreen\n'
         else:
-            ini = 'display=fullscreen\ndynamic_res=0\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nnet_mode=lan\nhd_textures=%d\n' % (a.fps, a.render_scale, a.hd)
+            ini = 'display=fullscreen\ndynamic_res=0\nfps=%d\nrender_scale=%d\nvoice=en\ncheck_updates=0\nquality=low\nnet_mode=lan\nhd_textures=%d\n' % (a.fps, a.render_scale, a.hd)
         for kv in a.set:
             k = kv.split('=')[0]
             ini = ''.join(l + '\n' for l in ini.splitlines() if not l.startswith(k + '=')) + kv + '\n'

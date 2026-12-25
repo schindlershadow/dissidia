@@ -67,7 +67,7 @@ class Copy:
         ini = os.path.join(self.out, 'settings_%s.ini' % self.side)
         netmode = self.env.get('MP_NETMODE', 'lan')
         with open(ini, 'w') as f:
-            f.write('display=window\nfps=%d\nrender_scale=%s\nwidescreen=0\nvoice=en\ncheck_updates=0\nhd_textures=0\nnet_mode=%s\n'
+            f.write('display=window\nfps=%d\nrender_scale=%s\nwidescreen=0\nvoice=en\ncheck_updates=0\nquality=low\nhd_textures=0\nnet_mode=%s\n'
                     % (int(self.env.get('MP_FPS', os.environ.get('MP_FPS', '30'))), self.env.get('MP_RS', '1'), netmode))   # MP_FPS=60: both copies at 60 fps (30 Hz logic)
             if FAST:
                 import mp_fast

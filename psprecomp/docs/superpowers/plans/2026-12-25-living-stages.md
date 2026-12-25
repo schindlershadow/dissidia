@@ -30,7 +30,8 @@ Marks (3) come before water because every stage gets them. Rounder fighters were
 ## Real versions (user, 25 Dec: all six approved)
 
 Branches `features-real-a` (R1, R2, R6) and `features-real-b` (R3, R4, R5) from `features-plan`, merged after review. Trial code is a sketch: rewritten,
-not merged. No new settings row for A: R1 and R2 belong to Grass, R6 to Raised Surfaces. B gets one row, Stage Effects, Off / Low / Medium / High.
+not merged. Every effect has its own row under Effects > Advanced (Off / Low / Medium / High): Grass (R1), Trees, Hit Marks,
+Water, Air, Crystals. They follow the Quality preset (user: "disable in advanced settings and automatic quality picking", "quality presets in general", "consider cpu and memory").
 
 - [ ] **R1. Grass** as strong as in the clip, **and it visibly sways in the wind** (user). Today's sway is there but too small to see. Gusts travel
   over the meadow as slow waves, calm between them, blades out of step with each other. A pushed blade still sways less than a free one.

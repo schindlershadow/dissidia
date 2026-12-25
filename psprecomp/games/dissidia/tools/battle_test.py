@@ -96,7 +96,7 @@ class Game:
         shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))   # (never a cloud config in a test copy)
         ini = os.path.join(self.out, 'settings_%d.ini' % self.fps)
         with open(ini, 'w') as f:
-            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\nnet_mode=%s\n' % (
+            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nquality=low\nhd_textures=%d\nnet_mode=%s\n' % (
                 os.environ.get('BT_DISPLAY_MODE', 'window'),   # BT_DISPLAY_MODE=fullscreen: a real-display test the way players run (VRR, pacing)
                 self.fps, self.render_scale, self.widescreen,
                 os.environ.get('BT_VOICE', 'en'),              # BT_VOICE=jp: the Japanese voices (needs voice_jp/ next to the run's ms0, i.e. in --out)
