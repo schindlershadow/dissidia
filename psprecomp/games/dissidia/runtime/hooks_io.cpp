@@ -859,6 +859,9 @@ void ensure_built(const std::string& host_info_path) {
         static const PspModOption kLodOpt{"HD Models: Simple When Far",
             "On: a far-away fighter with an HD model is drawn with its original model, which is much faster. Off: always the HD model.",
             "model_lod", true};
+        static const PspModOption kRaysOpt{"HD Models: Original Model Shadows",
+            "On: ray-traced shadows and reflections of a fighter with an HD model use its original model, which is much faster. The fighter itself stays the HD model. Off: they use the HD model.",
+            "model_lod_rays", true};
         static bool lod_reg = false;
         for (const auto& o : g_mods.overrides()) {
             const std::string& f = o.file;
@@ -868,10 +871,10 @@ void ensure_built(const std::string& host_info_path) {
                 std::error_code ec;
                 if (!std::filesystem::exists(lod, ec)) continue;
                 psp_model_lod_add(lod);
-                if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+                if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); psp_settings_add_mod_option(kRaysOpt); }
             }
         }
-        if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
+        if (lod_reg) { psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt)); psp_model_lod_set_rays(psp_mod_option_on(kRaysOpt)); }
     }
     {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
         // model has its .face there too, under the look's name: the files are matched by content, not by name)

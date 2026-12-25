@@ -123,11 +123,12 @@ The same fights on the small devices (24 Dec, the player's own settings, ms a fr
 
 On the Deck, ray-traced shadows on High are what costs near a fighter: Low (its default) is the setting to use with NT models.
 
-Small GPUs (integrated graphics, Android) trace their rays against a near fighter's stand-in, the original model of ~2k triangles in the NT model's pose
-(`lod_rays_on` in `psp_ge_draw.cpp`, `psp_model_lod_draw`'s `rays`); the picture itself always shows the full model. It needs "HD Models: Simple When Far"
-on and the `.lod` files, which now also exist for the assists (`_a`) and the EX Mode / second form bodies (`.ex1.lod`, `.ex2.lod`: body sections of the
+Ray-traced shadows and reflections see a near fighter as its stand-in, the original model of ~2k triangles in the NT model's pose
+(`lod_rays_on` in `psp_ge_draw.cpp`, `psp_model_lod_draw`'s `rays`); the picture itself always shows the full model. Settings > Mods > "HD Models: Original
+Model Shadows" (`model_lod_rays`, default on everywhere) switches it, for both: they share one ray-traced scene, so shadows alone would keep nearly all of the
+cost. It needs the `.lod` files, which now also exist for the assists (`_a`) and the EX Mode / second form bodies (`.ex1.lod`, `.ex2.lod`: body sections of the
 same GMO). `PSPRECOMP_MODEL_LOD_RAYS=0|1` forces it. Desktop's built-in GPU (Raphael, 2 CU), 3v3, one run each with other assists: 32.9 -> 16.3 ms
-a frame, ray structure update 10.4 -> 0.5 ms, 406,906 -> 10,738 triangles. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
+a frame (RX 7900 GRE: 4.4 -> 2.9), ray structure update 10.4 -> 0.5 ms, 406,906 -> 10,738 triangles. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
 full models' shadows, and by drawing the stand-ins themselves (`PSPRECOMP_MODEL_LOD_SIZE=99`) for the 19 fighters with an EX body and Bartz.
 
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of

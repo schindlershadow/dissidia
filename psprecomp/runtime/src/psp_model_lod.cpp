@@ -54,7 +54,7 @@ std::unordered_multimap<uint64_t, uint64_t> g_rows;   // (vertex type << 32 | co
 std::unordered_map<uint32_t, Inst> g_inst;         // vertex address of the instance's first row -> instance
 Inst* g_cur = nullptr;
 int g_mode = [] { const char* e = ENV_HOT("PSPRECOMP_MODEL_LOD"); return e ? std::atoi(e) : 1; }();
-bool g_enabled = true;
+bool g_enabled = true, g_rays = true;
 bool g_in_emit = false;
 const bool g_log = ENV_HOT("PSPRECOMP_MODEL_LOD_LOG") != nullptr;
 const float g_near = ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.12f;
@@ -217,6 +217,11 @@ void psp_model_lod_add(const std::string& path) {
 }
 bool psp_model_lod_any() { return !g_models.empty(); }
 void psp_model_lod_set_enabled(bool on) { g_enabled = on; }
+void psp_model_lod_set_rays(bool on) { g_rays = on; }
+bool psp_model_lod_rays() {
+    static const char* const env = ENV_HOT("PSPRECOMP_MODEL_LOD_RAYS");
+    return env && env[0] ? env[0] != '0' : g_rays;
+}
 
 bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, PspModelLodEmit emit, PspModelLodEmit rays, bool* rays_done) {
     *rays_done = false;
@@ -257,7 +262,7 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
         const int b = r.pal[s];
         if (b < kMaxBones) { std::memcpy(in.m[b], &st.bone_matrix[s * 12], sizeof in.m[b]); in.stamp[b] = frame; }
     }
-    if (!in.far && (!rays || !g_enabled)) return false;
+    if (!in.far && !rays) return false;
     if (r.part_first) in.part_ok[r.part] = emit_part(rdram, frame, in, md, r.part, in.far ? emit : rays);
     if (!in.far) { *rays_done = in.part_ok[r.part]; return false; }
     (void)prim_type;

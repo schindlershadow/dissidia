@@ -3958,7 +3958,7 @@ static bool cap_defer_ok(const GeState& st, int target);
 static void cap_defer(const GeState& st, uint8_t* rdram, int prim_type, int count, int target, bool rt, uint32_t tex, const float* fix_vm);
 // Triangles a scene may hold: the ray-traced one and the fighter mask. Six NT fighters with their assists are 1.5 million (RX 7900: 4 ms a frame more than
 // with the small limits), so graphics cards take them all; the Deck's graphics and phones keep the small limits.
-static bool cap_big_gpu() {
+static size_t cap_max_tris(bool mask) {
     static const bool big = [] {
 #ifdef __ANDROID__
         return false;
@@ -3967,10 +3967,6 @@ static bool cap_big_gpu() {
         return !psp_gpu_integrated_name(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));   // no ray query, or OpenGL (Deck: 16 against 24 ms a frame)
 #endif
     }();
-    return big;
-}
-static size_t cap_max_tris(bool mask) {
-    const bool big = cap_big_gpu();
     static const size_t rt = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : big ? 3000000u : 400000u;
     static const size_t rml = ENV_HOT("PSPRECOMP_RML_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RML_MAX_TRIS"))) : big ? 3000000u : 200000u;
     return mask ? rml : rt;
@@ -4013,12 +4009,11 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
             o[1] = m[1] * v.pos[0] + m[4] * v.pos[1] + m[7] * v.pos[2] + m[10];
             o[2] = m[2] * v.pos[0] + m[5] * v.pos[1] + m[8] * v.pos[2] + m[11]; }, nullptr);
 }
-// Small GPUs: the rays see a high-detail fighter as its stand-in (psp_model_lod.h, ~2k triangles instead of ~100k), the picture keeps the full
-// model. Deck, 3v3 of NT fighters: updating 400,000 triangles for the rays took 4 ms of GPU time a frame. PSPRECOMP_MODEL_LOD_RAYS=0|1 forces it.
+// The rays see a high-detail fighter as its stand-in (psp_model_lod.h, ~2k triangles instead of ~100k), the picture keeps the full model.
+// Deck, 3v3 of NT fighters: updating 400,000 triangles for the rays took 4 ms of GPU time a frame.
 static bool g_rt_skip = false;   // the draw being tracked is in the ray-traced scene as its stand-in
 static bool lod_rays_on() {
-    static const int env = ENV_HOT("PSPRECOMP_MODEL_LOD_RAYS") ? std::atoi(ENV_HOT("PSPRECOMP_MODEL_LOD_RAYS")) : -1;
-    return psp_screenfx_active() && psp_rt_scene_wanted() && (env >= 0 ? env != 0 : !cap_big_gpu());
+    return psp_model_lod_rays() && psp_screenfx_active() && psp_rt_scene_wanted();
 }
 static void rt_capture_stand_in(uint8_t* rdram, int prim_type, int count) {
     const GeState& st = ge_get_state();
