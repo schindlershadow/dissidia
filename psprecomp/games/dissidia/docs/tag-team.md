@@ -990,6 +990,22 @@ User's complaint still open after the memory round: "Bartz and Vaan have no audi
 - **Effects / invisible attacks**: the invisible attacks of the desktop log were the failed pack allocation (memory round above); with it fixed and the
   bind now once per pack, Vaan's reload binds his new pack (`[FXBIND] holder 0BDA7974 pack handle 30 (alloc c30)`). Not seen on screen in this round.
 - Regression `tagteam_test.py --baseline` on this build: RESULT: PASS (`~/dissidia/tt/ffa_reg3`). Nothing heard: "plays" means the SAS mixer was given sample data from that character's own bank.
+### Sound banks past the library's 20
+
+Four fighters and their four assists need 23-24 sound banks (7-8 system / stage + 2 per character); the sound library has 20 (the registry has 32 entries).
+`sndbanks_install` (`tagteam.cpp`) hooks `FUN_088A15B8` (add), `FUN_088A1638` (remove) and `FUN_089918C0` (play): once the 20 are taken, a bank gets id 20..31 in
+a table of our own in guest memory (12 entries of 16 B, laid out as the library's at `*0x089DA420 + 0x34`; a rollback restores it with the registry). To play a
+sound from it, the entry is lent to the library's first slot for that one call, and the voice keeps the real id (`+0x19C`). With 20 or fewer banks (1v1)
+nothing changes. `sndreg_make_room` still decides when more than 32 are needed. `PSPRECOMP_TAGTEAM_SNDBANKS_OLD=1`: 20 only. `PSPRECOMP_SNDREG_LOG=1` logs each
+such sound (`[SNDX]`). Check: `tagteam_test.py --only sp_ffa_assist_banks`.
+
+### Assist Change and the finish-mark scrubs
+
+`+0x380` bit 0x20000000 (invincible) is held by six byte flags `+0x1268..+0x126D` (`FUN_08B34E98` sets, `FUN_08B34ED0` clears). `+0x126B` is the finish machine's;
+the others are normal play: 0 EX Burst, 1 EX Mode, 2 the assist-call pose (an Assist Change keeps its caller invincible with it), 4 and 5 evades.
+`own_invincible` tells them apart, so `[EXKOSCRUB]`, `[FINSCRUB]` and `[KOFIX]` leave the bit alone while the game holds it (`exko_scrub` still ends one
+that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 0.75 s, in the middle of the Assist Change.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
@@ -1018,7 +1034,7 @@ The RP6 build had no `PSPRECOMP_SNDREG_LOG`, so whether Jecht's own two banks go
      entries' handles are hidden (nothing is registered twice: refs stay 1), after making room. Run at every call-in (`voice_banks_load`: `[SNDREG] call-in
      of char N: its record X (p_code, use count n): 2 bank(s) registered (indices a -1 b), 0 without a slot`), and once a second for every fighter on the stage
      (`sndreg_watch`); an assist that lost its banks gets them back there when slots are free (no room is made for it: `watch (assist): ... registered again`).
-  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 20 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
+  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 32 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
      (`system/stage` = not a character record) at every load. `voice_banks_load` logs `record X linked by its fighter (use count n), k bank(s) registered, m without a slot`
      instead of "already linked".
   Env: `PSPRECOMP_TAGTEAM_NOSLOTROOM=1` no room made; `PSPRECOMP_TAGTEAM_NOSNDFIX=1` no repair / watch; `PSPRECOMP_TAGTEAM_NOSNDTIER2=1` assists' banks never
