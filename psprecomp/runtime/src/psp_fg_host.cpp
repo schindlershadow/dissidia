@@ -209,7 +209,7 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     return true;
 }
 
-bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err) {
+bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err, FgTune tune) {
     std::vector<int> fds{-1, (int)src[0], (int)src[1], (int)timeline};   // [0] = the context socket
     for (int i = 0; i < n_out; i++) fds.push_back((int)out[i]);
     auto done = [&](bool ok) { for (size_t i = 1; i < fds.size(); i++) if (fds[i] >= 0) close(fds[i]); return ok; };
@@ -224,8 +224,8 @@ bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int 
     fds[0] = sp[1];
     FgRequest q{};
     q.op = kFgOpen; q.count = (uint32_t)n_out;
-    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = 2 /* Balanced */; q.half = 1;
-    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = 0.8f;
+    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = tune.period; q.half = 1;
+    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = tune.flow;
     FgReply r{};
     const int res = exchange((int)ctrl_, q, r, kSetupMs, err, fds.data(), (int)fds.size(), sp[0]);
     close(sp[1]);
@@ -303,7 +303,7 @@ void FgHost::stop() {
 #else  // no frame generation on this platform
 
 bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
-bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
+bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err, FgTune) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::schedule(const float*, int, float, int) { return false; }
 bool FgHost::collect(int) { return false; }
 void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }

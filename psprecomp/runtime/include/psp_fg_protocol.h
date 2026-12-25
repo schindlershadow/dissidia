@@ -12,7 +12,7 @@ constexpr int kFgMaxTimes = 32, kFgMaxDevices = 8;
 struct FgRequest {
     uint32_t op, count;
     uint64_t timeout;
-    int32_t device, encoding, period;
+    int32_t device, encoding, period;   // period: MAKO FG Mode, one real-frame pair in this many searches motion (fg_tune)
     uint32_t half, width, height;
     float flow, times[kFgMaxTimes], interval;
 };

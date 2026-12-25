@@ -259,6 +259,30 @@ struct FgTimeline {
     }
 };
 
+// Settings > Frame Gen Mode. A context is opened with protocol 3's flow (the size of the motion analysis, of the picture's) and
+// period (MAKO's own mode: it searches for motion in one real-frame pair of this many; the V1.24 helper has a narrower search
+// from 3). Balanced is the default and what every version before the setting sent. The values are measured: docs/frame-rate.md.
+enum class FgQuality { Quality, Balanced, Performance };
+inline constexpr const char* kFgQualityKeys[] = {"quality", "balanced", "performance"};   // as saved, in FgQuality order
+inline FgQuality fg_quality_from(const char* key) {   // an unknown or missing one is Balanced
+    for (int i = 0; key && i < 3; i++) if (!std::strcmp(key, kFgQualityKeys[i])) return FgQuality(i);
+    return FgQuality::Balanced;
+}
+struct FgTune {
+    float flow = 0.8f;
+    uint32_t period = 2;
+    bool operator==(const FgTune& o) const { return flow == o.flow && period == o.period; }
+    bool operator!=(const FgTune& o) const { return !(*this == o); }
+};
+inline FgTune fg_tune(bool lsfg, FgQuality q, int height) {
+    // LSFG has no modes of its own. Below ~270 analysis lines its picture falls apart (and under about 128 it refuses to open),
+    // so Performance gives a small picture a larger share
+    if (lsfg) return {q == FgQuality::Quality ? 0.8f : q == FgQuality::Balanced ? 0.5f : std::clamp(270.0f / float(std::max(1, height)), 0.25f, 0.5f), 2};
+    if (q == FgQuality::Quality) return {0.8f, 1};
+    if (q == FgQuality::Performance) return {0.6f, 3};
+    return {};
+}
+
 // Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
 // toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.
 enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed, Queue, BadDll };   // Removed: a downloaded program is gone. Queue: the present queue failed. BadDll: LSFG cannot read the player's Lossless.dll

@@ -76,7 +76,8 @@ int main(int argc, char** argv) {
             d[0].device_uuid[15] = 0;   // another GPU: index 1 is the test's
             reply(fd, 0, 2, 0, d, sizeof d);
         } else if (q.op == kFgOpen) {
-            const bool ok = nfds == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.period == 2 && q.half == 1 && q.flow == 0.8f;
+            const bool ok = nfds == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.half == 1 &&
+                       ((q.period == 2 && q.flow == 0.8f) || (q.period == 3 && q.flow == 0.6f));   // Frame Gen Mode: Balanced, Performance
             if (ctx >= 0) close(ctx);
             ctx = nfds ? fds[0] : -1;
             for (int i = 1; i < nfds; i++) close(fds[i]);

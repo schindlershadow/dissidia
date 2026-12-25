@@ -57,6 +57,14 @@ the picture size and the number of generated frames. Its measured GPU times are 
 game's own side, on a GTX 1660 SUPER with MAKO FG, resolution not recorded (`[VKGL]` GPU ms per frame): about 0.45 to 0.5 with Off,
 0.7 to 0.9 with 2x.
 
+**Frame Gen Mode**, GPU ms per generated frame on an RX 7900 GRE at 1080p / 1440p ([the full table](frame-rate.md#frame-gen-mode)):
+
+| Engine | Quality | Balanced | Performance |
+|---|---|---|---|
+| LSFG | 3.07 / 4.04 | 2.43 / 2.82 | 2.11 / 2.23 |
+| MAKO FG, Linux | 0.70 / 0.92 | 0.56 / 0.73 | 0.56 / 0.75 (no gain) |
+| MAKO FG, Windows model (timed on Linux) | as Balanced | 0.61 / 0.86 | 0.50 / 0.65 |
+
 ## How the rows use it
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).
 - FSR: the cost is the upscale pass (Upscale row = High). The FSR sharpness row (it replaces the normal Sharpness slider while FSR is on) carries only the

@@ -8,8 +8,6 @@
 #include <vector>
 
 namespace {
-constexpr float kFlow = 0.5f;   // LSFG's own scale: the client's 0.8 is meant for MAKO
-
 struct Lsfg : FgEngineImpl {
     std::unique_ptr<ff4::Session> session;
     FgFrame src[2];
@@ -30,8 +28,8 @@ struct Lsfg : FgEngineImpl {
 };
 }  // namespace
 
-std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float, bool,
-                                               const FgFrame src[2], std::span<const FgFrame> out) {
+std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float flow, bool,
+                                               uint32_t, const FgFrame src[2], std::span<const FgFrame> out) {
     std::ifstream f(std::filesystem::path(reinterpret_cast<const char8_t*>(arg))   /* UTF-8; u8path is deprecated here */, std::ios::binary | std::ios::ate);
     const std::streamoff size = f ? std::streamoff(f.tellg()) : -1;
     if (size <= 0 || uint64_t(size) > ff4::maxFileBytes) throw std::runtime_error("LSFG: cannot read Lossless.dll");
@@ -42,7 +40,7 @@ std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGp
     auto e = std::make_unique<Lsfg>();
     e->src[0] = src[0]; e->src[1] = src[1]; e->w = w; e->h = h;
     for (const FgFrame& o : out) e->out.push_back(o.image);
-    e->session = std::make_unique<ff4::Session>(ff4::Device{gpu.physical, gpu.device}, ff4::Config{{w, h}, kFlow, uint32_t(out.size() + 1)},
+    e->session = std::make_unique<ff4::Session>(ff4::Device{gpu.physical, gpu.device}, ff4::Config{{w, h}, flow, uint32_t(out.size() + 1)},
                                                 ff4::Images{src[0].image, src[1].image, e->out}, dll);
     return e;
 }

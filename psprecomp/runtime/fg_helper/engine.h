@@ -23,6 +23,6 @@ struct FgEngineGpu {
     bool float16;   // shaderFloat16 is enabled
 };
 
-/// `arg` is the program's argument (Lossless.dll, or the model folder). flow and half are the client's request. Throws.
+/// `arg` is the program's argument (Lossless.dll, or the model folder). flow, half and period are the client's request. Throws.
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float flow, bool half,
-                                               const FgFrame src[2], std::span<const FgFrame> out);
+                                               uint32_t period, const FgFrame src[2], std::span<const FgFrame> out);

@@ -102,7 +102,8 @@ int main() {
             d[0].device_uuid[15] = 0;   // another GPU: index 1 is the test's
             reply(pipe, 0, 2, 0, d, sizeof d);
         } else if (q.op == kFgOpen) {
-            bool ok = nh == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.period == 2 && q.half == 1 && q.flow == 0.8f;
+            bool ok = nh == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.half == 1 &&
+                       ((q.period == 2 && q.flow == 0.8f) || (q.period == 3 && q.flow == 0.6f));   // Frame Gen Mode: Balanced, Performance
             DWORD info;
             for (int i = 0; i < nh; i++) ok = ok && GetHandleInformation(handles[i], &info);   // every value is a handle of ours
             if (chan[1].pipe) { CancelIo(chan[1].pipe); CloseHandle(chan[1].pipe); }

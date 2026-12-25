@@ -61,6 +61,8 @@ Lossless psp_find_lossless(const std::string&) {
 static FgEngine g_engine_told = FgEngine::Mako;
 static bool g_other = false;
 void psp_fg_set_engine(FgEngine e) { g_engine_told = e; }
+static FgQuality g_quality_told = FgQuality::Balanced;
+void psp_fg_set_quality(FgQuality q) { g_quality_told = q; }
 FgEngine psp_fg_engine() { return g_engine_told; }
 bool psp_fg_other_generator() { return g_other; }
 static std::string g_refused;
@@ -441,6 +443,38 @@ int main() {
     g_release = 1;
     tick_until([] { return g_applied == FgMode::Fill; });
     CHECK(g_engine_told == FgEngine::Mako && g_installs == installs_before + 1);
+
+    // Frame Gen Mode: under the frame generation rows, saved, told, exported; an unknown value is Balanced
+    {
+        static const char* const kMode = "Frame Gen Mode";
+        const auto mode_row = [] { return row_of("Frame Gen Mode"); };
+        psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_QUALITY");
+        reset(true, "frame_gen=2\n");
+        CHECK(mode_row().value == "Balanced" && mode_row().can_dec && mode_row().can_inc && !mode_row().disabled);
+        const auto rows = make_set_rows();
+        for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == kRow) CHECK(rows[i + 1].label == kMode);
+        if (select_row(kMode)) change(1);
+        ticks();
+        CHECK(saved("frame_gen_quality") == "performance" && mode_row().value == "Performance" && !mode_row().can_inc);
+        CHECK(g_quality_told == FgQuality::Performance && !restart_wanted());
+        if (select_row(kMode)) confirm_row();   // cycles round
+        CHECK(saved("frame_gen_quality") == "quality");
+        if (select_row(kMode)) confirm_row();
+        CHECK(saved("frame_gen_quality") == "balanced");
+        if (select_row(kMode)) change(-1);
+        ticks();
+        CHECK(saved("frame_gen_quality") == "quality" && g_quality_told == FgQuality::Quality);
+        reset(true, "frame_gen_quality=performance\n");
+        psp_settings_load_early();
+        CHECK(std::getenv("PSPRECOMP_FRAME_GEN_QUALITY") && std::string(std::getenv("PSPRECOMP_FRAME_GEN_QUALITY")) == "performance");
+        reset(true);
+        CHECK(mode_row().value == "Performance");   // the environment counts when nothing is saved
+        psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_QUALITY");
+        reset(true, "frame_gen_quality=turbo\n");
+        CHECK(mode_row().value == "Balanced");
+        reset(true);
+        ticks();
+    }
 
     // the saved engine is exported, and the environment counts when nothing is saved
     reset(true, "frame_gen_engine=lsfg\n");

@@ -98,6 +98,20 @@ int main() {
         CHECK(unshown > 0);
     }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(l.add(59000)); }
+
+    // Frame Gen Mode: an unknown or missing saved value is Balanced, which opens what every version before the setting did
+    CHECK(fg_quality_from("quality") == FgQuality::Quality && fg_quality_from("performance") == FgQuality::Performance);
+    CHECK(fg_quality_from("balanced") == FgQuality::Balanced && fg_quality_from("ultra") == FgQuality::Balanced);
+    CHECK(fg_quality_from(nullptr) == FgQuality::Balanced && fg_quality_from("") == FgQuality::Balanced);
+    CHECK((fg_tune(false, FgQuality::Quality, 1080) == FgTune{0.8f, 1}));
+    CHECK((fg_tune(false, FgQuality::Balanced, 1080) == FgTune{0.8f, 2}));
+    CHECK((fg_tune(false, FgQuality::Performance, 1080) == FgTune{0.6f, 3}));
+    CHECK((fg_tune(true, FgQuality::Quality, 1080) == FgTune{0.8f, 2}));
+    CHECK((fg_tune(true, FgQuality::Balanced, 1080) == FgTune{0.5f, 2}));
+    CHECK((fg_tune(true, FgQuality::Performance, 1080) == FgTune{0.25f, 2}));
+    CHECK((fg_tune(true, FgQuality::Performance, 1440) == FgTune{0.25f, 2}));
+    CHECK((fg_tune(true, FgQuality::Performance, 720) == FgTune{0.375f, 2}));
+    CHECK((fg_tune(true, FgQuality::Performance, 272) == FgTune{0.5f, 2}));   // LSFG refuses a low flow at this size
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 
     // the first answer after a measuring pause: the uncapped 58 fps must not read as "no room" for 2x at 60

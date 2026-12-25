@@ -132,10 +132,10 @@ static FgGpu test_gpu() { FgGpu g; std::memset(g.driver_uuid, 0x11, 16); std::me
 static bool start_fake(FgHost& h, const char* flags, std::string* err) { return h.start(fake_host(), flags, test_gpu(), err); }
 
 // stand-ins for the images and the timeline: any descriptor can be passed
-static bool open_fake(FgHost& h, int w, std::string* err) {
+static bool open_fake(FgHost& h, int w, std::string* err, FgTune tune = {}) {
     const FgHandle src[2] = {any_handle(), any_handle()};
     const FgHandle out[2] = {any_handle(), any_handle()};
-    return h.open(w, 720, src, out, 2, any_handle(), err);
+    return h.open(w, 720, src, out, 2, any_handle(), err, tune);
 }
 
 static void rejects_wrong_protocol() {
@@ -153,6 +153,16 @@ static void rejects_wrong_protocol() {
     err.clear();
     CHECK(!h.start(fake_host(), "", other, &err));
     CHECK(err.find("GPU") != std::string::npos);
+}
+
+// Frame Gen Mode's values travel in the open request (the fake host accepts Balanced and MAKO's Performance, no other)
+static void open_carries_the_mode() {
+    FgHost h; std::string err;
+    CHECK(start_fake(h, "", &err));
+    CHECK(open_fake(h, 1280, &err, fg_tune(false, FgQuality::Performance, 720)));
+    h.close_context();
+    CHECK(!open_fake(h, 1280, &err, FgTune{0.25f, 2}));
+    CHECK(!h.lost() && open_fake(h, 1280, &err));
 }
 
 static void reports_loss() {
@@ -842,7 +852,7 @@ int main(int argc, char** argv) {
         {"hang_is_loss", hang_is_loss}, {"late_reply_is_not_loss", late_reply_is_not_loss},
         {"late_reply_is_taken_without_waiting", late_reply_is_taken_without_waiting}, {"stop_with_reply_pending", stop_with_reply_pending},
         {"long_timeout_is_respected", long_timeout_is_respected},
-        {"loss_then_stop", loss_then_stop}, {"no_fd_leak", no_fd_leak},
+        {"loss_then_stop", loss_then_stop}, {"open_carries_the_mode", open_carries_the_mode}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else

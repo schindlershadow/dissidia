@@ -215,7 +215,7 @@ struct Context {
         }
         std::vector<FgFrame> frames;
         for (const Image& i : images) frames.push_back({i.image, i.view});
-        engine = fg_engine_create(arg, g.gpu, q.width, q.height, q.flow, q.half != 0, frames.data(), std::span(frames).subspan(2));
+        engine = fg_engine_create(arg, g.gpu, q.width, q.height, q.flow, q.half != 0, q.period, frames.data(), std::span(frames).subspan(2));
     }
 
     static VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, uint32_t src, uint32_t dst) {

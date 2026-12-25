@@ -4,7 +4,7 @@
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
-noroom burst summon pause end cut kill kill3 resize scale long off switch).
+noroom burst summon pause end cut kill kill3 resize scale long off switch quality).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump), and no HUD in that output
   hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame, is
@@ -26,6 +26,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch).
   resize  the window is resized: the context is reopened at the new size
   scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
   long    10 minutes: memory grows less than 20 MB
+  quality Frame Gen Mode is changed 13 times in a fight: each one opens a context with its values and generates, same host
   switch  the engine is changed 10 times in a fight: each one generates, nothing is lost, one host at the end; then
           three kills (off for the session) and one more change: it generates again
   dips    fill at 120 with the slowdown on for 4 s, off for 11 s, four times: generating within 2 s each time, never a
@@ -842,6 +843,30 @@ def case_switch(a, bad):
         r.close()
 
 
+def case_quality(a, bad):
+    """Settings > Frame Gen Mode switched often in a running game: each time a context with the mode's values, frames go on
+    being generated, the same host, nothing lost. (The engine of --env PSPRECOMP_FRAME_GEN_ENGINE, MAKO FG without.)"""
+    lsfg = 'PSPRECOMP_FRAME_GEN_ENGINE=lsfg' in a.env
+    r = Run(a, 'quality', 240, fps=120)
+    try:
+        generating(r)
+        pids = r.pids()
+        for i, mode in enumerate(['performance', 'quality', 'balanced'] * 3 + ['performance', 'quality', 'performance', 'balanced']):
+            at = len(r.log())
+            with open(r.engine_file, 'w') as f:
+                f.write(('lsfg ' if lsfg else 'mako ') + mode)
+            on = r.wait(r'\[FG\] \d+x\d+ open: flow', after=at, timeout=30)
+            r.wait(r'\[FG\] real \d+ shown \d+ generated [1-9]', count=2, after=on, timeout=60)
+            print('quality %d to %s: lines %s' % (i + 1, mode, r.lines(on)), flush=True)
+        if r.pids() != pids:
+            bad.append('quality: the host process changed %s -> %s' % (pids, r.pids()))
+        for what in ('[FG] host lost', '[FG] off for this session', 'not supported', 'refused'):
+            if what in r.log():
+                bad.append('quality: %d x %s' % (r.log().count(what), what))
+    finally:
+        r.close()
+
+
 def case_off(a, bad):
     if not a.base:
         bad.append('off: nothing to compare with, give --base <work folder of the base build>')
@@ -867,7 +892,7 @@ def case_off(a, bad):
 
 CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
-         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
+         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality}
 
 
 def run(a):

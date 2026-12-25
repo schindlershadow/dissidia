@@ -108,6 +108,55 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
   screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
 
+### Frame Gen Mode
+
+**Settings > Display > Frame Gen Mode**: Quality, Balanced (default, what the game did before the setting) or Performance. It
+applies at once: the generator's context is closed and opened again, real frames go on meanwhile. The values (`fg_tune`,
+`psp_fg_logic.h`), as flow scale (size of the motion analysis, 1.0 = the picture's) and MAKO's motion search interval (one real-frame
+pair in N):
+
+| Engine | Quality | Balanced | Performance |
+|---|---|---|---|
+| MAKO FG, Linux (V1.34) | 0.8, every pair | 0.8, 1 in 2 | 0.6, 1 in 3 |
+| MAKO FG, Windows (V1.24) | as Balanced | 0.8 | 0.6, narrower motion search |
+| LSFG | 0.8 | 0.5 | 270 / picture height, within 0.25 to 0.5 |
+
+LSFG has no modes of its own, so only the flow scale moves. Below about 270 analysis lines its picture falls apart (and it refuses
+under about 128), so Performance gives a small picture a larger share: at 960 x 544 it is all but Balanced. A value an engine
+refuses at a picture size is replaced by Balanced's there, with a `[FG]` line in the log.
+
+Measured on 25 Dec, RX 7900 GRE, Linux: GPU ms per generated frame (from handing over a real frame to the generated one,
+back to back; median of 3 runs) and PSNR in dB, over the moving pixels, of 53 generated frames against the true middle frame (a
+60 fps fight, scene only, three bursts). Blending the two real frames gives 18.8 (1080p) and 19.9 (1440p). The V1.24 rows are our
+Windows helper's code and model built for Linux.
+
+| Engine, value | 1905 x 1080: ms / dB | 2541 x 1439: ms / dB |
+|---|---|---|
+| LSFG 1.0 | 3.76 / 23.05 | 5.04 / 22.52 |
+| LSFG 0.8 (Quality) | 3.07 / 22.98 | 4.04 / 22.35 |
+| LSFG 0.6 | 2.62 / 22.59 | 3.13 / 22.17 |
+| LSFG 0.5 (Balanced) | 2.43 / 22.30 | 2.82 / 22.04 |
+| LSFG 0.35 | 2.13 / 21.84 | 2.32 / 21.71 |
+| LSFG 0.25 (Performance) | 2.11 / 21.33 | 2.23 / 21.44 |
+| MAKO V1.34 0.8, every pair (Quality) | 0.70 / 23.14 | 0.92 / 22.69 |
+| MAKO V1.34 0.8, 1 in 2 (Balanced) | 0.56 / 22.85 | 0.73 / 22.29 |
+| MAKO V1.34 0.6, 1 in 3 (Performance) | 0.56 / 22.82 | 0.75 / 22.37 |
+| MAKO V1.34 0.8, 1 in 4 | 0.46 / 21.31 | 0.60 / 21.03 |
+| MAKO V1.34 0.25 or 1.0, 1 in 2 | 0.51 to 0.54 / 22.65 to 22.79 | 0.78 to 0.87 / 22.29 to 22.31 |
+| V1.24 0.8 (Balanced) | 0.61 / 22.54 | 0.86 / 22.32 |
+| V1.24 0.6, narrower search (Performance) | 0.50 / 22.58 | 0.65 / 22.30 |
+| V1.24 1.0 | 0.85 / 22.44 | 1.62 / 22.19 |
+
+- **MAKO FG on Linux: no gain from Performance on this card.** It is within the noise of Balanced; the flow scale does not change the
+  time either. The one value that is cheaper (1 in 4, MAKO's Extra Performance, about 18 %) tears characters apart, so it is not
+  offered. Quality costs about a quarter more for +0.3 to +0.4 dB.
+- LSFG Performance costs 13 to 21 % less than Balanced and leaves more ghost images around legs and swords; Quality costs 26 to
+  43 % more.
+- No Ultra Performance: no value is a quarter cheaper than Performance with an acceptable picture.
+- Not used from MAKO: its own lowering of the flow scale above 1440p (it would change Balanced) and its LSFG 3.1 Performance model
+  (our LSFG engine runs LSFG 4).
+- Fast attacks smear the sword in every mode and engine.
+
 ### Button-to-screen delay
 
 `tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,

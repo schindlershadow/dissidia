@@ -38,6 +38,7 @@
 namespace {
 std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
+std::atomic<FgQuality> g_quality{FgQuality::Balanced};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
 std::atomic<bool> g_allow{false}, g_cut_in{false};
@@ -84,6 +85,9 @@ struct State {
     bool on = false, timed = false, off = false;   // off: for the session
     FgEngine engine = FgEngine::Mako;              // the one the host and `off` belong to
     FgNoDll no_dll;
+    FgQuality quality = FgQuality::Balanced;       // the one asked for
+    FgTune tune;                                   // what the context was opened with
+    int plain_w = 0, plain_h = 0;                  // the mode's values were refused at this size: Balanced's there
     Step step = Step::None;
     std::shared_ptr<Session> s;
     Images im;
@@ -190,8 +194,10 @@ bool open_context(int w, int h) {
     for (int i = 0; i < 2; i++) { h_.src[i] = im.src[i].handle; im.src[i].handle = -1; }
     for (int i = 0; i < kOut; i++) { h_.out[i] = im.out[i].handle; im.out[i].handle = -1; }
     h_.timeline = timeline;
-    work(S.s, [w, h, h_, mako = S.engine == FgEngine::Mako](Session& s) {
-        if (s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err)) return true;
+    const bool lsfg = S.engine == FgEngine::Lsfg;
+    S.tune = fg_tune(lsfg, w == S.plain_w && h == S.plain_h ? FgQuality::Balanced : S.quality, h);
+    work(S.s, [w, h, h_, mako = !lsfg, tune = S.tune](Session& s) {
+        if (s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err, tune)) return true;
         // MAKO FG's model is read here: a damaged file is not a size that is refused (24 MB are hashed, so on this thread)
         if (mako && !psp_fg_installed(psp_fg_manifest())) s.fail = FgFail::Damaged;
         return false;
@@ -348,19 +354,27 @@ void host_step(double now, int w, int h) {
         else { destroy_images(); refuse(w, h, "the shared images cannot be created"); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; S.worked = true; g_capping = true; g_refusal.clear(); S.refused_w = S.refused_h = 0; }
+        if (S.s->done == 1) {
+            S.step = Step::Ready; S.warm = true; S.worked = true; g_capping = true; g_refusal.clear(); S.refused_w = S.refused_h = 0;
+            std::fprintf(stderr, "[FG] %dx%d open: flow %.2f, period %u\n", S.im.w, S.im.h, S.tune.flow, S.tune.period);
+        }
         else if (S.s->done == -1) {
             if (S.s->fail == FgFail::Damaged) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::Damaged, S.s->file); }
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             if (S.s->err.find("Lossless.dll") != std::string::npos) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::BadDll, S.s->file); }
-            refuse(S.im.w, S.im.h, S.s->err);
+            if (S.tune != fg_tune(S.engine == FgEngine::Lsfg, FgQuality::Balanced, S.im.h)) {   // the mode is no reason to stop
+                std::fprintf(stderr, "[FG] this frame gen mode is not supported at %dx%d (%s): using Balanced\n", S.im.w, S.im.h, S.s->err.c_str());
+                S.plain_w = S.im.w; S.plain_h = S.im.h;
+            } else refuse(S.im.w, S.im.h, S.s->err);
             destroy_images();
             S.step = Step::Idle;
         }
         break;
     case Step::Ready:
-        if (w && (w != S.im.w || h != S.im.h)) {
-            stop_output("the size changed");
+        if (const bool size = w && (w != S.im.w || h != S.im.h),
+                       mode = S.tune != fg_tune(S.engine == FgEngine::Lsfg, S.im.w == S.plain_w && S.im.h == S.plain_h ? FgQuality::Balanced : S.quality, S.im.h);
+            size || mode) {
+            stop_output(size ? "the size changed" : "the frame gen mode changed");
             S.s->host.close_context();
             destroy_images();
             S.step = Step::Idle;
@@ -737,6 +751,7 @@ void teardown() {
 void psp_fg_set_mode(FgMode m) { g_mode = m; }
 FgMode psp_fg_mode() { return g_mode; }
 void psp_fg_set_engine(FgEngine e) { g_engine = e; }
+void psp_fg_set_quality(FgQuality q) { g_quality = q; }
 FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
 void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight; }
@@ -809,14 +824,17 @@ bool psp_fg_present(GLuint fbo) {
         return false;
     }
     if (!vkgl::active()) return false;
-    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako" or "lsfg" written there changes the engine in a running game, as the
-    // settings row does (fg_check.py, case switch). Looked at twice a second.
+    // Test aid PSPRECOMP_FG_ENGINE_FILE=<file>: "mako" or "lsfg" written there, with an optional
+    // frame gen mode after it ("lsfg performance"), changes them in a running game, as the settings rows do (fg_check.py,
+    // cases switch and quality). Looked at twice a second.
     if (static const char* file = std::getenv("PSPRECOMP_FG_ENGINE_FILE"); file) {
         static double at = 0;
         if (present_now_ms() - at > 500) {
             at = present_now_ms();
-            std::string want;
-            if (std::ifstream(file) >> want) g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+            std::ifstream f(file);
+            std::string want, mode;
+            if (f >> want) g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+            if (f >> mode) g_quality = fg_quality_from(mode.c_str());
         }
     }
     if (const FgEngine e = g_engine; e != S.engine) {   // another engine: its own host, and a fresh start for it
@@ -838,7 +856,14 @@ bool psp_fg_present(GLuint fbo) {
         S.losses = {};
         S.start_fails = 0;
         S.restart_at = 0;
-        S.refused_w = S.refused_h = 0;
+        S.refused_w = S.refused_h = S.plain_w = S.plain_h = 0;
+    }
+    if (const FgQuality q = g_quality; q != S.quality) {   // host_step closes the context and opens one with the new values
+        S.quality = q;
+        S.refused_w = S.refused_h = S.plain_w = S.plain_h = 0;
+        if (!S.off) g_refusal.clear();
+        reset_backoff();
+        S.host_time = FgHostTime{};
     }
     if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.backoff_mode = m; }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
