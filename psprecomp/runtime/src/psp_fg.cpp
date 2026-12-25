@@ -38,6 +38,7 @@ std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
+std::atomic<bool> g_fight{false};   // see FgStats
 std::atomic<bool> g_capping{false};   // there is an open host context (destroy_images clears it): a fixed multiple may cap the game
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
@@ -412,6 +413,7 @@ bool present(GLuint fbo) {
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
 
+    g_fight = g_allow && !S.off && !psp_settings_menu_open();
     if (S.off) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
@@ -544,6 +546,7 @@ bool present(GLuint fbo) {
 }
 
 void teardown() {
+    g_fight = false;
     drop_host();
     S.no_dll.on = false;
     g_refusal.clear();
@@ -653,6 +656,7 @@ bool psp_fg_present(GLuint fbo) {
 
 void psp_fg_interrupt() {
 #ifdef PSPRECOMP_HAVE_FG
+    g_fight = false;
     if (S.on && S.timed) stop_output("something else is shown");
 #endif
 }
@@ -663,4 +667,4 @@ void psp_fg_shutdown() {
 #endif
 }
 
-FgStats psp_fg_stats() { return {g_real, g_shown, g_generated, g_active}; }
+FgStats psp_fg_stats() { return {g_real, g_shown, g_generated, g_active, g_fight}; }

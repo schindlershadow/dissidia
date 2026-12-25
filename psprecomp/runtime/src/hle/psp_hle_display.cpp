@@ -180,7 +180,7 @@ static void hle_sceDisplayWaitVblankStart(
     } else {
         // Above 60 Hz, or while frames are generated, a frame finishing slightly after its vblank would sleep a whole extra
         // period (30 real frames where 50 fit). Within `tol` of the boundary it is let through at once; the next frame is
-        // back on the grid by itself. While frames are generated any late frame goes at once: on the Steam Deck the extra
+        // back on the grid by itself. With frame generation on in a fight any late frame goes at once: on the Steam Deck the extra
         // work tipped frames past half a period, and sleeping there left the CPU at a low clock (45 real frames where 85
         // fit at 90 Hz).
         // PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
@@ -189,8 +189,12 @@ static void hle_sceDisplayWaitVblankStart(
         if (tol > 0) {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            late_ok = (g_vb_hz > 60 || psp_fg_stats().active) && prev > t_last_game &&
-                      (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * (psp_fg_stats().active ? std::max(tol, 1.0) : tol));
+            // FgStats::fight: a mode picked, also while it idles or measures, so the wait does not change under its feet
+            extern std::atomic<bool> g_ge_resim;
+            const FgStats fg = psp_fg_stats();
+            const bool gen = fg.fight && !g_ge_resim.load();
+            late_ok = (g_vb_hz > 60 || fg.active || gen) && prev > t_last_game &&
+                      (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * (gen ? std::max(tol, 1.0) : tol));
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {
             // Unlocked: no wait for the boundary; only a floor on the frame time (a frame that costs a few microseconds would spin a core)
