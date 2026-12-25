@@ -20,6 +20,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <set>
 #include <tuple>
 #include <mutex>
 #include <string>
@@ -576,7 +577,7 @@ struct HdCanvas {
     uint64_t hash = 0;          // of the 1x buffer bytes as this HLE last left them
 };
 std::map<uint32_t, HdCanvas> g_canvas;                          // guest buffer address -> canvas
-std::map<std::tuple<int, int, uint64_t>, uint32_t> g_by_hash;   // (bytes per line, rows, hash) -> address
+std::set<std::tuple<int, int, uint64_t, uint32_t>> g_by_hash;   // (bytes per line, rows, hash, address): several buffers can hold the same text
 std::map<std::tuple<int, uint32_t, uint32_t, int>, GlyphData> g_hd_glyphs;
 
 // PSPRECOMP_TEXT_SCALE pins the text scale; otherwise it follows the render scale
@@ -610,12 +611,12 @@ HdCanvas* hd_prepare(uint8_t* rd, uint32_t gp, uint32_t* key_out) {
     uint64_t h = hash_bytes(rd + buf, (size_t)bpl * bh);
     if (g_canvas.size() > 600) { g_canvas.clear(); g_by_hash.clear(); }
     HdCanvas& c = g_canvas[buf];
+    g_by_hash.erase(std::make_tuple(c.bpl, c.bh, c.hash, buf));
     if (c.cov.empty() || c.bw != bw || c.bh != bh || c.bpl != bpl || c.S != S) {
         c = HdCanvas();
         c.bw = bw; c.bh = bh; c.bpl = bpl; c.S = S;
         c.cov.assign((size_t)bw * S * bh * S, 0);
     } else {
-        g_by_hash.erase(std::make_tuple(bpl, bh, c.hash));
         if (c.hash != h) std::fill(c.cov.begin(), c.cov.end(), 0);   // the buffer was changed behind our back (cleared, reused)
     }
     c.hash = h;
@@ -661,7 +662,7 @@ void hd_finish(uint8_t* rd, uint32_t gp, uint32_t key, const OpenFont& f, const 
     }
     uint32_t buf = psp_off(psp_mem_read<uint32_t>(rd, gp + 20));
     c.hash = hash_bytes(rd + buf, (size_t)c.bpl * c.bh);
-    g_by_hash[std::make_tuple(c.bpl, c.bh, c.hash)] = key;
+    g_by_hash.emplace(c.bpl, c.bh, c.hash, key);
 }
 
 // Blit coverage into the guest GlyphImage buffer. clip* < 0 (w/h) => no clip.
@@ -855,15 +856,16 @@ bool psp_font_hd_strip(const uint8_t* mem, size_t avail, int width, int height, 
     const int bpl = (bufw + 1) / 2;
     const HdCanvas* cv = nullptr;
     int last_bh = -1;
-    for (const auto& kv : g_by_hash) {
-        if (std::get<0>(kv.first) != bpl) continue;
-        int bh = std::get<1>(kv.first);
-        if (bh == last_bh) continue;   // sorted by (bpl, bh, hash): one lookup per distinct row count
+    for (const auto& e : g_by_hash) {
+        if (std::get<0>(e) != bpl) continue;
+        int bh = std::get<1>(e);
+        if (bh == last_bh) continue;   // sorted by (bpl, bh, hash, address): one lookup per distinct row count
         last_bh = bh;
         if ((size_t)bpl * bh > avail) continue;
-        auto it = g_by_hash.find(std::make_tuple(bpl, bh, hash_bytes(mem, (size_t)bpl * bh)));
-        if (it == g_by_hash.end()) continue;
-        auto ct = g_canvas.find(it->second);
+        const uint64_t h = hash_bytes(mem, (size_t)bpl * bh);
+        auto it = g_by_hash.lower_bound(std::make_tuple(bpl, bh, h, 0u));
+        if (it == g_by_hash.end() || std::get<0>(*it) != bpl || std::get<1>(*it) != bh || std::get<2>(*it) != h) continue;
+        auto ct = g_canvas.find(std::get<3>(*it));
         if (ct != g_canvas.end() && ct->second.bpl == bpl && ct->second.bh == bh) { cv = &ct->second; break; }
     }
     static const bool tlog = std::getenv("PSPRECOMP_TEXT_LOG") != nullptr;
