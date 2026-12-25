@@ -4,6 +4,7 @@
 #include "vk/vkgl.h"
 #include "psp_relief.h"
 #include "psp_grass.h"
+#include "psp_livefx.h"
 #include "psp_dynres.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
@@ -2503,6 +2504,7 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
     return mesh;
 }
 static void stage_meshes_next() {   // once per present
+    psp_livefx_next();
     if (!g_stage_meshes) return;
     static int last = -1; const int stage = psp_stage_id();
     if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); psp_grass_drop(); glc::vao = ~0u; gpu_vcache_drop_all(); } last = stage; }
@@ -2510,6 +2512,24 @@ static void stage_meshes_next() {   // once per present
     g_stage_meshes->next();
 }
 
+// A draw as psp_livefx.h wants it; valid until the next call.
+static LiveDraw live_draw(uint8_t* rdram, const GeState& state, const Xf3D& xf, int n, GLenum mode) {
+    static std::vector<GeGpuVertex> v; static GeXform3D x;
+    v.resize((size_t)n); if (!ge_decode_vertices_gpu(rdram, state, n, v.data())) return {state, x, v.data(), 0, mode, 0, false, 0, 0};
+    x = GeXform3D{}; x.world = xf.world; x.view = xf.view; x.proj = xf.proj; std::memcpy(x.uvxf, xf.uvxf, sizeof x.uvxf);
+    x.lit = xf.lit; x.lflags = xf.lflags; x.nlights = xf.nl; std::memcpy(x.lc, xf.lc, sizeof x.lc); std::memcpy(x.lt, xf.lt, (size_t)xf.nl * 20 * sizeof(float));
+    uint64_t look = 0xCBF29CE484222325ull ^ ((state.ambient_color & 0xFFFFFF) == 0);   // a crack's shadow is the same piece in black
+    for (const GeGpuVertex& q : v) for (int k = 0; k < 5; k++) { uint32_t w; std::memcpy(&w, k < 3 ? &q.pos[k] : &q.uv[k - 3], 4); look = (look ^ w) * 0x9E3779B97F4A7C15ull; look ^= look >> 31; }
+    float a = float(state.material_alpha & 255) * float(state.ambient_color >> 24 ? state.ambient_color >> 24 : 255u), va = 0; for (const GeGpuVertex& q : v) va += float(q.color[3]);
+    return {state, x, v.data(), n, mode, glc::cull_en == 1 ? glc::cull_mode : GLenum(0), g_pipe_alpha_double, look, a * va / float(n)};
+}
+// Its texture is bound now. mesh: the finer shape it is drawn with (stage_mesh).
+static void live_note(uint8_t* rdram, const GeState& state, const Xf3D& xf, int n, GLenum mode, const GeStageMesh* mesh) {
+    const uint64_t tex = ge_texture_bound_pack_id(); if (!psp_marks_texture(tex)) return;
+    LiveDraw d = live_draw(rdram, state, xf, n, mode); static std::vector<GeGpuVertex> fine;
+    if (mesh && d.n) { fine.clear(); for (const uint32_t i : mesh->idx) fine.push_back(mesh->v[i]); d.v = fine.data(); d.n = int(fine.size()); d.mode = GL_TRIANGLES; }
+    if (d.n) psp_marks_note(d, n, tex, ge_texture_bound_name(), ge_texture_bound_avg_color());
+}
 static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int count,
                       GLuint fbo_tex) {
     const bool through = ge_vtype_through(state.vertex_type);
@@ -2600,6 +2620,8 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
+        const bool mark = path == 1 && !vb_on && !fbo_tex && psp_marks_wants(state, n) && g_current_target >= 0 && !g_ab_shadow && is_main_key(g_targets[g_current_target].key);
+        if (mark && psp_marks_any(n) && psp_marks_take(live_draw(rdram, state, xf, n, mode))) return;   // the broken floor of a slam (psp_livefx.h): this piece is ours, the game's own is left out
         uint64_t new_shape = 0;
         const GeStageMesh* mesh = path == 1 && !fbo_tex && !g_verify ? stage_mesh(state, rdram, prim_type, n, &new_shape) : nullptr;
         if (mesh) {   // this stage draw has a better shape: triangles, whatever the game's draw was
@@ -2616,6 +2638,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             g_mesh_plain = mesh->plain; g_mesh_stored = stored;
             ensure_batch(*k, g_s3d, stored ? g_mesh_store.vao : g_s3d.vao_plain, GL_TRIANGLES, m, rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
             g_mesh_plain = g_mesh_stored = false;
+            if (mark) live_note(rdram, state, xf, n, mode, mesh);
             if (g_batch.refl > 0.f && !vb_on) rml_capture(state, rdram, prim_type, n, g_batch.refl);
             if (stored) mesh_store_add(*mesh, base);
             else {
@@ -2636,6 +2659,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+        if (mark) live_note(rdram, state, xf, n, mode, nullptr);
         // PSPRECOMP_FEP_LOG (psp_fep_log.h): the size / position this draw really has in the world; the batch's
         // texture is bound now, so its pack id is this draw's.
         static const bool fep_log = psp_fep_log_on();
@@ -4779,6 +4803,31 @@ static void main_camera_vote(const GeState& st) {
     if (same) { if (n < 1000) n++; } else if (n > 0) n--; else { std::memcpy(vp, proj, sizeof vp); std::memcpy(vv, st.view_matrix, sizeof vv); n = 1; }
     if (same && n >= 8) { std::memcpy(g_last_view, vv, sizeof g_last_view); std::memcpy(g_last_proj, vp, sizeof g_last_proj); g_last_vp_ok = true; ip_note_vp_tag(); }
 }
+// Living stages (psp_livefx.h): where in the picture they are drawn. With the screen effects on, fx_track finds the end of the scene.
+static void live_after() { glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo); glc::invalidate(); g_copy_buf_bound = 0; ge_texture_invalidate_bind_cache(); ge_shader_note_external_program(); }
+static void live_track(const GeState& st) {
+    static int n = 0, at = -1; static float near_z = 0, far_z = 1;   // the stage's draws so far, their target and depth range
+    if (g_current_target < 0 || g_ab_shadow) return;
+    const bool main = is_main_key(g_targets[g_current_target].key), through = ge_vtype_through(st.vertex_type);
+    if (st.clear_mode) { if (main && (st.clear_flags == 0 || (st.clear_flags & 4))) n = 0; return; }
+    const auto scene = [&](auto draw) {
+        flush_batch();
+        ScreenFxScene s; std::memcpy(s.proj, g_last_proj, sizeof s.proj); std::memcpy(s.view, g_last_view, sizeof s.view); s.near_z = near_z; s.far_z = far_z; s.clear_z = g_fx_clearz[at];
+        const GeTarget& t = g_targets[at]; draw(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after();
+    };
+    if (!through) {
+        if (!main) return;
+        const bool solid = st.depth_test_enable && !st.depth_write_disable;
+        if (n >= 20 && g_last_vp_ok && at == g_current_target && psp_marks_level()) psp_marks_begin(g_last_view);
+        if (at == g_current_target && psp_marks_due() && (ge_vtype_weight(st.vertex_type) || (!solid && st.alpha_blend_enable && (st.vertex_type & 0xFFF) != 0x11Au))) scene(psp_marks_scene);   // the first draw after the stage (0x11a: its baked pieces, also its glass): the game's own marks, a shadow or a fighter
+        if (!solid) return;
+        n++; at = g_current_target;
+        if (g_last_vp_ok && !std::memcmp(st.view_matrix, g_last_view, sizeof g_last_view)) { const GeViewportDepth vp = compute_state_viewport_depth(st); near_z = vp.near_z; far_z = vp.far_z; }
+        return;
+    }
+    if (n < 60 || !g_targets[at].fbo || !g_last_vp_ok) return;
+    n = 0; if (!psp_screenfx_active()) scene([](GLuint fbo, int w, int h, const ScreenFxScene& s) { psp_livefx_over(fbo, w, h, s); });
+}
 // The F2 mark (psp_mark.h): one frame's 3D draws of the displayed picture, by texture.
 static void mark_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
     if (g_current_target < 0 || g_ab_shadow || !is_main_key(g_targets[g_current_target].key)) return;
@@ -5034,6 +5083,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
         psp_screenfx_run(t.fbo, t.color_tex, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
+        if (psp_livefx_on()) { psp_livefx_over(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after(); }
         g_rml_tris[i].clear(); g_rml_mesh[i].clear(); g_rml_fighters[i] = false;
         glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         glc::invalidate();
@@ -5336,6 +5386,7 @@ static void ge_draw_prim_one(
     mark_track(state, rdram, prim_type, count);
     if (psp_screenfx_active()) fx_track(state, rdram, prim_type, count);
     else { main_camera_vote(state); if (g_fxl_flag || g_rml_flag) { flush_batch(); g_fxl_flag = g_rml_flag = false; } }
+    if (psp_livefx_on()) live_track(state);
     static const bool draw_trace_mat_env = ENV_HOT("PSPRECOMP_DRAW_TRACE_MAT") != nullptr;
     if (!state.clear_mode && prim_type == 3 && count > 30 && draw_trace_mat_env) {
         static int mat_n = 0;
@@ -5987,6 +6038,7 @@ void ge_draw_record_frames(int n, const char* dir) {
     std::strncpy(g_rec_dir, dir, sizeof(g_rec_dir) - 1); g_rec_dir[sizeof(g_rec_dir) - 1] = '\0';
     g_rec_n = 0; g_rec_left.store(n);
 }
+int ge_draw_recording() { return g_rec_left.load(std::memory_order_relaxed); }
 static void present_service_record() {
     if (g_rec_left.load(std::memory_order_relaxed) <= 0) return;
     SDL_Window* window = psp_get_sdl_window();

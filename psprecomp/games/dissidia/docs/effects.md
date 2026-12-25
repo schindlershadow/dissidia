@@ -55,6 +55,15 @@ The rules the game's effect code follows, read from the recompiled EBOOT on 24 O
 
 Not used by any retail effect: 30, 53–57, 63, 78, 108, 119.
 
+## Stage effects
+Each stage's map package has a `<map>-effe.mpk` with its own hit effects, named `G00xx_<MAP>_<what>`: `UPHEAVAL_{FLOOR,WALL,CEILING,GRASS,WOOD,STONE,STEEL,CRY,DARKNESS,...}` (the floor or wall that breaks in a slam), `_LANDING`, `_GRIND`, and on Order's Sanctuary `ORG50_WATER_SPRAY` and `FOOT_WATER`.
+
+How a broken floor is drawn:
+- Vertex type 0x99, its own view matrix, after the stage and before the shadows and fighters: crack sheets (texture `4eef76518318c9a4`, 46 vertices) twice, once black (ambient colour 0) as the shadow and once lit, and plates that differ by stage (54 to 466 vertices; textures: `k_mark_tex` in `runtime/stage_live.cpp`).
+- Blend word 0x076 with the source alpha doubled; the crystal stages add (0xA6, fixed B white). Depth is written while a piece is opaque, not while it fades.
+- Pieces pop in from the middle over about 10 pictures, stand (creeping a little), and are gone after about 40 (Pandaemonium) to 118 pictures. On some stages the plates drop away at the end.
+- Order's Sanctuary has only spray and rocks; on the Edge of Madness no plates were seen.
+
 ## Format corrections
 - A material with texture id 0 (always with material flag 0x20; 26 of the characters have some) is a flat colour, not a missing texture: Feral Chaos' black swords and ground, many flashes and rings.
 - MDL group floats are scale ×3, offset ×3, texture scale ×2, texture offset ×2. Prim +12 is the material index (−1 = untextured). Vertex type 0x98 has colour but no UVs. Material +20 is the destination FIX colour.

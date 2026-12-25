@@ -15,6 +15,7 @@ behavior of the code as written, including its approximations and known gaps.
 - [What Is Not Implemented](#what-is-not-implemented)
 - [Debugging Hooks](#debugging-hooks)
 - [Surface relief](#surface-relief)
+- [Living stages](#living-stages)
 
 ## Overview
 
@@ -824,6 +825,34 @@ independent of Raised Surfaces: both are parts of one program per pair of levels
 
 - Cost on a GTX 1660 (Vulkan) shared with other programs, so rough: 720p window at 3x, a normal view, Low / Medium / High +0.01 / +0.07 / +0.08 ms a
   frame. With one stone over 42 % of the picture at 6x a frame takes about 17 / 41 / 44 % longer. Off costs nothing: the game's own program draws.
+
+## Living stages
+
+Marks (`PSPRECOMP_MARKS`), 0-3 = Off / Low / Medium / High. Without a level set the GPU picks, as for Raised Surfaces. `MARKS n` on the debug socket changes them in a running fight.
+
+- Drawing: `runtime/src/psp_livefx.cpp`. What it remembers, without any drawing: `runtime/include/psp_livefx_sim.h` (ctest `livefx`). What the game's stages have:
+  `games/dissidia/runtime/stage_live.cpp`.
+- Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
+  replays changes nothing. A fight with everything on High in one copy only stays in sync.
+- Off costs nothing: no pass, no captured draw, the same picture to the pixel.
+- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: dust is drawn
+  after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it.
+- `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
+
+**Marks.** The cracks and plates of the game's own slam effects stay on the floor or wall, and dust rolls away from the hit.
+
+- A blended draw with one of the 23 crack and plate textures (`k_mark_tex`) is noted as a piece: its look, its place and its strength. Once it stands still, or the game begins to fade it, it is ours: the
+  game's draw is left out and we draw the same picture in its place, from a copy of its vertices, state, light and texture. So it stays when the game's effect is over, and the effect itself is not touched.
+- A piece goes where the game draws its own: after the stage, before shadows and fighters (`psp_marks_scene`). It has the finer shape of Raised Surfaces when the game's draw had it.
+- When all pieces of a hit vanish within 0.35 s, the rollback took it back: they go, and their dust too. A hit replayed at a slightly other place is the same mark.
+- High also copies the depth of the picture, for soft edges of the dust and to drop a plate where its floor is gone.
+
+| Level | Pieces at most (a slam has about 50) | Stay after the game's own | Dust puffs | Cost |
+| Low | 64 | 3 s, then a 2 s fade | 14 | 0.06 ms |
+| Medium | 128 | 6 s | 28 | 0.08 ms |
+| High | 256 | 10 s | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
+
+Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed. Not measured on a phone or the Deck.
 
 ## Marking a spot
 

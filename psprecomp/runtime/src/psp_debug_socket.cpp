@@ -576,6 +576,10 @@ PspDebugReply psp_debug_handle_line(const char* line,
         psp_crystals_set_level(std::atoi(line + 9));
         return make_ok_empty();
     }
+    if (std::strncmp(line, "MARKS ", 6) == 0) {
+        // MARKS <0..3>: the same for the broken floors that stay
+        extern void psp_marks_set_level(int level);
+        psp_marks_set_level(std::atoi(line + 6));
     if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
         // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
         extern void ge_draw_set_mesh_extra_mode(int m);

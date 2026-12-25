@@ -290,6 +290,7 @@ set(RUNTIME_SOURCES
     src/psp_ge_texture.cpp
     src/psp_relief.cpp
     src/psp_grass.cpp
+    src/psp_livefx.cpp
     src/psp_relief_height.cpp
     src/psp_mark.cpp
     src/psp_mark_pick.cpp
@@ -725,6 +726,9 @@ add_test(NAME relief_height COMMAND test_relief_height)
 add_executable(test_wind tests/test_wind.cpp)
 target_include_directories(test_wind PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME wind COMMAND test_wind)
+add_executable(test_livefx tests/test_livefx.cpp)
+target_include_directories(test_livefx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME livefx COMMAND test_livefx)
 add_executable(test_mark tests/test_mark.cpp src/psp_mark_pick.cpp)
 target_include_directories(test_mark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME mark COMMAND test_mark)

@@ -718,6 +718,7 @@ unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers) {
     return 0;
 }
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
+unsigned ge_texture_bound_name() { return g_bound_tex; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).
 // Direct-mapped, render thread.
@@ -849,6 +850,10 @@ GLuint ge_texture_bind(
     {   // surface relief or crystals switched on: the height maps are made, and the ids known, when a texture loads
         const int on = (psp_relief_level() > 0) | (psp_crystals_level() > 0) << 1; static int had = on;
         if (on != had) { if (on & ~had) ge_texture_invalidate_all(); had = on; }
+    }
+    {   // somebody wants the ids from now on: textures that came in without one are loaded again
+        static bool had = false; const bool on = g_want_ids.load(std::memory_order_relaxed);
+        if (on != had) { had = on; if (on) for (auto& e : g_tex_cache) if (e.valid && !e.pack_id) e.valid = false; }
     }
     {   // the texture editor draws something else now (another controller style): reload every texture
         static unsigned seen = 0;
