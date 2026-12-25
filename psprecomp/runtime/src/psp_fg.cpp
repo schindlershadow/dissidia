@@ -505,6 +505,8 @@ bool present(GLuint fbo) {
 
     // vkgl shows frames directly by itself then: stop generating and lift the frame rate cap
     if (!S.off && S.timed && vkgl::present_failed()) { count_presented(false); give_up(FgFail::Queue, ""); }
+    // while a mode is picked: generation stops and starts often, and a new swapchain each time would be a hitch
+    vkgl::present_keep(!S.off);
     if (S.off) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
@@ -641,6 +643,7 @@ bool present(GLuint fbo) {
 
 void teardown() {
     drop_host();
+    vkgl::present_keep(false);
     S.no_dll.on = false;
     g_refusal.clear();
     S.fixed_n = FgFixed{};

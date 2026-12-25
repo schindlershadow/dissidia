@@ -38,6 +38,9 @@ bool present_queued();
 bool present_drained();
 /// A failure (no presenter thread, no queue image, device lost) turned timed presentation off since it was last turned on.
 bool present_failed();
+/// The swapchain stays as timed presentation needs it (MAILBOX with vertical sync), so switching timed presentation on and
+/// off does not rebuild it. Frames shown directly meanwhile do not tear either.
+void present_keep(bool on);
 void set_swap_interval(bool vsync);
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).

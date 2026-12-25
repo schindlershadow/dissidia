@@ -465,6 +465,7 @@ void present_drop() { if (g_active) core_present_drop(); }
 bool present_queued() { return g_active && core_present_queued(); }
 bool present_drained() { return !g_active || core_present_drained(); }
 bool present_failed() { return g_active && core_present_failed(); }
+void present_keep(bool on) { if (g_active) core_present_keep(on); }
 void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(0, fbo, src, dst, src, dst, clear, times, depth); }
 void mirror_hud(unsigned fbo, unsigned white_fbo, unsigned src, unsigned dst, unsigned asrc, unsigned adst, bool clear, bool solid) { if (g_active) mirror_begin(1, fbo, src, dst, asrc, adst, clear, 1, true, solid, white_fbo); }
 unsigned long long mirror_runs() { return mirror_run_count(); }

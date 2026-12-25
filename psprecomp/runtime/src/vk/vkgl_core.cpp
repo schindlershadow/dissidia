@@ -128,6 +128,7 @@ struct Globals {
     bool no_present = false;
     // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
     bool timed = false, timed_env = false, queued = false;
+    bool present_keep = false;     // the swapchain stays as timed presentation needs it (core_present_keep)
     bool present_failed = false;   // timed presentation was turned off by a failure (core_present_failed)
     std::unique_ptr<Presenter> presenter;
     Img present_img[PresentQueue::kSlots];
@@ -2359,6 +2360,7 @@ static void present_stop() {
     gl.presenter.reset();
     for (auto& im : gl.present_img) { defer_destroy(im); im = Img{}; }
 }
+void core_present_keep(bool on) { if (G) G->present_keep = on; }
 void core_present_timed(bool on) {
     if (!G) return;
     G->timed = on;
@@ -2483,8 +2485,8 @@ void core_swap() {
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
     }
-    // Timed presentation switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
-    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env, gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
+    // Timed presentation (or present_keep) switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
+    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env || gl.present_keep, gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
         core_present_drop();
         c.wait_idle();
         std::string terr;
