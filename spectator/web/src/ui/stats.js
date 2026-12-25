@@ -40,11 +40,12 @@ export function statsPage(root, params) {
   root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Site statistics'),
     h('p', { class: 'sub' }, 'Anonymous counts: a visitor is a daily-changing hash, no cookies, no addresses kept. Visitors whose browser asks not to be tracked are not counted.'))), body);
   const ask = (msg) => {
-    const inp = h('input', { type: 'password', placeholder: 'Admin key', autocomplete: 'off', style: { width: '260px' } });
-    const go = h('button', { class: 'btn small primary', type: 'button' }, 'Show');
+    const inp = h('input', { type: 'password', placeholder: 'Admin key', autocomplete: 'off' });
+    const go = h('button', { class: 'btn primary', type: 'button' }, 'Show');
     go.addEventListener('click', () => { try { localStorage.setItem(KEY, inp.value.trim()); } catch (e) { /* ignore */ } load(); });
-    body.replaceChildren(h('div', { class: 'plate narrow', style: { margin: '0 auto' } }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
-      msg ? h('p', null, msg) : null, h('label', { class: 'field' }, h('span', null, 'The server\'s admin key (kept in this browser)'), inp), go)));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+    body.replaceChildren(h('div', { class: 'plate', style: { maxWidth: '640px' } }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
+      msg ? h('p', { role: 'alert' }, msg) : null, h('label', { class: 'field' }, h('span', null, 'The server\'s admin key (kept in this browser)'), inp), h('div', null, go))));
   };
   const load = async () => {
     const k = getKey(); if (!k) { ask(''); return; }

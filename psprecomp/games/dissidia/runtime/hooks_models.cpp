@@ -63,6 +63,7 @@ FuncPtr dissidia_xmod_changed_code(uint32_t vaddr);   // xdelta_mods.cpp: runs c
 extern bool dissidia_roster_enabled();   // roster.cpp
 extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customization, 1 Story Player Select
 extern uint32_t dissidia_menu_heap_size();
+const std::string& dissidia_nt_merged_dir();   // hooks_io.cpp: NT models with another mod's animations, "" = none
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
 uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
@@ -204,6 +205,7 @@ void prescan_mods_for_budget() {
     std::error_code ec;
     std::vector<std::string> dirs{dissidia_mods_dir()};
     for (const std::string& r : dissidia_mod_roots()) dirs.push_back(r);
+    dirs.push_back(dissidia_nt_merged_dir());
     uint64_t biggest = 0;
     for (const std::string& dir : dirs) {   // <mods> and the installed mod folders that are on
         if (dir.empty() || !fs::is_directory(dir, ec)) { ec.clear(); continue; }

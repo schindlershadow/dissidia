@@ -189,3 +189,4 @@ menu / title rows then overlap the retail rows; the pause menu row does not depe
   a Debug row / env variable that is on wins over the lobby, and "Tag Team (2v2)" on makes every battle a tag battle (default off: plain Quick Battle / Group Battle are retail). See tag-team.md "Battle lobby in single player".
 
 - System > **Reset to Default Settings** (asks Reset / Keep, Keep pre-selected): empties settings.ini (Debug > Reset All too) except the texture pack choice and `mod*` keys; frame rate Unlocked and VSync on at once, the rest at the next start (the restart question follows). Saves, mods and texture packs are other files and stay. A fresh settings.ini: frame rate Unlocked, VSync on.
+- Graphics > **Dynamic Resolution**: Off / On (`dynamic_res=0|1`, on by default, needs Vulkan): holds the Battle Frame Cap by lowering the live scale in a battle, never above Render Scale (In Game); see [frame-rate.md](frame-rate.md) "Dynamic resolution".

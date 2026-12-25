@@ -57,6 +57,13 @@ source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py
 refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
 `tests/run_modzip_test.sh`.
 
+**From the PC to a phone:** *Settings > Mods > Send Mods to a Phone* on the PC and *Get Mods from a PC* on Android, both on the same
+network (`mod_transfer.cpp`; its header has the protocol). The phone announces itself, the PC shows its name and the same 4-digit code,
+and choosing the row again sends. Copied: the installed mod folders that are on, with the fighters' files and draws of the shared
+`fx_shaders/` (merged by fighter into the phone's manifest). Not copied: folders that are off, ISO patches, texture packs, loose files.
+Only files that differ travel (size and hash). A folder replaces the phone's folder of that name once it arrived whole; one that is off
+on the phone stays off. `PSPRECOMP_MODS_TRANSFER=send` / `get` starts it with the game (tests). Test: `tests/run_mod_transfer_test.sh`.
+
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries
 go into `install/`, data appended to `PACKAGE.BIN` into `package_tail.bin` (served past the retail end), and changed

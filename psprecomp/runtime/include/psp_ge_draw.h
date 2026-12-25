@@ -102,6 +102,12 @@ void ge_draw_request_no_raster(int mode);
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
+/// A ring in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with these textures. seq: GeInterpTag::seq of the list it belongs to.
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq);
+void ge_draw_set_lock_ring_tex(const uint64_t* ids, int n);   // set once: the game has such a ring
+bool ge_draw_has_lock_ring();                                 // ... so the settings show the row
+bool ge_draw_lock_ring();                                     // PSPRECOMP_LOCK_RING / settings 'lock_ring' (default on)
+void ge_draw_enable_lock_ring(bool on);
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
 // Height (PSP rows) of the displayed buffers: 272, or more on a tall window. The settings screen draws a canvas that tall; an overlay
@@ -111,6 +117,10 @@ int ge_draw_tall_rows();
 /// Change the render scale live (settings menu): resizes every render target,
 /// keeping its picture. Main (GL) thread, game paused. False if refused.
 bool ge_draw_set_render_scale(float n);
+float ge_draw_chosen_scale();          // the last scale set that way; the live one (ge_draw_render_scale) is lower while dynamic resolution holds the frame rate
+/// Dynamic resolution (psp_dynres.h), main thread, call every tick: hold this frame rate by lowering the live scale, switched right
+/// after a shown frame. 0 = off (back to the chosen scale), < 0 = keep the scale and do not measure (game paused).
+void ge_draw_dynamic_scale(float fps);
 
 /// Settings menu, Debug page (main/GL thread, game paused; not saved).
 /// GPU sync mode, as PSPRECOMP_GE_SYNC: 0 off, 1 glFinish per batch, 2 per

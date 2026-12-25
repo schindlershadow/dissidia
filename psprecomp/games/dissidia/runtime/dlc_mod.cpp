@@ -28,6 +28,7 @@
 
 namespace fs = std::filesystem;
 
+bool dissidia_mod_folder_is_nt(const std::string& folder);   // hooks_io.cpp
 std::string dissidia_mods_dir();   // hooks_io.cpp
 bool dissidia_retail_gate();       // hooks_io.cpp: PPSSPP-compatible mode, Extras off: no mod folders
 
@@ -90,6 +91,7 @@ void build_state() {
         dirs.push_back(it->path());
     }
     std::sort(dirs.begin(), dirs.end());
+    std::stable_partition(dirs.begin(), dirs.end(), [](const fs::path& d) { return dissidia_mod_folder_is_nt(d.u8string()); });   // as in mod_roots
     for (const fs::path& d : dirs) {
         const std::string js = read_text(d / "mod.json");
         if (!js.empty() && !json_has(js, "kind", "dlc") && !json_off(js) && !ENV_HOT("PSPRECOMP_DLC_OVERRIDE_OLD")) {
