@@ -323,9 +323,9 @@ def start_pro_server(out, port=27312, log='pro_server.log'):
     return p
 
 
-def pro_env(k, out, port=27312, offset=10000, server=None):
-    """Per-copy env of copy number k (0 = A) for the pro transport."""
-    e = {'MP_NETMODE': 'pro', 'PSPRECOMP_PRO_SERVER': server or '127.0.0.1:%d' % port, 'PSPRECOMP_PRO_BIND': '127.0.0.%d' % (2 + k),
+def pro_env(k, out, port=27312, offset=10000, server=None, net=0):
+    """Per-copy env of copy number k (0 = A) for the pro transport; runs side by side need their own `port` and `net` (127.0.<net>.x)."""
+    e = {'MP_NETMODE': 'pro', 'PSPRECOMP_PRO_SERVER': server or '127.0.0.1:%d' % port, 'PSPRECOMP_PRO_BIND': '127.0.%d.%d' % (net, 2 + k),
             'PSPRECOMP_PRO_PORT_OFFSET': str(offset), 'PSPRECOMP_PRO_CAPTURE': os.path.join(out, 'pro_wire_%s.txt' % 'ABCDEFGH'[k]), }
     # extras on (NETSYNC checks, the pad link): between two copies of this game; MP_PRO_EXT=0 = the retail-compatible subset (pad link off, game's own exchange)
     if os.environ.get('MP_PRO_EXT', '1') != '0':

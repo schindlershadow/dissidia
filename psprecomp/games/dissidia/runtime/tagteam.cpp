@@ -21277,7 +21277,7 @@ namespace { uint8_t lobby_teams_ffa() { LobbyCfg c; return lobby_current(c) && c
 namespace { std::string lobby_teams_wide() { LobbyCfg c; return lobby_current(c) && c.mode == 3 ? g_lobby_teamsw : std::string(); } }   // (the host's own; members get it in the roster)
 // settings.ini: the lobby is remembered between runs (key tagteam_lobby = mode,size,fill,strength,stage,rules,judgement,exb,assist).
 std::string lobby_to_ini(const LobbyCfg& c) {
-    char b[96]; std::snprintf(b, sizeof b, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", c.mode, lobby_sp() ? std::min<int>(c.size, 4) : c.size,   /* (lobby_from_ini refuses a line with more; offline sets its seats when the mode opens) */ c.cpu_fill, c.cpu_str, c.stage, c.rules, c.judge, c.exb, c.assist, c.noslow); return b;
+    char b[96]; std::snprintf(b, sizeof b, "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", c.mode, lobby_sp() ? std::min<int>(c.size, 4) : c.size,   /* (offline sets its seats when the mode opens; an online room's bigger size is not remembered: lobby_from_ini makes it 4) */ c.cpu_fill, c.cpu_str, c.stage, c.rules, c.judge, c.exb, c.assist, c.noslow); return b;
 }
 bool lobby_from_ini(const std::string& v, LobbyCfg& c) {
     int a[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1}; const int got = std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9); if (got != 9 && got != 10) return false;   // (9 values: a file from before "No chase slow-down", which then is on)
