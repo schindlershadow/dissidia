@@ -561,12 +561,28 @@ int main() {
     }
     {   // the cold batch: history and frames together, unless the frame before was skipped because the host was busy
         bool behind = false;
-        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
-        CHECK(!fg_cold_batch(FgSend::Frames, 1, behind));
-        CHECK(!fg_cold_batch(FgSend::Nothing, 1, behind) && behind);
-        CHECK(!fg_cold_batch(FgSend::Both, 1, behind) && !behind);
-        CHECK(!fg_cold_batch(FgSend::Nothing, 0, behind) && !behind);   // nothing wanted: not the host being busy
-        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 2000));
+        CHECK(!fg_cold_batch(FgSend::Frames, 1, behind, 2000));
+        CHECK(!fg_cold_batch(FgSend::Nothing, 1, behind, 2000) && behind);
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 2000) && !behind);
+        CHECK(!fg_cold_batch(FgSend::Nothing, 0, behind, 2000) && !behind);   // nothing wanted: not the host being busy
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 2000));
+        // Fill with few frames missing: a batch every few frames, the frames between want nothing. The host is warm then
+        // and its time must be learnt, or every picture is due at once and dropped.
+        FgHostTime h;
+        double sent = -1e9, now = 0;
+        behind = false;
+        for (int i = 0; i < 300; i++, now += 10.7) {
+            const int gens = i % 4 == 3;
+            const bool cold = fg_cold_batch(gens ? FgSend::Both : FgSend::Nothing, gens, behind, now - sent);
+            if (!gens) continue;
+            if (cold) h.restart();
+            h.first(false, true, false, 7, 7, 7);
+            sent = now;
+        }
+        CHECK(h.lead() > 5);
+        behind = false;
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 40));
     }
     // every message: two short lines, the first ends the Result row's part at ':', no path
     for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail::BadDll, FgFail(99)}) {

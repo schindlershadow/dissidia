@@ -670,7 +670,7 @@ bool present(GLuint fbo) {
     const bool owed_reached = !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0);
     collect(queue_until);
     const FgSend plan = gens <= 0 ? FgSend::Nothing : fg_send(S.s->host.pending(), owed_reached, S.fed, S.history, have_prev);
-    const bool cold = fg_cold_batch(plan, gens, S.behind);
+    const bool cold = fg_cold_batch(plan, gens, S.behind, now - S.sent_at);
     if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;

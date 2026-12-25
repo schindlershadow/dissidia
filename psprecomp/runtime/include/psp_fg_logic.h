@@ -231,9 +231,10 @@ inline FgSend fg_send(bool pending, bool owed_reached, bool fed, bool history, b
     return have_prev ? FgSend::Both : FgSend::Nothing;
 }
 // The host's first batch after a break runs cold: true = its time is learnt anew. Not after a frame skipped because the host
-// was busy (`behind`): with every other batch skipped, its time would never be learnt. Call once per frame, with what was sent.
-inline bool fg_cold_batch(FgSend plan, int gens, bool& behind) {
-    const bool cold = plan == FgSend::Both && !behind;
+// was busy (`behind`): with every other batch skipped, its time would never be learnt. Nor after a few frames that wanted
+// nothing (Fill with little missing): a break is over 1 s since the last batch. Call once per frame, with what was sent.
+inline bool fg_cold_batch(FgSend plan, int gens, bool& behind, double since_sent_ms) {
+    const bool cold = plan == FgSend::Both && !behind && since_sent_ms > 1000;
     behind = gens > 0 && plan == FgSend::Nothing;
     return cold;
 }
