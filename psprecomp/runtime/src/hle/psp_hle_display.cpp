@@ -134,7 +134,9 @@ void psp_display_set_unlocked(bool on) {
 }
 bool psp_display_unlocked() { return g_unlocked.load(std::memory_order_relaxed); }
 
-void psp_display_set_clock_fight(bool on) { g_clock_fight.store(on, std::memory_order_relaxed); }
+void psp_display_set_clock_fight(bool on) {
+    if (g_clock_fight.exchange(on) != on) std::fprintf(stderr, "[HLE] clock-paced fight: %s\n", on ? "late frames skip the vblank wait" : "over");
+}
 
 void psp_display_set_vblank_hz(int hz) {
     if (hz < 30) hz = 30;
