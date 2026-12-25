@@ -138,6 +138,10 @@ int main() {
         CHECK(take(13) == 1 && p.next == 1);   // the first past due, the others still have time
         batch(); done = 4;
         CHECK(take(100) == 3 && shown.empty() && p.empty());   // all late
+        batch(); done = 0; p.slack[0] = 4;
+        CHECK(take(13) == 0 && p.next == 0);   // past due, but not yet half way to the next one
+        done = 2;
+        CHECK(take(15) == 0 && p.next == 1);
         batch(); done = 2;
         CHECK(take(1) == 0 && p.next == 1);
         p = FgPending{};   // host lost, resize, cut, quit: with two still pending

@@ -110,6 +110,9 @@ struct FgPending {
     static constexpr int kMax = 3;
     FgTimeline::Batch b{};
     double due[kMax] = {}, arrived = 0;   // arrived: when the real frame came
+    // How late each may still be shown: half way to the next picture. The host shares the GPU with the game's next frame
+    // and is often a few ms late there; a picture shown a little late is better than none.
+    double slack[kMax] = {};
     int gens = 0, next = 0;               // outputs [next, gens) are still to take
     bool unready = false;                 // the next one was looked at before the host had finished it
     bool empty() const { return next >= gens; }
@@ -122,11 +125,11 @@ template <class Reached, class Show> int fg_collect(FgPending& p, FgHostTime& ho
     int dropped = 0;
     while (!p.empty()) {
         const int k = p.next;
-        const bool there = reached(p.b.first_out + k), past = fg_past_due(p.due[k], now_ms);
+        const bool there = reached(p.b.first_out + k), past = fg_past_due(p.due[k] + p.slack[k], now_ms);
         if (!there && !past) { p.unready = true; break; }
         if (k == 0) {   // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
             if (there) host.add(now_ms - p.arrived, p.unready ? FgHostTime::Took : FgHostTime::Within);
-            else host.add(p.due[k] - p.arrived, FgHostTime::Over);
+            else host.add(p.due[k] - p.arrived, FgHostTime::Over);   // the schedule asked for it by then
         }
         if (past || !show(k)) dropped++;
         p.next++;

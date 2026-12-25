@@ -488,7 +488,10 @@ bool present(GLuint fbo) {
         S.pend.b = b;
         S.pend.gens = gens;
         S.pend.arrived = now;
-        for (int k = 0; k < gens; k++) S.pend.due[k] = shows[k].due_ms;
+        for (int k = 0; k < gens; k++) {
+            S.pend.due[k] = shows[k].due_ms;
+            S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
+        }
         S.pend_fbo = fbo;
         S.pend_prev = prev;
         S.pend_cur = cur;
@@ -564,7 +567,7 @@ void psp_fg_poll() {
     if (busy) return;
     // Only a look until a picture is there (or given up): this is asked between the game's draws.
     const int k = S.pend.next;
-    if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k], present_now_ms())) { S.pend.unready = true; return; }
+    if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k] + S.pend.slack[k], present_now_ms())) { S.pend.unready = true; return; }
     // In the middle of the game's frame: what it has drawn so far goes out as it is, and the state it left stays.
     busy = true;
     ge_draw_flush();
