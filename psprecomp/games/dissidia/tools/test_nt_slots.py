@@ -236,4 +236,11 @@ for name, r in B.RECIPES.items():
     for step in w.get('slots', []) + [t for v in w.get('forms', {}).values() for t in v]:
         assert step[0] not in ('fit', 'hold', 'double') or step[2] in w['items'], (name, step)
     assert {s for v in w.get('keep', {}).values() for s in v} <= {t[1] for t in w.get('slots', [])}, name
+from ntmod.mouth import probe_offset, PROBE_BYTES
+
+# the copies of a mouth: told apart within the bytes the .face file keeps (vertices of 48 bytes start with 16 of weights)
+A, C = bytes(48), bytes(20) + b'\1' + bytes(27)
+o = probe_offset([A * 3, A + C + A, A * 3])          # (the third: a second body section's)
+assert o is not None and (A * 3)[o:o + PROBE_BYTES] != (A + C + A)[o:o + PROBE_BYTES]
+assert probe_offset([A, A]) == 0 and probe_offset([A[:8], C[:4]]) is None
 print('ok')

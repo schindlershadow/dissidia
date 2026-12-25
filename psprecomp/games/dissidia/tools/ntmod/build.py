@@ -2909,7 +2909,13 @@ def write_faces(obj_dir):
     from . import mouth
     for name in sorted(os.listdir(obj_dir)):
         if name.endswith('.gmo'):
-            data = mouth.write_face(os.path.join(obj_dir, name), log=log)
+            path = os.path.join(obj_dir, name)
+            raw = open(path, 'rb').read()
+            new = mouth.part_twins(raw, log=log)
+            if new != raw:
+                with open(path, 'wb') as f:
+                    f.write(new)
+            data = mouth.write_face(path, log=log)
             if data:
                 with open(os.path.join(obj_dir, name[:-4] + '.face'), 'wb') as f:
                     f.write(data)

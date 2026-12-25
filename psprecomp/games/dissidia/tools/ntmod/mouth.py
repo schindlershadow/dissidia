@@ -169,6 +169,51 @@ KEY_BYTES = 64
 PROBE_BYTES = 16
 
 
+def probe_offset(datas):
+    """the first offset whose PROBE_BYTES (all the .face file keeps) tell every two different `datas` apart, or None"""
+    datas = set(datas)                               # (a second body section repeats the first one's copies)
+    for off in range(0, min(map(len, datas)) - PROBE_BYTES + 1, 4):
+        if len({d[off:off + PROBE_BYTES] for d in datas}) == len(datas):
+            return off
+    return None
+
+
+def part_twins(raw, log=print):
+    """fighter GMO bytes with every mouth copy distinct. A piece that two shapes pose alike (Tifa's 2p: 125 triangles) comes out as the
+    same bytes twice, and the runtime could not tell which shape a draw is: the lowest bit of a late vertex's x (0.03 mm) does"""
+    import model_lod
+    from dfx.gmo import Character
+    import charmod_gmo as G
+    out = bytearray(raw)
+    for sec in range(G.mesh_sections(raw)):
+        alike = {}                                   # draws the runtime sees alike at their start -> [(shape, name, vertex array, indices, draw bytes)]
+        for part in Character.load(G.swap_section(raw, sec)).parts:
+            for msh in part.meshes:
+                name = re.search(r'mouth(\d+)$', msh.name or '')
+                if not name or not msh.draws:
+                    continue
+                arr = part.arrays[msh.draws[0].array_ref & 0xFFF]
+                st, idx = arr.fmt.stride, model_lod.expanded_indices(msh, False)
+                data = b''.join(arr.raw[i * st:(i + 1) * st] for i in idx)
+                alike.setdefault((arr.fmt.word, len(idx), data[:2 * st][:KEY_BYTES]), []).append((int(name.group(1)), msh.name, arr, idx, data))
+        for (word, n, _), copies in alike.items():
+            st, wide = copies[0][2].fmt.stride, 2 if word >> 7 & 3 == 2 else 4
+            first = {}                               # draw bytes -> the first copy with them
+            for shape, name, arr, idx, data in copies:
+                twin = first.setdefault(data, (shape, arr))
+                if twin[0] == shape:
+                    continue
+                at = raw.find(arr.raw, raw.find(arr.raw) + 1)          # the twins' arrays are equal too: the second in the file
+                # a late vertex (the first two are the .lod file's key) where the other copies differ already
+                spot = next((j for j in range(n - 1, 1, -1) if idx[j] not in idx[:2] and
+                             len({d[j * st:j * st + st] for *_, d in copies}) == len({d for *_, d in copies})), None)
+                if at < 0 or spot is None or word >> 7 & 3 < 2 or twin[1] is arr or sum(d == data for *_, d in copies) > 2:
+                    log('face: mouth copy %s cannot be told from its twin' % name)
+                    continue
+                out[at + idx[spot] * st + st - 3 * wide] ^= 1
+    return bytes(out)
+
+
 def write_face(gmo_path, log=print):
     """the .face file for a finished fighter GMO with mouth copies (bytes), or None. Layout (little endian):
       'DFAC' u32 version, u16 marker x, u16 marker y, u8 marker index -> shape [256] (0xFF unknown),
@@ -258,20 +303,11 @@ def write_face(gmo_path, log=print):
         rows += sec_rows
     if not any(r['kind'] == 1 for r in rows):
         return None
-    for same in groups.values():                     # copies that look alike at their start: a vertex where they differ
+    for same in groups.values():                     # copies that look alike at their start: a place where they differ
+        off = probe_offset([r['data'] for r in same]) if len(same) > 1 else 0
         for r in same:
-            r['probe'] = (0, b'')
-        if len(same) < 2:
-            continue
-        st = same[0]['stride']
-        n = min(len(r['data']) for r in same) // st
-        for v in range(n):
-            vals = {r['data'][v * st:v * st + st] for r in same}
-            if len(vals) == len(same):
-                for r in same:
-                    r['probe'] = (v * st, r['data'][v * st:v * st + st][:PROBE_BYTES])
-                break
-        else:
+            r['probe'] = (off, r['data'][off:off + PROBE_BYTES]) if len(same) > 1 and off is not None else (0, b'')
+        if off is None:
             log('face: %s: %d copies with nothing to tell them apart' % (os.path.basename(gmo_path), len(same)))
     for r in rows:                                   # (after the probes: copy 0 keeps the one that tells it from the others)
         if r['fixed'] and r['shape'] == 0:
