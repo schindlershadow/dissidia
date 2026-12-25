@@ -1302,7 +1302,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator(), helps = frame_gen_restart_helps();
             m.label = lsfg ? "Frame Generation (LSFG)" : "Frame Generation (MAKO FG)";
             if (i && !lsfg && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
-            else m.value = names[i] + (i && (!renderer_vulkan_at_start() || (other && helps)) ? "  (next start)" : "");
+            else m.value = names[i];
             m.disabled = !avail;
             m.can_dec = avail && i > 0;
             m.can_inc = avail && i < 4;
@@ -1315,6 +1315,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                      fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
                      "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.")) + " Saved.";
+            // the chip says it: "(next start)" in the value cut off the row's name
+            if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
             break;
         }
         case ROW_FRAME_GEN_ENGINE: {
