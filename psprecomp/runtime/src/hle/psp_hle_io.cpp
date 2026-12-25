@@ -424,8 +424,9 @@ static void hle_sceIoClose(
     uint8_t* rdram, recomp_context* ctx
 ) {
     int fd = ctx->r[4];
-    std::fprintf(stderr, "[HLE] sceIoClose(fd=%d) caller=0x%08X\n",
-        fd, g_last_func_addr);
+    static unsigned bad = 0;   // a loading hang closed fd -1 without end and wrote a 13 GB log
+    if (fd >= 0 || ++bad <= 20)
+        std::fprintf(stderr, "[HLE] sceIoClose(fd=%d) caller=0x%08X\n", fd, g_last_func_addr);
     auto it = g_fd_table.find(fd);
     if (it != g_fd_table.end()) {
         if (it->second.host_fd >= 0) {

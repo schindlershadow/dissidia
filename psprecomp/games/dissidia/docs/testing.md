@@ -658,7 +658,7 @@ everything goes through adb (debug socket forwarded, log read from the game fold
   shots at 6.5 - 9 s (action 2303 at game time 3000).
 - `--wait-script` ends when the script says `quit`: without that line the run lasts until `--timeout`. Never kill it from outside, it puts the player's `env.txt` back at the end.
 - Speed comparisons in 3v3: `home` / `place` often do nothing there (the test driver follows only four fighters, no `[TEST] ... home:` line then). Use the fight start
-  itself, `PSPRECOMP_TEST_AI_OFF=1`, a fixed `PSPRECOMP_TAGTEAM_TESTPART` and `PSPRECOMP_TAGTEAM_TEST_RANDSEED=1`; frame times then repeat within about 3 %.
+  itself (not a copied `tagteam_lobby=` setting: a saved Free-for-all lobby swaps the player's fighter; check `slotH:<charId>` in the log), `PSPRECOMP_TEST_AI_OFF=1`, a fixed `PSPRECOMP_TAGTEAM_TESTPART` and `PSPRECOMP_TAGTEAM_TEST_RANDSEED=1`; frame times then repeat within about 3 %.
 
 ## Making automated runs fast (notes for other sessions)
 
