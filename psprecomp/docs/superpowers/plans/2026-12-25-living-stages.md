@@ -15,7 +15,7 @@
 
 ## Order (of the trials)
 
-- [ ] **0. Grass default on phones** (running): cost of each level on the Retroid Pocket 6, then set the default.
+- [x] **0. Grass default on phones:** Low stays (numbers: `docs/GRAPHICS.md` "Grass").
 - [ ] **1. Grass that reacts.** Blades bend away from fighters, flatten under dashes, landings and heavy hits, and stand up again in about a second.
   The blade shader takes a short list of pushes (place, radius, strength) made from the fighters' positions on screen. Check: blades outside every radius are where they were, to the pixel.
 - [ ] **2. Real trees and vines.** Crystal Tower first: leaf cards on the tree and hedge textures, moved by the grass wind. First step: list every stage texture that shows leaves. Check: the silhouette keeps its size, no leaf in front of the fight camera.

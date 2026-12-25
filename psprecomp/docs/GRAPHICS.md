@@ -731,7 +731,10 @@ as for Raised Surfaces: High on a graphics card, Low on phones and GPUs that sha
 | High | 5 | 24 | 45 | 390,000, 86 MB | 237,000 (57,000) |
 
 - Cost on a GTX 1660 (Vulkan, 6x): High about +0.5 ms a frame at its full clock on the Crystal Tower, Low and Medium lost in
-  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Not measured on a phone yet.
+  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Retroid Pocket 6
+  (Turnip, 2x, graphics chip at 401 of 680 MHz): The Rift +0.03 / +0.11 / +0.26 ms, Crystal Tower +0.27 / +0.91 / +1.76 ms, and with Ambient
+  Occlusion on High, which needs the blades a second time, +0.71 / +1.81 / +3.19 ms. It holds 60 fps on every level. At 120 fps with Ambient
+  Occlusion, High needs the chip's full clock (85 % busy), so phones start on Low.
 - Ambient Occlusion leaves blades out: `psp_grass_draw_again` draws them once more into a mask (`psp_screenfx.cpp`, only with both
   on), a blade gets the light of the ground it stands on and shades nothing, walls and fighters still shade it. Without that the grass
   on the Crystal Tower lost 28 % of its brightness on High.
