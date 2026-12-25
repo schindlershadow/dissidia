@@ -59,7 +59,8 @@ struct FgFixed {
 // Generation must be better than Off, or it steps back. `base` is the rate the game reaches with real frames only, from
 // frames presented as with Off: for Fill, the last quarter to half second before it switches on (the frames that were
 // missing, so it starts at once); else 2 s of them, in a measuring pause (before Nx starts; after 2 min of generation, Fill
-// only if its real rate stayed under 0.9 x base all that time) or while stepped back. Never from the first 5 s of a fight,
+// only if its real rate stayed under 0.9 x base all that time; at once if Fill has no baseline and shows under 0.95 x target)
+// or while stepped back. Never from the first 5 s of a fight,
 // or the 2 s after a cut or after generation.
 // 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x target) and it is off for 30 s, doubled on every
 // further failure up to 5 min. A real rate above base while generating raises it. Time that is neither (Fill idle, pause,
@@ -134,7 +135,8 @@ struct FgBackoff {
             held = unchecked = 0;
         } else {
             if ((held += ms) >= 30000) { pause = 30000; held = 0; }
-            if (unchecked >= kAgain) { again = true; unchecked = 0; }
+            // no baseline (heavy from the start): ask only if one could fail this window
+            if (unchecked >= kAgain || (base <= 0 && out < 0.95 * target)) { again = true; unchecked = 0; }
         }
         ms = 0;
         frames = shown = 0;

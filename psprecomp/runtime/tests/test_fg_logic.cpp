@@ -213,6 +213,17 @@ int main() {
             if (helps) CHECK(steps == 0 && g.gen_ms > 8 * 3400);
             else CHECK(steps >= 1);
         }
+        {   // heavy from the start of a fight (no Off frame to go by): filled at once, asked once when that could fail it
+            Rig g;
+            g.b.new_fight();
+            CHECK(g.run(12, 58, 22, 53, 60) == 1 && g.pause_ms > 0 && g.pause_ms < 5000);
+            Rig h;   // helps, but under 95 % of the target: one question, then it stays
+            h.b.new_fight();
+            CHECK(h.run(60, 60, 41, 81, 90) == 0 && h.pause_ms > 0 && h.pause_ms < 5000);
+            Rig k;   // at the target: never asked
+            k.b.new_fight();
+            CHECK(k.run(100, 40, 30, 59, 60) == 0 && k.pause_ms == 0);
+        }
         {   // a 2 s dip is filled from its first half second on
             Rig g;
             g.fill_need = true;

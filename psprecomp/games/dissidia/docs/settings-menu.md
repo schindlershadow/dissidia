@@ -206,7 +206,8 @@ reason is shown on the Result row and real frames are presented.
   generating frames are judged: shown under min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for
   30 s, doubled on every failure up to 5 min; 30 s that hold start at 30 s again. A step back ends early when the rate seen meanwhile is under
   0.9 x the old one and what generation showed would beat it (a heavier scene). A real rate above the baseline while generating raises it.
-  It is measured again, in a pause, after 2 min of generation (Fill: only if its real rate stayed under 0.9 x the baseline). Fill's idle
+  It is measured again, in a pause, after 2 min of generation (Fill: only if its real rate stayed under 0.9 x the baseline). A Fill that has
+  been on since the fight began has no baseline: it pauses for one only when it shows under 0.95 x the target. Fill's idle
   time, the pause menu, EX Bursts and cuts neither count nor reset; a new fight, mode, engine, target, refresh rate, vsync or size starts
   afresh. Frames the presenter lost do not count as shown. Both engines, Fill and Nx; `[FG] N real fps without generation`, `[FG] stepping
   back` and `[FG] trying again` in the log, no toast.
