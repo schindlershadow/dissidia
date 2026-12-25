@@ -9,7 +9,8 @@ tt_battle_reset (tagteam.cpp, called by the battle setup hook right after g_batt
 How: PSPRECOMP_TEST_FB_THEN=ffa2ffa (tagteam_menu.cpp `fb_then_ffa`) with fixed picks (PSPRECOMP_TAGTEAM_FFA=4 + TEST_FFACUSTOM + TEST_FFACFG + TEST_FFAP1, CPU brains frozen) and PSPRECOMP_TAGTEAM_STATESIG=1:
 `[TTSIG] battle N <when>: host H guest G` lines (tagteam.cpp tt_state_sig: a hash of the per-battle host state = ttser::battle, and of every fighter block's non-pointer words) at battle ages 2 and 120 ticks.
 Checks: the second battle logs the same host and guest signatures as the first one (the first battle of a process is a fresh launch's battle), the same `[SUMUSED]` / `setup bs=` character lines, and
-[TTRESET] ran for it. PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1 in --env: the old behaviour (the host signature differs: FAIL).
+[TTRESET] ran for it. The model memory of the first battle is given back (#259): `[POOLGEN] setup: N KB ... freed` (the pool's total is no measure, it differs by 200 KB with the assists drawn); PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1 in --env fails it.
+PSPRECOMP_TAGTEAM_BATTLERESET_OLD=1 in --env: the old behaviour (the host signature differs: FAIL).
 Exit 0 = PASS, 1 = FAIL, 2 = could not run (the first battle never ended)."""
 import argparse
 import os
@@ -50,7 +51,7 @@ def main():
     lines = []
     ok = True
     keep, state = [], {'pos': 0}
-    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars')
+    KEYS = ('FB2V2', 'setup bs=', 'CLOUD', '[SUMUSED] side', '[TTSIG]', '[TTRESET]', 'chars', '[POOLGEN]')
 
     def pump():
         """new log lines (own offset; only the interesting ones are kept: the log is large)"""
@@ -135,6 +136,8 @@ def main():
         ok = False
     cut = next((i for i, l in enumerate(text) if '[FB2V2] second battle' in l), None)
     second = text[cut:] if cut is not None else []
+    freed = [re.search(r'\((load [1-9]\d*, spawn \d+, portrait [1-9]\d*) blocks\)', l) for l in second if '[POOLGEN] setup:' in l]
+    check(any(freed), 'the first battle\'s model and portrait blocks were freed at the second setup')
     if not any('setup bs=' in l for l in second):
         lines.append('FAIL  the second Free-for-all never started (no second setup line)')
         print('\n'.join(lines))

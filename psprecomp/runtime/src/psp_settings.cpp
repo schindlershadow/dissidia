@@ -2047,7 +2047,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Target Ring";
             m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
-            m.help = "Target ring (PSPRECOMP_LOCK_RING)\nMarks the fighter you are locked on to with a ring that stands in the scene and grows as you get closer. Off: the original flat crosshair.";
+            m.help = "Target ring (PSPRECOMP_LOCK_RING)\nMarks your target with a ring that stands in the scene and grows as you get closer. Off: the game's flat crosshair.";
             break;
         }
         case ROW_TALL: {

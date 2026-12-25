@@ -2535,3 +2535,15 @@ g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
 g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
 g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.
+g_orig_sndadd	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_snddel	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_sndplay	tagteam.cpp	CONST	original function pointer, set at install
+g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at the install; its contents are guest memory
+g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
+g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
+pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
+g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
+g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install

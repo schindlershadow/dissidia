@@ -2376,15 +2376,15 @@ static void rect_clip_to_ndc(std::vector<DecodedVertex>& v, const GeState& state
     }
 }
 
-// ---- The lock-on ring (ge_draw_set_lock_ring) ----
+// ---- The lock-on marker (ge_draw_set_lock_ring): a game's own mesh at a place in the world ----
 static std::mutex g_ring_mu; static struct { uint32_t seq = 0; bool on = false; float pos[3]; } g_ring_told[4]; static int g_ring_new = 0;
-static uint64_t g_ring_tex[4]; static int g_ring_ntex = 0;
-static float g_ring_view[12], g_ring_px, g_ring_py, g_ring_pw; static uint32_t g_ring_cam = ~0u, g_ring_seen = ~0u; static bool g_ring_up = false;   // the camera of this picture's world
+static GeRingLook g_ring_look;
+static float g_ring_view[12], g_ring_px, g_ring_py, g_ring_pw; static TallY g_ring_tall; static uint32_t g_ring_cam = ~0u, g_ring_seen = ~0u; static bool g_ring_up = false;   // the camera of this picture's world
 static std::atomic<bool>& ring_on() { static std::atomic<bool> on{[] { const char* e = ENV_HOT("PSPRECOMP_LOCK_RING"); return !(e && e[0] == '0'); }()}; return on; }
 bool ge_draw_lock_ring() { return ring_on().load(std::memory_order_relaxed); }
 void ge_draw_enable_lock_ring(bool on) { ring_on().store(on); if (on) ge_texture_want_ids(true); }
-bool ge_draw_has_lock_ring() { return g_ring_ntex > 0; }
-void ge_draw_set_lock_ring_tex(const uint64_t* ids, int n) { g_ring_ntex = std::min(n, 4); std::copy(ids, ids + g_ring_ntex, g_ring_tex); if (ge_draw_lock_ring()) ge_texture_want_ids(true); }
+bool ge_draw_has_lock_ring() { return !g_ring_look.replaces.empty(); }
+void ge_draw_set_lock_ring_look(GeRingLook look) { g_ring_look = std::move(look); if (ge_draw_lock_ring()) ge_texture_want_ids(true); }
 void ge_draw_set_lock_ring(const float* pos, uint32_t seq) {
     std::lock_guard<std::mutex> lk(g_ring_mu);
     if (!seq || g_ring_told[g_ring_new].seq != seq) g_ring_new = (g_ring_new + 1) % 4;   // (a picture can have two lists)
@@ -2396,39 +2396,24 @@ static void ring_note_camera(const GeState& st) {   // the first solid 3D draw o
     if (len < 0.98f || len > 1.02f) return;   // a model's own scale built into its view matrix
     g_ring_cam = g_present_count; std::copy(c, c + 12, g_ring_view);
     g_ring_px = st.proj_matrix[0] * draw_wide_x(st); g_ring_py = st.proj_matrix[5]; g_ring_pw = -st.proj_matrix[11];
+    static const bool tall_old = ENV_HOT("PSPRECOMP_LOCK_RING_TALL_OLD") != nullptr;
+    g_ring_tall = tall_old ? TallY{} : draw_tall_y(st);
 }
-// Before the first 2D of a picture: the ring. True: this draw is a piece of the game's crosshair, which the ring replaces.
+// Before the first 2D of a picture: the marker. True: this draw is a piece of the game's own, which the marker replaces.
 static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex) {
     if (fbo_tex || g_ring_cam != g_present_count || !ge_vtype_through(hud.vertex_type) || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return false;
     if (g_ring_seen != g_present_count) {
-        g_ring_seen = g_present_count; g_ring_up = false;
-        float p[3]; bool on;
+        g_ring_seen = g_present_count; const bool was = g_ring_up; g_ring_up = false;
+        float p[3] = {}; bool on;
         { std::lock_guard<std::mutex> lk(g_ring_mu); const uint32_t seq = rb_cur_tag(); const auto* r = &g_ring_told[g_ring_new]; if (seq) for (const auto& t : g_ring_told) if (t.seq == seq) r = &t; on = r->on; std::copy(r->pos, r->pos + 3, p); }
         float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * g_ring_view[j] + p[1] * g_ring_view[3 + j] + p[2] * g_ring_view[6 + j] + g_ring_view[9 + j];
         const float w = -v[2] * g_ring_pw;
-        const float cx = g_ring_px * v[0] / w, cy = g_ring_py * v[1] / w;
-        if (on && w > 0.3f && std::fabs(cx) < 1.f && std::fabs(cy) < 1.f) {   // (else the game's pointer to a target off the screen is shown: same textures)
+        const float cx = g_ring_px * v[0] / w, cy0 = g_ring_py * v[1] / w, cy = cy0 * g_ring_tall.s + g_ring_tall.t;
+        if (on && w > 0.3f && std::fabs(cx) < 1.f && std::fabs(cy0) < 1.f) {   // (else the game's pointer to a target off the screen is shown: same textures)
             g_ring_up = true;
-            const float r = std::max(0.55f, 0.045f * w), kx = g_ring_px * r / w, ky = g_ring_py * r / w;   // 1.1 m across, but never too small to see
+            const float r = std::max(g_ring_look.radius, g_ring_look.min_per_depth * w), kx = g_ring_px * r / w, ky = g_ring_py * g_ring_tall.s * r / w;
             static std::vector<PackedVertex> m; m.clear();
-            const auto at = [&](float x, float y, bool dark) {
-                const float t = std::clamp(0.5f + 0.5f * y, 0.f, 1.f);   // light at the top
-                PackedVertex q{{cx + x * kx, cy + y * ky, 0.f, 1.f}, {0.f, 0.f}, {uint8_t(25 + 115 * t), uint8_t(166 + 89 * t), 255, 230}};
-                if (dark) q.color[0] = 0, q.color[1] = 24, q.color[2] = 48, q.color[3] = 170;
-                m.push_back(q); };
-            for (const bool dark : {true, false}) {
-                const float e = dark ? 0.035f : 0.f, deg = std::acos(-1.f) / 180.f;
-                for (int q = 0; q < 4; q++) {
-                    for (int i = 0; i < 8; i++) {   // an arc
-                        const float a = (q * 90.f + 12.f + 66.f * i / 8) * deg - (i == 0 ? e : 0.f), b = (q * 90.f + 12.f + 66.f * (i + 1) / 8) * deg + (i == 7 ? e : 0.f), in = 0.86f - e, out = 1.f + e;
-                        at(in * std::cos(a), in * std::sin(a), dark); at(out * std::cos(a), out * std::sin(a), dark); at(out * std::cos(b), out * std::sin(b), dark);
-                        at(in * std::cos(a), in * std::sin(a), dark); at(out * std::cos(b), out * std::sin(b), dark); at(in * std::cos(b), in * std::sin(b), dark);
-                    }
-                    const float c = std::cos(q * 90.f * deg), s = std::sin(q * 90.f * deg);   // a point inwards between two arcs
-                    const auto tip = [&](float x, float y) { at(x * c - y * s, x * s + y * c, dark); };
-                    tip(0.72f - 2.f * e, 0.f); tip(1.12f + e, 0.14f + 1.6f * e); tip(1.12f + e, -0.14f - 1.6f * e);
-                }
-            }
+            for (const auto& q : g_ring_look.mesh) m.push_back(PackedVertex{{cx + q.x * kx, cy + q.y * ky, 0.f, 1.f}, {0.f, 0.f}, {q.rgba[0], q.rgba[1], q.rgba[2], q.rgba[3]}});
             flush_batch();
             GeState st = hud;
             st.texture_enable = st.depth_test_enable = st.alpha_test_enable = st.color_test_enable = st.stencil_test_enable = st.logic_op_enable = st.cull_enable = st.clear_mode = st.fog_enable = false;
@@ -2440,10 +2425,12 @@ static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex) {
             g_s2d.stage_n += m.size();
             flush_batch();
         }
+        static const bool log = ENV_HOT("PSPRECOMP_LOCK_RING_LOG") != nullptr; static uint32_t shown = 0; if (g_ring_up) shown++;
+        if (log && (was != g_ring_up || (g_ring_up && shown % 60u == 0u))) std::fprintf(stderr, "[LOCKRING] picture %u: %s (told %d) at %.3f %.3f size %.4f %.4f\n", g_present_count, g_ring_up ? "shown" : "gone", on ? 1 : 0, cx, cy, g_ring_px / w, g_ring_py * g_ring_tall.s / w);
     }
     if (!g_ring_up || !hud.texture_enable) return false;
     const uint64_t id = ge_texture_id_at(hud.tex_addr[0]);
-    return id && std::find(g_ring_tex, g_ring_tex + g_ring_ntex, id) != g_ring_tex + g_ring_ntex;
+    return id && std::find(g_ring_look.replaces.begin(), g_ring_look.replaces.end(), id) != g_ring_look.replaces.end();
 }
 
 static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int count,
@@ -2472,7 +2459,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     } kc;
     static uint32_t key_serial = 0;
     const int w480 = cur_w480();
-    if (g_ring_ntex && !through && ge_draw_lock_ring()) ring_note_camera(state);
+    if (!g_ring_look.replaces.empty() && !through && ge_draw_lock_ring()) ring_note_camera(state);
     if (!(kc.valid && kc.gen == g_ge_state_gen && kc.mode == mode && kc.prim_type == prim_type && kc.fbo_tex == fbo_tex
           && kc.w480 == w480 && kc.fbw480 == g_fbtex_w480)) {
         kc.valid = true; kc.gen = g_ge_state_gen; kc.mode = mode; kc.prim_type = prim_type; kc.fbo_tex = fbo_tex;
@@ -2681,7 +2668,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         kc.has2d = true;
     }
     const KeyBuf& key = kc.key2d;
-    if (g_ring_ntex && ge_draw_lock_ring() && ring_draw(rdram, state, fbo_tex)) return;   // a piece of the game's crosshair
+    if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && ring_draw(rdram, state, fbo_tex)) return;   // a piece of the game's crosshair
     ensure_batch(key, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, nullptr);
     std::memcpy(stage_reserve(g_s2d, pn), packed.data(), pn * sizeof(PackedVertex));
     g_batch.firsts.push_back(static_cast<GLint>(g_s2d.stage_n));

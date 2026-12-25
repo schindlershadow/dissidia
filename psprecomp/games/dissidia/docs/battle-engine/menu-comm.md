@@ -44,7 +44,7 @@ and the per-frame task `FUN_08A1B40C -> FUN_08A1B1F0` (task name "Update").
 | 6 | `08A1B8C8` | wait for the save-data busy flag, then end the task (-> exit task `FUN_08A20F90`) |
 | 8 / 9 | `08A1B938`, `08A1B9C0` | variant leave (text frees) and the system-error screen (`FUN_08AF3130`) |
 
-**Runtime (23 Dec):** the screen object is `*(S+0x67B0)` (its first word is the vtable of 2.1, class A `08A11510`), and class A's list cursor is `+0x1080` (0 = the first card, one per
+**Runtime:** the screen object is `*(S+0x67B0)` (its first word is the vtable of 2.1, class A `08A11510`), and class A's list cursor is `+0x1080` (0 = the first card, one per
 row; seen with one friend card and the own card below it). `S+0x6968` read 3 in the lobby, 6 after sending a request, 5 with an incoming one, 9 at the start. The
 1-on-1's setup app then goes 5 (Player Select), 13 (setup page), 48 / 49 (battle load) (`PSPRECOMP_TEST_APPTRACE=1`). `tools/rollback_suite.py` `walk_1v1` presses by these.
 

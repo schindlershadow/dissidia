@@ -203,7 +203,7 @@ const EnvOpt k_env_opts[] = {
     {"ALLOW_PTRACE", EC_DATA, 'e', "", "Linux: let any process of this user attach a debugger to the game."},
     {"DBG_COMBO", EC_DATA, 'e', "", "Start with the Jecht combo timing helper on (also in the Debug page)."},
     {"DBG_NOAI", EC_DATA, 'e', "", "Start with the enemy AI off (also in the Debug page)."},
-    {"LOCK_RING", EC_CAMERA, 'k', "", "A ring in the scene on the fighter you are locked on to. Off: the game's flat crosshair."},
+    {"LOCK_RING", EC_CAMERA, 'k', "", "A ring in the scene on your target. Off: the game's flat crosshair."},
     {"HITCAM", EC_CAMERA, 'k', "", "The cinematic camera handling during special moves and hits. Off: the game's own camera there."},
     {"FPS_LOG", EC_DATA, 'e', "", "Log the logic rate, time step and pose changes every 5 seconds."},
 

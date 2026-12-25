@@ -10846,9 +10846,11 @@ void finish_scrub_step(uint32_t a, const char* why) {   // takes the finish's wi
     const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); const bool dec = g_ram[psp_off((a + 0x126Bu))] == 1u;
     const bool is_slot = a == srd(g_bs + 56u) || a == srd(g_bs + 60u);
     if (!((f0 & 0x20000000u) || (w0 & 2u) || dec || (is_slot && (f0 & 2u))) || own_invincible(a)) return;
-    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx) wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0u;
+    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx)
+    static const bool marks_old = ENV_HOT("PSPRECOMP_TAGTEAM_FINSCRUB_MARKS_OLD") != nullptr;   // (old: these two stayed set, and the step ran again every tick)
+    if (!marks_old) { wr(a + 908u, w0 & ~2u); gw_b(g_ram, psp_off((a + 0x126Bu))) = 0u; }
     if (is_slot) { const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) gw_b(g_ram, psp_off((L + 0x126u))) = 1u; }
-    if (g_log) std::fprintf(stderr, "[FINSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", dissidia_battle_age() / 60.0f, role_of(a), a, why, f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
+    if (g_log) std::fprintf(stderr, "[FINSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", dissidia_battle_age() / 60.0f, role_of(a), a, why, f0, rd(a + 0x380u), w0, rd(a + 908u), dec && !marks_old ? ", decided byte cleared" : "");
 }
 uint32_t g_finscrub_gen = ~0u; float g_finscrub_since[2] = {-1.f, -1.f}; uint32_t g_frozen_gen = ~0u; float g_frozen_since[2][2] = {{-1.f, -1.f}, {-1.f, -1.f}};   // (frozen_fix's timers: ttser::all)
 void frozen_fix() {
