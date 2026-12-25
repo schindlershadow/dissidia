@@ -11,7 +11,10 @@ using namespace vkgl;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
-static void queue_one(PresentQueue& q, double due, int tag, double late = 1000, bool real = false) {
+// The host may be busy and stall this thread anywhere for any time, so: no frame goes late unless the test means it to,
+// and what depends on the time is checked against the time measured.
+constexpr double kNever = 1e12;
+static void queue_one(PresentQueue& q, double due, int tag, double late = kNever, bool real = false) {
     PresentItem it;
     it.real = real;
     it.slot = q.acquire_slot(10000);
@@ -22,18 +25,26 @@ static void queue_one(PresentQueue& q, double due, int tag, double late = 1000, 
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 
 int main() {
-    {   // order kept, each no earlier than due
+    {   // order kept, each no earlier than due; one is skipped only when the next was due (newest wins)
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 + 200 * (i + 1), i);   // far apart: a busy host must not make the next one due
+        const auto due = [&](int i) { return t0 + 200 * (i + 1); };
+        for (int i = 0; i < 4; i++) queue_one(q, due(i), i);
         PresentItem it;
-        for (int i = 0; i < 4; i++) { CHECK(q.next(&it)); CHECK(it.w == i); CHECK(present_now_ms() >= it.due_ms - 0.01); q.done(it.slot, true); }
+        for (int last = -1; last < 3; last = it.w) {
+            CHECK(q.next(&it));
+            const double now = present_now_ms();
+            CHECK(it.w > last);
+            CHECK(now >= due(it.w) - 0.01);
+            for (int skipped = last + 1; skipped < it.w; skipped++) CHECK(now >= due(skipped + 1));
+            q.done(it.slot, true);
+        }
     }
     {   // a frame more than late_ms past due is skipped and its slot freed
         PresentQueue q;
         const double t0 = present_now_ms();
-        queue_one(q, t0 - 20000, 1, 10000);   // wide margins: a loaded host delays this thread
-        queue_one(q, t0, 2, 10000);
+        queue_one(q, t0 - 20000, 1, 10000);
+        queue_one(q, t0, 2);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
         uint64_t shown, late, replaced, full;
@@ -43,17 +54,25 @@ int main() {
     {   // newest wins: a frame whose successor is due already is skipped; the newest one never is for that reason
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 - 3 + i, i, 10000);
+        for (int i = 0; i < 4; i++) queue_one(q, t0 - 3 + i, i);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 3); q.done(it.slot, true);
         uint64_t shown, late, replaced, full;
         q.counts(&shown, &late, &replaced, &full);
         CHECK(shown == 1 && late == 0 && replaced == 3);
     }
+    {   // and not before its successor is due, were that 1 ms away (on a clock of the test.s own)
+        PresentQueue q;
+        q.now_ms = [] { static double t = 1000; return t += 0.01; };   // creeps: a queue that waits still ends
+        queue_one(q, 1000, 0);
+        queue_one(q, 1001, 1);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 0); q.done(it.slot, true);
+    }
     {   // 4 frames 1 ms apart, a slow consumer: order kept, the last one always shown
         PresentQueue q;
         const double t0 = present_now_ms();
-        for (int i = 0; i < 4; i++) queue_one(q, t0 + 1 + i, i, 10000);
+        for (int i = 0; i < 4; i++) queue_one(q, t0 + 1 + i, i);
         std::vector<int> seen;
         std::atomic<int> last{-1};
         std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); sleep_ms(5); last = it.w; q.done(it.slot, true); } });
@@ -65,7 +84,7 @@ int main() {
     }
     {   // under one period late with nothing behind it: shown
         PresentQueue q;
-        queue_one(q, present_now_ms() - 5000, 5, 10000);
+        queue_one(q, present_now_ms() - 5000, 5);
         PresentItem it;
         CHECK(q.next(&it)); CHECK(it.w == 5); q.done(it.slot, true);
     }
@@ -77,18 +96,28 @@ int main() {
         CHECK(q.acquire_slot(100) == -1);
         const double waited = present_now_ms() - a;
         std::printf("full queue waited %.1f ms\n", waited);
-        CHECK(waited >= 99 && waited < 1000);
+        CHECK(waited >= 99 && present_now_ms() < t0 + 60000);   // gave up, long before a slot came free
         // drop() empties it, also while the presenter sleeps towards a due time far away
         std::atomic<int> got{0};
         std::thread th([&] { PresentItem it; while (q.next(&it)) { got = it.w; q.done(it.slot, true); } });
         sleep_ms(20);
-        const double b = present_now_ms();
         q.drop();
-        CHECK(present_now_ms() - b < 1000);
+        CHECK(present_now_ms() < t0 + 60000);   // did not wait for the due time
         CHECK(got == 0);
         for (int i = 0; i < PresentQueue::kSlots; i++) CHECK(q.acquire_slot(0) >= 0);   // every slot free again
         q.stop();
         th.join();
+    }
+    {   // a slot not taken for a while is idle; one in use never is
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        const int a = q.acquire_slot(0);
+        CHECK(a == 0 && !q.idle(a, 0) && !q.idle(1, 1e12));
+        CHECK(q.idle(1, 20));
+        q.done(a, true);
+        CHECK(!q.idle(a, 1000) || present_now_ms() - t0 > 1000);
+        sleep_ms(30);
+        CHECK(q.idle(a, 20));
     }
     {   // drop() waits for the frame in hand, which sees that it was dropped
         PresentQueue q;
@@ -115,7 +144,9 @@ int main() {
         PresentQueue q;
         for (int i = 0; i < PresentQueue::kSlots; i++) queue_one(q, present_now_ms() + 60000, i);
         std::thread th([&] { sleep_ms(20); q.fail(); });
-        CHECK(q.acquire_slot(5000) == -1);
+        const double a = present_now_ms();
+        CHECK(q.acquire_slot(60000) == -1);
+        CHECK(present_now_ms() - a < 60000);   // woken by fail(), not by the timeout
         q.drop();
         CHECK(q.dead());
         th.join();
@@ -123,13 +154,14 @@ int main() {
     {   // the producer and consumer together: order kept across many frames and drops
         PresentQueue q;
         std::vector<int> seen;
-        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); q.done(it.slot, true); } });
-        for (int i = 0; i < 3000; i++) { queue_one(q, present_now_ms(), i, 1e9); if (i % 97 == 0) q.drop(); }
-        sleep_ms(50);
+        std::atomic<int> last{-1};
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); last = it.w; q.done(it.slot, true); } });
+        for (int i = 0; i < 3000; i++) { queue_one(q, present_now_ms(), i); if (i % 97 == 0) q.drop(); }
+        while (last != 2999) sleep_ms(1);   // the newest is never skipped (a hang here: ctest's timeout)
         q.stop();
         th.join();
         for (size_t i = 1; i < seen.size(); i++) CHECK(seen[i] > seen[i - 1]);
-        CHECK(!seen.empty());
+        CHECK(!seen.empty() && seen.back() == 2999);
     }
     {   // queued out of order (a generated frame the host finished after a later real frame was queued): shown in due order
         PresentQueue q;
@@ -152,7 +184,7 @@ int main() {
         auto put = [&](double due, bool real) {
             PresentItem it;
             it.slot = q.acquire_slot(10000, real);
-            it.due_ms = due; it.late_ms = 10000; it.real = real;
+            it.due_ms = due; it.late_ms = due < t0 - 10000 ? 10000 : kNever; it.real = real;
             q.push(it);
         };
         uint64_t shown, late, replaced, full, lost;

@@ -342,7 +342,9 @@ def main():
     has_fg = os.path.isdir(fg_bin) and any(n.startswith("psprecomp-fg-") for n in os.listdir(fg_bin))
     subprocess.check_call([sys.executable, os.path.join(a.repo, "release", "third_party_notices.py"),
                            "--versions", os.path.join(a.repo, "toolchain", "versions.json"),
-                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")] + (["--fg-helpers"] if has_fg else []))
+                           "-o", os.path.join(out, "licenses", "THIRD-PARTY-NOTICES.txt")] + (["--fg-helpers", "windows" if win else "linux"] if has_fg else []))
+    if has_fg:   # GPL-3.0: the notice file of LSFG4-VK goes with its program
+        shutil.copy2(os.path.join(a.repo, "runtime", "third_party", "lsfg4-vk", "NOTICE.md"), os.path.join(out, "licenses", "lsfg4-vk-NOTICE.md"))
     keyfile = os.path.join(a.repo, "games", "dissidia", "update_key.pub")
     if os.path.isfile(keyfile):
         shutil.copy2(keyfile, os.path.join(out, "game", "update_key.pub"))

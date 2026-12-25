@@ -1335,6 +1335,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Result";
             m.value = frame_gen_result();
             m.help = "Frame Generation\n" + m.value;
+            std::replace(m.help.begin() + 17, m.help.end(), '\n', ' ');   // the toast's two lines, wrapped by the panel here
             if (m.value == psp_fg_refusal() || m.value.rfind("Not installed:", 0) == 0)
                 m.value = m.value.substr(0, m.value.find(':'));   // too long for the row: the reason is in the description
             break;
@@ -2738,6 +2739,7 @@ void frame_gen_pick(int i) {
     const bool vk = renderer_vulkan_at_start();
     g_fg_restart = i && (!vk || (psp_fg_other_generator() && frame_gen_restart_helps()));
     if (i) {
+        if (psp_fg_retry()) g_fg_ready = false;   // damaged files: check and download them again
         lossless_look();
         const auto it = g_saved.find("renderer");
         const std::string before = it == g_saved.end() ? std::string() : it->second;

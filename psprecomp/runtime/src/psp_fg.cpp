@@ -21,10 +21,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <thread>
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
 #endif
 #include <algorithm>
 #include <atomic>
@@ -34,7 +39,8 @@ std::atomic<FgMode> g_mode{FgMode::Off};
 std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_allow{false};
-std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0};
+std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_picks{0};
+std::atomic<bool> g_damaged{false};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
@@ -55,6 +61,8 @@ struct Session {
     std::atomic<int> done{0};   // 0: a worker is busy with it, 1: it succeeded, -1: it failed (err)
     std::string err;
     std::atomic<bool> no_dll{false};   // LSFG without a usable Lossless.dll: not the host's fault, and no use trying again
+    FgFail fail = FgFail::NoStart;     // with done == -1
+    std::string file;                  // the program's name
 };
 
 struct Images {
@@ -81,6 +89,9 @@ struct State {
     FgHostTime host_time;
     FgNeed need;
     FgLosses losses;
+    int start_fails = 0;   // in a row
+    bool worked = false;   // a context was open: from then on "stopped", not "could not start"
+    unsigned picks = 0;
     FgFixed fixed_n;
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
@@ -168,7 +179,12 @@ bool open_context(int w, int h) {
     for (int i = 0; i < 2; i++) { h_.src[i] = im.src[i].handle; im.src[i].handle = -1; }
     for (int i = 0; i < kOut; i++) { h_.out[i] = im.out[i].handle; im.out[i].handle = -1; }
     h_.timeline = timeline;
-    work(S.s, [w, h, h_](Session& s) { return s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err); });
+    work(S.s, [w, h, h_, mako = S.engine == FgEngine::Mako](Session& s) {
+        if (s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err)) return true;
+        // MAKO FG's model is read here: a damaged file is not a size that is refused (24 MB are hashed, so on this thread)
+        if (mako && !psp_fg_installed(psp_fg_manifest())) s.fail = FgFail::Damaged;
+        return false;
+    });
     return true;
 }
 
@@ -205,14 +221,25 @@ void drop_host() {
     S.step = Step::None;
 }
 
+const char* engine_name() { return S.engine == FgEngine::Lsfg ? "LSFG" : "MAKO FG"; }
+
+// Off until the player picks a mode again (or another engine): said on screen and on the settings' Result row.
+void give_up(FgFail f, const std::string& file) {
+    if (S.s) drop_host();
+    S.off = true;
+    if (f == FgFail::Damaged || f == FgFail::Removed) g_damaged = true;   // the next pick downloads again
+    g_refusal = fg_fail_text(engine_name(), f, file);
+    std::fprintf(stderr, "[FG] off for this session: %s\n", g_refusal.c_str());
+    ge_draw_toast(g_refusal.c_str(), 8000);
+}
+
 void host_lost(double now, const std::string& why) {
     std::fprintf(stderr, "[FG] host lost: %s\n", why.c_str());
+    const std::string file = S.s->file;
     drop_host();
     S.restart_at = now + 2000;
     if (S.losses.add(now)) {
-        S.off = true;
-        std::fprintf(stderr, "[FG] off for this session: three host losses within 60 s\n");
-        ge_draw_toast(S.engine == FgEngine::Lsfg ? "LSFG stopped. Frames are no longer generated." : "MAKO FG stopped. Frames are no longer generated.", 5000);
+        give_up(S.worked ? FgFail::Stopped : FgFail::NoStart, file);
     }
 }
 
@@ -221,9 +248,9 @@ void refuse(int w, int h, const std::string& why) {
     S.refused_w = w; S.refused_h = h;
     g_capping = false;
     const bool told = !g_refusal.empty();
-    g_refusal = "Size " + std::to_string(w) + "x" + std::to_string(h) + " not supported: " + why;
-    std::fprintf(stderr, "[FG] %s\n", g_refusal.c_str());
-    if (!told) ge_draw_toast(("Frame Generation: " + g_refusal).c_str(), 5000);
+    g_refusal = fg_refused_text(w, h);
+    std::fprintf(stderr, "[FG] %dx%d refused: %s\n", w, h, why.c_str());
+    if (!told) ge_draw_toast(g_refusal.c_str(), 8000);
 }
 
 // One step towards a host with a context of w x h (0: size unknown), and the checks on the one there is.
@@ -249,21 +276,46 @@ void host_step(double now, int w, int h) {
                 const Lossless l = psp_find_lossless();
                 if (!l.ok) { s.err = l.why; s.no_dll = true; return false; }
                 program = psp_fg_lsfg_program();
-                if (program.empty()) { s.err = "the game's folder is unknown"; return false; }
-                return s.host.start(program, l.dll, gpu, &s.err);
+                model = l.dll;
+            } else {
+                psp_fg_engine(&program, &model);
+                if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; s.fail = FgFail::Damaged; return false; }
             }
-            psp_fg_engine(&program, &model);
-            if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; return false; }
-            if (s.host.start(program, model, gpu, &s.err)) return true;
-            if (!psp_fg_installed(psp_fg_manifest())) s.err += " (the installed files are no longer right)";
+            // Test aid PSPRECOMP_FG_TEST_PROGRAM=<file>: run as the host instead (a missing or broken one)
+            if (const char* test = std::getenv("PSPRECOMP_FG_TEST_PROGRAM")) program = test;
+            const auto path = std::filesystem::u8path(program);
+            s.file = program.empty() ? "psprecomp-fg-lsfg" : path.filename().u8string();
+            if (!program.empty() && s.host.start(program, model, gpu, &s.err)) return true;
+            const char* glibc = nullptr;
+#ifdef __GLIBC__
+            if (engine == FgEngine::Mako) glibc = gnu_get_libc_version();   // our helpers are built for old ones
+            if (glibc && std::getenv("PSPRECOMP_FG_TEST_GLIBC")) glibc = std::getenv("PSPRECOMP_FG_TEST_GLIBC");
+#endif
+            std::error_code ec;
+            s.fail = fg_start_fail(engine != FgEngine::Mako || psp_fg_installed(psp_fg_manifest()),
+                                   !program.empty() && std::filesystem::exists(path, ec),
+#ifdef _WIN32
+                                   false,
+#else
+                                   engine == FgEngine::Mako,
+#endif
+                                   s.err, glibc);
             return false;
         });
         break;
     }
     case Step::Starting:
-        if (S.s->done == 1) { S.step = Step::Idle; std::fprintf(stderr, "[FG] host started\n"); }
+        if (S.s->done == 1) { S.step = Step::Idle; S.start_fails = 0; std::fprintf(stderr, "[FG] host started\n"); }
         else if (S.s->done == -1) {
-            if (!S.s->no_dll) return host_lost(now, "start failed: " + S.s->err);
+            if (!S.s->no_dll) {
+                std::fprintf(stderr, "[FG] start failed: %s\n", S.s->err.c_str());
+                const FgFail fail = S.s->fail;
+                const std::string file = S.s->file;
+                drop_host();
+                S.restart_at = now + 2000;
+                if (fail == FgFail::Damaged || fail == FgFail::Removed || ++S.start_fails >= 3) give_up(fail, file);
+                return;
+            }
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
             ge_draw_toast(("Frame Generation: " + S.s->err).c_str(), 5000);
             drop_host();
@@ -277,8 +329,9 @@ void host_step(double now, int w, int h) {
         else { destroy_images(); refuse(w, h, "the shared images cannot be created"); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_capping = true; g_refusal.clear(); }
+        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; S.worked = true; g_capping = true; g_refusal.clear(); }
         else if (S.s->done == -1) {
+            if (S.s->fail == FgFail::Damaged) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::Damaged, S.s->file); }
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             refuse(S.im.w, S.im.h, S.s->err);
             destroy_images();
@@ -340,22 +393,50 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     return prefix;
 }
 
-// Test aid PSPRECOMP_FG_TEST_HUDHASH=1: a hash of the HUD layers' bytes as each picture is composed (fg_check hudsame:
-// a generated frame must carry, byte for byte, what its real frame carries).
-void log_hud_hash(const GeSceneFrame& f, bool real) {
-    static std::vector<uint8_t> px;
-    px.resize(size_t(f.w) * f.h * 4);
+// Test aid PSPRECOMP_FG_TEST_HUDHASH=1 (fg_check hudsame), read back from what really goes out: a hash of the HUD layers
+// each picture is composed with, for a generated picture how many pixels of the composed one are not those layers over the
+// host's output, and for each input of the host how many pixels are not the scene without HUD.
+const bool g_hud_test = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
+std::vector<uint8_t> read_fbo_px(GLuint fbo, int w, int h) {
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    GLint bound = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return px;
+}
+std::vector<uint8_t> read_tex_px(GLuint tex, int w, int h) {
     GLint bound = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.read_fbo);
-    uint64_t h = 1469598103934665603ull;
-    for (unsigned tex : {f.hud_tex, f.white_tex}) {
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glReadPixels(0, 0, f.w, f.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        for (uint8_t b : px) h = (h ^ b) * 1099511628211ull;
-    }
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return read_fbo_px(S.im.read_fbo, w, h);
+}
+// pixels whose colour differs by more than 2
+int apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    int n = 0;
+    for (size_t i = 0; i + 3 < a.size(); i += 4)
+        n += std::abs(a[i] - b[i]) > 2 || std::abs(a[i + 1] - b[i + 1]) > 2 || std::abs(a[i + 2] - b[i + 2]) > 2;
+    return n;
+}
+void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real) {
+    const auto hud = read_tex_px(f.hud_tex, f.w, f.h), white = read_tex_px(f.white_tex, f.w, f.h);
+    uint64_t h = 1469598103934665603ull;
+    for (const auto* px : {&hud, &white}) for (uint8_t b : *px) h = (h ^ b) * 1099511628211ull;
     std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
+    if (real || f.w != S.im.w || f.h != S.im.h) return;   // shortcut: compared only where layers and output are one size
+    auto want = read_tex_px(scene, f.w, f.h);
+    for (size_t i = 0; i + 3 < want.size(); i += 4)
+        for (int c = 0; c < 3; c++)
+            want[i + c] = uint8_t(std::min<int>(white[i + c], std::min(255, (want[i + c] * (255 - hud[i + 3]) + 127) / 255 + hud[i + c])));
+    std::fprintf(stderr, "[FGHUD] composed %d\n", apart(want, read_fbo_px(S.im.comp_fbo, f.w, f.h)));
+}
+void log_hud_input(const GeSceneFrame& f, GLuint src_fbo) {
+    const auto got = read_fbo_px(src_fbo, S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.comp_fbo, S.im.w, S.im.h);
+    std::fprintf(stderr, "[FGHUD] input %d\n", apart(got, read_fbo_px(S.im.comp_fbo, S.im.w, S.im.h)));
 }
 
 // Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
@@ -363,8 +444,7 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud.hud_tex, hud.white_tex);
     if (!dump.empty()) write_picture(dump + "gen.tga");
-    static const bool hash = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
-    if (hash) log_hud_hash(hud, real);
+    if (g_hud_test) log_hud_picture(scene, hud, real);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
@@ -373,10 +453,20 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 // The scene into a source image, then handed to the host.
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
-    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too (fg_check must fail on it)
-    static const bool hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED") != nullptr;
-    if (hudfeed) ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, f.scene_tex, f.hud_tex, f.white_tex);
-    ge_draw_copy_texture(hudfeed ? S.im.comp_tex : f.scene_tex, hudfeed ? S.im.w : f.w, hudfeed ? S.im.h : f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too, =part: only one element of it, the
+    // player's BRV number (fg_check must fail on both)
+    static const char* hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED");
+    if (hudfeed) {
+        const bool part = std::strcmp(hudfeed, "part") == 0;
+        const int w = S.im.w, h = S.im.h;   // the number's place on the PSP's 480 x 272 screen, rows counted from the bottom
+        const int x0 = part ? w * 60 / 480 : 0, x1 = part ? w * 140 / 480 : w, y0 = part ? h * 32 / 272 : 0, y1 = part ? h * 77 / 272 : h;
+        ge_draw_composite(S.im.comp_fbo, w, h, f.scene_tex, f.hud_tex, f.white_tex);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.comp_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, S.im.src_fbo[b.src]);
+        glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    if (g_hud_test) log_hud_input(f, S.im.src_fbo[b.src]);
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
@@ -582,6 +672,8 @@ bool psp_fg_available(std::string* why) {
         g_why.clear();
         // On OpenGL it can be picked wherever Vulkan can (picking it switches); the GPU is asked once Vulkan runs.
         g_available = vkgl::active() ? vkgl::fg_supported(&g_why) : vkgl::available(&g_why);
+        // (the probe's reason is for the log: it names Vulkan calls)
+        if (!g_available && !vkgl::active()) g_why = "Frame generation needs Vulkan, which does not work here. Update the graphics driver.";
     }
     if (why) *why = g_why;
     return g_available;
@@ -592,6 +684,15 @@ bool psp_fg_available(std::string* why) {
 }
 
 std::string psp_fg_refusal() { return g_refusal; }
+bool psp_fg_retry() {
+    g_picks++;
+    g_refusal.clear();   // the Result row goes with the pick; frames are not presented while the menu is open
+    const bool damaged = g_damaged.exchange(false);
+#ifdef PSPRECOMP_HAVE_FG
+    if (damaged) psp_fg_forget_installed();
+#endif
+    return damaged;
+}
 void psp_fg_dll_found() { g_dll_found++; }
 
 void psp_fg_poll() {
@@ -637,9 +738,15 @@ bool psp_fg_present(GLuint fbo) {
         S.pace = FgPace{};   // its host's time is measured anew
         S.host_time = FgHostTime{};
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
-        S.off = S.no_dll.on = false;
+        S.picks = g_picks - 1;                                 // and the same fresh start as a pick
+    }
+    if (const unsigned picks = g_picks; picks != S.picks) {   // the player picked a mode: try again
+        S.picks = picks;
+        if (S.on && S.off) ge_draw_want_scene(true);
+        S.off = S.no_dll.on = S.worked = false;
         g_refusal.clear();
         S.losses = {};
+        S.start_fails = 0;
         S.restart_at = 0;
         S.refused_w = S.refused_h = 0;
     }

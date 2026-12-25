@@ -2408,6 +2408,9 @@ static bool swap_timed(int dw, int dh) {
     it.real = gl.next_real;
     gl.next_real = true;
     it.slot = p.queue.acquire_slot(slot_wait, it.real);
+    // Images of a queue that was deeper (4x at 240, a halved rate) go again: at 4K each is 32 MiB, 63 with HDR.
+    for (int i = 0; i < PresentQueue::kSlots; i++)
+        if (gl.present_img[i].valid() && p.queue.idle(i, 5000)) { defer_destroy(gl.present_img[i]); gl.present_img[i] = Img{}; }
     Img& src = gl.fb0_color;
     if (it.slot >= 0) {
         Img& dst = gl.present_img[it.slot];

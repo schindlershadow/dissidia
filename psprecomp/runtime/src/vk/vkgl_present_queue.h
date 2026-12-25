@@ -33,8 +33,10 @@ struct PresentItem {
 class PresentQueue {
 public:
     // 4x at 240 with jitter, or a rate that halves, has 12 frames waiting (psp_fg_pace.cpp; test_fg_pace), one on its way
-    // out. An image is made only when its slot is first used (the lowest free one is taken), so a shallow queue costs no more.
+    // out. An image is made only when its slot is first used (the lowest free one is taken) and goes when the slot has not been
+    // taken for a while, so a shallow queue costs no more.
     static constexpr int kSlots = 14;
+    double (*now_ms)() = present_now_ms;   // tests give their own: what next() holds frames against
 
     // ---- render thread
     /// A free slot, waiting at most timeout_ms for one; -1: none (or the presenter is gone).
@@ -46,9 +48,14 @@ public:
             return got >= 0 || dead_ || quit_;
         });
         if (dead_ || quit_) got = -1;
-        if (got >= 0) used_[got] = true;
+        if (got >= 0) { used_[got] = true; taken_ms_[got] = present_now_ms(); }
         else { full_++; real_lost_ += real; }
         return got;
+    }
+    /// The slot is free and was not taken for idle_ms: its image can go (the queue has been shallower than it).
+    bool idle(int slot, double idle_ms) {
+        std::lock_guard<std::mutex> lk(m_);
+        return !used_[slot] && present_now_ms() - taken_ms_[slot] > idle_ms;
     }
     void push(const PresentItem& it) {
         std::lock_guard<std::mutex> lk(m_);
@@ -78,7 +85,7 @@ public:
             cv_.wait(lk, [&] { return quit_ || dead_ || !q_.empty(); });
             if (quit_ || dead_) return false;
             const PresentItem it = q_.front();
-            const double now = present_now_ms();
+            const double now = now_ms();
             const bool late = now - it.due_ms > it.late_ms;
             // A generated frame too late, or with a newer one due, is skipped. A real one is always shown: with more pictures
             // than the display takes, the generated ones give way.
@@ -134,6 +141,7 @@ private:
     std::condition_variable cv_;
     std::deque<PresentItem> q_;
     bool used_[kSlots] = {};
+    double taken_ms_[kSlots] = {};
     bool busy_real_ = false;
     uint64_t real_lost_ = 0;
     bool busy_ = false, quit_ = false, dead_ = false;
