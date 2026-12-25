@@ -1939,6 +1939,17 @@ static bool fxl_bind(int ti) {
     return true;
 }
 
+// Into a part of the bound GL_COPY_WRITE_BUFFER that no draw has used yet
+static void ring_write(size_t at, size_t len, const void* p) {
+    if (g_ring_mode == 1)
+        if (void* dst = glMapBufferRange(GL_COPY_WRITE_BUFFER, (GLintptr)at, (GLsizeiptr)len, GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_FLUSH_EXPLICIT_BIT)) {
+            std::memcpy(dst, p, len);
+            glFlushMappedBufferRange(GL_COPY_WRITE_BUFFER, 0, (GLsizeiptr)len);
+            glUnmapBuffer(GL_COPY_WRITE_BUFFER);
+            return;
+        }
+    glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)at, (GLsizeiptr)len, p);
+}
 static size_t mesh_store_upload();
 static size_t mesh_store_count();
 static void mesh_store_draw(size_t at);
@@ -1997,21 +2008,7 @@ static void flush_batch() {
 #endif
             s.write = 0;
         }
-        bool done = false;
-        if (g_ring_mode == 1) {
-            const GLsizeiptr len = (GLsizeiptr)(n * s.stride);
-            void* dst = glMapBufferRange(GL_COPY_WRITE_BUFFER, (GLintptr)(s.write * s.stride), len,
-                                         GL_MAP_WRITE_BIT | GL_MAP_UNSYNCHRONIZED_BIT | GL_MAP_FLUSH_EXPLICIT_BIT);
-            if (dst) {
-                std::memcpy(dst, s.stage.data(), (size_t)len);
-                glFlushMappedBufferRange(GL_COPY_WRITE_BUFFER, 0, len);
-                glUnmapBuffer(GL_COPY_WRITE_BUFFER);
-                done = true;
-            }
-        }
-        if (!done)
-            glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)(s.write * s.stride),
-                            (GLsizeiptr)(n * s.stride), s.stage.data());
+        ring_write(s.write * s.stride, n * s.stride, s.stage.data());
     }
     const GLint first = persist_n ? 0 : static_cast<GLint>(s.write);
     if (!persist_n && !stored) s.write += n;
@@ -2191,7 +2188,7 @@ static void mesh_store_drop() {
 }
 static void mesh_store_fill(GLuint buf, size_t at, size_t size, const void* p) {
     if (g_copy_buf_bound != buf) { glBindBuffer(GL_COPY_WRITE_BUFFER, buf); g_copy_buf_bound = buf; }
-    glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)at, (GLsizeiptr)size, p);
+    ring_write(at, size, p);
 }
 static uint32_t mesh_store_at(const GeStageMesh& m) {   // its first vertex in the buffer
     auto& b = g_mesh_store; const size_t n = m.v.size();

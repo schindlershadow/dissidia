@@ -687,7 +687,8 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.
-- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
+- Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame. That is the relief; the new
+  shapes add at most 0.13 ms there (three stages, Low and High).
   Retroid Pocket 6 (1080p, 2x) Low with all shapes: 60 frames per second in a quiet fight on all 18 stages, with
   short dips to 50-57 on Sky Fortress Bahamut and Phantom Train that it also has with the setting off. The GPU gets faster with them (Ultimecia's
   Castle 13.0 -> 9.5 ms: fewer calls). The limit there is the render thread: the clock follows the load, and a frame that takes too long
