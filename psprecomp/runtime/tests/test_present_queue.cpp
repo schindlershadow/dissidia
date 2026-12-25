@@ -11,8 +11,9 @@ using namespace vkgl;
 
 #define CHECK(x) do { if (!(x)) { std::fprintf(stderr, "FAIL line %d: %s\n", __LINE__, #x); std::exit(1); } } while (0)
 
-static void queue_one(PresentQueue& q, double due, int tag, double late = 1000) {
+static void queue_one(PresentQueue& q, double due, int tag, double late = 1000, bool real = false) {
     PresentItem it;
+    it.real = real;
     it.slot = q.acquire_slot(10000);
     CHECK(it.slot >= 0);
     it.due_ms = due; it.late_ms = late; it.w = tag;
@@ -130,6 +131,15 @@ int main() {
         for (size_t i = 1; i < seen.size(); i++) CHECK(seen[i] > seen[i - 1]);
         CHECK(!seen.empty());
     }
+    {   // queued out of order (a generated frame the host finished after a later real frame was queued): shown in due order
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 + 400, 2, 10000, true);
+        queue_one(q, t0 + 200, 1);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 1); q.done(it.slot, true);
+        CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
+    }
     // grid due times
     CHECK(present_grid_due(1000, 0, 1005, 10) == 1005);      // first frame: the next boundary
     CHECK(present_grid_due(1001, 1005, 1010, 10) == 1015);   // on time: one period after the last
@@ -147,25 +157,25 @@ int main() {
         };
         uint64_t shown, late, replaced, full, lost;
         PresentItem it;
-        put(t0 - 20000, true);     // late
-        put(t0 - 2, true);         // replaced by the next
+        put(t0 - 20000, true);     // late, but the game's own: shown all the same
+        put(t0 - 2, true);         // its successors are due too: shown all the same
         put(t0 - 1, false);        // replaced by the next, generated
         put(t0, true);             // shown
-        CHECK(q.next(&it)); q.done(it.slot, true);
+        for (int i = 0; i < 3; i++) { CHECK(q.next(&it)); CHECK(it.real); q.done(it.slot, true); }
         q.counts(&shown, &late, &replaced, &full, &lost);
-        CHECK(shown == 1 && lost == 2);
+        CHECK(shown == 3 && replaced == 1 && late == 0 && lost == 0);
         put(t0 + 60000, true); put(t0 + 60001, false);
         q.drop();
         q.counts(&shown, &late, &replaced, &full, &lost);
-        CHECK(lost == 3);
+        CHECK(lost == 1);
         put(t0, true);
         CHECK(q.next(&it)); q.done(it.slot, false);   // taken, then not shown (dropped during the acquire, stale swapchain)
         q.counts(&shown, &late, &replaced, &full, &lost);
-        CHECK(lost == 4);
+        CHECK(lost == 2);
         for (int i = 0; i < PresentQueue::kSlots; i++) put(t0 + 60000 + i, false);
         CHECK(q.acquire_slot(1, true) == -1 && q.acquire_slot(1) == -1);
         q.counts(&shown, &late, &replaced, &full, &lost);
-        CHECK(lost == 5);
+        CHECK(lost == 3);
     }
 
     std::puts("present queue: OK");

@@ -23,7 +23,7 @@ inline double present_grid_due(double now, double last_due, double grid_next, do
 
 struct PresentItem {
     int slot = -1;
-    double due_ms = 0, late_ms = 0;   // skipped when more than late_ms (one period) past due, or when the next one is due
+    double due_ms = 0, late_ms = 0;   // a generated one is skipped when more than late_ms (one period) past due, or when the next one is due
     uint64_t image = 0;               // VkImage in TRANSFER_SRC_OPTIMAL, GL orientation
     int w = 0, h = 0;
     int hdr_peak = 0, hdr_paper = 0;
@@ -51,7 +51,9 @@ public:
     void push(const PresentItem& it) {
         std::lock_guard<std::mutex> lk(m_);
         if (dead_ || quit_) return;
-        q_.push_back(it);
+        auto at = q_.end();   // generated frames are queued as the host finishes them, maybe after a later real frame
+        while (at != q_.begin() && std::prev(at)->due_ms > it.due_ms) --at;
+        q_.insert(at, it);
         cv_.notify_all();
     }
     /// Forgets the queued frames and waits until the presenter is idle.
@@ -76,8 +78,10 @@ public:
             const PresentItem it = q_.front();
             const double now = present_now_ms();
             const bool late = now - it.due_ms > it.late_ms;
-            if (late || (q_.size() > 1 && q_[1].due_ms <= now)) {   // too late, or a newer one is due (newest wins)
-                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++; real_lost_ += it.real;
+            // A generated frame too late, or with a newer one due, is skipped. A real one is always shown: with more pictures
+            // than the display takes, the generated ones give way.
+            if (!it.real && (late || (q_.size() > 1 && q_[1].due_ms <= now))) {
+                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++;
                 cv_.notify_all();
                 continue;
             }
@@ -110,7 +114,7 @@ public:
         forget();
     }
     bool dead() { std::lock_guard<std::mutex> lk(m_); return dead_; }
-    /// real_lost: the game's own frames that never reached the screen (no slot, late, replaced, dropped).
+    /// real_lost: the game's own frames that never reached the screen (no slot, dropped).
     void counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* full, uint64_t* real_lost = nullptr) {
         std::lock_guard<std::mutex> lk(m_);
         *shown = shown_; *late = late_; *replaced = replaced_; *full = full_;
