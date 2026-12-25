@@ -37,6 +37,7 @@ Water, Air, Crystals. They follow the Quality preset (user: "disable in advanced
   over the meadow as slow waves, calm between them, blades out of step with each other. A pushed blade still sways less than a free one.
 - [ ] **R2. Trees**, **without the jitter** the user saw. Find its cause first. Thin twigs stay, no edge-on spikes, no floating sprigs, crown and
   colour close to the original, fade in front of the camera, fewer on Low.
+  **Trees sway in the same wind as the grass** (user): one gust function, clock and direction, evaluated at the world position; branches stiffer, trunk still.
 - [ ] **R3. Marks**: the game's own cracks stay longer, plus dust. Our own crack drawing goes. Check: a rolled-back hit leaves nothing.
 - [ ] **R4. Water**: wakes, rings and splashes on every stage that has water, at that stage's height, with better drops.
 - [ ] **R5. Air**: the effect fits the stage (table). Specks keep away from the camera and never hide a fighter. Limited number.

@@ -1,8 +1,10 @@
-// Grass blades (psp_grass.h). A blade stands still in a buffer of its own; the vertex shader shrinks it with distance and close to the camera and bends
-// it in the wind, from the clock of the drawing alone. Colour, light and state are those of the ground it grows from: one texel, at its root.
+// Grass blades (psp_grass.h). A blade stands still in a buffer of its own; the vertex shader shrinks it with distance and close to the camera, bends it in
+// the wind (psp_wind.h) and presses it down where fighters are (psp_grass_push.h). Colour, light and state are those of the ground it grows from: one texel, at its root.
 #include "psp_grass.h"
 #include "psp_env_hot.h"
+#include "psp_grass_push.h"
 #include "psp_relief_height.h"
+#include "psp_wind.h"
 #include "vk/vkgl.h"
 #include <atomic>
 #include <chrono>
@@ -18,28 +20,41 @@ namespace {
 std::atomic<int> g_level{-1};
 
 const char* const k_decl = R"GLSL(
-uniform vec3 u_wind;   // seconds, how far the grass is seen, 0
-)GLSL";
+uniform vec3 u_wind;   // seconds, how far the grass is seen, how many pushes
+uniform vec4 u_push[24];   // GrassPushes::at, force
+uniform vec4 u_force[24];
+)GLSL" PSP_WIND_GLSL;
 // the share is psp_grass_share()
 const char* const k_grow = R"GLSL(
+    float shine = 1.0;
     {
         float d = length((u_view * vec4(wpos, 1.0)).xyz), t = a_weights0.x;
         float share = clamp((u_wind.y - d) / (0.75 * u_wind.y), 0.0, 1.0);
         float grown = clamp((share - a_weights0.y) * 8.0, 0.0, 1.0) * smoothstep(0.8, 2.2, d);
         vec3 off = a_normal * grown; off.xz *= 1.0 + 0.03 * d;   // fewer blades far away, but wider ones
-        float gust = sin(u_wind.x * 1.3 + wpos.x * 0.45 + wpos.z * 0.3), rustle = sin(u_wind.x * 3.1 + a_weights0.y * 40.0 + wpos.x * 1.7);
-        off.xz += t * t * a_normal.y / max(t, 0.01) * grown * (vec2(0.8, 0.45) * (0.12 + 0.16 * gust) + vec2(0.05, -0.06) * rustle);
+        float h = off.y, down = 0.0; vec2 away = vec2(0.0);   // pressed down, away from what presses
+        for (int i = 0; i < int(u_wind.z); ++i) {
+            vec2 to = wpos.xz - u_push[i].xz; float l = length(to), r = u_push[i].w; bool ring = u_force[i].y > 0.5;
+            if (l >= r) continue;
+            float f = u_force[i].x * (1.0 - smoothstep(ring ? r * 0.8 : r * 0.35, r, l)) * (ring ? smoothstep(r * 0.4, r * 0.8, l) : 1.0) * (1.0 - smoothstep(0.6, 1.5, abs(wpos.y - u_push[i].y)));
+            away += to / max(l, 0.05) * f; down = max(down, f);
+        }
+        float own = a_weights0.y * 40.0, gust = wind_gust(wpos.x, wpos.z, u_wind.x - 0.4 * fract(own));   // each blade a little later than the next
+        float bend = (0.08 + 1.05 * gust + (0.06 + 0.2 * gust) * wind_rustle(wpos.x, wpos.z, u_wind.x, own)) * (1.0 - 0.75 * down);
+        off.y = h * (1.0 - 0.35 * t * bend * bend) * (1.0 - 0.93 * down);
+        off.xz += WIND * (h * t * bend) + away / max(length(away), 1.0) * h * 0.95;
+        shine += 0.4 * t * gust * (1.0 - down);   // a bent blade shows its flat side to the sky: gusts are seen from afar
         wpos += off; n = vec3(0.0, 1.0, 0.0);
     }
 )GLSL";
 
-struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint wind = -1; } g_prog;
+struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint wind = -1, push = -1, force = -1; } g_prog;
 const Prog& program() {
     Prog& p = g_prog; if (p.tried) return p;
     p.tried = true;
-    std::string s = ge_shader_vertex_body(); const std::string at = "    vec3 wpos = (u_world * vec4(p, 1.0)).xyz;\n", decl = "uniform int u_xform;\n";
-    const size_t a = s.find(at); if (a == std::string::npos || s.find(decl) == std::string::npos) { std::fprintf(stderr, "[GRASS] the uber-shader changed: no grass\n"); return p; }
-    s.insert(a + at.size(), k_grow); s.insert(s.find(decl), k_decl);
+    std::string s = ge_shader_vertex_body(); const std::string at = "    vec3 wpos = (u_world * vec4(p, 1.0)).xyz;\n", decl = "uniform int u_xform;\n", colour = "    v_color = col;\n";
+    const size_t a = s.find(at); if (a == std::string::npos || s.find(decl) == std::string::npos || s.find(colour) == std::string::npos) { std::fprintf(stderr, "[GRASS] the uber-shader changed: no grass\n"); return p; }
+    s.insert(s.find(colour) + colour.size(), "    v_color.rgb *= shine;\n"); s.insert(a + at.size(), k_grow); s.insert(s.find(decl), k_decl);
     const char* const vsrc[2] = {ge_shader_vertex_version(), s.c_str()}; std::string fs = ge_shader_fragment_body(); const std::string smp = "texture(u_texture, tc)";   // the ground's colour around the root, not one speck of it
     if (const size_t t = fs.find(smp); t != std::string::npos) fs.replace(t, smp.size(), "textureLod(u_texture, tc, max(log2(float(textureSize(u_texture, 0).x) / 64.0), 0.0))");
     const char* const fsrc[2] = {ge_shader_vertex_version(), fs.c_str()};
@@ -47,19 +62,30 @@ const Prog& program() {
     glShaderSource(v, 2, vsrc, nullptr); glCompileShader(v); glShaderSource(f, 2, fsrc, nullptr); glCompileShader(f);
     glAttachShader(id, v); glAttachShader(id, f); glLinkProgram(id);
     GLint good = 0; glGetProgramiv(id, GL_LINK_STATUS, &good);
-    if (!good) { char log[512] = ""; glGetShaderInfoLog(v, sizeof log, nullptr, log); std::fprintf(stderr, "[GRASS] the shader does not build:\n%s\n", log); glDeleteProgram(id); }
-    else { p.id = id; ge_shader_query_locations(id, &p.u); p.wind = glGetUniformLocation(id, "u_wind"); }
+    if (!good) { char log[512] = ""; glGetProgramInfoLog(id, sizeof log, nullptr, log); if (!log[0]) glGetShaderInfoLog(v, sizeof log, nullptr, log); std::fprintf(stderr, "[GRASS] the shader does not build:\n%s\n", log); glDeleteProgram(id); }
+    else { p.id = id; ge_shader_query_locations(id, &p.u); p.wind = glGetUniformLocation(id, "u_wind"); p.push = glGetUniformLocation(id, "u_push"); p.force = glGetUniformLocation(id, "u_force"); }
     glDeleteShader(v); glDeleteShader(f);
     return p;
 }
 
 using Clock = std::chrono::steady_clock;
+int (*g_walkers)(float*, int) = nullptr;
+GrassPushes g_pushes; float g_wind = 0;   // of this picture: every draw of it, and the second one for the ambient occlusion, has the same
+void next_picture() {
+    static WindClock clock; static double last = 0; static const char* const fixed = ENV_HOT("PSPRECOMP_WIND_STEP");   // ms a picture, for films and measurements
+    const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), step = fixed ? std::atof(fixed) / 1000 : 0;
+    g_wind = clock.advance(now, float(step));
+    float p[24]; const int n = g_walkers ? g_walkers(p, 8) : 0;
+    g_pushes.step(p, n, float(step > 0 ? step : now - last), psp_grass_level() * 8); last = now;
+}
+void set_wind(const Prog& p, float far, bool pressed) { glUniform3f(p.wind, g_wind, far, pressed ? float(g_pushes.n) : 0.0f); }
+void set_pushes(const Prog& p) { if (g_pushes.n) { glUniform4fv(p.push, g_pushes.n, g_pushes.at[0]); glUniform4fv(p.force, g_pushes.n, g_pushes.force[0]); } }
 struct Buf {   // sent: its bytes that are on the graphics card
     GLuint vbo = 0, vao = 0; Clock::time_point used; size_t sent = 0; uint64_t pass = ~0ull; float view[12] = {}, proj[16] = {};
 };
 std::unordered_map<uint32_t, Buf> g_buf;   // by GeGrass::id
-struct Range { uint32_t first, last; GLsizei n; size_t at; };
-struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float wind[2]; std::vector<Range> ranges; };
+struct Range { uint32_t first, last; GLsizei n; size_t at; bool pressed; };
+struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float far; std::vector<Range> ranges; };
 std::vector<Done> g_done;   // drawn in this picture (psp_grass_draw_again)
 size_t g_drawn = 0, g_corners = 0;   // in this picture, for the log
 GLuint g_ibo[2] = {}; size_t g_ibo_n[2] = {};   // one blade after the other, 3 and 5 corners; the blades there is room for
@@ -71,6 +97,14 @@ GLuint blade_index(int kind, size_t blades) {
     if (g_ibo[kind]) glDeleteBuffers(1, &g_ibo[kind]);
     glGenBuffers(1, &g_ibo[kind]); glBindBuffer(GL_COPY_WRITE_BUFFER, g_ibo[kind]); glBufferData(GL_COPY_WRITE_BUFFER, GLsizeiptr(i.size() * 4), i.data(), GL_STATIC_DRAW);
     g_ibo_n[kind] = n; return g_ibo[kind];
+}
+// those nobody stands near first: they go without the loop over the pushes
+void draw_ranges(const Prog& p, float far, const std::vector<Range>& ranges) {
+    for (const bool pressed : {false, true}) {
+        if (std::none_of(ranges.begin(), ranges.end(), [&](const Range& r) { return r.pressed == pressed; })) continue;
+        set_wind(p, far, pressed); if (pressed) set_pushes(p);
+        for (const Range& r : ranges) if (r.pressed == pressed) glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at));
+    }
 }
 Buf& bind_buffer(const GeGrass& g) {
     const GLuint ibo = blade_index(g.corners == 5, g.v.size() / size_t(g.corners));
@@ -104,6 +138,7 @@ int psp_grass_level() {
     std::fprintf(stderr, "[GRASS] level %d\n", v);
     return v;
 }
+void psp_grass_set_walkers(int (*fn)(float*, int)) { g_walkers = fn; }
 void psp_grass_set_level(int level) { g_level.store(std::clamp(level, 0, 3)); }
 
 void psp_grass_drop() {
@@ -114,6 +149,7 @@ void psp_grass_drop() {
 void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, bool alpha_double, float alpha_override, uint64_t pass) {
     if (const auto b = g_buf.find(g.id); b != g_buf.end() && b->second.pass == pass && !std::memcmp(b->second.view, x.view, 48) && !std::memcmp(b->second.proj, x.proj, 64)) return;
     static uint64_t last = ~0ull; static size_t room = 0;
+    if (pass >> 32 != last >> 32) next_picture();
     if (pass != last) {
         static const bool log = ENV_HOT("PSPRECOMP_STAGE_MESH_LOG") != nullptr; static uint32_t passes = 0;
         if (log && ++passes % 120 == 0) std::fprintf(stderr, "[GRASS] %zu blades drawn, %zu vertices\n", g_drawn, g_corners);
@@ -128,6 +164,7 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
         for (int c = 0; c < 4; c++) plane[k][c] = full[c * 4 + 3] + (k == 4 ? 0.0f : k & 1 ? -full[c * 4 + k / 2] : full[c * 4 + k / 2]);
         const float l = std::sqrt(plane[k][0] * plane[k][0] + plane[k][1] * plane[k][1] + plane[k][2] * plane[k][2]); for (float& c : plane[k]) c /= std::max(l, 1e-9f);
     }
+    const auto near = [](const GeGrassCell& c) { for (int i = 0; i < g_pushes.n; i++) if (const float* a = g_pushes.at[i]; std::hypot(a[0] - c.mid[0], a[2] - c.mid[2]) < c.r + a[3]) return true; return false; };
     bool ready = false; const size_t tri = g.corners == 5 ? 9 : 3; size_t drawn = 0;
     for (const GeGrassCell& c : g.cells) {
         const float d = std::sqrt((c.mid[0] - eye[0]) * (c.mid[0] - eye[0]) + (c.mid[1] - eye[1]) * (c.mid[1] - eye[1]) + (c.mid[2] - eye[2]) * (c.mid[2] - eye[2])) - c.r;
@@ -148,16 +185,15 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
             glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f);
             if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
             if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
-            static const auto t0 = Clock::now(); const double s = std::chrono::duration<double>(Clock::now() - t0).count();
-            const float at = float(std::fmod(s, 20 * 6.283185307179586)); glUniform3f(p.wind, at, g.far, 0.0f);   // 20 turns: both waves are whole there (1.3 and 3.1 a second)
-            Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.wind[0] = at; o.wind[1] = g.far;
+            Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.far = g.far;
             std::memcpy(o.world, x.world, 48); std::memcpy(o.view, x.view, 48); std::memcpy(o.proj, x.proj, 64);   // x only points at the caller's
         }
         if (size_t(c.first + n) * size_t(g.corners) > there) continue;
-        const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4};
-        glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at)); g_done.back().ranges.push_back(r);
+        const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4, near(c)};
+        g_done.back().ranges.push_back(r);
         drawn += n;
     }
+    if (ready) draw_ranges(g_prog, g.far, g_done.back().ranges);
     g_drawn += drawn; g_corners += drawn * size_t(g.corners);
 }
 
@@ -167,10 +203,10 @@ bool psp_grass_draw_again(const float view[12]) {
         if (d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
         d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
         d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
-        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false); glUniform3f(p.wind, d.wind[0], d.wind[1], 0.0f);
+        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false);
         if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
         glBindVertexArray(d.vao); any = true;
-        for (const Range& r : d.ranges) glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at));
+        draw_ranges(p, d.far, d.ranges);
     }
     return any;
 }

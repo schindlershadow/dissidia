@@ -22,4 +22,6 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
 /// Draw the blades of the last picture once more, exactly where they were, into the bound target. True if there were any; the caller sets depth test and
 /// blending, and binds something harmless to texture unit 0. `view`: only those this camera saw.
 bool psp_grass_draw_again(const float view[12]);
+/// Where the fighters stand (x y z of their feet), at most `max`; returns how many. Grass bends away from them. Render thread, reads only.
+void psp_grass_set_walkers(int (*fn)(float* xyz, int max));
 void psp_grass_drop();   // another stage: the graphics card forgets them

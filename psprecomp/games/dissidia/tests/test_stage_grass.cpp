@@ -1,5 +1,6 @@
 // Where grass blades stand: only on level ground whose picture is green, never through another surface, always the same, never too many.
 #include "../runtime/stage_grass.h"
+#include "psp_wind.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -64,6 +65,8 @@ int main() {
     const auto split = stage_grass({part(LAWN, lawn), part(STONE, wall)}, 3)[0]; bool cross = false;
     for (size_t i = 0; split && i < split->v.size(); i++) cross = cross || (split->v[i].root[2] > 0) != (split->v[i].root[2] + split->v[i].off[2] > 0);
     check(split && !cross && blades(split) > blades(g) * 8 / 10, "no blade goes through a wall, the rest stay");
+    bool blown = false; for (size_t i = 0; split && i < split->v.size(); i++) if (const auto& q = split->v[i]; q.up == 1) blown = blown || (q.root[2] > 0) != (q.root[2] + q.off[2] + PSP_WIND_Z * q.off[1] > 0);
+    check(split && !blown, "nor in a gust");
     for (float y : {0.f, 0.1f}) {
         const Tris slab = floor_at(0, -10, 10, 10, y); const auto s = stage_grass({part(LAWN, lawn), part(STONE, slab)}, 3)[0]; bool under = false;
         for (const auto& r : roots(s)) under = under || r[0] > 0.01f;

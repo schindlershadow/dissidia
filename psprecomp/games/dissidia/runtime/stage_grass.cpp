@@ -1,4 +1,5 @@
 #include "stage_grass.h"
+#include "psp_wind.h"
 #include <algorithm>
 #include <array>
 #include <cmath>
@@ -52,7 +53,7 @@ struct Solids {
     void add(V3 a, V3 b, V3 c, uint64_t tex) {
         const float x0 = std::min({a.x, b.x, c.x}), x1 = std::max({a.x, b.x, c.x}), z0 = std::min({a.z, b.z, c.z}), z1 = std::max({a.z, b.z, c.z});
         if (x1 < -REACH || x0 > REACH || z1 < -REACH || z0 > REACH) return;
-        const auto sq = [](float v) { return int(std::floor(std::clamp(v, -REACH, REACH) / SIDE)); }; const float near = 0.5f;   // a blade leans less than this
+        const auto sq = [](float v) { return int(std::floor(std::clamp(v, -REACH, REACH) / SIDE)); }; const float near = 0.9f;   // a blade in the wind leans less than this
         for (int i = sq(x0 - near); i <= sq(x1 + near); i++) for (int j = sq(z0 - near); j <= sq(z1 + near); j++) at[key(i, j)].push_back(uint32_t(tris.size()));
         tris.push_back({a, b - a, c - a, std::min({a.y, b.y, c.y}), std::max({a.y, b.y, c.y}), tex});
     }
@@ -139,7 +140,7 @@ std::vector<std::shared_ptr<GeGrass>> stage_grass(const std::vector<StageGrassPa
             for (const Blade* g : list) {
                 const float turn = 6.2831853f * unit(g->i, g->j, 4), side = 6.2831853f * unit(g->i, g->j, 5), tall = k->height * (0.45f + 0.5f * noise(g->at.x * 0.6f, g->at.z * 0.6f) + 0.35f * unit(g->i, g->j, 6));
                 const float lean = tall * (0.15f + 0.45f * unit(g->i, g->j, 7)), wide = L.width * (0.7f + 0.6f * unit(g->i, g->j, 8)) / 2; const V3 b{std::cos(turn) * lean, tall, std::sin(turn) * lean}, w{std::cos(side) * wide, 0, std::sin(side) * wide};
-                if (solids.hit(g->at, {0, b.y + 0.1f, 0}, tex) || solids.hit(g->at, b, tex) || solids.hit(g->at, {-b.x, b.y, -b.z}, tex)   // both ways: the wind moves it
+                if (solids.hit(g->at, {0, b.y + 0.1f, 0}, tex) || solids.hit(g->at, b, tex) || solids.hit(g->at, {-b.x, b.y, -b.z}, tex) || solids.hit(g->at, {b.x + PSP_WIND_X * tall, b.y * 0.7f, b.z + PSP_WIND_Z * tall}, tex)   // both ways, and in a gust
                     || solids.hit(g->at, {w.x, 0.05f, w.z}, tex) || solids.hit(g->at, {-w.x, 0.05f, -w.z}, tex)) continue;
                 const float tint = 0.88f + 0.24f * unit(g->i, g->j, 10);
                 const auto put = [&](V3 off, float up) {

@@ -104,6 +104,8 @@ extern void dissidia_xmods_overlay_loaded(int ovl);
 extern void dissidia_netplay_install(uint8_t* rdram);
 
 bool dissidia_player_pos(float* P);   // camera.cpp
+int dissidia_fighter_places(float* xyz, int max);   // framerate.cpp
+void psp_grass_set_walkers(int (*fn)(float* xyz, int max));   // psp_grass.h
 std::string dissidia_mark_info();     // discord_presence.cpp
 int dissidia_ex_cores(float (*P)[3], int max);   // framerate.cpp
 
@@ -363,6 +365,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_register_stage_meshes();
     psp_mark_set_info(dissidia_mark_info);
     psp_set_player_pos_provider(dissidia_player_pos);
+    psp_grass_set_walkers(dissidia_fighter_places);
     psp_set_pickup_lights_provider(dissidia_ex_cores);
     psp_settings_add_debug_toggle({"Light Editor", "Stage light editor (debug)\nShows a marker at every stage light and turns on the editing keys: F6 adds a light, F7 removes the selected one, J/L I/K U/O move it. Needs Ray-Traced Shadows. The lights and the full key list are in stage_lights.txt in the game folder. This session only.",
                                    +[]() { return psp_stage_light_edit_get(); }, +[](bool on) { psp_stage_light_edit_set(on); }});

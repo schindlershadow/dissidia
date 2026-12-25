@@ -747,9 +747,16 @@ Quality. It works with Raised Surfaces off too.
 - The helper thread of the stage meshes makes them (`GeStageMesh::grass`), in tiles of 24 units, so that a new piece of ground does not send all of them again.
   At most 4 MB go to the graphics card a picture.
 - Drawing (`runtime/src/psp_grass.cpp`): right after the ground's own batch, with its state, matrix and baked light. All corners of a blade
-  carry its root, so its colour is the ground's there, at a soft mip level. The vertex shader adds the shape, bends it in the wind (from the
-  drawing's clock), shrinks it within 2.2 units of the camera, and lets blades go one by one with distance while the rest get wider. Cells of 6
+  carry its root, so its colour is the ground's there, at a soft mip level. The vertex shader adds the shape, bends it, shrinks it within 2.2
+  units of the camera, and lets blades go one by one with distance while the rest get wider. Cells of 6
   units that are out of view or too far away are not sent.
+- Wind (`runtime/include/psp_wind.h`): one function for the whole stage, asked at a place in the world, so gusts travel over the meadow at 4.5
+  units a second with calm between them. The text is C++ and GLSL at once, `test_wind` runs what the shader runs. In a gust a blade's tip goes
+  about its own height to the side, each blade a little later than the next, and gets lighter, so gusts are seen from afar. The clock moves once a picture in even steps that follow
+  the real time (`WindClock`): moved by the measured time between pictures, leaves tremble. All waves are whole after 20 turns, where it starts again.
+- Fighters press the grass down (`runtime/include/psp_grass_push.h`): each at its feet, the way it came, upright again after 2.5 seconds, and
+  a ring where it lands. The drawing reads their places (`dissidia_fighter_places`); at most 8 / 16 / 24 pushes on Low / Medium / High, and cells
+  nobody is near are drawn without them. The second drawing for the ambient occlusion has the same pushes and wind.
 - Blades write depth, so ambient occlusion and the fog and light on top of the ground treat them as part of the scene. The ray-traced scene
   and the reflection mask do not have them: they cast no ray-traced shadow and are not mirrored.
 - Picture only: nothing is written to the game's memory, there is no collision, and a player with the setting off stays in sync.
@@ -768,6 +775,7 @@ Quality. It works with Raised Surfaces off too.
 - Ambient Occlusion leaves blades out: `psp_grass_draw_again` draws them once more into a mask (`psp_screenfx.cpp`, only with both
   on), a blade gets the light of the ground it stands on and shades nothing, walls and fighters still shade it. Without that the grass
   on the Crystal Tower lost 28 % of its brightness on High.
+- `PSPRECOMP_WIND_STEP=<ms>` moves the wind by that much every picture, for films and measurements.
 - `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
 
 ## Marking a spot

@@ -3433,3 +3433,15 @@ void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx) {
 }
 // rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
 bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }
+
+// The drawing asks where the fighters are (grass bends away from them); reads only
+int dissidia_fighter_places(float* xyz, int max) {
+    int n = 0;
+    for (uint32_t a : g_fighters) {
+        if (n >= max || !a || !ok(a)) continue;
+        const float p[3] = {rdf(a + 0x110u), rdf(a + 0x34u), rdf(a + 0x118u)};   // (0x34: its feet, 0x114 is the hip)
+        if (!std::isfinite(p[0] + p[1] + p[2]) || std::fabs(p[0]) > 500.f || std::fabs(p[2]) > 500.f) continue;
+        std::memcpy(xyz + 3 * n++, p, 12);
+    }
+    return n;
+}
