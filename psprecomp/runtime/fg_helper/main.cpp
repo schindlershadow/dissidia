@@ -322,7 +322,7 @@ int main(int argc, char** argv) {
         try {
             if (!whole) throw std::runtime_error("bad request");
             if (q.op == kFgHello) {
-                reply.first = kFgProtocol; reply.second = sizeof(FgRequest);
+                reply.first = kFgHelperProtocol; reply.second = sizeof(FgRequest);
             } else if (q.op == kFgDevices) {
                 if (!gpu.instance) gpu.open_instance();
                 reply.first = gpu.devices(reinterpret_cast<FgDevice(&)[kFgMaxDevices]>(reply.text));

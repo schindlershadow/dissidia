@@ -282,6 +282,23 @@ inline FgTune fg_tune(bool lsfg, FgQuality q, int height) {
     if (q == FgQuality::Performance) return {0.6f, 3};
     return {};
 }
+// A mode's values that did not work at one picture size: Balanced's are used there. Judged and recorded by the values that were
+// tried, not by the mode asked for now (it can change while a context opens). clear(): another mode or engine.
+struct FgFallback {
+    FgTune bad;
+    int w = 0, h = 0;
+    FgTune pick(bool lsfg, FgQuality q, int at_w, int at_h) const {
+        const FgTune t = fg_tune(lsfg, q, at_h);
+        return at_w == w && at_h == h && t == bad ? fg_tune(lsfg, FgQuality::Balanced, at_h) : t;
+    }
+    // A context with `tried` was refused, or its host died before a generated frame. True: go on with Balanced (false: it was that)
+    bool failed(bool lsfg, FgTune tried, int at_w, int at_h) {
+        if (tried == fg_tune(lsfg, FgQuality::Balanced, at_h)) return false;
+        bad = tried; w = at_w; h = at_h;
+        return true;
+    }
+    void clear() { w = h = 0; }
+};
 
 // Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
 // toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.

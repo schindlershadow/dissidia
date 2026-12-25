@@ -32,6 +32,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <string>
 #include <thread>
 #include <vector>
@@ -163,6 +164,38 @@ static void open_carries_the_mode() {
     h.close_context();
     CHECK(!open_fake(h, 1280, &err, FgTune{0.25f, 2}));
     CHECK(!h.lost() && open_fake(h, 1280, &err));
+}
+
+// psp_fg.cpp's fallback against a host that refuses a mode's values, and one that dies on them: Balanced opens
+static void mode_falls_back_to_balanced() {
+    for (const char* flags : {"--refuse-mode", "--die-on-mode"}) {
+        FgHost h; std::string err;
+        FgFallback f;
+        CHECK(start_fake(h, flags, &err));
+        const FgTune tried = f.pick(false, FgQuality::Performance, 1280, 720);
+        CHECK(!open_fake(h, 1280, &err, tried));
+        CHECK(h.lost() == !std::strcmp(flags, "--die-on-mode"));
+        CHECK(f.failed(false, tried, 1280, 720));
+        if (h.lost()) { h.stop(); CHECK(start_fake(h, flags, &err)); }
+        CHECK(open_fake(h, 1280, &err, f.pick(false, FgQuality::Performance, 1280, 720)));
+    }
+}
+
+// A helper of our name that still speaks protocol 3 (left from an older install) is refused and says so
+static void old_helper_is_refused() {
+    namespace fs = std::filesystem;
+    const fs::path dir = fs::temp_directory_path() / ("test_fg_host-" + std::to_string(int(now_ms())));
+    fs::create_directories(dir);
+    const fs::path old = dir / ("psprecomp-fg-lsfg" + fs::path(fake_host()).extension().string());
+    fs::copy_file(fake_host(), old, fs::copy_options::overwrite_existing);
+    {
+        FgHost h; std::string err;
+        CHECK(!h.start(old.string(), "", test_gpu(), &err));
+        CHECK(err.find("protocol 3") != std::string::npos && err.find("not protocol 4") != std::string::npos);
+        CHECK(fg_start_fail(true, true, false, err, nullptr) == FgFail::WrongVersion);
+    }
+    std::error_code ec;
+    fs::remove_all(dir, ec);
 }
 
 static void reports_loss() {
@@ -852,7 +885,8 @@ int main(int argc, char** argv) {
         {"hang_is_loss", hang_is_loss}, {"late_reply_is_not_loss", late_reply_is_not_loss},
         {"late_reply_is_taken_without_waiting", late_reply_is_taken_without_waiting}, {"stop_with_reply_pending", stop_with_reply_pending},
         {"long_timeout_is_respected", long_timeout_is_respected},
-        {"loss_then_stop", loss_then_stop}, {"open_carries_the_mode", open_carries_the_mode}, {"no_fd_leak", no_fd_leak},
+        {"loss_then_stop", loss_then_stop}, {"open_carries_the_mode", open_carries_the_mode},
+        {"mode_falls_back_to_balanced", mode_falls_back_to_balanced}, {"old_helper_is_refused", old_helper_is_refused}, {"no_fd_leak", no_fd_leak},
 #ifdef _WIN32
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else

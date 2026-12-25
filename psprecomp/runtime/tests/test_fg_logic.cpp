@@ -112,6 +112,17 @@ int main() {
     CHECK((fg_tune(true, FgQuality::Performance, 1440) == FgTune{0.25f, 2}));
     CHECK((fg_tune(true, FgQuality::Performance, 720) == FgTune{0.375f, 2}));
     CHECK((fg_tune(true, FgQuality::Performance, 272) == FgTune{0.5f, 2}));   // LSFG refuses a low flow at this size
+    {   // the fallback goes by the values tried: a mode picked while another opened is not the one that failed
+        const FgTune balanced, perf = fg_tune(false, FgQuality::Performance, 720), quality = fg_tune(false, FgQuality::Quality, 720);
+        FgFallback f;
+        CHECK(f.failed(false, perf, 1280, 720));
+        CHECK(f.pick(false, FgQuality::Performance, 1280, 720) == balanced);
+        CHECK(f.pick(false, FgQuality::Quality, 1280, 720) == quality);      // never tried: not pinned
+        CHECK(f.pick(false, FgQuality::Performance, 1920, 1080) == perf);    // another size
+        CHECK(!f.failed(false, balanced, 1280, 720));                        // Balanced failing is a real failure
+        f.clear();
+        CHECK(f.pick(false, FgQuality::Performance, 1280, 720) == perf);
+    }
     { FgLosses l; CHECK(!l.add(0)); CHECK(!l.add(10000)); CHECK(!l.add(61000)); CHECK(!l.add(75000)); CHECK(l.add(76000)); }
 
     // the first answer after a measuring pause: the uncapped 58 fps must not read as "no room" for 2x at 60

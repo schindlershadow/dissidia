@@ -1348,7 +1348,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
 #ifdef _WIN32
                 "Performance uses MAKO FG's narrower motion search and costs less graphics time on large pictures. Quality is the same as Balanced here.") +
 #else
-                "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; on a fast graphics card it saves little.") +
+                "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; no saving from it has been measured.") +
 #endif
                 " Saved.";
             break;

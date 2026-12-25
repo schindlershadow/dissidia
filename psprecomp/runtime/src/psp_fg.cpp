@@ -87,7 +87,8 @@ struct State {
     FgNoDll no_dll;
     FgQuality quality = FgQuality::Balanced;       // the one asked for
     FgTune tune;                                   // what the context was opened with
-    int plain_w = 0, plain_h = 0;                  // the mode's values were refused at this size: Balanced's there
+    FgFallback fallback;                           // values that were refused, or killed the host
+    bool made = false;                             // the open context has generated a frame
     Step step = Step::None;
     std::shared_ptr<Session> s;
     Images im;
@@ -195,7 +196,8 @@ bool open_context(int w, int h) {
     for (int i = 0; i < kOut; i++) { h_.out[i] = im.out[i].handle; im.out[i].handle = -1; }
     h_.timeline = timeline;
     const bool lsfg = S.engine == FgEngine::Lsfg;
-    S.tune = fg_tune(lsfg, w == S.plain_w && h == S.plain_h ? FgQuality::Balanced : S.quality, h);
+    S.tune = S.fallback.pick(lsfg, S.quality, w, h);
+    S.made = false;
     work(S.s, [w, h, h_, mako = !lsfg, tune = S.tune](Session& s) {
         if (s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err, tune)) return true;
         // MAKO FG's model is read here: a damaged file is not a size that is refused (24 MB are hashed, so on this thread)
@@ -263,9 +265,13 @@ void give_up(FgFail f, const std::string& file) {
 void host_lost(double now, const std::string& why) {
     std::fprintf(stderr, "[FG] host lost: %s\n", why.c_str());
     const std::string file = S.s->file;
+    // A mode's values that kill the host before a frame: Balanced once, and that loss does not count towards giving up
+    const bool mode = (S.step == Step::Opening || S.step == Step::Ready) && !S.made &&
+                      S.fallback.failed(S.engine == FgEngine::Lsfg, S.tune, S.im.w, S.im.h);
+    if (mode) std::fprintf(stderr, "[FG] the host died with this frame gen mode: using Balanced at %dx%d\n", S.im.w, S.im.h);
     drop_host();
     S.restart_at = now + 2000;
-    if (S.losses.add(now)) {
+    if (!mode && S.losses.add(now)) {
         give_up(S.worked ? FgFail::Stopped : FgFail::NoStart, file);
     }
 }
@@ -362,17 +368,18 @@ void host_step(double now, int w, int h) {
             if (S.s->fail == FgFail::Damaged) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::Damaged, S.s->file); }
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             if (S.s->err.find("Lossless.dll") != std::string::npos) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::BadDll, S.s->file); }
-            if (S.tune != fg_tune(S.engine == FgEngine::Lsfg, FgQuality::Balanced, S.im.h)) {   // the mode is no reason to stop
+            const bool lsfg = S.engine == FgEngine::Lsfg;
+            if (S.fallback.failed(lsfg, S.tune, S.im.w, S.im.h))   // the mode is no reason to stop
                 std::fprintf(stderr, "[FG] this frame gen mode is not supported at %dx%d (%s): using Balanced\n", S.im.w, S.im.h, S.s->err.c_str());
-                S.plain_w = S.im.w; S.plain_h = S.im.h;
-            } else refuse(S.im.w, S.im.h, S.s->err);
+            else if (S.tune == S.fallback.pick(lsfg, S.quality, S.im.w, S.im.h)) refuse(S.im.w, S.im.h, S.s->err);
+            // (else another mode was picked while this one opened: it is tried)
             destroy_images();
             S.step = Step::Idle;
         }
         break;
     case Step::Ready:
         if (const bool size = w && (w != S.im.w || h != S.im.h),
-                       mode = S.tune != fg_tune(S.engine == FgEngine::Lsfg, S.im.w == S.plain_w && S.im.h == S.plain_h ? FgQuality::Balanced : S.quality, S.im.h);
+                       mode = S.tune != S.fallback.pick(S.engine == FgEngine::Lsfg, S.quality, S.im.w, S.im.h);
             size || mode) {
             stop_output(size ? "the size changed" : "the frame gen mode changed");
             S.s->host.close_context();
@@ -517,6 +524,7 @@ void collect(double queue_until) {
         show(S.pend_fbo, out, S.pend_cur, S.pend.due[k], queue_until, S.pend_fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
+        S.made = true;
         S.taken++;
         return true;
     });
@@ -856,11 +864,13 @@ bool psp_fg_present(GLuint fbo) {
         S.losses = {};
         S.start_fails = 0;
         S.restart_at = 0;
-        S.refused_w = S.refused_h = S.plain_w = S.plain_h = 0;
+        S.refused_w = S.refused_h = 0;
+        S.fallback.clear();
     }
     if (const FgQuality q = g_quality; q != S.quality) {   // host_step closes the context and opens one with the new values
         S.quality = q;
-        S.refused_w = S.refused_h = S.plain_w = S.plain_h = 0;
+        S.refused_w = S.refused_h = 0;
+        S.fallback.clear();
         if (!S.off) g_refusal.clear();
         reset_backoff();
         S.host_time = FgHostTime{};

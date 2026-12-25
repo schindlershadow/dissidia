@@ -1,7 +1,8 @@
 // Stand-in for mako-fg-host in test_fg_host: protocol 3 from include/psp_fg_protocol.h. Like the real one it gets the control
 // socket as fd 3 and its first process exits at once. argv[1] (the model dir) carries the test flags:
 // --bad-protocol, --die-after=N (exit after N schedules), --hang-after=N (no reply after N schedules),
-// --linger (stays when its control socket closes, like a host hung in the driver), --die-on=N (exit on schedule number N, from 0, without a reply), --slow-at=N --slow-ms=M (reply to schedule number N after M ms).
+// --linger (stays when its control socket closes, like a host hung in the driver), --die-on=N (exit on schedule number N, from 0, without a reply),
+// --refuse-mode / --die-on-mode (refuse, or exit on, an open that is not Balanced's), --slow-at=N --slow-ms=M (reply to schedule number N after M ms).
 #include "psp_fg_protocol.h"
 #include <dirent.h>
 #include <poll.h>
@@ -78,10 +79,12 @@ int main(int argc, char** argv) {
         } else if (q.op == kFgOpen) {
             const bool ok = nfds == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.half == 1 &&
                        ((q.period == 2 && q.flow == 0.8f) || (q.period == 3 && q.flow == 0.6f));   // Frame Gen Mode: Balanced, Performance
+            const bool balanced = q.period == 2;
+            if (!balanced && std::strstr(args, "--die-on-mode")) return 0;
             if (ctx >= 0) close(ctx);
             ctx = nfds ? fds[0] : -1;
             for (int i = 1; i < nfds; i++) close(fds[i]);
-            if (!ok || q.width == 0) refuse(ctx, ok ? "bad size" : "bad open request");
+            if (!ok || q.width == 0 || (!balanced && std::strstr(args, "--refuse-mode"))) refuse(ctx, ok ? "bad size" : "bad open request");
             else reply(ctx, 0, 0, 0, nullptr, 0);
         } else if (q.op == kFgSchedule) {
             if (hang_after >= 0 && schedules >= hang_after) continue;

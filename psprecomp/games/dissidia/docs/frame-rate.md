@@ -123,7 +123,8 @@ pair in N):
 
 LSFG has no modes of its own, so only the flow scale moves. Below about 270 analysis lines its picture falls apart (and it refuses
 under about 128), so Performance gives a small picture a larger share: at 960 x 544 it is all but Balanced. A value an engine
-refuses at a picture size is replaced by Balanced's there, with a `[FG]` line in the log.
+refuses at a picture size, or whose host dies before the first generated frame, is replaced by Balanced's there, with a `[FG]` line
+in the log. Our helpers speak protocol 4, so one left from an older install is refused with a message rather than ignoring the mode.
 
 Measured on 25 Dec, RX 7900 GRE, Linux: GPU ms per generated frame (from handing over a real frame to the generated one,
 back to back; median of 3 runs) and PSNR in dB, over the moving pixels, of 53 generated frames against the true middle frame (a
@@ -147,6 +148,7 @@ Windows helper's code and model built for Linux.
 | V1.24 0.6, narrower search (Performance) | 0.50 / 22.58 | 0.65 / 22.30 |
 | V1.24 1.0 | 0.85 / 22.44 | 1.62 / 22.19 |
 
+- Differences under about 20 % between MAKO's values are noise: its flow rows vary that much without a trend.
 - **MAKO FG on Linux: no gain from Performance on this card.** It is within the noise of Balanced; the flow scale does not change the
   time either. The one value that is cheaper (1 in 4, MAKO's Extra Performance, about 18 %) tears characters apart, so it is not
   offered. Quality costs about a quarter more for +0.3 to +0.4 dB.

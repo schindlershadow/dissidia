@@ -863,6 +863,9 @@ def case_quality(a, bad):
         for what in ('[FG] host lost', '[FG] off for this session', 'not supported', 'refused'):
             if what in r.log():
                 bad.append('quality: %d x %s' % (r.log().count(what), what))
+        lost = [int(n) for n in re.findall(r'real frames lost (\d+)', r.log())]
+        if not lost or any(lost):
+            bad.append('quality: real frames lost %s in %d summary lines' % (sum(lost), len(lost)))
     finally:
         r.close()
 

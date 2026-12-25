@@ -273,8 +273,8 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     q.op = kFgHello;
     FgReply r{};
     if (exchange(H(ctrl_), q, nullptr, 0, r, kSetupMs, err) != 1) { stop(); return false; }
-    if (r.first != kFgProtocol || r.second != sizeof(FgRequest))
-        return fail("the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(kFgProtocol));
+    if (r.first != fg_expected_protocol(program) || r.second != sizeof(FgRequest))
+        return fail("the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(fg_expected_protocol(program)));
     q.op = kFgDevices;
     if (exchange(H(ctrl_), q, nullptr, 0, r, kSetupMs, err) != 1) { stop(); return false; }
     device_ = -1;
