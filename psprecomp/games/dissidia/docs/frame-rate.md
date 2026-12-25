@@ -101,12 +101,34 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
-  Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
+  Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 - **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
   at the host's size) while generating, and up to 14 window-sized images waiting for their time
   (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
   screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
+
+### Button-to-screen delay
+
+`tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
+headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. At least 100 presses each. The delay
+of one game start to the next steps by about 65 to 70 ms, with Off as with a mode (cause not found), so the middle column leaves
+out the slow starts (one of four in most settings, two for 2x at 120 and Fill); "all" is the median and the 95th percentile of every press.
+
+| Setting | Real / shown fps | Usual starts, ms | All: median / p95, ms | Against Off at the same target, usual starts |
+|---|---|---|---|---|
+| Off at 60 | 60 / 60 | 150 | 202 / 232 | |
+| Off at 120 | 120 / 120 | 110 | 120 / 190 | |
+| Off at 240 | 240 / 240 | 103 | 106 / 184 | |
+| Off at 120, game slowed | 77 / 77 | 129 | 134 / 205 | |
+| 2x at 60 | 30 / 60 | 205 | 207 / 264 | +55 |
+| 2x at 120 | 60 / 120 | 165 | 205 / 232 | +55 |
+| 3x at 120 | 60 / 120 | 153 | 158 / 188 | +43 |
+| 4x at 240 | 60 / 240 | 147 | 152 / 229 | +44 |
+| Fill at 120, game slowed | 75 / 120 | 139 | 163 / 218 | +10 |
+
+Most of what 2x, 3x and 4x add is the lower real frame rate they ask of the game: against Off at 60 (the same real rate), 2x at 120
+is about 15 ms later, 3x at 120 about 3 ms, and 4x at 240 no later.
 
 ### Platforms and engines
 
@@ -129,7 +151,12 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
   extension may show "Size WxH not supported: ..." instead.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
-- **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
+- **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
+  highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
+  and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
+  frames each: no highlight flickered or doubled, the HUD stayed as in the real frame but for at most 53 of about 40000 unchanging
+  pixels, and switching HDR off and on with 2x picked kept generating.
+- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk layer; on Windows, the download inside the game and the Settings row (the
   tests used a model folder copied by hand).
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
