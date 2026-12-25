@@ -86,6 +86,9 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 
 - **Online it is always on** (`logic30()`), also with the setting off: a lock-step frame is a 30 Hz frame for the other player and the rollback. With it off on one copy
   or on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
+- **Online it stays on once a fight has it, at 30 fps too** (every frame a gameplay frame, shown unblended; a fight that starts at 30 runs without it). It went off when a player set Frame Rate to 30 in the fight: one lock-step frame ran with a
+  zero step on that copy only, and the copies split (25 Dec, found by the frame generation work). `PSPRECOMP_NET_L30RATE_OLD=1` = old; check `rollback_suite.py run --only det_rate_flip`
+  (test aid `PSPRECOMP_TEST_RATE_FLIP=<ms>`).
 - **Pacing** (`l30_decide_next`): in play a gameplay frame is due every 33.3 ms of real time (the frame shown nearest to it runs the
   gameplay), and each frame is blended by the time actually passed since the last gameplay frame. Counting frames instead (every
   rate / 30-th frame, phases k/n) looked jittery on the RP6 at 120 fps while moving: it drops ~7 % of frames, and a late frame then

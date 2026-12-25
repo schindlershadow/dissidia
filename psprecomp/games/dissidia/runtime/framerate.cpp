@@ -1222,6 +1222,7 @@ bool l30_decide_next() {
         if (every > 0 && g_l30_logic_now && g_battle_age > 600.f && ++cnt % every == 0) { const double t0 = l30_now_ms(); while (l30_now_ms() - t0 < ms) {} }
     }
     const uint64_t n = static_cast<uint64_t>(std::max(1, g_rate / 30));
+    if (n == 1) { g_l30_next_phase = 0.0f; return g_l30_next_logic = true; }   // online at 30: never a drawn-only frame
     if (!l30_clock_paced()) {
         g_l30_next_logic = (g_l30_frame + 1) % n == 0;
         g_l30_next_phase = static_cast<float>((g_l30_frame + 1) % n) / static_cast<float>(n);
@@ -1436,6 +1437,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // two runs at the next exact one (90 -> 120).
         { static const bool odd_round = ENV_HOT("PSPRECOMP_NET_ODDFPS_ROUND") != nullptr;
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
+        // test aid PSPRECOMP_TEST_RATE_FLIP=<ms>: online, this copy's Frame Rate moves between its own and 30 every <ms> of a fight
+        { static const int flip = ENV_HOT("PSPRECOMP_TEST_RATE_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_FLIP")) : 0;
+          if (flip > 0 && own_rate && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         const int interval = rate > 30 ? 1 : 2;      // vblanks per frame: the vblank clock itself runs faster above 60
@@ -1599,6 +1603,7 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (g_l30_logic_now) gen++;
         static uint32_t seq = 0;
         GeInterpTag tag; tag.gen = gen; tag.seq = ++seq; tag.phase = next_phase; tag.record = g_l30_logic_now;
+        if (g_rate <= 30) tag = GeInterpTag{};   // online at 30: nothing to blend
         ge_interp_set_frame(g_l30_list_tag);
         static const bool iptrace2 = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_TRACE"); return e && std::atoi(e) >= 2; }();   // where the frame end falls among the lists (psp_ge_draw.cpp [IPL])
         if (iptrace2 && g_battle_age > 600.f) std::fprintf(stderr, "[IPF] frame end tick %llu: list tag seq %u rec %d; next frame seq %u gen %u rec %d phase %.3f\n", (unsigned long long)g_tick,
@@ -3056,7 +3061,7 @@ bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.pha
 // comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
 // that much later; the blend phase follows). A wait inside the frame would not do it, since the wall-clock schedule
 // catches up. False = not clock-paced now (the caller waits instead).
-bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
+bool dissidia_l30_slip_ms(double ms) { if (g_rate <= 30 || !l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_player_actor() {
@@ -3145,6 +3150,10 @@ bool on_world_map() {
 bool l30_active() {
     static bool on = false;
     static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
+    // Online it stays on when the player sets 30 in the fight: switching it off ran one lock-step frame with a zero step on that copy only, and the copies split.
+    // (A fight that starts at 30 runs without it, as offline.) PSPRECOMP_NET_L30RATE_OLD=1: off at 30.
+    static const bool rate_old = ENV_HOT("PSPRECOMP_NET_L30RATE_OLD") != nullptr;
+    const bool rate_ok = g_rate > 30 || (!rate_old && (psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running()));
     const bool want = logic30() && g_rate > 30 && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
@@ -3157,7 +3166,7 @@ bool l30_active() {
     const bool running = battle_running();
     if (running) last_run_ms = now_ms;
     const bool held = !running && now_ms - last_run_ms < hold_ms;
-    on = want || (on && logic30() && g_rate > 30 && overlay_id() == 1 && (running || held) && in_fight());
+    on = want || (on && logic30() && rate_ok && overlay_id() == 1 && (running || held) && in_fight());
     if (on != was) std::fprintf(stderr, "[FPS] 30 Hz logic %s\n", on ? "on (fight)" : "off");
     psp_perfline::logic30.store(on ? 1 : 0, std::memory_order_relaxed);
     return on;
