@@ -189,6 +189,7 @@ void core_present_drop();
 bool core_present_queued();
 bool core_present_drained();
 bool core_present_failed();
+void core_present_wait_drained(int timeout_ms);
 void core_present_keep(bool on);
 void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e);   // src in TRANSFER_SRC, leaves dst ready to present
 

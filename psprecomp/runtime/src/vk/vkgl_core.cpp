@@ -2355,6 +2355,29 @@ void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
 bool core_present_queued() { return G && G->queued; }
 bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
 bool core_present_failed() { return G && G->present_failed; }
+void core_present_wait_drained(int timeout_ms) { if (G && G->presenter) G->presenter->queue.wait_drained(timeout_ms); }
+// The refresh rate of the window's screen, looked up once a second; 0: not known.
+static int screen_hz() {
+    static double at = -1e9;
+    static int hz = 0;
+    if (const double now = present_now_ms(); now - at > 1000) {
+        at = now;
+        SDL_DisplayMode dm{};
+        hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(G->window), &dm) == 0 ? dm.refresh_rate : 0;
+    }
+    return hz;
+}
+// present_keep holds the swapchain in MAILBOX with vertical sync on, where a present does not block: not without a refresh
+// rate to hold the frame rate at instead.
+static bool keep_timed_swapchain() { return G->present_keep && (!G->vsync || screen_hz() > 0); }
+// What FIFO's blocking did for a frame shown directly: vertical sync on, the game is not drawn faster than the screen.
+static void hold_to_screen() {
+    Globals& gl = *G;
+    if (!gl.present_keep || !gl.vsync || gl.timed || gl.timed_env || gl.ctx.swapchain().mode != VK_PRESENT_MODE_MAILBOX_KHR || screen_hz() <= 0) return;
+    static double next = 0;
+    const double now = present_now_ms(), at = present_hold(&next, now, 1000.0 / screen_hz());
+    if (at > now) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(at - now));
+}
 static void present_stop() {
     Globals& gl = *G;
     gl.presenter.reset();
@@ -2486,7 +2509,7 @@ void core_swap() {
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
     }
     // Timed presentation (or present_keep) switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
-    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env || gl.present_keep, gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
+    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env || keep_timed_swapchain(), gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
         core_present_drop();
         c.wait_idle();
         std::string terr;
@@ -2513,6 +2536,7 @@ void core_swap() {
         return;
     }
     gl.next_due = 0; gl.next_wait_until = 0; gl.next_real = true;
+    hold_to_screen();
     // A generated frame the queue cannot take (window resized, swapchain stale) is left out: shown directly it would be
     // unpaced and rebuild the swapchain in the middle of the game's frame. The real present does that.
     if (!real) { gl.queued = true; return; }   // (queued: nothing to do after a direct present either)

@@ -103,6 +103,7 @@ struct State {
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
     bool draining = false;   // one more real frame goes through the queue before presentation is direct again
+    double drain_at = 0;
     double due = 0;          // the last real frame's due time
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
@@ -580,6 +581,10 @@ bool present(GLuint fbo) {
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
         if (!S.timed || (S.draining && vkgl::present_drained())) return direct(why);   // direct() drops what is queued
+        // A presenter no faster than the game (FIFO only, a stuck compositor) never empties it: after 100 ms add nothing
+        // more and wait for what is queued. What is still there after that is dropped, and counted as lost.
+        if (S.draining && present_now_ms() - S.drain_at > 100) { vkgl::present_wait_drained(500); return direct(why); }
+        if (!S.draining) S.drain_at = present_now_ms();
         show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();

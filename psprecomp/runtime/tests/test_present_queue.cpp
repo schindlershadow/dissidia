@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
+#include <algorithm>
 #include <thread>
 #include <vector>
 
@@ -231,6 +232,37 @@ int main() {
         PresentItem it;
         CHECK(q.next(&it)); CHECK(!q.drained());   // on its way
         q.done(it.slot, true); CHECK(q.drained());
+    }
+
+    {   // a presenter slower than the game: the queue only grows while frames are added; once that stops, every frame of the
+        // game's own reaches the screen
+        PresentQueue q;
+        std::atomic<int> shown{0};
+        std::thread presenter([&] {
+            PresentItem it;
+            while (q.next(&it)) { std::this_thread::sleep_for(std::chrono::milliseconds(5)); shown++; q.done(it.slot, true); }
+        });
+        int added = 0;
+        for (; added < 8; added++) queue_one(q, present_now_ms(), added, kNever, true);
+        CHECK(!q.drained());
+        CHECK(!q.wait_drained(1));
+        CHECK(q.wait_drained(60000));
+        CHECK(q.drained() && shown == added);
+        uint64_t sh, late, replaced, full, lost;
+        q.counts(&sh, &late, &replaced, &full, &lost);
+        CHECK(lost == 0);
+        q.stop();
+        presenter.join();
+    }
+    {   // present_hold: a free runner is held to the period, a slower one never waits, a late frame is made up
+        double next = 0, now = 1000;
+        for (int i = 0; i < 100; i++) now = std::max(now, present_hold(&next, now, 10));
+        CHECK(now >= 1000 + 980 && now <= 1000 + 1000);
+        next = 0; now = 1000;
+        for (int i = 0; i < 10; i++, now += 25) CHECK(present_hold(&next, now, 10) <= now);
+        next = 0; now = 1000; present_hold(&next, now, 10); present_hold(&next, now + 10, 10);
+        CHECK(present_hold(&next, now + 28, 10) <= now + 28);   // 8 ms late
+        CHECK(present_hold(&next, now + 30, 10) <= now + 30);   // the next one on time does not wait
     }
 
     std::puts("present queue: OK");
