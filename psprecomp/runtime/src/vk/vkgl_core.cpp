@@ -1439,7 +1439,8 @@ struct MirrorDraw {
 };
 struct Mirror {   // one of two: the HDR highlight layer and the HUD layer note draws at the same time
     bool on = false, clear = false, depth = true, solid = false;
-    GLuint fbo = 0; GLenum src = 0, dst = 0, asrc = 0, adst = 0; int times = 1;
+    GLuint fbo = 0, white = 0;   // white: the same draws once more, onto a target cleared to 1 (vkgl.h mirror_hud)
+    GLenum src = 0, dst = 0, asrc = 0, adst = 0; int times = 1;
     uint64_t runs = 1;   // counts this mirror's replays
     std::vector<MirrorDraw> draws;
     std::vector<VkMultiDrawInfoEXT> segs;
@@ -1448,10 +1449,11 @@ static Mirror g_mirrors[2];
 static void run_one(Mirror& m);
 // The noted vertex ranges are released only when neither mirror has draws left to read them.
 static void mirror_done(Mirror& m) { m.runs++; if (g_mirrors[0].draws.empty() && g_mirrors[1].draws.empty()) g_mirror_epoch++; }
-void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid) {
+void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid, GLuint white) {
     Mirror& m = g_mirrors[slot];
     if (m.fbo != fbo) { run_one(m); m.fbo = fbo; }
     if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
+    m.white = white;
     m.src = src; m.dst = dst; m.asrc = asrc; m.adst = adst; m.times = times; m.depth = depth; m.solid = solid; m.on = true;
 }
 void mirror_end() { for (Mirror& m : g_mirrors) m.on = false; }
@@ -1479,37 +1481,42 @@ static void run_one(Mirror& m) {
             }
             x->img.used_serial = g().serial;
         }
-        ClearReq c{}; c.flags = 1;
-        begin_pass(m.fbo, t, m.clear ? &c : nullptr, true);
-        VkCommandBuffer cb = fr().main;
-        const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
-        vkCmdSetScissor(cb, 0, 1, &sc);
-        const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
-        for (const MirrorDraw& d : m.draws) {
-            if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
-            if (!p || std::memcmp(p->vp, d.vp, sizeof d.vp) != 0 || std::memcmp(p->dr, d.dr, sizeof d.dr) != 0) {
-                const VkViewport v{d.vp[0], d.vp[1], d.vp[2], d.vp[3], d.dr[0], d.dr[1]};
-                vkCmdSetViewport(cb, 0, 1, &v);
+        for (int k = 0; k < 2; k++) {
+            const GLuint fbo = k ? m.white : m.fbo;
+            if (!fbo) continue;
+            ClearReq c{}; c.flags = 1;
+            if (k) for (float& v : c.color) v = 1.f;
+            begin_pass(fbo, k ? resolve(fbo) : t, m.clear ? &c : nullptr, true);
+            VkCommandBuffer cb = fr().main;
+            const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
+            vkCmdSetScissor(cb, 0, 1, &sc);
+            const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
+            for (const MirrorDraw& d : m.draws) {
+                if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
+                if (!p || std::memcmp(p->vp, d.vp, sizeof d.vp) != 0 || std::memcmp(p->dr, d.dr, sizeof d.dr) != 0) {
+                    const VkViewport v{d.vp[0], d.vp[1], d.vp[2], d.vp[3], d.dr[0], d.dr[1]};
+                    vkCmdSetViewport(cb, 0, 1, &v);
+                }
+                if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
+                if (!p || p->st_wmask != d.st_wmask) vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_wmask);
+                if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
+                if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
+                if (!p || p->ubo_off != d.ubo_off) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &fr().set0, 1, &d.ubo_off);
+                if (!p || p->set1 != d.set1) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &d.set1, 0, nullptr);
+                if (d.nb && (!p || p->nb < d.nb || std::memcmp(p->vb, d.vb, sizeof(VkBuffer) * d.nb) != 0)) {
+                    const VkDeviceSize zero[kMaxAttribs] = {};
+                    vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
+                }
+                for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
+                if (g().multi_draw && d.nseg > 1) {
+                    for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
+                } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
+                p = &d;
             }
-            if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
-            if (!p || p->st_wmask != d.st_wmask) vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_wmask);
-            if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
-            if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
-            if (!p || p->ubo_off != d.ubo_off) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &fr().set0, 1, &d.ubo_off);
-            if (!p || p->set1 != d.set1) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &d.set1, 0, nullptr);
-            if (d.nb && (!p || p->nb < d.nb || std::memcmp(p->vb, d.vb, sizeof(VkBuffer) * d.nb) != 0)) {
-                const VkDeviceSize zero[kMaxAttribs] = {};
-                vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
-            }
-            for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
-            if (g().multi_draw && d.nseg > 1) {
-                for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
-            } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
-            p = &d;
+            g().draws += m.segs.size();
+            // begin_pass's state cache does not know what was set here
+            g_end_reason = "mirror"; end_pass();
         }
-        g().draws += m.segs.size();
-        // begin_pass's state cache does not know what was set here
-        g_end_reason = "mirror"; end_pass();
     }
     m.draws.clear(); m.segs.clear(); m.clear = false;
     mirror_done(m);

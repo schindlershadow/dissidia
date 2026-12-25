@@ -307,7 +307,7 @@ void summary(double now) {
 
 // Test aid PSPRECOMP_FG_DUMP_GEN=<dir>: once <dir>/go exists, every 16th generated frame (24 in all, spread over a few
 // seconds) is written with what it was made of: <dir>/gNN_{raw (the host's output), hud (the newest HUD layer), prev,
-// next (the real scenes, without HUD), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
+// white (the HUD over white), next (the real scenes, without HUD), gen (the picture presented, written by show())}.tga. The path prefix for show(), "" when not wanted.
 void write_picture(const std::string& path) { ge_draw_write_tga(S.im.comp_fbo, S.im.w, S.im.h, path.c_str()); }
 std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSceneFrame& cur) {
     static const char* dir = std::getenv("PSPRECOMP_FG_DUMP_GEN");
@@ -315,20 +315,40 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     if (!dir || k >= 24 || !prev.scene_tex || !std::ifstream(std::string(dir) + "/go").good() || seen++ % 16) return "";
     char prefix[600];
     std::snprintf(prefix, sizeof prefix, "%s/g%02d_", dir, k++);
-    const struct { const char* name; unsigned scene, hud; } pics[] = {
-        {"raw", out_tex, 0}, {"hud", cur.hud_tex, 0}, {"prev", prev.scene_tex, 0}, {"next", cur.scene_tex, 0}};
+    const struct { const char* name; unsigned scene, hud, white; } pics[] = {
+        {"raw", out_tex, 0, 0}, {"hud", cur.hud_tex, 0, 0}, {"white", cur.white_tex, 0, 0}, {"prev", prev.scene_tex, 0, 0}, {"next", cur.scene_tex, 0, 0}};
     for (const auto& p : pics) {
-        ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, p.scene, p.hud);
+        ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, p.scene, p.hud, p.white);
         write_picture(std::string(prefix) + p.name + ".tga");
     }
     return prefix;
 }
 
+// Test aid PSPRECOMP_FG_TEST_HUDHASH=1: a hash of the HUD layers' bytes as each picture is composed (fg_check hudsame:
+// a generated frame must carry, byte for byte, what its real frame carries).
+void log_hud_hash(const GeSceneFrame& f, bool real) {
+    static std::vector<uint8_t> px;
+    px.resize(size_t(f.w) * f.h * 4);
+    GLint bound = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.read_fbo);
+    uint64_t h = 1469598103934665603ull;
+    for (unsigned tex : {f.hud_tex, f.white_tex}) {
+        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glReadPixels(0, 0, f.w, f.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        for (uint8_t b : px) h = (h ^ b) * 1099511628211ull;
+    }
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
+}
+
 // Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
-void show(GLuint fbo, unsigned scene, unsigned hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "") {
+void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, double deadline, GLuint glow_fbo, bool real, const std::string& dump = "") {
     const Images& im = S.im;
-    ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud);
+    ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud.hud_tex, hud.white_tex);
     if (!dump.empty()) write_picture(dump + "gen.tga");
+    static const bool hash = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
+    if (hash) log_hud_hash(hud, real);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
@@ -337,7 +357,10 @@ void show(GLuint fbo, unsigned scene, unsigned hud, double due, double deadline,
 // The scene into a source image, then handed to the host.
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
-    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too (fg_check must fail on it)
+    static const bool hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED") != nullptr;
+    if (hudfeed) ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, f.scene_tex, f.hud_tex, f.white_tex);
+    ge_draw_copy_texture(hudfeed ? S.im.comp_tex : f.scene_tex, hudfeed ? S.im.w : f.w, hudfeed ? S.im.h : f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
@@ -386,7 +409,7 @@ bool present(GLuint fbo) {
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
         if (!S.timed || (S.draining && S.due <= present_now_ms())) return direct(why);   // direct() drops what is queued
-        show(fbo, cur.scene_tex, cur.hud_tex, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
+        show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();
         S.fed = false;
@@ -471,7 +494,7 @@ bool present(GLuint fbo) {
         static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
         const unsigned out = copy ? cur.scene_tex : S.im.out[k].tex;
         const std::string dump = dump_sources(out, prev, cur);
-        show(fbo, out, cur.hud_tex, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
+        show(fbo, out, cur, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
         vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
         S.generated++;
     }
@@ -479,7 +502,7 @@ bool present(GLuint fbo) {
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur.hud_tex, std::max(due, t1), queue_until, fbo, true);
+    show(fbo, cur.scene_tex, cur, std::max(due, t1), queue_until, fbo, true);
     return true;
 }
 
