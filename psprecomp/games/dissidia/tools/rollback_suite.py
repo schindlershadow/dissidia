@@ -134,14 +134,20 @@ class Tail:
                     self.wait_t.append(t)
                 if k == 'crash' and len(self.crash_lines) < 5:
                     self.crash_lines.append(s[:200])
-        if 'time sync: theirs' in s:
+        if 'time sync: ' in s:
             mt = TSSLIP.search(s)
             if mt: self.ev.append((t, 'tsslip', mt.groups()))
+            ml = TSLEAD.search(s)
+            if ml: self.ev.append((t, 'tslead', ml.groups()))
+            elif 'time sync: even' in s: self.ev.append((t, 'tslead', None))
         for k, rx in EV:
             mm = rx.search(s)
             if mm:
                 self.ev.append((t, k, mm.groups()))
                 break
+
+
+TSLEAD = re.compile(r'time sync: theirs arrive (-?[\d.]+) frames late here, mine (-?[\d.]+) there')
 
 
 def evs(tails, kind):
@@ -380,6 +386,15 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             for _, s_, g in evs(tails, 'tsslip'): sl[s_] = max(sl.get(s_, 0), int(g[0]))
             M['ts_slip_ms'] = sl
             C.append(ck('ts_slip_ms', all(v <= sc['ts_slip_ms'] for v in sl.values()) and bool(sl), sl, '<=%d ms slipped by time sync' % sc['ts_slip_ms']))
+        if sc.get('max_lead') is not None:   # a copy that runs ahead is slowed: over the limit on two status lines (30 s apart) with no "even" between them = not slowed
+            lead, streak, stuck = {}, {}, {}
+            for _, s_, g in evs(tails, 'tslead'):
+                if g is None: streak[s_] = 0; continue
+                lead[s_] = (float(g[0]) - float(g[1])) / 2
+                streak[s_] = streak.get(s_, 0) + 1 if lead[s_] > sc['max_lead'] else 0
+                stuck[s_] = max(stuck.get(s_, 0), streak[s_])
+            M['ts_lead'] = lead
+            C.append(ck('no_lasting_lead', all(v < 2 for v in stuck.values()) and bool(lead), lead, '<=%.1f frames ahead for 30 s' % sc['max_lead']))
         lm = sc.get('rss_mb_min', lim['rss_mb_min'])
         C.append(ck('no_memory_growth', all(v <= lm for v in M['rss_mb_per_min'].values()) and bool(M['rss_mb_per_min']), M['rss_mb_per_min'], '<=%.0f MB/min' % lm))
     if exp in ('normal', 'corrupt') and sc.get('battle_must_last', True):
@@ -475,7 +490,7 @@ def scenarios():
     # One copy's real rate moving between 60 and 30 in the fight (frame generation's 2x cap, a Frame Rate change): 30 Hz logic must not switch with it (each
     # switch ran one lock-step frame with a zero step: a split). Different periods, so the copies switch apart. (fps: half the fight is meant to run at 30.)
     L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy\'s real rate 60 <-> 30 every few seconds in the fight, random pads, lag', secs=60, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
-               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, limits={'min_fps_frac': 0.4}))
+               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, max_lead=2.5, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
@@ -497,7 +512,7 @@ def scenarios():
                pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
     # B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
-               env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}))
+               env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,

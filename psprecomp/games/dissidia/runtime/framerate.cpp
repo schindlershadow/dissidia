@@ -174,9 +174,17 @@ bool g_exact_step = true;
 bool g_logic30 = true;
 // Online every fight runs at 30 Hz logic, also with it turned off here: a lock-step frame is a 30 Hz frame for the other player, the rollback and the
 // tag team's clocks. PSPRECOMP_NET_LOGIC30_OLD=1: the setting counts online too.
+uint32_t overlay_id();
+// Online, and for the rest of the fight once seen there: the group cap reads 0 while a peer is expired or reconnecting, and the logic mode must not change then.
+bool online_play() {
+    static bool seen = false;
+    const bool now = psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
+    if (overlay_id() != 1) seen = false; else if (now) seen = true;
+    return now || seen;
+}
 bool logic30() {
     static const bool old = ENV_HOT("PSPRECOMP_NET_LOGIC30_OLD") != nullptr;
-    if (g_logic30 || old || !(psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running())) return g_logic30;
+    if (g_logic30 || old || !online_play()) return g_logic30;
     static bool said = false;
     if (!said) { said = true; std::fprintf(stderr, "[FPS] 30 Hz logic is turned off here, but an online fight needs it: on\n"); }
     return true;
@@ -3114,8 +3122,8 @@ GeInterpTag dissidia_list_tag() { return l30_active() ? g_l30_list_tag : GeInter
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
 // comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
 // that much later; the blend phase follows). A wait inside the frame would not do it, since the wall-clock schedule
-// catches up. False = not clock-paced now (the caller waits instead).
-bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
+// catches up. False = not clock-paced now, or at 30 real frames, where the schedule is not read: the caller waits instead.
+bool dissidia_l30_slip_ms(double ms) { if (!l30_active() || g_rate <= 30 || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_player_actor() {
@@ -3212,7 +3220,7 @@ bool l30_active() {
     static const bool from_clock = ENV_HOT("PSPRECOMP_L30_FROM_CLOCK") != nullptr;   // experiment: only from the test clock on
     // Online the logic mode does not follow this copy's real rate (frame generation's cap, a Frame Rate change): switching it in a
     // fight ran one lock-step frame with a zero step on that copy only: a split. At 30 every frame is then a gameplay frame.
-    const bool rate_ok = g_rate > 30 || psp_adhoc_group_fps_cap() > 0 || dissidia_ttnet_running();
+    const bool rate_ok = online_play() || g_rate > 30;   // (online_play first: it has to see every frame)
     const bool want = logic30() && rate_ok && overlay_id() == 1 && (from_clock ? g_gt_started : battle_running()) && in_fight();
     if (want && !on) { g_l30_frame = 0; g_l30_logic_now = true; g_l30_dec_frame = ~0ull; g_l30_due_ms = 0; g_l30_end_ms = 0; }
     const bool was = on;
