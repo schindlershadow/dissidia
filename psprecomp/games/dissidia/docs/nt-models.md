@@ -127,9 +127,19 @@ Ray-traced shadows and reflections see a near fighter as its stand-in, the origi
 (`lod_rays_on` in `psp_ge_draw.cpp`, `psp_model_lod_draw`'s `rays`); the picture itself always shows the full model. Settings > Mods > "HD Models: Original
 Model Shadows" (`model_lod_rays`, default on everywhere) switches it, for both: they share one ray-traced scene, so shadows alone would keep nearly all of the
 cost. It needs the `.lod` files, which now also exist for the assists (`_a`) and the EX Mode / second form bodies (`.ex1.lod`, `.ex2.lod`: body sections of the
-same GMO). `PSPRECOMP_MODEL_LOD_RAYS=0|1` forces it. Desktop's built-in GPU (Raphael, 2 CU), 3v3, one run each with other assists: 32.9 -> 16.3 ms
-a frame (RX 7900 GRE: 4.4 -> 2.9), ray structure update 10.4 -> 0.5 ms, 406,906 -> 10,738 triangles. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
+same GMO). `PSPRECOMP_MODEL_LOD_RAYS=0|1` forces it. Desktop's built-in GPU (Raphael, 2 CU), 3v3: 35-41 -> 19-20 ms
+a frame, 406,285 -> 10,754 triangles in the ray-traced scene. Checked in close-up films of ten fighters (stand, run, attack, EX) against the
 full models' shadows, and by drawing the stand-ins themselves (`PSPRECOMP_MODEL_LOD_SIZE=99`) for the 19 fighters with an EX body and Bartz.
+
+What single options cost (25 Dec, start of a 3v3 of NT fighters, everybody idle, two runs each, ms a frame; Raphael: ray tracing High; RP6: the player's own
+settings, ray tracing Low):
+
+| | RP6 | Raphael (2 CU) |
+|---|---|---|
+| "Simple When Far" on (default) / off | 12.5 / 13.4 | 19.7 / 21.6 |
+| the same, every fighter far (`PSPRECOMP_MODEL_LOD_SIZE=99`) | 8.8 | 17.9 |
+| "Metal Reflections" on / off (five metal fighters) | 12.8 / 12.6 | 20.6 / 19.2 |
+| the same, Ray-Traced Reflections High | 14.5 / 14.1 | |
 
 Ray-traced shadows on the fighters themselves (Character Shadows: Soft) were the GPU limit after that: the ray stopped at every triangle of
 the HD body on its way (`k_rt_code`), 12-14 ms a frame for Kuja close up, 7-11 for Bartz (7900 XT, level 3). It now ends once less than 2 % of the
