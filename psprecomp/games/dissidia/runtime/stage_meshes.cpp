@@ -32,7 +32,7 @@ void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool sol
     const uint64_t pose = mix(shape, world, 12);
     Shape& s = shapes_[shape];
     if (!s.places++) s.home = pose;
-    dirty_ = true; added_++; change_++;
+    dirty_ = fresh_ = true; added_++; change_++;
     if (s.places > MOVING) {   // only the first place counts from now on
         for (auto it = parts_.begin(); it != parts_.end();) it = it->second->shape == shape && it->first != s.home ? parts_.erase(it) : std::next(it);
         return;
@@ -62,15 +62,15 @@ static void weld(const std::vector<GeGpuVertex>& tris, const std::vector<uint8_t
     }
 }
 
-StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees) {
+StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees, bool quick) {
     static std::atomic<uint32_t> serial{0};
     std::map<uint64_t, std::vector<uint64_t>> groups;   // the fixed stage, and the parts that move together: by the place they were first seen in
     for (const auto& [pose, p] : parts) groups[shapes[p->shape].places > MOVING ? mix(1, p->draw.world, 12) | 1 : 0].push_back(pose);
-    Meshes out; double grass_ms = 0; const auto t0 = std::chrono::steady_clock::now();
+    Meshes out; if (quick) out = before; double grass_ms = 0; const auto t0 = std::chrono::steady_clock::now();
     for (auto& [g, poses] : groups) {
         std::sort(poses.begin(), poses.end());
         std::vector<std::shared_ptr<GeGrass>> blades; std::vector<std::shared_ptr<const GeGrass>> turf;
-        if (g == 0 && (grass || trees)) {
+        if (g == 0 && (grass || trees) && !quick) {
             std::vector<StageGrassPart> gp; for (uint64_t pose : poses) { const Part& p = *parts[pose]; gp.push_back({p.tex, &p.draw.v, p.draw.world, p.uvxf, p.opaque}); }
             const auto g0 = std::chrono::steady_clock::now(); blades = stage_grass(gp, grass); { auto leaves = stage_leaves(gp, trees); for (size_t i = 0; i < leaves.size(); i++) if (leaves[i]) blades[i] = std::move(leaves[i]); }
             grass_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
@@ -102,6 +102,16 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             stage_models(md, relief == 1);
             for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; plain[i] = md[i].plain; }
         }
+        const auto whole = [&](size_t i, std::vector<GeGpuVertex>& tris, std::vector<uint8_t>& moved) {   // a finer model or teeth, without round corners
+            tris = std::move(draws[i].v); moved.assign(tris.size(), 0); std::fill(moved.begin() + long(std::min(parts[poses[i]]->draw.v.size(), tris.size())), moved.end(), 1);
+        };
+        if (quick) {   // only what is new, and only what is there already: the corners take ten times as long
+            for (size_t i = 0; i < poses.size(); i++) if (teeth[i] && !out.count(poses[i])) {
+                std::vector<GeGpuVertex> tris; std::vector<uint8_t> moved; whole(i, tris, moved);
+                auto m = std::make_shared<GeStageMesh>(); m->plain = plain[i]; weld(tris, moved, *m); if (!m->idx.empty()) { m->id = ++serial; out[poses[i]] = std::move(m); }
+            }
+            continue;
+        }
         std::vector<std::vector<uint8_t>> moved;
         std::vector<std::vector<GeGpuVertex>> made = round_corners(draws, &moved);
         for (size_t i = 0; i < poses.size(); i++) {
@@ -110,7 +120,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             auto m = std::make_shared<GeStageMesh>(); m->plain = plain[i]; m->own = own;
             if (own) weld(parts[poses[i]]->draw.v, {}, *m);
             else {
-            if (made[i].empty()) { made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(std::min(parts[poses[i]]->draw.v.size(), made[i].size())), moved[i].end(), 1); }
+            if (made[i].empty()) whole(i, made[i], moved[i]);
             weld(made[i], moved[i], *m);
             }
             if (m->idx.empty()) continue;
@@ -122,7 +132,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
     if (log) {
         size_t was = 0, is = 0, other = 0, blades = 0, grounds = 0; std::unordered_set<const GeGrass*> turf; for (const auto& [pose, m] : out) if (m->grass) { grounds++; if (turf.insert(m->grass.get()).second) blades += m->grass->v.size() / size_t(m->grass->corners); }
         for (const auto& [pose, m] : out) if (!m->own) { other++; was += parts[pose]->draw.v.size() / 3; is += m->idx.size() / 3; }
-        std::fprintf(stderr, "[STAGEMESH] %zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms\n", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        std::fprintf(stderr, "[STAGEMESH] %s%zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms\n", quick ? "(statues and teeth) " : "", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     return out;
 }
@@ -133,16 +143,18 @@ void StageMeshes::next(bool wait) {
         Meshes m = job_.get();
         if (!drop_) { meshes_ = std::move(m); change_++; }
         drop_ = false;
-        const auto now = std::chrono::steady_clock::now(); rest_ = now + 2 * (now - began_);   // the camera shows new parts all the time: at most a third of one core
+        const auto now = std::chrono::steady_clock::now(); if (!quick_) rest_ = now + 2 * (now - began_);   // the camera shows new parts all the time: at most a third of one core
     }
     if (const int r = std::min(psp_relief_level(), 2), g = psp_grass_level(), t = psp_trees_level(); r != relief_ || g != grass_ || t != trees_) { relief_ = r; grass_ = g; trees_ = t; dirty_ = !parts_.empty(); }
     const bool quiet = added_ == 0 || ++waited_ > 20; added_ = 0;   // the stage comes in over a few pictures: not one job for each
+    quick_ = fresh_ && relief_ && quiet && !wait;   // statues and teeth of new parts first: no rest before it, it is short
+    if (quick_) { fresh_ = false; waited_ = 0; job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_, trees_, true); return; }
     if (!dirty_ || !(wait || (quiet && std::chrono::steady_clock::now() >= rest_))) return;
-    dirty_ = false; waited_ = 0; began_ = std::chrono::steady_clock::now();
-    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_, trees_);
+    dirty_ = fresh_ = false; waited_ = 0; began_ = std::chrono::steady_clock::now();
+    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_, trees_, false);
     if (wait) next(true);
 }
-void StageMeshes::clear() { change_++; shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }
+void StageMeshes::clear() { change_++; shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = fresh_ = false; added_ = waited_ = 0; }
 
 bool StageMeshes::picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
     const bool model = stage_models_wants(tex), grass = stage_grass_wants(tex); if (!model && !grass) return false;

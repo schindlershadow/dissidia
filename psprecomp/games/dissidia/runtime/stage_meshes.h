@@ -22,7 +22,7 @@ private:
     struct Shape { uint64_t home = 0; int places = 0; };
     using Parts = std::unordered_map<uint64_t, std::shared_ptr<const Part>>;            // by shape and place
     using Meshes = std::unordered_map<uint64_t, std::shared_ptr<const GeStageMesh>>;
-    static Meshes work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees);
+    static Meshes work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass, int trees, bool quick);
     std::unordered_map<uint64_t, Shape> shapes_;
     struct Seen { uint64_t key = 0; const GeStageMesh* mesh = nullptr; };
     std::vector<Seen> seen_ = std::vector<Seen>(16384);   // find()'s answers since the last change: thousands of draws ask for the same every picture
@@ -33,5 +33,6 @@ private:
     std::chrono::steady_clock::time_point began_, rest_;   // rest_: no new job before this
     int relief_ = 0, grass_ = 0, trees_ = 0;    // the levels the meshes are for; Low and Medium..High differ, for the shapes
     bool drop_ = false, dirty_ = false;   // drop_: the job is about the stage before
+    bool fresh_ = false, quick_ = false;  // new parts nobody has looked at; the job makes only their statues and teeth
     int added_ = 0, waited_ = 0;
 };

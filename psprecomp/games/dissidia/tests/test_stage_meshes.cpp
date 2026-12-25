@@ -4,6 +4,7 @@
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <thread>
 static int bad = 0;
 static void check(bool ok, const char* what) { if (!ok) bad++; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); }
 void ge_draw_set_stage_meshes(const GeStageMeshes*) {}
@@ -60,5 +61,11 @@ int main() {
     check(x && x->hidden && x->grass && x->grass->leaves && x->idx.size() == 6, "a tree has sprigs in place of its branches, its shape is kept"); const auto tree = x ? x->grass : nullptr;
     g_level = 3; m.add(3, far, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); check(x && tree && x->grass == tree && x->hidden, "sprigs that did not change stay where the card has them");
     g_trees = 0; g_grass = 3; m.next(true); x = m.find(1, w, &known); check(x && !x->hidden && !x->grass && same(x, f), "trees off: the game's branches"); g_level = g_grass = 0; m.next(true); check(!m.find(1, w, &known), "all off: no mesh");
+    // what is made quickly (a statue) does not wait for the corners, which take long; they follow by themselves
+    std::vector<GeGpuVertex> st(6); for (int i = 0; i < 6; i++) { auto& q = st[size_t(i)]; q.pos[0] = i / 2 == 1 ? -17.6f : -18.f; q.pos[1] = i & 1 ? 26.5f : 25.f; q.pos[2] = float(i / 2 - 1); for (auto& c : q.color) c = 200; }
+    m.clear(); g_level = 3; m.add(1, w, stone, true, a.data(), 4, true, uvxf); m.add(2, w, stone, true, b.data(), 4, true, uvxf); m.add(3, w, 0xb4356540bd29669dull, true, st.data(), 6, true, uvxf);
+    const auto until = [&](uint64_t shape) { const GeStageMesh* q = nullptr; for (int k = 0; k < 5000 && !(q = m.find(shape, w, &known)); k++) { m.next(); std::this_thread::sleep_for(std::chrono::milliseconds(1)); } return q; };
+    x = until(3); check(x && !x->own && x->idx.size() > 12 && !m.find(1, w, &known) && known, "a statue is there before the corners are");
+    const uint32_t statue = x ? x->id : 0; x = until(1); y = m.find(3, w, &known); check(x && !x->own && y && y->id == statue, "the corners follow, the statue stays as it was");
     std::printf("%d failed\n", bad); return bad != 0;
 }

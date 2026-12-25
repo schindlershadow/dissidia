@@ -393,6 +393,9 @@ processor and the GPU mostly idle, and at their full 30 / 120 fps with it off. `
 - Speed: with the GPU, drawing is no longer what limits a fast-forwarded run (a 120 fps parity run took 78 s drawing and 79 s with
   drawing off; with llvmpipe, turning drawing off made 120 fps runs 2.6x faster). Several games share the GPU fine.
 - Older notes in this file that say a run used the GPU on Xvfb were wrong: those runs were llvmpipe.
+- Software GL shows small dark dashes on the floor of Order's Sanctuary, near the posts, with every effect off. A real card (GTX 1660, OpenGL and Vulkan) does not: not a fault of the game. Real NVIDIA GL:
+  `SDL_VIDEODRIVER=offscreen __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`.
+- At a frame rate limit a graphics card lowers its clock until the work just fits, so the GPU ms of two settings look the same. Read the clock at the same time (`freq1_input` on AMD) and compare ms x MHz.
 
 ## No window on the user's desktop (`tools/hidden_run.sh`)
 
@@ -727,6 +730,10 @@ setup screen builds (rules 0, judgement 0, strength 5). CPU level: no option (th
 rules / tag team settings: the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md).
 Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"); the fighters' records
 (level, abilities, looks) come from that save.
+
+**Two numbers for a stage.** The battle lobby (`MP_LOBBY_STAGE`, `kStages`) uses the stage's own number: 12 is Edge of Madness, 13 Empyreal Paradox, 14 Sky Fortress, 16 Pandaemonium - Top Floor, 17 Crystal
+Tower. `STAGE_INDEX` / `PSPRECOMP_TEST_FB_STAGE` are positions in the round dialog's list, which leaves out what the save has not unlocked: without Edge of Madness everything after 11 is one lower (Crystal Tower 16).
+The lobby offers only unlocked stages; a locked one forced on it by a test loads a random stage. Checked 25 Dec, two copies on LAN: lobby 11, 13, 14, 16-19 loaded the stage of their name.
 
 **How the direct start works** (`PSPRECOMP_TEST_FAST_BOOT=1`, set by `fast_start.py` and by every `battle_test.Game` that is given the default walk;
 `BT_BOOT=replay` keeps the walk; `[FASTBOOT]` lines in the log):

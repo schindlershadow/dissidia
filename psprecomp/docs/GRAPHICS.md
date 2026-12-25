@@ -688,6 +688,8 @@ a saved value it follows Quality.
 - A helper thread makes the meshes from the draws seen so far; they come into use together, at the start of a picture. The game sends only what
   the camera sees, so the first pictures of a stage, and parts seen for the first time, have the model's own shape for a moment. The same
   vertices in more than 24 places are taken as a part that moves: it is worked out once, in the place it was first seen.
+- New parts get two jobs: first a short one (finer models and gear teeth, 1-50 ms), which never waits, then the whole stage with its round corners (0.1-0.8 s on a PC), after
+  a rest of twice the time of the last one. So a statue is there almost at once and only its neighbours' corners come later. `PSPRECOMP_STAGE_MESH_LOG=1` logs each job.
 - A few stage models that were plainly too coarse are made finer first (`games/dissidia/runtime/stage_models.cpp`: the statues of the Old
   Chaos Shrine, the stairs' rails in Ultimecia's Castle, the middle of Order's Sanctuary and its poles with the moons). Each triangle becomes a
   curved patch through the game's own points; baked colours are interpolated, and so are picture coordinates, except on a flat face that
@@ -836,6 +838,7 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
   replays changes nothing. A fight with everything on High in one copy only stays in sync.
 - Off costs nothing: no pass, no captured draw, the same picture to the pixel.
+- Checked online 25 Dec: every stage effect on High in one copy and off in the other, LAN, team of 2 and free-for-all, one copy at 30 and one at 120 fps (each kept its own rate): 0 mismatched frames, with 33 and 12 kept pieces of broken floor.
 - Cost on other machines, 25 Dec. RP6 on Low, clock fixed at 401 MHz, Crystal Tower: +0.02 ms, the same with air and marks on High. RTX 3070 laptop, Ultra with ray
   tracing at 1080p: air and water below what can be measured. RX 7900 GRE at 3440x1440, 5x, ray tracing on Ultra: all seven stage effects on High together
   +0.3 ms on the Crystal Tower, +0.15 ms on the Crystal World (the card lowers its clock at the 240 fps limit: multiply the time by the clock).

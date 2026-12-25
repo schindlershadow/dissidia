@@ -131,7 +131,7 @@ Android: the ad-hoc layer also takes a `WIFI_MODE_FULL_LOW_LATENCY` Wi-Fi lock w
 Plain battles are checked by the pad link (the game's own check value every 10 frames, 'checks agreed' in the
 `PSPRECOMP_NET_LINK_LOG=1` log). The runtime's own per-field check below runs in tag team battles only (`tagteam_net.cpp` submits
 the state of every delivered frame; `netplay.cpp` no longer hooks the game's exchange). Both copies hash the battle state at every frame the lock-step plays and send the hashes to each other (on by default;
-`PSPRECOMP_NET_SYNCCHECK=0` turns it off). Every 10 s the log says `[NETSYNC] so far: frames compared N, mismatched M`;
+`PSPRECOMP_NET_SYNCCHECK=0` turns it off). Every 10 s the log says `[NETSYNC] so far: frames compared N, mismatched M` (what counts for a team or free-for-all fight: there `mp_test.py` prints "no lock-step statistics yet" and exits 0 whatever happened, use `mp_diverge.py`);
 the first frame that differs is logged with every field that differs, and a message appears on screen:
 
 ```
