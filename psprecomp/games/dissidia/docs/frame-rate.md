@@ -101,6 +101,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
+  On a full GPU the game's own picture is done well after it was handed over, with Off too; the lead may be longer by that
+  (measured each batch, smoothed, at most 40 ms, forgotten at a camera cut or another mode). The `[FG]` line's "added
+  delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 - **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
@@ -185,6 +188,9 @@ up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
 HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
 `ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
+While generating, it first waits for the GPU to finish its own previous frame, so that the game is at most one frame ahead:
+a full GPU otherwise has two queued and the generator's work waits behind both (measured on a Steam Deck: no generated frame
+made it in time without this). This is a CPU wait on the game's own work, never on the generator's.
 It does not wait for the generated frames: it keeps the batch
 (`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
 and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
@@ -195,7 +201,8 @@ never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_
 ### How it fails
 
 Every failure leaves real frames on screen; the render thread never waits for a generated frame, and no more than 100 ms per real
-frame for the generator's answers.
+frame for the generator's answers. The GPU never waits for the generator. A generator that stalls the GPU itself can make the
+wait for the game's own previous frame take up to 200 ms a frame until the generator is given up.
 
 | Event | What happens |
 |---|---|

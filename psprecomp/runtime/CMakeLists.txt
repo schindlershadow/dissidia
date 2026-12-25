@@ -1005,8 +1005,9 @@ if(PSP_HAVE_FG)
     # The Vulkan parts are tests of their own: CTest shows them as skipped where they cannot run.
     add_test(NAME fg_host COMMAND test_fg_host --no-vulkan)
     add_test(NAME fg_host_vulkan COMMAND test_fg_host unsignalled_timeline_never_blocks)
+    add_test(NAME fg_host_wait COMMAND test_fg_host waits_for_the_last_frame)
     add_test(NAME fg_host_real COMMAND test_fg_host real_host_midpoint)   # needs PSPRECOMP_MAKO_FG_DIR or PSPRECOMP_FG_HELPER
-    set_tests_properties(fg_host fg_host_vulkan fg_host_real PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600 SKIP_RETURN_CODE 77)
+    set_tests_properties(fg_host fg_host_vulkan fg_host_wait fg_host_real PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600 SKIP_RETURN_CODE 77)
     add_subdirectory(fg_helper)   # psprecomp-fg-lsfg / -mako; test_fg_host runs them with PSPRECOMP_FG_HELPER set
     foreach(helper psprecomp-fg-lsfg psprecomp-fg-mako)   # built beside the game, where it looks for them
         if(TARGET ${helper})

@@ -90,6 +90,7 @@ struct State {
     FgTimeline tl;
     FgPace pace;
     FgHostTime host_time;
+    uint64_t backlog_seen = 0;   // the batch whose game work was last seen done (see_backlog)
     FgNeed need;
     FgLosses losses;
     int start_fails = 0;   // in a row
@@ -229,6 +230,7 @@ void stop_output(const char* why) {
 void reset_backoff() {
     ge_draw_want_scene(!S.off);
     S.backoff = FgBackoff{};
+    S.host_time.backlog_reset();
     g_real_only = true;
 }
 
@@ -490,9 +492,18 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
+// The GPU may be full: the game's own work for the pending batch's real frame is then done long after its hand-over, with
+// generation off too. How long, for the lead. A look only, never a wait.
+void see_backlog() {
+    if (S.pend.empty() || S.pend.b.release == S.backlog_seen || !vkgl::timeline_reached(S.pend.b.release, 0)) return;
+    S.backlog_seen = S.pend.b.release;
+    S.host_time.backlog(present_now_ms() - S.pend.arrived);
+}
+
 // Queues what the host has finished of the pending pictures. Never waits for it.
 void collect(double queue_until) {
     if (S.pend.empty()) return;
+    see_backlog();
     S.dropped += fg_collect(S.pend, S.host_time, present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [&](int k) {
         if (!vkgl::acquire_from_host(S.im.out[k].tex, S.pend.b.first_out + k)) return false;
         // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
@@ -624,11 +635,12 @@ bool present(GLuint fbo) {
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
     const bool broke = cur.cut || rolled || period != S.period;
     if (broke) { vkgl::present_drop_generated(); S.pace.reset(); S.pend = FgPending{}; }
+    if (cur.cut) S.host_time.backlog_reset();
     const bool rate_step = period != S.period;
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor()), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -708,7 +720,8 @@ bool present(GLuint fbo) {
         g_real_only = S.backoff.until > 0 || S.backoff.again;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
-    S.delay += std::max(0.0, due - now);
+    // against Off, where the picture is not on screen before the GPU has drawn it either
+    S.delay += std::max(0.0, due - now - S.host_time.extra());
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
     // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
@@ -791,6 +804,7 @@ void psp_fg_poll() {
     if (busy) return;
     // Only a look until a picture is there (or given up): this is asked between the game's draws.
     const int k = S.pend.next;
+    see_backlog();
     if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k] + S.pend.slack[k], present_now_ms())) { S.pend.unready = true; return; }
     // In the middle of the game's frame: what it has drawn so far goes out as it is, and the state it left stays.
     busy = true;
@@ -842,6 +856,10 @@ bool psp_fg_present(GLuint fbo) {
     }
     if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.backoff_mode = m; }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
+    // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
+    // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a
+    // frame here until the host is given up.
+    if (g_active) vkgl::wait_last_frame(200);
     return present(fbo);
 #else
     (void)fbo;

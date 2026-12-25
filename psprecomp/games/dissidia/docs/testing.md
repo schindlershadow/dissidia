@@ -700,6 +700,12 @@ before the fight; ~7 s from the start of the process to `[TEST] battle started` 
     fast_start.py 1v1 --save-dir ~/dissidia/work_X/ms0 --seconds 5       # another save (copied; never written)
     fast_start.py 1v1 --boot replay                                      # the old recorded pad walk (fallback; also BT_BOOT=replay)
 
+**Comparing speed or frame pacing between runs:** fix the scene and the render size, or the runs do not compare. Random
+partners make fights diverge: `--env PSPRECOMP_TAGTEAM_TESTPART="28,11;9,22" --env PSPRECOMP_TAGTEAM_TEST_RANDSEED=1`
+(3v3). Turn dynamic resolution off in the run's own settings copy (`dynamic_res=0`, with `render_scale` set): it is on by
+default and drops the render size under load, which hides exactly the load under test. Even so, the same setting varies
+by about 10-20 % between runs on a full GPU: compare several runs, or switch settings inside one run.
+
 `--stage` is the stage id the battle loads (`[STAGESEL] ... loaded stage id`; default 12 = the recorded walk's, -1 = random), turned into the round
 dialog's list index by `battle_test.STAGE_INDEX` (measured: index -> loaded id is deterministic but not in id order; ids 2, 11, 13, 14 and the Omega
 entries have no verified index: `--stage-index N` sets the list index directly, 0 Random, 1 Old Chaos Shrine ... in `kStages` order); `--rules` / `--judge`

@@ -563,7 +563,57 @@ static void changes_settle() {
     }
 }
 
+// A full GPU: the game's own picture of a real frame is done only long after its hand-over, with generation off too. The
+// lead may be that much longer than the host's 13 ms.
+static void backlog_lifts_the_lead() {
+    FgHostTime h;
+    const auto late = [&](double ms) { for (int i = 0; i < 200; i++) h.first(false, false, true, ms, 0, 0); };
+    late(30);   // the first one is the cold batch
+    CHECK(h.extra() == 0 && h.lead() == 13 && h.floor() == 13);
+    h.backlog(17.5);
+    CHECK(h.extra() > 0 && h.extra() < 2);   // smoothed: one slow frame moves it little
+    for (int i = 0; i < 300; i++) h.backlog(17.5);
+    CHECK(std::fabs(h.extra() - 17.5) < 0.1);
+    late(45);
+    CHECK(std::fabs(h.lead() - 30.5) < 0.1 && std::fabs(h.floor() - 30.5) < 0.1);
+    for (int i = 0; i < 500; i++) h.backlog(1000);
+    CHECK(h.extra() == 40);
+    for (int i = 0; i < 500; i++) h.backlog(-1000);
+    CHECK(h.extra() == 0);
+    for (int i = 0; i < 300; i++) h.backlog(20);
+    late(45);
+    h.backlog_reset();   // a camera cut, another mode
+    CHECK(h.extra() == 0 && h.lead() == 13 && h.floor() == 13);
+}
+
+// The schedule follows: with a backlog the generated frame is due that much later, without one it is back at once, and due
+// times never go back.
+static void backlog_shifts_the_schedule() {
+    for (const int n : {0, 2}) {
+        FgPace p;
+        const double fps = 45, step = 1000.0 / fps, period = 1000.0 / 90;
+        double t = 0, last = -1e9, got = 0;
+        const auto run = [&](int frames, double extra) {
+            for (int i = 0; i < frames; i++, t += step) {
+                FgShow out[8];
+                const int c = p.push(t, period, n, out, 8, 13 + extra, 13 + extra, extra);
+                for (int k = 0; k < c; k++) { CHECK(out[k].due_ms >= last - 1e-9); last = out[k].due_ms; }
+                got = out[0].due_ms - t;
+            }
+        };
+        run(900, 0);
+        CHECK(got < 14.5);
+        run(900, 20);
+        CHECK(got > 32 && got < 36);
+        const double with = got;
+        run(45, 0);   // the backlog's part goes within a second; the host's own 16 ms of shift goes slowly, as before
+        CHECK(got < with - 3 && got < 30);
+    }
+}
+
 int main() {
+    backlog_lifts_the_lead();
+    backlog_shifts_the_schedule();
     delay_is_near_the_least();
     slower_host_is_covered_at_once();
     late_look_grows_the_lead();
