@@ -754,7 +754,12 @@ struct SettingsDraw {
         default: {   // Info
             float left = xr;
             if (!r.value.empty()) {
-                const float w = P.text(body, vs, xr, cy + 3.2f, r.value, vcol, 170.f, 1);   // a fact, not a control: regular weight, quiet label
+                // a fact, not a control: regular weight, quiet label. A long one ends in " ..." before the label; the help below shows it whole.
+                const float room = std::max(40.f, xr - rr.x - 11.f - P.text_width(bodyb, 9.4f * fs, r.label) - 12.f);
+                std::string v = r.value;
+                while (!v.empty() && P.text_width(body, vs, v == r.value ? v : v + " ...") > room) { while (!v.empty() && (v.back() & 0xC0) == 0x80) v.pop_back(); if (!v.empty()) v.pop_back(); }
+                if (v != r.value) v += " ...";
+                const float w = P.text(body, vs, xr, cy + 3.2f, v, vcol, room, 1);
                 left -= w + 6.f;
             }
             return left;

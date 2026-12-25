@@ -83,6 +83,7 @@ std::string json_str(const std::string& js, const char* key) {   // (written by 
     const size_t a = k + std::strlen(key) + 5, e = js.find('"', a);
     return e == std::string::npos ? "" : js.substr(a, e - a);
 }
+constexpr char kGone[] = "deleted";   // a file in a skin's folder: it goes at the next start
 fs::path root(const std::string& mods) { return fs::u8path(mods) / kFolder; }
 
 bool save(const fs::path& dir, const Skin& s) {
@@ -99,7 +100,7 @@ bool load(const fs::path& dir, Skin* s) {
     std::error_code ec;
     const auto n = fs::file_size(dir / "model.gmo", ec);
     const int f = json_int(js, "fighter");
-    if (!is_id(s->id) || ec || n > kMaxModel || f < 1 || f > 255) return false;
+    if (!is_id(s->id) || ec || n > kMaxModel || f < 1 || f > 255 || fs::exists(dir / kGone, ec)) return false;
     s->fighter = uint8_t(f); s->pack = json_str(js, "pack"); s->bytes = uint32_t(n);
     s->assist = fs::exists(dir / "assist.gmo", ec);
     s->costume = json_int(js, "costume"); s->row = json_int(js, "row"); s->assist_row = json_int(js, "assist_row");
@@ -252,7 +253,15 @@ bool skin_set_on(const std::string& mods_dir, const std::string& id, bool on, st
 
 bool skin_delete(const std::string& mods_dir, const std::string& id) {
     std::error_code ec;
-    return is_id(id) && fs::remove_all(root(mods_dir) / id, ec) > 0 && !ec;
+    const fs::path dir = root(mods_dir) / id;
+    return is_id(id) && fs::is_directory(dir, ec) && write_file(dir / kGone, "1", 1);
+}
+
+void skins_clean(const std::string& mods_dir) {
+    std::error_code ec, e2;
+    std::vector<fs::path> gone;
+    for (auto it = fs::directory_iterator(root(mods_dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) if (is_id(it->path().filename().u8string()) && fs::exists(it->path() / kGone, e2)) gone.push_back(it->path());
+    for (const auto& d : gone) fs::remove_all(d, e2);
 }
 
 RetailRows retail_rows(const Bytes& b) {

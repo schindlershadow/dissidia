@@ -23,10 +23,10 @@ struct Gim {
 
 void walk(const uint8_t* d, size_t n, size_t off, size_t end, Gim* g, int depth) {
     if (depth > 8) return;
-    while (off + 16 <= end && off + 16 <= n) {
+    while (off + 16 <= end) {
         const uint16_t id = rd16(d + off);
         const uint32_t size = rd32(d + off + 4);
-        if (size < 16 || off + size > n) return;
+        if (size < 16 || size > end - off) return;   // (past its group: blocks would be read over and over)
         if (id == 2 || id == 3) {
             walk(d, n, off + 16, off + size, g, depth + 1);
         } else if (id == 4 || id == 5) {

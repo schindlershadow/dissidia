@@ -48,8 +48,10 @@ bool check_curve(const Chunk& c, std::string* why) {
     return true;
 }
 
-bool check_motion(const Chunk& m, size_t bones, std::string* why) {
-    const size_t curves = m.all(FCURVE).size();
+constexpr uint32_t kShow = 0x42;   // a motion's line that shows or hides a bone
+bool check_motion(const Chunk& m, size_t bones, size_t materials, std::string* why) {
+    const auto all = m.all(FCURVE);
+    const size_t curves = all.size();
     for (auto& c : m.kids) {
         if (c.type == FCURVE) { if (!check_curve(c, why)) return false; }
         else if (c.type == FRAME_LOOP) { if (c.data.size() < 8 || !finite(c.data, 0, 2) || f32(c.data, 4) < f32(c.data, 0) || f32(c.data, 4) > 20000.f) return fail(why, "a motion has a bad length"); }
@@ -57,7 +59,13 @@ bool check_motion(const Chunk& m, size_t bones, std::string* why) {
         else if (c.type == ANIMATE) {
             if (c.data.size() < 16) return fail(why, "a motion is cut");
             if (u32(c.data, 0) >> 16 == BONE && !ref_ok(u32(c.data, 0), BONE, bones)) return fail(why, "a motion moves a missing bone");
+            if (u32(c.data, 0) >> 16 == MATERIAL && !ref_ok(u32(c.data, 0), MATERIAL, materials)) return fail(why, "a motion changes a missing material");
             if (!ref_ok(u32(c.data, 12), FCURVE, curves)) return fail(why, "a motion uses a missing curve");
+            if (u32(c.data, 4) == kShow) {   // the game writes the value where a hidden hit bone has its mark
+                const Bytes& d = all[u32(c.data, 12) & 0xFFFu]->data;
+                if (!(u32(d, 0) & 0x80) && d.size() >= 16)   // (a short float cannot be that large)
+                    for (size_t o = 16; o + 4 <= d.size(); o += 4) if (!(std::fabs(f32(d, o)) <= 65536.f)) return fail(why, "a motion shows a bone with an odd value");
+            }
         }
     }
     return true;
@@ -79,6 +87,7 @@ bool check_part(const Chunk& part, size_t materials, size_t blend, std::string* 
                 for (uint32_t i = 0; i < u32(c.data, 0); i++) if (u32(c.data, 4 + 4 * i) >= blend) return fail(why, "a mesh uses a missing bone");
             } else if (c.type == DRAW_ARRAYS) {
                 if (c.data.size() < 16 || !ref_ok(u32(c.data, 0), ARRAYS, arrays.size())) return fail(why, "a mesh uses a missing vertex list");
+                if (u32(c.data, 8) > 65535 || u32(c.data, 12) > 65535) return fail(why, "a mesh draws too often");
                 const uint64_t n = uint64_t(u32(c.data, 8)) * u32(c.data, 12);
                 const uint32_t have = u32(arrays[u32(c.data, 0) & 0xFFFu]->data, 4);
                 if (u32(c.data, 4) & 0x100) {   // no index list: the vertices in order, from the one named
@@ -133,7 +142,7 @@ bool check_model(const Chunk& m, std::string* why) {
                 if (g.w > kMaxTexture || g.h > kMaxTexture) return fail(why, "a texture is larger than 1024");
             }
         }
-    for (auto* mo : m.all(MOTION)) if (!check_motion(*mo, bones.size(), why)) return false;
+    for (auto* mo : m.all(MOTION)) if (!check_motion(*mo, bones.size(), materials.size(), why)) return false;
     return true;
 }
 
@@ -307,7 +316,6 @@ bool same_place(const std::vector<Chunk>& x, const std::vector<Chunk>& y) {
     return true;
 }
 // What moves a bone in one motion: all but the lines that show or hide it (these would also overwrite a hidden bone's mark).
-constexpr uint32_t kShow = 0x42;
 bool moves_of(const Chunk& motion, int bone, Travel* t) {
     if (!travel_of(motion, bone, t)) return false;
     t->curves.erase(std::remove_if(t->curves.begin(), t->curves.end(), [](auto& c) { return c.first >> 32 == kShow; }), t->curves.end());
@@ -461,6 +469,9 @@ bool skin_model_hits(Bytes* gmo, const Bytes& retail, const std::vector<int>& bo
             for (size_t i = 0; ok && i < add.size(); i++) ok = k.bones[nb + i]->name() == add[i].name() && parent_of(*k.bones[nb + i]) == parent_of(add[i]) && mark_of(*k.bones[nb + i]) == mark_of(add[i]) && same_place(place_of(*k.bones[nb + i], none, STILL), place_of(add[i], none, STILL));
         }
         for (size_t i = 0; ok && i < rb.size(); i++) if (copy[i] >= 0) ok = same_moves(own, copy[i], want, int(i));
+        // nothing else may move them, or show them: that overwrites the mark
+        for (auto& k : skels) { size_t at = 0; for (auto* m : k.model->all(MOTION)) { const bool extra = k.model != ma || at++ >= want.size();
+            for (auto& c : m->kids) if (c.type == ANIMATE && c.data.size() >= 16 && u32(c.data, 0) >> 16 == BONE && (u32(c.data, 0) & 0xFFFu) >= nb) ok = ok && !extra && u32(c.data, 4) != kShow; } }
         if (!ok) return fail(why, "its hidden hit bones are not the disc's");
         add.clear();
     }

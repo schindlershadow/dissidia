@@ -52,7 +52,8 @@ Import skins_import(const std::vector<std::string>& files, const std::string& pa
 
 std::vector<Skin> skins_list(const std::string& mods_dir);   // by fighter, then pack
 bool skin_set_on(const std::string& mods_dir, const std::string& id, bool on, std::string* why);
-bool skin_delete(const std::string& mods_dir, const std::string& id);
+bool skin_delete(const std::string& mods_dir, const std::string& id);   // off the list at once; skins_clean removes the files, which the running game may still use
+void skins_clean(const std::string& mods_dir);                          // at start
 
 using ReadRetail = std::function<bool(const std::string& asset, Bytes* out)>;   // a file of the disc's package
 using RetailRows = std::map<int, std::array<uint8_t, 0x44>>;                    // fighter -> the disc's row of the first costume (+0x100: the assist's)

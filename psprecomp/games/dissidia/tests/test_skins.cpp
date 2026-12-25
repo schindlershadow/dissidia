@@ -102,7 +102,9 @@ int main(int argc, char** argv) {
     L = skins_list(mods); int on = 0; std::string off_id, on_id; for (auto& s : L) if (s.fighter == 13) { on += s.on(); (s.on() ? on_id : off_id) = s.id; } CHECK(on == 8);
     std::string why; CHECK(!skin_set_on(mods, off_id, true, &why) && why.find("8 of 8") != std::string::npos);
     CHECK(skin_set_on(mods, on_id, false, &why) && skin_set_on(mods, off_id, true, &why)); CHECK(!skin_set_on(mods, "../../x", true, &why));
-    CHECK(skin_delete(mods, off_id) && skins_list(mods).size() == L.size() - 1); CHECK(!skin_delete(mods, "..") && !skin_delete(mods, "") && fs::exists(mods));
+    CHECK(skin_delete(mods, off_id) && skins_list(mods).size() == L.size() - 1);
+    { const auto d = fs::path(mods) / "skins" / off_id; CHECK(fs::exists(d / "model.gmo")); skins_clean(mods); CHECK(!fs::exists(d)); }   // the running game may still wear it: the files go at the next start
+    CHECK(!skin_delete(mods, "..") && !skin_delete(mods, "") && fs::exists(mods));
 
     {   // every row taken: the rest is installed and off
         const std::string m2 = (W / "mods2").string(); int n = 0;

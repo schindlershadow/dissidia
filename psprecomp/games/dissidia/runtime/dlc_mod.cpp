@@ -56,6 +56,7 @@ struct DlcState {
     // a memory stick copy); otherwise players without the DLC would get it and desync online.
     std::map<std::string, std::string> overrides;
     std::map<std::string, std::string> skins;      // the made-up DLC files of the skins that are on (skins.h), and the empty rows for online matches
+    std::vector<dissidia_skins::Skin> worn;        // the installed skins as they were at start: what this run of the game offers
     std::map<std::string, std::string> net;        // the skins of the running online match (skin_share.cpp)
 };
 std::mutex g_mu;
@@ -103,6 +104,8 @@ void build_state() {
     const fs::path mods = fs::u8path(dissidia_mods_dir());
     std::error_code ec;
     if (fs::is_directory(mods / dissidia_skins::kFolder, ec)) {
+        dissidia_skins::skins_clean(dissidia_mods_dir());
+        g_st.worn = dissidia_skins::skins_list(dissidia_mods_dir());
         g_st.skins = skin_files();
         std::fprintf(stderr, "[SKINS] %zu file(s) of added skins\n", g_st.skins.size());
     }
@@ -376,6 +379,7 @@ bool dissidia_dlc_import_start(const std::string& path) { return start_import(pa
 void dissidia_dlc_import_status(unsigned* revision, bool* busy, std::string* text) { import_status(revision, busy, text); }
 
 std::string dissidia_net_skins_dir() { return dissidia_mods_dir() + "/.net_skins"; }
+std::vector<dissidia_skins::Skin> dissidia_dlc_worn_skins() { std::lock_guard<std::mutex> lk(g_mu); return g_st.worn; }
 void dissidia_dlc_net_files(std::map<std::string, std::string> files) { std::lock_guard<std::mutex> lk(g_mu); g_st.net = std::move(files); }
 // hooks_io.cpp: the ms0 look-up of the game's open / stat
 std::string dissidia_dlc_remap_ms(const std::string& host) { return remap_ms_path(host); }

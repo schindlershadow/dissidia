@@ -19,6 +19,7 @@ std::string dissidia_package_dir();   // hooks_io.cpp
 std::string dissidia_mods_dir();
 std::string dissidia_net_skins_dir();   // dlc_mod.cpp
 void dissidia_dlc_net_files(std::map<std::string, std::string> files);
+std::vector<dissidia_skins::Skin> dissidia_dlc_worn_skins();
 bool dissidia_in_battle_overlay();     // framerate.cpp
 namespace psp_cloud { std::string sha256_hex(const std::vector<uint8_t>& data); }
 
@@ -89,7 +90,7 @@ void pick(int slot, DissidiaSkinPick p) {   // g_mu held
     static std::array<std::string, kNetSlots> last;
     std::string id;
     if (p.fighter > 0 && p.look >= kFirstCostume && p.look <= kLastCostume)
-        for (const Skin& s : skins_list(dissidia_mods_dir())) if (s.fighter == p.fighter && s.costume == p.look) id = s.id;
+        for (const Skin& s : dissidia_dlc_worn_skins()) if (s.fighter == p.fighter && s.costume == p.look) id = s.id;
     if (id == last[size_t(slot)] && (id.empty() || g_net.own_fighter(slot) == p.fighter)) return;
     last[size_t(slot)] = id;
     if (id.empty()) { g_net.pick(slot, 0, nullptr); return; }

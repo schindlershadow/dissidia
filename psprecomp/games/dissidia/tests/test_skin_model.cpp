@@ -101,6 +101,18 @@ int main(int argc, char** argv) {
         B b = fixed; CHECK(skin_model_hits(&b, disc, hb, &why)); CHECK(skin_model_same_hits(b, disc, hb));
         for (uint32_t i : {3u, 4u}) { const B line = words({ref(4, i), 0x42}); CHECK(std::search(b.begin(), b.end(), line.begin(), line.end()) == b.end()); }
     }
+    {   // a hidden bone shown or hidden by a motion loses its mark, and hits would follow the costume: refused, also in a motion the disc does not have
+        const auto aimed = [&](const B& from, uint32_t was, uint32_t now) { B b = from; const B a = words({ref(4, was), 0x42}), z = words({ref(4, now)}); int n = 0;
+            for (auto i = b.begin(); (i = std::search(i, b.end(), a.begin(), a.end())) != b.end(); ++i) { std::copy(z.begin(), z.end(), i); n++; } CHECK(n > 0); return b; };
+        Opt m = o2; m.blink = true; B b = model(m); CHECK(skin_model_hits(&b, good, hb, &why) && skin_model_same_hits(b, good, hb));
+        for (uint32_t bone : {3u, 4u}) CHECK(!skin_model_same_hits(aimed(b, 1, bone), good, hb));
+        m.motions = 3; b = model(m); CHECK(skin_model_hits(&b, good, hb, &why) && skin_model_same_hits(b, good, hb));
+        const B move = words({ref(4, 0), 0x48}); const auto last = std::find_end(b.begin(), b.end(), move.begin(), move.end()); const B to = words({ref(4, 3)}); std::copy(to.begin(), to.end(), last);
+        CHECK(!skin_model_same_hits(b, good, hb));
+        m = Opt(); m.blink = true; m.other = 1e9f; refused(model(m), "a value to show a bone that could pass for a mark");
+    }
+    { Opt m; m.blink = true; const B b = model(m); B c = b; const B a = words({ref(4, 1), 0x42}), z = words({ref(8, 1)}); const auto i = std::search(c.begin(), c.end(), a.begin(), a.end()); std::copy(z.begin(), z.end(), i); refused(c, "a motion of a missing material"); }
+    { B b = good; const B a = words({ref(7, 0), 3, 3, 1}), z = words({ref(7, 0), 3, 0, 0xF0000000u}); const auto i = std::search(b.begin(), b.end(), a.begin(), a.end()); CHECK(i != b.end()); if (i != b.end()) std::copy(z.begin(), z.end(), i); refused(b, "a draw of nothing, four billion times"); }
     { B b = fixed; CHECK(!skin_model_hits(&b, good, {7}, &why) || b == fixed); }                                 // a bone the disc's model does not have
 
     std::mt19937 rng(1);
