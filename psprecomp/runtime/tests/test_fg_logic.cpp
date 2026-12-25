@@ -582,7 +582,8 @@ int main() {
         }
         CHECK(h.lead() > 5);
         behind = false;
-        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 40));
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 1000));
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 1001));
     }
     // every message: two short lines, the first ends the Result row's part at ':', no path
     for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail::BadDll, FgFail(99)}) {
