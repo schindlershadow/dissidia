@@ -678,12 +678,20 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   The radius is at most 0.22 units and follows the object (0.35 of the narrower wall); edges under 0.045 stay sharp. Walls that meet at 37 to
   139 degrees are rounded: flatter is only a bend, sharper is a blade. Solid is every texture with a relief rule plus `k_solid`, minus
   `k_sharp`; glass, crystal, water, lava, light, leaves and gears stay as they are. Things that only stick into each other do not bend each
-  other, and a spot too tangled for a round stays sharp. Low has no round corners: on a Retroid
-  Pocket 6 they take a fight from 60 to 30 frames per second (the gear teeth and the remade models do not).
+  other, and a spot too tangled for a round stays sharp.
+- The basin in the middle of Order's Sanctuary is one sweep of its wall's profile round half a circle, with a round rim that runs round the
+  horns (`build_basin`). Its baked light showed the old flat pieces, so it is evened out along the new surface; the floor keeps its own.
+- Drawing: the helper thread gives every stage draw a mesh, also those whose shape stays the game's (`GeStageMesh::own`): each vertex once and
+  the triangles by number. Vertices go to the graphics card once (`g_mesh_store` in `psp_ge_draw.cpp`: one buffer, filled again when it is
+  full or the stage changes); a frame writes only indices and makes one call per batch, so a stage of 2,900 draws takes about 500. The
+  reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame;
-  Retroid Pocket 6 (1080p, 2x) Low +0.7 ms on two stages, 59-60 frames per second with it on and off. The new shapes on High
+  Retroid Pocket 6 (1080p, 2x) Low with all shapes: 60 frames per second in a quiet fight on all 18 stages, with
+  short dips to 51-55 on Sky Fortress Bahamut and Phantom Train. The GPU gets faster with them (Ultimecia's
+  Castle 13.0 -> 9.5 ms: fewer calls). The limit there is the render thread: the clock follows the load, and a frame that takes too long
+  at the clock of 30 frames per second stays at 30. The new shapes on High
   add to the GPU time of a frame (GTX 1660, 720p window, 3x): Old Chaos Shrine 21 %, Ultimecia's Castle 14 %, Order's Sanctuary 10 %, nearly
   all of it the round corners. Compare within one run and as a share: the card changes its clock, and with it the milliseconds, by up to 5 times.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the

@@ -1331,7 +1331,7 @@ GLuint g_main_fbo = 0, g_fx_fbo[2] = {0, 0};                 // main: fx[0] + re
 GLuint g_refl_fbo = 0;                                        // refl alone (the glossy blur's second pass)
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
-GLuint g_rm_vao = 0, g_rm_vbo = 0;
+GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_ibo = 0;
 GLuint g_gi_tex[5] = {0, 0, 0, 0, 0}, g_gi_fbo[5] = {0, 0, 0, 0, 0};   // light trial: 0 this frame's rays (then blur scratch), 1 / 2 the averages, 3 the result, 4 the mean (one texel)
 bool g_gi_have = false;                                       // the averages hold the last frame
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
@@ -1773,10 +1773,10 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool refl_mask = sr && sc.refl_table;
     const bool fmask_want = (cs > 0 || use_gi) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
+    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
-        if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); }
+        if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); glGenBuffers(1, &g_rm_ibo); }
         glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
         glViewport(0, 0, w, h);
         glDepthMask(GL_TRUE);
@@ -1790,17 +1790,23 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(glGetUniformLocation(g_rmask_p.id, "u_byte"), 1.f / 255.f);
         glBindVertexArray(g_rm_vao);
         glBindBuffer(GL_ARRAY_BUFFER, g_rm_vbo);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float), sc.refl_tris, GL_STREAM_DRAW);
+        const GLsizeiptr mesh_size = (GLsizeiptr)sc.refl_mesh_nverts * 5 * sizeof(float), tris_size = (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float);
+        glBufferData(GL_ARRAY_BUFFER, mesh_size + tris_size, nullptr, GL_STREAM_DRAW);
+        if (mesh_size) glBufferSubData(GL_ARRAY_BUFFER, 0, mesh_size, sc.refl_mesh);
+        if (tris_size) glBufferSubData(GL_ARRAY_BUFFER, mesh_size, tris_size, sc.refl_tris);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_ibo);
+        if (sc.refl_mesh_n) glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)sc.refl_mesh_n * 4, sc.refl_mesh_idx, GL_STREAM_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)0);
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)(4 * sizeof(float)));
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);   // the stage's reflective triangles
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.refl_mesh_n) glDrawRangeElements(GL_TRIANGLES, 0, sc.refl_mesh_nverts - 1, sc.refl_mesh_n, GL_UNSIGNED_INT, nullptr);
+        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
         glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);                         // the fighters', into their own mask and depth
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 1);
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthRange(0.0, 1.0);

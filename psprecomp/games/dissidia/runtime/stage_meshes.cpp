@@ -13,18 +13,24 @@
 static uint64_t mix(uint64_t h, const float* p, int n) { for (int i = 0; i < n; i++) { uint32_t w; std::memcpy(&w, p + i, 4); h = (h ^ w) * 1099511628211ull; } return h ^ h >> 31; }
 
 const GeStageMesh* StageMeshes::find(uint64_t shape, const float* world, bool* known) {
+    uint64_t k = shape ^ change_ * 0x9E3779B97F4A7C15ull;
+    for (int i = 0; i < 6; i++) { uint64_t w; std::memcpy(&w, world + i * 2, 8); k = (k ^ w) * 0xFF51AFD7ED558CCDull; k ^= k >> 32; }
+    Seen& seen = seen_[k & (seen_.size() - 1)];
+    if (seen.key == k) { *known = true; return seen.mesh; }
     const auto s = shapes_.find(shape);
     const uint64_t pose = s != shapes_.end() && s->second.places > MOVING ? s->second.home : mix(shape, world, 12);
     *known = parts_.count(pose) != 0;
     const auto it = meshes_.find(pose);
-    return it == meshes_.end() ? nullptr : it->second.get();
+    const GeStageMesh* mesh = it == meshes_.end() ? nullptr : it->second.get();
+    if (*known) seen = {k, mesh};
+    return mesh;
 }
 
 void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf) {
     const uint64_t pose = mix(shape, world, 12);
     Shape& s = shapes_[shape];
     if (!s.places++) s.home = pose;
-    dirty_ = true; added_++;
+    dirty_ = true; added_++; change_++;
     if (s.places > MOVING) {   // only the first place counts from now on
         for (auto it = parts_.begin(); it != parts_.end();) it = it->second->shape == shape && it->first != s.home ? parts_.erase(it) : std::next(it);
         return;
@@ -40,6 +46,17 @@ void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool sol
         for (const auto* q : {a, b, c}) p->draw.v.push_back(*q);
     }
     parts_[pose] = std::move(p);
+}
+
+// Each vertex once and the triangles by number: what the graphics card keeps, and what is written for a draw every picture
+static void weld(const std::vector<GeGpuVertex>& tris, const std::vector<uint8_t>& moved, GeStageMesh& m) {
+    std::vector<uint32_t> at(std::max<size_t>(16, tris.size() * 2), ~0u); m.idx.reserve(tris.size());
+    for (size_t i = 0; i < tris.size(); i++) {
+        uint32_t w[sizeof(GeGpuVertex) / 4]; std::memcpy(w, &tris[i], sizeof w); uint64_t h = 0; for (uint32_t x : w) { h = (h ^ x) * 0x9E3779B97F4A7C15ull; h ^= h >> 32; }
+        size_t k = h % at.size(); while (at[k] != ~0u && std::memcmp(&m.v[at[k]], &tris[i], sizeof(GeGpuVertex)) != 0) k = (k + 1) % at.size();
+        if (at[k] == ~0u) { at[k] = uint32_t(m.v.size()); m.v.push_back(tris[i]); m.moved.push_back(moved.empty() ? 0 : moved[i]); }
+        m.idx.push_back(at[k]);
+    }
 }
 
 StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, bool coarse) {
@@ -61,19 +78,26 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             stage_models(md, coarse);
             for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; plain[i] = md[i].plain; }
         }
-        std::vector<std::vector<uint8_t>> moved(draws.size()); std::vector<std::vector<GeGpuVertex>> made(draws.size());
-        if (!coarse) made = round_corners(draws, &moved);   // not on Low: on a phone they take a fight from 60 to 30 frames per second
+        std::vector<std::vector<uint8_t>> moved;
+        std::vector<std::vector<GeGpuVertex>> made = round_corners(draws, &moved);
         for (size_t i = 0; i < poses.size(); i++) {
-            if (made[i].empty()) { if (!teeth[i]) continue; made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(std::min(parts[poses[i]]->draw.v.size(), made[i].size())), moved[i].end(), 1); }
-            const auto old = before.find(poses[i]);
-            if (old != before.end() && old->second->plain == bool(plain[i]) && old->second->v.size() == made[i].size() && !std::memcmp(old->second->v.data(), made[i].data(), made[i].size() * sizeof(GeGpuVertex))) { out[poses[i]] = old->second; continue; }   // as it was: its buffers stay
-            auto m = std::make_shared<GeStageMesh>(); m->v = std::move(made[i]); m->moved = std::move(moved[i]); m->id = ++serial; m->plain = plain[i]; out[poses[i]] = std::move(m);
+            const auto old = before.find(poses[i]); const bool own = made[i].empty() && !teeth[i];
+            if (own && old != before.end() && old->second->own) { out[poses[i]] = old->second; continue; }
+            auto m = std::make_shared<GeStageMesh>(); m->plain = plain[i]; m->own = own;
+            if (own) weld(parts[poses[i]]->draw.v, {}, *m);
+            else {
+            if (made[i].empty()) { made[i] = std::move(draws[i].v); moved[i].assign(made[i].size(), 0); std::fill(moved[i].begin() + long(std::min(parts[poses[i]]->draw.v.size(), made[i].size())), moved[i].end(), 1); }
+            weld(made[i], moved[i], *m);
+            }
+            if (m->idx.empty()) continue;
+            if (old != before.end() && old->second->plain == m->plain && old->second->own == own && old->second->idx == m->idx && old->second->v.size() == m->v.size() && !std::memcmp(old->second->v.data(), m->v.data(), m->v.size() * sizeof(GeGpuVertex))) { out[poses[i]] = old->second; continue; }   // as it was: it stays where the card has it
+            m->id = ++serial; out[poses[i]] = std::move(m);
         }
     }
     static const bool log = std::getenv("PSPRECOMP_STAGE_MESH_LOG") != nullptr;
     if (log) {
-        size_t was = 0, is = 0; for (const auto& [pose, m] : out) { was += parts[pose]->draw.v.size() / 3; is += m->v.size() / 3; }
-        std::fprintf(stderr, "[STAGEMESH] %zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %.0f ms\n", parts.size(), groups.size(), out.size(), was, is, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        size_t was = 0, is = 0, other = 0; for (const auto& [pose, m] : out) if (!m->own) { other++; was += parts[pose]->draw.v.size() / 3; is += m->idx.size() / 3; }
+        std::fprintf(stderr, "[STAGEMESH] %zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %.0f ms\n", parts.size(), groups.size(), other, was, is, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     return out;
 }
@@ -82,7 +106,7 @@ void StageMeshes::next(bool wait) {
     if (job_.valid()) {
         if (!wait && job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
         Meshes m = job_.get();
-        if (!drop_) meshes_ = std::move(m);
+        if (!drop_) { meshes_ = std::move(m); change_++; }
         drop_ = false;
         const auto now = std::chrono::steady_clock::now(); rest_ = now + 4 * (now - began_);   // the camera shows new parts all the time: at most a fifth of one core
     }
@@ -93,7 +117,7 @@ void StageMeshes::next(bool wait) {
     job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, coarse_);
     if (wait) next(true);
 }
-void StageMeshes::clear() { shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }
+void StageMeshes::clear() { change_++; shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }
 
 bool StageMeshes::picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
     if (!stage_models_wants(tex)) return false;

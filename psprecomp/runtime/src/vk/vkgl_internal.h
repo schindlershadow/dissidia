@@ -206,7 +206,8 @@ void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_
 void rbo_storage(GLuint id, GLenum ifmt, int w, int h);
 bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
-void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
+struct IndexRange { size_t first; uint32_t count; };   // 32-bit indices in the vertex array's element buffer
+void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n, const IndexRange* ix = nullptr);   // state prepared once, n draws. ix: one indexed draw, first / count = the vertices it uses
 void clear(GLbitfield mask);
 void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth);   // see vkgl.h
 void mirror_end();

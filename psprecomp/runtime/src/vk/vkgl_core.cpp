@@ -1542,7 +1542,7 @@ void mirror_run() {
 
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
 
-void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) {
+void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexRange* ix) {
     Tmr tdraw(&G->t_draw);
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
@@ -1776,7 +1776,13 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
     psp_spike::count_draws((unsigned)ndraws);
-    if (ndraws == 1) {
+    if (ix) {
+        Buffer* eb = vao ? get_buf(vao->element) : nullptr;
+        if (!eb || !eb->buf || (ix->first + ix->count) * 4 > eb->size) return;
+        note_read(*eb, ix->first * 4, (ix->first + ix->count) * 4);
+        vkCmdBindIndexBuffer(cb, eb->buf, 0, VK_INDEX_TYPE_UINT32);
+        vkCmdDrawIndexed(cb, ix->count, 1, (uint32_t)ix->first, 0, 0);
+    } else if (ndraws == 1) {
         if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], 1, (uint32_t)firsts[0], 0);
     } else if (g().multi_draw) {
         VkMultiDrawInfoEXT mi[256];
@@ -1789,7 +1795,8 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], 1, (uint32_t)firsts[i], 0);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer
+    if (g_mirror.on && !p->conv.uses_rt && !ix) {   // (indexed draws add no light: the caller sees to it)
+      // note the draw for the highlight layer
         const Target mt = resolve(g_mirror.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;

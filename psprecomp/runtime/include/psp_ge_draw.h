@@ -86,7 +86,7 @@ int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch co
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
 // Other triangles for a stage draw while surface relief is on (round corners, gear teeth), from the game module. Render thread. Picture only: the
 // screen, the ray-traced scene and the reflection mask use them; the game's memory never changes.
-struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint8_t> moved; uint32_t id = 0; bool plain = false; };   // triangles in the draw's own numbers; moved: 1 = a vertex the model does not have there (MX 2 paints it); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it
+struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint32_t> idx; std::vector<uint8_t> moved; uint32_t id = 0; bool plain = false, own = false; mutable uint32_t store = 0, at = 0, seen = 0; };   // v: each vertex once, in the draw's own numbers; idx: the triangles; own: the shape is the game's; moved: 1 = a vertex the model does not have there (MX 2 paints it); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it; store, at, seen: the render thread's note of where the graphics card has it
 struct GeStageMeshes {
     // `shape`: the draw's vertices (where they are and what they hold), `world`: its matrix (12 numbers, the GE's order). nullptr: draw it as it is
     const GeStageMesh* (*find)(uint64_t shape, const float* world, bool* known);

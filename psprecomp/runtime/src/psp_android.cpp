@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include "psp_android.h"
+#include "psp_frame_hint.h"
 #include "psp_crashreport.h"
 #include "hle/psp_cloud_service.h"
 #include <chrono>
@@ -277,7 +278,7 @@ void psp_android_frame_hint() {
     static PFN_report report = nullptr;
     static void* session = nullptr;
     static bool tried = false;
-    static int64_t last = 0, target = 0;
+    static int64_t last = 0, last_cpu = 0, target = 0;
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const int64_t now = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
@@ -296,8 +297,10 @@ void psp_android_frame_hint() {
         if (mgr && create && report) session = create(mgr, &tid, 1, target);
         std::fprintf(stderr, "[ANDROID] performance hint session: %s (target %.1f ms)\n", session ? "on" : "unavailable", target / 1e6);
     }
-    if (session && last && now - last < 2 * target) report(session, now - last);   // slower than twice the target = a menu or a load: no hint
-    last = now;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
+    if (const int64_t told = session && last ? psp_frame_hint_ns(now - last, cpu - last_cpu, target) : 0) report(session, told);
+    last = now; last_cpu = cpu;
 }
 
 std::string psp_android_workdir() {

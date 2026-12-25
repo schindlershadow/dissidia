@@ -337,6 +337,11 @@ static void APIENTRY f_UniformMatrix4fv(GLint l, GLsizei n, GLboolean tr, const 
 
 // ---- draw ----
 static void APIENTRY f_DrawArrays(GLenum mode, GLint first, GLsizei count) { draw_arrays(mode, first, count); }
+static void APIENTRY f_DrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void* at) {   // 32-bit indices only
+    if (count <= 0 || type != GL_UNSIGNED_INT) return;
+    const GLint first = (GLint)start; const GLsizei n = (GLsizei)(end - start + 1); const IndexRange ix{reinterpret_cast<size_t>(at) / 4, (uint32_t)count};
+    draw_multi(mode, &first, &n, 1, &ix);
+}
 static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) { draw_multi(mode, first, count, n); }
 
 // ---- queries (diagnostics only: always "nothing drawn / 0 ns") ----
@@ -389,7 +394,7 @@ static void install() {
     SET(CreateProgram); SET(AttachShader); SET(BindAttribLocation); SET(TransformFeedbackVaryings); SET(LinkProgram);
     SET(GetProgramiv); SET(GetProgramInfoLog); SET(DeleteProgram); SET(UseProgram); SET(GetUniformLocation);
     SET(Uniform1i); SET(Uniform1f); SET(Uniform2f); SET(Uniform3f); SET(Uniform4f); SET(Uniform3i); SET(Uniform4fv); SET(UniformMatrix4fv);
-    SET(DrawArrays);
+    SET(DrawArrays); SET(DrawRangeElements);
 #ifndef PSP_GLES
     SET(MultiDrawArrays);   // ES: psp_gl.h loops glDrawArrays
 #endif

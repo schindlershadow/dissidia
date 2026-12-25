@@ -224,6 +224,32 @@ int main() {
         CHECK(one);
         std::vector<StageModelDraw> c = {d}; CHECK(stage_model_build(c, nullptr, true) < stage_model_build(v, nullptr, false));   // coarse: fewer
     }
+    {   // built parts: the Sanctuary's basin, a bowl on half a circle whose rim rises into two horns at the ends of a leaning front
+        StageModelDraw d = draw(1);
+        const float R[6] = {1.54f, 1.745f, 1.862f, 1.862f, 1.66f, 1.35f};   // bottom, belly, side, rim, inside, floor; then their heights from the back to a horn
+        const float Y[5][6] = {{0.237f, 0.393f, 0.58f, 0.822f, 0.682f, 0.619f}, {0.237f, 0.401f, 0.596f, 0.846f, 0.682f, 0.619f}, {0.237f, 0.416f, 0.635f, 0.931f, 0.713f, 0.619f}, {0.237f, 0.455f, 0.736f, 1.103f, 0.791f, 0.619f}, {0.237f, 0.533f, 0.924f, 1.454f, 0.973f, 0.619f}};
+        const auto at = [&](int k, int j) { const float a = float(k) * 0.392699082f, y = Y[std::abs(k)][j]; return P3{R[j] * std::sin(a), y, 0.503f - R[j] * std::cos(a) + (std::abs(k) == 4 ? 0.257f * (y - 0.237f) : 0)}; };
+        const auto lip = [&](int i) { const float x = 1.35f * float(i) / 3; return P3{x, 0.619f, 0.602f + 0.214f * (1 - x * x / 1.8225f)}; };
+        for (int k = -4; k < 4; k++) {
+            for (int j = 0; j < 5; j++) { tri(d, at(k, j), at(k, j + 1), at(k + 1, j + 1)); tri(d, at(k, j), at(k + 1, j + 1), at(k + 1, j)); }
+            tri(d, at(k, 5), P3{0, 0.619f, 0.5f}, at(k + 1, 5));
+        }
+        for (int i = -3; i < 3; i++) { tri(d, lip(i), lip(i + 1), P3{0, 0.619f, 0.5f}); tri(d, at(i < 0 ? -4 : 4, 0), lip(i + 1), lip(i)); }
+        for (int k : {-4, 4}) for (int j = 0; j < 5; j++) tri(d, at(k, 0), at(k, j), at(k, j + 1));
+        std::vector<StageModelDraw> v = {d}, c = {d};
+        const int made = stage_model_build(v), few = stage_model_build(c, nullptr, true);
+        CHECK(made > 1000 && made < 6000 && few > 100 && few < 1500 && v[0].plain);
+        const auto p = points(v[0]); float horn = 0, side = 0, front = -9, low = 9; bool floor = true, inside = true;
+        for (size_t i = 0; i + 2 < p.size(); i += 3) {
+            const P3 n = cross(sub(p[i + 1], p[i]), sub(p[i + 2], p[i])), m = {(p[i].x + p[i + 1].x + p[i + 2].x) / 3, (p[i].y + p[i + 1].y + p[i + 2].y) / 3, (p[i].z + p[i + 1].z + p[i + 2].z) / 3};
+            const float r = std::hypot(m.x, m.z - 0.503f);
+            if (r < 1.25f && m.z < 0.6f && m.y > 0.5f) floor = floor && std::fabs(m.y - 0.619f) < 0.02f && n.y > 0;   // people stand on it
+            if (m.z < 0.3f && r > 1.83f) inside = inside && dot(n, {m.x, 0, m.z - 0.503f}) > 0;   // the hull faces out
+        }
+        for (const P3 x : p) { horn = std::fmax(horn, x.y); side = std::fmax(side, std::fabs(x.x)); front = std::fmax(front, x.z); low = std::fmin(low, x.y); }
+        CHECK(floor); CHECK(inside); CHECK(horn < 1.46f && horn > 1.40f); CHECK(side < 1.88f && side > 1.84f && front < 0.84f && front > 0.78f && std::fabs(low - 0.237f) < 0.01f);
+        for (const auto& t : d.tris) { float best = 9; for (size_t i = 0; i + 2 < p.size(); i += 3) best = std::fmin(best, tri_dist(world(d, t), p[i], p[i + 1], p[i + 2])); CHECK(best < 0.07f); }   // the same basin
+    }
     {   // built parts: a crescent of diamonds between two arcs keeps its tips and outline and gets a lens for a cross-section, thin at the tips
         StageModelDraw d = draw(1); const float Ro = 1.319f, Co = 0.67f, Ri = 1.337f, Ci = 1.087f, T = 0.055f;
         const P3 tip[2] = {{-1.31f, 0.819f, 0}, {1.31f, 0.819f, 0}};

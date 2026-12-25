@@ -22,6 +22,7 @@
     X(vkCmdBeginRenderPass) \
     X(vkCmdBindDescriptorSets) \
     X(vkCmdBindPipeline) \
+    X(vkCmdBindIndexBuffer) \
     X(vkCmdBindVertexBuffers) \
     X(vkCmdBlitImage) \
     X(vkCmdBuildAccelerationStructuresKHR) \
@@ -32,6 +33,7 @@
     X(vkCmdCopyImageToBuffer) \
     X(vkCmdDispatch) \
     X(vkCmdDraw) \
+    X(vkCmdDrawIndexed) \
     X(vkCmdDrawMultiEXT) \
     X(vkCmdEndRenderPass) \
     X(vkCmdPipelineBarrier) \

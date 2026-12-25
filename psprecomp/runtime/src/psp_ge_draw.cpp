@@ -1676,6 +1676,7 @@ struct Batch {
     float refl = 0.f;        // > 0: a reflective surface (material byte / 255): its triangles go to the reflectivity mask (g_rml_tris)
     GLuint persist_vao = 0;  // != 0: one draw from a resident vertex buffer (gpu_vcache): no staging, no upload
     size_t persist_n = 0;
+    bool stored = false;     // stage meshes from g_mesh_store, by index: nothing is staged
 };
 static Batch g_batch;
 static GLuint g_copy_buf_bound = 0;
@@ -1776,6 +1777,8 @@ static bool g_fxl_flag = false;   // the draws being queued are effects draws (s
 // go (psp_screenfx.cpp), which keeps a mask texel only where its depth matches the scene's: whatever was drawn over a
 // reflective floor later hides it.
 static std::vector<float> g_rml_tris[GE_MAX_TARGETS];   // per vertex: clip x y z w, material byte
+struct RmlMesh { std::vector<float> v; std::vector<uint32_t> idx; void clear() { v.clear(); idx.clear(); } };
+static RmlMesh g_rml_mesh[GE_MAX_TARGETS];             // the stage meshes' (GeStageMesh): each vertex once, the triangles by number
 static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int count, float refl);
 static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, int count);
 static bool g_rml_fighters[GE_MAX_TARGETS];   // the mask list also holds fighter triangles (material byte 1, fighter_capture)
@@ -1936,6 +1939,10 @@ static bool fxl_bind(int ti) {
     return true;
 }
 
+static size_t mesh_store_upload();
+static size_t mesh_store_count();
+static void mesh_store_draw(size_t at);
+static void mesh_store_done();
 static void flush_batch() {
     if (!g_batch.active) return;
     psp_perf::Scope perf_scope_(psp_perf::FLUSH);
@@ -1952,10 +1959,13 @@ static void flush_batch() {
     const size_t persist_n = g_batch.persist_n;
     const GLuint persist_vao = g_batch.persist_vao;
     g_batch.persist_n = 0; g_batch.persist_vao = 0;
-    const size_t n = persist_n ? persist_n : s.stage_n;
+    const bool stored = g_batch.stored; g_batch.stored = false;
+    const size_t n = persist_n ? persist_n : stored ? mesh_store_count() : s.stage_n;
+    size_t stored_at = 0;
     if (n == 0) { g_batch.firsts.clear(); g_batch.counts.clear(); return; }
 
-    if (!persist_n) {
+    if (stored) { psp_prof::Scope ps(psp_prof::S_UPLOAD); stored_at = mesh_store_upload(); }
+    else if (!persist_n) {
         psp_prof::Scope ps(psp_prof::S_UPLOAD);
         if (g_copy_buf_bound != s.vbo) {
             glBindBuffer(GL_COPY_WRITE_BUFFER, s.vbo);
@@ -2004,7 +2014,7 @@ static void flush_batch() {
                             (GLsizeiptr)(n * s.stride), s.stage.data());
     }
     const GLint first = persist_n ? 0 : static_cast<GLint>(s.write);
-    if (!persist_n) s.write += n;
+    if (!persist_n && !stored) s.write += n;
 
     {
         psp_prof::Scope ps(psp_prof::S_DRAW);
@@ -2026,7 +2036,8 @@ static void flush_batch() {
                 const bool single = persist_n || nseg == 1 || m == GL_TRIANGLES || m == GL_LINES || m == GL_POINTS;
                 if (!single) for (size_t i = 0; i < nseg; i++) g_batch.firsts[i] += first;
                 auto issue = [&]() {
-                    if (single) glDrawArrays(m, first, static_cast<GLsizei>(n));
+                    if (stored) mesh_store_draw(stored_at);
+                    else if (single) glDrawArrays(m, first, static_cast<GLsizei>(n));
                     else glMultiDrawArrays(m, g_batch.firsts.data(), g_batch.counts.data(), static_cast<GLsizei>(nseg));
                 };
                 const bool glow = glow_note(g_current_target, through, shine);
@@ -2061,7 +2072,7 @@ static void flush_batch() {
     }
     if (g_sync_each) glFinish();
     else if (g_sync_mode == 4) glFlush();
-    s.stage_n = 0;
+    s.stage_n = 0; mesh_store_done();
     g_batch.firsts.clear();
     g_batch.counts.clear();
     g_expect_valid = false;
@@ -2160,6 +2171,63 @@ static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n
         std::fprintf(stderr, "[GPU_VCACHE] resident buffer %d: %zu vertices (%.1f MB)\n", made, n, n * sizeof(GeGpuVertex) / 1048576.0);
     return g_vcache.emplace(id, b).first->second;
 }
+
+// ---- The stage meshes (GeStageMeshes) ----
+// Their vertices lie in one buffer that stays; a frame only writes which triangles are drawn, one index list per batch. (Copying the vertices every
+// frame took a phone's render thread 7 ms.)
+static struct {
+    GLuint vbo = 0, ibo = 0, vao = 0; size_t cap = 0, n = 0, iw = 0;   // vertices there is room for / there are; the next index
+    uint32_t gen = 1, frame = 1; size_t used = 0, used_before = 0;     // gen: another buffer, another number; vertices drawn in this frame, in the one before
+    std::vector<uint32_t> idx; uint32_t lo = ~0u, hi = 0;   // of the batch in hand; lo..hi: the vertices it uses
+} g_mesh_store;
+static constexpr size_t MESH_IDX = 1u << 20;
+static void mesh_store_drop() {
+    flush_batch(); auto& b = g_mesh_store;
+    if (b.vao) glDeleteVertexArrays(1, &b.vao);
+    if (b.vbo) glDeleteBuffers(1, &b.vbo);
+    if (b.ibo) glDeleteBuffers(1, &b.ibo);
+    b.vao = b.vbo = b.ibo = 0; b.n = b.iw = 0; b.gen++; g_copy_buf_bound = 0;
+    glc::vao = ~0u;
+}
+static void mesh_store_fill(GLuint buf, size_t at, size_t size, const void* p) {
+    if (g_copy_buf_bound != buf) { glBindBuffer(GL_COPY_WRITE_BUFFER, buf); g_copy_buf_bound = buf; }
+    glBufferSubData(GL_COPY_WRITE_BUFFER, (GLintptr)at, (GLsizeiptr)size, p);
+}
+static uint32_t mesh_store_at(const GeStageMesh& m) {   // its first vertex in the buffer
+    auto& b = g_mesh_store; const size_t n = m.v.size();
+    if (m.seen != b.frame) { m.seen = b.frame; b.used += n; }
+    if (m.store == b.gen) return m.at;
+    if (!b.vbo || b.n + n > b.cap) {   // full: a new buffer, twice what is in use; the meshes go into it as they are drawn
+        mesh_store_drop(); b.cap = std::max<size_t>(1u << 16, 2 * std::max({n, b.used, b.used_before}));
+        glGenBuffers(1, &b.vbo); glBindBuffer(GL_ARRAY_BUFFER, b.vbo);
+        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(b.cap * sizeof(GeGpuVertex)), nullptr, GL_STATIC_DRAW);
+        glGenBuffers(1, &b.ibo); glGenVertexArrays(1, &b.vao); glBindVertexArray(b.vao); vcache_layout(false);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, b.ibo); glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(MESH_IDX * 4), nullptr, GL_STREAM_DRAW);
+        glBindVertexArray(0); glc::vao = 0;
+    }
+    mesh_store_fill(b.vbo, b.n * sizeof(GeGpuVertex), n * sizeof(GeGpuVertex), m.v.data());   // (behind everything a batch uses: none has to be flushed)
+    m.store = b.gen; m.at = (uint32_t)b.n; b.n += n;
+    return m.at;
+}
+static void mesh_store_add(const GeStageMesh& m, uint32_t base) {
+    auto& b = g_mesh_store; const size_t o = b.idx.size(), n = m.idx.size(); b.idx.resize(o + n);
+    uint32_t* d = b.idx.data() + o; const uint32_t* s = m.idx.data(); for (size_t i = 0; i < n; i++) d[i] = s[i] + base;
+    b.lo = std::min(b.lo, base); b.hi = std::max(b.hi, base + (uint32_t)m.v.size() - 1);
+}
+static size_t mesh_store_upload() {   // the batch's index list; its place in the buffer
+    auto& b = g_mesh_store; const size_t n = b.idx.size();
+    if (b.iw + n > MESH_IDX) {
+        if (ring_finishes()) glFinish();
+        else { glBindBuffer(GL_COPY_WRITE_BUFFER, b.ibo); g_copy_buf_bound = b.ibo; glBufferData(GL_COPY_WRITE_BUFFER, (GLsizeiptr)(MESH_IDX * 4), nullptr, GL_STREAM_DRAW); }
+        b.iw = 0;
+    }
+    mesh_store_fill(b.ibo, b.iw * 4, n * 4, b.idx.data());
+    const size_t at = b.iw; b.iw += n; return at;
+}
+
+static size_t mesh_store_count() { return g_mesh_store.idx.size(); }
+static void mesh_store_draw(size_t at) { glDrawRangeElements(GL_TRIANGLES, g_mesh_store.lo, g_mesh_store.hi, (GLsizei)g_mesh_store.idx.size(), GL_UNSIGNED_INT, reinterpret_cast<const void*>(at * 4)); }
+static void mesh_store_done() { g_mesh_store.idx.clear(); g_mesh_store.lo = ~0u; g_mesh_store.hi = 0; }
 
 static void setup_stream(Stream& s, size_t stride, bool is3d) {
     s.stride = stride;
@@ -2318,14 +2386,15 @@ static bool stage_vertices(const GeState& state) {
 
 // Make `k` the active batch (flushing a different one) with room for `need`
 // more vertices in stream `s`, applying the GL pipeline when a new batch starts.
+static bool g_mesh_stored = false;  // ... and is drawn from g_mesh_store
 static bool g_mesh_plain = false;   // the draw in hand is a stage mesh whose shape is real (GeStageMesh::plain): a batch of its own kind, without relief
 static void ensure_batch(const KeyBuf& k, Stream& s, GLuint vao, GLenum mode, size_t need,
                          uint8_t* rdram, const GeState& state, int prim_type,
                          GLuint fbo_tex, const Xf3D* xf) {
-    if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && g_batch.plain == g_mesh_plain && s.stage_n + need <= s.cap)
+    if (!g_nobatch && g_batch.active && g_batch.s == &s && g_batch.key == k && g_batch.plain == g_mesh_plain && g_batch.stored == g_mesh_stored && (g_mesh_stored ? g_mesh_store.idx.size() + need <= MESH_IDX : s.stage_n + need <= s.cap))
         return;
     flush_batch();
-    g_batch.plain = g_mesh_plain;
+    g_batch.plain = g_mesh_plain; g_batch.stored = g_mesh_stored;
     g_batch.key.n = k.n; g_batch.key.id = k.id; g_batch.key.h = k.h; std::memcpy(g_batch.key.w, k.w, (size_t)k.n * 4);
     g_batch.mode = mode;
     g_batch.s = &s;
@@ -2423,7 +2492,8 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
 static void stage_meshes_next() {   // once per present
     if (!g_stage_meshes) return;
     static int last = -1; const int stage = psp_stage_id();
-    if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); flush_batch(); gpu_vcache_drop_all(); } last = stage; }
+    if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); gpu_vcache_drop_all(); } last = stage; }
+    g_mesh_store.frame++; g_mesh_store.used_before = g_mesh_store.used; g_mesh_store.used = 0;
     g_stage_meshes->next();
 }
 
@@ -2523,19 +2593,20 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             const KeyBuf* k = vb_on ? &vb_key : &key;
             if (mode != GL_TRIANGLES) {
                 if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); vb_key.id = key.id ^ 0x60000000u; vb_key.seal(); }
-                else { if (!kc.has_tri) { kc.key_tri = KeyBuf{}; build_key(kc.key_tri, state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.seal(); kc.has_tri = true; } k = &kc.key_tri; }
+                else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.seal(); kc.has_tri = true; } k = &kc.key_tri; }
             }
-            const size_t m = mesh->v.size(); const bool paint = g_mesh_extra_mode == 2, own = m >= 512 && gpu_vcache_on() && !paint;
-            const GLuint vao = own ? gpu_vcache_get(1ull << 63 | mesh->id, mesh->v.data(), m).vao_plain : g_s3d.vao_plain;
-            if (own) flush_batch();   // its own batch, from a buffer that stays
-            g_mesh_plain = mesh->plain;
-            ensure_batch(*k, g_s3d, vao, GL_TRIANGLES, own ? 0 : m, rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
-            g_mesh_plain = false;
+            const size_t m = mesh->idx.size(); const bool paint = g_mesh_extra_mode == 2;
+            const bool light = state.alpha_blend_enable && (state.blend_mode & 0x7FF) != 0x32;   // may go into the effects and highlight layers too: those take plain draws
+            const bool stored = m <= MESH_IDX && gpu_vcache_on() && !paint && !light;
+            const uint32_t base = stored ? mesh_store_at(*mesh) : 0;
+            g_mesh_plain = mesh->plain; g_mesh_stored = stored;
+            ensure_batch(*k, g_s3d, stored ? g_mesh_store.vao : g_s3d.vao_plain, GL_TRIANGLES, m, rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
+            g_mesh_plain = g_mesh_stored = false;
             if (g_batch.refl > 0.f && !vb_on) rml_capture(state, rdram, prim_type, n, g_batch.refl);
-            if (own) { g_batch.persist_vao = vao; g_batch.persist_n = m; flush_batch(); }
+            if (stored) mesh_store_add(*mesh, base);
             else {
-                auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m)); std::memcpy(o, mesh->v.data(), m * sizeof(GeGpuVertex));
-                if (paint) for (size_t i = 0; i < m; i++) if (mesh->moved[i]) { o[i].color[0] = o[i].color[2] = 0; o[i].color[1] = 255; }
+                auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));
+                for (size_t i = 0; i < m; i++) { const uint32_t v = mesh->idx[i]; o[i] = mesh->v[v]; if (paint && mesh->moved[v]) { o[i].color[0] = o[i].color[2] = 0; o[i].color[1] = 255; } }
                 g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n)); g_batch.counts.push_back(static_cast<GLsizei>(m)); g_s3d.stage_n += m;
             }
             psp_prof::verts += m; g_has_drawn_prims = true;
@@ -3903,8 +3974,8 @@ static void rt_capture(const GeState& st, uint8_t* rdram, int prim_type, int cou
     if (!fx && st.texture_enable && (tex >> 24) < 200 && (st.tex_func_rgba || st.alpha_test_enable)) { g_rt_why = "transparent-texture"; return; }
     if (!fx && cap_defer_ok(st)) { cap_defer(st, rdram, prim_type, count, target, true, tex, fix_vm); return; }   // a fighter: by a capture worker (CapPool)
     if (const GeStageMesh* m = fx ? nullptr : stage_mesh(st, rdram, prim_type, count)) {   // the shape that is drawn
-        static CapDec mv; mv.v.resize(m->v.size());
-        for (size_t i = 0; i < m->v.size(); i++) { std::memcpy(mv.v[i].pos, m->v[i].pos, 12); std::memcpy(mv.v[i].color, m->v[i].color, 4); mv.v[i].has_color = true; }
+        static CapDec mv; mv.v.resize(m->idx.size());
+        for (size_t i = 0; i < m->idx.size(); i++) { const GeGpuVertex& q = m->v[m->idx[i]]; std::memcpy(mv.v[i].pos, q.pos, 12); std::memcpy(mv.v[i].color, q.color, 4); mv.v[i].has_color = true; }
         rt_emit(st, mv, GE_PRIM_TRIANGLES, fx, tex, out, g_rt_cols[target]);
         return;
     }
@@ -4073,6 +4144,18 @@ static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int co
         c[0] *= wx; c[4] = mat;
     };
     const size_t o0 = out.size();
+    if (const GeStageMesh* q = stage_mesh(st, rdram, prim_type, count)) {   // each vertex once, then the triangles by number
+        if (g_rml_mesh[g_current_target].idx.size() > 3u * 200000u) return;
+        float vw[16], c[16];
+        for (int k = 0; k < 4; k++) for (int r = 0; r < 3; r++) vw[k * 4 + r] = v[r] * m[k * 3] + v[3 + r] * m[k * 3 + 1] + v[6 + r] * m[k * 3 + 2] + (k == 3 ? v[9 + r] : 0.f);
+        for (int k = 0; k < 4; k++) for (int r = 0; r < 4; r++) c[k * 4 + r] = (p[r] * vw[k * 4] + p[4 + r] * vw[k * 4 + 1] + p[8 + r] * vw[k * 4 + 2] + (k == 3 ? p[12 + r] : 0.f)) * (r ? 1.f : wx);
+        RmlMesh& l = g_rml_mesh[g_current_target]; const size_t v0 = l.v.size() / 5, i0 = l.idx.size();
+        l.v.resize(l.v.size() + q->v.size() * 5); l.idx.resize(i0 + q->idx.size());
+        float* o = l.v.data() + v0 * 5;
+        for (const GeGpuVertex& g : q->v) { const float x = g.pos[0], y = g.pos[1], z = g.pos[2]; for (int r = 0; r < 4; r++) o[r] = c[r] * x + c[4 + r] * y + c[8 + r] * z + c[12 + r]; o[4] = mat; o += 5; }
+        uint32_t* d = l.idx.data() + i0; const uint32_t* s = q->idx.data(); for (size_t i = 0, n = q->idx.size(); i < n; i++) d[i] = s[i] + uint32_t(v0);
+        return;
+    }
     const bool kept = g_rt_memo && g_rt_reused_seq == g_draw_seq && g_rt_reused;
     if (kept) {   // a settled stage draw of the ray-traced scene: its world triangles are there already
         const std::vector<float>& t = g_rt_reused->tris;
@@ -4083,10 +4166,7 @@ static void rml_capture(const GeState& st, uint8_t* rdram, int prim_type, int co
         if (!g_rt_memo_verify) return;
     } else g_rt_ms_mask.miss++;
     static thread_local std::vector<DecodedVertex> dv;
-    if (const GeStageMesh* m = stage_mesh(st, rdram, prim_type, count)) {
-        dv.resize(m->v.size()); for (size_t i = 0; i < m->v.size(); i++) std::memcpy(dv[i].pos, m->v[i].pos, 12);
-        prim_type = GE_PRIM_TRIANGLES;
-    } else ge_decode_vertices(rdram, st, prim_type, count, dv);
+    ge_decode_vertices(rdram, st, prim_type, count, dv);
     const size_t n = dv.size();
     if (n < 3) return;
     static std::vector<float> fresh;
@@ -4726,7 +4806,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         if (!g_cap_lag) cap_join_all();   // (pending fighter captures belong to the lists cleared below; lag mode: they go to the next scene)
         // The effects lists are not cleared here: most spell / beam effects are drawn after the 3D run and its
         // reflection pass, so they are kept and traced by the next frame's pass, which clears them after use.
-        if (st.clear_flags == 0 || (st.clear_flags & 4)) { g_fx_n[cur] = 0; g_fx_done[cur] = false; g_fx_vote[cur].n = 0; g_rt_tris[cur].clear(); g_rt_cols[cur].clear(); g_rml_tris[cur].clear(); g_rml_fighters[cur] = false; }
+        if (st.clear_flags == 0 || (st.clear_flags & 4)) { g_fx_n[cur] = 0; g_fx_done[cur] = false; g_fx_vote[cur].n = 0; g_rt_tris[cur].clear(); g_rt_cols[cur].clear(); g_rml_tris[cur].clear(); g_rml_mesh[cur].clear(); g_rml_fighters[cur] = false; }
         { static const int every = ENV_HOT("PSPRECOMP_RT_DUMP_EVERY") ? std::atoi(ENV_HOT("PSPRECOMP_RT_DUMP_EVERY")) : 0; static int fr = 0;
           if (every > 0 && g_rtdump.load() == 0 && (st.clear_flags == 0 || (st.clear_flags & 4)) && ++fr % every == 0) g_rtdump.store(1); }   // automated runs: one dump every N frames
         if (g_rtdump.load() == 1) { g_rtdump.store(2); rtdump_printf("[RTDUMP] begin target %d\n", cur); }
@@ -4917,6 +4997,8 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         s.refl_table = psp_refl_table_active();
         s.refl_tris = g_rml_tris[i].empty() ? nullptr : g_rml_tris[i].data();
         s.refl_nverts = (int)(g_rml_tris[i].size() / 5);
+        s.refl_mesh = g_rml_mesh[i].v.data(); s.refl_mesh_nverts = (int)(g_rml_mesh[i].v.size() / 5);
+        s.refl_mesh_idx = g_rml_mesh[i].idx.data(); s.refl_mesh_n = (int)g_rml_mesh[i].idx.size();
         s.fighters = g_rml_fighters[i];
         if (s.rt_ready) {
             static int logged = 0;
@@ -4930,7 +5012,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
         psp_screenfx_run(t.fbo, t.color_tex, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
-        g_rml_tris[i].clear(); g_rml_fighters[i] = false;
+        g_rml_tris[i].clear(); g_rml_mesh[i].clear(); g_rml_fighters[i] = false;
         glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         glc::invalidate();
         ge_texture_invalidate_bind_cache();

@@ -201,6 +201,63 @@ bool build_crescent(const std::vector<V3>& P, V3 mid, const V3 ax[3], float thic
     }
     return true;
 }
+
+// The Sanctuary's basin: a bowl on half a circle, open to the front. Its wall has one profile all the way round (bottom, belly, side, rim,
+// inside, floor), whose heights rise towards two horns at the ends of the front, which leans outwards and has a curved lip in the middle.
+// Built as one sweep with a round rim that runs round the horns, and the front with its lip. The floor stays level where it was.
+bool build_basin(const std::vector<V3>& P, bool coarse, std::vector<NewTri>& out) {
+    constexpr float R[6] = {1.54f, 1.745f, 1.862f, 1.862f, 1.66f, 1.35f}, FLOOR = 0.382f, LEAN = 0.257f, RIM = 0.045f, HALF = 1.5707963f;
+    constexpr float Y[5][4] = {{0.156f, 0.343f, 0.585f, 0.445f}, {0.164f, 0.359f, 0.609f, 0.445f}, {0.179f, 0.398f, 0.694f, 0.476f}, {0.218f, 0.499f, 0.866f, 0.554f}, {0.296f, 0.687f, 1.217f, 0.736f}};   // belly, side, rim, inside above the bottom: at the back, then every 22.5 degrees
+    V3 lo{1e9f, 1e9f, 1e9f}, hi{-1e9f, -1e9f, -1e9f}; for (const V3 x : P) { lo = {std::min(lo.x, x.x), std::min(lo.y, x.y), std::min(lo.z, x.z)}; hi = {std::max(hi.x, x.x), std::max(hi.y, x.y), std::max(hi.z, x.z)}; }
+    if (P.size() < 40 || std::fabs(hi.x - lo.x - 3.722f) > 0.03f || std::fabs(hi.y - lo.y - 1.217f) > 0.03f || std::fabs(hi.z - lo.z - 2.178f) > 0.03f) return false;
+    const V3 o{(lo.x + hi.x) / 2, lo.y, lo.z + 1.865f};   // the middle of the circle, at the bottom
+    const auto spline = [](float a, float b, float c, float d, float t) { return b + 0.5f * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))); };
+    struct P2 { float r, y; };
+    const int A = coarse ? 10 : 24, W = coarse ? 2 : 5, C = coarse ? 2 : 4;   // steps for a quarter of the circle, for a piece of the profile, for a round edge
+    const auto profile = [&](float turn) {   // turn 0..4: from the back to a horn
+        const int k = std::min(int(turn), 3); const float t = turn - float(k); float h[4];
+        for (int j = 0; j < 4; j++) h[j] = spline(k ? Y[k - 1][j] : Y[1][j], Y[k][j], Y[k + 1][j], k < 3 ? Y[k + 2][j] : 2 * Y[4][j] - Y[3][j], t);
+        std::vector<P2> q; const auto curve = [&](P2 a, P2 b, P2 c, P2 d) { for (int i = 0; i < W; i++) { const float f = float(i) / float(W); q.push_back({spline(a.r, b.r, c.r, d.r, f), spline(a.y, b.y, c.y, d.y, f)}); } };
+        const P2 bottom{R[0], 0}, belly{R[1], h[0]}, side{R[2], h[1]}, top{R[3], h[2] - RIM}, in{R[4], h[3]}, floor{R[5], FLOOR};
+        curve({2 * bottom.r - belly.r, -belly.y}, bottom, belly, side); curve(bottom, belly, side, top); curve(belly, side, top, {top.r, 2 * top.y - side.y});
+        P2 end{}; for (int i = 0; i <= 2 * C; i++) { const float a = 2.4f * float(i) / float(2 * C); end = {R[3] - RIM + RIM * std::cos(a), top.y + RIM * std::sin(a)}; if (i < 2 * C) q.push_back(end); }
+        curve({end.r + 0.1f, end.y + 0.1f}, end, in, floor); curve(end, in, floor, {2 * floor.r - in.r, floor.y}); q.push_back(floor);
+        for (size_t k = size_t(3 * W); k < q.size(); k++) q[k].y = std::max(q[k].y, FLOOR);
+        return q;
+    };
+    std::vector<std::vector<V3>> ring;
+    const auto place = [&](const std::vector<P2>& q, float angle, float lean, float z) { std::vector<V3> r; for (const P2 x : q) r.push_back(o + V3{x.r * std::sin(angle), x.y, z - x.r * std::cos(angle) + LEAN * x.y * lean}); return r; };
+    const std::vector<P2> horn = profile(4); std::vector<P2> cap;
+    const auto edge = [&](int i, float side) {   // the wall's end is as round as its rim
+        const float a = HALF * float(i) / float(C); std::vector<P2> q = horn;
+        for (size_t k = 0; k < q.size(); k++) { const P2 a0 = horn[k ? k - 1 : 0], a1 = horn[std::min(k + 1, horn.size() - 1)]; const float l = std::max(std::hypot(a1.r - a0.r, a1.y - a0.y), 1e-6f), in = RIM * (1 - std::cos(a)) / l; q[k].r -= (a1.y - a0.y) * in; q[k].y += (a1.r - a0.r) * in; }
+        cap = q; return place(q, side * HALF, 1, RIM * (std::sin(a) - 1));
+    };
+    for (int i = C; i > 0; i--) ring.push_back(edge(i, -1));
+    for (int i = -A; i <= A; i++) { const float turn = 4 * std::fabs(float(i)) / float(A), l = turn > 3 ? std::pow(turn - 3, 1.5f) : 0; ring.push_back(place(profile(turn), HALF * float(i) / float(A), l, i == -A || i == A ? -RIM : 0)); }
+    for (int i = 1; i <= C; i++) ring.push_back(edge(i, 1));
+    const auto quads = [&](const std::vector<std::vector<V3>>& g) { for (size_t i = 0; i + 1 < g.size(); i++) for (size_t j = 0; j + 1 < g[i].size(); j++) { out.push_back({{g[i][j], g[i][j + 1], g[i + 1][j + 1]}}); out.push_back({{g[i][j], g[i + 1][j + 1], g[i + 1][j]}}); } };
+    quads(ring);
+    const V3 mid = o + V3{0, FLOOR, 0};
+    for (size_t i = size_t(C); i + 1 + size_t(C) < ring.size(); i++) out.push_back({{mid, ring[i + 1].back(), ring[i].back()}});
+    // the horns' faces: between the hull and the inside, both from the bottom to the rim
+    const size_t top = size_t(3 * W + C); std::vector<P2> hull(cap.begin(), cap.begin() + long(top) + 1), inner{{1.2f, 0}}; for (size_t k = cap.size(); k-- > top;) inner.push_back(cap[k]);
+    const std::vector<V3> face[2][2] = {{place(hull, -HALF, 1, 0), place(inner, -HALF, 1, 0)}, {place(hull, HALF, 1, 0), place(inner, HALF, 1, 0)}};
+    for (size_t h = 0, i = 0; h + 1 < hull.size() || i + 1 < inner.size();) {   // through the points of both, so that no slit is left at the round edge
+        const bool on_hull = i + 1 == inner.size() || (h + 1 < hull.size() && float(h + 1) / float(hull.size() - 1) <= float(i + 1) / float(inner.size() - 1));
+        for (int s = 0; s < 2; s++) { const V3 a = face[s][0][h], c = face[s][1][i], n = on_hull ? face[s][0][h + 1] : face[s][1][i + 1]; out.push_back(s ? NewTri{{c, a, n}} : NewTri{{a, c, n}}); }
+        (on_hull ? h : i)++;
+    }
+    std::vector<std::vector<V3>> front;   // the floor's front part, its round lip, and the front below it; the ends are inside the horns
+    for (int i = -A; i <= A; i++) {
+        const float x = 1.5f * float(i) / float(A), z = LEAN * FLOOR - 0.002f + 0.214f * (1 - x * x / 1.8225f); std::vector<V3> c{mid + V3{x, 0, 0}};
+        for (int k = 0; k <= C; k++) { const float a = 1.9f * float(k) / float(C); c.push_back(mid + V3{x, RIM * (std::cos(a) - 1), z + RIM * (std::sin(a) - 1)}); }
+        const V3 lip = c.back(); for (int k = 1; k <= 2 * C; k++) c.push_back(lip + (o + V3{x, 0, 0} - lip) * (float(k) / float(2 * C)));
+        front.push_back(c);
+    }
+    quads(front);
+    return true;
+}
 }   // namespace
 
 int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bool(const StageModelDraw&, size_t, const float*)>& pick, bool coarse, std::vector<size_t>* kept) {
@@ -240,7 +297,8 @@ int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bo
         for (const int t : part) { const Tri& T = tris[size_t(t)]; vol += dot(T.w[0] - mid, cross(T.w[1] - mid, T.w[2] - mid)); }
         std::vector<NewTri> fresh;
         const bool flat = hi[2] - lo[2] < 0.25f * (hi[1] - lo[1]);
-        if (!(flat ? part.size() >= 24 && build_crescent(P, mid, ax, hi[2] - lo[2], coarse, fresh) : build_pole(P, mid, ax, coarse, fresh))) continue;
+        const bool basin = build_basin(P, coarse, fresh); const size_t begin = made.size();
+        if (!(basin || (flat ? part.size() >= 24 && build_crescent(P, mid, ax, hi[2] - lo[2], coarse, fresh) : build_pole(P, mid, ax, coarse, fresh)))) continue;
         for (const int t : part) gone[size_t(t)] = 1;
         for (const NewTri& n : fresh) {
             if (len(cross(n.p[1] - n.p[0], n.p[2] - n.p[0])) < 1e-10f) continue;
@@ -252,6 +310,18 @@ int stage_model_build(std::vector<StageModelDraw>& draws, const std::function<bo
             // it belongs to (by the triangle's host, the light of two faces met in saw teeth)
             for (int k = 0; k < 3; k++) { const Tri& T = tris[size_t(nearest(m.p[k], w))]; const GeGpuVertex* g = &draws[size_t(T.draw)].tris[T.first]; for (int ch = 0; ch < 4; ch++) m.col[k][ch] = uint8_t(std::lround((float(g[0].color[ch]) * w[0] + float(g[1].color[ch]) * w[1] + float(g[2].color[ch]) * w[2]) * (ch < 3 ? n.shade[o[k]] : 1))); }
             made.push_back(m);
+        }
+        if (basin) {   // its baked light shows the game's flat pieces: evened out along the new surface, except on the floor, which was flat before
+            Points q; std::vector<int> id; for (size_t i = begin; i < made.size(); i++) for (const V3 x : made[i].p) id.push_back(q.add(x));
+            std::vector<std::array<float, 3>> c(q.p.size());
+            for (size_t i = 0; i < id.size(); i++) for (size_t ch = 0; ch < 3; ch++) c[size_t(id[i])][ch] = made[begin + i / 3].col[i % 3][ch];
+            std::vector<char> floor(c.size(), 1); for (size_t i = 0; i < id.size(); i++) { const V3* t = made[begin + i / 3].p; floor[size_t(id[i])] &= unit(cross(t[1] - t[0], t[2] - t[0])).y > 0.999f; }
+            for (int round = 0; round < (coarse ? 6 : 30); round++) {
+                std::vector<std::array<float, 4>> sum(c.size(), {0, 0, 0, 0});
+                for (size_t i = 0; i < id.size(); i++) { auto& to = sum[size_t(id[i])]; const auto& from = c[size_t(id[i - i % 3 + (i + 1) % 3])]; for (size_t ch = 0; ch < 3; ch++) to[ch] += from[ch]; to[3]++; }
+                for (size_t k = 0; k < c.size(); k++) if (!floor[k]) for (size_t ch = 0; ch < 3; ch++) c[k][ch] = 0.5f * (c[k][ch] + sum[k][ch] / sum[k][3]);
+            }
+            for (size_t i = 0; i < id.size(); i++) for (size_t ch = 0; ch < 3; ch++) made[begin + i / 3].col[i % 3][ch] = uint8_t(std::lround(c[size_t(id[i])][ch]));
         }
     }
     if (made.empty()) return 0;
@@ -626,8 +696,8 @@ constexpr float k_all = 1e9f;
 constexpr int k_coarse_n = 4;   // the most pieces per edge on the coarse level
 const Model k_models[] = {
     // Order's Sanctuary: the two shells, the basin and the stepped disc in the middle
-    // its basin: one smooth hull and a round rim (the floor inside stays the level it is)
-    {{0xa07e3224c4e130e7ull}, {-2.2f, 0.3f, -1.6f}, {2.2f, 1.6f, 1.1f}, {90, 90, 6, 1, 0.06f, false, 20000, true}},
+    // its basin, built anew: one smooth hull with a round rim and horns (the floor inside stays the level it is)
+    {{0xa07e3224c4e130e7ull}, {-2.2f, 0.3f, -1.6f}, {2.2f, 1.6f, 1.1f}, {90, 90, 6, 1, 0.06f, false, 20000, true}, true},
     {{0xa07e3224c4e130e7ull, 0xe9415e578c454048ull, 0xf18715b69a3a088full}, {-7, -1, -7}, {7, 6, 7}, {75, 75, 4, 1, 0.06f, false, 20000}},
     // Order's Sanctuary: the poles with the moons, wherever they stand, built anew: fluted shafts with a foot and a collar, round caps and
     // needles, moons with a lens for a cross-section (what is none of these: a round body, a round rim)
