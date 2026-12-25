@@ -18,6 +18,8 @@ inline constexpr PspQualityRow k_quality_rows[] = {
     {"rt_refl_level", "PSPRECOMP_VK_RT_REFL", {"0", "0", "1", "2", "3"}},      // the same
     {"relief", "PSPRECOMP_RELIEF", {"0", "1", "2", "3", "3"}},
     {"grass", "PSPRECOMP_GRASS", {"0", "1", "2", "3", "3"}},
+    {"trees", "PSPRECOMP_TREES", {"0", "1", "2", "3", "3"}},
+    {"crystals", "PSPRECOMP_CRYSTALS", {"0", "1", "2", "3", "3"}},
 };
 struct PspHardware { bool phone, discrete; double vram_gb; int threads; double ram_gb; };   // 0 or less: unknown
 /// What Automatic picks: the lowest of what the graphics chip, the processor and the memory can take. Ultra is only chosen by hand.

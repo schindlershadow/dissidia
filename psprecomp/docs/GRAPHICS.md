@@ -632,7 +632,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 | Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
 | Reflections (SSR) | Off | Off | Off | Low | High |
 | Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
-| Raised Surfaces, Grass | Off | Low | Medium | High | High |
+| Raised Surfaces, Grass, Trees, Crystals | Off | Low | Medium | High | High |
 | Battle and menu frame cap | 30 | own | own | own | own |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".

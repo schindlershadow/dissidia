@@ -265,7 +265,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -366,6 +366,19 @@ bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
+// The stage effects (Effects > Advanced): Off / Low / Medium / High each, no more than looks. The rows, the saved keys and the presets go by this table.
+struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
+const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
+    {ROW_RELIEF, "relief", "PSPRECOMP_RELIEF", psp_relief_level, psp_relief_set_level, "Raised Surfaces",
+     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
+    {ROW_GRASS, "grass", "PSPRECOMP_GRASS", psp_grass_level, psp_grass_set_level, "Grass",
+     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
+     "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
+     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World and the crystal walls of Lunar Subterrane. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+};
+const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row == row) return &f; return nullptr; }
 // ---- Quality presets (psp_quality.h) ----
 int g_quality = PSP_Q_AUTO;                                       // what was chosen
 bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
@@ -419,8 +432,7 @@ void quality_apply() {   // main thread, the renderer is up
         else if (k == "ssr") psp_fx_set_ssr(n);
         else if (k == "rt_shadow_level") { if (psp_rt_available()) psp_rt_set_quality(n); }
         else if (k == "rt_refl_level") { if (psp_rt_available()) psp_rt_refl_set_quality(n); }
-        else if (k == "relief") psp_relief_set_level(n);
-        else if (k == "grass") psp_grass_set_level(n);
+        else for (const StageFx& f : k_stage_fx) if (k == f.key) f.set(n);
         log += " " + std::string(k) + "=" + v;
     }
     std::fprintf(stderr, "[SETTINGS] quality %s -> %s:%s\n", quality_name(g_quality), quality_name(quality_level()), log.c_str());
@@ -2422,18 +2434,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                    : "Screen-space reflections (PSPRECOMP_SSR)\nFloors mirror the characters, ruins and sky. Only what is on screen can be reflected. Higher levels cost more GPU time.";
             break;
         }
-        case ROW_RELIEF: {
+        case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: {
             static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
-            const int v = psp_relief_level();
-            m.label = "Raised Surfaces"; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3;
-            m.help = "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.";
-            break;
-        }
-        case ROW_GRASS: {
-            static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
-            const int v = psp_grass_level();
-            m.label = "Grass"; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3;
-            m.help = "Grass (PSPRECOMP_GRASS)\nReal blades that move in the wind on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.";
+            const StageFx& f = *stage_fx(r); const int v = f.level();
+            m.label = f.label; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3; m.help = f.help;
             break;
         }
         case ROW_RT_SOFT: {
@@ -2586,8 +2590,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_SHARP: *steps = 5; *cur = std::clamp(psp_post_sharpen(), 0, 4); return true;
     case ROW_AA: *steps = 3; *cur = std::clamp(psp_post_aa(), 0, 2); return true;
     case ROW_SSAO: *steps = 4; *cur = std::clamp(psp_fx_ssao(), 0, 3); return true;
-    case ROW_RELIEF: *steps = 4; *cur = psp_relief_level(); return true;
-    case ROW_GRASS: *steps = 4; *cur = psp_grass_level(); return true;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: *steps = 4; *cur = stage_fx(r)->level(); return true;
     case ROW_CONTACT: *steps = 4; *cur = std::clamp(psp_fx_contact(), 0, 3); return true;
     case ROW_SSR: *steps = 4; *cur = std::clamp(psp_fx_ssr(), 0, 3); return true;
     case ROW_RT: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_quality(), 0, 3) : 0; return true;
@@ -2721,8 +2724,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
     case ROW_HDR: return lv(0);
     case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
-    case ROW_RELIEF: return lv(psp_relief_level());   // desktop +0.1 ms at High; Deck, RP6: docs/GRAPHICS.md
-    case ROW_GRASS: return lv(psp_grass_level() > 0 ? 1 : 0);   // two stages only: docs/GRAPHICS.md
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: return lv(stage_fx(r)->cost(stage_fx(r)->level()));
     case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 1 : 0);
     case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
     case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l <= 2 ? 3 : 4); }
@@ -3490,14 +3492,9 @@ void change(int d) {   // left / right on the selected row
         if (v != psp_fx_ssao()) { psp_fx_set_ssao(v); save("ssao", std::to_string(v)); }
         break;
     }
-    case ROW_RELIEF: {
-        const int v = std::clamp(psp_relief_level() + d, 0, 3);
-        if (v != psp_relief_level()) { psp_relief_set_level(v); save("relief", std::to_string(v)); }
-        break;
-    }
-    case ROW_GRASS: {
-        const int v = std::clamp(psp_grass_level() + d, 0, 3);
-        if (v != psp_grass_level()) { psp_grass_set_level(v); save("grass", std::to_string(v)); }
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: {
+        const StageFx& f = *stage_fx(g_rows[size_t(g_sel)]); const int v = std::clamp(f.level() + d, 0, 3);
+        if (v != f.level()) { f.set(v); save(f.key, std::to_string(v)); }
         break;
     }
     case ROW_CONTACT: {
@@ -3653,7 +3650,7 @@ void build_rows() {
         add(ROW_SUB_ADV_FX);
         break;
     case PAGE_ADV_FX:
-        add(ROW_RELIEF); add(ROW_GRASS);
+        for (const StageFx& f : k_stage_fx) add(f.row);
         break;
     case PAGE_KEYS:
         add(ROW_SEC_KEYS_BASIC);
@@ -4811,8 +4808,7 @@ void confirm_row() {
     case ROW_SHARP: change(psp_post_sharpen() >= 4 ? -4 : 1); return;
     case ROW_HDR: if (psp_hdr_available()) change(psp_hdr_wanted() ? -1 : 1); return;
     case ROW_SSAO: change(psp_fx_ssao() >= 3 ? -3 : 1); return;
-    case ROW_RELIEF: change(psp_relief_level() >= 3 ? -3 : 1); return;
-    case ROW_GRASS: change(psp_grass_level() >= 3 ? -3 : 1); return;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: change(stage_fx(g_rows[size_t(g_sel)])->level() >= 3 ? -3 : 1); return;
     case ROW_CONTACT: change(psp_fx_contact() >= 3 ? -3 : 1); return;
     case ROW_RT_SOFT: if (psp_rt_available() && psp_rt_quality() >= 2) change(1); return;
     case ROW_RT_REFL_FX: if (psp_rt_available() && psp_rt_refl_quality() >= 2) change(1); return;
@@ -5168,8 +5164,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("hdr_peak")) != g_saved.end()) put("PSPRECOMP_HDR_PEAK", it->second);
     if ((it = g_saved.find("hdr_paper")) != g_saved.end()) put("PSPRECOMP_HDR_PAPER", it->second);
     if ((it = g_saved.find("ssao")) != g_saved.end()) put("PSPRECOMP_SSAO", it->second);
-    if ((it = g_saved.find("relief")) != g_saved.end()) put("PSPRECOMP_RELIEF", it->second);
-    if ((it = g_saved.find("grass")) != g_saved.end()) put("PSPRECOMP_GRASS", it->second);
+    for (const StageFx& f : k_stage_fx) if ((it = g_saved.find(f.key)) != g_saved.end()) put(f.env, it->second);
     if ((it = g_saved.find("contact_shadows")) != g_saved.end()) put("PSPRECOMP_CONTACT_SHADOWS", it->second);
     if ((it = g_saved.find("rt_soft")) != g_saved.end()) psp_rt_set_softness(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("rt_refl_fx")) != g_saved.end()) psp_rt_refl_fx_set_enabled(it->second != "0");
