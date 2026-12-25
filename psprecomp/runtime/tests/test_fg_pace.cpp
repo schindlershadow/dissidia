@@ -240,6 +240,9 @@ static void need_hysteresis() {
     CHECK(run(119, 2900));    // back at 119: not off before 3 s
     CHECK(!run(119, 200));    // off after 3 s
     CHECK(run(60, 600));
+    CHECK(!run(115, 6100));   // back over 95 % (96 %): a frame's delay is not paid for the 4 % still missing
+    CHECK(run(60, 600));
+    CHECK(run(113, 6100));    // under 95 %: stays on
     n.reset();
     CHECK(!run(120, 10));
 

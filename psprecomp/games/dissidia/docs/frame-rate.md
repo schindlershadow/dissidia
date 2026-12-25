@@ -82,7 +82,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 
 | Mode | Real frames | Shown |
 |---|---|---|
-| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
+| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s back at 95 % of it or more |
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
 - The limit is the Battle Frame Cap (Unlocked: the display's refresh rate) and the refresh rate, except where the screen really tears
