@@ -509,6 +509,33 @@ static void useless_generation_rests() {
     CHECK(!p.resting(10001));
 }
 
+// Fill with a fast host never ends above the old schedule, also after the game's rate changes and at rates a little off a
+// half or whole of the target, where the slots slide against the real frames and the delay rises in both (13 ms at 70,
+// 18 ms at 61 at a target of 120).
+static void fill_is_never_above_the_old_schedule() {
+    for (const double fps : {59.94, 60.0, 60.5, 61.0, 62.0, 70.0, 86.0})
+        for (const double jitter : {0.0, 2.0, 4.0}) {
+            double delay[2];
+            for (const int forward : {0, 1}) {
+                Pace p;
+                FgHostTime h;
+                Source src{jitter};
+                double sum = 0;
+                int n = 0;
+                for (int i = 0; i < int(30 * 94 + 90 * fps); i++) {   // 30 s at 94, then 90 s at the rate
+                    const bool before = i < 30 * 94;
+                    const double t = src.at(before ? 94 : fps);
+                    const auto v = push(p, t, kP, 0, h.lead(), forward ? h.floor() : 0);
+                    if (v.size() > 1) { const double due = v[0].due_ms - t; h.first(false, 2 <= due, false, 0, 2, due); }
+                    if (!before && i > 30 * 94 + int(30 * fps)) { sum += v.back().due_ms - t; n++; }
+                }
+                delay[forward] = sum / n;
+            }
+            if (delay[1] > delay[0] + 0.6) std::printf("  %g fps jitter %g: %.1f, old %.1f\n", fps, jitter, delay[1], delay[0]);
+            CHECK(delay[1] <= delay[0] + 0.6);
+        }
+}
+
 // Through every change of state, on one pacer as psp_fg keeps it: due times never go backwards (Pace), no run of late
 // frames, and 30 s later the delay is what a fresh start at the same settings reaches.
 static void changes_settle() {
@@ -554,6 +581,7 @@ int main() {
     cold_batch_counts_for_nothing();
     changes_settle();
     useless_generation_rests();
+    fill_is_never_above_the_old_schedule();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();
