@@ -47,6 +47,7 @@ void ge_draw_set_stencil_mode(int) {}
 void ge_draw_set_mesh_extra_mode(int) {}
 void psp_grass_set_level(int) {}
 void psp_trees_set_level(int) {}
+void psp_crystals_set_level(int) {}
 void ge_draw_dump_targets(const char*) {}
 void ge_draw_record_frames(int, const char*) {}
 static int64_t g_fast_forward_ms = -1;   // what FF last asked the display for

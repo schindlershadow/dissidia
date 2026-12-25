@@ -793,11 +793,37 @@ it. The Crystal Tower's big trees (`31f1d162daa56583`) have it; another one is a
 - Cut out at half alpha (no white outlines), a sprig seen from its edge vanishes. Within 3 units of the camera, and in front of the player, a
   pattern of points shows what is behind: blended, hundreds of sprigs over each other would be solid again.
 
-| Level | Sprigs a square unit of branch | Seen up to |
-|---|---|---|
-| Low | 2 | 70 |
-| Medium | 3.5 | 110 |
-| High | 5.5 | 160 |
+| Level | Sprigs a square unit of branch | Seen up to | Sprigs on the stage | Vertices a picture (one tree in view) |
+|---|---|---|---|---|
+| Low | 2 | 70 | 3,600 | 4,400 |
+| Medium | 3.5 | 110 | 5,200 | 6,400 |
+| High | 5.5 | 160 | 7,400 | 9,200 |
+
+- Cost on a GTX 1660 (Vulkan, 720p window, 3x): High about +0.02 ms a frame, Low and Medium lost in the noise.
+
+## Crystals
+
+Level 0-3 (`psp_crystals_level()`, env `PSPRECOMP_CRYSTALS`, `CRYSTALS 0..3` on the debug socket), the same automatic choice as Grass, and
+independent of Raised Surfaces: both are parts of one program per pair of levels (`runtime/src/psp_relief.cpp`), built when first needed.
+
+- One sees into the stone. Behind the painted surface the shader follows the bent view ray and draws, on a few sets of parallel planes, faces that
+  flash each from its own side and the cracks along their edges, and (Medium and High) the picture of the stone's far side. The planes stand in the stone's
+  own space: they shift against the surface as the camera moves, and go with a stone that moves. The painted bright edges stay on the surface.
+- `<texture id> crystal <0..1> [1]` in the rules of the relief (`games/dissidia/runtime/relief_materials.cpp`), next to another rule for the same
+  texture if it has one. The 1 is for a picture that holds several parts: no far side (it would show a neighbour), and a faint one keeps its painted shade.
+- Crystal World: the pink stones fully (0.8, 0.9), the blue slabs faintly (0.35); the amber ones have no rule and stay as they are, to the pixel.
+  Lunar Subterrane: the walls of crystals, faintly.
+- It never writes depth. A stone that the game fades in front of the camera goes back to its painted look on the way.
+- Shapes stay sharp: a crystal line does not make a texture solid for the round corners.
+
+| Level | Sets of planes x planes of each | Far side | Fades out between |
+|---|---|---|---|
+| Low | 3 x 1 | no | 20 and 35 |
+| Medium | 4 x 2 | yes | 30 and 55 |
+| High | 5 x 3 | yes | 45 and 80 |
+
+- Cost on a GTX 1660 (Vulkan) shared with other programs, so rough: 720p window at 3x, a normal view, Low / Medium / High +0.01 / +0.07 / +0.08 ms a
+  frame. With one stone over 42 % of the picture at 6x a frame takes about 17 / 41 / 44 % longer. Off costs nothing: the game's own program draws.
 
 ## Marking a spot
 

@@ -5,9 +5,10 @@
 #include <vector>
 
 struct ReliefRule {
-    enum Kind { None, Grid, Rects, Joints, Raised, Framed, Bowls, Bars, Plates, Ends } kind = None;
+    enum Kind { None, Grid, Rects, Joints, Raised, Framed, Bowls, Bars, Plates, Ends, Crystal } kind = None;
     float depth = 1.0f;       // 0..3 times the full relief depth
     float scale() const { return depth > 1.0f ? depth : 1.0f; }   // how deep 0 in the height map is
+    float crystal() const { return kind != Crystal ? 0.0f : v.empty() ? depth : -depth; }   // how far one sees into it, 0..1; below 0: the picture holds several parts
     std::vector<float> v;     // Grid: pitch x, pitch y, gap, first slab x, y, shift of every other row [, notch in the middle of each side: from, to, depth]. Rects: x0 y0 x1 y1 ... (all in 1/512 of the texture)
     struct { int repeats = -1; float x = 0, y = 0; std::vector<float> lines; } ends;   // an `ends` line of the same texture; repeats < 0: none
 };
@@ -23,6 +24,8 @@ struct ReliefRule {
 //     patches are (default 40), then r g b level: patches of that tint lie at that level (0 deepest, 1 the painted surface).
 // `<id> ends <repeats 0..3> <x> <y> [x0 y0 x1 y1]...`: where the picture stops on the stage's walls (1/512 of the texture). Within x / y of
 //   these lines the surface is drawn less and less shifted, on them not at all, so that it meets its neighbour. repeats as in psp_relief_repeats().
+// `<id> crystal <strength 0..1> [1]`: one sees into it (psp_crystals_level()), whatever its other rule is. 1: the picture holds several parts, so its far
+//   side is not drawn (it would show a neighbour).
 bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule);
 // The height map: 255 = the painted surface, 0 = deepest. w and h come back as at most 256.
 std::vector<uint8_t> psp_relief_height(const uint8_t* rgba, int sw, int sh, const ReliefRule& rule, int* w, int* h);

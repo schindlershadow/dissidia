@@ -51,7 +51,11 @@ ce70e69ed88a8f68 raised 1 80 190
 da66d07b34fe26f1 raised 1 80 190
 db1c7c5ea8ae2d2d raised 1 80 190
 ac36b1d30b0835cf raised 1
-# Crystal World (its floors are polished: flat, no rule)
+# Crystal World (its floors are polished: flat, no rule). The amber stones have no rule: they stay as they are
+c74afdd6f9c00af4 crystal 0.9                      # the tall pink ones, their tops
+5de452fd6f2d3b30 crystal 0.8 1
+32369d8261fc3425 crystal 0.35                     # the blue slabs, their sides
+0ffabf7e0e6f930a crystal 0.35 1
 747433f4cfbe9101 joints 0.7
 2110fd3b196474f6 joints 0.7
 bc8e7630901913ac joints 0.7
@@ -92,6 +96,7 @@ cbf4762859b4795d raised 2
 c3e94862ece6e77b raised 0.56
 9033c2b15e10ae3d raised 0.7
 e44c7b24be6a4a4b raised 2
+e44c7b24be6a4a4b crystal 0.35 1                   # the walls of crystals
 047525fd75747318 bowls 1 161 127 24 176 119 20 397 284 25 331 378 16 16 430 13 43 137 8 301 100 6 364 191 7 121 384 7
 5425482cac6d4093 bowls 1 19 84 9 189 102 9 227 236 14 91 246 7 300 159 6 383 292 7 301 416 8 318 395 7
 e34a8800cfcb27de raised 1

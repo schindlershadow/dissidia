@@ -644,19 +644,22 @@ static void snap_note(uint64_t id, int w, int h, bool hd, const uint8_t* rgba) {
 
 static uint64_t g_bound_pack_id = 0;
 // Surface relief (psp_relief.h): a height map per texture id, by the game's rules or those in PSPRECOMP_RELIEF_MAP=<file>.
-static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() {
-    static const std::unordered_map<uint64_t, ReliefRule> none, m = [] {
-        std::unordered_map<uint64_t, ReliefRule> r, ends; std::string line; uint64_t id; ReliefRule rule;
+struct ReliefRules { std::unordered_map<uint64_t, ReliefRule> shape; std::unordered_map<uint64_t, float> crystal; };
+static const ReliefRules& relief_table() {
+    static const ReliefRules m = [] {
+        ReliefRules t; auto& r = t.shape; std::unordered_map<uint64_t, ReliefRule> ends; std::string line; uint64_t id; ReliefRule rule;
         std::ifstream f; std::istringstream b(psp_relief_builtin()); const char* p = ENV_HOT("PSPRECOMP_RELIEF_MAP");
         if (p) f.open(p);
         std::istream& in = p ? static_cast<std::istream&>(f) : b;
-        while (std::getline(in, line)) if (psp_relief_parse(line, &id, &rule)) (rule.kind == ReliefRule::Ends ? ends : r)[id] = rule;
+        while (std::getline(in, line)) if (psp_relief_parse(line, &id, &rule)) { if (rule.kind == ReliefRule::Crystal) t.crystal[id] = rule.crystal(); else (rule.kind == ReliefRule::Ends ? ends : r)[id] = rule; }
         for (const auto& [i, e] : ends) if (const auto it = r.find(i); it != r.end()) it->second.ends = e.ends;
-        std::fprintf(stderr, "[RELIEF] %zu texture rules\n", r.size());
-        return r;
+        std::fprintf(stderr, "[RELIEF] %zu texture rules, %zu crystals\n", r.size(), t.crystal.size());
+        return t;
     }();
-    return psp_relief_level() ? m : none;
+    return m;
 }
+static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() { static const std::unordered_map<uint64_t, ReliefRule> none; return psp_relief_level() ? relief_table().shape : none; }
+static bool crystals_on() { return psp_crystals_level() > 0 && !relief_table().crystal.empty(); }
 struct ReliefTex { GLuint tex = 0; int asked_w = 0, src_w = 0, repeats = 3; float scale = 1.0f, layers = 0.0f; };
 static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
 struct ReliefMap { uint64_t tid; int src_w, w, h, repeats; std::vector<uint8_t> rgba; };
@@ -704,6 +707,7 @@ static void relief_upload() {
     }
     glActiveTexture(GL_TEXTURE0);
 }
+float ge_texture_bound_crystal() { const auto& m = relief_table().crystal; const auto it = m.find(g_bound_pack_id); return it == m.end() ? 0.0f : it->second; }
 unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers) {
     if (relief_rules().empty()) return 0;
     if (g_relief_ready.load(std::memory_order_acquire) > 0) relief_upload();
@@ -842,9 +846,9 @@ GLuint ge_texture_bind(
         g_aniso_seen_epoch = g_aniso_epoch.load();
         ge_texture_invalidate_all();
     }
-    {   // surface relief switched on: the height maps are made when a texture loads
-        static bool had = psp_relief_level() > 0; const bool on = psp_relief_level() > 0;
-        if (on != had) { had = on; if (on) ge_texture_invalidate_all(); }
+    {   // surface relief or crystals switched on: the height maps are made, and the ids known, when a texture loads
+        const int on = (psp_relief_level() > 0) | (psp_crystals_level() > 0) << 1; static int had = on;
+        if (on != had) { if (on & ~had) ge_texture_invalidate_all(); had = on; }
     }
     {   // the texture editor draws something else now (another controller style): reload every texture
         static unsigned seen = 0;
@@ -1096,7 +1100,7 @@ GLuint ge_texture_bind(
     const bool pack_on = fmt <= GE_TFMT_CLUT8 && psp_texpack_active();
     // The FX shader overrides match draws by the same id (psp_fx_shader.h).
     // The reflectivity table (psp_refl_table.h) is keyed by the same id.
-    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || !relief_rules().empty() || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
+    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || !relief_rules().empty() || crystals_on() || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
     uint64_t tid = 0;
     std::vector<uint8_t> pack_px;      // replacement / upscaled pixels
     int pack_w = 0, pack_h = 0;

@@ -174,7 +174,7 @@ struct Field {
 bool stone_solid(uint64_t tex) {
     static const std::unordered_set<uint64_t> solid = [] {   // every solid material that surface relief knows, and k_solid
         std::unordered_set<uint64_t> s(std::begin(k_solid), std::end(k_solid)); std::istringstream in(psp_relief_builtin()); std::string l; uint64_t id; ReliefRule r;
-        while (std::getline(in, l)) if (psp_relief_parse(l, &id, &r)) s.insert(id);
+        while (std::getline(in, l)) if (psp_relief_parse(l, &id, &r) && r.kind != ReliefRule::Crystal) s.insert(id);
         for (uint64_t t : k_sharp) s.erase(t);
         return s;
     }();

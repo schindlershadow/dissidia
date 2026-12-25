@@ -11,6 +11,10 @@ int main() {
     CHECK(!psp_relief_parse("e9a1672dcb6eced8 grid 0.5 256 256", &id, &r));      // a grid needs six numbers
     CHECK(!psp_relief_parse("e9a1672dcb6eced8 grid 0.5 0 256 16 8 8 0", &id, &r));   // no zero pitch
     CHECK(!psp_relief_parse("e9a1672dcb6eced8 rects 0.5 1 2 3", &id, &r)); CHECK(!psp_relief_parse("nothex raised 1", &id, &r));
+    CHECK(psp_relief_parse("c74afdd6f9c00af4 crystal 0.9  # one stone", &id, &r) && r.kind == ReliefRule::Crystal && r.crystal() == 0.9f);
+    CHECK(psp_relief_parse("0ffabf7e0e6f930a crystal 0.3 1", &id, &r) && r.crystal() == -0.3f);      // several parts in one picture
+    CHECK(!psp_relief_parse("0ffabf7e0e6f930a crystal 0.3 1 2", &id, &r)); CHECK(!psp_relief_parse("0ffabf7e0e6f930a crystal 1.5", &id, &r)); CHECK(!psp_relief_parse("0ffabf7e0e6f930a crystal 0.3 2", &id, &r));
+    CHECK(psp_relief_parse("0ffabf7e0e6f930a raised 0.4", &id, &r) && r.crystal() == 0);
     CHECK(psp_relief_parse("e9a1672dcb6eced8 grid 0.5 256 256 16 7 7 0  # Old Chaos Shrine floor", &id, &r));
     CHECK(id == 0xe9a1672dcb6eced8ull && r.kind == ReliefRule::Grid && r.depth == 0.5f && r.v.size() == 6);
 

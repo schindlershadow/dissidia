@@ -23,6 +23,7 @@ bool psp_relief_parse(const std::string& line, uint64_t* id, ReliefRule* rule) {
     else if (kind == "joints" || kind == "framed") { r.kind = kind == "joints" ? ReliefRule::Joints : ReliefRule::Framed; if (r.v.size() > 1 || (r.v.size() == 1 && r.v[0] == 0)) return false; }
     else if (kind == "plates") { r.kind = ReliefRule::Plates; if (r.v.size() % 4 > 1 || (r.v.size() % 4 == 1 && !(r.v[0] > 0))) return false; }
     else if (kind == "raised") { r.kind = ReliefRule::Raised; if (r.v.size() > 2 || r.v.size() == 1 || (r.v.size() == 2 && !(r.v[0] < r.v[1]))) return false; }
+    else if (kind == "crystal") { r.kind = ReliefRule::Crystal; if (r.depth > 1 || r.v.size() > 1 || (r.v.size() == 1 && r.v[0] != 1)) return false; }
     else return false;
     *id = v; *rule = r;
     return true;
