@@ -1991,7 +1991,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SUB_MODINST: {
             m.label = "Install / Remove Mods";
             m.value = g_install_busy ? "working..." : "";
-            m.help = "Install / Remove Mods\nInstall a mod, DLC or ISO patch from a file or folder, or uninstall a mod.";
+            m.help = "Install / Remove Mods\nInstall a mod, a DLC skin mod, DLC or an ISO patch from a file or folder, or uninstall a mod.";
             break;
         }
         case ROW_SUB_ADV_NET:
