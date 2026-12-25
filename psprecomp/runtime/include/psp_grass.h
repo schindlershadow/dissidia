@@ -19,4 +19,7 @@ inline float psp_grass_share(float d, float far) { return std::clamp((far - d) /
 /// Draw blades with the state of the ground's batch, which is still set. Many draws of the ground name the same blades: `pass` (another picture or
 /// target, another number) and the camera say whether they are drawn already.
 void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, bool alpha_double, float alpha_override, uint64_t pass);
+/// Draw the blades of the last picture once more, exactly where they were, into the bound target. True if there were any; the caller sets depth test and
+/// blending, and binds something harmless to texture unit 0. `view`: only those this camera saw.
+bool psp_grass_draw_again(const float view[12]);
 void psp_grass_drop();   // another stage: the graphics card forgets them

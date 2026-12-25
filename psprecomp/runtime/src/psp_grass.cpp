@@ -58,6 +58,9 @@ struct Buf {   // sent: its bytes that are on the graphics card
     GLuint vbo = 0, vao = 0; Clock::time_point used; size_t sent = 0; uint64_t pass = ~0ull; float view[12] = {}, proj[16] = {};
 };
 std::unordered_map<uint32_t, Buf> g_buf;   // by GeGrass::id
+struct Range { uint32_t first, last; GLsizei n; size_t at; };
+struct Done { GeState state; GeXform3D x; float world[12], view[12], proj[16]; GLuint vao; float wind[2]; std::vector<Range> ranges; };
+std::vector<Done> g_done;   // drawn in this picture (psp_grass_draw_again)
 size_t g_drawn = 0, g_corners = 0;   // in this picture, for the log
 GLuint g_ibo[2] = {}; size_t g_ibo_n[2] = {};   // one blade after the other, 3 and 5 corners; the blades there is room for
 GLuint blade_index(int kind, size_t blades) {
@@ -105,7 +108,7 @@ void psp_grass_set_level(int level) { g_level.store(std::clamp(level, 0, 3)); }
 
 void psp_grass_drop() {
     for (auto& [id, b] : g_buf) { glDeleteVertexArrays(1, &b.vao); glDeleteBuffers(1, &b.vbo); }
-    g_buf.clear();
+    g_buf.clear(); g_done.clear();
 }
 
 void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, bool alpha_double, float alpha_override, uint64_t pass) {
@@ -114,7 +117,7 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
     if (pass != last) {
         static const bool log = ENV_HOT("PSPRECOMP_STAGE_MESH_LOG") != nullptr; static uint32_t passes = 0;
         if (log && ++passes % 120 == 0) std::fprintf(stderr, "[GRASS] %zu blades drawn, %zu vertices\n", g_drawn, g_corners);
-        last = pass; g_drawn = g_corners = 0; room = 4u << 20;
+        last = pass; g_drawn = g_corners = 0; room = 4u << 20; g_done.clear();
     }   // new blades come in over a few pictures: 90 MB at once took 50 ms
     size_t there = 0;   // corners
     float eye[3], full[16], plane[5][4];   // the camera, and the sides and the front of what it sees, in the world
@@ -146,11 +149,28 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
             if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
             if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
             static const auto t0 = Clock::now(); const double s = std::chrono::duration<double>(Clock::now() - t0).count();
-            glUniform3f(p.wind, float(std::fmod(s, 20 * 6.283185307179586)), g.far, 0.0f);   // 20 turns: both waves are whole there (1.3 and 3.1 a second)
+            const float at = float(std::fmod(s, 20 * 6.283185307179586)); glUniform3f(p.wind, at, g.far, 0.0f);   // 20 turns: both waves are whole there (1.3 and 3.1 a second)
+            Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.wind[0] = at; o.wind[1] = g.far;
+            std::memcpy(o.world, x.world, 48); std::memcpy(o.view, x.view, 48); std::memcpy(o.proj, x.proj, 64);   // x only points at the caller's
         }
         if (size_t(c.first + n) * size_t(g.corners) > there) continue;
-        glDrawRangeElements(GL_TRIANGLES, c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), GL_UNSIGNED_INT, reinterpret_cast<const void*>(size_t(c.first) * tri * 4));
+        const Range r{c.first * uint32_t(g.corners), (c.first + n) * uint32_t(g.corners) - 1, GLsizei(n * tri), size_t(c.first) * tri * 4};
+        glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at)); g_done.back().ranges.push_back(r);
         drawn += n;
     }
     g_drawn += drawn; g_corners += drawn * size_t(g.corners);
+}
+
+bool psp_grass_draw_again(const float view[12]) {
+    const Prog& p = g_prog; bool any = false; if (!p.id) return false;
+    for (Done& d : g_done) {
+        if (d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
+        d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
+        d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
+        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false); glUniform3f(p.wind, d.wind[0], d.wind[1], 0.0f);
+        if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
+        glBindVertexArray(d.vao); any = true;
+        for (const Range& r : d.ranges) glDrawRangeElements(GL_TRIANGLES, r.first, r.last, r.n, GL_UNSIGNED_INT, reinterpret_cast<const void*>(r.at));
+    }
+    return any;
 }

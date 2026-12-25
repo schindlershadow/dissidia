@@ -731,7 +731,10 @@ as for Raised Surfaces: High on a graphics card, Low on phones and GPUs that sha
 | High | 5 | 24 | 45 | 390,000, 86 MB | 237,000 (57,000) |
 
 - Cost on a GTX 1660 (Vulkan, 6x): High about +0.5 ms a frame at its full clock on the Crystal Tower, Low and Medium lost in
-  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Not measured on a phone yet. Contact Shadows and Ambient Occlusion on High darken the grass: blades shade each other.
+  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Not measured on a phone yet.
+- Ambient Occlusion leaves blades out: `psp_grass_draw_again` draws them once more into a mask (`psp_screenfx.cpp`, only with both
+  on), a blade gets the light of the ground it stands on and shades nothing, walls and fighters still shade it. Without that the grass
+  on the Crystal Tower lost 28 % of its brightness on High.
 - `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
 
 ## Marking a spot

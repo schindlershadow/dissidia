@@ -14,6 +14,7 @@
 #include "psp_env_hot.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
+#include "psp_grass.h"
 #include "psp_rt.h"
 #include "psp_screenfx_glsl.h"
 #include "psp_refl_table.h"
@@ -562,6 +563,9 @@ layout(location = 0) out vec4 o_fx;
 layout(location = 1) out vec4 o_refl;
 uniform sampler2D u_color;  // the scene, half resolution (reflection source)
 uniform float u_radius;     // AO radius as a fraction of the distance to the camera
+uniform int u_have_grass;   // 1: u_grass is 0 where a grass blade is (psp_grass.h), 1 elsewhere
+uniform sampler2D u_grass;
+bool grass_at(vec2 uv) { return u_have_grass != 0 && texture(u_grass, snap_uv(uv)).r < 0.5; }
 uniform int u_n_ao;         // samples per effect; 0 = effect off
 uniform int u_n_cs;
 uniform int u_n_ssr;
@@ -645,15 +649,16 @@ void main() {
     float ao = 1.0;
     if (u_n_ao > 0) {
         float rad = u_radius * lp;
-        vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        vec3 tx = normalize(cross(up, n)), ty = cross(n, tx);
+        vec3 an = grass_at(v_uv) ? u_up : n;   // blades are as bright as the ground they grow from, and do not shade it or each other: thousands of thin ones only made it dark
+        vec3 up = abs(an.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tx = normalize(cross(up, an)), ty = cross(an, tx);
         float occ = 0.0;
         for (int i = 0; i < u_n_ao; ++i) {
             float t = (float(i) + 0.5) / float(u_n_ao);
             float a = noise * 6.2831853 + float(i) * 2.39996323;
             float c = mix(0.12, 1.0, fract(float(i) * 0.618034 + noise));
             float s = sqrt(1.0 - c * c);
-            vec3 dir = tx * (cos(a) * s) + ty * (sin(a) * s) + n * c;
+            vec3 dir = tx * (cos(a) * s) + ty * (sin(a) * s) + an * c;
             vec3 S = P + dir * (rad * mix(0.15, 1.0, t * t));
             vec4 cl = u_proj * vec4(S, 1.0);
             if (cl.w <= 1e-5) continue;
@@ -662,7 +667,7 @@ void main() {
             float wd2 = wd_at(uv2);
             if (is_far(wd2)) continue;
             float dq = length(vpos(uv2, wd2)), ds = length(S);
-            if (ds - dq > 0.02 * rad) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
+            if (ds - dq > 0.02 * rad && !grass_at(uv2)) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
         }
         ao = mix(1.0, 1.0 - occ / float(u_n_ao), fd);
     }
@@ -1332,6 +1337,7 @@ GLuint g_refl_fbo = 0;                                        // refl alone (the
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
 GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_ibo = 0;
+GLuint g_grass_fbo = 0, g_grass_tex = 0;                      // where grass blades are, full resolution, over the scene's depth copy; made when there is grass
 GLuint g_gi_tex[5] = {0, 0, 0, 0, 0}, g_gi_fbo[5] = {0, 0, 0, 0, 0};   // light trial: 0 this frame's rays (then blur scratch), 1 / 2 the averages, 3 the result, 4 the mean (one texel)
 bool g_gi_have = false;                                       // the averages hold the last frame
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
@@ -1433,6 +1439,7 @@ void free_targets() {
         if (t[i]) glDeleteTextures(1, &t[i]);
     }
     if (g_gi_fbo[0]) { glDeleteFramebuffers(5, g_gi_fbo); glDeleteTextures(5, g_gi_tex); g_gi_fbo[0] = 0; }
+    if (g_grass_fbo) { glDeleteFramebuffers(1, &g_grass_fbo); glDeleteTextures(1, &g_grass_tex); g_grass_fbo = g_grass_tex = 0; }
     g_gi_have = false;
     g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = g_rmf_fbo = 0;
     g_rm_tex = g_rm_depth = g_rmf_tex = g_rmf_depth = 0;
@@ -1768,6 +1775,36 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
 
     float vm[16] = {sc.view[0], sc.view[1], sc.view[2], 0.f, sc.view[3], sc.view[4], sc.view[5], 0.f,
                     sc.view[6], sc.view[7], sc.view[8], 0.f, sc.view[9], sc.view[10], sc.view[11], 1.f};
+    // 0: where grass blades are, for the ambient occlusion: the same draws once more, blended to 0, kept where the scene's depth is theirs
+    bool have_grass = false;
+    if (ao && psp_grass_level() > 0) {
+        if (!g_grass_fbo) {
+            g_grass_tex = make_tex(GL_R8, GL_RED, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
+            glGenFramebuffers(1, &g_grass_fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, g_grass_fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_grass_tex, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_depth_tex, 0);
+            if (!complete()) std::fprintf(stderr, "[SCREENFX] grass mask incomplete\n");
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, g_grass_fbo);
+        glViewport(0, 0, w, h);
+        glClearColor(1.f, 1.f, 1.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        bind_tex(0, g_color_tex, g_smp_lin);   // not the depth it draws over
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_EQUAL);
+        glDepthMask(GL_FALSE);
+        glDepthRange(sc.near_z, sc.far_z);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_ZERO, GL_ZERO);
+        have_grass = psp_grass_draw_again(sc.view);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthRange(0.0, 1.0);
+        glBindVertexArray(g_vao);
+    }
     // 0a: the reflectivity mask into the alpha of the half-resolution colour copy (k_fs_mask)
     // (it also marks where fighters are, material byte 1, when their shadows on themselves are left out: psp_ge_draw.cpp fighter_capture)
     const bool refl_mask = sr && sc.refl_table;
@@ -1952,6 +1989,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bind_tex(1, g_color_tex, g_smp_lin);
     glUniform1i(loc(mp.id, "u_color"), 1);
     glUniform1f(loc(mp.id, "u_radius"), radius);
+    glUniform1i(loc(mp.id, "u_have_grass"), have_grass ? 1 : 0);
+    if (have_grass) { bind_tex(5, g_grass_tex, g_smp_nn); glUniform1i(loc(mp.id, "u_grass"), 5); }
     glUniform1i(loc(mp.id, "u_n_ao"), k_n_ao[ao]);
     glUniform1i(loc(mp.id, "u_n_cs"), k_n_cs[cs]);
     glUniform1i(loc(mp.id, "u_n_ssr"), k_n_ssr[sr]);
@@ -2113,7 +2152,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(0);
-    for (int u = 4; u >= 0; --u) {
+    for (int u = 5; u >= 0; --u) {
         glActiveTexture(GL_TEXTURE0 + u);
         glBindSampler(u, 0);
         glBindTexture(GL_TEXTURE_2D, 0);

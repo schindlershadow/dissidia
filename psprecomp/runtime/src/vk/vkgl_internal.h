@@ -15,7 +15,7 @@ namespace vkgl {
 constexpr int kFrames = 2;           // frames in flight
 constexpr int kMaxUnits = 8;
 constexpr int kMaxAttribs = 6;   // the runtime's vertex shaders use locations 0..5
-constexpr int kMaxSamplerBindings = 4;
+constexpr int kMaxSamplerBindings = 5;
 constexpr uint32_t kUboRange = 4096; // descriptor range of the dynamic UBO (>= any program's block)
 
 struct Img {
@@ -85,7 +85,7 @@ struct Program {
     bool dirty = true;
     uint32_t last_offset = 0;           // dynamic offset of the last upload of `shadow`
     uint64_t upload_epoch = ~0ull;      // frame epoch of that upload: every frame slot has its own UBO ring, so it is only valid in that frame
-    int unit[kMaxSamplerBindings] = {0, 0, 0, 0};
+    int unit[kMaxSamplerBindings] = {};
     int psize_idx = -1;                 // index of u_psize in conv.uniforms, if any
 };
 
