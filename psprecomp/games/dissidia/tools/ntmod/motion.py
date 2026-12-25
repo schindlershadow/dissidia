@@ -183,9 +183,12 @@ def places(co, W):
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(2e-4, output_type='ndarray')
+    one = inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(2e-4, output_type='ndarray')
     inv = connected_components(sp.coo_matrix((np.ones(len(a)), (a[:, 0], a[:, 1])), shape=(len(first),) * 2), directed=False)[1][inv]
-    n = int(inv.max()) + 1
+    n = int(inv.max()) + 1; at = co[first]                   # (a run of points each that near the next is no one place: tiny beads, lashes)
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf); lab = np.zeros(len(first), int); lab[one] = inv
+    np.minimum.at(lo, lab, at); np.maximum.at(hi, lab, at); run = (hi - lo).max(1) > 5e-4
+    inv = np.unique(np.where(run[inv], n + one, inv), return_inverse=True)[1].ravel(); n = int(inv.max()) + 1
     limb = re.compile(r'[lr]_(femur|tibia|foot|toe|uparm|foarm|hand|fing)')
     side = np.array([sum(x * (1 if b[0] == 'l' else -1) for b, x in w.items() if limb.match(b)) for w in W])
     l, r = (np.bincount(inv, q, n) > 0 for q in (side > .8, side < -.8))
@@ -193,12 +196,35 @@ def places(co, W):
     return first, inv.ravel()
 
 
-def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, keep=8, step=12):
+def weld(co, tri, W, hold, log=print, keep=8):
+    """Border points of the mesh at one place (places) get one set of weights, the mean of theirs, or that of those in `hold`
+    (rigid parts, faces, hands): each step before works on its own parts, and a border that two of them share came open in
+    motion (Kuja's second coat, Onion Knight's cape). W ([{bone: weight}]) changed in place."""
+    _, inv = places(co, W)
+    e = np.sort(np.concatenate([tri[:, [0, 1]], tri[:, [1, 2]], tri[:, [2, 0]]]), 1)
+    e, c = np.unique(e, axis=0, return_counts=True)
+    rim = np.zeros(len(co), bool); rim[e[c == 1].ravel()] = True
+    v = np.flatnonzero(rim); v = v[np.argsort(inv[v], kind='stable')]; done = 0
+    for g in np.split(v, np.flatnonzero(np.diff(inv[v])) + 1):
+        if len(g) < 2 or all(W[i] == W[g[0]] for i in g[1:]):
+            continue
+        lead = g[hold[g]] if hold[g].any() else g
+        mix = {}
+        for i in lead:
+            for b, x in W[i].items():
+                mix[b] = mix.get(b, 0.0) + x
+        top = sorted(mix.items(), key=lambda kv: -kv[1])[:keep]; t = sum(x for _, x in top)
+        for i in g[~hold[g]] if hold[g].any() else g:
+            W[i] = {b: x / t for b, x in top}; done += 1
+    log('welded: %d border vertices' % done)
+
+
+def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, keep=8, step=12, hold=None):
     """Weights of the places the rig's own motions tear, spread over about `radius` m of the surface around them, fading
     out by `reach`: retail's few long triangles ramp from one cloth bone to the next, NT's dense mesh switched in one step
     (capes and coats broke into flat shards, a hem hung on one leg). co: GMO space; W: [{bone: weight}], changed in place;
     loose(bone): one the game swings. Cloth in separate strips or layers `join` m apart moves as one where the bones are of
-    one family (mant, skirt ...). Hands, feet and head keep theirs."""
+    one family (mant, skirt ...). Hands, feet and head keep theirs, and the vertices in `hold` (rigid parts)."""
     import re
     import scipy.sparse as sp
     from scipy.sparse.csgraph import connected_components, dijkstra
@@ -239,6 +265,10 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     far = dijkstra(sym(L), directed=False, indices=torn, min_only=True, limit=reach)
     still = [i for i, x in enumerate(names) if x == 'head' or re.search(r'_(hand|fing|foot|toe)', x)]
     on = (far < reach) & (M[:, still].sum(1) < .3) & ~limb
+    if hold is not None:
+        on[inv[hold]] = False
+    if not on.any():
+        return
     # u - r^2 lap(u) = u0, implicit: about `radius` m whatever the density of the mesh; the rest of the body holds its own
     G = sym(1 / L ** 2); cnt = np.bincount(e.ravel(), minlength=n).clip(1)
     soft = np.clip(2 * (1 - np.minimum(far, reach) / reach), 0, 1)
