@@ -2550,3 +2550,12 @@ g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
 g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
 g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
+frame_end_hook:was_fight	framerate.cpp:1507	VIEW	Frame generation: the fight phase of the last frame (psp_fg_new_fight on entry); presentation only.
+g_fight_held_tick	framerate.cpp:286	VIEW	Last tick the battle ran with its pause filter; read for frame generation (presentation only).
+g_l30_next_t_ms	framerate.cpp:1215	VIEW	Clock value of the next frame's blend phase (frame generation timing); presentation only.
+g_orig_hud_2d	framerate.cpp:1699	CONST	Original function pointer, set at install.
+g_orig_popups	framerate.cpp:1699	CONST	Original function pointer, set at install.
+g_orig_texts	framerate.cpp:1699	CONST	Original function pointer, set at install.
+online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
+test_go:looked	framerate.cpp:483	DIAG	Test aid (go file): whether it was looked for.
+testdrive_frame:c	framerate.cpp:838	TRANSIENT	Test drive: register copy for an injected call.
