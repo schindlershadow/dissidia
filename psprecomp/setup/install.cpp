@@ -667,6 +667,13 @@ std::vector<std::string> update_check_argv(const Layout& l) {
     return a;
 }
 
+std::string add_note(std::string notes, const std::string& more) {
+    if (!notes.empty() && !more.empty()) notes += ". ";
+    notes += more;
+    while (!notes.empty() && notes.back() == '.') notes.pop_back();
+    return notes;
+}
+
 std::vector<std::string> release_notes_argv(const Layout& l, const std::string& current, const std::string& version) {
     std::string script = l.update_script;
     script.replace(script.rfind("update.py"), 9, "release_notes.py");
@@ -752,13 +759,20 @@ void feed_line(Progress& p, const std::vector<Step>& plan, const std::string& li
         p.explain = st.explain;
         p.detail = line.size() > 60 ? line.substr(0, 57) + "..." : line;
         p.fraction = std::max(p.fraction, base);
-        int pc = 0;
-        if (std::sscanf(line.c_str(), "[update] PROGRESS %d", &pc) == 1) {   // update.py's download
+        int pc = 0, i = 0, n = 0;
+        const size_t tag = line[0] == '[' ? line.find("] ") : std::string::npos;   // an extra's tool: "[textures] STEP 2/2 Unpacking", "[textures] PROGRESS 40", or without a tag
+        const char* said = line.c_str() + (tag == std::string::npos ? 0 : tag + 2);
+        if (line.compare(0, 9, "[update] ") != 0) {
+            if (std::sscanf(said, "STEP %d/%d", &i, &n) == 2 && i >= 1 && i <= n) { p.sub = i - 1; p.subs = n; }
+            else if (std::sscanf(said, "PROGRESS %d", &pc) == 1) p.fraction = std::max(p.fraction, base + span * (p.sub + std::min(100, std::max(0, pc)) / 100.0) / p.subs);
+        } else if (std::sscanf(line.c_str(), "[update] PROGRESS %d", &pc) == 1) {   // update.py's download
             p.detail = "Downloading: " + std::to_string(pc) + "%";
             p.fraction = std::max(p.fraction, base + span * std::min(100, std::max(0, pc)) / 100.0 * 0.8);
-        } else if (line.compare(0, 9, "[update] ") == 0) {
+        } else {
             if (line.compare(9, 5, "ERROR") == 0) p.error = line.substr(15);
             else p.detail = line.substr(9, 56);
+            int at = 0;
+            if (std::sscanf(line.c_str(), "[update] STEP %d/%d %n", &i, &n, &at) == 2 && i > 1 && at) p.stage = line.substr((size_t)at);   // "Checking the download", "Installing"
         }
         return;
     }
@@ -1066,6 +1080,12 @@ bool disc_files_present(const std::string& workdir, const std::string& game_dir)
 
 static long long tree_has(const std::string& p, long long bytes) { return is_dir(p) || is_file(p) ? bytes : 0; }
 
+long long extra_bytes(const Extra& e, const Options& o) {
+    const std::string few = o.get("nt_fighters");
+    if (e.key != "nt_models" || few == "all") return e.need_bytes;
+    return e.need_bytes - std::max(0LL, 26 - (long long)std::count(few.begin(), few.end(), ',')) * (120LL << 20);   // of 27, 0.12 GB each
+}
+
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only) {
     long long n = 0;
     if (!extras_only) {
@@ -1081,7 +1101,7 @@ long long needed_bytes(bool android, const std::string& workdir, const Options& 
     } else {
         n = 256LL << 20;   // the copy step
     }
-    for (const Extra& e : extras()) if (o.on(e.key) && (e.parent.empty() || o.on(e.parent))) n += e.need_bytes;
+    for (const Extra& e : extras()) if (o.on(e.key) && (e.parent.empty() || o.on(e.parent))) n += extra_bytes(e, o);
     return n;
 }
 

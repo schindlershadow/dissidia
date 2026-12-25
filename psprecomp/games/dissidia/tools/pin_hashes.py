@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""Write requirements.txt's --hash lines: the sha256 of every wheel PyPI has for each pinned version.
+"""Write the --hash lines of requirements.txt and requirements-gpu.txt: the sha256 of every wheel PyPI has for each pinned version.
 
-    python3 games/dissidia/tools/pin_hashes.py         # after changing a version in requirements.txt
+    python3 games/dissidia/tools/pin_hashes.py         # after changing a version in one of them
 
 pip then installs a file only if its hash is one of these (pydeps.py passes --require-hashes), so a changed or
 swapped download is refused. Standard library only; needs the internet (pypi.org)."""
@@ -12,10 +12,10 @@ import sys
 import urllib.request
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REQ = os.path.join(HERE, "requirements.txt")
+REQS = [os.path.join(HERE, n) for n in ("requirements.txt", "requirements-gpu.txt")]
 
 
-def main():
+def refresh(REQ):
     head, pins = [], []
     for line in open(REQ):
         s = line.strip()
@@ -41,4 +41,5 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    for req in REQS:
+        refresh(req)

@@ -534,24 +534,49 @@ built on; the first folder wins.
 
 ## Dissidia NT models (installer extra, `tools/nt_mod.py`)
 
-The desktop installer's extra **Lightning: Dissidia NT model** (`setup/extras.cpp` `nt_lightning`, `features.ini` `nt_models`;
-desktop only) builds the model on the player's machine from their own Dissidia NT install. Nothing of NT ships.
+The desktop installer's extra **Dissidia NT models** (`setup/extras.cpp` `nt_models`, `features.ini` `nt_models`; desktop only) builds
+all 27 fighters, or those the player ticks (**Fighters**), on the player's machine from their own Dissidia NT install. Nothing of NT ships.
 
     nt_mod.py find                                   # the NT install folder (exit 1: none)
-    nt_mod.py install --work WORK [--nt DIR] [--recipe lightning] [--if-outdated]
+    nt_mod.py install --work WORK [--nt DIR] [--only cloud,tifa | --recipe cloud | --if-outdated] [--no-gpu]
+    nt_mod.py estimate --work WORK [--no-gpu]        # how long it takes on this computer (the installer shows it)
+    nt_mod.py remove --work WORK
 
-1. NT is looked for first (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every
-   Steam library of `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS). None: an error that names the free edition.
-2. numpy / Pillow / scipy: `pydeps.require()` (the private venv in `tools/.venv/`, ~60 MB the first time, pinned and hash-checked).
-3. The recipe's `mod` block (`ntmod/build.py`: folder, 012 code, the retail models it changes) gives a source folder
-   `<work>/mods/.ntsrc/<folder>/` (mod.json `"kind": "retail"` + pristine models copied from the install's disc), `ntmod.build`
-   fits the NT model onto them, `--package` makes `<work>/mods/<folder>/` (mod.json with `installed_version` = `MOD_VERSION`).
-   `PROGRESS n` lines for the installer. Bump `MOD_VERSION` when ntmod builds a different model: app updates run
-   `--if-outdated` and rebuild only older installs.
+1. What is built: every fighter that is not there at `MOD_VERSION`, so a cancelled run goes on where it was. `--only`: the
+   fighters to have; the others this tool made are removed. `--recipe`: only that one, also
+   when it is current. `--if-outdated` (app updates): only installed, older fighters; it never adds one. A folder with the name of a
+   fighter that this tool did not make (`mod.json` `source`) is left alone. Nothing to build: no NT, download or space is needed.
+2. NT (`--nt`, `$DISSIDIA_NT`, then `steamapps/common/DISSIDIA FINAL FANTASY NT[ Free Edition]` in every Steam library of
+   `libraryfolders.vdf`: Linux incl. Flatpak, Windows registry, macOS), free memory and free disk are checked before anything is
+   downloaded. Each problem ends with one `error: ...` line in plain words, the line both installers show.
+3. numpy / Pillow / scipy (all three are needed): `pydeps.require()` (`tools/.venv/`, ~60 MB the first time, pinned and hash-checked). The
+   Windows release's embeddable Python has no `venv` / `ensurepip`, nor has a Debian / Ubuntu without python3-venv: those get the
+   same wheels unpacked by `pydeps.unpack_wheels`. The graphics card's library (`requirements-gpu.txt`: wgpu, 6 MB) is optional:
+   `pydeps.gpu()` unpacks it into a folder of its own, and a failed download only means that the processor does the work.
+   The card does about a tenth of a build's work, so `pick_gpu` takes it only where it saves a minute (`GPU_PAYS`) on the fighters to
+   build: from the speed test first (no download for less), then from `gpu.gain()`, measured in a process of its own.
+4. Each fighter is built by a process of its own (`nt_mod.py build`), as many at a time as free memory (`BUILD_BYTES` each) and cores allow,
+   at most `MAX_JOBS`; one that ran out of memory is tried once more alone, one that crashed
+   with the graphics card on once more without it. It works in `<work>/mods/.ntsrc/<fighter>-<pid>/`: pristine
+   models from the install's disc, `ntmod.build`, the packaged mod. The first process alone writes to `mods/`: the new looks, the shared
+   `fx_shaders/` manifest, then the mod folder by a rename, last, because its `installed_version` says that the fighter is complete.
+   A mod that is switched off stays off. A failed fighter does not stop the others (exit 1, the last line names it).
+5. `mods/.nt_models` (`all` / `part`, then the chosen fighters when not all) says that the player chose the extra. `part` = something is missing or outdated: Change extras with the
+   extra on builds the rest. Without the file (single fighters built with `--recipe`) the installer neither adds nor removes any.
+6. `remove` deletes the folders this tool made with their `-looks` folders, their draws in `fx_shaders/` and the marker; nothing else.
+
+- `PROGRESS n` lines feed the installer's bar. Measured with v14 on a Ryzen 5 9600X with 16 GB free (5 at a time): all 27 in 7
+  minutes (410 s) with a Radeon RX 7900 GRE, 8 (466 s) without; at most 2.7 GB of memory for one build (Bartz); up to 320 MB of scratch files each, 3.0 GB for the finished 27 and 250 MB for the
+  Python libraries.
+- **Graphics card** (`ntmod/gpu.py`, extra `nt_gpu`): compute shaders do the three heaviest sums (Vulkan, DirectX 12 or Metal); fitting,
+  packing and everything else stay on the processor, so the gain is about a seventh. The models differ from the processor's by rounding.
+- **Estimate**: `COST` (seconds of each build, measured) times this computer's `speed_test()` against `SPEED`, over the builds that run at a
+  time. After a change to the builder's speed copy the `<fighter>: ready (N s)` lines of a full install into `COST`.
+- Bump `MOD_VERSION` when ntmod builds a different model. An app update then rebuilds the installed fighters as a step of its own with
+  a progress page (it can take as long as the first build; cancelled, the old models keep working). Never at the start of the game.
 - A release carries `game/tools/ntmod/*.py` and `game/tools/dfx/` (the add-on's GMO code, `release/assemble.py` `copy_dfx`).
-- Checked 10 Dec on the desktop with `python3 -S` (no site packages) and a release-shaped tools folder: venv set up, NT found
-  through the Steam library, built and packaged in 11 s (355 MB peak), the mod loads and draws in a battle.
-- Another NT character = a new recipe with its `mod` block, `RECIPE_FOLDERS` in nt_mod.py and an extra in `setup/extras.cpp`.
+- Another NT character = a recipe with its `mod` block in `ntmod/cast.py`; the installer builds it with the others.
+- Test: `tools/test_nt_mod.py` (what is built, updated and removed, with a stand-in for the build).
 - Android: not built there. *Settings > Mods > Share Mods* copies them from a PC over the network (docs/loose-file-mods.md "Share Mods").
 
 ### The other fighters (survey of 10 Dec)

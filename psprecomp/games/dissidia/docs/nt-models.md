@@ -494,6 +494,7 @@ bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones 
 - `cover` finds, in NT's own shape, which layer lies on which (another part, same facing, within 3 cm). `settle` (after `mend`)
   gives both sides the same weights and spreads the change about 6 cm. Log: `layers: N contacts; through another in
   motion (over 2 mm): A -> B`. `NTMOD_NO_LAYERS=1` leaves it out. Test: `test_nt_layers.py`.
+  Its search and its depth check run on the graphics card when there is one (`gpu.py`, `NTMOD_GPU=0` = never; test `test_nt_gpu.py`).
 - Left alone: face, hair, lids, helmets, hands, pinned parts, left against right leg, and swinging cloth except a cape on its lining.
 - The Emperor's `_805A`, `_806A` and `_809A` moves tear his whole body with or without it.
 - A piece that floats off or streaks is usually on the wrong bone. An outfit model of its own with no bone lands on the hip (`pin` it:
