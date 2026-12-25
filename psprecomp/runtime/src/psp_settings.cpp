@@ -2075,9 +2075,9 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Quality";
             m.value = quality_name(g_quality);
             if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
-            if (quality_changed()) m.value += ", changed";
+            if (quality_changed()) m.value += ", custom";
             m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
-            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Every row can still be changed by itself (\"changed\"); choosing a quality again takes those changes back.";
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
             break;
         }
         case ROW_SUB_RT: {

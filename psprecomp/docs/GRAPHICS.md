@@ -634,7 +634,7 @@ Settings > Graphics > Quality: Automatic (default) / Low / Medium / High / Ultra
 | Ray-traced shadows and reflections | Off | Low | Medium | High |
 | Raised Surfaces, Grass | Low | Medium | High | High |
 
-- A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "changed".
+- A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
