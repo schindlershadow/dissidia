@@ -2922,31 +2922,32 @@ def write_faces(obj_dir):
 
 
 def write_lods(obj_dir, disc, same=None):
-    """A far-distance stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model: the runtime draws the retail
-    model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far)"""
+    """A stand-in (.lod, tools/model_lod.py) next to every replaced fighter body model, assists (_a) too: the runtime draws the retail
+    model while the fighter is small on screen (Settings > Mods > HD Models: Simple When Far), and small GPUs trace their rays
+    against it. The EX Mode / second form sections get their own: <stem>.ex<k>.lod"""
     import re
     import charmod
+    import charmod_gmo as Gm
     import model_lod
     d = charmod.Disc(disc)
     for name in sorted(os.listdir(obj_dir)):
-        if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp\.gmo', name):
+        if not re.fullmatch(r'p_[a-z]{3}\d{3}_\dp(_a)?\.gmo', name):
             continue
         retail = d.try_read('obj/' + (same or {}).get(name, name))   # a copied model stands in for the retail model it was built from
         if not retail:
             continue
-        import tempfile
-        with tempfile.NamedTemporaryFile(suffix='.gmo', delete=False) as t:
-            t.write(retail)
-        try:
-            data, info = model_lod.build(os.path.join(obj_dir, name), t.name)
-        except SystemExit as e:
-            log('lod: %s skipped (%s)' % (name, e))
-            continue
-        finally:
-            os.unlink(t.name)
-        with open(os.path.join(obj_dir, name[:-4] + '.lod'), 'wb') as f:
-            f.write(data)
-        log('lod: %s (%d stand-in draws, %d KB)' % (name, info['draws'], info['bytes'] // 1024))
+        with open(os.path.join(obj_dir, name), 'rb') as f:
+            hd = f.read()
+        for k in range(min(Gm.mesh_sections(hd), Gm.mesh_sections(retail))):
+            out = name[:-4] + ('.ex%d' % k if k else '') + '.lod'
+            try:
+                data, info = model_lod.build(Gm.swap_section(hd, k), Gm.swap_section(retail, k))
+            except SystemExit as e:
+                log('lod: %s skipped (%s)' % (out, e))
+                continue
+            with open(os.path.join(obj_dir, out), 'wb') as f:
+                f.write(data)
+            log('lod: %s (%d stand-in draws, %d KB)' % (out, info['draws'], info['bytes'] // 1024))
 
 
 if __name__ == '__main__':
