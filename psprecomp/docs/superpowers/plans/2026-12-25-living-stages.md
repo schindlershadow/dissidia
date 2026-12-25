@@ -69,3 +69,4 @@ The pictures of the stages as they are decide the colours. The game already draw
 ## Leads
 
 - [x] RP6, Order's Sanctuary on Low was 1 ms cheaper with air on: one more pass changed the driver's guess between tiles and direct drawing. Direct is now asked for (`docs/VULKAN_PORT.md`).
+- [ ] Processor time of the stage effects in the render list (3v3 on the Deck is limited by it, `docs/GRAPHICS.md` "Quality presets"): Raised Surfaces first, then grass and trees.
