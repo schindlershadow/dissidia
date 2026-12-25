@@ -376,7 +376,7 @@ double refresh_hz() {   // while the screen limits what is seen; 0 = no limit
         at = now;
         SDL_DisplayMode dm{};
         SDL_Window* w = psp_get_sdl_window();
-        hz = w && SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(w), &dm) == 0 ? dm.refresh_rate : 0;
+        hz = w && SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(w), &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
     }
     return hz;
 }

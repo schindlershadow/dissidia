@@ -68,6 +68,10 @@ struct FgFixed {
 
 // The most Off could show: the target (the player's frame rate, with vsync at most the refresh rate). Unlocked without
 // vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
+// SDL_DisplayMode::refresh_rate as SDL2 on Windows gives it: a whole number, 59 for 59.94 Hz and so on. Those known readings
+// are taken as the rate above, so nothing is held or filled to a frame short of the screen.
+inline int fg_screen_hz(int read) { return read == 59 || read == 119 || read == 143 || read == 164 || read == 239 ? read + 1 : read; }
+
 inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
 
 // Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):

@@ -7,6 +7,7 @@
 #include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
 #include "psp_present_sync.h"
+#include "psp_fg_logic.h"   // fg_screen_hz
 #include "../../include/psp_rt.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -2363,7 +2364,7 @@ static int screen_hz() {
     if (const double now = present_now_ms(); now - at > 1000) {
         at = now;
         SDL_DisplayMode dm{};
-        hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(G->window), &dm) == 0 ? dm.refresh_rate : 0;
+        hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(G->window), &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
     }
     return hz;
 }

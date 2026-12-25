@@ -520,6 +520,10 @@ int main() {
     }
     CHECK(fg_fail_text("MAKO FG", FgFail::Missing, "a.exe") == "MAKO FG could not start: a.exe is missing, so it is off.\nInstall the game again, then pick it again in Settings.");
 
+    // SDL2 on Windows reads 59.94 / 119.88 / 143.86 / 164.8 / 239.76 Hz as one less; a true rate stays
+    for (const auto& [read, hz] : {std::pair{59, 60}, {60, 60}, {75, 75}, {119, 120}, {120, 120}, {143, 144}, {144, 144}, {164, 165}, {165, 165}, {239, 240}, {240, 240}, {0, 0}})
+        CHECK(fg_screen_hz(read) == hz);
+
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

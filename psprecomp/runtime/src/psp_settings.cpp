@@ -2766,7 +2766,7 @@ int frame_gen_hz() {
     if (!win()) return 0;
     if (const int display = SDL_GetWindowDisplayIndex(win()); display != g_fg_display) {
         SDL_DisplayMode dm{};
-        g_fg_hz = SDL_GetCurrentDisplayMode(display, &dm) == 0 ? dm.refresh_rate : 0;
+        g_fg_hz = SDL_GetCurrentDisplayMode(display, &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
         g_fg_display = display;
     }
     return g_fg_hz;
