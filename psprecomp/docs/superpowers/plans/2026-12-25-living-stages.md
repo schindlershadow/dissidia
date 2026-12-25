@@ -65,3 +65,7 @@ Water, Air, Crystals. They follow the Quality preset (user: "disable in advanced
 | Edge of Madness (31) | embers (as in the trial) | Chaos and fire |
 
 The pictures of the stages as they are decide the colours. The game already draws lights of its own on some stages: ours must add to them, not double them.
+
+## Leads
+
+- [ ] RP6, Order's Sanctuary on Low: the frame is 1 ms cheaper with air on than with everything off. Find what the driver does differently and have it on all stages.

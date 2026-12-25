@@ -829,13 +829,17 @@ independent of Raised Surfaces: both are parts of one program per pair of levels
 ## Living stages
 
 Three effects that each work without the others, 0-3 = Off / Low / Medium / High: marks (`PSPRECOMP_MARKS`), water (`PSPRECOMP_WATER`), air
-(`PSPRECOMP_AIR`). Without a level set the GPU picks, as for Raised Surfaces. `MARKS n`, `WATER n`, `AIR n` on the debug socket change them in a running fight.
+(`PSPRECOMP_AIR`). Without a level of their own they follow the Quality preset, as Raised Surfaces does. `MARKS n`, `WATER n`, `AIR n` on the debug socket change them in a running fight.
 
 - Drawing: `runtime/src/psp_livefx.cpp`. What it remembers, without any drawing: `runtime/include/psp_livefx_sim.h` (ctest `livefx`). What the game's stages have:
   `games/dissidia/runtime/stage_live.cpp`; the fighters' places: `dissidia_live_fighters` in `framerate.cpp`.
 - Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
   replays changes nothing. A fight with everything on High in one copy only stays in sync.
 - Off costs nothing: no pass, no captured draw, the same picture to the pixel.
+- Cost on other machines, 25 Dec. RP6 on Low, clock fixed at 401 MHz, Crystal Tower: +0.02 ms, the same with air and marks on High. RTX 3070 laptop, Ultra with ray
+  tracing at 1080p: air and water below what can be measured. RX 7900 GRE at 3440x1440, 5x, ray tracing on Ultra: all seven stage effects on High together
+  +0.3 ms on the Crystal Tower, +0.15 ms on the Crystal World (the card lowers its clock at the 240 fps limit: multiply the time by the clock).
+- On the RP6 Order's Sanctuary gets *cheaper* with air on (3.85 -> 2.75 ms, load 51 -> 37 %, the same picture). Cause not known; perhaps the driver draws the scene another way.
 - Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust, splashes
   and air after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
 - `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
