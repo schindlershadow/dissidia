@@ -4,6 +4,18 @@
 #include <runtime.hpp>
 
 namespace {
+// The model from the folder `arg` (UTF-8). The library names a file it cannot read with path::string(), which on Windows is the
+// ANSI code page and throws for a character that page lacks: that error is said here instead.
+Bloodframe::Mako::Model load(const char* arg) {
+    try {
+        return Bloodframe::Mako::readModel(std::filesystem::path(reinterpret_cast<const char8_t*>(arg)));
+    } catch (const std::exception& e) {
+        const std::string what = e.what();
+        if (!dynamic_cast<const std::filesystem::filesystem_error*>(&e) && what.find("missing or oversized file") == std::string::npos) throw;
+        throw std::runtime_error("MAKO-FG: missing or oversized file in " + std::string(arg));
+    }
+}
+
 struct Mako : FgEngineImpl {
     std::unique_ptr<Bloodframe::Mako::Runtime> runtime;
     void record(VkCommandBuffer cmd, int input, bool first, const float* t, int n) override {
@@ -15,7 +27,7 @@ struct Mako : FgEngineImpl {
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float flow, bool half,
                                                const FgFrame src[2], std::span<const FgFrame> out) {
     using namespace Bloodframe::Mako;
-    const Model model = readModel(std::filesystem::u8path(arg));
+    const Model model = load(arg);
     std::vector<Frame> outputs;
     for (const FgFrame& o : out) outputs.push_back({o.image, o.view});
     Options options;
