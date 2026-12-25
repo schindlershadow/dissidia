@@ -875,14 +875,14 @@ def check_sp_ring_wrap(a, out):
     instead (not with OpenGL ES, see ring_orphans). FFA of four with Vulkan and with OpenGL: the ring fills up, no wait, no Vulkan errors, the fight goes on.
     PSPRECOMP_GE_RINGWAIT_OLD=1 (--env) fails it. The PC build cannot show the phone's own choice (OpenGL ES waits)."""
     v = Verdict()
-    runs = [(r, fast_run(a, os.path.join(out, r), 'ffa4', ['PSPRECOMP_RENDERER=' + r] + a.env_extra, 25, fps=60)) for r in ('vulkan', 'gl')]
+    runs = [(r, fast_run(a, os.path.join(out, r), 'ffa4', ['PSPRECOMP_RENDERER=' + r] + a.env_extra, 25, fps=60, penv={'BT_GPU': gpu})) for r, gpu in (('vulkan', '0'), ('gl', os.environ.get('BT_GPU', 'auto')))]   # (no window: OpenGL only)
     for (r, _), res in zip(runs, fast_wait([x for _, x in runs])):
         lines = log_lines(res)
         v.check(any('battle started' in l for l in lines), '%s: the battle started' % r)
         v.check(any('[VK] device:' in l for l in lines) == (r == 'vulkan'), '%s: that renderer ran' % r)
         full = [l.strip() for l in lines if '[DRAW] vertex ring full' in l]
         v.check(full and 'new store, no wait' in full[0], '%s: a full ring does not wait for the GPU (%s)' % (r, full[0] if full else 'never full'))
-        bad = [l.strip()[:120] for l in lines if '[VKGL]' in l and 'failed' in l]
+        bad = [l.strip()[:120] for l in lines if re.search(r'\[VKGL\] .*failed', l.replace('(0 failed)', ''))]
         v.check(not bad, '%s: no failed Vulkan calls (%s)' % (r, bad[0] if bad else 'none'))
     return v.ok, v.lines
 
