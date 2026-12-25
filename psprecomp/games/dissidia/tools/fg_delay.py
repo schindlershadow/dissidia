@@ -8,8 +8,10 @@ once (one game per block) in a new random order, until each has --presses presse
 
 One press: a standing fight (frozen dummy), Cross (jump) sent with XTEST to the game's X server at a random moment (so it falls
 anywhere in the 30 Hz logic tick), while a region of the screen is read every 1-2 ms. A picture "shows the press" when more
-than LIMIT of the pixels that stood still while idle differ from every idle picture (one per 50 ms; LIMIT is the same for every
-setting). Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
+than its own idle noise plus MARGIN of the pixels that stood still while idle differ from every idle picture (one per 50 ms;
+MARGIN is the same for every setting). Not a fixed share: the camera differs from one game start to the next, and where the fighter
+is half out of view the start of the jump moves few pixels, which read as 65 ms of extra delay. results.json keeps each press's
+curve [present ms after the key, share, real], so another threshold can be tried without measuring again. Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
 vkQueuePresentKHR and real / generated). Reported per setting, in ms from the key event: "first changed" (the present of the
 first changed picture, real or generated) and "first real" (the first real frame with it), each with a bootstrap interval over
 blocks and presses, each setting's difference to Off at the same frame rate and slowdown, and 2@60 minus off@30 (the same
@@ -30,9 +32,11 @@ import fg_check as fg
 SCRIPT = '14000 padlive\n'
 LIB_S, WATCH_S, HOLD_S, SETTLE_S = 1.5, 1.0, 0.1, 1.6   # idle time, watched after a press, key held, jump landed
 STEP_S, HELD = 0.05, 10   # one idle picture per STEP_S; the last HELD of them measure the noise, the others are the library
-# Share of the still pixels. The same for every setting and press, so that a slow setting is not judged by another measure:
-# a picture shows the press above LIMIT; an idle period whose held-out pictures differ by more than NOISY is not used.
-LIMIT, NOISY = 0.005, 0.0025
+# Shares of the still pixels. A picture shows the press above the idle period's own noise plus MARGIN; an idle period whose
+# held-out pictures differ by more than NOISY is not used. MARGIN 0.001 still took twinkling stars for the press in 2x at 60.
+# shortcut: in a start whose camera leaves the fighter mostly under the rows read, the jump shows 60 ms late (1 to 3 of 8
+# starts); more --rounds keeps the median in the usual starts. Read more of him if the figure has to be exact.
+MARGIN, NOISY = 0.0015, 0.0025
 GEN_S = 1.0   # generated presents are counted in this long before a press
 SPARE = 3     # extra blocks a setting short of presses gets
 
@@ -161,6 +165,8 @@ def selftest():
     s = spaced([(0.0, 'a'), (0.07, 'b'), (0.2, 'c')], 0.2)
     assert s == ['a', 'a', 'b', 'b'], s   # 0, 50, 100, 150 ms
     assert generated_before([(100.0, 0), (900.0, 1), (950.0, 0), (1200.0, 0)], 1101) == 1
+    c = [(5, 0.001, 1), (10, 0.009, 0), (20, 0.01, 0), (30, 0.01, 1)]
+    assert onset(c, 0.002) == (1, 10, 30) and onset(c, 0.5) == (None, None, None) and onset(c[:3], 0.002) == (1, 10, None)
     lo, hi = interval([[10] * 20, [10] * 20])
     assert lo == hi == 10 and interval([[10] * 9], [[4] * 9]) == (6, 6)
     one = lambda late, v: {'phantom': False, 'late': late, 'block': 0, 'changed': v, 'real': v}
@@ -217,24 +223,28 @@ def trial(scr, presents, late_ms, send):
     while (not log or log[-1][0] < got[-1][0] * 1000) and time.monotonic() < end:
         time.sleep(0.02)
         log = presents.read()
-    changed = real = lag = gap = None
+    curve, lags, gap = [], [], None
     for t, a in distinct([idle[-1]] + got)[1:]:
         p = match(log, t * 1000)
-        if p is None:
-            continue
-        if changed is None:
-            if novelty(a, lib, mask) <= LIMIT:
-                continue
-            changed, lag = p[0] - t0 * 1000, t * 1000 - p[0]
-        if p[1]:
-            real = p[0] - t0 * 1000
-            break
+        if p:
+            curve.append((round(p[0] - t0 * 1000, 1), round(novelty(a, lib, mask), 5), p[1]))
+            lags.append(t * 1000 - p[0])
+    k, changed, real = onset(curve, noise + MARGIN)
+    lag = None if k is None else lags[k]
     near = [p[0] for p in log if t0 * 1000 - GEN_S * 1000 <= p[0] < t0 * 1000]
     if len(near) > 1:
         gap = float(np.median(np.diff(near)))
     read_for(scr, SETTLE_S, [])
-    return {'changed': changed, 'real': real, 'lag': lag, 'gap': gap, 'noise': noise, 'limit': LIMIT,
+    return {'changed': changed, 'real': real, 'lag': lag, 'gap': gap, 'noise': noise, 'curve': curve,
             'gen': generated_before(log, t0 * 1000)}
+
+
+def onset(curve, limit):
+    """(index, ms) of the first picture above limit and the ms of the first real one from there on; None where there is none."""
+    k = next((i for i, c in enumerate(curve) if c[1] > limit), None)
+    if k is None:
+        return None, None, None
+    return k, curve[k][0], next((c[0] for c in curve[k:] if c[2]), None)
 
 
 def parse(setting):
@@ -356,9 +366,9 @@ def report(setting, res, skipped, proof):
         lag, half = np.median(lags), np.median(gaps) / 2
         print('%-16s matching: median read - present %.1f ms against half a present gap %.1f ms: %s' % ('', lag, half, 'ok' if lag < half else 'NOT OK'))
     print('%-16s false positives %d / %d, idle periods not used: still %d, noisy %d; presses without generation left out: %d; '
-          'idle noise p95 %.4f (limit %.4f), generated presents before a press median %s' %
+          'idle noise p95 %.4f (margin %.4f), generated presents before a press median %s' %
           ('', sum(r['changed'] is not None for r in ph), len(ph), skipped.get('still', 0), skipped.get('noisy', 0),
-           skipped.get('not generating', 0), np.percentile([r['noise'] for r in res], 95) if res else 0, LIMIT,
+           skipped.get('not generating', 0), np.percentile([r['noise'] for r in res], 95) if res else 0, MARGIN,
            '%.0f' % np.median([r['gen'] for r in press]) if press else '-'))
     if proof:
         print('%-16s %s' % ('', proof_line(res, proof)))

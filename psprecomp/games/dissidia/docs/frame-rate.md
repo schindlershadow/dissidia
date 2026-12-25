@@ -111,24 +111,29 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 ### Button-to-screen delay
 
 `tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
-headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. At least 100 presses each. The delay
-of one game start to the next steps by about 65 to 70 ms, with Off as with a mode (cause not found), so the middle column leaves
-out the slow starts (one of four in most settings, two for 2x at 120 and Fill); "all" is the median and the 95th percentile of every press.
+headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. 96 presses over 8 game starts
+each. The interval is a 95 % bootstrap over starts and presses.
 
-| Setting | Real / shown fps | Usual starts, ms | All: median / p95, ms | Against Off at the same target, usual starts |
+| Setting | Real / shown fps | Median ms [interval] | p95 ms | Against Off at the same target |
 |---|---|---|---|---|
-| Off at 60 | 60 / 60 | 150 | 202 / 232 | |
-| Off at 120 | 120 / 120 | 110 | 120 / 190 | |
-| Off at 240 | 240 / 240 | 103 | 106 / 184 | |
-| Off at 120, game slowed | 77 / 77 | 129 | 134 / 205 | |
-| 2x at 60 | 30 / 60 | 205 | 207 / 264 | +55 |
-| 2x at 120 | 60 / 120 | 165 | 205 / 232 | +55 |
-| 3x at 120 | 60 / 120 | 153 | 158 / 188 | +43 |
-| 4x at 240 | 60 / 240 | 147 | 152 / 229 | +44 |
-| Fill at 120, game slowed | 75 / 120 | 139 | 163 / 218 | +10 |
+| Off at 60 | 60 / 60 | 147 [142, 151] | 167 | |
+| Off at 120 | 120 / 120 | 110 [106, 114] | 126 | |
+| Off at 240 | 240 / 240 | 108 [98, 157] | 174 | |
+| Off at 120, game slowed | 77 / 77 | 127 [119, 130] | 146 | |
+| 2x at 60 | 30 / 60 | 200 [191, 249] | 262 | +53 [+44, +103] |
+| 2x at 120 | 60 / 120 | 161 [153, 194] | 216 | +51 [+41, +83] |
+| 3x at 120 | 60 / 120 | 153 [145, 166] | 215 | +43 [+32, +57] |
+| 4x at 240 | 60 / 240 | 145 [138, 155] | 213 | +37 [-13, +55] |
+| Fill at 120, game slowed | 76 / 120 | 139 [129, 185] | 213 | +12 [+2, +58] |
 
-Most of what 2x, 3x and 4x add is the lower real frame rate they ask of the game: against Off at 60 (the same real rate), 2x at 120
-is about 15 ms later, 3x at 120 about 3 ms, and 4x at 240 no later.
+Most of what 2x, 3x and 4x add is the lower real frame rate they ask of the game. Against Off at 60, which has the same real
+rate: 2x at 120 is +14 ms [+4, +46], 3x at 120 +6 ms [-4, +19], 4x at 240 -2 ms [-10, +10].
+
+In some game starts the camera leaves the jumping fighter mostly outside the part of the window the tool reads, and the jump is
+seen about 60 ms late (with Off as with a mode: 3 of 8 starts at Off 240 and at 2x at 60). This is the measurement, not the game:
+the picture starts to change at the same time in those starts. It widens the intervals upward. The detection threshold was
+chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the differences at the same target stay within +37 to
++56 ms for 2x, 3x and 4x and +12 to +15 ms for Fill.
 
 ### Platforms and engines
 
