@@ -72,7 +72,11 @@ def one_try(a, out):
     shutil.rmtree(ours, ignore_errors=True)
     try:
         mutter = int(subprocess.run(['bash', os.path.join(HERE, 'ppsspp_run.sh'), 'mutter'], env=env, capture_output=True, text=True, check=True).stdout.split()[-1])
-        time.sleep(3)
+        sock = '/run/user/%d/wayland-pp' % os.getuid()
+        for _ in range(30):     # flatpak binds the socket at launch: it must be there first (3 s was too short on a busy host)
+            time.sleep(1)
+            if os.path.exists(sock):
+                break
         with open(os.path.join(out, 'ppsspp.log'), 'w') as log:
             pp = subprocess.Popen(['bash', os.path.join(HERE, 'ppsspp_run.sh'), 'ppsspp', a.iso], env=env, stdout=log, stderr=log, start_new_session=True)
         port = None

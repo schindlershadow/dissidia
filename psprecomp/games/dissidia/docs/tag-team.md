@@ -1644,6 +1644,16 @@ User design (5 Dec): Communications > Tag Team leads straight to the game's own 
 User feedback on the single player lobby: the lobby must be a step of the flow (after Party Select, before the final screen), full screen and opaque; the mode must be its own menu right after choosing Tag Team Battle; the
 Free-for-all needs its own player setup (players, characters, teams clear).
 - **Flow (single player, 22 Dec):** MODE SELECT, then the ONLINE players screen (`sps_open` / `ps_frame`, `[SPSHARED]`): the team modes set the Battle Lobby first and Done starts the battle; the Free-for-all picks first and Done opens the Battle Lobby. The battle is built from a plan of both teams (`g_sp_plan`; a CPU on Random gets a fighter nobody has). `PSPRECOMP_TAGTEAM_SPSHARED_OLD=1`: the flow below.
+- **The offline Free-for-all and Custom run on the online seat rules (25 Dec, branch ffa-offline, `g_ffa_solo`):** you are seat 0, the CPUs the seats after it, up to six. At the battle's setup
+  `ffa_solo_begin` makes the player list the seat code reads (`g_snap`) with only you in it and takes your lobby as the shared rules (`host_battle_rules`, the online host's own code). `comms_battle()` = the seat
+  rules are on (also offline), `net_battle()` = other machines are in the battle (never offline): everything that sends, waits for or reads another machine asks `net_battle()`. No room, no lock-step, no retail
+  communications menu; the only socket is the one the game opens itself after the save load, in every mode. `PSPRECOMP_TAGTEAM_FFASOLO_OLD=1`: the four-player Free-for-all of before, no Custom row.
+  - Lobby rows offline: TAG-IN, TAG COOLDOWN, TAG COST, TAG TIMING, BANTER INTRO; in Custom also ON STAGE and FIGHTERS. Custom has its lobby before the picks, as online.
+  - Your team record is side 0; side 1's record is CPU row 0 (the second slot fighter), the other CPUs are extras. The tag-in menu reads SELECT from the local pad (`dissidia_tagteam_solo_buttons`).
+  - CPUs tag in by choice (`solo_cpu_think`, offline only): under 40 % HP, able to act, the lobby's cooldown, cost and KO-only rule as for you, and only for a fighter with more HP. The one that goes out keeps its HP
+    and is the CPU's next fighter. `PSPRECOMP_TAGTEAM_CPUTAGIN_OLD=1`: only when they fall, as online.
+  - With seats waiting (ON STAGE below the number of seats) your own next fighter comes in before a waiting team mate, and your tag-in menu lists only your own fighters: online the other player would take over, offline
+    you would only watch. The CPUs of your team take your slot when you have nobody left.
 - **Old flow (single player):** Battle Mode > Tag Team Battle > **MODE SELECT** (1 vs 1 Duel, Team 2 vs 2, Team 3 vs 3, Tag Duel, Free-for-all; Up/Down, Cross, Circle = back) > Quick Battle Party Select > **FREE-FOR-ALL players** (only for
   Free-for-all) > **BATTLE LOBBY** (shown automatically once per entry, Cross / Circle = on to the Tournament screen) > the Tournament screen with Enter Battle. Select on a row of that screen reopens the lobby (its MODE row can still change the
   mode; with Free-for-all it has a PLAYERS row that opens the player setup). Communications > Tag Team Battle shows the same mode select first (the choice seeds the lobby the host starts with; the host's `lobby_apply` now also runs when the

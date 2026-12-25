@@ -337,6 +337,7 @@ g_orig_clkch	tagteam.cpp:19422	CONST	trampoline to the original function, set at
 g_lobby_teamsw	tagteam.cpp:19619	SESSION	host team layout from the lobby
 g_lobby	tagteam.cpp:19620	SESSION	lobby config, edited in menus before the battle
 g_ffa_cfg	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
+g_ffa_x0	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
 g_ffa_p1	tagteam.cpp:19646	SESSION	FFA slot setup from the players screen
 g_ffa_look	tagteam.cpp:19648	SESSION	FFA slot setup from the players screen
 g_ffa_owner	tagteam.cpp:19711	SAVED	ffatag_save -> tt_ffa_tag_io saves g_ffa_owner
@@ -2536,6 +2537,7 @@ g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
 g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
 g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.
+g_ffa_solo	tagteam.cpp:3362	SESSION	Set at the setup of an offline Free-for-all, cleared at the next setup / in the menus; always false in an online battle.
 g_orig_sndadd	tagteam.cpp	CONST	original function pointer, set at install
 g_orig_snddel	tagteam.cpp	CONST	original function pointer, set at install
 g_orig_sndplay	tagteam.cpp	CONST	original function pointer, set at install
