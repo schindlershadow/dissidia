@@ -54,8 +54,9 @@ as `install/`, `mod.json` written) or a zip of PACKAGE.BIN entries named by CRC 
 becomes `install/by_crc/9a5fad56.bin`; names that are no entry of the game's PACKAGE_INFO.BIN are skipped and listed). It refuses,
 installing nothing, anything with a program or script in it (`.py .sh .exe .dll .so .bat .cmd .app .js .blend` ...) and a character
 source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py build` first). Paths that leave the archive are
-refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
-`tests/run_modzip_test.sh`.
+refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. A costume pack or other DLC
+(`<8 hex>.edat` files of which none is an entry of the disc's index, nothing of a mod beside them) goes to the DLC installer instead, which takes up to
+4 GB ("Skins" below); `is_dlc` tells by the names, before anything is unpacked. Test: `tests/run_modzip_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries

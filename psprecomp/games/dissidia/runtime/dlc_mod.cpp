@@ -371,6 +371,10 @@ std::shared_ptr<const PspModPicture> skin_view(const std::string& id, double sec
 
 }  // namespace
 
+// modzip_import.cpp: DLC files picked with Install a Mod
+bool dissidia_dlc_import_start(const std::string& path) { return start_import(path); }
+void dissidia_dlc_import_status(unsigned* revision, bool* busy, std::string* text) { import_status(revision, busy, text); }
+
 std::string dissidia_net_skins_dir() { return dissidia_mods_dir() + "/.net_skins"; }
 void dissidia_dlc_net_files(std::map<std::string, std::string> files) { std::lock_guard<std::mutex> lk(g_mu); g_st.net = std::move(files); }
 // hooks_io.cpp: the ms0 look-up of the game's open / stat
@@ -381,7 +385,7 @@ void dissidia_dlc_register_installers() {
     static const PspModInstaller folder = {
         "Install DLC from a Folder",
         "Install the DLC\nChoose the folder with Dissidia 012's DLC files: PSP/GAME/ULUS10566 in a PPSSPP install or on a memory stick "
-        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. Takes effect the next time the game starts.",
+        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. DLC skin mods become extra skins, listed under Skins. Takes effect the next time the game starts.",
         "Choose the folder with the DLC files",
         "",
         start_import,
@@ -392,7 +396,7 @@ void dissidia_dlc_register_installers() {
     static const PspModInstaller zip = {
         "Install DLC from a Zip",
         "Install the DLC\nChoose a .zip of Dissidia 012's DLC files: the PSP/GAME/ULUS10566 folder of a PPSSPP install or memory stick "
-        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. Takes effect the next time the game starts.",
+        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. DLC skin mods become extra skins, listed under Skins. Takes effect the next time the game starts.",
         "Choose a .zip of the DLC",
         ".zip",
         start_import,

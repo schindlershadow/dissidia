@@ -23,6 +23,8 @@ constexpr unsigned long long kMaxTotal = 512ull << 20;   // bytes unpacked
 // `progress` (optional, .zip and .tar): called after each file with the bytes unpacked so far.
 std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total = kMaxTotal, const std::function<void(unsigned long long)>& progress = {});
 constexpr int kMaxEntries = 20000;
+// The file names in a .zip, without unpacking it; empty for any other kind or a damaged one.
+std::vector<std::string> zip_names(const std::string& archive);
 
 // Writes a .zip of the folders `dirs` (each stored under its own folder name, files only, one level). "" on success.
 // `prefix`: a folder path inside the zip the folders go under (e.g. "PSP/SAVEDATA"), "" = at the top.

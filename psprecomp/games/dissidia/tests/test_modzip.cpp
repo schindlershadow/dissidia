@@ -82,6 +82,13 @@ int main(int argc, char** argv) {
     CHECK(!r.ok && !has(mods + "/junk"));
     CHECK(tree(mods) == before);   // nothing half-written, no temp folders
 
+    // 4b. DLC files (costume packs) are told from mods by their names alone: they go to the DLC installer, whatever their size
+    using dissidia_modzip::is_dlc;
+    CHECK(is_dlc(in + "/skins.zip", idx) && is_dlc(in + "/skins_flat.zip", idx) && is_dlc(in + "/skins_dir", idx));
+    CHECK(!is_dlc(in + "/_Crc__Pack-Test.zip", idx));   // one unknown name among the disc's entries: a mod
+    for (const char* m : {"/folder_mod.zip", "/folder_src", "/tree_src", "/mod_with_dlc.zip", "/tree_with_dlc.zip", "/junk.zip", "/not_an_archive.txt", "/missing.zip"}) CHECK(!is_dlc(in + m, idx));
+    CHECK(!is_dlc(in + "/skins_flat.zip", ""));   // no index: cannot tell
+
     // 5. zip-slip: refused, and nothing lands outside the mods folder
     r = install(in + "/slip.zip", mods, idx);
     std::printf("%s\n", r.text.c_str());

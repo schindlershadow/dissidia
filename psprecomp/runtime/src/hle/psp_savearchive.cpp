@@ -146,9 +146,10 @@ struct ZipFile {
         return bool(f);
     }
 };
-std::string extract_zip(ZipFile& z, Writer& w) {
+// The central directory's bytes and its number of entries. "" on success.
+std::string read_directory(ZipFile& z, Bytes* out, uint32_t* entries) {
+    Bytes& d = *out;
     if (z.size < 22) return "not a zip file";
-    Bytes d;
     if (!z.read(z.size - std::min<uint64_t>(z.size, 22 + 65535), size_t(std::min<uint64_t>(z.size, 22 + 65535)), &d)) return "cannot read the archive";
     size_t eocd = std::string::npos;
     for (size_t i = d.size() - 22 + 1; i-- > 0;)
@@ -157,6 +158,13 @@ std::string extract_zip(ZipFile& z, Writer& w) {
     const uint32_t count = g16(d, eocd + 10), cd_size = g32(d, eocd + 12), cd_off = g32(d, eocd + 16);
     if (count == 0xFFFF || cd_off == 0xFFFFFFFFu) return "zip64 archives are not supported (unpack it first)";
     if (cd_size > (64u << 20) || !z.read(cd_off, cd_size, &d)) return "the zip file is damaged (directory out of range)";
+    *entries = count;
+    return "";
+}
+std::string extract_zip(ZipFile& z, Writer& w) {
+    Bytes d;
+    uint32_t count = 0;
+    if (std::string e = read_directory(z, &d, &count); !e.empty()) return e;
     size_t p = 0;
     for (uint32_t i = 0; i < count; ++i) {
         if (g32(d, p) != 0x02014b50) return "the zip file is damaged (directory entry)";
@@ -350,6 +358,23 @@ Kind detect(const std::string& path) {
     if (got >= 262 && std::memcmp(h + 257, "ustar", 5) == 0) return Kind::Tar;
     if (looks_like_archive(S(P(path).filename()))) return Kind::Other;
     return Kind::None;
+}
+
+std::vector<std::string> zip_names(const std::string& archive) {
+    std::vector<std::string> v;
+    ZipFile z;
+    Bytes d;
+    uint32_t count = 0;
+    if (detect(archive) != Kind::Zip || !z.open(P(archive)) || !read_directory(z, &d, &count).empty()) return v;
+    size_t p = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (g32(d, p) != 0x02014b50) return {};
+        const size_t n = g16(d, p + 28);
+        if (p + 46 + n > d.size()) return {};
+        v.emplace_back(reinterpret_cast<const char*>(&d[p + 46]), n);
+        p += 46 + n + g16(d, p + 30) + g16(d, p + 32);
+    }
+    return v;
 }
 
 std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total, const std::function<void(unsigned long long)>& progress) {

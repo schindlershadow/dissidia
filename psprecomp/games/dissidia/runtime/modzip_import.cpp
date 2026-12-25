@@ -354,11 +354,42 @@ Result install(const std::string& src, const std::string& mods, const std::strin
     return r;
 }
 
+bool is_dlc(const std::string& src, const std::string& index_file) {
+    std::error_code ec;
+    std::vector<std::string> names;
+    if (fs::is_directory(fs::u8path(src), ec)) {
+        for (auto it = fs::recursive_directory_iterator(fs::u8path(src), ec); !ec && it != fs::recursive_directory_iterator() && names.size() < size_t(psp_savearchive::kMaxEntries); it.increment(ec))
+            names.push_back(it->path().lexically_relative(fs::u8path(src)).generic_u8string());
+    } else names = psp_savearchive::zip_names(src);
+    dissidia::PackageIndex idx;
+    std::string err;
+    std::ifstream f(fs::u8path(index_file), std::ios::binary);
+    const std::vector<uint8_t> raw((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    if (raw.empty() || !idx.parse(raw.data(), raw.size(), &err)) return false;
+    bool any = false;
+    for (const std::string& n : names) {
+        std::string file;
+        for (size_t a = 0, b; a <= n.size(); a = b + 1) {
+            b = std::min(n.find_first_of("/\\", a), n.size());
+            if (!file.empty() && game_dir(file)) return false;   // (`file` is still the folder above)
+            file = n.substr(a, b - a);
+        }
+        if (lower(file) == "mod.json") return false;
+        const std::string crc = crc_name(file);
+        if (crc.empty() || lower(file).back() != 't') continue;   // .edat
+        if (idx.find(uint32_t(std::strtoul(crc.c_str(), nullptr, 16)))) return false;
+        any = true;
+    }
+    return any;
+}
+
 }  // namespace dissidia_modzip
 
 // ---------------------------------------------------------------------------------------------------- Settings > Mods hook
 #ifndef MODZIP_HOST_TEST
 std::string dissidia_mods_dir();   // hooks_io.cpp
+bool dissidia_dlc_import_start(const std::string& path);   // dlc_mod.cpp
+void dissidia_dlc_import_status(unsigned* revision, bool* busy, std::string* text);
 
 namespace {
 
@@ -382,7 +413,10 @@ std::string index_path() {   // the game's PACKAGE_INFO.BIN (xdelta_import.cpp f
     return "";
 }
 
+bool g_to_dlc = false;   // the last start went to the DLC installer, which shows its own progress
 bool start_import(const std::string& path) {
+    g_to_dlc = !g_prog.busy.load() && dissidia_modzip::is_dlc(path, index_path());
+    if (g_to_dlc) return dissidia_dlc_import_start(path);
     bool expected = false;
     if (!g_prog.busy.compare_exchange_strong(expected, true)) return false;
     const std::string mods = dissidia_mods_dir();
@@ -412,8 +446,8 @@ void dissidia_modzip_register_installers() {
     static const PspModInstaller zip = {
         "Install Mod (.zip)",
         "Install a mod from a .zip\nChoose a .zip of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
-        "(like 9a5fad56.edat). It is listed below as a mod. An update replaces the installed one. Mods that contain a program or script "
-        "are refused. Takes effect the next time the game starts.",
+        "(like 9a5fad56.edat). DLC skin mods made for the PSP game work too, also big packs: they become extra skins, listed under Skins. "
+        "Mods that contain a program or script are refused. Takes effect the next time the game starts.",
         "Choose a mod (.zip)",
         ".zip",
         start_import,
@@ -424,8 +458,8 @@ void dissidia_modzip_register_installers() {
     static const PspModInstaller folder = {
         "Install Mod (folder)",
         "Install a mod from a folder\nChoose the folder of a Dissidia mod: a mod folder with a mod.json, loose game files, or files named by CRC "
-        "(like 9a5fad56.edat). It is listed below as a mod. An update replaces the installed one. Mods that contain a program or script "
-        "are refused. Takes effect the next time the game starts.",
+        "(like 9a5fad56.edat). DLC skin mods made for the PSP game work too, also big packs: they become extra skins, listed under Skins. "
+        "Mods that contain a program or script are refused. Takes effect the next time the game starts.",
         "Choose the mod folder",
         "",
         start_import,
@@ -439,9 +473,9 @@ void dissidia_modzip_register_installers() {
     // PSPRECOMP_MODZIP_IMPORT=<folder or .zip> (tests, scripts): install it at start the way the menu does, print the result and quit
     if (const char* p = ENV_HOT("PSPRECOMP_MODZIP_IMPORT")) {
         if (p[0] && start_import(p)) {
-            while (g_prog.busy.load()) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+            const auto status = g_to_dlc ? dissidia_dlc_import_status : import_status;
             std::string t;
-            import_status(nullptr, nullptr, &t);
+            for (bool busy = true; busy;) { std::this_thread::sleep_for(std::chrono::milliseconds(50)); status(nullptr, &busy, &t); }
             std::fprintf(stderr, "[MODZIP_IMPORT] result:\n%s\n", t.c_str());
             std::fflush(stderr);
             std::_Exit(t.rfind("Installed", 0) == 0 ? 0 : 1);
