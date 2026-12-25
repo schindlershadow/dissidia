@@ -66,6 +66,7 @@ bool psp_ctrl_take_camera_recenter();
 /// keys bound to the D-pad only steer (the left stick), they do not press the D-pad (the camera), and with
 /// Controls > Mouse Camera on, mouse movement is the right stick (the pointer is captured).
 void psp_ctrl_set_fight_camera(bool on);
+void psp_ctrl_set_select_square_used(bool on);   // the game reads SELECT + Square itself right now: the pad's SELECT + X makes no mark (psp_mark.h)
 bool psp_ctrl_mouse_camera();          // Controls > Mouse Camera (saved mouse_camera, PSPRECOMP_MOUSE_CAMERA=1)
 void psp_ctrl_set_mouse_camera(bool on);
 /// A game module pushes this deadline forward while it consumes the right stick itself

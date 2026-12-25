@@ -815,7 +815,8 @@ void tagteam_hud_tagmenu(const TagHudMenu& m) { std::lock_guard<std::recursive_m
     if (m.on && !g_tagmenu.on) { g_tm.open_t = t; g_tm.prev_sel = -1; g_tm.sel_t = t; if (g_tm.res_kind != 0) g_tm.res_kind = -1; }
     if (!m.on && g_tagmenu.on) { g_tm.close_t = t; g_tm.last = g_tagmenu; }
     if (m.on && g_tagmenu.on && m.sel != g_tagmenu.sel) { g_tm.prev_sel = g_tagmenu.sel; g_tm.sel_t = t; }
-    g_tagmenu = m; }
+    g_tagmenu = m;
+    psp_ctrl_set_select_square_used(m.on && m.names.size() > 3); }   // SELECT + Square picks bench place 4
 void tagteam_hud_team_cd(float l, int ls, float r, int rs) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); g_bigcd[0] = l; g_bigcd_s[0] = ls; g_bigcd[1] = r; g_bigcd_s[1] = rs; }
 void tagteam_hud_tagmenu_result(int kind, const std::string& text) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     if (kind == 0 && g_tm.res_kind == 0 && g_tm.res_text == text) return;

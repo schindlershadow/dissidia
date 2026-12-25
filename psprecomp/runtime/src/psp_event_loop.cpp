@@ -132,6 +132,8 @@ std::atomic<int64_t> g_rstick_consumed_until_ms{0};
 std::atomic<bool> g_fight_cam{false};
 std::atomic<bool> g_mouse_cam{[] { const char* v = ENV_HOT("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
 void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
+std::atomic<bool> g_select_square_used{false};
+void psp_ctrl_set_select_square_used(bool on) { g_select_square_used.store(on, std::memory_order_relaxed); }
 bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
 void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
 namespace { int16_t g_mouse_rx = 0, g_mouse_ry = 0; float g_mouse_acc_x = 0, g_mouse_acc_y = 0; bool g_mouse_captured = false; }
@@ -782,6 +784,13 @@ static void handle_sdl_event(const SDL_Event& ev) {
         }
         if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) g_l3_raw = down;
         if (!pad_allowed(ev.cbutton.which)) return;   // Controls > Player 1 Controller: another pad
+        {   // SELECT held, then X: the F2 mark. The game never sees that X
+            uint32_t& held = g_pstate[ev.cbutton.which].btn;
+            if (down && ev.cbutton.button == SDL_CONTROLLER_BUTTON_X && (held & (1u << SDL_CONTROLLER_BUTTON_BACK)) && !g_select_square_used.load(std::memory_order_relaxed)) {
+                held &= ~(1u << SDL_CONTROLLER_BUTTON_X);
+                psp_mark_request(); return;
+            }
+        }
         {   // debug camera (psp_debug_cam.h): SELECT + R3 on / off; while on START runs / stops the game, R3 alone puts the camera back
             const uint32_t held = g_pstate[ev.cbutton.which].btn;
             const bool sel = held & (1u << SDL_CONTROLLER_BUTTON_BACK), r3 = held & (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);

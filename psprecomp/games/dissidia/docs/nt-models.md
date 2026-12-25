@@ -497,14 +497,11 @@ bones 012 lacks; the skin and the cloth on it were each folded onto 012's bones 
 
 ## Unfinished: eht110 (Laguna slot)
 
-NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_1p1c` package is still in its files:
+NT has no Laguna: he is one of the three veterans NT left out. NT's `character/p_eht110_*` packages are Rinoa, three outfits (all rendered 24 Dec):
 
-- Body: a woman with long dark hair (hair cards, part 24, 61k triangles), large feathered wings (part 18, cloth, 37k
-  triangles) and a long skirt (part 19), i.e. Rinoa's look.
-- Textures: texture 4 (1024x1024) is a blue Galbadian soldier uniform with boots and buttons, and texture 0
-  (1024x2048) a blue-grey uniform/shirt sheet, so the package may carry a Galbadian uniform worth building from later.
-- Face: part 13, texture 32; eye caps 20 / 22; hair texture 36.
+- `1p`: her blue duster (texture 0) over a black top and blue skirt (texture 4). An older note here called texture 4 a Galbadian soldier
+  uniform: it is not. `2p`: the white dress. `3p`: a tan coat with a star badge, blonde hair. All with the wings.
+- The index also names weapons and effects for outfits 4 and 5 (`w_eht110_00_4p1c`, `e_eht1104p1c`), but no body: her Galbadian look is not
+  in these files, so it cannot be put on Laguna.
 
-The recipe (`cast.py` CAST['eht110'], survey draft) is kept but removed from the cast (`del CAST['eht110']`), so 012's
-Laguna stays retail. To pick it up: survey `python -m ntmod.survey --nt <NT> eht110 --out DIR` (parts.png /
-textures.png), work out which parts form the uniform, drop the wings / skirt / long hair, and restore the entry.
+The recipe (`cast.py` CAST['eht110'], survey draft) is kept but removed from the cast (`del CAST['eht110']`), so 012's Laguna stays retail.
