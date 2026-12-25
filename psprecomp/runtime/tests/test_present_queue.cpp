@@ -224,6 +224,64 @@ int main() {
         CHECK(lost == 3);
     }
 
+    {   // a drop (cut, rollback, a HUD the layer cannot hold) takes the generated frames only: the game's own stay queued
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 + 15, 1);
+        queue_one(q, t0 + 30, 2, kNever, true);
+        q.drop_generated();
+        CHECK(!q.drained());   // (and next() below would wait for ever)
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(shown == 1 && lost == 0 && q.drained());
+    }
+    {   // drop() (the presenter has to be idle) returns with them shown
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 + 15, 1);
+        queue_one(q, t0 + 30, 2, kNever, true);
+        std::vector<int> seen;
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { seen.push_back(it.w); q.done(it.slot, true); } });
+        q.drop();
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(shown == 1 && lost == 0 && q.drained());
+        q.stop();
+        th.join();
+        CHECK(seen.size() == 1 && seen[0] == 2);
+    }
+    {   // ... and the picture that follows it directly waits a refresh from then, or it would replace it before it is seen
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 15, 1, kNever, true);
+        std::atomic<double> at{0};
+        std::thread th([&] { PresentItem it; while (q.next(&it)) { at = present_now_ms(); q.done(it.slot, true); } });
+        q.drop(40);
+        CHECK(at > 0 && present_now_ms() - at >= 39);
+        q.stop();
+        th.join();
+    }
+    {   // a presenter that shows nothing: drop() gives the game's own up after 500 ms and counts them
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 60000, 1, kNever, true);
+        const double a = present_now_ms();
+        q.drop();
+        CHECK(present_now_ms() - a >= 499 && present_now_ms() - a < 60000);
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 1 && q.drained());
+    }
+    {   // discard() (a stale swapchain shows nothing any more): no waiting, everything goes and is counted
+        PresentQueue q;
+        queue_one(q, present_now_ms() + 60000, 1, kNever, true);
+        const double a = present_now_ms();
+        q.discard();
+        CHECK(present_now_ms() - a < 400 && q.drained());
+        uint64_t shown, late, replaced, full, lost;
+        q.counts(&shown, &late, &replaced, &full, &lost);
+        CHECK(lost == 1);
+    }
     {   // drained only once the last frame is on screen, not merely past its due time
         PresentQueue q;
         CHECK(q.drained());

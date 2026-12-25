@@ -132,12 +132,12 @@ void FgNeed::reset() {
 }
 
 bool FgNeed::update(double real_fps, double target_fps, double now_ms) {
-    if (on_) {   // off when no frame was missing over 3 s: by the mean rate, which jitter does not move
+    if (on_) {   // off when the mean over 3 s (which jitter does not move) is back at 95 %: less missing is not worth the delay
         if (since_ < 0) { since_ = now_ms; sum_ = 0; count_ = 0; }
         sum_ += real_fps;
         count_++;
         if (now_ms - since_ >= 3000) {
-            on_ = sum_ < target_fps * 0.99 * count_;
+            on_ = sum_ < target_fps * 0.95 * count_;
             since_ = -1;
         }
     } else if (real_fps >= target_fps * 0.95) since_ = -1;

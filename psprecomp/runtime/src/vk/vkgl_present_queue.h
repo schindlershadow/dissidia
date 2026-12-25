@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <deque>
 #include <mutex>
+#include <thread>
 
 namespace vkgl {
 
@@ -73,8 +74,26 @@ public:
         q_.insert(at, it);
         cv_.notify_all();
     }
-    /// Forgets the queued frames and waits until the presenter is idle.
-    void drop() {
+    /// Forgets the queued generated frames. The game's own stay: every one of them is shown.
+    void drop_generated() {
+        std::lock_guard<std::mutex> lk(m_);
+        forget_generated();
+    }
+    /// The same, then waits until the game's own are shown and the presenter is idle. A presenter that shows nothing for
+    /// 500 ms loses them. gap_ms: also until the last of them has had that long on screen (the caller's next picture,
+    /// shown directly, would replace it before it is seen).
+    void drop(double gap_ms = 0) {
+        std::unique_lock<std::mutex> lk(m_);
+        forget_generated();
+        cv_.wait_for(lk, std::chrono::milliseconds(500), [&] { return (q_.empty() && !busy_) || dead_ || quit_; });
+        forget();
+        cv_.wait(lk, [&] { return !busy_; });
+        const double until = real_shown_ms_ + gap_ms;
+        lk.unlock();
+        if (const double left = until - present_now_ms(); left > 0) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(left));
+    }
+    /// Forgets everything queued, the game's own too (they are counted), and waits until the presenter is idle.
+    void discard() {
         std::unique_lock<std::mutex> lk(m_);
         forget();
         cv_.wait(lk, [&] { return !busy_; });
@@ -131,6 +150,7 @@ public:
         std::lock_guard<std::mutex> lk(m_);
         used_[slot] = false; busy_ = false;
         shown_ += shown;
+        if (busy_real_ && shown) real_shown_ms_ = present_now_ms();
         real_lost_ += busy_real_ && !shown;
         cv_.notify_all();
     }
@@ -149,6 +169,13 @@ public:
     }
 
 private:
+    void forget_generated() {   // m_ held
+        for (auto it = q_.begin(); it != q_.end();)
+            if (it->real) ++it;
+            else { used_[it->slot] = false; it = q_.erase(it); }
+        if (busy_ && !busy_real_) gen_++;   // the one in hand is given up too
+        cv_.notify_all();
+    }
     void forget() {   // m_ held
         for (const auto& it : q_) { used_[it.slot] = false; real_lost_ += it.real; }
         q_.clear();
@@ -162,6 +189,7 @@ private:
     double taken_ms_[kSlots] = {};
     bool busy_real_ = false;
     double shown_due_ = 0;   // of the frame last taken to be shown
+    double real_shown_ms_ = -1e18;   // when one of the game's own was last presented
     uint64_t real_lost_ = 0;
     bool busy_ = false, quit_ = false, dead_ = false;
     uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;

@@ -82,7 +82,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 
 | Mode | Real frames | Shown |
 |---|---|---|
-| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
+| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s back at 95 % of it or more |
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
 - The limit is the Battle Frame Cap (Unlocked: the display's refresh rate) and the refresh rate, except where the screen really tears
@@ -101,12 +101,40 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
-  Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
+  Button-to-screen delay: table below. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 - **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
   at the host's size) while generating, and up to 14 window-sized images waiting for their time
   (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
   screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
+
+### Button-to-screen delay
+
+`tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
+headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. 96 presses per setting (95
+answered for 3x at 120) over 8 game starts (9 for Off at 60). The figures were recomputed from the saved press curves at the
+0.15 % margin; the run itself used 0.10 %, so its own log (`delay2.out`) differs. The interval is a 95 % bootstrap over starts and presses.
+
+| Setting | Real / shown fps | Median ms [interval] | p95 ms | Against Off at the same target |
+|---|---|---|---|---|
+| Off at 60 | 60 / 60 | 147 [142, 151] | 167 | |
+| Off at 120 | 120 / 120 | 110 [106, 114] | 126 | |
+| Off at 240 | 240 / 240 | 108 [98, 157] | 174 | |
+| Off at 120, game slowed | 77 / 77 | 127 [119, 130] | 146 | |
+| 2x at 60 | 30 / 60 | 200 [191, 249] | 262 | +53 [+44, +103] |
+| 2x at 120 | 60 / 120 | 161 [153, 194] | 216 | +51 [+41, +83] |
+| 3x at 120 | 60 / 120 | 153 [145, 166] | 215 | +43 [+32, +57] |
+| 4x at 240 | 60 / 240 | 145 [138, 155] | 213 | +37 [-13, +55] |
+| Fill at 120, game slowed | 76 / 120 | 139 [129, 185] | 213 | +12 [+2, +58] |
+
+Most of what 2x, 3x and 4x add is the lower real frame rate they ask of the game. Against Off at 60, which has the same real
+rate: 2x at 120 is +14 ms [+4, +46], 3x at 120 +6 ms [-4, +19], 4x at 240 -2 ms [-10, +10].
+
+In some game starts the camera leaves the jumping fighter mostly outside the part of the window the tool reads, and the jump is
+seen about 60 ms late (with Off as with a mode: 3 of 8 starts at Off 240 and at 2x at 60). This is the measurement, not the game:
+the picture starts to change at the same time in those starts. It widens the intervals upward. The detection threshold was
+chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the differences at the same target stay within +37 to
++56 ms for 2x, 3x and 4x and +12 to +15 ms for Fill.
 
 ### Platforms and engines
 
@@ -129,7 +157,12 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
   extension may show "Size WxH not supported: ..." instead.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
-- **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
+- **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
+  highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
+  and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
+  frames each: no highlight flickered or doubled, the HUD stayed as in the real frame but for at most 53 of about 40000 unchanging
+  pixels, and switching HDR off and on with 2x picked kept generating.
+- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk layer; on Windows, the download inside the game and the Settings row (the
   tests used a model folder copied by hand).
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a

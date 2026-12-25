@@ -224,6 +224,18 @@ static void gap_resets() {
     CHECK(only_cur_now(push(p, 10000, kP), 10000));
 }
 
+// A real frame queued later than the pacer had it (behind the one still waiting at a cut): what follows comes after it.
+static void hold_after_late_real() {
+    for (int fixed : {0, 2}) {
+        FgPace p;
+        FgShow s[4];
+        p.push(1000, 1000.0 / 60, fixed, s, 4);
+        p.hold(1030);
+        const int n = p.push(1005, 1000.0 / 60, fixed, s, 4);
+        for (int i = 0; i < n; i++) CHECK(s[i].due_ms > 1030);
+    }
+}
+
 static void need_hysteresis() {
     FgNeed n;
     double now = 0;
@@ -240,6 +252,9 @@ static void need_hysteresis() {
     CHECK(run(119, 2900));    // back at 119: not off before 3 s
     CHECK(!run(119, 200));    // off after 3 s
     CHECK(run(60, 600));
+    CHECK(!run(115, 6100));   // back over 95 % (96 %): a frame's delay is not paid for the 4 % still missing
+    CHECK(run(60, 600));
+    CHECK(run(113, 6100));    // under 95 %: stays on
     n.reset();
     CHECK(!run(120, 10));
 
@@ -574,6 +589,7 @@ int main() {
     bad_period();
     gap_resets();
     need_hysteresis();
+    hold_after_late_real();
     if (!g_fail) std::printf("fg_pace: all checks passed\n");
     else std::printf("%d check(s) failed\n", g_fail);
     return g_fail != 0;

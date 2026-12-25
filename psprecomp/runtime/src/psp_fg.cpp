@@ -213,7 +213,7 @@ void count_presented(bool add) {
     S.seen_shown = shown; S.seen_late = late; S.seen_replaced = replaced; S.seen_lost = lost;
 }
 
-// Queued frames are forgotten and frames are presented directly again.
+// Queued generated frames are forgotten, the game's own are shown (present_drop), and frames are presented directly again.
 void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
@@ -570,7 +570,11 @@ bool present(GLuint fbo) {
     g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     if (!usable && !(real_only && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
-        if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
+        if (S.timed) {   // a frame apart from the game's own that is still queued: that one is shown too
+            vkgl::present_drop_generated();
+            S.due = std::max(present_now_ms(), S.due + S.period);
+            vkgl::present_due(S.due, queue_until);
+        }
         S.pace.reset();
         S.pend = FgPending{};
         S.fed = false;
@@ -618,7 +622,8 @@ bool present(GLuint fbo) {
     S.rollbacks = g_rollbacks;
     if (cur.cut) std::fprintf(stderr, "[FG] cut\n");
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
-    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); S.pend = FgPending{}; }
+    const bool broke = cur.cut || rolled || period != S.period;
+    if (broke) { vkgl::present_drop_generated(); S.pace.reset(); S.pend = FgPending{}; }
     const bool rate_step = period != S.period;
     S.period = period;
 
@@ -707,7 +712,9 @@ bool present(GLuint fbo) {
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
     // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
-    show(fbo, cur.scene_tex, cur, std::max({due, t1, S.due + 1}), queue_until, fbo, true);
+    const double at = std::max({due, t1, S.due + (broke ? period : 1)});
+    S.pace.hold(at);   // a short interval next: its generated frames must not sort ahead of this one
+    show(fbo, cur.scene_tex, cur, at, queue_until, fbo, true);
     return true;
 }
 

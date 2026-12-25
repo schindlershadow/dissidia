@@ -2,14 +2,16 @@
 """Input delay with frame generation: from a key press to the first present whose picture shows it.
   fg_delay.py --work <work folder> --mako <MAKO FG folder> [--settings off@60 fill@120/7:1 ...] [--presses 100] [--rounds 4]
               [--proof MS] [--env K=V ...] [--out DIR]
-Run it on a display of 1280x720 or more with the window in the middle (fg_check's Xvfb; a headless gamescope through
-BT_DISPLAY). A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Each round plays every setting
+Run it on an X display of its own (fg_check's Xvfb; a headless gamescope through BT_DISPLAY): it reads the game's
+window, found by its size (--window), because a rootless X server such as gamescope's has no readable root. A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Each round plays every setting
 once (one game per block) in a new random order, until each has --presses presses.
 
 One press: a standing fight (frozen dummy), Cross (jump) sent with XTEST to the game's X server at a random moment (so it falls
 anywhere in the 30 Hz logic tick), while a region of the screen is read every 1-2 ms. A picture "shows the press" when more
-than LIMIT of the pixels that stood still while idle differ from every idle picture (one per 50 ms; LIMIT is the same for every
-setting). Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
+than its own idle noise plus MARGIN of the pixels that stood still while idle differ from every idle picture (one per 50 ms;
+MARGIN is the same for every setting). Not a fixed share: the camera differs from one game start to the next, and where the fighter
+is half out of view the start of the jump moves few pixels, which read as 65 ms of extra delay. results.json keeps each press's
+curve [present ms after the key, share, real], so another threshold can be tried without measuring again. Each read picture is matched to the last present before it ([PRESENT_T] lines, PSPRECOMP_PRESENT_STATS=2: the time of
 vkQueuePresentKHR and real / generated). Reported per setting, in ms from the key event: "first changed" (the present of the
 first changed picture, real or generated) and "first real" (the first real frame with it), each with a bootstrap interval over
 blocks and presses, each setting's difference to Off at the same frame rate and slowdown, and 2@60 minus off@30 (the same
@@ -30,9 +32,11 @@ import fg_check as fg
 SCRIPT = '14000 padlive\n'
 LIB_S, WATCH_S, HOLD_S, SETTLE_S = 1.5, 1.0, 0.1, 1.6   # idle time, watched after a press, key held, jump landed
 STEP_S, HELD = 0.05, 10   # one idle picture per STEP_S; the last HELD of them measure the noise, the others are the library
-# Share of the still pixels. The same for every setting and press, so that a slow setting is not judged by another measure:
-# a picture shows the press above LIMIT; an idle period whose held-out pictures differ by more than NOISY is not used.
-LIMIT, NOISY = 0.005, 0.0025
+# Shares of the still pixels. A picture shows the press above the idle period's own noise plus MARGIN; an idle period whose
+# held-out pictures differ by more than NOISY is not used. MARGIN 0.001 still took twinkling stars for the press in 2x at 60.
+# shortcut: in a start whose camera leaves the fighter mostly under the rows read, the jump shows 60 ms late (1 to 3 of 8
+# starts); more --rounds keeps the median in the usual starts. Read more of him if the figure has to be exact.
+MARGIN, NOISY = 0.0015, 0.0025
 GEN_S = 1.0   # generated presents are counted in this long before a press
 SPARE = 3     # extra blocks a setting short of presses gets
 
@@ -44,13 +48,15 @@ class XImage(C.Structure):
 
 
 class Screen:
-    """One X connection: the fighter's part of the screen (as thumbnails) and fake key events."""
+    """One X connection: the fighter's part of the game's window (as thumbnails) and fake key events."""
 
-    def __init__(self, display):
+    def __init__(self, display, size):
         x, t = C.CDLL('libX11.so.6'), C.CDLL('libXtst.so.6')
         P, U, I = C.c_void_p, C.c_ulong, C.c_int
-        for f, res, args in ((x.XOpenDisplay, P, [C.c_char_p]), (x.XDefaultRootWindow, U, [P]), (x.XDefaultScreen, I, [P]),
-                             (x.XDisplayWidth, I, [P, I]), (x.XDisplayHeight, I, [P, I]), (x.XFlush, I, [P]), (x.XSync, I, [P, I]),
+        for f, res, args in ((x.XOpenDisplay, P, [C.c_char_p]), (x.XDefaultRootWindow, U, [P]),
+                             (x.XQueryTree, I, [P, U, C.POINTER(U), C.POINTER(U), C.POINTER(C.POINTER(U)), C.POINTER(C.c_uint)]),
+                             (x.XGetGeometry, I, [P, U, C.POINTER(U), C.POINTER(I), C.POINTER(I)] + [C.POINTER(C.c_uint)] * 4),
+                             (x.XFree, I, [P]), (x.XFlush, I, [P]), (x.XSync, I, [P, I]),
                              (x.XGetImage, C.POINTER(XImage), [P, U, I, I, C.c_uint, C.c_uint, U, I]), (x.XDestroyImage, I, [P]),
                              (x.XKeysymToKeycode, C.c_ubyte, [P, U]), (t.XTestFakeKeyEvent, I, [P, C.c_uint, I, U])):
             f.restype, f.argtypes = res, args
@@ -58,18 +64,32 @@ class Screen:
         self.d = x.XOpenDisplay(display.encode())
         if not self.d:
             raise RuntimeError('no X display %s' % display)
-        s = x.XDefaultScreen(self.d)
-        sw, sh = x.XDisplayWidth(self.d, s), x.XDisplayHeight(self.d, s)
-        if sw < 1280 or sh < 720:   # XGetImage outside the screen: Xlib exits the process, and no `finally` stops the game
-            raise RuntimeError('cannot read the screen: %s is %dx%d, 1280x720 or more is needed' % (display, sw, sh))
-        # the picture of a 960x544 window in the middle of the screen, without the HUD rows at its top and bottom (their numbers move)
-        self.root, self.w, self.h = x.XDefaultRootWindow(self.d), 960, 380
-        self.left, self.top = (sw - self.w) // 2, sh // 2 - 240
+        ww, wh = (int(v) for v in size.split('x'))
+        if wh < 412:   # XGetImage outside the window: Xlib exits the process, and no `finally` stops the game
+            raise RuntimeError('cannot read the window: %s, 412 rows or more are needed' % size)
+        # the window's picture without the HUD rows at its top and bottom (their numbers move)
+        self.win, self.w, self.h, self.left, self.top = self.window(ww, wh), ww, 380, 0, 32
         self.key_code = x.XKeysymToKeycode(self.d, ord('x'))   # Cross in the default keyboard layout
+
+    def window(self, w, h):
+        """The window of w x h on this display."""
+        x, U, u = self.x, C.c_ulong, C.c_uint
+        todo = [x.XDefaultRootWindow(self.d)]
+        for win in todo:   # grows while walked
+            root, parent, kids, n = U(), U(), C.POINTER(U)(), u()
+            if x.XQueryTree(self.d, win, C.byref(root), C.byref(parent), C.byref(kids), C.byref(n)):
+                todo += kids[:n.value]
+                if kids:
+                    x.XFree(kids)
+            gx, gy, gw, gh, border, depth = C.c_int(), C.c_int(), u(), u(), u(), u()
+            x.XGetGeometry(self.d, win, C.byref(root), C.byref(gx), C.byref(gy), C.byref(gw), C.byref(gh), C.byref(border), C.byref(depth))
+            if (gw.value, gh.value) == (w, h) and parent.value:
+                return win
+        raise RuntimeError('no %dx%d window on the display' % (w, h))
 
     def grab(self):
         """(time the read finished, thumbnail of the green channel)"""
-        p = self.x.XGetImage(self.d, self.root, self.left, self.top, self.w, self.h, 0xFFFFFFFF, 2)
+        p = self.x.XGetImage(self.d, self.win, self.left, self.top, self.w, self.h, 0xFFFFFFFF, 2)
         now = time.monotonic()
         if not p:
             raise SystemExit('cannot read the screen: XGetImage failed')
@@ -145,6 +165,8 @@ def selftest():
     s = spaced([(0.0, 'a'), (0.07, 'b'), (0.2, 'c')], 0.2)
     assert s == ['a', 'a', 'b', 'b'], s   # 0, 50, 100, 150 ms
     assert generated_before([(100.0, 0), (900.0, 1), (950.0, 0), (1200.0, 0)], 1101) == 1
+    c = [(5, 0.001, 1), (10, 0.009, 0), (20, 0.01, 0), (30, 0.01, 1)]
+    assert onset(c, 0.002) == (1, 10, 30) and onset(c, 0.5) == (None, None, None) and onset(c[:3], 0.002) == (1, 10, None)
     lo, hi = interval([[10] * 20, [10] * 20])
     assert lo == hi == 10 and interval([[10] * 9], [[4] * 9]) == (6, 6)
     one = lambda late, v: {'phantom': False, 'late': late, 'block': 0, 'changed': v, 'real': v}
@@ -201,24 +223,28 @@ def trial(scr, presents, late_ms, send):
     while (not log or log[-1][0] < got[-1][0] * 1000) and time.monotonic() < end:
         time.sleep(0.02)
         log = presents.read()
-    changed = real = lag = gap = None
+    curve, lags, gap = [], [], None
     for t, a in distinct([idle[-1]] + got)[1:]:
         p = match(log, t * 1000)
-        if p is None:
-            continue
-        if changed is None:
-            if novelty(a, lib, mask) <= LIMIT:
-                continue
-            changed, lag = p[0] - t0 * 1000, t * 1000 - p[0]
-        if p[1]:
-            real = p[0] - t0 * 1000
-            break
+        if p:
+            curve.append((round(p[0] - t0 * 1000, 1), round(novelty(a, lib, mask), 5), p[1]))
+            lags.append(t * 1000 - p[0])
+    k, changed, real = onset(curve, noise + MARGIN)
+    lag = None if k is None else lags[k]
     near = [p[0] for p in log if t0 * 1000 - GEN_S * 1000 <= p[0] < t0 * 1000]
     if len(near) > 1:
         gap = float(np.median(np.diff(near)))
     read_for(scr, SETTLE_S, [])
-    return {'changed': changed, 'real': real, 'lag': lag, 'gap': gap, 'noise': noise, 'limit': LIMIT,
+    return {'changed': changed, 'real': real, 'lag': lag, 'gap': gap, 'noise': noise, 'curve': curve,
             'gen': generated_before(log, t0 * 1000)}
+
+
+def onset(curve, limit):
+    """(index, ms) of the first picture above limit and the ms of the first real one from there on; None where there is none."""
+    k = next((i for i, c in enumerate(curve) if c[1] > limit), None)
+    if k is None:
+        return None, None, None
+    return k, curve[k][0], next((c[0] for c in curve[k:] if c[2]), None)
 
 
 def parse(setting):
@@ -250,7 +276,7 @@ def block(a, setting, n, rnd, results, skipped, first=False):
     try:
         r.wait(r'pad is live from here', timeout=300)
         time.sleep(8)
-        scr = Screen(r.display)
+        scr = Screen(r.display, a.window)
         presents = Presents(r.g.log)
         done = k = 0
         lost = dict.fromkeys(('still', 'noisy', 'not generating'), 0)
@@ -340,9 +366,9 @@ def report(setting, res, skipped, proof):
         lag, half = np.median(lags), np.median(gaps) / 2
         print('%-16s matching: median read - present %.1f ms against half a present gap %.1f ms: %s' % ('', lag, half, 'ok' if lag < half else 'NOT OK'))
     print('%-16s false positives %d / %d, idle periods not used: still %d, noisy %d; presses without generation left out: %d; '
-          'idle noise p95 %.4f (limit %.4f), generated presents before a press median %s' %
+          'idle noise p95 %.4f (margin %.4f), generated presents before a press median %s' %
           ('', sum(r['changed'] is not None for r in ph), len(ph), skipped.get('still', 0), skipped.get('noisy', 0),
-           skipped.get('not generating', 0), np.percentile([r['noise'] for r in res], 95) if res else 0, LIMIT,
+           skipped.get('not generating', 0), np.percentile([r['noise'] for r in res], 95) if res else 0, MARGIN,
            '%.0f' % np.median([r['gen'] for r in press]) if press else '-'))
     if proof:
         print('%-16s %s' % ('', proof_line(res, proof)))
