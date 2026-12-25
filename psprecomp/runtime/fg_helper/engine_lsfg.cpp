@@ -32,7 +32,7 @@ struct Lsfg : FgEngineImpl {
 
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float, bool,
                                                const FgFrame src[2], std::span<const FgFrame> out) {
-    std::ifstream f(std::filesystem::u8path(arg), std::ios::binary | std::ios::ate);
+    std::ifstream f(std::filesystem::path(reinterpret_cast<const char8_t*>(arg))   /* UTF-8; u8path is deprecated here */, std::ios::binary | std::ios::ate);
     const std::streamoff size = f ? std::streamoff(f.tellg()) : -1;
     if (size <= 0 || uint64_t(size) > ff4::maxFileBytes) throw std::runtime_error("LSFG: cannot read Lossless.dll");
     std::vector<uint8_t> dll(static_cast<size_t>(size));
