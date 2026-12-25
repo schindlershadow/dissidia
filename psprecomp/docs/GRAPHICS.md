@@ -828,15 +828,15 @@ independent of Raised Surfaces: both are parts of one program per pair of levels
 
 ## Living stages
 
-Marks (`PSPRECOMP_MARKS`), 0-3 = Off / Low / Medium / High. Without a level set the GPU picks, as for Raised Surfaces. `MARKS n` on the debug socket changes them in a running fight.
+Two effects that each work without the other, 0-3 = Off / Low / Medium / High: marks (`PSPRECOMP_MARKS`), water (`PSPRECOMP_WATER`). Without a level set the GPU picks, as for Raised Surfaces. `MARKS n`, `WATER n` on the debug socket change them in a running fight.
 
 - Drawing: `runtime/src/psp_livefx.cpp`. What it remembers, without any drawing: `runtime/include/psp_livefx_sim.h` (ctest `livefx`). What the game's stages have:
-  `games/dissidia/runtime/stage_live.cpp`.
+  `games/dissidia/runtime/stage_live.cpp`; the fighters' places: `dissidia_live_fighters` in `framerate.cpp`.
 - Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
   replays changes nothing. A fight with everything on High in one copy only stays in sync.
 - Off costs nothing: no pass, no captured draw, the same picture to the pixel.
-- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: dust is drawn
-  after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it.
+- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust and splashes
+  after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
 - `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
 
 **Marks.** The cracks and plates of the game's own slam effects stay on the floor or wall, and dust rolls away from the hit.
@@ -852,7 +852,19 @@ Marks (`PSPRECOMP_MARKS`), 0-3 = Off / Low / Medium / High. Without a level set 
 | Medium | 128 | 6 s | 28 | 0.08 ms |
 | High | 256 | 10 s | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
 
-Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed. Not measured on a phone or the Deck.
+**Water.** Rings where a fighter runs, lands or is slammed down, with foam and round drops on a hit. Medium and High add slow rings around a fighter who stands, and spray.
+
+- Only Order's Sanctuary has water fighters can reach: its whole floor, at height 0. Where the other stages show water, it is far outside or a backdrop (`games/dissidia/docs/effects.md`). A new
+  one: `LiveStage::water` and `water_y`.
+- A landing that turns into a slam is one hit. A hit younger than 0.3 s goes when its fighter is suddenly somewhere else or no longer down: the rollback took it back.
+
+| Level | Rings at most | Drops, spray puffs of the hardest hit | Cost |
+|---|---|---|---|
+| Low | 12 | 14, 0 | 0.019 ms |
+| Medium | 24 | 40, 6 | 0.024 ms |
+| High | 40 | 90, 16 | 0.025 ms |
+
+Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Not measured on a phone or the Deck.
 
 ## Marking a spot
 

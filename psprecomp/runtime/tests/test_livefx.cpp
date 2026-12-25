@@ -24,6 +24,14 @@ struct Run {
     size_t kept() { size_t n = 0; for (const auto& p : c.pieces) n += p.ours && c.alpha(p) > 0; return n; }
 };
 
+// a fighter over water, 60 pictures a second
+struct Swim {
+    livefx::Rings r; double now = 50; livefx::Walker f{{0, 0, 0}, 0}; int limit = 24; bool idle = false; double dt = k_pic;
+    void picture() { r.step(now, &f, 1, 0.0f, limit, idle); now += dt; }
+    void go(int pictures, float dx, float dy = 0) { for (int k = 0; k < pictures; k++) { f.feet[0] += dx; f.feet[1] += dy; picture(); } }
+    int hits() { int n = 0; for (const auto& q : r.rings) n += q.hit; return n; }
+};
+
 int main() {
     {   // a slam: the game draws the pieces 92 pictures long; ours from the moment they stand, without a gap, then they stay and fade
         Run r; int mine = 0; for (int k = 0; k < 92; k++) mine = r.picture(10, 0);
@@ -95,6 +103,32 @@ int main() {
     {   // loading, another fight: a long gap forgets everything
         Run r; for (int k = 0; k < 92; k++) r.picture(10, 0);
         r.now += 0.1; r.c.clear(); CHECK(r.c.pieces.empty() && r.c.bursts.empty()); CHECK(r.picture(0, 0) == 0);
+    }
+    {   // water: running leaves small rings on its way, standing none (or slow ones when asked for), a high jump none
+        Swim s; s.go(60, 0.1f); CHECK(s.r.rings.size() >= 3 && s.r.rings.size() <= 8); CHECK(s.hits() == 0);
+        Swim t; t.go(240, 0); CHECK(t.r.rings.empty()); t.idle = true; t.go(240, 0); CHECK(!t.r.rings.empty() && t.r.rings.size() <= 3);
+        Swim h; h.f.feet[1] = 5; h.go(120, 0.1f); CHECK(h.r.rings.empty());
+        s.go(60 * 3, 0); CHECK(s.r.rings.empty());   // and they end
+    }
+    {   // a landing is one hit, a slam is one bigger hit
+        Swim s; s.f.feet[1] = 4; s.go(20, 0, -0.2f); s.f.feet[1] = 0; s.go(20, 0); CHECK(s.hits() == 1); const float land = s.r.rings.back().strength;
+        s.f.slam = 1; s.go(60, 0); CHECK(s.hits() == 2); CHECK(s.r.rings.back().strength > land);
+    }
+    {   // the rollback takes a slam back after a few pictures: the ring goes; a real one stays when its fighter gets up
+        Swim s; s.go(5, 0); s.f.slam = 1; s.go(8, 0); CHECK(s.hits() == 1); s.f.slam = 0; s.go(2, 0); CHECK(s.hits() == 0);
+        Swim t; t.go(5, 0); t.f.slam = 1; t.go(40, 0); t.f.slam = 0; t.go(2, 0); CHECK(t.hits() == 1);
+    }
+    {   // it takes a landing back: the fighter is up in the air again at once; the replayed landing gives one ring, not two
+        Swim s; s.f.feet[1] = 2; s.go(9, 0, -0.2f); s.f.feet[1] = 0; s.go(4, 0); CHECK(s.hits() == 1);
+        s.f.feet[1] = 1.4f; s.picture(); CHECK(s.hits() == 0); s.go(6, 0, -0.2f); s.f.feet[1] = 0; s.go(10, 0); CHECK(s.hits() == 1);
+        Swim t; t.go(5, 0); t.f.slam = 1; t.go(3, 0); t.f.slam = 0; t.picture(); t.f.slam = 1; t.f.feet[0] += 0.3f; t.go(30, 0); CHECK(t.hits() == 1);
+    }
+    {   // the slam a landing turns into is the same hit; a jump by hand (another place at once) leaves no trail; a picture shown twice counts once; the limit holds
+        Swim s; s.f.feet[1] = 4; s.go(20, 0, -0.2f); s.f.feet[1] = 0; s.go(3, 0); s.f.slam = 1; s.go(20, 0); CHECK(s.hits() == 1);
+        Swim t; t.go(5, 0); t.f.feet[0] = 40; t.go(5, 0); CHECK(t.r.rings.empty());
+        Swim u; u.dt = 0; u.go(50, 0.1f); CHECK(u.r.rings.empty());
+        Swim v; v.limit = 5; v.go(200, 0.2f); CHECK(v.r.rings.size() == 5);
+        Swim w; w.dt = 0.1; w.go(20, 0.8f); CHECK(w.r.rings.size() >= 6);   // a slow machine
     }
     std::printf(bad ? "%d failed\n" : "livefx ok\n", bad);
     return bad != 0;

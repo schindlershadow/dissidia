@@ -4826,7 +4826,7 @@ static void live_track(const GeState& st) {
         return;
     }
     if (n < 60 || !g_targets[at].fbo || !g_last_vp_ok) return;
-    n = 0; if (!psp_screenfx_active()) scene([](GLuint fbo, int w, int h, const ScreenFxScene& s) { psp_livefx_over(fbo, w, h, s); });
+    n = 0; if (!psp_screenfx_active()) scene([](GLuint fbo, int w, int h, const ScreenFxScene& s) { psp_livefx_under(fbo, w, h, s); psp_livefx_over(fbo, w, h, s); });
 }
 // The F2 mark (psp_mark.h): one frame's 3D draws of the displayed picture, by texture.
 static void mark_track(const GeState& st, uint8_t* rdram, int prim_type, int count) {
@@ -5082,6 +5082,7 @@ static void fx_track(const GeState& st, uint8_t* rdram, int prim_type, int count
         { static int fl = 0; if (psp_rt_refl_active() && fl++ % 600 == 0) std::fprintf(stderr, "[RT] effects layer: %zu triangles\n", g_rt_fx_tris[i].size() / 9); }
         g_rt_tris[i].clear(); g_rt_cols[i].clear(); g_rt_fx_tris[i].clear(); g_rt_fx_cols[i].clear();
         g_fx_vote[i].n = 0;
+        if (psp_livefx_on()) { psp_livefx_under(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after(); }
         psp_screenfx_run(t.fbo, t.color_tex, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s);
         if (psp_livefx_on()) { psp_livefx_over(t.fbo, rs_px(t.w480, t.rs), rs_px(t.h272, t.rs), s); live_after(); }
         g_rml_tris[i].clear(); g_rml_mesh[i].clear(); g_rml_fighters[i] = false;

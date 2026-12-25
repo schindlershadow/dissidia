@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_livefx.h"
 #include "watch.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
@@ -3430,6 +3431,18 @@ void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx) {
     if (!f) return;
     recomp_context c = *ctx;
     g_ui_forced = true; f(rdram, &c); g_ui_forced = false;
+}
+// psp_livefx.h: the fighters for the drawing, with script 702 / 752 (down on the floor) as the slam; reads only
+int dissidia_live_fighters(LiveFighter* out, int max) {
+    int n = 0;
+    for (uint32_t a : g_fighters) {
+        if (n >= max || !a || !ok(a)) continue;
+        LiveFighter& f = out[n]; const int s = int(r32(a + 0x180u) & 0xFFFFu);
+        f = {{rdf(a + 0x110u), rdf(a + 0x34u), rdf(a + 0x118u)}, {rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u)}, s == 702 || s == 752 ? 1 : 0};   // (0x34: its feet, 0x114 the hip)
+        if (!std::isfinite(f.hip[0] + f.hip[1] + f.hip[2] + f.feet[1]) || std::fabs(f.hip[0]) > 500.f || std::fabs(f.hip[2]) > 500.f) continue;
+        n++;
+    }
+    return n;
 }
 // rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
 bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }

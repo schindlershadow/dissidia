@@ -38,7 +38,7 @@ struct Level {
     }
     void set(int l) { v.store(std::clamp(l, 0, 3)); }
 };
-Level g_marks{"PSPRECOMP_MARKS", "marks"};
+Level g_marks{"PSPRECOMP_MARKS", "marks"}, g_water{"PSPRECOMP_WATER", "water"};
 
 // ---- shaders ----
 const char* const k_lib = R"GLSL(
@@ -91,6 +91,73 @@ void main() {
     o_c = vec4(v_col.rgb * (0.75 + 0.5 * f), 1.0) * a;
 }
 )GLSL";
+// a ring on the water: a flat square; u_n.x: its half width
+const char* const k_ring_vs = R"GLSL(
+out vec3 v_p;
+void main() {
+    vec2 q = corner(gl_VertexID % 6) * u_n.x; v_p = u_c.xyz + vec3(q.x, 0.0, q.y);
+    vec4 v = u_view * vec4(v_p, 1.0); v.xyz *= 0.997; gl_Position = u_proj * v;   // a little nearer than the water it lies on
+}
+)GLSL";
+// waves running outwards, the long ones ahead: their slope, lit from one side and darker towards the eye; foam behind the front of a hit
+const char* const k_ring_fs = R"GLSL(
+in vec3 v_p;
+uniform vec4 u_c;      // middle, strength
+uniform vec4 u_n;      // half width, foam, uneven, seed
+uniform vec4 u_tint;   // the eye
+uniform float u_age;
+layout(location = 0) out vec4 o_c;
+void main() {
+    vec2 q = v_p.xz - u_c.xz; float r = length(q), size = u_n.x; vec2 d = q / max(r, 0.01);
+    if (r > size) discard;
+    float wob = u_n.z > 0.0 ? (noise(d * 2.7 + u_n.w) - 0.5) * u_n.z : 0.0;
+    float R = size * 0.88 * (1.0 - exp(-1.5 * u_age)) * (1.0 + 0.12 * wob), w = 0.14 + 0.15 * u_age, x = (r - R) / w;
+    float env = exp(-x * x * (x > 0.0 ? 1.6 : 0.16)), px = fwidth(r) / w;
+    float s = cos(x * (2.4 - 0.12 * min(x, 0.0))) * env * smoothstep(0.02, 0.25, r) * (1.0 - smoothstep(size * 0.8, size, r)) * (1.0 - smoothstep(0.6, 2.0, px));
+    vec2 e = normalize(u_tint.xyz - v_p).xz;
+    float lit = s * (0.45 + 0.35 * dot(d, vec2(0.6, 0.8)) - 0.45 * dot(d, e)), up = clamp(lit, 0.0, 1.0), dn = clamp(-lit, 0.0, 1.0) * 0.8;
+    vec3 c = vec3(0.80, 0.92, 1.0) * up + vec3(0.02, 0.05, 0.09) * dn; float a = max(up, dn);
+    if (u_n.y > 0.0) {
+        float f = noise(v_p.xz * 5.0 + u_n.w) * 0.6 + noise(v_p.xz * 13.0 - u_n.w) * 0.4, band = smoothstep(-5.0, -0.5, x) * (1.0 - smoothstep(0.0, 1.2, x));
+        f = smoothstep(0.42 + 0.35 * u_age, 0.75 + 0.35 * u_age, f) * band * u_n.y; c = mix(c, vec3(0.90, 0.96, 1.0), f); a = max(a, f);
+    }
+    o_c = vec4(c, a) * u_c.w;
+}
+)GLSL";
+// drops: a crown thrown up around the hit, round, a little drawn out along their way
+const char* const k_drop_vs = R"GLSL(
+out vec3 v_q;
+out vec4 v_col;
+void main() {
+    float i = float(gl_VertexID / 6); vec2 q = corner(gl_VertexID % 6);
+    float a = 6.2831853 * h1(i, 1.0), k = 0.45 + 0.55 * u_c.w, big = h1(i, 5.0); vec3 d = vec3(cos(a), 0.0, sin(a));
+    vec3 v0 = (vec3(0.0, 1.4 + 3.4 * h1(i, 3.0), 0.0) + d * (0.6 + 1.5 * h1(i, 4.0))) * k, p = u_c.xyz + d * 0.25 * u_c.w + v0 * u_age + vec3(0.0, -5.5 * u_age * u_age, 0.0);
+    vec3 v = (u_view * vec4(p, 1.0)).xyz, go = mat3(u_view) * (v0 + vec3(0.0, -11.0 * u_age, 0.0));
+    float size = 0.016 + 0.030 * big * big, dist = abs(v.z), least = 0.0016 * dist, see = min(size / least, 1.0); size = max(size, least);   // never thinner than a pixel
+    v_col = vec4(vec3(0.80, 0.90, 0.98) * (0.75 + 0.35 * h1(i, 6.0)), 0.75 * see * smoothstep(0.6, 1.6, dist) * smoothstep(0.0, 0.04, u_age));
+    if (p.y < u_c.y) size = 0.0;
+    float len = length(go.xy); vec2 t = len > 0.01 ? go.xy / len : vec2(1.0, 0.0); q.x *= 1.0 + min(0.12 * len, 0.6); q *= size;
+    v.xy += vec2(q.x * t.x - q.y * t.y, q.x * t.y + q.y * t.x); v_q = vec3(corner(gl_VertexID % 6), i); gl_Position = u_proj * vec4(v, 1.0);
+}
+)GLSL";
+const char* const k_drop_fs = R"GLSL(
+in vec3 v_q;
+in vec4 v_col;
+layout(location = 0) out vec4 o_c;
+void main() { float r = length(v_q.xy); o_c = vec4(v_col.rgb * (1.15 - 0.35 * r), 1.0) * v_col.a * (1.0 - smoothstep(0.25, 1.0, r)); }
+)GLSL";
+// the fine spray between them; drawn with the dust's shader
+const char* const k_mist_vs = R"GLSL(
+out vec3 v_q;
+out vec4 v_col;
+void main() {
+    float i = float(gl_VertexID / 6), a = 6.2831853 * h1(i, 1.0), x = clamp(u_age / (0.4 + 0.45 * h1(i, 2.0)), 0.0, 1.0), k = u_c.w; vec2 q = corner(gl_VertexID % 6);
+    float size = (0.2 + 0.45 * x) * (0.5 + 0.5 * k); if (x >= 1.0) size = 0.0;
+    vec3 p = u_c.xyz + vec3(cos(a), 0.0, sin(a)) * (0.2 + 1.3 * h1(i, 3.0) * x) * k + vec3(0.0, size * 0.7 + 0.8 * h1(i, 4.0) * x * (1.6 - x) * k, 0.0);
+    vec4 v = u_view * vec4(p, 1.0); v_col = vec4(0.82, 0.90, 0.96, 0.22 * (1.0 - x) * smoothstep(0.0, 0.05, u_age) * clamp((abs(v.z) - 1.0) / 2.0, 0.0, 1.0));
+    v.xy += q * size; v_q = vec3(q, i); gl_Position = u_proj * v;
+}
+)GLSL";
 const char* const k_copy_vs = R"GLSL(
 out vec2 v_uv;
 void main() { v_uv = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2)); gl_Position = vec4(v_uv * 2.0 - 1.0, 0.0, 1.0); }
@@ -140,7 +207,7 @@ struct Prog {
         glDrawArrays(GL_TRIANGLES, 0, quads * 6);
     }
 };
-Prog g_dust("dust", {k_lib, k_dust_vs}, {k_gap, k_noise, k_dust_fs});
+Prog g_dust("dust", {k_lib, k_dust_vs}, {k_gap, k_noise, k_dust_fs}), g_ring("rings", {k_lib, k_ring_vs}, {k_noise, k_ring_fs}), g_drop("drops", {k_lib, k_drop_vs}, {k_drop_fs}), g_mist("mist", {k_lib, k_mist_vs}, {k_gap, k_noise, k_dust_fs});
 
 // ---- the picture's own clock and depth ----
 double g_now = 0; bool g_open = false, g_drawn = false;   // of this picture: its marks can come; ours are drawn
@@ -267,11 +334,36 @@ void dust(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the fin
     end();
 }
 
+// ---- water ----
+struct WaterLevel { int rings; bool idle; float uneven; int drops, mist; };   // drops, mist: of the hardest hit
+constexpr WaterLevel k_water[4] = {{}, {12, false, 0, 14, 0}, {24, true, 1, 40, 6}, {40, true, 1, 90, 16}};
+livefx::Rings g_rings; LiveStage g_stage; LiveFighter g_who[8]; int g_n_who = 0;
+int (*g_fighters)(LiveFighter*, int) = nullptr; LiveStage (*g_stage_of)() = nullptr;
+void eye_of(const ScreenFxScene& sc, float* e) { for (int k = 0; k < 3; k++) e[k] = -(sc.view[3 * k] * sc.view[9] + sc.view[3 * k + 1] * sc.view[10] + sc.view[3 * k + 2] * sc.view[11]); }
+void rings(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
+    const WaterLevel& l = k_water[psp_water_level()]; if (g_rings.rings.empty()) return;
+    begin(fbo, w, h, sc); float eye[3]; eye_of(sc, eye);
+    if (g_ring.use(sc)) for (const auto& r : g_rings.rings) {
+        const float t = float(g_now - r.t), at[3] = {r.x, g_stage.water_y, r.z}, n[3] = {r.size, r.hit && l.uneven > 0 ? 0.8f * r.strength : 0.0f, l.uneven};
+        g_ring.draw(at, std::min(1.0f, 0.35f + r.strength) * std::pow(std::max(0.0f, 1.0f - t / float(livefx::Rings::k_life)), 1.3f), n, float(r.id % 50), eye, t, 1);
+    }
+    end();
+}
+void splashes(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the finished scene
+    const WaterLevel& l = k_water[psp_water_level()]; const auto wet = [](const livefx::Rings::Ring& r) { return r.strength > 0.3f && g_now - r.t < 1.0; };
+    if (std::none_of(g_rings.rings.begin(), g_rings.rings.end(), wet)) return;
+    begin(fbo, w, h, sc); const float up[3] = {0, 1, 0};
+    for (Prog* p : {&g_mist, &g_drop}) if (const int most = p == &g_drop ? l.drops : l.mist; most && p->use(sc)) for (const auto& r : g_rings.rings) if (wet(r)) {
+        const float at[3] = {r.x, g_stage.water_y, r.z}, k = r.strength / 1.5f; p->draw(at, r.strength, up, float(r.id % 50), up, float(g_now - r.t), std::max(3, int(float(most) * k * (p == &g_drop ? k : 1.0f))));
+    }
+    end();
+}
+
 // PSPRECOMP_LIVE_FLIP=<s>: all of it off for s seconds, on for s, with the GPU time of each: what it costs. Only the clock and the drawing care.
 bool flipped_off() {
     static const int flip = [] { const char* e = ENV_HOT("PSPRECOMP_LIVE_FLIP"); return e ? std::max(std::atoi(e), 1) : 0; }(); if (!flip) return false;
     const bool on = std::time(nullptr) / flip & 1; static bool was = on;
-    if (on != was) { std::fprintf(stderr, "[LIVE] %s (marks %d): GPU %.3f ms/frame, %zu pieces, %zu dust\n", was ? "on" : "off", psp_marks_level(), vkgl::take_gpu_ms(), g_kept.size(), g_cracks.bursts.size()); was = on; }
+    if (on != was) { std::fprintf(stderr, "[LIVE] %s (marks %d water %d): GPU %.3f ms/frame, %zu pieces, %zu dust, %zu rings\n", was ? "on" : "off", psp_marks_level(), psp_water_level(), vkgl::take_gpu_ms(), g_kept.size(), g_cracks.bursts.size(), g_rings.rings.size()); was = on; }
     return !on;
 }
 }  // namespace
@@ -280,14 +372,23 @@ int psp_marks_level() { return g_marks.get(); }
 void psp_marks_set_level(int level) { g_marks.set(level); }
 void psp_marks_set_textures(const uint64_t* ids, int n) { g_mark_tex.insert(ids, ids + n); }
 
+int psp_water_level() { return g_water.get(); }
+void psp_water_set_level(int level) { g_water.set(level); }
+void psp_livefx_set_fighters(int (*fn)(LiveFighter*, int)) { g_fighters = fn; }
+void psp_livefx_set_stage(LiveStage (*fn)()) { g_stage_of = fn; }
 
-bool psp_livefx_on() { return psp_marks_level() > 0; }
-void psp_livefx_forget() { g_cracks.clear(); g_kept.clear(); }
+bool psp_livefx_on() { return psp_marks_level() > 0 || psp_water_level() > 0; }
+void psp_livefx_forget() { g_cracks.clear(); g_kept.clear(); g_rings.clear(); }
 void psp_livefx_next() {
     g_open = g_drawn = g_copy = false;
     if (!psp_marks_level() && !g_cracks.pieces.empty()) { g_cracks.clear(); g_kept.clear(); }
+    if (!psp_water_level() && !g_rings.rings.empty()) g_rings.clear();
     if (!psp_livefx_on()) return;
-    tick(); g_pic++;
+    tick(); g_pic++; g_stage = g_stage_of ? g_stage_of() : LiveStage{}; g_n_who = g_fighters ? g_fighters(g_who, 8) : 0;
+    if (const int l = psp_water_level(); l && g_stage.water) {
+        livefx::Walker f[8]; for (int i = 0; i < g_n_who; i++) { std::memcpy(f[i].feet, g_who[i].feet, 12); f[i].slam = g_who[i].slam; }
+        g_rings.step(g_now, f, g_n_who, g_stage.water_y, k_water[l].rings, k_water[l].idle);
+    }
 }
 void psp_marks_begin(const float* view) {
     const int l = psp_marks_level(); if (g_open || !l) return;
@@ -299,9 +400,13 @@ void psp_marks_scene(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
     if (!g_vao) glGenVertexArrays(1, &g_vao);
     g_drawn = true; marks_scene(fbo, w, h, sc, !flipped_off());
 }
+void psp_livefx_under(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
+    if (psp_water_level() && !flipped_off()) rings(fbo, w, h, sc);
+}
 void psp_livefx_over(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
     if (flipped_off()) return;
     if (g_open && psp_marks_level()) dust(fbo, w, h, sc);
+    if (psp_water_level()) splashes(fbo, w, h, sc);
 }
 
 bool psp_marks_texture(uint64_t id) { return g_mark_tex.count(id) != 0; }

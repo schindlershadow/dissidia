@@ -71,4 +71,42 @@ private:
         Burst b; b.t = now_; b.count = 1; b.id = ++ids_; b.rgb = rgb; std::memcpy(b.mid, mid, 12); std::memcpy(b.n, n, 12); bursts.push_back(b); return b.id;
     }
 };
+
+// Water: rings where fighters run, land or are slammed down.
+struct Walker { float feet[3]; int slam; };   // slam: 1 = down on the floor
+struct Rings {
+    static constexpr double k_life = 2.4, k_back = 0.3;   // a hit younger than k_back can still be taken back
+    struct Ring { float x, z, size, strength; double t; int who; bool hit; uint32_t id; };
+    std::vector<Ring> rings;
+    void clear() { rings.clear(); for (Was& w : was_) w = Was{}; }
+    /// Once per picture. y: the water's height; at most `limit` rings; idle: slow ones around a fighter who stands.
+    void step(double now, const Walker* f, int n, float y, int limit, bool idle) {
+        rings.erase(std::remove_if(rings.begin(), rings.end(), [&](const Ring& r) { return now - r.t > k_life; }), rings.end());
+        for (int i = 0; i < std::min(n, int(was_.size())); i++) {
+            Was& w = was_[size_t(i)]; const float* p = f[i].feet; const float dt = float(now - w.t); if (w.known && dt <= 0) continue;
+            const float go = std::hypot(p[0] - w.p[0], p[2] - w.p[2]), rise = p[1] - w.p[1], high = p[1] - y; const bool slam = f[i].slam == 1;
+            const bool jumped = !w.known || dt > 0.5f || go > std::max(1.5f, 60 * dt) || rise > std::max(0.5f, 25 * dt);   // no fighter moves like that
+            if (jumped || (w.slam && !slam)) rings.erase(std::remove_if(rings.begin(), rings.end(), [&](const Ring& r) { return r.hit && r.who == i && now - r.t < k_back; }), rings.end());
+            const auto add = [&](float size, float strength, bool hit) {
+                w.way = 0; w.rest = now;
+                if (hit) for (Ring& r : rings) if (r.hit && r.who == i && now - r.t < k_back) { r.size = std::max(r.size, size); r.strength = std::max(r.strength, strength); return; }   // the same hit
+                if (int(rings.size()) >= limit) rings.erase(rings.begin());
+                rings.push_back({p[0], p[2], size, strength, now, i, hit, ++ids_});
+            };
+            if (jumped) { w.way = 0; w.fall = 0; w.rest = now; }
+            else {
+                const float vy = rise / dt, speed = go / dt; if (high < 1.0f) w.way += go;
+                if (slam && !w.slam && high < 1.0f) add(4.2f, 1.5f, true);
+                else if (high < 0.3f && w.fall < -5.0f && vy > -1.0f) add(3.2f, 1.0f, true);
+                else if (high < 0.3f ? w.way > 1.1f : w.way > 1.6f && speed > 7.0f && high < 1.0f) add(speed > 7.0f ? 2.0f : 1.5f, speed > 7.0f ? 0.6f : 0.4f, false);
+                else if (idle && high < 0.3f && now - w.rest > 1.6) add(1.1f, 0.16f, false);
+                w.fall = vy;
+            }
+            std::memcpy(w.p, p, 12); w.t = now; w.slam = slam; w.known = true;
+        }
+    }
+private:
+    struct Was { float p[3] = {}, way = 0, fall = 0; double t = 0, rest = 0; bool slam = false, known = false; };
+    std::array<Was, 8> was_; uint32_t ids_ = 0;
+};
 }  // namespace livefx
