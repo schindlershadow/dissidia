@@ -162,6 +162,13 @@ if importlib.util.find_spec('scipy'):
     c2, hip_ = np.array([[0.5, 0, .02]]), r_[2]
     B._skirt(c2, [{'l_tibia': 1.0}], np.array([1]), [{'parts': [1], 'bones': 'cuffs', 'out': .1}], (r_, rt_, rw_), lambda *a: None)
     d0, d1 = (np.linalg.norm((x - hip_)[[0, 2]]) for x in (c_[0], c2[0])); assert abs(d1 - d0 - .1) < 1e-6 and c2[0, 1] == 0, c2
+    c3 = hip_ + np.array([[.2, -.3, 0], [.18, -.3, 0], [.22, -.3, 0], [.18, -.9, 0]]); c4 = c3.copy()   # cloth; under it, outside it, far below: only the 2nd moves
+    B._skirt(c3, [{'l_tibia': 1.0}] * 4, np.array([1, 0, 0, 0]), [{'parts': [1], 'bones': 'cuffs', 'tuck': ([0], .02)}], (r_, rt_, rw_), lambda *a: None)
+    assert np.allclose(c4[1] - c3[1], [.02, 0, 0]) and np.allclose(np.delete(c3, 1, 0), np.delete(c4, 1, 0)), c4 - c3
+# a cape's edge that lies on the mantle has the mantle's weights, all of them, also where it is lower than the cape's top
+w0 = {'chest': .5, 'a': .2, 'b': .15, 'c': .1, 'd': .05}; W_ = [dict(w0), {'x': 1.0}, {'x': 1.0}, {'x': 1.0}]
+B._attach(np.array([[0, 1.38, 0], [0, 1.38, 0], [.5, 1.4, 0], [0, .4, 0.]]), W_, np.array([7, 11, 11, 11]), [11], lambda *a: None)
+assert W_[1] == w0 and W_[3] == {'x': 1.0}, W_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})
@@ -205,6 +212,8 @@ MO.load, MO.bind_rest = MO_
 assert np.abs(np.diff(out[45:75, 2])).max() < 0.03 and out[74, 1] < back[74, 1] and (out[75] == [0, 1.0, 0]).all(), out[60:]
 # texture seams are one place; two boots that touch at rest stay two
 pl = MO.places(np.zeros((4, 3)), [{'l_tibia': 1.0}, {'l_tibia': 1.0}, {'r_tibia': 0.9, 'r_femur': 0.1}, {'hip': 1.0}])[1]
+pg = MO.places(np.array([[1.4e-5, 0, 0], [1.6e-5, 0, 0], [1.2e-4, 0, 0], [1e-3, 0, 0]]), [{'chest': 1.0}] * 4)[1]
+assert pg[0] == pg[1] == pg[2] != pg[3], pg   # (0.01 mm grid cells had parted them)
 assert pl[0] == pl[1] != pl[2] and len(set(MO.places(np.zeros((2, 3)), [{'l_femur': 0.6, 'hip': 0.4}, {'r_femur': 0.6, 'hip': 0.4}])[1])) == 1
 # every recipe's weapon steps (each form's too) name an item it has; a form's own list and 'keep' name real slots
 for name, r in B.RECIPES.items():
