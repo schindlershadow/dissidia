@@ -300,6 +300,21 @@ static void unchangeable_but_correct() {
 #endif
 }
 
+// A program that lost its exec bit is not "installed", so the next install sets it again (nothing is downloaded).
+static void lost_exec_bit_is_restored() {
+#ifndef _WIN32
+    fs::remove_all(g_dir);
+    const FgManifest m = manifest("/fg");
+    std::string err;
+    CHECK(psp_fg_install(m, nullptr, &err));
+    fs::permissions(g_dir / "runtime/x64/bin/host", fs::perms(0644));
+    CHECK(!psp_fg_installed(m));
+    CHECK(psp_fg_install(FgManifest{g_url + "/nowhere", m.files}, nullptr, &err));
+    CHECK(psp_fg_installed(m));
+    fs::remove_all(g_dir);
+#endif
+}
+
 // The game's own folder is repaired, by moving a verified file over the wrong one.
 static void own_folder_is_repaired() {
     const fs::path data = g_dir.parent_path() / fs::u8path("data J\xc3\xbcrgen \xe3\x83\xa6");   // a user name outside ASCII
@@ -335,6 +350,7 @@ int main() {
     bad_hash_installs_nothing();
     cut_connection_then_retry();
     too_long_is_stopped();
+    lost_exec_bit_is_restored();
     installs_all();
     users_folder_is_left_alone();
     odd_cases();

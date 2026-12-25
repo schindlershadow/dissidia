@@ -73,6 +73,10 @@ frames instead of 88. The price, in such a fight: the chip draws about 16 W inst
 the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
 Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
 
+On a Retroid Pocket 6 (4 runs of 10 minutes, 2v2, on the charger) the rule took the two pairs from 67.0 and 62.0 fps to 69.7 and
+68.6 fps, and the 95th percentile frame time from 24.6-25.0 ms to 21.8-22.5 ms, so it stays on there too. Battery draw was not
+measured.
+
 ## Frame generation
 
 Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
@@ -112,6 +116,57 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
   screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
 
+### Frame Gen Mode
+
+**Settings > Display > Frame Gen Mode**: Quality, Balanced (default, what the game did before the setting) or Performance. It
+applies at once: the generator's context is closed and opened again, real frames go on meanwhile. The values (`fg_tune`,
+`psp_fg_logic.h`), as flow scale (size of the motion analysis, 1.0 = the picture's) and MAKO's motion search interval (one real-frame
+pair in N):
+
+| Engine | Quality | Balanced | Performance |
+|---|---|---|---|
+| MAKO FG, Linux (V1.34) | 0.8, every pair | 0.8, 1 in 2 | 0.6, 1 in 3 |
+| MAKO FG, Windows (V1.24) | as Balanced | 0.8 | 0.6, narrower motion search |
+| LSFG | 0.8 | 0.5 | 270 / picture height, within 0.25 to 0.5 |
+
+LSFG has no modes of its own, so only the flow scale moves. Below about 270 analysis lines its picture falls apart (and it refuses
+under about 128), so Performance gives a small picture a larger share: at 960 x 544 it is all but Balanced. A value an engine
+refuses at a picture size, or whose host dies before the first generated frame, is replaced by Balanced's there, with a `[FG]` line
+in the log. Our helpers speak protocol 4, so one left from an older install is refused with a message rather than ignoring the mode.
+
+Measured on 25 Dec, RX 7900 GRE, Linux: GPU ms per generated frame (from handing over a real frame to the generated one,
+back to back; median of 3 runs) and PSNR in dB, over the moving pixels, of 53 generated frames against the true middle frame (a
+60 fps fight, scene only, three bursts). Blending the two real frames gives 18.8 (1080p) and 19.9 (1440p). The V1.24 rows are our
+Windows helper's code and model built for Linux.
+
+| Engine, value | 1905 x 1080: ms / dB | 2541 x 1439: ms / dB |
+|---|---|---|
+| LSFG 1.0 | 3.76 / 23.05 | 5.04 / 22.52 |
+| LSFG 0.8 (Quality) | 3.07 / 22.98 | 4.04 / 22.35 |
+| LSFG 0.6 | 2.62 / 22.59 | 3.13 / 22.17 |
+| LSFG 0.5 (Balanced) | 2.43 / 22.30 | 2.82 / 22.04 |
+| LSFG 0.35 | 2.13 / 21.84 | 2.32 / 21.71 |
+| LSFG 0.25 (Performance) | 2.11 / 21.33 | 2.23 / 21.44 |
+| MAKO V1.34 0.8, every pair (Quality) | 0.70 / 23.14 | 0.92 / 22.69 |
+| MAKO V1.34 0.8, 1 in 2 (Balanced) | 0.56 / 22.85 | 0.73 / 22.29 |
+| MAKO V1.34 0.6, 1 in 3 (Performance) | 0.56 / 22.82 | 0.75 / 22.37 |
+| MAKO V1.34 0.8, 1 in 4 | 0.46 / 21.31 | 0.60 / 21.03 |
+| MAKO V1.34 0.25 or 1.0, 1 in 2 | 0.51 to 0.54 / 22.65 to 22.79 | 0.78 to 0.87 / 22.29 to 22.31 |
+| V1.24 0.8 (Balanced) | 0.61 / 22.54 | 0.86 / 22.32 |
+| V1.24 0.6, narrower search (Performance) | 0.50 / 22.58 | 0.65 / 22.30 |
+| V1.24 1.0 | 0.85 / 22.44 | 1.62 / 22.19 |
+
+- Differences under about 20 % between MAKO's values are noise: its flow rows vary that much without a trend.
+- **MAKO FG on Linux: no gain from Performance on this card.** It is within the noise of Balanced; the flow scale does not change the
+  time either. The one value that is cheaper (1 in 4, MAKO's Extra Performance, about 18 %) tears characters apart, so it is not
+  offered. Quality costs about a quarter more for +0.3 to +0.4 dB.
+- LSFG Performance costs 13 to 21 % less than Balanced and leaves more ghost images around legs and swords; Quality costs 26 to
+  43 % more.
+- No Ultra Performance: no value is a quarter cheaper than Performance with an acceptable picture.
+- Not used from MAKO: its own lowering of the flow scale above 1440p (it would change Balanced) and its LSFG 3.1 Performance model
+  (our LSFG engine runs LSFG 4).
+- Fast attacks smear the sword in every mode and engine.
+
 ### Button-to-screen delay
 
 `tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
@@ -145,7 +200,7 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
 | Engine | Linux x86_64 | Windows x86_64 (10 or newer) |
 |---|---|---|
 | MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
-| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same; never run on Windows |
+| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same |
 
 - On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux; a fast spinning character can
   smear in a generated frame.
@@ -153,7 +208,7 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
   does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
-  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, blocked or crashed, another version,
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, the program did not run, another version,
   the graphics card, or a program that comes with the game is missing: install again); a host that ran and was lost three times within
   60 s gives "... stopped". Picking a mode again makes three new attempts; the next run tries again by itself. A damaged model file, or
   the downloaded Linux host gone (security software may remove it), turns it off at once, and picking a mode downloads the
@@ -166,9 +221,15 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
   frames each: no highlight flickered or doubled, the HUD stayed as in the real frame but for at most 53 of about 40000 unchanging
   pixels, and switching HDR off and on with 2x picked kept generating.
-- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; LSFG on Windows and on
-  NVIDIA; the reaction to a really loaded lsfg-vk layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand).
+- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; the reaction to a really
+  loaded lsfg-vk layer; MAKO FG on a real old glibc; a real 59.94 Hz screen; on Windows, finding `Lossless.dll` through Steam
+  (the DLL was copied by hand).
+- **Tested on Windows** (a laptop with an RTX 3070, check package of commit `83d1d0b0`, one run each): the Settings row, MAKO FG's
+  download inside the game and again after its files were deleted, MAKO FG 2x in a battle (60 real, 120 shown, none dropped or
+  late), a missing MAKO helper (three tries, then off with the reason; the battle ran on). LSFG: 2x (60 real, 120 shown, about
+  17 ms added delay), Fill with the game slowed (real 60.3, shown 119.7, delay 18.5 ms), a killed helper (generating again), and
+  `Lossless.dll` removed at start or in a battle (the reason shown; the battle ran on). On the panel at 165 and 60 Hz, MAKO FG 2x
+  showed 60 presents a second from 30 real ones; no visible-window run of LSFG or of Fill.
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
   second, and a 10 minute fight stays level. Under a load that leaves only about 30-40 real frames a second (Internal Resolution 4x
   in a 3v3) Fill and 2x make no frames at all and only add 30-45 ms of delay: turn frame generation off there.

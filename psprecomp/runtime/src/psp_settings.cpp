@@ -258,6 +258,8 @@ void texpack_download_start();
 void texpack_install_tick();
 void frame_gen_pick(int i);
 void frame_gen_engine_pick(int i);
+FgQuality frame_gen_quality();
+void frame_gen_quality_pick(int i);
 void lossless_look();
 bool lsfg_chosen();
 std::string frame_gen_result();
@@ -280,6 +282,7 @@ bool g_fg_undo = false;                     // a pick in this visit of the menu 
 std::string g_fg_renderer_before;           // ... from this ("" = none saved)
 FgMode g_fg_mode_told = FgMode::Off;        // what psp_fg was told last
 FgEngine g_fg_engine_told = FgEngine::Mako;
+FgQuality g_fg_quality_told = FgQuality::Balanced;
 std::string g_fg_result_shown;              // frame_gen_result() as the rows were built
 Lossless g_ls;                              // the last look for Lossless.dll
 Lossless& g_ls_new = *new Lossless;         // the worker's (read once g_ls_done is set)
@@ -330,7 +333,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
-           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
+           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_QUALITY, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -1330,6 +1333,24 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_dec = avail && lsfg;
             m.can_inc = avail && !lsfg;
             m.help = "Frame Generation Engine\n" + std::string(kLsfgHelp) + " Saved.";
+            break;
+        }
+        case ROW_FRAME_GEN_QUALITY: {
+            const int q = int(frame_gen_quality());
+            const bool avail = psp_fg_available(nullptr);
+            m.label = "Frame Gen Mode";
+            m.value = q == 0 ? "Quality" : q == 2 ? "Performance" : "Balanced";
+            m.disabled = !avail;
+            m.can_dec = avail && q > 0;
+            m.can_inc = avail && q < 2;
+            m.help = "Frame Gen Mode\n" + std::string(lsfg_chosen() ?
+                "Quality follows motion in finer detail and costs more graphics time. Performance costs less and leaves more ghost images around fast movement; with a small picture it saves little." :
+#ifdef _WIN32
+                "Performance uses MAKO FG's narrower motion search and costs less graphics time on large pictures. Quality is the same as Balanced here.") +
+#else
+                "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; no saving from it has been measured.") +
+#endif
+                " Saved.";
             break;
         }
         case ROW_FRAME_GEN_STATUS:
@@ -2610,7 +2631,7 @@ void note_next_start() {
     if (g_sel < 0 || g_sel >= int(g_rows.size())) return;
     const Row r = g_rows[size_t(g_sel)];
     if (is_mod_row(r)) return;   // mod_set_enabled notes it
-    if (r == ROW_FRAME_GEN || r == ROW_FRAME_GEN_ENGINE) return;   // frame_gen_pick notes it, and can take it back
+    if (r == ROW_FRAME_GEN || r == ROW_FRAME_GEN_ENGINE || r == ROW_FRAME_GEN_QUALITY) return;   // frame_gen_pick notes it, and can take it back
     if (row_kind(r) == psp_sddialog::SetKind::Text) return;
     const std::vector<psp_sddialog::SetRow> rows = make_set_rows();
     if (g_sel < int(rows.size()) && rows[size_t(g_sel)].badge == "Next start") g_restart_pending = true;
@@ -2689,6 +2710,13 @@ FgEngine frame_gen_engine_choice() {
     return g_fg_engine_choice ? FgEngine::Lsfg : FgEngine::Mako;
 }
 bool lsfg_chosen() { return frame_gen_engine_choice() == FgEngine::Lsfg; }
+FgQuality frame_gen_quality() {
+    auto it = g_saved.find("frame_gen_quality");
+    return fg_quality_from(it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_QUALITY"));
+}
+void frame_gen_quality_pick(int i) {
+    if (psp_fg_available(nullptr)) save("frame_gen_quality", kFgQualityKeys[i]);
+}
 // Looks for Lossless Scaling on a worker thread (it reads and hashes the dll: a slow disk must not hold up the menu). At the
 // start and whenever the menu opens or the row is used, so that a dll that went away is seen.
 void lossless_look() {
@@ -2788,7 +2816,11 @@ void frame_gen_tick() {
         g_ls_known = true;
         g_ls_busy = false;
         if (g_ls.ok) psp_fg_dll_found();
-        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok && !g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok) {
+            static std::string logged;   // once per reason: the log has to say why LSFG is off
+            if (logged != g_ls.why) std::fprintf(stderr, "[FG] LSFG is off: %s\n", (logged = g_ls.why).c_str());
+            if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        }
         frame_gen_rebuild();
         g_dirty = true;
     }
@@ -2812,6 +2844,7 @@ void frame_gen_tick() {
         psp_fg_available(nullptr) && !psp_fg_other_generator())
         mode = FgMode(frame_gen_choice());
     if (engine != g_fg_engine_told) psp_fg_set_engine(g_fg_engine_told = engine);
+    if (const FgQuality q = frame_gen_quality(); q != g_fg_quality_told) psp_fg_set_quality(g_fg_quality_told = q);
     if (const std::string r = frame_gen_result(); r != g_fg_result_shown) {
         g_fg_result_shown = r;
         frame_gen_rebuild();
@@ -3177,6 +3210,11 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(d > 0); break;
+    case ROW_FRAME_GEN_QUALITY: {
+        const int i = int(frame_gen_quality()) + d;
+        if (i >= 0 && i <= 2) frame_gen_quality_pick(i);
+        break;
+    }
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", d > 0 ? "vulkan" : "gl"); g_fg_undo = g_fg_restart = false; } break;   // left: OpenGL, right: Vulkan
     case ROW_ASTC_GPU: save("astc_gpu", d > 0 ? "1" : "0"); break;
     case ROW_GPU: {
@@ -3570,6 +3608,7 @@ void build_rows() {
 #ifdef PSPRECOMP_HAVE_FG
         add(ROW_FRAME_GEN);
         if (lsfg_chosen() || (g_ls_known && !g_ls.dll.empty())) add(ROW_FRAME_GEN_ENGINE);
+        add(ROW_FRAME_GEN_QUALITY);
         if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
 #endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
@@ -3926,6 +3965,7 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     reset_all_debug();
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");   // the saved mode exported at the start: a restart inherits the environment
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_ENGINE");
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_QUALITY");
     g_fg_undo = g_fg_restart = false;
     g_fg_status.clear();
     for (auto it = g_saved.begin(); it != g_saved.end();) {
@@ -4616,6 +4656,7 @@ void confirm_row() {
         break;
     case ROW_FRAME_GEN: frame_gen_pick((frame_gen_choice() + 1) % 5); break;
     case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(!lsfg_chosen()); break;
+    case ROW_FRAME_GEN_QUALITY: frame_gen_quality_pick((int(frame_gen_quality()) + 1) % 3); break;
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); g_fg_undo = g_fg_restart = false; } break;
     case ROW_ASTC_GPU: save("astc_gpu", astc_gpu_choice() ? "0" : "1"); break;
     case ROW_GPU: {   // cycles round: system, each installed driver
@@ -5109,6 +5150,7 @@ void psp_settings_load_early() {
         put("PSPRECOMP_VOICE", it->second);
     if ((it = g_saved.find("frame_gen")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN", it->second);
     if ((it = g_saved.find("frame_gen_engine")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN_ENGINE", it->second);
+    if ((it = g_saved.find("frame_gen_quality")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN_QUALITY", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h

@@ -215,7 +215,7 @@ struct Context {
         }
         std::vector<FgFrame> frames;
         for (const Image& i : images) frames.push_back({i.image, i.view});
-        engine = fg_engine_create(arg, g.gpu, q.width, q.height, q.flow, q.half != 0, frames.data(), std::span(frames).subspan(2));
+        engine = fg_engine_create(arg, g.gpu, q.width, q.height, q.flow, q.half != 0, q.period, frames.data(), std::span(frames).subspan(2));
     }
 
     static VkImageMemoryBarrier barrier(VkImage image, VkImageLayout from, uint32_t src, uint32_t dst) {
@@ -322,7 +322,7 @@ int main(int argc, char** argv) {
         try {
             if (!whole) throw std::runtime_error("bad request");
             if (q.op == kFgHello) {
-                reply.first = kFgProtocol; reply.second = sizeof(FgRequest);
+                reply.first = kFgHelperProtocol; reply.second = sizeof(FgRequest);
             } else if (q.op == kFgDevices) {
                 if (!gpu.instance) gpu.open_instance();
                 reply.first = gpu.devices(reinterpret_cast<FgDevice(&)[kFgMaxDevices]>(reply.text));

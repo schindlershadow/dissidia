@@ -143,6 +143,7 @@ the first two.
 |---|---|---|
 | `PSPRECOMP_FRAME_GEN` | `off` (default), `fill`, `2`, `3`, `4` | The mode |
 | `PSPRECOMP_FRAME_GEN_ENGINE` | `mako` (default), `lsfg` | The engine |
+| `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
 | `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
@@ -150,7 +151,7 @@ the first two.
 | `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
-| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg` written there changes the engine of a running game |
+| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
 
 With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
 
