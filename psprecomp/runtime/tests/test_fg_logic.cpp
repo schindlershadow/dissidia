@@ -106,6 +106,7 @@ int main() {
             double now = 1000, due = 0;
             double gen_ms = 0, pause_ms = 0;      // time spent generating, and in measuring pauses
             double worse_ms = 0;                  // generating while Off would show more
+            double flap = 0, flap_at = 0;         // ms between long frames, each of which restarts FgNeed
             // `seconds` in which the game reaches `off_fps` with real frames only; generating, it renders `real` frames a
             // second of which `shown` reach the screen. Returns how often it stepped back.
             int run(double seconds, double off_fps, double real, double shown, double target) {
@@ -114,7 +115,8 @@ int main() {
                 for (const double end = now + seconds * 1000; now < end;) {
                     const bool stepped = b.off(now);
                     const bool wants = !stepped && (nx || !fill_need || need.update(gen ? real : off_fps, target, now));
-                    if (!wants && !stepped) b.again = false;
+                    if (flap > 0 && now >= flap_at) { flap_at = now + flap; need.reset(); }   // a long frame
+                    if (!wants && !stepped) b.fill_idle(1000.0 / off_fps, target);
                     const bool pausing = wants && b.again;
                     gen = wants && !pausing;
                     const double dt = 1000.0 / (gen ? real : off_fps);
@@ -272,6 +274,13 @@ int main() {
             Rig k;   // at the target: never asked
             k.b.new_fight();
             CHECK(k.run(100, 40, 30, 59, 60) == 0 && k.pause_ms == 0);
+        }
+        {   // heavily loaded, a long frame every 2 s keeps restarting Fill: Off is still measured, and 19 against 17 steps back
+            Rig g;
+            g.fill_need = true;
+            g.flap = 2000;
+            g.b.new_fight();
+            CHECK(g.run(60, 17, 16, 19, 120) >= 1);
         }
         {   // a 2 s dip is filled from its first half second on
             Rig g;

@@ -77,6 +77,8 @@ struct FgBackoff {
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
     void cut() { settle = std::max(settle, kSettle); }
+    // Fill idle: in a light moment a pause is dropped. Not after a long frame (Fill restarts its count): the game is still slow.
+    void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
         const bool over = until > 0 && now_ms >= until;

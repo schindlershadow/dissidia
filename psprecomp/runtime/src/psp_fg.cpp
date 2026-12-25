@@ -406,7 +406,7 @@ bool present(GLuint fbo) {
     const bool stepped_back = S.backoff.off(now, &retry);
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
-    if (!wants && !stepped_back) S.backoff.again = false;   // Fill went idle in its pause: asked again another time, not at the next dip
+    if (!wants && !stepped_back) S.backoff.fill_idle(S.real_ms, limit);
     const bool real_only = stepped_back || (wants && S.backoff.again);
     if ((real_only || !wants) && !S.timed && dt > 0 && dt < 100) {   // presented as with Off
         if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);

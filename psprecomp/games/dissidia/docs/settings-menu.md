@@ -209,7 +209,7 @@ reason is shown on the Result row and real frames are presented.
   generation is needed: for Fill it is the last quarter to half second before it switches on; with none (2x/3x/4x, or a Fill that was on
   from the fight's start) a measuring pause comes about 6 s into the fight, and again after every 2 min of generation below the target.
   The pause is 2 s of frames as with Off (no cap): 1 s to settle, 1 s measured. For Fill, frames that reached 99 % of the target do not count
-  in that second (nothing was missing: a light moment), and a pause during which Fill goes idle is dropped. Every 3 s of generating frames are judged: shown under
+  in that second (nothing was missing: a light moment), and a pause during which Fill goes idle in a light moment is dropped. Every 3 s of generating frames are judged: shown under
   min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for 30 s, doubled on every failure up to
   5 min; 30 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
   under 0.9 x the old one and what generation showed would beat it (a heavier scene). With "Unlocked" and vsync off the game may draw
