@@ -83,6 +83,40 @@ with tempfile.TemporaryDirectory(prefix='nt mod ') as t:
     assert built.count('cloud') == 2                                                           # out of memory: once more, alone
     # no NT: nothing changes
     assert N.main(['install', '--work', work, '--nt', t]) == 2 and marker() == 'part'
+    # a folder that cannot be put in place: the old model is back, also when the run was killed there
+    N.MOD_VERSION += 1
+    real = os.rename
+
+    def busy(src, dst, bad=('/cloud-nt',)):
+        if '.ntsrc' in src and src.endswith(bad) and dst.endswith('cloud-nt') and '.ntsrc' not in dst:
+            raise PermissionError(13, 'in use')
+        real(src, dst)
+    broken.clear()
+    put(mods + '/cloud-nt/grip.json', {'mine': 1})
+    was = marker()
+    N.os.rename = busy
+    assert run('install', '--if-outdated') == 1
+    N.os.rename = real
+    assert has('cloud-nt/grip.json') and N.installed_version(mods + '/cloud-nt') < N.MOD_VERSION and not has('.ntsrc') and marker().startswith('part')
+    real(mods + '/cloud-nt', mods + '/x'), os.makedirs(mods + '/.ntsrc/cloud-1'), real(mods + '/x', mods + '/.ntsrc/cloud-1/cloud-nt.old')
+    N.clear_scratch(mods)
+    assert has('cloud-nt/grip.json') and not has('.ntsrc')
+    # files in use are found before the shared lighting changes
+    N.os.rename = lambda s, d: (_ for _ in ()).throw(PermissionError(13, 'in use')) if s.endswith('mods/cloud-nt') else real(s, d)
+    assert run('install', '--only', 'tifa') == 1 and has('cloud-nt/grip.json') and 'lit/cloud-nt/0' in man() and run('remove') == 1
+    N.os.rename = real
+    # a damaged shader list is named and left alone; a BOM is no damage
+    good = open(mods + '/fx_shaders/manifest.json').read()
+    put(mods + '/fx_shaders/manifest.json', good[:-9])
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
+        assert run('install', '--if-outdated') == 1
+    assert N.BAD_MANIFEST in out.getvalue() and open(mods + '/fx_shaders/manifest.json').read() == good[:-9]
+    put(mods + '/fx_shaders/manifest.json', '\ufeff' + good)
+    assert run('install') == 0 and marker() == 'all'
+    # stopped before it starts (no NT, no memory): offered again
+    N.MOD_VERSION += 1
+    assert N.main(['install', '--work', work, '--nt', t]) == 2 and marker() == 'part'
     # removed: every NT model with its looks and lighting, nothing else
     assert run('remove') == 0
     assert sorted(os.listdir(mods)) == ['fan-nt', 'fx_shaders'] and man() == ['mine/0'] and os.listdir(mods + '/fx_shaders') == ['manifest.json']
@@ -126,6 +160,32 @@ N.subprocess.run = run_was
 G = 1 << 30
 assert [N.jobs_for(f * G, c, n) for f, c, n in ((32, 12, 27), (5, 12, 27), (1, 12, 27), (64, 2, 27), (64, 12, 1))] == [N.MAX_JOBS, 5 * G // N.BUILD_BYTES, 1, 1, 1]
 assert N.jobs_for(None, 12, 27) == 1 and N.reason(-9, []) == 'not enough memory' and N.reason(1, ['OSError: [Errno 28] No space left on device']) == 'the drive is full'
+# little disk space: fewer builds at a time, not none
+with tempfile.TemporaryDirectory() as t:
+    put(t + '/NT/COMMON/' + N.INDEX_PREFIX, '')
+    got, was = [], (N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage)
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install = 120 << 20, 400 << 20, lambda a, todo, nt, jobs, gpu: got.append(jobs) or 0
+    N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=int(4.2 * G))
+    assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 0 and 1 <= got[0] <= 2, got
+    N.shutil.disk_usage = lambda p: types.SimpleNamespace(free=1 * G)
+    assert N.main(['install', '--work', t, '--nt', t + '/NT', '--no-gpu']) == 2 and len(got) == 1
+    N.DISK_BYTES, N.SCRATCH_BYTES, N.cmd_install, N.shutil.disk_usage = was
+# a lock whose owner was killed is taken over, a held one stays young
+with tempfile.TemporaryDirectory() as t:
+    os.mkdir(t + '/x.lock'), os.utime(t + '/x.lock', (1, 1))
+    pydeps._unlock(pydeps._lock(t + '/x'))
+    assert not os.path.exists(t + '/x.lock') and not pydeps._held
+# an NT file of the right length with wrong content
+from ntmod import archive as A  # noqa: E402
+with tempfile.TemporaryDirectory() as t:
+    nta = A.NTArchive.__new__(A.NTArchive)
+    nta.common, nta.by_path = t, {'p': {'name': 'x/f', 'csize': 40, 'dsize': 900, 'flags': A.COMPRESSED}}
+    open(t + '/f', 'wb').write(b'\x10\0\0\0\x78' + b'?' * 35)
+    try:
+        nta.read('p')
+        raise AssertionError('passed')
+    except OSError as e:
+        assert 'Dissidia NT file damaged' in str(e)
 cp = 'cp%d%d' % sys.version_info[:2]
 assert not pydeps.wheel_fits('numpy-2.3.4-cp39-cp39-win_amd64.whl') and not pydeps.wheel_fits('numpy-2.3.4-%s-%s-musllinux_1_2_x86_64.whl' % (cp, cp))
 assert pydeps.wheel_fits('pycparser-3.12-py3-none-any.whl') and not pydeps.wheel_fits('wgpu-1-py3-none-sunos_sparc.whl')

@@ -30,6 +30,7 @@ import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import zipfile
 
@@ -138,19 +139,41 @@ def _stderr():
         return None
 
 
+_held = {}
+LOCK_OLD = 60
+
+
+def _unlock(lock):
+    _held.pop(lock).set()
+    try:
+        os.rmdir(lock)
+    except OSError:
+        pass
+
+
 def _lock(d):
-    """A lock folder next to the environment (os.mkdir is atomic everywhere): one setup at a time."""
+    """A lock folder next to the environment (os.mkdir is atomic everywhere): one setup at a time. Its owner touches it every 5 seconds,
+    so one that was killed (the installer's Cancel) is known by its age."""
     lock = d + '.lock'
     os.makedirs(os.path.dirname(lock), exist_ok=True)
     t0, said = time.time(), False
     while True:
         try:
             os.mkdir(lock)
+            done = _held[lock] = threading.Event()
+
+            def touch():
+                while not done.wait(5):
+                    try:
+                        os.utime(lock)
+                    except OSError:
+                        return
+            threading.Thread(target=touch, daemon=True).start()
             return lock
         except FileExistsError:
             pass
         try:
-            if time.time() - os.path.getmtime(lock) > 1800:        # left behind by a setup that was killed
+            if time.time() - os.path.getmtime(lock) > LOCK_OLD:    # left behind by a setup that was killed
                 os.rmdir(lock)
                 continue
         except OSError:
@@ -190,10 +213,7 @@ def setup():
         log('ready: %s' % py)
         return py
     finally:
-        try:
-            os.rmdir(lock)
-        except OSError:
-            pass
+        _unlock(lock)
 
 
 def has_venv():
@@ -277,10 +297,7 @@ def unpack_wheels(req=REQUIREMENTS, d=None, what='numpy, Pillow and scipy', mb=6
     except OSError as e:                                   # (URLError is one)
         raise SystemExit('[pydeps] download failed: %s' % e)
     finally:
-        try:
-            os.rmdir(lock)
-        except OSError:
-            pass
+        _unlock(lock)
 
 
 def for_player(msg):

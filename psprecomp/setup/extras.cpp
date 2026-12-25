@@ -224,9 +224,11 @@ std::vector<Extra> make_extras() {
             st.optional = true;   // no NT install, a fighter that fails: the game and the other fighters are fine, and the end page says what is missing
             p.push_back(st);
         };
-        e.update_steps = [](const ExtraCtx& c, const Options&, std::vector<Step>& p) {
+        e.update_steps = [](const ExtraCtx& c, const Options& o, std::vector<Step>& p) {
+            std::vector<std::string> args = {"install", "--work", c.workdir, "--if-outdated"};
+            if (!o.get("nt_gpu").empty() && !o.on("nt_gpu")) args.push_back("--no-gpu");
             Step st = c.tool("Updating the Dissidia NT models", "Rebuilds the installed fighters this release improves. The old ones keep working if you cancel.",
-                             "nt_mod.py", {"install", "--work", c.workdir, "--if-outdated"}, 0.12);
+                             "nt_mod.py", args, 0.12);
             st.optional = true;
             p.push_back(st);
         };

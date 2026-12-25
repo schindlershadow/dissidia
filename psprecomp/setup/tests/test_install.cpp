@@ -491,6 +491,7 @@ int main() {
             CHECK(plan_extras(l, w, off, slow).size() == 0 || plan_extras(l, w, off, slow)[0].argv.back() == "--no-gpu");
             CHECK(needed_bytes(false, "", on, true) - needed_bytes(false, "", few, true) == 25 * (120LL << 20));
             UpdateInfo uu; uu.available = true;
+            { const auto last = [&](const Options& o) { return plan_update(l, w, o, uu).back().argv.back(); }; CHECK(last(slow) == "--no-gpu" && last(on) == "--if-outdated"); }
             CHECK(plan_update(l, w, on, uu).size() == 2 && !find_extra("nt_models")->update_at_start);
             { std::ofstream f(tmp / "game" / "features.ini"); f << "hd_textures=1\njp_audio=0\nd1_moves=1\n"; }
         }

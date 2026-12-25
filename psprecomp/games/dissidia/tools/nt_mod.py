@@ -19,6 +19,7 @@ The heaviest sums run on the graphics card when there is one (ntmod/gpu.py; its 
 installers. numpy, Pillow and scipy come from tools/pydeps.py (downloaded the first time). Desktop only.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -234,7 +235,29 @@ def swap_in(new, dest):
         os.makedirs(os.path.dirname(old), exist_ok=True)
         os.rename(dest, old)
     if os.path.isdir(new):
-        os.rename(new, dest)
+        os.rename(new, dest)                             # (fails: put_back)
+
+
+def put_back(mods, out):
+    """an installed folder that a failed or killed swap_in left in `out` goes back to mods/: it is the only copy.
+    -> False: it could not, so `out` has to stay"""
+    ok = True
+    for d in glob.glob(os.path.join(glob.escape(out), '*.old')):
+        name = os.path.basename(d)[:-4]
+        if name.replace('-looks', '') in RECIPE_FOLDERS.values() and not os.path.lexists(os.path.join(mods, name)):
+            try:
+                os.rename(d, os.path.join(mods, name))
+            except OSError as e:
+                ok = False
+                print('%s waits in %s for the next run (%s)' % (name, out, e), flush=True)
+    return ok
+
+
+def clear_scratch(mods):
+    """empties mods/.ntsrc, what a killed run left"""
+    scratch = os.path.join(mods, '.ntsrc')
+    if all([put_back(mods, d) for d in [scratch] + glob.glob(os.path.join(glob.escape(scratch), '*'))]):
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def put_in_place(mods, folder, out):
@@ -246,6 +269,8 @@ def put_in_place(mods, folder, out):
         if os.path.isdir(os.path.join(out, n)) and read_json(os.path.join(mods, n, 'mod.json')).get('enabled') is False:
             mj = os.path.join(out, n, 'mod.json')
             write_json(mj, {**read_json(mj), 'enabled': False})
+    read_manifest(mods)                                 # a damaged one, or files a running game holds: known before anything changes
+    held(dest)
     swap_in(built + '-looks', dest + '-looks')           # the new looks: a DLC folder of their own (build.dlc_looks)
     fx = os.path.join(built, 'install', 'fx_shaders')
     merge_fx(mods, folder, fx)
@@ -253,6 +278,18 @@ def put_in_place(mods, folder, out):
     # listed as a second version of every shared file ("conflict" on every NT mod in Settings > Mods)
     shutil.rmtree(fx, ignore_errors=True)
     swap_in(built, dest)
+
+
+def held(folder):
+    """raises PermissionError when the folder cannot be moved: a running game on Windows"""
+    if os.path.lexists(folder):
+        os.rename(folder, folder + '.moving')
+        for i in range(20):                              # a virus scanner looks at what just moved
+            try:
+                return os.rename(folder + '.moving', folder)
+            except PermissionError:
+                time.sleep(.25)
+        os.rename(folder + '.moving', folder)
 
 
 def ours(mods, folder):
@@ -283,6 +320,7 @@ def jobs_for(free, cores, count):
     return max(1, min(MAX_JOBS, count, free // BUILD_BYTES, (cores or 2) - 1))
 
 
+BAD_MANIFEST = 'mods/fx_shaders/manifest.json is damaged. Repair or delete it (a deleted one loses the lighting of your other mods)'
 CRASH = 'the build stopped with an error (details: setup.log)'
 
 
@@ -295,6 +333,8 @@ def reason(code, tail):
         return 'not enough memory'
     if tail[-1:] == ['files in use']:
         return 'its files are in use (close the game)'
+    if BAD_MANIFEST in text:
+        return BAD_MANIFEST
     if 'Dissidia NT file' in text:
         return 'Dissidia NT is not complete (in Steam: Properties > Installed Files > Verify)'
     return CRASH
@@ -321,11 +361,9 @@ def build_one(a, nt, recipe, out, on_progress, gpu=True):
 def cmd_install(a, todo, nt, jobs, gpu=False):
     mods = os.path.join(a.work, 'mods')
     scratch = os.path.join(mods, '.ntsrc')
-    shutil.rmtree(scratch, ignore_errors=True)            # what a stopped run left
-    os.makedirs(scratch)
-    want = chosen(mods) if a.recipe or a.if_outdated else only(a.only)      # None: the player did not choose this extra
-    if want is not None:
-        mark(mods, 'part', want)
+    clear_scratch(mods)                                   # what a stopped run left
+    os.makedirs(scratch, exist_ok=True)
+    want = wanted(a, mods)
     todo = sorted(todo, key=lambda r: -cost(r))            # the longest first: none is left running alone at the end
     print('Dissidia NT: %s' % nt, flush=True)
     t0, lock = time.time(), threading.Lock()
@@ -363,14 +401,15 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
                     done.append(recipe)
                     print('%s: ready (%.0f s)' % (recipe, time.time() - t), flush=True)
                     failed.pop(recipe, None)
-                except OSError as e:                       # Windows: a running game holds the old files
+                except (OSError, ValueError) as e:         # Windows: a running game holds the old files
                     code, tail = 1, [str(e)]
                     if isinstance(e, PermissionError):
                         tail.append('files in use')
             if code:
                 failed[recipe] = reason(code, tail)
                 print('\n'.join('%s: %s' % (recipe, x) for x in tail + ['FAILED: ' + failed[recipe]]), flush=True)
-            shutil.rmtree(out, ignore_errors=True)
+            if put_back(mods, out):
+                shutil.rmtree(out, ignore_errors=True)
             share[recipe] = 100
             status()
 
@@ -379,7 +418,7 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
     for r, why in list(failed.items()):                   # once more, alone; a build that crashed: without the graphics card
         if why == 'not enough memory' and jobs > 1 or why == CRASH and gpu:
             one(r, gpu and why != CRASH)
-    shutil.rmtree(scratch, ignore_errors=True)
+    clear_scratch(mods)
     if want is not None and all((installed_version(os.path.join(mods, RECIPE_FOLDERS[r])) or 0) >= MOD_VERSION for r in want):
         mark(mods, 'all', want)
     progress(100)
@@ -390,6 +429,11 @@ def cmd_install(a, todo, nt, jobs, gpu=False):
     more = ' and %d more' % (len(names) - 3) if len(names) > 3 else ''
     error('%s%s failed: %s%s' % (', '.join(names[:3]), more, next(iter(failed.values())), '. The other models are ready' if done else ''))
     return 1
+
+
+def wanted(a, mods):
+    """the fighters the player chose with the installer's extra, or None: they did not choose it"""
+    return chosen(mods) if a.recipe or a.if_outdated else only(a.only)
 
 
 def mark(mods, text, want):
@@ -472,11 +516,12 @@ def has_gpu():
         return False
     if not pydeps.gpu():
         return True
-    try:
-        import wgpu
-        card = wgpu.gpu.request_adapter_sync(power_preference='high-performance')
-        return bool(card) and card.info['adapter_type'] != 'CPU'
-    except Exception:
+    code = ("import sys; sys.path[:0] = %r; import wgpu; c = wgpu.gpu.request_adapter_sync(power_preference='high-performance'); "
+            "sys.exit(0 if c and c.info['adapter_type'] != 'CPU' else 1)" % [p for p in sys.path if p])
+    try:                                                 # in a process of its own: a driver that hangs or crashes is no card
+        return subprocess.run([sys.executable, '-c', code], stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                              timeout=20).returncode == 0
+    except (OSError, subprocess.SubprocessError):
         return False
 
 
@@ -498,22 +543,45 @@ def drop(mods, folder):
     """one fighter of ours out of mods/, with its looks and its lighting"""
     scratch = os.path.join(mods, '.ntsrc')
     print('Removing %s' % folder, flush=True)
+    read_manifest(mods)
+    held(os.path.join(mods, folder))
     merge_fx(mods, folder, None)
     swap_in(os.path.join(scratch, folder + '-looks'), os.path.join(mods, folder + '-looks'))
     swap_in(os.path.join(scratch, folder), os.path.join(mods, folder))
     shutil.rmtree(scratch, ignore_errors=True)
 
 
+def cannot_drop(folder, e):
+    error('%s could not be removed: %s' % (folder, 'its files are in use (close the game)' if isinstance(e, PermissionError) else e))
+    return 1
+
+
 def cmd_remove(a):
     mods = os.path.join(a.work, 'mods')
-    scratch = os.path.join(mods, '.ntsrc')
-    shutil.rmtree(scratch, ignore_errors=True)
+    clear_scratch(mods)
     for folder in sorted(d for d in (os.listdir(mods) if os.path.isdir(mods) else []) if ours(mods, d)):   # not a mod of the player's own
-        drop(mods, folder)
+        try:
+            drop(mods, folder)
+        except (OSError, ValueError) as e:
+            return cannot_drop(folder, e)
     if os.path.isfile(os.path.join(mods, MARKER)):
         os.remove(os.path.join(mods, MARKER))
     print('The Dissidia NT models are removed', flush=True)
     return 0
+
+
+def read_manifest(mods):
+    """<mods>/fx_shaders/manifest.json, which holds other mods' lighting too: a damaged one stops the run, it is never replaced"""
+    try:
+        with open(os.path.join(mods, 'fx_shaders', 'manifest.json'), encoding='utf-8-sig') as f:      # (Notepad may put a BOM in front)
+            man = json.load(f)
+        if not isinstance(man, dict) or not isinstance(man.get('draws', []), list):
+            raise ValueError
+        return man
+    except FileNotFoundError:
+        return {'version': 1, 'textures': {}, 'draws': []}
+    except ValueError:
+        raise ValueError(BAD_MANIFEST) from None
 
 
 def merge_fx(mods, folder, src):
@@ -523,11 +591,7 @@ def merge_fx(mods, folder, src):
     so a disabled mod's draws do nothing."""
     dst = os.path.join(mods, 'fx_shaders')
     mp = os.path.join(dst, 'manifest.json')
-    if os.path.isfile(mp):
-        with open(mp, encoding='utf-8') as f:
-            man = json.load(f)
-    else:
-        man = {'version': 1, 'textures': {}, 'draws': []}
+    man = read_manifest(mods)
     mine = 'lit/%s/' % folder
     draws = [d for d in man.get('draws', []) if not d.get('name', '').startswith(mine)]
     changed = len(draws) != len(man.get('draws', []))
@@ -609,7 +673,10 @@ def main(argv):
     if not a.recipe and not a.if_outdated:
         for n, d in RECIPE_FOLDERS.items():
             if n not in want and ours(mods, d):
-                drop(mods, d)
+                try:
+                    drop(mods, d)
+                except (OSError, ValueError) as e:
+                    return cannot_drop(d, e)
     for n in want:
         folder = os.path.join(mods, RECIPE_FOLDERS[n])
         v = installed_version(folder)
@@ -622,6 +689,9 @@ def main(argv):
             mark(mods, 'all', want)
         print('The Dissidia NT models are up to date', flush=True)
         return 0
+    chose = wanted(a, mods)
+    if chose is not None:                                    # before the checks below: what they stop is offered again
+        mark(mods, 'part', chose)
     nt = find_nt(a.nt)
     if not nt:
         error('Dissidia NT was not found. Install DISSIDIA FINAL FANTASY NT Free Edition from Steam (it is free), then try again')
@@ -633,7 +703,10 @@ def main(argv):
         return 2
     jobs = jobs_for(free, os.cpu_count(), len(todo))
     os.makedirs(mods, exist_ok=True)
-    need, room = len(todo) * DISK_BYTES + jobs * SCRATCH_BYTES, shutil.disk_usage(mods).free
+    room = shutil.disk_usage(mods).free
+    while jobs > 1 and room < len(todo) * DISK_BYTES + jobs * SCRATCH_BYTES:
+        jobs -= 1
+    need = len(todo) * DISK_BYTES + jobs * SCRATCH_BYTES
     if room < need:
         error('not enough free disk space: %d models need %.1f GB, %.1f GB is free' % (len(todo), need / 2 ** 30, room / 2 ** 30))
         return 2
