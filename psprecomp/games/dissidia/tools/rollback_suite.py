@@ -372,6 +372,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             tgt = sc.get('fps_target', {'A': 30, 'B': 30})
             bad = {s: v for s, v in fl.items() if tgt.get(s, 30) <= 60 and v < lim['min_fps_frac'] * tgt.get(s, 30)}
             C.append(ck('fps', not bad and bool(fl), {'min': M['fps_min'], 'median': M['fps_median']}, '>= %.0f%% of the setting (copies <= 60 fps)' % (100 * lim['min_fps_frac'])))
+            if sc.get('fps_median_max'):   # a copy that runs FASTER than the game: a rollback that loses a vblank wait gives 30.8-31.1 at 30 (fps_min passes it)
+                md = {s_: v for s_, v in M['fps_median'].items() if v is not None}
+                C.append(ck('fps_not_fast', bool(md) and all(v <= sc['fps_median_max'] for v in md.values()), M['fps_median'], '<=%.1f fps (median)' % sc['fps_median_max']))
             if sc.get('fps_median_frac'):   # (net_mobile) the typical rate, where min_fps_frac must stay loose: a cut-in's lock-step barrier is ~5 s at 650 ms ping
                 md = {s_: v for s_, v in M['fps_median'].items() if v is not None}
                 C.append(ck('fps_median', bool(md) and all(v >= sc['fps_median_frac'] * tgt.get(s_, 30) for s_, v in md.items()), M['fps_median'], '>= %.0f%% of the setting' % (100 * sc['fps_median_frac'])))
@@ -436,7 +439,7 @@ def scenarios():
     L = []
     # 1 determinism / exactness: forced rollbacks with unchanged pads
     L.append(S('det_force7_30', 'determinism', ['smoke', 'determinism', 'all'], 'forced rollback (4 frames) every 7 frames, unchanged pads, no lag, 30 fps both: re-simulated hash == original',
-               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, verify=True, min_rollbacks=20))
+               secs=90, rss_from=40, env={'PSPRECOMP_ROLLBACK_FORCE': '7'}, fps_median_max=30.4, verify=True, min_rollbacks=20))
     L.append(S('det_force5_start', 'determinism', ['determinism', 'all'], 'FORCE=5 from the first frames on (fight start, loading passes)', secs=90, rss_from=40,
                env={'PSPRECOMP_ROLLBACK_FORCE': '5'}, verify=True, min_rollbacks=20))
     # A 1-on-1 fight has no loading barrier any more: the rollback engine starts once the battle proper runs (after the
