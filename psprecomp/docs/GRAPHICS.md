@@ -633,16 +633,18 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 | Reflections (SSR) | Off | Off | Off | Low | High |
 | Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
 | Raised Surfaces, Grass | Off | Low | Medium | High | High |
-| Battle and menu frame cap | 60 at most | own | own | own | own |
+| Battle and menu frame cap | 30 | own | own | own | own |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
   Choosing a quality takes the player's values for these rows back. Bloom, soft focus, colours, sharpness, upscaling and HDR are taste and in no preset.
-- Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 60, or the
-  player's own cap if that is lower (`psp_battery_fps`). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
+- Battery Saver has its own frame caps, saved as `battery_fps` and `battery_menu_fps` when the player changes a cap while it is on; without them 30
+  (`psp_battery_fps`). On the RP6 a fight at 30 took 2.7 W, at 60 3.3 W (whole device, 25 Dec). `fps` and `menu_fps` stay as they were and apply again when it is left. Automatic never picks it.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
   The log says what it saw: `[SETTINGS] hardware: ...` and `[SETTINGS] quality Automatic -> High: ...`.
+- RP6, Crystal Tower, 120 fps cap, whole device on battery (25 Dec): Low 119 fps at 5.2 W, Automatic (Low + ray tracing Low) 117 at 6.8, Medium 93 at 7.3,
+  High 46 at 6.5, Ultra 19 at 5.9. Low capped at 60: 3.4 W.
 - Each stage effect has its own row, with Off, under Effects > Advanced.
 - A new row: one line in `k_quality_rows`, its setter in `quality_apply`.
 - The test tools write `quality=low` into the settings they start the game with, so that a picture or a timing does not depend on the machine.

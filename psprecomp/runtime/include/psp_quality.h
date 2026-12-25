@@ -34,5 +34,5 @@ inline int psp_quality_parse(const char* s) {
     for (int q = 0; q < PSP_Q_COUNT; ++q) if (s && !std::strcmp(s, k_quality_keys[q])) return q;
     return PSP_Q_AUTO;
 }
-/// The frame cap while Battery Saver is on: the one set since then, else 60 or the player's own if that is lower. 0: not set.
-inline int psp_battery_fps(int saved, int own) { return saved > 0 ? saved : own > 0 && own < 60 ? own : 60; }
+/// The frame cap while Battery Saver is on: the one set since then, else 30.
+inline int psp_battery_fps(int saved) { return saved > 0 ? saved : 30; }

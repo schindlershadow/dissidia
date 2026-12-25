@@ -396,8 +396,8 @@ int g_fps_env[2] = {};                 // from the launch environment
 const char* fps_key(bool menu) { return g_quality == PSP_Q_BATTERY ? (menu ? "battery_menu_fps" : "battery_fps") : (menu ? "menu_fps" : "fps"); }
 int fps_wanted(bool menu) {   // 0: not set
     auto saved = [](const char* k) { auto it = g_saved.find(k); return it != g_saved.end() ? std::atoi(it->second.c_str()) : 0; };
-    const int own = saved(menu ? "menu_fps" : "fps") > 0 ? saved(menu ? "menu_fps" : "fps") : g_fps_env[menu];
-    return g_quality == PSP_Q_BATTERY ? psp_battery_fps(saved(fps_key(menu)), own) : own;
+    const int f = saved(fps_key(menu));
+    return g_quality == PSP_Q_BATTERY ? psp_battery_fps(f) : f > 0 ? f : g_fps_env[menu];
 }
 bool quality_changed() {
     if (g_quality == PSP_Q_BATTERY && (g_saved.count("battery_fps") || g_saved.count("battery_menu_fps"))) return true;
@@ -2091,7 +2091,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
             if (quality_changed()) m.value += ", custom";
             m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
-            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 60 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
             break;
         }
         case ROW_SUB_RT: {
