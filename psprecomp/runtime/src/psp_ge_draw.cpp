@@ -2509,6 +2509,7 @@ static bool ring_draw(uint8_t* rdram, const GeState& hud, GLuint fbo_tex, bool a
             flush_batch();
             GeState st = hud;
             st.texture_enable = st.depth_test_enable = st.alpha_test_enable = st.color_test_enable = st.stencil_test_enable = st.logic_op_enable = st.cull_enable = st.clear_mode = st.fog_enable = false;
+            st.vertex_type |= 0x800000u;   // screen coordinates: at the split the state is the scene's
             st.depth_write_disable = true; st.mask_rgb = st.mask_alpha = 0; st.alpha_blend_enable = true; st.blend_mode = 0x32;   // by the source's alpha
             KeyBuf key; key.n = 0; key.h = 0; build_key(key, st, GL_TRIANGLES, 0, GE_PRIM_TRIANGLES, 0, nullptr); key.seal();
             ensure_batch(key, g_s2d, g_s2d.vao, GL_TRIANGLES, m.size(), rdram, st, GE_PRIM_TRIANGLES, 0, nullptr);
