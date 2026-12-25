@@ -1867,6 +1867,7 @@ l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait co
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
 l30_decide_next:init	framerate.cpp:1211	CONST	init flag of env parse
 l30_decide_next:ms	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
+logic30:said	framerate.cpp:178	DIAG	log throttle
 online_prestep:logged	framerate.cpp:1255	DIAG	log throttle
 excore_light_log:gaps	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:last_t	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only

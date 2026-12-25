@@ -270,11 +270,35 @@ static bool take_spare(Buffer& b, size_t size) {
     return false;
 }
 
+// The memory types for what the CPU writes each frame. On a graphics card without resizable BAR the CPU reaches only a window of 256 MB of its memory, shared by all programs:
+// once that is full, writes there crawl (a list took 60-300 ms instead of 3). Plain memory then. 0 = any type. PSPRECOMP_VK_SMALLBAR_OLD=1: the window, as before.
+static uint32_t write_types() {
+    static VkPhysicalDevice seen = VK_NULL_HANDLE; static uint32_t bits = 0;
+    const VkPhysicalDevice dev = g().ctx.physical();
+    if (dev != seen) {
+        seen = dev;
+        VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(dev, &p);
+        VkPhysicalDeviceMemoryProperties m; vkGetPhysicalDeviceMemoryProperties(dev, &m);
+        uint32_t plain = 0; VkDeviceSize window = 0;
+        for (uint32_t i = 0; i < m.memoryTypeCount; i++) {
+            const VkMemoryPropertyFlags f = m.memoryTypes[i].propertyFlags;
+            if (!(f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT)) continue;
+            if (f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) window = std::max(window, m.memoryHeaps[m.memoryTypes[i].heapIndex].size);
+            else plain |= 1u << i;
+        }
+        const bool small = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU && window && window <= (VkDeviceSize(256) << 20) && plain && !ENV_HOT("PSPRECOMP_VK_SMALLBAR_OLD");
+        if (window) std::fprintf(stderr, "[VK] the CPU reaches %llu MB of the card's memory: vertices and uploads in %s\n", (unsigned long long)(window >> 20), small ? "plain memory" : "that");
+        bits = small ? plain : 0u;
+    }
+    return bits;
+}
+
 static bool alloc_buffer(Buffer& b, size_t size, VkBufferUsageFlags usage, bool cpu_read = false) {
     VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
     bi.size = size ? size : 16; bi.usage = usage; bi.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
     VmaAllocationCreateInfo ai{};
     ai.usage = cpu_read ? VMA_MEMORY_USAGE_GPU_TO_CPU : VMA_MEMORY_USAGE_CPU_TO_GPU;
+    if (!cpu_read) ai.memoryTypeBits = write_types();
     ai.flags = VMA_ALLOCATION_CREATE_MAPPED_BIT;
     VmaAllocationInfo info{};
     if (vmaCreateBuffer(g().vma, &bi, &ai, &b.buf, &b.alloc, &info) != VK_SUCCESS) { b = Buffer{}; return false; }

@@ -7,6 +7,7 @@
 //
 // PSPRECOMP_CRASHPOPUP=0 never asks; =1 asks even in test runs.
 #pragma once
+#include <cstdlib>
 #include <ctime>
 #include <string>
 
@@ -19,6 +20,13 @@ struct Previous {
     std::time_t start = 0; // when the crashed run started (crash files older than this belong to earlier runs)
     std::string crash_file;
 };
+
+/// Android's exit record "reason|name|description|time in ms" (psp_android_last_exit): from before a run that started at `start`? (That time is in whole seconds.)
+inline bool exit_is_older(const std::string& record, std::time_t start) {
+    const size_t p = record.rfind('|');
+    const long long ms = p == std::string::npos ? 0 : std::atoll(record.c_str() + p + 1);
+    return ms > 0 && ms / 1000 < static_cast<long long>(start);
+}
 
 /// Early in main (after the settings were read): looks at the marker of the previous run, writes this run's marker, installs the crash handler.
 void begin();
