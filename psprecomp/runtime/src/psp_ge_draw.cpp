@@ -3,6 +3,7 @@
 #include "psp_splash.h"
 #include "vk/vkgl.h"
 #include "psp_relief.h"
+#include "psp_grass.h"
 #include "psp_dynres.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
@@ -1679,8 +1680,11 @@ struct Batch {
     GLuint persist_vao = 0;  // != 0: one draw from a resident vertex buffer (gpu_vcache): no staging, no upload
     size_t persist_n = 0;
     bool stored = false;     // stage meshes from g_mesh_store, by index: nothing is staged
+    std::vector<std::shared_ptr<const GeGrass>> grass;   // stands on them: drawn after the batch, with its state (g_grass_at)
 };
 static Batch g_batch;
+static struct { GeState state; float world[12], view[12], proj[16]; GeXform3D x; } g_grass_at;   // the ground's batch
+static uint32_t g_mesh_frame = 1;   // another picture, another number
 static GLuint g_copy_buf_bound = 0;
 
 // ---- PSPRECOMP_GE_VERIFY: GPU vertex stage vs the CPU reference path ----
@@ -1975,7 +1979,7 @@ static void flush_batch() {
     const bool stored = g_batch.stored; g_batch.stored = false;
     const size_t n = persist_n ? persist_n : stored ? mesh_store_count() : s.stage_n;
     size_t stored_at = 0;
-    if (n == 0) { g_batch.firsts.clear(); g_batch.counts.clear(); return; }
+    if (n == 0) { g_batch.firsts.clear(); g_batch.counts.clear(); g_batch.grass.clear(); return; }
 
     if (stored) { psp_prof::Scope ps(psp_prof::S_UPLOAD); stored_at = mesh_store_upload(); }
     else if (!persist_n) {
@@ -2068,6 +2072,14 @@ static void flush_batch() {
             }
         }
         if (fx_timed) psp_fx_timer_end();
+    }
+    if (!g_batch.grass.empty()) {
+        if (g_no_raster != 2) {
+            psp_prof::Scope ps(psp_prof::S_DRAW); const bool cull = glc::cull_en == 1; gl_cull_enable(false);   // a blade has two sides
+            for (const auto& g : g_batch.grass) psp_grass_draw(*g, g_grass_at.state, g_grass_at.x, g_pipe_alpha_double, g_pipe_alpha_override, uint64_t(g_mesh_frame) << 32 | uint32_t(g_current_target));
+            glc::vao = ~0u; g_copy_buf_bound = 0; gl_cull_enable(cull);
+        }
+        g_batch.grass.clear();
     }
     if (g_sync_each) glFinish();
     else if (g_sync_mode == 4) glFlush();
@@ -2176,7 +2188,7 @@ static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n
 // frame took a phone's render thread 7 ms.)
 static struct {
     GLuint vbo = 0, ibo = 0, vao = 0; size_t cap = 0, n = 0, iw = 0;   // vertices there is room for / there are; the next index
-    uint32_t gen = 1, frame = 1; size_t used = 0, used_before = 0;     // gen: another buffer, another number; vertices drawn in this frame, in the one before
+    uint32_t gen = 1; size_t used = 0, used_before = 0;     // gen: another buffer, another number; vertices drawn in this frame, in the one before
     std::vector<uint32_t> idx; uint32_t lo = ~0u, hi = 0;   // of the batch in hand; lo..hi: the vertices it uses
 } g_mesh_store;
 static constexpr size_t MESH_IDX = 1u << 20;
@@ -2194,7 +2206,7 @@ static void mesh_store_fill(GLuint buf, size_t at, size_t size, const void* p) {
 }
 static uint32_t mesh_store_at(const GeStageMesh& m) {   // its first vertex in the buffer
     auto& b = g_mesh_store; const size_t n = m.v.size();
-    if (m.seen != b.frame) { m.seen = b.frame; b.used += n; }
+    if (m.seen != g_mesh_frame) { m.seen = g_mesh_frame; b.used += n; }
     if (m.store == b.gen) return m.at;
     if (!b.vbo || b.n + n > b.cap) {   // full: a new buffer, twice what is in use; the meshes go into it as they are drawn
         mesh_store_drop(); b.cap = std::max<size_t>(1u << 16, 2 * std::max({n, b.used, b.used_before}));
@@ -2474,7 +2486,7 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
     static uint64_t seq = ~0ull, fresh = 0; static const GeStageMesh* mesh = nullptr;
     if (seq != g_draw_seq) {
         seq = g_draw_seq; mesh = nullptr; fresh = 0;
-        if (g_stage_meshes && g_mesh_extra_mode && psp_relief_level() > 0 && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
+        if (g_stage_meshes && g_mesh_extra_mode && (psp_relief_level() > 0 || psp_grass_level() > 0) && (prim_type == GE_PRIM_TRIANGLES || prim_type == GE_PRIM_TRIANGLE_STRIP) && count >= 3 && st.texture_enable && !st.clear_mode && stage_vertices(st)) {
             // told apart by address, format, count, picture and samples of the vertices: baked scenery is never rewritten in place
             uint64_t h = 0xCBF29CE484222325ull; const auto add = [&](uint64_t w) { h ^= w; h *= 0x9E3779B97F4A7C15ull; h ^= h >> 31; };
             add(uint64_t(st.vertex_addr) << 32 | st.index_addr); add(uint64_t(st.vertex_type) << 32 | uint64_t(uint32_t(count)) << 3 | uint64_t(prim_type)); add(st.tex_addr[0]);
@@ -2491,8 +2503,8 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
 static void stage_meshes_next() {   // once per present
     if (!g_stage_meshes) return;
     static int last = -1; const int stage = psp_stage_id();
-    if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); gpu_vcache_drop_all(); } last = stage; }
-    g_mesh_store.frame++; g_mesh_store.used_before = g_mesh_store.used; g_mesh_store.used = 0;
+    if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); psp_grass_drop(); glc::vao = ~0u; gpu_vcache_drop_all(); } last = stage; }
+    g_mesh_frame++; g_mesh_store.used_before = g_mesh_store.used; g_mesh_store.used = 0;
     g_stage_meshes->next();
 }
 
@@ -2607,6 +2619,14 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
                 auto* o = reinterpret_cast<GeGpuVertex*>(stage_reserve(g_s3d, m));
                 for (size_t i = 0; i < m; i++) { const uint32_t v = mesh->idx[i]; o[i] = mesh->v[v]; if (paint && mesh->moved[v]) { o[i].color[0] = o[i].color[2] = 0; o[i].color[1] = 255; } }
                 g_batch.firsts.push_back(static_cast<GLint>(g_s3d.stage_n)); g_batch.counts.push_back(static_cast<GLsizei>(m)); g_s3d.stage_n += m;
+            }
+            if (mesh->grass && !vb_on && !light) {
+                if (g_batch.grass.empty()) {
+                    auto& a = g_grass_at; a.state = state; std::memcpy(a.world, xf.world, sizeof a.world); std::memcpy(a.view, xf.view, sizeof a.view); std::memcpy(a.proj, xf.proj, sizeof a.proj);
+                    a.x = GeXform3D{}; a.x.world = a.world; a.x.view = a.view; a.x.proj = a.proj; std::memcpy(a.x.uvxf, xf.uvxf, sizeof a.x.uvxf);
+                    a.x.lit = xf.lit; a.x.lflags = xf.lflags; a.x.nlights = xf.nl; std::memcpy(a.x.lc, xf.lc, sizeof a.x.lc); std::memcpy(a.x.lt, xf.lt, (size_t)xf.nl * 20 * sizeof(float));
+                }
+                if (std::find(g_batch.grass.begin(), g_batch.grass.end(), mesh->grass) == g_batch.grass.end()) g_batch.grass.push_back(mesh->grass);
             }
             psp_prof::verts += m; g_has_drawn_prims = true;
             return;

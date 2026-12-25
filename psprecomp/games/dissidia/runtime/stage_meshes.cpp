@@ -1,6 +1,7 @@
 #include "stage_meshes.h"
 #include "gear_teeth.h"
 #include "psp_relief.h"
+#include "stage_grass.h"
 #include "stage_models.h"
 #include <algorithm>
 #include <atomic>
@@ -9,6 +10,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <map>
+#include <unordered_set>
 
 static uint64_t mix(uint64_t h, const float* p, int n) { for (int i = 0; i < n; i++) { uint32_t w; std::memcpy(&w, p + i, 4); h = (h ^ w) * 1099511628211ull; } return h ^ h >> 31; }
 
@@ -36,8 +38,9 @@ void StageMeshes::add(uint64_t shape, const float* world, uint64_t tex, bool sol
         return;
     }
     auto p = std::make_shared<Part>();
-    p->shape = shape; p->tex = tex; std::memcpy(p->uvxf, uvxf, 16); std::memcpy(p->draw.world, world, 48); p->draw.solid = solid && stone_solid(tex)
+    p->shape = shape; p->tex = tex; std::memcpy(p->uvxf, uvxf, 16); std::memcpy(p->draw.world, world, 48); p->opaque = solid
         && std::any_of(v, v + n, [](const GeGpuVertex& q) { return q.color[3] > 153; });   // glass can have a stone's picture: see-through all over, like the relief's limit
+    p->draw.solid = p->opaque && stone_solid(tex);
     const float vol = world[0] * (world[4] * world[8] - world[5] * world[7]) - world[1] * (world[3] * world[8] - world[5] * world[6]) + world[2] * (world[3] * world[7] - world[4] * world[6]);
     if (vol != 0) for (int i = 0; i + 2 < n; i += strip ? 1 : 3) {
         const int odd = strip && (i & 1);
@@ -59,13 +62,33 @@ static void weld(const std::vector<GeGpuVertex>& tris, const std::vector<uint8_t
     }
 }
 
-StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, bool coarse) {
+StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, Shape> shapes, Meshes before, int relief, int grass) {
     static std::atomic<uint32_t> serial{0};
     std::map<uint64_t, std::vector<uint64_t>> groups;   // the fixed stage, and the parts that move together: by the place they were first seen in
     for (const auto& [pose, p] : parts) groups[shapes[p->shape].places > MOVING ? mix(1, p->draw.world, 12) | 1 : 0].push_back(pose);
-    Meshes out; const auto t0 = std::chrono::steady_clock::now();
+    Meshes out; double grass_ms = 0; const auto t0 = std::chrono::steady_clock::now();
     for (auto& [g, poses] : groups) {
         std::sort(poses.begin(), poses.end());
+        std::vector<std::shared_ptr<GeGrass>> blades; std::vector<std::shared_ptr<const GeGrass>> turf;
+        if (g == 0 && grass) {
+            std::vector<StageGrassPart> gp; for (uint64_t pose : poses) { const Part& p = *parts[pose]; gp.push_back({p.tex, &p.draw.v, p.draw.world, p.uvxf, p.opaque}); }
+            const auto g0 = std::chrono::steady_clock::now(); blades = stage_grass(gp, grass); grass_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - g0).count();
+            std::unordered_set<std::shared_ptr<const GeGrass>> was; for (const auto& [pose, m] : before) if (m->grass) was.insert(m->grass);
+            std::unordered_map<const GeGrass*, std::shared_ptr<const GeGrass>> same;   // blades that are as they were stay where the card has them
+            for (auto& b : blades) if (b) {
+                auto& s = same[b.get()];
+                if (!s) { for (const auto& w : was) if (w->far == b->far && w->v.size() == b->v.size() && !std::memcmp(w->v.data(), b->v.data(), b->v.size() * sizeof(GeGrassVertex))) s = w; if (!s) { b->id = ++serial; s = b; } }
+                turf.push_back(s);
+            } else turf.push_back(nullptr);
+        } else turf.resize(poses.size());
+        const auto keep = [&](size_t i, std::shared_ptr<const GeStageMesh> m) {   // the mesh and its grass
+            if (m->grass != turf[i]) { auto c = std::make_shared<GeStageMesh>(*m); c->grass = turf[i]; m = std::move(c); }
+            out[poses[i]] = std::move(m);
+        };
+        if (!relief) {   // no better shapes: only the ground with grass on it gets a mesh, in the game's shape
+            for (size_t i = 0; i < poses.size(); i++) if (turf[i]) { auto m = std::make_shared<GeStageMesh>(); m->own = true; weld(parts[poses[i]]->draw.v, {}, *m); m->id = ++serial; keep(i, std::move(m)); }
+            continue;
+        }
         std::vector<StageDraw> draws; std::vector<char> teeth, plain(poses.size(), 0);
         for (uint64_t pose : poses) {
             const Part& p = *parts[pose]; draws.push_back(p.draw);
@@ -75,14 +98,14 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
         if (g == 0) {   // the finer models of the fixed stage (stage_models.h): what they give is not rounded again
             std::vector<StageModelDraw> md(draws.size());
             for (size_t i = 0; i < md.size(); i++) { const Part& p = *parts[poses[i]]; md[i].tex = p.tex; md[i].tris = draws[i].v; std::memcpy(md[i].world, p.draw.world, 48); std::memcpy(md[i].uvxf, p.uvxf, 16); }
-            stage_models(md, coarse);
+            stage_models(md, relief == 1);
             for (size_t i = 0; i < md.size(); i++) if (!md[i].out.empty()) { draws[i].v = std::move(md[i].out); draws[i].solid = false; teeth[i] = 1; plain[i] = md[i].plain; }
         }
         std::vector<std::vector<uint8_t>> moved;
         std::vector<std::vector<GeGpuVertex>> made = round_corners(draws, &moved);
         for (size_t i = 0; i < poses.size(); i++) {
             const auto old = before.find(poses[i]); const bool own = made[i].empty() && !teeth[i];
-            if (own && old != before.end() && old->second->own) { out[poses[i]] = old->second; continue; }
+            if (own && old != before.end() && old->second->own) { keep(i, old->second); continue; }
             auto m = std::make_shared<GeStageMesh>(); m->plain = plain[i]; m->own = own;
             if (own) weld(parts[poses[i]]->draw.v, {}, *m);
             else {
@@ -90,14 +113,15 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
             weld(made[i], moved[i], *m);
             }
             if (m->idx.empty()) continue;
-            if (old != before.end() && old->second->plain == m->plain && old->second->own == own && old->second->idx == m->idx && old->second->v.size() == m->v.size() && !std::memcmp(old->second->v.data(), m->v.data(), m->v.size() * sizeof(GeGpuVertex))) { out[poses[i]] = old->second; continue; }   // as it was: it stays where the card has it
-            m->id = ++serial; out[poses[i]] = std::move(m);
+            if (old != before.end() && old->second->plain == m->plain && old->second->own == own && old->second->idx == m->idx && old->second->v.size() == m->v.size() && !std::memcmp(old->second->v.data(), m->v.data(), m->v.size() * sizeof(GeGpuVertex))) { keep(i, old->second); continue; }   // as it was: it stays where the card has it
+            m->id = ++serial; keep(i, std::move(m));
         }
     }
     static const bool log = std::getenv("PSPRECOMP_STAGE_MESH_LOG") != nullptr;
     if (log) {
-        size_t was = 0, is = 0, other = 0; for (const auto& [pose, m] : out) if (!m->own) { other++; was += parts[pose]->draw.v.size() / 3; is += m->idx.size() / 3; }
-        std::fprintf(stderr, "[STAGEMESH] %zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %.0f ms\n", parts.size(), groups.size(), other, was, is, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
+        size_t was = 0, is = 0, other = 0, blades = 0, grounds = 0; std::unordered_set<const GeGrass*> turf; for (const auto& [pose, m] : out) if (m->grass) { grounds++; if (turf.insert(m->grass.get()).second) blades += m->grass->v.size() / size_t(m->grass->corners); }
+        for (const auto& [pose, m] : out) if (!m->own) { other++; was += parts[pose]->draw.v.size() / 3; is += m->idx.size() / 3; }
+        std::fprintf(stderr, "[STAGEMESH] %zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms\n", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     return out;
 }
@@ -110,18 +134,18 @@ void StageMeshes::next(bool wait) {
         drop_ = false;
         const auto now = std::chrono::steady_clock::now(); rest_ = now + 2 * (now - began_);   // the camera shows new parts all the time: at most a third of one core
     }
-    if (const bool c = psp_relief_level() == 1; c != coarse_) { coarse_ = c; dirty_ = !parts_.empty(); }
+    if (const int r = std::min(psp_relief_level(), 2), g = psp_grass_level(); r != relief_ || g != grass_) { relief_ = r; grass_ = g; dirty_ = !parts_.empty(); }
     const bool quiet = added_ == 0 || ++waited_ > 20; added_ = 0;   // the stage comes in over a few pictures: not one job for each
     if (!dirty_ || !(wait || (quiet && std::chrono::steady_clock::now() >= rest_))) return;
     dirty_ = false; waited_ = 0; began_ = std::chrono::steady_clock::now();
-    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, coarse_);
+    job_ = std::async(std::launch::async, work, parts_, shapes_, meshes_, relief_, grass_);
     if (wait) next(true);
 }
 void StageMeshes::clear() { change_++; shapes_.clear(); parts_.clear(); meshes_.clear(); drop_ = job_.valid(); dirty_ = false; added_ = waited_ = 0; }
 
 bool StageMeshes::picture(uint64_t tex, const uint8_t* rgba, int w, int h) {
-    if (!stage_models_wants(tex)) return false;
-    if (rgba) { stage_models_picture(tex, rgba, w, h); dirty_ = !parts_.empty(); }   // the models that were made without it are made again
+    const bool model = stage_models_wants(tex), grass = stage_grass_wants(tex); if (!model && !grass) return false;
+    if (rgba) { if (model) stage_models_picture(tex, rgba, w, h); if (grass) stage_grass_picture(tex, rgba, w, h); dirty_ = !parts_.empty(); }   // the models that were made without it are made again
     return true;
 }
 

@@ -1,5 +1,6 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_relief.h"
+#include "psp_grass.h"
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
@@ -263,7 +264,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -2341,6 +2342,13 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. The first start picks the level for your graphics hardware. Looks only: nothing in a fight changes. Saved.";
             break;
         }
+        case ROW_GRASS: {
+            static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
+            const int v = psp_grass_level();
+            m.label = "Grass"; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3;
+            m.help = "Grass (PSPRECOMP_GRASS)\nReal blades that move in the wind on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. The first start picks the level for your graphics hardware. Looks only: nothing in a fight changes. Saved.";
+            break;
+        }
         case ROW_RT_SOFT: {
             static const char* const k_names[5] = {"Sharp", "Firm", "Normal", "Soft", "Very Soft"};
             const int v = psp_rt_softness();
@@ -2492,6 +2500,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_AA: *steps = 3; *cur = std::clamp(psp_post_aa(), 0, 2); return true;
     case ROW_SSAO: *steps = 4; *cur = std::clamp(psp_fx_ssao(), 0, 3); return true;
     case ROW_RELIEF: *steps = 4; *cur = psp_relief_level(); return true;
+    case ROW_GRASS: *steps = 4; *cur = psp_grass_level(); return true;
     case ROW_CONTACT: *steps = 4; *cur = std::clamp(psp_fx_contact(), 0, 3); return true;
     case ROW_SSR: *steps = 4; *cur = std::clamp(psp_fx_ssr(), 0, 3); return true;
     case ROW_RT: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_quality(), 0, 3) : 0; return true;
@@ -2625,6 +2634,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_HDR: return lv(0);
     case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
     case ROW_RELIEF: return lv(psp_relief_level());   // desktop +0.1 ms at High; Deck, RP6: docs/GRAPHICS.md
+    case ROW_GRASS: return lv(psp_grass_level() > 0 ? 1 : 0);   // two stages only: docs/GRAPHICS.md
     case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 1 : 0);
     case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
     case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l <= 2 ? 3 : 4); }
@@ -3396,6 +3406,11 @@ void change(int d) {   // left / right on the selected row
         if (v != psp_relief_level()) { psp_relief_set_level(v); save("relief", std::to_string(v)); }
         break;
     }
+    case ROW_GRASS: {
+        const int v = std::clamp(psp_grass_level() + d, 0, 3);
+        if (v != psp_grass_level()) { psp_grass_set_level(v); save("grass", std::to_string(v)); }
+        break;
+    }
     case ROW_CONTACT: {
         const int v = std::min(3, std::max(0, psp_fx_contact() + d));
         if (v != psp_fx_contact()) { psp_fx_set_contact(v); save("contact_shadows", std::to_string(v)); }
@@ -3541,7 +3556,7 @@ void build_rows() {
         add(ROW_HDR); add(ROW_HDR_BOOST); add(ROW_HDR_GAMUT); add(ROW_HDR_PEAK); add(ROW_HDR_PAPER);
         break;
     case PAGE_EFFECTS:
-        add(ROW_SEC_LIGHT); add(ROW_RELIEF); add(ROW_SSAO);
+        add(ROW_SEC_LIGHT); add(ROW_RELIEF); add(ROW_GRASS); add(ROW_SSAO);
         if (!psp_rt_active()) add(ROW_CONTACT);   // ray-traced shadows replace them
         if (!psp_rt_refl_active()) add(ROW_SSR);  // ray-traced reflections replace them
         add(ROW_SEC_RT); add(ROW_SUB_RT);
@@ -4701,6 +4716,7 @@ void confirm_row() {
     case ROW_HDR: if (psp_hdr_available()) change(psp_hdr_wanted() ? -1 : 1); return;
     case ROW_SSAO: change(psp_fx_ssao() >= 3 ? -3 : 1); return;
     case ROW_RELIEF: change(psp_relief_level() >= 3 ? -3 : 1); return;
+    case ROW_GRASS: change(psp_grass_level() >= 3 ? -3 : 1); return;
     case ROW_CONTACT: change(psp_fx_contact() >= 3 ? -3 : 1); return;
     case ROW_RT_SOFT: if (psp_rt_available() && psp_rt_quality() >= 2) change(1); return;
     case ROW_RT_REFL_FX: if (psp_rt_available() && psp_rt_refl_quality() >= 2) change(1); return;
@@ -5054,6 +5070,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("hdr_paper")) != g_saved.end()) put("PSPRECOMP_HDR_PAPER", it->second);
     if ((it = g_saved.find("ssao")) != g_saved.end()) put("PSPRECOMP_SSAO", it->second);
     if ((it = g_saved.find("relief")) != g_saved.end()) put("PSPRECOMP_RELIEF", it->second);
+    if ((it = g_saved.find("grass")) != g_saved.end()) put("PSPRECOMP_GRASS", it->second);
     if ((it = g_saved.find("contact_shadows")) != g_saved.end()) put("PSPRECOMP_CONTACT_SHADOWS", it->second);
     if ((it = g_saved.find("rt_soft")) != g_saved.end()) psp_rt_set_softness(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("rt_refl_fx")) != g_saved.end()) psp_rt_refl_fx_set_enabled(it->second != "0");

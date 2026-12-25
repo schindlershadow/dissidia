@@ -560,6 +560,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
         ge_draw_dyn_trace(std::atoi(line + 2));
         return make_ok_empty();
     }
+    if (std::strncmp(line, "GRASS ", 6) == 0) {
+        // GRASS <0..3>: the level of the grass, as the settings row (A/B aid; not saved)
+        extern void psp_grass_set_level(int level);
+        psp_grass_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
     if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
         // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
         extern void ge_draw_set_mesh_extra_mode(int m);
