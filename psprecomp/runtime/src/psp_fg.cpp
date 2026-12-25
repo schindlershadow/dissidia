@@ -475,6 +475,7 @@ bool present(GLuint fbo) {
             S.late = true;
         }
         S.fed = ok;
+        if (plan == FgSend::Both) S.host_time.restart();   // the host's first batch after a break
         sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
 

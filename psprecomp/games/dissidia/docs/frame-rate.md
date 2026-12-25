@@ -84,8 +84,13 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
 - Guest memory is never written, so rollback and netplay state do not change.
-- **Delay:** interpolation needs the next real frame, so it adds about one real frame of input delay while it generates. The game's own
-  figure (frame arrival to its due time): 16.7 ms at 60 real fps, 33.3 ms at 30. Pad-to-screen delay has not been measured.
+- **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
+  the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
+  is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
+  Pad-to-screen delay has not been measured.
+- **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
+  (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
+  32 MiB at 4K).
 
 ### Platforms and engines
 

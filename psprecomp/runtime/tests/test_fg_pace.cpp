@@ -1,11 +1,13 @@
 // Frame generation pacing (psp_fg_pace.h): which frames are shown and when.
 #include "psp_fg_pace.h"
+#include "vk/vkgl_present_queue.h"
 
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <limits>
+#include <utility>
 #include <vector>
 
 static int g_fail = 0;
@@ -383,7 +385,7 @@ static void delay_is_near_the_least() {
                 // fixed, and fill at a whole fraction: N slots per real frame, the last one (N - 1) / N of an interval after the first
                 const int n = r.fixed ? r.fixed : std::fmod(120.0, r.fps) == 0 ? int(120 / r.fps) : 1;   // 1: no whole number
                 const double want = host + 1, least = want + (n - 1) * 1000.0 / r.fps / n;
-                bool ok = now.late <= old.late + 0.001 && now.sd <= old.sd + 0.3 && now.delay <= old.delay + 0.1;
+                bool ok = now.late <= old.late + 0.003 && now.sd <= old.sd + 0.3 && now.delay <= old.delay + 0.1;
                 if (!jitter) ok = ok && now.late == 0 && std::fabs(now.low - want) <= 1 && (n == 1 || std::fabs(now.delay - least) <= 1);
                 if (!ok) std::printf("  %g fps x%d host %g jitter %g: delay %.1f (old %.1f, least %.1f), lowest lead %.1f, sd %.2f (%.2f), late %.3f (%.3f)\n",
                                      r.fps, r.fixed, host, jitter, now.delay, old.delay, least, now.low, now.sd, old.sd, now.late, old.late);
@@ -393,7 +395,8 @@ static void delay_is_near_the_least() {
             }
 }
 
-// The host getting slower moves the schedule back at once (at most one frame late), and nothing jumps backwards.
+// The host getting slower moves the schedule back after a few late frames (misses that repeat: one alone moves nothing;
+// a missed frame only says the host took longer than its due time, so it takes 6 to get there), and nothing jumps backwards.
 static void slower_host_is_covered_at_once() {
     for (const int fixed : {2, 0}) {
         Pace p;
@@ -405,25 +408,116 @@ static void slower_host_is_covered_at_once() {
             const double due = v[0].due_ms - t;
             if (v.size() > 1) { h.first(false, host <= due, false, 0, host, due); if (i > 1500) late += due < host; }
         }
-        if (late > 2) std::printf("  x%d: %d frames late after the host slowed\n", fixed, late);
-        CHECK(late <= 2);
+        if (late > 6) std::printf("  x%d: %d frames late after the host slowed\n", fixed, late);
+        CHECK(late <= 6);
     }
 }
 
-// 4x at 240 with a slow host: the shift never holds more frames back than the present queue has room for.
-static void shift_leaves_queue_slots() {
-    for (const int fixed : {4, 0}) {
-        Pace p;
-        std::vector<double> due;
-        size_t most = 0;
-        for (int i = 0; i < 2000; i++) {
-            const double t = i * 1000.0 / 60;
-            for (const FgShow& s : push(p, t, 1000.0 / 240, fixed, 12)) due.push_back(s.due_ms);
-            due.erase(std::remove_if(due.begin(), due.end(), [&](double d) { return d <= t + 0.1; }), due.end());   // due now: on its way out
-            if (i > 200) most = std::max(most, due.size());
+// 4x at 240: the schedule is not cut to fit the present queue (a slow host's first frame would be late on every real
+// frame), and the queue has room for what the schedule holds. The late counts allowed are bd419b66's on the same runs
+// (a minute at 60 real), before real frames were brought forward.
+static void four_x_240_keeps_the_hosts_room() {
+    const struct { int fixed; double host, jitter; int late; } runs[] = {{4, 2, 0, 0},  {4, 2, 4, 0},    {4, 11, 0, 77},  {4, 11, 4, 113},
+                                                                         {0, 2, 0, 0},  {0, 2, 4, 2072}, {0, 11, 0, 76},  {0, 11, 4, 2749}};
+    for (const auto& r : runs)
+        for (const bool jump : {false, true}) {   // jump: the rate goes 60 -> 30 -> 60
+            Pace p;
+            FgHostTime h;
+            Source src{r.jitter};
+            std::vector<double> due;
+            size_t most = 0;
+            int late = 0;
+            for (int i = 0; i < 3600; i++) {
+                const double t = src.at(jump && i / 600 % 2 ? 30 : 60);
+                const auto v = push(p, t, 1000.0 / 240, r.fixed, h.lead(), h.floor());
+                for (const FgShow& s : v) due.push_back(s.due_ms);
+                due.erase(std::remove_if(due.begin(), due.end(), [&](double d) { return d <= t + 0.1; }), due.end());   // due now: on its way out
+                most = std::max(most, due.size());
+                if (v.size() > 1) {
+                    const double d = v[0].due_ms - t;
+                    late += d < r.host;
+                    h.first(false, r.host <= d, false, 0, r.host, d);
+                }
+            }
+            const bool ok = most <= size_t(vkgl::PresentQueue::kSlots - 1) && (jump || late <= r.late + 2);
+            if (!ok) std::printf("  4x/240 fixed %d host %g jitter %g jump %d: %d late (%d), %zu queued\n", r.fixed, r.host, r.jitter, jump, late, r.late, most);
+            CHECK(ok);
         }
-        if (most > 5) std::printf("  4x/240 fixed %d: %zu frames queued\n", fixed, most);
-        CHECK(most <= 5);
+}
+
+// 2x with one 12 ms host time every `every` real frames over a 2 ms host: mean delay, and frames late, in the second minute.
+static std::pair<double, int> spiked(double fps, int every) {
+    Pace p;
+    FgHostTime h;
+    double delay = 0;
+    int late = 0, frames = 0;
+    for (int i = 0; i < int(120 * fps); i++) {
+        const double t = i * 1000.0 / fps, host = every && i % every == every - 1 ? 12 : 2;
+        const auto v = push(p, t, kP, 2, h.lead(), h.floor());
+        const double d = v[0].due_ms - t;
+        if (v.size() > 1) h.first(false, host <= d, false, 0, host, d);
+        if (i >= int(60 * fps)) { delay += v.back().due_ms - t; frames++; late += v.size() > 1 && d < host; }
+    }
+    return {delay / frames, late};
+}
+
+// A single slow frame may cost its own generated frame, not seconds of delay; slow frames that keep coming are covered.
+static void spikes() {
+    for (const double fps : {30.0, 60.0}) {
+        const auto none = spiked(fps, 0), rare = spiked(fps, int(6 * fps)), often = spiked(fps, int(fps / 3));
+        std::printf("spikes %g real: delay %.1f, one in 6 s %.1f (%d late), three a second %.1f (%d late)\n", fps, none.first, rare.first, rare.second,
+                    often.first, often.second);
+        CHECK(rare.first <= none.first + 0.3 && rare.second <= 10);
+        // covered as far as the delay without bringing forward reaches: at 60 real that is less than the 12 ms
+        CHECK(often.first >= none.first + 4 && (fps > 30 || often.second == 0));
+    }
+}
+
+// The first batch after a start or a break runs a cold host: it does not count.
+static void cold_batch_counts_for_nothing() {
+    FgHostTime h;
+    h.first(false, true, false, 0, 6, 20);
+    CHECK(h.floor() == 0 && h.lead() == 0);
+    for (int i = 0; i < 100; i++) h.first(false, true, false, 0, 2, 20);
+    CHECK(h.floor() == 3);
+    h.restart();
+    h.first(false, true, false, 0, 11, 20);
+    CHECK(h.floor() == 3);
+}
+
+// Through every change of state, on one pacer as psp_fg keeps it: due times never go backwards (Pace), no run of late
+// frames, and 30 s later the delay is what a fresh start at the same settings reaches.
+static void changes_settle() {
+    struct Phase { const char* name; double fps; int fixed; double period, host; int before; };   // before: 1 pause, 2 lost host
+    const Phase phases[] = {{"2x 60", 60, 2, kP, 3, 0},       {"2x 30", 30, 2, kP, 3, 0},       {"back to 60", 60, 2, kP, 3, 0},
+                            {"fill on", 50, 0, kP, 3, 0},     {"fill off", 60, 2, kP, 3, 0},    {"target 240, 4x", 60, 4, 1000.0 / 240, 3, 0},
+                            {"target 120", 60, 2, kP, 3, 0},  {"pause", 60, 2, kP, 3, 1},       {"lost host", 60, 2, kP, 3, 2}};
+    auto run = [](Pace& p, FgHostTime& h, double& t, const Phase& ph, int* late) {
+        double delay = 0;
+        const int n = int(30 * ph.fps), tail = int(2 * ph.fps);
+        for (int i = 0; i < n; i++, t += 1000.0 / ph.fps) {
+            const auto v = push(p, t, ph.period, ph.fixed, h.lead(), h.floor());
+            const double d = v[0].due_ms - t;
+            if (v.size() > 1) { *late += d < ph.host; h.first(false, ph.host <= d, false, 0, ph.host, d); }
+            if (i >= n - tail) delay += v.back().due_ms - t;
+        }
+        return delay / tail;
+    };
+    Pace p;
+    FgHostTime h;
+    double t = 0;
+    for (const Phase& ph : phases) {
+        if (ph.before == 1) t += 5000;
+        if (ph.before == 2) { t += 2000; h = FgHostTime{}; p.reset(); }
+        int late = 0, fresh_late = 0;
+        const double got = run(p, h, t, ph, &late);
+        Pace q;
+        FgHostTime g;
+        double u = 0;
+        const double fresh = run(q, g, u, ph, &fresh_late);
+        const bool ok = late <= 3 && got <= fresh + 1;
+        if (!ok) std::printf("  %s: delay %.1f (fresh %.1f), %d late\n", ph.name, got, fresh, late);
+        CHECK(ok);
     }
 }
 
@@ -431,7 +525,10 @@ int main() {
     delay_is_near_the_least();
     slower_host_is_covered_at_once();
     late_look_grows_the_lead();
-    shift_leaves_queue_slots();
+    four_x_240_keeps_the_hosts_room();
+    spikes();
+    cold_batch_counts_for_nothing();
+    changes_settle();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();

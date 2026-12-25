@@ -32,6 +32,7 @@ private:
 };
 
 // How long the host takes from a real frame's arrival to its first generated frame: a running 95th percentile.
+// The times are when the render thread saw the frame done (no timeline or helper says when the host finished).
 class FgHostTime {
 public:
     // What one real frame showed: it was finished ms after the arrival (Took), by then at the latest (Within: it was
@@ -41,22 +42,25 @@ public:
     // The first generated frame of a real frame, times in ms after its arrival: looked at at look_ms (there: finished by
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
+        if (cold_) { cold_ = false; return; }   // the first batch after a start or restart() runs a cold host
         ready(there || past ? look_ms : done ? done_ms : due_ms + 1);
         if (past) add(look_ms, Over);   // ready or not, it was too late: the lead has to grow
         else if (there) add(look_ms, Within);
         else if (done) add(done_ms, Took);
         else add(due_ms, Over);
     }
+    void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     double lead() const { return est_ > 0 ? est_ + 1 : 0; }   // with 1 ms of margin, for FgPace::push
-    // The longest it took lately (the last 256 to 512 real frames), with the same margin: what the schedule may be
-    // brought forward to without a frame coming late. 0: nothing measured yet.
+    // The longest it took in the last 256 real frames, leaving out up to 3 outliers (a single slow frame costs itself,
+    // not seconds of delay), with the same margin: what the schedule may be brought forward to. 0: nothing measured yet.
     double floor() const;
 
 private:
     void ready(double ms);   // when the first generated frame could be queued, ms after its real frame
     double est_ = 0;
-    double peak_[2] = {};
-    int count_ = 0;
+    double last_[256] = {};
+    unsigned count_ = 0;
+    bool cold_ = true;
 };
 
 class FgNeed {   // fill mode: is generation needed?

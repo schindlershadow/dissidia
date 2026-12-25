@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 constexpr double kGapMs = 100;   // a longer interval is a pause, a load or a hitch
@@ -12,7 +13,7 @@ constexpr double kMaxHost = 12;  // ms: a slower host drops frames (and the sche
 constexpr double kMaxShift = 16; // ms
 constexpr double kUp = 0.1;      // ms a real frame: the shift growing
 constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
-constexpr int kQueued = 5;       // frames that may wait for their due time: the present queue holds 6, one of them on its way out
+constexpr int kOutliers = 3;     // of 256 host times: longer ones than the 4th longest do not move the schedule
 constexpr double kWindowMs = 2000;   // the lead runs through its range as the two clocks slide: the lowest of 2-4 s counts
 }
 
@@ -22,18 +23,16 @@ void FgHostTime::add(double ms, Seen seen) {
     else if (ms <= est_ && seen != Over) est_ = std::max(0.0, est_ - kStep / 19);
 }
 
-void FgHostTime::ready(double ms) {
-    if (++count_ > 256) {
-        count_ = 1;
-        peak_[1] = peak_[0];
-        peak_[0] = 0;
-    }
-    peak_[0] = std::max(peak_[0], ms);
-}
+void FgHostTime::ready(double ms) { last_[count_++ % 256] = ms; }
 
 double FgHostTime::floor() const {
-    const double peak = std::max(peak_[0], peak_[1]);
-    return peak > 0 ? std::min(peak, kMaxHost) + 1 : 0;
+    const int n = int(std::min(count_, 256u));
+    if (!n) return 0;
+    double v[256];
+    std::copy(last_, last_ + n, v);
+    const int skip = std::min(kOutliers, n / 8);
+    std::nth_element(v, v + skip, v + n, std::greater<double>());
+    return v[skip] > 0 ? std::min(v[skip], kMaxHost) + 1 : 0;
 }
 
 void FgPace::steer(double t_ms, double lead, double want, double floor) {
@@ -124,9 +123,6 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
     }
     // no generated frame in this one: its lead counts for nothing, and with none for long the shift goes
     steer(t_ms, n > 1 ? out[0].due_ms - t_ms : -1, want_lead, want_floor);
-    // the shift may only hold as many frames back as the present queue takes, or the render thread blocks on a free slot
-    const double per_real = fixed_n > 0 ? n : std::min(std::ceil(smooth_ / period_ms - 0.01), double(max));
-    if (per_real > 1) shift_ = std::min(shift_, std::max(0.0, (kQueued / per_real - 1) * smooth_));
     return n;
 }
 
