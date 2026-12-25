@@ -631,7 +631,8 @@ folder, named after the time, and a message names them:
   the screen (texture id, distance, place in the world) and every other surface of the 3D scene with the part of the screen it covers.
   Texture packs and the NT models' `fx_shaders/manifest.json` use the same ids.
 
-The game does not see that X. While the tag-in menu shows a fourth bench place, Select + X picks that place and makes no mark.
+X is the button the prompts call X: with Nintendo prompts the top one (Triangle), otherwise the left one (Square). The game does not see that X.
+While the tag-in menu uses that button (Triangle: bench place 1, Square: place 4), it picks that place and makes no mark.
 
 It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
 Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).
