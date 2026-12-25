@@ -624,12 +624,15 @@ bool present(GLuint fbo) {
         S.pend_cur.hud_tex = S.im.held[0];
         S.pend_cur.white_tex = cur.white_tex ? S.im.held[1] : 0;
         if (S.im.held[2]) { S.pend_prev.scene_tex = S.im.held[2]; S.pend_cur.scene_tex = S.im.held[3]; }
+        S.pend_prev.w = S.pend_cur.w = S.im.w;   // what the held copies measure
+        S.pend_prev.h = S.pend_cur.h = S.im.h;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur, std::max(due, t1), queue_until, fbo, true);
+    // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
+    show(fbo, cur.scene_tex, cur, std::max({due, t1, S.due + 1}), queue_until, fbo, true);
     return true;
 }
 

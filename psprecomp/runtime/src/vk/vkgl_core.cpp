@@ -2393,7 +2393,9 @@ static bool swap_timed(int dw, int dh) {
     }
     Presenter& p = *gl.presenter;
     const VkExtent2D e = c.swapchain().extent;
-    if (p.stale.exchange(false) || !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height))) {
+    const bool resized = !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height));
+    if (gl.next_real ? p.stale.exchange(false) || resized : p.stale.load() || resized) {
+        if (!gl.next_real) return false;   // core_swap leaves it out; the queued real frame stays for now
         p.queue.drop();   // the swapchain is about to be replaced: the thread must be off it
         return false;
     }
@@ -2496,6 +2498,9 @@ void core_swap() {
         return;
     }
     gl.next_due = 0; gl.next_wait_until = 0; gl.next_real = true;
+    // A generated frame the queue cannot take (window resized, swapchain stale) is left out: shown directly it would be
+    // unpaced and rebuild the swapchain in the middle of the game's frame. The real present does that.
+    if (!real) { gl.queued = true; return; }   // (queued: nothing to do after a direct present either)
     c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)

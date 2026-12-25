@@ -172,6 +172,19 @@ int main() {
         CHECK(q.next(&it)); CHECK(it.w == 1); q.done(it.slot, true);
         CHECK(q.next(&it)); CHECK(it.w == 2); q.done(it.slot, true);
     }
+    {   // a generated frame queued after the later real frame it leads up to was shown: skipped, the picture never steps back
+        PresentQueue q;
+        const double t0 = present_now_ms();
+        queue_one(q, t0 - 2, 1, kNever, true);
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(it.w == 1); q.done(it.slot, true);
+        queue_one(q, t0 - 6, 2);
+        queue_one(q, t0, 3);
+        CHECK(q.next(&it)); CHECK(it.w == 3); q.done(it.slot, true);
+        uint64_t shown, late, replaced, full;
+        q.counts(&shown, &late, &replaced, &full);
+        CHECK(shown == 2 && late == 1);
+    }
     // grid due times
     CHECK(present_grid_due(1000, 0, 1005, 10) == 1005);      // first frame: the next boundary
     CHECK(present_grid_due(1001, 1005, 1010, 10) == 1015);   // on time: one period after the last

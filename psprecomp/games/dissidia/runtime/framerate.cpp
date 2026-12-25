@@ -1476,7 +1476,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool held = g_fight_held_tick && g_tick - g_fight_held_tick <= 2;
         const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
         psp_fg_allow(fighting);
-        psp_display_set_clock_fight(fighting && l30_active() && l30_clock_paced());
+        // EX Bursts and summon cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
+        psp_display_set_clock_fight(fg_fight_phase() && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());

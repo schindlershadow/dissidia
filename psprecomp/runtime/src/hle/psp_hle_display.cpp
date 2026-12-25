@@ -4,7 +4,6 @@
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
-#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include "psp_prof.h"
@@ -85,7 +84,10 @@ static std::chrono::steady_clock::time_point g_vb_anchor = g_vblank_epoch;   // 
 static uint64_t g_vb_base = 0;
 static std::chrono::nanoseconds g_vb_period = k_vblank_period;
 static int g_vb_hz = 60;
-static std::atomic<bool> g_clock_fight{false};   // psp_display_set_clock_fight
+// psp_display_set_clock_fight: until when (steady ms) it holds. It is said again every game frame, so a loop that stops
+// saying it (a load, a quit to the menu, a failed online match) cannot leave it on.
+static std::atomic<int64_t> g_clock_fight_until{0};
+static int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // PSPRECOMP_VCLOCK=1: virtual clock advancing exactly one period per vblank
 // wait return; all time HLE (system time, vcount) derives from it so the game
@@ -135,7 +137,8 @@ void psp_display_set_unlocked(bool on) {
 bool psp_display_unlocked() { return g_unlocked.load(std::memory_order_relaxed); }
 
 void psp_display_set_clock_fight(bool on) {
-    if (g_clock_fight.exchange(on) != on) std::fprintf(stderr, "[HLE] clock-paced fight: %s\n", on ? "late frames skip the vblank wait" : "over");
+    const bool was = g_clock_fight_until.exchange(on ? steady_ms() + 500 : 0) != 0;
+    if (was != on) std::fprintf(stderr, "[HLE] clock-paced fight: %s\n", on ? "late frames skip the vblank wait" : "over");
 }
 
 void psp_display_set_vblank_hz(int hz) {
@@ -192,7 +195,7 @@ static void hle_sceDisplayWaitVblankStart(
         // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides, 0 = off.
         static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
         extern std::atomic<bool> g_ge_resim;
-        const bool clock_fight = g_clock_fight.load(std::memory_order_relaxed) && !g_ge_resim.load();
+        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed) && !g_ge_resim.load();
         const bool generating = psp_fg_stats().active;
         bool late_ok = false;
         {

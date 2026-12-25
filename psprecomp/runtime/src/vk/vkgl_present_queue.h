@@ -88,9 +88,11 @@ public:
             const double now = now_ms();
             const bool late = now - it.due_ms > it.late_ms;
             // A generated frame too late, or with a newer one due, is skipped. A real one is always shown: with more pictures
-            // than the display takes, the generated ones give way.
-            if (!it.real && (late || (q_.size() > 1 && q_[1].due_ms <= now))) {
-                q_.pop_front(); used_[it.slot] = false; (late ? late_ : replaced_)++;
+            // than the display takes, the generated ones give way. One that leads up to a frame already shown (queued
+            // after it) is late too: showing it would step back.
+            const bool behind = it.due_ms < shown_due_;
+            if (!it.real && (late || behind || (q_.size() > 1 && q_[1].due_ms <= now))) {
+                q_.pop_front(); used_[it.slot] = false; (late || behind ? late_ : replaced_)++;
                 cv_.notify_all();
                 continue;
             }
@@ -100,6 +102,7 @@ public:
             }
             q_.pop_front();
             busy_ = true; busy_gen_ = gen_; busy_real_ = it.real;
+            shown_due_ = it.due_ms;
             *out = it;
             return true;
         }
@@ -143,6 +146,7 @@ private:
     bool used_[kSlots] = {};
     double taken_ms_[kSlots] = {};
     bool busy_real_ = false;
+    double shown_due_ = 0;   // of the frame last taken to be shown
     uint64_t real_lost_ = 0;
     bool busy_ = false, quit_ = false, dead_ = false;
     uint64_t gen_ = 0, busy_gen_ = 0, shown_ = 0, late_ = 0, replaced_ = 0, full_ = 0;

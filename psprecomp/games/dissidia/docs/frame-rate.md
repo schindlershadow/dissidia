@@ -103,7 +103,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
   Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
-- **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
+- **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
+  at the host's size) while generating, and up to 14 window-sized images waiting for their time
   (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
   screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
 
@@ -130,7 +131,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand).
+  tests used a model folder copied by hand); on a Steam Deck, the dumped generated frames, a killed host, a heavier load and
+  a long fight.
 
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`

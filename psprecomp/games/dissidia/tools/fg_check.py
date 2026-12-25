@@ -396,15 +396,13 @@ def case_hudsame(a, bad):
         r.close()
     seen = re.findall(r'\[FGHUD\] real=(\d) ([0-9a-f]{16})', log)
     composed, inputs = ([int(n) for n in re.findall(r'\[FGHUD\] %s (\d+)' % k, log)] for k in ('composed', 'input'))
-    gens, other, held, reals = 0, 0, [], []
-    for real, h in seen:
-        if real == '0':
-            held.append(h)
-            continue
-        gens += len(held)
-        other += sum(g != h for g in held)
-        held = []
-        reals.append(h)
+    gens, other, reals = 0, 0, []
+    for real, h in seen:   # a batch's generated pictures are composed after their real frame, before the next one
+        if real == '1':
+            reals.append(h)
+        elif reals:
+            gens += 1
+            other += h != reals[-1]
     changes = sum(x != y for x, y in zip(reals, reals[1:]))
     print('hudsame: %d generated frames, %d with other HUD bytes than their real frame; the HUD changed %d times in %d real frames'
           % (gens, other, changes, len(reals)))
