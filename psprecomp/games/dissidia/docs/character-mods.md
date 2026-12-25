@@ -552,7 +552,7 @@ desktop only) builds the model on the player's machine from their own Dissidia N
 - Checked 10 Dec on the desktop with `python3 -S` (no site packages) and a release-shaped tools folder: venv set up, NT found
   through the Steam library, built and packaged in 11 s (355 MB peak), the mod loads and draws in a battle.
 - Another NT character = a new recipe with its `mod` block, `RECIPE_FOLDERS` in nt_mod.py and an extra in `setup/extras.cpp`.
-- Android: not built there. *Settings > Mods > Get Mods from a PC* copies them over the network (docs/loose-file-mods.md "From the PC to a phone").
+- Android: not built there. *Settings > Mods > Share Mods* copies them from a PC over the network (docs/loose-file-mods.md "Share Mods").
 
 ### The other fighters (survey of 10 Dec)
 

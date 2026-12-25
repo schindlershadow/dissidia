@@ -57,12 +57,19 @@ source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py
 refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
 `tests/run_modzip_test.sh`.
 
-**From the PC to a phone:** *Settings > Mods > Send Mods to a Phone* on the PC and *Get Mods from a PC* on Android, both on the same
-network (`mod_transfer.cpp`; its header has the protocol). The phone announces itself, the PC shows its name and the same 4-digit code,
-and choosing the row again sends. Copied: the installed mod folders that are on, with the fighters' files and draws of the shared
-`fx_shaders/` (merged by fighter into the phone's manifest). Not copied: folders that are off, ISO patches, texture packs, loose files.
-Only files that differ travel (size and hash). A folder replaces the phone's folder of that name once it arrived whole; one that is off
-on the phone stays off. `PSPRECOMP_MODS_TRANSFER=send` / `get` starts it with the game (tests). Test: `tests/run_mod_transfer_test.sh`.
+**Share Mods:** *Settings > Mods > Share Mods* copies installed mods between any two devices on the same network, in either direction (PC,
+Deck, Android; `mod_transfer.cpp`, its header has the protocol). Left / right picks *Receive*, *Send all that are on*, or one mod folder (also
+one that is off) or texture pack. Both devices show the other's name and a 6-digit code, and the players confirm it on both (the row again).
+
+- **Security:** X25519 keys made for that one copy, compared through the code (a device in between has one chance in a million per try), then
+  ChaCha20-Poly1305 for everything (mbedTLS; a build without it has no row). Only private network addresses are answered. The receiver
+  checks every name, path and size, and refuses programs. Nothing listens unless the row was chosen.
+- **Copied:** the whole mod folder, any kind (characters, models, DLC, ISO patches), and its part of the shared `fx_shaders/`, merged by mod
+  into the receiver's manifest. Only files that differ travel (size and hash). Not copied: loose files in the mods folder.
+- A mod replaces the receiver's folder of that name once it arrived whole; one that is off there stays off. Broken off: whole mods are
+  kept, and the next try goes on from there.
+- `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` starts it with the game and confirms by itself (tests).
+  Test: `tests/run_mod_transfer_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries
