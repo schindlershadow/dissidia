@@ -1,7 +1,8 @@
 // Host client (psp_fg_host.h) against fake_fg_host; with PSPRECOMP_MAKO_FG_DIR=<files of the pinned revision> also against the
 // real program, with images shared from the Vulkan layer. That part needs a display for its (hidden) window: xvfb-run works.
 // PSPRECOMP_FG_HELPER=<psprecomp-fg-lsfg|-mako> with PSPRECOMP_FG_ARG=<Lossless.dll|model folder> runs it against our own
-// helpers (fg_helper/) instead. PSPRECOMP_FG_TIMING=1 adds GPU times. An argument runs only the test of that name.
+// helpers (fg_helper/) instead. PSPRECOMP_FG_TIMING=1 adds GPU times. An argument runs only the test of that name, and exits 77 if it
+// was skipped (CTest then says so); --no-vulkan runs all but the parts that need Vulkan.
 // On Windows the handle count stands in for /proc/self/fd, and a test of the job object is added.
 #include "psp_fg_host.h"
 #include "psp_fg_logic.h"
@@ -21,6 +22,8 @@
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/wait.h>
+#include <signal.h>
 #include "psp_fg_protocol.h"
 #include <unistd.h>
 #endif
@@ -41,7 +44,7 @@
 #include <vector>
 #endif
 
-static int g_failed = 0;
+static int g_failed = 0, g_skipped = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
 
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
@@ -288,6 +291,84 @@ static void start_failures() {
     unlink((std::string(FAKE_FG_HOST) + ".fails").c_str());
 }
 
+// Processes of group `group` that still run (a zombie does not).
+static int group_members(int group) {
+    int n = 0;
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/stat").c_str(), "r")) {
+                char line[512] = {};
+                const char* p = std::fgets(line, sizeof line, f) ? std::strrchr(line, ')') : nullptr;
+                std::fclose(f);
+                char state = 0;
+                int ppid = 0, pgrp = 0;
+                n += p && std::sscanf(p + 1, " %c %d %d", &state, &ppid, &pgrp) == 3 && pgrp == group && state != 'Z';
+            }
+        }
+        closedir(d);
+    }
+    return n;
+}
+static int group_of_host(const char* arg) {
+    int group = 0;
+    if (DIR* d = opendir("/proc")) {
+        while (dirent* e = readdir(d)) {
+            const int pid = std::atoi(e->d_name);
+            if (pid <= 0) continue;
+            if (FILE* f = std::fopen(("/proc/" + std::string(e->d_name) + "/cmdline").c_str(), "rb")) {
+                const std::string want = fake_host() + '\0' + arg + '\0';
+                std::string got(want.size() + 1, 0);
+                got.resize(std::fread(got.data(), 1, got.size(), f));
+                std::fclose(f);
+                if (got == want) group = getpgid(pid);
+            }
+        }
+        closedir(d);
+    }
+    return group;
+}
+
+// A host that stays when its socket closes is killed: after stop(), and after a game that crashed or got Ctrl+C.
+static void cannot_outlive_the_game() {
+    {
+        FgHost h; std::string err;
+        CHECK(start_fake(h, "--linger", &err));
+        const int group = group_of_host("--linger");
+        CHECK(group > 0 && group != getpgrp());
+        const double t0 = now_ms();
+        h.stop();
+        CHECK(now_ms() - t0 < 500);   // the grace is not waited for here
+        while (group_members(group) && now_ms() - t0 < 5000) sleep_ms(10);
+        CHECK(group_members(group) == 0);
+        std::printf("  a lingering host: gone %.0f ms after stop()\n", now_ms() - t0);
+    }
+    for (const int sig : {SIGKILL, SIGINT}) {   // SIGINT to the whole group: what Ctrl+C in a terminal does
+        const std::string arg = "--linger --game=" + std::to_string(sig);
+        int up[2];
+        CHECK(!pipe(up));
+        const pid_t game = fork();
+        if (game == 0) {
+            setpgid(0, 0);
+            FgHost h; std::string err;
+            const int group = start_fake(h, arg.c_str(), &err) ? group_of_host(arg.c_str()) : 0;
+            if (write(up[1], &group, sizeof group) != sizeof group) _exit(1);
+            kill(0, sig);
+            _exit(1);
+        }
+        close(up[1]);
+        int group = 0, status = 0;
+        CHECK(read(up[0], &group, sizeof group) == sizeof group);
+        close(up[0]);
+        CHECK(waitpid(game, &status, 0) == game && WIFSIGNALED(status) && WTERMSIG(status) == sig);
+        CHECK(group > 0 && group != game);
+        const double t0 = now_ms();
+        while (group > 0 && group_members(group) && now_ms() - t0 < 5000) sleep_ms(10);
+        CHECK(group > 0 && group_members(group) == 0);
+        std::printf("  a game ended by signal %d: its lingering host gone after %.0f ms\n", sig, now_ms() - t0);
+    }
+}
+
 // A reply that is already there is taken even with no time left (this thread may wake long after the host answered).
 static void waiting_reply_is_taken() {
     int sp[2];
@@ -432,7 +513,7 @@ static bool vulkan_up(std::string* why) {
 // No host at all: nothing ever signals, and nothing of ours may wait for it.
 static void unsignalled_timeline_never_blocks() {
     std::string why;
-    if (!vulkan_up(&why) || !vkgl::fg_supported(&why)) { std::printf("  SKIP unsignalled_timeline_never_blocks: %s\n", why.c_str()); return; }
+    if (!vulkan_up(&why) || !vkgl::fg_supported(&why)) { std::printf("  SKIP unsignalled_timeline_never_blocks: %s\n", why.c_str()); g_skipped++; return; }
     vkgl::SharedImage img;
     FgHandle timeline = -1;
     CHECK(vkgl::create_shared_image(64, 64, &img) && vkgl::create_timeline(&timeline));
@@ -659,7 +740,7 @@ static void leaves_while_waiting_for_a_batch(const std::string& program, const s
 
 static void real_host_midpoint() {
     std::string program, arg;
-    if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); return; }
+    if (!real_host(&program, &arg)) { std::printf("  SKIP real_host_midpoint: PSPRECOMP_MAKO_FG_DIR / PSPRECOMP_FG_HELPER not set\n"); g_skipped++; return; }
     std::string err;
     const int before = g_failed;   // earlier tests may have failed: only ours stop this one
     if (!vulkan_up(&err)) { std::printf("  FAIL: Vulkan: %s\n", err.c_str()); g_failed++; return; }
@@ -766,13 +847,16 @@ int main(int argc, char** argv) {
         {"odd_paths_and_arguments", odd_paths_and_arguments}, {"cannot_outlive_the_game", cannot_outlive_the_game},
 #else
         {"waiting_reply_is_taken", waiting_reply_is_taken}, {"start_failures", start_failures},
+        {"cannot_outlive_the_game", cannot_outlive_the_game},
 #endif
 #ifdef TEST_FG_REAL
         {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
 #endif
     };
+    const bool no_vulkan = argc > 1 && !std::strcmp(argv[1], "--no-vulkan");
     for (auto& t : tests) {
-        if (argc > 1 && std::strcmp(argv[1], t.name)) continue;
+        if (argc > 1 && !no_vulkan && std::strcmp(argv[1], t.name)) continue;
+        if (no_vulkan && (!std::strcmp(t.name, "unsignalled_timeline_never_blocks") || !std::strcmp(t.name, "real_host_midpoint"))) continue;
         const int before = g_failed;
         std::printf("%s\n", t.name);
         std::fflush(stdout);
@@ -788,5 +872,5 @@ int main(int argc, char** argv) {
 #ifdef TEST_FG_REAL
     if (g_window) { vkgl::shutdown(); SDL_DestroyWindow(g_window); SDL_Quit(); }
 #endif
-    return g_failed ? 1 : 0;
+    return g_failed ? 1 : g_skipped && argc > 1 ? 77 : 0;
 }

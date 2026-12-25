@@ -364,7 +364,7 @@ def main():
     a = ap.parse_args()
     selftest()
     signal.signal(signal.SIGTERM, lambda *_: sys.exit('terminated'))   # `timeout`: the game and its X server are still stopped
-    a.out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='fg_delay_'))
+    a.out = os.path.abspath(a.out or tempfile.mkdtemp(prefix='fg_delay_', dir='/var/tmp'))   # not /tmp, a RAM disk
     for s in a.settings:
         parse(s)
     results, skipped = {s: [] for s in a.settings}, {s: {} for s in a.settings}

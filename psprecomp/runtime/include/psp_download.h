@@ -10,4 +10,6 @@
 bool psp_download_available();
 // Downloads `url` (following up to 5 redirects) into `path` (created / replaced), handing the running byte count to `on_bytes` (may be
 // empty) as it arrives; nothing is kept in memory. false and `err` (for the player) on any failure; a partial file is deleted.
-bool psp_download_to_file(const std::string& url, const std::string& path, const std::function<void(uint64_t bytes)>& on_bytes, std::string* err);
+// More than `max_bytes` from the server is such a failure ("... more than expected"), and no byte past it is written.
+bool psp_download_to_file(const std::string& url, const std::string& path, const std::function<void(uint64_t bytes)>& on_bytes, std::string* err,
+                          uint64_t max_bytes = UINT64_MAX);
