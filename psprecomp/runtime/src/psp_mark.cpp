@@ -120,6 +120,7 @@ void psp_mark_save(std::vector<uint8_t> rgba, int w, int h) {
         const bool ok = psp_png_encode_rgba((std::string(name) + ".png").c_str(), rgba.data(), w, h) && f;
         std::fprintf(stderr, "[MARK] %s %s.png / .txt\n", ok ? "saved" : "could not write", name);
         ge_draw_toast(((ok ? "Marked: " : "Could not write ") + std::string(name)).c_str(), 2500);
+        ge_texture_want_ids(ge_draw_wide_hud());
         g_state.store(kIdle);
     }).detach();
 }

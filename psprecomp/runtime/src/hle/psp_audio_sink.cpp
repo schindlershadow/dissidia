@@ -53,6 +53,7 @@ std::condition_variable g_cv;  // signalled by the SDL callback after consuming
 Source g_src[PSP_AUDIO_SRC_COUNT];
 std::once_flag g_init_once;
 SDL_AudioDeviceID g_dev = 0;
+std::atomic<bool> g_opened{false};   // init_sink got a device; g_dev can still be 0 later, when a change of the speakers failed
 bool g_enabled = true;
 FILE* g_dump = nullptr;
 uint64_t g_dump_frames = 0, g_dump_nonzero = 0;
@@ -236,6 +237,7 @@ void init_sink() {
         g_enabled = false;
         return;
     }
+    g_opened = true;
     g_stat_last = Clock::now();
     std::fprintf(stderr, "[AUDIO] sink open: driver=%s%s channels=%d dev_samples=%d lat_ms=%d%s\n",
                  SDL_GetCurrentAudioDriver(), g_dump ? " (dumping)" : "", g_channels.load(), g_dev_samples,
@@ -248,10 +250,10 @@ int psp_audio_channels() { return g_channels; }
 int psp_audio_speakers() { return g_speakers; }
 void psp_audio_set_speakers(int mode) {
     mode = mode == 2 || mode == 6 ? mode : 0;
-    if (g_speakers.exchange(mode) == mode || !g_dev) return;   // (not open yet: the first sound opens it with this)
-    SDL_CloseAudioDevice(g_dev);
+    if (g_speakers.exchange(mode) == mode || !g_opened) return;   // (not open yet: the first sound opens it with this)
+    if (g_dev) SDL_CloseAudioDevice(g_dev);
     g_dev = 0;
-    if (!open_device() && mode == 6) { g_speakers = 2; open_device(); }
+    if (!open_device() && g_channels == 6) { g_speakers = 2; open_device(); }
     if (!g_dev) std::fprintf(stderr, "[AUDIO] could not reopen the device: %s\n", SDL_GetError());
     std::fprintf(stderr, "[AUDIO] speakers %d: %d channels\n", mode, g_channels.load());
 }

@@ -12,6 +12,8 @@ namespace dissidia_skins {
 
 /// True when every size, reference, curve and vertex index of the model stays inside it and inside the game's limits. Else *why says what is wrong.
 bool skin_model_check(const std::vector<uint8_t>& gmo, std::string* why);
+/// The same for the aura file (.exex) of a costume: 1 to 8 whole records.
+bool skin_aura_check(const std::vector<uint8_t>& exex);
 /// Gives every motion the retail model has the retail length, rate and `trans_include` curves. False (gmo unchanged) if a motion or the bone is missing.
 bool skin_model_travel(std::vector<uint8_t>* gmo, const std::vector<uint8_t>& retail, std::string* why);
 /// True when every retail motion is there with the same length, rate and `trans_include` curves, to the byte.

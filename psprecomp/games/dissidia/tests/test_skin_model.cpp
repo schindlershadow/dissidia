@@ -49,6 +49,7 @@ int main(int argc, char** argv) {
     { B b = good; b.resize(b.size() - 40); refused(b, "a cut file"); }
     refused({}, "nothing"); refused(B(64, 0), "zeros");
     { Opt o; o.curve = 2; refused(model(o), "a missing curve"); }
+    { Opt o; o.blink = o.empty = true; refused(model(o), "an empty curve that shows a bone"); }
     { Opt o; o.index = 3; refused(model(o), "an index past the vertices"); }
     { Opt o; o.order = 0x100; o.index = 9; CHECK(skin_model_check(model(o), &why)); o.first = 1; refused(model(o), "vertices in order past the end"); }
     { Opt o; o.tex = 1; refused(model(o), "a missing texture"); }

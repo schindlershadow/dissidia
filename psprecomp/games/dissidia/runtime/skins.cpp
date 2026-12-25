@@ -64,11 +64,6 @@ std::string model_name(const Bytes& row) {
     return s;
 }
 
-bool aura_ok(const Bytes& b) {   // .exex: u32 version, u32 count, records of 80 bytes
-    if (b.size() < 8) return false;
-    uint32_t n; std::memcpy(&n, &b[4], 4);
-    return n >= 1 && n <= 8 && b.size() == 8 + size_t(n) * 80;
-}
 bool face_ok(const Bytes& b) { dissidia::GimImage g; return b.size() <= 128 * 1024 && dissidia::gim_decode(b.data(), b.size(), 0, &g) && g.w <= 256 && g.h <= 256; }
 
 // ---- skin.json ------------------------------------------------------------------------------------------------------
@@ -206,7 +201,7 @@ Import skins_import(const std::vector<std::string>& files, const std::string& pa
         fs::create_directories(tmp, ec);
         if (turn_on(all, &s, &why)) r.turned_on++;
         else r.full = r.full || why[0] == 'N';   // "No room"
-        bool ok = write_file(tmp / "model.gmo", model) && (!s.assist || write_file(tmp / "assist.gmo", assist)) && (!aura_ok(aura) || write_file(tmp / "aura.exex", aura)) &&
+        bool ok = write_file(tmp / "model.gmo", model) && (!s.assist || write_file(tmp / "assist.gmo", assist)) && (!skin_aura_check(aura) || write_file(tmp / "aura.exex", aura)) &&
                   (face.empty() || !face_ok(face) || write_file(tmp / "face.gim", face)) && save(tmp, s);
         if (ok) { fs::remove_all(dir, ec); fs::rename(tmp, dir, ec); ok = !ec; }   // (a folder of that name that is no whole skin)
         if (!ok) { fs::remove_all(tmp, ec); r.error = "cannot write to " + root(mods_dir).u8string() + " (disk full?). " + std::to_string(r.added) + " skins were installed."; return r; }

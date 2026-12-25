@@ -638,8 +638,10 @@ void edit_commit() {
         saves_sync(1);
         return;
     }
-    while (!v.empty() && v.back() == ' ') v.pop_back();
-    while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+    if (g_edit.field != 16) {   // a password keeps its spaces
+        while (!v.empty() && v.back() == ' ') v.pop_back();
+        while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+    }
     if (g_edit.field == 0 && v.empty()) v = NET_DEFAULT_SERVER;
     if (g_edit.field == 11 && v.empty()) v = "127.0.0.1";
     const int field = g_edit.field;
@@ -979,7 +981,7 @@ void pick_row(Row r, psp_sddialog::MenuRow* m) {
 void pick_act(Row r, int d) {   // d: left / right; 0: confirm
     g_dirty = true;
     g_pick_note.clear();
-    if (r == ROW_SUB_PICKS) { if (!d) { g_pick_del_armed = false; enter_sub(PAGE_PICKS); } return; }
+    if (r == ROW_SUB_PICKS) { if (!d) { g_pick_del_armed = g_pick_clean_armed = false; enter_sub(PAGE_PICKS); } return; }
     const bool was_armed = std::exchange(g_pick_del_armed, false), clean_armed = std::exchange(g_pick_clean_armed, false);
     if (r == ROW_PICK_INSTALL) {
         for (size_t i = 0; !d && i < g_installers.size(); i++) if (g_installers[i].start == g_picks.install && g_installers[i].pick == 2) { mod_install_choose(int(i)); break; }

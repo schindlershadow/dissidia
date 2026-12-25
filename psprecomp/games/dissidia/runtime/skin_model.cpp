@@ -63,7 +63,7 @@ bool check_motion(const Chunk& m, size_t bones, size_t materials, std::string* w
             if (!ref_ok(u32(c.data, 12), FCURVE, curves)) return fail(why, "a motion uses a missing curve");
             if (u32(c.data, 4) == kShow) {   // the game writes the value where a hidden hit bone has its mark
                 const Bytes& d = all[u32(c.data, 12) & 0xFFFu]->data;
-                if (!(u32(d, 0) & 0x80) && d.size() >= 16)   // (a short float cannot be that large)
+                if (d.size() >= 16 && !(u32(d, 0) & 0x80))   // (a short float cannot be that large)
                     for (size_t o = 16; o + 4 <= d.size(); o += 4) if (!(std::fabs(f32(d, o)) <= 65536.f)) return fail(why, "a motion shows a bone with an odd value");
             }
         }
@@ -178,6 +178,10 @@ bool same_curves(const Travel& a, const Travel& b) {
 bool same(const Travel& a, const Travel& b) { return a.loop == b.loop && a.rate == b.rate && same_curves(a, b); }
 
 }  // namespace
+
+bool skin_aura_check(const std::vector<uint8_t>& b) {   // u32 version, u32 count, records of 80 bytes
+    return b.size() >= 8 && u32(b, 4) >= 1 && u32(b, 4) <= 8 && b.size() == 8 + size_t(u32(b, 4)) * 80;
+}
 
 bool skin_model_check(const Bytes& gmo, std::string* why) {
     Chunk f;

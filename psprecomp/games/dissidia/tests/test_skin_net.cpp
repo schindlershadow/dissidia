@@ -102,6 +102,7 @@ int main() {
     { Opt o; o.travel = 9; fails("other travel", skin(o), nullptr); }
     { Opt o; o.other = 9; fails("other hits", skin(o), nullptr); }
     { SkinFiles f = good; f.aura.resize(50); fails("a cut aura", f, nullptr); }
+    for (uint32_t n : {0u, 9u}) { SkinFiles f = good; f.aura = words({1, n}); f.aura.resize(8 + n * 80, 9); fails("an aura with a number of parts no pack may have", f, nullptr); }
     { SkinFiles f = good; f.face.resize(70); fails("a broken picture", f, nullptr); }
     { SkinFiles f = good; f.face.clear(); f.aura.clear(); Line l; l.a.pick(0, 14, &f); l.run(100); CHECK(l.z.state(A, 0) == SkinState::Ready); }   // both are optional
 

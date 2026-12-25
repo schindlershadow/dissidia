@@ -34,7 +34,7 @@ B objx(uint16_t bone) {   // one volume list (section 5) with one volume on that
     const B list = cat({words({0, 0, 1, 0}), vol});
     return cat({words({0x01435341, 1, 0, 0}), words({5, 0, 32, uint32_t(list.size())}), list});
 }
-struct Opt { bool tri = false; /* the triangle has a size */  int bones = 3; float travel = 1.f; float frames = 20.f; uint32_t curve = 0xFFFF; uint16_t index = 2; uint32_t tex = 0; size_t pad = 0; int motions = 2; float other = 5.f; bool trans = true; int size = 16; uint32_t order = 0; uint16_t first = 0; int mesh_bones = 0; float place = 0.f; uint32_t shown = 0; bool blink = false; float rest = 0.f; int spare = 0; };
+struct Opt { bool tri = false; /* the triangle has a size */  int bones = 3; float travel = 1.f; float frames = 20.f; uint32_t curve = 0xFFFF; uint16_t index = 2; uint32_t tex = 0; size_t pad = 0; int motions = 2; float other = 5.f; bool trans = true; int size = 16; uint32_t order = 0; uint16_t first = 0; int mesh_bones = 0; float place = 0.f; uint32_t shown = 0; bool blink = false; float rest = 0.f; int spare = 0;  bool empty = false; /* the first curve has no body */ };
 B curve(int dims, std::initializer_list<float> k) { return block(0x000C, "c", cat({words({1, uint32_t(dims), uint32_t(k.size() / (dims + 1)), 0}), floats(k)})); }
 // `mesh_bones`: as on the disc, the motions in one model and the mesh in a second one, with that many bones (more than `bones`: a costume's own).
 // `spare`: curves that nothing uses, behind the others.
@@ -56,7 +56,7 @@ B model(const Opt& o = {}) {
         mot = cat({mot, block(0x000B, "_" + std::to_string(m), cat({cmd(0x80B1, floats({0, o.frames})), cmd(0x80B2, floats({30})),
             cmd(0x80B3, words({ref(4, 0), 0x48, 0, 0x000C0000u | 0})), cmd(0x80B3, words({tb, 0x48, 0, 0x000C0000u | (o.curve == 0xFFFF ? 1u : o.curve)})),
             o.blink ? cmd(0x80B3, words({ref(4, 1), 0x42, 0, 0x000C0000u | 0})) : B{},
-            curve(3, {0, 0, o.other, 0, 10, 1, o.other, 1}), curve(3, {0, 0, 0, 0, o.frames, 0, 0, o.travel}), spare}))});
+            o.empty ? block(0x000C, "c", {}) : curve(3, {0, 0, o.other, 0, 10, 1, o.other, 1}), curve(3, {0, 0, 0, 0, o.frames, 0, 0, o.travel}), spare}))});
     }
     // u8 weights x1, float positions: format word weight 1, position 3
     const uint32_t fmt = 3u << 7 | 1u << 9 | 16u << 24; B va = words({fmt, 3, 1, 0}); va.resize(va.size() + 48, 0);

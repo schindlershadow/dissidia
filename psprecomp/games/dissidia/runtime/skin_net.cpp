@@ -20,7 +20,7 @@
 
 namespace dissidia_skins {
 namespace {
-constexpr size_t kPiece = 1024, kWindow = 64, kMaxAura = 4096, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
+constexpr size_t kPiece = 1024, kWindow = 64, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
 constexpr int64_t kResendUs = 400000, kSayUs = 1000000, kGoneUs = 2500000;   // (the group list can blink while a room is joined)
 const Mac kAll{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 const Sha kNoSha{};
@@ -51,7 +51,7 @@ bool skin_net_check(const SkinFiles& f, const Bytes& retail, const std::vector<i
     if (!skin_model_check(f.model, why)) return false;
     if (!skin_model_same_travel(f.model, retail)) { *why = "it moves in another way than the disc's model"; return false; }
     if (!skin_model_same_hits(f.model, retail, hit_bones)) { *why = "it has other hit bones than the disc's model"; return false; }
-    if (!f.aura.empty() && (f.aura.size() > kMaxAura || f.aura.size() < 8 || f.aura.size() != 8 + uint64_t(get32(&f.aura[4])) * 80)) { *why = "a damaged aura file"; return false; }
+    if (!f.aura.empty() && !skin_aura_check(f.aura)) { *why = "a damaged aura file"; return false; }
     dissidia::GimImage g;
     if (!f.face.empty() && (f.face.size() > kMaxFace || !dissidia::gim_decode(f.face.data(), f.face.size(), 0, &g) || g.w > 256 || g.h > 256)) { *why = "a damaged picture"; return false; }
     return true;
