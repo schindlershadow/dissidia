@@ -828,15 +828,16 @@ independent of Raised Surfaces: both are parts of one program per pair of levels
 
 ## Living stages
 
-Two effects that each work without the other, 0-3 = Off / Low / Medium / High: marks (`PSPRECOMP_MARKS`), water (`PSPRECOMP_WATER`). Without a level set the GPU picks, as for Raised Surfaces. `MARKS n`, `WATER n` on the debug socket change them in a running fight.
+Three effects that each work without the others, 0-3 = Off / Low / Medium / High: marks (`PSPRECOMP_MARKS`), water (`PSPRECOMP_WATER`), air
+(`PSPRECOMP_AIR`). Without a level set the GPU picks, as for Raised Surfaces. `MARKS n`, `WATER n`, `AIR n` on the debug socket change them in a running fight.
 
 - Drawing: `runtime/src/psp_livefx.cpp`. What it remembers, without any drawing: `runtime/include/psp_livefx_sim.h` (ctest `livefx`). What the game's stages have:
   `games/dissidia/runtime/stage_live.cpp`; the fighters' places: `dissidia_live_fighters` in `framerate.cpp`.
 - Picture only: the game's memory is read, never written, and its random numbers are not touched. Time is the drawing's clock, so a frame the rollback
   replays changes nothing. A fight with everything on High in one copy only stays in sync.
 - Off costs nothing: no pass, no captured draw, the same picture to the pixel.
-- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust and splashes
-  after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
+- Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust, splashes
+  and air after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
 - `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
 
 **Marks.** The cracks and plates of the game's own slam effects stay on the floor or wall, and dust rolls away from the hit.
@@ -863,6 +864,14 @@ Two effects that each work without the other, 0-3 = Off / Low / Medium / High: m
 | Low | 12 | 14, 0 | 0.019 ms |
 | Medium | 24 | 40, 6 | 0.024 ms |
 | High | 40 | 90, 16 | 0.025 ms |
+
+**Air.** One list per stage of what floats there (`k_shrine` ... `k_madness`): shape, count, two colours, size, way, wind.
+
+- The specks fill a box of 26 x 12 x 26 in front of the camera that wraps, so their number is fixed. Place and look come from a hash of the speck's number, all in the vertex shader; nothing is sent per picture but a few numbers.
+- They fade out within 4.5 units of the camera and are faint in front of a fighter. Only drawn while there are fighters.
+- Low draws 35 % of a list's count, Medium 65 %. High on the Crystal World, one of the fullest: 880 specks.
+- The wind is one block of GLSL, `k_wind`: its main direction and `gust(p, t)`.
+- Cost on Orphan's Cradle: Low 0.009, Medium 0.019, High 0.039 ms. Edge of Madness: lost in the noise.
 
 Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Not measured on a phone or the Deck.
 

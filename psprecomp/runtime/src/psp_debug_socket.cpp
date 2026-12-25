@@ -588,6 +588,12 @@ PspDebugReply psp_debug_handle_line(const char* line,
         psp_water_set_level(std::atoi(line + 6));
         return make_ok_empty();
     }
+    if (std::strncmp(line, "AIR ", 4) == 0) {
+        // AIR <0..3>: the same for what is in the air
+        extern void psp_air_set_level(int level);
+        psp_air_set_level(std::atoi(line + 4));
+        return make_ok_empty();
+    }
     if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
         // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
         extern void ge_draw_set_mesh_extra_mode(int m);

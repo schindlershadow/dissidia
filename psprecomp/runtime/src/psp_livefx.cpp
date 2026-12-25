@@ -38,7 +38,7 @@ struct Level {
     }
     void set(int l) { v.store(std::clamp(l, 0, 3)); }
 };
-Level g_marks{"PSPRECOMP_MARKS", "marks"}, g_water{"PSPRECOMP_WATER", "water"};
+Level g_marks{"PSPRECOMP_MARKS", "marks"}, g_water{"PSPRECOMP_WATER", "water"}, g_air{"PSPRECOMP_AIR", "air"};
 
 // ---- shaders ----
 const char* const k_lib = R"GLSL(
@@ -156,6 +156,73 @@ void main() {
     vec3 p = u_c.xyz + vec3(cos(a), 0.0, sin(a)) * (0.2 + 1.3 * h1(i, 3.0) * x) * k + vec3(0.0, size * 0.7 + 0.8 * h1(i, 4.0) * x * (1.6 - x) * k, 0.0);
     vec4 v = u_view * vec4(p, 1.0); v_col = vec4(0.82, 0.90, 0.96, 0.22 * (1.0 - x) * smoothstep(0.0, 0.05, u_age) * clamp((abs(v.z) - 1.0) / 2.0, 0.0, 1.0));
     v.xy += q * size; v_q = vec3(q, i); gl_Position = u_proj * v;
+}
+)GLSL";
+// ---- in the air (LiveAir) ----
+// The one place where the wind is: its way, and how far the gust at a place has pushed something light (metres, per m/s of wind), as the grass sways (psp_grass.cpp).
+const char* const k_wind = R"GLSL(
+const vec3 k_wind = vec3(0.87, 0.0, 0.49);
+float gust(vec3 p, float t) { return -0.35 * cos(t * 1.3 + p.x * 0.45 + p.z * 0.3); }
+)GLSL";
+const char* const k_air_vs = R"GLSL(
+uniform vec4 u_b;      // the other colour, glow
+uniform vec4 u_move;   // way, sway
+uniform vec4 u_size;   // from, to, flicker, its rate
+uniform vec4 u_band;   // from, to, wind, alpha
+uniform vec4 u_who[4];
+uniform vec4 u_eye;
+uniform int u_shape;
+out vec3 v_q;
+out vec4 v_col;
+void main() {
+    int bead = u_shape == 9 ? gl_VertexID / 6 % 8 : 0; float i = float(u_shape == 9 ? gl_VertexID / 48 : gl_VertexID / 6), k = float(bead); vec2 q = corner(gl_VertexID % 6);
+    float s = 0.6 + 0.8 * h1(i, 4.0), w0 = 40.0 * h1(i, 5.0), t = u_age - k * 0.09, w = t * s + w0; vec3 L = u_n.xyz;
+    vec3 way = u_move.xyz * s, at = vec3(h1(i, 1.0), h1(i, 2.0), h1(i, 3.0)) * L + way * t + u_move.w * vec3(sin(w * 1.1), 0.6 * sin(w * 0.73 + 1.0), cos(w * 0.8));
+    way += u_move.w * s * vec3(1.1 * cos(w * 1.1), 0.44 * cos(w * 0.73 + 1.0), -0.8 * sin(w * 0.8));
+    vec3 carried = k_wind * u_band.z * s; at += carried * t; way += carried;
+    vec3 r = mod(at - u_c.xyz, L) - 0.5 * L, p = u_c.xyz + r; p += carried * gust(p, t);
+    vec3 v = (u_view * vec4(p, 1.0)).xyz; float dist = length(v);
+    float a = u_band.w * (1.0 - smoothstep(0.36, 0.5, max(max(abs(r.x) / L.x, abs(r.y) / L.y), abs(r.z) / L.z))) * smoothstep(1.8, 4.5, dist);   // none in front of the lens
+    if (u_band.y > u_band.x) a *= smoothstep(u_band.x, u_band.x + 0.3, p.y) * (1.0 - smoothstep(mix(u_band.x, u_band.y, 0.4), u_band.y, p.y));
+    for (int j = 0; j < 4; j++) if (u_who[j].w > 0.0) {   // and little in front of a fighter
+        vec3 d = u_who[j].xyz - u_eye.xyz; float along = clamp(dot(p - u_eye.xyz, d) / dot(d, d), 0.0, 1.0); a *= mix(1.0, 0.25 + 0.75 * smoothstep(0.5, 1.5, length(p - u_eye.xyz - along * d)), along < 1.0 ? 1.0 : 0.0);
+    }
+    a *= mix(1.0, pow(0.5 + 0.5 * sin(w * u_size.w), 1.0 + 14.0 * u_size.z) * (1.0 + u_size.z), min(1.0, u_size.z * 2.0));
+    float size = mix(u_size.x, u_size.y, h1(i, 7.0) * h1(i, 7.0)), least = 0.0016 * dist; if (size < least) { a *= size / least; size = least; }
+    vec3 col = mix(u_tint.rgb, u_b.rgb, h1(i, 8.0)); vec2 turn = vec2(1.0, 0.0);
+    if (u_shape == 3 || u_shape == 4 || u_shape == 10) {   // drawn out along its way
+        vec3 go = mat3(u_view) * way; float len = length(go.xy), far = clamp(len / max(length(go), 0.001), 0.4, 1.0); if (len > 0.001) turn = go.xy / len;
+        q.x *= (u_shape == 3 ? 4.0 : u_shape == 4 ? 2.4 : 7.0) * far;
+    } else if (u_shape >= 5 && u_shape <= 8) {             // turns and tumbles
+        float r2 = w * (u_shape == 8 ? 0.6 : 1.9), flip = cos(w * 2.7); turn = vec2(cos(r2), sin(r2)); if (u_shape != 8) { q.y *= 0.2 + 0.8 * abs(flip); col *= 0.80 + 0.20 * flip; }
+    } else if (u_shape == 9) { size *= 1.0 - 0.09 * k; a *= bead == 0 ? 1.0 : 0.34 * (1.0 - k / 8.0); }
+    if (a < 0.003) size = 0.0;
+    q *= size; v.xy += vec2(q.x * turn.x - q.y * turn.y, q.x * turn.y + q.y * turn.x);
+    v_q = vec3(corner(gl_VertexID % 6), i + 0.5); v_col = vec4(col, a); gl_Position = u_proj * vec4(v, 1.0);
+}
+)GLSL";
+const char* const k_air_fs = R"GLSL(
+in vec3 v_q;
+in vec4 v_col;
+uniform vec4 u_b;
+uniform int u_shape;
+layout(location = 0) out vec4 o_c;
+void main() {
+    vec2 q = v_q.xy; float r = length(q), i = floor(v_q.z), m; vec3 c = v_col.rgb;
+    if (u_shape == 0) m = 1.0 - smoothstep(0.1, 1.0, r);
+    else if (u_shape == 1 || u_shape == 9) { m = exp(-r * r * 9.0) + 0.22 * max(1.0 - r, 0.0); c = mix(c, vec3(1.0), 0.6 * exp(-r * r * 40.0)); }
+    else if (u_shape == 2) m = (exp(-r * r * 40.0) + 0.7 * exp(-abs(q.y) * 22.0) * max(1.0 - abs(q.x), 0.0) + 0.7 * exp(-abs(q.x) * 22.0) * max(1.0 - abs(q.y), 0.0)) * max(1.0 - r, 0.0);
+    else if (u_shape == 3) { float y = q.y - 0.5 * sin(q.x * 2.4 + i * 2.3) * (0.4 + 0.6 * q.x * 0.5 + 0.3), e = 1.0 - q.x * q.x; m = (0.75 * exp(-y * y * 40.0) + 0.35 * exp(-y * y * 9.0)) * e * (1.0 - smoothstep(0.8, 1.0, abs(q.y))); }
+    else if (u_shape == 4) { vec2 s = q * vec2(1.9, 1.1) + i * 7.3; float f = noise(s) * 0.6 + noise(s * 2.4) * 0.4; m = (1.0 - smoothstep(0.1, 1.0, r + 0.7 * (f - 0.5))) * (0.5 + f); }
+    else if (u_shape == 5) {   // pointed at both ends, a darker rib
+        float wide = 0.44 * pow(max(1.0 - q.x * q.x, 0.0), 0.75) * (1.0 - 0.25 * q.x), aa = fwidth(q.y) + 0.02; m = 1.0 - smoothstep(wide - aa, wide + aa, abs(q.y)); c *= 0.78 + 0.22 * smoothstep(0.02, 0.10, abs(q.y)) - 0.15 * q.y;
+    } else if (u_shape == 6) { // round, narrow at the stalk, a notch at the tip
+        float x = q.x * 0.5 + 0.5, wide = 0.62 * sqrt(max(x, 0.0)) * sqrt(max(1.0 - pow(x, 5.0), 0.0)), aa = fwidth(q.y) + 0.02; m = (1.0 - smoothstep(wide - aa, wide + aa, abs(q.y))) * smoothstep(0.0, 0.12, (0.86 - q.x) + abs(q.y) * 0.6); c *= 0.82 + 0.18 * x;
+    } else if (u_shape == 7) { vec2 e = fwidth(q) + 0.02, b = 1.0 - smoothstep(vec2(0.9, 0.55) - e, vec2(0.9, 0.55) + e, abs(q)); m = b.x * b.y; }
+    else if (u_shape == 8) {   // a seed on its stalk under a tuft
+        float tuft = max(1.0 - length(q - vec2(0.35, 0.0)) / 0.62, 0.0), an = atan(q.y, q.x + 0.25); m = 0.55 * tuft * (0.55 + 0.45 * cos(an * 16.0)) + 0.8 * exp(-abs(q.y) * 26.0) * step(-0.8, q.x) * step(q.x, 0.2) + exp(-dot(q - vec2(-0.75, 0.0), q - vec2(-0.75, 0.0)) * 160.0);
+    } else m = exp(-q.y * q.y * 14.0) * max(1.0 - abs(q.x), 0.0);
+    float a = clamp(m, 0.0, 1.0) * v_col.a; o_c = vec4(c * a, a * (1.0 - u_b.w));
 }
 )GLSL";
 const char* const k_copy_vs = R"GLSL(
@@ -359,11 +426,33 @@ void splashes(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the
     end();
 }
 
+// ---- in the air ----
+constexpr float k_air[4] = {0, 0.35f, 0.65f, 1};   // of a layer's count
+struct AirProg { Prog p{"air", {k_lib, k_wind, k_air_vs}, {k_noise, k_air_fs}}; GLint b = -1, move = -1, size = -1, band = -1, who = -1, eye = -1, shape = -1; } g_air_prog;
+double air_clock(double stop) {   // with stops: every 4 + stop seconds it starts and comes to rest softly
+    if (stop <= 0) return std::fmod(g_now, 3600.0);
+    const double all = 4 + stop, n = std::floor(g_now / all), x = std::min((g_now - n * all) / 4, 1.0); return std::fmod(n * 2.5 + 2.5 * x * x * (3 - 2 * x), 3600.0);
+}
+void air(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the finished scene
+    if (!g_stage.n_air || !g_n_who) return;   // only in a fight
+    AirProg& p = g_air_prog; const bool fresh = !p.p.tried; begin(fbo, w, h, sc); if (!p.p.use(sc)) { end(); return; }
+    if (fresh) { const auto u = [&](const char* s) { return glGetUniformLocation(p.p.id, s); }; p.b = u("u_b"); p.move = u("u_move"); p.size = u("u_size"); p.band = u("u_band"); p.who = u("u_who"); p.eye = u("u_eye"); p.shape = u("u_shape"); }
+    float eye[3], at[3], who[16] = {}; eye_of(sc, eye); for (int k = 0; k < 3; k++) at[k] = eye[k] - 10.0f * sc.view[3 * k + 2];   // the box lies in front of the camera
+    for (int i = 0; i < std::min(g_n_who, 4); i++) { std::memcpy(who + 4 * i, g_who[i].hip, 12); who[4 * i + 3] = 1; }
+    glUniform4fv(p.who, 4, who); glUniform4f(p.eye, eye[0], eye[1], eye[2], 0); const float box[3] = {26, 12, 26};
+    for (int i = 0; i < g_stage.n_air; i++) {
+        const LiveAir& l = g_stage.air[i]; const int n = std::max(1, int(float(l.count) * k_air[psp_air_level()]));
+        glUniform4f(p.b, l.b[0], l.b[1], l.b[2], l.glow); glUniform4f(p.move, l.move[0], l.move[1], l.move[2], l.sway); glUniform4f(p.size, l.size[0], l.size[1], l.flicker, l.rate);
+        glUniform4f(p.band, l.band[0], l.band[1], l.wind, l.alpha); glUniform1i(p.shape, int(l.shape));
+        p.p.draw(at, 1, box, float(i * 7 + 3), l.a, float(air_clock(l.stop)), l.shape == LiveAir::Light ? n * 8 : n);
+    }
+    end();
+}
 // PSPRECOMP_LIVE_FLIP=<s>: all of it off for s seconds, on for s, with the GPU time of each: what it costs. Only the clock and the drawing care.
 bool flipped_off() {
     static const int flip = [] { const char* e = ENV_HOT("PSPRECOMP_LIVE_FLIP"); return e ? std::max(std::atoi(e), 1) : 0; }(); if (!flip) return false;
     const bool on = std::time(nullptr) / flip & 1; static bool was = on;
-    if (on != was) { std::fprintf(stderr, "[LIVE] %s (marks %d water %d): GPU %.3f ms/frame, %zu pieces, %zu dust, %zu rings\n", was ? "on" : "off", psp_marks_level(), psp_water_level(), vkgl::take_gpu_ms(), g_kept.size(), g_cracks.bursts.size(), g_rings.rings.size()); was = on; }
+    if (on != was) { std::fprintf(stderr, "[LIVE] %s (marks %d water %d air %d): GPU %.3f ms/frame, %zu pieces, %zu dust, %zu rings\n", was ? "on" : "off", psp_marks_level(), psp_water_level(), psp_air_level(), vkgl::take_gpu_ms(), g_kept.size(), g_cracks.bursts.size(), g_rings.rings.size()); was = on; }
     return !on;
 }
 }  // namespace
@@ -374,10 +463,12 @@ void psp_marks_set_textures(const uint64_t* ids, int n) { g_mark_tex.insert(ids,
 
 int psp_water_level() { return g_water.get(); }
 void psp_water_set_level(int level) { g_water.set(level); }
+int psp_air_level() { return g_air.get(); }
+void psp_air_set_level(int level) { g_air.set(level); }
 void psp_livefx_set_fighters(int (*fn)(LiveFighter*, int)) { g_fighters = fn; }
 void psp_livefx_set_stage(LiveStage (*fn)()) { g_stage_of = fn; }
 
-bool psp_livefx_on() { return psp_marks_level() > 0 || psp_water_level() > 0; }
+bool psp_livefx_on() { return psp_marks_level() > 0 || psp_water_level() > 0 || psp_air_level() > 0; }
 void psp_livefx_forget() { g_cracks.clear(); g_kept.clear(); g_rings.clear(); }
 void psp_livefx_next() {
     g_open = g_drawn = g_copy = false;
@@ -407,6 +498,7 @@ void psp_livefx_over(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
     if (flipped_off()) return;
     if (g_open && psp_marks_level()) dust(fbo, w, h, sc);
     if (psp_water_level()) splashes(fbo, w, h, sc);
+    if (psp_air_level()) air(fbo, w, h, sc);
 }
 
 bool psp_marks_texture(uint64_t id) { return g_mark_tex.count(id) != 0; }

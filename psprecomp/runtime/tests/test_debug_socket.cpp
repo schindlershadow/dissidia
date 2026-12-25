@@ -50,6 +50,7 @@ void psp_trees_set_level(int) {}
 void psp_crystals_set_level(int) {}
 void psp_marks_set_level(int) {}
 void psp_water_set_level(int) {}
+void psp_air_set_level(int) {}
 void ge_draw_dump_targets(const char*) {}
 void ge_draw_record_frames(int, const char*) {}
 static int64_t g_fast_forward_ms = -1;   // what FF last asked the display for

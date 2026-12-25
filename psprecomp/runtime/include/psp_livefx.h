@@ -1,5 +1,5 @@
 #pragma once
-// Living stages (docs/GRAPHICS.md "Living stages"): the broken floor of a slam stays for a while, and water answers the fighters. Picture only: nothing is written to the game.
+// Living stages (docs/GRAPHICS.md "Living stages"): the broken floor of a slam stays for a while, water answers the fighters, and every stage has something in its air. Picture only: nothing is written to the game.
 // Render thread, except the levels.
 #include "psp_ge_shader.h"
 #include "psp_screenfx.h"
@@ -14,11 +14,28 @@ void psp_marks_set_level(int level);
 int psp_water_level();
 void psp_water_set_level(int level);
 
+/// The same for what is in the air (PSPRECOMP_AIR).
+int psp_air_level();
+void psp_air_set_level(int level);
+
 /// A fighter as the drawing sees it. slam: 1 = down on the floor.
 struct LiveFighter { float feet[3], hip[3]; int slam; };
 void psp_livefx_set_fighters(int (*fn)(LiveFighter*, int max));
-/// What the stage has. water: its floor at height water_y is water.
-struct LiveStage { bool water = false; float water_y = 0; };
+/// One kind of thing in the air. The specks fill a box in front of the camera that wraps, so there are always the same few; metres and seconds.
+struct LiveAir {
+    enum Shape { Dust, Glow, Glint, Thread, Cloud, Leaf, Petal, Paper, Seed, Light, Spark } shape;   // Light: with a tail of eight
+    int count;                // on High
+    float a[3], b[3];         // each speck's colour lies between the two
+    float alpha, glow;        // glow: 1 adds light, 0 covers
+    float size[2];            // half its width, from .. to; of a thread or cloud: half its height
+    float move[3], sway;      // where it goes, and how far it strays from the straight way
+    float wind = 0;           // metres per second along the wind
+    float flicker = 0, rate = 1;   // 0 steady .. 1 only seen in short flashes, and how fast
+    float stop = 0;           // it hangs still for this long, every 4 s
+    float band[2] = {0, 0};   // only between these heights (the world's), when the second is higher
+};
+/// What the stage has. water: its floor at height water_y is water. air: a static list.
+struct LiveStage { bool water = false; float water_y = 0; const LiveAir* air = nullptr; int n_air = 0; };
 void psp_livefx_set_stage(LiveStage (*fn)());
 /// The textures of the game's broken floors and walls, by texture-pack id. A static list.
 void psp_marks_set_textures(const uint64_t* ids, int n);
