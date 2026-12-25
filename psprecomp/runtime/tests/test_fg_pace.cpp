@@ -485,30 +485,6 @@ static void cold_batch_counts_for_nothing() {
     CHECK(h.floor() == 3);
 }
 
-// A host that is never in time: a rest after 2 s, a short try, a longer rest; a working one never rests.
-static void useless_generation_rests() {
-    FgRest r;
-    double t = 0;
-    auto run = [&](double ms, int wanted, int every) {   // real frames at 30 fps up to ms; every Nth one gets its frames shown
-        int tried = 0;
-        for (int i = 0; t < ms; i++, t += 1000.0 / 30)
-            if (!r.resting(t)) { r.add(t, wanted, every && i % every == 0 ? wanted : 0); tried++; }
-        return tried;
-    };
-    CHECK(run(60000, 1, 1) >= 1800);
-    CHECK(run(120000, 3, 2) >= 1800);        // less under load is fine
-    const int nothing = run(240000, 1, 0);   // 2 s tries after rests of 5, 10, 20, 40, 40 s
-    CHECK(nothing > 6 * 55 && nothing < 8 * 65);
-    CHECK(run(300000, 1, 1) > 600);          // well again: at most one rest later it generates all the time
-    CHECK(run(360000, 1, 1) >= 1800);
-    for (const double end = t + 4200; t < end && !r.resting(t); t += 1000.0 / 30) r.add(t, 1, 0);
-    CHECK(r.resting(t) && !r.resting(t + 5000));   // and its first rest is short again
-    FgRest p;   // a pause in between does not count as time without frames
-    p.add(0, 1, 0);
-    p.add(10000, 1, 0);
-    CHECK(!p.resting(10001));
-}
-
 // Fill with a fast host never ends above the old schedule, also after the game's rate changes and at rates a little off a
 // half or whole of the target, where the slots slide against the real frames and the delay rises in both (13 ms at 70,
 // 18 ms at 61 at a target of 120).
@@ -580,7 +556,6 @@ int main() {
     spikes();
     cold_batch_counts_for_nothing();
     changes_settle();
-    useless_generation_rests();
     fill_is_never_above_the_old_schedule();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();

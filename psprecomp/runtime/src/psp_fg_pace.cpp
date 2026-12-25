@@ -126,19 +126,6 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
     return n;
 }
 
-void FgRest::add(double now_ms, int wanted, int shown) {
-    if (since_ < 0 || now_ms - last_ > 500) { since_ = now_ms; wanted_ = shown_ = 0; }   // a pause or a rest: count afresh
-    last_ = now_ms;
-    wanted_ += wanted;
-    shown_ += shown;
-    if (now_ms - since_ < 2000) return;
-    if (shown_ * 10 < wanted_) {
-        until_ = now_ms + rest_;
-        rest_ = std::min(rest_ * 2, 40000.0);
-    } else rest_ = 5000;
-    since_ = -1;
-}
-
 void FgNeed::reset() {
     on_ = false;
     since_ = -1;

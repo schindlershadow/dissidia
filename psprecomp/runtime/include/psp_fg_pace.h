@@ -63,19 +63,6 @@ private:
     bool cold_ = true;
 };
 
-// A host that cannot keep up (a saturated GPU) must not go on costing frames for nothing: under 1 generated frame shown in
-// 10 wanted over 2 s, generation rests for 5 s, then tries again, resting twice as long each time it fails again (40 s at
-// most).
-class FgRest {
-public:
-    bool resting(double now_ms) const { return now_ms < until_; }
-    void add(double now_ms, int wanted, int shown);   // one real frame's generated frames
-
-private:
-    double since_ = -1, last_ = 0, until_ = 0, rest_ = 5000;
-    int wanted_ = 0, shown_ = 0;
-};
-
 class FgNeed {   // fill mode: is generation needed?
 public:
     void reset();
