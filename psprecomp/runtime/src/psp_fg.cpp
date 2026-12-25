@@ -95,6 +95,7 @@ struct State {
     double due = 0;          // the last real frame's due time
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
+    bool behind = false;     // the last real frame wanted pictures while the host still owed some
     double sent_at = 0, restart_at = 0;
     int refused_w = 0, refused_h = 0;
     GeSceneFrame prev;       // the real frame before, if it was usable
@@ -565,9 +566,12 @@ bool present(GLuint fbo) {
             S.late = true;
         }
         S.fed = ok;
-        if (plan == FgSend::Both) S.host_time.restart();   // the host's first batch after a break
+        // The host's first batch after a break runs cold. Not one after a frame skipped because it was busy: with every
+        // other batch skipped, the host's time would never be learnt.
+        if (plan == FgSend::Both && !S.behind) S.host_time.restart();
         sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
+    S.behind = gens > 0 && plan == FgSend::Nothing;
 
     for (int k = 0; k < gens && sent; k++) {
         const double t0 = present_now_ms();
