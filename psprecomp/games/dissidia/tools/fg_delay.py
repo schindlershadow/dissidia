@@ -2,8 +2,8 @@
 """Input delay with frame generation: from a key press to the first present whose picture shows it.
   fg_delay.py --work <work folder> --mako <MAKO FG folder> [--settings off@60 fill@120/7:1 ...] [--presses 100] [--rounds 4]
               [--proof MS] [--env K=V ...] [--out DIR]
-Run it on a display of 1280x720 or more with the window in the middle (fg_check's Xvfb; a headless gamescope through
-BT_DISPLAY). A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Each round plays every setting
+Run it on an X display of its own (fg_check's Xvfb; a headless gamescope through BT_DISPLAY): it reads the game's
+window, found by its size (--window), because a rootless X server such as gamescope's has no readable root. A setting is MODE@FRAMERATE[/PSPRECOMP_GE_SLOW]; MODE is off, fill, 2, 3 or 4. Each round plays every setting
 once (one game per block) in a new random order, until each has --presses presses.
 
 One press: a standing fight (frozen dummy), Cross (jump) sent with XTEST to the game's X server at a random moment (so it falls
@@ -44,13 +44,15 @@ class XImage(C.Structure):
 
 
 class Screen:
-    """One X connection: the fighter's part of the screen (as thumbnails) and fake key events."""
+    """One X connection: the fighter's part of the game's window (as thumbnails) and fake key events."""
 
-    def __init__(self, display):
+    def __init__(self, display, size):
         x, t = C.CDLL('libX11.so.6'), C.CDLL('libXtst.so.6')
         P, U, I = C.c_void_p, C.c_ulong, C.c_int
-        for f, res, args in ((x.XOpenDisplay, P, [C.c_char_p]), (x.XDefaultRootWindow, U, [P]), (x.XDefaultScreen, I, [P]),
-                             (x.XDisplayWidth, I, [P, I]), (x.XDisplayHeight, I, [P, I]), (x.XFlush, I, [P]), (x.XSync, I, [P, I]),
+        for f, res, args in ((x.XOpenDisplay, P, [C.c_char_p]), (x.XDefaultRootWindow, U, [P]),
+                             (x.XQueryTree, I, [P, U, C.POINTER(U), C.POINTER(U), C.POINTER(C.POINTER(U)), C.POINTER(C.c_uint)]),
+                             (x.XGetGeometry, I, [P, U, C.POINTER(U), C.POINTER(I), C.POINTER(I)] + [C.POINTER(C.c_uint)] * 4),
+                             (x.XFree, I, [P]), (x.XFlush, I, [P]), (x.XSync, I, [P, I]),
                              (x.XGetImage, C.POINTER(XImage), [P, U, I, I, C.c_uint, C.c_uint, U, I]), (x.XDestroyImage, I, [P]),
                              (x.XKeysymToKeycode, C.c_ubyte, [P, U]), (t.XTestFakeKeyEvent, I, [P, C.c_uint, I, U])):
             f.restype, f.argtypes = res, args
@@ -58,18 +60,32 @@ class Screen:
         self.d = x.XOpenDisplay(display.encode())
         if not self.d:
             raise RuntimeError('no X display %s' % display)
-        s = x.XDefaultScreen(self.d)
-        sw, sh = x.XDisplayWidth(self.d, s), x.XDisplayHeight(self.d, s)
-        if sw < 1280 or sh < 720:   # XGetImage outside the screen: Xlib exits the process, and no `finally` stops the game
-            raise RuntimeError('cannot read the screen: %s is %dx%d, 1280x720 or more is needed' % (display, sw, sh))
-        # the picture of a 960x544 window in the middle of the screen, without the HUD rows at its top and bottom (their numbers move)
-        self.root, self.w, self.h = x.XDefaultRootWindow(self.d), 960, 380
-        self.left, self.top = (sw - self.w) // 2, sh // 2 - 240
+        ww, wh = (int(v) for v in size.split('x'))
+        if wh < 412:   # XGetImage outside the window: Xlib exits the process, and no `finally` stops the game
+            raise RuntimeError('cannot read the window: %s, 412 rows or more are needed' % size)
+        # the window's picture without the HUD rows at its top and bottom (their numbers move)
+        self.win, self.w, self.h, self.left, self.top = self.window(ww, wh), ww, 380, 0, 32
         self.key_code = x.XKeysymToKeycode(self.d, ord('x'))   # Cross in the default keyboard layout
+
+    def window(self, w, h):
+        """The window of w x h on this display."""
+        x, U, u = self.x, C.c_ulong, C.c_uint
+        todo = [x.XDefaultRootWindow(self.d)]
+        for win in todo:   # grows while walked
+            root, parent, kids, n = U(), U(), C.POINTER(U)(), u()
+            if x.XQueryTree(self.d, win, C.byref(root), C.byref(parent), C.byref(kids), C.byref(n)):
+                todo += kids[:n.value]
+                if kids:
+                    x.XFree(kids)
+            gx, gy, gw, gh, border, depth = C.c_int(), C.c_int(), u(), u(), u(), u()
+            x.XGetGeometry(self.d, win, C.byref(root), C.byref(gx), C.byref(gy), C.byref(gw), C.byref(gh), C.byref(border), C.byref(depth))
+            if (gw.value, gh.value) == (w, h) and parent.value:
+                return win
+        raise RuntimeError('no %dx%d window on the display' % (w, h))
 
     def grab(self):
         """(time the read finished, thumbnail of the green channel)"""
-        p = self.x.XGetImage(self.d, self.root, self.left, self.top, self.w, self.h, 0xFFFFFFFF, 2)
+        p = self.x.XGetImage(self.d, self.win, self.left, self.top, self.w, self.h, 0xFFFFFFFF, 2)
         now = time.monotonic()
         if not p:
             raise SystemExit('cannot read the screen: XGetImage failed')
@@ -250,7 +266,7 @@ def block(a, setting, n, rnd, results, skipped, first=False):
     try:
         r.wait(r'pad is live from here', timeout=300)
         time.sleep(8)
-        scr = Screen(r.display)
+        scr = Screen(r.display, a.window)
         presents = Presents(r.g.log)
         done = k = 0
         lost = dict.fromkeys(('still', 'noisy', 'not generating'), 0)
