@@ -1461,7 +1461,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (odd_round && (cap > 0 || dissidia_ttnet_running()) && overlay_id() == 1 && rate < kUnlocked) { const int n = rate / 30; if (n > 1 && (n & (n - 1)) != 0 || rate % 30) { int m = 1; while (m * 30 < rate) m <<= 1; rate = std::min(240, m * 30); } } }
         // test aid PSPRECOMP_TEST_RATE_FLIP=<ms>: online, this copy's Frame Rate moves between its own and 30 every <ms> of a fight
         { static const int flip = ENV_HOT("PSPRECOMP_TEST_RATE_FLIP") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_FLIP")) : 0;
-          if (flip > 0 && own_rate && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
+          // PSPRECOMP_TEST_CAP_ZERO=<ms>: the group cap reads 0 every other <ms> of a fight (a peer expired or reconnecting); the flip goes on then.
+           static const int zero = ENV_HOT("PSPRECOMP_TEST_CAP_ZERO") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_CAP_ZERO")) : 0;
+           if (zero > 0) psp_adhoc_test_cap_zero(battle_running() && ((static_cast<int64_t>(l30_now_ms()) / zero) & 1));
+           if (flip > 0 && (own_rate || zero > 0) && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the

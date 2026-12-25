@@ -504,6 +504,9 @@ def scenarios():
     # (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step.
     L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=60, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
                env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, max_lead=2.5, limits={'min_fps_frac': 0.4}))
+    # The group cap reading 0 on copy B (peer expired / reconnecting) while its Frame Rate is at 30: 30 Hz logic must stay on.
+    L.append(S('det_cap_zero', 'determinism', ['determinism', 'all'], 'as det_rate_flip, and copy B\'s group cap reads 0 every few seconds', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100', 'PSPRECOMP_TEST_CAP_ZERO': '1700'}, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
