@@ -159,6 +159,9 @@ if importlib.util.find_spec('scipy'):
     c_ = np.array([[0.5, 0, .02], [.9, .8, .02], [.5, .5, 0]]); W_ = [{'l_tibia': 1.0}, {'r_femur': 1.0}, {'l_hand': 1.0}]
     B._skirt(c_, W_, np.array([1, 1, 1]), [{'parts': [1], 'bones': 'cuffs'}], (r_, rt_, rw_), lambda *a: None)
     assert abs(W_[0]['b_cuffs1a'] - .5) < 1e-6 and W_[1].get('l_femur', 0) > .8 and 'r_femur' not in W_[1] and W_[2] == {'l_hand': 1.0}, W_
+    c2, hip_ = np.array([[0.5, 0, .02]]), r_[2]
+    B._skirt(c2, [{'l_tibia': 1.0}], np.array([1]), [{'parts': [1], 'bones': 'cuffs', 'out': .1}], (r_, rt_, rw_), lambda *a: None)
+    d0, d1 = (np.linalg.norm((x - hip_)[[0, 2]]) for x in (c_[0], c2[0])); assert abs(d1 - d0 - .1) < 1e-6 and c2[0, 1] == 0, c2
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})

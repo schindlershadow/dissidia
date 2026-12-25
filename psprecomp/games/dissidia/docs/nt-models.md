@@ -267,9 +267,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   overwrite the picture (Bartz's swords were white).
 - `_whole_capes` (v15, every fighter): a cape's hem next to the coat took the coat's bones (up to .97) and stayed behind when
   the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
+- `motion.places` (v15, every fighter): `mend` and `settle` treat vertices at one place as a texture seam, but not where a
+  left and a right limb only touch at rest: Zidane's boot tops averaged there, and a spike hung between them.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
-  The Emperor's pink hip cloth too (a thigh stood out of it at rest). Not the Onion Knight's: NT's cape hangs closer, it came through it.
+  The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run. Not the Onion Knight's: NT's cape hangs closer, it came through it.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
