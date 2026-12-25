@@ -386,8 +386,7 @@ bool present(GLuint fbo) {
     const bool usable = ge_draw_scene_frame(&cur);
     const double dt = now - S.last;
     S.last = now;
-    if (dt > 0 && dt < 100) S.real_ms = S.real_ms > 0 ? S.real_ms + (dt - S.real_ms) * 0.1 : dt;
-    else { S.real_ms = 0; S.need.reset(); }
+    if (fg_frame_time(dt, &S.real_ms)) { S.need.reset(); S.backoff.restart_window(); }
     const GeSceneFrame prev = S.prev;
     S.prev = usable ? cur : GeSceneFrame{};
     const GLuint prev_fbo = S.prev_fbo;
@@ -407,6 +406,7 @@ bool present(GLuint fbo) {
         fg_scene_size(cur.w, cur.h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
+    if (!allow || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause or a menu is a real break
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");
@@ -416,8 +416,7 @@ bool present(GLuint fbo) {
     double target = g_target > 0 ? double(g_target) : 60.0;
     if (hz > 0) target = std::min(target, hz);
     const bool nx = mode != FgMode::Fill;
-    // Unlocked without vsync: the game may draw more than the target, so no rate shown means that Off cannot be better
-    const double limit = nx && g_unlocked && hz <= 0 ? 1e9 : target;
+    const double limit = fg_limit(target, nx, g_unlocked, hz);
     // another target, refresh rate (or vsync) or size is another question; a new fight also has to settle first
     if (const std::array<double, 5> judged{limit, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
         S.judged = judged;
@@ -431,7 +430,7 @@ bool present(GLuint fbo) {
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
     if (!wants && !stepped_back) S.backoff.fill_idle(S.real_ms, limit);
     const bool real_only = stepped_back || (wants && S.backoff.again);
-    if ((real_only || !wants) && !S.timed && dt > 0 && dt < 100) {   // presented as with Off
+    if ((real_only || !wants) && !S.timed && dt > 0 && dt < FgBackoff::kLong) {   // presented as with Off
         if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
         if (stepped_back && S.backoff.until <= 0) std::fprintf(stderr, "[FG] trying again: the scene got heavier\n");
     }

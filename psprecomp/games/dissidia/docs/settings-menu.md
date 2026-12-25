@@ -208,14 +208,17 @@ reason is shown on the Result row and real frames are presented.
   0.95 x the target (cap or refresh rate), Off cannot be better: nothing is measured and nothing steps back. Below that, the rate without
   generation is needed: for Fill it is the last quarter to half second before it switches on; with none (2x/3x/4x, or a Fill that was on
   from the fight's start) a measuring pause comes about 6 s into the fight, and again after every 2 min of generation below the target.
-  The pause is 2 s of frames as with Off (no cap): 1 s to settle, 1 s measured. For Fill, frames that reached 99 % of the target do not count
-  in that second (nothing was missing: a light moment), and a pause during which Fill goes idle in a light moment is dropped. Every 3 s of generating frames are judged: shown under
+  The pause is 2 s of frames as with Off (no cap): 1 s to settle, 1 s measured. For Fill, quarter seconds that ran at 99 % of the target or more do not
+  count in that second (nothing was missing: a light moment), and a pause during which Fill goes idle in a light moment is dropped. A pause
+  lasts 5 s at most; then what it has decides. Every 3 s of generating frames are judged: shown under
   min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for 30 s, doubled on every failure up to
   5 min; 30 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
   under 0.9 x the old one and what generation showed would beat it (a heavier scene). With "Unlocked" and vsync off the game may draw
   more than the refresh rate, so 2x/3x/4x have no "cannot be better" level: they are measured about 6 s in and every 2 min.
   Nothing from the first 5 s of a fight, or the second after a cut or after generation, counts (a camera cut during a pause or step back
-  is not seen and counts). Fill's idle time, the pause menu, EX Bursts and cuts neither count nor reset; a new fight, mode, engine,
+  is not seen and counts). A long frame (100 ms or more) leaves only its own
+  interval out. A cut, the pause menu, the settings menu, EX Bursts or a gap over 1 s start the 3 s anew; Fill's idle time neither counts nor
+  resets the 2 minutes. A new fight, mode, engine,
   target, refresh rate, vsync or size starts afresh. Frames the presenter lost do not count as shown. Both engines; `[FG] N real fps
   without generation`, `[FG] stepping back` and `[FG] trying again` in the log, no toast.
 

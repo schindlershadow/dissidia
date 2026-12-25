@@ -56,16 +56,23 @@ struct FgFixed {
     }
 };
 
-// Generation must be better than Off, or it steps back. `limit` is the most Off could show (cap, refresh; 1e9 = no limit):
+// The most Off could show: the target (the player's frame rate, with vsync at most the refresh rate). Unlocked without
+// vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
+inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
+
+// Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
 // while generation shows 95 % of it, Off cannot be better, and nothing is measured. `base` is the rate the game reaches with
 // real frames only, from frames presented as with Off: for Fill, the last quarter to half second before it switches on (the
 // frames that were missing); else 1 s of them after 1 s to settle (5 s into a fight), in a measuring pause or while stepped
-// back (Fill leaves out the frames of them that reached 99 % of the limit: nothing was missing there). The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
+// back (Fill leaves out the quarter seconds of them that ran at 99 % of the limit or more: nothing was missing there). A
+// pause ends after 5 s with what it has. The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
 // 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x limit) and it is off for 30 s, doubled on every
-// further failure up to 5 min. Time that is neither (Fill idle, pause, menus) neither counts nor resets.
+// further failure up to 5 min. A long frame (100 ms or more) leaves only its own interval out, of the base and of the
+// judged frames alike. A cut, a pause, a menu or a gap over 1 s starts the 3 s anew.
 // shortcut: no scene split while measuring or stepped back, so a camera cut there counts in the rate.
 struct FgBackoff {
     static constexpr double kFight = 5000, kSettle = 1000, kBucket = 250, kMeasure = 1000, kAgain = 120000;
+    static constexpr double kLong = 100, kPauseMax = 5000;
     struct Rate { double ms = 0; int n = 0; };
     double base = 0;                 // 0: not known
     bool again = false;              // a measuring pause is due: frames must be presented as with Off
@@ -73,29 +80,45 @@ struct FgBackoff {
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
     double ms = 0, held = 0, unchecked = 0, pause = 30000, until = 0;   // until 0: not stepped back
     double saw_shown = 0, saw_base = 0;                                 // fps of the window that stepped back
+    double asked = 0;                // when the measuring pause began; 0: none
     int frames = 0, shown = 0;
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
-    void cut() { settle = std::max(settle, kSettle); }
-    // Fill idle: in a light moment a pause is dropped. Not after a long frame (Fill restarts its count): the game is still slow.
+    void restart_window() { ms = 0; frames = shown = 0; }
+    void cut() { settle = std::max(settle, kSettle); restart_window(); }
+    // Fill idle: in a light moment a pause is dropped. Not while the game is still slow, or its speed is not known.
     void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }
     // True while stepped back. *retry: it ends with this call.
     bool off(double now_ms, bool* retry = nullptr) {
         const bool over = until > 0 && now_ms >= until;
         if (over) until = 0;
         if (retry) *retry = over;
+        // a pause ends by the clock too: with its slow quarter seconds, or (none: all at the limit) the last one as it was
+        if (!again) asked = 0;
+        else if (asked <= 0) asked = now_ms;
+        else if (now_ms - asked >= kPauseMax) {
+            const Rate r = meas.n ? meas : prev;
+            if (r.n) base = r.n * 1000.0 / r.ms;
+            meas = cur = prev = Rate{};
+            again = false;
+        }
         return until > 0;
     }
     // A real frame presented as with Off, dt_ms after the one before. True: a baseline that was waited for is there now.
     // Stepped back against a much lighter scene, so that what generation showed would do in this one, ends the step back.
     bool off_frame(double dt_ms, double limit, bool fill) {
-        const double dt = std::clamp(dt_ms, 0.0, 250.0);
+        if (dt_ms >= kLong) return false;
+        const double dt = std::max(dt_ms, 0.0);
         if (settle > 0) { settle -= dt; return false; }
         cur.ms += dt;
         cur.n++;
-        // Fill: a frame that was not missing anything is from a light moment, where nothing is to be judged
-        if (!fill || dt * 0.99 * limit > 1000) { meas.ms += dt; meas.n++; }
-        if (cur.ms >= kBucket) { prev = cur; cur = Rate{}; }
+        if (cur.ms >= kBucket) {
+            // Fill: a quarter second that was missing nothing is from a light moment, where nothing is to be judged. Not
+            // frame by frame: with vsync the frames of a slow game are 16.7 or 33.3 ms, and only the slow ones would count.
+            if (!fill || cur.n * 1000.0 < 0.99 * limit * cur.ms) { meas.ms += cur.ms; meas.n += cur.n; }
+            prev = cur;
+            cur = Rate{};
+        }
         if (meas.ms < kMeasure) return false;
         const double rate = meas.n * 1000.0 / meas.ms;
         const bool waited = again || base <= 0;
@@ -119,7 +142,8 @@ struct FgBackoff {
     // A generating frame that counts, dt_ms after the one before, and the generated frames of it that reached the screen
     // (less than 0: real frames were lost). True: it steps back now.
     bool add(double now_ms, double dt_ms, int shown_n, double limit, double* pause_ms = nullptr) {
-        ms += std::clamp(dt_ms, 0.0, 250.0);   // a hitch is not 3 s of evidence
+        if (dt_ms >= kLong) return false;
+        ms += std::max(dt_ms, 0.0);
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
@@ -143,6 +167,17 @@ struct FgBackoff {
         return worse;
     }
 };
+
+// The smoothed real frame time, from the time since the frame before. A long frame leaves only its own interval out;
+// true: a gap over 1 s, a real break, after which what was measured (FgNeed, the judged 3 s) starts anew.
+inline bool fg_frame_time(double dt_ms, double* real_ms) {
+    if (dt_ms > 0 && dt_ms < FgBackoff::kLong) *real_ms = *real_ms > 0 ? *real_ms + (dt_ms - *real_ms) * 0.1 : dt_ms;
+    else if (!(dt_ms > 0 && dt_ms <= 1000)) {
+        *real_ms = 0;
+        return true;
+    }
+    return false;
+}
 
 // What one real frame may wait for the host, in all. Only time spent waiting on it is charged, never our own work.
 struct FgHostBudget {

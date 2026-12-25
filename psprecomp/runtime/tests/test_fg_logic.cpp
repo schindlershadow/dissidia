@@ -61,6 +61,8 @@ int main() {
         CHECK(g.update(2, 0, 60) == 2 && g.update(2, 1000.0 / 60, 60) == 1);   // the first measured frame counts at once
     }
 
+    CHECK(fg_limit(60, true, true, 0) == 1e9);    // the limit: Unlocked without vsync has none for 2x/3x/4x
+    CHECK(fg_limit(60, true, true, 60) == 60 && fg_limit(60, false, true, 0) == 60 && fg_limit(60, true, false, 0) == 60);
     { FgHostBudget b; CHECK(b.left() == 100); }        // slow own work is never charged
     { FgHostBudget b; b.charge(40); CHECK(b.left() == 60); }
     { FgHostBudget b; b.charge(100.4); CHECK(b.left() == 0); }
@@ -103,10 +105,12 @@ int main() {
             FgBackoff b;
             FgNeed need;
             bool nx = false, fill_need = false;   // fill_need: FgNeed decides as in the game; else Fill is on throughout
-            double now = 1000, due = 0;
+            double now = 1000, due = 0, real_ms = 0;
             double gen_ms = 0, pause_ms = 0;      // time spent generating, and in measuring pauses
             double worse_ms = 0;                  // generating while Off would show more
-            double flap = 0, flap_at = 0;         // ms between long frames, each of which restarts FgNeed
+            int every = 0, frame = 0;             // every n-th frame takes long_ms: nothing is generated for it
+            double long_ms = 150;
+            double fast = -1, vsync = 0;          // >= 0: with real frames only, this share is 16.7 ms and the rest 33.3 ms
             // `seconds` in which the game reaches `off_fps` with real frames only; generating, it renders `real` frames a
             // second of which `shown` reach the screen. Returns how often it stepped back.
             int run(double seconds, double off_fps, double real, double shown, double target) {
@@ -114,20 +118,22 @@ int main() {
                 bool gen = false;
                 for (const double end = now + seconds * 1000; now < end;) {
                     const bool stepped = b.off(now);
-                    const bool wants = !stepped && (nx || !fill_need || need.update(gen ? real : off_fps, target, now));
-                    if (flap > 0 && now >= flap_at) { flap_at = now + flap; need.reset(); }   // a long frame
-                    if (!wants && !stepped) b.fill_idle(1000.0 / off_fps, target);
+                    const bool wants = !stepped && (nx || !fill_need || need.update(real_ms > 0 ? 1000 / real_ms : off_fps, target, now));
+                    if (!wants && !stepped) b.fill_idle(real_ms > 0 ? real_ms : 1000.0 / off_fps, target);
                     const bool pausing = wants && b.again;
                     gen = wants && !pausing;
-                    const double dt = 1000.0 / (gen ? real : off_fps);
+                    const bool slow = every > 0 && ++frame % every == 0;
+                    double dt = 1000.0 / (gen ? real : off_fps);
+                    if (!gen && fast >= 0) { vsync += fast; dt = 1000.0 / (vsync >= 1 ? 60 : 30); vsync -= std::floor(vsync); }
+                    if (slow) dt = long_ms;
                     now += dt;
+                    if (fg_frame_time(dt, &real_ms)) need.reset();
                     if (!gen) { b.off_frame(dt, target, !nx); if (pausing) pause_ms += dt; continue; }
                     b.generating(dt, !nx);
                     gen_ms += dt;
                     if (shown < off_fps) worse_ms += dt;
-                    due += shown / real - 1;
-                    const int n = int(std::floor(due + 1e-9));
-                    due -= n;
+                    int n = 0;
+                    if (!slow) { due += shown / real - 1; n = int(std::floor(due + 1e-9)); due -= n; }
                     steps += b.add(now, dt, n, target);
                 }
                 return steps;
@@ -275,12 +281,64 @@ int main() {
             k.b.new_fight();
             CHECK(k.run(100, 40, 30, 59, 60) == 0 && k.pause_ms == 0);
         }
-        {   // heavily loaded, a long frame every 2 s keeps restarting Fill: Off is still measured, and 19 against 17 steps back
+        {   // saturated (55 ms frames), a 130 ms frame every 20th: 19 shown against 18.2 steps back within the first 15 s
             Rig g;
             g.fill_need = true;
-            g.flap = 2000;
+            g.every = 20;
+            g.long_ms = 130;
             g.b.new_fight();
-            CHECK(g.run(60, 17, 16, 19, 120) >= 1);
+            CHECK(g.run(15, 18.2, 16.6, 19, 120) == 1);
+        }
+        {   // long frames leave out only themselves: Fill goes on generating, and 2x that helps is never stepped back
+            Rig g;
+            g.fill_need = true;
+            g.every = 20;
+            CHECK(g.run(600, 30, 28, 55, 60) == 0 && g.gen_ms > 500000);
+            Rig h;
+            h.nx = true;
+            h.every = 30;
+            h.long_ms = 200;
+            CHECK(h.run(600, 40, 30, 52, 60) == 0);   // counted as a frame that showed nothing, it would be 43 against 46
+        }
+        {   // what restarts the counts: not a long frame, only a gap over 1 s
+            double ms = 20;
+            CHECK(!fg_frame_time(150, &ms) && !fg_frame_time(1000, &ms) && ms == 20);
+            CHECK(fg_frame_time(1001, &ms) && ms == 0);
+        }
+        for (const bool helps : {true, false}) {   // a loading hitch (1.5 s), then normal frames: judged by those alone
+            Rig g;
+            g.nx = true;
+            g.run(20, 60, 60, 60, 60);
+            CHECK(!g.b.add(g.now += 1500, 1500, 0, 60));
+            const int steps = helps ? g.run(30, 40, 34, 57, 60) : g.run(30, 56, 21, 41, 60);
+            CHECK(helps ? steps == 0 : steps == 1);
+        }
+        for (const bool menu : {false, true}) {   // a cut or a menu starts the 3 s anew
+            FgBackoff b;
+            b.base = 50;
+            auto frames = [&](double seconds) {
+                bool stepped = false;
+                for (int i = 0; i < seconds * 20; i++) stepped |= b.add(1000, 50, 0, 60);
+                return stepped;
+            };
+            CHECK(!frames(2.5));
+            menu ? b.restart_window() : b.cut();
+            CHECK(!frames(2.5));
+            CHECK(frames(0.6));
+        }
+        for (const double fast : {0.7, 0.9, 0.95}) {   // vsync: Off's frames are 16.7 or 33.3 ms; 41 shown is worse than any mix
+            Rig g;
+            g.fast = fast;
+            const double off = 1000 / (fast * 1000 / 60 + (1 - fast) * 1000 / 30);
+            g.b.new_fight();
+            CHECK(g.run(30, off, 21, 41, 60) == 1 && g.pause_ms <= 5100);
+            CHECK(g.b.saw_base > 0.9 * off);
+        }
+        {   // a pause with nothing missing in any quarter second ends after 5 s, with the rate it saw
+            Rig g;
+            g.b.new_fight();
+            CHECK(g.run(30, 60, 21, 41, 60) == 1 && g.pause_ms >= 4900 && g.pause_ms <= 5100);
+            CHECK(std::fabs(g.b.saw_base - 60) < 0.5);
         }
         {   // a 2 s dip is filled from its first half second on
             Rig g;
