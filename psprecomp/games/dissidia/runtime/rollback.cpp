@@ -2121,6 +2121,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     const bool timer_ok = timer_obj >= 0x08800000u && timer_obj < 0x0A000000u && !(ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT") && ENV_HOT("PSPRECOMP_ROLLBACK_RESIM_DT")[0] == '0');
     const uint32_t live_dt = timer_ok ? r32(timer_obj + 0x18u) : 0u;
     static LiveKeep keep; keep.capture();
+    const uint32_t live_flip = timer_ok ? r32(timer_obj + 0x0Cu) : 0u;   // (checked at the end)
     static const bool gulog = ENV_HOT("PSPRECOMP_RB_TGTLOG") != nullptr; static int gul = 0; const bool gl = gulog && gul++ < 30;
     std::string gtrace; char gb[40]; auto gu_note = [&](const char* w) { if (gl) { std::snprintf(gb, sizeof gb, " %s:%X/%X", w, r32(0x09AF6814u), r32(0x09AF6818u)); gtrace += gb; } };
     gu_note("live");
@@ -2214,6 +2215,7 @@ void rollback(uint8_t* rdram, recomp_context* ctx, uint32_t from) {
     P_resim_end();
     if (timer_ok) w32(timer_obj + 0x18u, live_dt);   // (the real frame's pacing again)
     { const hhw::W hr = hhw::read(); keep.restore(); if (!hhw::old()) hhw::write(hr); dissidia_fxlist_check("after the sound lines were put back"); }   // (the re-simulated heap header words stay: hhw)
+    if (timer_ok && r32(timer_obj + 0x0Cu) != live_flip) { static int np = 0; if (np++ < 10) std::fprintf(stderr, "[ROLLBACK] PACE: the frame timer's last flip went %u -> %u over this rollback\n", live_flip, r32(timer_obj + 0x0Cu)); }
     gu_note("end");
     if (gl) std::fprintf(stderr, "[RBGU] rollback from %u (%zu frames), GU draw/display buffer:%s\n", recs[j].frame, recs.size() - j, gtrace.c_str());
     g_resim_on = false; g_ge_resim = false;

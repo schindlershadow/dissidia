@@ -89,6 +89,7 @@ COUNT = {   # counters: name -> regex
     'libc_wrong': re.compile(r'\[GAME\] libc:%s: something wrong'),
     'vals': re.compile(r'hashed values differ between the copies'),
     'resim_nostep': re.compile(r'\[ROLLBACK\] RESIM STEPPED NOTHING'),
+    'pace_moved': re.compile(r'\[ROLLBACK\] PACE: '),   # a rollback moved the frame timer's last flip
     'noop_redo': re.compile(r'redone different \([1-9]\d* with unchanged pads\)'),   # REDO totals: lines a rollback with unchanged pads redid differently
 }
 
@@ -332,6 +333,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     M['ge_garbage_lists'] = cnt['ge_garbage']
     C.append(ck('no_drawsync_timeout', cnt['drawsync'] == 0 and cnt['ge_limit'] == 0 and (cnt['ge_garbage'] == 0 or not gg_counts), [cnt['drawsync'], cnt['ge_limit'], cnt['ge_garbage']], 0))
     C.append(ck('rb_resim_stepped', cnt['resim_nostep'] == 0, cnt['resim_nostep'], 0, 'a re-simulation of 3+ frames that left the state hash unchanged (the game was in its loading loop: the scene ran with the pause filter, no fighter stepped)'))
+    C.append(ck('rb_pace_kept', cnt['pace_moved'] == 0, cnt['pace_moved'], 0, 'PACE lines: the next frame waits a vblank less, so the copy gains time on every rollback'))
     envs = [sc.get('env', {}), sc.get('env_a', {}), sc.get('env_b', {})]
     # Also read the diagnostic RBQA_ENV / RBQA_ENV_B variables: forced FFA runs set ROLLBACK_FORCE there (ffa5 / ffa6),
     # and no_noop_rollbacks failed in every one of them on the forced rollbacks' by-design differences.
