@@ -44,6 +44,7 @@ bool vkgl::test_active() { return g_vulkan_running; }
 #endif
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
+FgStats psp_fg_stats() { return {}; }   // asked by the vblank wait (psp_hle_display.cpp)
 static Lossless g_lossless{"", "", false, "Lossless Scaling was not found"};   // what the next look finds
 static std::atomic<int> g_looks{0};
 static std::atomic<bool> g_slow_disk{false};
@@ -127,20 +128,33 @@ static void ticks(int n = 3) { while (n--) psp_settings_tick(); }
 static void dump(const char* name, const char* row = kRow) {
     const char* dir = std::getenv("DUMP_SETTINGS");
     if (!dir) return;
-    psp_sddialog::SettingsView view;
+    {
+        auto t = std::make_shared<psp_sddialog::SdTheme>();
+        auto spr = [](uint32_t c) { auto im = std::make_shared<psp_sddialog::SdImage>(); im->w = im->h = 1; im->px = {c}; psp_sddialog::SdSprite sp; sp.img = im; sp.w = sp.h = 1; return sp; };
+        auto font = [](const char* f) { std::ifstream in(f, std::ios::binary); return std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); };
+        t->background = spr(0xFFE8D8D0); t->row_selected = spr(0xFF90402C); t->tab = spr(0xFF603020);
+        t->text = 0xFF54322F; t->text_dim = 0xFF8C6662; t->panel_text = 0xFF563636;
+        t->font_regular = font("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"); t->font_bold = font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+        t->font_scale = 0.86f;
+        psp_sddialog::set_theme(t);
+    }
     psp_sddialog::SetScene sc;
     sc.cats = {{"Display", 0}, {"Graphics", 1}};
     sc.crumbs = {"Display"};
     sc.rows = make_set_rows();
     select_row(row);
     sc.sel = g_sel;
-    psp_sddialog::Canvas c(2);
-    view.set_open(true);
-    for (int i = 0; i < 60; i++) view.render(c, sc, i * 16.0);   // 1 s: the description has not begun to scroll
-    if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
-        std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
-        for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
-        std::fclose(f);
+    // the default 960 x 544, and a 16:10 screen (480 x 300 units, 1440 x 900 pixels, for 1280 x 800)
+    for (const auto& [scale, dh, size] : {std::tuple{2, 272, ""}, std::tuple{3, 300, "_16x10"}}) {
+        psp_sddialog::Canvas c(scale, dh);
+        psp_sddialog::SettingsView view;
+        view.set_open(true);
+        for (int i = 0; i < 60; i++) view.render(c, sc, i * 16.0);   // 1 s: the description has not begun to scroll
+        if (FILE* f = std::fopen((std::string(dir) + "/" + name + size + ".ppm").c_str(), "wb")) {
+            std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
+            for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
+            std::fclose(f);
+        }
     }
 }
 
@@ -242,9 +256,12 @@ int main() {
     reset(false);
     right();
     CHECK(saved("frame_gen") == "fill" && saved("renderer") == "vulkan");
-    CHECK(restart_wanted() && fg().badge == "Next start");
+    CHECK(restart_wanted() && fg().badge == "Next start" && fg().value == "Fill to 60 fps");
     tick_until([] { return !g_fg_busy; });
     ticks();
+    g_fps_now = 1000;   // the longest value the row has
+    dump("fg_next_start");
+    g_fps_now = 60;
     CHECK(g_applied == FgMode::Off);
     // stepping back to Off in the same visit takes both back
     left();
@@ -420,7 +437,7 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     ticks();
     CHECK(saved("frame_gen") == "fill" && restart_wanted() && g_applied == FgMode::Off);
-    CHECK(fg().value == "Fill to 60 fps  (next start)");
+    CHECK(fg().value == "Fill to 60 fps" && fg().badge == "Next start");   // a short value: the chip says when
     left();
     CHECK(!restart_wanted());
     // the layer survived a start that disabled it: no more asking, the row says to turn it off
