@@ -25,7 +25,7 @@ struct Mako : FgEngineImpl {
 }  // namespace
 
 std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGpu& gpu, uint32_t w, uint32_t h, float flow, bool half,
-                                               const FgFrame src[2], std::span<const FgFrame> out) {
+                                               uint32_t period, const FgFrame src[2], std::span<const FgFrame> out) {
     using namespace Bloodframe::Mako;
     const Model model = load(arg);
     std::vector<Frame> outputs;
@@ -33,6 +33,7 @@ std::unique_ptr<FgEngineImpl> fg_engine_create(const char* arg, const FgEngineGp
     Options options;
     options.flow = flow;
     options.half = half && gpu.float16;
+    options.performance = period >= 3;   // V1.24 has no search intervals: MAKO's Performance and up is its narrower search
     auto e = std::make_unique<Mako>();
     e->runtime = std::make_unique<Runtime>(gpu.physical, gpu.device, gpu.queue, gpu.family, model, w, h,
                                            std::array<Frame, 2>{{{src[0].image, src[0].view}, {src[1].image, src[1].view}}}, outputs, options);

@@ -102,7 +102,10 @@ int main() {
             d[0].device_uuid[15] = 0;   // another GPU: index 1 is the test's
             reply(pipe, 0, 2, 0, d, sizeof d);
         } else if (q.op == kFgOpen) {
-            bool ok = nh == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.period == 2 && q.half == 1 && q.flow == 0.8f;
+            bool ok = nh == int(4 + q.count) && q.device == 1 && q.encoding == 0 && q.half == 1 &&
+                       ((q.period == 2 && q.flow == 0.8f) || (q.period == 3 && q.flow == 0.6f));   // Frame Gen Mode: Balanced, Performance
+            const bool balanced = q.period == 2;
+            if (!balanced && std::strstr(args, "--die-on-mode")) return 0;
             DWORD info;
             for (int i = 0; i < nh; i++) ok = ok && GetHandleInformation(handles[i], &info);   // every value is a handle of ours
             if (chan[1].pipe) { CancelIo(chan[1].pipe); CloseHandle(chan[1].pipe); }
@@ -110,7 +113,7 @@ int main() {
             for (int i = 1; i < nh; i++) CloseHandle(handles[i]);
             if (!chan[1].pipe) continue;
             start_read(chan[1]);
-            if (!ok || q.width == 0) refuse(chan[1].pipe, ok ? "bad size" : "bad open request");
+            if (!ok || q.width == 0 || (!balanced && std::strstr(args, "--refuse-mode"))) refuse(chan[1].pipe, ok ? "bad size" : "bad open request");
             else reply(chan[1].pipe, 0, 0, 0, nullptr, 0);
         } else if (q.op == kFgSchedule) {
             if (hang_after >= 0 && schedules >= hang_after) continue;

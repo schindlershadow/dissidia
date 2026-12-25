@@ -2,6 +2,7 @@
 // client, the pacing and the renderer together.
 #pragma once
 #include <string>
+#include "psp_fg_logic.h"
 #include "psp_gl.h"
 
 enum class FgMode { Off, Fill, X2, X3, X4 };
@@ -10,6 +11,7 @@ FgMode psp_fg_mode();
 enum class FgEngine { Mako, Lsfg };         // MAKO FG, or LSFG with the player's own Lossless Scaling
 void psp_fg_set_engine(FgEngine e);         // the host is replaced at the next present
 FgEngine psp_fg_engine();
+void psp_fg_set_quality(FgQuality q);       // Frame Gen Mode: the context is opened again at the next present
 // A lsfg-vk or MAKO Vulkan layer is loaded into the game: nothing may be generated on top of it (the next start disables
 // both). False until the renderer is Vulkan; asked once then, layers load with the instance. Render thread.
 // Linux only (psp_fg_host.cpp); neither project has a Windows layer, so Windows says false.

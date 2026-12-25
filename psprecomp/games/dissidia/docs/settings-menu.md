@@ -185,8 +185,14 @@ with a lower refresh rate than N, the description says what is shown. Without a 
 
 **Frame Generation Engine**, under it: `MAKO FG` / `LSFG (Lossless Scaling)`, saved as `frame_gen_engine` = `mako` | `lsfg`
 (`PSPRECOMP_FRAME_GEN_ENGINE`), default `mako`. Listed only when the player's Lossless Scaling is found or LSFG is already chosen. With LSFG nothing
-is downloaded. `Lossless.dll` is looked for on a worker thread at the start, at each menu visit and at a pick; while it is missing or unusable the
-reason is shown on the Result row and real frames are presented.
+is downloaded.
+
+**Frame Gen Mode**, under those: `Quality` / `Balanced` / `Performance`, saved as `frame_gen_quality` = `quality` | `balanced` |
+`performance` (`PSPRECOMP_FRAME_GEN_QUALITY`), default `balanced`, anything else is balanced. Greyed where the Frame Generation row is.
+A change applies in the running game, without a restart. What it does per engine: [frame-rate.md](frame-rate.md#frame-gen-mode).
+
+`Lossless.dll` is looked for on a worker thread at the start, at each menu visit and at a pick; while it is missing or unusable the
+reason is shown on the Result row, written to the log (`[FG] LSFG is off: ...`) and real frames are presented.
 
 - Picking a mode without the files downloads them (`psp_fg_install.h`) on a worker thread; the row shows `Downloading N %`. One at a time,
   not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine.

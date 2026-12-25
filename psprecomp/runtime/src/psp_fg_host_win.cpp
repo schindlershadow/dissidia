@@ -273,8 +273,8 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     q.op = kFgHello;
     FgReply r{};
     if (exchange(H(ctrl_), q, nullptr, 0, r, kSetupMs, err) != 1) { stop(); return false; }
-    if (r.first != kFgProtocol || r.second != sizeof(FgRequest))
-        return fail("the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(kFgProtocol));
+    if (r.first != fg_expected_protocol(program) || r.second != sizeof(FgRequest))
+        return fail("the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(fg_expected_protocol(program)));
     q.op = kFgDevices;
     if (exchange(H(ctrl_), q, nullptr, 0, r, kSetupMs, err) != 1) { stop(); return false; }
     device_ = -1;
@@ -288,7 +288,7 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     return true;
 }
 
-bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err) {
+bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err, FgTune tune) {
     std::vector<FgHandle> mine{-1, src[0], src[1], timeline};   // [0] = the context pipe
     for (int i = 0; i < n_out; i++) mine.push_back(out[i]);
     std::vector<uint64_t> theirs;
@@ -318,8 +318,8 @@ bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int 
     close_handle(mine[0]);   // only the helper holds its end now, so its death breaks the pipe
     FgRequest q{};
     q.op = kFgOpen; q.count = (uint32_t)n_out;
-    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = 2 /* Balanced */; q.half = 1;
-    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = 0.8f;
+    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = tune.period; q.half = 1;
+    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = tune.flow;
     FgReply r{};
     const int res = exchange(H(ctrl_), q, theirs.data(), (int)theirs.size(), r, kSetupMs, err, H(server), &sent);
     if (res < 0) set_lost();

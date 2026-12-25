@@ -104,7 +104,10 @@ int recv_reply(int fd, FgReply& r, int timeout_ms) {
 
 /// Sends q and waits for the reply. 1 = done, 0 = the host said no, -1 = no answer (dead or hung).
 int exchange(int fd, const FgRequest& q, FgReply& r, int timeout_ms, std::string* err, const int* fds = nullptr, int nfds = 0, int reply_fd = -1) {
-    if (!send_request(fd, q, fds, nfds) || recv_reply(reply_fd < 0 ? fd : reply_fd, r, timeout_ms) != 1) {
+    const bool sent = send_request(fd, q, fds, nfds);
+    // reply_fd: fds[0] is its peer, now the host's alone (ours closed), so that a host that dies is seen at once and not after the timeout
+    if (reply_fd >= 0) close(fds[0]);
+    if (!sent || recv_reply(reply_fd < 0 ? fd : reply_fd, r, timeout_ms) != 1) {
         if (err) *err = "the frame generation host does not answer";
         return -1;
     }
@@ -191,8 +194,8 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     // The first process exits at once (the host runs on in another one): reap it. One that neither answered nor left is killed.
     if (!ok && waitpid(pid, nullptr, WNOHANG) == 0) kill(pid, SIGKILL);
     while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
-    if (ok && (r.first != kFgProtocol || r.second != sizeof(FgRequest))) {
-        if (err) *err = "the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(kFgProtocol);
+    if (ok && (r.first != fg_expected_protocol(program) || r.second != sizeof(FgRequest))) {
+        if (err) *err = "the host speaks protocol " + std::to_string(r.first) + " with " + std::to_string(r.second) + " byte requests, not protocol " + std::to_string(fg_expected_protocol(program));
         ok = false;
     }
     q.op = kFgDevices;
@@ -209,7 +212,7 @@ bool FgHost::start(const std::string& program, const std::string& model_dir, con
     return true;
 }
 
-bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err) {
+bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err, FgTune tune) {
     std::vector<int> fds{-1, (int)src[0], (int)src[1], (int)timeline};   // [0] = the context socket
     for (int i = 0; i < n_out; i++) fds.push_back((int)out[i]);
     auto done = [&](bool ok) { for (size_t i = 1; i < fds.size(); i++) if (fds[i] >= 0) close(fds[i]); return ok; };
@@ -224,11 +227,10 @@ bool FgHost::open(int w, int h, const FgHandle src[2], const FgHandle* out, int 
     fds[0] = sp[1];
     FgRequest q{};
     q.op = kFgOpen; q.count = (uint32_t)n_out;
-    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = 2 /* Balanced */; q.half = 1;
-    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = 0.8f;
+    q.device = device_; q.encoding = 0 /* RGBA8 */; q.period = tune.period; q.half = 1;
+    q.width = (uint32_t)w; q.height = (uint32_t)h; q.flow = tune.flow;
     FgReply r{};
-    const int res = exchange((int)ctrl_, q, r, kSetupMs, err, fds.data(), (int)fds.size(), sp[0]);
-    close(sp[1]);
+    const int res = exchange((int)ctrl_, q, r, kSetupMs, err, fds.data(), (int)fds.size(), sp[0]);   // closes sp[1]
     if (res == 1) ctx_ = sp[0];
     else { close(sp[0]); if (res < 0) set_lost(); }
     return done(res == 1);
@@ -303,7 +305,7 @@ void FgHost::stop() {
 #else  // no frame generation on this platform
 
 bool FgHost::start(const std::string&, const std::string&, const FgGpu&, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
-bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err) { if (err) *err = "frame generation is not built for this platform"; return false; }
+bool FgHost::open(int, int, const FgHandle[2], const FgHandle*, int, FgHandle, std::string* err, FgTune) { if (err) *err = "frame generation is not built for this platform"; return false; }
 bool FgHost::schedule(const float*, int, float, int) { return false; }
 bool FgHost::collect(int) { return false; }
 void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }

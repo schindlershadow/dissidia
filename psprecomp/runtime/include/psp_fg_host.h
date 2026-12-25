@@ -3,6 +3,7 @@
 // Linux: psp_fg_host.cpp; Windows: psp_fg_host_win.cpp.
 // Without PSPRECOMP_HAVE_FG every call fails (psp_fg_host.cpp).
 #pragma once
+#include "psp_fg_logic.h"
 #include <atomic>
 #include <chrono>
 #include <memory>
@@ -26,7 +27,7 @@ public:
     /// Starts `program` and picks its device with our UUIDs. Blocking (up to minutes): call on a worker thread.
     bool start(const std::string& program, const std::string& model_dir, const FgGpu& gpu, std::string* err);
     /// New context for w x h images. Owns every handle, also on failure (callers set theirs to -1).
-    bool open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err);
+    bool open(int w, int h, const FgHandle src[2], const FgHandle* out, int n_out, FgHandle timeline, std::string* err, FgTune tune = {});
     /// Frames at times t[0..n) between the last two sources; n = 0: history only. Waits timeout_ms for the reply.
     /// False = use real frames: the reply is late (pending()) or the host is lost (lost()).
     bool schedule(const float* t, int n, float interval_s, int timeout_ms = 100);
