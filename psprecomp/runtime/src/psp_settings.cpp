@@ -403,7 +403,7 @@ std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to
 // two render scales: "render_scale" (while a battle runs) and "menu_render_scale" (everything else), both default 2x.
 // The game module says which is live (psp_settings_set_in_game); the switch happens while the game thread is parked at
 // the vblank wait.
-float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
+std::atomic<float> g_rs_game{2}, g_rs_menu{2};   // the chosen values; atomic: the frame generation on the render thread reads them
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)

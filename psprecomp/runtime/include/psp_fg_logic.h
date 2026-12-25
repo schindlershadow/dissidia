@@ -74,12 +74,6 @@ inline int fg_screen_hz(int read) { return read == 59 || read == 119 || read == 
 
 inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
 
-// Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
-// while generation shows 95 % of it, Off cannot be better, and nothing is measured. `base` is the rate the game reaches with
-// real frames only, from frames presented as with Off: for Fill, the last quarter to half second before it switches on (the
-// frames that were missing); else 1 s of them after 1 s to settle (5 s into a fight), in a measuring pause or while stepped
-// back (Fill leaves out the quarter seconds of them that ran at 99 % of the limit or more: nothing was missing there). A
-// pause ends after 5 s with what it has. The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
 // What the back-off's judgement holds for: another target, refresh rate (or vsync), window size or chosen Internal
 // Resolution is another question. The player's chosen scale, not the one drawn: a dynamic one steps under the very load
 // that is judged and measured.
@@ -88,6 +82,12 @@ struct FgJudged {
     bool operator!=(const FgJudged& o) const { return limit != o.limit || hz != o.hz || pw != o.pw || ph != o.ph || chosen_scale != o.chosen_scale; }
 };
 
+// Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
+// while generation shows 95 % of it, Off cannot be better, and nothing is measured. `base` is the rate the game reaches with
+// real frames only, from frames presented as with Off: for Fill, the last quarter to half second before it switches on (the
+// frames that were missing); else 1 s of them after 1 s to settle (5 s into a fight), in a measuring pause or while stepped
+// back (Fill leaves out the quarter seconds of them that ran at 99 % of the limit or more: nothing was missing there). A
+// pause ends after 5 s with what it has. The pause comes when generation shows under 95 % of the limit: once if there is no base, and after every 2 min of it.
 // 3 s of generating frames are judged: shown under min(1.15 x base, 0.95 x limit) and it is off for 30 s, doubled on every
 // further failure up to 5 min. A long frame (100 ms or more) leaves only its own interval out, of the base and of the
 // judged frames alike. A pause, a menu, the end of a fight or a gap over 1 s starts the 3 s anew; a cut or a cut-in does not.
