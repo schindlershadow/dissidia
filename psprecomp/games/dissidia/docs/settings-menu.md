@@ -212,7 +212,7 @@ reason is shown on the Result row and real frames are presented.
   count in that second (nothing was missing: a light moment), and a pause during which Fill goes idle in a light moment is dropped. A pause
   lasts 5 s of such frames at most (menu and burst time does not count); then what it has decides. Every 3 s of generating frames are judged: shown under
   min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for 30 s, doubled on every failure up to
-  5 min; 30 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
+  5 min; 15 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
   under 0.9 x the old one and what generation showed would beat it (a heavier scene). It also steps back, whatever is shown, when the real rate is under 0.9 x min(that rate, 30): the PSP draws 30,
   and below it a game may run slower, not only less smoothly (Dissidia's 30 Hz logic does). With no rate known yet, real frames under 27 ask
   for the pause too. For this floor only, long frames count once

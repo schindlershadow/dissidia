@@ -179,7 +179,7 @@ struct FgBackoff {
             pause = std::min(2 * pause, 300000.0);
             held = unchecked = 0;
         } else {
-            if ((held += ms) >= 30000) { pause = 30000; held = 0; }
+            if ((held += ms) >= 15000) { pause = 30000; held = 0; }
             // no base yet: once the fight's first 5 s are over (the settle time is down to its floor)
             if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; asked = 0; unchecked = 0; }
         }

@@ -187,9 +187,20 @@ int main() {
                 CHECK(!g.b.off(g.now = g.b.until, &retry) && retry);
                 CHECK(!g.b.off(g.now, &retry) && !retry);
             }
-            // 30 s of generation that holds start over at 30 s
-            CHECK(g.run(20, 40, 30, 60, 60) == 0 && g.b.pause == 300000);
-            CHECK(g.run(20, 40, 30, 60, 60) == 0 && g.b.pause == 30000);
+            // 15 s of generation that holds start the pause over at 30 s
+            CHECK(g.run(10, 40, 30, 60, 60) == 0 && g.b.pause == 300000);
+            CHECK(g.run(10, 40, 30, 60, 60) == 0 && g.b.pause == 30000);
+        }
+        for (const bool nx : {false, true}) {   // 10 minutes, the last 5 s of each harmful: generating for about half
+            Rig g;
+            g.nx = nx;
+            g.idle(8, 58);
+            for (int i = 0; i < 10; i++) { g.run(55, 58, 30, 60, 60); g.run(5, 58, 20, 40, 60); }
+            CHECK(g.gen_ms > 270000 && g.gen_ms < 360000);
+            Rig a;   // always harmful: the pauses still double
+            a.nx = nx;
+            a.idle(8, 58);
+            CHECK(a.run(600, 58, 20, 40, 60) == 5 && a.worse_ms < 25000);
         }
         for (const bool nx : {false, true}) {   // a heavier scene: it steps back, and on again once Off is seen to be as heavy
             Rig g;
