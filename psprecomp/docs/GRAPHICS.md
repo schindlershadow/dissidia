@@ -689,12 +689,12 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   new ones with every moved point painted green.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame. That is the relief; the new
   shapes add at most 0.13 ms there (three stages, Low and High).
-  Retroid Pocket 6 (1080p, 2x) Low with all shapes: 60 frames per second in a quiet fight on all 18 stages, with
-  short dips to 50-57 on Sky Fortress Bahamut and Phantom Train that it also has with the setting off. The GPU gets faster with them (Ultimecia's
-  Castle 13.0 -> 9.5 ms: fewer calls). The limit there is the render thread: the clock follows the load, and a frame that takes too long
-  at the clock of 30 frames per second stays at 30. The new shapes on High
-  add to the GPU time of a frame (GTX 1660, 720p window, 3x): Old Chaos Shrine 21 %, Ultimecia's Castle 14 %, Order's Sanctuary 10 %, nearly
-  all of it the round corners. Compare within one run and as a share: the card changes its clock, and with it the milliseconds, by up to 5 times.
+  Retroid Pocket 6 (1080p, 2x): 60 frames per second in a quiet fight, Low on all 18 stages, Medium on the four that were tried, with short
+  dips on Sky Fortress Bahamut and Phantom Train that they also have with the setting off. Sky Fortress Bahamut can also stay near
+  30 for a while (1 of 9 runs; 6 of 11 before the clock kick in `psp_frame_hint.h`). The GPU gets faster with the resident meshes
+  (Ultimecia's Castle 13.0 -> 9.5 ms: fewer calls). The limit there is the render thread and its clock (`psp_frame_hint.h`).
+  RTX 3070 Laptop (1080p, 4x): the whole setting at most 0.4 ms a frame, High too (four stages). Compare within one run and with nothing else
+  on the card: its clock, and with it the milliseconds, changes by up to 5 times.
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
   built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
 

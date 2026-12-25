@@ -1468,12 +1468,14 @@ struct KeyBuf {
     inline void f(float v) { uint32_t b; std::memcpy(&b, &v, 4); w[n++] = b; }
     inline void a(const float* p, int c) { std::memcpy(&w[n], p, (size_t)c * 4); n += c; }
     uint64_t h = 0;   // nonzero after seal(): 64-bit hash of w[0..n), a pure function of the contents (copies keep it). Different hashes = different keys, so the 2 KB memcmp only runs on a hash match.
+    uint64_t rest = 0;   // the hash without w[0], the primitive mode
     inline void seal() {
-        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 0;
+        uint64_t x = 0x9E3779B97F4A7C15ull ^ (uint64_t)n; int i = 1;
         for (; i + 2 <= n; i += 2) { uint64_t v; std::memcpy(&v, &w[i], 8); x = (x ^ v) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
         if (i < n) { x = (x ^ w[i]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; }
-        h = x ? x : 1;
+        rest = x; seal_mode();
     }
+    inline void seal_mode() { uint64_t x = (rest ^ w[0]) * 0xFF51AFD7ED558CCDull; x ^= x >> 32; h = x ? x : 1; }   // only w[0] is new
     bool operator==(const KeyBuf& o) const {
         if (id && id == o.id) return true;
         if (n != o.n) return false;
@@ -2590,7 +2592,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             const KeyBuf* k = vb_on ? &vb_key : &key;
             if (mode != GL_TRIANGLES) {
                 if (vb_on) { vb_key = KeyBuf{}; build_key(vb_key, vb_state, GL_TRIANGLES, path, prim_type, fbo_tex, &xf); vb_key.id = key.id ^ 0x60000000u; vb_key.seal(); }
-                else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.seal(); kc.has_tri = true; } k = &kc.key_tri; }
+                else { if (!kc.has_tri) { kc.key_tri.n = key.n; std::memcpy(kc.key_tri.w, key.w, (size_t)key.n * 4); kc.key_tri.w[0] = GL_TRIANGLES; kc.key_tri.id = key.id ^ 0x20000000u; kc.key_tri.rest = key.rest; kc.key_tri.seal_mode(); kc.has_tri = true; } k = &kc.key_tri; }
             }
             const size_t m = mesh->idx.size(); const bool paint = g_mesh_extra_mode == 2;
             const bool light = state.alpha_blend_enable && (state.blend_mode & 0x7FF) != 0x32;   // may go into the effects and highlight layers too: those take plain draws

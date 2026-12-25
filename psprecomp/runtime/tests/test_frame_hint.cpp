@@ -10,6 +10,16 @@ int main() {
     check("a fight stuck at half the rate, the thread busy: told, so that the clock rises", psp_frame_hint_ns(2 * T, 18 * ms, T) == 2 * T);
     check("half the rate with little to do (a 30 fps menu): not told", psp_frame_hint_ns(2 * T, 5 * ms, T) == 0);
     check("a load: not told", psp_frame_hint_ns(400 * ms, 300 * ms, T) == 0);
+    PspFrameKick k; int64_t got = 0; const auto run = [&](int n, int64_t interval, int64_t busy) { int kicks = 0; while (n--) kicks += (got = k.next(interval, busy, T)) > 0; return kicks; };
+    check("a fight in time gets no kick", run(600, T, 13 * ms) == 0);
+    check("one late frame neither", run(1, 2 * T, 18 * ms) == 0 && run(1, T, 13 * ms) == 0);
+    check("stuck at half the rate: kicked after a few frames", run(10, 2 * T, 18 * ms) > 0);
+    check("the kick fills the idle time, no more", got > 10 * ms && got + 18 * ms < 2 * T);
+    k = {}; run(3, 2 * T, 18 * ms); const int first = run(8, 2 * T, 18 * ms), pause = run(4, 2 * T, 18 * ms);
+    check("then it lets go for some frames: the kick itself keeps a frame from being in time", first >= 6 && pause <= 2);
+    check("over once the frames are in time", run(100, T, 12 * ms) == 0);
+    check("no use (too much work for any clock): given up, tried again much later", run(300, 2 * T, 18 * ms) < 40 && run(600, 2 * T, 18 * ms) > 0);
+    k = {}; check("a menu or a load gets none", run(100, 2 * T, 5 * ms) == 0 && run(100, 12 * T, 100 * ms) == 0);
     std::printf("%d failed\n", bad);
     return bad != 0;
 }

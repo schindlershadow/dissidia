@@ -361,7 +361,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp` | fraction of a vblank period, default `0.5`; `0` = off | Above 60 Hz a frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
-| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight is stuck at half the rate; not in menus and loads. |
+| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight is stuck at half the rate; not in menus and loads. In such a fight the presenting thread also stays busy for some frames (`PspFrameKick`): that brings the clock up, the hint alone does not. |
 
 
 ## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)
