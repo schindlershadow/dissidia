@@ -32,7 +32,9 @@ struct PresentItem {
 
 class PresentQueue {
 public:
-    static constexpr int kSlots = 6;
+    // 4x at 240 with jitter, or a rate that halves, has 12 frames waiting (psp_fg_pace.cpp; test_fg_pace), one on its way
+    // out. An image is made only when its slot is first used (the lowest free one is taken), so a shallow queue costs no more.
+    static constexpr int kSlots = 14;
 
     // ---- render thread
     /// A free slot, waiting at most timeout_ms for one; -1: none (or the presenter is gone).

@@ -3,10 +3,11 @@
   fg_check.py hud --work <work folder> [--out DIR] [--scale N] [--wide] [--mode 2v2] [--script FILE]
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
-run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x 3x 4x fill modes
+run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
-          host's output (pictures in <out>/2x/dump)
+          host's output (pictures in <out>/2x/dump), and no HUD in that output
+  hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame
   3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
   fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed
           (--slow) shown 118-120 and generated = 120 - real (+-3), and the
@@ -31,12 +32,11 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch).
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
-  (b) scene * (1 - hud.a) + hud.rgb equals the presented picture within 3 per channel (stacked 8-bit rounding). Only where an
-      additive HUD draw saturated the 8-bit picture may the composite be brighter, on at most 0.01 % of the pixels (0.05 % in a
-      shot whose name ends in _dmg: one with damage numbers). A darker composite fails;
+  (b) min(scene * (1 - hud.a) + hud.rgb, white) equals the presented picture within 3 per channel (stacked 8-bit rounding),
+      at every pixel; white = the HUD drawn over white (it holds additive draws that saturated under a later blended one);
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
-Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga next to the split=1 one."""
+Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga / .white.tga next to the split=1 one."""
 import argparse
 import functools, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
@@ -84,7 +84,7 @@ def play(a, split, names, res):
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
-           'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+           'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK), 'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
     if a.mode:
         import fast_start
         env.update(fast_start.build_env(argparse.Namespace(mode=a.mode, player='squall', cpu=None, partner=None, enemy2=None, stage=None,
@@ -155,14 +155,14 @@ def hud(a):
             print('%-8s (a) %s  (b) no scene / HUD layer' % (n, 'identical' if same else 'DIFFERENT'))
             continue
         s, h = rgba(on + '.scene.tga'), rgba(on + '.hud.tga')
-        comp = np.clip((s[..., :3] * (255 - h[..., 3:]) + 127) // 255 + h[..., :3], 0, 255)
+        comp = np.minimum((s[..., :3] * (255 - h[..., 3:]) + 127) // 255 + h[..., :3], rgba(on + '.white.tga')[..., :3])
         if comp.shape != p1.shape:
             bad.append('(b) %s: layers %s, picture %s' % (n, comp.shape, p1.shape))
             continue
         d = np.abs(comp - p1).max(2)
         dark = (p1 - comp > 3).any(2)
         bright = (comp - p1 > 3).any(2) & ~dark
-        allowed = int(dark.size * (0.0005 if n.endswith('_dmg') else 0.0001))
+        allowed = 0
         covered = (h[..., 3] > 0) | (h[..., :3].max(2) > 0)
         print('%-8s (a) %s  (b) max difference %d, %d pixels darker, %d brighter (allowed %d); HUD layer covers %.1f %%' %
               (n, 'identical' if same else 'DIFFERENT', d.max(), dark.sum(), bright.sum(), allowed, 100 * covered.mean()))
@@ -220,7 +220,9 @@ class Run:
              'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
              'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
-             'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK)}
+             'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK),
+             # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
+             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
         if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
@@ -285,20 +287,25 @@ def near(line):
     return abs(line[0] - 60) <= 2 and abs(line[1] - 120) <= 2 and abs(line[2] - 60) <= 2
 
 
-def check_dumps(d):
+def check_dumps(d, moving=3):
     """What is wrong with the dumped generated frames in `d` (psp_fg.cpp, PSPRECOMP_FG_DUMP_GEN): a list, empty = fine.
     The interpolation part compares the host's output with the two real scenes (no HUD on any of them) and shows "not a copy,
     not damaged". It does not show motion compensation: a plain cross-fade of the two scenes passes."""
     n, worst, over, opaque, damaged, copies, far = 0, 0, 0, 0, [], [], []
+    inside, told = 0, 0   # opaque HUD pixels that stand apart from the scene: how many of them the host's output shows
     while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
-        raw, hud, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'gen', 'prev', 'next'))
+        raw, hud, white, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'white', 'gen', 'prev', 'next'))
         # "gen" is the picture that was presented: the host's output with the newest HUD layer over it
-        comp = np.clip((raw[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], 0, 255)
+        comp = np.minimum((raw[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], white[..., :3])
         diff = np.abs(comp - gen[..., :3]).max(2)
         full = hud[..., 3] == 255
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
         if full.any():
             worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
+        # the host never gets the HUD: under an opaque HUD pixel its output is the scene, not the HUD
+        apart_hud = full & (np.abs(hud[..., :3] - nxt[..., :3]).max(2) > 64) & (np.abs(prev - nxt)[..., :3].max(2) <= 8)
+        told += int(apart_hud.sum())
+        inside += int((apart_hud & (np.abs(raw - hud)[..., :3].max(2) < np.abs(raw - nxt)[..., :3].max(2))).sum())
         # where the two real scenes agree the output must show the same (0.5% of the picture may be off by more than 32)
         apart = np.abs(prev - nxt)[..., :3].max(2)
         bad_still = float(((apart <= 4) & (np.abs(raw - prev)[..., :3].max(2) > 32)).mean())
@@ -320,18 +327,31 @@ def check_dumps(d):
         bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
     if not opaque:
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
+    print('dumps: %d of %d HUD pixels that stand apart from the scene are in the host output' % (inside, told))
+    if not told or inside > told // 20:
+        bad.append('the HUD goes through the engine (%d of %d HUD pixels in its output)' % (inside, told))
     if damaged:
         bad.append('the host output differs where the real frames agree (%d frames)' % len(damaged))
-    if len(far) < 3 or copies or np.median(far) > 1.1:
+    if len(far) < moving or copies or np.median(far) > 1.1:
         bad.append('interpolation not shown (%d moving frames, %d copies, median distance %.2f)' % (len(far), len(copies), np.median(far) if far else 0))
     return bad
 
 
+def moved(text):
+    """The share of `text`'s position samples ([TEST] where 0, the player) at which he had moved 0.2 m or more since the one before."""
+    p = [tuple(map(float, m)) for m in re.findall(r'\[TEST\] where 0 (\S+) (\S+) (\S+)', text)]
+    far = [sum((i - j) ** 2 for i, j in zip(x, y)) >= 0.04 for x, y in zip(p, p[1:])]
+    return sum(far) / len(far) if far else 0.0
+
+
 def case_2x(a, bad):
-    # the player circles the dummy and attacks without a rest, so that the dumped frames are of a moving scene whenever they are taken
+    # the player circles the dummy without a rest, so that the dumped frames are of a moving scene whenever they are taken (no attacks:
+    # a hit can start a cut-in that holds the fight, and the script with it)
     lines = ['14000 home 3 -8 8']
     for t in range(15000, 105000, 4000):
-        lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)] + ['%d tap CIRCLE' % (t + d) for d in range(300, 4000, 700)]
+        lines += ['%d analog %d 128' % (t, 255 if t // 4000 % 2 else 0)]
+        lines += ['%d where' % (t + d) for d in range(0, 4000, 500)]
+    lines.sort(key=lambda l: int(l.split()[0]))
     r = Run(a, '2x', 90, window=a.window, fps=120, extra_script='\n'.join(lines) + '\n')
     try:
         first = generating(r)
@@ -342,14 +362,46 @@ def case_2x(a, bad):
         if not all(near(l) for l in lines):
             bad.append('2x: a line is not 60 / 120 / 60 (+-2): %s' % lines)
         # dump after the rate lines: writing the pictures costs frames
+        at = len(r.log())
         open(os.path.join(r.out, 'dump', 'go'), 'w').close()
         end = time.time() + 60
         while not os.path.exists(os.path.join(r.out, 'dump', 'g23_next.tga')) and time.time() < end:
             time.sleep(0.5)
         time.sleep(1)
+        share = moved(r.log()[at:])
+        print('2x: the player moved in %.0f %% of the position samples during the dumps' % (100 * share))
+        if share < 0.5:
+            bad.append('2x: the player stood still in %.0f %% of the samples: the dumps show no movement' % (100 * (1 - share)))
     finally:
         r.close()
-    bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump')))
+    bad.extend('2x: ' + b for b in check_dumps(os.path.join(r.out, 'dump'), moving=18))
+
+
+def case_hudsame(a, bad):
+    r = Run(a, 'hudsame', 60, env={'PSPRECOMP_FG_TEST_HUDHASH': '1'}, window='480x272', scale=1, fps=120)
+    try:
+        first = generating(r)
+        r.wait(r'\[FGHUD\] real=0', count=1200, after=first)
+        log = r.log()[first:]
+    finally:
+        r.close()
+    seen = re.findall(r'\[FGHUD\] real=(\d) ([0-9a-f]{16})', log)
+    gens, other, held, reals = 0, 0, [], []
+    for real, h in seen:
+        if real == '0':
+            held.append(h)
+            continue
+        gens += len(held)
+        other += sum(g != h for g in held)
+        held = []
+        reals.append(h)
+    changes = sum(x != y for x, y in zip(reals, reals[1:]))
+    print('hudsame: %d generated frames, %d with other HUD bytes than their real frame; the HUD changed %d times in %d real frames'
+          % (gens, other, changes, len(reals)))
+    if gens < 1000 or other:
+        bad.append('hudsame: %d of %d generated frames do not carry their real frame\'s HUD' % (other, gens))
+    if changes < 50:
+        bad.append('hudsame: the HUD changed only %d times: nothing was shown' % changes)
 
 
 def case_nx(n, a, bad):
@@ -468,6 +520,7 @@ def case_late(a, bad):
         print('late: (real, shown, generated, delay)', lines)
         if not all(l[0] >= 40 and l[1] >= 1.8 * l[0] for l in lines):
             bad.append('late: under 40 real frames or not doubled: %s' % lines)
+        logic30(r, first, bad, 'late')
     finally:
         if os.path.exists(gate):
             os.remove(gate)
@@ -793,7 +846,7 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch}
 

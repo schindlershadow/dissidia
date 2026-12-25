@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 
 namespace {
 constexpr double kGapMs = 100;   // a longer interval is a pause, a load or a hitch
@@ -12,7 +13,8 @@ constexpr double kMaxHost = 12;  // ms: a slower host drops frames (and the sche
 constexpr double kMaxShift = 16; // ms
 constexpr double kUp = 0.1;      // ms a real frame: the shift growing
 constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
-constexpr double kWindowMs = 1000;   // the lead runs through its range as the two clocks slide: the lowest of 1-2 s counts
+constexpr int kOutliers = 3;     // of 256 host times: longer ones than the 4th longest do not move the schedule
+constexpr double kWindowMs = 2000;   // the lead runs through its range as the two clocks slide: the lowest of 2-4 s counts
 }
 
 void FgHostTime::add(double ms, Seen seen) {
@@ -21,7 +23,19 @@ void FgHostTime::add(double ms, Seen seen) {
     else if (ms <= est_ && seen != Over) est_ = std::max(0.0, est_ - kStep / 19);
 }
 
-void FgPace::steer(double t_ms, double lead, double want) {
+void FgHostTime::ready(double ms) { last_[count_++ % 256] = ms; }
+
+double FgHostTime::floor() const {
+    const int n = int(std::min(count_, 256u));
+    if (!n) return 0;
+    double v[256];
+    std::copy(last_, last_ + n, v);
+    const int skip = std::min(kOutliers, n / 8);
+    std::nth_element(v, v + skip, v + n, std::greater<double>());
+    return v[skip] > 0 ? std::min(v[skip], kMaxHost) + 1 : 0;
+}
+
+void FgPace::steer(double t_ms, double lead, double want, double floor) {
     if (t_ms - window_ >= kWindowMs) {
         low_[1] = t_ms - window_ < 2 * kWindowMs ? low_[0] : 1e9;
         low_[0] = 1e9;
@@ -29,13 +43,19 @@ void FgPace::steer(double t_ms, double lead, double want) {
     }
     if (lead >= 0) low_[0] = std::min(low_[0], lead);
     const double low = std::min(low_[0], low_[1]);
+    // below zero the margin is the longest recent host time, not the 95th percentile: a frame must not come late for it
+    const double keep = shift_ > 0 || floor <= 0 ? want : std::max(want, floor);
     if (lead >= 0 && lead < want) shift_ = std::min(shift_ + kUp, kMaxShift);
-    else if (low > want + 0.5) shift_ = std::max(0.0, shift_ - std::min(kDown, low - want - 0.5));
+    else if (low >= 1e9) shift_ += std::clamp(-shift_, -kDown, kDown);   // no generated frame for long: back to none
+    else if (low > keep + 0.5) {
+        const double down = shift_ - std::min(kDown, low - keep - 0.5);
+        shift_ = shift_ > 0 ? std::max(0.0, down) : floor > 0 ? std::max(-kMaxShift, down) : shift_;
+    }
 }
 
 void FgPace::reset() { n_ = -1; }
 
-int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms) {
+int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms, double floor_ms) {
     if (max <= 0) return 0;
     const double prev = prev_, dt = t_ms - prev;
     prev_ = t_ms;
@@ -73,9 +93,15 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
         n = int(std::min(add, double(max)));
     }
 
+    const double want_lead = std::min(lead_ms, kMaxHost + 1), want_floor = std::min(floor_ms, kMaxHost + 1);
+    const double early = std::max(want_lead, want_floor);   // the soonest the first generated slot of a brought-forward schedule
+    if (floor_ms <= 0) shift_ = std::max(shift_, 0.0);
+    else if (shift_ < 0 && fixed_n > 0) shift_ = std::max(shift_, std::min(0.0, early - smooth_ / n));   // at once, not late
+
     // Due times never go backwards: clock_ is the last one handed out, in either mode.
     // Fixed: from then (or now, if later) to one interval from now, never squeezed under half an interval.
-    const double from = std::max(t_ms, clock_), to = std::max(t_ms + smooth_ + shift_, from + smooth_ / 2);
+    // (brought forward, "now" is -shift_ earlier: the slots stay evenly spaced and the first one is still after t_ms)
+    const double from = std::max(t_ms + std::min(shift_, 0.0), clock_), to = std::max(t_ms + smooth_ + shift_, from + smooth_ / 2);
     for (int k = 1; k <= n; k++) {
         if (fixed_n > 0) {
             clock_ = from + (to - from) * k / n;
@@ -85,11 +111,18 @@ int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int ma
             if (!clocked_ || off > far) clock_ = std::max(want, clock_ + (1 - kBack) * period_ms);   // jump forward only
             else clock_ = step + std::clamp(off, -(off < -far ? kBack : kPull) * period_ms, kPull * period_ms);
             clocked_ = true;
+            if (shift_ < 0) {   // no slot sooner than its host time, and nothing due in the past
+                const double soonest = t_ms + (k == 1 && n > 1 ? early : 0);
+                if (clock_ < soonest) {
+                    shift_ = std::min(0.0, shift_ + (soonest - clock_));
+                    clock_ = soonest;
+                }
+            }
         }
         out[k - 1] = {k < n ? FgShow::Gen : FgShow::Cur, float(k) / float(n), clock_};
     }
     // no generated frame in this one: its lead counts for nothing, and with none for long the shift goes
-    steer(t_ms, n > 1 ? out[0].due_ms - t_ms : -1, std::min(lead_ms, kMaxHost + 1));
+    steer(t_ms, n > 1 ? out[0].due_ms - t_ms : -1, want_lead, want_floor);
     return n;
 }
 

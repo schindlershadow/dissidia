@@ -79,7 +79,9 @@ buffer swap, vblank wait), 08875540.
   lists, no non-additive blends; in a busy 2 v 2, 8 of 1188 frames with numbers (0.7 %) had any, one untextured 2-vertex sprite. So the early split
   freezes no 3D. It is not why split frames are unusable under rollback: with the early marks off, blends the layer cannot hold still appear.
 - **Cut-ins:** the assist banner, the EX Burst prompts / banners and the whole summon cut-in (creature art, flashes, the darkening) are after the marks,
-  so in the HUD layer. Additive flashes saturate there: up to 0.7 % of the pixels of a summon / EX Burst cut-in composite are brighter than the picture.
+  so in the HUD layer. The big BRV / HP digits are drawn under stencil masks and the UI clears depth / stencil between draws; a changing
+  digit and the cut-in flashes add colour until it saturates and then draw blended sprites over that. A premultiplied layer alone cannot
+  hold that order (digits up to 78 / 255 too bright), so the HUD is also drawn over white and a composed pixel is the darker of the two.
   Lightning's Gestalt Drive dial (bottom left, in her EX Burst) is transformed geometry drawn in the scene task, so it stays in the scene layer.
 - **Reaching them in a test:** `PSPRECOMP_TEST_ASSIST_SET=0=<charId>`, then `tap L+CIRCLE`; summon: `PSPRECOMP_TAGTEAM_TESTSTONE=18,18`,
   `PSPRECOMP_TAGTEAM_TESTSTONE_SLOT0=18`, `PSPRECOMP_TAGTEAM_FORCESUMMON_SLOT=0:<battle s>` (2 v 2); EX Burst: script `exburst player`.

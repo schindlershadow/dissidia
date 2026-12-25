@@ -1876,6 +1876,9 @@ static bool glow_note(int ti, bool through, int shine) {
 // second layer (vkgl::mirror_hud). A draw that cannot be laid over another scene makes the frame unusable.
 struct HudLayer {
     GLuint scene_fbo = 0, scene_tex = 0, hud_fbo = 0, hud_tex = 0, depth_rb = 0;   // depth_rb: the HUD layer's own depth / stencil
+    // The HUD drawn over white: the brightest each pixel can be. An additive draw that reaches 1 and is then covered by a
+    // blended one cannot be held by `hud` alone (ge_draw_composite takes the minimum of the two).
+    GLuint white_fbo = 0, white_tex = 0, white_rb = 0;
     int w = 0, h = 0;
     bool split = false;    // holds the picture being drawn (or, `shown`, the presented one)
     bool shown = false;    // presented: the next draw into the target starts a new picture
@@ -1897,9 +1900,9 @@ static void hud_free(int ti) {
 #if defined(PSPRECOMP_HAVE_VKGL)
         vkgl::mirror_drop(L.hud_fbo);
 #endif
-        glDeleteFramebuffers(1, &L.scene_fbo); glDeleteFramebuffers(1, &L.hud_fbo);
-        glDeleteTextures(1, &L.scene_tex); glDeleteTextures(1, &L.hud_tex);
-        glDeleteRenderbuffers(1, &L.depth_rb);
+        glDeleteFramebuffers(1, &L.scene_fbo); glDeleteFramebuffers(1, &L.hud_fbo); glDeleteFramebuffers(1, &L.white_fbo);
+        glDeleteTextures(1, &L.scene_tex); glDeleteTextures(1, &L.hud_tex); glDeleteTextures(1, &L.white_tex);
+        glDeleteRenderbuffers(1, &L.depth_rb); glDeleteRenderbuffers(1, &L.white_rb);
     }
     L = HudLayer{};
 }
@@ -1942,7 +1945,7 @@ static bool hud_note(int ti, bool rt_src) {
         }
     }
     // unblended: the shader alpha can be below 1 (texture, stencil value) but the draw covers the scene
-    vkgl::mirror_hud(L.hud_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
+    vkgl::mirror_hud(L.hud_fbo, L.white_fbo, s, d, as, ad, false, rgb && s == GL_ONE && d == GL_ZERO);
     return true;
 #else
     (void)ti; (void)rt_src;
@@ -4647,13 +4650,15 @@ static bool hud_ensure(int ti) {
     if (L.scene_fbo && (L.w != w || L.h != h)) hud_free(ti);
     if (L.scene_fbo) return true;
     L.w = w; L.h = h;
-    glGenRenderbuffers(1, &L.depth_rb);   // the HUD draws test and write depth / stencil among themselves
-    glBindRenderbuffer(GL_RENDERBUFFER, L.depth_rb);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+    for (GLuint* rb : {&L.depth_rb, &L.white_rb}) {   // the HUD draws test and write depth / stencil among themselves
+        glGenRenderbuffers(1, rb);
+        glBindRenderbuffer(GL_RENDERBUFFER, *rb);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w, h);
+    }
     GLint bound = 0;
     glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
     bool ok = true;
-    for (auto [fbo, tex] : {std::pair{&L.scene_fbo, &L.scene_tex}, std::pair{&L.hud_fbo, &L.hud_tex}}) {
+    for (auto [fbo, tex] : {std::pair{&L.scene_fbo, &L.scene_tex}, std::pair{&L.hud_fbo, &L.hud_tex}, std::pair{&L.white_fbo, &L.white_tex}}) {
         glGenTextures(1, tex);
         glBindTexture(GL_TEXTURE_2D, *tex);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -4664,7 +4669,7 @@ static bool hud_ensure(int ti) {
         glGenFramebuffers(1, fbo);
         glBindFramebuffer(GL_FRAMEBUFFER, *fbo);
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, *tex, 0);
-        if (fbo == &L.hud_fbo) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, L.depth_rb);
+        if (fbo != &L.scene_fbo) glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, fbo == &L.hud_fbo ? L.depth_rb : L.white_rb);
         ok = ok && glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE;
     }
     glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
@@ -4690,11 +4695,13 @@ void ge_draw_hud_split() {
     glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, L.scene_fbo);
     glBlitFramebuffer(0, 0, L.w, L.h, 0, 0, L.w, L.h, GL_COLOR_BUFFER_BIT, GL_NEAREST);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, L.hud_fbo);
-    glBlitFramebuffer(0, 0, L.w, L.h, 0, 0, L.w, L.h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    for (GLuint fbo : {L.hud_fbo, L.white_fbo}) {
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+        glBlitFramebuffer(0, 0, L.w, L.h, 0, 0, L.w, L.h, GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT, GL_NEAREST);
+    }
     glBindFramebuffer(GL_FRAMEBUFFER, t.fbo);
     if (sc) glEnable(GL_SCISSOR_TEST);
-    vkgl::mirror_hud(L.hud_fbo, GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, true);   // cleared to 0, even if no draw follows
+    vkgl::mirror_hud(L.hud_fbo, L.white_fbo, GL_ONE, GL_ZERO, GL_ONE, GL_ZERO, true);   // cleared (0 and 1), even if no draw follows
     vkgl::mirror_off();
     L.split = true; L.shown = false; L.bad = nullptr;
     L.t_ms = g_ip_t_ms > 0 ? g_ip_t_ms : std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count();
@@ -4721,7 +4728,7 @@ static void hud_present(int slot) {
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[FGSPLIT] frame unusable: %s\n", L.bad);
         } else usable++;
     }
-    if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut} : GeSceneFrame{};
+    if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut, L.white_tex} : GeSceneFrame{};
     if (again) return;
     if ((total + unmarked) % 60 == 0) std::fprintf(stderr, "[FGSPLIT] usable %llu / %llu (%llu presents without a mark, last unusable: %s)\n",
         (unsigned long long)usable, (unsigned long long)total, (unsigned long long)unmarked, why);
@@ -4734,11 +4741,11 @@ static void hud_dump(const char* path) {
     GLint prev = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &prev);
     std::vector<uint8_t> px(size_t(L.w) * L.h * 4), fl(px.size());
-    for (int k = 0; k < 2; k++) {
-        glBindFramebuffer(GL_READ_FRAMEBUFFER, k ? L.hud_fbo : L.scene_fbo);
+    for (auto [fbo, ext] : {std::pair{L.scene_fbo, ".scene.tga"}, std::pair{L.hud_fbo, ".hud.tga"}, std::pair{L.white_fbo, ".white.tga"}}) {
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
         glReadPixels(0, 0, L.w, L.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
         for (int y = 0; y < L.h; y++) std::memcpy(fl.data() + size_t(y) * L.w * 4, px.data() + size_t(L.h - 1 - y) * L.w * 4, size_t(L.w) * 4);
-        write_tga((std::string(path) + (k ? ".hud.tga" : ".scene.tga")).c_str(), fl.data(), L.w, L.h);
+        write_tga((std::string(path) + ext).c_str(), fl.data(), L.w, L.h);
     }
     glBindFramebuffer(GL_READ_FRAMEBUFFER, (GLuint)prev);
 }
@@ -5379,11 +5386,13 @@ static void ge_draw_prim_one(
         }
         glClear(clear_bits);
 #if defined(PSPRECOMP_HAVE_VKGL)
-        // a depth / stencil clear between HUD draws: the HUD layer's own buffer gets it too, after the draws noted so far
+        // a depth / stencil clear between HUD draws: the HUD layers' own buffers get it too, after the draws noted so far
         if (!(clear_bits & GL_COLOR_BUFFER_BIT) && g_current_target >= 0 && g_hud[g_current_target].split && !g_hud[g_current_target].shown) {
             vkgl::mirror_flush();
-            glBindFramebuffer(GL_FRAMEBUFFER, g_hud[g_current_target].hud_fbo);
-            glClear(clear_bits);
+            for (GLuint fbo : {g_hud[g_current_target].hud_fbo, g_hud[g_current_target].white_fbo}) {
+                glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+                glClear(clear_bits);
+            }
             glBindFramebuffer(GL_FRAMEBUFFER, g_targets[g_current_target].fbo);
         }
 #endif
@@ -5975,6 +5984,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
 static GLuint g_quad_fbo = 0;          // draw_overlay_quad's target: the window, or (with g_quad_w x g_quad_h) a framebuffer
 static int g_quad_w = 0, g_quad_h = 0;
+static bool g_overlay_quad_min = false;      // the next draw_overlay_quad keeps the darker of its texel and the target (GL_MIN)
 static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
@@ -6063,6 +6073,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     const bool pm = blend && g_overlay_quad_premul;
     if (blend) { glEnable(GL_BLEND); if (pm) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
     else glDisable(GL_BLEND);
+    if (g_overlay_quad_min) glBlendEquationSeparate(GL_MIN, GL_FUNC_ADD); else if (blend) glBlendEquation(GL_FUNC_ADD);
     glBindTexture(GL_TEXTURE_2D, tex);
     glUseProgram(prog);
     glUniform1i(u_tex, 0);
@@ -6076,6 +6087,7 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     glBindVertexArray(GLuint(prev_vao));
     glUseProgram(GLuint(prev_prog));
     glBlendFuncSeparate(bsrc_rgb, bdst_rgb, bsrc_a, bdst_a);
+    if (g_overlay_quad_min) glBlendEquation(GL_FUNC_ADD);
     if (!prev_blend) glDisable(GL_BLEND);
     if (prev_depth) glEnable(GL_DEPTH_TEST);
     if (prev_cull) glEnable(GL_CULL_FACE);
@@ -7967,7 +7979,7 @@ void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
     *w = pr.x1 - pr.x0; *h = pr.y1 - pr.y0;
 }
 
-void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex) {
+void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex) {
     g_quad_fbo = dst_fbo; g_quad_w = w; g_quad_h = h;
     const PresentRect all{0, 0, w, h, GL_LINEAR, false};
     draw_overlay_quad(scene_tex, all, 0.f, 1.f, 1.f, 0.f, false);
@@ -7975,6 +7987,11 @@ void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsig
         g_overlay_quad_premul = true;
         draw_overlay_quad(hud_tex, all, 0.f, 1.f, 1.f, 0.f, true);
         g_overlay_quad_premul = false;
+    }
+    if (hud_tex && white_tex) {
+        g_overlay_quad_min = true;
+        draw_overlay_quad(white_tex, all, 0.f, 1.f, 1.f, 0.f, true);
+        g_overlay_quad_min = false;
     }
     g_quad_fbo = 0; g_quad_w = g_quad_h = 0;
 }
