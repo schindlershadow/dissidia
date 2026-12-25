@@ -6,7 +6,8 @@
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
   pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
-  chosen rate. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
+  chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
+  gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
@@ -69,13 +70,13 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 
 | Mode | Real frames | Shown |
 |---|---|---|
-| Fill Missing Frames | as many as the game manages | filled up to the Battle Frame Cap. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
+| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
 - The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
   that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
   frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
-  With no room for one generated frame per real frame (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  With room for no generated frames at all (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
   the generator.
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.

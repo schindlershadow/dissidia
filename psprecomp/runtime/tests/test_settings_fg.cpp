@@ -9,8 +9,11 @@
 #include "../fg_helper/lossless_find.h"
 #ifdef PSPRECOMP_HAVE_VKGL
 #include "vk/vkgl.h"
-namespace vkgl { bool test_active(); }
-#define active() test_active()   // which renderer the run "uses"
+// which renderer the run "uses", and whether Vulkan can be chosen: never asked of this machine (its probe can fail under load,
+// and the Graphics API row then does nothing)
+namespace testvk { bool active(); bool available(std::string* why); }
+#include "psp_gl_window.h"   // inline users of the real vkgl: before the rename
+#define vkgl testvk
 #endif
 // The toast, the window and its display are faked too (no window here).
 #include <SDL.h>
@@ -40,10 +43,12 @@ int test_display_of(SDL_Window*) { return g_display; }
 int test_display_mode(int i, SDL_DisplayMode* m) { ++g_mode_reads; *m = {}; m->refresh_rate = g_hz[i]; return 0; }
 void test_toast(const char* t, int, int) { g_toast = t; }
 #ifdef PSPRECOMP_HAVE_VKGL
-bool vkgl::test_active() { return g_vulkan_running; }
+bool testvk::active() { return g_vulkan_running; }
+bool testvk::available(std::string*) { return true; }
 #endif
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }
+FgStats psp_fg_stats() { return {}; }   // asked by the vblank wait (psp_hle_display.cpp)
 static Lossless g_lossless{"", "", false, "Lossless Scaling was not found"};   // what the next look finds
 static std::atomic<int> g_looks{0};
 static std::atomic<bool> g_slow_disk{false};
@@ -129,20 +134,33 @@ static void ticks(int n = 3) { while (n--) psp_settings_tick(); }
 static void dump(const char* name, const char* row = kRow) {
     const char* dir = std::getenv("DUMP_SETTINGS");
     if (!dir) return;
-    psp_sddialog::SettingsView view;
+    {
+        auto t = std::make_shared<psp_sddialog::SdTheme>();
+        auto spr = [](uint32_t c) { auto im = std::make_shared<psp_sddialog::SdImage>(); im->w = im->h = 1; im->px = {c}; psp_sddialog::SdSprite sp; sp.img = im; sp.w = sp.h = 1; return sp; };
+        auto font = [](const char* f) { std::ifstream in(f, std::ios::binary); return std::make_shared<const std::vector<uint8_t>>(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()); };
+        t->background = spr(0xFFE8D8D0); t->row_selected = spr(0xFF90402C); t->tab = spr(0xFF603020);
+        t->text = 0xFF54322F; t->text_dim = 0xFF8C6662; t->panel_text = 0xFF563636;
+        t->font_regular = font("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"); t->font_bold = font("/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf");
+        t->font_scale = 0.86f;
+        psp_sddialog::set_theme(t);
+    }
     psp_sddialog::SetScene sc;
     sc.cats = {{"Display", 0}, {"Graphics", 1}};
     sc.crumbs = {"Display"};
     sc.rows = make_set_rows();
     select_row(row);
     sc.sel = g_sel;
-    psp_sddialog::Canvas c(2);
-    view.set_open(true);
-    for (int i = 0; i < 200; i++) view.render(c, sc, i * 16.0);
-    if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
-        std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
-        for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
-        std::fclose(f);
+    // the default 960 x 544, and a 16:10 screen (480 x 300 units, 1440 x 900 pixels, for 1280 x 800)
+    for (const auto& [scale, dh, size] : {std::tuple{2, 272, ""}, std::tuple{3, 300, "_16x10"}}) {
+        psp_sddialog::Canvas c(scale, dh);
+        psp_sddialog::SettingsView view;
+        view.set_open(true);
+        for (int i = 0; i < 60; i++) view.render(c, sc, i * 16.0);   // 1 s: the description has not begun to scroll
+        if (FILE* f = std::fopen((std::string(dir) + "/" + name + size + ".ppm").c_str(), "wb")) {
+            std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
+            for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
+            std::fclose(f);
+        }
     }
 }
 
@@ -153,8 +171,8 @@ int main() {
     psp_plat::setenv_("PSPRECOMP_SETTINGS", ini.c_str());
     for (const char* k : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}) psp_plat::setenv_(k, dir.c_str());   // nothing of the user's
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
-    static const int rates[] = {30, 60, 1000};
-    psp_settings_set_frame_rate_hook({rates, 3, [] { return g_fps_now; }, [](int) {}});
+    static const int rates[] = {30, 60, 120, 1000};
+    psp_settings_set_frame_rate_hook({rates, 4, [] { return g_fps_now; }, [](int) {}});
     g_page = 0;   // Display
     g_res.push_back({});   // Window Size lists the window's sizes, and there is no window
 
@@ -170,8 +188,9 @@ int main() {
     for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == "Battle Frame Cap") CHECK(rows[i + 1].label == kRow);
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
     CHECK(fg().badge == "Saved");
-    CHECK(fg().help.find("The HUD and menus are never generated.") != std::string::npos);
-    CHECK(fg().help.find("adds only what the game misses of your Battle Frame Cap;") != std::string::npos);
+    CHECK(fg().help.find("never the HUD or menus") != std::string::npos);
+    CHECK(fg().help.find(std::string(kRow) + "\nFill to 60 fps: the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above") == 0);   // first, so it shows without scrolling
+    CHECK(row_of("Battle Frame Cap").help.find("Frame Generation can fill up to this number.") != std::string::npos);
     CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.") != std::string::npos);
     psp_settings_tick();
     CHECK(g_installs == 0 && g_applied == FgMode::Off);
@@ -203,7 +222,7 @@ int main() {
     right(); CHECK(saved("frame_gen") == "3" && fg().value == "3x");
     right(); CHECK(saved("frame_gen") == "4" && fg().value == "4x" && !fg().can_inc);
     press(); CHECK(saved("frame_gen") == "off" && fg().value == "Off");
-    press(); CHECK(saved("frame_gen") == "fill" && fg().value == "Fill Missing Frames");
+    press(); CHECK(saved("frame_gen") == "fill" && fg().value == "Fill to 60 fps");
     left(); CHECK(saved("frame_gen") == "off");
     tick_until([] { return !g_fg_busy; });
     CHECK(g_applied == FgMode::Off && g_installs == 1);
@@ -243,9 +262,12 @@ int main() {
     reset(false);
     right();
     CHECK(saved("frame_gen") == "fill" && saved("renderer") == "vulkan");
-    CHECK(restart_wanted() && fg().badge == "Next start");
+    CHECK(restart_wanted() && fg().badge == "Next start" && fg().value == "Fill to 60 fps");
     tick_until([] { return !g_fg_busy; });
     ticks();
+    g_fps_now = 1000;   // the longest value the row has
+    dump("fg_next_start");
+    g_fps_now = 60;
     CHECK(g_applied == FgMode::Off);
     // stepping back to Off in the same visit takes both back
     left();
@@ -421,7 +443,7 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     ticks();
     CHECK(saved("frame_gen") == "fill" && restart_wanted() && g_applied == FgMode::Off);
-    CHECK(fg().value == "Fill Missing Frames  (next start)");
+    CHECK(fg().value == "Fill to 60 fps" && fg().badge == "Next start");   // a short value: the chip says when
     left();
     CHECK(!restart_wanted());
     // the layer survived a start that disabled it: no more asking, the row says to turn it off
@@ -433,7 +455,7 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     ticks();
     CHECK(saved("frame_gen") == "fill" && !restart_wanted() && g_applied == FgMode::Off);
-    CHECK(fg().value == "Fill Missing Frames");
+    CHECK(fg().value == "Fill to 60 fps");
     CHECK(fg().help.find("turn it off") != std::string::npos);
     CHECK(row_of("Result").value == "Other layer active: turn it off");
     dump("other_layer", "Result");
@@ -542,7 +564,30 @@ int main() {
     g_display = 1;
     ticks();
     CHECK(g_target == 75);
+    // Fill shows its target, and follows the cap in the same visit
+    g_display = 0; g_hz[0] = 144;
+    psp_vsync_set(0);
+    reset(true, "frame_gen=fill\n");
+    next_start();
+    tick_until([] { return g_applied == FgMode::Fill; });
+    g_fps_now = 120; ticks();
+    CHECK(fg().value == "Fill to 120 fps" && g_target == 120);
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);
+    dump("fg_fill_120");
+    g_fps_now = 30;
+    CHECK(fg().value == "Fill to 30 fps");
+    g_fps_now = 1000; ticks();
+    CHECK(fg().value == "Fill to 144 fps" && g_target == 144);
+    dump("fg_fill_unlocked");
+    psp_vsync_set(1);
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);   // Unlocked is the refresh rate
+    g_hz[0] = 75; g_fg_display = -1;
+    g_fps_now = 120;
+    CHECK(fg().value == "Fill to 120 fps" && fg().help.find(std::string(kRow) + "\nVertical sync: at most 75 fps are shown here. ") == 0);
+    dump("fg_fill_vsync");
     g_has_window = false;
+    g_fps_now = 1000;
+    CHECK(fg().value == "Fill Missing Frames");   // no window to ask
     g_fps_now = 60;
 #endif
 
