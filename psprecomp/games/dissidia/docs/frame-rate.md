@@ -130,9 +130,13 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   extension may show "Size WxH not supported: ..." instead.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
-  NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand); on a Steam Deck, the dumped generated frames, a killed host, a heavier load and
-  a long fight.
+  NVIDIA; the reaction to a really loaded lsfg-vk layer; on Windows, the download inside the game and the Settings row (the
+  tests used a model folder copied by hand).
+- **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
+  second, and a 10 minute fight stays level. Under a load that leaves only about 30-40 real frames a second (Internal Resolution 4x
+  in a 3v3) Fill and 2x make no frames at all and only add 30-45 ms of delay: turn frame generation off there.
+- **MAKO Renderer (Decky plugin, 3.1.0)** can run on top of the game through its launcher (builds from before the Vulkan loader fix
+  crash at start). It gets only the finished picture, so it blends the HUD along with the scene.
 
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
