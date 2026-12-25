@@ -60,12 +60,14 @@ public:
         else add(due_ms, Over, step);
     }
     // True while the schedule is still moving out to the host's time: FgPace then moves fast, and pictures late for that
-    // reason are not to be judged. False for good after 16 pictures in time, or 3 s after the first call, whatever they did.
-    bool learning(double now_ms) {
-        if (since_ < 0) since_ = now_ms;
-        if (now_ms - since_ >= 3000) learned_ = true;
+    // reason are not to be judged. False after 16 pictures in time in a row, or 3 s of generating (the time of each
+    // generating real frame, 0 while the host warms up), whatever they did.
+    bool learning(double frame_ms) {
+        if (!learned_ && (generating_ms_ += std::clamp(frame_ms, 0.0, 100.0)) >= 3000) learned_ = true;
         return !learned_;
     }
+    // the player chose another Internal Resolution: the host's time may be far off what was learnt
+    void learn_again() { learned_ = false; streak_ = 0; generating_ms_ = 0; }
     void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     // ms from a real frame's arrival until the GPU had done the game's own work for it. It is not on screen before that
     // with generation off either, so the lead may be that much longer. Smoothed, and at most 40.
@@ -84,7 +86,7 @@ private:
     unsigned count_ = 0;
     bool cold_ = true, learned_ = false;
     int streak_ = 0;
-    double since_ = -1;
+    double generating_ms_ = 0;
 };
 
 class FgNeed {   // fill mode: is generation needed?

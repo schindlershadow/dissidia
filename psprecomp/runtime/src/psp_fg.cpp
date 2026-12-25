@@ -585,6 +585,7 @@ bool present(GLuint fbo) {
     // a new fight also has to settle first
     if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; judged != S.judged) {
         if (judged.limit != S.judged.limit) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
+        if (judged.chosen_scale != S.judged.chosen_scale) S.host_time.learn_again();
         S.judged = judged;
         reset_backoff();
     }
@@ -661,7 +662,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const bool learning = S.host_time.learning(now);
+    const bool learning = S.host_time.learning(S.warm ? 0 : dt);
     const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra(), learning), gens = count - 1;
 
     FgTimeline::Batch b{};
