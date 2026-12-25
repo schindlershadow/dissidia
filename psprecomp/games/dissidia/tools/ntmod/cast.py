@@ -866,7 +866,7 @@ ONION_SAGE = _form('thr102', g1m={'skeleton': 0, 'body': 1, 'extra': [2]},
 
 CAST['six100']['ex'] = {1: TERRA_TRANCE}
 CAST['nin100']['ex'] = {1: ZIDANE_TRANCE}
-CAST['two200']['lean'] = ('mant', 'hair')                     # his long hair too: retail's lies level at rest, NT's hangs through his capes
+CAST['two200']['lean'] = ('mant', '^b_hair')                     # his long hair too: retail's lies level at rest, NT's hangs through his capes
 # his long hair: NT's streams out behind him at rest, retail's hangs down his back (and the game swings it from there)
 CAST['nin200']['repose'] = KUJA_TRANCE['repose'] = [{'nt': ['bone_415', 'bone_416', 'bone_417', 'bone_1000', 'bone_1001', 'bone_1002', 'bone_1003'],
                                                     'mid': 'bone_1001', 'game': ('b_hair2', 'b_hair1')}]
@@ -1043,6 +1043,7 @@ OUTFIT['for110_3p'] = {'cape': {'chain': [], 'parts': [10, 11, 12, 13, 21, 22], 
   'rebind': {},
   'tags': {}}
 OUTFIT['for110_3p']['grip'] = {**CAST['for110']['grip'], 'wrap': {'LeftHand': {**CAST['for110']['grip']['wrap']['LeftHand'], 'firm': True}}}   # (no claws)
+OUTFIT['for110_2p']['grip'] = CAST['for110']['grip']       # (his EX form, outfit 3's too: claws)
 OUTFIT['for200_2p'] = {'wrap': [{'part': 1, **GOLBEZ_CAPE}], 'cape': {'chain': [], 'parts': [1], 'top': 0.15},
   'double_sided': [],
   'drop': [],
@@ -1271,7 +1272,7 @@ OUTFIT['six200_3p'] = {'cape': {'chain': [], 'parts': [11, 12, 13, 32], 'top': 0
   'tags': {}}
 _plume(OUTFIT['six200_2p'], 'item/w_six200_00_2p1c.gmpk', 2)
 _plume(OUTFIT['six200_3p'], 'item/w_six200_00.gmpk', 3, cards=True)   # his EX form: the feathers (outfit 3's own is a ball with ribbons)
-OUTFIT['six200_3p']['hang'] = [{'part': [32], 'chain': ['b_hair2'], 'top': 0.15},     # his ponytail and the loincloth's front stood
+OUTFIT['six200_3p']['hang'] += [{'part': [32], 'chain': ['b_hair2'], 'top': 0.15},     # his ponytail and the loincloth's front stood
                                 {'part': [12], 'chain': ['f_cloth1a'], 'top': 0.15, 'host': 'hip'}]   # straight out (NT simulates them)
 OUTFIT['six200_3p']['cloth_smooth'] = 25
 OUTFIT['six200_3p']['attach'] = [11]        # the loincloth's back came off the wrap round his waist in the EX pose

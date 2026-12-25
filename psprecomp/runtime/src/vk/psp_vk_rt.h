@@ -56,7 +56,7 @@ public:
     /// Record vertex upload, BLAS and TLAS builds and the barrier to shader reads into cb (outside a render pass).
     /// `tri_cols` (optional): one RGBA8 per triangle, read as rt_tri_col[]; grey when null. `st_*`: static stage
     /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour
-    /// offset. `parts`: indexed triangles after xyz's (psp_rt.h).
+    /// offset. `parts`: indexed triangles, before xyz's (psp_rt.h).
     bool record_build(VkCommandBuffer cb, const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
                       const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version,
                       const PspTriPart* parts, size_t nparts, std::string* err);

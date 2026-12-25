@@ -1,4 +1,5 @@
-// Live lighting for a character body (docs/character-lighting.md, charmod_light.py).
+// Live lighting for a character body (docs/character-lighting.md, charmod_light.py). lit shader version 1 (+1 with each change: Share Mods
+// replaces only an older one)
 // Cel shading in the style of Dissidia Duellum's models: the body falls into a lit tone and a shadow tone with a crisp
 // (anti-aliased) edge between them, the shadow tone is the colour itself, darker and richer (not grey), with a small
 // hard highlight on bright parts and a thin rim light round the silhouette. The light follows the camera, so the body

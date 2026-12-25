@@ -268,8 +268,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   armour, 0.05 on capes; written turned round, as roughness), except on the skin shader
   (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as metal / roughness it
   made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
-  NT marks all of Kefka's cloth as metal, so its smoothness decides that it is cloth: read the wrong way round (to v14)
-  it shone like polished metal.
+  NT marks all of Kefka's cloth as metal, so its smoothness decides that it is cloth.
 - Knees and elbows (v15): `motion.mend` leaves a limb's own bend alone. Taken for torn cloth, its weights were spread
   over about 25 cm on every fighter: soft knees, and Tidus's came out of his shorts.
 - Weapons (v15): `'slide': (slot, ...)` moves a weapon along its own length to retail's (the fit centres a two-ended one
@@ -468,6 +467,8 @@ them itself.
   the weights around them. Only cloth, hair and other loose bones are spread, never leg, arm, hand, head or foot bones
   (a first version spread the thighs and melted both legs together). Strips of one bone family within 3 cm move together.
   `NTMOD_NO_MEND=1` leaves it out; the log line is `mended: A torn triangles -> B`.
+- `weld` (after `mend` and `settle`): border points at one place get one set of weights, so a border that two parts share stays shut in
+  motion. Rigid and pinned parts (`rigid`, `pin`), faces and hands keep theirs, there and in `mend` / `settle`.
 - Check a built model: `python3 -m ntmod.motion --help` (from `tools/`). Compare with the retail file: retail's own cloth
   stretches too (Emperor, Sephiroth), so the count alone says little; look at the pictures of both.
 - Needs `scipy.sparse.linalg` and up to 8 bones per vertex (`body.py` `limit=8`; 4 before).

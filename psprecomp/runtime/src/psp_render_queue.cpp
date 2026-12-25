@@ -474,7 +474,7 @@ void render_queue_process() {
 // ---------------------------------------------------------------------------
 // render_queue_wait_for_work -- main thread idle wait (<= timeout_ms)
 // ---------------------------------------------------------------------------
-bool g_render_stay_awake = false;
+std::chrono::steady_clock::time_point g_render_awake_until{};
 int64_t g_render_awake_ns = 0;
 void render_queue_wait_for_work(int timeout_ms) {
     const auto work = [] {
@@ -483,8 +483,8 @@ void render_queue_wait_for_work(int timeout_ms) {
             if (!e.stalled) return true;
         return false;
     };
-    if (g_render_stay_awake) {
-        const auto t0 = std::chrono::steady_clock::now();
+    const auto t0 = std::chrono::steady_clock::now();
+    if (t0 < g_render_awake_until) {
         auto now = t0;
         for (bool found = false; !found && now - t0 < std::chrono::milliseconds(timeout_ms); now = std::chrono::steady_clock::now()) {
             for (const auto t = now; std::chrono::steady_clock::now() - t < std::chrono::microseconds(5);) {}   // leave the lock to the game threads

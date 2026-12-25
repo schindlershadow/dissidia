@@ -339,7 +339,7 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     log('face and skin kept off the loose bones: %d vertices (parts %s)' % (fixed.sum(), sorted({int(m.attrs['part'][0]) for m in meshes if getattr(m, 'skin', False) or m.attrs['part'][0] in faces})))
     src = Mesh.join(meshes)
     log('source: %d vertices, %d triangles, %d pictures (%.1f s)' % (len(src), len(src.tri), len(src.images), time.time() - t0))
-    contacts = None
+    contacts, still = None, np.zeros(len(src), bool)
     if not os.environ.get('NTMOD_NO_LAYERS'):
         still = np.isin(src.attrs['part'], list(faces))
         for a in ('lash', 'lid', 'hair', 'mouth'):
@@ -419,8 +419,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     if recipe.get('wrap'):
         _wrap(gco, src.weights, src.attrs['part'], recipe['wrap'], rig_bytes, gmo_pos, log)
         src.co = to_world(gco)
+    hold = np.isin(src.attrs['part'], list(recipe.get('pin') or {}))   # what mend and settle must not bend
     if recipe.get('rigid'):
-        _rigid(src.weights, gco, src.tri, src.attrs['part'], recipe['rigid'], log)
+        hold[_rigid(src.weights, gco, src.tri, src.attrs['part'], recipe['rigid'], log)] = True
     if recipe.get('attach'):
         _attach(gco, src.weights, src.attrs['part'], recipe['attach'], log)
         src.co = to_world(gco)
@@ -461,14 +462,15 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
     for k, on in (recipe.get('ride') or {}).items():
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     from .body import Character
-    from .motion import lean, mend
+    from .motion import lean, mend, weld
     ch, swings = Character.load(rig_bytes), lambda b: _loose_bone(b) and _loose_bone(re.sub('_c$', '', b))
     if not os.environ.get('NTMOD_NO_MEND'):
         src.co = to_world(lean(rig_bytes, from_world(np.asarray(src.co, float)), src.weights, recipe.get('lean', ('mant',)), log))
-        mend(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, swings, log)
+        mend(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, swings, log, hold=hold)
     if contacts:
         layers.settle(ch, from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, contacts,
-                      still | np.isin(src.attrs['part'], list(recipe.get('pin') or {})), swings, log)
+                      still | hold, swings, log)
+    weld(from_world(np.asarray(src.co, float)), np.asarray(src.tri), src.weights, still | hold, log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
@@ -971,7 +973,7 @@ def _whole_capes(co, W, part, log):
 
 def _rigid(W, co, tri, part, parts, log, keep=4):
     """each connected piece (UV-seam copies as one) of the recipe's `rigid` parts on its vertices' mean weights, so it
-    moves as one solid piece: metal and stiff plates (Jecht's pauldron bent with his arm between shoulder, clavicle and
+    moves as one solid piece, -> their vertices: metal and stiff plates (Jecht's pauldron bent with his arm between shoulder, clavicle and
     upper arm; Tidus's thigh flap and the Emperor's tabard stretched between hip and leg / cloth bones)"""
     from scipy.sparse import coo_matrix
     from scipy.sparse.csgraph import connected_components
@@ -989,7 +991,7 @@ def _rigid(W, co, tri, part, parts, log, keep=4):
     groups = {}
     for i in np.flatnonzero(sel):
         groups.setdefault(lab[inv[i]], []).append(i)
-    done = nv = 0
+    nv = []; done = 0
     for g in groups.values():
         mix = {}
         for i in g:
@@ -1003,8 +1005,9 @@ def _rigid(W, co, tri, part, parts, log, keep=4):
         w = {b: x / t for b, x in top if x / t > 1e-4}
         for i in g:
             W[i] = dict(w)
-        done += 1; nv += len(g)
-    log('rigid: parts %s, %d pieces (%d vertices) each on one set of weights' % (sorted(set(parts)), done, nv))
+        done += 1; nv += g
+    log('rigid: parts %s, %d pieces (%d vertices) each on one set of weights' % (sorted(set(parts)), done, len(nv)))
+    return nv
 
 
 def _closest(p, t):
@@ -1071,10 +1074,10 @@ def _attach(co, W, part, parts, log, top=0.15):
         y = co[sel, 1]; span = max(float(np.ptp(y)), 1e-6)
         n = 0
         for i, h, yy, d in zip(sel, off[hj], y, hd):
-            if d < 1e-3:
+            f = (float(y.max()) - yy) / (top * span)
+            if d < 1e-3 and f < 2:                            # (not further down, where a cape only lies on a leg)
                 W[i] = dict(W[h]); n += 1
                 continue
-            f = (float(y.max()) - yy) / (top * span)
             if f >= 1:
                 continue
             w = {k: (1 - f) * x for k, x in W[h].items()}
@@ -1157,7 +1160,9 @@ def _skirt(co, W, part, specs, retail, log):
             under = (d < .06) & (r(co[body]) < r(co[sel])[j])
             if under.any() and not under.all():
                 b = body[under]
-                fade = np.minimum(cKDTree(co[body[~under]]).query(co[b])[0] / .03, 1.0)
+                rest = np.flatnonzero(~np.isin(part, list(sp['tuck'][0]) + list(sp['parts'])))   # and where another part is joined on
+                seam = rest[cKDTree(co[body]).query(co[rest])[0] < 2e-4]
+                fade = np.minimum(cKDTree(co[np.r_[body[~under], seam]]).query(co[b])[0] / .03, 1.0)
                 co[b] -= (co[b] - hip) * [1, 0, 1] * (fade * np.minimum(sp['tuck'][1] / np.maximum(r(co[b]), 1e-6), .5))[:, None]
                 log('skirt: %d body vertices tucked in under it' % under.sum())
         log('skirt: parts %s, %d vertices on the bones of retail\'s dress' % (sp['parts'], len(sel)))
@@ -1380,6 +1385,7 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     is_x = _loose_bone
     xr = np.array([sum(x for b, x in w.items() if is_x(b)) >= 0.25 for w in RW])
     rreg = np.array([reg_of[max(((b, x) for b, x in w.items() if is_x(b)), key=lambda kv: kv[1], default=('root', 0))[0]] for w in RW], dtype=object)
+    rtoe = np.array([sum(x for b, x in w.items() if b.endswith('_toe')) >= 0.25 for w in RW])
     W = src.weights
     toes = 0
     for side, s_ in (('Left', 'l_'), ('Right', 'r_')):
@@ -1422,6 +1428,8 @@ def _loose_weights(src, co, sw0, own, rig_bytes, gmo_pos, log, near=0.035, keep=
     for g in set(anchor.tolist()):
         sel = anchor == g
         may = xr & np.array([_may_take(g, r) for r in rreg])
+        if not str(g).endswith('_leg'):                       # (a long hem is not the foot's)
+            may &= ~rtoe
         if may.sum() < 4:
             continue
         ok_r[sel] = may[j_all[sel]]
@@ -1491,8 +1499,8 @@ def _smooth_cloth(W, co, tri, cloth, keep, log, iters=4, what='cloth'):
     flat shards when the cape flared. Hair too, with more passes: retail's few long triangles ramp from the head to a
     hair bone, the match's nearest vertices switched in one step (a kink in Sephiroth's and Tifa's locks). Only those on loose bones (not NT's cloth on Kain's arms). Vertices at one place (UV seams) count as one; the rest keep theirs."""
     from scipy.sparse import coo_matrix, identity, diags
-    _, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_inverse=True)
-    inv = inv.ravel(); m = int(inv.max()) + 1
+    from .motion import places
+    inv = places(co, W)[1]; m = int(inv.max()) + 1
     bones = sorted({b for w in W for b in w})
     col = {b: q for q, b in enumerate(bones)}
     M = np.zeros((m, len(bones)))

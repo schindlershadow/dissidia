@@ -3775,8 +3775,8 @@ static void cap_join_all();
 // The capture LOD entry of this draw (a skinned draw, capture LOD on): its decode, and whether it must be decoded now (refresh; the radius
 // is then to be set from the new decode, cap_radius).
 static void cap_quiesce(bool cleanup);
-static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refresh, float*& radius, size_t** last = nullptr) {
-    struct Ent { uint32_t frame = ~0u, made = 0; float radius = 0; CapDec d; size_t last_job = SIZE_MAX; };
+static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refresh, float*& radius, size_t** last = nullptr, bool* measure = nullptr) {
+    struct Ent { uint32_t frame = ~0u, made = 0, decodes = 0; float radius = 0; CapDec d; size_t last_job = SIZE_MAX; };
     static thread_local std::unordered_map<uint64_t, Ent> cache;
     static thread_local std::unordered_map<uint64_t, int> seen_now;   // occurrence of this vertex source in this frame (mirror matches share buffers)
     static thread_local uint32_t seen_frame = ~0u;
@@ -3807,6 +3807,7 @@ static CapDec* lod_slot(const GeState& st, int prim_type, int count, bool& refre
     e.frame = g_frame_counter;
     if (e.d.size() && period > 1 && g_frame_counter - e.made < period) return &e.d;
     e.made = g_frame_counter;
+    if (measure) *measure = (e.decodes++ & 7) == 0;   // (by decodes, not frames: a far fighter is decoded every 4th frame only)
     refresh = true;   // decoded straight into the entry (it was a copy of the whole decode every frame)
     return &e.d;
 }
@@ -3963,8 +3964,7 @@ static size_t cap_max_tris(bool mask) {
         return false;
 #else
         if (psp_rt_available() && g_psp_rt.default_level) return g_psp_rt.default_level() != 1;   // 1: integrated graphics
-        const char* n = reinterpret_cast<const char*>(glGetString(GL_RENDERER));   // OpenGL: by name (Deck: "AMD Custom GPU 0932", 16 against 24 ms a frame)
-        return !(n && (std::strstr(n, "Custom GPU") || std::strstr(n, "Radeon Graphics") || std::strstr(n, "Intel")));
+        return !psp_gpu_integrated_name(reinterpret_cast<const char*>(glGetString(GL_RENDERER)));   // no ray query, or OpenGL (Deck: 16 against 24 ms a frame)
 #endif
     }();
     static const size_t rt = ENV_HOT("PSPRECOMP_RT_MAX_TRIS") ? size_t(std::atol(ENV_HOT("PSPRECOMP_RT_MAX_TRIS"))) : big ? 3000000u : 400000u;
@@ -4315,9 +4315,12 @@ struct CapSplit {
 static std::shared_ptr<const CapSplit> cap_split(const std::shared_ptr<const GeVertexUniq>& u, const TriMats& tm) {
     struct Hash { size_t operator()(const std::pair<const void*, const void*>& k) const { return (size_t(k.first) >> 4) * 0x9E3779B97F4A7C15ull ^ (size_t(k.second) >> 4); } };
     static std::mutex mu;
-    static std::unordered_map<std::pair<const void*, const void*>, std::shared_ptr<const CapSplit>, Hash> made;
+    struct Ent { std::shared_ptr<const CapSplit> s; uint32_t used = 0; };
+    static std::unordered_map<std::pair<const void*, const void*>, Ent, Hash> made;
+    static size_t bytes = 0; static uint32_t cleaned = 0;
+    const uint32_t now = ge_cache_seconds();
     const std::pair<const void*, const void*> key{u.get(), tm.get()};
-    { std::lock_guard<std::mutex> lk(mu); auto it = made.find(key); if (it != made.end()) return it->second; }
+    { std::lock_guard<std::mutex> lk(mu); auto it = made.find(key); if (it != made.end()) { it->second.used = now; return it->second.s; } }
     auto s = std::make_shared<CapSplit>();
     s->u = u; s->tm = tm;
     const uint32_t nv = uint32_t(u->pick.size());
@@ -4349,8 +4352,11 @@ static std::shared_ptr<const CapSplit> cap_split(const std::shared_ptr<const GeV
         if (++n % 100 == 1 || !same) std::fprintf(stderr, "[CAPSPLIT] %ld lists made, %ld wrong (%u vertices, %zu copies)\n", n.load(), bad.load(), nv, s->from.size());
     }
     std::lock_guard<std::mutex> lk(mu);
-    if (made.size() > 4096) made.clear();   // (vertex buffers move between fights)
-    return made[key] = s;
+    const auto size = [](const Ent& e) { return (e.s->g.tri.size() + e.s->from.size() + e.s->mb.size()) * 4 + ge_uniq_bytes(*e.s->u); };   // (it keeps u alive)
+    made[key] = {s, now};
+    bytes += size(made[key]);
+    if (bytes > kGeTableBytes && now != cleaned) { cleaned = now; bytes = ge_drop_idle(made, now, size); }   // (vertex buffers move between fights)
+    return s;
 }
 // One fighter draw's triangles for the mask (clip x y z w + material byte per vertex), into t (its old contents go). Run by fighter_capture,
 // or by a capture worker (CapPool): it only reads its other arguments.
@@ -4555,8 +4561,8 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
         if (j.seq == g_draw_seq && j.target == target) return j;
     }
     // the capture LOD entry first: at a frame change lod_slot joins the pending jobs, which must not include a half-made one
-    bool refresh = true; float* radius = nullptr; size_t* last = nullptr; CapDec* dec = nullptr;
-    if (capture_lod_on()) dec = lod_slot(st, prim_type, count, refresh, radius, &last);
+    bool refresh = true, measure = false; float* radius = nullptr; size_t* last = nullptr; CapDec* dec = nullptr;
+    if (capture_lod_on()) dec = lod_slot(st, prim_type, count, refresh, radius, &last, &measure);
     cap_pool()->publish(g_cap_head);   // the jobs of earlier draws are complete
     const size_t i = g_cap_head++;
     std::unique_ptr<CapJob>& up = g_cap_jobs[i % kCapRing];
@@ -4566,7 +4572,7 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
     j.st = st; j.rdram = rdram; j.prim = prim_type; j.count = count; j.target = target; j.seq = g_draw_seq;
     j.rt = false; j.fm = false; j.fix = false; j.tm.reset();
     j.dec = dec ? dec : &j.own; j.refresh = refresh;
-    j.radius = radius && (*radius == 0.f || ((g_frame_counter + (st.vertex_addr >> 4)) & 7) == 0) ? radius : nullptr;   // (it hardly changes: worked out every 8 frames)
+    j.radius = radius && (*radius == 0.f || measure) ? radius : nullptr;   // (it hardly changes: worked out every 8 decodes)
     j.after = last ? *last : SIZE_MAX;
     if (last) *last = i;
     return j;

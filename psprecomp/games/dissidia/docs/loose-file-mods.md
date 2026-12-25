@@ -66,8 +66,8 @@ one that is off) or texture pack. Both devices show the other's name and a 6-dig
   checks every name, path and size, and refuses programs. Nothing listens unless the row was chosen.
 - **Copied:** the whole mod folder, any kind (characters, models, DLC, ISO patches), and its part of the shared `fx_shaders/`, merged by mod
   into the receiver's manifest. Only files that differ travel (size and hash). Not copied: loose files in the mods folder.
-- A mod replaces the receiver's folder of that name once it arrived whole; one that is off there stays off. Broken off: whole mods are
-  kept, and the next try goes on from there.
+- A mod waits in `<mods>/.transfer_new/` once it arrived whole and replaces the receiver's folder of that name at the next game start
+  (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there.
 - `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` starts it with the game and confirms by itself (tests).
   Test: `tests/run_mod_transfer_test.sh`.
 
