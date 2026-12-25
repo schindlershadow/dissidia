@@ -282,7 +282,9 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   left and a right limb only touch at rest: Zidane's boot tops averaged there, and a spike hung between them.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
-  The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run. Not the Onion Knight's: NT's cape hangs closer, it came through it.
+  The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run.
+  `'tuck'` moves the body under it 2 cm in: the rest of his hip showed as a speck in a jump (102 of 426 checked poses, now 11, all but a few with
+  his thigh lifted past the cloth, as retail's). Not the Onion Knight's: NT's cape hangs closer, it came through it.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder

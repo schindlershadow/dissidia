@@ -1118,10 +1118,10 @@ def _skirt(co, W, part, specs, retail, log):
     """a dress on retail's own skirt bones: each vertex of the parts takes the weights at the closest point of retail's dress
     (the triangles on bones named with `bones`, and those next to them), fading in over `y` (from, whole at). On the thighs and shins, as nearness had
     it, Ultimecia's split round each leg that kicked back. `out`: m further out from the hips, changing co (cloth that lies too
-    close on what moves under it). retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
+    close on what moves under it). `tuck`: (body parts, m): what lies under the cloth that far in, less near the skin that shows. retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
     from scipy.spatial import cKDTree
     rco, rtri, RW = retail
-    hip = rco[[w.get('hip', 0) > .5 for w in RW]].mean(0) if any(sp.get('out') for sp in specs) else None
+    hip = rco[[w.get('hip', 0) > .5 for w in RW]].mean(0) if any(sp.get('out') or sp.get('tuck') for sp in specs) else None
     for sp in specs:
         on = lambda b: sp['bones'] in b
         at = np.unique(rco.round(4), axis=0, return_inverse=True)[1].reshape(-1)[rtri]        # (one place, several vertices)
@@ -1146,6 +1146,16 @@ def _skirt(co, W, part, specs, retail, log):
             if sp.get('out'):
                 d = (co[i] - hip) * [1, 0, 1]
                 co[i] += d * f * sp['out'] / max(np.linalg.norm(d), 1e-6)
+        if sp.get('tuck'):
+            body = np.flatnonzero(np.isin(part, sp['tuck'][0]))
+            r = lambda p: np.linalg.norm((p - hip) * [1, 0, 1], axis=1)
+            d, j = cKDTree(co[sel]).query(co[body])
+            under = (d < .06) & (r(co[body]) < r(co[sel])[j])
+            if under.any() and not under.all():
+                b = body[under]
+                fade = np.minimum(cKDTree(co[body[~under]]).query(co[b])[0] / .03, 1.0)
+                co[b] -= (co[b] - hip) * [1, 0, 1] * (fade * np.minimum(sp['tuck'][1] / np.maximum(r(co[b]), 1e-6), .5))[:, None]
+                log('skirt: %d body vertices tucked in under it' % under.sum())
         log('skirt: parts %s, %d vertices on the bones of retail\'s dress' % (sp['parts'], len(sel)))
 
 

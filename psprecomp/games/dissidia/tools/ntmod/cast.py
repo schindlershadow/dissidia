@@ -660,7 +660,7 @@ CAST['two100'] = {'name': 'Firion',
                        ('same', 'wep16', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
- 'skirt': [{'parts': [14], 'bones': 'cloth', 'y': (1.2, 1.08), 'out': 0.02}],   # the pink hip cloth (part way with his legs, a thigh stood out of it even at rest)
+ 'skirt': [{'parts': [14], 'bones': 'cloth', 'y': (1.2, 1.08), 'out': 0.02, 'tuck': ([0], 0.02)}],   # the pink hip cloth (part way with his legs, a thigh stood out of it even at rest)
  'attach': [11],   # the cape: joined to the shoulder mantle it hangs from
  'package': 'character/p_two200_1p1c/p_two200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
