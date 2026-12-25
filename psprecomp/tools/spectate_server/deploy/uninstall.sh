@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Remove the Dissidia spectator server.  ./uninstall.sh user [--purge-data]   |   sudo ./uninstall.sh root
+# Replay uploads: sudo ./setup_replays.sh remove (first).
 # Env as in install.sh (INSTALL_PREFIX, SKIP_SYSTEMD=1, SITE_NAME, APACHE_DIR, WEBROOT).
 set -euo pipefail
 PREFIX="${INSTALL_PREFIX:-$HOME}"

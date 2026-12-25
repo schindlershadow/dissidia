@@ -1,5 +1,5 @@
 // #/stats: the site's anonymous usage counts and load timings (spectate_server analytics.py, GET /api/analytics). Admin key only: asked here
-// once and kept in this browser ('dissidia-admin-key'). Not linked from the nav.
+// once and kept in this browser ('dissidia-admin-key'). Linked from the debug page only.
 import { h, fmtNum } from './dom.js';
 import { apiUrl } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
@@ -19,7 +19,7 @@ function table(head, rows, wide) {
 function bars(perDay) {
   const max = Math.max(1, ...perDay.map((d) => d.visitors));
   return h('div', { class: 'plate', style: { maxWidth: '1040px', margin: '0 auto 18px' } }, h('div', { class: 'plate-in' },
-    h('div', { class: 'eyebrow' }, 'Visitors per day'),
+    h('h2', null, 'Visitors per day'),
     h('div', { class: 'stat-bars', role: 'img', 'aria-label': 'Visitors per day, see the table below' },
       perDay.map((d) => h('div', { class: 'stat-bar', tabindex: '0', title: `${d.day}: ${d.visitors} visitors, ${d.views} page views` },
         h('i', { style: { height: Math.max(2, Math.round((d.visitors / max) * 100)) + '%' } })))),
@@ -37,14 +37,15 @@ export function statsPage(root, params) {
   document.title = 'Site statistics - Dissidia 012 Spectator';
   const days = Math.max(1, Math.min(400, +params.get('days') || 30));
   const body = h('div', null);
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Admin'), h('h1', null, 'Site statistics'),
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'Site statistics'),
     h('p', { class: 'sub' }, 'Anonymous counts: a visitor is a daily-changing hash, no cookies, no addresses kept. Visitors whose browser asks not to be tracked are not counted.'))), body);
   const ask = (msg) => {
-    const inp = h('input', { type: 'password', placeholder: 'Admin key', autocomplete: 'off', style: { width: '260px' } });
-    const go = h('button', { class: 'btn small primary', type: 'button' }, 'Show');
+    const inp = h('input', { type: 'password', placeholder: 'Admin key', autocomplete: 'off' });
+    const go = h('button', { class: 'btn primary', type: 'button' }, 'Show');
     go.addEventListener('click', () => { try { localStorage.setItem(KEY, inp.value.trim()); } catch (e) { /* ignore */ } load(); });
-    body.replaceChildren(h('div', { class: 'plate narrow', style: { margin: '0 auto' } }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
-      msg ? h('p', null, msg) : null, h('label', { class: 'field' }, h('span', null, 'The server\'s admin key (kept in this browser)'), inp), go)));
+    inp.addEventListener('keydown', (e) => { if (e.key === 'Enter') go.click(); });
+    body.replaceChildren(h('div', { class: 'plate', style: { maxWidth: '640px' } }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
+      msg ? h('p', { role: 'alert' }, msg) : null, h('label', { class: 'field' }, h('span', null, 'The server\'s admin key (kept in this browser)'), inp), h('div', null, go))));
   };
   const load = async () => {
     const k = getKey(); if (!k) { ask(''); return; }

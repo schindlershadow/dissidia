@@ -50,7 +50,9 @@ export class DetailsPanel {
     const sc = d.scalers || [], changed = [];
     sc.forEach((v, i) => { const r = RULES[i]; if (r && v !== r[1]) changed.push([r[0], i === 6 ? CORE_RATE[v] || String(v) : v + r[2], i === 6 ? CORE_RATE[r[1]] : r[1] + r[2]]); });
     const all = sc.map((v, i) => RULES[i] && h('tr', { class: v !== RULES[i][1] ? 'chg' : null }, h('th', { scope: 'row' }, RULES[i][0]), h('td', null, i === 6 ? CORE_RATE[v] || String(v) : v + RULES[i][2])));
+    const rp = d.replay;   // a Battle Replay save, converted (games/dissidia/docs/battle-replay.md)
     return h('div', { class: 'md-rules' },
+      rp ? h('div', { class: 'md-line md-replay' }, h('span', { class: 'md-k' }, 'Source'), h('b', null, 'Battle Replay save'), rp.recorded ? h('small', null, ` recorded ${rp.recorded}`) : null) : null,
       h('div', { class: 'md-line' }, h('span', { class: 'md-k' }, 'Judgement'), h('b', null, JUDGE[d.judgement] || '?')),
       h('div', { class: 'md-line' }, h('span', { class: 'md-k' }, 'Rules'), changed.length ? h('b', null, `${changed.length} changed from Official`) : h('b', null, 'Official values')),
       changed.length ? h('ul', { class: 'md-chg' }, changed.map(([n, v, o]) => h('li', null, n, ': ', h('b', null, v), h('small', null, ` (Official ${o})`)))) : null,

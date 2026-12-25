@@ -39,7 +39,7 @@ Retail facts that were written down in `runtime/*.cpp` comments and `docs/*.md` 
 ## 3. Frame timing and effects (framerate.cpp)
 | Address | Fact |
 |---|---|
-| Frame timer `*0x089D69E0` (built by `FUN_08883E74`) | `+0x04` mode (0), `+0x0C` vcount of the last flip, `+0x10` frame interval in vblanks (2), `+0x14` vblanks this frame, `+0x18` dt (float), `+0x24 / +0x25` dt enables. Only the constructor writes the interval; only `FUN_08883F54` (inside the frame end) reads it. |
+| Frame timer `*0x089D69E0` (built by `FUN_08883E74`) | `+0x04` mode (0), `+0x0C` vcount of the last flip, `+0x10` frame interval in vblanks (2), `+0x14` vblanks this frame, `+0x18` dt (float), `+0x24 / +0x25` dt enables. Only the constructor writes the interval; only `FUN_08883F54` (inside the frame end) reads it. The frame end also writes `+0x08` (system time), `+0x0C` and `+0x1C` / `+0x20` (frame-time figures); its vblank wait counts from `+0x0C`, so a rollback must leave that word alone. |
 | `FUN_08883F9C(timer, useNonCB, flag)` | Ends every frame of every loop: waits for vblanks until `interval` have passed since the last flip, swaps, stores dt = vblanks x 1.0 at `+0x18`. In mode 0 the count is clamped to the interval: dt is a fixed 2.0 at 30 Hz. |
 | `FUN_08864DD8` | Copies dt into the global frame step `0x089D5EAC` (or a slow-motion value derived from it). The battle overlay has 85 reads of `timer+0x18` and 146 of `0x089D5EAC`. |
 | `FUN_08838300` | An actor's step = actor clock x global step (217 call sites). Actors on their own clock (`actor+0x3CC`, used while the world is slowed / stopped): the battle overlay sets it to a constant 2.0 at `0x08A374B0`, `0x08A37868`, `0x08A37960`, `0x08B46BE0`. |

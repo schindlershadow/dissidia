@@ -82,7 +82,7 @@ def play(a, split, names, res):
         text = f.read()
     with open(script, 'w') as f:
         f.write(re.sub(r'(?m)^(\+?\d+ shot )(\S+)$', lambda m: m.group(1) + os.path.join(out, m.group(2) + '.tga'), text))
-    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1',
+    env = {'PSPRECOMP_NO_SAVE': '1', 'PSPRECOMP_CLOUD': '0', 'PSPRECOMP_RUMBLE': '0', 'PSPRECOMP_NO_DEVICE_RUMBLE': '1', 'PSPRECOMP_DYNAMIC_RES': '0',
            'PSPRECOMP_AUTO_DESYNC': '0', 'PSPRECOMP_ADHOC_SERVER': '127.0.0.1', 'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0',
            'PSPRECOMP_SHOT_FULL': '1', 'PSPRECOMP_FIXED_TIME': '1', 'PSPRECOMP_VCLOCK': '1', 'PSPRECOMP_FG_SPLIT': str(split), 'PSPRECOMP_FG_DUMP': '1',
            'PSPRECOMP_TEST_GO': '/dev/null',   # the clock starts with the battle, not when the harness sees the HUD (wall-clock timed)
@@ -220,7 +220,7 @@ class Run:
              'SDL_AUDIODRIVER': 'dummy', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_VSYNC': '0', 'PSPRECOMP_L30_PACE': 'clock',
              'PSPRECOMP_ADHOC_SERVER': '127.0.0.1',   # a test game stays off the public lobby
              'PSPRECOMP_FPS_LOG': '1',   # the "30 Hz logic:" lines
-             'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
+             'PSPRECOMP_DYNAMIC_RES': '0', 'PSPRECOMP_PRESENT_STATS': '1', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_MAKO_FG_DIR': mako,
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
              'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK),
              # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
@@ -918,7 +918,7 @@ def main():
     p.add_argument('check', choices=['hud', 'run'])
     p.add_argument('--mako', help='run: a folder with the files of MAKO FG')
     p.add_argument('--cases', default=','.join(CASES))
-    p.add_argument('--slow', default='7:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 70 of 120')
+    p.add_argument('--slow', default='9:1', help='run, case fill: PSPRECOMP_GE_SLOW that makes the game reach about 90 of 120')
     p.add_argument('--window', default='960x544', help='run, case 2x: the window size')
     p.add_argument('--base', help='run, case off: the work folder of the base build')
     p.add_argument('--work', required=True)

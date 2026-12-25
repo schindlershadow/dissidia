@@ -77,6 +77,7 @@ extern void dissidia_direct_battle_install(uint8_t* rdram);
 extern void dissidia_tagteam_install(uint8_t* rdram);
 // input.cpp: continuous analogue stick direction (the game's own processing is 8-way).
 extern void dissidia_input_install(uint8_t* rdram);
+extern void dissidia_replay_walk_install(uint8_t* rdram);
 extern void dissidia_button_prompts_install();
 extern void dissidia_comm_battle_install(uint8_t* rdram);
 extern void dissidia_rollback_install(uint8_t* rdram);
@@ -353,7 +354,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_register_reflectivity();
     psp_set_player_pos_provider(dissidia_player_pos);
     psp_set_pickup_lights_provider(dissidia_ex_cores);
-    psp_settings_add_debug_toggle({"Light Editor", "Stage light editor (debug)\nShows a marker at every light of the stage and turns on the keys: F6 drop a light, F7 remove the selected one, J/L I/K U/O move it, , . radius, - = intensity, [ ] or P select (P = the one closest to you), T copy the colour of the surface the light touches, G mark the stage piece nearest the light as glowing (breakable crystals), Shift = faster. Needs Ray-Traced Shadows on. The lights are saved in stage_lights.txt in the game folder (the file has the full key list). This session only.",
+    psp_settings_add_debug_toggle({"Light Editor", "Stage light editor (debug)\nShows a marker at every stage light and turns on the editing keys: F6 adds a light, F7 removes the selected one, J/L I/K U/O move it. Needs Ray-Traced Shadows. The lights and the full key list are in stage_lights.txt in the game folder. This session only.",
                                    +[]() { return psp_stage_light_edit_get(); }, +[](bool on) { psp_stage_light_edit_set(on); }});
     // One save set for every region: the shared list of Dissidia 012 IDs (psp_savemgr::dissidia012_ids).
     {
@@ -428,6 +429,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_discord_install(rdram);         // discord_presence.cpp: Discord Rich Presence
     dissidia_spectate_install(rdram);        // spectate.cpp: spectator-site publisher (online matches only)
     dissidia_input_install(rdram);    // input.cpp
+    dissidia_replay_walk_install(rdram);   // replay_walk.cpp: Battle Replays keep the analogue walk
     dissidia_button_prompts_install();   // button_prompts.cpp: the game's button symbols in the controller's style
     dissidia_comm_battle_install(rdram);   // comm_battle.cpp: online battles on our pad link
     dissidia_retail_trace_install(rdram);  // retail_trace.cpp: PSPRECOMP_RETAIL_TRACE=1 per-frame battle trace (pad link off)

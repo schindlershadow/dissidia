@@ -267,8 +267,9 @@ std::atomic<bool> g_stop{false};
 std::thread g_thread;
 bool g_thread_up = false;
 
-struct Ev { int kind = 0; uint32_t func = 0, arg = 0; int a = 0, b = 0; Mac mac{}; std::vector<uint8_t> data; };   // kind 0 handler(flag, error, arg); 1 matching(id, event, mac, optlen, opt)
+struct Ev { const void* owner = nullptr; int64_t queued = 0; int kind = 0; uint32_t func = 0, arg = 0; int a = 0, b = 0; Mac mac{}; std::vector<uint8_t> data; };   // kind 0 handler(flag, error, arg); 1 matching(id, event, mac, optlen, opt)
 std::deque<Ev> g_events;
+const void* g_ctl_caller = nullptr;   // the guest thread of the last connect / disconnect / scan call: only it delivers the adhocctl events (as psp_hle_adhoc.cpp's pump)
 std::map<int, std::pair<uint32_t, uint32_t>> g_handlers;
 int g_next_handler = 1;
 
@@ -321,7 +322,7 @@ bool peer_visible(const Friend& f, int64_t now) {
 
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
-        Ev e; e.kind = 0; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
+        Ev e; e.kind = 0; e.owner = g_ctl_caller; e.queued = now_us(); e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
         g_events.push_back(std::move(e));
     }
 }
@@ -1342,6 +1343,7 @@ bool valid_group(const char g[8]) {
     return true;
 }
 int ctl_connect(const char name[8]) {   // g_mu held
+    g_ctl_caller = sched_current_thread();
     if (!g_ctl_init) return CE_NOT_INITIALIZED;
     if (!valid_group(name)) return CE_INVALID_ARG;
     if (g_state == S_CONNECTED) { queue_ctl(EV_ERROR, CE_ALREADY_CONNECTED); return 0; }
@@ -1357,10 +1359,13 @@ int ctl_connect(const char name[8]) {   // g_mu held
     return 0;
 }
 void h_CtlConnect(uint8_t* rdram, recomp_context* ctx) {   // Connect and Create: (group name[8])
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
     if (!ARG(0)) { ret(ctx, CE_INVALID_ARG); return; }
     char name[8]; std::memcpy(name, gp(rdram, ARG(0)), 8);
     ret(ctx, ctl_connect(name));
+    if (const char* t = ENV_HOT("PSPRECOMP_ADHOC_TEST_CREATE_STALL_MS"); t && name[0] >= '0' && name[0] <= '9') {   // test aid, as in psp_hle_adhoc.cpp
+        lk.unlock(); std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(t)));
+    }
 }
 void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {   // (scaninfo*): group name at +8
     std::lock_guard<std::mutex> lk(g_mu);
@@ -1370,6 +1375,7 @@ void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {   // (scaninfo*): group na
 }
 void h_CtlDisconnect(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
+    g_ctl_caller = sched_current_thread();
     if (!g_ctl_init) { ret(ctx, CE_NOT_INITIALIZED); return; }
     if (g_state != S_DISCONNECTED || g_in_group) {
         uint8_t o = OP_DISCONNECT;
@@ -1386,6 +1392,7 @@ void h_CtlDisconnect(uint8_t*, recomp_context* ctx) {
 }
 void h_CtlScan(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
+    g_ctl_caller = sched_current_thread();
     if (!g_ctl_init) { ret(ctx, CE_NOT_INITIALIZED); return; }
     if (g_state == S_CONNECTED) { g_networks.clear(); queue_ctl(EV_ERROR, CE_ALREADY_CONNECTED); ret(ctx, 0); return; }
     if (g_state != S_DISCONNECTED) { ret(ctx, CE_BUSY); return; }
@@ -2028,6 +2035,9 @@ void pump(uint8_t* rdram, recomp_context* ctx) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_events.empty()) break;
+            static const bool old = ENV_HOT("PSPRECOMP_ADHOC_CTLOWNER_OLD") != nullptr;
+            const Ev& h = g_events.front();
+            if (!old && h.owner && h.owner != sched_current_thread() && now_us() - h.queued < 15000000) break;   // not before the game's call returned
             e = std::move(g_events.front());
             g_events.pop_front();
             if (e.kind == 1) {   // PPSSPP's __NetMatchingCallbacks bookkeeping

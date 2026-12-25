@@ -30,7 +30,8 @@ For older recordings the viewer takes the missing rest from the character's reco
 | 65 | `Lose_B.at3` | lost |
 
 The pose's own sounds and voice are in the character's timeline of script 1200 (ops `0x303`, `0x315`).
-Script 1200 runs for 56 to 172 frames depending on the character and then holds.
+A motion's range (GMO chunk `0x80B1`) is {loop start, end}, not {start, end}: it plays from frame 0 and goes back to the loop start after its end. Script 1200 (Bartz 92-172) plays its pose once in frames 0..92,
+then the idle tail 92..172 over and over; recordings show the motion clock go from tick 342 to 184. The same holds for the camera (140-400: 140 frames towards the winner, then a round of 260 without end) and for every other motion with a loop start.
 
 ## The line he speaks
 

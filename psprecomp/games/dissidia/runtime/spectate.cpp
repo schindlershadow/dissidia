@@ -17,6 +17,8 @@
 #include "menu_layer.h"
 #include "tagteam_hud.h"
 #include "psp_ge_draw.h"
+#include "replay_play.h"
+#include "watch.h"
 
 #include <algorithm>
 #include <atomic>
@@ -83,7 +85,17 @@ float rdf(uint32_t a) { float f; std::memcpy(&f, g_ram + psp_off(a), 4); return 
 uint16_t r16(uint32_t a) { uint16_t v; std::memcpy(&v, g_ram + psp_off(a), 2); return v; }
 uint8_t r8(uint32_t a) { return g_ram[psp_off(a)]; }
 bool log_on() { static const bool on = ENV_HOT("PSPRECOMP_SPECTATE_LOG") != nullptr; return on; }
+// PSPRECOMP_SPECTATE_RECORD=<file>: the first fight is written to a file (the same datagrams, every tick, no network) instead of being sent. Used by
+// tools/replay_convert.py; docs/SPECTATOR_PROTOCOL.md "Recording files".
+const char* rec_path() { static const char* e = [] { const char* v = std::getenv("PSPRECOMP_SPECTATE_RECORD"); return v && v[0] ? v : nullptr; }(); return e; }
+bool g_rec_done = false;
 int64_t now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+
+}  // namespace
+extern std::atomic<int64_t> g_clock_skew_us;   // hle/psp_hle_display.cpp: how far fast-forward has moved the game's clock ahead of the host's
+extern std::atomic<bool> g_should_exit;
+namespace {
+int64_t game_ms() { return now_ms() + g_clock_skew_us.load(std::memory_order_relaxed) / 1000; }   // time as the game sees it (equal to now_ms() without fast-forward)
 
 // ================= SHA-256 / HMAC =================
 struct Sha256 {
@@ -221,7 +233,12 @@ void mac_hash(const uint8_t mac[6], uint8_t out[8]) { uint8_t b[14]; std::memcpy
 
 struct Player { uint8_t mac[6]; std::string name; bool self = false; };
 std::vector<Player> players_sorted_list() {
-    std::vector<Player> v; Player me{}; own_mac(me.mac); bool d; me.name = own_name(&d); me.self = true; v.push_back(me);
+    std::vector<Player> v;
+    if (dissidia_replay_on() || dissidia_watch_active()) {   // a Battle Replay names nobody: two placeholders, one per side (gather() gives the fighters these addresses)
+        for (uint8_t k = 1; k <= 2; k++) { Player p{}; p.mac[0] = 2; p.mac[5] = k; p.name = "Player " + std::to_string(k); v.push_back(p); }
+        return v;
+    }
+    Player me{}; own_mac(me.mac); bool d; me.name = own_name(&d); me.self = true; v.push_back(me);
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int n = psp_adhoc_group_macs(macs, nicks, 16);
     for (int i = 0; i < n; i++) { Player p{}; std::memcpy(p.mac, macs[i], 6); p.name = clean_name(nicks[i]); if (p.name.empty()) p.name = "Player"; v.push_back(p); }
     std::sort(v.begin(), v.end(), [](const Player& a, const Player& b) { return std::memcmp(a.mac, b.mac, 6) < 0; });
@@ -286,6 +303,7 @@ bool audio_on() { return g_live.load(std::memory_order_relaxed) || audio_test();
 void snd_queue(uint8_t kind, uint32_t actor, uint32_t cue) { const int k = g_nsnd.load(); if (k >= 48) return; g_snds[k] = SndReq{kind, actor, cue}; g_nsnd.store(k + 1); }
 void snd_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
+    if (const uint32_t k = uint32_t(ctx->r[6]); k == 1 || k == 2) dissidia_watch_note_sound(k, uint32_t(ctx->r[5]));
     if (audio_on()) {
         const uint32_t cat = uint32_t(ctx->r[6]), cue = uint32_t(ctx->r[5]);
         if ((cat == 1 || cat == 2) && cue) { const uint32_t who = g_snd_depth > 0 ? g_snd_actor : g_step_actor; snd_queue(uint8_t(cat), who, cue); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] request a0=%u cue=%u cat=%u actor=%08X ra=%08X\n", uint32_t(ctx->r[4]), cue, cat, who, uint32_t(ctx->r[31])); }
@@ -297,7 +315,8 @@ void voice_slot_hook(uint8_t* rdram, recomp_context* ctx) { const uint32_t a = u
 std::atomic<int> g_bgm_id{-1}; std::atomic<int64_t> g_bgm_ms{0};   // the music now playing (tracked always: the track often starts while the battle loads, before the match is published)
 void bgm_start_hook(uint8_t* rdram, recomp_context* ctx) {
     g_ram = rdram;
-    { const uint32_t id = uint32_t(ctx->r[5]); g_bgm_id.store(id < 1024 ? int(id) : -1); g_bgm_ms.store(now_ms()); }   // bgm_entry.bin id (a1; a0 = the sound manager); checked with the test log
+    dissidia_watch_note_bgm(uint32_t(ctx->r[4]), uint32_t(ctx->r[5]), uint32_t(ctx->r[6]), uint32_t(ctx->r[7]));
+    { const uint32_t id = uint32_t(ctx->r[5]); g_bgm_id.store(id < 1024 ? int(id) : -1); g_bgm_ms.store(game_ms()); }   // bgm_entry.bin id (a1; a0 = the sound manager); checked with the test log
     if (audio_on()) {
         const uint32_t id = uint32_t(ctx->r[5]);
         snd_queue(3, 0, id); if (audio_test()) std::fprintf(stderr, "[SPECAUDIO] bgm start a0=%08X a1=%u a2=%u a3=%u ra=%08X\n", uint32_t(ctx->r[4]), id, uint32_t(ctx->r[6]), uint32_t(ctx->r[7]), uint32_t(ctx->r[31]));
@@ -381,7 +400,7 @@ void banner_hook(uint8_t* rdram, recomp_context* ctx) {
             static const bool raw = ENV_HOT("PSPRECOMP_SPECTATE_BANNER_RAW") != nullptr;   // test rigs: name an undecoded banner "Move <index>" so the event path can be exercised
             if (!t.empty() && (t.back() == '!' || t.find("tap") != std::string::npos)) t.clear();   // prompts ("Bravery Break!", "Rapidly tap ..") are not move titles
             if (t.empty() && raw) t = "Move " + std::to_string(idx);
-            static struct { uint32_t actor; int idx; int64_t ms; } last[8]; static int lsn = 0; bool dup = false; const int64_t nowm = now_ms();   // the same banner again within 1.5 s (the event fires per step) is one title
+            static struct { uint32_t actor; int idx; int64_t ms; } last[8]; static int lsn = 0; bool dup = false; const int64_t nowm = game_ms();   // the same banner again within 1.5 s (the event fires per step) is one title
             for (auto& l : last) if (l.actor == actor && l.idx == idx && nowm - l.ms < 1500) dup = true;
             if (!dup) { last[lsn++ & 7] = {actor, idx, nowm}; }
             if (!t.empty() && !dup) { Banner& b = g_banners[k]; b.actor = actor; b.n = uint8_t(t.size()); std::memcpy(b.name, t.data(), t.size()); g_nban.store(test && !g_live.load() ? 0 : k + 1);
@@ -631,7 +650,8 @@ int gather(FInfo* out) {   // the fighters of this battle in fid order
     for (int k = 0; k < 2 && ok(bo); k++) {
         const uint32_t a = r32(bo + 56u + 4u * k); FInfo& f = out[n++]; f = FInfo{}; f.team = uint8_t(k); f.slot = true; f.actor = ok(a) ? a : 0;
         if (f.actor) { f.human = dissidia_fighter_human(a) ? 1 : 0; f.ch = dissidia_fighter_char_id(a); }
-        if (f.actor && f.human && nfm == 2) std::memcpy(f.mac, fm[k], 6);   // a watcher: side k is the k-th fighter of the game's own list
+        if (f.actor && f.human && (dissidia_replay_on() || dissidia_watch_active())) { f.mac[0] = 2; f.mac[5] = uint8_t(k + 1); }
+        else if (f.actor && f.human && nfm == 2) std::memcpy(f.mac, fm[k], 6);   // a watcher: side k is the k-th fighter of the game's own list
         else if (f.actor && f.human && nfm == 1 && !dissidia_fighter_local(a)) std::memcpy(f.mac, fm[0], 6);   // a fighter: the other side is the other fighter
     }
     return n;
@@ -697,6 +717,12 @@ void put_details(Buf& b, Cur& c) {
             for (uint32_t k = 0; k < 4; k++) std::fprintf(stderr, " %04X", r16(s + 0x9Au + 2u * k));
             std::fprintf(stderr, " acc %u assist %u stone %u atk %u def %u hp %u brv %u job %d adv %d\n", na, r8(s + 0xB8u), r8(s + 0xBAu), r32(f.actor + 0x109Cu), r32(f.actor + 0x10A0u), r32(f.actor + 0x10B0u), r32(f.actor + 0x10ACu) & 0xFFFF, job, nadv); }
     }
+    if (const DissidiaReplay* rp = dissidia_replay_info()) {   // type 3: a Battle Replay save played back: u8 kind (1), u32 recorded frames, str date as the save shows it
+        Buf t; p8(t, 3); p8(t, 1); p32(t, rp->frames);
+        std::string d = rp->detail; const size_t c0 = d.find("Date:"); d = c0 == std::string::npos ? std::string() : d.substr(c0 + 5);
+        while (!d.empty() && (unsigned char)d[0] <= ' ') d.erase(0, 1);
+        pstr(t, clean_name(d.substr(0, d.find_first_of("\r\n"))), 24); ent.push_back(t);
+    }
     p8(b, uint32_t(ent.size()));
     for (const Buf& t : ent) { p8(b, t[0]); p16(b, uint32_t(t.size() - 1)); b.insert(b.end(), t.begin() + 1, t.end()); }
     if (log_on()) { std::fprintf(stderr, "[SPECSITE] rules: judgement %u scalers", r8(0x09AFDE52u)); for (uint32_t k = 0; k < 21; k++) std::fprintf(stderr, " %d", int16_t(r16(0x09AFDE6Eu + 2u * k))); std::fprintf(stderr, "\n"); }
@@ -723,7 +749,7 @@ Buf build_header(Cur& c) {
         pstr(b, f.ch > 0 ? dissidia_roster_name(f.ch) : "", 24);
     }
     p8(b, c.header_rev & 0xFF);   // header_rev (a reader that does not know it stops before it)
-    { const Card card = own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
+    { const Card card = dissidia_replay_on() ? Card{} : own_card(); p16(b, card.icon); p32(b, card.play_s); pstr(b, card.message, 200); }   // the sender's friend card (an older server stops before it)
     put_details(b, c);
     return b;
 }
@@ -850,6 +876,7 @@ void post_result(Cur& c, uint32_t tick, const FSnap* cur, int end_kind) {
 }
 
 bool online_now() {
+    if (rec_path()) return !g_rec_done;
     static int64_t last = 0; static bool v = false; const int64_t t = now_ms();
     if (t - last < 500) return v; last = t;
     static const bool offline = ENV_HOT("PSPRECOMP_SPECTATE_OFFLINE") != nullptr;   // test aid: publish a single-player fight (fast_start) to the server named by PSPRECOMP_SPECTATE_SERVER
@@ -874,7 +901,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     // fighters on different teams. Fights against CPUs, co-op included, are not sent (PSPRECOMP_SPECTATE_OFFLINE test
     // rigs send every fight).
     {
-        static const bool keep = ENV_HOT("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || ENV_HOT("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr;
+        static const bool keep = ENV_HOT("PSPRECOMP_SPECTATE_OFFLINE") != nullptr || ENV_HOT("PSPRECOMP_SPECTATE_CPU_OLD") != nullptr || rec_path() != nullptr;
         int first_team = -1; bool opposed = false; int humans = 0;
         for (int i = 0; i < c.nf; i++) {
             if (owner_pid(c.players, c.fi[i]) == 0xFF) continue;
@@ -905,6 +932,7 @@ void begin_match(Cur& c) { g_nsnd.store(0);
     for (int i = 0; i < c.nf; i++) { t.push_back(c.fi[i].team); t.push_back(uint8_t(c.fi[i].ch)); t.push_back(owner_pid(c.players, c.fi[i])); }
     const int st = psp_stage_id(); t.push_back(uint8_t(st)); t.push_back(uint8_t(st >> 8)); for (int i = 0; i < 4; i++) t.push_back(uint8_t(c.ordinal >> (8 * i)));
     sha256(t.data(), t.size(), d); std::memcpy(&c.match_id, d, 8);
+    if (const DissidiaReplay* rp = dissidia_replay_info()) c.match_id = rp->hash;   // every conversion of the same save is the same match
     g_nban.store(0); g_nchreq.store(0); g_live.store(true);
     c.gen = g_gen.fetch_add(1) + 1; c.header_rev = 1; c.active = true; c.waiting = false; c.last_tick = 0xFFFFFFFFu; c.max_tick = 0; c.have_prev = false; c.prev_mask = 0; c.off_frames = 0; c.decided_frames = 0; c.burst_hold = 0; c.winner = -1;
     for (int i = 0; i < MAXF; i++) { c.brv_acc[i] = 0; c.hp_dealt[i] = c.brv_dealt[i] = 0; c.kos[i] = 0; c.last_att[i] = 0xFF; c.mv_act[i] = -2; c.mv_cmd[i] = -1; c.hp_hit_tick[i] = 0; c.hp_hit_att[i] = 0xFF; c.chp[i] = Cur::ChaseP{}; c.chp_cool[i] = 0; c.cha[i] = Cur::ChaseA{}; }
@@ -1175,7 +1203,7 @@ void collect_tick(Cur& c, uint32_t tick) {
             if (c.last_tick == 0xFFFFFFFFu) bgm_last = 0;
             const int bid = g_bgm_id.load();
             if ((bgm_dirty || c.last_tick == 0xFFFFFFFFu || (bid >= 0 && tick - bgm_last >= 150)) && e.nev < MAXEV && (bid >= 0 || bgm_dirty)) {
-                const uint32_t el = bid >= 0 ? uint32_t(std::max<int64_t>(0, now_ms() - g_bgm_ms.load()) / 1000) : 0;   // seconds played so far (value = id | seconds << 10)
+                const uint32_t el = bid >= 0 ? uint32_t(std::max<int64_t>(0, game_ms() - g_bgm_ms.load()) / 1000) : 0;   // seconds played so far (value = id | seconds << 10)
                 push_ev(e, E_BGM, 0xFF, bid >= 0 ? 1 : 0, int32_t(bid >= 0 ? (uint32_t(bid) | (std::min<uint32_t>(el, 200000u) << 10)) : 0u), tick); bgm_last = tick;
             }
             g_nsnd.store(0);
@@ -1266,11 +1294,15 @@ bool resolve(Net& n, const std::string& server) {
     n.addr_for = server; n.welcomed = false; n.hello_tries = 0; n.last_ack = 0;
     return true;
 }
-void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0, uint32_t dec = 1) {
-    n.sent_at[n.seq & 255] = now_ms(); n.sent_seq[n.seq & 255] = n.seq;   // (the ACK echoes a seq: round trip time)
+Buf datagram(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans, size_t pad_to, uint32_t dec) {   // without its tag
     Buf d; d.insert(d.end(), {'D', 'S', 'P', 'C'}); p8(d, 2); p8(d, type); p16(d, (retrans ? 1 : 0) | (((dec - 1) & 15) << 4));   /* flags bits 4..7: decimate - 1 (v1.1 addendum) */ p64(d, n.pub_id); p64(d, match_id); p32(d, n.seq++);
     Buf pl = payload; while (pl.size() + 38 < pad_to) pl.push_back(0);
     p16(d, uint32_t(pl.size())); d.insert(d.end(), pl.begin(), pl.end());
+    return d;
+}
+void send_msg(Net& n, uint8_t type, uint64_t match_id, const Buf& payload, bool retrans = false, size_t pad_to = 0, uint32_t dec = 1) {
+    n.sent_at[n.seq & 255] = now_ms(); n.sent_seq[n.seq & 255] = n.seq;   // (the ACK echoes a seq: round trip time)
+    Buf d = datagram(n, type, match_id, payload, retrans, pad_to, dec);
     uint8_t mac[32]; hmac256(n.token, 16, d.data(), d.size(), mac); d.insert(d.end(), mac, mac + 8);
     sendto(n.sock, reinterpret_cast<const char*>(d.data()), int(d.size()), 0, reinterpret_cast<sockaddr*>(&n.addr), n.alen);
 }
@@ -1323,6 +1355,39 @@ void enc_ents(Buf& b, const TickEntry* t, size_t count) {
 }
 
 void enc_event(Buf& b, const PendEv& p) { p16(b, p.seq); pvar(b, p.e.tick); p8(b, p.e.type); p8(b, p.e.a); p8(b, p.e.b); pzz(b, p.e.value); p8(b, p.e.nx); b.insert(b.end(), p.e.name, p.e.name + p.e.nx); }
+
+// ================= the recording file (PSPRECOMP_SPECTATE_RECORD) =================
+// "DSPCREC1", then {u32 length, datagram with a zero tag} ...: HEADER per revision, one TICKS (one full tick, its events) and one ENTITIES per tick, RESULT. Written
+// on the game thread, so no tick is lost at any speed.
+struct Recorder { FILE* f = nullptr; Net n; uint32_t rev = 0; uint16_t ev = 1; bool ents = false; bool failed = false; uint32_t ticks = 0; } g_rec;
+void rec_put(uint8_t type, uint64_t mid, const Buf& payload) {
+    Buf d = datagram(g_rec.n, type, mid, payload, false, 0, 1); d.insert(d.end(), 8, 0);
+    Buf l; p32(l, uint32_t(d.size()));
+    if (std::fwrite(l.data(), 1, 4, g_rec.f) != 4 || std::fwrite(d.data(), 1, d.size(), g_rec.f) != d.size()) g_rec.failed = true;
+}
+void rec_drain() {
+    if (g_rec_done || g_gen.load() == 0) return;
+    if (!g_rec.f && !g_rec.failed) {
+        g_rec.f = std::fopen(rec_path(), "wb");
+        if (!g_rec.f || std::fwrite("DSPCREC1", 1, 8, g_rec.f) != 8) { g_rec.failed = true; std::fprintf(stderr, "[SPECSITE] FAILED: cannot write the recording %s\n", rec_path()); }
+    }
+    if (!g_rec.f) return;
+    std::lock_guard<std::mutex> l(g_mu); const MatchMsg& m = g_match;
+    if (m.header_rev != g_rec.rev) { rec_put(0x02, m.match_id, m.header); g_rec.rev = m.header_rev; }
+    for (uint32_t tl = g_tail.load(); tl != g_head.load(); g_tail.store(++tl)) {
+        const TickEntry& e = g_ring[tl % RING]; if (e.gen != m.gen) continue;
+        Buf p; p32(p, e.tick); p8(p, 1); p8(p, 1); p16(p, e.nev ? g_rec.ev : 0); p8(p, e.nev); enc_full(p, e, MAXF);
+        for (int k = 0; k < e.nev; k++) enc_event(p, PendEv{g_rec.ev++, e.ev[k]});
+        rec_put(0x03, m.match_id, p); g_rec.ticks++;
+        if (e.emask || g_rec.ents) { Buf q; p32(q, e.tick); p8(q, 1); enc_ents(q, &e, 1); rec_put(0x07, m.match_id, q); g_rec.ents = e.emask != 0; }
+    }
+    if (m.ended && !m.result.empty()) {
+        rec_put(0x05, m.match_id, m.result);
+        if (std::fclose(g_rec.f) != 0) g_rec.failed = true;
+        g_rec.f = nullptr; g_rec_done = true;
+        std::fprintf(stderr, "[SPECSITE] recording %s: %u ticks, %s\n", g_rec.failed ? "FAILED (write error)" : "complete", g_rec.ticks, rec_path());
+    }
+}
 
 bool seq_le(uint16_t a, uint16_t b) { return int16_t(uint16_t(b - a)) >= 0; }
 
@@ -1479,7 +1544,26 @@ void dissidia_spectate_note_actor(uint32_t actor) {   // framerate.cpp's actor s
     if (g_ram && (test || g_live.load(std::memory_order_relaxed)) && ok(actor) && r8(actor + 0x542u) != 0) trk_note(actor, 2);
 }
 void dissidia_rank_notify_frame();   // rank_fx.cpp (test rig only)
-void dissidia_spectate_frame(bool running, float age) {
+static void spectate_frame(bool running, float age);
+void dissidia_spectate_frame(bool running, float age, recomp_context* ctx) {
+    dissidia_watch_frame(g_ram, ctx);
+    dissidia_replay_frame();
+    // A replay's clock is its own frame counter: the battle age starts again when no fighter steps for a while (a long cut-in), and every tick up to the
+    // old age would be dropped. (Online matches take their age from the lock-step frame.)
+    { uint32_t pos = 0; bool pads = false; if (dissidia_replay_progress(&pos, &pads)) { age = 2.f * float(pos); running = running || pos > 0; } }
+    if (dissidia_watch_active() && !rec_path()) return;   // somebody else's match: never published
+    spectate_frame(running, age);
+    if (!rec_path()) return;
+    rec_drain();
+    static bool told = false;
+    if (!g_rec_done || told || !dissidia_replay_info()) return;
+    told = true;
+    // A replay played back exactly is decided when its recorded pads end. A fight that goes another way is decided long before that, or not by then.
+    uint32_t pos = 0; bool pads = false; dissidia_replay_progress(&pos, &pads);
+    std::fprintf(stderr, "[REPLAY] over at frame %u of %u, recorded pads %s\n", pos, dissidia_replay_info()->frames, pads ? "used up" : "left over");
+    if (std::getenv("PSPRECOMP_REPLAY_QUIT")) g_should_exit.store(true);
+}
+static void spectate_frame(bool running, float age) {
     dissidia_rank_notify_frame();
     viewer_note_frame();
     if (!g_ram) return;
@@ -1494,8 +1578,9 @@ void dissidia_spectate_frame(bool running, float age) {
         static const bool old_rb = ENV_HOT("PSPRECOMP_SPECTATE_REBEGIN_OLD") != nullptr;
         if (!old_rb && g_done_battle == g_battles_seen) return;
         if (!running || age <= 0.f || r32(OVL_BASE) != 1 || !in_fight() || !online_now()) return;
-        c.waiting = true; c.wait_ms = now_ms(); start_sender();
-        psp_spectate_cfg::register_async();   // first use: get the identity from the server (background thread; no-op once registered)
+        c.waiting = true; c.wait_ms = now_ms();
+        if (!rec_path()) start_sender();
+        if (!rec_path()) psp_spectate_cfg::register_async();   // first use: get the identity from the server (background thread; no-op once registered)
     }
     const bool fight = r32(OVL_BASE) == 1 && in_fight();
     if (c.waiting) {
@@ -1503,7 +1588,7 @@ void dissidia_spectate_frame(bool running, float age) {
         FInfo f[MAXF]; const int n = gather(f); int known = 0, humans = 0; for (int i = 0; i < n; i++) { if (f[i].actor && dissidia_fighter_char_id(f[i].actor) > 0) known++; if (f[i].human) humans++; }
         // the fighters' controllers are set during the intro: wait until every player's fighter is known as human (else owners would be unknown), at most 25 s
         const bool ready = known >= 2 && humans >= std::min(psp_adhoc_group_size(), 2) && !dissidia_tagteam_roster_pending();   // (tag battles: the start-of-battle partners come in inside the held intro; the server's fighter count is fixed per match)
-        if (n >= 2 && running && age > 0.f && (ready || now_ms() - c.wait_ms > 25000) && (now_ms() - c.wait_ms > 300)) begin_match(c);
+        if (n >= 2 && running && age > 0.f && (ready || now_ms() - c.wait_ms > 25000) && (rec_path() || now_ms() - c.wait_ms > 300)) begin_match(c);
         else if (now_ms() - c.wait_ms > 45000) c.waiting = false;
         return;
     }
@@ -1514,6 +1599,7 @@ void dissidia_spectate_frame(bool running, float age) {
     // a burst the winner starts on the beaten foe is part of the fight: the 5 s count from its end (60 s at most)
     if (c.exb_prev && c.decided_frames > 1 && ++c.burst_hold < 1800) c.decided_frames = 1;
     if (c.decided_frames > 150) { end_match(c, 1); return; }
+    if (dissidia_replay_result()) { end_match(c, c.winner >= 0 ? 1 : 2); return; }   // the replay's own end menu is up: the fight's clock stands still from here
     if (!running) return;   // paused / cut-in: the state does not move
     const uint32_t tick = uint32_t(age / 2.f);
     if (tick == c.last_tick) return;

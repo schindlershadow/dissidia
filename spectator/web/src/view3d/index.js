@@ -22,17 +22,18 @@ import { loadBlockout, floorProbe, segmentSlabs, buildPlatforms, updatePlatforms
 import { MoveFxPlayer, charElement, recipeForHp } from '../fx/movefx.js';
 import { MoveFx3D } from './movefx3d.js';
 import { cineShot } from '../fx/cine.js';
+import { crystalPoint } from './crystal.js';
 import { burstShot, ownShots, loadPromptCam, promptShot, loadIntroCam, introCamShot, fitFov, pairShot, GAME_ASPECT } from './burstcam.js';
 import { loadBurstStage, stageFile } from './burststage.js';
 import { Glass, glassVariant } from './glass.js';
 import { MT_TO_ANIM } from '../protocol.js';
 
 const CM = 1;   // positions are metres
-const AURA_VS = `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }`;
-const AURA_FS = `varying vec2 vUv; uniform float t; uniform vec3 col;
+const AURA_VS = `varying vec2 vUv; varying vec3 vN, vP; void main(){ vUv = uv; vN = normalMatrix * normal; vec4 p = modelViewMatrix * vec4(position,1.0); vP = p.xyz; gl_Position = projectionMatrix * p; }`;
+const AURA_FS = `varying vec2 vUv; varying vec3 vN, vP; uniform float t; uniform vec3 col;
  float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898,78.233))) * 43758.5453); }
  float n(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x), mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x), f.y); }
- void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); gl_FragColor = vec4(col * (0.8 + flame), a); }`;
+ void main(){ float fall = pow(1.0 - vUv.y, 1.4); float flame = n(vec2(vUv.x*10.0, vUv.y*4.0 - t*2.2)); float a = fall * smoothstep(0.15, 0.85, flame + 0.35) * (0.35 + 0.65*(1.0-vUv.y)); float rim = 1.0 - abs(dot(normalize(vN), normalize(vP))); a *= 0.08 + 0.6 * rim * rim;   /* a shell of light: clear in the middle, so the fighter inside stays visible */ gl_FragColor = vec4(col * (0.8 + flame), a); }`;
 
 /** the name tag over a fighter: the player (with their icon), or the character for a CPU */
 const tagKids = (f) => (f.human && f.player ? playerBits(f) : [charName(f.charId)]);
@@ -146,7 +147,7 @@ class Viewer3D {
     const mat = new THREE.ShaderMaterial({ vertexShader: AURA_VS, fragmentShader: AURA_FS, uniforms: { t: { value: 0 }, col: { value: new THREE.Color('#ffd25a') } }, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, fog: false });
     const cone = new THREE.Mesh(new THREE.CylinderGeometry(0.7, 1.3, 3.2, 24, 1, true), mat); cone.position.y = 1.6; aura.add(cone); group.add(aura);
     const pts = new Float32Array(30 * 3), pg = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pts, 3));
-    const motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe28a, size: .1, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false })); aura.add(motes);
+    const motes = new THREE.Points(pg, new THREE.PointsMaterial({ color: 0xffe28a, map: crystalPoint(), size: .16, transparent: true, opacity: .9, blending: THREE.AdditiveBlending, depthWrite: false })); aura.add(motes);
     const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(), new THREE.Vector3(0, 0, 1)]), new THREE.LineBasicMaterial({ color: tc, transparent: true, opacity: .25 })); line.visible = false; this.scene.add(line);
     const model = new THREE.Group(); group.add(model); this.scene.add(group);
     const tag = h('div', { class: 'wtag', style: { '--tc': fighterColor(this.match, f) } }, ...tagKids(f)); this.tags.append(tag);
@@ -180,7 +181,9 @@ class Viewer3D {
   swap(fi, rig, kind, height) {
     if (this._faded === fi.i) this.fadeFoe(null, 1); if (this._own) this.shade([this._own.a, this._own.b], 1);   // the model that leaves gets its look back; the next frame fades the new one
     if (fi.rig && fi.rig !== rig) { fi.model.remove(fi.rig.object); if (fi.rig._stale && fi.rig.dispose) fi.rig.dispose(); }   // (cached rigs stay for a later swap back)
-    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object); if (!rig._xr) { rig._xr = true; this.addXray(fi); } fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
+    fi.rig = rig; fi.kind = kind; fi.height = height; fi.model.add(rig.object);
+    { fi.model.updateWorldMatrix(true, true); const b = new THREE.Box3().setFromObject(rig.object); fi.tall = b.isEmpty() ? height : Math.min(3, Math.max(height, b.max.y - fi.model.getWorldPosition(new THREE.Vector3()).y)); }   // (the figure as it stands: the taller ones have helmets and horns)
+    if (!rig._xr) { rig._xr = true; this.addXray(fi); } fi.aura.scale.setScalar(Math.max(.8, height / 1.8));
     this.stage.dataset.models = this.fighters.some((x) => x.kind === 'iso') ? 'iso' : 'standin';
   }
   /** The occlusion ghost: a faint NEUTRAL white edge-glow drawn only where scenery (or another fighter) is in front of the fighter (depth test GREATER).
@@ -213,7 +216,7 @@ class Viewer3D {
   }
   makeSparks() {
     const N = 120, pos = new Float32Array(N * 3), g = new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff0c0, size: .22, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })); pts.frustumCulled = false; this.scene.add(pts);
+    const pts = new THREE.Points(g, new THREE.PointsMaterial({ color: 0xfff0c0, map: crystalPoint(), size: .34, transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })); pts.frustumCulled = false; this.scene.add(pts);
     return { pts, N, pos, vel: new Float32Array(N * 3), life: new Float32Array(N), n: 0 };
   }
   makeShards() {
@@ -487,7 +490,7 @@ class Viewer3D {
     if (shot) { shot.screen = [half(fov) * this.cam.aspect / (half(shot.fov) * GAME_ASPECT), half(fov) / half(shot.fov)];   // what is stuck to the screen covers the viewer's picture whatever its shape
       fi.model.updateWorldMatrix(true, false); if (!mine) { this.cam.position.copy(shot.pos); this.cam.position.y += fi.group.position.y; this.cam.quaternion.copy(shot.quat); return; }
       const q = new THREE.Quaternion().setFromRotationMatrix(fi.model.matrixWorld); this.cam.position.copy(shot.pos).applyMatrix4(fi.model.matrixWorld); this.cam.quaternion.copy(q.multiply(shot.quat)); return; }
-    const at = (i) => ({ x: this.fighters[i].group.position.x, y: this.fighters[i].group.position.y, z: this.fighters[i].group.position.z, yaw: s.fighters[i].yaw });
+    const at = (i) => ({ x: this.fighters[i].group.position.x, y: this.fighters[i].group.position.y, z: this.fighters[i].group.position.z, yaw: s.fighters[i].yaw, h: this.fighters[i].tall });
     const p = this._dark && full && s.cine ? cineShot(at(w.a), at(w.b), s.cine, { fov, aspect: this.cam.aspect }) : pairShot(this.bodyAt(w.a), this.bodyAt(w.b), this.cam.aspect), k = full || !this._camInit ? 1 : 1 - Math.exp(-dt * 2.2); this._camInit = true;   // reduced motion: one wide shot that follows gently
     this.cpos.lerp(p.pos, k); this.look.lerp(p.look, k); this.cam.position.copy(this.cpos); this.cam.lookAt(this.look);
   }

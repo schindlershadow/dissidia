@@ -109,6 +109,7 @@ class Game:
             env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
+        env.setdefault('PSPRECOMP_ADHOC_SERVER', '127.0.0.1:9')   # nor join the public multiplayer server (24 Dec: single-player runs sat in its player list); a test that needs a server names one
         if gpu_headless():
             env.update(gpu_env())
         env.setdefault('PSPRECOMP_VK_RT', '0'); env.setdefault('PSPRECOMP_VK_RT_REFL', '0')   # on by default in the game; a test asks for it (builds before 23 Dec crash with both at 0)
@@ -169,7 +170,13 @@ class Game:
         self.n += 1
         p = os.path.join(self.out, 'shot_%d.tga' % (self.n % 3))
         self.cmd('S ' + p)
-        return Image.open(p).convert('RGB')
+        for left in range(9, -1, -1):   # (on a slow host the answer can come before the whole file)
+            try:
+                return Image.open(p).convert('RGB')
+            except OSError:
+                if not left:
+                    raise
+                time.sleep(0.2)
 
     def lines(self):
         try:
@@ -276,7 +283,8 @@ def start_xvfb():
     link_dir = tempfile.mkdtemp(prefix='bt_x_')
     link = os.path.join(link_dir, 'x%08x' % random.getrandbits(32))
     os.symlink(shutil.which('Xvfb'), link)
-    p = subprocess.Popen([link, ':%d' % n, '-screen', '0', '1280x720x24', '-nolisten', 'tcp', '-ac', '+extension', 'GLX'],
+    # setpriv --pdeathsig: the kernel stops the display when this runner dies, also on SIGKILL (no finally / atexit runs then)
+    p = subprocess.Popen(['setpriv', '--pdeathsig', 'TERM', link, ':%d' % n, '-screen', '0', '1280x720x24', '-nolisten', 'tcp', '-ac', '+extension', 'GLX'],
                          stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, start_new_session=True)
     for _ in range(50):
         if os.path.exists('/tmp/.X11-unix/X%d' % n):

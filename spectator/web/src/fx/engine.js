@@ -135,7 +135,9 @@ export class Fx {
     const p = this.pos(e.dst), f = this.fighter(e.dst);
     this.burst(p, 46, { col: ['#fff', '#9fd0ff', '#5b8cff', '#d8eaff'], speed: 520, size: 12, life: 1.3, type: 'shard', up: 160, g: 700 });
     this.at('fx-ring', p, 850, { '--c': '#7fc3ff' }); this.at('fx-flash brv', p, 450);
-    this.showBanner('break', 'BREAK', f ? `${charName(f.charId)}` : '', 1700, 'brvBreak'); this.shake();
+    const s = this.session && this.session.sample && this.session.sample();
+    if (!(s && s.cine)) this.showBanner('break', 'BREAK', f ? charName(f.charId) : '', 1400, 'brvBreak');   // (never over an EX Burst scene)
+    this.shake();
     if (this.viewer.shatter) this.viewer.shatter(e.dst);
   }
   on_ko(e) {
@@ -162,7 +164,7 @@ export class Fx {
   on_exOn(e) {
     const p = this.pos(e.src); this.at('fx-ring', p, 850, { '--c': '#ffd86a' });
     this.burst(p, 24, { col: ['#fff6c8', '#ffd86a', '#ffb02e'], speed: 220, size: 6, life: 1.2, up: 260, g: -120 });
-    this.at('fx-tag', { x: p.x - 40, y: p.y - 50 }, 1250).textContent = 'EX MODE';
+    this.word(e.src, 'EX MODE');
     this.hud && this.hud.flash(e.src, 'hit');
   }
   on_exBurst(e) {   // the cinematic itself is state based (fx/exburst.js, driven by the stream's burst window); this adds the opening flash and ring
@@ -175,7 +177,7 @@ export class Fx {
   }
   on_assist(e) {
     const f = this.fighter(e.src), left = !f || f.team === 0;
-    this.add(h('div', { class: 'fx-assist ' + (left ? 'l' : 'r') }, h('span', { class: 'chev' }, left ? '»»' : '««'), h('div', null, h('b', null, 'ASSIST'), h('small', null, f ? charName(f.charId) : ''))), 1950);
+    this.add(h('div', { class: 'fx-assist ' + (left ? 'l' : 'r') }, h('div', null, h('b', null, 'ASSIST'), h('small', null, f ? charName(f.charId) : ''))), 1950);
   }
   /** HP attack name plate (the game's own banner: navy plate, white serif name, top centre). One at a time; no name, no banner. */
   /** the attack the fighter just started (BRV_MOVE event, name from the player's own game data): remembered for the next hits' popups and log rows */
@@ -190,11 +192,17 @@ export class Fx {
     const el = h('div', { class: 'fx-move', 'data-src': e.src, style: { '--tc': f ? fighterColor(this.match, f) : '#9bb8ff', '--dur': '2200ms' }, role: 'presentation' }, h('b', null, name));
     (this.moves || (this.moves = new Map())).set(el, e.src); this.add(el, 2250); setTimeout(() => this.moves.delete(el), 2300); this.placeMoves();
   }
-  /** keeps the move-name banners over their fighters' name tags (called every frame) */
+  /** a short event word (EX MODE, CHASE ...) over a fighter's name tag; it follows the fighter like the move names */
+  word(slot, text) {
+    const f = this.fighter(slot), el = this.add(h('div', { class: 'fx-tag', style: { '--tc': f ? fighterColor(this.match, f) : '#9bb8ff' } }, text), 1450);
+    (this.moves || (this.moves = new Map())).set(el, slot); setTimeout(() => this.moves.delete(el), 1500); this.placeMoves();
+  }
+  /** keeps the move names and event words over their fighters' name tags, stacked upwards (called every frame) */
   placeMoves() {
     if (!this.moves) return;
+    const used = {};
     for (const [el, slot] of this.moves) { const a = this.viewer && this.viewer.tagAnchor ? this.viewer.tagAnchor(slot) : null; if (!a) { el.style.visibility = 'hidden'; continue; }
-      const hw = (el.offsetWidth || 0) / 2 + 4; el.style.visibility = ''; el.style.left = Math.round(Math.max(hw, Math.min(this.w - hw, a.x))) + 'px'; el.style.top = Math.round(a.y - 4) + 'px'; }
+      const hw = (el.offsetWidth || 0) / 2 + 4; el.style.visibility = ''; el.style.left = Math.round(Math.max(hw, Math.min(this.w - hw, a.x))) + 'px'; el.style.top = Math.round(a.y - 4 - (used[slot] || 0)) + 'px'; used[slot] = (used[slot] || 0) + el.offsetHeight + 4; }
   }
   on_tagIn(e) {
     const f = this.fighter(e.src), out = e.dst >= 0 ? this.fighter(e.dst) : null, was = e.charFrom && f && e.charFrom !== f.charId ? e.charFrom : 0;   // (charFrom: the character that stood in the slot before, newer streams)
@@ -204,16 +212,15 @@ export class Fx {
   on_wallRush(e) {
     const p = this.pos(e.dst);
     this.add(h('div', { class: 'fx-lines rush', style: { '--cx': p.x + 'px', '--cy': p.y + 'px', '--dur': '900ms' } }), 950);
-    this.at('fx-tag', { x: p.x - 50, y: p.y - 40 }, 1250).textContent = 'WALL RUSH'; this.shake();
+    this.word(e.dst, 'WALL RUSH'); this.shake();
   }
   on_chase(e) {
     if (!chasePlausible(this.session, this.match, e, this._chaseMemo || (this._chaseMemo = {}))) return;
-    const p = this.pos(e.src);
     if (this.level === 'full') {   // speed lines that follow BOTH fighters (drawn in update): with a stream that sends chase ends (newer clients) they last until the chase_end event (20 s at most), else 1.6 s
       const list = this.streaks || (this.streaks = []), mine = list.find((s) => s.a === e.src && s.b === e.dst && s.open);
       if (!mine) list.push({ a: e.src, b: e.dst, t: 0, max: this.session && this.session.chaseEnds ? 20 : 1.6, open: !!(this.session && this.session.chaseEnds) });
     }
-    this.at('fx-tag', { x: p.x - 30, y: p.y - 40 }, 1250).textContent = 'CHASE';
+    this.word(e.src, 'CHASE');
   }
   /** the chase is over: its speed lines fade out */
   on_chaseEnd(e) { for (const s of this.streaks || []) if (s.a === e.src && s.b === e.dst && s.open) { s.open = false; s.max = s.t + 0.5; } }

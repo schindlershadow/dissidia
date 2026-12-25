@@ -337,6 +337,7 @@ g_orig_clkch	tagteam.cpp:19422	CONST	trampoline to the original function, set at
 g_lobby_teamsw	tagteam.cpp:19619	SESSION	host team layout from the lobby
 g_lobby	tagteam.cpp:19620	SESSION	lobby config, edited in menus before the battle
 g_ffa_cfg	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
+g_ffa_x0	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
 g_ffa_p1	tagteam.cpp:19646	SESSION	FFA slot setup from the players screen
 g_ffa_look	tagteam.cpp:19648	SESSION	FFA slot setup from the players screen
 g_ffa_owner	tagteam.cpp:19711	SAVED	ffatag_save -> tt_ffa_tag_io saves g_ffa_owner
@@ -1867,6 +1868,7 @@ l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait co
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
 l30_decide_next:init	framerate.cpp:1211	CONST	init flag of env parse
 l30_decide_next:ms	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
+logic30:said	framerate.cpp:178	DIAG	log throttle
 online_prestep:logged	framerate.cpp:1255	DIAG	log throttle
 excore_light_log:gaps	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:last_t	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
@@ -2533,3 +2535,27 @@ on_world_map:on	framerate.cpp:3120	VIEW	Story Mode world map is up: caps the fra
 g_orig_finpose	tagteam.cpp:11832	CONST	trampoline to the original function, set at hook install
 g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only by the results pose (finpose_hook), after the lock-step has stood down
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
+g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
+g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.
+g_ffa_solo	tagteam.cpp:3362	SESSION	Set at the setup of an offline Free-for-all, cleared at the next setup / in the menus; always false in an online battle.
+g_orig_sndadd	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_snddel	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_sndplay	tagteam.cpp	CONST	original function pointer, set at install
+g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at the install; its contents are guest memory
+g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
+g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
+pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
+g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
+g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
+frame_end_hook:was_fight	framerate.cpp:1507	VIEW	Frame generation: the fight phase of the last frame (psp_fg_new_fight on entry); presentation only.
+g_fight_held_tick	framerate.cpp:286	VIEW	Last tick the battle ran with its pause filter; read for frame generation (presentation only).
+g_l30_next_t_ms	framerate.cpp:1215	VIEW	Clock value of the next frame's blend phase (frame generation timing); presentation only.
+g_orig_hud_2d	framerate.cpp:1699	CONST	Original function pointer, set at install.
+g_orig_popups	framerate.cpp:1699	CONST	Original function pointer, set at install.
+g_orig_texts	framerate.cpp:1699	CONST	Original function pointer, set at install.
+online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
+test_go:looked	framerate.cpp:483	DIAG	Test aid (go file): whether it was looked for.
+testdrive_frame:c	framerate.cpp:838	TRANSIENT	Test drive: register copy for an injected call.

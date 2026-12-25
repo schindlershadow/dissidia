@@ -17,13 +17,13 @@ CREATE TABLE IF NOT EXISTS rating_records(rid INTEGER PRIMARY KEY AUTOINCREMENT,
 CREATE TABLE IF NOT EXISTS pub_names(pub TEXT PRIMARY KEY, name TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS pub_cards(pub TEXT PRIMARY KEY, card TEXT, at REAL);
 CREATE TABLE IF NOT EXISTS pub_ident(pub TEXT PRIMARY KEY, discord TEXT, uuid TEXT, updated REAL);
-CREATE INDEX IF NOT EXISTS pi_d ON pub_ident(discord);
 CREATE INDEX IF NOT EXISTS pi_u ON pub_ident(uuid);
 CREATE TABLE IF NOT EXISTS manual_links(a TEXT, b TEXT, made REAL, PRIMARY KEY(a,b));
 CREATE TABLE IF NOT EXISTS rank_state(pub TEXT PRIMARY KEY, rank INT);
 CREATE TABLE IF NOT EXISTS rank_events(id INTEGER PRIMARY KEY AUTOINCREMENT, pub TEXT, at REAL, old INT, new INT, acked INT DEFAULT 0);
 CREATE INDEX IF NOT EXISTS re_pub ON rank_events(pub);
 CREATE TABLE IF NOT EXISTS rank_settings(pub TEXT PRIMARY KEY, notify_all INT DEFAULT 0, notify_off INT DEFAULT 0);
+CREATE TABLE IF NOT EXISTS web_sessions(sid TEXT PRIMARY KEY, pub TEXT, expires REAL);
 CREATE TABLE IF NOT EXISTS meta(k TEXT PRIMARY KEY, v BLOB);
 CREATE TABLE IF NOT EXISTS pubs(pub TEXT PRIMARY KEY, token BLOB, first_seen REAL, last_seen REAL, revoked INT DEFAULT 0, note TEXT, recovery TEXT);
 """
@@ -51,9 +51,10 @@ class Store:
         with self.lock:
             self.db.execute("PRAGMA journal_mode=WAL"); self.db.execute("PRAGMA synchronous=NORMAL")
             self.db.executescript(SCHEMA)
-            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1'), ('matches', 'debug', 'INT DEFAULT 0'), ('matches', 'evs', 'TEXT')):
+            for tbl, col, ddl in (('pubs', 'recovery', 'TEXT'), ('match_pubs', 'slot', 'INT DEFAULT -1'), ('matches', 'debug', 'INT DEFAULT 0'), ('matches', 'evs', 'TEXT'), ('pub_ident', 'proven', "TEXT DEFAULT ''")):
                 if col not in [r[1] for r in self.db.execute('PRAGMA table_info(%s)' % tbl)]:
                     self.db.execute('ALTER TABLE %s ADD COLUMN %s %s' % (tbl, col, ddl))
+            self.db.execute('CREATE INDEX IF NOT EXISTS pi_p ON pub_ident(proven)')
             self.db.execute('CREATE INDEX IF NOT EXISTS pubs_rec ON pubs(recovery)')   # after the migration: an old DB has no recovery column yet
         self.x("CREATE INDEX IF NOT EXISTS m_debug ON matches(debug)")
         self.hide_unfinished()
@@ -72,19 +73,21 @@ class Store:
         return bytes(self.x("SELECT v FROM meta WHERE k='identity_secret'")[0][0])
 
     # ---- identity facts (see identity.py) ----
-    def set_ident(self, pub, discord=None, uuid=None):
-        """discord: hash or None (keep); uuid: str or None (keep). '' clears"""
+    def set_ident(self, pub, discord=None, uuid=None, proven=None):
+        """discord: hash of the id the game claims; proven: hash of the id Discord's own sign-in gave; uuid: str. None keeps, '' clears"""
         self.x("INSERT OR IGNORE INTO pub_ident(pub,discord,uuid,updated) VALUES(?,'','',?)", (pub, time.time()))
         if discord is not None: self.x("UPDATE pub_ident SET discord=?, updated=? WHERE pub=?", (discord, time.time(), pub))
+        if proven is not None: self.x("UPDATE pub_ident SET proven=?, updated=? WHERE pub=?", (proven, time.time(), pub))
         if uuid is not None: self.x("UPDATE pub_ident SET uuid=?, updated=? WHERE pub=?", (uuid, time.time(), pub))
 
     def idents(self):
-        return {r[0]: (r[1] or "", r[2] or "") for r in self.x("SELECT pub,discord,uuid FROM pub_ident")}
+        """{pub: (proven Discord hash, uuid, claimed Discord hash)}"""
+        return {r[0]: (r[1] or "", r[2] or "", r[3] or "") for r in self.x("SELECT pub,proven,uuid,discord FROM pub_ident")}
 
     def pubs_by_discord(self, dh):
-        """publishers that reported this (hashed) Discord id, most recently seen first"""
+        """publishers that signed in to Discord with this (hashed) id, most recently seen first"""
         if not dh: return []
-        return [r[0] for r in self.x("SELECT i.pub FROM pub_ident i LEFT JOIN pubs p ON p.pub=i.pub WHERE i.discord=? ORDER BY COALESCE(p.last_seen,0) DESC", (dh,))]
+        return [r[0] for r in self.x("SELECT i.pub FROM pub_ident i LEFT JOIN pubs p ON p.pub=i.pub WHERE i.proven=? ORDER BY COALESCE(p.last_seen,0) DESC", (dh,))]
 
     def add_manual(self, a, b):
         if a != b: self.x("INSERT OR IGNORE INTO manual_links(a,b,made) VALUES(?,?,?)", (a, b, time.time()))
@@ -159,6 +162,7 @@ class Store:
         return (0 if end.get("incomplete") else 1), info.get("mode", 9), {"p": pl, "w": end.get("winner_team", 255)}
 
     def put_rating(self, key, started, info, end, slots):
+        if (info.get("details") or {}).get("replay"): return      # a converted Battle Replay save: nobody's ranked match
         fin, mode, rec = self.rating_rec(info, end, slots)
         old = self.x("SELECT rec FROM rating_records WHERE key=?", (key,))
         if old:                                    # an appended / re-written match: keep publisher ids the new data lacks (their match_pubs link may be gone)
@@ -288,6 +292,24 @@ class Store:
 
     def revoked_set(self):
         return {r[0] for r in self.x("SELECT pub FROM pubs WHERE revoked=1")}
+
+    # ---- web sign-ins: kept across restarts; the cookie's value itself is never stored ----
+    @staticmethod
+    def sid_hash(sid): return hashlib.sha256(sid.encode()).hexdigest()
+
+    def set_session(self, sid, pub, expires):
+        self.x("INSERT OR REPLACE INTO web_sessions(sid,pub,expires) VALUES(?,?,?)", (self.sid_hash(sid), pub, expires))
+
+    def session(self, sid):
+        """-> (pub, expires) or None"""
+        r = self.x("SELECT pub, expires FROM web_sessions WHERE sid=? AND expires>?", (self.sid_hash(sid), time.time())) if sid else None
+        return tuple(r[0]) if r else None
+
+    def drop_session(self, sid): self.x("DELETE FROM web_sessions WHERE sid=?", (self.sid_hash(sid),))
+
+    def drop_other_sessions(self, pub, sid): self.x("DELETE FROM web_sessions WHERE pub=? AND sid<>?", (pub, self.sid_hash(sid)))
+
+    def purge_sessions(self): self.x("DELETE FROM web_sessions WHERE expires<?", (time.time(),))
 
     def set_revoked(self, pub, flag, note=None):
         self.x("INSERT OR IGNORE INTO pubs(pub,token,first_seen,last_seen) VALUES(?,?,?,?)", (pub, b"", time.time(), time.time()))
@@ -466,8 +488,20 @@ class Store:
         out.sort(key=lambda x: -x[0]["started"])
         return out
 
+    def filters(self):
+        """what the public matches can be filtered by: only values that at least one of them has"""
+        rows = self.x("SELECT DISTINCT mode, stage, chars, evs FROM matches WHERE debug=0")
+        split = lambda i: {v for r in rows for v in (r[i] or "").split("|") if v}
+        return {"modes": sorted({r[0] for r in rows}), "stages": sorted({r[1] for r in rows}), "chars": sorted(int(c) for c in split(2) if c != "0"), "events": sorted(split(3))}
+
+    def match_ids(self):
+        """{match key: id} of the public matches whose replay is still stored"""
+        return {r[0]: r[1] for r in self.x("SELECT key, id FROM matches WHERE debug=0 OR debug IS NULL")}
+
     def recent_for_pubs(self, pubs, n):
-        return [r[0] for r in self.my_matches(pubs) if not r[0]["debug"]][:n]     # a player page never lists test-run (debug) matches
+        """-> ([(row, slot)] newest first, how many there are in all)"""
+        rows = [(r[0], r[1]) for r in self.my_matches(pubs) if not r[0]["debug"]]     # a player page never lists test-run (debug) matches
+        return rows[:n], len(rows)
 
     def delete_by_pub(self, pub, only=None):
         """"delete my matches": a match nobody else contributed to is deleted; otherwise only MY data goes: my player slot's name becomes

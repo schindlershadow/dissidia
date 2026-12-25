@@ -71,6 +71,24 @@ class TRank(unittest.TestCase):
         d = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=None)])               # draw: equal ratings stay equal
         self.assertAlmostEqual(d["pub1"]["mu"], d["pub2"]["mu"]); self.assertEqual(d["pub1"]["draws"], 1)
 
+    def test_rivals_who_beat_whom(self):
+        ms = [mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0), mk(2, 2, [(2, 0, "B"), (1, 1, "A")], winner=0), mk(3, 3, [(1, 0, "A"), (2, 1, "B")]),                # A, B, draw
+              mk(4, 4, [(1, 0, "A"), (2, 0, "B"), (3, 1, "C")], winner=0),                                                                                      # A + B beat C
+              mk(5, 5, [(1, 0, "A"), (2, 1, "B"), (3, 2, "C")], winner=2), mk(6, 6, [(1, 0, "A"), (2, 1, "B")], incomplete=True)]                                 # C won: nothing between A and B
+        recs = []
+        for m in ms:
+            fin, _, rec = Store.rating_rec(m["info"], m["result"], m["slots"])
+            recs.append({"id": m["id"], "key": "k%d" % m["id"], "started": m["started"], "finished": bool(fin), "win": rec["w"], "players": rec["p"]})
+        pairs = R.rivals(reversed(recs), lambda p: p)
+        self.assertEqual(pairs[("pub1", "pub2")], [(1, "k1", "pub1"), (2, "k2", "pub2"), (3, "k3", None)])
+        self.assertEqual([w for _, _, w in pairs[("pub1", "pub3")]], ["pub1", "pub3"])
+        ent = R.compute(recs, lambda p: p, 1)
+        self.assertEqual(R.rival_order(pairs, ent)[0], ("pub1", "pub2"))
+        self.assertEqual([t for t, _ in ent["pub1"]["history"]], [1, 2, 3, 4, 5]); self.assertAlmostEqual(ent["pub1"]["history"][-1][1], ent["pub1"]["score"])
+        R.pick_names(ent, {p: [p] for p in ent}, {"pub1": ("Al", 1), "pub2": ("al", 1), "pub3": ("Bo", 1)})
+        self.assertEqual([ent[p]["tag"] for p in ("pub1", "pub2", "pub3")], ["pub1", "pub2", ""])                     # one name, two players
+        self.assertEqual(R.rivals(recs, lambda p: "one"), {})                       # a merged player is no rival of themselves
+
     def test_cpu_slots_ignored(self):
         with_cpu = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0, cpus=2)])
         without = self.comp([mk(1, 1, [(1, 0, "A"), (2, 1, "B")], winner=0)])
@@ -121,24 +139,29 @@ class TIdent(unittest.TestCase):
         m, regen = ID.resolve(pubs, ident, manual); return m, regen
 
     def test_discord_merges(self):
-        m, _ = self.res(["a", "b", "c"], {"a": ("D1", ""), "b": ("D1", ""), "c": ("D2", "")})
+        m, _ = self.res(["a", "b", "c"], {"a": ("D1", "", ""), "b": ("D1", "", ""), "c": ("D2", "", "")})
         self.assertEqual(m["a"], m["b"]); self.assertNotEqual(m["a"], m["c"])
 
     def test_sidecar_links_pc_and_phone(self):
-        m, regen = self.res(["pc", "phone", "x"], {"pc": ("D1", "U"), "phone": ("", "U"), "x": ("", "V")})
+        m, regen = self.res(["pc", "phone", "x"], {"pc": ("D1", "U", ""), "phone": ("", "U", ""), "x": ("", "V", "")})
         self.assertEqual(m["pc"], m["phone"]); self.assertNotEqual(m["pc"], m["x"]); self.assertFalse(regen)
 
     def test_copied_sidecar_two_discords_does_not_merge_and_regenerates_phone(self):
-        m, regen = self.res(["pcA", "pcB", "phone"], {"pcA": ("DA", "U"), "pcB": ("DB", "U"), "phone": ("", "U")})
+        m, regen = self.res(["pcA", "pcB", "phone"], {"pcA": ("DA", "U", ""), "pcB": ("DB", "U", ""), "phone": ("", "U", "")})
         self.assertEqual(len({m["pcA"], m["pcB"], m["phone"]}), 3); self.assertEqual(regen, {"phone"})
 
     def test_conflict_still_honours_discord_links(self):
-        m, regen = self.res(["a1", "a2", "b"], {"a1": ("DA", "U"), "a2": ("DA", ""), "b": ("DB", "U")})
+        m, regen = self.res(["a1", "a2", "b"], {"a1": ("DA", "U", ""), "a2": ("DA", "", ""), "b": ("DB", "U", "")})
         self.assertEqual(m["a1"], m["a2"]); self.assertNotEqual(m["a1"], m["b"]); self.assertFalse(regen)
 
     def test_manual_link_and_entity_id_stable_under_order(self):
         m, _ = self.res(["a", "b"], {}, [("a", "b")]); self.assertEqual(m["a"], m["b"])
         m2, _ = self.res(["b", "a"], {}, [("b", "a")]); self.assertEqual(m["a"], m2["a"])
+
+    def test_claimed_discord_links_nobody_but_tells_copied_sidecars_apart(self):
+        m, regen = self.res(["a", "b", "c"], {"a": ("D1", "", ""), "b": ("", "", "D1"), "c": ("", "", "D1")}); self.assertEqual(len(set(m.values())), 3)
+        m, regen = self.res(["a", "b", "c"], {"a": ("", "U", "DA"), "b": ("DB", "U", ""), "c": ("", "U", "")})
+        self.assertEqual((len(set(m.values())), regen), (3, {"c"}))
 
     def test_discord_hash_never_the_id(self):
         h = ID.discord_hash(b"s" * 32, "123456789012345678")
@@ -153,10 +176,12 @@ def matchrec(key, started, players, **kw):
 
 class THttp(unittest.TestCase):
     @classmethod
-    def setUpClass(cls): cls.s = TS.Srv(min_rated_matches=2)
+    def setUpClass(cls):
+        cls.dc = TS.fake_discord({"tok-alice-000001": ("1571969529272213605", "112233445566778899")})
+        cls.s = TS.Srv(min_rated_matches=2, discord_api="http://127.0.0.1:%d" % cls.dc.server_port)
 
     @classmethod
-    def tearDownClass(cls): cls.s.stop()
+    def tearDownClass(cls): cls.s.stop(); cls.dc.shutdown(); cls.dc.server_close()
 
     def post(self, path, body=None, headers=None, cookie=None):
         h = {"Content-Type": "application/json", "Origin": "http://127.0.0.1:%d" % self.s.http}
@@ -203,10 +228,10 @@ class THttp(unittest.TestCase):
         self.assertEqual((al["rank"], bo["rank"]), (1, 2)); self.assertEqual((al["matches"], al["wins"], bo["losses"]), (3, 3, 3))   # the CPU match (1 human) and the unfinished one count nowhere
         self.assertGreater(al["rating"]["score"], bo["rating"]["score"]); self.assertEqual(al["rated"], 3)
         self.assertEqual(self.players(sort="name")["players"][0]["name"], "Alice")
-        # Alice's second install (new name) reports the same Discord id -> merged; a later match under the new name renames her
+        # Alice's second install (new name) signs in to the same Discord account -> merged; a later match under the new name renames her
         d = "112233445566778899"
         c, j, _ = self.post("/api/identity", {"discord_id": d}, self.auth(a)); self.assertEqual((c, j["regenerate"]), (200, False))
-        self.post("/api/identity", {"discord_id": d}, self.auth(a2))
+        for r in (a, a2): self.assertEqual(self.post("/api/me/discord", {"access_token": "tok-alice-000001"}, cookie=self.session(r))[0], 200)
         self.store([("k9", t0 + 100, [(0, 0, "Alicia"), (1, 1, "Bob")], {"winner": 0}, [(a2["publisher_id"], 0), (b["publisher_id"], 1)])])
         p = self.players()["players"]; self.assertEqual(len(p), 2); self.assertEqual(p[0]["name"], "Alicia"); self.assertEqual(p[0]["matches"], 4)
         raw = open(self.s.tmp + "/t.db", "rb").read()

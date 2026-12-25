@@ -57,6 +57,8 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `no_divergence` / `repaired_in_time` / `agree_at_end`: a differing state check (`check at frame N differs`) must be followed by an agreeing one on the same copy within 10 s; none may stay open; fault scenarios additionally need `fault_detected`.
 - `resim_exact` (determinism): no `VERIFY` line; `forced_rollbacks_ran`: enough forced rollbacks happened.
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
+- `rb_pace_kept`: no `[ROLLBACK] PACE:` line (a rollback moved the frame timer's last flip). `fps_not_fast` (`det_force7_30`): median <= 30.4 fps.
+- `no_lasting_lead` (`net_ts_lead`, `net_ts_lead_drop30`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
 - `fault_rb_off_one`: PASS when the copies agree and play on, or the mix is reported (toast / fallback line); FAIL on a silent desync.
@@ -2268,3 +2270,17 @@ A resync lists the memory pages of the other copy by number, and `guest_compare_
 without a check (the serving side did check), so a damaged packet read and wrote outside the tables. A number past the
 end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD=1` = old, check `mp_rb_badpage`
 (the host sends one garbage number: `PSPRECOMP_ROLLBACK_TEST_BADPAGE=1`).
+
+## Room, rotation and tag-in bugs found by failing checks
+
+- **The next room after the host dropped mid-fight.** The player list of the old battle (`g_snap`) stayed valid in the new group, so
+  Free-for-all counted as off there and a guest stayed on the retail Party Select. The list is dropped when the group changes
+  (`dissidia_tagteam_snap_drop`). `PSPRECOMP_TAGTEAM_SNAPDROP_OLD=1` = old, check `mp_newroom_fresh_host`.
+- **Time sync gave up just before even.** An episode's slow-down budget ran out while the lead was still coming down. It gets a new
+  budget once the lead is at most half of the episode's peak. `PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1` = old, check `mp_rb_ts_lead` (by the run).
+- **The view flew 700 m out and back at a call-in.** A KO'd player's own camera waits at the park (5000, 5000) with his fighter while
+  the screen spectates somebody else, and the next member took that camera over. Its words are moved to the place he comes in at.
+  `PSPRECOMP_TAGTEAM_PARKCAM_OLD=1` = old, check `sp_entrcam_ease`.
+
+The harness waits by the battle's own clock now (debug socket `G tt.clock`): on a loaded PC a press at "9 s" of wall time landed at
+another moment of the battle, or after the run.

@@ -34,3 +34,4 @@
 @keyframes bn-fade { from { opacity: 0; } to { opacity: 1; } }
 /* during the intro the camera buttons are in the upper bar: at the bottom they covered the caption */
 .stage.banter-cine .cambar { top: 8px; bottom: auto; }
+.bn-lang { margin-left: .7em; padding: .05em .5em; font: 700 .62rem var(--font-display); font-style: normal; letter-spacing: .08em; vertical-align: middle; color: var(--mist); border: 1px solid rgba(217,180,90,.5); }

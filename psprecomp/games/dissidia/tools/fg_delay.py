@@ -272,7 +272,7 @@ def against(setting):
 
 def block(a, setting, n, rnd, results, skipped, first=False):
     mode, fps, slow = parse(setting)
-    env = {'PSPRECOMP_FRAME_GEN': mode, 'PSPRECOMP_PRESENT_STATS': '2', 'PSPRECOMP_KEY_LOG': '1',
+    env = {'PSPRECOMP_DYNAMIC_RES': '0', 'PSPRECOMP_FRAME_GEN': mode, 'PSPRECOMP_PRESENT_STATS': '2', 'PSPRECOMP_KEY_LOG': '1',
            'PSPRECOMP_TEST_PLAYER_CHAR': '15',   # Squall is the player (close to the camera); the freeze holds the other one
            'PSPRECOMP_TEST_FB_STAGE': '4'}       # a still floor: the idle noise is 0.6 % of the region, 6 % on the default stage
     if slow:

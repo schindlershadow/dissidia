@@ -2,7 +2,7 @@
 // Everything is decoded in the browser from Blob.slice reads; nothing is uploaded or stored (only kept in memory for the session).
 import * as THREE from 'three';
 import { ISO, isoHas, isoGet } from './isofs.js';
-import { parseGMO, buildCharacter, poseMotion, poseBind } from './gmo.js';
+import { parseGMO, buildCharacter, poseMotion, poseBind, motionFrame } from './gmo.js';
 import { charCode, scriptClass, isAttackScript } from '../protocol.js';
 import { arcRead, motionMapOf as scriptMotions } from './objx.js';
 import { weaponTimelines, scriptPhases, restParts, visibleBones, bodyPart, keptSwitches, moveStarts } from './weaponvis.js';
@@ -70,7 +70,7 @@ export class IsoRig {
   /** frame `f` of GMO motion `mi` (held on its last frame) */
   playMotion(mi, f, exMode = false) {
     if (this.altData) { const r = this.slot(!!exMode); if (r !== this) { r.playMotion(mi, f, true); this.mi = r.mi; this.mf = r.mf; return; } }
-    const m = this.c.motions[mi], k = Math.min(f, Math.max(1, m.end - m.start)); poseMotion(this.c, this.view, mi, m.start + k);
+    const m = this.c.motions[mi], k = Math.min(f, m.end); poseMotion(this.c, this.view, mi, k);
     this.showParts({ script: this.scriptOf(mi), motion: -1, exMode, form: exMode }, mi, k); this.mi = mi; this.mf = k;
   }
   /** the script that plays GMO motion `mi` (its weapon show / hide events are filtered by that script's phase) */
@@ -82,7 +82,7 @@ export class IsoRig {
   motionOf(script, motion) { const mi = motion >= 0 && motion !== 65535 && this.map.has(motion) ? this.map.get(motion) : this.map.get(script); return mi != null && this.c.motions[mi] ? mi : null; }
   /** every bone's matrix (relative to the figure) at frame `f` of motion `mi`, without touching the figure; whole and half frames are cached */
   poseAt(mi, f) {
-    const m = this.c.motions[mi], len = Math.max(1, m.end - m.start), fr = m.start + (this.loops.has(mi) ? Math.max(0, f) % len : Math.min(Math.max(0, f), len)), k = mi * 1e5 + fr, keep = Number.isInteger(fr * 2), C = this._poses || (this._poses = new Map());
+    const m = this.c.motions[mi], fr = motionFrame(m, f, this.loops.has(mi) || m.start > 0), k = mi * 1e5 + fr, keep = Number.isInteger(fr * 2), C = this._poses || (this._poses = new Map());
     if (C.has(k)) return C.get(k);
     if (!this._ghost) this._ghost = { bones: this.view.bones.map((b) => { const o = new THREE.Object3D(), l = b.userData.bindLocal; o.position.copy(l.p); o.quaternion.copy(l.q); o.scale.copy(l.s); return o; }) };
     poseMotion(this.c, this._ghost, mi, fr); const out = [];
@@ -96,9 +96,8 @@ export class IsoRig {
     let mi = this.motionOf(s.script, s.motion);
     if (mi == null) { const cls = scriptClass(s.script, s.motion != null && s.motion >= 0 && s.motion !== 65535); mi = cls === 'run' ? this.run : this.idle; this.misses = (this.misses || 0) + (cls === 'attack' ? 1 : 0); }
     const m = this.c.motions[mi]; if (!m) { this.showParts(s, -1, 0); return poseBind(this.view); }
-    const len = Math.max(1, m.end - m.start), loop = this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';
-    let f = s.mt; f = loop ? f % len : Math.min(f, len);
-    poseMotion(this.c, this.view, mi, m.start + f); this.showParts(s, mi, f); this.mi = mi; this.mf = f;   // (what plays: tests / the debug page)
+    const loop = m.start > 0 || this.loops.has(mi) || scriptClass(s.script) === 'guard' || scriptClass(s.script) === 'air';
+    const f = motionFrame(m, s.mt, loop); poseMotion(this.c, this.view, mi, f); this.showParts(s, mi, f); this.mi = mi; this.mf = f;   // (what plays: tests / the debug page)
   }
   dispose() {
     this.group.traverse((o) => { if (o.geometry) o.geometry.dispose(); if (o.material) { (Array.isArray(o.material) ? o.material : [o.material]).forEach((mt) => { if (mt.map) mt.map.dispose(); mt.dispose(); }); } });

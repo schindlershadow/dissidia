@@ -53,6 +53,7 @@ int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[kAdhocGameDataMax
 /// The frame rate the whole connected group should run at: the lowest of every player's
 /// preference, or 0 when not in a group with anyone else (no limit).
 int psp_adhoc_group_fps_cap();
+void psp_adhoc_test_cap_zero(bool on);   // test aid: the group cap reads 0 while on
 
 /// True while this instance is in an ad-hoc group with at least one other player.
 bool psp_adhoc_in_session();
@@ -119,6 +120,7 @@ void psp_adhoc_status(char* out, size_t n);
 /// One line on screen and in the log about the network (a lost player, the server not answering, high latency, ...), shown at most
 /// once per `min_interval_s` for the same `key`. Also for game modules (their battle link).
 void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...);
+void psp_net_notice_set_y_fn(int (*fn)());   // where the notices go: ge_draw_toast's y_px, asked for each notice (none: 34)
 /// A network notice is on screen right now (other messages should not replace it).
 bool psp_net_notice_showing();
 /// The round trip to the slowest player in our group, in ms (smoothed, measured once a second), or -1 when unknown (no group, or the

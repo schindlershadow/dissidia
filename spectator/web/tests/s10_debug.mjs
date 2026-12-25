@@ -20,7 +20,7 @@ try {
   ok(await p.$('footer.foot a[href="#/debug"]') !== null, 'footer has the small debug link');
   // ---- the hub
   await p.goto(env.url + '#/debug'); await p.waitForSelector('.dbg-card');
-  ok((await p.$$('.dbg-cards .dbg-card')).length === 7, 'overview lists 7 sections');
+  ok((await p.$$('.dbg-cards .dbg-card')).length === 8 && (await p.$$('.dbg-cards a[href="#/stats"]')).length === 1, 'overview lists 7 sections and the admin page');
   await shot(p, 's10_debug_overview');
   // stand-ins
   await p.goto(env.url + '#/debug/standins?char=33&anim=brv:0&t=0.3'); await p.waitForSelector('#si-info[data-ready="1"]', { timeout: 60000 });

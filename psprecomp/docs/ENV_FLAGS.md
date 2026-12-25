@@ -326,7 +326,9 @@ flags toggle individual experimental fixes/band-aids in a game module.
 
 Flags read only by a game module live with that module in `games/<id>/runtime/` and are
 compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
-`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`.
+`games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`; the `PSPRECOMP_WATCH_*` flags are in
+`games/dissidia/docs/watch-mode.md`, the `PSPRECOMP_REPLAY_*` flags in `games/dissidia/docs/battle-replay.md`, and
+`PSPRECOMP_SPECTATE_*` in `games/dissidia/docs/spectator.md`.
 
 ## Where each flag is referenced
 
@@ -376,6 +378,10 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp`, `psp_vblank_late.h` | fraction of a vblank period; unset = `1` in a clock-paced fight, else `0.5`; `0` = off | A frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period. In a running fight with clock-paced 30 Hz logic that is any late frame, at every vblank rate, with or without frame generation: on a Steam Deck the sleep kept the CPU clock low (heavy fight at 90: 62 real frames, 88 with the rule), at about twice the chip power (8 W to 16 W, 62 to 76 C). Elsewhere (menus, pause, intro, victory, a fight that is not clock-paced) only above 60 Hz or while frames are generated (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
+| `PSPRECOMP_VK_SMALLBAR_OLD` | `vk/vkgl_core.cpp` | `1` | A graphics card without resizable BAR lets the CPU reach only 256 MB of its memory, shared by all programs; when that is full, writing vertices there is ~10 times slower for the whole run. Vertices and uploads are in plain memory on such cards. `1`: in the card's window, as before. The start log says which (`[VK] the CPU reaches`). |
+| `PSPRECOMP_X11EXIT_OLD` | `psp_event_loop.cpp` | `1` | Linux: when the X server goes away the game ends at once. `1`: Xlib's `exit()`, which crashed or hung. |
+| `PSPRECOMP_CRASHEXIT_OLD` | `psp_crashreport.cpp` | `1` | Android: an exit record from before the last run started is ignored (a power loss leaves no record, so the newest one is an earlier run's crash). `1`: it counts. |
+| `PSPRECOMP_VK_JOIN` | `vk/vkgl_core.cpp` | `0` / `alt` | `0`: draw every strip of a GE draw by itself; `alt`: test, on and off in turn. By default the strips of one draw go as one indexed draw (`join_segments`). |
 | `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time; harmless, no measurable gain on the RP6. |
 
 

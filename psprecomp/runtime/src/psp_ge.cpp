@@ -590,7 +590,7 @@ GeListResult ge_process_display_list(
             return GeListResult{pc, false, prim_count};
         }
 
-        if (g_ge_hud_mark && (pc & 0x0FFFFFFFu) == g_ge_hud_mark) ge_draw_hud_split();
+        if (g_ge_hud_mark && (pc & 0x0FFFFFFFu) == g_ge_hud_mark) ge_draw_hud_split(rdram, g_ge_state);
         uint32_t word = psp_mem_read<uint32_t>(rdram, pc);
         uint8_t cmd = static_cast<uint8_t>(word >> 24);
         uint32_t data = word & 0x00FFFFFF;
