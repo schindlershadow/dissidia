@@ -626,9 +626,10 @@ F2 (or `MARK` on the debug socket) records what is on screen when something look
 folder, named after the time, and a message names them:
 
 - `.png`: the window as shown.
-- `.txt`: version, stage, where the fighters stand, the camera as a `DCAM LOOK` line for the debug socket (after `DCAM 1`, it brings the
-  view back), the graphics settings that were saved, the surface in the middle of the screen (texture id, distance, place in the world) and
-  every other surface of the 3D scene with the part of the screen it covers. Texture packs and the NT models' `fx_shaders/manifest.json` use the same ids.
+- `.txt`: version, stage, the fighters (place, costume counted from 0, script, motion and its frame), the camera as a `DCAM LOOK` line
+  for the debug socket (after `DCAM 1`, it brings the view back), the graphics settings that were saved, the surface in the middle of
+  the screen (texture id, distance, place in the world) and every other surface of the 3D scene with the part of the screen it covers.
+  Texture packs and the NT models' `fx_shaders/manifest.json` use the same ids.
 
 It works in the debug camera (F5) too, so a detail can be put in the middle first. In a menu without a 3D scene only the picture is useful.
 Code: `runtime/src/psp_mark.cpp`, picking in `psp_mark_pick.cpp` (`test_mark`).

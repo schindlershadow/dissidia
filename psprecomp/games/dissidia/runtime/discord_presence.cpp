@@ -269,6 +269,10 @@ std::string dissidia_mark_info() {
             char b[160];
             std::snprintf(b, sizeof b, "%s %s at %.2f %.2f %.2f\n", mine ? "player" : "other fighter", fighter_name(f[i]).c_str(), p[0], p[1], p[2]);
             s += b;
+            const uint32_t info = r32(f[i] + 0x2F8u);   // the pose, to put a model bug back: costume 0.., script, motion number and its frame
+            const int costume = psp_guest_user_ok(info) ? int(r32((info + 7u) & ~3u) >> 24) : -1;
+            std::snprintf(b, sizeof b, "    costume %d, script %u, motion %u at frame %.2f\n", costume, r32(f[i] + 0x180u) & 0xFFFFu, r32(f[i] + 0x17Cu) >> 16, rf(f[i] + 0x1A8u));
+            s += b;
         }
     return s;
 }
