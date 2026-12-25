@@ -72,11 +72,14 @@ int main() {
     g_st.proj_matrix[15] = 1.f; emitted = 0;
     CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, nullptr, &skip) && !skip && emitted == 0 && rays_emitted == 0);
     CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && skip && emitted == 0 && rays_emitted == 1);
-    psp_model_lod_set_enabled(false);   // "Simple When Far" off: full models for the rays too
-    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && rays_emitted == 1);
+    CHECK(psp_model_lod_rays());   // a switch of its own, on by default
+    psp_model_lod_set_rays(false); CHECK(!psp_model_lod_rays()); psp_model_lod_set_rays(true);
+    g_st.proj_matrix[15] = 100.f;   // far with "Simple When Far" off: the full model, the rays still get the stand-in
+    psp_model_lod_set_enabled(false);
+    CHECK(!psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && skip && emitted == 0 && rays_emitted == 2);
     psp_model_lod_set_enabled(true);
-    g_st.proj_matrix[15] = 100.f;   // far: drawn as the stand-in, whose own draw is what the rays capture
-    CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && emitted == 1 && rays_emitted == 1);
+     // far: drawn as the stand-in, whose own draw is what the rays capture
+    CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && emitted == 1 && rays_emitted == 2);
     for (const auto& p : files) std::remove(p.c_str());
     std::printf(failures ? "%d failed\n" : "ok\n", failures);
     return failures != 0;
