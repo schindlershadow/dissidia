@@ -454,13 +454,14 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
     ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
-    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too, =part: only one element of it, the
-    // player's BRV number (fg_check must fail on both)
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too. =x0,y0,x1,y1: only that rectangle of the PSP's
+    // 480 x 272 screen, rows counted from the bottom (fg_check must fail on both)
     static const char* hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED");
     if (hudfeed) {
-        const bool part = std::strcmp(hudfeed, "part") == 0;
-        const int w = S.im.w, h = S.im.h;   // the number's place on the PSP's 480 x 272 screen, rows counted from the bottom
-        const int x0 = part ? w * 60 / 480 : 0, x1 = part ? w * 140 / 480 : w, y0 = part ? h * 32 / 272 : 0, y1 = part ? h * 77 / 272 : h;
+        const int w = S.im.w, h = S.im.h;
+        int r[4] = {0, 0, 480, 272};
+        if (std::sscanf(hudfeed, "%d,%d,%d,%d", &r[0], &r[1], &r[2], &r[3]) != 4) { r[0] = r[1] = 0; r[2] = 480; r[3] = 272; }
+        const int x0 = w * r[0] / 480, x1 = w * r[2] / 480, y0 = h * r[1] / 272, y1 = h * r[3] / 272;
         ge_draw_composite(S.im.comp_fbo, w, h, f.scene_tex, f.hud_tex, f.white_tex);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.comp_fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, S.im.src_fbo[b.src]);
