@@ -76,6 +76,7 @@ void dissidia_dlc_register_installers();
 void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
 bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
+void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Send Mods to a Phone / Get Mods from a PC
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
@@ -1216,6 +1217,7 @@ void dissidia_install_mod_io() {
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
+    dissidia_transfer_register();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those under <mods>/texpacks (psp_texpacks.h:
     // chosen in Settings, or the newest), plus the textures/ of each installed mod folder that is on. Without any pack,
     // <mods>/textures (dumps).

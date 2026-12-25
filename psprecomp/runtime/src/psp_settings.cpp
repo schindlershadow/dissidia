@@ -1134,7 +1134,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = g_install_busy ? (g_install_cur == mem ? "working..." : "") : g_install_picking && g_install_cur == mem ? "choosing..." : in.variant && g_installers[i].group ? in.variant : "";
             if (g_installers[i].group) { int n = 0; for (size_t k = 0; k < g_installers.size(); k++) if (inst_same_group(i, k)) n++; m.can_dec = m.can_inc = n > 1 && !g_install_busy && !g_install_picking; }
             m.help = std::string(in.help ? in.help : "") +
-                    (psp_filedlg::available() ? "" : in.pick == 0 ? std::string("\nNo file picker on this system: put the file in the mods folder (") + mods_dir_path() + ") and choose this again."
+                    (psp_filedlg::available() || in.pick == 3 ? "" : in.pick == 0 ? std::string("\nNo file picker on this system: put the file in the mods folder (") + mods_dir_path() + ") and choose this again."
                                                                    : std::string("\nNo file picker on this system, so this cannot be chosen here."));
             break;
         }
@@ -1152,7 +1152,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const size_t nl = g_install_text.find('\n');
             m.label = g_install_busy ? "Working" : "Result";
             m.value = g_install_text.substr(0, nl);
-            m.help = std::string(g_install_busy ? "Installing\n" : "Last install\n") + g_install_text;
+            m.help = std::string(g_install_busy ? "Working\n" : "Last install\n") + g_install_text;
             break;
         }
         case ROW_MODS_FP: {
@@ -4137,8 +4137,10 @@ void mod_install_start(const std::string& path) {
     g_dirty = true;
 }
 void mod_install_choose(int which) {
-    if (which < 0 || which >= int(g_installers.size()) || g_install_busy || g_install_picking || !g_installers[size_t(which)].start) return;
+    if (which < 0 || which >= int(g_installers.size()) || g_install_picking || !g_installers[size_t(which)].start) return;
     const PspModInstaller& in = g_installers[size_t(which)];
+    if (g_install_busy && !(in.pick == 3 && which == g_install_cur)) return;
+    if (in.pick == 3) { g_install_cur = which; mod_install_start(""); return; }
     g_install_cur = which;
     if (psp_filedlg::available()) {
         psp_filedlg::set_scratch_dir(mods_dir_path() + "/.picked");   // Android copies the picked document here

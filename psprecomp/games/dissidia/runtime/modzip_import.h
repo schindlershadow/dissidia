@@ -17,4 +17,9 @@ struct Result {
 // of `index_file` when readable). Nothing is written when refused. `progress` may be null.
 Result install(const std::string& src, const std::string& mods, const std::string& index_file, void (*progress)(const std::string&) = nullptr);
 
+// Shared with mod_transfer.cpp: a program or script by its name, and a mod.json's "enabled".
+bool bad_ext(const std::string& name);
+bool json_is_off(const std::string& js);
+std::string json_set_off(const std::string& js);
+
 }  // namespace dissidia_modzip
