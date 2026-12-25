@@ -222,7 +222,8 @@ bool psp_fg_install(const FgManifest& m, std::atomic<int>* pct, std::string* err
         if (access(p.c_str(), X_OK) == 0) return true;   // left alone: a read-only or root-owned folder refuses chmod
 #endif
         fs::permissions(p, fs::perms(0755), ec);
-        return !ec;
+        // a mount without exec bits takes the chmod and changes nothing
+        return !ec && (fs::status(p, ec).permissions() & fs::perms(0111)) != fs::perms::none;
     };
 
     std::vector<const FgFile*> missing;

@@ -149,7 +149,7 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
   does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
-  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, blocked or crashed, another version,
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, the program did not run, another version,
   the graphics card, or a program that comes with the game is missing: install again); a host that ran and was lost three times within
   60 s gives "... stopped". Picking a mode again makes three new attempts; the next run tries again by itself. A damaged model file, or
   the downloaded Linux host gone (security software may remove it), turns it off at once, and picking a mode downloads the

@@ -274,9 +274,11 @@ inline FgFail fg_start_fail(bool files_ok, bool program_there, bool downloaded, 
     if (!files_ok) return FgFail::Damaged;
     if (!program_there) return FgFail::Missing;
     if (has("protocol")) return FgFail::WrongVersion;
+    // (first: the program's path is in this one, and a folder may be named after anything)
+    if (has("cannot start")) return fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
     // only what names the card is its fault; a socket error or a reply we do not know is not
     if (has("GPU") || has("Vulkan") || has("VkResult")) return FgFail::Refused;
-    return (has("does not answer") || has("cannot start")) && fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
+    return has("does not answer") && fg_glibc_old(glibc) ? FgFail::TooOld : FgFail::NoStart;
 }
 // A start failed (`fail`: why; `fails`: how many in a row, counted here). True: give up, with `fail` as what to say.
 inline bool fg_start_gives_up(FgFail& fail, int& fails, bool worked) {

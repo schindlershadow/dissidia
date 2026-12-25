@@ -513,6 +513,7 @@ int main() {
     CHECK(fg_start_fail(true, true, false, "vkCreateInstance failed (VkResult -9)", nullptr) == FgFail::Refused);
     CHECK(fg_start_fail(true, true, false, "Too many open files", "2.39") == FgFail::NoStart);
     CHECK(fg_start_fail(true, true, false, "unknown request", "2.39") == FgFail::NoStart);
+    CHECK(fg_start_fail(true, true, false, "cannot start /x/GPU/Vulkan/host: Permission denied", "2.39") == FgFail::NoStart);
     {   // three failed starts in a row give up; a damaged or removed file at once; a host that had run "stopped"
         int fails = 0;
         FgFail f = FgFail::NoStart;

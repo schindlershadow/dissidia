@@ -831,7 +831,8 @@ bool psp_fg_present(GLuint fbo) {
     }
     if (const unsigned picks = g_picks; picks != S.picks) {   // the player picked a mode: try again
         S.picks = picks;
-        S.off = S.no_dll.on = S.worked = false;
+        S.off = S.no_dll.on = false;
+        if (S.step == Step::None || S.step == Step::Starting) S.worked = false;   // a host that stays has still run
         reset_backoff();   // and what did not help is tried at once
         g_refusal.clear();
         S.losses = {};
