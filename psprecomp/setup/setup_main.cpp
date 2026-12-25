@@ -2543,7 +2543,7 @@ static std::string unpack_payload_with_window(const std::filesystem::path& exe, 
 int main(int argc, char** argv) {
     attach_parent_console();
 #ifdef _WIN32
-    SDL_setenv("PYTHONIOENCODING", "utf-8", 0);   // the tools' output (release notes, paths) comes in the Windows code page otherwise
+    SDL_setenv("PYTHONUTF8", "1", 0);   // the tools' output (release notes, paths) and the files they read are in the Windows code page otherwise
 #endif
     std::string root, iso, dir, play_dir, shots, import_from, saves_from, import_dlc_from, dlc_from;
     std::vector<std::pair<int, int>> shot_sizes;

@@ -56,6 +56,7 @@ PSPDECRYPT_GIT = "https://github.com/John-K/pspdecrypt"
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import discdir   # noqa: E402  where disc0 is (the phone keeps it only in the game's folder)
+import winutf8   # noqa: E402
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 
@@ -478,7 +479,7 @@ def build_pspdecrypt(workdir, src_hint=None):
 
 
 def decrypt_eboot(pspdecrypt, enc_path, out_path):
-    r = subprocess.run([pspdecrypt, "-o", out_path, enc_path], capture_output=True, text=True)
+    r = subprocess.run([pspdecrypt, "-o", out_path, enc_path], capture_output=True, text=True, errors="replace")
     if r.returncode != 0 or not os.path.isfile(out_path):
         raise RuntimeError("pspdecrypt failed:\n%s%s" % (r.stdout, r.stderr))
     with open(out_path, "rb") as f:
@@ -737,4 +738,5 @@ def main(argv=None):
 
 
 if __name__ == "__main__":
+    winutf8.restart()
     sys.exit(main())

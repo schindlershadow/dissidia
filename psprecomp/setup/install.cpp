@@ -1209,7 +1209,7 @@ Failure explain_failure(const FailureCtx& c0) {
         } else {
             f.todo = "Try again once; if it fails again, press Report an issue." + log;
         }
-    } else if (has(all, {"compiling failed", "error:", "compilation terminated", "clang"}) && has(st, {"compil", "build"}) && !has(st, {"apk"})) {
+    } else if (has(all, {"compiling failed", "error:", "compilation terminated", "clang"}) && has(st, {"compil", "build"}) && !has(st, {"apk", "translat"})) {
         f.kind = "compile";
         const std::string file = cpp_name(c.error + "\n" + c.tail);
         f.why = "The compiler stopped with an error" + (file.empty() ? std::string() : " in " + file) + ". Low memory can cause this.";
