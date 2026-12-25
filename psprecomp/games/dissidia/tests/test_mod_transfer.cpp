@@ -21,7 +21,7 @@ static std::string text(const fs::path& p) { std::ifstream f(p, std::ios::binary
 static std::string draw(const char* n, int v) { return std::string("{\"name\": \"") + n + "\", \"u\": {\"a\": [" + std::to_string(v) + ", \"]}\"]}}"; }
 
 struct Run { std::string sent, got, there_code, here_code; };
-struct Opt { std::string what; bool here_ok = true, there_ok = true, stop_copying = false; };
+struct Opt { std::string what; bool here_ok = true, there_ok = true, stop_copying = false, restart = true; };
 static std::string code_of(const std::string& s) { return s.compare(0, 10, "Same code ") ? "" : s.substr(s.find("? ") + 2, 7); }
 static Run transfer(const fs::path& here, const fs::path& there, const Opt& o = {}) {
     Run r;
@@ -34,6 +34,7 @@ static Run transfer(const fs::path& here, const fs::path& there, const Opt& o = 
         if (const std::string k = code_of(s); !k.empty()) { r.here_code = k; if (o.here_ok) a.confirm = true; else a.stop = true; }
     });
     t.join();
+    if (o.restart) apply_pending(there.string());   // the next start of the game there
     return r;
 }
 
@@ -113,6 +114,57 @@ int main(int, char** argv) {
     check("the other way round, into an empty folder", text(fs::path(argv[1]) / "empty/mine/install/obj/m.gmo") == "mine" && text(fs::path(argv[1]) / "empty/fx_shaders/manifest.json").find("lit/mine/0") == std::string::npos);
     r = transfer(pc, phone, {"../pc"});
     check("nothing outside the mods folder can be picked", r.sent.compare(0, 15, "Nothing to send") == 0);
+
+    {   // what arrives waits for the next start; two copies before it add up
+        const fs::path a = fs::path(argv[1]) / "a", b = fs::path(argv[1]) / "b";
+        const auto man = [&](const char* n, int v) { return "{\"version\": 1, \"draws\": [" + draw(n, v) + "]}"; };
+        for (const char* n : {"m1", "m2"}) { put(a / n / "mod.json", js); put(a / n / "install/obj/x.gmo", "new"); put(a / "fx_shaders/lit" / n / "p.png", "p"); }
+        put(a / "fx_shaders/manifest.json", "{\"version\": 1, \"draws\": [" + draw("lit/m1/0", 2) + "," + draw("lit/m2/0", 2) + "]}");
+        put(a / "fx_shaders/lit/character.frag", "// lit shader version 1");
+        put(b / "m1/mod.json", js); put(b / "m1/install/obj/x.gmo", "old"); put(b / "m1/install/obj/gone.gmo", "old"); put(b / "m1/install/notes.sh", "mine");
+        put(b / "fx_shaders/manifest.json", man("lit/mine/0", 1)); put(b / "fx_shaders/lit/character.frag", "// lit shader version 2");
+        Opt w{"m1"}; w.restart = false;
+        r = transfer(a, b, w);
+        check("the running game keeps its files", text(b / "m1/install/obj/x.gmo") == "old" && fs::exists(b / "m1/install/obj/gone.gmo") && !fs::exists(b / "fx_shaders/lit/m1"));
+        r = transfer(a, b, w);
+        check("what waits is not sent again", r.got.compare(0, 11, "Copied 1 MB") == 0 || r.got.compare(0, 11, "Copied 0 MB") == 0);
+        w.what = "m2";
+        r = transfer(a, b, w);
+        check("both are put into place at the next start", apply_pending(b.string()) == 3 && text(b / "m1/install/obj/x.gmo") == "new" && text(b / "m2/install/obj/x.gmo") == "new" && !fs::exists(b / "m1/install/obj/gone.gmo") && !fs::exists(b / ".transfer_new"));
+        const std::string k = text(b / "fx_shaders/manifest.json");
+        check("with the lighting of both and of the mods here", k.find("lit/m1/0") != std::string::npos && k.find("lit/m2/0") != std::string::npos && k.find("lit/mine/0") != std::string::npos);
+        check("a newer shader here stays, and a file of a kind that is never sent", text(b / "fx_shaders/lit/character.frag") == "// lit shader version 2" && text(b / "m1/install/notes.sh") == "mine");
+
+        put(a / "m1/install/obj/x.gmo", "newer"); put(a / "m1/install/aa/y.png", "y");
+        w.what = "m1";
+        r = transfer(a, b, w);
+        if (geteuid() != 0) {
+            fs::permissions(b / "m1/install/obj", fs::perms::owner_read | fs::perms::owner_exec);   // x.gmo cannot be replaced
+            check("one file fails: the mod stays the old one, whole", apply_pending(b.string()) == 1 && text(b / "m1/install/obj/x.gmo") == "new" && !fs::exists(b / "m1/install/aa/y.png") && fs::exists(b / ".transfer_new"));
+            fs::permissions(b / "m1/install/obj", fs::perms::owner_all);
+        }
+        check("and the next start does it", apply_pending(b.string()) >= 1 && text(b / "m1/install/obj/x.gmo") == "newer" && text(b / "m1/install/aa/y.png") == "y");
+        put(b / ".transfer_new/F_m1/files/install/obj/x.gmo", "half"); put(b / ".transfer_tmp/0/x", "half");
+        check("a copy that was cut off is thrown away", apply_pending(b.string()) == 0 && text(b / "m1/install/obj/x.gmo") == "newer" && !fs::exists(b / ".transfer_new") && !fs::exists(b / ".transfer_tmp"));
+
+        put(b / "m1/install/obj/x.gmo", "good"); fs::permissions(a / "m1/install/obj/x.gmo", fs::perms::none);
+        if (geteuid() != 0) {
+            r = transfer(a, b, {"m1"});
+            check("a file the sender cannot read: nothing is sent, nothing is deleted", r.sent.compare(0, 8, "Not sent") == 0 && text(b / "m1/install/obj/x.gmo") == "good");
+        }
+        fs::permissions(a / "m1/install/obj/x.gmo", fs::perms::owner_all);
+    }
+    {   // a device that sends a byte now and then holds the search up for seconds, not minutes
+        Control c;
+        std::thread t([&] { receive(phone.string(), "x", c, [](const std::string&) {}); });
+        const int s = dial(hear("receive"));
+        const auto t0 = std::chrono::steady_clock::now();
+        char x = 'D';
+        for (int i = 0; i < 12; i++) { if (::send(s, &x, 1, MSG_NOSIGNAL) <= 0) break; std::this_thread::sleep_for(std::chrono::seconds(1)); }
+        const auto took = std::chrono::steady_clock::now() - t0;
+        c.stop = true; t.join(); close(s);
+        check("a slow stranger is dropped", took < std::chrono::seconds(10));
+    }
 
     put(pc / "bartz-nt/install/obj/p_fiv100_1p.gmo", std::string(big.size(), 'C'));
     const auto old = [&] { return text(phone / "bartz-nt/install/obj/p_fiv100_1p.gmo") == big; };

@@ -10,12 +10,16 @@
 // The list: "F <mod folder>" / "T <texture pack>" / "S fx_shaders" lines, each followed by its files as "<size> <hash> <path>". S is the folder all
 // mods share: the sent mods' own lit/<folder>/ files, the shaders, and a manifest whose draws are merged into the receiver's.
 // The receiver trusts nothing in the list: names, paths and sizes are checked, programs refused (as in modzip_import.cpp).
+// What arrives waits in <mods>/.transfer_new and goes into place at the next start (apply_pending), before anything reads the mods: the running
+// game knows the old files by size and opens them by path.
 // Loose files directly in the mods folder are not sent: they belong to no mod.
 #include "mod_transfer.h"
 
 void dissidia_transfer_register();
+void dissidia_transfer_apply_pending();
 #ifndef PSPRECOMP_HAVE_MBEDTLS
 void dissidia_transfer_register() {}   // no encryption in this build: not offered
+void dissidia_transfer_apply_pending() {}
 #else
 #include "modzip_import.h"
 #include "psp_env_hot.h"
@@ -33,11 +37,13 @@ void dissidia_transfer_register() {}   // no encryption in this build: not offer
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <mutex>
 #include <set>
 #include <thread>
@@ -131,13 +137,13 @@ bool wait_for(int fd, short ev, int ms) {
     p.events = ev;
     return psp_plat::poll_(&p, 1, ms) > 0;
 }
-// All n bytes, or false: stopped, closed, or nothing moved for `quiet_s` seconds.
+// All n bytes, or false: stopped, closed, or nothing moved for `quiet_s` seconds (negative: not done after that many).
 bool xfer(int fd, uint8_t* p, size_t n, bool out, const Control& c, int quiet_s) {
     auto last = Clock::now();
     while (n) {
         if (c.stop) return false;
         if (!wait_for(fd, out ? POLLOUT : POLLIN, 200)) {
-            if (Clock::now() - last > std::chrono::seconds(quiet_s)) return false;
+            if (Clock::now() - last > std::chrono::seconds(std::abs(quiet_s))) return false;
             continue;
         }
         const int want = int(std::min<size_t>(n, 1u << 18));
@@ -151,7 +157,8 @@ bool xfer(int fd, uint8_t* p, size_t n, bool out, const Control& c, int quiet_s)
 #endif
             return false;
         }
-        p += r; n -= size_t(r); last = Clock::now();
+        p += r; n -= size_t(r);
+        if (quiet_s > 0) last = Clock::now(); else if (n && Clock::now() - last > std::chrono::seconds(-quiet_s)) return false;
     }
     return true;
 }
@@ -275,8 +282,8 @@ bool handshake(Link& l, bool sender, std::string name, Random& rnd, const Contro
     Key mine, theirs, my_n, their_n, commit, z;
     name.resize(kName, 0);
     if (!dh.make(rnd, &mine) || !rnd.fill(my_n.data(), my_n.size())) return false;
-    const auto put = [&](const std::string& m) { return put_raw(l.s.fd, m.data(), m.size(), c, 5); };
-    const auto take = [&](void* p, size_t n) { return take_raw(l.s.fd, p, n, c, 5); };
+    const auto put = [&](const std::string& m) { return put_raw(l.s.fd, m.data(), m.size(), c, -5); };   // in all: a device that sends a byte now and then must not hold up the search
+    const auto take = [&](void* p, size_t n) { return take_raw(l.s.fd, p, n, c, -5); };
     const std::string ms = "DSMODS2S", mr = "DSMODS2R";
     char hi[8], nm[kName];
     const auto hello = [&](const std::string& want) { return take(hi, 8) && !std::memcmp(hi, want.data(), 8) && take(theirs.data(), 32) && take(nm, kName); };
@@ -343,20 +350,24 @@ std::string draw_folder(const std::string& d) {   // "name": "lit/<folder>/0" ->
     return e == std::string::npos || d[e] != '/' ? "" : d.substr(k + 5, e - k - 5);
 }
 
-std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, const Control& c, const Say& say) {
+std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, const Control& c, const Say& say, std::string* bad) {
+    // `bad`: something that cannot be read. The receiver deletes what the list leaves out, so a list with holes is never sent.
     std::vector<Folder> out;
     std::error_code ec;
     auto tree = [&](Folder& f, const fs::path& root, const std::string& prefix) {
         std::error_code e;
+        if (!fs::exists(root, e) && !e) return;
         for (auto it = fs::recursive_directory_iterator(root, e); !e && it != fs::recursive_directory_iterator(); it.increment(e)) {
             std::error_code e2;
-            if (!it->is_regular_file(e2)) continue;
+            if (!it->is_regular_file(e2)) { if (e2) *bad = u8(it->path().filename()); continue; }
             File x;
             x.path = prefix + slashes(it->path().lexically_relative(root));
             x.from = it->path();
             x.size = it->file_size(e2);
-            if (!e2 && x.size <= kMaxFile && safe_path(x.path)) f.files.push_back(std::move(x));
+            if (!safe_path(x.path)) continue;
+            if (e2 || x.size > kMaxFile) *bad = x.path; else f.files.push_back(std::move(x));
         }
+        if (e) *bad = f.name;
     };
     Folder fx{'S', kFx, {}};
     if (what.compare(0, 9, "texpacks/") == 0) {
@@ -385,12 +396,10 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
     size_t n = 0;
     for (Folder& f : out) {
         say("Reading " + f.name + " (" + std::to_string(++n) + " of " + std::to_string(out.size()) + ")");
-        std::vector<File> ok;
         for (File& x : f.files) {
-            if (c.stop) return {};
-            if (hash_file(x.from, x.size, buf, &x.hash)) ok.push_back(std::move(x));
+            if (c.stop || !bad->empty()) return {};
+            if (!hash_file(x.from, x.size, buf, &x.hash)) *bad = f.name + "/" + x.path;
         }
-        f.files.swap(ok);
     }
     return out;
 }
@@ -561,7 +570,73 @@ bool move_over(const fs::path& from, const fs::path& to) {
     std::error_code ec;
     fs::create_directories(to.parent_path(), ec);
     fs::rename(from, to, ec);
-    return !ec;
+    if (ec != std::errc::cross_device_link) return !ec;   // (a mod folder can be a link to another drive)
+    return fs::copy_file(from, to, fs::copy_options::overwrite_existing, ec) && !ec && fs::remove(from, ec);
+}
+
+// ---- what waits for the next start: <mods>/.transfer_new/<kind>_<folder>/files/ (what is new or changed) and `list`, written last: every path the
+// sent version has, or for S the sent mods' folders. Without `list` it is not whole and is thrown away.
+fs::path pending(const fs::path& mods, const Folder& f) { return mods / ".transfer_new" / fs::u8path(std::string(1, f.kind) + "_" + f.name); }
+std::string lower(std::string s) { for (char& ch : s) if (ch >= 'A' && ch <= 'Z') ch += 32; return s; }
+
+// the files under dir/install that the sent version no longer has. One spelled in another case is the same file on Windows and Android.
+std::vector<fs::path> no_longer_sent(const fs::path& dir, const std::set<std::string>& keep) {
+    std::map<std::string, std::string> low;
+    for (const std::string& k : keep) low[lower(k)] = k;
+    std::vector<fs::path> gone;
+    std::error_code ec;
+    for (auto it = fs::recursive_directory_iterator(dir / "install", ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code e2;
+        const std::string rel = slashes(it->path().lexically_relative(dir));
+        if (!it->is_regular_file(e2) || keep.count(rel) || !safe_path(rel)) continue;   // (a kind of file that is never sent: the player's own)
+        const auto l = low.find(lower(rel));
+        if (l != low.end() && fs::equivalent(dir / fs::u8path(l->second), it->path(), e2)) continue;
+        gone.push_back(it->path());
+    }
+    return gone;
+}
+
+int shader_version(const std::string& t) {
+    const size_t k = t.find("lit shader version ");
+    return k == std::string::npos ? 0 : std::atoi(t.c_str() + k + 19);
+}
+
+// One waiting folder into place: all of it, or nothing of it ("" = done). Stopped half way (power off), the next start does the rest.
+std::string apply_one(const fs::path& mods, const fs::path& p, const Folder& f, const std::string& list) {
+    const fs::path dir = place(mods, f), files = p / "files", old = p / "old";
+    std::error_code ec;
+    std::set<std::string> keep;
+    for (size_t at = 0, e; (e = list.find('\n', at)) != std::string::npos; at = e + 1) keep.insert(list.substr(at, e - at));
+    if (f.kind == 'F') {
+        if (fs::exists(dir, ec) && !fs::is_regular_file(dir / "mod.json", ec) && !fs::exists(old / "mod.json", ec)) return "";   // not a mod folder: leave it alone
+        const fs::path mj = files / "mod.json";   // a mod that is off here stays off
+        if (fs::is_regular_file(mj, ec) && dissidia_modzip::json_is_off(read_text(dir / "mod.json")) && !write_text(mj, dissidia_modzip::json_set_off(read_text(mj)))) return "mod.json";
+    } else if (f.kind == 'S') {   // shared with other mods: only the sent mods' draws are replaced, nothing is deleted
+        const fs::path man = files / "manifest.json", frag = files / "lit/character.frag", mine = dir / "lit/character.frag";
+        if (fs::is_regular_file(man, ec) && !fs::exists(old / "manifest.json", ec)) {   // (old: merged already, by a start that was stopped here)
+            const std::string m = merge_fx_manifest(read_text(dir / "manifest.json"), read_text(man), list);
+            if (m.empty() || !write_text(man, m)) return "manifest.json";
+        }
+        if (fs::is_regular_file(frag, ec) && fs::is_regular_file(mine, ec) && shader_version(read_text(frag)) <= shader_version(read_text(mine))) fs::remove(frag, ec);
+    }
+    std::vector<std::pair<fs::path, fs::path>> did, todo;   // from, to
+    std::vector<fs::path> news;
+    for (auto it = fs::recursive_directory_iterator(files, ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+        std::error_code e2;
+        if (it->is_regular_file(e2)) news.push_back(it->path().lexically_relative(files));
+    }
+    std::sort(news.begin(), news.end(), [](const fs::path& a, const fs::path& b) { return std::make_pair(a == "mod.json", a) < std::make_pair(b == "mod.json", b); });   // mod.json last
+    if (f.kind == 'F') for (const fs::path& g : no_longer_sent(dir, keep)) todo.push_back({g, old / g.lexically_relative(dir)});
+    for (const fs::path& n : news) {
+        if (fs::exists(dir / n, ec)) todo.push_back({dir / n, old / n});
+        todo.push_back({files / n, dir / n});
+    }
+    for (const auto& t : todo) {
+        if (move_over(t.first, t.second)) { did.push_back(t); continue; }
+        for (auto it = did.rbegin(); it != did.rend(); ++it) move_over(it->second, it->first);
+        return slashes(t.first.lexically_relative(mods));
+    }
+    return "";
 }
 
 }  // namespace
@@ -596,8 +671,10 @@ std::string merge_fx_manifest(const std::string& mine, const std::string& from, 
 std::string send(const std::string& mods, const std::string& what, const std::string& name, Control& c, const Say& say) {
     Link l;
     if (const std::string e = pair(true, name, l, c, say); !e.empty()) return e;
-    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, say);
+    std::string bad;
+    const std::vector<Folder> list = list_mods(fs::u8path(mods), what, c, say, &bad);
     if (c.stop) return "Stopped\nNothing was sent.";
+    if (!bad.empty()) return "Not sent: a file cannot be read\n" + bad + ". Nothing was changed on " + l.peer + ".";
     if (list.empty()) return what.empty() ? "Nothing to send\nNo installed mod folder is switched on." : "Nothing to send\n" + what + " is no longer installed.";
     std::string text;
     std::vector<const File*> files;
@@ -652,7 +729,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     std::vector<Folder> list;
     if (!parse_list(text, &list, &err)) { l.put(&no, 4, c); return "Not copied: " + err + "\nNothing was changed."; }
 
-    // What differs, folder by folder
+    // What differs from what is here, or waits for the next start already, folder by folder
     std::error_code ec;
     std::vector<uint8_t> buf(kBlock);
     std::vector<uint32_t> want;
@@ -665,6 +742,8 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
         const Folder& f = list[i];
         say("Comparing " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")");
         const fs::path dir = place(mods, f);
+        const fs::path wait = pending(mods, f);
+        if (!fs::is_regular_file(wait / "list", ec)) fs::remove_all(wait, ec);
         const bool theirs = f.kind == 'F' && fs::exists(dir, ec) && !fs::is_regular_file(dir / "mod.json", ec);   // not a mod folder: leave it alone
         leave[i] = theirs;
         if (theirs) skipped += (skipped.empty() ? "" : ", ") + f.name;
@@ -672,7 +751,8 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
         for (size_t k = 0; k < f.files.size(); k++, number++) {
             if (c.stop) return "Stopped\nNothing was copied.";
             const File& x = f.files[k];
-            const fs::path p = dir / fs::u8path(x.path);
+            fs::path p = wait / "files" / fs::u8path(x.path);
+            if (!fs::exists(p, ec)) p = dir / fs::u8path(x.path);
             uint64_t h = 0;
             ec.clear();
             if (theirs || (fs::is_regular_file(p, ec) && fs::file_size(p, ec) == x.size && !ec && hash_file(p, x.size, buf, &h) && h == x.hash)) continue;
@@ -720,36 +800,59 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
             if (h.x != x.hash) return "Not finished: a file arrived damaged\n" + f.name + "/" + x.path + ". Try again.";
         }
         if (leave[i]) continue;
-        if (f.kind == 'S') {   // shared with other mods: only the sent fighters' draws are replaced, nothing is deleted
-            if (fs::is_regular_file(tmp / "manifest.json", ec)) {
-                const std::string m = merge_fx_manifest(read_text(dir / "manifest.json"), read_text(tmp / "manifest.json"), folders);
-                if (m.empty() || !write_text(tmp / "manifest.json", m)) return "Not finished: the shader list could not be merged\nThe mods are copied, their lighting may be missing.";
-            }
-        } else {
-            // a mod that is off here stays off
-            if (fs::is_regular_file(tmp / "mod.json", ec) && dissidia_modzip::json_is_off(read_text(dir / "mod.json")) && !write_text(tmp / "mod.json", dissidia_modzip::json_set_off(read_text(tmp / "mod.json"))))
-                return "Not finished: a file could not be written\n" + f.name + "/mod.json";
-            if (!fs::exists(dir, ec)) { if (!need[i].empty() && !move_over(tmp, dir)) return "Not finished: " + f.name + " could not be moved into place"; changed += !need[i].empty(); continue; }
+        const fs::path wait = pending(mods, f);
+        std::set<std::string> keep;
+        for (const File& x : f.files) keep.insert(x.path);
+        const bool waits = fs::exists(wait, ec);
+        if (need[i].empty() && !waits && (f.kind != 'F' || no_longer_sent(dir, keep).empty())) continue;
+        std::string all = f.kind == 'S' ? folders : "";
+        if (f.kind == 'S' && waits) {   // an earlier copy that has not been used yet: both copies' mods
+            all += read_text(wait / "list");
+            const std::string was = read_text(wait / "files/manifest.json"), m = was.empty() ? "x" : merge_fx_manifest(was, read_text(tmp / "manifest.json"), folders);
+            if (fs::is_regular_file(tmp / "manifest.json", ec) && !was.empty() && (m.empty() || !write_text(tmp / "manifest.json", m))) return "Not finished: the shader list could not be merged\nThe mods are copied, their lighting may be missing.";
         }
-        for (size_t k : need[i]) if (f.files[k].path != "mod.json" && !move_over(tmp / fs::u8path(f.files[k].path), dir / fs::u8path(f.files[k].path))) return "Not finished: a file could not be replaced\n" + f.name + "/" + f.files[k].path;
-        if (f.kind == 'F') {   // files the sent version no longer has
-            std::set<std::string> keep;
-            for (const File& x : f.files) keep.insert(x.path);
-            std::vector<fs::path> gone;
-            for (auto it = fs::recursive_directory_iterator(dir / "install", ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-                std::error_code e2;
-                if (it->is_regular_file(e2) && !keep.count(slashes(it->path().lexically_relative(dir)))) gone.push_back(it->path());
-            }
-            for (const fs::path& p : gone) fs::remove(p, ec);
-            if (fs::is_regular_file(tmp / "mod.json", ec) && !move_over(tmp / "mod.json", dir / "mod.json")) return "Not finished: a file could not be replaced\n" + f.name + "/mod.json";
-            changed += !need[i].empty() || !gone.empty();
-        } else if (f.kind == 'T') changed += !need[i].empty();   // shortcut: textures the sent version of an installed pack no longer has stay, delete the pack first if that matters
+        fs::remove(wait / "list", ec);
+        for (size_t k : need[i]) if (!move_over(tmp / fs::u8path(f.files[k].path), wait / "files" / fs::u8path(f.files[k].path))) return "Not finished: a file could not be written\n" + f.name + "/" + f.files[k].path;
+        std::vector<fs::path> stale;   // of an earlier copy that has not been used yet
+        for (auto it = fs::recursive_directory_iterator(wait / "files", ec); !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code e2;
+            if (f.kind != 'S' && it->is_regular_file(e2) && !keep.count(slashes(it->path().lexically_relative(wait / "files")))) stale.push_back(it->path());
+        }
+        for (const fs::path& p : stale) fs::remove(p, ec);
+        if (f.kind != 'S') for (const std::string& k : keep) all += k + "\n";
+        fs::create_directories(wait, ec);
+        if (!write_text(wait / "list.new", all) || !move_over(wait / "list.new", wait / "list")) return "Not finished: a file could not be written\n" + f.name;
+        changed++;
+        // shortcut: textures the sent version of an installed pack no longer has stay, delete the pack first if that matters
     }
     l.put("DONE", 4, c);
     std::string r = changed ? "Copied " + mb(total) + ", restart the game\n" + std::to_string(changed) + " of " + std::to_string(list.size()) + " folders were new or changed. They are used from the next start."
                             : "Everything is up to date\n" + l.peer + " has nothing newer.";
     if (!skipped.empty()) r += "\nLeft alone, because a folder of that name here is not a mod: " + skipped + ".";
     return r;
+}
+
+int apply_pending(const std::string& mods_dir) {
+    const fs::path mods = fs::u8path(mods_dir), all = mods / ".transfer_new";
+    std::error_code ec;
+    fs::remove_all(mods / ".transfer_tmp", ec);   // of a copy the game was closed in
+    std::vector<fs::path> dirs;
+    for (auto it = fs::directory_iterator(all, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) dirs.push_back(it->path());
+    int n = 0;
+    bool left = false;
+    for (const fs::path& p : dirs) {
+        const std::string d = u8(p.filename());
+        const Folder f{d.empty() ? ' ' : d[0], d.size() > 2 ? d.substr(2) : "", {}};
+        std::string bad;
+        if (std::strchr("FTS", f.kind) && folder_ok(f.name) && fs::is_regular_file(p / "list", ec)) {
+            bad = apply_one(mods, p, f, read_text(p / "list"));
+            std::fprintf(stderr, bad.empty() ? "[TRANSFER] %s is in place\n" : "[TRANSFER] %s: %s could not be replaced, the old version stays until the next start\n", f.name.c_str(), bad.c_str());
+            n += bad.empty();
+        }
+        if (bad.empty()) fs::remove_all(p, ec); else left = true;
+    }
+    if (!left) fs::remove_all(all, ec);
+    return n;
 }
 
 }  // namespace dissidia_transfer
@@ -768,7 +871,9 @@ struct {
     void set(const std::string& t) { std::lock_guard<std::mutex> lk(mu); text = t; ++revision; }
 } g_prog;
 dissidia_transfer::Control g_ctl;
-std::atomic<bool> g_asks{false};   // the text asks to compare the codes
+std::atomic<bool> g_asks{false};
+std::atomic<std::chrono::steady_clock::rep> g_asked{0};   // when the code came up
+std::atomic<int64_t> g_asked_at{0};   // the text asks to compare the codes
 
 std::string device_name() {
 #ifdef __ANDROID__
@@ -787,13 +892,15 @@ std::string device_name() {
 bool press(const std::string& job) {
     bool expected = false;
     if (!g_prog.busy.compare_exchange_strong(expected, true)) {
-        if (g_asks.exchange(false)) g_ctl.confirm = true; else g_ctl.stop = true;
+        // a press in the first second was meant to stop the search: nobody has read the code yet
+        const bool read = (std::chrono::steady_clock::now().time_since_epoch() - std::chrono::steady_clock::duration(g_asked.load())) > std::chrono::seconds(1);
+        if (g_asks.exchange(false) && read) g_ctl.confirm = true; else g_ctl.stop = true;
         return true;
     }
     g_ctl.stop = false; g_ctl.confirm = false; g_asks = false;
     std::thread([job, mods = dissidia_mods_dir()] {
         std::string r;
-        const auto say = [](const std::string& t) { g_prog.set(t); g_asks = t.compare(0, 10, "Same code ") == 0; };
+        const auto say = [](const std::string& t) { g_prog.set(t); const bool asks = t.compare(0, 10, "Same code ") == 0; if (asks) g_asked = std::chrono::steady_clock::now().time_since_epoch().count(); g_asks = asks; };
         try { r = job == "receive" ? dissidia_transfer::receive(mods, device_name(), g_ctl, say) : dissidia_transfer::send(mods, job.substr(5), device_name(), g_ctl, say); }
         catch (const std::exception& e) { r = std::string("Not finished\n") + e.what(); }
         g_prog.set(r);
@@ -817,6 +924,8 @@ std::string json_text(const std::string& js, const char* key) {   // a plain str
 }
 
 }  // namespace
+
+void dissidia_transfer_apply_pending() { dissidia_transfer::apply_pending(dissidia_mods_dir()); }
 
 // hooks_io.cpp: one row; left / right picks receiving, or what to send
 void dissidia_transfer_register() {

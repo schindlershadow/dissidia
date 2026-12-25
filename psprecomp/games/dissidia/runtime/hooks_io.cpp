@@ -621,8 +621,8 @@ std::string merge_nt_models() {
         jobs.push_back({n, p, o->second});
     });
     std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.asset < b.asset; });
-    for (const Job& j : jobs) for (const std::string& f : {j.model, j.donor}) {
-        struct stat st{};
+    for (const Job& j : jobs) for (const std::string& f : {j.model, j.donor, j.model.substr(0, j.model.size() - 4) + ".lod", j.model.substr(0, j.model.size() - 4) + ".face"}) {
+        struct stat st{};   // (zeros: no such side file)
         ::stat(f.c_str(), &st);
         stamp += f + "\t" + std::to_string((long long)st.st_size) + "\t" + std::to_string((long long)st.st_mtime) + "\n";
     }
