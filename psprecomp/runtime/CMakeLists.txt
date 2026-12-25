@@ -687,6 +687,7 @@ add_executable(test_present_queue tests/test_present_queue.cpp)
 target_include_directories(test_present_queue PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_link_libraries(test_present_queue PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME present_queue COMMAND test_present_queue)
+set_tests_properties(present_queue PROPERTIES TIMEOUT 120)   # a wrong queue hangs it
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
