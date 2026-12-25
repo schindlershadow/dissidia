@@ -100,7 +100,7 @@ bool Presenter::show(const PresentItem& it, bool* shown) {
     else if (pr == VK_ERROR_DEVICE_LOST) return false;
     else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR) std::fprintf(stderr, "[VKGL] present failed (%d)\n", (int)pr);
     psp_perfline::count_present();
-    psp_present_after_swap();   // [PRESENT_STATS] times what reaches the screen
+    psp_present_after_swap(it.real);   // [PRESENT_STATS] times what reaches the screen
     *shown = true;
     return true;
 }

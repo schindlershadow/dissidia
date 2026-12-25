@@ -136,7 +136,7 @@ static void dump(const char* name, const char* row = kRow) {
     sc.sel = g_sel;
     psp_sddialog::Canvas c(2);
     view.set_open(true);
-    for (int i = 0; i < 200; i++) view.render(c, sc, i * 16.0);
+    for (int i = 0; i < 60; i++) view.render(c, sc, i * 16.0);   // 1 s: the description has not begun to scroll
     if (FILE* f = std::fopen((std::string(dir) + "/" + name + ".ppm").c_str(), "wb")) {
         std::fprintf(f, "P6\n%d %d\n255\n", c.w, c.h);
         for (uint32_t px : c.px) { const unsigned char rgb[3] = {(unsigned char)px, (unsigned char)(px >> 8), (unsigned char)(px >> 16)}; std::fwrite(rgb, 1, 3, f); }
@@ -151,8 +151,8 @@ int main() {
     psp_plat::setenv_("PSPRECOMP_SETTINGS", ini.c_str());
     for (const char* k : {"HOME", "XDG_DATA_HOME", "XDG_CONFIG_HOME", "XDG_CACHE_HOME"}) psp_plat::setenv_(k, dir.c_str());   // nothing of the user's
     psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");
-    static const int rates[] = {30, 60, 1000};
-    psp_settings_set_frame_rate_hook({rates, 3, [] { return g_fps_now; }, [](int) {}});
+    static const int rates[] = {30, 60, 120, 1000};
+    psp_settings_set_frame_rate_hook({rates, 4, [] { return g_fps_now; }, [](int) {}});
     g_page = 0;   // Display
     g_res.push_back({});   // Window Size lists the window's sizes, and there is no window
 
@@ -168,8 +168,9 @@ int main() {
     for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == "Battle Frame Cap") CHECK(rows[i + 1].label == kRow);
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
     CHECK(fg().badge == "Saved");
-    CHECK(fg().help.find("The HUD and menus are never generated.") != std::string::npos);
-    CHECK(fg().help.find("adds only what the game misses of your Battle Frame Cap;") != std::string::npos);
+    CHECK(fg().help.find("never the HUD or menus") != std::string::npos);
+    CHECK(fg().help.find(std::string(kRow) + "\nFill to 60 fps: the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above") == 0);   // first, so it shows without scrolling
+    CHECK(row_of("Battle Frame Cap").help.find("Frame Generation can fill up to this number.") != std::string::npos);
     CHECK(fg().help.find("MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.") != std::string::npos);
     psp_settings_tick();
     CHECK(g_installs == 0 && g_applied == FgMode::Off);
@@ -201,7 +202,7 @@ int main() {
     right(); CHECK(saved("frame_gen") == "3" && fg().value == "3x");
     right(); CHECK(saved("frame_gen") == "4" && fg().value == "4x" && !fg().can_inc);
     press(); CHECK(saved("frame_gen") == "off" && fg().value == "Off");
-    press(); CHECK(saved("frame_gen") == "fill" && fg().value == "Fill Missing Frames");
+    press(); CHECK(saved("frame_gen") == "fill" && fg().value == "Fill to 60 fps");
     left(); CHECK(saved("frame_gen") == "off");
     tick_until([] { return !g_fg_busy; });
     CHECK(g_applied == FgMode::Off && g_installs == 1);
@@ -419,7 +420,7 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     ticks();
     CHECK(saved("frame_gen") == "fill" && restart_wanted() && g_applied == FgMode::Off);
-    CHECK(fg().value == "Fill Missing Frames  (next start)");
+    CHECK(fg().value == "Fill to 60 fps  (next start)");
     left();
     CHECK(!restart_wanted());
     // the layer survived a start that disabled it: no more asking, the row says to turn it off
@@ -431,7 +432,7 @@ int main() {
     tick_until([] { return !g_fg_busy; });
     ticks();
     CHECK(saved("frame_gen") == "fill" && !restart_wanted() && g_applied == FgMode::Off);
-    CHECK(fg().value == "Fill Missing Frames");
+    CHECK(fg().value == "Fill to 60 fps");
     CHECK(fg().help.find("turn it off") != std::string::npos);
     CHECK(row_of("Result").value == "Other layer active: turn it off");
     dump("other_layer", "Result");
@@ -540,7 +541,30 @@ int main() {
     g_display = 1;
     ticks();
     CHECK(g_target == 75);
+    // Fill shows its target, and follows the cap in the same visit
+    g_display = 0; g_hz[0] = 144;
+    psp_vsync_set(0);
+    reset(true, "frame_gen=fill\n");
+    next_start();
+    tick_until([] { return g_applied == FgMode::Fill; });
+    g_fps_now = 120; ticks();
+    CHECK(fg().value == "Fill to 120 fps" && g_target == 120);
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);
+    dump("fg_fill_120");
+    g_fps_now = 30;
+    CHECK(fg().value == "Fill to 30 fps");
+    g_fps_now = 1000; ticks();
+    CHECK(fg().value == "Fill to 144 fps" && g_target == 144);
+    dump("fg_fill_unlocked");
+    psp_vsync_set(1);
+    CHECK(fg().help.find("Vertical sync:") == std::string::npos);   // Unlocked is the refresh rate
+    g_hz[0] = 75; g_fg_display = -1;
+    g_fps_now = 120;
+    CHECK(fg().value == "Fill to 120 fps" && fg().help.find(std::string(kRow) + "\nVertical sync: at most 75 fps are shown here. ") == 0);
+    dump("fg_fill_vsync");
     g_has_window = false;
+    g_fps_now = 1000;
+    CHECK(fg().value == "Fill Missing Frames");   // no window to ask
     g_fps_now = 60;
 #endif
 

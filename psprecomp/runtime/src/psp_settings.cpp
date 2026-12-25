@@ -260,6 +260,8 @@ void lossless_look();
 bool lsfg_chosen();
 std::string frame_gen_result();
 bool frame_gen_restart_helps();
+int frame_gen_target();
+int frame_gen_hz();
 constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
 constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
 std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
@@ -1282,18 +1284,25 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = buf;
             m.can_dec = i > 0;
             m.can_inc = i + 1 < g_fps.count;
-            m.help = "Frame rate (multiples of 30)\nBattles run at this many frames a second; the PSP ran 30. Pick a rate your device can hold: if it cannot reach the target, the game will run slower than normal and stutter. Costs CPU and GPU time in proportion. Menus stay at 30. Unlocked: no limit, the battle is drawn as often as the device manages (the game itself still runs at its normal speed, and online it counts as 240 fps); turn Vertical Sync on to cap it at the screen's refresh rate and save power. Saved.";
+            m.help = "Frame rate (multiples of 30)\nBattles are drawn up to this many frames a second; the PSP drew 30. A fight keeps its normal speed on a device that cannot reach the number, as long as it draws at least 30 (with 30 Hz logic switched off it slows down)."
+#ifdef PSPRECOMP_HAVE_FG
+                     " Frame Generation can fill up to this number."
+#endif
+                     " A higher number costs more CPU and GPU time. Menus have their own cap. Unlocked: no limit (online it counts as 240 fps); turn Vertical Sync on to stop at the screen's refresh rate and save power. Saved.";
             break;
         }
         case ROW_FRAME_GEN: {
-            static const char* const names[] = {"Off", "Fill Missing Frames", "2x", "3x", "4x"};
+            const int target = frame_gen_target();
+            const std::string fill = target < 1000 ? "Fill to " + std::to_string(target) + " fps" : "Fill Missing Frames";
+            const std::string names[] = {"Off", fill, "2x", "3x", "4x"};
+            const int hz = psp_vsync_wanted() ? frame_gen_hz() : 0;
             std::string why;
             const bool avail = psp_fg_available(&why);
             const int i = avail ? frame_gen_choice() : 0;
             const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator(), helps = frame_gen_restart_helps();
             m.label = lsfg ? "Frame Generation (LSFG)" : "Frame Generation (MAKO FG)";
             if (i && !lsfg && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
-            else m.value = std::string(names[i]) + (i && (!renderer_vulkan_at_start() || (other && helps)) ? "  (next start)" : "");
+            else m.value = names[i] + (i && (!renderer_vulkan_at_start() || (other && helps)) ? "  (next start)" : "");
             m.disabled = !avail;
             m.can_dec = avail && i > 0;
             m.can_inc = avail && i < 4;
@@ -1301,8 +1310,10 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                                    : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
             else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
             else if (avail) why.clear();
-            m.help = m.label + "\n" + (why.empty() ? std::string() : why + " ") +
-                     "Draws extra frames between the real ones in battles. Fill Missing Frames adds only what the game misses of your Battle Frame Cap; 2x to 4x draw fewer real frames and generate the rest. The HUD and menus are never generated. Adds about one frame of input delay while it works. " +
+            m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "Vertical sync: at most " + std::to_string(hz) + " fps are shown here. " : std::string()) +
+                     (why.empty() ? std::string() : why + " ") +
+                     fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
+                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use.")) + " Saved.";
             break;
         }
@@ -2743,6 +2754,23 @@ void frame_gen_engine_pick(int i) {
     if (frame_gen_choice()) frame_gen_fetch();   // MAKO FG's files, when it is the one now
     frame_gen_rebuild();
 }
+// The refresh rate of the display the window is on (0 = no window, or not told). Asked again only when the window changes display.
+int frame_gen_hz() {
+    if (!win()) return 0;
+    if (const int display = SDL_GetWindowDisplayIndex(win()); display != g_fg_display) {
+        SDL_DisplayMode dm{};
+        g_fg_hz = SDL_GetCurrentDisplayMode(display, &dm) == 0 ? dm.refresh_rate : 0;
+        g_fg_display = display;
+    }
+    return g_fg_hz;
+}
+// What Fill fills up to: the Battle Frame Cap, or for Unlocked the refresh rate (>= 1000 = not known).
+int frame_gen_target() {
+    const int fps = g_fps.get ? g_fps.get() : 1000;
+    if (fps < 1000) return fps;
+    const int hz = frame_gen_hz();
+    return hz > 0 ? hz : fps;
+}
 void frame_gen_tick() {
     if (!g_fg_started) {   // with frame generation off, nothing is started
         g_fg_started = true;
@@ -2785,16 +2813,8 @@ void frame_gen_tick() {
     const bool applied = mode != g_fg_mode_told;
     if (applied) psp_fg_set_mode(g_fg_mode_told = mode);
     if (mode == FgMode::Off || !g_fps.get) return;
-    int fps = g_fps.get();
-    if (fps >= 1000 && win()) {   // Unlocked: the refresh rate of the display the window is on
-        const int display = SDL_GetWindowDisplayIndex(win());
-        if (applied || display != g_fg_display) {
-            SDL_DisplayMode dm{};
-            g_fg_hz = SDL_GetCurrentDisplayMode(display, &dm) == 0 ? dm.refresh_rate : 0;
-            g_fg_display = display;
-        }
-        if (g_fg_hz > 0) fps = g_fg_hz;
-    }
+    if (applied) g_fg_display = -1;   // ask the display again
+    const int fps = frame_gen_target();
     if (fps != g_fg_target_told) psp_fg_set_target(g_fg_target_told = fps);
 }
 
