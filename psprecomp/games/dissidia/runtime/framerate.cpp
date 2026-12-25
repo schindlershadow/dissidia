@@ -1474,8 +1474,12 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller: phase +632, 0 = no burst
         const bool burst = ok(exb) && r32(exb + 632u) != 0;
         const bool held = g_fight_held_tick && g_tick - g_fight_held_tick <= 2;
+        static bool was_fight = false;
+        const bool fight = fg_fight_phase() && in_fight();   // a pause or a burst changes neither
+        if (fight && !was_fight) psp_fg_new_fight();
+        was_fight = fight;
         const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
-        psp_fg_allow(fighting);
+        psp_fg_allow(fighting, fight && !g_hud_pause_hold && (burst || held));   // not allowed for a burst or cut-in, not a pause
         // EX Bursts and summon cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
         psp_display_set_clock_fight(fg_fight_phase() && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }

@@ -286,6 +286,7 @@ Lossless& g_ls_new = *new Lossless;         // the worker's (read once g_ls_done
 bool g_ls_known = false;                    // g_ls holds a look
 std::atomic<bool> g_ls_busy{false}, g_ls_done{false};
 int g_fg_target_told = 0;
+bool g_fg_unlocked_told = false;
 int g_fg_display = -1, g_fg_hz = 0;         // the window's display and its refresh rate (Unlocked)
 int frame_gen_choice() {   // asked every tick: looked up again only after settings.ini was read or written
     if (g_fg_choice >= 0) return g_fg_choice;
@@ -2821,7 +2822,8 @@ void frame_gen_tick() {
     if (mode == FgMode::Off || !g_fps.get) return;
     if (applied) g_fg_display = -1;   // ask the display again
     const int fps = frame_gen_target();
-    if (fps != g_fg_target_told) psp_fg_set_target(g_fg_target_told = fps);
+    const bool unlocked = g_fps.get() >= 1000;
+    if (fps != g_fg_target_told || unlocked != g_fg_unlocked_told) psp_fg_set_target(g_fg_target_told = fps, g_fg_unlocked_told = unlocked);
 }
 
 // Voice language: the saved choice, else the launch environment; changes apply at the next start.
