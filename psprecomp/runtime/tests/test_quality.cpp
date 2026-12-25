@@ -30,7 +30,7 @@ int main() {
     CHECK(row("relief") && !std::strcmp(row("relief")->value[PSP_Q_LOW], "1"));
     CHECK(psp_quality_parse("ultra") == PSP_Q_ULTRA && psp_quality_parse("low") == PSP_Q_LOW && psp_quality_parse("auto") == PSP_Q_AUTO && psp_quality_parse("") == PSP_Q_AUTO && psp_quality_parse("9") == PSP_Q_AUTO);
     CHECK(psp_quality_parse("battery") == PSP_Q_BATTERY);
-    for (const char* off : {"relief", "grass", "trees", "crystals", "ssao", "rt_shadow_level"}) CHECK(row(off) && !std::strcmp(row(off)->value[PSP_Q_BATTERY], "0"));
+    for (const char* off : {"relief", "grass", "trees", "crystals", "marks", "water", "air", "ssao", "rt_shadow_level"}) CHECK(row(off) && !std::strcmp(row(off)->value[PSP_Q_BATTERY], "0"));
     CHECK(psp_battery_fps(0) == 30 && psp_battery_fps(60) == 60);   // Battery Saver's frame cap, and one the player set while it is on
     if (!fails) std::printf("quality: ok\n");
     return fails != 0;

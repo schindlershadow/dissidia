@@ -633,7 +633,7 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
 | Ambient Occlusion, Contact Shadows | Off | Off | Low | Medium | High |
 | Reflections (SSR) | Off | Off | Off | Low | High |
 | Ray-traced shadows and reflections | Off | Off | Low | Medium | High |
-| Raised Surfaces, Grass, Trees, Crystals | Off | Low | Medium | High | High |
+| Raised Surfaces, Grass, Trees, Crystals, Hit Marks, Water, Air | Off | Low | Medium | High | High |
 | Battle and menu frame cap | 30 | own | own | own | own |
 
 - A row the player set (its key is in settings.ini) or the launch environment sets keeps its value: the Quality row then says "custom".
@@ -849,6 +849,7 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - High also copies the depth of the picture, for soft edges of the dust and to drop a plate where its floor is gone.
 
 | Level | Pieces at most (a slam has about 50) | Stay after the game's own | Dust puffs | Cost |
+|---|---|---|---|---|
 | Low | 64 | 3 s, then a 2 s fade | 14 | 0.06 ms |
 | Medium | 128 | 6 s | 28 | 0.08 ms |
 | High | 256 | 10 s | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
@@ -870,7 +871,7 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - The specks fill a box of 26 x 12 x 26 in front of the camera that wraps, so their number is fixed. Place and look come from a hash of the speck's number, all in the vertex shader; nothing is sent per picture but a few numbers.
 - They fade out within 4.5 units of the camera and are faint in front of a fighter. Only drawn while there are fighters.
 - Low draws 35 % of a list's count, Medium 65 %. High on the Crystal World, one of the fullest: 880 specks.
-- The wind is one block of GLSL, `k_wind`: its main direction and `gust(p, t)`.
+- The wind and its clock are the grass' and the trees' (`psp_wind.h`): a gust that bends the grass carries the seeds and leaves over it.
 - Cost on Orphan's Cradle: Low 0.009, Medium 0.019, High 0.039 ms. Edge of Madness: lost in the noise.
 
 Costs: GTX 1660 Super, Vulkan, 1920x1088, each effect drawn 60 to 200 times and divided, clocks not fixed; the water's with few rings on screen. Not measured on a phone or the Deck.

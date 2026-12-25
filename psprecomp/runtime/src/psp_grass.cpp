@@ -16,6 +16,7 @@
 #include <string>
 #include <unordered_map>
 
+int ge_draw_recording();   // psp_ge_draw.cpp
 namespace {
 std::atomic<int> g_level{-1}, g_trees{-1};
 
@@ -96,13 +97,11 @@ const Prog& program(bool leaves) {
 
 using Clock = std::chrono::steady_clock;
 int (*g_walkers)(float*, int) = nullptr;
-GrassPushes g_pushes; float g_wind = 0;   // of this picture: every draw of it, and the second one for the ambient occlusion, has the same
+GrassPushes g_pushes; WindClock g_clock; float g_wind = 0;   // of this picture: every draw of it, and the second one for the ambient occlusion, has the same
 void next_picture() {
-    static WindClock clock; static double last = 0; static const char* const fixed = ENV_HOT("PSPRECOMP_WIND_STEP");   // ms a picture, for films and measurements
-    const double now = std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), step = fixed ? std::atof(fixed) / 1000 : 0;
-    g_wind = clock.advance(now, float(step));
+    static double last = 0; const double now = g_clock.t; g_wind = float(std::fmod(now, PSP_WIND_WRAP));
     float p[24]; const int n = g_walkers ? g_walkers(p, 8) : 0;
-    g_pushes.step(p, n, float(step > 0 ? step : now - last), psp_grass_level() * 8); last = now;
+    g_pushes.step(p, n, float(now - last), psp_grass_level() * 8); last = now;
 }
 
 void set_pushes(const Prog& p) { if (g_pushes.n) { glUniform4fv(p.push, g_pushes.n, g_pushes.at[0]); glUniform4fv(p.force, g_pushes.n, g_pushes.force[0]); } }
@@ -165,6 +164,11 @@ static int level_of(std::atomic<int>& level, const char* env, const char* name) 
     return v;
 }
 int psp_grass_level() { return level_of(g_level, g_level < 0 ? ENV_HOT("PSPRECOMP_GRASS") : nullptr, "GRASS"); }
+double psp_wind_now() { return g_clock.t; }
+void psp_wind_next() {
+    static const char* const fixed = ENV_HOT("PSPRECOMP_WIND_STEP");   // ms a picture, for films and measurements; a recording is slower than the game
+    g_clock.advance(std::chrono::duration<double>(Clock::now().time_since_epoch()).count(), fixed ? float(std::atof(fixed) / 1000) : ge_draw_recording() ? 1.0f / 60 : 0.0f);
+}
 int psp_trees_level() { return level_of(g_trees, g_trees < 0 ? ENV_HOT("PSPRECOMP_TREES") : nullptr, "TREES"); }
 void psp_trees_set_level(int level) { g_trees.store(std::clamp(level, 0, 3)); }
 void psp_grass_set_walkers(int (*fn)(float*, int)) { g_walkers = fn; }

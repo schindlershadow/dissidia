@@ -1,6 +1,7 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
 #include "psp_relief.h"
 #include "psp_grass.h"
+#include "psp_livefx.h"
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
@@ -265,7 +266,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -377,6 +378,12 @@ const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
      "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
      "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World and the crystal walls of Lunar Subterrane. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_MARKS, "marks", "PSPRECOMP_MARKS", psp_marks_level, psp_marks_set_level, "Hit Marks",
+     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for a while, and dust rolls away. Higher levels keep more of them, longer. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_WATER, "water", "PSPRECOMP_WATER", psp_water_level, psp_water_set_level, "Water",
+     "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_AIR, "air", "PSPRECOMP_AIR", psp_air_level, psp_air_set_level, "Air",
+     "Air (PSPRECOMP_AIR)\nSomething in the air that fits each stage: embers, petals, moon dust, pyreflies, confetti. Higher levels show more. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
 };
 const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row == row) return &f; return nullptr; }
 // ---- Quality presets (psp_quality.h) ----
@@ -2434,7 +2441,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                    : "Screen-space reflections (PSPRECOMP_SSR)\nFloors mirror the characters, ruins and sky. Only what is on screen can be reflected. Higher levels cost more GPU time.";
             break;
         }
-        case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: {
+        case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: {
             static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
             const StageFx& f = *stage_fx(r); const int v = f.level();
             m.label = f.label; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3; m.help = f.help;
@@ -2590,7 +2597,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_SHARP: *steps = 5; *cur = std::clamp(psp_post_sharpen(), 0, 4); return true;
     case ROW_AA: *steps = 3; *cur = std::clamp(psp_post_aa(), 0, 2); return true;
     case ROW_SSAO: *steps = 4; *cur = std::clamp(psp_fx_ssao(), 0, 3); return true;
-    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: *steps = 4; *cur = stage_fx(r)->level(); return true;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: *steps = 4; *cur = stage_fx(r)->level(); return true;
     case ROW_CONTACT: *steps = 4; *cur = std::clamp(psp_fx_contact(), 0, 3); return true;
     case ROW_SSR: *steps = 4; *cur = std::clamp(psp_fx_ssr(), 0, 3); return true;
     case ROW_RT: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_quality(), 0, 3) : 0; return true;
@@ -2724,7 +2731,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
     case ROW_HDR: return lv(0);
     case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
-    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: return lv(stage_fx(r)->cost(stage_fx(r)->level()));
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: return lv(stage_fx(r)->cost(stage_fx(r)->level()));
     case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 1 : 0);
     case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
     case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l <= 2 ? 3 : 4); }
@@ -3492,7 +3499,7 @@ void change(int d) {   // left / right on the selected row
         if (v != psp_fx_ssao()) { psp_fx_set_ssao(v); save("ssao", std::to_string(v)); }
         break;
     }
-    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: {
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: {
         const StageFx& f = *stage_fx(g_rows[size_t(g_sel)]); const int v = std::clamp(f.level() + d, 0, 3);
         if (v != f.level()) { f.set(v); save(f.key, std::to_string(v)); }
         break;
@@ -4808,7 +4815,7 @@ void confirm_row() {
     case ROW_SHARP: change(psp_post_sharpen() >= 4 ? -4 : 1); return;
     case ROW_HDR: if (psp_hdr_available()) change(psp_hdr_wanted() ? -1 : 1); return;
     case ROW_SSAO: change(psp_fx_ssao() >= 3 ? -3 : 1); return;
-    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: change(stage_fx(g_rows[size_t(g_sel)])->level() >= 3 ? -3 : 1); return;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: change(stage_fx(g_rows[size_t(g_sel)])->level() >= 3 ? -3 : 1); return;
     case ROW_CONTACT: change(psp_fx_contact() >= 3 ? -3 : 1); return;
     case ROW_RT_SOFT: if (psp_rt_available() && psp_rt_quality() >= 2) change(1); return;
     case ROW_RT_REFL_FX: if (psp_rt_available() && psp_rt_refl_quality() >= 2) change(1); return;

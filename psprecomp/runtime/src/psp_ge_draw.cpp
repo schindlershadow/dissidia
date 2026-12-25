@@ -5,6 +5,7 @@
 #include "psp_relief.h"
 #include "psp_grass.h"
 #include "psp_livefx.h"
+#include "psp_wind.h"
 #include "psp_dynres.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
@@ -2504,7 +2505,7 @@ static const GeStageMesh* stage_mesh(const GeState& st, const uint8_t* rdram, in
     return mesh;
 }
 static void stage_meshes_next() {   // once per present
-    psp_livefx_next();
+    psp_wind_next(); psp_livefx_next();
     if (!g_stage_meshes) return;
     static int last = -1; const int stage = psp_stage_id();
     if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); psp_grass_drop(); glc::vao = ~0u; gpu_vcache_drop_all(); } last = stage; }

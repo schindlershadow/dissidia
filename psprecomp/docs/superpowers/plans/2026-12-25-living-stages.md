@@ -33,15 +33,15 @@ Branches `features-real-a` (R1, R2, R6) and `features-real-b` (R3, R4, R5) from 
 not merged. Every effect has its own row under Effects > Advanced (Off / Low / Medium / High): Grass (R1), Trees, Hit Marks,
 Water, Air, Crystals. They follow the Quality preset (user: "disable in advanced settings and automatic quality picking", "quality presets in general", "consider cpu and memory").
 
-- [ ] **R1. Grass** as strong as in the clip, **and it visibly sways in the wind** (user). Today's sway is there but too small to see. Gusts travel
+- [x] **R1. Grass** as strong as in the clip, **and it visibly sways in the wind** (user). Today's sway is there but too small to see. Gusts travel
   over the meadow as slow waves, calm between them, blades out of step with each other. A pushed blade still sways less than a free one.
-- [ ] **R2. Trees**, **without the jitter** the user saw. Find its cause first. Thin twigs stay, no edge-on spikes, no floating sprigs, crown and
+- [x] **R2. Trees**, **without the jitter** the user saw. Find its cause first. Thin twigs stay, no edge-on spikes, no floating sprigs, crown and
   colour close to the original, fade in front of the camera, fewer on Low.
   **Trees sway in the same wind as the grass** (user): one gust function, clock and direction, evaluated at the world position; branches stiffer, trunk still.
 - [x] **R3. Marks**: the game's own cracks stay longer, plus dust. Our own crack drawing goes. Check: a rolled-back hit leaves nothing.
 - [x] **R4. Water**: wakes, rings and splashes on every stage whose water fighters can reach: only Order's Sanctuary.
 - [x] **R5. Air**: the effect fits the stage (table). Specks keep away from the camera and never hide a fighter. Limited number.
-- [ ] **R6. Crystals**: pink fully, blue subtle, amber untouched, Lunar Subterrane's walls subtle.
+- [x] **R6. Crystals**: pink fully, blue subtle, amber untouched, Lunar Subterrane's walls subtle.
 
 | Stage (index) | In the air | Taken from |
 |---|---|---|

@@ -4,6 +4,7 @@
 #include "psp_ge_vertex.h"
 #include "psp_livefx_sim.h"
 #include "psp_relief_height.h"
+#include "psp_wind.h"
 #include "vk/vkgl.h"
 #include <atomic>
 #include <chrono>
@@ -159,11 +160,8 @@ void main() {
 }
 )GLSL";
 // ---- in the air (LiveAir) ----
-// The one place where the wind is: its way, and how far the gust at a place has pushed something light (metres, per m/s of wind), as the grass sways (psp_grass.cpp).
-const char* const k_wind = R"GLSL(
-const vec3 k_wind = vec3(0.87, 0.0, 0.49);
-float gust(vec3 p, float t) { return -0.35 * cos(t * 1.3 + p.x * 0.45 + p.z * 0.3); }
-)GLSL";
+// the stage's own wind (psp_wind.h): how far the gust at a place has pushed something light, metres per m/s of wind
+const char* const k_wind = PSP_WIND_GLSL "float gust(vec3 p, float t) { return 0.8 * (wind_gust(p.x, p.z, t) - 0.35); }\n";
 const char* const k_air_vs = R"GLSL(
 uniform vec4 u_b;      // the other colour, glow
 uniform vec4 u_move;   // way, sway
@@ -179,7 +177,7 @@ void main() {
     float s = 0.6 + 0.8 * h1(i, 4.0), w0 = 40.0 * h1(i, 5.0), t = u_age - k * 0.09, w = t * s + w0; vec3 L = u_n.xyz;
     vec3 way = u_move.xyz * s, at = vec3(h1(i, 1.0), h1(i, 2.0), h1(i, 3.0)) * L + way * t + u_move.w * vec3(sin(w * 1.1), 0.6 * sin(w * 0.73 + 1.0), cos(w * 0.8));
     way += u_move.w * s * vec3(1.1 * cos(w * 1.1), 0.44 * cos(w * 0.73 + 1.0), -0.8 * sin(w * 0.8));
-    vec3 carried = k_wind * u_band.z * s; at += carried * t; way += carried;
+    vec3 carried = vec3(WIND.x, 0.0, WIND.y) * u_band.z * s; at += carried * t; way += carried;
     vec3 r = mod(at - u_c.xyz, L) - 0.5 * L, p = u_c.xyz + r; p += carried * gust(p, t);
     vec3 v = (u_view * vec4(p, 1.0)).xyz; float dist = length(v);
     float a = u_band.w * (1.0 - smoothstep(0.36, 0.5, max(max(abs(r.x) / L.x, abs(r.y) / L.y), abs(r.z) / L.z))) * smoothstep(1.8, 4.5, dist);   // none in front of the lens
@@ -278,9 +276,9 @@ Prog g_dust("dust", {k_lib, k_dust_vs}, {k_gap, k_noise, k_dust_fs}), g_ring("ri
 
 // ---- the picture's own clock and depth ----
 double g_now = 0; bool g_open = false, g_drawn = false;   // of this picture: its marks can come; ours are drawn
-void tick() {   // stands still with a long stall; a recording is slower than the game, there a picture is a sixtieth
+void tick() {   // stands still with a long stall
     using Clock = std::chrono::steady_clock; static Clock::time_point last = Clock::now(); const auto t = Clock::now(); const double d = std::chrono::duration<double>(t - last).count(); last = t;
-    g_now += ge_draw_recording() ? 1.0 / 60 : std::clamp(d, 0.0, 0.1);
+    g_now = psp_wind_now();   // even steps: moved by the time as measured, what floats trembles
     static int stage = -1; if (const int s = psp_stage_id(); (d > 2.0 && !ge_draw_recording()) || s != stage) { stage = s; psp_livefx_forget(); }
 }
 GLuint g_vao = 0, g_dtex = 0, g_dfbo = 0; int g_dw = 0, g_dh = 0;
@@ -430,7 +428,7 @@ void splashes(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the
 constexpr float k_air[4] = {0, 0.35f, 0.65f, 1};   // of a layer's count
 struct AirProg { Prog p{"air", {k_lib, k_wind, k_air_vs}, {k_noise, k_air_fs}}; GLint b = -1, move = -1, size = -1, band = -1, who = -1, eye = -1, shape = -1; } g_air_prog;
 double air_clock(double stop) {   // with stops: every 4 + stop seconds it starts and comes to rest softly
-    if (stop <= 0) return std::fmod(g_now, 3600.0);
+    if (stop <= 0) return std::fmod(g_now, 28 * PSP_WIND_WRAP);   // whole turns of the wind
     const double all = 4 + stop, n = std::floor(g_now / all), x = std::min((g_now - n * all) / 4, 1.0); return std::fmod(n * 2.5 + 2.5 * x * x * (3 - 2 * x), 3600.0);
 }
 void air(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the finished scene

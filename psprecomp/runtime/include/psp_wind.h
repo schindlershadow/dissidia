@@ -36,3 +36,6 @@ struct WindClock {
     }
     double behind(double) const { return real - t; }
 };
+/// The wind's seconds of this picture, for everything drawn in it (not wrapped). psp_wind_next: the picture was shown. psp_grass.cpp.
+double psp_wind_now();
+void psp_wind_next();
