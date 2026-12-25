@@ -34,6 +34,10 @@ void present_drop();
 void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost = nullptr);
 /// The last swap() was queued: the presenter thread times its present.
 bool present_queued();
+/// Nothing is queued for the screen and nothing is on its way there.
+bool present_drained();
+/// A failure (no presenter thread, no queue image, device lost) turned timed presentation off since it was last turned on.
+bool present_failed();
 void set_swap_interval(bool vsync);
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).

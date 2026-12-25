@@ -185,7 +185,7 @@ int main() {
     CHECK(fg_start_fail(true, true, false, "the host speaks protocol 2 with 8 byte requests, not protocol 3", nullptr) == FgFail::WrongVersion);
     CHECK(fg_start_fail(true, true, false, "the host does not see the game's GPU", "2.31") == FgFail::Refused);
     // every message: two short lines, the first ends the Result row's part at ':', no path
-    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail(99)}) {
+    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail(99)}) {
         const std::string t = f == FgFail(99) ? fg_refused_text(5120, 1440) : fg_fail_text("MAKO FG", f, "psprecomp-fg-mako.exe");
         const size_t nl = t.find('\n');
         CHECK(nl != std::string::npos && t.find('\n', nl + 1) == std::string::npos);

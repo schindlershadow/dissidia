@@ -503,6 +503,8 @@ bool present(GLuint fbo) {
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
 
+    // vkgl shows frames directly by itself then: stop generating and lift the frame rate cap
+    if (!S.off && S.timed && vkgl::present_failed()) { count_presented(false); give_up(FgFail::Queue, ""); }
     if (S.off) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
@@ -530,7 +532,7 @@ bool present(GLuint fbo) {
     // No generated frame wanted: frames are presented as with Off (no delay, nothing sent to the host). The real frame
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
-        if (!S.timed || (S.draining && S.due <= present_now_ms())) return direct(why);   // direct() drops what is queued
+        if (!S.timed || (S.draining && vkgl::present_drained())) return direct(why);   // direct() drops what is queued
         show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();

@@ -71,6 +71,8 @@ public:
         forget();
         cv_.wait(lk, [&] { return !busy_; });
     }
+    /// Nothing queued and none on its way to the screen.
+    bool drained() { std::lock_guard<std::mutex> lk(m_); return q_.empty() && !busy_; }
     void stop() {
         std::lock_guard<std::mutex> lk(m_);
         quit_ = true;

@@ -128,6 +128,7 @@ struct Globals {
     bool no_present = false;
     // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
     bool timed = false, timed_env = false, queued = false;
+    bool present_failed = false;   // timed presentation was turned off by a failure (core_present_failed)
     std::unique_ptr<Presenter> presenter;
     Img present_img[PresentQueue::kSlots];
     double next_due = 0, last_due = 0, next_wait_until = 0;
@@ -2351,6 +2352,8 @@ void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, ui
 }
 void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
 bool core_present_queued() { return G && G->queued; }
+bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
+bool core_present_failed() { return G && G->present_failed; }
 static void present_stop() {
     Globals& gl = *G;
     gl.presenter.reset();
@@ -2359,6 +2362,7 @@ static void present_stop() {
 void core_present_timed(bool on) {
     if (!G) return;
     G->timed = on;
+    if (on) G->present_failed = false;
     if (!on && !G->timed_env && G->presenter) present_stop();
 }
 
@@ -2379,16 +2383,22 @@ void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage 
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+// Timed presentation cannot go on: every later frame is shown directly, and the caller can ask (core_present_failed).
+static void present_fail() {
+    G->timed = G->timed_env = false; G->present_failed = true;
+    present_stop();
+}
+
 // The timed half of core_swap: copy fb0 into a queue image and hand it to the presenter thread. false: present this
 // frame directly (timed presentation off, or the swapchain needs a rebuild, which the direct path does).
 static bool swap_timed(int dw, int dh) {
     Globals& gl = *G;
     if (!gl.timed && !gl.timed_env) return false;
     Context& c = gl.ctx;
-    if (gl.presenter && gl.presenter->queue.dead()) { gl.timed = gl.timed_env = false; present_stop(); return false; }
+    if (gl.presenter && gl.presenter->queue.dead()) { present_fail(); return false; }
     if (!gl.presenter) {
         auto p = std::make_unique<Presenter>();
-        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); gl.timed = gl.timed_env = false; return false; }
+        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); present_fail(); return false; }
         gl.presenter = std::move(p);
     }
     Presenter& p = *gl.presenter;
@@ -2418,8 +2428,11 @@ static bool swap_timed(int dw, int dh) {
         Img& dst = gl.present_img[it.slot];
         if (!dst.valid() || dst.w != src.w || dst.h != src.h || dst.fmt != src.fmt) {
             defer_destroy(dst); dst = Img{};
-            if (!create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
-                gl.timed = gl.timed_env = false; present_stop();
+            // test aid PSPRECOMP_TEST_QUEUE_IMAGE_FAIL=N: the first N of these creations fail
+            static int fail_left = std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL") ? std::atoi(std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL")) : 0;
+            if ((fail_left > 0 && fail_left--) || !create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
+                std::fprintf(stderr, "[VKGL] no present queue image (%dx%d): timed presentation off\n", src.w, src.h);
+                present_fail();
                 return false;
             }
         }

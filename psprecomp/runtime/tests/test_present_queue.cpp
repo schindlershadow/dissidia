@@ -223,6 +223,16 @@ int main() {
         CHECK(lost == 3);
     }
 
+    {   // drained only once the last frame is on screen, not merely past its due time
+        PresentQueue q;
+        CHECK(q.drained());
+        queue_one(q, present_now_ms() - 1, 1, kNever, true);
+        CHECK(!q.drained());   // due, not taken yet
+        PresentItem it;
+        CHECK(q.next(&it)); CHECK(!q.drained());   // on its way
+        q.done(it.slot, true); CHECK(q.drained());
+    }
+
     std::puts("present queue: OK");
     return 0;
 }
