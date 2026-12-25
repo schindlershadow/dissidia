@@ -267,6 +267,8 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   overwrite the picture (Bartz's swords were white).
 - `_whole_capes` (v15, every fighter): a cape's hem next to the coat took the coat's bones (up to .97) and stayed behind when
   the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
+- `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
+  Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder

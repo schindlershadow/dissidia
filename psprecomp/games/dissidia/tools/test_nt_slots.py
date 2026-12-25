@@ -153,6 +153,12 @@ if importlib.util.find_spec('scipy'):
     c_ = np.array([[0.2, 1.6, -0.1], [0.75, 0.5, -0.7], [0.75, 0.5, -0.7]]); o_ = c_.copy()
     B._hang_straight(c_, np.array([1, 1, 2]), [{'part': 1, 'x': 0.42, 'z': 0.18, 'y': (1.45, 0.95)}], lambda *a: None)
     assert np.allclose(c_[[0, 2]], o_[[0, 2]]) and 0.3 < c_[1, 0] < 0.43 and -0.3 < c_[1, 2] < -0.17 and c_[1, 1] < 0.4, c_
+    # a dress takes the weights of retail's dress where it lies, also from the triangle beside the skirt's; sleeves keep theirs
+    r_ = np.array([[0, 0, 0], [1, 0, 0], [0, .9, 0], [1, .9, 0.]]); rt_ = np.array([[0, 1, 2], [1, 3, 2]])
+    rw_ = [{'b_cuffs1a': 1.0}, {'l_femur': 1.0}, {'hip': 1.0}, {'l_femur': 1.0}]
+    c_ = np.array([[0.5, 0, .02], [.9, .8, .02], [.5, .5, 0]]); W_ = [{'l_tibia': 1.0}, {'r_femur': 1.0}, {'l_hand': 1.0}]
+    B._skirt(c_, W_, np.array([1, 1, 1]), [{'parts': [1], 'bones': 'cuffs'}], (r_, rt_, rw_), lambda *a: None)
+    assert abs(W_[0]['b_cuffs1a'] - .5) < 1e-6 and W_[1].get('l_femur', 0) > .8 and 'r_femur' not in W_[1] and W_[2] == {'l_hand': 1.0}, W_
 # a weapon slot the retail model shrank to a point counts as empty
 from ntmod import weapons as WE
 assert WE._empty({}) and WE._empty({'pos': (np.zeros(3), np.full(3, 0.002), None)}) and not WE._empty({'pos': (np.zeros(3), np.array([0, 0, 0.3]), None)})

@@ -47,6 +47,7 @@ CAST['eht200'] = {'name': 'Ultimecia',
  'repose': [{'nt': ['bone_400', 'bone_402', 'bone_404', 'bone_406', 'bone_408', 'bone_410'], 'mid': 'bone_404', 'game': ('l_wing1b', 'l_wing1a')},
             {'nt': ['bone_401', 'bone_403', 'bone_405', 'bone_407', 'bone_409', 'bone_411'], 'mid': 'bone_405', 'game': ('r_wing1b', 'r_wing1a')}],   # NT's wings hang folded: spread like retail's
  'bone_map': [{'nt': 'bone_420', 'game': 'l_hair'}, {'nt': 'bone_421', 'game': 'r_hair'}],   # her long side strands (in the hair's one piece)
+ 'skirt': [{'parts': [3], 'bones': 'cuffs'}],
  'ride': {2: 3, 12: 3},   # the train's lining and its fur hem with the skirt (a tuft floated off it, the lining came through the red)
  'cape': None,
  'mod': {'folder': 'ultimecia-nt',
@@ -824,7 +825,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
@@ -930,6 +931,7 @@ OUTFIT['eht100_3p'] = {'cape': None,
   'rebind': {},
   'tags': {}}
 OUTFIT['eht200_2p'] = {'cape': None,
+  'skirt': [{'parts': [4], 'bones': 'cuffs'}],
   'pin': {100: {'head': 1.0}, 101: {'head': 1.0}, 103: {'head': 1.0}},   # the headdress: its own model with no bone, it stayed at her hip
   'double_sided': [11, 12],
   'drop': [8, 10, 203],

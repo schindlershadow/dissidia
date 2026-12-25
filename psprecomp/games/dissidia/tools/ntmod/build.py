@@ -402,6 +402,12 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         src.co = to_world(gco)
     if recipe.get('retail_skin'):
         _retail_skin(gco, src.weights, src.attrs['part'], recipe['retail_skin'], rig_bytes, log)
+    if recipe.get('skirt'):
+        from . import motion
+        rch, rco, rtri, rb, rw, _p = motion.load(rig_bytes)
+        rn = [b.name for b in rch.bones]
+        _skirt(gco, src.weights, src.attrs['part'], recipe['skirt'],
+               (rco, rtri, [{rn[b]: float(x) for b, x in zip(bb, ww) if x > 1e-4} for bb, ww in zip(rb, rw)]), log)
     if recipe.get('hang'):
         _hang(gco, src.weights, sw0, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
         src.co = to_world(gco)
@@ -1129,6 +1135,36 @@ def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
         t = sum(y for _, y in top)
         W[i] = {b: y / t for b, y in top if y > 1e-4}
     log('skin: parts %s (%d vertices) as retail skins them' % (sorted(parts), len(sel)))
+
+
+def _skirt(co, W, part, specs, retail, log):
+    """a dress on retail's own skirt bones: each vertex of the parts takes the weights at the closest point of retail's dress
+    (the triangles on bones named with `bones`, and those next to them), fading in over `y` (from, whole at). On the thighs and shins, as nearness had
+    it, Ultimecia's split round each leg that kicked back. retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
+    from scipy.spatial import cKDTree
+    rco, rtri, RW = retail
+    for sp in specs:
+        on = lambda b: sp['bones'] in b
+        at = np.unique(rco.round(4), axis=0, return_inverse=True)[1].reshape(-1)[rtri]        # (one place, several vertices)
+        own = np.array([any(map(on, w)) for w in RW])[rtri].any(1)
+        t = rtri[own | (np.isin(at, at[own]).sum(1) > 1)]    # and the triangles joined to them: its front is on the thighs alone
+        y1, y0 = sp.get('y', (1.02, 0.92))
+        low = lambda w: sum(x for b, x in w.items() if on(b) or b == 'hip' or b.endswith(('_femur', '_tibia')))
+        sel = [i for i in np.flatnonzero(np.isin(part, sp['parts'])) if co[i, 1] < y1 and low(W[i]) > .5]
+        if not len(t) or not sel:
+            log('skirt: parts %s: nothing to do' % sp['parts'])
+            continue
+        n = min(24, len(t))
+        near = cKDTree(rco[t].mean(1)).query(co[sel], k=n)[1].reshape(len(sel), n)
+        for i, js in zip(sel, near):
+            sh, d = _closest(co[i], rco[t[js]])
+            q = int(np.argmin(d)); f = min(1.0, (y1 - float(co[i, 1])) / (y1 - y0))
+            m = {b: (1 - f) * x for b, x in W[i].items()}
+            for v, s in zip(t[js[q]], sh[q]):
+                for b, y in RW[v].items():
+                    m[b] = m.get(b, 0.0) + f * float(s) * float(y)
+            W[i] = {b: x for b, x in m.items() if x > 1e-3}
+        log('skirt: parts %s, %d vertices on the bones of retail\'s dress' % (sp['parts'], len(sel)))
 
 
 def _bind(co, W, sw0, specs, src_pos, T, parent_of, canon, maps, tri, log):
