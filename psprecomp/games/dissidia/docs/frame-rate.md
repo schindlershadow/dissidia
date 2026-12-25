@@ -89,8 +89,12 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
-  Pad-to-screen delay has not been measured.
+  Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
+- **Vertical sync wait:** with a mode picked in a running fight, a late frame goes at once instead of sleeping to the next vblank
+  (`PSPRECOMP_VBLANK_LATE` in `../../../docs/ENV_FLAGS.md`). On a Steam Deck the sleep let the CPU clock fall (about 2.0 instead of
+  3.1 GHz or more), so a heavy fight ran far below what the machine can do. The price is power: the chip draws about 15 W instead of
+  8 W in such a fight.
 - **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
   (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
   32 MiB at 4K).
@@ -114,7 +118,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand); Steam Deck (not tested yet).
+  tests used a model folder copied by hand).
 
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
