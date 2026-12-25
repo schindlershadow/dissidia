@@ -39,6 +39,7 @@ void dissidia_tagteam_result_install(FuncPtr orig_request);
 #include <set>
 #include <vector>
 #include <atomic>
+#include <memory>
 #include <mutex>
 #include <condition_variable>
 #include "psp_debug_socket.h"
@@ -3717,20 +3718,20 @@ void ffao_draw(bool ready, bool host, const FfaoRow* rows, int n, int humans, co
 //
 // ERR not-on-players-screen when the screen is not up.
 struct FfaoEvent { std::string cmd, reply; bool done = false, ok = false; };
-std::mutex g_ev_mu; std::condition_variable g_ev_cv; std::vector<FfaoEvent*> g_ev_q;
+std::mutex g_ev_mu; std::condition_variable g_ev_cv; std::vector<std::shared_ptr<FfaoEvent>> g_ev_q;   // (shared: the game may answer after the caller timed out)
 bool ffao_event_handler(const char* cmd, std::string* reply) {
     if (std::strncmp(cmd, "tt.", 3) != 0) { *reply = "unknown (tt.<action>)"; return false; }
     if (std::strcmp(cmd, "tt.clock") == 0) { char b[32]; std::snprintf(b, sizeof b, "%.2f", dissidia_battle_age() / 60.f); *reply = b; return true; }   // answered here, any screen: seconds of battle (0: none runs)
     if (!g_ffao_own.load()) { if (std::strcmp(cmd, "tt.state") == 0) { *reply = "{\"screen\":false}"; return true; } *reply = "not-on-players-screen"; return false; }
-    FfaoEvent ev; ev.cmd = cmd + 3;
-    std::unique_lock<std::mutex> lk(g_ev_mu); g_ev_q.push_back(&ev);
-    if (!g_ev_cv.wait_for(lk, std::chrono::seconds(4), [&] { return ev.done; })) { g_ev_q.erase(std::remove(g_ev_q.begin(), g_ev_q.end(), &ev), g_ev_q.end()); *reply = g_ffao_own.load() ? "timeout" : "not-on-players-screen"; return false; }
-    *reply = ev.reply; return ev.ok;
+    const auto ev = std::make_shared<FfaoEvent>(); ev->cmd = cmd + 3;
+    std::unique_lock<std::mutex> lk(g_ev_mu); g_ev_q.push_back(ev);
+    if (!g_ev_cv.wait_for(lk, std::chrono::seconds(4), [&] { return ev->done; })) { g_ev_q.erase(std::remove(g_ev_q.begin(), g_ev_q.end(), ev), g_ev_q.end()); *reply = g_ffao_own.load() ? "timeout" : "not-on-players-screen"; return false; }
+    *reply = ev->reply; return ev->ok;
 }
 struct FfaoEventReg { FfaoEventReg() { if (!ENV_HOT("PSPRECOMP_TAGTEAM_EVENTS_OFF")) psp_debug_socket_set_game_handler(ffao_event_handler); } } g_ffao_event_reg;
 // one queued action per tick; `pressed` gets the press it stands for (with the cursor / field put on its target first)
 void ffao_events(FfaoRow* rows, int n, const std::vector<int>& sel, bool host, int humans, uint8_t L[10], uint32_t& pressed) {
-    FfaoEvent* ev = nullptr; { std::lock_guard<std::mutex> lk(g_ev_mu); if (!g_ev_q.empty()) { ev = g_ev_q.front(); g_ev_q.erase(g_ev_q.begin()); } }
+    std::shared_ptr<FfaoEvent> ev; { std::lock_guard<std::mutex> lk(g_ev_mu); if (!g_ev_q.empty()) { ev = g_ev_q.front(); g_ev_q.erase(g_ev_q.begin()); } }
     if (!ev) return;
     auto finish = [&](bool ok, const std::string& r) { std::lock_guard<std::mutex> lk(g_ev_mu); ev->ok = ok; ev->reply = r; ev->done = true; g_ev_cv.notify_all(); std::fprintf(stderr, "[EVENT] tt.%s -> %s %s\n", ev->cmd.c_str(), ok ? "OK" : "ERR", r.c_str()); };
     char a1[16] = {}; int x = -1, y = -1; const int na = std::sscanf(ev->cmd.c_str(), "%*s %15s %d", a1, &y); (void)na; std::sscanf(ev->cmd.c_str(), "%*s %d %d", &x, &y);
