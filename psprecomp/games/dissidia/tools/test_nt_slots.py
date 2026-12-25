@@ -219,6 +219,8 @@ if importlib.util.find_spec('scipy'):
     # a row of points each near the next is no one place
     pr = MO.places(np.c_[np.arange(9) * 1.5e-4, np.zeros((9, 2))], [{'chest': 1.0}] * 9)[1]
     assert len(set(pr)) == 9, pr
+    pr = MO.places(np.c_[np.r_[np.arange(9), 4] * 1.5e-4 + np.r_[np.zeros(9), 6e-6], np.zeros((10, 2))], [{'chest': 1.0}] * 10)[1]
+    assert len(set(pr)) == 9 and pr[9] == pr[4], pr   # (but two on each other in it are)
     # two sheets that share a border keep it shut: one set of weights there, a face's own where one is; the rest keeps its own; a solid piece is left out
     qs = [{'a': 1.0}] * 3 + [{'b': 1.0}] * 3; MO.weld(np.zeros((6, 3)), np.array([[0, 1, 2], [3, 5, 4]]), qs, np.zeros(6, bool), np.arange(6) > 2, lambda *_: None)
     assert qs == [{'a': 1.0}] * 3 + [{'b': 1.0}] * 3, qs
