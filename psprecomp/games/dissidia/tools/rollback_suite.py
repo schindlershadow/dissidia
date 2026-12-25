@@ -139,7 +139,6 @@ class Tail:
             if mt: self.ev.append((t, 'tsslip', mt.groups()))
             ml = TSLEAD.search(s)
             if ml: self.ev.append((t, 'tslead', ml.groups()))
-            elif 'time sync: even' in s: self.ev.append((t, 'tslead', None))
         for k, rx in EV:
             mm = rx.search(s)
             if mm:
@@ -147,7 +146,20 @@ class Tail:
                 break
 
 
-TSLEAD = re.compile(r'time sync: theirs arrive (-?[\d.]+) frames late here, mine (-?[\d.]+) there')
+TSLEAD = re.compile(r'frame (\d+): time sync: lead (-?[\d.]+) frames')   # (test aid PSPRECOMP_TEST_TS_LOG)
+# A harmful lead: more than max_lead frames for LEAD_SPAN frames without a break (10 s at 30 fps; the time sync removes
+# one frame in about 11 frames of slowing, so even the 7 frames of net_ts_lead's hitch are due to be gone in 3 s).
+LEAD_SPAN = 300
+
+
+def lead_span(samples, limit):
+    """Longest stretch in frames over `limit` in [(frame, lead), ...]."""
+    longest, since = 0, None
+    for f, v in samples:
+        since = None if v <= limit else (f if since is None else since)
+        if since is not None:
+            longest = max(longest, f - since)
+    return longest
 
 
 def evs(tails, kind):
@@ -389,15 +401,12 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             for _, s_, g in evs(tails, 'tsslip'): sl[s_] = max(sl.get(s_, 0), int(g[0]))
             M['ts_slip_ms'] = sl
             C.append(ck('ts_slip_ms', all(v <= sc['ts_slip_ms'] for v in sl.values()) and bool(sl), sl, '<=%d ms slipped by time sync' % sc['ts_slip_ms']))
-        if sc.get('max_lead') is not None:   # a copy that runs ahead is slowed: over the limit on two status lines (30 s apart) with no "even" between them = not slowed
-            lead, streak, stuck = {}, {}, {}
-            for _, s_, g in evs(tails, 'tslead'):
-                if g is None: streak[s_] = 0; continue
-                lead[s_] = (float(g[0]) - float(g[1])) / 2
-                streak[s_] = streak.get(s_, 0) + 1 if lead[s_] > sc['max_lead'] else 0
-                stuck[s_] = max(stuck.get(s_, 0), streak[s_])
-            M['ts_lead'] = lead
-            C.append(ck('no_lasting_lead', all(v < 2 for v in stuck.values()) and bool(lead), lead, '<=%.1f frames ahead for 30 s' % sc['max_lead']))
+        if sc.get('max_lead') is not None:   # a copy that runs ahead is slowed (LEAD_SPAN)
+            samples = {side: [(int(g[0]), float(g[1])) for _, x, g in evs(tails, 'tslead') if x == side] for side in tails}
+            span = {x: lead_span(v, sc['max_lead']) for x, v in samples.items()}
+            M['ts_lead'] = {x: {'max': max((l for _, l in v), default=None), 'span': span[x], 'last': v[-1][1] if v else None} for x, v in samples.items()}
+            C.append(ck('no_lasting_lead', all(len(v) >= 10 for v in samples.values()) and all(n < LEAD_SPAN for n in span.values()), M['ts_lead'],
+                        'never over %.1f frames ahead for %d frames' % (sc['max_lead'], LEAD_SPAN)))
         lm = sc.get('rss_mb_min', lim['rss_mb_min'])
         C.append(ck('no_memory_growth', all(v <= lm for v in M['rss_mb_per_min'].values()) and bool(M['rss_mb_per_min']), M['rss_mb_per_min'], '<=%.0f MB/min' % lm))
     if exp in ('normal', 'corrupt') and sc.get('battle_must_last', True):
@@ -494,7 +503,7 @@ def scenarios():
     # times: 30 Hz logic must not switch with it (each switch ran one lock-step frame with a zero step: a split).
     # (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step.
     L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=60, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
-               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, max_lead=2.5, limits={'min_fps_frac': 0.4}))
+               env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, max_lead=2.5, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
@@ -516,7 +525,7 @@ def scenarios():
                pick='right', env={'PSPRECOMP_NETLINK_TEST_SUMMON': '0:840:28,1:1590:28'}, min_holds=2))
     # B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
-               env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5))
+               env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,

@@ -278,7 +278,8 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   frame, shown unblended; a fight that starts at 30 runs without it. Switching it off in a fight ran one lock-step frame with a zero step on that copy only: a split
   (25 Dec). "Online" holds for the rest of a fight once seen: the group cap reads 0 while a peer is expired or reconnecting. `PSPRECOMP_NET_L30RATE_OLD=1` = old;
   check `rollback_suite.py run --only det_rate_flip` (test aid `PSPRECOMP_TEST_RATE_FLIP=<ms>`).
-  At 30 the schedule is not read, so the time sync makes a copy that is ahead wait instead (checks `no_lasting_lead` of `det_rate_flip` and `net_ts_lead`).
+  At 30 the schedule is not read, so the time sync makes a copy that is ahead wait instead. Check `no_lasting_lead` (`det_rate_flip`, `net_ts_lead`): the lead,
+  logged every 60 frames (`PSPRECOMP_TEST_TS_LOG`), is never over 2.5 frames for 300 frames or more; a lead that starts in a run's last 300 frames is not judged.
 - **Pacing** (`l30_decide_next`): in play a gameplay frame is due every 33.3 ms of real time (the frame shown nearest to it runs the
   gameplay), and each frame is blended by the time actually passed since the last gameplay frame. Counting frames instead (every
   rate / 30-th frame, phases k/n) looked jittery on the RP6 at 120 fps while moving: it drops ~7 % of frames, and a late frame then
