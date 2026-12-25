@@ -299,8 +299,8 @@ void summary(double now) {
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms), host %.1f ms\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead());
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms), host %.1f ms (%.1f at most)\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead(), S.host_time.floor());
     S.t0 = now; S.delay = S.waited = 0;
     S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late_shows = S.replaced = S.real_lost = 0;
 }
@@ -420,7 +420,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead()), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;

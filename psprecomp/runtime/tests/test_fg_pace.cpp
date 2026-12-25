@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <limits>
 #include <vector>
 
@@ -19,9 +20,9 @@ struct Pace {
     void reset() { p.reset(); last = -std::numeric_limits<double>::infinity(); }
 };
 
-static std::vector<FgShow> push(Pace& q, double t, double period, int fixed = 0, double lead = 0) {
+static std::vector<FgShow> push(Pace& q, double t, double period, int fixed = 0, double lead = 0, double floor = 0) {
     FgShow out[64];
-    const int n = q.p.push(t, period, fixed, out, 64, lead);
+    const int n = q.p.push(t, period, fixed, out, 64, lead, floor);
     if (!(period > 0) || t <= q.prev || t - q.prev > 100) q.last = -std::numeric_limits<double>::infinity();
     q.prev = t;
     for (int k = 0; k < n; k++) {
@@ -345,6 +346,70 @@ static void late_look_grows_the_lead() {
     CHECK(w.lead() == 0);
 }
 
+// With the host time measured (FgHostTime, fed as psp_fg does it) the schedule comes forward: the first generated frame is
+// due host + 1 ms after its real frame, the real one an interval less one step later, no slot comes before the host is
+// done, and the spacing is no worse than without bringing it forward.
+struct Run { double delay, low, sd, late; };
+static Run paced(double fps, int fixed, double host, double jitter, bool forward) {
+    Pace p;
+    FgHostTime h;
+    Source src{jitter};
+    double last = 0, delay = 0, low = 1e9, sum = 0, sq = 0;
+    int frames = 0, gens = 0, late = 0, steps = 0;
+    for (int i = 0; i < int(120 * fps); i++) {
+        const double t = src.at(fps);
+        const auto v = push(p, t, kP, fixed, h.lead(), forward ? h.floor() : 0);
+        const bool warm = i > int(60 * fps);
+        for (const FgShow& s : v) {
+            if (warm) { const double d = s.due_ms - last; sum += d; sq += d * d; steps++; }
+            last = s.due_ms;
+        }
+        if (v.size() > 1) {
+            const double due = v[0].due_ms - t;
+            h.first(false, host <= due, false, 0, host, due);
+            if (warm) { gens++; late += due < host; low = std::min(low, due); }
+        }
+        if (warm) { frames++; delay += v.back().due_ms - t; }
+    }
+    return {delay / frames, low, std::sqrt(std::max(0.0, sq / steps - (sum / steps) * (sum / steps))), double(late) / gens};
+}
+
+static void delay_is_near_the_least() {
+    const struct { double fps; int fixed; } rates[] = {{60, 2}, {30, 2}, {40, 3}, {30, 4}, {60, 0}, {40, 0}, {51, 0}, {53, 0}, {70, 0}, {90, 0}};
+    for (const auto& r : rates)
+        for (const double host : {1.0, 3.0, 5.0, 8.0})
+            for (const double jitter : {0.0, 4.0}) {
+                const Run now = paced(r.fps, r.fixed, host, jitter, true), old = paced(r.fps, r.fixed, host, jitter, false);
+                // fixed, and fill at a whole fraction: N slots per real frame, the last one (N - 1) / N of an interval after the first
+                const int n = r.fixed ? r.fixed : std::fmod(120.0, r.fps) == 0 ? int(120 / r.fps) : 1;   // 1: no whole number
+                const double want = host + 1, least = want + (n - 1) * 1000.0 / r.fps / n;
+                bool ok = now.late <= old.late + 0.001 && now.sd <= old.sd + 0.3 && now.delay <= old.delay + 0.1;
+                if (!jitter) ok = ok && now.late == 0 && std::fabs(now.low - want) <= 1 && (n == 1 || std::fabs(now.delay - least) <= 1);
+                if (!ok) std::printf("  %g fps x%d host %g jitter %g: delay %.1f (old %.1f, least %.1f), lowest lead %.1f, sd %.2f (%.2f), late %.3f (%.3f)\n",
+                                     r.fps, r.fixed, host, jitter, now.delay, old.delay, least, now.low, now.sd, old.sd, now.late, old.late);
+                CHECK(ok);
+                if (std::getenv("PACE_TABLE")) std::printf("table %g x%d host %g jitter %g: delay %.1f -> %.1f, sd %.2f -> %.2f\n",
+                                                           r.fps, r.fixed, host, jitter, old.delay, now.delay, old.sd, now.sd);
+            }
+}
+
+// The host getting slower moves the schedule back at once (at most one frame late), and nothing jumps backwards.
+static void slower_host_is_covered_at_once() {
+    for (const int fixed : {2, 0}) {
+        Pace p;
+        FgHostTime h;
+        int late = 0;
+        for (int i = 0; i < 6000; i++) {
+            const double t = i * 1000.0 / 60, host = i < 3000 ? 2 : 6;
+            const auto v = push(p, t, kP, fixed, h.lead(), h.floor());
+            const double due = v[0].due_ms - t;
+            if (v.size() > 1) { h.first(false, host <= due, false, 0, host, due); if (i > 1500) late += due < host; }
+        }
+        if (late > 2) std::printf("  x%d: %d frames late after the host slowed\n", fixed, late);
+        CHECK(late <= 2);
+    }
+}
+
 // 4x at 240 with a slow host: the shift never holds more frames back than the present queue has room for.
 static void shift_leaves_queue_slots() {
     for (const int fixed : {4, 0}) {
@@ -363,6 +428,8 @@ static void shift_leaves_queue_slots() {
 }
 
 int main() {
+    delay_is_near_the_least();
+    slower_host_is_covered_at_once();
     late_look_grows_the_lead();
     shift_leaves_queue_slots();
     lead_covers_the_host();
