@@ -689,6 +689,8 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
   reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.
+- Cost on the Deck over all 18 stages (720p window, 3x, frozen first view): Low +0.6 ms on average, +1.4 at most (Phantom Train); High +1.05 on average, +2.5 at most
+  (Pandaemonium); a whole frame takes 2.0 to 4.6 ms. Corners and new models are lost in the noise.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame. That is the relief; the new
   shapes add at most 0.13 ms there (three stages, Low and High).
   Retroid Pocket 6 (1080p, 2x): 60 frames per second in a quiet fight, Low on all 18 stages, Medium on the four that were tried, with short
@@ -729,7 +731,7 @@ as for Raised Surfaces: High on a graphics card, Low on phones and GPUs that sha
 | High | 5 | 24 | 45 | 390,000, 86 MB | 237,000 (57,000) |
 
 - Cost on a GTX 1660 (Vulkan, 6x): High about +0.5 ms a frame at its full clock on the Crystal Tower, Low and Medium lost in
-  the noise. Not measured on a phone or a Steam Deck yet. Contact Shadows and Ambient Occlusion on High darken the grass: blades shade each other.
+  the noise. Deck (720p window, 3x), Low / Medium / High: The Rift +0.05 / +0.15 / +0.25 ms, Crystal Tower +0.13 / +0.35 / +0.6 ms. Not measured on a phone yet. Contact Shadows and Ambient Occlusion on High darken the grass: blades shade each other.
 - `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
 
 ## Marking a spot
