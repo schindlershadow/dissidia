@@ -110,8 +110,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
   It is approximate: measured while the generator loads the GPU too, with the measured extra capped at 40 ms.
   Button-to-screen delay: table below. The render thread does not wait for a generated frame.
-  The schedule moves out to a slow host 0.1 ms a picture, so whether generation helps is judged only after 16 pictures in
-  time (or 600 pictures).
+  While the host's time is being learnt (until 16 pictures in time, at most 3 s) the schedule may move out 1 ms a real
+  frame instead of 0.1, and generation is not yet judged.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 - **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
   at the host's size) while generating, and up to 14 window-sized images waiting for their time

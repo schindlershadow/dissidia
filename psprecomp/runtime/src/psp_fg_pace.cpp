@@ -12,14 +12,14 @@ constexpr double kSame = 1e-6;   // relative: periods this close are one period 
 constexpr double kMaxHost = 12;  // ms: a slower host drops frames (and the schedule is not shifted further for it); plus the game's backlog
 constexpr double kMaxShift = 16; // ms
 constexpr double kUp = 0.1;      // ms a real frame: the shift growing
+constexpr double kUpLearning = 1;   // the same while the host's time is being learnt
 constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
 constexpr int kOutliers = 3;     // of 256 host times: longer ones than the 4th longest do not move the schedule
 constexpr double kWindowMs = 2000;   // the lead runs through its range as the two clocks slide: the lowest of 2-4 s counts
 }
 
-void FgHostTime::add(double ms, Seen seen) {
-    constexpr double kStep = 0.5;   // up this much for a longer time, down a 19th of it for a shorter one: the 95th percentile
-    if (ms > est_ ? seen != Within : seen == Over && ms == est_) est_ = std::min(est_ + kStep, kMaxHost + extra_);
+void FgHostTime::add(double ms, Seen seen, double kStep) {   // up kStep for a longer time, down a 19th of it for a shorter one: the 95th percentile
+    if (ms > est_ ? seen != Within : seen == Over && ms == est_) est_ = std::min({est_ + kStep, std::max(ms, est_ + 0.5), kMaxHost + extra_});   // a big step never past ms
     else if (ms <= est_ && seen != Over) est_ = std::max(0.0, est_ - kStep / 19);
 }
 
@@ -47,7 +47,7 @@ void FgPace::steer(double t_ms, double lead, double want, double floor) {
     const double low = std::min(low_[0], low_[1]);
     // below zero the margin is the longest recent host time, not the 95th percentile: a frame must not come late for it
     const double keep = shift_ > 0 || floor <= 0 ? want : std::max(want, floor);
-    if (lead >= 0 && lead < want) shift_ = std::min(shift_ + kUp, kMaxShift + extra_);
+    if (lead >= 0 && lead < want) shift_ = std::min(shift_ + (learning_ ? std::min(kUpLearning, want - lead + kUp) : kUp), kMaxShift + extra_);
     else if (low >= 1e9) shift_ += std::clamp(-shift_, -kDown, kDown);   // no generated frame for long: back to none
     else if (low > keep + 0.5) {
         const double down = shift_ - std::min(kDown, low - keep - 0.5);
@@ -57,8 +57,9 @@ void FgPace::steer(double t_ms, double lead, double want, double floor) {
 
 void FgPace::reset() { n_ = -1; }
 
-int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms, double floor_ms, double extra_ms) {
+int FgPace::push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms, double floor_ms, double extra_ms, bool learning) {
     extra_ = extra_ms;
+    learning_ = learning;
     shift_ = std::clamp(shift_, -(kMaxShift + extra_), kMaxShift + extra_);   // a backlog that is gone takes its delay with it
     if (max <= 0) return 0;
     const double prev = prev_, dt = t_ms - prev;

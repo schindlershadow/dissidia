@@ -661,7 +661,8 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
+    const bool learning = S.host_time.learning(now);
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra(), learning), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -734,7 +735,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (!S.host_time.learned()) S.backoff.restart_window();
+        if (learning) S.backoff.restart_window();
         else if (S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);

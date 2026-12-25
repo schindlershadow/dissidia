@@ -1,4 +1,5 @@
 // Frame generation pacing (psp_fg_pace.h): which frames are shown and when.
+#include "psp_fg_logic.h"
 #include "psp_fg_pace.h"
 #include "vk/vkgl_present_queue.h"
 
@@ -611,24 +612,49 @@ static void backlog_shifts_the_schedule() {
     }
 }
 
-static void judged_only_once_the_host_is_learned() {
+static void a_slow_host_is_in_time_within_a_second() {
     FgHostTime h;
-    h.first(false, true, false, 30, 30, 30);   // the cold batch
-    for (int i = 0; i < 200; i++) h.first(true, false, true, 20, 20, 4);   // late: the schedule is still moving out
-    CHECK(!h.learned());
-    for (int i = 0; i < 15; i++) h.first(true, false, false, 20, 20, 25);
-    CHECK(!h.learned());
-    h.first(true, false, false, 20, 20, 25);
-    CHECK(h.learned());
-    h.first(true, false, true, 20, 20, 4);
-    CHECK(h.learned());   // for good: a later late picture is judged like any other
-    FgHostTime never;     // a host that is never in time is judged in the end
-    for (int i = 0; i < 601; i++) never.first(false, false, false, 4, 4, 4);
-    CHECK(never.learned());
+    FgPace p;
+    FgShow out[8];
+    const double host = 25, real = 18, period = 1000.0 / 90;   // a full GPU: 16 ms of the game's own backlog
+    for (int i = 0; i < 100; i++) h.backlog(16);
+    double in_time_from = -1;
+    int late = 0, pictures = 0;
+    for (double t = 0; t < 4000; t += real) {
+        const bool learning = h.learning(t);
+        const int n = p.push(t, period, 0, out, 4, h.lead(), h.floor(), h.extra(), learning);
+        if (n < 2) continue;
+        const double due = out[0].due_ms - t, slack = (out[1].due_ms - out[0].due_ms) / 2;
+        const bool past = host > due + slack;
+        h.first(!past, false, past, past ? host : due, host, due);
+        if (!past && in_time_from < 0) in_time_from = t;
+        if (t > 1000) { pictures++; late += past; }
+    }
+    CHECK(in_time_from >= 0 && in_time_from <= 1000);
+    CHECK(pictures > 100 && late * 20 < pictures);
+}
+
+static void a_hopeless_host_is_judged_after_3_s() {
+    FgHostTime h;
+    FgBackoff b;
+    b.base = 60;
+    double out_at = -1;
+    for (double t = 0; t < 10000 && out_at < 0; t += 18) {
+        h.first(false, false, false, 4, 4, 4);   // never in time
+        double pause = 0;
+        if (h.learning(t)) b.restart_window();
+        else if (b.add(t, 18, 0, 90, &pause)) out_at = t;   // no picture makes it: 55 shown
+    }
+    CHECK(out_at > 3000 && out_at < 6500);
+    FgHostTime fast;   // 16 in time: learnt at once
+    fast.first(false, true, false, 4, 4, 4);
+    for (int i = 0; i < 16; i++) fast.first(true, false, false, 4, 4, 5);
+    CHECK(!fast.learning(0));
 }
 
 int main() {
-    judged_only_once_the_host_is_learned();
+    a_slow_host_is_in_time_within_a_second();
+    a_hopeless_host_is_judged_after_3_s();
     backlog_lifts_the_lead();
     backlog_shifts_the_schedule();
     delay_is_near_the_least();

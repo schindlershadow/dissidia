@@ -18,7 +18,8 @@ public:
     // slowly too, until the first generated frame is due floor_ms (at least lead_ms) after its real one; a frame that
     // would be due sooner moves the schedule back at once.
     // extra_ms: how much longer the lead may be than the host's limit, the game's own backlog (FgHostTime::extra).
-    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms = 0, double floor_ms = 0, double extra_ms = 0);
+    // learning: FgHostTime::learning, the shift may grow 1 ms a real frame instead of 0.1.
+    int push(double t_ms, double period_ms, int fixed_n, FgShow* out, int max, double lead_ms = 0, double floor_ms = 0, double extra_ms = 0, bool learning = false);
 
 private:
     int n_ = -1;           // intervals since the last reset; -1: no frame yet
@@ -33,6 +34,7 @@ private:
     double extra_ = 0;     // the last push's extra_ms
     double low_[2] = {1e9, 1e9};   // the smallest lead of this and the last window
     double window_ = 0;    // when this window began
+    bool learning_ = false;
     void steer(double t_ms, double lead, double want, double floor);
 };
 
@@ -43,23 +45,27 @@ public:
     // What one real frame showed: it was finished ms after the arrival (Took), by then at the latest (Within: it was
     // already there when looked at), or not yet (Over).
     enum Seen { Took, Within, Over };
-    void add(double ms, Seen seen);
+    void add(double ms, Seen seen, double step = 0.5);
     // The first generated frame of a real frame, times in ms after its arrival: looked at at look_ms (there: finished by
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
         if (cold_) { cold_ = false; return; }   // the first batch after a start or restart() runs a cold host
         streak_ = !past && (there || done) ? streak_ + 1 : 0;
-        if (streak_ >= 16 || ++pictures_ >= 600) learned_ = true;
+        if (streak_ >= 16) learned_ = true;
+        const double step = learned_ ? 0.5 : 2;   // the first measured times already say where the lead has to go
         ready(there || past ? look_ms : done ? done_ms : due_ms + 1);
-        if (past) add(look_ms, Over);   // ready or not, it was too late: the lead has to grow
-        else if (there) add(look_ms, Within);
-        else if (done) add(done_ms, Took);
-        else add(due_ms, Over);
+        if (past) add(look_ms, Over, step);   // ready or not, it was too late: the lead has to grow
+        else if (there) add(look_ms, Within, step);
+        else if (done) add(done_ms, Took, step);
+        else add(due_ms, Over, step);
     }
-    // False while the schedule is still moving out to the host's time (FgPace's shift grows 0.1 ms a picture, seconds for
-    // a slow host): the pictures are late for that reason, so generation is not to be judged yet. True for good after 16
-    // pictures in time, or after 600 whatever they did.
-    bool learned() const { return learned_; }
+    // True while the schedule is still moving out to the host's time: FgPace then moves fast, and pictures late for that
+    // reason are not to be judged. False for good after 16 pictures in time, or 3 s after the first call, whatever they did.
+    bool learning(double now_ms) {
+        if (since_ < 0) since_ = now_ms;
+        if (now_ms - since_ >= 3000) learned_ = true;
+        return !learned_;
+    }
     void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     // ms from a real frame's arrival until the GPU had done the game's own work for it. It is not on screen before that
     // with generation off either, so the lead may be that much longer. Smoothed, and at most 40.
@@ -77,7 +83,8 @@ private:
     double last_[256] = {};
     unsigned count_ = 0;
     bool cold_ = true, learned_ = false;
-    int streak_ = 0, pictures_ = 0;
+    int streak_ = 0;
+    double since_ = -1;
 };
 
 class FgNeed {   // fill mode: is generation needed?
