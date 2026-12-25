@@ -1,5 +1,6 @@
 // The stages' better shapes: made once per draw, all in use from the same picture on, gone with the stage; a part that moves does not pile up.
 #include "../runtime/stage_meshes.h"
+#include "psp_grass.h"
 #include <cstdio>
 #include <cstring>
 #include <set>
@@ -7,6 +8,7 @@ static int bad = 0;
 static void check(bool ok, const char* what) { if (!ok) bad++; std::printf("%s %s\n", ok ? "ok  " : "FAIL", what); }
 void ge_draw_set_stage_meshes(const GeStageMeshes*) {}
 static int g_level = 3; int psp_relief_level() { return g_level; }
+static int g_grass = 0; int psp_grass_level() { return g_grass; }
 int main() {
     const uint64_t stone = 0x87217f0cfc828aa6ull; const float uvxf[4] = {1, 1, 0, 0};
     // the two walls of a corner, each a strip of four
@@ -42,5 +44,14 @@ int main() {
     const uint8_t px[4 * 4 * 4] = {};
     check(!m.picture(stone, nullptr, 0, 0) && !m.picture(stone, px, 4, 4), "a picture nobody needs is not taken");
     check(m.picture(0xb4356540bd29669dull, nullptr, 0, 0) && m.picture(0xb4356540bd29669dull, px, 4, 4), "a statue's picture is wanted and taken");
+    // grass: on its ground's mesh, with raised surfaces and without
+    const uint64_t lawn = 0xeeff11e537eb4687ull; std::vector<uint8_t> green(16 * 16 * 4); for (size_t i = 0; i < green.size(); i++) green[i] = "\x55\x6f\x3f\xff"[i & 3];
+    std::vector<GeGpuVertex> f(4); for (int i = 0; i < 4; i++) { auto& q = f[size_t(i)]; q.pos[0] = i & 2 ? 6.f : 0.f; q.pos[2] = i & 1 ? 6.f : 0.f; for (auto& c : q.color) c = 200; }
+    m.clear(); g_grass = 2; check(m.picture(lawn, green.data(), 16, 16), "a lawn's picture is taken");
+    m.add(1, w, lawn, true, f.data(), 4, true, uvxf); m.add(2, w, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); y = m.find(2, w, &known);
+    check(x && same(x, f) && x->grass && y && !y->grass, "a lawn keeps its shape and has blades, a wall has none");
+    const auto keep = x ? x->grass : nullptr; m.add(3, far, stone, true, b.data(), 4, true, uvxf); m.next(true); x = m.find(1, w, &known); check(x && keep && x->grass == keep, "grass that did not change stays where the card has it");
+    g_level = 0; m.next(true); x = m.find(1, w, &known); y = m.find(2, w, &known); check(x && same(x, f) && x->grass == keep && !y && known, "raised surfaces off: the grass stays, the rest is drawn by the game's own draw");
+    g_grass = 0; m.next(true); check(!m.find(1, w, &known) && known, "both off: no mesh at all"); g_level = 3; m.next(true); x = m.find(1, w, &known); check(x && !x->grass, "grass off: the ground without blades");
     std::printf("%d failed\n", bad); return bad != 0;
 }

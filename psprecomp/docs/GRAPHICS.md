@@ -698,6 +698,38 @@ a saved value the GPU picks: High on a graphics card, Low on phones and GPUs tha
 - New rules: `PSPRECOMP_RELIEF_LOG=1` lists a stage's textures without a rule, `PSPRECOMP_RELIEF_MAP=<file>` replaces the
   built-in rules, `PSPRECOMP_RELIEF_FLIP=<s>` switches off and on every s seconds and logs the GPU time of each.
 
+## Grass
+
+Settings row Grass (Effects), Off / Low / Medium / High = 0-3, saved as `grass`, env `PSPRECOMP_GRASS`. Without a saved value the GPU picks,
+as for Raised Surfaces: High on a graphics card, Low on phones and GPUs that share memory with the CPU. It works with Raised Surfaces off too.
+
+- Real blades on the grass the game only paints. Two stages have it: The Rift (the lawn `eeff11e537eb4687`, and the grassy edges of its
+  paving `3179fa2219c8ccf7` and kerbs `38307583948b3804`) and the Crystal Tower (the meadow `17647b2a48b18a9e`). No other stage has a floor
+  that shows grass. The Crystal Tower's hills (`08b1e0796535de45`) are 100 units away and stay painted. A new one: one line in `k_kinds`.
+- Where blades stand (`games/dissidia/runtime/stage_grass.cpp`): on a jittered grid over ground that faces up (normal y over 0.75), where
+  the picture is green (the pack's or the game's, from the texture upload), and where no other solid surface is in the way of the blade or of its sway. Place, height, lean
+  and tint come from a hash of the place: always the same, and the game's random numbers are not touched. Blades reach 55 units from the
+  middle of the stage and thin out to 72; the walls of both arenas stand nearer.
+- The helper thread of the stage meshes makes them (`GeStageMesh::grass`), in tiles of 24 units, so that a new piece of ground does not send all of them again.
+  At most 4 MB go to the graphics card a picture.
+- Drawing (`runtime/src/psp_grass.cpp`): right after the ground's own batch, with its state, matrix and baked light. All corners of a blade
+  carry its root, so its colour is the ground's there, at a soft mip level. The vertex shader adds the shape, bends it in the wind (from the
+  drawing's clock), shrinks it within 2.2 units of the camera, and lets blades go one by one with distance while the rest get wider. Cells of 6
+  units that are out of view or too far away are not sent.
+- Blades write depth, so ambient occlusion and the fog and light on top of the ground treat them as part of the scene. The ray-traced scene
+  and the reflection mask do not have them: they cast no ray-traced shadow and are not mirrored.
+- Picture only: nothing is written to the game's memory, there is no collision, and a player with the setting off stays in sync.
+
+| Level | Corners a blade | Blades a square unit | Seen up to | Crystal Tower: blades, memory | Vertices a picture |
+|---|---|---|---|---|---|
+| Low | 3 | 8 | 26 | 130,000, 17 MB | 24,000 (The Rift: 6,500) |
+| Medium | 5 | 16 | 34 | 260,000, 57 MB | 103,000 (29,000) |
+| High | 5 | 24 | 45 | 390,000, 86 MB | 237,000 (57,000) |
+
+- Cost on a GTX 1660 (Vulkan, 6x): High about +0.5 ms a frame at its full clock on the Crystal Tower, Low and Medium lost in
+  the noise. Not measured on a phone or a Steam Deck yet. Contact Shadows and Ambient Occlusion on High darken the grass: blades shade each other.
+- `GRASS 0..3` on the debug socket sets the level (not saved); `PSPRECOMP_STAGE_MESH_LOG=1` also logs the blades made and drawn.
+
 ## Marking a spot
 
 F2 (or `MARK` on the debug socket) records what is on screen when something looks wrong. It saves two files in `marks/` in the game's
