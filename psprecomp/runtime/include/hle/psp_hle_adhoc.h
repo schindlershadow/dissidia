@@ -55,6 +55,7 @@ int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[kAdhocGameDataMax
 /// The frame rate the whole connected group should run at: the lowest of every player's
 /// preference, or 0 when not in a group with anyone else (no limit).
 int psp_adhoc_group_fps_cap();
+void psp_adhoc_test_cap_zero(bool on);   // test aid: the group cap reads 0 while on
 
 /// True while this instance is in an ad-hoc group with at least one other player.
 bool psp_adhoc_in_session();

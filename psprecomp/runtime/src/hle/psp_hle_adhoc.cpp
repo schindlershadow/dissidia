@@ -2561,9 +2561,11 @@ int psp_adhoc_group_game_data(uint8_t (*out)[kAdhocGameDataMax], int* lens, int 
     return k;
 }
 
+static std::atomic<bool> g_test_cap_zero{false};
+void psp_adhoc_test_cap_zero(bool on) { g_test_cap_zero = on; }
 int psp_adhoc_group_fps_cap() {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_connected) return 0;
+    if (!g_connected || g_test_cap_zero) return 0;
     int cap = 0;
     bool any = false;
     for (auto& [m, p] : g_peers)

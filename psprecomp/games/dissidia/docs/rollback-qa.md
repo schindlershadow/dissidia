@@ -56,6 +56,8 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `copies_alive`, `no_crash` (SIGSEGV / abort / 0xCDCDCDCD ...), `no_cloud_sync`, `no_drawsync_timeout` (DrawSync timeout, GE command limit), `rollback_active`, `checks_ran`.
 - `no_divergence` / `repaired_in_time` / `agree_at_end`: a differing state check (`check at frame N differs`) must be followed by an agreeing one on the same copy within 10 s; none may stay open; fault scenarios additionally need `fault_detected`.
 - `resim_exact` (determinism): no `VERIFY` line; `forced_rollbacks_ran`: enough forced rollbacks happened.
+- `rb_pace_kept`: no `[ROLLBACK] PACE:` line (a rollback moved the frame timer's last flip). `fps_not_fast` (`det_force7_30`): median <= 30.4 fps.
+- `no_lasting_lead` (`net_ts_lead`, `net_ts_lead_drop30`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
@@ -2284,8 +2286,6 @@ The harness waits by the battle's own clock now (debug socket `G tt.clock`): on 
 another moment of the battle, or after the run.
 
 ### 25 Dec: open
-- **With 30 Hz logic on at 30 fps, a copy gets 16.7 ms ahead at each rollback.** The undo puts back the game's frame timer (`*(0x089D69E0)+0x0C`, the vblank count of the last flip), so the next frame waits
-  one vblank instead of two. On this branch that can only happen after a drop to 30 during a fight (from reading the code, not tested). Found by the frame generation work, which has a fix with a test on the way.
 - **Out of step at frame 0 of the second online match of a session (seen once).** One word of a fighter (+0x480) was 28 on the host and 30 on the other copy: a counter that
   already runs before lock-step frame 0. A resync repaired it. Cause of the different start not found.
 - **Not covered by a check:** an online rollback across a `[FINSCRUB]`.

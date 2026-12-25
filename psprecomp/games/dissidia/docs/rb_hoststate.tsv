@@ -2550,3 +2550,4 @@ g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
 g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
 g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
+online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
