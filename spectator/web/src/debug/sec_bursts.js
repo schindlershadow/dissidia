@@ -23,7 +23,7 @@ export default {
     const seek = (t) => { session.ended = false; session.seek(t); };
     async function build() {
       const foe = S.foe === S.char ? (S.char === 31 ? 13 : 31) : S.foe, bank = isoState.ready && rigAvailable(S.char, 1) ? await loadFxBank(S.char) : null, rig = bank ? await createIsoRig(S.char, 1) : null;
-      const lenOf = (mi) => { const m = rig.c.motions[mi]; return m ? (m.end - m.start) * 2 : 0; }; ids = [];
+      const lenOf = (mi) => { const m = rig.c.motions[mi]; return m ? m.end * 2 : 0; }; ids = [];
       if (S.kind === 'burst') return (S.version !== 'all' && await recordedBurst(S.char, foe, S.version)) || burstReplay(S.char, foe, burstScripts(bank, lenOf, S.char));
       if (S.kind === 'move') { ids = bank ? [...bank.map].filter(([s, mi]) => s < 8000 || s > 8799 ? bank.timelines.has(mi) && lenOf(mi) > 0 : false).map(([s]) => s).sort((x, y) => x - y) : [10000, 10010, 10040]; if (!ids.includes(S.id)) S.id = ids.find((x) => x >= 10000) || ids[0]; return moveReplay(S.char, foe, S.id, bank ? lenOf(bank.map.get(S.id)) : 60); }
       ids = bank ? [...bank.magi.keys()].filter((k) => visualOf(bank, k) === 'visible').sort((x, y) => x - y) : [0]; if (!ids.includes(S.id)) S.id = ids[0]; return shotReplay(S.char, foe, S.id);

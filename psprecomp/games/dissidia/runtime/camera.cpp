@@ -877,7 +877,9 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
 
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 
+void dissidia_lock_ring_install();   // lock_ring.cpp
 void dissidia_camera_install(uint8_t* rdram) {
+    dissidia_lock_ring_install();
     const char* e = ENV_HOT("PSPRECOMP_HITCAM");
     g_cine_on = !(e && e[0] == '0');
     e = ENV_HOT("PSPRECOMP_CAM_FREE");

@@ -1,3 +1,4 @@
+import { reducedMotion } from '../settings.js';
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   if (attrs) for (const [k, v] of Object.entries(attrs)) {
@@ -10,6 +11,18 @@ export function h(tag, attrs, ...kids) {
   }
   for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
+}
+/** FLIP: make a layout change at once, then slide `els` from where they stood to where they stand now (a transform, so nothing is laid out again and the page does not jump) */
+export function flip(els, change, ms = 320) {
+  if (reducedMotion()) return change();
+  const was = els.map((e) => e.getBoundingClientRect()); change();
+  els.forEach((e, i) => { if (!e.isConnected) return; const now = e.getBoundingClientRect(), dx = was[i].left - now.left, dy = was[i].top - now.top; if ((dx || dy) && was[i].width) e.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: ms, easing: 'cubic-bezier(.16,1,.3,1)' }); });
+}
+/** a number settles on its value. The element keeps its real text (screen readers, copy and its width never change); CSS [data-v] draws the moving figure over it */
+export function tick(el, from, to, fmt = String, ms = 500) {
+  if (reducedMotion() || from === to) return;
+  const t0 = performance.now(), step = (t) => { const k = Math.min(1, (t - t0) / ms); if (k < 1 && el.isConnected) { el.dataset.v = fmt(from + (to - from) * (1 - (1 - k) ** 3)); requestAnimationFrame(step); } else delete el.dataset.v; };
+  el.dataset.v = fmt(from); requestAnimationFrame(step);
 }
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];

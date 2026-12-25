@@ -51,12 +51,13 @@ def main():
             return float(fh.read(int(h[1]))) if h[:1] == [b'OK'] else 0.0
 
     def until(sec, cap):   # battle seconds (game time), cap in wall seconds; the end of the battle ends it
-        end = time.time() + cap; last = -1.0
+        end = time.time() + cap; last = -1.0; zero = 0
         while time.time() < end and g.alive():
             t = clock()
-            if t >= sec or t < last or re.search(r'\[FFA\].*results|\[TAGTEAM\].*DECIDED', open(g.log, errors='replace').read()):
+            zero = zero + 1 if t <= 0 < last else 0   # (a KO or summon can restart the clock for a moment: over = it stays 0)
+            if t >= sec or zero >= 12 or re.search(r'\[FFA\].*results|\[TAGTEAM\].*DECIDED', open(g.log, errors='replace').read()):
                 say('battle second %.1f' % t); return
-            last = t; time.sleep(0.5)
+            last = max(t, last); time.sleep(0.5)
         say('NOT SEEN: battle second %s' % sec)
 
     seen = [False]
@@ -81,6 +82,14 @@ def main():
                         net.append(proto + ' ' + f[1] + ' ' + f[2])
         return net
 
+    LOADED = r'sceUtilitySavedata complete: mode=4 result=0x0+\b'
+
+    def loaded():
+        return re.search(LOADED, open(g.log, errors='replace').read())
+
+    def small():
+        return g.shot().resize((60, 34)).tobytes()
+
     def lobby():
         for b in filter(None, a.lobby.split(',')):
             g.press(b); time.sleep(0.5)
@@ -91,10 +100,22 @@ def main():
         end = time.time() + 120
         while time.time() < end and not re.search(r'list dialog opened|complete: mode=4', open(g.log, errors='replace').read()):
             g.press('cross'); time.sleep(0.5)
-        time.sleep(0.4); g.press('cross')
-        wait(r'sceUtilitySavedata complete: mode=4 result=0x0+\b', 60)
-        time.sleep(2.0); g.settle(20)
-        g.step('down', wait=0.6); g.step('cross', wait=0.8); time.sleep(1.5); g.settle(10)
+        for _ in range(12):   # (a press is lost on a slow host)
+            time.sleep(0.4); g.press('cross'); end = time.time() + 5
+            while time.time() < end and not loaded():
+                time.sleep(0.2)
+            if loaded():
+                break
+        wait(LOADED, 5)
+        time.sleep(2.0); end = time.time() + 30
+        while time.time() < end and not max(small()) > 120:   # (a black fade stands still too: a press in it is lost)
+            time.sleep(0.5)
+        g.settle(20)
+        g.step('down', wait=0.6); main_menu = small()
+        for _ in range(5):   # the main menu's second row, until another page is up
+            g.step('cross', wait=0.8); time.sleep(1.5); g.settle(10)
+            if sum(abs(x - y) for x, y in zip(small(), main_menu)) > 25000:   # (moving background up to 13000, the submenu 41000+)
+                break
         for _ in range(4):
             g.step('down', wait=0.5)
         g.step('cross', wait=0.8); wait(r'\[MODESEL\] open')

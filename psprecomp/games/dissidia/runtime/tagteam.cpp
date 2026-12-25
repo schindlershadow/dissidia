@@ -139,6 +139,8 @@ void dissidia_fx_pool_free(const uint8_t* rdram, uint32_t* total, uint32_t* free
 uint32_t dissidia_model_pool_free(const uint8_t* rdram);
 bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* blocks, bool* hdr_ok);
 uint32_t dissidia_model_pool_size();
+uint32_t dissidia_model_pool_block();   // hooks_models.cpp (pool_own_sweep)
+int dissidia_pool_own_take(const uint8_t* rdram, std::vector<std::array<uint32_t, 5>>& out);
 void dissidia_snd_heap_free(const uint8_t* rdram, uint32_t* total, uint32_t* free_b, uint32_t* largest);   // hooks_models.cpp: the sound heap (same allocator)
 bool dissidia_hheap_locked(const uint8_t* rdram, uint32_t heap, uint32_t id);   // hooks_models.cpp: is handle `id` of that handle heap locked (in use)   // hooks_models.cpp: [MEMSUM] line (model pool, effect pool, texture overflow heap)
 float dissidia_battle_age();   // framerate.cpp: ticks (1/60 s) since the battle started running
@@ -1442,6 +1444,8 @@ constexpr int kSndSlotsNeed = 2;   // registry slots a fighter needs (its record
 void sndreg_make_room();
 void sndreg_make_room(int need, uint32_t keep, const char* why);
 int sndreg_free();
+int snd_slots();
+void sndbanks_install();
 void sndreg_dump(const char* when);
 bool sndreg_fix_record(uint32_t rec, const char* who, bool room = true, bool in_use = false);
 void sndreg_watch();
@@ -2297,7 +2301,8 @@ void stale_release(const char* why, bool unload_now = true) {
     }
     if (unload_now) leftover_unload(true);
 }
-void leftover_unload_fwd() { stale_release("setup"); }
+void pool_own_sweep();   // below (the portrait cache)
+void leftover_unload_fwd() { stale_release("setup"); pool_own_sweep(); }
 void files_state_dump(const char* tag) {   // debug (PSPRECOMP_TAGTEAM_LOG=1): the file manager's objects and the pools, to compare battle 1 with a Retry
     const uint32_t mgr = rd(FILE_MGR_PTR); if (!ok(mgr, 0x10)) return;
     std::fprintf(stderr, "[FILESTATE] %s:", tag); int n = 0;
@@ -2372,6 +2377,7 @@ void setup_hook(uint8_t* rdram, recomp_context* ctx) {
         g_orig_init = fn(vfn0);
         if (g_orig_ctor && g_orig_init) { psp_dispatch_register(FIGHTER_CTOR, ctor_hook); psp_dispatch_register(vfn0, init_hook); if (g_log) std::fprintf(stderr, "[TAGTEAM] ownership hooks: ctor %08X init %08X\n", FIGHTER_CTOR, vfn0); }
         else std::fprintf(stderr, "[TAGTEAM] ownership hooks NOT installed\n");
+        sndbanks_install();
     }
     g_owned.clear(); g_own_ctx = 0;
     leftover_unload_fwd();
@@ -8648,7 +8654,9 @@ std::vector<uint32_t> g_vbanks; std::set<int> g_vbank_chars, g_vbank_released;
 std::map<uint32_t, float> g_callbank_hold;   // bank block -> battle tick until which a call line playing from it must keep its registry slot (sndreg_make_room)
 void voice_banks_release() {
     TtStep tt_step_("voice_banks_release");
-    for (uint32_t o : g_vbanks) if (rd(o + 24u)) call(0x08842450u, o);
+    // Out of the registry first, as retail's file release does: the entry kept its name with freed data, and the next battle's bank of that name only added a reference.
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_VBANKFREE_OLD") != nullptr;
+    for (uint32_t o : g_vbanks) { if (!old) call(0x08842650u, o); if (rd(o + 24u)) call(0x08842450u, o); }
     g_vbanks.clear(); g_vbank_chars.clear(); g_vbank_released.clear(); g_snd_released.clear(); g_fx_holder.clear(); g_fx_released.clear(); g_own_load.clear(); g_gone_since.clear(); g_unref_since.clear();
 }
 // A departed character's effect pack (objx 'effe', 1.06-1.17 MB in the effect pool) is released as the file release
@@ -8752,7 +8760,7 @@ void sndreg_dump(const char* when) {
     for (uint32_t i = 0; i < 32; i++) { if (rd(sys + 48u * i) == 0xFFFFFFFFu) continue; used++;
         char b[16]; std::snprintf(b, sizeof b, " #%u ", i); s += b; s += own.count(static_cast<int>(i)) ? own[static_cast<int>(i)] : std::string("system/stage");
         if (const int32_t rc = static_cast<int32_t>(rd(sys + 48u * i + 40u)); rc > 1) { std::snprintf(b, sizeof b, " refs %d", rc); s += b; } }   // (FUN_088A0EEC: a name registered twice)
-    std::fprintf(stderr, "[SNDREG] t=%.2fs %s: %d of 20 used |%s\n", dissidia_battle_age() / 60.f, when, used, s.c_str());
+    std::fprintf(stderr, "[SNDREG] t=%.2fs %s: %d of %d used |%s\n", dissidia_battle_age() / 60.f, when, used, snd_slots(), s.c_str());
 }
 void sndreg_make_room(int need, uint32_t keep, const char* why) {
     if (!g_bs || ENV_HOT("PSPRECOMP_TAGTEAM_NOSLOTROOM") || sndreg_free() >= need) return;
@@ -8785,7 +8793,7 @@ void sndreg_make_room(int need, uint32_t keep, const char* why) {
     if (sndreg_free() < need && g_log) std::fprintf(stderr, "[SNDREG] t=%.2fs room for %s: only %d of %d slots could be freed (every slot holds a fighter's or the system's banks)\n", dissidia_battle_age() / 60.f, why, sndreg_free(), need);
 }
 void sndreg_make_room() { sndreg_make_room(kSndSlotsNeed, 0, "a load"); }
-// A fighter's record with bank data that has no registry slot (registered while the 20 were full): register those entries now.
+// A fighter's record with bank data that has no registry slot (registered while all were taken): register those entries now.
 bool sndreg_fix_record(uint32_t rec, const char* who, bool room, bool in_use) {
     if (!ok(rec, 0xF0) || ENV_HOT("PSPRECOMP_TAGTEAM_NOSNDFIX")) return false;
     const uint32_t blk = rec + 96u; int reg = 0, failed = 0; rec_banks(blk, &reg, &failed);
@@ -9073,9 +9081,51 @@ int evict_unused(int keep) {
     }
     return n;
 }
-// The sound registry (*0x089D6C80, 32 entries of 48 B; FUN_088A0EEC) hands out bank ids of the sound library, which has 20 (the flags at
-// *0x089D6C88 + 104): an entry with +0 == -1 is free. Free slots = 20 - used.
-int sndreg_free() { const uint32_t sys = rd(0x089D6C80u); if (!ok(sys, 48u * 32u)) return 20; int u = 0; for (uint32_t i = 0; i < 32; i++) if (rd(sys + 48u * i) != 0xFFFFFFFFu) u++; return 20 - u; }
+// ---- Sound banks past the library's 20 ---- The registry (*0x089D6C80) has 32 entries of 48 B (+0 == -1: free), but the sound
+// library only 20 banks (flags at *0x089D6C88 + 104, table at *0x089DA420 + 0x34). Four fighters with four assists need 23-24, so
+// assists went silent. Ids 20..31 live in our own copy of that table (guest memory: a rollback puts it back with the registry), used
+// only once the 20 are taken. shortcut: 32 is the registry's size; 3v3 can still pass it, then sndreg_make_room decides.
+constexpr uint32_t SND_LIB = 20u, SND_ALL = 32u;
+uint32_t g_sndx = 0;   // (taken in the install) 12 entries as the library's: +0 data, +4 used, +8 first sound id, +12 count
+FuncPtr g_orig_sndadd = nullptr, g_orig_snddel = nullptr, g_orig_sndplay = nullptr;
+int snd_slots() { return static_cast<int>(g_orig_sndplay ? SND_ALL : SND_LIB); }
+void sndadd_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088A15B8(sys, data, size) -> bank id or -1
+    const uint32_t sys = static_cast<uint32_t>(ctx->r[4]), data = static_cast<uint32_t>(ctx->r[5]);
+    for (uint32_t i = 0; i < SND_LIB; i++) if (!g_ram[psp_off((sys + 0x68u + i))]) { g_orig_sndadd(rdram, ctx); return; }
+    ctx->r[2] = -1;
+    for (uint32_t i = 0; g_sndx && i < SND_ALL - SND_LIB; i++) { const uint32_t e = g_sndx + 16u * i; if (rd(e + 4u)) continue;
+        const uint32_t n = rd(data + 0x14u), hi = rdh(data + 0x10u), lo = rdh(data + 0x12u);   // (the first id as FUN_0899075C works it out)
+        wr(e, data); wr(e + 4u, 1u); wr(e + 8u, !lo && static_cast<int32_t>(n) > 599 ? n * 100u : hi * 10000u + lo * 100u - 10000u); wr(e + 12u, rd(data + 12u));
+        ctx->r[2] = static_cast<int32_t>(SND_LIB + i); return; }
+}
+void snddel_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_088A1638(sys, id) -> the bank's data
+    const uint32_t id = static_cast<uint32_t>(ctx->r[5]);
+    if (id < SND_LIB || id >= SND_ALL) { g_orig_snddel(rdram, ctx); return; }
+    const uint32_t e = g_sndx + 16u * (id - SND_LIB); ctx->r[2] = 0;
+    if (g_sndx && rd(e + 4u)) { ctx->r[2] = static_cast<int32_t>(rd(e)); for (uint32_t o = 0; o < 16u; o += 4) wr(e + o, 0); }
+}
+void sndplay_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_089918C0(f12 pan, sound id, ..) -> voice 0..31, 0x100 or -1
+    const uint32_t id = static_cast<uint32_t>(ctx->r[4]), lib = rd(0x089DA420u);
+    auto has = [&](uint32_t e) { return g_ram[psp_off((e + 4u))] && static_cast<int32_t>(id) >= static_cast<int32_t>(rd(e + 8u)) && static_cast<int32_t>(id) < static_cast<int32_t>(rd(e + 8u) + rd(e + 12u)); };
+    uint32_t x = 0;
+    if (g_sndx) { while (x < SND_ALL - SND_LIB && !has(g_sndx + 16u * x)) x++; if (x == SND_ALL - SND_LIB) x = ~0u; } else x = ~0u;
+    if (x != ~0u) for (uint32_t i = 0; i < SND_LIB; i++) if (has(lib + 0x34u + 16u * i)) { x = ~0u; break; }   // (the library's own banks first)
+    if (x == ~0u) { g_orig_sndplay(rdram, ctx); return; }
+    // the library plays it from its first table entry, lent for this call (only this function looks sounds up in the table)
+    uint32_t keep[4]; for (uint32_t k = 0; k < 4; k++) { keep[k] = rd(lib + 0x34u + 4u * k); wr(lib + 0x34u + 4u * k, rd(g_sndx + 16u * x + 4u * k)); }
+    g_orig_sndplay(rdram, ctx);
+    for (uint32_t k = 0; k < 4; k++) wr(lib + 0x34u + 4u * k, keep[k]);
+    const uint32_t v = static_cast<uint32_t>(ctx->r[2]); if (v < 32u) wr(lib + 0x3Cu * v + 0x19Cu, SND_LIB + x);   // (the voice's bank: FUN_08990CA0 asks whether a bank still sounds)
+    static const bool log = ENV_HOT("PSPRECOMP_SNDREG_LOG") != nullptr; if (log) std::fprintf(stderr, "[SNDX] t=%.2fs sound %u from bank %u -> voice %d\n", dissidia_battle_age() / 60.f, id, SND_LIB + x, static_cast<int>(v));
+}
+void sndbanks_install() {   // PSPRECOMP_TAGTEAM_SNDBANKS_OLD=1: the library's 20 only
+    if (g_orig_sndplay || ENV_HOT("PSPRECOMP_TAGTEAM_SNDBANKS_OLD")) return;
+    g_orig_sndadd = fn(0x088A15B8u); g_orig_snddel = fn(0x088A1638u); FuncPtr play = fn(0x089918C0u);
+    if (!g_orig_sndadd || !g_orig_snddel || !play) { std::fprintf(stderr, "[SNDREG] bank hooks NOT installed\n"); return; }
+    g_orig_sndplay = play;
+    psp_dispatch_register(0x088A15B8u, sndadd_hook); psp_dispatch_register(0x088A1638u, snddel_hook); psp_dispatch_register(0x089918C0u, sndplay_hook);
+}
+int sndreg_free() { const int all = snd_slots(); const uint32_t sys = rd(0x089D6C80u); if (!ok(sys, 48u * 32u)) return all; int u = 0; for (uint32_t i = 0; i < 32; i++) if (rd(sys + 48u * i) != 0xFFFFFFFFu) u++; return all - u; }
 void voice_banks_load(uint32_t A) {
     voice_banks_release_departed();
     if (ENV_HOT("PSPRECOMP_TAGTEAM_NOVOICEBANK")) return;
@@ -9088,7 +9138,7 @@ void voice_banks_load(uint32_t A) {
         if (failed) sndreg_fix_record(ar, "call-in");
         sndreg_dump("call-in");
     }
-    // The call line (an assist's id + 50000) sits in the member's ASSIST voice bank (voice_p_<code>_a_00). With the 20
+    // The call line (an assist's id + 50000) sits in the member's ASSIST voice bank (voice_p_<code>_a_00). With the
     // bank slots full it registers with index -1, so the assist record's banks are registered here, other assists'
     // banks making room. PSPRECOMP_TAGTEAM_NOCALLLINEFIX=1: off.
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOCALLLINEFIX")) {
@@ -9134,7 +9184,8 @@ void voice_banks_load(uint32_t A) {
         if (!buf) { if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s: size %u, no buffer\n", path, sz); continue; }
         gw_b(g_ram, psp_off(0x089D5F1Cu)) = 1; const uint32_t got = call(0x088FE708u, scratch, buf, sz, 0); gw_b(g_ram, psp_off(0x089D5F1Cu)) = 0;
         const uint32_t o = psp_kmem_bump_alloc_named(0x60u, "TAGTEAM_VBANK"); 
-        if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, 0); call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
+        if (o) { for (uint32_t q = 0; q < 0x60u; q += 4) wr(o + q, q < 36u && q % 12u == 8u ? 0xFFFFFFFFu : 0u);   // (index -1: with 0 FUN_08842650 took the game's common sounds, entry 0, out)
+            call(0x08842420u, o, scratch + 0xC0u, buf, got ? got : sz, a ? 0u : 1u);
             if (rd(o + 24u)) { g_vbanks.push_back(o); if (ok(frec, 0xF0)) call(0x088424C4u, o, rd(frec)); } }
         call(0x08890A00u, buf);
         if (g_log) std::fprintf(stderr, "[TAGTEAM] voice bank %s (char %d): %u bytes, sound block %08X at %08X\n", path, c, sz, o ? rd(o + 24u) : 0u, o && rd(o + 24u) ? call(0x088A0CF8u, rd(o + 24u)) : 0u);
@@ -10839,14 +10890,24 @@ void oob_tick(float age) {
         place_at(a, q.x, q.y, q.z, "oob"); start_script(a, 1);
     }
 }
+// Six byte flags +0x1268..+0x126D hold +0x380 bit 0x20000000 (invincible, FUN_08B34E98 / FUN_08B34ED0). +0x126B is the finish's;
+// the others are normal play (assist call / Assist Change pose, EX Mode, evade), so the bit is not a finish mark then.
+bool own_invincible(uint32_t a) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_INVSCRUB_OLD") != nullptr;
+    if (old || g_ram[psp_off((a + 0x126Bu))] == 1u || (rd(a + 0x380u) & 2u) || (rd(a + 908u) & 2u)) return false;
+    for (uint32_t s : {0u, 1u, 2u, 4u, 5u}) if (g_ram[psp_off((a + 0x1268u + s))] == 1u) return true;
+    return false;
+}
 float g_finscrub_until = -1.f;   // [FINSCRUB]: battle age until which the finish's marks are taken off every standing fighter each tick (set when the KO flow released a finish that was cut short)
 void finish_scrub_step(uint32_t a, const char* why) {   // takes the finish's winner / decided state off a standing fighter (what the "KO flow done" release does once)
     const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); const bool dec = g_ram[psp_off((a + 0x126Bu))] == 1u;
     const bool is_slot = a == srd(g_bs + 56u) || a == srd(g_bs + 60u);
-    if (!((f0 & 0x20000000u) || (w0 & 2u) || dec || (is_slot && (f0 & 2u)))) return;
-    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx) wr(a + 908u, w0 & ~2u); gw_b(g_ram, (a + 0x126Bu) & 0x07FFFFFFu) = 0u;
+    if (!((f0 & 0x20000000u) || (w0 & 2u) || dec || (is_slot && (f0 & 2u))) || own_invincible(a)) return;
+    wr(a + 0x380u, f0 & ~(0x20000000u | (is_slot ? 0x02000002u : (f0 & 0x20000000u) ? 2u : 0u)));   // (a slot fighter standing in the fight phase has neither bit 2 nor the 0x02000000 gate bit: normal play is +380 0000xxxx)
+    static const bool marks_old = ENV_HOT("PSPRECOMP_TAGTEAM_FINSCRUB_MARKS_OLD") != nullptr;   // (old: these two stayed set, and the step ran again every tick)
+    if (!marks_old) { wr(a + 908u, w0 & ~2u); gw_b(g_ram, psp_off((a + 0x126Bu))) = 0u; }
     if (is_slot) { const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) gw_b(g_ram, psp_off((L + 0x126u))) = 1u; }
-    if (g_log) std::fprintf(stderr, "[FINSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", dissidia_battle_age() / 60.0f, role_of(a), a, why, f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
+    if (g_log) std::fprintf(stderr, "[FINSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", dissidia_battle_age() / 60.0f, role_of(a), a, why, f0, rd(a + 0x380u), w0, rd(a + 908u), dec && !marks_old ? ", decided byte cleared" : "");
 }
 uint32_t g_finscrub_gen = ~0u; float g_finscrub_since[2] = {-1.f, -1.f}; uint32_t g_frozen_gen = ~0u; float g_frozen_since[2][2] = {{-1.f, -1.f}, {-1.f, -1.f}};   // (frozen_fix's timers: ttser::all)
 void frozen_fix() {
@@ -11075,9 +11136,19 @@ void ko_oneround() {
         // of the kill cam; the fall itself and the swap delay run as before. The held fighter does not count as a
         // pending KO for the finish-over test below (else the finish would wait for the booking, the booking for the
         // finish), and retail's finish request is kept off for it (ffa_held_ko_only). Battle state only.
+        // KODECIDE: a KO that leaves the side with nobody ends the match. It is booked 300 ticks into the match-ending
+        // finish, before retail's result staging (~346) moves each machine's own fighter: booked when the slow motion
+        // was over (~348) the last frames of the lock step differed. A mate felled by the same EX Burst left his own
+        // kill cam pending, which held the booking for 12 s: the finish went back to phase 3, the copies split and one
+        // left the match a frame before the other, which then waited 30 s for it. Battle state only.
+        auto last_ko = [&]() -> bool { static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_KODECIDE_OLD") != nullptr;
+            if (old || ffa_now() || rd(g_bs + 72u) != 4u || g_midfin_gen == g_battle_gen || hp_eff(S) > 0 || reserve_left(team_of(side_of(S))) > 0) return false;
+            for (int i = 0; i < g_nextra; i++) if (g_extra[i].started && g_extra[i].actor != S && side_of(g_extra[i].actor) == side_of(S) && alive(g_extra[i].actor)) return false;
+            return true; };
         auto kd_hold = [&]() -> bool { static const bool kdold = ENV_HOT("PSPRECOMP_TAGTEAM_KODESPAWN_OLD") != nullptr;
             static const bool kconce_old = ENV_HOT("PSPRECOMP_TAGTEAM_KCONCE_OLD") != nullptr;
             if (!kdold && !kconce_old && g_kc_shown.count(S)) return false;   // KCONCE: its kill cam was shown
+            if (last_ko()) { g_kd_held.erase(S); return age >= g_kof_t0 && age - g_kof_t0 < 300.f; }
             if (!kdold && killcam_running()) { if (g_kd_held.insert(S).second && g_log) std::fprintf(stderr, "[KODESPAWN] t=%.2fs KO booking of slot %u %08X held until the kill cam is over\n", age / 60.0f, k, S); return true; }
             if (g_kd_held.erase(S)) { g_kc_shown.insert(S); if (g_log) std::fprintf(stderr, "[KODESPAWN] t=%.2fs kill cam over: KO booking of slot %u %08X goes on\n", age / 60.0f, k, S); } return false; };
         // The fall (script 1210) and the KO line start only when the kill cam is over, whichever way the slot goes on
@@ -11105,7 +11176,7 @@ void ko_oneround() {
                 if (kd_hold()) continue;
                 g_ko_swap_at.erase(it);
             }
-            else if (ko10_busy(S) || dissidia_battle_age() < g_kolist_late || kd_hold()) continue;   // (test aid KOLIST_LATE: books after the finish has started, like a natural lethal hit)
+            else if ((!last_ko() && ko10_busy(S)) || dissidia_battle_age() < g_kolist_late || kd_hold()) continue;   // (test aid KOLIST_LATE: books after the finish has started, like a natural lethal hit)
         }
         handled[k] = true; g_kc_shown.erase(S);
         // Forfeit (pause > Forfeit > YES): retail runs the fall script (1210) on the human's slot fighter and the
@@ -11489,7 +11560,7 @@ void ko_oneround() {
             const uint32_t a = g_extra[i].actor;
             if (!g_extra[i].started || !ok(a, 0x12D0) || !alive(a) || rd(g_bs + 72u) == 4u || exb_busy() || exb_in(a) || is_rebuilding(a) || entrance_busy() || a == g_entrant || a == srd(g_bs + 56u) || a == srd(g_bs + 60u)) { mk_since.erase(a); continue; }
             const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); const uint32_t L = rd(a + 0x5ACu);
-            if (!(f0 & 0x20000000u)) { mk_since.erase(a); continue; }
+            if (!(f0 & 0x20000000u) || own_invincible(a)) { mk_since.erase(a); continue; }
             auto it = mk_since.find(a); if (it == mk_since.end()) { mk_since[a] = age; continue; }
             if (age - it->second < 120.f) continue;
             const uint8_t d0 = g_ram[psp_off((a + 0x126Bu))], l0 = ok(L, 0x200) ? g_ram[psp_off((L + 0x126u))] : static_cast<uint8_t>(0);
@@ -11844,12 +11915,12 @@ void exko_scrub() {
         if (!ok(a, 0x12D0) || !alive(a) || is_down(a) || is_rebuilding(a)) { since.erase(a); return; }
         const uint32_t f0 = rd(a + 0x380u), w0 = rd(a + 908u); const bool latch = (f0 & 0x20000000u) != 0, dec = slot && g_ram[psp_off((a + 0x126Bu))] == 1u, vict = slot && pad_driven(a) && (f0 & 2u);
         if (!(latch || dec || vict || (slot && (w0 & 2u) && pad_driven(a)))) { since.erase(a); return; }
-        const bool win = age < until;
-        if (!win) { auto it = since.find(a); if (it == since.end()) { since[a] = age; return; } if (age - it->second < 45.f) return; }
+        const bool own = own_invincible(a), win = age < until && !own;   // (own: 5 s, so that one a cut-short state left behind still ends)
+        if (!win) { auto it = since.find(a); if (it == since.end()) { since[a] = age; return; } if (age - it->second < (own ? 300.f : 45.f)) return; }
         since.erase(a);
         wr(a + 0x380u, f0 & ~(0x20000000u | (slot || latch ? 2u : 0u))); if (slot || (w0 & 2u)) wr(a + 908u, w0 & ~2u);
         if (slot) { gw_b(g_ram, psp_off((a + 0x126Bu))) = 0u; const uint32_t L = rd(a + 0x5ACu); if (ok(L, 0x200) && rd(L + 248u) == a) gw_b(g_ram, psp_off((L + 0x126u))) = 1u; }
-        if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", age / 60.0f, role_of(a), a, win ? "after the finish ended" : "kept 0.75 s in the fight phase", f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
+        if (g_log) std::fprintf(stderr, "[EXKOSCRUB] t=%.2fs %s %08X: finish marks taken off (%s): +380 %08X -> %08X, +908 %08X -> %08X%s\n", age / 60.0f, role_of(a), a, win ? "after the finish ended" : own ? "own invincibility kept 5 s" : "kept 0.75 s in the fight phase", f0, rd(a + 0x380u), w0, rd(a + 908u), dec ? ", decided byte cleared" : "");
     };
     for (uint32_t k = 0; k < 2; k++) one(srd(g_bs + 56u + 4u * k), true);
     for (int i = 0; i < g_nextra; i++) if (g_extra[i].started) one(g_extra[i].actor, false);
@@ -15397,6 +15468,31 @@ void portrait_hook(uint8_t* rdram, recomp_context* ctx) {
     if (ok(obj, 0x40) && ok(rec, 8) && var == 0) g_port_pic_char[rd(obj + 0x10u)] = static_cast<int8_t>(g_ram[psp_off((rec + 6u))]);
     if (ENV_HOT("PSPRECOMP_TAGTEAM_PORTLOG")) { std::fprintf(stderr, "[PORTRAIT] name '%.12s' byte9 %u ", reinterpret_cast<const char*>(g_ram + psp_off((rec + 36u))), g_ram[psp_off((rec + 9u))]); std::fprintf(stderr, "hud %08X rec %08X (char %d) kind %u variant %u -> %08X:", hud, rec, ok(rec, 8) ? static_cast<int>(static_cast<int8_t>(g_ram[psp_off((rec + 6u))])) : -1, kind, var, obj);
         for (uint32_t o = 0; o < 0x60 && ok(obj, 0x60); o += 4) std::fprintf(stderr, " %08X", rd(obj + o)); std::fprintf(stderr, "\n"); }
+}
+// (pool_own_sweep, at every battle setup after the leftover unload) The model pool blocks the tag code's own steps made in an earlier battle (hooks_models.cpp,
+// dissidia_pool_own_take): a mid-battle character load's side structures once that character's files are gone, and the portrait_for sprites once their HUD is
+// gone; retail never frees either. Kept: a load block whose character is still loaded (own load, leftover, or its model file found), or of no known character.
+// The portrait cache is dropped with them (a new HUD at the same address would otherwise be handed the freed sprites). PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1: off.
+void pool_own_sweep() {
+    TtStep tt_step_("pool_own_sweep");
+    static const bool off = ENV_HOT("PSPRECOMP_TAGTEAM_NOPOOLSWEEP") != nullptr;
+    std::vector<std::array<uint32_t, 5>> v; const int stale = dissidia_pool_own_take(g_ram, v);
+    const uint32_t pool = dissidia_model_pool_block(); if (off || !pool || v.empty()) return;
+    const uint32_t mgr = rd(FILE_MGR_PTR);
+    std::map<int, bool> loaded;
+    auto still = [&](int c) { auto f = loaded.find(c); if (f != loaded.end()) return f->second;
+        bool l = g_own_load.count(c) || g_leftover_load.count(c);
+        if (!l) { const uint32_t rec = info_for_char(c); const uint32_t id = rec ? rdh(rec) : 0xFFFFu; if (id != 0xFFFFu && ok(mgr, 0x10) && call(FILE_FIND, mgr, id)) l = true; }
+        return loaded[c] = l; };
+    int n[4] = {}, kept = 0; uint32_t bytes = 0; bool ports = false;
+    for (const auto& b : v) {
+        const int kind = static_cast<int>(b[2]), c = static_cast<int>(b[3]);
+        if (kind != 3 && (c <= 0 || still(c))) { kept++; if (g_log) std::fprintf(stderr, "[POOLGEN]   kept %08X (%u B, %s, char %d: %s)\n", b[0], b[4], kind == 1 ? "load" : "spawn", c, c <= 0 ? "no character" : "still loaded"); continue; }
+        call(0x0885C538u, pool, b[0], b[1]); n[kind & 3]++; bytes += b[4]; if (kind == 3) ports = true;
+    }
+    if (ports) { g_port_hud = 0; g_port_obj.clear(); g_port_pic_char.clear(); g_port_sum.clear(); g_port_orig_pic[0] = g_port_orig_pic[1] = 0; g_port_node[0] = g_port_node[1] = g_port_node_orig[0] = g_port_node_orig[1] = 0; }
+    static int lg = 0; if (lg++ < 40) std::fprintf(stderr, "[POOLGEN] setup: %u KB of the earlier battles' blocks freed (load %d, spawn %d, portrait %d blocks), %d kept (character still loaded / unknown), %d already gone\n",
+                                                 bytes >> 10, n[1], n[2], n[3], kept, stale);
 }
 // A portrait sprite for any character (cached per charId), made like the HUD setup does and hidden; its picture (+0x10) is lent to the side's portrait.
 uint32_t portrait_for(int c, unsigned variant = 0) {   // variant 1 = the character's second form picture (<name>_2.gim: Cecil's Paladin icon), the sprite the form selector node swaps in
@@ -20601,6 +20697,7 @@ void dissidia_tagteam_install(uint8_t* rdram) {
     //
     // PSPRECOMP_TAGTEAM_POOL_EXTRA=<bytes> overrides; PSPRECOMP_TAGTEAM_NOPOOL=1 keeps retail sizes.
     if (!g_chase_b) if (const uint32_t b = psp_kmem_bump_alloc_named_r2(0x100u, "TAGTEAM_CHASE2")) g_chase_b = (b + 63u) & ~63u;   // first: the later blocks' sizes depend on settings, and every copy must hold it at the same address
+    if (!g_sndx) g_sndx = psp_kmem_bump_alloc_named_r2(16u * (SND_ALL - SND_LIB), "TAGTEAM_SNDBANKS");   // the same: taken at the first need, it moved the later blocks only on the copy whose session had needed it
     if (!g_load_heap_block) {
         g_load_heap_size = load_heap_size();
         // the fixed model layout (hooks_models.cpp): high RAM, main RAM keeps its room for the model file heap; tracked by the rollback netcode there

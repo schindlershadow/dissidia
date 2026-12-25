@@ -20,12 +20,15 @@
 #define PSP_GLSL_VERSION "#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n"
 // Occlusion-query diagnostics (PSPRECOMP_3D_DIAG*) only need "anything drawn?": the boolean query is the ES equivalent.
 #define GL_SAMPLES_PASSED GL_ANY_SAMPLES_PASSED
-// glGetBufferSubData (the GE verify harness) through a mapping; glMultiDrawArrays (ES has only the EXT extension) as a loop.
+// glGetBufferSubData (the GE verify harness) through a mapping; glMultiDrawArrays (ES has only the EXT extension)
+// as a loop, or the Vulkan layer's own (vkgl_api.cpp sets the pointer: one by one, the hundreds of short strips of a fight each cost a whole draw).
 #include <cstring>
 inline void glGetBufferSubData(GLenum target, GLintptr off, GLsizeiptr n, void* dst) {
     if (void* p = glMapBufferRange(target, off, n, GL_MAP_READ_BIT)) { std::memcpy(dst, p, (size_t)n); glUnmapBuffer(target); }
 }
+inline void (*g_psp_multi_draw)(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) = nullptr;
 inline void glMultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) {
+    if (g_psp_multi_draw) { g_psp_multi_draw(mode, first, count, n); return; }
     for (GLsizei i = 0; i < n; i++) glDrawArrays(mode, first[i], count[i]);
 }
 // ES has no glPointSize: the vertex shader writes gl_PointSize from u_psize, which ge_shader uploads from this value.

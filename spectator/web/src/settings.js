@@ -13,7 +13,10 @@ export const onSettings = (f) => { subs.add(f); return () => subs.delete(f); };
 export const reducedMotion = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
 /** effects level: 'full' | 'calm' (no shake / slow-mo / particles) | 'off' */
 export const fxLevel = () => (cur.fx === 'off' ? 'off' : (reducedMotion() || cur.fx === 'calm') ? 'calm' : 'full');
+let gl;   // asked once: every probe makes a WebGL context, which held the page ~0.1 s each time a plate or list was built
 export function webglOK() {
-  try { const c = document.createElement('canvas'); return !!(window.WebGL2RenderingContext && c.getContext('webgl2')) || !!(window.WebGLRenderingContext && c.getContext('webgl')); } catch (e) { return false; }
+  if (gl !== undefined) return gl;
+  try { const c = document.createElement('canvas'); gl = !!(window.WebGL2RenderingContext && c.getContext('webgl2')) || !!(window.WebGLRenderingContext && c.getContext('webgl')); } catch (e) { gl = false; }
+  return gl;
 }
 export const use3D = () => (cur.renderer === '2d' ? false : cur.renderer === '3d' ? webglOK() : webglOK());

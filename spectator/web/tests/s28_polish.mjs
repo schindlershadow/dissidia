@@ -17,7 +17,7 @@ try {
   await p.goto(env.url + '#/player/p1'); await p.waitForSelector('.hrow.mine');
   const rows = await p.$$eval('.hrow.mine', (e) => e.map((x) => [x.querySelector('.h-res').textContent, x.querySelector('.side').textContent]));
   ok(/^Win\+1\.[23]$/.test(rows[0][0]) && /^Loss\u22120\.[78]$/.test(rows[1][0]), 'result and rating change from the player\'s side: ' + JSON.stringify(rows));
-  ok(rows.every((r) => r[1].includes('as OldName')), 'their side comes first, with the name they used then');
+  ok(rows.every((r) => r[1].includes('under the name OldName')), 'their side comes first, with the name they used then');
   await p.context().close();
   // the lobby: a request that fails says so, Retry loads it
   p = await page(env); let down = true;
