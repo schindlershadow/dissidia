@@ -108,7 +108,7 @@ void StageMeshes::next(bool wait) {
         Meshes m = job_.get();
         if (!drop_) { meshes_ = std::move(m); change_++; }
         drop_ = false;
-        const auto now = std::chrono::steady_clock::now(); rest_ = now + 4 * (now - began_);   // the camera shows new parts all the time: at most a fifth of one core
+        const auto now = std::chrono::steady_clock::now(); rest_ = now + 2 * (now - began_);   // the camera shows new parts all the time: at most a third of one core
     }
     if (const bool c = psp_relief_level() == 1; c != coarse_) { coarse_ = c; dirty_ = !parts_.empty(); }
     const bool quiet = added_ == 0 || ++waited_ > 20; added_ = 0;   // the stage comes in over a few pictures: not one job for each

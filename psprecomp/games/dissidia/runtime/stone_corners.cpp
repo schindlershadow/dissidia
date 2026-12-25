@@ -46,32 +46,54 @@ uint64_t cell_key(int x, int y, int z) { return uint64_t(x & 0x1FFFFF) << 42 | u
 template <class F> void cells(V3 lo, V3 hi, F f, float c = CELL) { for (int x = cell(lo.x, c); x <= cell(hi.x, c); x++) for (int y = cell(lo.y, c); y <= cell(hi.y, c); y++) for (int z = cell(lo.z, c); z <= cell(hi.z, c); z++) f(cell_key(x, y, z)); }
 V3 low(V3 a, V3 b) { return {std::min(a.x, b.x), std::min(a.y, b.y), std::min(a.z, b.z)}; }
 V3 high(V3 a, V3 b) { return {std::max(a.x, b.x), std::max(a.y, b.y), std::max(a.z, b.z)}; }
+// The cells within e of the line from a to b (not a point), and some around them: through its longest direction, one layer at a time, so no cell comes twice
+template <class F> void cells_along(V3 a, V3 b, float e, float size, F f) {
+    const V3 d = b - a; const float D[3] = {d.x, d.y, d.z}, A[3] = {a.x, a.y, a.z}; const int u = std::fabs(D[0]) >= std::fabs(D[1]) && std::fabs(D[0]) >= std::fabs(D[2]) ? 0 : std::fabs(D[1]) >= std::fabs(D[2]) ? 1 : 2;
+    const float from = std::min(A[u], A[u] + D[u]) - e, till = std::max(A[u], A[u] + D[u]) + e;
+    for (int c = cell(from, size); c <= cell(till, size); c++) {
+        const float t0 = std::clamp((float(c) * size - e - A[u]) / D[u], 0.f, 1.f), t1 = std::clamp((float(c + 1) * size + e - A[u]) / D[u], 0.f, 1.f); int lo[3], hi[3];
+        for (int k = 0; k < 3; k++) { const float x = A[k] + D[k] * t0, y = A[k] + D[k] * t1; lo[k] = k == u ? c : cell(std::min(x, y) - e, size); hi[k] = k == u ? c : cell(std::max(x, y) + e, size); }
+        for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++) f(x, y, z);
+    }
+}
+
+// Lists by cell. (Most cells on a line's way are empty, and a stage asks for ten million: a table without chains answers those at once)
+struct Grid {
+    static constexpr uint64_t NONE = ~0ull;
+    std::vector<uint64_t> key = std::vector<uint64_t>(1024, NONE); std::vector<uint32_t> at = std::vector<uint32_t>(1024); std::vector<std::vector<uint32_t>> lists;
+    size_t slot(uint64_t k) const { size_t i = (k * 0x9E3779B97F4A7C15ull) >> 32 & (key.size() - 1); while (key[i] != NONE && key[i] != k) i = (i + 1) & (key.size() - 1); return i; }
+    const std::vector<uint32_t>* find(uint64_t k) const { const size_t i = slot(k); return key[i] == NONE ? nullptr : &lists[at[i]]; }
+    void add(uint64_t k, uint32_t v) {
+        size_t i = slot(k);
+        if (key[i] == NONE) {
+            if (lists.size() * 4 >= key.size()) { Grid g; g.key.assign(key.size() * 2, NONE); g.at.resize(key.size() * 2); for (size_t j = 0; j < key.size(); j++) if (key[j] != NONE) { const size_t n = g.slot(key[j]); g.key[n] = key[j]; g.at[n] = at[j]; } key.swap(g.key); at.swap(g.at); i = slot(k); }
+            key[i] = k; at[i] = uint32_t(lists.size()); lists.emplace_back();
+        }
+        lists[at[i]].push_back(v);
+    }
+    void clear() { key.assign(key.size(), NONE); lists.clear(); }
+};
 
 struct Points {
     float near = NEAR, size = CELL;
-    std::vector<V3> p; std::unordered_map<uint64_t, std::vector<uint32_t>> at;
+    std::vector<V3> p; Grid at;
     uint32_t weld(V3 q) {
         uint32_t id = ~0u; const V3 e{near, near, near};
-        cells(q - e, q + e, [&](uint64_t k) { if (id == ~0u) if (const auto it = at.find(k); it != at.end()) for (uint32_t i : it->second) if (const V3 d = p[i] - q; dot(d, d) < near * near) { id = i; return; } }, size);
+        cells(q - e, q + e, [&](uint64_t k) { if (id == ~0u) if (const auto* l = at.find(k)) for (uint32_t i : *l) if (const V3 d = p[i] - q; dot(d, d) < near * near) { id = i; return; } }, size);
         if (id != ~0u) return id;
-        at[cell_key(cell(q.x, size), cell(q.y, size), cell(q.z, size))].push_back(uint32_t(p.size())); p.push_back(q);
+        at.add(cell_key(cell(q.x, size), cell(q.y, size), cell(q.z, size)), uint32_t(p.size())); p.push_back(q);
         return uint32_t(p.size() - 1);
     }
     // the points on the way from a to b, without the ends: how far along (0..1), id
     void between(V3 a, V3 b, std::vector<std::pair<float, uint32_t>>& out) const {
         out.clear();
         const V3 d = b - a; const float l = len(d); if (l < 4 * near) return;
-        // through the cells along the line's longest direction, one layer at a time: no cell comes twice
-        const float D[3] = {d.x, d.y, d.z}, A[3] = {a.x, a.y, a.z}; const int u = std::fabs(D[0]) >= std::fabs(D[1]) && std::fabs(D[0]) >= std::fabs(D[2]) ? 0 : std::fabs(D[1]) >= std::fabs(D[2]) ? 1 : 2;
-        const float from = std::min(A[u], A[u] + D[u]) - near, till = std::max(A[u], A[u] + D[u]) + near;
-        for (int c = cell(from, size); c <= cell(till, size); c++) {
-            const float t0 = std::clamp((float(c) * size - near - A[u]) / D[u], 0.f, 1.f), t1 = std::clamp((float(c + 1) * size + near - A[u]) / D[u], 0.f, 1.f); int lo[3], hi[3];
-            for (int k = 0; k < 3; k++) { const float x = A[k] + D[k] * t0, y = A[k] + D[k] * t1; lo[k] = k == u ? c : cell(std::min(x, y) - near, size); hi[k] = k == u ? c : cell(std::max(x, y) + near, size); }
-            for (int x = lo[0]; x <= hi[0]; x++) for (int y = lo[1]; y <= hi[1]; y++) for (int z = lo[2]; z <= hi[2]; z++) if (const auto it = at.find(cell_key(x, y, z)); it != at.end()) for (uint32_t i : it->second) {
+        cells_along(a, b, near, size, [&](int x, int y, int z) {
+            if (const auto* in = at.find(cell_key(x, y, z))) for (uint32_t i : *in) {
                 const float t = dot(p[i] - a, d) / (l * l); if (t * l < 2 * near || (1 - t) * l < 2 * near) continue;
                 if (const V3 off = p[i] - (a + d * t); dot(off, off) < near * near) out.push_back({t, i});
             }
-        }
+        });
         std::sort(out.begin(), out.end()); out.erase(std::unique(out.begin(), out.end()), out.end());
     }
 };
@@ -84,8 +106,8 @@ struct Field {
     static constexpr size_t KNOWN = 1 << 16;
     struct Known { V3 p, to; int thing = 0; uint32_t time = 0; };
     mutable std::vector<Known> known = std::vector<Known>(KNOWN); uint32_t time = 0;
-    std::vector<Cut> cuts; std::unordered_map<uint64_t, std::vector<uint32_t>> at;
-    const std::vector<uint32_t>& near(V3 p) const { static const std::vector<uint32_t> none; const auto it = at.find(cell_key(cell(p.x), cell(p.y), cell(p.z))); return it == at.end() ? none : it->second; }
+    std::vector<Cut> cuts; Grid at;
+    const std::vector<uint32_t>& near(V3 p) const { static const std::vector<uint32_t> none; const auto* l = at.find(cell_key(cell(p.x), cell(p.y), cell(p.z))); return l ? *l : none; }
     static float away(const Cut& c, V3 p, float* h = nullptr) { const float t = dot(p - c.a, c.up); if (h) *h = t; return len(p - (c.a + c.up * std::clamp(t, 0.f, c.length))); }
     // The radius there: that of the nearest edges, going over smoothly into a smaller one's
     // (thing: only that one's edges count; -1 = all)
@@ -234,7 +256,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
         const double box = double(cell(hi.x) - cell(lo.x) + 1) * (cell(hi.y) - cell(lo.y) + 1) * (cell(hi.z) - cell(lo.z) + 1);
         const auto take = [&](uint32_t e) { const Cut& c = field.cuts[e]; if (thing >= 0 && c.thing != thing) return; const V3 a = low(c.a, c.b), b = high(c.a, c.b); const float g = c.reach; if (a.x - g > hi.x || a.y - g > hi.y || a.z - g > hi.z || b.x + g < lo.x || b.y + g < lo.y || b.z + g < lo.z || apart(c, p, 3, sizeof(V3))) return; close.push_back(e); };
         if (box > double(field.cuts.size())) for (uint32_t e = 0; e < field.cuts.size(); e++) take(e);
-        else { cells(lo, hi, [&](uint64_t k) { if (const auto it = field.at.find(k); it != field.at.end()) for (uint32_t e : it->second) take(e); }); std::sort(close.begin(), close.end()); close.erase(std::unique(close.begin(), close.end()), close.end()); }
+        else { cells(lo, hi, [&](uint64_t k) { if (const auto* l = field.at.find(k)) for (uint32_t e : *l) take(e); }); std::sort(close.begin(), close.end()); close.erase(std::unique(close.begin(), close.end()), close.end()); }
     };
     struct Corner { float w[3]; V3 p; };   // of a triangle's piece: how much of each vertex
     using Poly = std::vector<Corner>;
@@ -248,7 +270,7 @@ std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>
         field.cuts.erase(std::remove_if(field.cuts.begin(), field.cuts.end(), [&](const Cut& c) { return c.r < LEAST; }), field.cuts.end());
         for (size_t i = 0; i < field.cuts.size(); i++) {
             Cut& c = field.cuts[i]; c.reach = std::max(1.f, c.tan) * c.r * 1.15f + 0.02f;
-            const float e = std::max(c.reach, REACH) + 0.02f; cells(low(c.a, c.b) - V3{e, e, e}, high(c.a, c.b) + V3{e, e, e}, [&](uint64_t k) { field.at[k].push_back(uint32_t(i)); });
+            const float e = std::max(c.reach, REACH) + 0.02f; cells_along(c.a, c.b, e, CELL, [&](int x, int y, int z) { if (Field::away(c, V3{x + 0.5f, y + 0.5f, z + 0.5f} * CELL) < e + 0.87f * CELL) field.at.add(cell_key(x, y, z), uint32_t(i)); });   // (0.87: from a cell's middle to its corner)
         }
         field.changed();
         for (size_t d = 0; d < draws.size(); d++) {
