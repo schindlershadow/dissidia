@@ -1474,7 +1474,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t exb = r32(0x08A405E0u);   // the EX Burst controller: phase +632, 0 = no burst
         const bool burst = ok(exb) && r32(exb + 632u) != 0;
         const bool held = g_fight_held_tick && g_tick - g_fight_held_tick <= 2;
-        psp_fg_allow(fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held);
+        const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
+        psp_fg_allow(fighting);
+        psp_display_set_clock_fight(fighting && l30_active() && l30_clock_paced());
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -3219,7 +3221,7 @@ void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
 // True while the debug menu / test harness has the CPU brains switched off (tagteam.cpp hooks the same brain tick and has to honour it).
 bool dissidia_cpu_ai_off() { return (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed); }
 // The battle pause menu is being built (menu_settings.cpp): the ultrawide HUD sides go back to the middle at once.
-void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); psp_fg_allow(false); }
+void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); psp_fg_allow(false); psp_display_set_clock_fight(false); }
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;

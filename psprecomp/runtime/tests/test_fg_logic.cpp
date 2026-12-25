@@ -1,5 +1,6 @@
 // Frame generation's decisions (psp_fg_logic.h): sizes, the vsync limit, the loss window, what is sent with which value.
 #include "psp_fg_logic.h"
+#include "psp_vblank_late.h"
 #include <vector>
 #include <cstdio>
 
@@ -164,6 +165,13 @@ int main() {
         batch(); done = 4;   // one that cannot be taken over is dropped, the rest follow
         CHECK(fg_collect(p, ht, 1, [&](uint64_t) { return true; }, [&](int k) { return k != 1; }) == 1 && p.empty());
     }
+    // The vertical sync wait (psp_vblank_late.h), not frame generation's own
+    for (int hz : {60, 90, 120})
+        for (bool fg : {false, true}) CHECK(psp_vblank_late_fraction(nullptr, true, hz, fg) == 1.0);   // a clock-paced fight, Off or FG
+    CHECK(psp_vblank_late_fraction(nullptr, false, 90, false) == 0.5 && psp_vblank_late_fraction("", false, 120, false) == 0.5);   // menu, pause, a fight not clock-paced
+    CHECK(psp_vblank_late_fraction(nullptr, false, 60, false) == 0 && psp_vblank_late_fraction(nullptr, false, 60, true) == 0.5);
+    CHECK(psp_vblank_late_fraction("0.3", true, 90, false) == 0.3 && psp_vblank_late_fraction("0.3", false, 90, false) == 0.3);
+    CHECK(psp_vblank_late_fraction("0", true, 90, false) == 0 && psp_vblank_late_fraction("0", false, 90, true) == 0);
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

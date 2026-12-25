@@ -61,6 +61,18 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Late frames in a fight
+
+In a running fight whose 30 Hz logic is paced by the clock (play; not at the 30 fps cap) a frame that missed its vblank goes
+out at once instead of waiting for the next one, with any higher frame cap and with or without frame generation (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu,
+the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under half a period late
+(above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+
+On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
+frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
+the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
+Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
+
 ## Frame generation
 
 Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
@@ -91,10 +103,6 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
   Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
-- **Vertical sync wait:** with a mode picked in a running fight, a late frame goes at once instead of sleeping to the next vblank
-  (`PSPRECOMP_VBLANK_LATE` in `../../../docs/ENV_FLAGS.md`). On a Steam Deck the sleep let the CPU clock fall (about 2.0 instead of
-  3.1 GHz or more), so a heavy fight ran far below what the machine can do. The price is power: the chip draws about 15 W instead of
-  8 W in such a fight.
 - **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
   (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
   32 MiB at 4K).

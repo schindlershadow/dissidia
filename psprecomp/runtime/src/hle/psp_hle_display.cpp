@@ -1,4 +1,5 @@
 #include "psp_fg.h"
+#include "psp_vblank_late.h"
 #include "psp_present_sync.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
@@ -84,6 +85,7 @@ static std::chrono::steady_clock::time_point g_vb_anchor = g_vblank_epoch;   // 
 static uint64_t g_vb_base = 0;
 static std::chrono::nanoseconds g_vb_period = k_vblank_period;
 static int g_vb_hz = 60;
+static std::atomic<bool> g_clock_fight{false};   // psp_display_set_clock_fight
 
 // PSPRECOMP_VCLOCK=1: virtual clock advancing exactly one period per vblank
 // wait return; all time HLE (system time, vcount) derives from it so the game
@@ -132,6 +134,8 @@ void psp_display_set_unlocked(bool on) {
 }
 bool psp_display_unlocked() { return g_unlocked.load(std::memory_order_relaxed); }
 
+void psp_display_set_clock_fight(bool on) { g_clock_fight.store(on, std::memory_order_relaxed); }
+
 void psp_display_set_vblank_hz(int hz) {
     if (hz < 30) hz = 30;
     if (hz > 480) hz = 480;
@@ -178,23 +182,23 @@ static void hle_sceDisplayWaitVblankStart(
         if (!g_vclock_on && rest > rest.zero())
             g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(rest).count());
     } else {
-        // Above 60 Hz, or while frames are generated, a frame finishing slightly after its vblank would sleep a whole extra
-        // period (30 real frames where 50 fit). Within `tol` of the boundary it is let through at once; the next frame is
-        // back on the grid by itself. With frame generation on in a fight any late frame goes at once: on the Steam Deck the extra
-        // work tipped frames past half a period, and sleeping there left the CPU at a low clock (45 real frames where 85
-        // fit at 90 Hz).
-        // PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
-        static const double tol = [] { const char* e = ENV_HOT("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
+        // Above 60 Hz a frame finishing slightly after its vblank would sleep a whole extra period (30 real frames where 50
+        // fit). Within the fraction of a period it is let through at once; the next frame is back on the grid by itself.
+        // In a clock-paced fight any late frame goes at once, at every rate: on the Steam Deck the sleep left the CPU at a
+        // low clock (60 real frames where 88 fit at 90 Hz). Where these waits pace the logic (menus, a fight that is not
+        // clock-paced, where online time sync sleeps whole frames) nothing changes.
+        // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides, 0 = off.
+        static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
+        extern std::atomic<bool> g_ge_resim;
+        const bool clock_fight = g_clock_fight.load(std::memory_order_relaxed) && !g_ge_resim.load();
+        const bool generating = psp_fg_stats().active;
         bool late_ok = false;
-        if (tol > 0) {
+        {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            // FgStats::fight: a mode picked, also while it idles or measures, so the wait does not change under its feet
-            extern std::atomic<bool> g_ge_resim;
-            const FgStats fg = psp_fg_stats();
-            const bool gen = fg.fight && !g_ge_resim.load();
-            late_ok = (g_vb_hz > 60 || fg.active || gen) && prev > t_last_game &&
-                      (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * (gen ? std::max(tol, 1.0) : tol));
+            const double tol = psp_vblank_late_fraction(env, clock_fight, g_vb_hz, generating);
+            late_ok = tol > 0 && prev > t_last_game &&
+                      (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {
             // Unlocked: no wait for the boundary; only a floor on the frame time (a frame that costs a few microseconds would spin a core)

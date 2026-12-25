@@ -39,7 +39,7 @@ bool psp_fg_available(std::string* why);
 // the game's draws or when it is idle.
 void psp_fg_poll();
 bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
-struct FgStats { int real, shown, generated; bool active, fight; };   // fight: a mode is on in a running fight, generating or not
+struct FgStats { int real, shown, generated; bool active; };
 FgStats psp_fg_stats();
 // Render thread: something else is about to be shown (menu, liveness present): queued frames are dropped at once.
 void psp_fg_interrupt();
