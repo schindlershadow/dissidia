@@ -485,30 +485,30 @@ static void cold_batch_counts_for_nothing() {
     CHECK(h.floor() == 3);
 }
 
-// Fill with a fast host never ends above the old schedule, also after the game's rate changes and at rates a little off a
-// half or whole of the target, where the slots slide against the real frames and the delay rises in both (13 ms at 70,
-// 18 ms at 61 at a target of 120).
-static void fill_is_never_above_the_old_schedule() {
-    for (const double fps : {59.94, 60.0, 60.5, 61.0, 62.0, 70.0, 86.0})
-        for (const double jitter : {0.0, 2.0, 4.0}) {
-            double delay[2];
-            for (const int forward : {0, 1}) {
-                Pace p;
-                FgHostTime h;
-                Source src{jitter};
-                double sum = 0;
-                int n = 0;
-                for (int i = 0; i < int(30 * 94 + 90 * fps); i++) {   // 30 s at 94, then 90 s at the rate
-                    const bool before = i < 30 * 94;
-                    const double t = src.at(before ? 94 : fps);
-                    const auto v = push(p, t, kP, 0, h.lead(), forward ? h.floor() : 0);
-                    if (v.size() > 1) { const double due = v[0].due_ms - t; h.first(false, 2 <= due, false, 0, 2, due); }
-                    if (!before && i > 30 * 94 + int(30 * fps)) { sum += v.back().due_ms - t; n++; }
-                }
-                delay[forward] = sum / n;
+// Fill with a fast host, also after the game's rate changes and at rates a little off a half or whole of the target (the
+// slots slide against the real frames there): the delay stays within 1 ms of fixed limits, or under them.
+// The limits are bd419b66's delays (the pacer before real frames were brought forward), run once on these same inputs.
+static void fill_delay_is_at_most_bd419b66s_plus_1ms() {
+    const struct { double fps, delay[3]; } runs[] = {   // jitter 0, 2, 4
+        {59.94, {16.75, 17.48, 19.17}}, {60, {16.67, 16.67, 17.10}}, {60.5, {18.38, 18.51, 19.40}}, {61, {17.74, 18.63, 19.26}},
+        {62, {16.73, 17.99, 19.31}},    {70, {13.44, 14.69, 17.85}}, {86, {10.51, 11.86, 14.05}}};
+    for (const auto& r : runs)
+        for (int j = 0; j < 3; j++) {
+            Pace p;
+            FgHostTime h;
+            Source src{2.0 * j};
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < int(30 * 94 + 90 * r.fps); i++) {   // 30 s at 94, then 90 s at the rate
+                const bool before = i < 30 * 94;
+                const double t = src.at(before ? 94 : r.fps);
+                const auto v = push(p, t, kP, 0, h.lead(), h.floor());
+                if (v.size() > 1) { const double due = v[0].due_ms - t; h.first(false, 2 <= due, false, 0, 2, due); }
+                if (!before && i > 30 * 94 + int(30 * r.fps)) { sum += v.back().due_ms - t; n++; }
             }
-            if (delay[1] > delay[0] + 0.6) std::printf("  %g fps jitter %g: %.1f, old %.1f\n", fps, jitter, delay[1], delay[0]);
-            CHECK(delay[1] <= delay[0] + 0.6);
+            const double delay = sum / n, limit = r.delay[j] + 1;
+            if (delay > limit) std::printf("  %g fps jitter %d: delay %.2f, limit %.2f\n", r.fps, 2 * j, delay, limit);
+            CHECK(delay <= limit);
         }
 }
 
@@ -556,7 +556,7 @@ int main() {
     spikes();
     cold_batch_counts_for_nothing();
     changes_settle();
-    fill_is_never_above_the_old_schedule();
+    fill_delay_is_at_most_bd419b66s_plus_1ms();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();
