@@ -85,8 +85,13 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
 - Guest memory is never written, so rollback and netplay state do not change.
-- **Delay:** interpolation needs the next real frame, so it adds about one real frame of input delay while it generates. The game's own
-  figure (frame arrival to its due time): 16.7 ms at 60 real fps, 33.3 ms at 30. Pad-to-screen delay has not been measured.
+- **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
+  the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
+  is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
+  Pad-to-screen delay has not been measured.
+- **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
+  (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
+  32 MiB at 4K).
 
 ### Platforms and engines
 
@@ -121,7 +126,8 @@ The generator is a separate program; the game talks to it over a local socket (W
 up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
 [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
-HUD over each and queues them on the presenter thread. It works at the render target's size, never above the picture in the window and
+HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
+`ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated. It works at the render target's size, never above the picture in the window and
 never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_fg_logic.h`.
 
 ### How it fails
@@ -174,7 +180,8 @@ Memory over 10 minutes on the GTX 1660 SUPER stayed flat; the MAKO FG host used 
 - `ctest -R 'fg_|lossless_find|present_queue|settings_fg'`: no download and no engine needed. `fg_host` runs against a fake host; with
   `PSPRECOMP_MAKO_FG_DIR` set it also runs the real one. `PSPRECOMP_FG_HELPER=<helper> PSPRECOMP_FG_ARG=<model folder or
   Lossless.dll> test_fg_host real_host_midpoint` checks a helper.
-- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture; `tools/fg_check.py run --work <dir> --mako <dir>
+- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture at every pixel; its `run` case `hudsame` that a
+  generated frame carries its real frame's HUD byte for byte, and `2x` that no HUD is in the engine's output; `tools/fg_check.py run --work <dir> --mako <dir>
   --cases ...` plays fights and checks each rule above (its header lists the cases). Rate cases need a GPU that holds the rate: on a
   GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps.
 
