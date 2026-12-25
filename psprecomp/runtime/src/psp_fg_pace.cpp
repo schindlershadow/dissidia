@@ -15,12 +15,13 @@ constexpr double kUp = 0.1;      // ms a real frame: the shift growing
 constexpr double kUpBehind = 1;  // the same while clearly behind the host's time
 constexpr double kBehind = 4;    // ms short of the lead: past the host's spread (LSFG 1.5..4.5) and most phase dips (~10 a minute pass it at 30 -> 90 with jitter; harmless)
 constexpr double kDown = 0.02;   // ms a real frame: the shift shrinking
+constexpr double kStep = 0.5;    // ms a host time: the estimate growing (and a 19th of it shrinking)
 constexpr int kOutliers = 3;     // of 256 host times: longer ones than the 4th longest do not move the schedule
 constexpr double kWindowMs = 2000;   // the lead runs through its range as the two clocks slide: the lowest of 2-4 s counts
 }
 
-void FgHostTime::add(double ms, Seen seen, double kStep) {   // up kStep for a longer time, down a 19th of it for a shorter one: the 95th percentile
-    if (ms > est_ ? seen != Within : seen == Over && ms == est_) est_ = std::min({est_ + kStep, std::max(ms, est_ + 0.5), kMaxHost + extra_});   // a big step never past ms
+void FgHostTime::add(double ms, Seen seen) {   // up kStep for a longer time, down a 19th of it for a shorter one: the 95th percentile
+    if (ms > est_ ? seen != Within : seen == Over && ms == est_) est_ = std::min(est_ + kStep, kMaxHost + extra_);
     else if (ms <= est_ && seen != Over) est_ = std::max(0.0, est_ - kStep / 19);
 }
 

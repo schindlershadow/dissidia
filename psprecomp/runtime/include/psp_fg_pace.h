@@ -47,7 +47,7 @@ public:
     // What one real frame showed: it was finished ms after the arrival (Took), by then at the latest (Within: it was
     // already there when looked at), or not yet (Over).
     enum Seen { Took, Within, Over };
-    void add(double ms, Seen seen, double step = 0.5);
+    void add(double ms, Seen seen);
     // The first generated frame of a real frame, times in ms after its arrival: looked at at look_ms (there: finished by
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
