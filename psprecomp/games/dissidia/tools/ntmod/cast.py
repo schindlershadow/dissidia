@@ -1314,6 +1314,9 @@ OUTFIT['ten110_2p'] = {'retail_skin': [2],   # the dress with its train: patches
   'rebind': {},
   'tags': {}}
 OUTFIT['ten110_3p'] = {'cape': None,
+  'hang': [{'part': [18, 19, 20, 30], 'nt': ['g1_clothbone_%d' % i for i in range(12, 37)], 'lean': 16,   # the long braid, down her back
+            'path': [(1.36, {'neck': 1.0}), (1.22, {'waist': 1.0}), (1.0, {'waist': 1.0}), (0.88, {'hip': 1.0}),
+                     (0.5, {'l_femur': 0.5, 'r_femur': 0.5})]}],   # (not the shins, as retail's: its end curled up when a knee bent)
   'double_sided': [26, 27, 28, 30],
   'drop': [23, 25, 200],
   'face': {'keep': [], 'part': 11, 'texture': 38},

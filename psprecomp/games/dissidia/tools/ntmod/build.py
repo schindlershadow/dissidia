@@ -772,6 +772,9 @@ def _hang(co, W, sw0, part, specs, rig_bytes, gmo_pos, log, top=0.25):
     from scipy.spatial import cKDTree
     from .weapons import rig_parts
     for sp in specs:
+        if sp.get('path'):
+            _braid(co, W, sw0, part, sp, log)
+            continue
         if sp.get('chain'):
             _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log)
             continue
@@ -851,6 +854,31 @@ def _strand(co, W, sw0, part, sp, rig_bytes, gmo_pos, log):
         W[i] = {b: y for b, y in w.items() if y > 1e-4}
         n += 1
     log('hang: parts %s, %d of %d vertices along %s, turned %.0f deg, %.2f long (retail %.2f)' % (sp['part'], n, len(sel), '-'.join(ch), np.degrees(ang), L, at[-1]))
+
+
+def _braid(co, W, sw0, part, sp, log):
+    """hang's `path` form: a braid down the back, where retail has no bone for it but shares it out by height (gunner Yuna's:
+    NT's lies blown back at 34 degrees, and rigid with the head it stood out like a rod). `nt`: the NT bones that swing it;
+    `lean`: degrees off the vertical, backwards; `path`: [(y, {bone: weight})], top first. co: GMO space, changed in place"""
+    sel = np.flatnonzero(np.isin(part, sp['part']))
+    share = np.array([sum(sw0[i].get(b, 0.0) for b in sp['nt']) for i in sel])
+    sel, share = sel[share > 0.01], np.minimum(share[share > 0.01], 1.0)
+    p = co[sel]
+    piv = p[p[:, 1] > p[:, 1].max() - 0.03].mean(0)
+    tip = p[np.argmin(p[:, 1])] - piv
+    ang = np.radians(sp['lean']) - np.arctan2(-tip[2], -tip[1])     # about x, from its own lean to the one wanted
+    a, y, z = ang * share, p[:, 1] - piv[1], p[:, 2] - piv[2]
+    co[sel, 1] = piv[1] + y * np.cos(a) - z * np.sin(a)
+    co[sel, 2] = piv[2] + z * np.cos(a) + y * np.sin(a)
+    at = np.array([h for h, _w in sp['path']])[::-1]
+    bones = sorted({b for _h, w in sp['path'] for b in w})
+    on = np.array([[w.get(b, 0.0) for b in bones] for _h, w in sp['path']])[::-1]
+    for i, f in zip(sel, share):
+        w = {b: x * (1 - f) for b, x in W[i].items()}
+        for b, col in zip(bones, on.T):
+            w[b] = w.get(b, 0.0) + f * float(np.interp(co[i, 1], at, col))
+        W[i] = {b: x for b, x in w.items() if x > 1e-4}
+    log('hang: braid %s, %d vertices turned %.0f deg, down to y %.2f' % (sp['part'], len(sel), np.degrees(ang), co[sel, 1].min()))
 
 
 def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
