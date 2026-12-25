@@ -1,4 +1,5 @@
 #include "psp_fg.h"
+#include "psp_vblank_late.h"
 #include "psp_present_sync.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
@@ -83,6 +84,10 @@ static std::chrono::steady_clock::time_point g_vb_anchor = g_vblank_epoch;   // 
 static uint64_t g_vb_base = 0;
 static std::chrono::nanoseconds g_vb_period = k_vblank_period;
 static int g_vb_hz = 60;
+// psp_display_set_clock_fight: until when (steady ms) it holds. It is said again every game frame, so a loop that stops
+// saying it (a load, a quit to the menu, a failed online match) cannot leave it on.
+static std::atomic<int64_t> g_clock_fight_until{0};
+static int64_t steady_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
 // PSPRECOMP_VCLOCK=1: virtual clock advancing exactly one period per vblank
 // wait return; all time HLE (system time, vcount) derives from it so the game
@@ -131,6 +136,11 @@ void psp_display_set_unlocked(bool on) {
 }
 bool psp_display_unlocked() { return g_unlocked.load(std::memory_order_relaxed); }
 
+void psp_display_set_clock_fight(bool on) {
+    const bool was = g_clock_fight_until.exchange(on ? steady_ms() + 500 : 0) != 0;
+    if (was != on) std::fprintf(stderr, "[HLE] clock-paced fight: %s\n", on ? "late frames skip the vblank wait" : "over");
+}
+
 void psp_display_set_vblank_hz(int hz) {
     if (hz < 30) hz = 30;
     if (hz > 480) hz = 480;
@@ -177,16 +187,22 @@ static void hle_sceDisplayWaitVblankStart(
         if (!g_vclock_on && rest > rest.zero())
             g_clock_skew_us.fetch_add(std::chrono::ceil<std::chrono::microseconds>(rest).count());
     } else {
-        // Above 60 Hz, or while frames are generated (the render thread waits for the host inside the frame), a frame finishing
-        // slightly after its vblank would sleep a whole extra period (30 real frames where 50 fit). Within `tol` of the
-        // boundary it is let through at once; the next frame is back on the grid by itself.
-        // PSPRECOMP_VBLANK_LATE=<fraction of a period>, 0 = off.
-        static const double tol = [] { const char* e = ENV_HOT("PSPRECOMP_VBLANK_LATE"); return e && e[0] ? std::atof(e) : 0.5; }();
+        // Above 60 Hz a frame finishing slightly after its vblank would sleep a whole extra period (30 real frames where 50
+        // fit). Within the fraction of a period it is let through at once; the next frame is back on the grid by itself.
+        // In a clock-paced fight any late frame goes at once, at every rate: on the Steam Deck the sleep left the CPU at a
+        // low clock (60 real frames where 88 fit at 90 Hz). Where these waits pace the logic (menus, a fight that is not
+        // clock-paced, where online time sync sleeps whole frames) nothing changes.
+        // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides, 0 = off.
+        static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
+        extern std::atomic<bool> g_ge_resim;
+        const bool clock_fight = steady_ms() < g_clock_fight_until.load(std::memory_order_relaxed) && !g_ge_resim.load();
+        const bool generating = psp_fg_stats().active;
         bool late_ok = false;
-        if (tol > 0) {
+        {
             std::lock_guard<std::mutex> lk(g_vb_mutex);
             const auto prev = next - g_vb_period;   // the boundary just passed: only a frame that was running while it passed is late
-            late_ok = (g_vb_hz > 60 || psp_fg_stats().active) && prev > t_last_game &&
+            const double tol = psp_vblank_late_fraction(env, clock_fight, g_vb_hz, generating);
+            late_ok = tol > 0 && prev > t_last_game &&
                       (now + skew) - prev <= std::chrono::duration_cast<std::chrono::nanoseconds>(g_vb_period * tol);
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {

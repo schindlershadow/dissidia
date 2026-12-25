@@ -19,8 +19,11 @@ bool psp_fg_other_generator();
 inline bool psp_fg_layer_library(const std::string& file) {
     return file.find(".so") != std::string::npos && (file.find("lsfg") != std::string::npos || file.rfind("libmako-render.so", 0) == 0);
 }
-// Why the current picture size gets no generated frames ("" = nothing to say). Render thread.
+// Why no frames are generated (no host, or not at this picture size; "" = nothing to say): two lines, see fg_fail_text. Render thread.
 std::string psp_fg_refusal();
+// The player picked a mode: a host that was given up on is tried again. True: MAKO FG's files were found damaged, so they are
+// to be checked (and downloaded) again.
+bool psp_fg_retry();
 void psp_fg_dll_found();                    // a look found a usable Lossless.dll: LSFG may be started again
 // LSFG found no usable dll: no more starts until the mode changes or a look finds one (`found` counts those).
 struct FgNoDll {
@@ -37,6 +40,9 @@ void psp_fg_new_fight();                    // game module: a battle has begun; 
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
+// Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between
+// the game's draws or when it is idle.
+void psp_fg_poll();
 bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
 struct FgStats { int real, shown, generated; bool active; };
 FgStats psp_fg_stats();

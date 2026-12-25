@@ -485,6 +485,33 @@ static void cold_batch_counts_for_nothing() {
     CHECK(h.floor() == 3);
 }
 
+// Fill with a fast host, also after the game's rate changes and at rates a little off a half or whole of the target (the
+// slots slide against the real frames there): the delay stays within 1 ms of fixed limits, or under them.
+// The limits are bd419b66's delays (the pacer before real frames were brought forward), run once on these same inputs.
+static void fill_delay_is_at_most_bd419b66s_plus_1ms() {
+    const struct { double fps, delay[3]; } runs[] = {   // jitter 0, 2, 4
+        {59.94, {16.75, 17.48, 19.17}}, {60, {16.67, 16.67, 17.10}}, {60.5, {18.38, 18.51, 19.40}}, {61, {17.74, 18.63, 19.26}},
+        {62, {16.73, 17.99, 19.31}},    {70, {13.44, 14.69, 17.85}}, {86, {10.51, 11.86, 14.05}}};
+    for (const auto& r : runs)
+        for (int j = 0; j < 3; j++) {
+            Pace p;
+            FgHostTime h;
+            Source src{2.0 * j};
+            double sum = 0;
+            int n = 0;
+            for (int i = 0; i < int(30 * 94 + 90 * r.fps); i++) {   // 30 s at 94, then 90 s at the rate
+                const bool before = i < 30 * 94;
+                const double t = src.at(before ? 94 : r.fps);
+                const auto v = push(p, t, kP, 0, h.lead(), h.floor());
+                if (v.size() > 1) { const double due = v[0].due_ms - t; h.first(false, 2 <= due, false, 0, 2, due); }
+                if (!before && i > 30 * 94 + int(30 * r.fps)) { sum += v.back().due_ms - t; n++; }
+            }
+            const double delay = sum / n, limit = r.delay[j] + 1;
+            if (delay > limit) std::printf("  %g fps jitter %d: delay %.2f, limit %.2f\n", r.fps, 2 * j, delay, limit);
+            CHECK(delay <= limit);
+        }
+}
+
 // Through every change of state, on one pacer as psp_fg keeps it: due times never go backwards (Pace), no run of late
 // frames, and 30 s later the delay is what a fresh start at the same settings reaches.
 static void changes_settle() {
@@ -529,6 +556,7 @@ int main() {
     spikes();
     cold_batch_counts_for_nothing();
     changes_settle();
+    fill_delay_is_at_most_bd419b66s_plus_1ms();
     lead_covers_the_host();
     lead_adds_no_delay_where_enough();
     host_time_is_the_95th_percentile();

@@ -7,7 +7,8 @@ run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless t
 noroom burst summon pause end cut kill kill3 resize scale long off switch).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump), and no HUD in that output
-  hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame
+  hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame, is
+          that HUD over the host's output, and the host is fed the scene without HUD (all read back)
   3x, 4x  at 180 and 240: the game draws 60, N - 1 generated frames per real one
   fill    at 120: without a slowdown nothing is generated and the added delay is 0; with the renderer slowed
           (--slow) shown 118-120 and generated = 120 - real (+-3), and the
@@ -292,7 +293,8 @@ def check_dumps(d, moving=3):
     The interpolation part compares the host's output with the two real scenes (no HUD on any of them) and shows "not a copy,
     not damaged". It does not show motion compensation: a plain cross-fade of the two scenes passes."""
     n, worst, over, opaque, damaged, copies, far = 0, 0, 0, 0, [], [], []
-    inside, told = 0, 0   # opaque HUD pixels that stand apart from the scene: how many of them the host's output shows
+    inside, told = 0, 0   # HUD pixels (opaque or not: the BRV digits are not) that stand apart from the scene: how many of them the host's output shows
+    cells = {}            # the same per 32 x 32 square: (inside, told)
     while os.path.exists(os.path.join(d, 'g%02d_next.tga' % n)):
         raw, hud, white, gen, prev, nxt = (rgba(os.path.join(d, 'g%02d_%s.tga' % (n, k))) for k in ('raw', 'hud', 'white', 'gen', 'prev', 'next'))
         # "gen" is the picture that was presented: the host's output with the newest HUD layer over it
@@ -302,10 +304,16 @@ def check_dumps(d, moving=3):
         worst, over, opaque = max(worst, int(diff.max())), over + int((diff > 2).sum()), opaque + int(full.sum())
         if full.any():
             worst = max(worst, int(np.abs(hud[..., :3] - gen[..., :3]).max(2)[full].max()))
-        # the host never gets the HUD: under an opaque HUD pixel its output is the scene, not the HUD
-        apart_hud = full & (np.abs(hud[..., :3] - nxt[..., :3]).max(2) > 64) & (np.abs(prev - nxt)[..., :3].max(2) <= 8)
+        # the host never gets the HUD: where the HUD changes the scene a lot, its output is the scene, not the scene with HUD
+        with_hud = np.minimum((nxt[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], white[..., :3])
+        apart_hud = (np.abs(with_hud - nxt[..., :3]).max(2) > 64) & (np.abs(prev - nxt)[..., :3].max(2) <= 8)
+        leak = apart_hud & (np.abs(raw[..., :3] - with_hud).max(2) < np.abs(raw - nxt)[..., :3].max(2))
         told += int(apart_hud.sum())
-        inside += int((apart_hud & (np.abs(raw - hud)[..., :3].max(2) < np.abs(raw - nxt)[..., :3].max(2))).sum())
+        inside += int(leak.sum())
+        for y, x in zip(*np.nonzero(apart_hud)):
+            c = cells.setdefault((y // 32, x // 32), [0, 0])
+            c[0] += int(leak[y, x])
+            c[1] += 1
         # where the two real scenes agree the output must show the same (0.5% of the picture may be off by more than 32)
         apart = np.abs(prev - nxt)[..., :3].max(2)
         bad_still = float(((apart <= 4) & (np.abs(raw - prev)[..., :3].max(2) > 32)).mean())
@@ -327,9 +335,13 @@ def check_dumps(d, moving=3):
         bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
     if not opaque:
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
-    print('dumps: %d of %d HUD pixels that stand apart from the scene are in the host output' % (inside, told))
-    if not told or inside > told // 20:
-        bad.append('the HUD goes through the engine (%d of %d HUD pixels in its output)' % (inside, told))
+    # A host output without HUD has a few such pixels by chance, scattered (measured: 4 to 183 in 180000 to 630000, at most
+    # 0.04 %, under 1 % of any square); one leaking number is 1.5 % of all and every pixel of its squares
+    leaking = {(x * 32, y * 32): tuple(c) for (y, x), c in cells.items() if c[0] >= 16 and c[0] > c[1] // 20}
+    print('dumps: %d of %d HUD pixels that stand apart from the scene are in the host output; squares of 32 where they gather: %s'
+          % (inside, told, sorted(leaking.items())[:6]))
+    if not told or inside > told // 1000 or leaking:
+        bad.append('the HUD goes through the engine (%d of %d HUD pixels in its output, %d squares)' % (inside, told, len(leaking)))
     if damaged:
         bad.append('the host output differs where the real frames agree (%d frames)' % len(damaged))
     if len(far) < moving or copies or np.median(far) > 1.1:
@@ -386,20 +398,27 @@ def case_hudsame(a, bad):
     finally:
         r.close()
     seen = re.findall(r'\[FGHUD\] real=(\d) ([0-9a-f]{16})', log)
-    gens, other, held, reals = 0, 0, [], []
-    for real, h in seen:
-        if real == '0':
-            held.append(h)
-            continue
-        gens += len(held)
-        other += sum(g != h for g in held)
-        held = []
-        reals.append(h)
+    composed, inputs = ([int(n) for n in re.findall(r'\[FGHUD\] %s (\d+)' % k, log)] for k in ('composed', 'input'))
+    gens, other, reals = 0, 0, []
+    for real, h in seen:   # a batch's generated pictures are composed after their real frame, before the next one
+        if real == '1':
+            reals.append(h)
+        elif reals:
+            gens += 1
+            other += h != reals[-1]
     changes = sum(x != y for x, y in zip(reals, reals[1:]))
     print('hudsame: %d generated frames, %d with other HUD bytes than their real frame; the HUD changed %d times in %d real frames'
           % (gens, other, changes, len(reals)))
     if gens < 1000 or other:
         bad.append('hudsame: %d of %d generated frames do not carry their real frame\'s HUD' % (other, gens))
+    print('hudsame: %d composed generated pictures, %d not the HUD over the host output; %d inputs of the host, %d not the scene without HUD'
+          % (len(composed), sum(n > 0 for n in composed), len(inputs), sum(n > 0 for n in inputs)))
+    if len(composed) < 1000 or any(composed):
+        bad.append('hudsame: a generated picture is not the HUD over the host output (%d of %d, up to %d pixels)'
+                   % (sum(n > 0 for n in composed), len(composed), max(composed, default=0)))
+    if len(inputs) < 1000 or any(inputs):
+        bad.append('hudsame: the engine is fed something else than the scene without HUD (%d of %d, up to %d pixels)'
+                   % (sum(n > 0 for n in inputs), len(inputs), max(inputs, default=0)))
     if changes < 50:
         bad.append('hudsame: the HUD changed only %d times: nothing was shown' % changes)
 

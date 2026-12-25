@@ -180,8 +180,8 @@ x86_64 with the Vulkan backend): Off, Fill to N fps, 2x, 3x, 4x; saved as `frame
 values, default off, anything else is off.
 
 **Fill to N fps** (`fill`): the game draws as many frames as it can and only the missing ones up to N are generated. N is the Battle Frame Cap, the row
-above, and follows it at once; with Unlocked it is the refresh rate of the window's display (the value `psp_fg_set_target` gets). With vertical sync on
-and a lower refresh rate than N, the description says what is shown. Without a number to give (no window to ask) the value is `Fill Missing Frames`.
+above, and follows it at once; with Unlocked it is the refresh rate of the window's display (the value `psp_fg_set_target` gets). Where the screen limits what is seen (vertical sync on, or a MAILBOX swapchain such as under gamescope)
+with a lower refresh rate than N, the description says what is shown. Without a number to give (no window to ask) the value is `Fill Missing Frames`.
 
 **Frame Generation Engine**, under it: `MAKO FG` / `LSFG (Lossless Scaling)`, saved as `frame_gen_engine` = `mako` | `lsfg`
 (`PSPRECOMP_FRAME_GEN_ENGINE`), default `mako`. Listed only when the player's Lossless Scaling is found or LSFG is already chosen. With LSFG nothing
@@ -223,7 +223,8 @@ reason is shown on the Result row and real frames are presented.
   interval out. The pause menu, the settings menu, a fight's end or a gap over 1 s start the 3 s anew;
   a camera cut, an EX Burst or a summon cut-in leaves its frames out without a restart; Fill's idle time neither counts nor
   resets the 2 minutes. A new fight, mode, engine,
-  target, refresh rate, vsync or size starts afresh. Frames the presenter lost do not count as shown. Both engines; `[FG] N real fps
+  target, refresh rate, vsync or size starts afresh, and so does the player picking a mode. Frames the presenter lost or showed late, and
+  generated pictures given up, do not count as shown (the host is never waited for: a picture counts where it is collected). Both engines; `[FG] N real fps
   without generation`, `[FG] stepping back` and `[FG] trying again` in the log, no toast.
 
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)

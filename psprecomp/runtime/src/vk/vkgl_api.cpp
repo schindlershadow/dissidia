@@ -451,6 +451,9 @@ bool init(SDL_Window* window, bool vsync, std::string* err) {
 }
 void shutdown() { if (g_active) { destroy_timeline(); core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
+static GLState g_saved_state;
+void state_save() { if (G) g_saved_state = st(); }
+void state_restore() { if (G) st() = g_saved_state; }
 void present_timed(bool on) { if (g_active) core_present_timed(on); }
 void present_due(double due_ms, double wait_until, bool real) { if (g_active) core_present_due(due_ms, wait_until, real); }
 void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost) {

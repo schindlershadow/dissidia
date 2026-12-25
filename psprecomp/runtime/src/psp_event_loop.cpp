@@ -1,3 +1,4 @@
+#include "psp_fg.h"
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
 #include "psp_startup.h"
@@ -1521,6 +1522,7 @@ void psp_event_loop(uint8_t* rdram) {
 
         // 4. Brief sleep — 1ms balances CPU usage vs responsiveness.
         //    Skip delay when GE lists are pending to drain them faster.
+        psp_fg_poll();
         render_queue_wait_for_work(1);
     }
 

@@ -3,6 +3,7 @@
 // The host is started and its context opened on worker threads; until it is ready, and after any failure, real frames are
 // presented as without frame generation.
 #include "psp_fg.h"
+#include "psp_perfline.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "../fg_helper/lossless_find.h"
@@ -21,10 +22,15 @@
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <memory>
 #include <mutex>
 #include <thread>
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
 #endif
 #include <algorithm>
 #include <atomic>
@@ -35,7 +41,8 @@ std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
 std::atomic<bool> g_allow{false}, g_cut_in{false};
-std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_fights{0};
+std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_picks{0}, g_fights{0};
+std::atomic<bool> g_damaged{false};
 std::string g_refusal;   // render thread
 std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
@@ -57,6 +64,8 @@ struct Session {
     std::atomic<int> done{0};   // 0: a worker is busy with it, 1: it succeeded, -1: it failed (err)
     std::string err;
     std::atomic<bool> no_dll{false};   // LSFG without a usable Lossless.dll: not the host's fault, and no use trying again
+    FgFail fail = FgFail::NoStart;     // with done == -1
+    std::string file;                  // the program's name
 };
 
 struct Images {
@@ -64,6 +73,9 @@ struct Images {
     vkgl::SharedImage src[2], out[kOut];
     GLuint src_fbo[2] = {}, read_fbo = 0;       // the shared images are only ever blitted into: they are no colour attachments
     GLuint comp_tex = 0, comp_fbo = 0;          // the scene with the HUD over it, the picture presented
+    // Copies for a later collect, the game draws over its own: [0] the HUD, [1] the HUD over white; with a test aid also
+    // [2] the previous real scene and [3] this one
+    GLuint held[4] = {}, held_fbo[4] = {};
 };
 
 enum class Step { None, Starting, Idle, Opening, Ready };
@@ -80,6 +92,9 @@ struct State {
     FgHostTime host_time;
     FgNeed need;
     FgLosses losses;
+    int start_fails = 0;   // in a row
+    bool worked = false;   // a context was open: from then on "stopped", not "could not start"
+    unsigned picks = 0;
     FgFixed fixed_n;
     FgBackoff backoff;
     FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
@@ -91,16 +106,21 @@ struct State {
     double due = 0;          // the last real frame's due time
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
+    bool behind = false;     // the last real frame wanted pictures while the host still owed some
     double sent_at = 0, restart_at = 0;
     int refused_w = 0, refused_h = 0;
+    FgPending pend;
+    GLuint pend_fbo = 0;                  // the real frame the pending pictures lead up to
+    GeSceneFrame pend_prev, pend_cur;     // with the held copies in place of the game's layers
     GeSceneFrame prev;       // the real frame before, if it was usable
-    GLuint prev_fbo = 0;
     double last = 0, real_ms = 0, period = 0;
     unsigned rollbacks = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
     // the 5 s window of the summary line
-    double t0 = 0, delay = 0, waited = 0;
+    double t0 = 0, delay = 0;
     double wanted = 0;   // generated frames the mode wanted (FgBackoff)
+    // generated pictures queued and pictures the presenter skipped, never reset; and where FgBackoff last looked
+    int taken = 0, skips = 0, seen_taken = 0, seen_skips = 0;
     int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0, late_shows = 0, replaced = 0, real_lost = 0;
     uint64_t seen_shown = 0, seen_late = 0, seen_replaced = 0, seen_lost = 0;   // the presenter's counts already taken
 } S;
@@ -117,6 +137,8 @@ void destroy_images() {
     for (auto& o : im.out) vkgl::destroy_shared_image(&o);
     if (im.read_fbo) glDeleteFramebuffers(1, &im.read_fbo);
     if (im.comp_fbo) { glDeleteFramebuffers(1, &im.comp_fbo); glDeleteTextures(1, &im.comp_tex); }
+    for (int i = 0; i < 4; i++) if (im.held_fbo[i]) { glDeleteFramebuffers(1, &im.held_fbo[i]); glDeleteTextures(1, &im.held[i]); }
+    S.pend = FgPending{};
     im = Images{};
     vkgl::destroy_timeline();
     S.tl = FgTimeline{};
@@ -134,6 +156,21 @@ bool make_fbo(GLuint tex, GLuint* fbo) {
     return ok;
 }
 
+// An RGBA8 texture of w x h with a framebuffer of its own.
+bool make_picture(int w, int h, GLuint* tex, GLuint* fbo) {
+    GLint bound = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGenTextures(1, tex);
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    return make_fbo(*tex, fbo);
+}
+
 // Images of w x h and the timeline, then the context on a worker thread.
 bool open_context(int w, int h) {
     Images& im = S.im;
@@ -143,17 +180,8 @@ bool open_context(int w, int h) {
     for (int i = 0; i < 2; i++) ok = ok && vkgl::create_shared_image(w, h, &im.src[i]) && make_fbo(im.src[i].tex, &im.src_fbo[i]);
     for (auto& o : im.out) ok = ok && vkgl::create_shared_image(w, h, &o);
     if (ok) {
-        GLint bound = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
-        glGenTextures(1, &im.comp_tex);
-        glBindTexture(GL_TEXTURE_2D, im.comp_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
-        ok = make_fbo(im.comp_tex, &im.comp_fbo);
+        ok = make_picture(w, h, &im.comp_tex, &im.comp_fbo);
+        for (int i = 0; ok && i < (std::getenv("PSPRECOMP_FG_DUMP_GEN") || std::getenv("PSPRECOMP_FG_TEST_COPY") ? 4 : 2); i++) ok = make_picture(w, h, &im.held[i], &im.held_fbo[i]);
         glGenFramebuffers(1, &im.read_fbo);
     }
     if (!ok) { vkgl::close_handle(timeline); return false; }
@@ -161,7 +189,12 @@ bool open_context(int w, int h) {
     for (int i = 0; i < 2; i++) { h_.src[i] = im.src[i].handle; im.src[i].handle = -1; }
     for (int i = 0; i < kOut; i++) { h_.out[i] = im.out[i].handle; im.out[i].handle = -1; }
     h_.timeline = timeline;
-    work(S.s, [w, h, h_](Session& s) { return s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err); });
+    work(S.s, [w, h, h_, mako = S.engine == FgEngine::Mako](Session& s) {
+        if (s.host.open(w, h, h_.src, h_.out, kOut, h_.timeline, &s.err)) return true;
+        // MAKO FG's model is read here: a damaged file is not a size that is refused (24 MB are hashed, so on this thread)
+        if (mako && !psp_fg_installed(psp_fg_manifest())) s.fail = FgFail::Damaged;
+        return false;
+    });
     return true;
 }
 
@@ -173,6 +206,8 @@ void count_presented(bool add) {
     if (add) {
         S.shown += int(shown - S.seen_shown); S.late_shows += int(late - S.seen_late);
         S.replaced += int(replaced - S.seen_replaced); S.real_lost += int(lost - S.seen_lost);
+        // a lost real frame was not shown either
+        S.skips += int(std::max(late - S.seen_late + replaced - S.seen_replaced, lost - S.seen_lost));
     }
     S.seen_shown = shown; S.seen_late = late; S.seen_replaced = replaced; S.seen_lost = lost;
 }
@@ -181,6 +216,7 @@ void count_presented(bool add) {
 void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
+    S.pend = FgPending{};
     S.fed = false;
     S.draining = false;
     g_active = false;
@@ -205,14 +241,25 @@ void drop_host() {
     ge_draw_want_scene(!S.off);   // a new context needs the scene's size, also when the old one stepped back
 }
 
+const char* engine_name() { return S.engine == FgEngine::Lsfg ? "LSFG" : "MAKO FG"; }
+
+// Off until the player picks a mode again (or another engine): said on screen and on the settings' Result row.
+void give_up(FgFail f, const std::string& file) {
+    if (S.s) drop_host();
+    S.off = true;
+    if (f == FgFail::Damaged || f == FgFail::Removed) g_damaged = true;   // the next pick downloads again
+    g_refusal = fg_fail_text(engine_name(), f, file);
+    std::fprintf(stderr, "[FG] off for this session: %s\n", g_refusal.c_str());
+    ge_draw_toast(g_refusal.c_str(), 8000);
+}
+
 void host_lost(double now, const std::string& why) {
     std::fprintf(stderr, "[FG] host lost: %s\n", why.c_str());
+    const std::string file = S.s->file;
     drop_host();
     S.restart_at = now + 2000;
     if (S.losses.add(now)) {
-        S.off = true;
-        std::fprintf(stderr, "[FG] off for this session: three host losses within 60 s\n");
-        ge_draw_toast(S.engine == FgEngine::Lsfg ? "LSFG stopped. Frames are no longer generated." : "MAKO FG stopped. Frames are no longer generated.", 5000);
+        give_up(S.worked ? FgFail::Stopped : FgFail::NoStart, file);
     }
 }
 
@@ -220,9 +267,9 @@ void host_lost(double now, const std::string& why) {
 void refuse(int w, int h, const std::string& why) {
     S.refused_w = w; S.refused_h = h;
     const bool told = !g_refusal.empty();
-    g_refusal = "Could not start at " + std::to_string(w) + "x" + std::to_string(h) + ": " + why;
-    std::fprintf(stderr, "[FG] %s\n", g_refusal.c_str());
-    if (!told) ge_draw_toast(("Frame Generation: " + g_refusal).c_str(), 5000);
+    g_refusal = fg_refused_text(w, h);
+    std::fprintf(stderr, "[FG] %dx%d refused: %s\n", w, h, why.c_str());
+    if (!told) ge_draw_toast(g_refusal.c_str(), 8000);
 }
 
 // One step towards a host with a context of w x h (0: size unknown), and the checks on the one there is.
@@ -248,21 +295,46 @@ void host_step(double now, int w, int h) {
                 const Lossless l = psp_find_lossless();
                 if (!l.ok) { s.err = l.why; s.no_dll = true; return false; }
                 program = psp_fg_lsfg_program();
-                if (program.empty()) { s.err = "the game's folder is unknown"; return false; }
-                return s.host.start(program, l.dll, gpu, &s.err);
+                model = l.dll;
+            } else {
+                psp_fg_engine(&program, &model);
+                if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; s.fail = FgFail::Damaged; return false; }
             }
-            psp_fg_engine(&program, &model);
-            if (!psp_fg_installed()) { s.err = "MAKO FG's files are not installed"; return false; }
-            if (s.host.start(program, model, gpu, &s.err)) return true;
-            if (!psp_fg_installed(psp_fg_manifest())) s.err += " (the installed files are no longer right)";
+            // Test aid PSPRECOMP_FG_TEST_PROGRAM=<file>: run as the host instead (a missing or broken one)
+            if (const char* test = std::getenv("PSPRECOMP_FG_TEST_PROGRAM")) program = test;
+            const auto path = std::filesystem::u8path(program);
+            s.file = program.empty() ? "psprecomp-fg-lsfg" : path.filename().u8string();
+            if (!program.empty() && s.host.start(program, model, gpu, &s.err)) return true;
+            const char* glibc = nullptr;
+#ifdef __GLIBC__
+            if (engine == FgEngine::Mako) glibc = gnu_get_libc_version();   // our helpers are built for old ones
+            if (glibc && std::getenv("PSPRECOMP_FG_TEST_GLIBC")) glibc = std::getenv("PSPRECOMP_FG_TEST_GLIBC");
+#endif
+            std::error_code ec;
+            s.fail = fg_start_fail(engine != FgEngine::Mako || psp_fg_installed(psp_fg_manifest()),
+                                   !program.empty() && std::filesystem::exists(path, ec),
+#ifdef _WIN32
+                                   false,
+#else
+                                   engine == FgEngine::Mako,
+#endif
+                                   s.err, glibc);
             return false;
         });
         break;
     }
     case Step::Starting:
-        if (S.s->done == 1) { S.step = Step::Idle; std::fprintf(stderr, "[FG] host started\n"); }
+        if (S.s->done == 1) { S.step = Step::Idle; S.start_fails = 0; std::fprintf(stderr, "[FG] host started\n"); }
         else if (S.s->done == -1) {
-            if (!S.s->no_dll) return host_lost(now, "start failed: " + S.s->err);
+            if (!S.s->no_dll) {
+                std::fprintf(stderr, "[FG] start failed: %s\n", S.s->err.c_str());
+                const FgFail fail = S.s->fail;
+                const std::string file = S.s->file;
+                drop_host();
+                S.restart_at = now + 2000;
+                if (fail == FgFail::Damaged || fail == FgFail::Removed || ++S.start_fails >= 3) give_up(fail, file);
+                return;
+            }
             std::fprintf(stderr, "[FG] %s\n", S.s->err.c_str());
             ge_draw_toast(("Frame Generation: " + S.s->err).c_str(), 5000);
             drop_host();
@@ -275,8 +347,9 @@ void host_step(double now, int w, int h) {
         else { destroy_images(); refuse(w, h, "the shared images cannot be created"); }
         break;
     case Step::Opening:
-        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; g_capping = true; g_refusal.clear(); S.refused_w = S.refused_h = 0; }
+        if (S.s->done == 1) { S.step = Step::Ready; S.warm = true; S.worked = true; g_capping = true; g_refusal.clear(); S.refused_w = S.refused_h = 0; }
         else if (S.s->done == -1) {
+            if (S.s->fail == FgFail::Damaged) { std::fprintf(stderr, "[FG] open failed: %s\n", S.s->err.c_str()); return give_up(FgFail::Damaged, S.s->file); }
             if (S.s->host.lost()) return host_lost(now, "open failed: " + S.s->err);
             refuse(S.im.w, S.im.h, S.s->err);
             destroy_images();
@@ -294,9 +367,9 @@ void host_step(double now, int w, int h) {
     }
 }
 
-double refresh_hz() {   // with vsync on; 0 = no limit
+double refresh_hz() {   // while the screen limits what is seen; 0 = no limit
     static double at = 0, hz = 0;
-    if (!psp_vsync_wanted()) return 0;
+    if (!fg_screen_limited(psp_vsync_wanted() != 0, psp_perfline::present_mode)) return 0;
     const double now = present_now_ms();
     if (now - at > 1000) {
         at = now;
@@ -313,9 +386,9 @@ void summary(double now) {
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (wanted %d, dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms), host %.1f ms (%.1f at most)\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), int(std::max(0.0, S.wanted) / secs + 0.5), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead(), S.host_time.floor());
-    S.t0 = now; S.delay = S.waited = S.wanted = 0;
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (wanted %d, dropped %d, late %d, replaced %d, real frames lost %d, added delay %.1f ms), host %.1f ms (%.1f at most)\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), int(std::max(0.0, S.wanted) / secs + 0.5), S.dropped, S.late_shows, S.replaced, S.real_lost, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead(), S.host_time.floor());
+    S.t0 = now; S.delay = S.wanted = 0;
     S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late_shows = S.replaced = S.real_lost = 0;
 }
 
@@ -338,22 +411,50 @@ std::string dump_sources(unsigned out_tex, const GeSceneFrame& prev, const GeSce
     return prefix;
 }
 
-// Test aid PSPRECOMP_FG_TEST_HUDHASH=1: a hash of the HUD layers' bytes as each picture is composed (fg_check hudsame:
-// a generated frame must carry, byte for byte, what its real frame carries).
-void log_hud_hash(const GeSceneFrame& f, bool real) {
-    static std::vector<uint8_t> px;
-    px.resize(size_t(f.w) * f.h * 4);
+// Test aid PSPRECOMP_FG_TEST_HUDHASH=1 (fg_check hudsame), read back from what really goes out: a hash of the HUD layers
+// each picture is composed with, for a generated picture how many pixels of the composed one are not those layers over the
+// host's output, and for each input of the host how many pixels are not the scene without HUD.
+const bool g_hud_test = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
+std::vector<uint8_t> read_fbo_px(GLuint fbo, int w, int h) {
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    GLint bound = 0;
+    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
+    glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return px;
+}
+std::vector<uint8_t> read_tex_px(GLuint tex, int w, int h) {
     GLint bound = 0;
     glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &bound);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.read_fbo);
-    uint64_t h = 1469598103934665603ull;
-    for (unsigned tex : {f.hud_tex, f.white_tex}) {
-        glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
-        glReadPixels(0, 0, f.w, f.h, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
-        for (uint8_t b : px) h = (h ^ b) * 1099511628211ull;
-    }
+    glFramebufferTexture2D(GL_READ_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, GLuint(bound));
+    return read_fbo_px(S.im.read_fbo, w, h);
+}
+// pixels whose colour differs by more than 2
+int apart(const std::vector<uint8_t>& a, const std::vector<uint8_t>& b) {
+    int n = 0;
+    for (size_t i = 0; i + 3 < a.size(); i += 4)
+        n += std::abs(a[i] - b[i]) > 2 || std::abs(a[i + 1] - b[i + 1]) > 2 || std::abs(a[i + 2] - b[i + 2]) > 2;
+    return n;
+}
+void log_hud_picture(unsigned scene, const GeSceneFrame& f, bool real) {
+    const auto hud = read_tex_px(f.hud_tex, f.w, f.h), white = read_tex_px(f.white_tex, f.w, f.h);
+    uint64_t h = 1469598103934665603ull;
+    for (const auto* px : {&hud, &white}) for (uint8_t b : *px) h = (h ^ b) * 1099511628211ull;
     std::fprintf(stderr, "[FGHUD] real=%d %016llx\n", int(real), (unsigned long long)h);
+    if (real || f.w != S.im.w || f.h != S.im.h) return;   // shortcut: compared only where layers and output are one size
+    auto want = read_tex_px(scene, f.w, f.h);
+    for (size_t i = 0; i + 3 < want.size(); i += 4)
+        for (int c = 0; c < 3; c++)
+            want[i + c] = uint8_t(std::min<int>(white[i + c], std::min(255, (want[i + c] * (255 - hud[i + 3]) + 127) / 255 + hud[i + c])));
+    std::fprintf(stderr, "[FGHUD] composed %d\n", apart(want, read_fbo_px(S.im.comp_fbo, f.w, f.h)));
+}
+void log_hud_input(const GeSceneFrame& f, GLuint src_fbo) {
+    const auto got = read_fbo_px(src_fbo, S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.comp_fbo, S.im.w, S.im.h);
+    std::fprintf(stderr, "[FGHUD] input %d\n", apart(got, read_fbo_px(S.im.comp_fbo, S.im.w, S.im.h)));
 }
 
 // Queues one picture for `due`; a full queue is waited for only until `deadline` (vkgl gives it at least 10 ms).
@@ -361,8 +462,7 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
     const Images& im = S.im;
     ge_draw_composite(im.comp_fbo, im.w, im.h, scene, hud.hud_tex, hud.white_tex);
     if (!dump.empty()) write_picture(dump + "gen.tga");
-    static const bool hash = std::getenv("PSPRECOMP_FG_TEST_HUDHASH") != nullptr;
-    if (hash) log_hud_hash(hud, real);
+    if (g_hud_test) log_hud_picture(scene, hud, real);
     vkgl::present_due(due, deadline, real);
     if (real) S.due = due;
     ge_draw_present_image(fbo, im.comp_fbo, im.comp_tex, im.w, im.h, glow_fbo, real);
@@ -371,11 +471,38 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 // The scene into a source image, then handed to the host.
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
-    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too (fg_check must fail on it)
-    static const bool hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED") != nullptr;
-    if (hudfeed) ge_draw_composite(S.im.comp_fbo, S.im.w, S.im.h, f.scene_tex, f.hud_tex, f.white_tex);
-    ge_draw_copy_texture(hudfeed ? S.im.comp_tex : f.scene_tex, hudfeed ? S.im.w : f.w, hudfeed ? S.im.h : f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too, =part: only one element of it, the
+    // player's BRV number (fg_check must fail on both)
+    static const char* hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED");
+    if (hudfeed) {
+        const bool part = std::strcmp(hudfeed, "part") == 0;
+        const int w = S.im.w, h = S.im.h;   // the number's place on the PSP's 480 x 272 screen, rows counted from the bottom
+        const int x0 = part ? w * 60 / 480 : 0, x1 = part ? w * 140 / 480 : w, y0 = part ? h * 32 / 272 : 0, y1 = part ? h * 77 / 272 : h;
+        ge_draw_composite(S.im.comp_fbo, w, h, f.scene_tex, f.hud_tex, f.white_tex);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.comp_fbo);
+        glBindFramebuffer(GL_DRAW_FRAMEBUFFER, S.im.src_fbo[b.src]);
+        glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
+    }
+    if (g_hud_test) log_hud_input(f, S.im.src_fbo[b.src]);
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
+}
+
+// Queues what the host has finished of the pending pictures. Never waits for it.
+void collect(double queue_until) {
+    if (S.pend.empty()) return;
+    S.dropped += fg_collect(S.pend, S.host_time, present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [&](int k) {
+        if (!vkgl::acquire_from_host(S.im.out[k].tex, S.pend.b.first_out + k)) return false;
+        // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
+        static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
+        const unsigned out = copy ? S.pend_cur.scene_tex : S.im.out[k].tex;
+        const std::string dump = dump_sources(out, S.pend_prev, S.pend_cur);
+        show(S.pend_fbo, out, S.pend_cur, S.pend.due[k], queue_until, S.pend_fbo, false, dump);
+        vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
+        S.generated++;
+        S.taken++;
+        return true;
+    });
 }
 
 bool present(GLuint fbo) {
@@ -391,8 +518,6 @@ bool present(GLuint fbo) {
     if (!cut_in && fg_frame_time(dt, &S.real_ms)) { S.need.reset(); S.backoff.restart_window(); }
     const GeSceneFrame prev = S.prev;
     S.prev = usable ? cur : GeSceneFrame{};
-    const GLuint prev_fbo = S.prev_fbo;
-    S.prev_fbo = fbo;
     summary(now);
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
@@ -441,6 +566,7 @@ bool present(GLuint fbo) {
     if (!usable && !(real_only && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
+        S.pend = FgPending{};
         S.fed = false;
         if (!S.timed) S.shown++;   // queued: the presenter counts it
         return false;
@@ -452,7 +578,9 @@ bool present(GLuint fbo) {
         show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();
+        S.pend = FgPending{};
         S.fed = false;
+        S.seen_taken = S.taken; S.seen_skips = S.skips;
         g_active = false;
         return true;
     };
@@ -469,7 +597,8 @@ bool present(GLuint fbo) {
         vkgl::present_timed(true);
         S.timed = true;
         count_presented(false);
-        std::fprintf(stderr, "[FG] generating at %dx%d\n", S.im.w, S.im.h);
+        S.seen_taken = S.taken; S.seen_skips = S.skips;
+        std::fprintf(stderr, "[FG] generating at %dx%d, screen limit %.0f Hz\n", S.im.w, S.im.h, hz);
     }
     S.backoff.generating(dt, !nx);
     S.why = nullptr;
@@ -479,7 +608,7 @@ bool present(GLuint fbo) {
     S.rollbacks = g_rollbacks;
     if (cur.cut) std::fprintf(stderr, "[FG] cut\n");
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
-    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); }
+    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); S.pend = FgPending{}; }
     const bool rate_step = period != S.period;
     S.period = period;
 
@@ -489,8 +618,10 @@ bool present(GLuint fbo) {
     FgTimeline::Batch b{};
     bool sent = false;
     const bool have_prev = prev.scene_tex && prev.scene_tex != cur.scene_tex && prev.w == cur.w && prev.h == cur.h;
-    const FgSend plan = gens <= 0 ? FgSend::Nothing
-        : fg_send(S.s->host.pending(), !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0), S.fed, S.history, have_prev);
+    // asked before collect(): when the host owes nothing, collect() takes every pending picture, and the images are free
+    const bool owed_reached = !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0);
+    collect(queue_until);
+    const FgSend plan = gens <= 0 ? FgSend::Nothing : fg_send(S.s->host.pending(), owed_reached, S.fed, S.history, have_prev);
     if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
@@ -516,42 +647,47 @@ bool present(GLuint fbo) {
             S.late = true;
         }
         S.fed = ok;
-        if (plan == FgSend::Both) S.host_time.restart();   // the host's first batch after a break
+        // The host's first batch after a break runs cold. Not one after a frame skipped because it was busy: with every
+        // other batch skipped, the host's time would never be learnt.
+        if (plan == FgSend::Both && !S.behind) S.host_time.restart();
         sent = ok && plan != FgSend::Unshown && !S.warm;
     } else S.fed = false;
+    S.behind = gens > 0 && plan == FgSend::Nothing;
     // Did the mode want generated frames of this one? Not across a cut, a rollback or a rate step, without a frame before
     // to blend from, or while a new context warms up.
     const bool counts = !S.warm && have_prev && !cur.cut && !rolled && !rate_step;
-    const int before = S.generated;
 
-    for (int k = 0; k < gens && sent; k++) {
-        const double t0 = present_now_ms();
-        const bool there = vkgl::timeline_reached(b.first_out + k, 0);
-        const bool past = fg_past_due(shows[k].due_ms, t0);
-        // whole ms, rounded up: rounded down, a frame finished within the last ms before its due time would be dropped
-        const bool done = !past && (there || vkgl::timeline_reached(b.first_out + k, uint32_t(std::ceil(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))))));
-        host.charge(present_now_ms() - t0);
-        // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
-        if (k == 0) S.host_time.first(there, done, past, t0 - now, present_now_ms() - now, shows[k].due_ms - now);
-        if (past) { S.dropped++; continue; }
-        S.waited += present_now_ms() - t0;
-        if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
-        // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
-        static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
-        const unsigned out = copy ? cur.scene_tex : S.im.out[k].tex;
-        const std::string dump = dump_sources(out, prev, cur);
-        show(fbo, out, cur, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
-        vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
-        S.generated++;
+    if (sent) {   // queued by later collects, as the host finishes them
+        S.pend = FgPending{};
+        S.pend.b = b;
+        S.pend.gens = gens;
+        S.pend.arrived = now;
+        for (int k = 0; k < gens; k++) {
+            S.pend.due[k] = shows[k].due_ms;
+            S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
+        }
+        S.pend_fbo = fbo;
+        S.pend_prev = prev;
+        S.pend_cur = cur;
+        const unsigned from[4] = {cur.hud_tex, cur.white_tex, prev.scene_tex, cur.scene_tex};   // all of cur's size
+        for (int i = 0; i < 4 && S.im.held_fbo[i]; i++)
+            if (from[i]) ge_draw_copy_texture(from[i], cur.w, cur.h, S.im.read_fbo, S.im.held_fbo[i], S.im.w, S.im.h);
+        S.pend_cur.hud_tex = S.im.held[0];
+        S.pend_cur.white_tex = cur.white_tex ? S.im.held[1] : 0;
+        if (S.im.held[2]) { S.pend_prev.scene_tex = S.im.held[2]; S.pend_cur.scene_tex = S.im.held[3]; }
+        S.pend_prev.w = S.pend_cur.w = S.im.w;   // what the held copies measure
+        S.pend_prev.h = S.pend_cur.h = S.im.h;
     }
     if (counts) {
-        // the presenter's skips since the last look, without the real frames among them
-        const int late = S.late_shows, replaced = S.replaced, lost = S.real_lost;
         count_presented(true);
-        const int skipped = std::max(S.late_shows - late + S.replaced - replaced, S.real_lost - lost);   // a lost real frame was not shown either
+        // The pictures queued since the last judged frame, by this call or by psp_fg_poll, less the presenter's skips: one
+        // given up or skipped was not shown. Nothing waits for the host: they are mostly the batch before's, the ones shown
+        // during this frame's interval.
+        const int n = (S.taken - S.seen_taken) - (S.skips - S.seen_skips);
+        S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (S.backoff.add(now, dt, S.generated - before - skipped, limit, &pause))
+        if (S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || S.backoff.again;
@@ -560,7 +696,8 @@ bool present(GLuint fbo) {
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur, std::max(due, t1), queue_until, fbo, true);
+    // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
+    show(fbo, cur.scene_tex, cur, std::max({due, t1, S.due + 1}), queue_until, fbo, true);
     return true;
 }
 
@@ -606,6 +743,8 @@ bool psp_fg_available(std::string* why) {
         g_why.clear();
         // On OpenGL it can be picked wherever Vulkan can (picking it switches); the GPU is asked once Vulkan runs.
         g_available = vkgl::active() ? vkgl::fg_supported(&g_why) : vkgl::available(&g_why);
+        // (the probe's reason is for the log: it names Vulkan calls)
+        if (!g_available && !vkgl::active()) g_why = "Frame generation needs Vulkan, which does not work here. Update the graphics driver.";
     }
     if (why) *why = g_why;
     return g_available;
@@ -616,7 +755,35 @@ bool psp_fg_available(std::string* why) {
 }
 
 std::string psp_fg_refusal() { return g_refusal; }
+bool psp_fg_retry() {
+    g_picks++;
+    g_refusal.clear();   // the Result row goes with the pick; frames are not presented while the menu is open
+    const bool damaged = g_damaged.exchange(false);
+#ifdef PSPRECOMP_HAVE_FG
+    if (damaged) psp_fg_forget_installed();
+#endif
+    return damaged;
+}
 void psp_fg_dll_found() { g_dll_found++; }
+
+void psp_fg_poll() {
+#ifdef PSPRECOMP_HAVE_FG
+    if (S.pend.empty() || !vkgl::active()) return;
+    static bool busy = false;   // queueing draws too
+    if (busy) return;
+    // Only a look until a picture is there (or given up): this is asked between the game's draws.
+    const int k = S.pend.next;
+    if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k] + S.pend.slack[k], present_now_ms())) { S.pend.unready = true; return; }
+    // In the middle of the game's frame: what it has drawn so far goes out as it is, and the state it left stays.
+    busy = true;
+    ge_draw_flush();
+    vkgl::state_save();
+    collect(present_now_ms() + 10);
+    vkgl::state_restore();
+    ge_draw_state_clobbered();
+    busy = false;
+#endif
+}
 
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG
@@ -643,8 +810,15 @@ bool psp_fg_present(GLuint fbo) {
         S.pace = FgPace{};   // its host's time is measured anew
         S.host_time = FgHostTime{};
         std::fprintf(stderr, "[FG] engine %s\n", e == FgEngine::Lsfg ? "LSFG" : "MAKO FG");
+        S.picks = g_picks - 1;                                 // and the same fresh start as a pick
+    }
+    if (const unsigned picks = g_picks; picks != S.picks) {   // the player picked a mode: try again
+        S.picks = picks;
+        S.off = S.no_dll.on = S.worked = false;
+        reset_backoff();   // and what did not help is tried at once
         g_refusal.clear();
         S.losses = {};
+        S.start_fails = 0;
         S.restart_at = 0;
         S.refused_w = S.refused_h = 0;
     }

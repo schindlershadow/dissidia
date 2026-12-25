@@ -30,7 +30,10 @@ function(psp_fg_helper name)
     if(PSPRECOMP_BUNDLED_DEPS)
         target_link_options(${name} PRIVATE -s)   # no debug info in a release
     endif()
-    install(TARGETS ${name} RUNTIME DESTINATION bin COMPONENT fg)   # release/build_release.py puts them into sdk/bin
+    # release/build_release.py puts them into sdk/bin. MAKO's is Windows only: on Linux the game runs the author's own host.
+    if(WIN32 OR NOT "${name}" STREQUAL "psprecomp-fg-mako")
+        install(TARGETS ${name} RUNTIME DESTINATION bin COMPONENT fg)
+    endif()
 endfunction()
 
 file(GLOB translator CONFIGURE_DEPENDS ${third}/lsfg4-vk/third_party/dxbc/src/*/*.cpp)

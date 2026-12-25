@@ -61,6 +61,18 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Late frames in a fight
+
+In a running fight whose 30 Hz logic is paced by the clock (play; not at the 30 fps cap) a frame that missed its vblank goes
+out at once instead of waiting for the next one, with any higher frame cap and with or without frame generation (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off). Menus, the pause menu,
+the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under half a period late
+(above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+
+On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
+frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
+the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
+Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
+
 ## Frame generation
 
 Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
@@ -73,7 +85,8 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 | Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s with nothing missing (99 %) |
 | 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
 
-- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate); with vertical sync on, also the refresh rate. A multiple
+- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate) and the refresh rate, except where the screen really tears
+  (vertical sync off with the IMMEDIATE present mode). A multiple
   that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
   frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
   With room for no generated frames at all (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
@@ -88,10 +101,12 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
-  Pad-to-screen delay has not been measured.
-- **Memory:** besides the host's own, two HUD layers per drawn target, and up to 14 window-sized images waiting for their time
-  (made only as deep as the queue gets: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz screen, about 14 MiB each at 2560 x 1440 and
-  32 MiB at 4K).
+  Pad-to-screen delay has not been measured. The render thread does not wait for a generated frame.
+  A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
+- **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
+  at the host's size) while generating, and up to 14 window-sized images waiting for their time
+  (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
+  screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
 
 ### Platforms and engines
 
@@ -105,14 +120,19 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
-  does not check either beforehand. If the host does not start (an old glibc), the row keeps the chosen mode, the host is tried three
-  times, 2 s apart, then a toast says "MAKO FG stopped. Frames are no longer generated." and real frames stay for the session, again at
-  every start; the log has `[FG] host lost: start failed: ...`. A host that starts and then refuses the card for the missing extension
-  may show "Size WxH not supported: ..." on the Result row instead. Neither was tried on such a system.
+  does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, blocked or crashed, another version,
+  the graphics card, or a program that comes with the game is missing: install again); a host that ran and was lost three times within
+  60 s gives "... stopped". Picking a mode again makes three new attempts; the next run tries again by itself. A damaged model file, or
+  the downloaded Linux host gone (security software may remove it), turns it off at once, and picking a mode downloads the
+  files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
+  `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
+  extension may show "Size WxH not supported: ..." instead.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **Not tested:** HDR output with frame generation (highlights are a separate layer that steps at the real rate); LSFG on Windows and on
   NVIDIA; the reaction to a really loaded lsfg-vk or MAKO layer; on Windows, the download inside the game and the Settings row (the
-  tests used a model folder copied by hand); Steam Deck (not tested yet).
+  tests used a model folder copied by hand); on a Steam Deck, the dumped generated frames, a killed host, a heavier load and
+  a long fight.
 
 The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
 `~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
@@ -127,12 +147,18 @@ up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_
 [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
 HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
-`ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated. It works at the render target's size, never above the picture in the window and
+`ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
+It does not wait for the generated frames: it keeps the batch
+(`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
+and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
+the host's short answer to each request (at most 100 ms per real frame). Generated presents do not use up one of the two
+frames in flight. It works at the render target's size, never above the picture in the window and
 never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_fg_logic.h`.
 
 ### How it fails
 
-Every failure leaves real frames on screen; the render thread never waits more than 100 ms per real frame for the generator.
+Every failure leaves real frames on screen; the render thread never waits for a generated frame, and no more than 100 ms per real
+frame for the generator's answers.
 
 | Event | What happens |
 |---|---|

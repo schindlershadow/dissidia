@@ -1478,8 +1478,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         const bool fight = fg_fight_phase() && in_fight();   // a pause or a burst changes neither
         if (fight && !was_fight) psp_fg_new_fight();
         was_fight = fight;
-        psp_fg_allow(fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held,
-                     fight && !g_hud_pause_hold && (burst || held));   // a burst or cut-in, not a pause
+        const bool fighting = fg_fight_phase() && battle_running() && in_fight() && !g_hud_pause_hold && !on_world_map() && !burst && !held;
+        psp_fg_allow(fighting, fight && !g_hud_pause_hold && (burst || held));   // not allowed for a burst or cut-in, not a pause
+        // EX Bursts and summon cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
+        psp_display_set_clock_fight(fg_fight_phase() && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -3224,7 +3226,7 @@ void cpu_tick_noai_hook(uint8_t* rdram, recomp_context* ctx) {
 // True while the debug menu / test harness has the CPU brains switched off (tagteam.cpp hooks the same brain tick and has to honour it).
 bool dissidia_cpu_ai_off() { return (g_env_no_ai && g_gt_started) || (g_dbg_no_ai && g_ai_armed); }
 // The battle pause menu is being built (menu_settings.cpp): the ultrawide HUD sides go back to the middle at once.
-void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); psp_fg_allow(false); }
+void dissidia_hud_pause_opened() { g_hud_pause_hold = true; g_hud_pause_tick = g_tick; ge_draw_hud_sides_off(); psp_fg_allow(false); psp_display_set_clock_fight(false); }
 
 void dissidia_framerate_install(uint8_t* rdram) {
     g_ram = rdram;
