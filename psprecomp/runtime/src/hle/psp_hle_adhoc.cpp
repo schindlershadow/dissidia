@@ -136,6 +136,7 @@ struct PingStat {
 };
 
 struct Ev {  // queued guest callback
+    const void* owner = nullptr;  // adhocctl: the guest thread whose call queued it (null: the network thread)
     int kind = 0;  // 0 adhocctl handler, 1 matching
     uint32_t func = 0, arg = 0;
     int a = 0, b = 0;  // ctl: flag,error ; matching: id,event
@@ -385,7 +386,7 @@ bool same_group(const Mac& m) {
 
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
-        Ev e; e.kind = 0; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
+        Ev e; e.kind = 0; e.owner = sched_current_thread(); e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
         g_events.push_back(std::move(e));
     }
 }
@@ -1823,8 +1824,9 @@ void join_group(const char name[8]) {
 void h_CtlConnect(uint8_t* rdram, recomp_context* ctx) {  // also Create: (const char group[8])
     if (!ensure_net() || !ARG(0)) { ret(ctx, E_INVALID_ARG); return; }
     char name[8]; std::memcpy(name, gp(rdram, ARG(0)), 8);
-    std::lock_guard<std::mutex> lk(g_mu);
-    join_group(name);
+    { std::lock_guard<std::mutex> lk(g_mu); join_group(name); }
+    if (const char* t = ENV_HOT("PSPRECOMP_ADHOC_TEST_CREATE_STALL_MS"); t && name[0] >= '0' && name[0] <= '9')   // test aid: the calling thread is late (battle groups only)
+        std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(t)));
     ret(ctx, 0);
 }
 void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {  // (scaninfo*) group name at +8
@@ -2693,6 +2695,9 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_events.empty()) break;
+            // The game stores its new state after its Create / Join call returns: another thread's pump must not run the handler before that.
+            static const bool old = ENV_HOT("PSPRECOMP_ADHOC_CTLOWNER_OLD") != nullptr;
+            if (!old && g_events.front().owner && g_events.front().owner != sched_current_thread()) break;
             e = std::move(g_events.front());
             g_events.pop_front();
         }
