@@ -198,8 +198,7 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
 | MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
 | LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same |
 
-- On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux; a fast spinning character can
-  smear in a generated frame.
+- On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux: see the next section.
 - Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
   Picking a mode on OpenGL switches the renderer (restart).
 - MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
@@ -237,6 +236,29 @@ The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-25
 names another folder. MAKO FG by Eugenio Segala is CC BY-NC 4.0 and none of it is part of a release. LSFG reads the `Lossless.dll` of
 your Steam installation where it is; nothing from it is copied or written to disk. Only the shader set of the versions LSFG4-VK knows
 is accepted, so an update of Lossless Scaling can make LSFG unavailable.
+
+### The Windows MAKO picture
+
+In the fastest motion V1.24 with our motion search tears: cracked sky, frayed limbs, now and then a character mostly lost.
+Measured on 25 Dec (2x, 75 frame pairs from 544p, 1080p and 1440p captures, against the true middle frame, over the moving
+pixels; mean / worst 10 %). These are other frames and another main measure than the Frame Gen Mode table's.
+
+| 2x, 75 pairs | MS-SSIM | PSNR dB |
+|---|---|---|
+| Windows MAKO as shipped (V1.24, 0.8) | 0.833 / 0.443 | 22.20 / 15.49 |
+| Plain blend of the two real frames | 0.683 / 0.265 | 19.02 / 14.56 |
+| LSFG, flow 1.0 | 0.883 / 0.564 | 22.82 / 16.61 |
+| MAKO V1.34 (Linux, Balanced) | 0.869 / 0.505 | 23.14 / 16.41 |
+
+Tried and not kept, so it is not tried again:
+
+- Blending only the cells whose neighbouring motion vectors disagree: damaged good pictures, and no variant beat doing nothing.
+- Blending the whole frame when the vectors disagree over more than 70 % of it: fires on only 2 of the 75 pairs, no clear gain
+  in the worst 10 %. Repeating a real frame instead of blending is worse on every measure.
+- A higher off-screen penalty in the motion search: real frames got worse (38 worse, 15 better).
+
+Ways out that are within reach: LSFG (needs the player's Lossless Scaling), or porting the Windows helper to V1.34, which does
+better on these frames but tears some of the same ones.
 
 ### How it is built
 
