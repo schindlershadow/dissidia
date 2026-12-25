@@ -58,7 +58,7 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `resim_exact` (determinism): no `VERIFY` line; `forced_rollbacks_ran`: enough forced rollbacks happened.
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
 - `rb_pace_kept`: no `[ROLLBACK] PACE:` line (a rollback moved the frame timer's last flip). `fps_not_fast` (`det_force7_30`): median <= 30.4 fps.
-- `no_lasting_lead` (`net_ts_lead`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
+- `no_lasting_lead` (`net_ts_lead`, `net_ts_lead_drop30`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
 - `fault_rb_off_one`: PASS when the copies agree and play on, or the mix is reported (toast / fallback line); FAIL on a silent desync.

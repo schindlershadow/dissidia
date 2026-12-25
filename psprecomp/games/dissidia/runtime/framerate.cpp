@@ -112,6 +112,7 @@ static const bool g_ttprof_started_ = (dissidia_ttprof_start(), true);
 void dissidia_tagteam_acc_take(double* ms, uint64_t* n);   // tagteam.cpp
 uint32_t dissidia_tagteam_local_fighter();   // tagteam.cpp: the fighter this machine's player drives in a tag battle
 uint32_t dissidia_player_actor();   // below
+uint32_t dissidia_comm_rb_frame();   // comm_battle.cpp
 namespace {
 
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;
@@ -1465,6 +1466,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
            static const int zero = ENV_HOT("PSPRECOMP_TEST_CAP_ZERO") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_CAP_ZERO")) : 0;
            if (zero > 0) psp_adhoc_test_cap_zero(battle_running() && ((static_cast<int64_t>(l30_now_ms()) / zero) & 1));
            if (flip > 0 && (own_rate || zero > 0) && battle_running() && ((static_cast<int64_t>(l30_now_ms()) / flip) & 1)) rate = 30; }
+        // test aid PSPRECOMP_TEST_RATE_CAP_AT=<frame>: online, this copy goes to 30 at that lock-step frame and stays there
+        { static const int at = ENV_HOT("PSPRECOMP_TEST_RATE_CAP_AT") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_RATE_CAP_AT")) : 0;
+          if (at > 0 && own_rate && overlay_id() == 1) { const uint32_t f = dissidia_comm_rb_frame(); if (f != 0xFFFFFFFFu && f >= static_cast<uint32_t>(at)) rate = 30; } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
         // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the

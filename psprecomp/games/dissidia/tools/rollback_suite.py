@@ -531,6 +531,9 @@ def scenarios():
     # B hitches 240 ms once at frame 300 (its 30 Hz schedule restarts: ~7.2 frames behind)
     L.append(S('net_ts_lead', 'net', ['net', 'all'], 'no lag, B hitches 240 ms at frame 300 (one copy ~7 frames ahead on a short link): time sync must slow A at once', secs=90, rss_from=40,
                env={'PSPRECOMP_TEST_TS_LOG': '60'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5))
+    # The same hitch in a fight that began at 60 (30 Hz logic on) and is at 30 by then: the schedule is not read at 30, so the slow copy has to wait.
+    L.append(S('net_ts_lead_drop30', 'net', ['net', 'all'], 'as net_ts_lead, both copies 60 fps dropping to 30 at frame 400, the hitch at 900', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 30, 'B': 30},
+               env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_TEST_RATE_CAP_AT': '400'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '900:240'}, max_lead=2.5))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,
