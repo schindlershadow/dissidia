@@ -174,6 +174,19 @@ def lean(rig_bytes, co, W, families, log, least=8):
     return co
 
 
+def places(co, W):
+    """vertices at one place (texture seams, part borders) as one: -> (first of each, place of each vertex). Not where a left
+    and a right limb only touch at rest: Zidane's boot tops got each other's weights there, and a spike hung between them"""
+    import re
+    _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
+    inv = inv.ravel(); n = len(first)
+    limb = re.compile(r'[lr]_(femur|tibia|foot|toe|uparm|foarm|hand|fing)')
+    side = np.array([sum(x * (1 if b[0] == 'l' else -1) for b, x in w.items() if limb.match(b)) for w in W])
+    l, r = (np.bincount(inv, q, n) > 0 for q in (side > .8, side < -.8))
+    _, first, inv = np.unique(inv + n * ((l & r)[inv] & (side < 0)), return_index=True, return_inverse=True)
+    return first, inv.ravel()
+
+
 def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, keep=8, step=12):
     """Weights of the places the rig's own motions tear, spread over about `radius` m of the surface around them, fading
     out by `reach`: retail's few long triangles ramp from one cloth bone to the next, NT's dense mesh switched in one step
@@ -186,8 +199,7 @@ def mend(ch, co, tri, W, loose, log=print, radius=0.10, reach=0.40, join=0.03, k
     from scipy.sparse.linalg import splu
     from scipy.spatial import cKDTree
     names = [b.name for b in ch.bones]; idx = {n: i for i, n in enumerate(names)}
-    _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    inv = inv.ravel(); n = len(first); P = co[first]
+    first, inv = places(co, W); n = len(first); P = co[first]
     M = np.zeros((n, len(names)))
     for i, w in enumerate(W):
         for b, x in w.items():

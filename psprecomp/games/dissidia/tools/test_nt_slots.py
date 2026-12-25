@@ -200,6 +200,9 @@ back = hang.copy(); d_ = 1.5 - hang[:, 1]; back[:, 1], back[:, 2] = 1.5 - d_ * n
 out = MO.lean(b'', np.r_[back, [[0, 1.0, 0]]], [{'b_mant1': 1.0}] * 75 + [{'chest': 1.0}], ('mant',), lambda *_: None)
 MO.load, MO.bind_rest = MO_
 assert np.abs(np.diff(out[45:75, 2])).max() < 0.03 and out[74, 1] < back[74, 1] and (out[75] == [0, 1.0, 0]).all(), out[60:]
+# texture seams are one place; two boots that touch at rest stay two
+pl = MO.places(np.zeros((4, 3)), [{'l_tibia': 1.0}, {'l_tibia': 1.0}, {'r_tibia': 0.9, 'r_femur': 0.1}, {'hip': 1.0}])[1]
+assert pl[0] == pl[1] != pl[2] and len(set(MO.places(np.zeros((2, 3)), [{'l_femur': 0.6, 'hip': 0.4}, {'r_femur': 0.6, 'hip': 0.4}])[1])) == 1
 # every recipe's weapon steps (each form's too) name an item it has; a form's own list and 'keep' name real slots
 for name, r in B.RECIPES.items():
     w = r.get('weapons') or {}

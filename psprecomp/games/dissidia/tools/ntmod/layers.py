@@ -3,7 +3,7 @@ that order on 012's skeleton: `cover` finds who covers whom in NT's shape, `sett
 import numpy as np
 
 from . import gpu
-from .motion import bind_rest, worlds
+from .motion import bind_rest, places, worlds
 
 REACH = 0.03      # m: layers further apart than this move on their own
 
@@ -126,7 +126,7 @@ def settle(ch, co, tri, W, c, still, loose, log=print, radius=0.06, hold=40.0, k
     import scipy.sparse as sp
     from scipy.sparse.linalg import splu
     names = [b.name for b in ch.bones]; idx = {b: i for i, b in enumerate(names)}
-    first, inv = _seams(co); n = len(first)
+    first, inv = places(co, W); n = len(first)
     M = np.zeros((n, len(names)))
     for i, w in enumerate(W):
         for b, x in w.items():
