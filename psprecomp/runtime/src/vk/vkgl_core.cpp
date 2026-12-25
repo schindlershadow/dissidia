@@ -2423,10 +2423,14 @@ static bool swap_timed(int dw, int dh) {
         it.image = (uint64_t)dst.image; it.w = dst.w; it.h = dst.h;
         it.hdr_peak = std::max(psp_hdr_peak(), psp_hdr_paper()); it.hdr_paper = psp_hdr_paper();
     }
+    // Before push: the presenter's blit must come after the copy. A generated frame takes no frame in flight: it is shown
+    // between two of the game's, and its commands finish under the next real present's fence.
     Frame& f = fr();
-    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);   // before push: the presenter's blit must come after the copy
-    f.end_serial = gl.serial - 1;
-    f.fence_pending = true;
+    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, it.real ? f.fence : VK_NULL_HANDLE, false);
+    if (it.real) {
+        f.end_serial = gl.serial - 1;
+        f.fence_pending = true;
+    }
     if (it.slot >= 0) p.queue.push(it);
     gl.queued = true;
     return true;
@@ -2473,7 +2477,9 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    const bool real = gl.next_real;
     if (swap_timed(dw, dh)) {
+        if (!real) return;
         log_stats();
         gl.cur = (gl.cur + 1) % kFrames;
         frame_begin(gl.cur);

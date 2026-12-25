@@ -1,5 +1,6 @@
 // Frame generation's decisions (psp_fg_logic.h): sizes, the vsync limit, the loss window, what is sent with which value.
 #include "psp_fg_logic.h"
+#include <vector>
 #include <cstdio>
 
 static int g_failed = 0;
@@ -120,6 +121,31 @@ int main() {
         else CHECK(resumed_at < 0 && lost_at > 2000 && lost_at < 2020);
     }
 
+    {   // pending generated frames: taken as the host finishes them, given up once past due, gone with the host or the size
+        std::vector<int> shown;
+        uint64_t done = 0;   // the timeline
+        FgHostTime ht;
+        FgPending p;
+        auto batch = [&] { p = FgPending{}; p.b = {0, 1, 2}; p.gens = 3; p.arrived = 0; p.due[0] = 10; p.due[1] = 15; p.due[2] = 20; shown.clear(); };
+        auto take = [&](double now) { return fg_collect(p, ht, now, [&](uint64_t v) { return v <= done; }, [&](int k) { shown.push_back(k); return true; }); };
+        batch(); done = 1;
+        CHECK(take(1) == 0 && shown.empty() && p.next == 0 && p.unready);
+        done = 3;   // two finished, long before they are due
+        CHECK(take(4) == 0 && shown == (std::vector<int>{0, 1}) && p.next == 2 && !p.empty());
+        CHECK(ht.lead() > 0);
+        CHECK(take(30) == 1 && shown.size() == 2 && p.empty());   // the third never came: late
+        batch(); done = 0;
+        CHECK(take(13) == 1 && p.next == 1);   // the first past due, the others still have time
+        batch(); done = 4;
+        CHECK(take(100) == 3 && shown.empty() && p.empty());   // all late
+        batch(); done = 2;
+        CHECK(take(1) == 0 && p.next == 1);
+        p = FgPending{};   // host lost, resize, cut, quit: with two still pending
+        done = 4;
+        CHECK(take(1) == 0 && shown.size() == 1 && p.empty());
+        batch(); done = 4;   // one that cannot be taken over is dropped, the rest follow
+        CHECK(fg_collect(p, ht, 1, [&](uint64_t) { return true; }, [&](int k) { return k != 1; }) == 1 && p.empty());
+    }
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;
 }

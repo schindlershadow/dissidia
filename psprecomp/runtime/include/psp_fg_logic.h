@@ -1,5 +1,6 @@
 // psp_fg_logic.h: frame generation's decisions as plain arithmetic (psp_fg.cpp uses them; tests/test_fg_logic.cpp).
 #pragma once
+#include "psp_fg_pace.h"
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
@@ -101,3 +102,35 @@ struct FgTimeline {
 
 // A generated frame that is already past due when its turn comes (after a hitch) is not shown.
 inline bool fg_past_due(double due_ms, double now_ms) { return now_ms - due_ms > 2.0; }
+
+// The generated frames of the last batch that are not queued yet. Nothing waits for them: fg_collect takes what the host has
+// finished, at whatever points the render thread has. One batch is enough: the host shares one timeline, so the game cannot
+// send the next one (fg_send) before every value of this one is there, and then this one is taken first.
+struct FgPending {
+    static constexpr int kMax = 3;
+    FgTimeline::Batch b{};
+    double due[kMax] = {}, arrived = 0;   // arrived: when the real frame came
+    int gens = 0, next = 0;               // outputs [next, gens) are still to take
+    bool unready = false;                 // the next one was looked at before the host had finished it
+    bool empty() const { return next >= gens; }
+};
+
+// Takes every output that is finished or past due, in order, and stops at the first the host still works on that has time.
+// reached(value): a look at the timeline that does not wait. show(k): queue output k (false: it could not be).
+// Returns how many were given up.
+template <class Reached, class Show> int fg_collect(FgPending& p, FgHostTime& host, double now_ms, Reached reached, Show show) {
+    int dropped = 0;
+    while (!p.empty()) {
+        const int k = p.next;
+        const bool there = reached(p.b.first_out + k), past = fg_past_due(p.due[k], now_ms);
+        if (!there && !past) { p.unready = true; break; }
+        if (k == 0) {   // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
+            if (there) host.add(now_ms - p.arrived, p.unready ? FgHostTime::Took : FgHostTime::Within);
+            else host.add(p.due[k] - p.arrived, FgHostTime::Over);
+        }
+        if (past || !show(k)) dropped++;
+        p.next++;
+        p.unready = false;
+    }
+    return dropped;
+}

@@ -3434,6 +3434,8 @@ bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
 }
 
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
+    // the render thread is busy for most of a frame: finished generated frames are taken between draws
+    if (static unsigned n = 0; ++n % 8 == 0) psp_fg_poll();
     g_ip_rdram = rdram;
     struct Ip2dOff { ~Ip2dOff() { g_ip2d_on = false; } } ip2d_off;
     IpMats ip_saved;
@@ -7955,8 +7957,10 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
         static bool first = true;
         if (first) { first = false; psp_startup_mark("first game frame presented"); }
     }
-    g_present_dirty = false;
-    g_last_present = std::chrono::steady_clock::now();
+    if (real) {   // a generated frame can go out in the middle of the game's frame, whose picture is still to be shown
+        g_present_dirty = false;
+        g_last_present = std::chrono::steady_clock::now();
+    }
 }
 
 
@@ -7997,6 +8001,12 @@ void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsig
 void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real) {
     const PresentImage img{img_fbo, img_tex, w, h, glow_fbo, real};
     present_blit(fbo, "flip", &img);
+}
+
+void ge_draw_state_clobbered() {
+    glc::invalidate();
+    ge_texture_invalidate_bind_cache();
+    ge_shader_note_external_program();
 }
 
 void ge_draw_write_tga(unsigned fbo, int w, int h, const char* path) {
