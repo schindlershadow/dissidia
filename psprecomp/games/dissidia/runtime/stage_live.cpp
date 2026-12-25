@@ -24,20 +24,20 @@ const A k_moon[] = {{A::Dust, 1060, {.62f, .68f, .82f}, {.86f, .90f, 1}, .63f, .
 const A k_rift[] = {{A::Seed, 300, {.95f, .95f, .90f}, {1, 1, 1}, .95f, 0, {.090f, .150f}, {0, .03f, 0}, .5f, .85f},                                         // The Rift: seeds and a few leaves on the wind
                     {A::Leaf, 70, {.30f, .42f, .12f}, {.58f, .55f, .20f}, .95f, 0, {.099f, .171f}, {0, -.28f, 0}, .7f, 1.3f}};
 const A k_kefka[] = {{A::Dust, 660, {.05f, .045f, .04f}, {.14f, .12f, .10f}, .83f, 0, {.022f, .061f}, {.06f, .07f, .03f}, .5f},                              // Kefka's Tower: soot, short sparks, green motes
-                     {A::Spark, 180, {1, .62f, .22f}, {1, .85f, .50f}, 1.0f, 1, {.018f, .032f}, {.5f, -1.7f, .2f}, .5f, 0, .9f, 1.9f},
-                     {A::Glow, 180, {.35f, 1, .45f}, {.70f, 1, .60f}, .53f, 1, {.040f, .099f}, {.02f, .16f, .02f}, .6f, 0, .2f, 1.4f}};
+                     {A::Spark, 420, {1, .62f, .22f}, {1, .85f, .50f}, 1.0f, 1, {.030f, .055f}, {.5f, -1.7f, .2f}, .5f, 0, .9f, 1.9f},
+                     {A::Glow, 420, {.35f, 1, .45f}, {.70f, 1, .60f}, .85f, 1, {.055f, .140f}, {.02f, .16f, .02f}, .6f, 0, .2f, 1.4f}};
 const A k_planet[] = {{A::Glow, 530, {.40f, 1, .68f}, {.85f, 1, .92f}, .69f, 1, {.036f, .099f}, {.05f, .55f, .04f}, .6f, 0, .15f, 1.7f},                     // Planet's Core: motes and strands of the Lifestream
                       {A::Thread, 80, {.35f, 1, .70f}, {.75f, 1, .90f}, .44f, 1, {.120f, .260f}, {.08f, .95f, .05f}, .5f, 0, .15f, 1}};
 const A k_ultimecia[] = {{A::Dust, 920, {.62f, .66f, .78f}, {.88f, .84f, .74f}, .63f, .3f, {.018f, .054f}, {.34f, -.10f, .16f}, .6f, 0, 0, 1, 2.5f},          // Ultimecia's Castle: dust that hangs still, drifts on, stops again
                          {A::Glint, 120, {.95f, .82f, .50f}, {.80f, .85f, 1}, .72f, 1, {.072f, .162f}, {.34f, -.10f, .16f}, .5f, 0, .7f, 1.4f, 2.5f}};
 const A k_crystal[] = {{A::Glint, 620, {1, .72f, .38f}, {1, .95f, .80f}, 1.0f, 1, {.072f, .216f}, {.04f, -.10f, .03f}, .35f, 0, .75f, 2},                       // Crystal World: glints of tiny shards
                        {A::Dust, 260, {1, .75f, .50f}, {1, .90f, .75f}, .52f, .6f, {.016f, .040f}, {.05f, .04f, .02f}, .5f}};
-const A k_dreams[] = {{A::Light, 50, {.55f, .80f, 1}, {1, .82f, .62f}, .62f, 1, {.135f, .234f}, {.12f, .20f, .10f}, 1.5f, 0, .1f, 1},                          // Dream's End: pyreflies
-                      {A::Glow, 130, {.55f, .75f, 1}, {.95f, .85f, .75f}, .44f, 1, {.032f, .072f}, {.02f, .18f, .02f}, .7f, 0, .2f, 1.5f}};
+const A k_dreams[] = {{A::Light, 80, {.55f, .80f, 1}, {1, .82f, .62f}, .85f, 1, {.160f, .280f}, {.12f, .20f, .10f}, 1.5f, 0, .1f, 1},                          // Dream's End: pyreflies
+                      {A::Glow, 380, {.55f, .75f, 1}, {.95f, .85f, .75f}, .75f, 1, {.045f, .110f}, {.02f, .18f, .02f}, .7f, 0, .2f, 1.5f}};
 const A k_sanctuary[] = {{A::Dust, 920, {.88f, .94f, .98f}, {1, 1, 1}, .54f, .2f, {.018f, .047f}, {.22f, .10f, .12f}, .5f, 0, 0, 1, 0, {0, 2.2f}},            // Order's Sanctuary: spray close over the water, pale motes that rise
                          {A::Glow, 290, {.72f, .92f, 1}, {.95f, 1, .95f}, .53f, 1, {.036f, .090f}, {.03f, .30f, .02f}, .5f, 0, .2f, 1.3f}};
-const A k_fortress[] = {{A::Cloud, 50, {.86f, .90f, .96f}, {1, 1, 1}, .22f, 0, {.450f, 1.000f}, {-1, .1f, 9}, .3f},                                               // Sky Fortress Bahamut: the air of the flight, one direction
-                        {A::Spark, 270, {1, .58f, .20f}, {1, .84f, .48f}, .96f, 1, {.020f, .036f}, {-.8f, .2f, 8}, .4f, 0, .5f, 2.2f}};
+const A k_fortress[] = {{A::Cloud, 70, {.86f, .90f, .96f}, {1, 1, 1}, .32f, 0, {.450f, 1.000f}, {-1, .1f, 9}, .3f},                                               // Sky Fortress Bahamut: the air of the flight, one direction
+                        {A::Spark, 520, {1, .58f, .20f}, {1, .84f, .48f}, 1.0f, 1, {.034f, .060f}, {-.8f, .2f, 8}, .4f, 0, .5f, 2.2f}};
 const A k_cradle[] = {{A::Glint, 410, {1, .25f, .72f}, {1, .88f, .98f}, .96f, 1, {.090f, .216f}, {.02f, .16f, .02f}, .3f, 0, .35f, 1.7f},                        // Orphan's Cradle: small crystals, magenta and white
                       {A::Paper, 220, {.92f, .22f, .62f}, {1, .92f, .98f}, .85f, .3f, {.034f, .072f}, {.03f, .22f, .02f}, .35f}};
 const A k_top_floor[] = {{A::Glint, 720, {.70f, .85f, 1}, {1, 1, 1}, .96f, 1, {.063f, .180f}, {.05f, -.32f, .03f}, .4f, 0, .7f, 2.1f},                          // Pandaemonium - Top Floor: cold glitter that sinks
