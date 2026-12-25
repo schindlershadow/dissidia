@@ -21,6 +21,14 @@ inline double present_grid_due(double now, double last_due, double grid_next, do
     return due < now || due > now + 2 * period ? grid_next : due;
 }
 
+/// Holds a caller that runs free to one call per period: when this call may go on (not after now: at once). *next: kept
+/// between calls. A late call is made up by at most a period, so jitter does not lower the rate.
+inline double present_hold(double* next, double now, double period) {
+    const double at = *next > now - period ? *next : now - period;
+    *next = at + period;
+    return at;
+}
+
 struct PresentItem {
     int slot = -1;
     double due_ms = 0, late_ms = 0;   // a generated one is skipped when more than late_ms (one period) past due, or when the next one is due
@@ -70,6 +78,13 @@ public:
         std::unique_lock<std::mutex> lk(m_);
         forget();
         cv_.wait(lk, [&] { return !busy_; });
+    }
+    /// Nothing queued and none on its way to the screen.
+    bool drained() { std::lock_guard<std::mutex> lk(m_); return q_.empty() && !busy_; }
+    /// Waits until the presenter has shown what is queued, at most timeout_ms. false: it has not (and nothing is lost yet).
+    bool wait_drained(int timeout_ms) {
+        std::unique_lock<std::mutex> lk(m_);
+        return cv_.wait_for(lk, std::chrono::milliseconds(timeout_ms), [&] { return (q_.empty() && !busy_) || dead_ || quit_; });
     }
     void stop() {
         std::lock_guard<std::mutex> lk(m_);

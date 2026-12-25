@@ -132,7 +132,7 @@ refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, A
 `1` = timed presentation (a test switch, Vulkan only; off by default). Each swap copies the picture into one of 6 queue images and a
 presenter thread shows it at its due time: the next step of the current frame rate's grid. A frame more than one period late is skipped, and so is one whose
 successor is already due. With vertical sync on, the swapchain uses MAILBOX while this is on (FIFO where the driver has none);
-with the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown, late and replaced frames (every 600 swaps).
+Frame generation keeps the MAILBOX swapchain for as long as a mode is picked, also while it generates nothing. Frames it shows directly then are held to the screen's refresh rate, as FIFO would (not when the refresh rate is unknown: FIFO then). With the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown, late and replaced frames (every 600 swaps).
 `runtime/src/vk/vkgl_present.cpp`.
 
 ### Frame generation
@@ -147,6 +147,7 @@ the first two.
 | `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
 | `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
 | `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
+| `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
 | `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
 | `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
 | `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg` written there changes the engine of a running game |

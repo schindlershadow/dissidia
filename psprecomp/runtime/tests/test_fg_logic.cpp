@@ -511,7 +511,7 @@ int main() {
     CHECK(fg_start_fail(true, true, false, "the host speaks protocol 2 with 8 byte requests, not protocol 3", nullptr) == FgFail::WrongVersion);
     CHECK(fg_start_fail(true, true, false, "the host does not see the game's GPU", "2.31") == FgFail::Refused);
     // every message: two short lines, the first ends the Result row's part at ':', no path
-    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail(99)}) {
+    for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail(99)}) {
         const std::string t = f == FgFail(99) ? fg_refused_text(5120, 1440) : fg_fail_text("MAKO FG", f, "psprecomp-fg-mako.exe");
         const size_t nl = t.find('\n');
         CHECK(nl != std::string::npos && t.find('\n', nl + 1) == std::string::npos);
@@ -519,6 +519,10 @@ int main() {
         CHECK(t.find(':') < nl && t.find('/') == std::string::npos);
     }
     CHECK(fg_fail_text("MAKO FG", FgFail::Missing, "a.exe") == "MAKO FG could not start: a.exe is missing, so it is off.\nInstall the game again, then pick it again in Settings.");
+
+    // SDL2 on Windows reads 59.94 / 119.88 / 143.86 / 164.8 / 239.76 Hz as one less; a true rate stays
+    for (const auto& [read, hz] : {std::pair{59, 60}, {60, 60}, {75, 75}, {119, 120}, {120, 120}, {143, 144}, {144, 144}, {164, 165}, {165, 165}, {239, 240}, {240, 240}, {0, 0}})
+        CHECK(fg_screen_hz(read) == hz);
 
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;

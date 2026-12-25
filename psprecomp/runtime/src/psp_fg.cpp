@@ -103,6 +103,7 @@ struct State {
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
     bool draining = false;   // one more real frame goes through the queue before presentation is direct again
+    double drain_at = 0;
     double due = 0;          // the last real frame's due time
     bool warm = false;       // the first generation after an Open: 2 s for it, and it is not shown
     bool fed = false;        // the host's last source is the previous real frame
@@ -375,7 +376,7 @@ double refresh_hz() {   // while the screen limits what is seen; 0 = no limit
         at = now;
         SDL_DisplayMode dm{};
         SDL_Window* w = psp_get_sdl_window();
-        hz = w && SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(w), &dm) == 0 ? dm.refresh_rate : 0;
+        hz = w && SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(w), &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
     }
     return hz;
 }
@@ -472,13 +473,14 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
     ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
-    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too, =part: only one element of it, the
-    // player's BRV number (fg_check must fail on both)
+    // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too. =x0,y0,x1,y1: only that rectangle of the PSP's
+    // 480 x 272 screen, rows counted from the bottom (fg_check must fail on both)
     static const char* hudfeed = std::getenv("PSPRECOMP_FG_TEST_HUDFEED");
     if (hudfeed) {
-        const bool part = std::strcmp(hudfeed, "part") == 0;
-        const int w = S.im.w, h = S.im.h;   // the number's place on the PSP's 480 x 272 screen, rows counted from the bottom
-        const int x0 = part ? w * 60 / 480 : 0, x1 = part ? w * 140 / 480 : w, y0 = part ? h * 32 / 272 : 0, y1 = part ? h * 77 / 272 : h;
+        const int w = S.im.w, h = S.im.h;
+        int r[4] = {0, 0, 480, 272};
+        if (std::sscanf(hudfeed, "%d,%d,%d,%d", &r[0], &r[1], &r[2], &r[3]) != 4) { r[0] = r[1] = 0; r[2] = 480; r[3] = 272; }
+        const int x0 = w * r[0] / 480, x1 = w * r[2] / 480, y0 = h * r[1] / 272, y1 = h * r[3] / 272;
         ge_draw_composite(S.im.comp_fbo, w, h, f.scene_tex, f.hud_tex, f.white_tex);
         glBindFramebuffer(GL_READ_FRAMEBUFFER, S.im.comp_fbo);
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, S.im.src_fbo[b.src]);
@@ -522,6 +524,10 @@ bool present(GLuint fbo) {
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
 
+    // vkgl shows frames directly by itself then: stop generating and lift the frame rate cap
+    if (!S.off && S.timed && vkgl::present_failed()) { count_presented(false); give_up(FgFail::Queue, ""); }
+    // while a mode is picked: generation stops and starts often, and a new swapchain each time would be a hitch
+    vkgl::present_keep(!S.off);
     if (S.off) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
@@ -574,7 +580,11 @@ bool present(GLuint fbo) {
     // No generated frame wanted: frames are presented as with Off (no delay, nothing sent to the host). The real frame
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
-        if (!S.timed || (S.draining && S.due <= present_now_ms())) return direct(why);   // direct() drops what is queued
+        if (!S.timed || (S.draining && vkgl::present_drained())) return direct(why);   // direct() drops what is queued
+        // A presenter no faster than the game (FIFO only, a stuck compositor) never empties it: after 100 ms add nothing
+        // more and wait for what is queued. What is still there after that is dropped, and counted as lost.
+        if (S.draining && present_now_ms() - S.drain_at > 100) { vkgl::present_wait_drained(500); return direct(why); }
+        if (!S.draining) S.drain_at = present_now_ms();
         show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();
@@ -703,6 +713,7 @@ bool present(GLuint fbo) {
 
 void teardown() {
     drop_host();
+    vkgl::present_keep(false);
     reset_backoff();
     S.no_dll.on = false;
     g_refusal.clear();

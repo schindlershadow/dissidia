@@ -68,6 +68,10 @@ struct FgFixed {
 
 // The most Off could show: the target (the player's frame rate, with vsync at most the refresh rate). Unlocked without
 // vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
+// SDL_DisplayMode::refresh_rate as SDL2 on Windows gives it: a whole number, 59 for 59.94 Hz and so on. Those known readings
+// are taken as the rate above, so nothing is held or filled to a frame short of the screen.
+inline int fg_screen_hz(int read) { return read == 59 || read == 119 || read == 143 || read == 164 || read == 239 ? read + 1 : read; }
+
 inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
 
 // Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
@@ -250,7 +254,7 @@ struct FgTimeline {
 
 // Why a host did not come up, and what the player reads: one sentence for what happened, one for what to do (two lines of the
 // toast). The part before ':' is the settings' Result row. No path and no code; `file` is a file name.
-enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed };   // Removed: a downloaded program is gone
+enum class FgFail { Damaged, Missing, TooOld, NoStart, WrongVersion, Refused, Stopped, Removed, Queue };   // Removed: a downloaded program is gone. Queue: the present queue failed
 // The Linux MAKO FG host needs glibc 2.35 ("2.31" -> true). nullptr: not glibc, or the program has no such need.
 inline bool fg_glibc_old(const char* v) {
     int major = 0, minor = 0;
@@ -277,6 +281,7 @@ inline std::string fg_fail_text(const std::string& engine, FgFail f, const std::
     case FgFail::WrongVersion: return head + file + " is from another version, so it is off.\nInstall the game again" + again;
     case FgFail::Refused: return head + "it cannot use this graphics card, so it is off.\nUpdate the graphics driver" + again;
     case FgFail::Removed: return head + file + " is missing, so it is off.\nPick a Frame Generation mode in Settings to download it. Security software may have removed it.";
+    case FgFail::Queue: return engine + " stopped: the game could not queue its frames, so it is off.\nPick it again in Settings to try again.";
     case FgFail::Stopped: break;
     }
     return engine + " stopped: it failed three times, so it is off.\nPick it again in Settings to try again.";

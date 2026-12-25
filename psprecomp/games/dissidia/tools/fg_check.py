@@ -903,7 +903,11 @@ def main():
     p.add_argument('--fps', type=int, default=60)
     p.add_argument('--timeout', type=int, default=300)
     p.add_argument('--env', action='append', default=[], metavar='K=V')
+    p.add_argument('--hudfeed', choices=['all', 'part'], help='run, case hudsame / 2x: a fault the check must catch: the whole HUD, or only the '
+                   "player's BRV number, goes through the engine")
     a = p.parse_args()
+    if a.hudfeed:   # rectangle on the PSP's 480 x 272 screen, rows from the bottom (psp_fg.cpp)
+        a.env.append('PSPRECOMP_FG_TEST_HUDFEED=' + {'all': '1', 'part': '60,32,140,77'}[a.hudfeed])
     a.out = os.path.abspath(a.out)
     os.environ.update(BT_RENDER_SCALE='%g' % a.scale, BT_WIDESCREEN='1' if a.wide else '0',
                       BT_WINDOW=os.environ.get('BT_WINDOW', '1280x544' if a.wide else '960x544'))

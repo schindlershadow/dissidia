@@ -7,6 +7,7 @@
 #include "../../include/psp_post.h"
 #include "psp_vk_rt.h"
 #include "psp_present_sync.h"
+#include "psp_fg_logic.h"   // fg_screen_hz
 #include "../../include/psp_rt.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -128,6 +129,8 @@ struct Globals {
     bool no_present = false;
     // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
     bool timed = false, timed_env = false, queued = false;
+    bool present_keep = false;     // the swapchain stays as timed presentation needs it (core_present_keep)
+    bool present_failed = false;   // timed presentation was turned off by a failure (core_present_failed)
     std::unique_ptr<Presenter> presenter;
     Img present_img[PresentQueue::kSlots];
     double next_due = 0, last_due = 0, next_wait_until = 0;
@@ -2351,14 +2354,41 @@ void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, ui
 }
 void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(); }
 bool core_present_queued() { return G && G->queued; }
+bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
+bool core_present_failed() { return G && G->present_failed; }
+void core_present_wait_drained(int timeout_ms) { if (G && G->presenter) G->presenter->queue.wait_drained(timeout_ms); }
+// The refresh rate of the window's screen, looked up once a second; 0: not known.
+static int screen_hz() {
+    static double at = -1e9;
+    static int hz = 0;
+    if (const double now = present_now_ms(); now - at > 1000) {
+        at = now;
+        SDL_DisplayMode dm{};
+        hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(G->window), &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
+    }
+    return hz;
+}
+// present_keep holds the swapchain in MAILBOX with vertical sync on, where a present does not block: not without a refresh
+// rate to hold the frame rate at instead.
+static bool keep_timed_swapchain() { return G->present_keep && (!G->vsync || screen_hz() > 0); }
+// What FIFO's blocking did for a frame shown directly: vertical sync on, the game is not drawn faster than the screen.
+static void hold_to_screen() {
+    Globals& gl = *G;
+    if (!gl.present_keep || !gl.vsync || gl.timed || gl.timed_env || gl.ctx.swapchain().mode != VK_PRESENT_MODE_MAILBOX_KHR || screen_hz() <= 0) return;
+    static double next = 0;
+    const double now = present_now_ms(), at = present_hold(&next, now, 1000.0 / screen_hz());
+    if (at > now) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(at - now));
+}
 static void present_stop() {
     Globals& gl = *G;
     gl.presenter.reset();
     for (auto& im : gl.present_img) { defer_destroy(im); im = Img{}; }
 }
+void core_present_keep(bool on) { if (G) G->present_keep = on; }
 void core_present_timed(bool on) {
     if (!G) return;
     G->timed = on;
+    if (on) G->present_failed = false;
     if (!on && !G->timed_env && G->presenter) present_stop();
 }
 
@@ -2379,16 +2409,22 @@ void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage 
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 
+// Timed presentation cannot go on: every later frame is shown directly, and the caller can ask (core_present_failed).
+static void present_fail() {
+    G->timed = G->timed_env = false; G->present_failed = true;
+    present_stop();
+}
+
 // The timed half of core_swap: copy fb0 into a queue image and hand it to the presenter thread. false: present this
 // frame directly (timed presentation off, or the swapchain needs a rebuild, which the direct path does).
 static bool swap_timed(int dw, int dh) {
     Globals& gl = *G;
     if (!gl.timed && !gl.timed_env) return false;
     Context& c = gl.ctx;
-    if (gl.presenter && gl.presenter->queue.dead()) { gl.timed = gl.timed_env = false; present_stop(); return false; }
+    if (gl.presenter && gl.presenter->queue.dead()) { present_fail(); return false; }
     if (!gl.presenter) {
         auto p = std::make_unique<Presenter>();
-        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); gl.timed = gl.timed_env = false; return false; }
+        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); present_fail(); return false; }
         gl.presenter = std::move(p);
     }
     Presenter& p = *gl.presenter;
@@ -2418,8 +2454,11 @@ static bool swap_timed(int dw, int dh) {
         Img& dst = gl.present_img[it.slot];
         if (!dst.valid() || dst.w != src.w || dst.h != src.h || dst.fmt != src.fmt) {
             defer_destroy(dst); dst = Img{};
-            if (!create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
-                gl.timed = gl.timed_env = false; present_stop();
+            // test aid PSPRECOMP_TEST_QUEUE_IMAGE_FAIL=N: the first N of these creations fail
+            static int fail_left = std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL") ? std::atoi(std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL")) : 0;
+            if ((fail_left > 0 && fail_left--) || !create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
+                std::fprintf(stderr, "[VKGL] no present queue image (%dx%d): timed presentation off\n", src.w, src.h);
+                present_fail();
                 return false;
             }
         }
@@ -2470,8 +2509,8 @@ void core_swap() {
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
     }
-    // Timed presentation switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
-    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env, gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
+    // Timed presentation (or present_keep) switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
+    if (!gl.no_present && c.retime_needed(gl.timed || gl.timed_env || keep_timed_swapchain(), gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
         core_present_drop();
         c.wait_idle();
         std::string terr;
@@ -2498,6 +2537,7 @@ void core_swap() {
         return;
     }
     gl.next_due = 0; gl.next_wait_until = 0; gl.next_real = true;
+    hold_to_screen();
     // A generated frame the queue cannot take (window resized, swapchain stale) is left out: shown directly it would be
     // unpaced and rebuild the swapchain in the middle of the game's frame. The real present does that.
     if (!real) { gl.queued = true; return; }   // (queued: nothing to do after a direct present either)
