@@ -912,7 +912,7 @@ def check_mp_match_end(a, out):
         v.check(False, 'no free port slot')
         return v.ok, v.lines
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_fast.py'), '--work', os.path.abspath(a.work), '--mode', 'team2', '--secs', '35',
-           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_TAGTEAM_KOLIST=slot1:20,extra1:20', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))]
+           '--slot', str(lock[0]), '--out', out, '--env', ' '.join(['PSPRECOMP_TAGTEAM_KOLIST=extra1:19,slot1:20', 'PSPRECOMP_TAGTEAM_KOLIST_LSFRAME=1', 'PSPRECOMP_TAGTEAM_LOG=1'] + list(a.env_extra))]
     subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     frames = []
