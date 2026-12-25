@@ -472,6 +472,9 @@ def scenarios():
                env={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
     L.append(S('det_logic30_off_one', 'determinism', ['determinism', 'all'], 'PSPRECOMP_LOGIC30=0 on copy B only, 60 fps, random pads', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
                env_b={'PSPRECOMP_LOGIC30': '0'}, limits={'min_fps_frac': 0.85}))
+    # Each copy's Frame Rate moves between 60 and 30 in the fight, at different times. (fps: half the fight is meant to run at 30.) PSPRECOMP_NET_L30RATE_OLD=1 = old: out of step
+    L.append(S('det_rate_flip', 'determinism', ['determinism', 'all'], 'each copy 60 <-> 30 fps every few seconds in the fight, random pads, lag', secs=45, fps_a=60, fps_b=60, fps_target={'A': 60, 'B': 60}, simlag='40,10,1',
+               env_a={'PSPRECOMP_TEST_RATE_FLIP': '2300'}, env_b={'PSPRECOMP_TEST_RATE_FLIP': '3100'}, limits={'min_fps_frac': 0.4}))
     # 2 network matrix
     for key, lag in LAGS.items():
         sets = ['net', 'all'] + (['smoke'] if key == '100' else [])
