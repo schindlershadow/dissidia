@@ -93,7 +93,9 @@ the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) 
 the ray starts from the depth-rebuilt point, a little off the real surface, and would otherwise hit the surface it leaves. The mask byte keeps the fighter mark (reflective with both the
 metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
 off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
-the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
+the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections). Little to see: at fight distance next to nothing, close up on
+High a tint of the surroundings on some stages; cost in nt-models.md. Known limit: metal is chosen per triangle, so its border is jagged where metal
+meets leather (Garland's thighs and boots).
 
 **The fighters' own mask.** Fighter triangles go into the reflectivity mask without their textures, so a see-through card
 (Kain's helmet fins, a hair card) covers more than the fighter shows. They are drawn into a mask of their own, with their own
