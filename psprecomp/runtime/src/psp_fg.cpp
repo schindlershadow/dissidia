@@ -734,8 +734,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (S.backoff.catching_up(S.pace.behind(), dt)) S.backoff.restart_window();
-        else if (S.backoff.add(now, dt, n, limit, &pause))
+        if (!S.backoff.catching_up(S.pace.behind(), dt) && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || S.backoff.again;

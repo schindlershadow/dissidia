@@ -52,13 +52,11 @@ public:
     // then; past: already past its due time), the wait, if any, over at done_ms (done: finished), due at due_ms.
     void first(bool there, bool done, bool past, double look_ms, double done_ms, double due_ms) {
         if (cold_) { cold_ = false; return; }   // the first batch after a start or restart() runs a cold host
-        late_ = past ? late_ + 1 : 0;
-        const double step = late_ >= 4 ? 2 : 0.5;   // late several in a row is a slower host, not a spike
         ready(there || past ? look_ms : done ? done_ms : due_ms + 1);
-        if (past) add(look_ms, Over, step);   // ready or not, it was too late: the lead has to grow
-        else if (there) add(look_ms, Within, step);
-        else if (done) add(done_ms, Took, step);
-        else add(due_ms, Over, step);
+        if (past) add(look_ms, Over);   // ready or not, it was too late: the lead has to grow
+        else if (there) add(look_ms, Within);
+        else if (done) add(done_ms, Took);
+        else add(due_ms, Over);
     }
     void restart() { cold_ = true; }   // the next first() is a cold batch and counts for nothing
     // ms from a real frame's arrival until the GPU had done the game's own work for it. It is not on screen before that
@@ -77,7 +75,6 @@ private:
     double last_[256] = {};
     unsigned count_ = 0;
     bool cold_ = true;
-    int late_ = 0;   // first generated frames past their due time, in a row
 };
 
 class FgNeed {   // fill mode: is generation needed?

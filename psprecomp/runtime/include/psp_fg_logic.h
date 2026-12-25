@@ -118,6 +118,7 @@ struct FgBackoff {
     // generating, then not again until a judgement is through, so a hopeless or wildly varying host is still judged.
     bool catching_up(bool behind, double dt_ms) {
         if (!behind || caught >= 3000) return false;
+        if (caught == 0) restart_window();   // only once: a held frame now and then must not put judging off for minutes
         caught += std::clamp(dt_ms, 0.0, 100.0);
         return true;
     }
