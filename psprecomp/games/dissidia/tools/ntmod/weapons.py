@@ -522,6 +522,36 @@ class Slots:
         log('%s: grip moved %.3f across the weapon to the retail handle' % (s, n))
         return n
 
+    def slide(self, s, log=print, span=0.5):
+        """moved along its own length to where it lies nearest the retail weapon: the fit centres a two-ended weapon on the hand,
+        and Gabranth's joined swords lay 40 cm along, a hand on the blade"""
+        m = self.new[s]; O = self.old(s); a = _pca(m.co)[1][:, 0]
+        for step, rng in ((0.05, span), (0.01, 0.05)):
+            m.co = m.co + a * min((chamfer(m.co + a * t, O), t) for t in np.arange(-rng, rng + 1e-6, step))[1]
+        log('%s: slid along to the retail weapon (match %.4f)' % (s, chamfer(m.co, O)))
+
+    def seat_handle(self, s, log=print, ring=0.05):
+        """the handle on retail's: end on end, and in line from there to the hand. Matched by the whole shape instead, the
+        blades decide, and two swords retail joins at their ends (Gabranth) missed each other"""
+        m = self.new[s]; O = self.old(s); g = self.M(self.hand(s))[:3, 3]
+        a = _pca(O)[1][:, 0]; a = a if ((O - g) @ a).max() > -((O - g) @ a).min() else -a   # towards the blade
+        i, j = [x.ravel() / 24 for x in np.meshgrid(np.arange(25), np.arange(25))]; k = i + j <= 1    # (retail's handle has rings at its ends only)
+        O = np.einsum('sk,nkj->nsj', np.stack([i, j, 1 - i - j], 1)[k], O[self.tris(s)]).reshape(-1, 3)
+        def mid(P, at):
+            q = P[np.abs((P - g) @ a - at) < ring]
+            assert len(q), '%s: no handle at %.2f' % (s, at)
+            c = (q.min(0) + q.max(0)) / 2
+            return c + a * (at - (c - g) @ a)
+        def line(P, size=None):
+            lo = ((P - g) @ a).min(); size = -lo if size is None else size
+            return mid(P, lo), mid(P, lo + size) - mid(P, lo), size
+        end, way, size = line(O)
+        for _ in range(3):                                     # (the slabs move as it turns)
+            e, w, _s = line(m.co, size)
+            ax = np.cross(w, way); n = np.linalg.norm(ax); deg = math.degrees(math.atan2(n, w @ way))
+            m.co = (m.co - e) @ (_rot(ax / n, math.radians(deg)).T if n > 1e-9 else np.eye(3)) + end
+            log('%s: handle seated on retail\'s: moved %.3f, turned %.1f deg' % (s, np.linalg.norm(end - e), deg))
+
     def loose_bones(self, s, log=print, near=0.06):
         """the NT weapon's pieces that lie on a retail piece hung on its own bone (Squall's gunblade chain on `chain`,
         which the game swings) put on that bone; the fit put every vertex on the hand. A piece is a connected part of
@@ -653,12 +683,13 @@ def _empty(extent):
     return e is None or float(np.max(e[1] - e[0])) < 0.02
 
 
-def weapon_spec(G, rig, slots):
+def weapon_spec(G, rig, slots, blank=()):
     """the skin's weapon spec for these slots only (charmod_gmo / own_model.weapon_spec): their parts, materials and
-    the pictures only they use (others, e.g. a weapon not replaced, keep theirs)"""
+    the pictures only they use (others, e.g. a weapon not replaced, keep theirs). blank: slots emptied, without a picture"""
     m = G.Model(G.own_body_slots(rig)[0])
     P = {p.name: i for i, p in enumerate(m.parts)}
     names = [n for n in slots if n in P]
+    names.sort(key=lambda n: n not in blank)   # their white stand-in goes in first: a filled slot on the same texture replaces it
     spec = {'parts': {n: n for n in names}, 'skin_materials': {n: list(m.part_materials(P[n])) for n in names}}
     r = G.model_ranges(m)
     empty = [n for n in P if n.startswith('wep') and _empty(G.part_extent(m.parts[P[n]].to_bytes(), r))]

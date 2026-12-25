@@ -51,6 +51,14 @@ ch, cw = pic.shape[0] // rows, pic.shape[1] // cols
 assert mat is None and all(x & (x - 1) == 0 for x in pic.shape[:2]) and cols * rows >= 5
 assert all((pic[n // cols * ch:][:ch, n % cols * cw:][:, :cw] == 10 * n + 10).all() for n in range(5))
 
+# an emptied slot on the swords' texture is written before them (its white stand-in made Bartz's swords white)
+from types import SimpleNamespace as NS
+from ntmod import weapons as W
+G = NS(Model=lambda b: NS(parts=[NS(name=n, to_bytes=lambda: b'') for n in ('body', 'wep0', 'wep1', 'wep16')], part_materials=lambda i: [min(i, 1)],
+                          mat_textures=lambda mt: [mt]), own_body_slots=lambda b: (b, 0), model_ranges=lambda m: None,
+       part_extent=lambda b, r: {'pos': np.array([[0, 0, 0], [1, 1, 1]])}, own_weapon_textures=lambda m, s: [1])
+assert list(W.weapon_spec(G, b'', ['wep0', 'wep1', 'wep16'], {'wep16'})['parts']) == ['wep16', 'wep0', 'wep1']
+
 # the shut eye (ntmod.lids, prep.lids / close_lashes, face.lid_cells): a skin-coloured patch over the whole eye that shows, the
 # upper lashes on its edge. The face here is a flat sheet with a hole and its rim painted dark, over a ball that bulges out
 import importlib.util
@@ -154,6 +162,19 @@ if importlib.util.find_spec('scipy'):
     c, s_ = np.cos(2.0), np.sin(2.0); R_ = np.array([[c, -s_, 0], [s_, c, 0], [0, 0, 1]]); t_ = np.array([1.0, -2, 0.5])
     R2, t2, off = WE._copy_move(A_, T_, (A_ @ R_.T + t_)[o_], np.argsort(o_)[T_][::-1])
     assert off < 1e-6 and np.allclose(R2, R_) and np.allclose(t2, t_), (off, R2, t2)
+    # a weapon turned about the hand and slid along its length finds retail's handle and place again
+    yy, uu = [x.ravel() for x in np.meshgrid(np.linspace(-0.2, 0.9, 111), np.arange(8) * np.pi / 4)]
+    rod = np.c_[0.02 * np.cos(uu), yy, np.where(yy > 0.1, 0.05, 0.02) * np.sin(uu)]          # handle below 0.1, a flat blade above
+    rt = np.array([[i, i, i] for i in range(len(rod))]); R3 = WE._rot(np.array([1.0, 0, 0]), np.radians(12))
+    fake = NS(new={'w': NS(co=(rod @ R3.T) + [0, 0.05, 0.08])}, old=lambda s: rod, tris=lambda s: rt, hand=lambda s: 'h', M=lambda b: np.eye(4))
+    WE.Slots.seat_handle(fake, 'w', lambda *_: None)
+    assert np.abs(fake.new['w'].co - rod).max() < 0.02, np.abs(fake.new['w'].co - rod).max()
+    fake.new['w'].co = rod + [0, 0.4, 0]; WE.Slots.slide(fake, 'w', lambda *_: None)
+    assert np.abs(fake.new['w'].co - rod).max() < 0.02
+# NT's smoothness goes into the material map as roughness
+from ntmod import prep as PR
+px = {2: np.uint8([[[230, 0, 255, 255]]]), 3: np.uint8([[[128, 128, 255, 255]]])}
+assert PR.material_pic({2: 2, 3: 3}, px.get, (1, 1))[0, 0].tolist() == [128, 128, 255, 25] and PR.material_pic({3: 3}, px.get, (1, 1))[0, 0, 3] == 255
 # a cape modelled blown back is bent at its top to hang as the rig's does, as one sheet; the body stays
 from ntmod import motion as MO
 y_ = np.linspace(1.5, 0.3, 25); hang = np.c_[np.tile([-0.2, 0.0, 0.2], 25), np.repeat(y_, 3), np.full(75, -0.2)]

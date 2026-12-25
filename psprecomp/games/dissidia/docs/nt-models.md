@@ -253,9 +253,20 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   nearer (Tifa's bangs stay on her head, not on her back hair's chain). Off per recipe with `'chain': False`
   (`NTMOD_NO_CHAIN=1` for a test). Log: `loose bones by chain: N more
   vertices (...)`. `NTMOD_LOOSE_DEBUG=1` logs the NT extra bones and the retail bones nothing landed on.
-- Material maps (`prep.material_pic`): kind 2 is metal (blue) / roughness (red), except on the skin shader
-  (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as roughness its black
+- Material maps (`prep.material_pic`): kind 2 is metal (blue) / smoothness (red: 0.9 on eye gloss, 0.2-0.6 on
+  armour, 0.05 on capes; written turned round, as roughness), except on the skin shader
+  (submesh name has `Sss`: faces, hands, eyeballs), where kind 2 is subsurface data. Read as metal / roughness it
   made the eyeballs mirrors of the sky (blank pale eyes on most fighters), so skin parts take only kinds 3 and 5.
+  NT marks all of Kefka's cloth as metal, so its smoothness decides that it is cloth: read the wrong way round (to v14)
+  it shone like polished metal.
+- Knees and elbows (v15): `motion.mend` leaves a limb's own bend alone. Taken for torn cloth, its weights were spread
+  over about 25 cm on every fighter: soft knees, and Tidus's came out of his shorts.
+- Weapons (v15): `'slide': (slot, ...)` moves a weapon along its own length to retail's (the fit centres a two-ended one
+  on the hand); `'seat_handle': (slot, ...)` puts the handle end on end and in line with retail's, for two weapons the
+  game joins (Gabranth's). A slot left empty on a shared picture is written first, so its blank stand-in cannot
+  overwrite the picture (Bartz's swords were white).
+- Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
+  pads it slid down his back when they tilted.
 - Faces stretched in motion (Cloud of Darkness, the Emperor's default outfit): NT's face has bones of its own (eyes,
   mouth), so the loose-bone pass (`_loose_weights`) took the face for a hanging piece and put it on retail's hair bones.
   The face part, the lid caps and every skin-shader part (`Sss`) are now kept off it, and so are small pieces lying on

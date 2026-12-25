@@ -419,15 +419,15 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         src.weights[k] = w
     if os.environ.get('NTMOD_FIT_DUMP'):  # debug: each fit's body and the retail one (GMO space), for a plot (the 1st fit to the path, then .1, .2 ...)
         dump = os.environ['NTMOD_FIT_DUMP']
-        k = 0
-        while os.path.exists(dump if k == 0 else '%s.%d.npz' % (dump[:-4], k)):
-            k += 1
+        k_dump = 0
+        while os.path.exists(dump if k_dump == 0 else '%s.%d.npz' % (dump[:-4], k_dump)):
+            k_dump += 1
         from .weapons import rig_parts
         rp, _ = rig_parts(rig_bytes, lambda nm: True)
         R = np.concatenate([p[1] for p in rp.values()])
         RW = sum((p[2] for p in rp.values()), [])
         top = lambda W: [max(w, key=w.get) if w else '' for w in W]
-        np.savez(dump if k == 0 else '%s.%d.npz' % (dump[:-4], k), pkg=recipe['package'], nt=gco, ntb=top(src.weights), nts=top(sw0), part=src.attrs['part'], rt=R, rtb=top(RW),
+        np.savez(dump if k_dump == 0 else '%s.%d.npz' % (dump[:-4], k_dump), pkg=recipe['package'], nt=gco, ntb=top(src.weights), nts=top(sw0), part=src.attrs['part'], rt=R, rtb=top(RW),
                  bones=list(gmo_pos), pos=np.asarray([gmo_pos[k] for k in gmo_pos], float), nj=list(src_pos), njpar=[parent_of.get(b) or '' for b in src_pos],
                  njp=from_world(np.asarray([_joint(b, src_pos, T, parent_of, canon, maps) for b in src_pos])), sw=np.array(sw0, dtype=object),
                  w=np.array(src.weights, dtype=object), rw=np.array(RW, dtype=object), tri=src.tri)
@@ -462,6 +462,9 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
                       still | np.isin(src.attrs['part'], list(recipe.get('pin') or {})), swings, log)
     for k, on in (recipe.get('ride') or {}).items():        # again: what they ride on changed (the Ninja's fringe floated off)
         _ride(src.co, src.tri, src.weights, src.attrs['part'], k, on, log)
+    if os.environ.get('NTMOD_FIT_DUMP'):  # debug: the finished weights beside the dump above
+        np.savez(('%s' if k_dump == 0 else '%s.' + str(k_dump)) % os.environ['NTMOD_FIT_DUMP'][:-4] + '.end.npz', co=from_world(np.asarray(src.co, float)), w=np.array(src.weights, dtype=object),
+                 tri=src.tri, part=src.attrs['part'])
     _eyelid_material(src)
     # NT draws them twice itself (Garland's body), or two outfit sets share them (`extra` 2 and 3: the Emperor, Gabranth)
     log('repeated triangles left out: %d of %d' % (src.drop_repeats(solid), len(solid)))
@@ -843,7 +846,8 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
     """a cape NT rests spread out flat, laid round the body the way retail's hangs: below the shoulders each vertex goes to
     the same place across retail's cape seen from above (its middle behind, its edges in front of the shoulders) and onto
     its bones there; the part above `y[0]` stays as it is on the shoulders, blended down to `y[1]`. Golbez's stood out
-    wide at his sides like a box. `bones`: retail's chains from the middle to the front edge, each top to bottom, the
+    wide at his sides like a box. `neck` ((x from, to), (y from, to)): its edge at the nape goes with the chest, whole inside the
+    first x and above the second y (on the shoulder pads it slid down his back when they tilted). `bones`: retail's chains from the middle to the front edge, each top to bottom, the
     left ones named l_. co: GMO space, changed in place"""
     from .weapons import rig_parts
     for sp in specs:
@@ -913,6 +917,13 @@ def _wrap(co, W, part, specs, rig_bytes, gmo_pos, log):
             best = sorted(w.items(), key=lambda kv: -kv[1])[:4]
             tot = sum(x for _, x in best)
             W[i] = {b: x / tot for b, x in best if x / tot > 1e-4}
+        if sp.get('neck'):
+            (x0, x1), (b0, b1) = sp['neck']
+            g = np.clip((x1 - np.abs(P[:, 0])) / (x1 - x0), 0, 1) * np.clip((y - b0) / (b1 - b0), 0, 1); g = g * g * (3 - 2 * g)
+            for n in np.flatnonzero(g > 0):
+                w = {b: x * (1 - g[n]) for b, x in W[sel[n]].items()}
+                w['chest'] = w.get('chest', 0.0) + float(g[n])
+                W[sel[n]] = {b: x for b, x in w.items() if x > 1e-4}
         log('wrap: part %d, %d of %d vertices round retail\'s cape (half %.2f across, its edge at x %.2f z %.2f)'
             % (sp['part'], int((f > 0).sum()), len(sel), half, line[-1, 0], line[-1, 1]))
 
@@ -2415,10 +2426,14 @@ def _slot_step(S, step, items, spec_w, log, skip=None):
         S.fit(step[1], W.double_blade(items[step[2]]), log=log)
     if step[0] in ('fit', 'best', 'gun', 'double'):
         S.match_length(step[2] if step[0] == 'gun' else step[1], log=log, skip=skip)   # the retail weapon's reach (tip to tip): the fit matches shape, not length
+    if step[1] in spec_w.get('slide', ()):
+        S.slide(step[1], log=log)
     if step[0] in ('fit', 'best') and spec_w.get('tilt_align', True):
         S.tilt_align(step[1], log=log)
     if step[0] in ('fit', 'best', 'double') and spec_w.get('grip_align', True):
         S.grip_align(step[1], log=log)                       # the handle where the retail one lies in the palm
+    if step[1] in spec_w.get('seat_handle', ()):
+        S.seat_handle(step[1], log=log)
     if step[0] in ('fit', 'best', 'double'):
         S.loose_bones(step[1], log=log)                      # chains etc. on the bones the game swings
 
@@ -2452,6 +2467,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             _fill_slots(Sk, items, {**spec_w, 'slots': step}, log)
             form[k] = (rk, Sk)
     slots = list(S.new)
+    blank = {s_ for _r, T in form.values() for s_, m in T.new.items() if m.images[0] is None}
     _shared_textures(Gm, W, rig_main, S.new, log)
     skin_dir = os.path.join(mod_dir, 'skins', recipe['skin'])
     shrunk = {s_: 1.0 for s_ in slots}
@@ -2469,7 +2485,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
             if kept >= set(slots):
                 done += 1
                 continue
-            spec = W.weapon_spec(Gm, rig, [s_ for s_ in slots if s_ not in kept])
+            spec = W.weapon_spec(Gm, rig, [s_ for s_ in slots if s_ not in kept], blank)
             try:
                 data = W.save(Gm, rig, ex, spec, Gm.skin_from_bytes(open(p, 'rb').read()))
             except Exception as e:
@@ -2486,7 +2502,7 @@ def build_weapons(nt, mod_dir, recipe, log=log):
                     continue
                 rk = Gm.swap_section(rig, k)
                 try:
-                    dk = W.save(Gm, rk, exs.get(k, ex), W.weapon_spec(Gm, rk, list(form[k][1].new) if k in form else slots), Gm.skin_from_bytes(open(pk, 'rb').read()))
+                    dk = W.save(Gm, rk, exs.get(k, ex), W.weapon_spec(Gm, rk, list(form[k][1].new) if k in form else slots, blank), Gm.skin_from_bytes(open(pk, 'rb').read()))
                     open(pk, 'wb').write(dk)
                 except Exception as e:
                     log('%s EX %d: weapons left out (%s)' % (stem, k, str(e)[:120]))

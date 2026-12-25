@@ -195,7 +195,7 @@ CAST['for110'] = {'name': 'Kain',
  'weapons': {'items': {'w_for110_00': 'item/w_for110_00.gmpk'}, 'slots': [('fit', 'wep0', 'w_for110_00', (False, 0))]}}
 
 GOLBEZ_CAPE = {'bones': [['b_mant3c', 'b_mant3b', 'b_mant3a'], ['l_mant2c', 'l_mant2b', 'l_mant2a'], ['l_mant1c', 'l_mant1b', 'l_mant1a']],
-               'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
+               'neck': ((0.18, 0.32), (1.75, 2.0)), 'y': (2.1, 1.6)}   # round his shoulders to the front, as 012's (user, 18 Dec)
 CAST['for200'] = {'wrap': [{'part': 3, **GOLBEZ_CAPE}],
  'face_sheet': False,   # helmeted: the 012 rigs have no face sheet (_01a)
  'bone_map': [{'nt': 'bone_300', 'game': 'l_shoulder', 'fade': 0}, {'nt': 'bone_301', 'game': 'r_shoulder', 'fade': 0}],   # the
@@ -371,6 +371,9 @@ CAST['one200'] = {'face_sheet': False,   # helmeted: the 012 rigs have no face s
                        ('hold', 'wep7', 'w_one200_02', 'l_wep', None)]}}
 
 CAST['sev200'] = {'name': 'Sephiroth',
+ 'hang': [{'part': 35, 'bone': 'r_chain1', 'top': 0.1},   # the beads on his wrist: half on the arm they stood out stiff behind it
+          {'part': 36, 'bone': 'r_chain2', 'top': 0.15, 'turn': False}],   # and the long string at his belt
+ 'pin': {37: {'hip': 1.0}, 38: {'hip': 1.0}},   # the two short strings: with the belt (half on the coat's flap they swung off it)
  'package': 'character/p_sev200_1p1c/p_sev200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2]},   # one outfit set: G1M 3 is a variant of the same pieces (both loaded overlapped)
  'grip': {'fingers': [0, 55, 35], 'thumb': [0, 25]},
@@ -813,6 +816,7 @@ CAST['gst200'] = {'cape': {'chain': [], 'parts': [4], 'top': 0.15},
                         'w_dlc120_01': 'item/w_dlc120_01.gmpk',
                         'w_dlc120_02': 'item/w_dlc120_02.gmpk'},
               # wep2: the joined swords, the big blade at retail's end
+              'slide': ('wep2',), 'seat_handle': ('wep0', 'wep1'),   # (the two are held end to end in his lines before a fight)
               'slots': [('best', 'wep0'), ('best', 'wep1'), ('fit', 'wep2', 'w_dlc120_02', (False, 0))]}}
 
 for _r in CAST.values():
