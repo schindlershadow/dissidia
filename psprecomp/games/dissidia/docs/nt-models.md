@@ -279,7 +279,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
 - `motion.places` (v15, every fighter): `mend` and `settle` treat vertices at one place as a texture seam, but not where a
   left and a right limb only touch at rest: Zidane's boot tops averaged there, and a spike hung between them.
-  One place = within 0.2 mm. A 0.01 mm grid parted vertices that lie together, they got different weights, and the
+  One place = within 0.3 mm. A 0.01 mm grid parted vertices that lie together, they got different weights, and the
   Emperor's cape tore from his mantle when he was hit.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
@@ -468,7 +468,8 @@ them itself.
   (a first version spread the thighs and melted both legs together). Strips of one bone family within 3 cm move together.
   `NTMOD_NO_MEND=1` leaves it out; the log line is `mended: A torn triangles -> B`.
 - `weld` (after `mend` and `settle`): border points at one place get one set of weights, so a border that two parts share stays shut in
-  motion. Rigid and pinned parts (`rigid`, `pin`), faces and hands keep theirs, there and in `mend` / `settle`.
+  motion. Faces and hands keep theirs. Rigid and pinned parts (`rigid`, `pin`) are left out: they lie on the cloth. `mend` and `settle` do
+  not bend them either.
 - Check a built model: `python3 -m ntmod.motion --help` (from `tools/`). Compare with the retail file: retail's own cloth
   stretches too (Emperor, Sephiroth), so the count alone says little; look at the pictures of both.
 - Needs `scipy.sparse.linalg` and up to 8 bones per vertex (`body.py` `limit=8`; 4 before).

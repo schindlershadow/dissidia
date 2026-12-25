@@ -215,16 +215,18 @@ if importlib.util.find_spec('scipy'):
     pl = MO.places(np.zeros((4, 3)), [{'l_tibia': 1.0}, {'l_tibia': 1.0}, {'r_tibia': 0.9, 'r_femur': 0.1}, {'hip': 1.0}])[1]
     pg = MO.places(np.array([[1.4e-5, 0, 0], [1.6e-5, 0, 0], [1.2e-4, 0, 0], [1e-3, 0, 0]]), [{'chest': 1.0}] * 4)[1]
     assert pg[0] == pg[1] == pg[2] != pg[3], pg   # (0.01 mm grid cells had parted them)
-    assert pl[0] == pl[1] != pl[2] and len(set(MO.places(np.zeros((2, 3)), [{'l_femur': 0.6, 'hip': 0.4}, {'r_femur': 0.6, 'hip': 0.4}])[1])) == 1
+    assert pl[0] == pl[1] != pl[2] and len(set(MO.places(np.zeros((2, 3)), [{'l_femur': 0.4, 'hip': 0.6}, {'r_femur': 0.4, 'hip': 0.6}])[1])) == 1
     # a row of points each near the next is no one place
     pr = MO.places(np.c_[np.arange(9) * 1.5e-4, np.zeros((9, 2))], [{'chest': 1.0}] * 9)[1]
     assert len(set(pr)) == 9, pr
-    # two sheets that share a border keep it shut: one set of weights there, a rigid sheet's own where one is; the rest keeps its own
+    # two sheets that share a border keep it shut: one set of weights there, a face's own where one is; the rest keeps its own; a solid piece is left out
+    qs = [{'a': 1.0}] * 3 + [{'b': 1.0}] * 3; MO.weld(np.zeros((6, 3)), np.array([[0, 1, 2], [3, 5, 4]]), qs, np.zeros(6, bool), np.arange(6) > 2, lambda *_: None)
+    assert qs == [{'a': 1.0}] * 3 + [{'b': 1.0}] * 3, qs
     qx = np.array([[0, 0, 0], [1, 0, 0], [0, 1, 0], [1.00001, 0, 0], [0, 1.00001, 0], [1, 1, 0]], float); qt = np.array([[0, 1, 2], [3, 5, 4]])
     for held, want in ((None, .5), (3, 0.0)):
         qw = [{'a': 1.0}] * 3 + [{'b': 1.0}] * 3; h_ = np.zeros(6, bool)
         if held: h_[3:] = True
-        MO.weld(qx, qt, qw, h_, lambda *_: None)
+        MO.weld(qx, qt, qw, h_, np.zeros(6, bool), lambda *_: None)
         assert qw[1] == qw[3] and qw[2] == qw[4] and qw[1].get('a', 0.0) == want and qw[0] == {'a': 1.0} and qw[5] == {'b': 1.0}, qw
 # every recipe's weapon steps (each form's too) name an item it has; a form's own list and 'keep' name real slots
 for name, r in B.RECIPES.items():
