@@ -36,6 +36,8 @@
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
 #include "psp_fg.h"
+#include "psp_fg_logic.h"
+#include "psp_perfline.h"
 #include "psp_fg_install.h"
 #include "../fg_helper/lossless_find.h"
 #include "psp_file_dialog.h"
@@ -1295,7 +1297,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const int target = frame_gen_target();
             const std::string fill = target < 1000 ? "Fill to " + std::to_string(target) + " fps" : "Fill Missing Frames";
             const std::string names[] = {"Off", fill, "2x", "3x", "4x"};
-            const int hz = psp_vsync_wanted() ? frame_gen_hz() : 0;
+            const int hz = fg_screen_limited(psp_vsync_wanted() != 0, psp_perfline::present_mode) ? frame_gen_hz() : 0;
             std::string why;
             const bool avail = psp_fg_available(&why);
             const int i = avail ? frame_gen_choice() : 0;
@@ -1310,7 +1312,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                                    : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
             else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
             else if (avail) why.clear();
-            m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "Vertical sync: at most " + std::to_string(hz) + " fps are shown here. " : std::string()) +
+            m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
                      fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
                      "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. " +

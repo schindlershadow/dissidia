@@ -102,6 +102,9 @@ void destroy_timeline();   // not while another thread is in timeline_reached
 bool timeline_reached(uint64_t v, uint32_t ms);
 /// The next write replaces the whole image: what it holds (the host's by now) is not taken over.
 void discard_contents(unsigned tex);
+/// The whole GL state (not the objects' contents), for work done in the middle of the game's drawing.
+void state_save();
+void state_restore();
 /// Back to GENERAL + EXTERNAL ownership without a signal, after sampling an acquired image the host will write again.
 void return_to_host(unsigned tex);
 /// GENERAL + EXTERNAL ownership, then submits. Always signals `signal` (there is no release without a signal); does

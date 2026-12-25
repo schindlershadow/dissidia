@@ -393,7 +393,7 @@ static int src_bpp(GLenum fmt, GLenum type) {
 // ------------------------------------------------------------------------------------------------------------------
 
 static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
-    if (im.layout == nl) return;
+    if (im.layout == nl && nl != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;   // two writes in a row still need the barrier
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
     b.srcAccessMask = im.layout == VK_IMAGE_LAYOUT_UNDEFINED ? 0 : (VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT);
     b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
@@ -2393,7 +2393,9 @@ static bool swap_timed(int dw, int dh) {
     }
     Presenter& p = *gl.presenter;
     const VkExtent2D e = c.swapchain().extent;
-    if (p.stale.exchange(false) || !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height))) {
+    const bool resized = !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height));
+    if (gl.next_real ? p.stale.exchange(false) || resized : p.stale.load() || resized) {
+        if (!gl.next_real) return false;   // core_swap leaves it out; the queued real frame stays for now
         p.queue.drop();   // the swapchain is about to be replaced: the thread must be off it
         return false;
     }
@@ -2433,10 +2435,14 @@ static bool swap_timed(int dw, int dh) {
         it.image = (uint64_t)dst.image; it.w = dst.w; it.h = dst.h;
         it.hdr_peak = std::max(psp_hdr_peak(), psp_hdr_paper()); it.hdr_paper = psp_hdr_paper();
     }
+    // Before push: the presenter's blit must come after the copy. A generated frame takes no frame in flight: it is shown
+    // between two of the game's, and its commands finish under the next real present's fence.
     Frame& f = fr();
-    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);   // before push: the presenter's blit must come after the copy
-    f.end_serial = gl.serial - 1;
-    f.fence_pending = true;
+    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, it.real ? f.fence : VK_NULL_HANDLE, false);
+    if (it.real) {
+        f.end_serial = gl.serial - 1;
+        f.fence_pending = true;
+    }
     if (it.slot >= 0) p.queue.push(it);
     gl.queued = true;
     return true;
@@ -2483,13 +2489,18 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    const bool real = gl.next_real;
     if (swap_timed(dw, dh)) {
+        if (!real) return;
         log_stats();
         gl.cur = (gl.cur + 1) % kFrames;
         frame_begin(gl.cur);
         return;
     }
     gl.next_due = 0; gl.next_wait_until = 0; gl.next_real = true;
+    // A generated frame the queue cannot take (window resized, swapchain stale) is left out: shown directly it would be
+    // unpaced and rebuild the swapchain in the middle of the game's frame. The real present does that.
+    if (!real) { gl.queued = true; return; }   // (queued: nothing to do after a direct present either)
     c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)

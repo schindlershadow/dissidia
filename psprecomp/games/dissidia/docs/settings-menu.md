@@ -180,8 +180,8 @@ x86_64 with the Vulkan backend): Off, Fill to N fps, 2x, 3x, 4x; saved as `frame
 values, default off, anything else is off.
 
 **Fill to N fps** (`fill`): the game draws as many frames as it can and only the missing ones up to N are generated. N is the Battle Frame Cap, the row
-above, and follows it at once; with Unlocked it is the refresh rate of the window's display (the value `psp_fg_set_target` gets). With vertical sync on
-and a lower refresh rate than N, the description says what is shown. Without a number to give (no window to ask) the value is `Fill Missing Frames`.
+above, and follows it at once; with Unlocked it is the refresh rate of the window's display (the value `psp_fg_set_target` gets). Where the screen limits what is seen (vertical sync on, or a MAILBOX swapchain such as under gamescope)
+with a lower refresh rate than N, the description says what is shown. Without a number to give (no window to ask) the value is `Fill Missing Frames`.
 
 **Frame Generation Engine**, under it: `MAKO FG` / `LSFG (Lossless Scaling)`, saved as `frame_gen_engine` = `mako` | `lsfg`
 (`PSPRECOMP_FRAME_GEN_ENGINE`), default `mako`. Listed only when the player's Lossless Scaling is found or LSFG is already chosen. With LSFG nothing

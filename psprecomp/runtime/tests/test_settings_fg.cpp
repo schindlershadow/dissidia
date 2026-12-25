@@ -74,6 +74,7 @@ void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
 int psp_fg_real_cap(int target) { return target; }
 bool psp_fg_present(GLuint) { return false; }
+void psp_fg_poll() {}
 void psp_fg_interrupt() {}
 void psp_fg_note_rollback() {}
 void psp_fg_shutdown() {}
@@ -615,7 +616,7 @@ int main() {
     CHECK(fg().help.find("Vertical sync:") == std::string::npos);   // Unlocked is the refresh rate
     g_hz[0] = 75; g_fg_display = -1;
     g_fps_now = 120;
-    CHECK(fg().value == "Fill to 120 fps" && fg().help.find(std::string(kRow) + "\nVertical sync: at most 75 fps are shown here. ") == 0);
+    CHECK(fg().value == "Fill to 120 fps" && fg().help.find(std::string(kRow) + "\nThe screen shows at most 75 fps. ") == 0);
     dump("fg_fill_vsync");
     g_has_window = false;
     g_fps_now = 1000;

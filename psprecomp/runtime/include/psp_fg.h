@@ -38,6 +38,9 @@ void psp_fg_allow(bool fight);              // game module, any thread
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
+// Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between
+// the game's draws or when it is idle.
+void psp_fg_poll();
 bool psp_fg_present(GLuint fbo);            // render thread; true = everything for this frame was presented
 struct FgStats { int real, shown, generated; bool active; };
 FgStats psp_fg_stats();

@@ -3,6 +3,7 @@
 // The host is started and its context opened on worker threads; until it is ready, and after any failure, real frames are
 // presented as without frame generation.
 #include "psp_fg.h"
+#include "psp_perfline.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "../fg_helper/lossless_find.h"
@@ -69,6 +70,9 @@ struct Images {
     vkgl::SharedImage src[2], out[kOut];
     GLuint src_fbo[2] = {}, read_fbo = 0;       // the shared images are only ever blitted into: they are no colour attachments
     GLuint comp_tex = 0, comp_fbo = 0;          // the scene with the HUD over it, the picture presented
+    // Copies for a later collect, the game draws over its own: [0] the HUD, [1] the HUD over white; with a test aid also
+    // [2] the previous real scene and [3] this one
+    GLuint held[4] = {}, held_fbo[4] = {};
 };
 
 enum class Step { None, Starting, Idle, Opening, Ready };
@@ -98,13 +102,15 @@ struct State {
     bool behind = false;     // the last real frame wanted pictures while the host still owed some
     double sent_at = 0, restart_at = 0;
     int refused_w = 0, refused_h = 0;
+    FgPending pend;
+    GLuint pend_fbo = 0;                  // the real frame the pending pictures lead up to
+    GeSceneFrame pend_prev, pend_cur;     // with the held copies in place of the game's layers
     GeSceneFrame prev;       // the real frame before, if it was usable
-    GLuint prev_fbo = 0;
     double last = 0, real_ms = 0, period = 0;
     unsigned rollbacks = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
     // the 5 s window of the summary line
-    double t0 = 0, delay = 0, waited = 0;
+    double t0 = 0, delay = 0;
     int real = 0, shown = 0, generated = 0, dropped = 0, curs = 0, allowed = 0, late_shows = 0, replaced = 0, real_lost = 0;
     uint64_t seen_shown = 0, seen_late = 0, seen_replaced = 0, seen_lost = 0;   // the presenter's counts already taken
 } S;
@@ -121,6 +127,8 @@ void destroy_images() {
     for (auto& o : im.out) vkgl::destroy_shared_image(&o);
     if (im.read_fbo) glDeleteFramebuffers(1, &im.read_fbo);
     if (im.comp_fbo) { glDeleteFramebuffers(1, &im.comp_fbo); glDeleteTextures(1, &im.comp_tex); }
+    for (int i = 0; i < 4; i++) if (im.held_fbo[i]) { glDeleteFramebuffers(1, &im.held_fbo[i]); glDeleteTextures(1, &im.held[i]); }
+    S.pend = FgPending{};
     im = Images{};
     vkgl::destroy_timeline();
     S.tl = FgTimeline{};
@@ -138,6 +146,21 @@ bool make_fbo(GLuint tex, GLuint* fbo) {
     return ok;
 }
 
+// An RGBA8 texture of w x h with a framebuffer of its own.
+bool make_picture(int w, int h, GLuint* tex, GLuint* fbo) {
+    GLint bound = 0;
+    glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
+    glGenTextures(1, tex);
+    glBindTexture(GL_TEXTURE_2D, *tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
+    return make_fbo(*tex, fbo);
+}
+
 // Images of w x h and the timeline, then the context on a worker thread.
 bool open_context(int w, int h) {
     Images& im = S.im;
@@ -147,17 +170,8 @@ bool open_context(int w, int h) {
     for (int i = 0; i < 2; i++) ok = ok && vkgl::create_shared_image(w, h, &im.src[i]) && make_fbo(im.src[i].tex, &im.src_fbo[i]);
     for (auto& o : im.out) ok = ok && vkgl::create_shared_image(w, h, &o);
     if (ok) {
-        GLint bound = 0;
-        glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);
-        glGenTextures(1, &im.comp_tex);
-        glBindTexture(GL_TEXTURE_2D, im.comp_tex);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glBindTexture(GL_TEXTURE_2D, (GLuint)bound);
-        ok = make_fbo(im.comp_tex, &im.comp_fbo);
+        ok = make_picture(w, h, &im.comp_tex, &im.comp_fbo);
+        for (int i = 0; ok && i < (std::getenv("PSPRECOMP_FG_DUMP_GEN") || std::getenv("PSPRECOMP_FG_TEST_COPY") ? 4 : 2); i++) ok = make_picture(w, h, &im.held[i], &im.held_fbo[i]);
         glGenFramebuffers(1, &im.read_fbo);
     }
     if (!ok) { vkgl::close_handle(timeline); return false; }
@@ -190,6 +204,7 @@ void count_presented(bool add) {
 void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
+    S.pend = FgPending{};
     S.fed = false;
     S.draining = false;
     g_active = false;
@@ -334,9 +349,9 @@ void host_step(double now, int w, int h) {
     }
 }
 
-double refresh_hz() {   // with vsync on; 0 = no limit
+double refresh_hz() {   // while the screen limits what is seen; 0 = no limit
     static double at = 0, hz = 0;
-    if (!psp_vsync_wanted()) return 0;
+    if (!fg_screen_limited(psp_vsync_wanted() != 0, psp_perfline::present_mode)) return 0;
     const double now = present_now_ms();
     if (now - at > 1000) {
         at = now;
@@ -353,9 +368,9 @@ void summary(double now) {
     const double secs = (now - S.t0) / 1000.0;
     g_real = int(S.real / secs + 0.5); g_shown = int(S.shown / secs + 0.5); g_generated = int(S.generated / secs + 0.5);
     if (S.allowed && S.step == Step::Ready && S.t0 > 0)
-        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, waited %.1f ms per real frame, added delay %.1f ms), host %.1f ms (%.1f at most)\n",
-                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.real ? S.waited / S.real : 0.0, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead(), S.host_time.floor());
-    S.t0 = now; S.delay = S.waited = 0;
+        std::fprintf(stderr, "[FG] real %d shown %d generated %d (dropped %d, late %d, replaced %d, real frames lost %d, added delay %.1f ms), host %.1f ms (%.1f at most)\n",
+                     g_real.load(), g_shown.load(), g_generated.load(), S.dropped, S.late_shows, S.replaced, S.real_lost, S.curs ? S.delay / S.curs : 0.0, S.host_time.lead(), S.host_time.floor());
+    S.t0 = now; S.delay = 0;
     S.real = S.shown = S.generated = S.dropped = S.curs = S.allowed = S.late_shows = S.replaced = S.real_lost = 0;
 }
 
@@ -455,6 +470,22 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
+// Queues what the host has finished of the pending pictures. Never waits for it.
+void collect(double queue_until) {
+    if (S.pend.empty()) return;
+    S.dropped += fg_collect(S.pend, S.host_time, present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [&](int k) {
+        if (!vkgl::acquire_from_host(S.im.out[k].tex, S.pend.b.first_out + k)) return false;
+        // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
+        static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
+        const unsigned out = copy ? S.pend_cur.scene_tex : S.im.out[k].tex;
+        const std::string dump = dump_sources(out, S.pend_prev, S.pend_cur);
+        show(S.pend_fbo, out, S.pend_cur, S.pend.due[k], queue_until, S.pend_fbo, false, dump);
+        vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
+        S.generated++;
+        return true;
+    });
+}
+
 bool present(GLuint fbo) {
     const double now = present_now_ms();
     const double queue_until = now + 100;   // one limit for this frame's waits for a free slot of the present queue
@@ -467,8 +498,6 @@ bool present(GLuint fbo) {
     else { S.real_ms = 0; S.need.reset(); }
     const GeSceneFrame prev = S.prev;
     S.prev = usable ? cur : GeSceneFrame{};
-    const GLuint prev_fbo = S.prev_fbo;
-    S.prev_fbo = fbo;
     summary(now);
     S.real++;
     auto direct = [&](const char* why) { stop_output(why); S.shown++; return false; };
@@ -492,6 +521,7 @@ bool present(GLuint fbo) {
     if (!usable) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) { vkgl::present_drop(); vkgl::present_due(present_now_ms(), queue_until); }
         S.pace.reset();
+        S.pend = FgPending{};
         S.fed = false;
         if (!S.timed) S.shown++;   // queued: the presenter counts it
         return false;
@@ -503,6 +533,7 @@ bool present(GLuint fbo) {
         show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
         S.draining = true;
         S.pace.reset();
+        S.pend = FgPending{};
         S.fed = false;
         g_active = false;
         return true;
@@ -521,7 +552,7 @@ bool present(GLuint fbo) {
         vkgl::present_timed(true);
         S.timed = true;
         count_presented(false);
-        std::fprintf(stderr, "[FG] generating at %dx%d\n", S.im.w, S.im.h);
+        std::fprintf(stderr, "[FG] generating at %dx%d, screen limit %.0f Hz\n", S.im.w, S.im.h, hz);
     }
     S.why = nullptr;
     S.draining = false;
@@ -530,7 +561,7 @@ bool present(GLuint fbo) {
     S.rollbacks = g_rollbacks;
     if (cur.cut) std::fprintf(stderr, "[FG] cut\n");
     // never a blend across two shots, a re-simulation or a rate step, and no stale queue
-    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); }
+    if (cur.cut || rolled || period != S.period) { vkgl::present_drop(); S.pace.reset(); S.pend = FgPending{}; }
     S.period = period;
 
     FgShow shows[kOut + 1];
@@ -539,8 +570,10 @@ bool present(GLuint fbo) {
     FgTimeline::Batch b{};
     bool sent = false;
     const bool have_prev = prev.scene_tex && prev.scene_tex != cur.scene_tex && prev.w == cur.w && prev.h == cur.h;
-    const FgSend plan = gens <= 0 ? FgSend::Nothing
-        : fg_send(S.s->host.pending(), !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0), S.fed, S.history, have_prev);
+    // asked before collect(): when the host owes nothing, collect() takes every pending picture, and the images are free
+    const bool owed_reached = !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0);
+    collect(queue_until);
+    const FgSend plan = gens <= 0 ? FgSend::Nothing : fg_send(S.s->host.pending(), owed_reached, S.fed, S.history, have_prev);
     if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
@@ -573,31 +606,33 @@ bool present(GLuint fbo) {
     } else S.fed = false;
     S.behind = gens > 0 && plan == FgSend::Nothing;
 
-    for (int k = 0; k < gens && sent; k++) {
-        const double t0 = present_now_ms();
-        const bool there = vkgl::timeline_reached(b.first_out + k, 0);
-        const bool past = fg_past_due(shows[k].due_ms, t0);
-        // whole ms, rounded up: rounded down, a frame finished within the last ms before its due time would be dropped
-        const bool done = !past && (there || vkgl::timeline_reached(b.first_out + k, uint32_t(std::ceil(std::clamp(shows[k].due_ms - t0, 0.0, std::min(30.0, double(host.left())))))));
-        host.charge(present_now_ms() - t0);
-        // the schedule keeps the first one's due time this far behind the real frame (FgPace::push)
-        if (k == 0) S.host_time.first(there, done, past, t0 - now, present_now_ms() - now, shows[k].due_ms - now);
-        if (past) { S.dropped++; continue; }
-        S.waited += present_now_ms() - t0;
-        if (!done || !vkgl::acquire_from_host(S.im.out[k].tex, b.first_out + k)) { S.dropped++; continue; }
-        // Test aid PSPRECOMP_FG_TEST_COPY=1: a copy of the real frame instead of the host's picture (fg_check must fail on it)
-        static const bool copy = std::getenv("PSPRECOMP_FG_TEST_COPY") != nullptr;
-        const unsigned out = copy ? cur.scene_tex : S.im.out[k].tex;
-        const std::string dump = dump_sources(out, prev, cur);
-        show(fbo, out, cur, shows[k].due_ms, queue_until, shows[k].t < 0.5f && prev_fbo ? prev_fbo : fbo, false, dump);
-        vkgl::return_to_host(S.im.out[k].tex);   // sampled above: the host writes it in GENERAL
-        S.generated++;
+    if (sent) {   // queued by later collects, as the host finishes them
+        S.pend = FgPending{};
+        S.pend.b = b;
+        S.pend.gens = gens;
+        S.pend.arrived = now;
+        for (int k = 0; k < gens; k++) {
+            S.pend.due[k] = shows[k].due_ms;
+            S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
+        }
+        S.pend_fbo = fbo;
+        S.pend_prev = prev;
+        S.pend_cur = cur;
+        const unsigned from[4] = {cur.hud_tex, cur.white_tex, prev.scene_tex, cur.scene_tex};   // all of cur's size
+        for (int i = 0; i < 4 && S.im.held_fbo[i]; i++)
+            if (from[i]) ge_draw_copy_texture(from[i], cur.w, cur.h, S.im.read_fbo, S.im.held_fbo[i], S.im.w, S.im.h);
+        S.pend_cur.hud_tex = S.im.held[0];
+        S.pend_cur.white_tex = cur.white_tex ? S.im.held[1] : 0;
+        if (S.im.held[2]) { S.pend_prev.scene_tex = S.im.held[2]; S.pend_cur.scene_tex = S.im.held[3]; }
+        S.pend_prev.w = S.pend_cur.w = S.im.w;   // what the held copies measure
+        S.pend_prev.h = S.pend_cur.h = S.im.h;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     S.delay += std::max(0.0, due - now);
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
-    show(fbo, cur.scene_tex, cur, std::max(due, t1), queue_until, fbo, true);
+    // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
+    show(fbo, cur.scene_tex, cur, std::max({due, t1, S.due + 1}), queue_until, fbo, true);
     return true;
 }
 
@@ -662,6 +697,25 @@ bool psp_fg_retry() {
     return damaged;
 }
 void psp_fg_dll_found() { g_dll_found++; }
+
+void psp_fg_poll() {
+#ifdef PSPRECOMP_HAVE_FG
+    if (S.pend.empty() || !vkgl::active()) return;
+    static bool busy = false;   // queueing draws too
+    if (busy) return;
+    // Only a look until a picture is there (or given up): this is asked between the game's draws.
+    const int k = S.pend.next;
+    if (!vkgl::timeline_reached(S.pend.b.first_out + k, 0) && !fg_past_due(S.pend.due[k] + S.pend.slack[k], present_now_ms())) { S.pend.unready = true; return; }
+    // In the middle of the game's frame: what it has drawn so far goes out as it is, and the state it left stays.
+    busy = true;
+    ge_draw_flush();
+    vkgl::state_save();
+    collect(present_now_ms() + 10);
+    vkgl::state_restore();
+    ge_draw_state_clobbered();
+    busy = false;
+#endif
+}
 
 bool psp_fg_present(GLuint fbo) {
 #ifdef PSPRECOMP_HAVE_FG

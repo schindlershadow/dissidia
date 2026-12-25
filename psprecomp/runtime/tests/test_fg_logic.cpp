@@ -1,5 +1,7 @@
 // Frame generation's decisions (psp_fg_logic.h): sizes, the vsync limit, the loss window, what is sent with which value.
 #include "psp_fg_logic.h"
+#include "psp_vblank_late.h"
+#include <vector>
 #include <cstdio>
 
 static int g_failed = 0;
@@ -12,6 +14,9 @@ int main() {
     fg_scene_size(480, 272, 1920, 1088, &w, &h); CHECK(w == 480 && h == 272);        // never above the render target
     fg_scene_size(3840, 2176, 3840, 2176, &w, &h); CHECK(w * h <= 2560 * 1440 && w > 2500 && h > 1420);
 
+    CHECK(fg_screen_limited(true, "FIFO") && fg_screen_limited(true, "MAILBOX"));
+    CHECK(fg_screen_limited(false, "MAILBOX"));        // gamescope with vsync off: the frames above the refresh rate are dropped
+    CHECK(!fg_screen_limited(false, "IMMEDIATE") && !fg_screen_limited(false, "?"));
     CHECK(fg_fixed_n(4, 1000.0 / 60, 0) == 4);         // vsync off
     CHECK(fg_fixed_n(4, 1000.0 / 60, 120) == 2);
     CHECK(fg_fixed_n(2, 1000.0 / 60, 60) == 1);
@@ -120,6 +125,53 @@ int main() {
         else CHECK(resumed_at < 0 && lost_at > 2000 && lost_at < 2020);
     }
 
+    {   // pending generated frames: taken as the host finishes them, given up once past due, gone with the host or the size
+        std::vector<int> shown;
+        uint64_t done = 0;   // the timeline
+        FgHostTime ht;
+        FgPending p;
+        ht.first(false, false, false, 0, 0, 0);   // the cold batch
+        auto batch = [&] { p = FgPending{}; p.b = {0, 1, 2}; p.gens = 3; p.arrived = 0; p.due[0] = 10; p.due[1] = 15; p.due[2] = 20; shown.clear(); };
+        auto take = [&](double now) { return fg_collect(p, ht, now, [&](uint64_t v) { return v <= done; }, [&](int k) { shown.push_back(k); return true; }); };
+        batch(); done = 1;
+        CHECK(take(1) == 0 && shown.empty() && p.next == 0 && p.unready);
+        done = 3;   // two finished, long before they are due
+        CHECK(take(4) == 0 && shown == (std::vector<int>{0, 1}) && p.next == 2 && !p.empty());
+        CHECK(ht.lead() > 0);
+        CHECK(take(30) == 1 && shown.size() == 2 && p.empty());   // the third never came: late
+        batch(); done = 0;
+        CHECK(take(13) == 1 && p.next == 1);   // the first past due, the others still have time
+        batch(); done = 4;
+        CHECK(take(100) == 3 && shown.empty() && p.empty());   // all late
+        batch(); done = 0; p.slack[0] = 4;
+        CHECK(take(13) == 0 && p.next == 0);   // past due, but not yet half way to the next one
+        done = 2;
+        CHECK(take(15) == 0 && p.next == 1);
+        batch(); done = 2; p.slack[0] = 4;   // first looked at after its due time: not known to be late, the lead stays
+        double lead = ht.lead();
+        CHECK(take(13) == 0 && p.next == 1 && ht.lead() == lead);
+        batch(); done = 0;   // given up unfinished: the host takes at least until now, which the schedule is told at once
+        CHECK(take(30) == 3 && ht.floor() > 13 - 1e-9);
+        batch(); done = 1; p.slack[0] = 4;   // seen unfinished, then finished after its due time: late, the lead grows
+        take(9);
+        lead = ht.lead();
+        done = 2;
+        CHECK(take(13) == 0 && p.next == 1 && ht.lead() > lead);
+        batch(); done = 2;
+        CHECK(take(1) == 0 && p.next == 1);
+        p = FgPending{};   // host lost, resize, cut, quit: with two still pending
+        done = 4;
+        CHECK(take(1) == 0 && shown.size() == 1 && p.empty());
+        batch(); done = 4;   // one that cannot be taken over is dropped, the rest follow
+        CHECK(fg_collect(p, ht, 1, [&](uint64_t) { return true; }, [&](int k) { return k != 1; }) == 1 && p.empty());
+    }
+    // The vertical sync wait (psp_vblank_late.h), not frame generation's own
+    for (int hz : {60, 90, 120})
+        for (bool fg : {false, true}) CHECK(psp_vblank_late_fraction(nullptr, true, hz, fg) == 1.0);   // a clock-paced fight, Off or FG
+    CHECK(psp_vblank_late_fraction(nullptr, false, 90, false) == 0.5 && psp_vblank_late_fraction("", false, 120, false) == 0.5);   // menu, pause, a fight not clock-paced
+    CHECK(psp_vblank_late_fraction(nullptr, false, 60, false) == 0 && psp_vblank_late_fraction(nullptr, false, 60, true) == 0.5);
+    CHECK(psp_vblank_late_fraction("0.3", true, 90, false) == 0.3 && psp_vblank_late_fraction("0.3", false, 90, false) == 0.3);
+    CHECK(psp_vblank_late_fraction("0", true, 90, false) == 0 && psp_vblank_late_fraction("0", false, 90, true) == 0);
     // why a host did not come up
     CHECK(fg_glibc_old("2.31") && fg_glibc_old("2.34") && !fg_glibc_old("2.35") && !fg_glibc_old("2.39") && !fg_glibc_old("3.0") && !fg_glibc_old(nullptr));
     const std::string silent = "the frame generation host does not answer";
