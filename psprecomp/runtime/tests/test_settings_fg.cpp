@@ -9,8 +9,11 @@
 #include "../fg_helper/lossless_find.h"
 #ifdef PSPRECOMP_HAVE_VKGL
 #include "vk/vkgl.h"
-namespace vkgl { bool test_active(); }
-#define active() test_active()   // which renderer the run "uses"
+// which renderer the run "uses", and whether Vulkan can be chosen: never asked of this machine (its probe can fail under load,
+// and the Graphics API row then does nothing)
+namespace testvk { bool active(); bool available(std::string* why); }
+#include "psp_gl_window.h"   // inline users of the real vkgl: before the rename
+#define vkgl testvk
 #endif
 // The toast, the window and its display are faked too (no window here).
 #include <SDL.h>
@@ -40,7 +43,8 @@ int test_display_of(SDL_Window*) { return g_display; }
 int test_display_mode(int i, SDL_DisplayMode* m) { ++g_mode_reads; *m = {}; m->refresh_rate = g_hz[i]; return 0; }
 void test_toast(const char* t, int, int) { g_toast = t; }
 #ifdef PSPRECOMP_HAVE_VKGL
-bool vkgl::test_active() { return g_vulkan_running; }
+bool testvk::active() { return g_vulkan_running; }
+bool testvk::available(std::string*) { return true; }
 #endif
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }

@@ -60,6 +60,8 @@ class Screen:
             raise RuntimeError('no X display %s' % display)
         s = x.XDefaultScreen(self.d)
         sw, sh = x.XDisplayWidth(self.d, s), x.XDisplayHeight(self.d, s)
+        if sw < 1280 or sh < 720:   # XGetImage outside the screen: Xlib exits the process, and no `finally` stops the game
+            raise RuntimeError('cannot read the screen: %s is %dx%d, 1280x720 or more is needed' % (display, sw, sh))
         # the picture of a 960x544 window in the middle of the screen, without the HUD rows at its top and bottom (their numbers move)
         self.root, self.w, self.h = x.XDefaultRootWindow(self.d), 960, 380
         self.left, self.top = (sw - self.w) // 2, sh // 2 - 240
@@ -70,7 +72,7 @@ class Screen:
         p = self.x.XGetImage(self.d, self.root, self.left, self.top, self.w, self.h, 0xFFFFFFFF, 2)
         now = time.monotonic()
         if not p:
-            raise SystemExit('cannot read the screen: XGetImage failed (is it 1280x720 or more?)')
+            raise SystemExit('cannot read the screen: XGetImage failed')
         i = p.contents
         a = np.frombuffer((C.c_ubyte * (i.bytes_per_line * i.height)).from_address(i.data), np.uint8)
         a = a.reshape(i.height, i.bytes_per_line // 4, 4)[::4, :i.width:4, 1].astype(np.int16)
