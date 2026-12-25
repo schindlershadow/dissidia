@@ -6,6 +6,7 @@
 #endif
 #include "psp_fg.h"
 #include "psp_fg_install.h"
+#include "psp_fg_logic.h"
 #include "../fg_helper/lossless_find.h"
 #ifdef PSPRECOMP_HAVE_VKGL
 #include "vk/vkgl.h"
@@ -65,6 +66,9 @@ bool psp_fg_other_generator() { return g_other; }
 static std::string g_refused;
 static int g_found = 0;
 std::string psp_fg_refusal() { return g_refused; }
+static bool g_damaged_files = false;
+static int g_retries = 0;
+bool psp_fg_retry() { ++g_retries; const bool d = g_damaged_files; g_damaged_files = false; return d; }
 void psp_fg_dll_found() { ++g_found; }
 void psp_fg_set_target(int fps) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool) {}
@@ -287,6 +291,23 @@ int main() {
     tick_until([] { return !g_fg_busy; });
 #endif
 
+    // files found damaged while the game runs: the next pick checks and downloads them again
+    g_files = true;
+    reset(true);
+    right();
+    tick_until([] { return !g_fg_busy; });
+    {
+        const int installs = g_installs, retries = g_retries;
+        g_files = false;
+        g_damaged_files = true;
+        right();
+        CHECK(g_retries == retries + 1);
+        tick_until([] { return g_installs > 0 && fg().value == "Downloading 42 %"; });
+        CHECK(g_installs == installs + 1 && g_applied == FgMode::Off);
+        g_release = 1;
+        tick_until([] { return g_applied == FgMode::X2; });
+    }
+
     // a GPU that cannot: greyed with the reason, the saved choice left alone
     reset(true, "frame_gen=3\n");
     g_gpu_ok = false;
@@ -380,10 +401,23 @@ int main() {
     dump("engine_lsfg", kEngine);
 
     // a refused picture size: the Result row, and it goes with it
-    g_refused = "Size 5120x1440 not supported: too large";
+    g_refused = fg_refused_text(5120, 1440);
     ticks();
-    CHECK(row_of("Result").value == "Size 5120x1440 not supported" && row_of("Result").help.find("too large") != std::string::npos);
+    CHECK(row_of("Result").value == "Size 5120x1440 not supported");
+    CHECK(row_of("Result").help == "Frame Generation\nSize 5120x1440 not supported: the graphics card cannot generate frames at it. Use a smaller window or a lower Render Scale.");
     dump("refused_size", "Result");
+    // a host that could not start: the Result row says what the toast says
+    for (const auto& [f, name] : {std::pair{FgFail::Missing, "fail_missing"}, {FgFail::TooOld, "fail_too_old"}, {FgFail::NoStart, "fail_no_start"},
+                                  {FgFail::Damaged, "fail_damaged"}, {FgFail::Stopped, "fail_stopped"},
+                                  {FgFail::Removed, "fail_removed"}}) {
+        g_refused = fg_fail_text("LSFG", f, "psprecomp-fg-lsfg");
+        ticks();
+        CHECK(row_of("Result").value == (f == FgFail::Stopped ? "LSFG stopped" : "LSFG could not start"));
+        std::string want = g_refused;
+        want[want.find('\n')] = ' ';
+        CHECK(row_of("Result").help == "Frame Generation\n" + want);
+        dump(name, "Result");
+    }
     g_refused.clear();
     ticks();
     CHECK(row_of("Result").label.empty());

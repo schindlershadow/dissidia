@@ -283,6 +283,11 @@ bool psp_fg_installed() {
     return g_cached == 1;
 }
 
+void psp_fg_forget_installed() {
+    std::lock_guard<std::mutex> lock(g_cache_mutex);
+    g_cached = -1;
+}
+
 bool psp_fg_install(std::atomic<int>* pct, std::string* err) {
     const bool ok = psp_fg_install(psp_fg_manifest(), pct, err);
     std::lock_guard<std::mutex> lock(g_cache_mutex);
