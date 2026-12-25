@@ -86,6 +86,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - Guest memory is never written, so rollback and netplay state do not change.
 - **Delay:** interpolation needs the next real frame, so it adds about one real frame of input delay while it generates. The game's own
   figure (frame arrival to its due time): 16.7 ms at 60 real fps, 33.3 ms at 30. Pad-to-screen delay has not been measured.
+  A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 
 ### Platforms and engines
 
@@ -120,12 +121,17 @@ The generator is a separate program; the game talks to it over a local socket (W
 up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
 [VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
-HUD over each and queues them on the presenter thread. It works at the render target's size, never above the picture in the window and
+HUD over each and queues them on the presenter thread. It does not wait for the generated frames: it keeps the batch
+(`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
+and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
+the host's short answer to each request (at most 100 ms per real frame). Generated presents do not use up one of the two
+frames in flight. It works at the render target's size, never above the picture in the window and
 never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_fg_logic.h`.
 
 ### How it fails
 
-Every failure leaves real frames on screen; the render thread never waits more than 100 ms per real frame for the generator.
+Every failure leaves real frames on screen; the render thread never waits for a generated frame, and no more than 100 ms per real
+frame for the generator's answers.
 
 | Event | What happens |
 |---|---|
