@@ -3040,6 +3040,7 @@ float dissidia_battle_age() { return g_battle_age; }   // ticks (1/60 s) since t
 float dissidia_logic_tick_len() { return g_ticks; }
 // tagteam_hud.cpp (HUD smoothing): the gameplay-frame number (the interpolation tag's gen) of the frame that just ran;
 // false = no 30 Hz logic interpolation.
+GeInterpTag dissidia_list_tag() { return l30_active() ? g_l30_list_tag : GeInterpTag{}; }   // the tag that the list being built will get (lock_ring.cpp)
 bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.phase > -1.0f)) return false; *gen = g_l30_list_tag.gen; return true; }   // 1/60 s per game logic frame (tagteam.cpp: its own battle clock)
 // comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
 // that much later; the blend phase follows). A wait inside the frame would not do it, since the wall-clock schedule
@@ -3187,7 +3188,7 @@ void dissidia_framerate_install(uint8_t* rdram) {
             // (psp_ge_draw.cpp IP2D). Ultrawide: the player's half of the HUD goes to the left edge, the opponent's to
             // the right, matched by texture content id. The move-name box and stage Bravery stay in the middle, with
             // distances allowing for HUD shake. VRAM textures (popups) are left alone.
-            ge_texture_want_ids(ge_draw_wide_hud());   // (Spread HUD switched on later in the settings: ids from then on)
+            ge_texture_want_ids(ge_draw_wide_hud() || ge_draw_lock_ring());   // (either one switched on later in the settings: ids from then on)
             constexpr uint64_t ATLAS = 0xC3761F427B671E53ull;    // HUD atlas (bars, digits, caps), was at 0xC73A70
             constexpr uint64_t FONT = 0x99C88C37C0B0A8C4ull;     // message / move-name font (0xC8DF30)
             constexpr uint64_t MSGLINE = 0xAB86B48E3A1F876Full;  // message frame line and sparkle (0xC3CAF0)
