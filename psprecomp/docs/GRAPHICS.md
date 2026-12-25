@@ -724,6 +724,7 @@ a saved value it follows Quality.
   new ones with every moved point painted green.
 - Cost on the Deck over all 18 stages (720p window, 3x, frozen first view): Low +0.6 ms on average, +1.4 at most (Phantom Train); High +1.05 on average, +2.5 at most
   (Pandaemonium); a whole frame takes 2.0 to 4.6 ms. Corners and new models are lost in the noise.
+- No shimmer of its own: camera turned by a quarter pixel per picture in Old Chaos Shrine, average flicker of the picture 0.34-0.82 grey levels (of 255) flat and at most 0.06 more with relief (Low at 2x, High at 1x and 3x). What flickers is the edge of far geometry.
 - Cost, frozen views of two stages: Deck (720p window, 3x) Low +0.7 / +1.0 ms, Medium +0.6 / +1.3 ms a frame. That is the relief; the new
   shapes add at most 0.13 ms there (three stages, Low and High).
   Retroid Pocket 6 (1080p, 2x): 60 frames per second in a quiet fight, Low on all 18 stages, Medium on the four that were tried, with short
