@@ -183,12 +183,15 @@ def places(co, W):
     from scipy.sparse.csgraph import connected_components
     from scipy.spatial import cKDTree
     _, first, inv = np.unique(np.round(co / 1e-5).astype(np.int64), axis=0, return_index=True, return_inverse=True)
-    one = inv = inv.ravel(); a = cKDTree(co[first]).query_pairs(3e-4, output_type='ndarray')
-    inv = connected_components(sp.coo_matrix((np.ones(len(a)), (a[:, 0], a[:, 1])), shape=(len(first),) * 2), directed=False)[1][inv]
-    n = int(inv.max()) + 1; at = co[first]                   # (a run of points each that near the next is no one place: tiny beads, lashes)
-    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf); lab = np.zeros(len(first), int); lab[one] = inv
+    inv = inv.ravel(); at = co[first]; tree = cKDTree(at)
+
+    def near(r):
+        a = tree.query_pairs(r, output_type='ndarray')
+        return connected_components(sp.coo_matrix((np.ones(len(a)), (a[:, 0], a[:, 1])), shape=(len(at),) * 2), directed=False)[1]
+    lab = near(3e-4); n = int(lab.max()) + 1                 # (a run of points each that near the next is no one place: tiny beads, lashes;
+    lo, hi = np.full((n, 3), np.inf), np.full((n, 3), -np.inf)   # there only those that lie on each other)
     np.minimum.at(lo, lab, at); np.maximum.at(hi, lab, at); run = (hi - lo).max(1) > 8e-4
-    inv = np.unique(np.where(run[inv], n + one, inv), return_inverse=True)[1].ravel(); n = int(inv.max()) + 1
+    inv = np.unique(np.where(run[lab], n + near(3e-5), lab), return_inverse=True)[1].ravel()[inv]; n = int(inv.max()) + 1
     limb = re.compile(r'[lr]_(femur|tibia|foot|toe|uparm|foarm|hand|fing)')
     side = np.array([sum(x * (1 if b[0] == 'l' else -1) for b, x in w.items() if limb.match(b)) for w in W])
     l, r = (np.bincount(inv, q, n) > 0 for q in (side > .5, side < -.5))
