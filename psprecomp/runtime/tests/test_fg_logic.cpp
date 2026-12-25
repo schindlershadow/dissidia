@@ -149,6 +149,8 @@ int main() {
         batch(); done = 2; p.slack[0] = 4;   // first looked at after its due time: not known to be late, the lead stays
         double lead = ht.lead();
         CHECK(take(13) == 0 && p.next == 1 && ht.lead() == lead);
+        batch(); done = 0;   // given up unfinished: the host takes at least until now, which the schedule is told at once
+        CHECK(take(30) == 3 && ht.floor() > 13 - 1e-9);
         batch(); done = 1; p.slack[0] = 4;   // seen unfinished, then finished after its due time: late, the lead grows
         take(9);
         lead = ht.lead();

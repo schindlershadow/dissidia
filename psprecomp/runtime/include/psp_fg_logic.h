@@ -139,7 +139,8 @@ template <class Reached, class Show> int fg_collect(FgPending& p, FgHostTime& ho
             // the host finished it, so that counts as "by its due time at the latest".
             const bool late = there && p.unready && fg_past_due(p.due[k], now_ms);
             const double look = std::min(now_ms, there && !p.unready ? p.due[k] : now_ms) - p.arrived;
-            host.first(there && !p.unready, there && p.unready, late, look, now_ms - p.arrived, p.due[k] - p.arrived);
+            // Given up unfinished: the host takes at least as long as it is now, later than the due time.
+            host.first(there && !p.unready, there && p.unready, late, look, now_ms - p.arrived, (there ? p.due[k] : now_ms) - p.arrived);
         }
         if (past || !show(k)) dropped++;
         p.next++;
