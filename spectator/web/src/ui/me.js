@@ -1,61 +1,76 @@
 // "My matches": sign in (one-time code from the game, or the recovery code), then delete / anonymise own data, rotate the game's token.
 import { h } from './dom.js';
-import { apiJSON, fromWireMatch, modeName, stageName, charName, teamColor } from '../protocol.js';
+import { apiJSON, fromWireMatch, modeName, stageName, charName, fighterColor, showRating } from '../protocol.js';
 import { emptyState, spinner } from './common.js';
 import { fmtAgo, fmtClock } from './dom.js';
-import { stageArt, playerIcon, backdrop, seriesLogo } from '../art.js';
+import { stageArt, playerIcon, backdrop } from '../art.js';
 import { faceIcon } from './common.js';
 import { cardLine } from './players.js';
+import { uploadPanel } from './upload.js';
 
 const KEPT = 'Match results used for rankings are kept without your name or replays: deleting matches removes your replays and your name from them, but your rating and rank stay attached to your player. "Erase my player profile" removes them too.';
 const MEANING = 'Deleting removes your data from a battle. If you were the only player who shared it, the whole battle is deleted. If other players also shared it, the battle stays and your name becomes "Player N" (your slot number) there.';
 
-/** the Discord sign-in (OAuth implicit grant, scope identify): Discord sends the browser back to the site root with #access_token=..., main.js hands it to finishDiscordLink */
-export function discordAuthURL(clientId, mode = 'link') {   // mode 'link': attach Discord to the signed-in player; 'login': sign in as the player that linked it
+/** the Discord sign-in (OAuth implicit grant, scope identify): Discord sends the browser back to the site root with #token_type=...&access_token=..., main.js hands it to finishDiscordLink */
+export function discordAuthURL(clientId, mode = 'link') {   // mode 'link': attach Discord to the signed-in player; 'login': sign in as the player that linked it (a new player when nobody has)
   const st = Array.from(crypto.getRandomValues(new Uint8Array(12)), (b) => b.toString(16).padStart(2, '0')).join('');
-  try { sessionStorage.setItem('dissidia-discord-state', st); sessionStorage.setItem('dissidia-discord-mode', mode); } catch (e) { /* no storage: the sign-in fails safely */ }
+  // (localStorage: on a phone the Discord app may hand the answer to a new tab)
+  try { localStorage.setItem('dissidia-discord-state', st); localStorage.setItem('dissidia-discord-mode', mode); } catch (e) { /* no storage: the sign-in fails safely */ }
   const redirect = location.origin + location.pathname;
   const p = { response_type: 'token', client_id: clientId, scope: 'identify', redirect_uri: redirect, state: st };
   if (mode === 'link') p.prompt = 'none';   // (a first-time login may need Discord's consent screen)
   return 'https://discord.com/oauth2/authorize?' + new URLSearchParams(p);
 }
-/** called with the URL fragment Discord returned; -> 'ok' | 'fail' for a link, 'login-ok' | 'login-none' (no player has linked this account) | 'login-fail' for a sign-in */
+/** called with the URL fragment Discord returned; -> 'ok' | 'fail' for a link, 'login-ok' | 'login-fail' for a sign-in */
 export async function finishDiscordLink(frag) {
   const q = new URLSearchParams(frag.replace(/^#/, '')); let want = null, mode = 'link';
-  try { want = sessionStorage.getItem('dissidia-discord-state'); mode = sessionStorage.getItem('dissidia-discord-mode') || 'link'; sessionStorage.removeItem('dissidia-discord-state'); sessionStorage.removeItem('dissidia-discord-mode'); } catch (e) { /* ignore */ }
+  try { want = localStorage.getItem('dissidia-discord-state'); mode = localStorage.getItem('dissidia-discord-mode') || 'link'; localStorage.removeItem('dissidia-discord-state'); localStorage.removeItem('dissidia-discord-mode'); } catch (e) { /* ignore */ }
   const tok = q.get('access_token'), login = mode === 'login'; if (!tok || !want || q.get('state') !== want) return login ? 'login-fail' : 'fail';
   try {
     if (login) await apiJSON('/api/session', { method: 'POST', body: { discord_token: tok } });
     else await apiJSON('/api/me/discord', { method: 'POST', body: { access_token: tok } });
     return login ? 'login-ok' : 'ok';
-  } catch (e) { return login ? (e.status === 404 ? 'login-none' : 'login-fail') : 'fail'; }
+  } catch (e) { return login ? 'login-fail' : 'fail'; }
 }
 
 export function mePage(root, params) {
   document.title = 'My matches - Dissidia 012 Spectator';
-  let alive = true, linkNote = '';
+  let alive = true, linkNote = '', stopUploads = () => {};
   const box = h('div', { class: 'me' }, spinner());
   const bg = backdrop(root);
-  root.append(h('div', { class: 'page-head' }, h('div', null, h('div', { class: 'eyebrow' }, 'Privacy'), h('h1', null, 'My matches'),
+  root.append(h('div', { class: 'page-head' }, h('div', null, h('h1', null, 'My matches'),
     h('p', null, 'Battles you shared from your game. You can remove your data from any of them.'))), box);
-  const show = (...kids) => { if (alive) box.replaceChildren(...kids); };
+  const show = (...kids) => { if (alive) box.replaceChildren(...kids.filter(Boolean)); };
 
   async function start() {
     const code = params.get('code');
     if (params.get('discord')) {
       const d = params.get('discord'); history.replaceState(null, '', '#/me');
       linkNote = { ok: 'Discord linked.', fail: 'Discord could not be linked (the sign-in was cancelled or rejected).', 'login-ok': '',
-        'login-none': 'No player has linked that Discord account yet. Link it from the game (Network > Link My Discord, with Discord running) or sign in another way and press Link Discord here.',
         'login-fail': 'The Discord sign-in was cancelled or rejected.' }[d] ?? '';
     }
     if (code) {                                   // one-time link from the game: exchange it, then take it out of the URL
       history.replaceState(null, '', '#/me');
       try { await apiJSON('/api/session', { method: 'POST', body: { code } }); } catch (e) { return signIn(e.status === 429 ? 'Too many attempts. Try again later.' : 'That link has expired or was already used. Create a new one in the game.'); }
     }
-    try { return await signedIn(await apiJSON('/api/me'), linkNote); } catch (e) { if (e.status === 401) return signIn(linkNote); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
+    try {
+      const me = await apiJSON('/api/me');
+      // the game's "Link My Discord" link. Ask first, never go to Discord by itself: a link somebody else sent would tie this Discord account to their player
+      if (params.get('link') === 'discord' && me.discord && me.discord.client_id && !me.discord.linked) return askLink(me);
+      return await signedIn(me, linkNote);
+    } catch (e) { if (e.status === 401) return signIn(linkNote); bg.set([]); show(emptyState('Cannot load your matches', e.message)); }
+  }
+
+  function askLink(me) {
+    show(h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px', justifyItems: 'start' } },
+      h('h2', null, 'Link your Discord'),
+      h('p', null, 'This ties your Discord account to the game that showed you this link. Only go on if that was your own game.'),
+      h('a', { class: 'btn', id: 'me-link-now', href: discordAuthURL(me.discord.client_id) }, h('span', null, 'Link my Discord')),
+      h('button', { class: 'btn small', type: 'button', onclick: () => signedIn(me, '') }, h('span', null, 'Not now')))));
   }
 
   function signIn(msg) {
+    stopUploads();
     bg.set([]);
     const input = h('input', { type: 'text', 'aria-label': 'Recovery code', placeholder: 'XXXX-XXXX-XXXX-XXXX-XXXX', autocomplete: 'off', spellcheck: 'false' });
     const err = h('p', { class: 'me-err', role: 'alert' }, msg || ''), dcBox = h('div', { style: { display: 'grid', gap: '8px', justifyItems: 'start' } });
@@ -64,14 +79,15 @@ export function mePage(root, params) {
       catch (e) { err.textContent = e.status === 429 ? 'Too many attempts. Try again later.' : 'That recovery code is not valid.'; }
     };
     input.addEventListener('keydown', (e) => { if (e.key === 'Enter') go(); });
-    show(h('div', { class: 'plate' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px' } },
+    show(h('div', { class: 'plate me-signin' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '12px' } },
       h('h2', null, 'Sign in'),
+      h('p', { id: 'me-why' }, 'Signed in, you can remove your data from the battles you shared, and upload a Battle Replay: a fight you saved with the game\'s own replay feature, on a PSP, in PPSSPP or in this port.'),
       h('p', null, 'In the game open Settings, Network, Spectator and choose "Manage my matches on the web". It shows a link and a QR code that sign you in here for ten minutes, once.'),
       h('p', null, 'No game at hand? Enter the recovery code you were shown when the game registered.'),
       h('label', { class: 'field' }, h('span', null, 'Recovery code'), input), err,
       h('div', null, h('button', { class: 'btn', type: 'button', id: 'me-signin', onclick: go }, h('span', null, 'Sign in'))),
       dcBox)));
-    apiJSON('/api/discord/client').then((c) => { if (c && c.client_id && alive) dcBox.append(h('p', null, 'Or sign in with the Discord account you linked in the game:'), h('a', { class: 'btn', id: 'me-discord-login', href: discordAuthURL(c.client_id, 'login') }, h('span', null, 'Sign in with Discord'))); }).catch(() => {});
+    apiJSON('/api/discord/client').then((c) => { if (c && c.client_id && alive) dcBox.append(h('p', null, 'Or sign in with Discord. If you have no player here yet, this makes one. Only your Discord user id is read, and it is stored hashed.'), h('a', { class: 'btn', id: 'me-discord-login', href: discordAuthURL(c.client_id, 'login') }, h('span', null, 'Sign in with Discord'))); }).catch(() => {});
   }
 
   function confirmBar(text, label, action, host) {
@@ -93,7 +109,7 @@ export function mePage(root, params) {
       const row = h('div', { class: 'plate me-row', 'data-id': m.id }, h('div', { class: 'plate-in' },
         h('div', { class: 'when' }, h('b', { style: { color: 'var(--gold-1)', fontFamily: 'var(--font-display)', letterSpacing: '.08em' } }, modeName(m.mode)), h('br'), fmtAgo(m.startedAt)),
         h('div', { class: 'when stage-cell' }, stageArt(m.stage), h('span', null, stageName(m.stage), h('br'), fmtClock(m.duration || 0))),
-        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': teamColor(t) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId), seriesLogo(f.charId))])))),
+        h('div', { class: 'sides' }, [...new Set(m.fighters.map((f) => f.team))].map((t) => h('span', { class: 'side', style: { '--tc': fighterColor(m, m.fighters.find((f) => f.team === t)) } }, m.fighters.filter((f) => f.team === t).flatMap((f, i) => [i ? ' / ' : '', h('span', null, faceIcon(f.charId, f.costume), charName(f.charId))])))),
         h('a', { class: 'btn small', href: `#/match/${encodeURIComponent(m.id)}` }, h('span', null, 'Replay')),
         h('button', { class: 'btn small', type: 'button', 'data-act': 'delete', onclick: () => { if (!host.querySelector('.me-confirm')) confirmBar(text, 'Delete', async () => { await apiJSON('/api/me/matches/' + encodeURIComponent(m.id), { method: 'DELETE' }); refresh(); }, host); } }, h('span', null, 'Delete')),
         host));
@@ -122,15 +138,15 @@ export function mePage(root, params) {
     };
     linkInput.addEventListener('keydown', (e) => { if (e.key === 'Enter') link(); });
     const unlinkBtn = (d) => h('button', { class: 'btn small', type: 'button', 'data-act': 'unlink', 'data-dev': d.id, onclick: async () => {
-      try { const r = await apiJSON('/api/me/unlink', { method: 'POST', body: { device: d.id } }); refresh(r.may_relink ? 'Unlinked. It links again by itself if that install still reports the same Discord account or save identity.' : 'Unlinked.'); } catch (e) { linkMsg.textContent = 'Could not unlink: ' + e.message; } } }, h('span', null, 'Unlink'));
+      try { const r = await apiJSON('/api/me/unlink', { method: 'POST', body: { device: d.id } }); refresh(r.may_relink ? 'Unlinked. It links again by itself if that install still has the same save identity.' : 'Unlinked.'); } catch (e) { linkMsg.textContent = 'Could not unlink: ' + e.message; } } }, h('span', null, 'Unlink'));
     const via = (d) => d.via.length ? 'linked by ' + d.via.join(', ') : (devs.length > 1 ? '' : 'only device');
     const eraseHost = h('div', { class: 'me-actions' });
     const who = h('div', { class: 'plate', id: 'me-player' }, h('div', { class: 'plate-in', style: { display: 'grid', gap: '10px' } },
       h('h2', null, 'Your player'),
-      pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + pl.rating.score.toFixed(1) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
+      pl ? h('p', null, playerIcon(pl.icon, 'picon big'), h('b', null, pl.name), ` \u00b7 ${pl.rank ? 'rank #' + pl.rank + ' (rating ' + showRating(pl.rating.score) + ')' : 'unranked'} \u00b7 ${pl.matches} matches, ${pl.wins}W ${pl.losses}L`) : h('p', null, 'No rated matches yet.'),
       pl ? cardLine(pl) : null,
       h('h3', null, 'Discord'),
-      h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. Your installs on other devices join this player when they report the same account.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),
+      h('p', { id: 'me-discord' }, me.discord && me.discord.linked ? 'Your Discord account is linked. To add another device to this player, use Link My Discord in the game there once.' : 'Not linked. Link your Discord account so all your installs count as one player (only your Discord user id is read, and it is stored hashed).'),
       me.discord && me.discord.client_id ? h('div', null, h('a', { class: 'btn small', id: 'me-discord-link', href: discordAuthURL(me.discord.client_id) }, h('span', null, me.discord.linked ? 'Link a different Discord account' : 'Link my Discord'))) : null,
       (me.names || []).length > 1 ? h('div', { id: 'me-names' }, h('h3', null, 'Player names from your saves'), h('ul', { class: 'me-devs' }, me.names.map((n) => h('li', null, h('b', null, n.name), h('span', null, (n.this ? 'this device' : 'device ' + n.device) + ' \u00b7 ' + fmtAgo(n.at)))))) : null,
       h('p', { class: 'me-hint', id: 'me-kept' }, KEPT),
@@ -139,8 +155,10 @@ export function mePage(root, params) {
       h('div', { style: { display: 'grid', gap: '8px' } }, h('label', { class: 'field' }, h('span', null, 'Link another device'), linkInput),
         h('div', null, h('button', { class: 'btn small', type: 'button', id: 'link-go', onclick: link }, h('span', null, 'Link')), ' ', h('small', { style: { color: 'var(--dim)' } }, 'Use the one-time code from that device ("Manage my matches on the web") or its recovery code.')), linkMsg),
       h('div', null, h('button', { class: 'btn small danger', type: 'button', id: 'me-erase', onclick: () => { if (!eraseHost.querySelector('.me-confirm')) confirmBar('Erase your player profile? Your ratings, your name, your Discord link and device links are removed, your matches are deleted as above and the ranking is recomputed. This cannot be undone.', 'Erase my player profile', async () => { await apiJSON('/api/me/erase-profile', { method: 'POST' }); refresh('Your player profile was erased.'); }, eraseHost); } }, h('span', null, 'Erase my player profile')), eraseHost)));
-    show(h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
+    stopUploads(); const up = me.uploads ? uploadPanel(me.uploads, () => refresh('')) : null; stopUploads = up ? up.stop : () => {};
+    if (params.get('upload') && !up && !msg) note.textContent = 'Replays cannot be uploaded on this server.';   // (came by "Upload a replay": never a silent dead end)
+    show(up && up.el, h('p', { class: 'me-hint' }, MEANING), who, tools, bar, note, list);
   }
   start();
-  return () => { alive = false; };
+  return () => { alive = false; stopUploads(); };
 }

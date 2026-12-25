@@ -119,6 +119,7 @@ void psp_adhoc_status(char* out, size_t n);
 /// One line on screen and in the log about the network (a lost player, the server not answering, high latency, ...), shown at most
 /// once per `min_interval_s` for the same `key`. Also for game modules (their battle link).
 void psp_net_notice(const char* key, int min_interval_s, const char* fmt, ...);
+void psp_net_notice_set_y_fn(int (*fn)());   // where the notices go: ge_draw_toast's y_px, asked for each notice (none: 34)
 /// A network notice is on screen right now (other messages should not replace it).
 bool psp_net_notice_showing();
 /// The round trip to the slowest player in our group, in ms (smoothed, measured once a second), or -1 when unknown (no group, or the

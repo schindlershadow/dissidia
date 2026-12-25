@@ -73,6 +73,9 @@ static void gl_debug_install() {
 #include <cmath>
 #include <string>
 #include <unistd.h>
+#if defined(__linux__) && !defined(__ANDROID__)
+#include <dlfcn.h>
+#endif
 
 // --- Global state definitions (declared extern in psp_runtime.h) ---
 std::atomic<bool> g_should_exit{false};
@@ -1020,6 +1023,26 @@ static void splash_show(SDL_Window* w) {
 }
 #endif
 
+#if defined(__linux__) && !defined(__ANDROID__)
+// The display server is gone (the session ended): Xlib would call exit(), which destroys our globals under the threads that still run
+// (std::terminate, or stuck for good). End like main() does. PSPRECOMP_X11EXIT_OLD=1: Xlib's exit().
+static int x11_gone(void*) {
+    std::fprintf(stderr, "[RT] the X server is gone: ending the game\n");
+    psp_crash::mark_clean_exit();
+    std::fflush(stderr);
+    std::_Exit(1);
+}
+static void x11_gone_handler() {
+    const char* drv = SDL_GetCurrentVideoDriver();
+    if (!drv || std::strcmp(drv, "x11") || ENV_HOT("PSPRECOMP_X11EXIT_OLD")) return;
+    void* x = dlopen("libX11.so.6", RTLD_NOW | RTLD_NOLOAD);   // (the one SDL uses)
+    using Set = void* (*)(int (*)(void*));
+    if (Set set = x ? reinterpret_cast<Set>(dlsym(x, "XSetIOErrorHandler")) : nullptr) set(x11_gone);
+}
+#else
+static void x11_gone_handler() {}
+#endif
+
 // ---------------------------------------------------------------------------
 // psp_runtime_init_sdl — create SDL window + GL 3.3 core context + GLAD
 // ---------------------------------------------------------------------------
@@ -1081,6 +1104,7 @@ int psp_runtime_init_sdl() {
         return 1;
     }
     psp_startup_mark("SDL initialised");
+    x11_gone_handler();
 
     test_vpad_attach();
 

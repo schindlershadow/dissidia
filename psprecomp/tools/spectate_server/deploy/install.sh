@@ -5,6 +5,7 @@
 #   ./install.sh           = user, then prints what to run next (and the manual checklist)
 # Env: INSTALL_PREFIX (default $HOME; use a scratch dir to test), HTTP_PORT (8800), UDP_PORT (27610), SKIP_SYSTEMD=1 (write files only),
 #      SKIP_BUILD=1 (reuse spectator/web/dist), NO_RESTART=1 (web-only update: files are served from disk, the server keeps running), ASSUME_YES=1 (root part: no confirmations), CERT_NAME (schindlershadow.duckdns.org),
+#      REPLAY_JOBS (/var/lib/dissidia-replays/jobs: the queue setup_replays.sh makes; when it is there players can upload Battle Replay saves),
 #      SITE_NAME (dissidia.schindlershadow.com), APACHE_DIR (/etc/apache2), WEBROOT (/var/www/dissidia)
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -18,6 +19,7 @@ PORT="${HTTP_PORT:-8800}"; UDP="${UDP_PORT:-27610}"
 SITE="${SITE_NAME:-dissidia.schindlershadow.com}"
 CERT_NAME="${CERT_NAME:-schindlershadow.duckdns.org}"
 APACHE="${APACHE_DIR:-/etc/apache2}"; WEBROOT="${WEBROOT:-/var/www/dissidia}"
+JOBS="${REPLAY_JOBS:-/var/lib/dissidia-replays/jobs}"
 say() { printf '\n== %s\n' "$*"; }
 
 user_part() {
@@ -31,7 +33,7 @@ user_part() {
   fi
   [ -f "$REPO/spectator/web/dist/index.html" ] || { echo "spectator/web/dist missing"; exit 1; }
   say "install to $LIB, data in $DATA"
-  mkdir -p "$LIB" "$DATA" "$UNITDIR"
+  mkdir -p "$LIB" "$DATA" "$UNITDIR"; chmod o-rwx "$DATA"
   install -m 644 "$SRV"/*.py "$LIB/"   # every server module (ranking.py etc.)
   rm -rf "$LIB/web.new" && cp -r "$REPO/spectator/web/dist" "$LIB/web.new" && rm -rf "$LIB/web" && mv "$LIB/web.new" "$LIB/web"
   if [ ! -f "$DATA/config.json" ]; then
@@ -42,8 +44,18 @@ user_part() {
 CFG
     chmod 600 "$DATA/config.json"; echo "wrote $DATA/config.json (new admin key inside)"
   else echo "keeping existing $DATA/config.json"; fi
-  sed -e "s|@PORT@|$PORT|g" -e "s|@UDP@|$UDP|g" -e "s|@LIB@|$LIB|g" -e "s|@DATA@|$DATA|g" "$HERE/dissidia-spectate.service.in" > "$UNITDIR/dissidia-spectate.service"
+  sed -e "s|@PORT@|$PORT|g" -e "s|@UDP@|$UDP|g" -e "s|@LIB@|$LIB|g" -e "s|@DATA@|$DATA|g" -e "s|@JOBS@|$JOBS|g" "$HERE/dissidia-spectate.service.in" > "$UNITDIR/dissidia-spectate.service"
   echo "wrote $UNITDIR/dissidia-spectate.service"
+  if [ -w "$JOBS/in" ]; then
+    python3 -I - "$DATA/config.json" "$JOBS" <<'PY'
+import json, os, sys
+p, d = sys.argv[1:]; c = json.load(open(p))
+if c.get("replay_jobs_dir") != d:
+    c["replay_jobs_dir"] = d; t = p + ".new"
+    with open(os.open(t, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f: json.dump(c, f, indent=1)
+    os.replace(t, p); print("replay uploads are on (config: replay_jobs_dir)")
+PY
+  else echo "no replay uploads yet: sudo $HERE/setup_replays.sh sets them up"; fi
   if [ "${SKIP_SYSTEMD:-0}" = 1 ]; then echo "SKIP_SYSTEMD=1: not enabling/starting the service"; return; fi
   if ss -ltn "sport = :$PORT" 2>/dev/null | grep -q LISTEN && ! systemctl --user is-active -q dissidia-spectate; then
     echo "TCP port $PORT is in use by something else; set HTTP_PORT"; exit 1; fi
@@ -52,7 +64,7 @@ CFG
   if systemctl --user is-active -q dissidia-spectate; then
     # the web app (static files) is read from disk on every request: a web-only update needs no restart (NO_RESTART=1).
     # A restart is graceful (live matches are suspended and resume when the publisher keeps sending), but warn when matches are live.
-    live="$(curl -fsS "http://127.0.0.1:$PORT/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
+    live="$(curl -fsS "http://127.0.0.1:$PORT/watch/api/live" 2>/dev/null | python3 -c 'import sys,json;print(len(json.load(sys.stdin)["matches"]))' 2>/dev/null || echo 0)"
     if [ "${NO_RESTART:-0}" = 1 ]; then echo "NO_RESTART=1: server code NOT restarted (web app files are already live; restart later: systemctl --user restart dissidia-spectate)"; return; fi
     if [ "$live" != 0 ] && [ "${ASSUME_YES:-0}" != 1 ]; then
       echo "WARNING: $live match(es) are live right now. Restarting suspends them and they resume if the publisher keeps sending (idle timeout 15 s), but viewers are disconnected."
@@ -63,7 +75,7 @@ CFG
   systemctl --user restart dissidia-spectate
   loginctl enable-linger "$USER" 2>/dev/null || echo "(could not enable linger; the service will stop when you log out)"
   say "health check"
-  for i in 1 2 3 4 5 6 7 8 9 10; do
+  for i in $(seq 60); do                         # (a busy machine took 25 s)
     if curl -fsS "http://127.0.0.1:$PORT/healthz" && echo && curl -fsS -o /dev/null "http://127.0.0.1:$PORT/watch/"; then echo "OK: server up, /watch/ served"; return; fi
     sleep 1                                      # startup grace only
   done

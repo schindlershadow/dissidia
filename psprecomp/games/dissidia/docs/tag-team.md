@@ -17,7 +17,6 @@ in Dec 2026; the text may still name them ("Batch forty-two", "round 7"). To rea
 - **TODO (11 Dec, user: low priority): online 3v3 split at frame 999 after a brave break, with forced guesses (`PSPRECOMP_TTRB_MISPREDICT=1`, local mp_diverge team3, 1 run in 3).** Copy B broke an extra (char 8, BRV 139 -> 0, no hit on record) at t=33.20; copy A never did; at frame 999 the battle clock differed by one step (784.3 vs 782.3) and most fighter fields with it. The same class as the 2v2 open item "a break in a guessed frame skips a step" (testing.md). Next step: `PSPRECOMP_NETSYNC_WIDE=1` runs to date the first differing extra block. Logs `~/dissidia/rbqa/mpq3/team3_2/`.
 - **TODO (user): eyes of all fighters stay closed, on any device, trigger unknown.** Not reproduced: 0 cases in `tools/eye_sweep.py` (30-1000 fps, idle, KO, EX Burst, 2v2, FFA, slow GE, 31 characters), nor with pauses (`sps_menus.py --pauses`). Always on: `[EYESTUCK]` (framerate.cpp) logs an eye that has not blinked for 8 s of the fight, with the layer that failed (`state` / `pattern` / `ticks` / `transfer` / `texture`) and the time since the last model form, fps change and face event. Next step: that line from a log where it happened (RP6 logs before the detector: `~/dissidia/rp6logs/eyes_1207/`).
   - *Update 9 Dec (branch vb-a, not fixed, no root cause yet):* `FUN_0886E5D0` is pure integer (no float ops in the generated code), so arm64 vs x86 maths is ruled out. Host (Vulkan/vkgl, 120 fps, LOGIC30 on, `PSPRECOMP_FACE_LOG=1`): `[FACESTAT]` 60 ticks/s per model and 4-15 cell changes per 5 s, so blinks and mouth shapes are stepped and copied (GE block transfers into the face textures, `PSPRECOMP_XFER_LOG=N` logs them) with the face step hook and 30 Hz logic. The RP6 log has the same transfer pattern; one model there copies the same cell (40,96) for all three groups (not seen on the host in 1v1; unexplained). Not tested: HD texture pack on (settings had `hd_textures=1`, `recomp-hd`; no full pack on this host) and Turnip/Adreno. Suspects left: texture-pack replacement of the face target texture after a cell copy (pending/provisional entry in `psp_ge_texture.cpp`), or the Adreno Vulkan upload of a re-decoded texture. Next: RP6 run with `hd_textures=0` and `PSPRECOMP_FACE_LOG=1 PSPRECOMP_XFER_LOG=2000` to split HD pack vs renderer.
-- **GitHub issue #18, loud sound at battle start: likely fixed, needs a player's confirmation.** The battle's files load over the sample of the menu's confirm sound while it still plays (232-850 ms after its key-on), so the rest of the voice was another bank's data. A one-shot voice now plays the bytes it had at its key-on (`psp_hle_sas.cpp`, `[SASSTALE]`, `PSPRECOMP_SAS_LIVE_OLD=1` off; check `sp_sas_keyon`). The burst itself was not recorded: offline the overwrite comes after the sound has faded; online it comes at 232-255 ms.
 - **UPDATE 9 Dec (branch vb-b, fb7ee634): NOT reproduced on the host, still TODO for a device check.** Single player ffa4 (CPU slot / human KO'd), 2v2 and 3v3 (extra KO'd): no CPU fighter's foe / target / lock word ever names a downed fighter (new `[TGTAUDIT]` log, measured before aim_fix; regression `sp_cpu_downed_target`). Existing guards: aim_fix + ai_score valid() use standing(). If it still shows on a device, send the log (TGTAUDIT lines). Original text: **TODO (7 Dec, user): CPUs must not lock on to downed players.** A CPU fighter should never pick a downed (KO'd, waiting to tag in) fighter as its target, and should switch away when its target goes down (2v2, 3v3, FFA; offline and online).
 - **UPDATE 9 Dec (branch vb-b, fb7ee634): single player FFA not reproduced on the host** (cycling L over slot / extraE / extraP, also after a CPU KO + tag-in: [HUDLOCK] panel follows every switch). One gap fixed for online FFA (panel stayed on `other` when a driven extra locked his own former slot body); untested online. Original text: **TODO (5 Dec, user): in FFA, switching targets does not move the HUD to the newly locked-on target** (the lock-on panel keeps the old fighter).
 - **TODO (5 Dec, user, online 2v2): two points left.** CPUs could spawn outside the map: probably fixed by the out-of-map teleport (`[OOB]`, tagteam.cpp), not re-run online. What happens when a spectating human comes back in was never checked.
@@ -990,6 +989,38 @@ User's complaint still open after the memory round: "Bartz and Vaan have no audi
 - **Effects / invisible attacks**: the invisible attacks of the desktop log were the failed pack allocation (memory round above); with it fixed and the
   bind now once per pack, Vaan's reload binds his new pack (`[FXBIND] holder 0BDA7974 pack handle 30 (alloc c30)`). Not seen on screen in this round.
 - Regression `tagteam_test.py --baseline` on this build: RESULT: PASS (`~/dissidia/tt/ffa_reg3`). Nothing heard: "plays" means the SAS mixer was given sample data from that character's own bank.
+### Sound banks past the library's 20
+
+Four fighters and their four assists need 23-24 sound banks (7-8 system / stage + 2 per character); the sound library has 20 (the registry has 32 entries).
+`sndbanks_install` (`tagteam.cpp`) hooks `FUN_088A15B8` (add), `FUN_088A1638` (remove) and `FUN_089918C0` (play): once the 20 are taken, a bank gets id 20..31 in
+a table of our own in guest memory (12 entries of 16 B, laid out as the library's at `*0x089DA420 + 0x34`; a rollback restores it with the registry). To play a
+sound from it, the entry is lent to the library's first slot for that one call, and the voice keeps the real id (`+0x19C`). With 20 or fewer banks (1v1)
+nothing changes. `sndreg_make_room` still decides when more than 32 are needed. `PSPRECOMP_TAGTEAM_SNDBANKS_OLD=1`: 20 only. `PSPRECOMP_SNDREG_LOG=1` logs each
+such sound (`[SNDX]`). Check: `tagteam_test.py --only sp_ffa_assist_banks`.
+
+A member who tags in gets one more bank, his assist lines (`p_<code>[voice](rare)`, `voice_banks_load`, a block of our own in `g_vbanks`). `voice_banks_release` takes it out of the
+registry (`FUN_08842650`) before it frees the data (`FUN_08842450`), as retail's file release does. Left in, each battle filled 1-3 of the 32 entries for good, and a later battle's
+bank of the same name got the old entry with its freed data. The block's unused entries hold index -1: with 0, `FUN_08842650` also took out entry 0, the game's common sounds
+(`sndreg_make_room` calls it in the fight). `PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1`: not taken out. Check: `sp_battle_reset`.
+
+### Assist Change and the finish-mark scrubs
+
+`+0x380` bit 0x20000000 (invincible) is held by six byte flags `+0x1268..+0x126D` (`FUN_08B34E98` sets, `FUN_08B34ED0` clears). `+0x126B` is the finish machine's;
+the others are normal play: 0 EX Burst, 1 EX Mode, 2 the assist-call pose (an Assist Change keeps its caller invincible with it), 4 and 5 evades.
+`own_invincible` tells them apart, so `[EXKOSCRUB]`, `[FINSCRUB]` and `[KOFIX]` leave the bit alone while the game holds it (`exko_scrub` still ends one
+that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 0.75 s, in the middle of the Assist Change (human and CPU fighters alike, only in fights with extra fighters).
+
+`finish_scrub_step` also takes world flag bit 2 (`+908`) and the decided byte (`+0x126B`) off. Those two writes had ended up behind a comment and did nothing for a while
+(`PSPRECOMP_TAGTEAM_FINSCRUB_MARKS_OLD=1` = that).
+
+### Model memory between battles, and the end of an online match
+
+- The blocks the tag code allocates itself in the model pool (loaded characters, spawns, portraits) are noted (`g_pown`) and freed at the next battle's setup when their character is no
+  longer loaded; before, each battle left some behind until loads failed. Log `[POOLGEN] setup: N KB of the earlier battles' blocks freed`, `PSPRECOMP_POOL_LEAKLOG=1` lists them.
+  `PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1` = off. Check `sp_battle_reset`.
+- The KO that ends a match is booked 300 ticks into its finish (`ko_oneround`, `last_ko`), a point of the simulation, so every machine decides at the same frame.
+  `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` = old, check `mp_match_end`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
@@ -1018,7 +1049,7 @@ The RP6 build had no `PSPRECOMP_SNDREG_LOG`, so whether Jecht's own two banks go
      entries' handles are hidden (nothing is registered twice: refs stay 1), after making room. Run at every call-in (`voice_banks_load`: `[SNDREG] call-in
      of char N: its record X (p_code, use count n): 2 bank(s) registered (indices a -1 b), 0 without a slot`), and once a second for every fighter on the stage
      (`sndreg_watch`); an assist that lost its banks gets them back there when slots are free (no room is made for it: `watch (assist): ... registered again`).
-  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 20 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
+  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 32 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
      (`system/stage` = not a character record) at every load. `voice_banks_load` logs `record X linked by its fighter (use count n), k bank(s) registered, m without a slot`
      instead of "already linked".
   Env: `PSPRECOMP_TAGTEAM_NOSLOTROOM=1` no room made; `PSPRECOMP_TAGTEAM_NOSNDFIX=1` no repair / watch; `PSPRECOMP_TAGTEAM_NOSNDTIER2=1` assists' banks never
@@ -1569,6 +1600,34 @@ player lobby); all these modes are tag-team modes, so they exist only under Batt
 - **Not done / gaps:** extras (the 2nd fighter of a side, not in the slot table) have no entry in the summon manager (`this + 240` has two per-side entries read through `FUN_08A22C78(side)` = the slot fighters) so an extra can never summon; a
   fighter keeps his own use / stone only while he is in the slot (a swapped-out slot fighter's used flag is lost with his object; the rebuilt one starts with a fresh use). The per-fighter version would need the manager's entry rewritten from
   the panel fighter on each swap / call-in and the use counter (`+0x10CE`) kept per member. CPU AI summons of slot fighters go through the same step (the CPU's cut-ins appear in the runs); extras' AI does not.
+
+## Menu conventions of the game-layer screens
+
+The room list's Game Type column uses the Game Type menu's words ("2 vs 2", "Free-for-all"); the log keeps the short form ("2 v 2", "FFA") that the tests read.
+
+These hold for every screen drawn on the game layer (Mode Select, Battle Lobby, the players screens, Training's options, Watch, the
+results), so they read as one set with Settings.
+
+- **Button hints** are written in code as `"Key: action   Key: action"` (three spaces between hints) and drawn by `dissidia::hints()`
+  (`menu_hints.h`; `gs_hints` / `gs_footer` in `tagteam_menu.cpp` for the menu layer). A face button is a ring with its shape, or the
+  letter of the pad in use (Controls > Button Prompts, `psp_input_prompts()`), or the key on a keyboard; directions are arrows; L / R
+  are caps. No screen may spell a button name in a label, a row or a dialog button.
+- **A footer has four hints at most, one meaning each** ("Cross: select", never "Cross: pick / add / job / team"): what Cross does on
+  the field under the cursor is shown on the row. `lobby_footer()`, `pp_footer()`, `modal_footer()`.
+- **Questions** (Leave the room?, Remove this CPU?) are one dialog: two buttons with the action as the label, the safe one first and
+  pre-selected, Left / Right chooses, Cross confirms, Circle cancels.
+- **Circle always goes back.** On the room host's Game Type screen it hands the press to the retail room screen below, whose own Circle closes the room
+  (`g_inject_circle`; the Game Type screen comes back if the room is still open 4 s later). Check: `MP_MODESEL_CIRCLE=1 tools/mp_menus.py`.
+- **Row values are right-aligned** with the right arrow fixed (`la_row`), so values line up down a list. A list that scrolls shows an
+  arrow at the end that has more rows (`dissidia_menu_style_list(..., more)`).
+- **No text under 6 units** on the menu and result layers (`MenuLayer::min_em`; `PSPRECOMP_MENU_SMALLTEXT_OLD=1` = the old sizes).
+- The Battle Lobby's rows are two groups, the battle's rules and the tag rules, with a line between them.
+- The CPU fighter grid's cursor is the menus' blue; a taken fighter says who has it ("taken by P2").
+- The results heading is the mode as the Mode Select named it (Team 2 vs 2, Custom, Free-for-all).
+- The rows added to the start menu (Tag Team Battle, Training, Watch) use the retail rows' grey-violet on a white edge; a second
+  added row that would reach the help band sits 13 units under the first instead of 16.
+- Network notices (`psp_net_notice`) show 34 pixels from the top, under a screen's heading.
+- No mouse / touch on these screens, by decision: the retail menus have none, so controller and keyboard are the inputs (the on-screen pad on touch devices).
 
 ## Online menu flow (5 Dec, branch tt-online-menus)
 User design (5 Dec): Communications > Tag Team leads straight to the game's own Group Battle screen; the HOST picks the game type after Create Room; a JOINER never selects a mode (he takes the host's from his beacon); the room search shows each room's game type; team modes never show FFA screens, FFA never shows the side-picking screens. `PSPRECOMP_TAGTEAM_ONLINEFLOW_OLD=1` restores the old flow (Mode Select first for everybody, sides in FFA, CPU-party logic).

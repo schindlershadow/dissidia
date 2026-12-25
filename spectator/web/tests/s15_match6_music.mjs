@@ -20,7 +20,7 @@ const patch = () => {
 };
 async function open(ctxPage) {
   await ctxPage.addInitScript(patch); await ctxPage.addInitScript(() => { delete window.showOpenFilePicker; });
-  await ctxPage.goto(env.url); await ctxPage.waitForSelector('#bell'); await ctxPage.mouse.click(5, 5);
+  await ctxPage.goto(env.url); await ctxPage.waitForSelector('#bell', { state: 'attached' }); await ctxPage.mouse.click(5, 5);
 }
 const loadIso = async (p) => {
   await p.evaluate(() => { if (!document.getElementById('__iso')) document.body.insertAdjacentHTML('beforeend', '<input type="file" id="__iso" style="position:fixed;left:0;bottom:0;width:1px;height:1px;opacity:0">'); });

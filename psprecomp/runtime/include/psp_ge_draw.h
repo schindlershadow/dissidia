@@ -1,4 +1,5 @@
 #pragma once
+#include <vector>
 #include <cstdint>
 
 /// Computed GL viewport rectangle (FBO pixels, GL bottom-left origin) and
@@ -103,6 +104,14 @@ void ge_draw_request_no_raster(int mode);
 struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false; double t_ms = 0; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
+/// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
+void ge_draw_set_lock_ring(const float* pos, uint32_t seq);
+struct GeRingVertex { float x, y; uint8_t rgba[4]; };
+struct GeRingLook { std::vector<GeRingVertex> mesh; float radius = 1.f, min_per_depth = 0.f; std::vector<uint64_t> replaces; };   // mesh: triangles, 1 = radius (world units), never under min_per_depth x its distance; replaces: content ids
+void ge_draw_set_lock_ring_look(GeRingLook look);             // set once, at the install: the game has such a marker
+bool ge_draw_has_lock_ring();                                 // ... so the settings show the row
+bool ge_draw_lock_ring();                                     // PSPRECOMP_LOCK_RING / settings 'lock_ring' (default on)
+void ge_draw_enable_lock_ring(bool on);
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
 // ---- The scene without HUD, and the HUD layer (frame generation; Vulkan renderer only) ----
@@ -184,7 +193,7 @@ void ge_draw_perf_set_gameplay(bool on);
 /// A short message over the picture, top centre, for `ms` milliseconds (a new call replaces the old
 /// message). Any thread. Used for "frame rate set to 30 fps" when a multiplayer group agrees on one.
 void ge_draw_toast_deferred(const char* text, int ms, int y_px = 10);   // the same, but the time starts at the first present (for a message queued at start-up)
-void ge_draw_toast(const char* text, int ms, int y_px = 10);   // y_px: distance of the box from the top of the picture, in PSP pixels (272 high)
+void ge_draw_toast(const char* text, int ms, int y_px = 10);   // y_px: distance of the box from the top of the picture, in PSP pixels (272 high); negative: from the bottom edge
 
 /// A bright frame around the picture (3% thick on every side, colour 0xRRGGBB) for `ms` milliseconds; a new call replaces the old one.
 /// Any thread. Debug aid (the game module's timing helpers).

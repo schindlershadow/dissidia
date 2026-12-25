@@ -191,7 +191,7 @@ int main() {
     const auto rows = make_set_rows();
     for (size_t i = 0; i + 1 < rows.size(); i++) if (rows[i].label == "Battle Frame Cap") CHECK(rows[i + 1].label == kRow);
     CHECK(fg().value == "Off" && !fg().disabled && !fg().can_dec && fg().can_inc);
-    CHECK(fg().badge == "Saved");
+    CHECK(fg().badge.empty());   // saved is the rule: only the exceptions get a chip
     CHECK(fg().help.find("never the HUD or menus") != std::string::npos);
     CHECK(fg().help.find(std::string(kRow) + "\nFill to 60 fps: the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above") == 0);   // first, so it shows without scrolling
     CHECK(row_of("Battle Frame Cap").help.find("Frame Generation can fill up to this number.") != std::string::npos);

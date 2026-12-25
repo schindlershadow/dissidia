@@ -41,7 +41,7 @@ bool dissidia_tagteam_menu_mode_on();   // tagteam_menu.cpp: a tag team battle w
 bool psp_adhoc_in_session();
 int dissidia_fighter_char_id(uint32_t actor);   // framerate.cpp
 std::string dissidia_move_name(uint8_t* rdram, uint32_t actor, uint32_t rec);   // spectate.cpp: the record's in-game ability name
-void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer);   // tagteam_menu.cpp (the menu style)
+void dissidia_menu_style_list(const std::string& title, const std::string& sub, const std::vector<std::pair<std::string, std::string>>& rows, int sel, const std::string& help, const std::string& footer, int more = 0);   // tagteam_menu.cpp (the menu style)
 void dissidia_menu_style_clear();
 void dissidia_menu_play_se(uint8_t* rdram, recomp_context* ctx, int id);   // tagteam_menu.cpp
 
@@ -486,6 +486,21 @@ void cpu_tick(uint32_t C) {
     }
 }
 
+// The panel's sections (panel_ids() keeps their rows together); L / R jump to the previous / next one.
+const char* const kSection[4] = {"Opponent", "You", "Displays", "Reset"};
+int section_of(int id) {
+    switch (id) {
+    case O_CPU: case O_DODGESPD: case O_RECOVER: case O_AIRREC: case O_STUNGUARD: case O_HP_CPU: case O_BRV_CPU: return 0;
+    case O_HP_YOU: case O_BRV_YOU: case O_EX: case O_ASSIST: case O_SUMMON: return 1;
+    case O_QRESET: case ROW_RESET: return 3;
+    default: return 2;
+    }
+}
+int section_jump(const std::vector<int>& ids, int row, int dir) {   // the first row of the next / previous section (wraps)
+    const int n = static_cast<int>(ids.size()), want = (section_of(ids[static_cast<size_t>(row)]) + 4 + dir) % 4;
+    for (int i = 0; i < n; i++) if (section_of(ids[static_cast<size_t>(i)]) == want) return i;
+    return row;
+}
 int64_t steady_now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 void panel_draw() {
     const std::vector<int> ids = panel_ids();
@@ -498,10 +513,9 @@ void panel_draw() {
         if (id == ROW_RESET) rows.push_back({"RESET POSITIONS", ""}); else rows.push_back({kRows[id].label, kRows[id].vals[std::clamp(g_opt[id], 0, kRows[id].n - 1)]});
     }
     const int id = ids[static_cast<size_t>(g_row)];
-    std::string sub = "Options";
-    if (top > 0 || top + kVisible < n) sub += "  (" + std::to_string(g_row + 1) + " / " + std::to_string(n) + ")";
+    const std::string sub = std::string(kSection[section_of(id)]) + "  (" + std::to_string(g_row + 1) + " / " + std::to_string(n) + ")";
     dissidia_menu_style_list("TRAINING", sub, rows, g_row - top, id == ROW_RESET ? "Puts both fighters back at their starting spots for this fight." : kRows[id].help,
-                             "Up/Down: row   Left/Right: change   Cross: choose   Circle: back");
+                             "Up/Down: row   Left/Right: change   L/R: section   Circle: back", (top > 0 ? 1 : 0) | (top + kVisible < n ? 2 : 0));
 }
 
 }  // namespace
@@ -620,6 +634,7 @@ void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint
             if (pressed & BTN_UP) { g_row = (g_row + n - 1) % n; dissidia_menu_play_se(rdram, ctx, 1); }
             if (pressed & BTN_DOWN) { g_row = (g_row + 1) % n; dissidia_menu_play_se(rdram, ctx, 1); }
             g_row = std::clamp(g_row, 0, n - 1);
+            if (pressed & (BTN_L | BTN_R)) { g_row = section_jump(ids, g_row, (pressed & BTN_R) ? 1 : -1); dissidia_menu_play_se(rdram, ctx, 1); }
             const int id = ids[static_cast<size_t>(g_row)];
             if (id != ROW_RESET) {
                 const Row& r = kRows[id]; int v = g_opt[id];

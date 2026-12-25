@@ -1,3 +1,4 @@
+import { reducedMotion } from '../settings.js';
 export function h(tag, attrs, ...kids) {
   const el = document.createElement(tag);
   if (attrs) for (const [k, v] of Object.entries(attrs)) {
@@ -11,6 +12,18 @@ export function h(tag, attrs, ...kids) {
   for (const c of kids.flat()) if (c != null && c !== false) el.append(c.nodeType ? c : document.createTextNode(c));
   return el;
 }
+/** FLIP: make a layout change at once, then slide `els` from where they stood to where they stand now (a transform, so nothing is laid out again and the page does not jump) */
+export function flip(els, change, ms = 320) {
+  if (reducedMotion()) return change();
+  const was = els.map((e) => e.getBoundingClientRect()); change();
+  els.forEach((e, i) => { if (!e.isConnected) return; const now = e.getBoundingClientRect(), dx = was[i].left - now.left, dy = was[i].top - now.top; if ((dx || dy) && was[i].width) e.animate([{ transform: `translate(${dx}px,${dy}px)` }, { transform: 'none' }], { duration: ms, easing: 'cubic-bezier(.16,1,.3,1)' }); });
+}
+/** a number settles on its value. The element keeps its real text (screen readers, copy and its width never change); CSS [data-v] draws the moving figure over it */
+export function tick(el, from, to, fmt = String, ms = 500) {
+  if (reducedMotion() || from === to) return;
+  const t0 = performance.now(), step = (t) => { const k = Math.min(1, (t - t0) / ms); if (k < 1 && el.isConnected) { el.dataset.v = fmt(from + (to - from) * (1 - (1 - k) ** 3)); requestAnimationFrame(step); } else delete el.dataset.v; };
+  el.dataset.v = fmt(from); requestAnimationFrame(step);
+}
 export const $ = (s, r = document) => r.querySelector(s);
 export const $$ = (s, r = document) => [...r.querySelectorAll(s)];
 export const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -22,10 +35,12 @@ export function fmtAgo(ms) {
   return new Date(ms).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
 }
 export const icon = {
-  bell: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 17V11a6 6 0 0 1 12 0v6l2 2H4z"/><path d="M10 21h4"/></svg>',
+  sound: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/></svg>',
+  mute: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path d="M17 9.5l5 5M22 9.5l-5 5"/></svg>',
   eye: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M1.5 12S5.5 5 12 5s10.5 7 10.5 7-4 7-10.5 7S1.5 12 1.5 12z"/><circle cx="12" cy="12" r="3"/></svg>',
   gear: '<svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M4.9 19.1L7 17M17 7l2.1-2.1"/></svg>',
   file: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 2h8l5 5v15H6z"/><path d="M14 2v5h5"/></svg>',
+  open: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 19V5h6l2 3h9v3"/><path d="M3 19l3-8h16l-3 8z"/></svg>',
   play: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 4l13 8-13 8z" fill="currentColor"/></svg>',
   pause: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4h4v16H6zM14 4h4v16h-4z" fill="currentColor"/></svg>',
   step: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5l9 7-9 7zM17 5v14" stroke-linejoin="round"/></svg>',

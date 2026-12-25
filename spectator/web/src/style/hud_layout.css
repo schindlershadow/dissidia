@@ -61,3 +61,6 @@
 .stage.compact .rp .brv-num { font-size: 1.5em; line-height: .95; } .stage.compact .rp-head { line-height: 1; }
 .stage.compact .hud-col { gap: 1px; } .stage.compact .hud-top, .stage.compact .hud:not(.hud-ffa) .hud-col { padding-top: 0; }
 .stage.compact .rp.broken .brv-num { display: none; } .stage.compact .rp .rp-break { position: static; transform: none; font-size: 1em; letter-spacing: .06em; white-space: nowrap; }
+
+/* upright phones: no HUD text under 12 px (names, HP figure, the STAGE BRV label) */
+@container (max-width: 560px) { .stage.compact .rp .fp-names b { font-size: max(1em, 12px); } .stage.compact .rp .hp-num { font-size: max(1.15em, 12px); } .stage.compact .hud-sbrv small { font-size: .75rem; letter-spacing: .06em; } }   /* (upright phones only: a landscape phone's HUD band must stay within a fifth of the height) */

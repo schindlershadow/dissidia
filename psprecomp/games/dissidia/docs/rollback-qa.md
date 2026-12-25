@@ -2268,3 +2268,17 @@ A resync lists the memory pages of the other copy by number, and `guest_compare_
 without a check (the serving side did check), so a damaged packet read and wrote outside the tables. A number past the
 end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD=1` = old, check `mp_rb_badpage`
 (the host sends one garbage number: `PSPRECOMP_ROLLBACK_TEST_BADPAGE=1`).
+
+## Room, rotation and tag-in bugs found by failing checks
+
+- **The next room after the host dropped mid-fight.** The player list of the old battle (`g_snap`) stayed valid in the new group, so
+  Free-for-all counted as off there and a guest stayed on the retail Party Select. The list is dropped when the group changes
+  (`dissidia_tagteam_snap_drop`). `PSPRECOMP_TAGTEAM_SNAPDROP_OLD=1` = old, check `mp_newroom_fresh_host`.
+- **Time sync gave up just before even.** An episode's slow-down budget ran out while the lead was still coming down. It gets a new
+  budget once the lead is at most half of the episode's peak. `PSPRECOMP_ROLLBACK_TS_RENEW_OLD=1` = old, check `mp_rb_ts_lead` (by the run).
+- **The view flew 700 m out and back at a call-in.** A KO'd player's own camera waits at the park (5000, 5000) with his fighter while
+  the screen spectates somebody else, and the next member took that camera over. Its words are moved to the place he comes in at.
+  `PSPRECOMP_TAGTEAM_PARKCAM_OLD=1` = old, check `sp_entrcam_ease`.
+
+The harness waits by the battle's own clock now (debug socket `G tt.clock`): on a loaded PC a press at "9 s" of wall time landed at
+another moment of the battle, or after the run.

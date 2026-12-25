@@ -11,7 +11,7 @@ NoNewPrivileges=yes
 PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=read-only
-ReadWritePaths=@DATA@
+ReadWritePaths=@DATA@ -@JOBS@
 MemoryMax=1G
 TimeoutStopSec=15
 

@@ -187,15 +187,17 @@ JUDGEMENT = {0: "none", 1: "cosmos", 2: "chaos", 3: "double", 4: "random"}
 def parse_details(p, r, fighters):
     """Match details after the friend card (spectate.cpp put_details): u8 count, then {u8 type, u16 len, bytes}. Type 1 = rules (judgement, the
     rule header bytes, the 21 rule scalers of referee.md), type 2 = one fighter's build (level, set, equipment, accessories, assist, summonstone,
-    ATK / DEF / HP / BRV): put on that fighter as "build". Unknown types are skipped; a short or broken entry ends the walk. Returns the rules dict."""
+    ATK / DEF / HP / BRV): put on that fighter as "build". Type 3 = a Battle Replay save played back: "replay" {frames, recorded}. Unknown types are skipped; a short or broken entry ends the walk. Returns the rules dict."""
     out = {}
     try:
         for _ in range(r.u8()):
             typ, ln = r.u8(), r.u16(); body = r.raw(ln); q = Rd(body)
             if typ == 1:
                 j = q.u8(); hdr = list(q.raw(4)); n = q.u8()
-                out = {"judgement": j, "judgement_name": JUDGEMENT.get(j, "?"), "rule_header": hdr,
-                       "scalers": [struct.unpack_from("<h", q.raw(2))[0] for _ in range(n)]}
+                out.update({"judgement": j, "judgement_name": JUDGEMENT.get(j, "?"), "rule_header": hdr,
+                       "scalers": [struct.unpack_from("<h", q.raw(2))[0] for _ in range(n)]})
+            elif typ == 3:
+                if q.u8() == 1: out["replay"] = {"frames": q.u32(), "recorded": clean_name(q.s(), 24)}
             elif typ == 2:
                 fid = q.u8(); b = {"level": q.u8(), "set": q.u8(), "equip": [q.u16() for _ in range(4)]}
                 b["acc"] = [q.u16() for _ in range(q.u8())]
@@ -209,6 +211,20 @@ def parse_details(p, r, fighters):
     except (Bad, ValueError, struct.error, IndexError):
         pass
     return out
+
+
+REC_MAGIC = b"DSPCREC1"
+
+
+def rec_file(b):
+    """a recording file (SPECTATOR_PROTOCOL.md "Recording files") -> its datagrams, parsed; raises Bad"""
+    _need(b[:8] == REC_MAGIC, "not a recording")
+    o = 8
+    while o < len(b):
+        _need(o + 4 <= len(b), "cut off")
+        n = struct.unpack_from("<I", b, o)[0]; o += 4
+        _need(n <= MAX_DATAGRAM and o + n <= len(b), "cut off")
+        yield parse_datagram(b[o:o + n]); o += n
 
 
 def parse_hb(p):
@@ -320,6 +336,7 @@ def enc_header(h):
         ents = []
         if h.get("details"):
             d = h["details"]; ents.append(bytes([1]) + bytes([d["judgement"]]) + bytes(d["rule_header"]) + bytes([len(d["scalers"])]) + struct.pack("<%dh" % len(d["scalers"]), *d["scalers"]))
+            if d.get("replay"): ents.append(bytes([3, 1]) + struct.pack("<I", d["replay"]["frames"]) + enc_str(d["replay"]["recorded"]))
         for f in h["fighters"]:
             b = f.get("build")
             if b: ents.append(bytes([2, f["fid"], b["level"], b["set"]]) + struct.pack("<4H", *b["equip"]) + bytes([len(b["acc"])]) + struct.pack("<%dH" % len(b["acc"]), *b["acc"])

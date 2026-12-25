@@ -1867,6 +1867,7 @@ l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait co
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
 l30_decide_next:init	framerate.cpp:1211	CONST	init flag of env parse
 l30_decide_next:ms	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
+logic30:said	framerate.cpp:178	DIAG	log throttle
 online_prestep:logged	framerate.cpp:1255	DIAG	log throttle
 excore_light_log:gaps	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:last_t	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
@@ -2533,3 +2534,17 @@ on_world_map:on	framerate.cpp:3120	VIEW	Story Mode world map is up: caps the fra
 g_orig_finpose	tagteam.cpp:11832	CONST	trampoline to the original function, set at hook install
 g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only by the results pose (finpose_hook), after the lock-step has stood down
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
+g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
+g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.
+g_orig_sndadd	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_snddel	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_sndplay	tagteam.cpp	CONST	original function pointer, set at install
+g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at the install; its contents are guest memory
+g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
+g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
+pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
+g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
+g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install

@@ -688,7 +688,7 @@ void rbt_delay_step() {
     const uint32_t need = off || worst < 0 ? g_rb_delay : static_cast<uint32_t>(std::clamp(worst - (static_cast<int>(g_rb_max) - 2), static_cast<int>(g_rb_delay), 8));
     auto tell = [&]() {
         const std::string who = psp_adhoc_peer_nick(wm.data());
-        if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay %u frame%s to keep the fight smooth", who.empty() ? "a player" : who.c_str(), psp_adhoc_ping_ms(), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
+        if (g_rbt_delay > g_rbt_delay_told) psp_net_notice("rb_delay", 10, "Slow connection to %s (ping %d ms): input delay is now %u frame%s", who.empty() ? "a player" : who.c_str(), psp_adhoc_ping_ms(), g_rbt_delay, g_rbt_delay == 1 ? "" : "s");
         else if (g_rbt_delay == 0 && g_rbt_delay_told > 0) psp_net_notice("rb_delay", 0, "Connections are steady again: no input delay");
         if (g_rbt_delay > g_rbt_delay_told || g_rbt_delay == 0) g_rbt_delay_told = g_rbt_delay;
     };
@@ -1359,7 +1359,7 @@ void dispatch_hook(uint8_t* rdram, recomp_context* ctx) {
                 // is quit for this machine and the game's own leave path takes it back to the lobby.
                 if (!roster) std::fprintf(stderr, "[TTLOCK] frame %u: no roster from the host for %.0f s: this machine leaves the battle\n", g_F, g_timeout_s);
                 else std::fprintf(stderr, "[TTLOCK] frame %u: nothing from %s for %.0f s: the peer has left, this machine leaves the battle\n", g_F, mac_str(missing).c_str(), silent_us / 1e6);
-                if (!roster) psp_net_notice("link_end", 0, "Online: nothing from the host for %.0f s. The battle ends.", g_timeout_s);
+                if (!roster) psp_net_notice("link_end", 0, "No answer from the host for %.0f s. The battle ends.", g_timeout_s);
                 wr(obj + OFF_FLAGS, rd(obj + OFF_FLAGS) | 4u);   // F_QUIT
                 wr(obj + 12u, g_F);                               // quit frame
                 g_wait_since = 0; g_running = false; g_leaving = true; g_leave_calls = 0; g_leave_forced = false; g_leave_gen = dissidia_tagteam_battle_gen();

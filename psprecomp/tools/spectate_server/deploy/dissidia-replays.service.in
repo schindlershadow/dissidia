@@ -1,0 +1,24 @@
+[Unit]
+Description=Dissidia spectator site: converts uploaded Battle Replay saves (replay_worker.py)
+
+[Service]
+User=@ACC@
+Group=@ACC@
+# (what it leaves in the queue is the web server's too, through the folders' group)
+UMask=0007
+ExecStart=/usr/bin/python3 -I @OPT@/lib/replay_worker.py --jobs @JOBS@ --work @OPT@/work
+Restart=always
+RestartSec=5
+Nice=19
+CPUWeight=10
+IOWeight=10
+MemoryMax=4G
+TasksMax=300
+NoNewPrivileges=yes
+# no internet for anything in here; the game itself runs in a sandbox of its own (replay_convert.py, sandbox())
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+TimeoutStopSec=15
+@FILES@
+
+[Install]
+WantedBy=multi-user.target

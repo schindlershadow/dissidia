@@ -71,12 +71,12 @@ export const rankLettering = (n, text) => (RANKS[n - 1] ? sheet(['685825902acec7
 /** a human player's name as nodes, with their friend-card icon in front */
 export const playerBits = (f) => [playerIcon(f.picon), f.player].filter(Boolean);
 /** " (icon name)" after a fighter's name, kept on one line */
-export function playerTag(f) { const el = document.createElement('span'); el.className = 'who'; el.append('(', ...playerBits(f), ')'); return el; }
+export function playerTag(f) { const el = document.createElement('span'); el.className = 'who'; el.append('(' + f.player + ')'); return el; }   // (plain: a picture inside the brackets reads as part of the sentence)
 
 /** the fighters' select-screen portraits behind a page; set() may be called again (nothing changes when the fighters are the same) */
-export function backdrop(root, { random: useRandom = true } = {}) {
+export function backdrop(root) {
   const el = document.createElement('div'); el.className = 'bg-art'; el.setAttribute('aria-hidden', 'true'); root.prepend(el); let key = '';
-  const random = useRandom ? randomFighters() : [];   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
+  const random = randomFighters();   // for a page (or a player) with no fighter of its own; the same two for as long as the page is open
   return {
     set(chars) {
       const pic = (c) => portraitURL(c) || standinURL(c);

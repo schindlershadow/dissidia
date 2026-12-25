@@ -11,17 +11,17 @@ const SetRect R_BACK{392, 8, 78, 20};
 // The panels of a 480 x 272 canvas; a taller canvas (Canvas::dh, the settings screen on a tall window) stretches them: the category list
 // and the settings list grow, the description panel grows a little and moves down, the hint bar stays at the bottom (layout_for).
 const SetRect R0_SIDE{10, 43, 108, 201};
-const SetRect R0_LIST{126, 43, 344, 144};
-const SetRect R0_DETAIL{126, 192, 344, 52};
+const SetRect R0_LIST{126, 43, 344, 138};
+const SetRect R0_DETAIL{126, 186, 344, 59};   // four lines: 7 of 8 descriptions fit whole, the rest open (help_open_)
 // without the category sidebar (SetScene::hide_side) the list and the description panel take its place
-const SetRect R0_LIST_W{10, 43, 460, 144};
-const SetRect R0_DETAIL_W{10, 192, 460, 52};
+const SetRect R0_LIST_W{10, 43, 460, 138};
+const SetRect R0_DETAIL_W{10, 186, 460, 59};
 const SetRect R0_FOOT{10, 249, 460, 21};
 SetRect R_SIDE = R0_SIDE, R_LIST = R0_LIST, R_DETAIL = R0_DETAIL, R_LIST_W = R0_LIST_W, R_DETAIL_W = R0_DETAIL_W, R_FOOT = R0_FOOT;
 int g_layout_dh = SCREEN_H;
 void layout_for(int dh) {
     g_layout_dh = dh;
-    const float ex = float(dh - SCREEN_H), el = std::floor(ex * 0.75f), ed = ex - el;   // extra rows: 3/4 to the list, 1/4 to the description
+    const float ex = float(dh - SCREEN_H), el = ex, ed = 0.f;   // extra height: all to the list (the description opens over it when it needs more)
     R_SIDE = R0_SIDE; R_SIDE.h += ex;
     R_LIST = R0_LIST; R_LIST.h += el;
     R_LIST_W = R0_LIST_W; R_LIST_W.h += el;
@@ -29,7 +29,9 @@ void layout_for(int dh) {
     R_DETAIL_W = R0_DETAIL_W; R_DETAIL_W.y += el; R_DETAIL_W.h += ed;
     R_FOOT = R0_FOOT; R_FOOT.y += ex;
 }
-constexpr float ROW_PITCH = 18.5f, HEAD_H = 15.f, LIST_PAD = 3.f;
+// Ten rows on a 272 canvas; touch keeps the taller rows (a finger needs them). Set per frame in SettingsView::render.
+float ROW_PITCH = 15.5f, HEAD_H = 12.5f;
+constexpr float LIST_PAD = 3.f, DETAIL_BODY_Y = 18.5f, DETAIL_LINE_H = 9.5f;
 
 const Col C_INK = rgb(30, 38, 150), C_DIM = rgb(104, 112, 172), C_NAVY = rgb(26, 28, 88), C_RED = rgb(176, 44, 70);
 const Col C_SILVER = rgb(206, 210, 234), C_WHITE = rgb(255, 255, 255);
@@ -349,6 +351,27 @@ struct SettingsDraw {
         content_h = y + LIST_PAD;
     }
     static SetRect shifted(const SetRect& r, float dx, float dy) { return {r.x + dx, r.y + dy, r.w, r.h}; }
+    static float cat_pitch(size_t n) { return std::clamp((R_SIDE.h - 8.f) / float(std::max<size_t>(1, n)), 16.f, 24.f); }   // the list scrolls only past 12 categories
+    // The description of the selected row, wrapped. Done in step(): the bands draw from copies of the view.
+    void wrap_help() {
+        const int n = int(S.rows.size());
+        std::string text;
+        if (n > 0 && S.sel >= 0 && S.sel < n && !S.focus_tabs) {
+            const std::string& h = S.rows[size_t(S.sel)].help;
+            const size_t nl = h.find('\n');
+            text = nl == std::string::npos ? h : h.substr(nl + 1);
+        }
+        const SetRect& d = S.hide_side ? R_DETAIL_W : R_DETAIL;
+        const std::string key = text + "#" + std::to_string(c.scale) + (T ? "t" : "p") + (S.hide_side ? "w" : "");
+        if (V.help_key_ != key) {
+            V.help_key_ = key;
+            V.help_open_ = false;
+            V.help_lines_ = text.empty() ? std::vector<std::string>() : wrap_text(P, body, 8.2f * fs, text, d.w - 28.f, 60);
+        }
+        V.help_more_ = float(V.help_lines_.size()) * DETAIL_LINE_H * fs > d.h - DETAIL_BODY_Y - 2.f;
+        if (!V.help_more_) V.help_open_ = false;
+        V.help_p_ = clamp01(V.help_p_ + (V.help_open_ ? 1.f : -1.f) * lastdt / 0.14f);
+    }
 
     // -- state that moves ----------------------------------------------------------------------------------------------
     void step(float dt) {
@@ -361,6 +384,7 @@ struct SettingsDraw {
         e_detail = seg(p, 0.30f, 0.90f); e_foot = seg(p, 0.35f, 1.00f);
         v.page_p_ = clamp01(v.page_p_ + dt / 0.45f);
         compute_rows();
+        wrap_help();
         const float list_h = R_LIST.h;   // (same height without the sidebar)
         v.scroll_max_ = std::max(0.f, content_h - list_h);
         const int n = int(S.rows.size());
@@ -396,7 +420,7 @@ struct SettingsDraw {
         if (v.rows_reset_ || !v.glide_init_) v.sel_y_ = hl;
         else v.sel_y_ += (hl - v.sel_y_) * (1.f - std::exp(-dt * 22.f));
         {   // the category list scrolls like the rows when there are more categories than fit
-            const float cp = 24.f, vis = R_SIDE.h - 8.f;
+            const float vis = R_SIDE.h - 8.f, cp = cat_pitch(S.cats.size());
             v.cat_scroll_max_ = std::max(0.f, float(S.cats.size()) * cp - vis);
             if (S.cat != v.cat_follow_) { v.cat_follow_ = S.cat; v.cat_manual_ = false; }
             if (!v.cat_manual_) {
@@ -560,7 +584,7 @@ struct SettingsDraw {
         if (S.device == 0) {   // the pad button that does it
             const SdSprite& g = (S.confirm_cross ? (T ? T->glyph_circle : SdSprite{}) : (T ? T->glyph_cross : SdSprite{}));
             if (false) { (void)g; }
-            else { draw_btn_glyph(P, !S.confirm_cross, lx + 5.5f, bk.y + bk.h / 2, C_WHITE); lx += 14.f; }
+            else { pos_glyph(S.confirm_cross ? 1 : 0, lx + 5.5f, bk.y + bk.h / 2, C_WHITE); lx += 14.f; }
         } else {   // a cross to tap
             draw_cross(P, lx + 3.f, bk.y + bk.h / 2, 2.4f, 1.2f, C_WHITE);
             lx += 11.f;
@@ -580,7 +604,7 @@ struct SettingsDraw {
         const int n = int(S.cats.size());
         V.g_.cats.assign(size_t(n), SetRect{});
         if (n == 0) { P.ga = 1.f; return; }
-        const float pitch = 24.f;
+        const float pitch = cat_pitch(S.cats.size());
         const float ix = side.x + 4.f, iw = side.w - 8.f, ih = pitch - 2.5f, y0 = side.y + 4.f - V.cat_scroll_;
         V.g_.side = side;
         P.clip(side.y + 2.f, side.y + side.h - 2.f);
@@ -589,7 +613,7 @@ struct SettingsDraw {
         {
             const float tf = V.tab_focus_, ga0 = P.ga;
             chev(P, ix, hy, iw, ih, 5.f, 0.9f, [](float, float) { return rgb(214, 218, 240); });
-            P.ga = ga0 * (0.5f + 0.5f * tf);   // the category you are inside shows quieter than the one you are choosing
+            P.ga = ga0 * (0.14f + 0.86f * tf);   // the category you are inside: the silver bar with a blue tint and dark text (white on the half-faded blue was unreadable)
             Ramp rp(rgb(104, 118, 255), rgb(40, 48, 222), rgb(20, 22, 150), hy, hy + ih);
             chev(P, ix, hy, iw, ih, 5.f, 0.f, [&](float yy, float) { return rp.at(yy); });
             P.ga = ga0;
@@ -604,7 +628,7 @@ struct SettingsDraw {
             if (S.hover_cat == i && S.device == 1 && sf < 0.5f) {
                 chev(P, r.x, r.y, r.w, r.h, 5.f, 0.f, [](float, float) { return rgb(120, 134, 255, 0.20f); });
             }
-            const Col fg = col_mix(C_INK, C_WHITE, sf * (0.7f + 0.3f * V.tab_focus_));
+            const Col fg = col_mix(C_INK, C_WHITE, sf * V.tab_focus_);
             draw_icon(P, S.cats[size_t(i)].icon, r.x + 17.f, r.y + r.h / 2.f, fg);
             P.text(bodyb, 9.2f * fs, r.x + 28.f, r.y + r.h / 2.f + 3.3f, S.cats[size_t(i)].name, fg, r.w - 32.f);
         }
@@ -709,9 +733,11 @@ struct SettingsDraw {
             return bar_l - 10.f;
         }
         case SetKind::Submenu: {
-            chevron_mark(P, xr - 2.f, cy, 4.2f, 1.3f, true, fg);
-            chevron_mark(P, xr - 6.f, cy, 4.2f, 1.3f, true, with_a(fg, 0.55f));
-            float left = xr - 14.f;
+            if (!r.disabled) {
+                chevron_mark(P, xr - 2.f, cy, 4.2f, 1.3f, true, fg);
+                chevron_mark(P, xr - 6.f, cy, 4.2f, 1.3f, true, with_a(fg, 0.55f));
+            }
+            float left = r.disabled ? xr : xr - 14.f;
             if (!r.value.empty()) {
                 const float w = P.text(bodyb, vs, left, cy + 3.2f, r.value, dim, 130.f, 1);
                 left -= w + 6.f;
@@ -728,7 +754,7 @@ struct SettingsDraw {
         default: {   // Info
             float left = xr;
             if (!r.value.empty()) {
-                const float w = P.text(bodyb, vs, xr, cy + 3.2f, r.value, col_mix(dim, vcol, pulse), 170.f, 1);
+                const float w = P.text(body, vs, xr, cy + 3.2f, r.value, vcol, 170.f, 1);   // a fact, not a control: regular weight, quiet label
                 left -= w + 6.f;
             }
             return left;
@@ -813,8 +839,7 @@ struct SettingsDraw {
             gr.idx = i;
             gr.r = rr;
             const float left = draw_controls(r, rr, sf, fg, dim, gr, hov, S.hover_part);
-            const float lw = P.text(bodyb, 9.4f * fs, rr.x + 17.f, cy + 3.5f, r.label, fg, std::max(30.f, left - (rr.x + 17.f)));
-            if (!r.badge.empty() && lw < left - (rr.x + 17.f) - 8.f) diamond(P, rr.x + 17.f + lw + 6.f, cy, 1.8f, rgb(236, 170, 40));
+            P.text(bodyb, 9.4f * fs, rr.x + 17.f, cy + 3.5f, r.label, r.kind == SetKind::Info ? dim : fg, std::max(30.f, left - (rr.x + 17.f)));
             P.ga = body_ga;
             V.g_.rows.push_back(gr);
         }
@@ -842,9 +867,17 @@ struct SettingsDraw {
     void draw_detail() {
         const float dy = (1.f - e_detail) * 26.f;
         P.ga = e_detail;
-        detail = shifted(S.hide_side ? R_DETAIL_W : R_DETAIL, 0, dy);
+        const SetRect base = shifted(S.hide_side ? R_DETAIL_W : R_DETAIL, 0, dy);
+        // Four lines of description. A longer one ends with "..." and opens upwards over the list when asked (help_open_).
+        const float line_h = DETAIL_LINE_H * fs, size = 8.2f * fs;
+        const float grow = ease_out(V.help_p_) * std::max(0.f, std::min(float(V.help_lines_.size()) * line_h + DETAIL_BODY_Y + 4.f, base.y + base.h - 48.f) - base.h);
+        detail = SetRect{base.x, base.y - grow, base.w, base.h + grow};
         V.g_.detail = detail;
-        blit_panel(c, panel_img(S.hide_side ? 5 : 2, c.scale), 0, int(std::lround(dy * P.s)), P.ga);
+        if (grow > 0.5f) {
+            P.shadow(detail.x, detail.y, detail.w, detail.h, 6.f, 5.f, 0.30f);
+            P.rrect(detail.x, detail.y, detail.w, detail.h, 6.f, rgb(150, 158, 214));
+            P.rrect(detail.x + 0.8f, detail.y + 0.8f, detail.w - 1.6f, detail.h - 1.6f, 5.2f, Ramp(rgb(248, 249, 255), rgb(226, 230, 248), detail.y, detail.y + detail.h));
+        } else blit_panel(c, panel_img(S.hide_side ? 5 : 2, c.scale), 0, int(std::lround(dy * P.s)), P.ga);
         if (T && T->corner[0].valid()) {
             const SdSprite* q = T->corner;
             const float o = 3.5f, px = detail.x, py = detail.y, pw = detail.w, ph = detail.h;
@@ -857,74 +890,51 @@ struct SettingsDraw {
         if (n == 0 || S.sel < 0 || S.sel >= n) { P.ga = 1.f; return; }
         const SetRow& r = S.rows[size_t(S.sel)];
         if (r.help.empty() || S.focus_tabs) { P.ga = 1.f; return; }
-        const size_t nl = r.help.find('\n');
-        const std::string title = nl == std::string::npos ? r.label : r.help.substr(0, nl);
-        const std::string text = nl == std::string::npos ? r.help : r.help.substr(nl + 1);
         const float x0 = detail.x + 14.f, x1 = detail.x + detail.w - 14.f;
-        // title: crystal marker, title, chip
-        diamond(P, x0 + 2.f, detail.y + 13.4f, 3.6f, rgb(236, 190, 70));
-        diamond(P, x0 + 1.4f, detail.y + 12.4f, 1.3f, rgb(255, 250, 220));
+        // title (the row's own label, so the panel is plainly about that row): crystal marker, label, chips
+        diamond(P, x0 + 2.f, detail.y + 9.6f, 3.2f, rgb(236, 190, 70));
+        diamond(P, x0 + 1.5f, detail.y + 8.8f, 1.2f, rgb(255, 250, 220));
         float chip_w = 0.f;
-        if (!r.badge.empty()) {
-            const float bw = P.text_width(bodyb, 6.8f * fs, r.badge) + 11.f;
-            const float bx = x1 - bw, by = detail.y + 6.6f;
-            P.rrect(bx - 0.7f, by - 0.7f, bw + 1.4f, 11.4f, 5.7f, rgb(150, 112, 30));
-            P.rrect(bx, by, bw, 10.f, 5.f, Ramp(rgb(252, 226, 140), rgb(226, 172, 56), by, by + 10.f));
-            P.text(bodyb, 6.8f * fs, bx + bw / 2.f, by + 7.2f, r.badge, rgb(70, 44, 8), 0, 2);
-            chip_w = bw + 8.f;
-        }
+        auto chip = [&](const std::string& txt, Col hi, Col lo, Col edge, Col ink) {
+            const float bw = P.text_width(bodyb, 7.f * fs, txt) + 11.f;
+            const float bx = x1 - chip_w - bw, by = detail.y + 3.6f;
+            P.rrect(bx - 0.7f, by - 0.7f, bw + 1.4f, 11.4f, 5.7f, edge);
+            P.rrect(bx, by, bw, 10.f, 5.f, Ramp(hi, lo, by, by + 10.f));
+            P.text(bodyb, 7.f * fs, bx + bw / 2.f, by + 7.3f, txt, ink, 0, 2);
+            chip_w += bw + 6.f;
+        };
+        if (!r.badge.empty()) chip(r.badge, rgb(252, 226, 140), rgb(226, 172, 56), rgb(150, 112, 30), rgb(70, 44, 8));
         if (!r.cost.empty()) {   // estimated performance cost, left of the other chip: green (cheap) to red (expensive)
-            const std::string txt = "Cost: " + r.cost;
             const int lvl = r.cost == "None" ? 0 : r.cost == "Low" ? 1 : r.cost == "Medium" ? 2 : r.cost == "High" ? 3 : 4;
             const Col hi[5] = {rgb(176, 226, 190), rgb(176, 226, 190), rgb(250, 226, 140), rgb(250, 190, 120), rgb(246, 150, 140)};
             const Col lo[5] = {rgb(120, 190, 140), rgb(120, 190, 140), rgb(226, 178, 60), rgb(228, 132, 52), rgb(216, 84, 76)};
             const Col edge[5] = {rgb(70, 130, 90), rgb(70, 130, 90), rgb(150, 112, 30), rgb(160, 84, 24), rgb(140, 40, 36)};
-            const float bw = P.text_width(bodyb, 6.8f * fs, txt) + 11.f;
-            const float bx = x1 - chip_w - bw, by = detail.y + 6.6f;
-            P.rrect(bx - 0.7f, by - 0.7f, bw + 1.4f, 11.4f, 5.7f, edge[lvl]);
-            P.rrect(bx, by, bw, 10.f, 5.f, Ramp(hi[lvl], lo[lvl], by, by + 10.f));
-            P.text(bodyb, 6.8f * fs, bx + bw / 2.f, by + 7.2f, txt, rgb(30, 40, 30), 0, 2);
-            chip_w += bw + 8.f;
+            chip("Cost: " + r.cost, hi[lvl], lo[lvl], edge[lvl], rgb(30, 40, 30));
         }
-        P.text(bodyb, 10.4f * fs, x0 + 12.f, detail.y + 16.4f, title, C_NAVY, x1 - x0 - 12.f - chip_w);
+        P.text(bodyb, 10.f * fs, x0 + 11.f, detail.y + 12.8f, r.label, C_NAVY, x1 - x0 - 11.f - chip_w);
         {
             const int nseg = 20;
-            const float lx0 = x0, lx1 = x1, ly = detail.y + 21.2f;
+            const float ly = detail.y + 16.6f;
             for (int k = 0; k < nseg; ++k)
-                P.hline(lx0 + (lx1 - lx0) * float(k) / float(nseg), lx0 + (lx1 - lx0) * float(k + 1) / float(nseg), ly, 0.8f,
+                P.hline(x0 + (x1 - x0) * float(k) / float(nseg), x0 + (x1 - x0) * float(k + 1) / float(nseg), ly, 0.8f,
                         rgb(226, 182, 80, 0.85f * (1.f - float(k) / float(nseg))));
         }
-        // body: wrapped; scrolls by itself when it does not fit
-        const float by0 = detail.y + 24.5f, by1 = detail.y + detail.h - 3.5f, line_h = 9.5f * fs, size = 8.2f * fs;
-        const std::string key = text + "#" + std::to_string(c.scale) + (T ? "t" : "p");
-        if (V.help_key_ != key) {
-            V.help_key_ = key;
-            V.help_t_ = 0.f;
-            V.help_lines_ = wrap_text(P, body, size, text, x1 - x0, 60);
-        }
-        const float total = float(V.help_lines_.size()) * line_h, avail = by1 - by0;
-        float off = 0.f;
-        const bool overflow = total > avail + 1.f;
-        if (overflow) {
-            const float maxoff = total - avail, speed = 7.5f, delay = 2.0f, hold = 1.6f;
-            const float cyc = delay + maxoff / speed + hold;
-            const float t = std::fmod(V.help_t_, cyc);
-            off = std::clamp((t - delay) * speed, 0.f, maxoff);
-        }
-        P.clip(by0 - 1.f, by1 + 0.5f);
+        // body: whole lines only; the last one that fits ends with "..." while more follow
+        const float by0 = detail.y + DETAIL_BODY_Y, by1 = detail.y + detail.h - 2.f;
+        const int fit = std::max(1, int((by1 - by0) / line_h + 0.05f)), total = int(V.help_lines_.size());
         const Col tc = rgb(46, 54, 116);
-        for (size_t k = 0; k < V.help_lines_.size(); ++k) {
-            const float ly = by0 + 7.f + float(k) * line_h - off;
-            if (ly < by0 - 2.f || ly > by1 + 8.f) continue;
-            float a = 1.f;
-            if (overflow) a = std::min(clamp01((ly - by0 + 1.f) / 6.f), clamp01((by1 + 3.f - ly) / 6.f));
-            P.text(body, size, x0, ly, V.help_lines_[k], with_a(tc, 0.92f * a));
+        for (int k = 0; k < total && k < fit; ++k) {
+            std::string l = V.help_lines_[size_t(k)];
+            if (k == fit - 1 && total > fit && grow < 0.5f) {
+                while (!l.empty() && P.text_width(body, size, l + " ...") > x1 - x0 - 10.f) { while (!l.empty() && (l.back() & 0xC0) == 0x80) l.pop_back(); if (!l.empty()) l.pop_back(); }
+                l += " ...";
+            }
+            P.text(body, size, x0, by0 + 7.f + float(k) * line_h, l, tc);
         }
-        P.unclip();
-        if (overflow) {   // a blinking "more" marker
-            const float bl = 0.5f + 0.5f * std::sin(float(V.t_) * 5.f);
-            Poly tri; tri.add(x1 - 1.f, by1 - 1.f); tri.add(x1 - 7.f, by1 - 1.f); tri.add(x1 - 4.f, by1 + 2.f);
-            P.poly(tri, 0.f, [&](float, float) { return rgb(226, 160, 40, 0.4f + 0.6f * bl); });
+        if (V.help_more_) {   // more to read: the mark points the way it opens / closes
+            const float my = by1 - 3.f, up = V.help_open_ ? -1.f : 1.f;
+            Poly tri; tri.add(x1 - 4.f, my - 2.2f * up); tri.add(x1 - 7.4f, my + 1.6f * up); tri.add(x1 - 0.6f, my + 1.6f * up);
+            P.poly(tri, 0.f, [&](float, float) { return rgb(214, 150, 36); });
         }
         P.ga = 1.f;
     }
@@ -938,11 +948,23 @@ struct SettingsDraw {
         P.rrect(x + 0.9f, cy - 3.9f, w - 1.8f, 7.8f, 1.8f, rgb(46, 50, 124));
         P.text(bodyb, 6.8f * fs, x + w / 2.f, cy + 2.4f, t, C_WHITE, 0, 2);
     }
-    float glyph_btn(float x, float cy, bool cross) {
-        // drawn as vectors: the game's own button sprites are only ~20 px and look soft scaled up
-        draw_btn_glyph(P, cross, x + 5.5f, cy, C_WHITE);
-        return 11.f;
+    // The pad button at a position (0 south, 1 east, 2 west, 3 north) as the player's own pad labels it (SetScene::prompt_style, the
+    // Button Prompts setting): PlayStation shapes, or the Xbox / Nintendo letter. Vectors: the game's sprites are ~20 px and soft.
+    void pos_glyph(int pos, float cx, float cy, Col col) {
+        P.ring(cx, cy, 5.2f, 1.1f, col);
+        if (S.prompt_style == 1 || S.prompt_style == 3) {
+            static const char* const xb[4] = {"A", "B", "X", "Y"}; static const char* const nin[4] = {"B", "A", "Y", "X"};
+            P.text(bodyb, 7.2f * fs, cx, cy + 2.6f, (S.prompt_style == 1 ? xb : nin)[pos & 3], col, 0, 2);
+            return;
+        }
+        switch (pos & 3) {
+        case 0: draw_cross(P, cx, cy, 2.4f, 1.2f, col); break;
+        case 1: P.ring(cx, cy, 2.4f, 1.1f, col); break;
+        case 2: P.rrect(cx - 2.4f, cy - 2.4f, 4.8f, 4.8f, 0.4f, col, 1.f); break;
+        default: P.segment(cx, cy - 2.9f, cx - 2.8f, cy + 2.f, 0.5f, col); P.segment(cx, cy - 2.9f, cx + 2.8f, cy + 2.f, 0.5f, col); P.segment(cx - 2.8f, cy + 2.f, cx + 2.8f, cy + 2.f, 0.5f, col); break;
+        }
     }
+    float glyph_btn(float x, float cy, bool cross) { pos_glyph(cross ? 0 : 1, x + 5.5f, cy, C_WHITE); return 11.f; }
     void draw_footer() {
         const float dy = (1.f - e_foot) * 26.f;
         P.ga = e_foot;
@@ -969,10 +991,18 @@ struct SettingsDraw {
             P.ga = 1.f;
             return;
         }
+        // What Confirm does on the selected row ("" = nothing), and whether left / right change it.
+        const SetRow* cur = !S.focus_tabs && S.sel >= 0 && S.sel < int(S.rows.size()) ? &S.rows[size_t(S.sel)] : nullptr;
+        const SetKind ck = cur ? cur->kind : SetKind::Submenu;
+        const char* act = !cur ? "Open" : cur->disabled ? "" : ck == SetKind::Submenu ? "Open" : ck == SetKind::Text ? "Edit" : ck == SetKind::Toggle ? "Switch"
+                        : (ck == SetKind::Action || ck == SetKind::Danger) ? "Select" : "";
+        const bool changes = cur && !cur->disabled && (ck == SetKind::Choice || ck == SetKind::Slider || ck == SetKind::Toggle);
+        const char* more = V.help_more_ ? (V.help_open_ ? "Less" : "More") : "";
         if (S.device == 0) {
-            x += glyph_btn(x, cy, S.confirm_cross) + 3.f; label("Select");
+            if (act[0]) { x += glyph_btn(x, cy, S.confirm_cross) + 3.f; label(act); }
             x += glyph_btn(x, cy, !S.confirm_cross) + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
             float w;
+            if (more[0]) { pos_glyph(3, x + 5.5f, cy, C_WHITE); x += 14.f; label(more); }
             if (!S.hide_side) { keycap(x, cy, "L", w); x += w + 2.f; keycap(x, cy, "R", w); x += w + 3.f; label("Category"); }
             // right: d-pad glyphs
             const float dk = 0.78f;
@@ -988,9 +1018,11 @@ struct SettingsDraw {
                 label_r("Choose", w2);
                 gx = rx; gx += pad(T->dpad_up, gx); pad(T->dpad_down, gx);
             } else {
-                label_r("Change", 14.f);
-                menu_arrow(P, rx + 3.f, cy, true, C_WHITE); menu_arrow(P, rx + 11.f, cy, false, C_WHITE);
-                rx -= 14.f;
+                if (changes) {
+                    label_r("Change", 14.f);
+                    menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
+                    rx -= 14.f;
+                }
                 label_r("Choose", 14.f);
                 for (int k = 0; k < 2; ++k) {   // up / down triangles
                     Poly tri;
@@ -1002,19 +1034,18 @@ struct SettingsDraw {
             }
         } else if (S.device == 1) {
             float w;
-            keycap(x, cy, "Enter", w); x += w + 3.f; label("Select");
+            if (act[0]) { keycap(x, cy, "Enter", w); x += w + 3.f; label(act); }
             keycap(x, cy, "Esc", w); x += w + 3.f; label((S.in_sub || !S.focus_tabs) ? "Back" : "Close");
+            if (more[0]) { keycap(x, cy, "I", w); x += w + 3.f; label(more); }
             if (!S.hide_side) { keycap(x, cy, "Q", w); x += w + 2.f; keycap(x, cy, "E", w); x += w + 3.f; label("Category"); }
-            label_r("Scroll", 0.f);
-            label_r("Wheel", 0.f);
-            // a small mouse glyph: left button highlighted
-            P.rrect(rx - 7.f, cy - 5.5f, 7.f, 11.f, 3.4f, C_WHITE);
-            P.rrect(rx - 6.2f, cy - 4.7f, 5.4f, 9.4f, 2.7f, rgb(46, 50, 124));
-            P.segment(rx - 3.5f, cy - 4.7f, rx - 3.5f, cy - 0.8f, 0.4f, C_WHITE);
+            if (changes) {
+                label_r("Change", 14.f);
+                menu_arrow(P, rx + 3.f, cy, false, C_WHITE); menu_arrow(P, rx + 11.f, cy, true, C_WHITE);
+            }
         } else {
             label("Tap to choose");
             label("Drag to scroll");
-            label("Slide a bar to adjust");
+            label(more[0] ? "Tap the description for more" : "Slide a bar to adjust");
         }
         P.ga = 1.f;
     }
@@ -1298,21 +1329,20 @@ struct SettingsDraw {
         const Col off = rgb(58, 62, 92), edge = rgb(150, 158, 206), glow = rgb(255, 214, 92), lit_txt = rgb(30, 30, 60);
         auto pressed = [&](uint32_t bit) { return (T_.buttons & bit) != 0; };
         // header: title, the player tabs, Exit
-        P.rrect(0, 0, float(SCREEN_W), 30.f + oy * 0.f, 0.f, rgb(26, 28, 88, 0.92f));
-        P.text(cinzel, 12.f * fs, 14.f, 20.f, "Test Controls", C_WHITE, 0, 0);
+        themed_title(P, cinzel ? cinzel : bodyb, 16.f, 27.f, "Test Controls", rgb(255, 255, 255), rgb(46, 44, 120));   // the Settings heading
         {
             const SetRect ex{392.f, 6.f, 78.f, 19.f};
             V.g_.test_exit = ex;
-            P.rrect(ex.x, ex.y, ex.w, ex.h, 5.f, rgb(214, 218, 240));
-            P.text(bodyb, 9.f * fs, ex.x + ex.w / 2.f, ex.y + 13.f, "Exit", C_INK, ex.w - 6.f, 2);
+            navy_plate(P, ex.x, ex.y, ex.w, ex.h, ex.h * 0.5f);
+            P.text(bodyb, 9.f * fs, ex.x + ex.w / 2.f, ex.y + 13.f, "Exit", C_WHITE, ex.w - 6.f, 2);
         }
         if (!stacked) {
             static const char* const vn[2] = {"PSP", "Controller"};
             for (int i = 0; i < 2; ++i) {
-                const SetRect r{136.f + float(i) * 78.f, 6.f, 72.f, 19.f};
+                const SetRect r{236.f + float(i) * 76.f, 6.f, 72.f, 19.f};   // right of the heading
                 V.g_.test_views.push_back(r);
                 const bool sel = i == T_.view;
-                P.rrect(r.x, r.y, r.w, r.h, 5.f, sel ? rgb(40, 52, 222) : rgb(208, 212, 238));
+                if (sel) navy_plate(P, r.x, r.y, r.w, r.h, r.h * 0.5f); else P.rrect(r.x, r.y, r.w, r.h, r.h * 0.5f, rgb(208, 212, 238));
                 P.text(bodyb, 9.f * fs, r.x + r.w / 2.f, r.y + 13.f, vn[i], sel ? C_WHITE : C_INK, r.w - 6.f, 2);
             }
         }
@@ -1322,7 +1352,7 @@ struct SettingsDraw {
             const SetRect r{tx0 + float(i) * (tw + tg), ty, tw, 17.f};
             V.g_.test_tabs.push_back(r);
             const bool sel = i == T_.player;
-            P.rrect(r.x, r.y, r.w, r.h, 6.f, sel ? rgb(40, 52, 222) : rgb(208, 212, 238));
+            if (sel) navy_plate(P, r.x, r.y, r.w, r.h, r.h * 0.5f); else P.rrect(r.x, r.y, r.w, r.h, r.h * 0.5f, rgb(208, 212, 238));
             P.text(bodyb, 9.f * fs, r.x + r.w / 2.f, r.y + 12.f, T_.players[size_t(i)], sel ? C_WHITE : C_INK, r.w - 8.f, 2);
         }
         if (show_psp) {
@@ -1436,21 +1466,20 @@ struct SettingsDraw {
         if (show_pad) draw_test_pad(T_, stacked ? 226.f : 68.f, stacked ? dh - 40.f : dh - 44.f);
         // hints
         {
-            const float hy = dh - 22.f;
-            const std::string k1 = T_.keyboard ? "Esc / Back: leave" : "";
-            P.text(body, 7.8f * fs, float(SCREEN_W) / 2.f, hy - 8.f,
-                   "Hold START + SELECT for 2 s to leave" + (k1.empty() ? std::string() : "   |   " + k1), rgb(48, 54, 130), float(SCREEN_W) - 20.f, 2);
-            P.text(body, 7.8f * fs, float(SCREEN_W) / 2.f, hy + 4.f,
-                   std::string("Switch player: hold L + R for 1 s;  PSP / Controller view: hold SELECT + R for 1 s") + (T_.keyboard ? ",  PageUp / PageDown,  or click a tab" : ""), rgb(48, 54, 130), float(SCREEN_W) - 20.f, 2);
+            // the Settings footer plate; every button is under test here, so the ways out are holds
+            navy_plate(P, 12.f, dh - 29.f, float(SCREEN_W) - 24.f, 26.f, 13.f);
+            P.text(bodyb, 7.8f * fs, float(SCREEN_W) / 2.f, dh - 18.5f,
+                   std::string("Hold START + SELECT: leave") + (T_.keyboard ? "  (or Esc)" : "") + "     Hold L + R: next player" + (T_.keyboard ? "  (or PageDown)" : ""), C_WHITE, float(SCREEN_W) - 60.f, 2);
+            P.text(bodyb, 7.8f * fs, float(SCREEN_W) / 2.f, dh - 8.5f, "Hold SELECT + R: PSP / Controller view", C_WHITE, float(SCREEN_W) - 60.f, 2);
             auto bar = [&](float y, float f, Col k) {
                 if (f <= 0.f) return;
                 const float w = 200.f, x = (float(SCREEN_W) - w) / 2.f;
                 P.rrect(x, y, w, 3.f, 1.5f, rgb(190, 196, 228));
                 P.rrect(x, y, std::max(3.f, w * std::min(1.f, f)), 3.f, 1.5f, k);
             };
-            bar(dh - 40.f, T_.exit_frac, rgb(230, 90, 100));
-            bar(dh - 44.f + 0.f, T_.next_frac > 0.f && T_.exit_frac <= 0.f ? T_.next_frac : 0.f, rgb(60, 80, 230));
-            bar(dh - 48.f, T_.view_frac > 0.f && T_.exit_frac <= 0.f ? T_.view_frac : 0.f, rgb(40, 170, 110));
+            bar(dh - 34.f, T_.exit_frac, rgb(230, 90, 100));
+            bar(dh - 38.f, T_.next_frac > 0.f && T_.exit_frac <= 0.f ? T_.next_frac : 0.f, rgb(60, 80, 230));
+            bar(dh - 42.f, T_.view_frac > 0.f && T_.exit_frac <= 0.f ? T_.view_frac : 0.f, rgb(40, 170, 110));
         }
     }
 
@@ -1494,6 +1523,7 @@ void SettingsView::render(Canvas& c, const SetScene& s, double now_ms) {
         layout_for(c.dh);
         R_KB = R0_KB; R_KB.y += float(c.dh - SCREEN_H) / 2.f;
     }
+    ROW_PITCH = s.device == 2 ? 18.5f : 15.5f; HEAD_H = s.device == 2 ? 15.f : 12.5f;
     SettingsDraw D(*this, s, c);
     D.lastdt = dt;
     D.step(dt);

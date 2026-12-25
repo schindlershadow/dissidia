@@ -38,14 +38,14 @@ const expand = (f) => {
   if (f.kind !== 'pkg') return [];
   if (f.path) return [f.path];
   if (f.pattern === 'obj/p_*.objx') return [];                                    // already in the 'chars' group
-  if (f.pattern === 'voice/en/battle/voice_p_*.scd') return codes().map((c) => `voice/en/battle/voice_p_${c}.scd`);
+  if (f.pattern === 'voice/en/battle/voice_p_*.scd') return codes().flatMap((c) => [`voice/en/battle/voice_p_${c}_00.scd`, `voice/en/battle/voice_p_${c}_a_00.scd`]);   // (_a: as an assist)
   if (f.pattern === 'map/maparc_*_2.mpk') return maps().map((m) => `map/maparc_${m}_2.mpk`);
   return [];
 };
 const aud = (id, label, pick, lazy, estMB) => registerExtractGroup({ id, label, lazy, estMB, names: () => AUDIO_DISC_FILES.filter(pick).flatMap(expand) });
 aud('audio-core', 'Sound: music table + common sounds', (f) => !!f.path, false, 4);
-aud('audio-voice', 'Sound: voices', (f) => /voice_p_/.test(f.pattern || ''), false, 10);
-aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), true, 25);
+aud('audio-voice', 'Sound: voices', (f) => /voice_p_/.test(f.pattern || ''), false, 16);
+aud('audio-stage', 'Sound: stage banks', (f) => /maparc/.test(f.pattern || ''), false, 25);   // up front: they also hold the hit sounds every match uses
 // music: every DATA/BGM track (130 files, 146 MB on the US disc) is stored up front by extract.js (extractMusic); a track stored only 'when first played' was missing for a never-played one (match 6, track 98) when only the saved archive is loaded
 registerExtractGroup({ id: 'audio-music', label: 'Music', lazy: false, estMB: 150, names: () => [] });
 // banter voices: every character's battle lines voice/<lang>/battle/<abbr>_battle_NN.at3 (~2000 files, 34 MB on the US disc; a disc has only one of en / jp, the other name is simply not on it), up front,

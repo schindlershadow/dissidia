@@ -133,9 +133,8 @@ void dissidia_texpack_download_register(PspTexPackHook& hook) {
     hook.download_id = "recomp-hd";
     hook.download_name = "Dissidia Recomp HD";
     hook.download_help = use_astc()
-        ? "Our HD texture pack, about 0.9 GB (WiFi is best; about 1.8 GB of free space while it unpacks), stored in the phone GPU format ASTC: "
-          "our own AI upscales of the game's textures."
-        : "Our HD texture pack, about 1.1 GB (WiFi is best; about 2.5 GB of free space while it unpacks): our own AI upscales of the game's textures.";
+        ? "Our HD texture pack, about 0.9 GB. Needs about 1.8 GB of free space while it unpacks. WiFi is best."
+        : "Our HD texture pack, about 1.1 GB. Needs about 2.5 GB of free space while it unpacks.";
     hook.download = download_recomp_hd;
 }
 
@@ -308,7 +307,7 @@ void autoupdate(const fs::path dir) {
         if (n.size() == 20 && n.compare(16, 4, ".png") == 0) png_bytes += fs::file_size(it->path(), ec);
     }
     std::fprintf(stderr, "[TEXUPDATE] switching the HD textures to ASTC (%llu MB of PNGs)\n", (unsigned long long)(png_bytes >> 20));
-    ge_draw_toast("HD textures: switching to the smaller phone format in the background", 5000);
+    ge_draw_toast("HD textures: converting to the smaller phone format", 5000);
     const fs::path zip = dir.parent_path() / ".dl-hdtextures-astc.zip";
     std::string err;
     if (!psp_download_to_file(kDownloads[1].url, zip.u8string(), nullptr, &err)) {

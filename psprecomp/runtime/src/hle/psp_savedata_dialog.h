@@ -186,6 +186,7 @@ struct MenuRow {
     std::string help;           // information panel text while selected
     bool can_dec = false, can_inc = false;   // draws the left / right arrows
     bool disabled = false;      // drawn greyed out (the help text says why); the row still scrolls and shows its help
+    bool toggle = false;        // a plain On / Off value: the settings menu draws it as a switch
 };
 // `tabs` (optional, with more than one name): the pages of a multi-page menu drawn as tabs, `tab_active` the shown one, the others
 // dimmed; the hint bar then also shows the L / R page keys. Without it `tab` is drawn as the single header tab.
@@ -265,6 +266,7 @@ struct SetScene {
     int press_row = -1;                       // a row held down by the pointer
     int device = 0;                           // 0 pad, 1 keyboard / mouse, 2 touch: which hints and cursors to show
     bool confirm_cross = true;
+    int prompt_style = 0;                     // PspPromptStyle of the pad: 1 Xbox and 3 Nintendo draw letters, the others the PlayStation shapes
     bool in_sub = false;                      // the page is a sub-menu: Back goes up one level instead of closing
     bool hide_side = false;                   // no category sidebar: the list and the description panel use the full width (single-page screens such as the setup wizard)
     bool focus_tabs = false;                  // the category list (left) has the focus; Back there closes
@@ -309,6 +311,9 @@ public:
     void scroll_by(float dy) { scroll_target_ += dy; manual_scroll_ = true; }
     void fling(float v) { fling_v_ = v; }
     void follow_selection() { manual_scroll_ = false; }
+    bool help_has_more() const { return help_more_; }
+    bool help_is_open() const { return help_open_; }
+    void toggle_help() { if (help_more_) help_open_ = !help_open_; }   // the description panel opens to its full text / closes
     void scroll_cats(float dy) { cat_scroll_t_ += dy; cat_manual_ = true; }   // the category list (left)
     float scroll_max() const { return scroll_max_; }
     float scroll_pos() const { return scroll_; }
@@ -330,7 +335,8 @@ public:
     float knob_[SET_MAX_IDS] = {}, fill_[SET_MAX_IDS] = {}, pulse_[SET_MAX_IDS] = {};
     bool knob_init_[SET_MAX_IDS] = {};
     std::string last_val_[SET_MAX_IDS];
-    float help_t_ = 0; std::string help_key_; std::vector<std::string> help_lines_;   // description panel: auto-scroll and wrapped text
+    float help_t_ = 0; std::string help_key_; std::vector<std::string> help_lines_;   // description panel: wrapped text
+    bool help_more_ = false, help_open_ = false; float help_p_ = 0.f;                 // more lines than fit; opened over the list (toggle_help)
     float kb_p_ = 0.f, kb_fx_ = 0, kb_fy_ = 0, kb_fw_ = 30.f;
     int ring_ = 0;
 };

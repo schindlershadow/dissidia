@@ -242,9 +242,8 @@ std::string dissidia_dlc_remap_ms(const std::string& host) { return remap_ms_pat
 void dissidia_dlc_register_installers() {
     static const PspModInstaller folder = {
         "Install DLC from a Folder",
-        "Install the DLC\nChoose the folder that holds Dissidia 012's DLC files (PSP/GAME/ULUS10566 in a PPSSPP install or on a PSP memory "
-        "stick: files named like eac7bf53.edat). They are copied into the game and listed below as the mod Dissidia 012 DLC, where it can "
-        "be turned off and on. Takes effect the next time the game starts.",
+        "Install the DLC\nChoose the folder with Dissidia 012's DLC files: PSP/GAME/ULUS10566 in a PPSSPP install or on a memory stick "
+        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. Takes effect the next time the game starts.",
         "Choose the folder with the DLC files",
         "",
         start_import,
@@ -254,9 +253,8 @@ void dissidia_dlc_register_installers() {
     };
     static const PspModInstaller zip = {
         "Install DLC from a Zip",
-        "Install the DLC\nChoose a .zip of Dissidia 012's DLC files (the PSP/GAME/ULUS10566 folder of a PPSSPP install or memory stick, "
-        "files named like eac7bf53.edat). They are copied into the game and listed below as the mod Dissidia 012 DLC, where it can be turned "
-        "off and on. Takes effect the next time the game starts.",
+        "Install the DLC\nChoose a .zip of Dissidia 012's DLC files: the PSP/GAME/ULUS10566 folder of a PPSSPP install or memory stick "
+        "(files named like eac7bf53.edat). It is listed below as the mod Dissidia 012 DLC. Takes effect the next time the game starts.",
         "Choose a .zip of the DLC",
         ".zip",
         start_import,

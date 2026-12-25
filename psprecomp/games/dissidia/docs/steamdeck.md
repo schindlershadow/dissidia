@@ -298,7 +298,7 @@ Input to any of the buttons above if you want them.
   (the entry is a script, `%command%` is the script); export them in `play.sh` above the `exec` line instead.
 * Movement: the game itself only has 8 stick directions (a 78% per-axis dead zone). The port uses a radial dead zone
   (`PSPRECOMP_ANALOG_DEADZONE`, default 0.20) and walks and fights in the stick's own direction
-  (`PSPRECOMP_ANALOG_WALK_BATTLE=0` keeps battle 8-way, which saved battle replays need to play back exactly;
+  (`PSPRECOMP_ANALOG_WALK_BATTLE=0` keeps battle 8-way, which saved battle replays need only for a PSP or PPSSPP;
   `PSPRECOMP_ANALOG_WALK=0` the 8 ways everywhere, `PSPRECOMP_ANALOG_FULL=0` the original stick code). The Deck's sticks have a hardware dead zone
   of their own plus Steam Input's; if drift is a problem raise the radial one.
 * `PSPRECOMP_GAMECONTROLLERDB=/path/gamecontrollerdb.txt` (or `run.sh --gamecontrollerdb FILE`, or just

@@ -24,7 +24,7 @@ import sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 RUNTIME = os.path.join(HERE, '..', 'runtime')
 TSV = os.path.join(HERE, '..', 'docs', 'rb_hoststate.tsv')
-FILES = ['camera.cpp', 'comm_battle.cpp', 'framerate.cpp', 'hooks_models.cpp', 'input.cpp', 'lockhold.cpp', 'netplay.cpp', 'tagteam.cpp',
+FILES = ['camera.cpp', 'comm_battle.cpp', 'framerate.cpp', 'hooks_models.cpp', 'input.cpp', 'lock_ring.cpp', 'lockhold.cpp', 'netplay.cpp', 'tagteam.cpp',
          'tagteam_fx.cpp', 'tagteam_hud.cpp', 'tagteam_net.cpp']
 CLASSES = {'SIM', 'SAVED', 'VIEW', 'SESSION', 'TRANSIENT', 'DIAG', 'CONST', 'UNSURE'}
 FUNC = re.compile(r'^[A-Za-z_][\w:<>,*&\s]*?\b([A-Za-z_]\w*)\s*\([^;]*\)\s*(const\s*)?\{')
@@ -94,6 +94,9 @@ def scan():
                 code = strip(raw.rstrip('\n'))
                 if not code.strip() or code.lstrip().startswith('#'):
                     continue
+                m = re.match(r'\}\s*(g_\w+)\s*[;={\[]', code)   # the end of a struct written over several lines: `} g_name;`
+                if m:
+                    found.setdefault(m.group(1), '%s:%d' % (fn, ln))
                 if raw[:1] not in ' \t}' :
                     m = FUNC.match(code)
                     if m:
