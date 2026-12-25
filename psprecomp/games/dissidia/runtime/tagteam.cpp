@@ -8632,7 +8632,7 @@ void intro_play_now() {
         if (!lw) g_line_end = 0.f;
         {   // netplay: the voice line is picked per machine (the two sides play different lines of different length), so waiting for its end made the banters last differently = desync at the end of the intro: fixed banter length
             static const bool lnOld = ENV_HOT("PSPRECOMP_TAGTEAM_LINEWAIT_NET_OLD") != nullptr;
-            if (!lnOld && comms_battle() && g_line_end > 0.f) { g_line_end = 0.f; if (g_log) std::fprintf(stderr, "[TAGTEAM] netplay: the line's length is not waited for (fixed banter)\n"); }
+            if (!lnOld && net_battle() && g_line_end > 0.f) { g_line_end = 0.f; if (g_log) std::fprintf(stderr, "[TAGTEAM] netplay: the line's length is not waited for (fixed banter)\n"); }
         }
     }
     if (g_log) pool_dump("after play call");
@@ -9201,7 +9201,7 @@ void entrance_effect(uint32_t A, const std::string& name, bool banter) {
             // player plays it through the human fighter's emitter so it is loud; online keeps the member's. Playing
             // without an emitter pans hard left. PSPRECOMP_TAGTEAM_VOICEFAR=1: member's emitter in single player too.
             static const bool far = ENV_HOT("PSPRECOMP_TAGTEAM_VOICEFAR") != nullptr;
-            const uint32_t H = (!far && !comms_battle() && g_bs) ? srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)) : 0u;
+            const uint32_t H = (!far && !net_battle() && g_bs) ? srd(g_bs + 56u + 4u * (rd(g_bs + 84u) & 1u)) : 0u;
             if (H && H != A && ok(H, 0x12D0) && alive(H)) { call(0x0884EA08u, H + 3312u, id, 1); if (g_log) std::fprintf(stderr, "[TAGTEAM] entrance of %08X: call line %u played at the human fighter %08X (near the listener)\n", A, id, H); }
             else { const uint32_t f380 = rd(A + 0x380u); wr(A + 0x380u, f380 & ~2u); call(0x08B33F8Cu, A, id, 0, 0); wr(A + 0x380u, f380); }
         }   /* (the AI gate bit also silenced its voice) */ g_callline_t = dissidia_battle_age(); if (g_log) std::fprintf(stderr, "[TAGTEAM] entrance of %08X: call line voice %u\n", A, id); }
@@ -11958,7 +11958,7 @@ uint32_t finwin_fix(uint32_t* loser) {
 }
 bool finwin_local_won(uint32_t winner) {   // this machine's player: the fighter he drives, else he is out and lost (a team mate's win online: corrected from the result's You row before the booking)
     if (const uint32_t lf = dissidia_tagteam_local_fighter()) return fighter_team(lf) == fighter_team(winner);
-    return !comms_battle() && ok(ffa_human(), 0x12D0) && fighter_team(ffa_human()) == fighter_team(winner);
+    return !net_battle() && ok(ffa_human(), 0x12D0) && fighter_team(ffa_human()) == fighter_team(winner);
 }
 // The results pose: FUN_08B0A090(machine) puts the winner (+0x20) or, on a machine whose player lost (+0xC = 0), the loser
 // (+0x24) on the stage's pose spot and programs the camera of THAT fighter's lock block. The screen shows the block with
@@ -11974,7 +11974,7 @@ void finpose_hook(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t mach = static_cast<uint32_t>(ctx->r[4]), mgr = dissidia_camera_manager();
     if (old || !g_bs || !g_nextra || !ok(mach, 0x40)) { g_orig_finpose(rdram, ctx); return; }
     const bool won = g_ram[psp_off((mach + 0xCu))] == 1; const uint32_t at = mach + (won ? 0x20u : 0x24u), was = rd(at);
-    const uint32_t own = comms_battle() ? (g_own_last_gen == g_battle_gen ? g_own_last : 0u) : ffa_human();
+    const uint32_t own = net_battle() ? (g_own_last_gen == g_battle_gen ? g_own_last : 0u) : ffa_human();
     uint32_t f[8]; const int n = all_fighters(f);
     if (!won && own != was && std::find(f, f + n, own) != f + n && !alive(own)) {
         for (size_t i = 0; i < g_park.size(); i++) if (g_park[i].first == own) { g_park.erase(g_park.begin() + static_cast<long>(i)); break; }
@@ -20781,18 +20781,21 @@ bool dissidia_tagteam_ffasolo_on() { static const bool old = ENV_HOT("PSPRECOMP_
 namespace {
 bool ffa_solo_mode() { return dissidia_tagteam_ffasolo_on() && !g_watch.on && !g_dbg_ffa && !psp_adhoc_in_session() && sp_ffa_custom(); }   // (the menus: before the picks too)
 bool ffa_solo_want() { return ffa_solo_mode() && g_me.pick_main; }
-int ffa_solo_picks(uint8_t out[5]) { int n = 0; out[n++] = g_me.pick_main; if (g_me.pick_tag) out[n++] = g_me.pick_tag; const int fpp = dissidia_tagteam_lobby_fpp(); for (int x = 0; x < 3 && x + 3 <= fpp; x++) if (g_me.xp[x]) out[n++] = g_me.xp[x]; return n; }
+int ffa_solo_picks(uint8_t out[5], uint8_t job[5]) {   // your picks without the empty slots, each with its own slot's job
+    int n = 0; const auto add = [&](uint8_t c, uint8_t j) { if (c) { out[n] = c; job[n++] = j; } }; add(g_me.pick_main, g_me.job); add(g_me.pick_tag, g_me.job_tag);
+    const int fpp = dissidia_tagteam_lobby_fpp(); for (int x = 0; x < 3 && x + 3 <= fpp; x++) add(g_me.xp[x], g_me.xj[x]);
+    return n;
+}
 void ffa_solo_records() {   // before the battle's setup: your fighters in team record 0, the first CPU's in record 1 (Quick Battle drew five there)
     if (!g_ram || !ffa_solo_want() || !g_ffa_cfg[0].main) return;
-    uint8_t ch[2][5] = {}, job[2][5] = {}; int n[2] = {ffa_solo_picks(ch[0]), 1};
-    for (int i = 0, x = 0; i < n[0]; i++) job[0][i] = i == 0 ? g_me.job : (i == 1 && g_me.pick_tag) ? g_me.job_tag : g_me.xj[x++];
+    uint8_t ch[2][5] = {}, job[2][5] = {}; int n[2] = {ffa_solo_picks(ch[0], job[0]), 1};
     ch[1][0] = g_ffa_cfg[0].main; job[1][0] = static_cast<uint8_t>(ffa_job_resolved(1, 0)); if (g_ffa_cfg[0].tag && g_ffa_cfg[0].tag != 255) { ch[1][1] = g_ffa_cfg[0].tag; job[1][1] = static_cast<uint8_t>(ffa_job_resolved(1, 1)); n[1] = 2; }
     for (int x = 0; x < 3 && x + 3 <= dissidia_tagteam_lobby_fpp(); x++) if (g_ffa_x0[0][x]) { ch[1][n[1]] = g_ffa_x0[0][x]; job[1][n[1]++] = g_ffa_x0[1][x]; }
     for (int s = 0; s < 2; s++) { const uint32_t ids = 0x09AFDFD5u + 0x38u * static_cast<uint32_t>(s); uint8_t want[10]; std::memset(want, 0xFF, 10); std::memcpy(want, ch[s], static_cast<size_t>(n[s])); std::memcpy(want + 5, job[s], static_cast<size_t>(n[s]));
         gw_memcpy(g_ram, g_ram + psp_off(ids), want, 10); gw_b(g_ram, psp_off((ids - 6u))) = static_cast<uint8_t>(n[s]); }
 }
 void ffa_solo_begin() {   // at the battle's setup: a player list with only you in it and your lobby as the rules. Nothing is sent or waited for.
-    NetPlayer me = g_me; me.local = me.host = true; me.party = 0; me.n = ffa_solo_picks(me.regs); me.own_mask = static_cast<uint8_t>((1u << me.n) - 1u); me.cpu_mask = 0; me.bp_n = 0;
+    uint8_t jobs[5]; NetPlayer me = g_me; me.local = me.host = true; me.party = 0; me.n = ffa_solo_picks(me.regs, jobs); me.own_mask = static_cast<uint8_t>((1u << me.n) - 1u); me.cpu_mask = 0; me.bp_n = 0;
     g_snap.assign(1, me); g_snap_valid = g_shared_valid = g_ffa_solo = true;
     host_battle_rules(true); g_shared_flags &= static_cast<uint8_t>(~0x60u);   // (Duel / Tag Duel switches of an earlier online room)
     gear_begin_host(); gear_decide(true);
@@ -21181,6 +21184,7 @@ std::string lobby_to_ini(const LobbyCfg& c) {
 }
 bool lobby_from_ini(const std::string& v, LobbyCfg& c) {
     int a[10] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 1}; const int got = std::sscanf(v.c_str(), "%d,%d,%d,%d,%d,%d,%d,%d,%d,%d", a, a + 1, a + 2, a + 3, a + 4, a + 5, a + 6, a + 7, a + 8, a + 9); if (got != 9 && got != 10) return false;   // (9 values: a file from before "No chase slow-down", which then is on)
+    if (a[1] > 4 && a[1] <= 16) a[1] = 4;   // an online room's bigger size: the other settings still count
     if (a[0] < 0 || a[0] > 3 || a[1] < 1 || a[1] > 4 || a[3] < 1 || a[3] > 9 || a[4] < 0 || a[4] > 34 || a[5] < 0 || a[5] > 5 || a[6] < 0 || a[6] > 4) return false;
     c = LobbyCfg{uint8_t(a[0]), uint8_t(a[1]), uint8_t(a[2] != 0), uint8_t(a[3]), uint8_t(a[4]), uint8_t(a[5]), uint8_t(a[6]), uint8_t(a[7] != 0), uint8_t(a[8] != 0), uint8_t(a[9] != 0)};
     return true;
@@ -21571,7 +21575,7 @@ void dissidia_tagteam_set_my_job(int job, int tag_job) { if (const char* e = ENV
     const uint8_t j = static_cast<uint8_t>(std::clamp(job, 0, 15)), t = static_cast<uint8_t>(std::clamp(tag_job, 0, 15)); if (g_me.job == j && g_me.job_tag == t) return; g_me.job = j; g_me.job_tag = t; mp_sync_mode(); }
 void dissidia_tagteam_set_cpu_jobs(const uint8_t jin[4]) { uint8_t j[4]; std::memcpy(j, jin, 4); if (const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_CPUJOBS")) { unsigned v[4] = {0, 0, 0, 0}; if (std::sscanf(e, "%x,%x,%x,%x", &v[0], &v[1], &v[2], &v[3]) >= 1) for (int k = 0; k < 4; k++) j[k] = static_cast<uint8_t>(v[k]); }   /* (test aid: the CPU teams' jobs, hex bytes: main low nibble, tag-in high) */
     bool ch = false; for (int k = 0; k < 4; k++) if (g_me.cpu_job[k] != j[k]) { g_me.cpu_job[k] = j[k]; ch = true; } if (ch) mp_sync_mode(); }   // the host's random jobs of the CPU teams (synced in his beacon)
-void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]) { std::vector<NetPlayer> v = group_players(); std::memset(out, 0, 4); for (const NetPlayer& p : v) if ((p.local ? (g_me.host || g_room_host) : p.host)) std::memcpy(out, p.local ? g_me.cpu_job : p.cpu_job, 4); }
+void dissidia_tagteam_get_cpu_jobs(uint8_t out[4]) { std::vector<NetPlayer> v = group_players(); std::memset(out, 0, 4); for (const NetPlayer& p : v) if ((p.local ? (g_me.host || g_room_host || g_ffa_solo || ffa_solo_mode()) : p.host)) std::memcpy(out, p.local ? g_me.cpu_job : p.cpu_job, 4); }
 int dissidia_tagteam_lobby_roster(LobbyRow out[16]) {
     uint8_t macs[16][6] = {}; char nicks[16][32] = {}; const int nm = psp_adhoc_group_macs(macs, nicks, 16);
     const std::vector<NetPlayer> v = group_players(); int k = 0;

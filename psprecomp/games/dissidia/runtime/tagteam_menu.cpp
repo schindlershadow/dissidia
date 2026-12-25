@@ -4104,7 +4104,7 @@ void sps_pick(int field) {   // the game's Player Select for one of your fighter
 void sps_done(const FfaoRow* rows, int n, int humans, const uint8_t* L) {
     sps_remember(); const int own = ce_own(rows, n), str = std::clamp<int>(L[3], 1, 9); if (own < 0) return; const FfaoRow& me = rows[own];
     play_se(nullptr, nullptr, 2);
-    if (!dissidia_tagteam_lobby_preset()) {   // the Free-for-all: you and up to three CPUs into its slots, then the Battle Lobby starts it
+    if (!dissidia_tagteam_lobby_preset()) {   // the Free-for-all: you and the first three CPUs into its slots (the seat rules draw the rest at the battle), then the Battle Lobby starts it
         sps_no_plan();
         { uint8_t x[3] = {}, xj[3] = {}; if (humans < n) for (int q = 0; q < 3; q++) { x[q] = static_cast<uint8_t>(pp_slot_ch(rows[humans], q + 2)); xj[q] = static_cast<uint8_t>(pp_slot_job(rows[humans], q + 2)); } dissidia_tagteam_ffa_x0_set(x, xj); }
         const uint8_t p1[2] = {static_cast<uint8_t>(me.main), static_cast<uint8_t>(me.tag ? me.tag : 255)}; dissidia_tagteam_ffa_p1_set(p1);

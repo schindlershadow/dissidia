@@ -3730,6 +3730,8 @@ def check_sp_ffa_solo(a, out, mode):
     v.check(set(range(6)) <= set(seats) and len(set(seats.values())) >= 6, 'six bodies on seats 0-5 (%s)' % sorted(seats))
     teams = next((l for l in L if '[TEAMS] 6 players' in l), '')
     v.check(('6 teams' if mode == 'ffa' else '2 teams') in teams, 'the team model (%s)' % teams.strip()[:120])
+    jobs = [[l.split('row): ')[1] for l in L if '[CPUJOB] ' + k in l][-1:] for k in ('players screen', 'battle')]
+    v.check(jobs[0] and jobs[0] == jobs[1], 'the CPUs fight with the jobs the players screen showed (%s)' % jobs)
     v.check(any(re.search(r'\[TAGMENU\] t=[\d.]+s stream 0 .*his own .* tags in', l) for l in L), 'SELECT + Triangle tags your reserve in')
     v.check('NEW SOCKETS 0 (debug socket seen: True' in so, 'no network socket was opened (%s)' % ''.join(x for x in so.splitlines() if 'SOCKETS' in x)[:160])
     bad = [l for l in L if re.search(r'\[ROSTERWAIT\]|\[ONLINEMS\] room|\[LEAVEDLG\] open|\[TTLOCK\] stream \d+ driven by', l)]

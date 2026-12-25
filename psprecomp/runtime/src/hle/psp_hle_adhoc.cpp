@@ -137,6 +137,7 @@ struct PingStat {
 
 struct Ev {  // queued guest callback
     const void* owner = nullptr;  // adhocctl: the guest thread whose call queued it (null: the network thread)
+    int64_t queued = 0;           // adhocctl: now_us() at that call
     int kind = 0;  // 0 adhocctl handler, 1 matching
     uint32_t func = 0, arg = 0;
     int a = 0, b = 0;  // ctl: flag,error ; matching: id,event
@@ -386,7 +387,7 @@ bool same_group(const Mac& m) {
 
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
-        Ev e; e.kind = 0; e.owner = sched_current_thread(); e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
+        Ev e; e.kind = 0; e.owner = sched_current_thread(); e.queued = now_us(); e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
         g_events.push_back(std::move(e));
     }
 }
@@ -2697,7 +2698,9 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
             if (g_events.empty()) break;
             // The game stores its new state after its Create / Join call returns: another thread's pump must not run the handler before that.
             static const bool old = ENV_HOT("PSPRECOMP_ADHOC_CTLOWNER_OLD") != nullptr;
-            if (!old && g_events.front().owner && g_events.front().owner != sched_current_thread()) break;
+            // After 15 s anyone runs it (stalls of 3.7 s were seen): the owner may have ended, and every later event is behind this one.
+            const Ev& h = g_events.front();
+            if (!old && h.owner && h.owner != sched_current_thread() && now_us() - h.queued < 15000000) break;
             e = std::move(g_events.front());
             g_events.pop_front();
         }
