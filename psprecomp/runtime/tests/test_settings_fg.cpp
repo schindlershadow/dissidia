@@ -73,7 +73,6 @@ bool psp_fg_present(GLuint) { return false; }
 void psp_fg_interrupt() {}
 void psp_fg_note_rollback() {}
 void psp_fg_shutdown() {}
-FgStats psp_fg_stats() { return {}; }
 bool psp_fg_available(std::string* why) {
     if (!g_gpu_ok && why) *why = "The Vulkan driver cannot share images and timeline semaphores with another program.";
     return g_gpu_ok;
