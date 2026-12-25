@@ -420,8 +420,6 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         src.co = to_world(gco)
     if recipe.get('rigid'):
         _rigid(src.weights, gco, src.tri, src.attrs['part'], recipe['rigid'], log)
-    if recipe.get('drape'):
-        _drape(gco, src.weights, src.attrs['part'], recipe['drape'], log)
     if recipe.get('attach'):
         _attach(gco, src.weights, src.attrs['part'], recipe['attach'], log)
         src.co = to_world(gco)
@@ -1006,28 +1004,6 @@ def _rigid(W, co, tri, part, parts, log, keep=4):
             W[i] = dict(w)
         done += 1; nv += len(g)
     log('rigid: parts %s, %d pieces (%d vertices) each on one set of weights' % (sorted(set(parts)), done, nv))
-
-
-def _drape(co, W, part, specs, log):
-    """a hanging panel on its top bone, fading down to the mean of `bones` (up to `max`), the same across its width, so
-    it follows the legs part way and does not stretch across (the Emperor's front tabard: one stiff piece it clipped
-    into his legs; on his hip cloth bones it stretched into flat planes)"""
-    for sp in specs:
-        sel = np.flatnonzero(part == sp['part'])
-        if not len(sel):
-            continue
-        y = co[sel, 1]; span = max(float(np.ptp(y)), 1e-6)
-        for i, yy in zip(sel, y):
-            a = sp.get('max', 0.5) * (float(y.max()) - yy) / span
-            w = {sp['top']: 1.0 - a}
-            if sp.get('split'):   # [left, right]: each side with its own leg, blended over `split` either side of x = 0
-                k = float(np.clip(0.5 + co[i, 0] / (2 * sp['split']), 0, 1))
-                w[sp['bones'][0]] = a * k; w[sp['bones'][1]] = a * (1 - k)
-            else:
-                for b in sp['bones']:
-                    w[b] = w.get(b, 0.0) + a / len(sp['bones'])
-            W[i] = {b: x for b, x in w.items() if x > 1e-4}
-        log('drape: part %d (%d vertices) from %s to %s' % (sp['part'], len(sel), sp['top'], '+'.join(sp['bones'])))
 
 
 def _closest(p, t):

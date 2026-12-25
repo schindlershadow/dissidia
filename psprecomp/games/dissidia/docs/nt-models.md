@@ -269,6 +269,7 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   the cape flew. In a part that is mostly cape, such vertices take the weights of the nearest clean cape vertex.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
+  The Emperor's pink hip cloth too (a thigh stood out of it at rest). Not the Onion Knight's: NT's cape hangs closer, it came through it.
 - `'straight': [{'part', 'x', 'z', 'y': (from, whole at)}]` hangs down a cape NT models with its points blown out and back
   (the Emperor's two other outfits); retail's motion spreads it, and spread twice the points curled up.
 - Golbez's cape: `wrap` has `'neck': ((x from, to), (y from, to))`, its edge at the nape on the chest. On the shoulder
@@ -343,10 +344,6 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Recipe `'anchor'` (part -> region): the region a part hangs from, for _may_take. An NT cloth part otherwise takes
   its majority region only when that is the torso, hip or head (Terra's alt sash, mostly on NT thigh bones, lost her
   hip sash bones r_cloth*).
-- Recipe `'drape'` ({part, top, bones, max}): a hanging panel on `top`, fading down to the mean of `bones` (up to
-  `max`), the same across its width (the Emperor's front tabard: stiff it clipped his legs, on his hip cloth it
-  stretched). With `'split': w`, bones = [left, right]: each side on its own leg, blended over w either side of x = 0
-  (on both legs' mean the leg stepping forward went through the tabard).
 - Recipe `'ride'` ({part: cloth part}): an ornament takes the weights at the closest point of the cloth it lies on;
   small pieces move rigidly (red Warrior of Light's beads sank into his apron, Ultimecia's hem fur floated).
 - A weapon slot the retail model leaves empty (Exdeath 3P's hip sword, second weapons in the `_a` / `_w` files) stays

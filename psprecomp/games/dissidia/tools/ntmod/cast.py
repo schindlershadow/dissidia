@@ -660,8 +660,7 @@ CAST['two100'] = {'name': 'Firion',
                        ('same', 'wep16', 'wep6')]}}
 
 CAST['two200'] = {'name': 'The Emperor',
- 'drape': [{'part': 14, 'top': 'hip', 'bones': ['l_femur', 'r_femur'], 'max': 0.8, 'split': 0.1}],   # the front tabard: hip,
-            # each side part way with its own leg (on both legs' mean the leg stepping forward went through it)
+ 'skirt': [{'parts': [14], 'bones': 'cloth', 'y': (1.2, 1.08)}],   # the pink hip cloth (part way with his legs, a thigh stood out of it even at rest)
  'attach': [11],   # the cape: joined to the shoulder mantle it hangs from
  'package': 'character/p_two200_1p1c/p_two200_1p1c.gmpk',
  'g1m': {'skeleton': 0, 'body': 1, 'extra': [2, 3]},
@@ -825,7 +824,7 @@ for _r in CAST.values():
 
 # ---- NT's own forms for the 012 EX Mode / second form model sections (build.py 'ex': {section: recipe fields}, the
 # section worked on swapped in, charmod_gmo.swap_section). Fighters with no NT form get the main NT body there.
-_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'drape', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
+_PACKAGE_KEYS = ('tex_gain', 'bind', 'pin', 'cards', 'bone_map', 'hang', 'retail_skin', 'cutout', 'rigid', 'anchor', 'attach', 'carry', 'cloth', 'loose_from', 'wear', 'wrap', 'cloth_smooth', 'ride', 'straight', 'skirt')   # tuned on the main package's texture / part / bone numbers
 _FORM_KEYS = ('package', 'g1m', 'grip', 'double_sided', 'drop', 'hair', 'face', 'lashes', 'lids', 'tags', 'rebind', 'cape')
 
 
