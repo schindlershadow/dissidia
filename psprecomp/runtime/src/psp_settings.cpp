@@ -71,6 +71,7 @@
 #include <sstream>
 #if !defined(_WIN32)
 #include <unistd.h>
+extern char** environ;   // (macOS has no declaration)
 #endif
 #include <map>
 #include <memory>
@@ -4411,11 +4412,20 @@ bool restart_supported() {
 #endif
 }
 // Starts the game again the way it was started (run.sh exports the command; without it the same program and arguments).
+#if !defined(_WIN32) && !defined(__ANDROID__)
+std::vector<std::string> g_launch_env;   // the environment as the player started the game, before the saved settings are exported into it
+#endif
 void restart_now() {
 #if !defined(_WIN32) && !defined(__ANDROID__)
     std::fprintf(stderr, "[SETTINGS] restarting the game\n");
     std::fflush(stderr);
     psp_crash::mark_clean_exit();
+    // Our own exports must not come back as the player's launch options (a 2x render scale the quality preset then kept). PSPRECOMP_RESTART_ENV_OLD=1: they do.
+    std::vector<char*> launch_env;
+    for (std::string& e : g_launch_env) launch_env.push_back(e.data());
+    launch_env.push_back(nullptr);
+    char** const now_env = environ;
+    if (!std::getenv("PSPRECOMP_RESTART_ENV_OLD")) environ = launch_env.data();
     if (const char* cmd = ENV_HOT("PSPRECOMP_RESTART_CMD")) { if (cmd[0]) execl("/bin/sh", "sh", "-c", cmd, static_cast<char*>(nullptr)); }
     else {
         std::ifstream f("/proc/self/cmdline", std::ios::binary);
@@ -4427,6 +4437,7 @@ void restart_now() {
         av.push_back(nullptr);
         if (!av.empty() && av[0]) execv("/proc/self/exe", av.data());
     }
+    environ = now_env;
     std::fprintf(stderr, "[SETTINGS] restart failed\n");
     ge_draw_toast("Could not restart: start the game again by hand", 3500);
 #endif
@@ -5579,6 +5590,9 @@ void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size(
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
 void psp_settings_load_early() {
+#if !defined(_WIN32) && !defined(__ANDROID__)
+    for (char** e = environ; e && *e; ++e) g_launch_env.emplace_back(*e);
+#endif
     const char* e = ENV_HOT("PSPRECOMP_SETTINGS_MENU");
     g_enabled = !(e && e[0] == '0');
     e = ENV_HOT("PSPRECOMP_SWAP_AB");
@@ -6122,7 +6136,7 @@ void psp_settings_tick() {
             }
         }
     }
-    {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
+    {   // test rigs: PSPRECOMP_TEST_SETTINGS_KEYS=up,down,left,right,enter,back,restart,... : one key press every 600 ms (from 2 s after the menu opened) through the keyboard handler
         static const char* spec = ENV_HOT("PSPRECOMP_TEST_SETTINGS_KEYS");
         static size_t at = 0; static int64_t next = 0;
         if (spec && spec[0] && g_open.load() && !g_closing && at < std::strlen(spec)) {
@@ -6131,6 +6145,7 @@ void psp_settings_tick() {
                 const char* e = std::strchr(spec + at, ',');
                 const std::string k(spec + at, e ? size_t(e - (spec + at)) : std::strlen(spec + at));
                 at = e ? size_t(e - spec) + 1 : std::strlen(spec);
+                if (k == "restart") restart_now();   // the dialog's "Restart now"
                 const SDL_Keycode sym = k == "up" ? SDLK_UP : k == "down" ? SDLK_DOWN : k == "left" ? SDLK_LEFT : k == "right" ? SDLK_RIGHT : k == "enter" ? SDLK_RETURN : k == "info" ? SDLK_i : k == "next" ? SDLK_e : SDLK_ESCAPE;
                 SDL_Event ev{}; ev.type = SDL_KEYDOWN; ev.key.keysym.sym = sym; ev.key.state = SDL_PRESSED;
                 psp_settings_handle_event(ev);

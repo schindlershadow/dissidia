@@ -470,7 +470,7 @@ never touched and the effects work at every render scale. All three effects are 
 
 | Setting | Env | Values |
 |---|---|---|
-| Anti-Aliasing | `PSPRECOMP_POST_AA` | 0 off, 1 FXAA (compact edge-directed blend) |
+| Anti-Aliasing | `PSPRECOMP_POST_AA` | 0 off, 1 FXAA (compact edge-directed blend, 2 texels along the edge; `PSPRECOMP_FXAA_OLD=1`: 8, which broke up small text) |
 | Sharpening | `PSPRECOMP_SHARPEN` | 0 off, 1..4 (contrast-adaptive sharpening, after AMD CAS) |
 | Upscale Filter | `PSPRECOMP_UPSCALE` | `bilinear` (as before), `sharp` (sharp bilinear), `bicubic` (Catmull-Rom) |
 
