@@ -3160,7 +3160,7 @@ namespace {
 static void ip_note_vp_tag();
 struct IpCamMats { float v[12], p[16], tg[12]; };   // what thousands of draws of a picture share: kept once (IpTab::cams)
 struct IpBones { float b[96]; };
-struct IpMats { float w[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; uint32_t cam = 0, bones = 0; };   // cam, bones: numbers in the same IpTab (bones: skinned draws only); uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
+struct IpMats { float w[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; uint32_t cam = 0, bones = 0; uint64_t key = 0; };   // cam, bones: numbers in the same IpTab (bones: skinned draws only); uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
 std::mutex g_ip_set_mu;
 GeInterpTag g_ip_set;                  // the tag the game thread set for the frame it is building
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
@@ -3197,10 +3197,16 @@ struct IpFlat {
 };
 struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
     IpFlat idx; std::vector<IpMats> mats; std::vector<IpCamMats> cams; std::vector<IpBones> bones;
-    void clear() { idx.clear(); mats.clear(); cams.clear(); bones.clear(); }
-    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); cams.swap(o.cams); bones.swap(o.bones); }
+    uint32_t next = 0; bool twice = false;   // next: what follows the draw found last; twice: a key came again, only idx knows which one counts
+    void clear() { idx.clear(); mats.clear(); cams.clear(); bones.clear(); next = 0; twice = false; }
+    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); cams.swap(o.cams); bones.swap(o.bones); std::swap(next, o.next); std::swap(twice, o.twice); }
     const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
-    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
+    const IpMats* find_next(uint64_t key) {   // a frame's draws mostly come in the order of the frame before: no lookup then
+        if (next < mats.size() && !twice && mats[next].key == key) return &mats[next++];
+        const IpMats* m = find(key); if (m) next = uint32_t(m - mats.data()) + 1;
+        return m;
+    }
+    void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()), had = idx.n; mats.push_back(m); mats.back().key = a; idx.slot(a) = i; twice |= idx.n == had; idx.slot(b) = i; }
 };
 IpTab g_ip_prev, g_ip_cur;
 // The draw before: most scenery stands still and comes in runs with the same state, so what the first of a run needs worked out serves the rest.
@@ -3250,7 +3256,7 @@ GeInterpTag ge_interp_current_tag() { std::lock_guard<std::mutex> lk(g_ip_set_mu
 constexpr uint64_t kIpOcc = 0x9E3779B97F4A7C15ull;
 static bool ip_pair_old() { static const bool o = ENV_HOT("PSPRECOMP_INTERP_PAIR_OLD") != nullptr; return o; }
 static const IpMats* ip_pair(uint64_t base, uint64_t lbase, uint64_t key, uint64_t lkey, const IpMats& cur, bool skinned) {
-    const IpMats* o = g_ip_prev.find(key);
+    const IpMats* o = g_ip_prev.find_next(key);
     if (!o) o = g_ip_prev.find(lkey);   // the same draw from the other of two vertex buffers
     if (skinned || ip_pair_old() || (o && std::memcmp(o->w, cur.w, sizeof cur.w) == 0)) return o;   // (skinned: the place is in the bones)
     const IpMats* nearest = nullptr; float nd = 9.0f;   // 3 m, as ip_far
