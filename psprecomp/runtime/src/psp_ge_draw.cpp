@@ -11419,8 +11419,8 @@ unsigned ge_draw_takes_unseen() {
 static bool tk_gate() {
     static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
     static ReplayGate gate;
-    // With a frame generation mode picked the choice is replay or the generator (psp_fg.cpp): a measurement here would count generated pictures as drawing.
-    if (psp_fg_mode() != FgMode::Off) { gate = ReplayGate{}; return true; }   // (and Off again starts it fresh)
+    // While the generator can take over the choice is replay or it (psp_fg.cpp): a measurement here would count generated pictures as drawing.
+    if (psp_fg_can_generate()) { gate = ReplayGate{}; return true; }   // (and it starts fresh afterwards)
     if (off || psp_vr::headset() || g_psp_battery_saver) return true;
     const ReplayGate::Say was = gate.said;
     const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());
@@ -11655,6 +11655,9 @@ static void take_show(const GeTakeFrame& f) {
     g_targets[f.slot].mip_dirty = true;
     FrontView view;
     psp_fg_replayed(g_targets[f.slot].fbo);
+    // test aid PSPRECOMP_TEST_TAKE_SLOW=<ms>: each replayed picture that late, so that drawing is the faster way (fg_check.py gates)
+    static const int slow = [] { const char* e = std::getenv("PSPRECOMP_TEST_TAKE_SLOW"); return e ? std::atoi(e) : 0; }();
+    if (slow > 0) std::this_thread::sleep_for(std::chrono::milliseconds(slow));
     present_blit(g_targets[f.slot].fbo);
 }
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {
