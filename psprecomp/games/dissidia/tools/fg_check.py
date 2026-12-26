@@ -6,7 +6,7 @@
       A case that needs LSFG where Lossless Scaling is not installed is skipped: the run ends "SKIPPED", exit code 77, not PASS.
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
-  gates   both gates at work (no test switch) with the renderer slowed and not: few changes
+  gates   no test switch: a slow processor (generator stays), no generator to be had (replay stays), a GPU load that ends (back to replay)
   gate    frame replay and the generator change places every 4 s (the other cases keep the generator on: replay would
           show the pictures wherever it reaches the rate)
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
@@ -1038,26 +1038,45 @@ def case_gate(a, bad):
         bad.extend('%s: %s' % (name, l) for l in check_dumps(os.path.join(r.out, 'dump'), moving=1))
 
 
-def case_gates(a, bad):
-    """Both gates at work, no test switch (ours, and frame replay's own "[REPLAY] ... without" one): 2x at 120 with the renderer slowed for 25 s of a fight, then
-    not for 30 s. The changes between replay and the generator stay few."""
-    os.makedirs(a.out, exist_ok=True)
-    slow_gate = os.path.join(a.out, 'slow_gates')
-    open(slow_gate, 'w').close()
-    r = Run(a, 'gates', 90, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': slow_gate}, window='480x272', fps=120)
+def gate_run(a, name, seconds, env, scale=1, on_at=None):
+    """A fight with 2x at 120 and no test switch: (the log from replay's start, the gate's changes in it). on_at: (file, s) removes that file after s seconds."""
+    e = {'PSPRECOMP_FG_TEST_GATE': '0'}
+    e.update(env)
+    r = Run(a, name, seconds + 60, env=e, window='480x272', scale=scale, fps=120)
     try:
-        r.wait(r'\[REPLAY\] on', timeout=200)
-        time.sleep(25)
-        os.remove(slow_gate)
-        time.sleep(30)
-        log = r.log()
+        t0 = r.wait(r'\[REPLAY\] on', timeout=200)
+        if on_at:
+            time.sleep(on_at[1])
+            os.remove(on_at[0])
+            time.sleep(seconds - on_at[1])
+        else:
+            time.sleep(seconds)
+        log = r.log()[t0:]
     finally:
         r.close()
     changes = re.findall(r'\[FG\] gate: (\w+) \((.*)\), switch', log)
-    theirs = re.findall(r'\[REPLAY\] \d+ pictures/s with it.*', log)
-    print('gates: %d changes by the frame generator\'s gate %s; replay\'s own decisions: %s' % (len(changes), changes, theirs))
-    if len(changes) > 6:
-        bad.append('gates: %d changes in 55 s' % len(changes))
+    print('%s: %d changes in %d s %s' % (name, len(changes), seconds, changes))
+    return log, changes
+
+
+def case_gates(a, bad):
+    """No test switch. A processor too slow for replay (the renderer slowed all along): the generator takes over and stays, at most 2 changes in 60 s. With no
+    generator to be had (its program missing) replay stays. A GPU too slow for replay (scale 8) that then is not: back to replay."""
+    os.makedirs(a.out, exist_ok=True)
+    slow = os.path.join(a.out, 'slow_gates')
+    open(slow, 'w').close()
+    cpu = {'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': slow}
+    _, ch = gate_run(a, 'gates_cpu', 60, cpu)
+    if not 1 <= len(ch) <= 2 or ch[0][0] != 'generator':
+        bad.append('gates: with a slow processor %d changes in 60 s' % len(ch))
+    log, ch = gate_run(a, 'gates_nogen', 30, dict(cpu, PSPRECOMP_FG_TEST_PROGRAM='/nonexistent'))
+    if ch or '[REPLAY] off' in log:
+        bad.append('gates: replay gave way to a generator that cannot run')
+    load = os.path.join(a.out, 'load_gates')
+    open(load, 'w').close()
+    _, ch = gate_run(a, 'gates_gpu', 90, {'PSPRECOMP_DYNAMIC_RES': '1', 'PSPRECOMP_TEST_RS_FILE': load}, scale=8, on_at=(load, 30))
+    if not ch or ch[0][0] != 'generator' or ch[-1][0] != 'replay':
+        bad.append('gates: a GPU load that ends: no return to replay (%s)' % [c[0] for c in ch])
 
 
 CASES = {'gate': case_gate, 'gates': case_gates, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,

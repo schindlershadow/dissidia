@@ -232,6 +232,55 @@ struct FgBackoff {
     }
 };
 
+// Frame replay or the generator: when they change places (psp_fg.cpp). Replay leads; the generator takes over when replay
+// misses the target. Back to replay only if the GPU was the limit then (replay kept it over kRoom busy) and a drawn frame's GPU
+// time says replay would now reach the target with room, for `hold` ms. A processor that is too slow for replay shows as an
+// idle GPU: then the generator stays until a new fight or mode pick. Times in ms; gpu_ms: the GPU time used so far (0: none).
+struct FgGate {
+    static constexpr double kRoom = 0.8, kHold = 3000, kHoldMax = 60000, kWindow = 500, kLook = 1000;
+    bool open = false;               // the generator
+    bool stay = false;               // no way back for this question
+    double hold = kHold, back_at = 0;   // back_at: when it last went back for the GPU's sake
+    double at = 0, gpu = 0, load = -1, good = 0, target = 0;
+    int frames = 0;
+    void question() { stay = false; pause(); good = 0; load = -1; hold = kHold; back_at = 0; }   // a new fight or mode pick
+    void pause() { at = 0; }
+    // replay is showing: the GPU's busy share over the last window
+    void replaying(double now, double gpu_ms) {
+        if (at > 0 && now - at >= kWindow) {
+            if (now - at < 2 * kWindow) load = gpu_ms > gpu ? (gpu_ms - gpu) / (now - at) : -1;
+            at = 0;
+        }
+        if (at <= 0) { at = now; gpu = gpu_ms; }
+    }
+    // the generator takes over; slow: because replay showed too little (false: replay is off for this scene)
+    void take_over(double now, double gpu_ms, bool slow) {
+        if (load < 0 && at > 0 && now - at >= kWindow / 2 && gpu_ms > gpu) load = (gpu_ms - gpu) / (now - at);
+        open = true;
+        stay = slow && !(load > kRoom);
+        hold = back_at > 0 && now - back_at < 10000 ? std::min(2 * hold, kHoldMax) : kHold;   // back too soon last time
+        at = good = 0;
+    }
+    void close(double now, bool for_gpu) {
+        open = false;
+        if (for_gpu) back_at = now;
+        at = good = 0;
+        load = -1;
+    }
+    // the generator is running, a drawn real frame. True: back to replay (*cost: the GPU time a frame).
+    bool drawn(double now, double gpu_ms, double want, double* cost) {
+        if (want != target) { target = want; good = 0; at = 0; }
+        if (stay) return false;
+        if (at <= 0 || now - at >= 2 * kLook) { at = now; gpu = gpu_ms; frames = 0; return false; }
+        frames++;
+        if (now - at < kLook) return false;
+        *cost = (gpu_ms - gpu) / frames;
+        good = *cost > 0 && *cost * want <= kRoom * 1000 ? good + (now - at) : 0;
+        at = 0;
+        return good >= hold;
+    }
+};
+
 // The smoothed real frame time, from the time since the frame before. A long frame leaves only its own interval out;
 // true: a gap over 1 s, a real break, after which what was measured (FgNeed, the judged 3 s) starts anew.
 inline bool fg_frame_time(double dt_ms, double* real_ms) {
