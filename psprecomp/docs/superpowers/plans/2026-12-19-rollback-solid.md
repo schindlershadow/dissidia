@@ -75,6 +75,8 @@ Each has a root cause, an `_OLD` opt-out and a check that fails with it.
 
 ## Open items (newest first; the live list)
 
+- **Later (user, 26 Dec): the Android app takes long to start.** Not looked at yet. First step: the `[STARTUP]` lines of a cold and a warm start on the RP6.
+- **Take from the VR branch**: 52233f46 (false desync alarm for a fighter with a summon request that only one copy has in view). Both copies need the fix.
 - **EX orbs / EX core for a tag-in** (user, 21 Dec 21:50, Terra on the Deck): orbs fixed (`ORBLIST_OLD`, `sp_extra_orbs`). The core without gauge: damaged gear in the save, next item.
 - **45 fps at the end of the match on the Deck, even with all enemies dead** (user, 21 Dec, 292a652e): one cause fixed, fallen fighters were still drawn (`PARKDRAW_OLD`, `sp_parked_draw`: 622 -> 382 draws with two out). Wants a measurement on the Deck.
 - **A forfeit hung the FFA when a CPU slot fighter was down at HP 0**: fixed (`FORFEITMID_OLD`, `sp_ffa_forfeit_hp0`).
