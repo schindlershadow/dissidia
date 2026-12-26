@@ -3,6 +3,7 @@
 // comes from the reference decoder (astcenc -dl).
 #include "psp_tex_pack.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -43,7 +44,42 @@ bool decode_level(const PspAstcLevels& L, int i, int w, int h, std::vector<uint8
 }
 }  // namespace
 
+// psp_astc_encode: what a phone makes of a mod's PNGs. Every level close to a box-filtered picture, sharp ones in smaller blocks.
+static void test_encode() {
+    for (const int* s : {(const int[]){160, 96, 0}, (const int[]){37, 21, 0}, (const int[]){64, 64, 1}}) {
+        const int w = s[0], h = s[1];
+        std::vector<uint8_t> px(size_t(w) * h * 4), f, back;
+        uint32_t r = 7;
+        for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+            uint8_t* p = &px[size_t(y * w + x) * 4];
+            r = r * 1664525u + 1013904223u;
+            p[0] = p[1] = p[2] = uint8_t(127.5 * x / w + 127.5 * y / h + 0.5); p[3] = 255;
+            if (s[2]) { p[0] = uint8_t(r >> 24); p[1] = uint8_t(r >> 16); p[2] = uint8_t(r >> 8); }
+        }
+        CHECK(psp_astc_encode(px.data(), w, h, 40.0, 0x1122334455667788ull, f), "encode");
+        CHECK(psp_astc_source(f.data(), f.size()) == 0x1122334455667788ull, "the source comes back");
+        PspAstcLevels L;
+        CHECK(psp_astc_levels(f.data(), f.size(), L, nullptr) && !L.tail_bad && L.w == w && L.h == h, "it is a file with levels");
+        CHECK(L.bx == (s[2] ? 4 : 6), "noise takes the small blocks, a gradient the large ones");
+        int lw = w, lh = h;
+        for (int i = 0; i < L.levels; i++, lw = lw > 1 ? lw >> 1 : 1, lh = lh > 1 ? lh >> 1 : 1) {
+            CHECK(decode_level(L, i, lw, lh, back), "a level decodes");
+            double off = 0;   // mean difference from the exact ramp (the smallest levels are too steep for a block of 6x6)
+            for (int y = 0; !s[2] && y < lh; y++) for (int x = 0; x < lw; x++) {
+                const uint8_t* p = &back[size_t(y * lw + x) * 4];
+                const double v = 127.5 * ((x + 0.5) / lw - 0.5 / w + (y + 0.5) / lh - 0.5 / h);
+                for (int c = 0; c < 3; c++) off += std::fabs(p[c] - v) / (3.0 * lw * lh);
+                CHECK(p[3] == 255, "it stays opaque");
+            }
+            if (off > (lw < 12 ? 6.0 : 2.0)) { std::fprintf(stderr, "level %d (%dx%d): off by %.1f\n", i, lw, lh, off); g_fail++; }
+        }
+        CHECK(lw == 1 && lh == 1, "levels go down to 1x1");
+    }
+    CHECK(psp_astc_source(kFile, sizeof kFile) == 0, "a file of the tool has no source");
+}
+
 int main() {
+    test_encode();
     std::string err;
     // the full chain
     PspAstcLevels L;

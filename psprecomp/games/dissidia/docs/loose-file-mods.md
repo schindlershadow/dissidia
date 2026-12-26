@@ -68,6 +68,10 @@ one that is off) or texture pack. Both devices show the other's name and a 6-dig
   into the receiver's manifest. Only files that differ travel (size and hash). Not copied: loose files in the mods folder.
 - A mod waits in `<mods>/.transfer_new/` once it arrived whole and replaces the receiver's folder of that name at the next game start
   (all of it or nothing); one that is off there stays off. Broken off: whole mods are kept, and the next try goes on from there.
+- **Pictures on a phone:** the receiver makes `.astc` files of a mod's replacement pictures (`install/textures/<16 hex>.png`) and does not keep the
+  PNG (`nt-models.md`, *On a phone*). The file holds the hash of its PNG, so an unchanged picture is not sent again. One that was copied by hand has
+  no hash and is sent once more. A phone sends its ASTC files as they are; a PC uses them too, unpacked by the CPU. Test aid:
+  `PSPRECOMP_TRANSFER_ASTC=1` / `0` (default: on for Android only).
 - `PSPRECOMP_MODS_TRANSFER=receive` / `send:` / `send:<folder>` / `send:texpacks/<id>` starts it with the game and confirms by itself (tests).
   Test: `tests/run_mod_transfer_test.sh`.
 

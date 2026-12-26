@@ -246,12 +246,12 @@ set(PSP_XZ_SOURCES
 set_source_files_properties(${PSP_XZ_SOURCES} PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64;XZ_DEC_ANY_CHECK" COMPILE_OPTIONS "-w")
 set_source_files_properties(src/psp_vcdiff.cpp PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64")
 
-# ARM astc-encoder, decompress-only: decodes the phone texture pack's .astc files (src/psp_astc.cpp, issue #145; Apache-2.0,
-# third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
+# ARM astc-encoder: decodes the phone texture pack's .astc files and, on a phone, makes them from the pictures of a mod that is sent
+# to it (src/psp_astc.cpp, issue #145; Apache-2.0, third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
 file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
 # Compiled into psprecomp_core itself (the Android SDK ships that one archive): per-file C++20 (upstream uses std::bit_cast), no warnings.
-set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY" COMPILE_OPTIONS "-w;-std=c++20")
-set_source_files_properties(src/psp_astc.cpp PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY")
+# NDEBUG: its asserts stop at cases the release build handles (astcenc_weight_align.cpp, "missing-candidate sentinel").
+set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "NDEBUG" COMPILE_OPTIONS "-w;-std=c++20")
 # x86: the SSE4.1 decoder (about 4x the plain C++ one); psp_astc_cpu_ok() keeps CPUs without it away from it.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND NOT MSVC)
     set_property(SOURCE ${PSP_ASTCENC_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1;-mpopcnt")
