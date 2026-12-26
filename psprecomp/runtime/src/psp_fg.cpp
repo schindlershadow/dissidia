@@ -568,8 +568,7 @@ bool present(GLuint fbo) {
     ge_draw_picture_size(fbo, &pw, &ph);
     if (usable) {
         // at the chosen render scale: a Dynamic Resolution step must not reopen the generator
-        const float k = ge_draw_chosen_scale() / ge_draw_render_scale();
-        fg_scene_size(int(cur.w * k + 0.5f), int(cur.h * k + 0.5f), pw, ph, &w, &h);
+        fg_scene_size(cur.full_w, cur.full_h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
     see_backlog();

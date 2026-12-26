@@ -148,7 +148,7 @@ void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread
 /// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
 /// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
 /// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
-struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; };
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; };   // full: w x h at the chosen render scale
 bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
 // What psp_fg.cpp presents with (render thread). The picture's size in the window for the target `fbo`; a scene over the
 // whole of dst_fbo (w x h) with a HUD layer over it (0 = none); and that picture presented in the target's place, with

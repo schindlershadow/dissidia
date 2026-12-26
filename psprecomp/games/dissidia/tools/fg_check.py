@@ -4,7 +4,7 @@
   fg_check.py run --work <work folder> --mako <MAKO FG folder> [--cases 2x,pause,...] [--base <work folder of the base build>]
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
-noroom burst summon pause end cut kill kill3 resize scale long off switch quality).
+noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump), and no HUD in that output
   hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame, is
@@ -26,6 +26,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch qualit
   resize  the window is resized: the context is reopened at the new size
   minimize  the window is minimised for 12 s (openbox): nothing generated, no new swapchain, no step back, back within 3 s
   scale   render scale 4 in a small window works at the window's size, scale 1 in a large one at the target's
+  dynres  Dynamic Resolution steps through five scales (test aid): the generator opens once, at one size
   long    10 minutes: memory grows less than 20 MB
   quality Frame Gen Mode is changed 13 times in a fight: each one opens a context with its values and generates, same host
   switch  the engine is changed 10 times in a fight: each one generates, nothing is lost, one host at the end; then
@@ -816,6 +817,19 @@ def case_scale(a, bad):
             r.close()
 
 
+def case_dynres(a, bad):
+    """Dynamic Resolution steps through scales: the generator is sized by the chosen scale and opens once."""
+    r = Run(a, 'dynres', 90, env={'PSPRECOMP_DYNAMIC_RES': '1', 'PSPRECOMP_TEST_RS_CYCLE': '3'}, scale=4)
+    try:
+        first = generating(r)
+        r.wait(r'\[DYNRES\] \d', count=8, after=first)   # the cycle has five scales
+        print('dynres: opened at %s' % sizes(r), r.lines(first)[-3:])
+        if len(sizes(r)) != 1:
+            bad.append('dynres: %d opens: %s' % (len(sizes(r)), sizes(r)))
+    finally:
+        r.close()
+
+
 def rss(pid):
     return int(re.search(r'VmRSS:\s+(\d+)', open('/proc/%d/status' % pid).read()).group(1)) / 1024.0
 
@@ -973,7 +987,7 @@ def case_off(a, bad):
 
 CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
-         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer}
+         'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 
 
 def run(a):

@@ -2059,7 +2059,7 @@ struct HudLayer {
     // The HUD drawn over white: the brightest each pixel can be. An additive draw that reaches 1 and is then covered by a
     // blended one cannot be held by `hud` alone (ge_draw_composite takes the minimum of the two).
     GLuint white_fbo = 0, white_tex = 0, white_rb = 0;
-    int w = 0, h = 0;
+    int w = 0, h = 0, w480 = 0, h272 = 0;   // w480 x h272: the target in PSP pixels
     bool split = false;    // holds the picture being drawn (or, `shown`, the presented one)
     bool shown = false;    // presented: the next draw into the target starts a new picture
     bool usable = false;   // `shown` and good to report
@@ -5859,7 +5859,7 @@ static bool hud_ensure(int ti) {
     const int w = rs_px(t.w480, t.rs), h = rs_px(t.h272, t.rs);
     if (L.scene_fbo && (L.w != w || L.h != h)) hud_free(ti);
     if (L.scene_fbo) return true;
-    L.w = w; L.h = h;
+    L.w = w; L.h = h; L.w480 = t.w480; L.h272 = t.h272;
     for (GLuint* rb : {&L.depth_rb, &L.white_rb}) {   // the HUD draws test and write depth / stencil among themselves
         glGenRenderbuffers(1, rb);
         glBindRenderbuffer(GL_RENDERBUFFER, *rb);
@@ -5941,7 +5941,7 @@ static void hud_present(int slot) {
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[FGSPLIT] frame unusable: %s\n", L.bad);
         } else usable++;
     }
-    if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut, L.white_tex} : GeSceneFrame{};
+    if (L.split) g_scene_out = L.usable ? GeSceneFrame{L.scene_tex, L.hud_tex, L.w, L.h, L.t_ms, L.cut, L.white_tex, rs_px(L.w480, g_rs_full), rs_px(L.h272, g_rs_full)} : GeSceneFrame{};
     if (again) return;
     if ((total + unmarked) % 60 == 0) std::fprintf(stderr, "[FGSPLIT] usable %llu / %llu (%llu presents without a mark, last unusable: %s)\n",
         (unsigned long long)usable, (unsigned long long)total, (unsigned long long)unmarked, why);
