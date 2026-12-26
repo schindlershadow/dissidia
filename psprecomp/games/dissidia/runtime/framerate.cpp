@@ -54,6 +54,7 @@
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
 extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_until;   // camera.cpp: the close-up of a tag-in
+int dissidia_tagteam_extra_actors(uint32_t* out, uint32_t* flags, int max);   // tagteam.cpp
 bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_mid_finish();   // tagteam.cpp: phase 4 is a tag battle's mid-battle KO, the fight goes on
 bool dissidia_comm_link_active();   // comm_battle.cpp
@@ -1713,8 +1714,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         psp_vr::set_flat(in_battle && g_hud_pause_hold);
         if (psp_vr::headset()) {   // (in a burst the fighters' own places are 100 m up, not where they are drawn)
             const auto f = [&](uint32_t at) { return psp_mem_read<float>(rdram, at); };
-            psp_vr::Man men[4]; int n = 0;
-            if (film && !burst) for (uint32_t a : g_fighters) if (ok(a)) men[n++] = {{f(a + 0x80u), f(a + 0x84u), f(a + 0x88u)}, f(a + 0x3C0u)};
+            psp_vr::Man men[4 + 10]; int n = 0;
+            if (film && !burst) {   // g_fighters has room for four, a tag team or free-for-all has more: its extras too
+                uint32_t all[4 + 10], flags[10]; std::copy(g_fighters, g_fighters + 4, all);
+                const int have = 4 + dissidia_tagteam_extra_actors(all + 4, flags, 10);
+                for (int i = 0; i < have; i++) if (ok(all[i]) && std::find(all, all + i, all[i]) == all + i && (i < 4 || (flags[i - 4] & 1u)))
+                    men[n++] = {{f(all[i] + 0x80u), f(all[i] + 0x84u), f(all[i] + 0x88u)}, f(all[i] + 0x3C0u)};
+            }
             psp_vr::set_men(men, n);
         }
         // a tag-in in the middle of the fight: the game's camera goes to the newcomer (camera.cpp entr_frame), which views 1 and 2 only show in the window

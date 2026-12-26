@@ -93,7 +93,7 @@ struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   //
     std::chrono::steady_clock::time_point t{}; bool busy = false, on = false;   // on: until end_duel. A summon holds the game's camera, and with it these words, for seconds
     bool known() const { return on || clock_now() - t < std::chrono::milliseconds(500); } };
 std::mutex g_duel_mu; Duel g_duel;                            // the player's fighter and its lock-on target, from the game module
-Man g_cast[4]; int g_ncast = 0;                               // set_men (g_duel_mu)
+Man g_cast[kMen]; int g_ncast = 0;                               // set_men (g_duel_mu)
 std::chrono::steady_clock::time_point g_t, g_scene_t;
 bool g_headset = false;
 Eyes g_eyes, g_shown;
@@ -295,7 +295,7 @@ void set_duel(const float me[3], const float* foe, unsigned target, bool busy) {
     g_duel.target = foe ? target : 0; g_duel.t = clock_now(); g_duel.on = true; g_duel.busy = busy;
 }
 void end_duel() { std::lock_guard<std::mutex> lk(g_duel_mu); g_duel.on = false; }
-void set_men(const Man* m, int n) { std::lock_guard<std::mutex> lk(g_duel_mu); g_ncast = std::min(n, 4); std::copy(m, m + g_ncast, g_cast); }
+void set_men(const Man* m, int n) { std::lock_guard<std::mutex> lk(g_duel_mu); g_ncast = std::min(n, kMen); std::copy(m, m + g_ncast, g_cast); }
 bool floor_at(float x, float z, float* y) {
     std::lock_guard<std::mutex> lk(g_duel_mu);
     for (int i = 0; i < g_ncast; i++) if (std::hypot(g_cast[i].pos[0] - x, g_cast[i].pos[2] - z) < 3.f) { *y = g_cast[i].floor; return true; }
@@ -396,7 +396,7 @@ void burst_seat(const double inv[16], double dt) {   // inv: the game's camera i
     double q[3] = {cam[0] + 5 * f[0], cam[1] + 5 * f[1], cam[2] + 5 * f[2]}, best = 1e9;   // nobody in the shot: what it looks at
     constexpr double chest = 1.0;   // the places are at the feet
     int who = -1;
-    Man cast[4]; int ncast; { std::lock_guard<std::mutex> lk(g_duel_mu); ncast = g_ncast; std::copy(g_cast, g_cast + 4, cast); }
+    Man cast[kMen]; int ncast; { std::lock_guard<std::mutex> lk(g_duel_mu); ncast = g_ncast; std::copy(g_cast, g_cast + g_ncast, cast); }
     if (!ncast) return;
     g_nmen = ncast; for (int i = 0; i < ncast; i++) std::copy(cast[i].pos, cast[i].pos + 3, g_men[i]);
     static const bool dbg = std::getenv("PSPRECOMP_VR_LOG") != nullptr;

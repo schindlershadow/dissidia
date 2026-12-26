@@ -219,6 +219,7 @@ int main() {
         const Man low[2] = {{{0, -1, -5}, 0}, {{50, -1, -5}, 7}}; set_men(low, 2); begin_picture(); set_camera(jump); set_camera(jump); set_camera(still); set_camera(still);
         sees(0, kEyes, -5); assert(o[3] > 2.9 && o[3] < 5.6 && std::fabs(o[1] / o[3]) < 1e-3 && fade() == 1.f);   // that height is on the player's horizon
         float y = 0; assert(floor_at(1, -5, &y) && y == 0 && floor_at(50, -4, &y) && y == 7 && !floor_at(10, -5, &y));
+        Man six[6]; for (int i = 0; i < 6; i++) six[i] = {{20.f * i, 0, 0}, float(i)}; set_men(six, 6); assert(floor_at(100, 0, &y) && y == 5);   // a free-for-all: the sixth counts too
         set_men(nullptr, 0); assert(!floor_at(1, -5, &y));
     }
     set_burst(true, true); begin_picture(); assert(eyes_now().window && !eyes_now().burst && burst() && fade() == 1.f);   // an EX Burst: the 3D window in every view

@@ -2348,6 +2348,7 @@ struct VrTake {
     unsigned long long id = 0; bool full = false, cam = false;
     float v0[12], p0[16], v1[12], p1[16];
     std::vector<VrPlace> places; std::vector<psp_vr::WorldMark> marks; std::vector<std::array<float, 3>> was, men;   // was: where each mark was on the game frame before
+    bool scene = false, hud = false; uint32_t frame = 0, parts = 0, gen = 0;   // its target and its HUD as recorded: the next recording may be in the same ones before this is shown
 };
 static std::deque<VrTake> g_vr_takes;   // the one being recorded last
 static VrTake* g_vr_rec = nullptr;
@@ -9131,15 +9132,17 @@ static GLuint game_layer_texture(int& w, int& h, bool& premul, const LsShown** s
 }
 // Headset: the game module's layer taken apart, each piece over the HUD part it belongs to (psp_vr::LayerPiece). Once for each picture of the HUD.
 static GLuint g_vr_room_tex = 0;   // the place around a menu, as shown last
+static bool g_vr_replayed = false;     // the picture being shown was just drawn from its recording
 static void vr_layer_pieces(GLuint fbo) {
     const std::vector<psp_vr::LayerPiece> pieces = psp_vr::headset() ? psp_vr::layer_pieces() : std::vector<psp_vr::LayerPiece>();
     static uint32_t done[GE_MAX_TARGETS] = {};
+    if (g_front_take && !g_vr_replayed) return;   // a recording: once each time it was drawn again, which begins with an empty HUD
     for (int i = 0; i < GE_MAX_TARGETS && !pieces.empty(); i++) {
         VrHud& L = g_vr_hud[i]; const GeTarget& t = g_targets[i];
-        if (t.fbo != fbo || !L.fbo || L.frame != t.vr_frame || !t.vr_scene || !t.vr_eyes.split || done[i] == L.frame + 1) continue;
-        done[i] = L.frame + 1;
+        if (t.fbo != fbo || !L.fbo || L.frame != t.vr_frame || !t.vr_scene || !t.vr_eyes.split || (!g_front_take && done[i] == L.frame + 1)) continue;
         int w = 0, h = 0; bool premul = false; const GLuint tex = game_layer_texture(w, h, premul);
         if (!tex || int64_t(w) * 272 != int64_t(h) * psp_vr::kLayerWide) return;   // still the flat one
+        if (!g_front_take) done[i] = L.frame + 1;
         const float k = kVrHudScale;
         g_overlay_quad_into = {L.fbo, rs_px(480, k), rs_px(L.rows, k)}; g_overlay_quad_premul = premul;
         for (const psp_vr::LayerPiece& p : pieces) {
@@ -11481,6 +11484,10 @@ bool ge_draw_take_end(GeTakeFrame* out) {
     if (VrTake* t = g_vr_rec) {
         g_vr_rec = nullptr;
         psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men;
+        if (const int i = g_tk_cur.slot; i >= 0) {
+            const VrHud& L = g_vr_hud[i];
+            t->scene = g_targets[i].vr_scene; t->frame = g_targets[i].vr_frame; t->hud = L.fbo && L.frame == t->frame; t->parts = L.parts; t->gen = L.gen;
+        }
         if (g_vr_cam_frame == g_present_count) {   // the camera to blend from: known when it is the scene's
             t->cam = true;
             std::memcpy(t->v1, g_vr_view, sizeof t->v1); std::memcpy(t->p1, g_vr_viewproj, sizeof t->p1); std::memcpy(t->v0, t->v1, sizeof t->v0); std::memcpy(t->p0, t->p1, sizeof t->p0);
@@ -11648,7 +11655,22 @@ static void take_show(const GeTakeFrame& f) {
     g_targets[f.slot].last_use = ++g_target_clock;
     g_targets[f.slot].mip_dirty = true;
     FrontView view;
-    present_blit(g_targets[f.slot].fbo);
+    const auto k = std::find_if(g_vr_takes.begin(), g_vr_takes.end(), [&](const VrTake& v) { return v.id == f.id; });
+    if (!psp_vr::headset() || k == g_vr_takes.end()) { present_blit(g_targets[f.slot].fbo); return; }
+    // The target and its HUD say what this recording has, not what a newer one drew into the same two since.
+    GeTarget& T = g_targets[f.slot]; VrHud& L = g_vr_hud[f.slot];
+    const bool scene = T.vr_scene; const uint32_t frame = T.vr_frame, hud[3] = {L.frame, L.parts, L.gen};
+    T.vr_scene = k->scene; T.vr_frame = k->frame; L.frame = k->hud ? k->frame : k->frame - 1; L.parts = k->parts; L.gen = k->gen;
+    static unsigned long long last = 0;
+#ifdef __ANDROID__
+    g_vr_replayed = f.id != last;   // the headset keeps the HUD's picture from the first time; only a window beside it shows the target again
+#else
+    g_vr_replayed = true;
+#endif
+    last = f.id;
+    present_blit(T.fbo);
+    g_vr_replayed = false;
+    T.vr_scene = scene; T.vr_frame = frame; L.frame = hud[0]; L.parts = hud[1]; L.gen = hud[2];
 }
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {
 #if defined(PSPRECOMP_HAVE_VKGL)

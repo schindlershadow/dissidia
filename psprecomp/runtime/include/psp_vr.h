@@ -109,6 +109,7 @@ bool burst();
 /// The game module, every step of such a scene outside a burst: where the fighters stand (their feet) and how high the floor is there.
 /// The player's eyes are never less than kEyes above it. None: a burst, the places are taken from what is drawn.
 struct Man { float pos[3], floor; };
+constexpr int kMen = 14;                                      // two fighters and ten more of a tag team, and some to spare
 void set_men(const Man* m, int n);
 constexpr float kEyes = 1.2f;
 bool floor_at(float x, float z, float* y);   // the floor under the fighter within 3 m of there, in such a scene

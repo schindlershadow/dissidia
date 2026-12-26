@@ -228,6 +228,7 @@ A fight runs the game's own 30 frames a second; the graphics chip makes the pict
 
 - **When.** `xrWaitFrame` runs on a thread of its own (`psp_xr.cpp`, `Waiter`), so the render thread can process a display list meanwhile. When it returns, one picture is made (`psp_replay_run`). `shown_at` turns the headset's time into ours by the waits that ended in time; one after a hitch says nothing about the distance between the clocks.
 - **Where.** A recording keeps how every draw is placed (`VrPlace`: scene, sheet, mark, own camera) instead of its matrices. For each picture `vr_take_eyes` works out the matrices of both eyes for all places (up to 800; a 3v3 needs 300 to 525, nearly all of them sheets) and writes them into a table on the chip, from which the blend program copies them (job kind 5). A picture with more places is drawn once and not replayed.
+- **HUD.** The recording also keeps which target and HUD parts it drew (`VrTake::frame`, `parts`): one or two newer recordings may already be in the same ones when it is shown (`take_show`). The game module's layer is not in the recording, so `vr_layer_pieces` adds it each time the recording was drawn, never before.
 - **Marks** (ring, bars, numbers) go from their place on the game frame before to the present one.
 - **Culling** while recording leaves room at the edges, since the head may turn before the recording is used up.
 
