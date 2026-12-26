@@ -270,7 +270,7 @@ void gate_to(bool generate, const char* why) {
 void gate_watch(double now, double target) {
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
     if (S.backoff.again) return gate_to(false, "measuring the rate without generation");
-    if (ge_draw_take_on_break()) { S.gpu_at = S.gpu_good = 0; return; }   // replay is off anyway
+    if (ge_draw_take_on_break()) { S.gpu_at = S.gpu_good = 0; return; }   // replay is off anyway (heavy scene, or drawing is faster)
     if (gate_test() >= 100) { if (!(int64_t(now / gate_test()) & 1)) gate_to(false, "test"); return; }
     if (gate_test()) return;
     // shortcut: without GPU timestamps (the total stays 0) the generator stays until a new fight or mode
@@ -646,8 +646,8 @@ bool present(GLuint fbo) {
     see_backlog();
     if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); S.gpu_at = 0; }   // a pause, a menu or a fight's end
     else if (g_gate) gate_watch(now, fg_target(refresh_hz()));
-    // replay gave up on this scene for a moment (ge_draw_take_on_break): the gate opens, so that the two do not alternate
-    else if (ge_draw_take_on_break() && !S.backoff.again && S.backoff.until <= 0) gate_to(true, "the scene is too heavy for frame replay");
+    // replay is off for now (ge_draw_take_on_break): the gate opens, so that the two do not alternate
+    else if (ge_draw_take_on_break() && !S.backoff.again && S.backoff.until <= 0) gate_to(true, "frame replay is off for this scene");
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");

@@ -2845,18 +2845,19 @@ static bool vtx_ready() {
     gl.vtx_state = 1;
     return true;
 }
-static void take_vertices_in(VkBuffer dst, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
-    if (!n || (off & 3) || (stride & 3) || !vtx_ready()) return;
+// A vertex job of the take being recorded; where its words go (per vertex those of the frame before, then the ones as recorded), or null.
+static uint32_t* take_vertex_job(VkBuffer dst, size_t off, size_t stride, size_t n, unsigned fmask, unsigned umask) {
+    if (!n || (off & 3) || (stride & 3) || !vtx_ready()) return nullptr;
     Take& k = *g().take;
-    int word[32], nw = 0;
-    for (int i = 0; i < 32; i++) if (((fmask | umask) >> i) & 1u) word[nw++] = i;
+    int nw = 0;
+    for (int i = 0; i < 32; i++) nw += ((fmask | umask) >> i) & 1u;
     const size_t words = n * (size_t)nw * 2;
     if ((k.vsrc_used + words) * 4 > k.vsrc.size) {   // (no play has read it yet: the take is still being recorded)
         // The next jobs read from a new, bigger one. Never copied over: the CPU reads the card's memory at some 40 MB/s (a stutter of 250 ms for each of
         // the first takes of a fight with NT models). PSPRECOMP_TAKE_VSRC_COPY_OLD=1: copied, as before.
         static const bool copy_old = ENV_HOT("PSPRECOMP_TAKE_VSRC_COPY_OLD") != nullptr;
         Buffer nb;
-        if (!alloc_buffer(nb, std::max<size_t>(std::max<size_t>(k.vsrc.size * 2, 256u << 10), (k.vsrc_used + words) * 4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return;
+        if (!alloc_buffer(nb, std::max<size_t>(std::max<size_t>(k.vsrc.size * 2, 256u << 10), (k.vsrc_used + words) * 4), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT)) return nullptr;
         if (copy_old && k.vsrc.buf) {
             std::memcpy(nb.map, k.vsrc.map, k.vsrc_used * 4);
             for (Take::Vtx& v : k.vtx) if (v.srcb == k.vsrc.buf) v.srcb = nb.buf;
@@ -2868,18 +2869,55 @@ static void take_vertices_in(VkBuffer dst, size_t off, size_t stride, size_t n, 
         k.vsrc = nb;
     }
     uint32_t* d = (uint32_t*)k.vsrc.map + k.vsrc_used;
-    const char* p = (const char*)prev; const char* c = (const char*)cur;
-    if (nw * 4 == (int)stride && nw == 3) for (size_t i = 0; i < n; i++, p += 12, c += 12, d += 6) { std::memcpy(d, p, 12); std::memcpy(d + 3, c, 12); }   // positions only: the ray-traced triangles
-    else for (size_t i = 0; i < n; i++, p += stride, c += stride) {
-        for (int j = 0; j < nw; j++) std::memcpy(d++, p + word[j] * 4, 4);
-        for (int j = 0; j < nw; j++) std::memcpy(d++, c + word[j] * 4, 4);
-    }
     Take::Vtx v{};
     v.dst = dst; v.srcb = k.vsrc.buf;
     v.pc = {(uint32_t)(off / 4), (uint32_t)k.vsrc_used, (uint32_t)n, (uint32_t)(stride / 4), fmask, umask, 1.f};
     k.vtx.push_back(v);
     k.vsrc_used += words;
     k.info.verts += (unsigned)n;
+    return d;
+}
+static void take_vertices_in(VkBuffer dst, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
+    uint32_t* d = take_vertex_job(dst, off, stride, n, fmask, umask);
+    if (!d) return;
+    int word[32], nw = 0;
+    for (int i = 0; i < 32; i++) if (((fmask | umask) >> i) & 1u) word[nw++] = i;
+    const char* p = (const char*)prev; const char* c = (const char*)cur;
+    if (nw * 4 == (int)stride && nw == 3) for (size_t i = 0; i < n; i++, p += 12, c += 12, d += 6) { std::memcpy(d, p, 12); std::memcpy(d + 3, c, 12); }   // positions only: the ray-traced triangles
+    else for (size_t i = 0; i < n; i++, p += stride, c += stride) {
+        for (int j = 0; j < nw; j++) std::memcpy(d++, p + word[j] * 4, 4);
+        for (int j = 0; j < nw; j++) std::memcpy(d++, c + word[j] * 4, 4);
+    }
+}
+// Vertices of S floats, of which the first W are blended.
+template <int S, int W> static void part_words(uint32_t* d, const float* p, const float* c, size_t n) {
+    for (; n--; p += S, c += S, d += 2 * W) { std::memcpy(d, p, W * 4); std::memcpy(d + W, c, W * 4); }
+}
+// Parts laid one after the other from the start of `dst` on: world positions (3 floats) or clip positions and a material byte (5, the byte stays).
+static bool take_parts_in(VkBuffer dst, size_t stride, const PspTriPart* parts, size_t n, unsigned fmask) {
+    size_t nv = 0; bool moves = false;
+    for (size_t i = 0; i < n; i++) { nv += parts[i].nv; moves = moves || parts[i].was; }
+    const bool pos = stride == 12 && fmask == 0x7u;
+    if (!moves || !(pos || (stride == 20 && fmask == 0xFu))) return false;
+    uint32_t* d = take_vertex_job(dst, 0, stride, nv, fmask, 0);
+    if (!d) return false;
+    struct Run { uint32_t* d; const float *p, *c; size_t n; bool pos; };
+    static thread_local std::vector<Run> runs;
+    runs.clear();
+    constexpr size_t kRun = 8192;
+    const size_t S = stride / 4, W = pos ? 6 : 8;
+    for (size_t i = 0; i < n; i++) {
+        const PspTriPart& q = parts[i]; const float* was = q.was ? q.was : q.v;
+        for (size_t o = 0; o < q.nv; o += kRun) runs.push_back({d + o * W, was + o * S, q.v + o * S, std::min(kRun, q.nv - o), pos});
+        d += q.nv * W;
+    }
+    const auto one = [](void* c, size_t i) { const Run& r = static_cast<const Run*>(c)[i]; if (r.pos) part_words<3, 3>(r.d, r.p, r.c, r.n); else part_words<5, 4>(r.d, r.p, r.c, r.n); };
+    if (nv < kRun) for (size_t i = 0; i < runs.size(); i++) one(runs.data(), i); else psp_par_for(runs.size(), one, runs.data());
+    return true;
+}
+bool take_parts(GLuint id, size_t stride, const PspTriPart* parts, size_t n, unsigned fmask) {
+    Buffer* b = G && G->take ? get_buf(id) : nullptr;
+    return b && b->buf && take_parts_in(b->buf, stride, parts, n, fmask);
 }
 void take_vertices(GLuint id, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
     if (!G || !G->take) return;
@@ -2887,7 +2925,7 @@ void take_vertices(GLuint id, size_t off, size_t stride, size_t n, const void* p
     if (b && b->buf) take_vertices_in(b->buf, off, stride, n, prev, cur, fmask, umask);
 }
 // The triangles (9 floats) of the ray-traced scene that moved: one job per run of them, short gaps included. True = there are some.
-static bool take_triangles(VkBuffer dst, size_t n, const float* prev, const float* cur) {
+static bool take_triangles(VkBuffer dst, size_t n, const float* prev, const float* cur, size_t off = 0) {
     if (!prev || !vtx_ready()) return false;
     constexpr size_t kGap = 256;
     bool any = false;
@@ -2895,7 +2933,7 @@ static bool take_triangles(VkBuffer dst, size_t n, const float* prev, const floa
         if (!std::memcmp(prev + i * 9, cur + i * 9, 36)) { i++; continue; }
         size_t end = i + 1;
         for (size_t j = end; j < n && j < end + kGap; j++) if (std::memcmp(prev + j * 9, cur + j * 9, 36)) end = j + 1;
-        take_vertices_in(dst, i * 36, 12, (end - i) * 3, prev + i * 9, cur + i * 9, 0x7u, 0);
+        take_vertices_in(dst, off + i * 36, 12, (end - i) * 3, prev + i * 9, cur + i * 9, 0x7u, 0);
         any = true; i = end;
     }
     return any;
@@ -3553,8 +3591,8 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     if (gl.take && gl.rt_on && (tri_count || st_count || nparts)) {
         Take& k = *gl.take;
         std::string err;
-        if (k.rt_used || nparts) take_break(nparts ? "a ray-traced scene with indexed parts" : "a second ray-traced scene in one list");   // (one is built per play; the rest is drawn the usual way)
-        else if (!(k.rt.ready() || k.rt.init(gl.ctx)) || !k.rt.upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, nullptr, 0, &err)) {
+        if (k.rt_used) take_break("a second ray-traced scene in one list");   // (one is built per play; the rest is drawn the usual way)
+        else if (!(k.rt.ready() || k.rt.init(gl.ctx)) || !k.rt.upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, parts, nparts, &err)) {
             std::fprintf(stderr, "[VKGL] RT scene of a take failed: %s\n", err.c_str()); return false;
         } else {
             if (!k.rt_set) {
@@ -3564,8 +3602,9 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
             }
             if (k.rt_gen != k.rt.generation()) { rt_write_set(k.rt_set, k.rt); k.rt_gen = k.rt.generation(); }
             end_pass();
-            const bool a = take_triangles(k.rt.verts_buffer(), tri_count, xyz_was, xyz), b = take_triangles(k.rt.fx_verts_buffer(), fx_tri_count, fx_was, fx_xyz);
-            k.rt_moves = a || b;
+            size_t pv = 0; for (size_t i = 0; i < nparts; i++) pv += parts[i].nv;   // the parts' vertices, then xyz's (RtAccel::upload)
+            const bool p = take_parts_in(k.rt.verts_buffer(), 12, parts, nparts, 0x7u), a = take_triangles(k.rt.verts_buffer(), tri_count, xyz_was, xyz, pv * 12), b = take_triangles(k.rt.fx_verts_buffer(), fx_tri_count, fx_was, fx_xyz);
+            k.rt_moves = p || a || b;
             k.rt_used = true;
             return true;
         }

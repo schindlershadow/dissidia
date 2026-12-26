@@ -7781,12 +7781,15 @@ def check_sp_replay_fx(a, out):
     """26 Dec: the frame replay did not run with screen effects or ray tracing on. A 4-fighter FFA with ambient occlusion, contact shadows and reflections (Vulkan), every 6th list drawn the usual way and replayed:
     passes when lists are compared and under 2 % of all pixels differ (0.3 to 1 seen; 0.1 to 0.7 without effects). PSPRECOMP_TAKE_FX_OLD=1 (--env) fails it. Ray tracing on a GPU with ray query: --env PSPRECOMP_VK_RT=3 --env PSPRECOMP_VK_RT_REFL=3."""
     v = Verdict()
-    env = ['PSPRECOMP_RENDERER=vulkan', 'PSPRECOMP_SSAO=3', 'PSPRECOMP_CONTACT_SHADOWS=3', 'PSPRECOMP_SSR=3', 'PSPRECOMP_TAKE_CHECK=6', 'PSPRECOMP_TAKE_CHECK_PLAYS=2'] + list(a.env_extra)
+    env = ['PSPRECOMP_RENDERER=vulkan', 'PSPRECOMP_SSAO=3', 'PSPRECOMP_CONTACT_SHADOWS=3', 'PSPRECOMP_SSR=3', 'PSPRECOMP_TAKE_CHECK=6', 'PSPRECOMP_TAKE_CHECK_PLAYS=2', 'PSPRECOMP_TAKE_LOG=60'] + list(a.env_extra)
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 30, fps=60)])[0])
     n = [(int(m.group(1)), float(m.group(2))) for l in lines for m in [re.search(r'\[TAKECHK\].* so far (\d+) lists, .*?% / ([\d.]+)% /', l)] if m]
     v.check(bool(n) and n[-1][0] >= 50, 'lists drawn both ways: %d (>= 50)' % (n[-1][0] if n else 0))
     v.check(bool(n) and n[-1][1] < 2, 'pixels that differ: %s %% (< 2)' % (n[-1][1] if n else '-'))
     v.check(not any('[TAKE]' in l and ('not blended' in l or 'ended early' in l) for l in lines), 'every value was blended and no recording ended early')
+    if not any(e.startswith(('PSPRECOMP_MODS=', 'PSPRECOMP_VK_RT=')) for e in a.env_extra):   # each vertex of a fighter once (12,650 seen), not once per triangle corner (25,476: PSPRECOMP_TAKE_FLATTEN_OLD=1)
+        nv = max([int(m.group(1)) for l in lines for m in [re.search(r'(\d+) vertices blended', l)] if m] or [0])
+        v.check(0 < nv < 18000, 'most vertices blended in a list: %d (< 18000)' % nv)
     return v.ok, v.lines
 
 

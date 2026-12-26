@@ -1390,6 +1390,7 @@ void draw_fighter_parts(const ScreenFxScene& sc) {
     if (v) glUnmapBuffer(GL_ARRAY_BUFFER);
     if (ix) glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
     if (!v || (send_ix && !ix)) return;
+    vkgl::take_parts(g_rm_part_vbo, 20, sc.fighter_parts, sc.n_fighter_parts, 0xFu);
     glEnableVertexAttribArray(0);
     glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 20, (const void*)0);
     glEnableVertexAttribArray(1);

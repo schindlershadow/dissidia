@@ -5,6 +5,7 @@
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
+  gates   both gates at work (no test switch) with the renderer slowed and not: few changes
   gate    frame replay and the generator change places every 4 s (the other cases keep the generator on: replay would
           show the pictures wherever it reaches the rate)
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
@@ -1011,6 +1012,8 @@ def case_gate(a, bad):
         gaps = [(b[0], b[1] - a_[1]) for a_, b in zip(first, first[1:])]
         near_gate = [max([d for at, d in gaps if g < at][:40] or [0]) for g in gates[1:]]
         away = sorted(d for _, d in gaps)
+        kinds = re.findall(r'\[FG\] gate: (\w+)', log)[1:]
+        print('%s: longest gap after each change, ms: %s' % (name, {k: [round(g) for k2, g in zip(kinds, near_gate) if k2 == k] for k in ('replay', 'generator')}))
         lost = sum(int(x) for x in re.findall(r'real frames lost (\d+)', log))
         made = sum(int(x) for x in re.findall(r'generated (\d+) \(wanted', log))
         print('%s: %d changes, %d generated a second summed, real frames lost %d, longest gap in the 40 pictures after a change %.1f ms (median %.1f, 99th %.1f ms of all)'
@@ -1028,7 +1031,28 @@ def case_gate(a, bad):
         bad.extend('%s: %s' % (name, l) for l in check_dumps(os.path.join(r.out, 'dump'), moving=1))
 
 
-CASES = {'gate': case_gate, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+def case_gates(a, bad):
+    """Both gates at work, no test switch (ours, and frame replay's own "[REPLAY] ... without" one): 2x at 120 with the renderer slowed for 25 s of a fight, then
+    not for 30 s. The changes between replay and the generator stay few."""
+    slow_gate = os.path.join(a.out, 'slow_gates')
+    open(slow_gate, 'w').close()
+    r = Run(a, 'gates', 90, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': slow_gate}, window='480x272', fps=120)
+    try:
+        r.wait(r'\[REPLAY\] on', timeout=200)
+        time.sleep(25)
+        os.remove(slow_gate)
+        time.sleep(30)
+        log = r.log()
+    finally:
+        r.close()
+    changes = re.findall(r'\[FG\] gate: (\w+) \((.*)\), switch', log)
+    theirs = re.findall(r'\[REPLAY\] \d+ pictures/s with it.*', log)
+    print('gates: %d changes by the frame generator\'s gate %s; replay\'s own decisions: %s' % (len(changes), changes, theirs))
+    if len(changes) > 6:
+        bad.append('gates: %d changes in 55 s' % len(changes))
+
+
+CASES = {'gate': case_gate, 'gates': case_gates, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 
