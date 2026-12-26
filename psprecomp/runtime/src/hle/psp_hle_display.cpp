@@ -201,7 +201,7 @@ static void hle_sceDisplayWaitVblankStart(
         // fit). Within the fraction of a period it is let through at once; the next frame is back on the grid by itself.
         // In a clock-paced fight any late frame goes at once, at every rate: on the Steam Deck the sleep left the CPU at a
         // low clock (60 real frames where 88 fit at 90 Hz). Where these waits pace the logic (menus, a fight that is not
-        // clock-paced, where online time sync sleeps whole frames) nothing changes.
+        // clock-paced, where online time sync moves their grid: psp_display_slip_ms) nothing changes.
         // PSPRECOMP_VBLANK_LATE=<fraction of a period> overrides, 0 = off.
         static const char* const env = ENV_HOT("PSPRECOMP_VBLANK_LATE");
         extern std::atomic<bool> g_ge_resim;
