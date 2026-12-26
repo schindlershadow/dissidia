@@ -650,17 +650,18 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | High | 79 | 11.52 at 1534 MHz | 14.1 W |
 
   All stage effects together at 2x scale, as if at 1600 MHz: Low / Medium / High +0.02 / +0.13 / +0.26 ms on Crystal Tower, nothing measurable on Order's Sanctuary.
-- Steam Deck, 25 Dec, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each. **Low stays the Deck's default.**
+- Steam Deck, 25 Dec, 3v3 in motion (five fighters played by the computer, the player's stands), all 18 stages, cap 90, 15 s each (the three slowest three times). **Low stays the Deck's default.**
 
   | Quality | Average fps | Slowest 5 s | Stages at 80+ | Stages at 60+ | GPU ms | Render list, CPU ms | Chip |
   |---|---|---|---|---|---|---|---|
-  | Low | 84 | 56 (Phantom Train) | 17 | 18 | 2.0 | 9.5 | 7.6 W |
-  | Medium | 68 | 48 (Phantom Train) | 5 | 12 | 6.2 | 12.5 | 8.2 W |
+  | Low | 84 | 65 (Orphan's Cradle) | 15 | 18 | 2.0 | 9.3 | 7.5 W |
+  | Medium | 76 | 47 (Phantom Train) | 9 | 16 | 6.1 | 11.1 | 9.2 W |
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
-  That was before the triangle numbers stayed on the card and `StageMeshes::find` remembered draws without a shape: the same scene then took about 5.8 ms
-  instead of 6.7 to 7.0, with all stage effects off about 5.4. The table above is from before that change.
+  Keeping the triangle numbers on the card and remembering draws without a shape (`StageMeshes::find`) took that scene from 6.7 to 7.0 down to about 5.8 ms
+  (about 5.4 with all stage effects off), and Medium on the Deck from 68 to 76 fps on average (Crystal Tower 50 to 68, Kefka's Tower 62 to 84). Medium's slowest
+  stages: Phantom Train 55, Dream's End 60, Sky Fortress Bahamut 60, Orphan's Cradle 61. One 15 s run can be 10 fps off: the fighters move.
 - Automatic takes the lowest of three classes (`psp_quality_auto`). Graphics: Low on phones and chips that share the memory with the processor, and
   under OpenGL (the card is not known there); a graphics card by its memory, under 2.5 GB Low, under 5.5 GB Medium, else High. Processor: under 4 threads Low,
   under 6 Medium. Memory: under 6 GB Low, under 11 GB Medium. Never Ultra. Ray tracing keeps its own rule (`psp_rt_level_for`).
