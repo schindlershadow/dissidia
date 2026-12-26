@@ -255,9 +255,22 @@ void psp_hle_register_mpeg();
 void psp_display_set_vblank_hz(int hz);
 /// The game module says a fight runs whose logic is paced by the clock: late frames then skip the vblank wait.
 void psp_display_set_clock_fight(bool on);
+// Online time sync: this copy's vertical syncs come `ms` later from the next wait on, so a game loop paced by them runs that much behind.
+void psp_display_slip_ms(double ms);
+void psp_display_set_catchup(int periods);   // split screen: a late frame is caught up over the next ones, at most this many vblanks (0 = off)
 
 /// Unlocked frame rate: while on, the vblank wait does not sleep to the next boundary (the game thread runs frames as fast as it
 /// can; the swap / vertical sync of the presenter is then the only pacing), but never faster than PSPRECOMP_UNLOCK_MAX fps
 /// (default 1000). The game module turns it on only where its own logic does not depend on the vblank clock.
 void psp_display_set_unlocked(bool on);
 bool psp_display_unlocked();
+
+/// Loading turbo, for a loop of the game that draws frames until a file is in (the game module brackets the loop with it, on the
+/// loop's thread): when file callbacks ran in a vblank wait, that frame does not sleep. The game's clock moves on to the vblank
+/// instead, so the game sees the frames it would have seen. At most one picture per vblank period is shown meanwhile.
+void psp_display_load_hurry(bool on);
+
+/// While on, the vblank wait leaves the file callbacks to the next other thread that comes to a callback wait, one per check
+/// (the sound thread: one per block). For a game module during a fight: the file read that a callback starts then holds up no
+/// frame. Any thread.
+void psp_kernel_callbacks_elsewhere(bool on);
