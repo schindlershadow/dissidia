@@ -442,7 +442,7 @@ a later HUD quad writes nearer depth where it is transparent, which left the por
 way it leans towards the light's own hue by `amt x min(peak / paper - 1, 1) x exp(-1.2 x max(light - 1, 0))` (each channel may only go down to the hue's value). So a fire or an Ultima ring glows in its
 colour, a white-hot core (light far above 1) keeps the hue SDR shows, and a display without headroom shows the SDR picture. Light below 0.6 is
 ignored: stages draw faint additive passes over floors and skies at 0.36 to 0.5, and counting them left white specks on the floor. A pixel the overlays changed (HUD, menus, dialogs) differs from the scene snapshot and stays at paper white.
-Screenshots clamp at SDR white, so an HDR fault never shows in one: use the `.f32` captures.
+Screenshots (the mark button, break screenshots, the `S` capture) hold the SDR picture from before the HDR output, so an HDR fault never shows in one: use the `.f32` captures.
 
 **Metadata.** With `VK_EXT_hdr_metadata`, scRGB and HDR10 swapchains tell the display the peak and paper white in use (`Context::set_hdr_metadata`, sent again when either
 changes), so a TV need not dim the picture for light the game never sends.
