@@ -1016,7 +1016,8 @@ def case_gate(a, bad):
         gates = [m.start() for m in re.finditer(r'\[FG\] gate: ', log)]
         times = [(m.start(), float(m.group(1))) for m in re.finditer(r'\[PRESENT_T\] ([\d.]+) ', log)]
         first = [t for t in times if t[0] > gates[0]]
-        gaps = [(b[0], b[1] - a_[1]) for a_, b in zip(first, first[1:])]
+        # not the gaps in which the dumps were written: that alone stops the game for seconds
+        gaps = [(b[0], b[1] - a_[1]) for a_, b in zip(first, first[1:]) if 'Screenshot saved' not in log[a_[0]:b[0]]]
         near_gate = [max([d for at, d in gaps if g < at][:40] or [0]) for g in gates[1:]]
         away = sorted(d for _, d in gaps)
         kinds = re.findall(r'\[FG\] gate: (\w+)', log)[1:]
@@ -1060,21 +1061,25 @@ def gate_run(a, name, seconds, env, scale=1, on_at=None):
 
 
 def case_gates(a, bad):
-    """No test switch. A processor too slow for replay (the renderer slowed all along): the generator takes over and stays, at most 2 changes in 60 s. With no
-    generator to be had (its program missing) replay stays. A GPU too slow for replay (scale 8) that then is not: back to replay."""
+    """No test switch. A processor too slow for replay (the renderer slowed all along): the generator takes over and stays, at most 3 changes in 60 s. With no
+    generator to be had (its program missing) replay stays. A GPU too slow for replay (scale 11) that then is not: back to replay."""
     os.makedirs(a.out, exist_ok=True)
     slow = os.path.join(a.out, 'slow_gates')
     open(slow, 'w').close()
-    cpu = {'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': slow}
+    cpu = {'PSPRECOMP_GE_SLOW': '8:1', 'PSPRECOMP_GE_SLOW_FILE': slow}   # replay a little short, the generator enough
     _, ch = gate_run(a, 'gates_cpu', 60, cpu)
-    if not 1 <= len(ch) <= 2 or ch[0][0] != 'generator':
+    # 3: the take-over, the back-off stepping back (a slowed renderer slows drawing even more), and its one retry after 30 s
+    if not 1 <= len(ch) <= 3 or ch[0][0] != 'generator':
         bad.append('gates: with a slow processor %d changes in 60 s' % len(ch))
     log, ch = gate_run(a, 'gates_nogen', 30, dict(cpu, PSPRECOMP_FG_TEST_PROGRAM='/nonexistent'))
     if ch or '[REPLAY] off' in log:
         bad.append('gates: replay gave way to a generator that cannot run')
     load = os.path.join(a.out, 'load_gates')
     open(load, 'w').close()
-    _, ch = gate_run(a, 'gates_gpu', 90, {'PSPRECOMP_DYNAMIC_RES': '1', 'PSPRECOMP_TEST_RS_FILE': load}, scale=8, on_at=(load, 30))
+    import fast_start
+    six = fast_start.build_env(argparse.Namespace(mode='3v3', player='squall', cpu=None, partner=None, enemy2=None, stage=None,
+                                                  stage_index=None, rules=None, judge=None, strength=None, party_save=False, boot='direct', env=[]))
+    _, ch = gate_run(a, 'gates_gpu', 90, dict(six, PSPRECOMP_DYNAMIC_RES='1', PSPRECOMP_TEST_RS_FILE=load), scale=11, on_at=(load, 30))
     if not ch or ch[0][0] != 'generator' or ch[-1][0] != 'replay':
         bad.append('gates: a GPU load that ends: no return to replay (%s)' % [c[0] for c in ch])
 
