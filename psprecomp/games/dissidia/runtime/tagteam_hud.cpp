@@ -11,6 +11,7 @@
 #include "psp_env_hot.h"
 #include "psp_memory.h"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <chrono>
@@ -948,6 +949,19 @@ float overhead_trail(uint32_t actor, float frac) {
     if (left <= frac) { if (g_anim_t - r.t > 0.5f) r.trail = frac; return frac; }
     return std::min(r.trail, std::max(frac, std::ceil(left * 24.f) / 24.f));
 }
+// The square of a friend card icon the round badge shows {x, y, side}. The pictures are a photo with black or clear borders (its
+// face fills the badge) or a sprite on a clear ground, often off the middle (the whole sprite fits in).
+std::array<float, 3> icon_square(const dissidia::GimImage& g, int n) {
+    static std::map<int, std::array<float, 3>> seen; if (const auto it = seen.find(n); it != seen.end()) return it->second;
+    auto px = [&](int x, int y) { return g.rgba[static_cast<size_t>(y) * static_cast<size_t>(g.w) + static_cast<size_t>(x)]; };
+    int x0 = g.w, y0 = g.h, x1 = 0, y1 = 0, solid = 0;
+    for (int y = 0; y < g.h; y++) for (int x = 0; x < g.w; x++) if (const uint32_t p = px(x, y); (p >> 24) > 128u && std::max({p & 255u, (p >> 8) & 255u, (p >> 16) & 255u}) >= 24u) { x0 = std::min(x0, x); y0 = std::min(y0, y); x1 = std::max(x1, x + 1); y1 = std::max(y1, y + 1); }
+    if (x1 <= x0) return seen[n] = {0.f, 0.f, static_cast<float>(g.w)};
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) solid += (px(x, y) >> 24) > 128u;
+    const float w = static_cast<float>(x1 - x0), h = static_cast<float>(y1 - y0); const bool photo = static_cast<float>(solid) > 0.93f * w * h;
+    const float side = photo ? std::min(w, h) : std::max(w, h) * 1.12f;
+    return seen[n] = {static_cast<float>(x0) + (w - side) * 0.5f, static_cast<float>(y0) + (h - side) * (photo ? 0.35f : 0.5f), side};   // (0.35: a face is in the upper part)
+}
 // The look (after Dissidia NT): a thin red HP line that thins out where the HP is gone, a round badge with the player's number at its left end, the
 // Bravery in slanted, staggered serif numerals above it and the name below it. The lock target's is larger, its badge has a white rim.
 void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
@@ -978,16 +992,18 @@ void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
     disc(r + 1.1f, [&](float, float, float) { return LayerColor{10, 4, 12, 0.6f * a}; });
     disc(r + (o.target ? 0.6f : 0.3f), [&](float, float, float) { return o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}; });
     const dissidia::GimImage* ic = o.icon ? dissidia_user_icon(o.icon) : nullptr;
-    const int box = ic ? std::max(1, static_cast<int>(static_cast<float>(ic->w) / (2.f * r * s) + 0.5f)) : 1;   // icon pixels per screen pixel, averaged
+    const std::array<float, 3> sq = ic ? icon_square(*ic, o.icon) : std::array<float, 3>{}; const float step = sq[2] / (2.f * r);   // icon pixels per unit
+    const int box = std::max(1, static_cast<int>(step / s + 0.5f));   // icon pixels per screen pixel, averaged
     disc(r - 0.1f, [&](float v, float xx, float yy) {
-        const LayerColor red{226.f - 60.f * v, 40.f - 22.f * v, 62.f - 26.f * v, a}; if (!ic) return red;
-        const int ix = static_cast<int>((xx - bx + r) / (2.f * r) * static_cast<float>(ic->w)) - box / 2, iy = static_cast<int>((yy - y + r) / (2.f * r) * static_cast<float>(ic->h)) - box / 2;
+        if (!ic) return LayerColor{226.f - 60.f * v, 40.f - 22.f * v, 62.f - 26.f * v, a};
+        const int ix = static_cast<int>(std::floor(sq[0] + (xx - bx + r) * step - 0.5f * static_cast<float>(box - 1))), iy = static_cast<int>(std::floor(sq[1] + (yy - y + r) * step - 0.5f * static_cast<float>(box - 1)));
         float c[3] = {}, sum = 0.f;
-        for (int j = 0; j < box; j++) for (int i = 0; i < box; i++) {
-            const uint32_t p = ic->rgba[static_cast<size_t>(std::clamp(iy + j, 0, ic->h - 1)) * static_cast<size_t>(ic->w) + static_cast<size_t>(std::clamp(ix + i, 0, ic->w - 1))]; const float pa = static_cast<float>(p >> 24) / 255.f;
+        for (int j = iy; j < iy + box; j++) for (int i = ix; i < ix + box; i++) {
+            if (i < 0 || j < 0 || i >= ic->w || j >= ic->h) continue;
+            const uint32_t p = ic->rgba[static_cast<size_t>(j) * static_cast<size_t>(ic->w) + static_cast<size_t>(i)]; const float pa = static_cast<float>(p >> 24) / 255.f;
             for (int q = 0; q < 3; q++) c[q] += static_cast<float>((p >> (8 * q)) & 255u) * pa; sum += pa; }
-        const float n2 = static_cast<float>(box * box), under = 1.f - sum / n2;   // (the red shows through a clear part)
-        return LayerColor{c[0] / n2 + red.r * under, c[1] / n2 + red.g * under, c[2] / n2 + red.b * under, a}; });
+        const float n2 = static_cast<float>(box * box), under = 1.f - sum / n2;   // (a sprite stands on a dark ground: a red one would be lost on red)
+        return LayerColor{c[0] / n2 + 30.f * under, c[1] / n2 + 24.f * under, c[2] / n2 + 44.f * under, a}; });
     if (!ic) { const std::string n = std::to_string(o.num); const float ne = 9.2f * k; g_layer.text(n, true, ne, bx - text_w(n, true, ne) * 0.5f, y + ne * 0.36f, LayerColor{255, 255, 255, a}); }
     if (!o.who.empty()) {
         const float nx = bx + r + 1.6f, room = x1 - nx + 1.f; std::string nm = o.who; float em = o.target ? 7.2f : 6.4f;

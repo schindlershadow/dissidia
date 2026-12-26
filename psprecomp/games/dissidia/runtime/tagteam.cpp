@@ -622,6 +622,7 @@ bool teams12_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_TEAMS12_OL
 // none. It goes out in beacon bytes 22-23 (FFAROSTER: CPU settings slot 3, free there).
 uint16_t own_card_icon() {
     static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_CARDICON_OLD") != nullptr; if (old || !g_ram) return 0;
+    static const int test = [] { const char* e = ENV_HOT("PSPRECOMP_TAGTEAM_CARDICON"); return e ? std::atoi(e) : 0; }(); if (test > 0 && test <= 999) return static_cast<uint16_t>(test);   // (tests: another icon than the save's)
     const uint32_t save = rd(0x089D712Cu); if (!ok(save, 0x20000)) return 0;
     if (rd(save + 0x1FDD8u) != 0x444E5246u || rd(save + 0x1FDDCu) != 0x44524143u) return 0;
     const uint32_t hdr = rd(0x089D7808u), tab = rd(0x089D780Cu); if (!ok(hdr, 4) || !ok(tab, 8)) return 0;

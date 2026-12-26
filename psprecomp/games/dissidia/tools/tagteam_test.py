@@ -5750,7 +5750,8 @@ def check_mp_hud_sprites(a, out):
     press = 'A:12:20:3000;A:15:80:3000;A:18:10:3000;C:12:80:3000;C:15:20:3000;C:18:40:3000;B:12:40:3000;B:15:10:3000'
     cmd = [sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)), 'mp_menus.py'), '--work', os.path.abspath(a.work), '--mode', 'ffa', '--battle', '--n', '3', '--tag',
            '--secs', '30', '--slot', str(lock[0]), '--out', out, '--press', press,
-           '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TTROLLBACK=1'] + list(a.env_extra))]
+           '--env', ' '.join(['PSPRECOMP_CLOUD=0', 'PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TTROLLBACK=1'] + list(a.env_extra)),
+           '--env-b', 'PSPRECOMP_TAGTEAM_CARDICON=57', '--env-c', 'PSPRECOMP_TAGTEAM_CARDICON=245']   # each player another icon
     r = subprocess.run(cmd, capture_output=True, text=True)
     lock[1].close()
     v.check(r.returncode == 0, 'the free-for-all reached the fight (rc %d)' % r.returncode)
@@ -5759,7 +5760,8 @@ def check_mp_hud_sprites(a, out):
         lines = log_lines(path) if os.path.exists(path) else []
         rates = [float(m.group(1)) for l in lines for m in [re.search(r'\[MENUSPR\] hud:battle 600 frames: \d+ new sprites \(([\d.]+) a frame', l)] if m]
         oh = [m for l in lines for m in [re.search(r"\[OHBAR\] \w+ badge \d+ icon (\d+) name '(.*)' char (.+)", l)] if m]; nm = {m.group(3): m.group(2) for m in oh}
-        v.check(bool(oh) and all(int(m.group(1)) > 0 for m in {m.group(3): m for m in oh}.values()), "copy %s: their badges show the friend card icons (%s)" % (side, {m.group(3): int(m.group(1)) for m in oh} or 'none'))   # (25 Dec, user: "put the players icon from friend card")
+        ic = {m.group(2): int(m.group(1)) for m in oh}; want = {'B': 57, 'C': 245}
+        v.check(bool(ic) and all(n > 0 and n == want.get(w, n) for w, n in ic.items()), "copy %s: each badge shows its player's friend card icon (%s)" % (side, ic or 'none'))   # (25 Dec, user: "put the players icon from friend card")
         v.check(bool(nm) and all(n and n.upper() != c.upper() for c, n in nm.items()), "copy %s: the bars over the players' fighters show the players' names (%s)" % (side, nm or 'no [OHBAR] name line'))   # (25 Dec, user: "use player names online")
         blink = [m.group(2) for m in oh if re.fullmatch(r'PLAYER \d+', m.group(2))]
         v.check(not blink, 'copy %s: no name blinks to its seat number (%d times)' % (side, len(blink)))
