@@ -327,6 +327,12 @@ rules in `psp_path_to_host`), GL context creation through static SDL2 on Windows
 based settings (settings.ini applies them with `_putenv_s`), Winsock UDP error codes (e.g. `WSAECONNRESET` on ICMP port unreachable).
 Wine is installed on the desktop for a first look; a Windows machine is the real test.
 
+**Timer resolution (2026-12-26).** Windows 11 ignores a process's 1 ms timer request (SDL makes it at start) while all its windows are
+minimised or covered, so the frame waits sleep in 15.6 ms steps. `main()` opts out with
+`SetProcessInformation(ProcessPowerThrottling, IGNORE_TIMER_RESOLUTION)`, looked up at run time so a Windows without the call still starts.
+Measured on one Windows 11 laptop, online against a Linux host, 2x frame generation, window minimised: without the call 28.9-29.8 Hz
+logic, p95 32 ms, the host slowing 9-10 times; with it 29.99-30.01 Hz, p95 18 ms (2 runs undisturbed by other load on the host).
+
 ## pspdecrypt in the bundle (bundle_version 2)
 
 The installer needs `pspdecrypt` to decrypt the game's `EBOOT.BIN`; `setup_from_iso.py` used to build it from source with a system
