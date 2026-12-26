@@ -7855,6 +7855,16 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     static bool shown = false;
     bool sprites = false;   // (else the image layer)
     ge_draw_game_layer_drawn_reset();
+    // Test aid PSPRECOMP_TEST_LAYER_STALL=<ms>[,<ms>]: every 100th picture comes that late, in turn (fg_check layer: the layer must outlive one long frame)
+    if (static const char* e = ENV_HOT("PSPRECOMP_TEST_LAYER_STALL"); e) {
+        static int n = 0;
+        if (g_gl_w > 0 && ++n % 100 == 0) {
+            int a_ = 0, b_ = 0;
+            const int got = std::sscanf(e, "%d,%d", &a_, &b_), ms = got == 2 && n / 100 % 2 ? b_ : a_;
+            std::fprintf(stderr, "[TEST] layer stall %d ms\n", ms);
+            std::this_thread::sleep_for(std::chrono::milliseconds(ms));
+        }
+    }
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
         g_gl_clock.picture(std::chrono::steady_clock::now());

@@ -33,6 +33,7 @@ noroom burst summon pause end cut kill kill3 resize scale long off switch qualit
   dips    fill at 120 with the slowdown on for 4 s, off for 11 s, four times: generating within 2 s each time, never a
           measuring pause, never a step back
   layer   the team HUD over the picture (3v3, ffa4, 2v2; bars and side panels): on every picture, never an older one
+          (--env PSPRECOMP_TEST_LAYER_STALL=300,1000: also right after long frames; with --env PSPRECOMP_LAYER_CLOCK_OLD=1 that fails)
   off     PSPRECOMP_FRAME_GEN=off: no host process; with --base, [FPS] and the thread count as in the base build
 The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (a) the presented pictures are identical (in one of --tries pairs: the fight is not the same in every boot);
@@ -452,6 +453,7 @@ def case_layer(a, bad):
             first = r.wait(r'\[FG\] generating at')
             r.wait(r'\[FGLAYER\] real=0', count=600, after=first, timeout=200)
             seen = [tuple(map(int, m)) for m in re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) mesh=(\d+) serial=(\d+)', r.log()[first:])]
+            stalls = re.findall(r'\[TEST\] layer stall (\d+) ms', r.log()[first:])
             seen = seen[next((i for i, s in enumerate(seen) if s[1] and s[2]), len(seen)):]   # from the first picture with the whole HUD on
         finally:
             r.close()
@@ -461,6 +463,8 @@ def case_layer(a, bad):
         layers = len({s for _, _, _, s in seen})
         print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d, different layers %d'
               % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back, layers))
+        if stalls:
+            print('%s: stalls during them: %s' % (name, ', '.join('%d of %s ms' % (stalls.count(v), v) for v in sorted(set(stalls), key=int))))
         if gens.count(0) or reals.count(0) or meshes.count(0) or back:
             bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
         if layers < len(reals) / 4:
