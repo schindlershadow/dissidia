@@ -20,7 +20,7 @@ void preload_wait();   // before the first call into the Vulkan loader on anothe
 bool available(std::string* why);
 /// Creates the Vulkan context for `window` (which must have been created with SDL_WINDOW_VULKAN) and installs the GL
 /// entry points into glad's pointers. Returns false (with *err) if Vulkan cannot be used; nothing is installed then.
-bool init(SDL_Window* window, bool vsync, std::string* err);
+bool init(SDL_Window* window, int vsync, std::string* err);
 void shutdown();
 /// SDL_GL_SwapWindow equivalent: submit the frame, flip-blit the default framebuffer to the swapchain, present.
 void swap();
@@ -52,7 +52,7 @@ bool minimized();
 void present_keep(bool on);
 /// False while the display still holds every image of the swap chain: swap() would wait for one. (A true answer has taken the image.)
 bool swap_ready();
-void set_swap_interval(bool vsync);
+void set_swap_interval(int vsync);   // 0 off, 1 on, 2 VRR (psp_present_sync.h)
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).
 void drawable_size(SDL_Window* window, int* w, int* h);
@@ -63,6 +63,7 @@ struct DeviceInfo {
     std::string api;             // "Vulkan 1.2.xxx"
     std::string driver;          // decoded driverVersion
     unsigned vendor = 0;
+    bool discrete = false;       // a graphics card, not a GPU sharing the memory with the CPU
     double vram_total_gb = -1;   // largest device-local heap
 };
 bool device_info(DeviceInfo* out);
@@ -108,6 +109,8 @@ struct TakePrev {
 struct TakeInfo { unsigned draws = 0, passes = 0, blocks = 0, jobs = 0, verts = 0, images = 0, kept = 0, late = 0; };
 bool take_supported();
 unsigned long long take_begin();                    // 0: not now (no Vulkan, no free take): draw as usual
+/// The same for any other float uniform of the bound program (a clock, a place): what the `n` floats at `loc` were. null: nothing to blend.
+void take_prev_uniform(int loc, const float* v, int n);
 void take_prev(const TakePrev* p);                  // for the next draws of the bound program; null: nothing to blend
 /// Vertices that move by themselves: the `n` vertices of `stride` bytes at byte `off` of a vertex buffer were `prev` on the frame before and
 /// are `cur` as recorded (both laid out like the buffer). fmask: the 32-bit words of a vertex that are floats, umask: words of four 8-bit parts.
@@ -134,6 +137,11 @@ bool take_recording();
 /// Test aid: copies of everything that can be drawn into, and putting them back.
 void pictures_save();
 void pictures_restore();
+/// Dynamic resolution. keep_images(true): the memory of deleted render targets is kept for new ones of any size (at most 1 GB), so
+/// a render scale switch needs no new memory. take_gpu_ms(): GPU time per frame, averaged since its last call;
+/// -1 = none measured. Call both on the GL thread.
+void keep_images(bool on);
+double take_gpu_ms();
 /// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
 /// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
 /// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().

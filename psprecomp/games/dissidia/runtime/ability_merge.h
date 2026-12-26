@@ -34,6 +34,7 @@ struct MergeFiles {
 
 // Applies `adds` in order to `base`. `out` gets the new main.bin and every text file that gained records. false (with
 // *err): a base file that cannot be read (the merge then changes nothing).
+std::vector<uint8_t> main_bin_objentry(const std::vector<uint8_t>& main);   // main.bin's table of fighter / costume rows (objentry.bin), {} when it cannot be read
 bool ability_merge(const MergeFiles& base, const std::vector<AbilityAdds>& adds, MergeFiles* out, std::string* log, std::string* err);
 
 

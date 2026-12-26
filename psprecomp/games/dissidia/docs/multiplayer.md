@@ -142,7 +142,7 @@ find the exact frame of a split (the test tools do). Copies with different inter
 frames both have. A split is found at most 9 frames later than with 1, and the repair starts that much later. Each copy
 compares its values with those of every other player, not only with the first answer. With one other player in the group and a
 direct path to them the hashes take that path instead of the server. Every 10 s the log says
-`[NETSYNC] so far: frames compared N, mismatched M` (N: one per frame and other player, M: frames that differ from any player);
+`[NETSYNC] so far: frames compared N, mismatched M` (N: one per frame and other player, M: frames that differ from any player; what counts for a team or free-for-all fight: there `mp_test.py` prints "no lock-step statistics yet" and exits 0 whatever happened, use `mp_diverge.py`);
 the first frame that differs is logged with every field that differs, and a message appears on screen:
 
 ```
@@ -578,9 +578,23 @@ the first 64 KB of the run log (build, settings, mods) and the part from 64 KB b
 (of a longer one the first and the last half; the line comes once per fight, a cut-in or the pause menu is no new one), with `setup.log` (64 KB), `settings.ini` and `env.txt`. About 0.1 MB packed. If the service does not
 answer, one more try after 2 minutes, not while a battle runs. `PSPRECOMP_REPORT_DRYRUN=<folder>` writes the zip there instead.
 
+## Skins
+
+Added skins (loose-file-mods.md "Skins") work online without the other players having the pack. Every skin may be used: it only changes looks, and each machine checks that itself. Nothing is installed: a received skin is there for the match and is gone afterwards.
+
+- **Sending** (`runtime/skin_net.cpp`, the class is tested without the game; `runtime/skin_share.cpp` runs it on the ad-hoc side channel). When a match starts, each player announces the skins of his first two fighters (SHA-256, sizes); the others fetch model, aura and picture in pieces of 1 KB, 64 under way per skin (four skins take about 8 s with 150 ms of lag each way and 2 % loss). Nothing a peer says is trusted: sizes are capped before anything is allocated (2 MB packed per skin, 4 MB per player), the hash must fit, and the model must pass the same checks as one from a pack, with the disc's travel and hit bones to the byte (formats.md). Assist models are not sent: assists wear their usual outfit online.
+- **One decision for all.** Every machine must load the same models, because even a skin's hidden hit bones are only equal up to rounding, and the checksums of a fight compare to the bit. So the setup exchange (net state 8, `own_session.cpp` `skins_wait`) waits until the host has decided: a skin is used when every player holds it. The host decides at once when somebody reports that a skin failed its checks, and after 30 s at the latest (3 s when nobody has a skin and a player says nothing). A skin that is not used becomes the fighter's first outfit on every machine, its owner's too. "Receiving skins: 45%" shows while it waits.
+- **A copy that cannot store skins** (full disk, unwritable folder; asked with `skins_net_room` as the match starts) refuses every skin, also those it holds from the last match, so nobody wears one and its player is told why.
+- **Places.** Six object table rows are kept for this (250..255, ids 953..958, costumes 13..18); every copy has them from the start, with or without skins of its own, as rows without a fighter. A match fills them in the same order everywhere: each player's first fighter by address, then the second ones. More than six skins: the rest wear the first outfit. The files are in `mods/.net_skins` during the match (emptied after it and at every start).
+- **Who wears what**: the game builds a side's record from the party table with `FUN_088FABA4`; there, and in `dissidia_tagteam_ffa_char_look` for fighters made in the battle, an owner's costume number from 5 up is replaced by the agreed place or 1.
+- After the match, or 90 s after the setup when no fight began, the rows are empty again. The rounds of a Group Battle share one setup, so its skins stay until the last round is over. What was received stays in memory while the player is in the group, so a rematch sends nothing twice.
+- Not in PPSSPP-compatible play.
+
+Log: `[SKINS]` lines (`this match: member 0 ... used`, `side 0 fighter 31: look 5 -> 13`). Messages: the top of `skin_net.cpp`. Test aid: `PSPRECOMP_TAGTEAM_TEST_SAVELOOK=<costume>` dresses every fighter of that copy. Host tests: `tests/run_skin_net_test.sh`.
+
 ## Build id (26 Nov)
 
-Both players should run the same build: a different one can desync (plans, line-ups, banters, lock-step state). Every build sends its git commit and a netcode protocol version to the other players: at the end of the pack manifest (once a second while in a lobby; `'V'` u16 protocol, u8 length, commit string - older builds stop reading before it and show up as "an older build") and, in a tag battle, as a `'TV'` message on the roster channel. The log has `[BUILD]` lines. A different commit with the same protocol only warns on screen ("Online: another player runs build X (netcode 1), this game build Y (netcode 1). Fights may desync."). A different protocol version refuses the match on both sides, like a mod pack mismatch ("no match with a player in the lobby: ..."). Bump `kNetProtocolReal` (`runtime/net_packs.cpp`) when a change makes lock-step play incompatible. `PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]` announces another build (tests).
+Both players should run the same build: a different one can desync (plans, line-ups, banters, lock-step state). Every build sends its git commit and a netcode protocol version to the other players: at the end of the pack manifest (once a second while in a lobby; `'V'` u16 protocol, u8 length, commit string - older builds stop reading before it and show up as "an older build") and, in a tag battle, as a `'TV'` message on the roster channel. The log has `[BUILD]` lines. A different commit with the same protocol only warns on screen ("Online: another player runs build X (netcode 2), this game build Y (netcode 2). Fights may desync."). A different protocol version refuses the match on both sides, like a mod pack mismatch ("no match with a player in the lobby: ..."). Bump `kNetProtocolReal` (`runtime/net_packs.cpp`) when a change makes lock-step play incompatible. `PSPRECOMP_NETBUILD_FAKE=<id>[:<protocol>]` announces another build (tests).
 
 ## One MAC per installation
 

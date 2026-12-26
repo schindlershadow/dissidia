@@ -414,7 +414,7 @@ bool Context::recreate_surface(std::string* err) {
 
 // Vertical sync: FIFO, but MAILBOX while timed presentation is on (the presenter thread paces, and a present that blocks
 // under the queue mutex would stall the render thread). Without it: IMMEDIATE, else MAILBOX.
-VkPresentModeKHR Context::present_mode(bool vsync, uint32_t* offered) const {
+VkPresentModeKHR Context::present_mode(int vsync, uint32_t* offered) const {
     uint32_t np = 0; vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &np, nullptr);
     std::vector<VkPresentModeKHR> pm(np); vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &np, pm.data());
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
@@ -425,6 +425,7 @@ VkPresentModeKHR Context::present_mode(bool vsync, uint32_t* offered) const {
         static bool said = false;
         if (mode != VK_PRESENT_MODE_MAILBOX_KHR && !said) { said = true; std::fprintf(stderr, "[VK] timed presentation: no MAILBOX present mode, using FIFO (a slow present stalls rendering)\n"); }
     }
+    if (vsync == 2) for (auto m : pm) if (m == VK_PRESENT_MODE_FIFO_RELAXED_KHR) mode = m;   // VRR: a late frame is shown at once
     if (const char* pe = ENV_HOT("PSPRECOMP_VK_PRESENT")) {   // fifo | mailbox | immediate: pick the present mode by hand (pacing tests)
         const VkPresentModeKHR want = !std::strcmp(pe, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR : !std::strcmp(pe, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
         for (auto m : pm) if (m == want) mode = m;
@@ -433,7 +434,7 @@ VkPresentModeKHR Context::present_mode(bool vsync, uint32_t* offered) const {
     return mode;
 }
 
-bool Context::retime_needed(bool timed, bool vsync) {
+bool Context::retime_needed(bool timed, int vsync) {
     timed_ = timed;
     if (!sc_.handle || sc_.timed == timed) return false;
     const bool differs = present_mode(vsync) != sc_.mode;
@@ -441,7 +442,7 @@ bool Context::retime_needed(bool timed, bool vsync) {
     return differs;
 }
 
-bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
+bool Context::create_swapchain(int w, int h, int vsync, std::string* err) {
     if (!surface_) { if (err) *err = "no surface"; return false; }
     VkSurfaceCapabilitiesKHR caps; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys_, surface_, &caps);
     uint32_t nf = 0; vkGetPhysicalDeviceSurfaceFormatsKHR(phys_, surface_, &nf, nullptr);
@@ -524,7 +525,7 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
                                     ext.height = std::clamp<uint32_t>(h, caps.minImageExtent.height, caps.maxImageExtent.height); }
     uint32_t np = 0;
     const VkPresentModeKHR mode = present_mode(vsync, &np);
-    psp_perfline::present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other";
+    psp_perfline::present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "FIFO_RELAXED" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other";
     std::fprintf(stderr, "[VK] present mode %s (of %u)\n", psp_perfline::present_mode, np);
     uint32_t cnt = std::max(caps.minImageCount + 1, 3u);
     if (caps.maxImageCount && cnt > caps.maxImageCount) cnt = caps.maxImageCount;

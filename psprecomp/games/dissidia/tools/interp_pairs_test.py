@@ -29,7 +29,7 @@ def one(work, out, stage, extra):
         g.stop()
         xp.terminate()
     with open(g.log, errors='replace') as f:
-        rows = re.findall(r'\[INTERP\] .*?: (\d+) 3D draws, (\d+) blended, \d+ no match, \d+ far \((\d+) of', f.read()[skip:])
+        rows = re.findall(r'\[INTERP\] .*?: (\d+) 3D draws, (\d+) blended, \d+ no match, \d+ far, (\d+) of', f.read()[skip:])
     left = [(int(n) - int(b) - int(v), int(n)) for n, b, v in rows if int(n) > 200]
     left = [x for x, n in left if x < n / 2]   # more than half: a camera cut, meant to jump
     bad = sum(x > 10 for x in left)

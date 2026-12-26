@@ -4,7 +4,7 @@
 // The worker thread is real; "the other device" is a second install synced through the same cloud folder.
 #include "psp_cloud_service.h"
 #include "psp_cloud_providers.h"
-#include "psp_http.h"
+#include "hle/psp_http.h"
 #include "psp_savemgr.h"
 #include "cloud_fixture.h"
 
@@ -44,6 +44,8 @@ struct Slow : Provider {
     std::string remove(const std::string& n) override { return p->remove(n); }
 };
 static std::unique_ptr<Provider> slow_provider(const svc::Config& c) { return std::make_unique<Slow>(c.folder); }
+
+extern std::string g_stub_login; extern bool g_stub_login_fresh;   // stub_spectate_key.cpp
 
 int main(int argc, char** argv) {
     if (argc < 2) return 2;
@@ -122,6 +124,19 @@ int main(int argc, char** argv) {
     s = svc::status();
     CHECK(s.state == svc::Status::Idle && s.conflicts == 0);
     CHECK(slurp(A.dir("GameData00") / "DISSIDIA.BIN") == slurp(B.dir("GameData00") / "DISSIDIA.BIN"));
+
+    // the RetroAchievements login: goes up, comes down on a device without one, a newer one replaces the cloud's, no login leaves it alone
+    {
+        const std::string f = cloud + "/retroachievements-login.key";
+        auto sync = [&] { svc::sync_now(); CHECK(idle_after_sync()); };
+        auto up = [&] { const Bytes b = slurp(f); return std::string(b.begin(), b.end()); };
+        CHECK(!fs::exists(f));
+        g_stub_login = "ender\nT1\n"; sync(); CHECK(up() == "ender\nT1\n");
+        g_stub_login.clear(); sync(); CHECK(g_stub_login == "ender\nT1\n" && up() == "ender\nT1\n");
+        g_stub_login = "ender\nT2\n"; sync(); CHECK(up() == "ender\nT1\n");                   // an old one of this device
+        g_stub_login_fresh = true; sync(); CHECK(up() == "ender\nT2\n" && !g_stub_login_fresh);
+        g_stub_login.clear();
+    }
 
     // auto sync off: start-up and after-save do nothing
     c = svc::config(); c.auto_sync = false; svc::set_config(c);

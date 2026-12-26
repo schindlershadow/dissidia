@@ -96,6 +96,10 @@ bool psp_mpeg_frame_info(uint32_t addr, int, uint32_t* serial, int* rows) { if (
 uint8_t psp_refl_encode(const PspReflMaterial&) { return 0; }
 uint32_t psp_refl_generation() { return 1; }
 PspReflMaterial psp_refl_lookup(uint64_t) { return PspReflMaterial{}; }
+// the stage pictures and the raised surfaces (off: no height maps)
+int psp_relief_level() { return 0; }
+int psp_crystals_level() { return 0; }
+bool ge_draw_stage_picture(uint64_t, const uint8_t*, int, int) { return false; }
 bool psp_refl_table_active() { return false; }
 static bool g_pack = false;
 static std::map<uint64_t, bool> g_ready;                 // replacements still "decoding": id -> done

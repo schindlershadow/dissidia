@@ -48,6 +48,9 @@
 static int g_failed = 0, g_skipped = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
 
+// vkgl_core (screen effects, grass) links the drawing code, which asks for what the recompiled game provides.
+#include "test_settings_fg_stubs.h"
+
 static double now_ms() { return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 

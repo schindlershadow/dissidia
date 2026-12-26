@@ -198,6 +198,13 @@ static void test_archives(const fs::path& T) {
     }
     spit(T / "bad.zip", bad);
     CHECK(!psp_savearchive::extract((T / "bad.zip").string(), (T / "x6").string()).empty());
+    // the limit is on what comes out, and the caller's
+    CHECK(psp_savearchive::extract(zip.string(), (T / "x8").string(), 100).find("too big") != std::string::npos);
+    CHECK(psp_savearchive::extract(zip.string(), (T / "x9").string(), 8ull << 30).empty());
+    {   // cut anywhere: an error, never a crash
+        const Bytes whole = slurp(zip);
+        for (size_t n = 0; n < whole.size(); n += 1 + whole.size() / 60) { spit(T / "cut.zip", Bytes(whole.begin(), whole.begin() + std::ptrdiff_t(n))); CHECK(!psp_savearchive::extract((T / "cut.zip").string(), (T / "x10").string()).empty()); }
+    }
     // not an archive
     spit(T / "plain.txt", Bytes{'h', 'i'});
     CHECK(psp_savearchive::detect((T / "plain.txt").string()) == psp_savearchive::Kind::None);

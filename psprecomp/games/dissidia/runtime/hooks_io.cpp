@@ -432,7 +432,7 @@ std::vector<std::string> list_files(const std::string& root, const std::string& 
             t = S_ISDIR(st.st_mode) ? LF_DIR : LF_REG;
         }
         if (t == LF_DIR) {
-            if (rel.empty() && n == "textures") continue;
+            if (rel.empty() && (n == "textures" || n == "skins")) continue;   // (skins/: skins.cpp shows those to the game as DLC)
             if (rel.empty() && n == "texpacks" && !scan_old) continue;   // texture packs: thousands of PNGs, never mod files
             if (::stat((root + "/" + r + "/mod.json").c_str(), &st) == 0) continue;
             for (std::string& x : list_files(root, r)) out.push_back(std::move(x));

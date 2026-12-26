@@ -2,7 +2,7 @@
 """Offline Tag Team through the real menus (title > save > Battle Mode > Tag Team Battle > Mode Select > players screen), one copy, no GPU.
   sps_menus.py OUT --mode 1v1|2v2|3v3|ffa|custom [--ev 'tt.char main 15;tt.done;...'] [--pick main|tag|3] [--fight S] [--forfeit] [--pauses N] [--circle] [--env K=V ...] [--shots]
 --ev: players screen actions over the debug socket (tagteam_menu.cpp ffao_events), in order. --pick: that field's real Player Select, Cross on the fighter under the
-cursor, YES. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
+cursor, YES; --squares N: first Square N times (the next costume), a shot of each. --fight: Done, then S seconds of battle. --forfeit: then the pause menu's forfeit and back to the players screen. --circle: Circle on the players screen.
 --tag: from battle second 11 SELECT + Triangle (the tag-in menu's first bench place) until the tag-in is through; the network sockets opened since the Mode Select are
 listed (the debug socket left out; the game itself opens its ad-hoc socket after the save load). --lobby 'down,left': presses in the Battle Lobby before it is closed.
 --until S: the fight runs to battle second S or its end (game time, so a slow host changes nothing).
@@ -18,7 +18,7 @@ ROWS = {'1v1': 0, '2v2': 1, '3v3': 2, 'ffa': 3, 'custom': 4}
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('out'); ap.add_argument('--work', required=True); ap.add_argument('--mode', choices=ROWS, default='2v2')
-    ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--fight', type=float, default=0)
+    ap.add_argument('--ev', default=''); ap.add_argument('--pick', default=''); ap.add_argument('--squares', type=int, default=0); ap.add_argument('--fight', type=float, default=0)
     ap.add_argument('--tag', action='store_true'); ap.add_argument('--lobby', default=''); ap.add_argument('--until', type=float, default=0); ap.add_argument('--forfeit', action='store_true'); ap.add_argument('--pauses', type=int, default=0); ap.add_argument('--circle', action='store_true'); ap.add_argument('--shots', action='store_true')
     ap.add_argument('--env', nargs='*', default=[])
     a = ap.parse_args()
@@ -141,6 +141,8 @@ def main():
             ev(c); time.sleep(0.4)
         if a.pick:
             ev('tt.pick ' + a.pick); time.sleep(6.0); g.settle(10); shot('select')
+            for k in range(a.squares):   # the next costume
+                g.press('square'); time.sleep(2.0); shot('costume%d' % (k + 1))
             for _ in range(8):   # the fighter under the cursor, then YES
                 if re.search(r'\[SPSHARED\] back from Player Select', open(g.log, errors='replace').read()):
                     break

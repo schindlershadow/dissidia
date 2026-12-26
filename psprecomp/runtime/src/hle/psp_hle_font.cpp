@@ -589,7 +589,7 @@ int hd_scale_cfg() {
         return v ? std::clamp(atoi(v), 1, 6) : 0;
     }();
     if (fixed) return fixed;
-    return std::clamp((int)std::ceil(ge_draw_render_scale()), 3, 6);
+    return std::clamp((int)std::ceil(ge_draw_chosen_scale()), 3, 6);
 }
 
 uint64_t hash_bytes(const uint8_t* p, size_t n) {

@@ -1647,6 +1647,7 @@ static void hle_sceNpDrmEdataSetupKey(uint8_t* rdram, recomp_context* ctx) {
     const int fd = ctx->r[4];
     auto it = g_fd_table.find(fd);
     std::fprintf(stderr, "[NPDRM] sceNpDrmEdataSetupKey(fd=%d) %s\n", fd, it == g_fd_table.end() ? "not open" : "open");
+    if (const char* e = ENV_HOT("PSPRECOMP_TEST_NPDRM_DELAY_MS")) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(e)));   // test: slow storage
     if (it == g_fd_table.end() || it->second.is_dir || it->second.host_fd < 0 || it->second.is_slice) {
         ctx->r[2] = SCE_ERROR_ERRNO_ENOENT;
         return;

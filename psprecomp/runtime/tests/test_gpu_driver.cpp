@@ -128,6 +128,9 @@ int main() {
         std::string cmd = std::string("rm -rf ") + base;
         if (std::system(cmd.c_str())) {}
     }
+    // which chips draw without tiles under Turnip: the big Adreno 7xx (measured on the 740), nothing we have not measured the like of
+    CHECK(direct_drawing("Adreno740v2") && direct_drawing("Adreno730") && direct_drawing("Adreno750v1"));
+    CHECK(!direct_drawing("Adreno710") && !direct_drawing("Adreno725v1") && !direct_drawing("Adreno660v2") && !direct_drawing("Adreno830") && !direct_drawing("Adreno7") && !direct_drawing(""));
     std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

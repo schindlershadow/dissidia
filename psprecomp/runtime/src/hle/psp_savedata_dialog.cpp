@@ -767,11 +767,11 @@ std::string fmt_size(uint64_t bytes) {
 }
 
 // Draws the ICON0 thumbnail (or a placeholder) into a design-unit box.
-void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, float w, float h) {
+void draw_icon(Painter& P, const std::vector<uint8_t>& rgba, int iw, int ih, bool is_new, float x, float y, float w, float h) {
     P.rrect(x - 1, y - 1, w + 2, h + 2, 2.2f, rgb(150, 158, 204));
     const int X0 = int(std::floor(x * P.s)), Y0 = int(std::floor(y * P.s));
     const int X1 = int(std::floor((x + w) * P.s)), Y1 = int(std::floor((y + h) * P.s));
-    const bool have = !e.icon_rgba.empty() && e.icon_w > 0 && e.icon_h > 0;
+    const bool have = iw > 0 && ih > 0 && rgba.size() >= size_t(iw) * size_t(ih) * 4;
     for (int py = Y0; py < Y1; ++py)
         for (int px = X0; px < X1; ++px) {
             if (!have) {
@@ -785,14 +785,14 @@ void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, fl
             float acc[3] = {0, 0, 0};
             for (int sj = 0; sj < 2; ++sj)
                 for (int si = 0; si < 2; ++si) {
-                    float u = (float(px - X0) + 0.25f + 0.5f * float(si)) / float(X1 - X0) * float(e.icon_w) - 0.5f;
-                    float v = (float(py - Y0) + 0.25f + 0.5f * float(sj)) / float(Y1 - Y0) * float(e.icon_h) - 0.5f;
+                    float u = (float(px - X0) + 0.25f + 0.5f * float(si)) / float(X1 - X0) * float(iw) - 0.5f;
+                    float v = (float(py - Y0) + 0.25f + 0.5f * float(sj)) / float(Y1 - Y0) * float(ih) - 0.5f;
                     int u0 = int(std::floor(u)), v0 = int(std::floor(v));
                     float fu = u - float(u0), fv = v - float(v0);
                     for (int dj = 0; dj < 2; ++dj)
                         for (int di = 0; di < 2; ++di) {
-                            int ux = std::clamp(u0 + di, 0, e.icon_w - 1), vy = std::clamp(v0 + dj, 0, e.icon_h - 1);
-                            const uint8_t* q = &e.icon_rgba[(size_t(vy) * size_t(e.icon_w) + size_t(ux)) * 4];
+                            int ux = std::clamp(u0 + di, 0, iw - 1), vy = std::clamp(v0 + dj, 0, ih - 1);
+                            const uint8_t* q = &rgba[(size_t(vy) * size_t(iw) + size_t(ux)) * 4];
                             float wgt = (di ? fu : 1 - fu) * (dj ? fv : 1 - fv) * 0.25f, al = q[3] / 255.f;
                             for (int ch = 0; ch < 3; ++ch)   // composite over near-black like the XMB tile
                                 acc[ch] += wgt * (q[ch] * al + 16.f * (1 - al));
@@ -806,6 +806,7 @@ void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, fl
         P.segment(cx, cy - 7, cx, cy + 7, 1.1f, rgb(140, 150, 204));
     }
 }
+void draw_icon(Painter& P, const SaveEntry& e, bool is_new, float x, float y, float w, float h) { draw_icon(P, e.icon_rgba, e.icon_w, e.icon_h, is_new, x, y, w, h); }
 
 
 // ===========================================================================

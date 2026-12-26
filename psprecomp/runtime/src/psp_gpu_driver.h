@@ -71,6 +71,7 @@ bool parse_releases(const std::string& json, std::vector<Remote>* out, std::stri
 // builds, Qualcomm's own last; newest first within each group.
 void curate(std::vector<Remote>* list, int gpu_gen);
 int gpu_generation();             // 6 / 7 / 8 from /sys/class/kgsl/kgsl-3d0/gpu_model ("Adreno740"), 0 when unknown
+bool direct_drawing(const std::string& gpu_model);   // Turnip on this chip: draw straight to memory, not in tiles
 bool parse_meta(const std::string& json, Installed* out);
 // Unpack an adrenotools package into `dir` (created): meta.json and the library it names, nothing else (no path from the zip is trusted).
 bool unpack_package(const std::vector<uint8_t>& zip, const std::string& dir, Installed* out, std::string* err);

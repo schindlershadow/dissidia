@@ -54,8 +54,9 @@ as `install/`, `mod.json` written) or a zip of PACKAGE.BIN entries named by CRC 
 becomes `install/by_crc/9a5fad56.bin`; names that are no entry of the game's PACKAGE_INFO.BIN are skipped and listed). It refuses,
 installing nothing, anything with a program or script in it (`.py .sh .exe .dll .so .bat .cmd .app .js .blend` ...) and a character
 source folder (`mod.json` + `moveset/`, no `install/`: build it with `charmod.py build` first). Paths that leave the archive are
-refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. Test:
-`tests/run_modzip_test.sh`.
+refused, the unpack is capped at 512 MB, and the folder is written to a temp folder and renamed into place. A costume pack or other DLC
+(`<8 hex>.edat` files of which none is an entry of the disc's index, nothing of a mod beside them) goes to the DLC installer instead, which takes up to
+4 GB ("Skins" below); `is_dlc` tells by the names, before anything is unpacked. Test: `tests/run_modzip_test.sh`.
 
 **ISO patch (xdelta) mods:** a community mod shared as an `.xdelta` patch for the disc image is installed as one of
 these folders by `tools/xdelta_mod.py import` (or the setup's *ISO patch* option): the changed `PACKAGE.BIN` entries
@@ -166,3 +167,22 @@ its assist use the mod's model; the other side gets the retail one. It works on 
   both fighters drawn. `PSPRECOMP_FIND_LOG=1` logs every package lookup with its caller.
 
 Game modules add such saved on/off rows to the Mods page with `psp_settings_add_mod_option` (`psp_settings.h`).
+
+## Skins: costume packs beside each other
+
+A costume pack made for the PSP game reuses the official DLC's rows and file names, so two packs replace each other. *Install a Skin Pack* on the Skins page (or *Install DLC*, the same importer) takes such a pack apart (`runtime/skins.cpp`): files identical to the official DLC (hash table `dlc_official.inc`) are installed as the DLC, every other player costume becomes a **skin** in
+
+`mods/skins/<id>/{skin.json, model.gmo, assist.gmo, aura.exex, face.gim}`
+
+with id = the first 16 hex digits of the model's SHA-256, so the same skin in two packs is kept once. Music and unknown files are left out and counted; damaged models are left out and named.
+
+- **Viewer**: the Skins page shows the chosen skin as a turning model in its idle pose, without its weapons (`skin_view.cpp`: drawn on the processor by a thread of its own, from the skin's `model.gmo`; the game is not involved). It starts after a short rest on a row.
+- **On and off**: Settings > Mods > Skins, by fighter, with the skin's battle picture. Up to 8 per fighter are on (costumes 5..12; 4 stays the official DLC's) and 195 rows in all, a skin with an assist model taking two (rows 55..249; 1..54 are official, 250..255 are for online matches). New skins are switched on in turns over the fighters until the rows run out. Changes apply at the next start.
+- **At start** the skins that are on are shown to the game as more DLC: `dlc_mod.cpp` answers the memory stick look-ups with made-up row files (`mods/skins/.rows`) and the skins' files. The row is a copy of the disc's first costume, so only model, aura and picture differ. The first time, the model gets the disc's travel and hit bones ([formats.md](formats.md): a skin never changes hits) and the disc's `.cosx` is put next to it.
+- A skin that is on but cannot be prepared keeps the usual look; its help text on the Skins page says why (`skin_problem`). The page lists up to 256 skins per fighter.
+- What a crash during an install leaves behind (`mods/.dlc_unpack`, half-written skins) is removed at a start more than an hour later (`skins_clean`).
+- **Extra weapon rows** of a pack are not used: such a skin shows the fighter's usual weapon (18 of the 665 costumes looked at).
+- A costume number without a row (a skin that was switched off or deleted) falls back to the first costume.
+- When two fighters of the same character need different outfits, the game picks from the disc's and the official DLC's only.
+- **Online** the other players see the skin too, for that match only: [multiplayer.md](multiplayer.md) "Skins".
+- Skins are off in PPSSPP-compatible play with Extras off.

@@ -12,7 +12,7 @@
 #include "vk/vkgl.h"
 // which renderer the run "uses", and whether Vulkan can be chosen: never asked of this machine (its probe can fail under load,
 // and the Graphics API row then does nothing)
-namespace testvk { bool active(); bool available(std::string* why); }
+namespace testvk { bool active(); bool available(std::string* why); using vkgl::DeviceInfo; bool device_info(DeviceInfo* out); }
 #include "psp_gl_window.h"   // inline users of the real vkgl: before the rename
 #define vkgl testvk
 #endif
@@ -46,6 +46,7 @@ void test_toast(const char* t, int, int) { g_toast = t; }
 #ifdef PSPRECOMP_HAVE_VKGL
 bool testvk::active() { return g_vulkan_running; }
 bool testvk::available(std::string*) { return true; }
+bool testvk::device_info(DeviceInfo*) { return false; }
 #endif
 void psp_fg_set_mode(FgMode m) { g_applied = m; ++g_mode_calls; }
 FgMode psp_fg_mode() { return g_applied; }

@@ -106,3 +106,5 @@ void render_queue_process();
 
 /// Main-thread idle wait: returns as soon as a list/present is posted or the window has an event, or at `until`.
 void render_queue_wait_for_work(std::chrono::steady_clock::time_point until);
+extern std::chrono::steady_clock::time_point g_render_awake_until;   // until then wait by looking again and again instead of sleeping (psp_frame_hint.h; render thread only)
+extern int64_t g_render_awake_ns;     // time spent on that

@@ -330,7 +330,7 @@ ray-traced effects), render scale, HD textures and the rest are there too. Choic
 ## Window size and scaling (other options)
 
 `play.sh` always passes `--fullscreen` (borderless desktop fullscreen). F11 / Alt+Enter leaves it. Run `run.sh`
-directly for a window: it picks the largest integer scale that fits (2x = 960x544 on the Deck). Options:
+with `--scale N` (2x = 960x544 on the Deck) or `--window WxH` for a window. Options:
 `--scale N`, `--window WxH`, `--fullscreen`, `--stretch`, `--filter nearest|linear|integer`,
 `--integer-scale`, `--tex-filter nearest|linear|game`, `--render-scale N|auto`
 (`PSPRECOMP_SCALE`, `PSPRECOMP_WINDOW`, `PSPRECOMP_FULLSCREEN`, `PSPRECOMP_STRETCH`, `PSPRECOMP_FILTER`,

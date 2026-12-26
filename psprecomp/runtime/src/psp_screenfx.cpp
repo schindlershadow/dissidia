@@ -14,7 +14,9 @@
 #include "psp_env_hot.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
+#include "psp_grass.h"
 #include "psp_rt.h"
+#include "psp_screenfx_glsl.h"
 #include "psp_refl_table.h"
 #include <algorithm>
 #include <atomic>
@@ -499,6 +501,12 @@ int psp_rt_refl_quality() { return rt_level(g_rt_refl_on, ENV_HOT("PSPRECOMP_VK_
 bool psp_rt_refl_enabled() { return psp_rt_refl_quality() != 0; }
 void psp_rt_refl_set_quality(int q) { g_rt_refl_on.store(std::min(3, std::max(0, q))); }
 void psp_rt_refl_set_enabled(bool on) { psp_rt_refl_set_quality(on ? 2 : 0); }
+static std::atomic<int> g_rt_gi{-1};
+bool psp_rt_gi_enabled() {
+    int v = g_rt_gi.load();
+    if (v < 0) { const char* e = std::getenv("PSPRECOMP_RT_GI"); v = e && e[0] == '1' ? 1 : 0; g_rt_gi.store(v); }
+    return v != 0;
+}
 static std::atomic<int> g_rt_refl_fx{-1};
 bool psp_rt_refl_fx_enabled() {
     int v = g_rt_refl_fx.load();
@@ -549,74 +557,15 @@ float env_float(const char* name, float dflt) {
     return (v && v[0]) ? float(std::atof(v)) : dflt;
 }
 
-const char* const k_vs = R"GLSL(
-out vec2 v_uv;
-void main() {
-    vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
-    v_uv = p;
-    gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-}
-)GLSL";
-
-// Shared by the passes.
-const char* const k_common = R"GLSL(
-in vec2 v_uv;
-uniform sampler2D u_depth;
-uniform vec2 u_size;        // full-resolution size of the depth texture
-uniform vec2 u_step;        // one texel of the pass being drawn, in uv (the neighbours for normals / blur)
-uniform mat4 u_proj;
-uniform mat4 u_inv;
-uniform vec2 u_dr;          // glDepthRange near, far
-uniform float u_clearz;     // the cleared (background) depth
-uniform float u_sky;        // depth_t above which a pixel is the sky dome / background
-uniform vec2 u_fade;        // view distance where the effects start to fade out / are gone (the 16-bit depth is too coarse far away)
-
-uniform int u_depth_snap;    // 0 = the old unsnapped read (PSPRECOMP_FX_DEPTH_SNAP=0, for comparison)
-// The depth at uv, from one definite full-resolution texel. The passes run at half resolution, where a pixel's centre lies exactly on
-// the border between two depth texels: nearest sampling then picks either one depending on the GPU's rounding (Adreno / Turnip did
-// not do it consistently), so the normals rebuilt from neighbouring depths jumped in bands along pixel columns and depth contours,
-// and AO and the ray-traced shadow's facing term drew evenly spaced lines on walls (RP6, render scale 2). The quarter-texel pull-back
-// makes every read land inside a texel.
-// The position is rebuilt at the same texel centre the depth came from (vpos): a depth from one place and a screen position from another
-// put a point off its surface by up to half a texel's depth change, which is large on a floor seen at a low angle (lines across floors).
-uniform int u_snap_split;   // debug PSPRECOMP_FX_SNAP_SPLIT=1
-vec2 snap_uv(vec2 uv) { return u_depth_snap == 0 ? uv : (floor(uv * u_size - 0.25) + 0.5) / u_size; }
-float wd_at(vec2 uv) { return texture(u_depth, snap_uv(uv)).r; }
-float depth_t(float wd) { return (wd - u_dr.x) / (u_dr.y - u_dr.x); }   // 0 at the near plane, 1 at the far plane
-bool is_far(float wd) { return abs(wd - u_clearz) < 3.0 / 65535.0 || depth_t(wd) > u_sky; }
-vec3 vpos(vec2 uv, float wd) {
-    float z = depth_t(wd) * 2.0 - 1.0;
-    vec2 ps = (u_snap_split != 0 && v_uv.x < 0.5) ? uv : snap_uv(uv);   // debug split: the left half rebuilds at the unsnapped point
-    vec4 p = u_inv * vec4(ps * 2.0 - 1.0, z, 1.0);
-    return p.xyz / p.w;
-}
-vec3 vpos(vec2 uv) { return vpos(uv, wd_at(uv)); }
-// View-space z straight from the projection (no matrix product): used where only the depth along the view axis matters.
-float vz(float wd) {
-    float ndc = depth_t(wd) * 2.0 - 1.0;
-    return (u_proj[3][2] - ndc * u_proj[3][3]) / (ndc * u_proj[2][3] - u_proj[2][2]);
-}
-float dist_fade(float lp) { return 1.0 - smoothstep(u_fade.x, u_fade.y, lp); }
-// Surface normal from the depth neighbours (the side with the smaller jump on each axis), facing the camera.
-vec3 normal_at(vec2 uv, vec3 P) {
-    vec2 px = u_step;
-    vec3 a = vpos(uv + vec2(px.x, 0.0)), b = vpos(uv - vec2(px.x, 0.0));
-    vec3 c = vpos(uv + vec2(0.0, px.y)), d = vpos(uv - vec2(0.0, px.y));
-    vec3 dx = abs(length(a) - length(P)) < abs(length(b) - length(P)) ? a - P : P - b;
-    vec3 dy = abs(length(c) - length(P)) < abs(length(d) - length(P)) ? c - P : P - d;
-    vec3 n = normalize(cross(dx, dy));
-    if (dot(n, P) > 0.0) n = -n;      // the camera is at the origin
-    return n;
-}
-float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
-)GLSL";
-
 // Pass 1 (half resolution): AO + contact shadow -> o_fx, reflection (premultiplied) -> o_refl.
 const char* const k_fs_main = R"GLSL(
 layout(location = 0) out vec4 o_fx;
 layout(location = 1) out vec4 o_refl;
 uniform sampler2D u_color;  // the scene, half resolution (reflection source)
 uniform float u_radius;     // AO radius as a fraction of the distance to the camera
+uniform int u_have_grass;   // 1: u_grass is 0 where a grass blade is (psp_grass.h), 1 elsewhere
+uniform sampler2D u_grass;
+bool grass_at(vec2 uv) { return u_have_grass != 0 && texture(u_grass, snap_uv(uv)).r < 0.5; }
 uniform int u_n_ao;         // samples per effect; 0 = effect off
 uniform int u_n_cs;
 uniform int u_n_ssr;
@@ -700,15 +649,16 @@ void main() {
     float ao = 1.0;
     if (u_n_ao > 0) {
         float rad = u_radius * lp;
-        vec3 up = abs(n.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
-        vec3 tx = normalize(cross(up, n)), ty = cross(n, tx);
+        vec3 an = grass_at(v_uv) ? u_up : n;   // blades are as bright as the ground they grow from, and do not shade it or each other: thousands of thin ones only made it dark
+        vec3 up = abs(an.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
+        vec3 tx = normalize(cross(up, an)), ty = cross(an, tx);
         float occ = 0.0;
         for (int i = 0; i < u_n_ao; ++i) {
             float t = (float(i) + 0.5) / float(u_n_ao);
             float a = noise * 6.2831853 + float(i) * 2.39996323;
             float c = mix(0.12, 1.0, fract(float(i) * 0.618034 + noise));
             float s = sqrt(1.0 - c * c);
-            vec3 dir = tx * (cos(a) * s) + ty * (sin(a) * s) + n * c;
+            vec3 dir = tx * (cos(a) * s) + ty * (sin(a) * s) + an * c;
             vec3 S = P + dir * (rad * mix(0.15, 1.0, t * t));
             vec4 cl = u_proj * vec4(S, 1.0);
             if (cl.w <= 1e-5) continue;
@@ -717,7 +667,7 @@ void main() {
             float wd2 = wd_at(uv2);
             if (is_far(wd2)) continue;
             float dq = length(vpos(uv2, wd2)), ds = length(S);
-            if (ds - dq > 0.02 * rad) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
+            if (ds - dq > 0.02 * rad && !grass_at(uv2)) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
         }
         ao = mix(1.0, 1.0 - occ / float(u_n_ao), fd);
     }
@@ -1055,7 +1005,7 @@ struct Prog {
     GLuint id = 0;
     bool failed = false;
 };
-Prog g_main_p, g_blur_p, g_mul_p, g_refl_p, g_main_rt_p, g_main_rt_sky_p, g_env_p, g_mask_p, g_rblur_p, g_rmask_p;
+Prog g_main_p, g_blur_p, g_mul_p, g_refl_p, g_main_rt_p, g_main_rt_sky_p, g_env_p, g_mask_p, g_rblur_p, g_rmask_p, g_gi_p, g_gi_temporal_p, g_gi_blur_p, g_gi_mean_p, g_gi_apply_p;
 
 // Ray-queried contact shadow (PSPRECOMP_VK_RT, Vulkan only; docs/VULKAN_PORT.md): the pass-1 shader with the screen-space march
 // replaced by a ray query from the surface toward the light against the frame's world-space triangles (psp_rt.h). The GL
@@ -1099,27 +1049,7 @@ uniform float u_fx_alb;     // the least albedo an effect light sees
 uniform int u_mark0;        // markers for lights [u_mark0, u_mark1) (the stage's own, not EX cores / effects)
 uniform int u_mark1;
 //@SKY_DECL
-uniform int u_env_on;
-// The sky seen in world direction d. A direction never on screen yet (overhead, behind the camera) falls back to the same
-// bearing nearer the horizon, which the camera sees most. rgb is the colour, a how sure (0: not seen at all).
-vec4 sky_map(vec3 d) {
-    if (u_env_on == 0) return vec4(0.0);
-    float az = atan(d.z, d.x);
-    float el = asin(clamp(d.y, -1.0, 1.0));
-    vec3 acc = vec3(0.0);
-    float aa = 0.0;
-    for (int i = 0; i < 4; ++i) {
-        float e = el * (1.0 - float(i) / 3.0 * 0.85);
-        vec4 s = texture(u_env, vec2(az / 6.2831853 + 0.5, e / 3.14159265 + 0.5));
-        if (s.a > 0.02) {
-            float c = min(1.0, s.a * 1.5) * (1.0 - aa);
-            acc += s.rgb / s.a * c;
-            aa += c;
-        }
-        if (aa > 0.95) break;
-    }
-    return aa > 0.0 ? vec4(acc / aa, aa) : vec4(0.0);
-}
+//@SKY_MAP
 )GLSL";
 // Ray-traced reflection: the closest hit along the reflected view ray. A hit shows the triangle's colour captured at
 // draw time (rt_tri_col[]), or the real shaded scene colour where the hit point is visible on screen. A miss shows the
@@ -1388,6 +1318,7 @@ std::string rt_main_source(bool sky) {
     }
     rep("//@RT_DECL", k_rt_decl);
     rep("//@SKY_DECL", sky ? "" : "#define u_env u_color");
+    rep("//@SKY_MAP\n", k_sky_map);
     rep("//@RT_CODE", k_rt_code);
     rep("//@RT_REFL", k_rt_refl);
     rep("//@RT_LIGHTS", k_rt_lights);
@@ -1406,7 +1337,10 @@ GLuint g_refl_fbo = 0;                                        // refl alone (the
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
 bool g_rm_ok = false;                                         // both masks' targets are there (ensure_mask_targets)
-GLuint g_rm_vao = 0, g_rm_vbo = 0;
+GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_ibo = 0;
+GLuint g_grass_fbo = 0, g_grass_tex = 0;                      // where grass blades are, full resolution, over the scene's depth copy; made when there is grass
+GLuint g_gi_tex[5] = {0, 0, 0, 0, 0}, g_gi_fbo[5] = {0, 0, 0, 0, 0};   // light trial: 0 this frame's rays (then blur scratch), 1 / 2 the averages, 3 the result, 4 the mean (one texel)
+bool g_gi_have = false;                                       // the averages hold the last frame
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
 int g_env_stage = -2;
 constexpr int kEnvW = 512, kEnvH = 256;
@@ -1506,6 +1440,9 @@ void free_targets() {
         if (f[i]) glDeleteFramebuffers(1, &f[i]);
         if (t[i]) glDeleteTextures(1, &t[i]);
     }
+    if (g_gi_fbo[0]) { glDeleteFramebuffers(5, g_gi_fbo); glDeleteTextures(5, g_gi_tex); g_gi_fbo[0] = 0; }
+    if (g_grass_fbo) { glDeleteFramebuffers(1, &g_grass_fbo); glDeleteTextures(1, &g_grass_tex); g_grass_fbo = g_grass_tex = 0; }
+    g_gi_have = false;
     g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = g_rmf_fbo = 0;
     g_rm_tex = g_rm_depth = g_rmf_tex = g_rmf_depth = 0;
     g_rm_ok = false;
@@ -1683,7 +1620,7 @@ int psp_fx_ssr() {
 }
 void psp_fx_set_ssr(int level) { g_sr.store(level < 0 ? 0 : level > 3 ? 3 : level); }
 
-bool psp_screenfx_active() { return psp_fx_ssao() || psp_fx_contact() || psp_fx_ssr() || psp_rt_active() || psp_rt_refl_active(); }
+bool psp_screenfx_active() { return psp_fx_ssao() || psp_fx_contact() || psp_fx_ssr() || psp_rt_active() || psp_rt_refl_active() || psp_rt_gi_active(); }
 
 void psp_screenfx_idle() {
     static int off = 0;   // presents since the last effect was switched off
@@ -1789,6 +1726,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     { const float l = std::sqrt(wl[0] * wl[0] + wl[1] * wl[1] + wl[2] * wl[2]); if (l > 1e-6f) for (float& c : wl_n) c /= l; }
     bool use_rt = false;
     const bool use_rt_sh = sc.rt_ready && cs > 0 && psp_rt_enabled(), use_rt_refl = sc.rt_ready && rt_refl_on;
+    const bool use_gi = sc.rt_ready && psp_rt_gi_active() && build(g_gi_p, rt_gi_source().c_str()) && build(g_gi_temporal_p, k_fs_gi_temporal)
+                        && build(g_gi_blur_p, k_fs_gi_blur) && build(g_gi_mean_p, k_fs_gi_mean) && build(g_gi_apply_p, k_fs_gi_apply);
     if (use_rt_sh || use_rt_refl) {
         Prog& rp = use_rt_refl ? g_main_rt_sky_p : g_main_rt_p;
         if (!rp.id && !rp.failed) { const std::string src = rt_main_source(use_rt_refl); build(rp, src.c_str()); }
@@ -1812,7 +1751,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     // The colour copy is also the albedo of the stage / effect lights and holds the fighter mask (its alpha): without reflections it was not
     // made, so lights read whatever the texture held (black once the fighter mask pass rendered into it: no stage lights since #68).
-    if (sr || n_lights > 0 || (cs > 0 && sc.fighters)) {
+    if (sr || n_lights > 0 || use_gi || (cs > 0 && sc.fighters)) {
         glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_color_fbo);
         glBlitFramebuffer(0, 0, w, h, 0, 0, g_hw, g_hh, GL_COLOR_BUFFER_BIT, GL_LINEAR);
     }
@@ -1853,15 +1792,45 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
 
     float vm[16] = {sc.view[0], sc.view[1], sc.view[2], 0.f, sc.view[3], sc.view[4], sc.view[5], 0.f,
                     sc.view[6], sc.view[7], sc.view[8], 0.f, sc.view[9], sc.view[10], sc.view[11], 1.f};
+    // 0: where grass blades are, for the ambient occlusion: the same draws once more, blended to 0, kept where the scene's depth is theirs
+    bool have_grass = false;
+    if (ao && psp_grass_level() > 0) {
+        if (!g_grass_fbo) {
+            g_grass_tex = make_tex(GL_R8, GL_RED, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
+            glGenFramebuffers(1, &g_grass_fbo);
+            glBindFramebuffer(GL_FRAMEBUFFER, g_grass_fbo);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_grass_tex, 0);
+            glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_depth_tex, 0);
+            if (!complete()) std::fprintf(stderr, "[SCREENFX] grass mask incomplete\n");
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, g_grass_fbo);
+        glViewport(0, 0, w, h);
+        glClearColor(1.f, 1.f, 1.f, 1.f);
+        glClear(GL_COLOR_BUFFER_BIT);
+        bind_tex(0, g_color_tex, g_smp_lin);   // not the depth it draws over
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_EQUAL);
+        glDepthMask(GL_FALSE);
+        glDepthRange(sc.near_z, sc.far_z);
+        glEnable(GL_BLEND);
+        glBlendEquation(GL_FUNC_ADD);
+        glBlendFunc(GL_ZERO, GL_ZERO);
+        have_grass = psp_grass_draw_again(sc.view);
+        glDisable(GL_BLEND);
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_TRUE);
+        glDepthRange(0.0, 1.0);
+        glBindVertexArray(g_vao);
+    }
     // 0a: the reflectivity mask into the alpha of the half-resolution colour copy (k_fs_mask)
     // (it also marks where fighters are, material byte 1, when their shadows on themselves are left out: psp_ge_draw.cpp fighter_capture)
     const bool refl_mask = sr && sc.refl_table;
-    const bool fmask_want = cs > 0 && sc.fighters;
+    const bool fmask_want = (cs > 0 || use_gi) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && sc.refl_tris && sc.refl_nverts >= 3 && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
+    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
-        if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); }
+        if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); glGenBuffers(1, &g_rm_ibo); }
         glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
         glViewport(0, 0, w, h);
         glDepthMask(GL_TRUE);
@@ -1875,17 +1844,23 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(glGetUniformLocation(g_rmask_p.id, "u_byte"), 1.f / 255.f);
         glBindVertexArray(g_rm_vao);
         glBindBuffer(GL_ARRAY_BUFFER, g_rm_vbo);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float), sc.refl_tris, GL_STREAM_DRAW);
+        const GLsizeiptr mesh_size = (GLsizeiptr)sc.refl_mesh_nverts * 5 * sizeof(float), tris_size = (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float);
+        glBufferData(GL_ARRAY_BUFFER, mesh_size + tris_size, nullptr, GL_STREAM_DRAW);
+        if (mesh_size) glBufferSubData(GL_ARRAY_BUFFER, 0, mesh_size, sc.refl_mesh);
+        if (tris_size) glBufferSubData(GL_ARRAY_BUFFER, mesh_size, tris_size, sc.refl_tris);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_ibo);
+        if (sc.refl_mesh_n) glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)sc.refl_mesh_n * 4, sc.refl_mesh_idx, GL_STREAM_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)0);
         glEnableVertexAttribArray(1);
         glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)(4 * sizeof(float)));
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);   // the stage's reflective triangles
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.refl_mesh_n) glDrawRangeElements(GL_TRIANGLES, 0, sc.refl_mesh_nverts - 1, sc.refl_mesh_n, GL_UNSIGNED_INT, nullptr);
+        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
         glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);                         // the fighters', into their own mask and depth
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 1);
-        glDrawArrays(GL_TRIANGLES, 0, sc.refl_nverts);
+        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthRange(0.0, 1.0);
@@ -1913,7 +1888,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
 
     // 0: the sky map (ray-traced reflections only), from this frame's sky pixels
     bool have_env = false;
-    if (use_rt && use_rt_refl && build(g_env_p, k_fs_env)) {
+    if (((use_rt && use_rt_refl) || use_gi) && build(g_env_p, k_fs_env)) {
         const int sid = psp_stage_id();
         if (!g_env_fbo) {
             if (g_env_fbo) glDeleteFramebuffers(1, &g_env_fbo);
@@ -1946,6 +1921,83 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         }
     }
 
+    // Light trial (PSPRECOMP_RT_GI): one ray per pixel, averaged with the last frames, blurred
+    auto gi_trace = [&]() {
+        if (!g_gi_fbo[0]) {
+            glGenFramebuffers(5, g_gi_fbo);
+            for (int i = 0; i < 5; ++i) {
+                g_gi_tex[i] = make_tex(GL_RGBA16F, GL_RGBA, GL_HALF_FLOAT, i < 4 ? g_hw : 1, i < 4 ? g_hh : 1, GL_LINEAR);
+                glBindFramebuffer(GL_FRAMEBUFFER, g_gi_fbo[i]);
+                glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_gi_tex[i], 0);
+            }
+        }
+        static float prev_v[16], prev_p[16], prev_eye[3];
+        static int prev_stage = -2, cur = 1;
+        static unsigned frame = 0;
+        float vinv[16], to_prev[16];
+        if (!invert4(vm, vinv)) return;
+        const float eye2 = (vinv[12] - prev_eye[0]) * (vinv[12] - prev_eye[0]) + (vinv[13] - prev_eye[1]) * (vinv[13] - prev_eye[1]) + (vinv[14] - prev_eye[2]) * (vinv[14] - prev_eye[2]);
+        const int sid = psp_stage_id();
+        const bool keep = g_gi_have && sid == prev_stage && eye2 < 9.f;   // a camera cut or a new stage starts over
+        for (int c = 0; c < 4; ++c) for (int r = 0; r < 4; ++r) { to_prev[c * 4 + r] = 0; for (int k = 0; k < 4; ++k) to_prev[c * 4 + r] += prev_v[k * 4 + r] * vinv[c * 4 + k]; }
+        glViewport(0, 0, g_hw, g_hh);
+        GLuint p = g_gi_p.id;
+        glBindFramebuffer(GL_FRAMEBUFFER, g_gi_fbo[0]);
+        set_common(p, g_hw, g_hh);
+        bind_tex(1, g_color_tex, g_smp_nn);
+        bind_tex(2, have_env ? g_env_tex : g_color_tex, g_smp_lin);
+        glUniform1i(loc(p, "u_color"), 1);
+        glUniform1i(loc(p, "u_env"), 2);
+        glUniform1i(loc(p, "u_env_on"), have_env ? 1 : 0);
+        glUniformMatrix4fv(loc(p, "u_view_inv"), 1, GL_FALSE, vinv);
+        glUniform3f(loc(p, "u_light_w"), wl_n[0], wl_n[1], wl_n[2]);
+        glUniform1i(loc(p, "u_sun"), stage_no_sun() ? 0 : 1);
+        glUniform1i(loc(p, "u_fmask"), fmask ? 1 : 0);
+        glUniform1i(loc(p, "u_frame"), int(++frame & 1023));
+        glUniform1f(loc(p, "u_len"), env_float("PSPRECOMP_RT_GI_LEN", 150.f));
+        glUniform1f(loc(p, "u_rt_self_len"), env_float("PSPRECOMP_RT_SELF_LEN", 3.f));
+        glUniform1f(loc(p, "u_rt_sky_dist"), env_float("PSPRECOMP_FX_SKY_DIST", 150.f));
+        glUniform3f(loc(p, "u_rt_sky"), env_float("PSPRECOMP_RT_SKY_R", 0.45f), env_float("PSPRECOMP_RT_SKY_G", 0.55f), env_float("PSPRECOMP_RT_SKY_B", 0.75f));
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        const int old = cur; cur = 3 - cur;
+        p = g_gi_temporal_p.id;
+        glBindFramebuffer(GL_FRAMEBUFFER, g_gi_fbo[cur]);
+        set_common(p, g_hw, g_hh);
+        bind_tex(1, g_gi_tex[0], g_smp_nn);
+        bind_tex(2, g_gi_tex[old], g_smp_lin);
+        glUniform1i(loc(p, "u_cur"), 1);
+        glUniform1i(loc(p, "u_hist"), 2);
+        glUniformMatrix4fv(loc(p, "u_to_prev"), 1, GL_FALSE, to_prev);
+        glUniformMatrix4fv(loc(p, "u_prev_proj"), 1, GL_FALSE, prev_p);
+        glUniform1f(loc(p, "u_keep"), keep ? env_float("PSPRECOMP_RT_GI_KEEP", 0.9f) : 0.f);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        static const bool raw = ENV_HOT("PSPRECOMP_RT_GI_SHOW") && std::atoi(ENV_HOT("PSPRECOMP_RT_GI_SHOW")) == 1;
+        p = g_gi_blur_p.id;
+        for (int pass = raw ? 1 : 0; pass < 2; ++pass) {
+            glBindFramebuffer(GL_FRAMEBUFFER, g_gi_fbo[pass ? 3 : 0]);
+            set_common(p, g_hw, g_hh);
+            bind_tex(1, pass ? g_gi_tex[0] : g_gi_tex[cur], g_smp_nn);
+            glUniform1i(loc(p, "u_gi"), 1);
+            glUniform2f(loc(p, "u_dir"), pass ? 0.f : 2.f / g_hw, pass && !raw ? 2.f / g_hh : 0.f);   // raw: no blur at all
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+        }
+        p = g_gi_mean_p.id;
+        glBindFramebuffer(GL_FRAMEBUFFER, g_gi_fbo[4]);
+        glViewport(0, 0, 1, 1);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        set_common(p, 1, 1);
+        bind_tex(1, g_gi_tex[3], g_smp_nn);
+        glUniform1i(loc(p, "u_gi"), 1);
+        glUniform1f(loc(p, "u_w"), g_gi_have && sid == prev_stage ? 0.03f : 1.f);   // follows over about half a second at 60 fps
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glDisable(GL_BLEND);
+        glViewport(0, 0, g_hw, g_hh);
+        std::memcpy(prev_v, vm, sizeof vm); std::memcpy(prev_p, sc.proj, sizeof prev_p);
+        for (int k = 0; k < 3; ++k) prev_eye[k] = vinv[12 + k];
+        prev_stage = sid; g_gi_have = true;
+    };
+
     // 1: AO + contact shadow + reflection (half resolution)
     Prog& mp = !use_rt ? g_main_p : use_rt_refl ? g_main_rt_sky_p : g_main_rt_p;
     glBindFramebuffer(GL_FRAMEBUFFER, g_main_fbo);
@@ -1954,6 +2006,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     bind_tex(1, g_color_tex, g_smp_lin);
     glUniform1i(loc(mp.id, "u_color"), 1);
     glUniform1f(loc(mp.id, "u_radius"), radius);
+    glUniform1i(loc(mp.id, "u_have_grass"), have_grass ? 1 : 0);
+    if (have_grass) { bind_tex(5, g_grass_tex, g_smp_nn); glUniform1i(loc(mp.id, "u_grass"), 5); }
     glUniform1i(loc(mp.id, "u_n_ao"), k_n_ao[ao]);
     glUniform1i(loc(mp.id, "u_n_cs"), k_n_cs[cs]);
     glUniform1i(loc(mp.id, "u_n_ssr"), k_n_ssr[sr]);
@@ -2019,7 +2073,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         { static const bool split = ENV_HOT("PSPRECOMP_FX_LIGHT_SPLIT") != nullptr; glUniform1i(loc(mp.id, "u_fx0"), g_light_fx0); glUniform1i(loc(mp.id, "u_fx_split"), split ? 1 : 0); glUniform1f(loc(mp.id, "u_fx_alb"), env_float("PSPRECOMP_FX_LIGHT_MIN_ALBEDO", 0.15f)); }
         glUniform1i(loc(mp.id, "u_sel"), g_light_sel + g_light_first); glUniform1i(loc(mp.id, "u_mark0"), mark_all ? 0 : g_light_first); glUniform1i(loc(mp.id, "u_mark1"), mark_all ? 64 : g_light_end);   // (the Vulkan GL layer has no glUniform2i)
     }
-    glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (ao || cs || sr || n_lights) glDrawArrays(GL_TRIANGLES, 0, 3);
+    if (use_gi) gi_trace(); else g_gi_have = false;   // switched off: the averages are old
     ts_mark(2);
 
     // 2: blur AO / shadow there and back
@@ -2073,6 +2128,30 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(loc(g_mul_p.id, "u_cs_amt"), cs_amt);
         glDrawArrays(GL_TRIANGLES, 0, 3);
     }
+    if (use_gi) {   // the light trial scales the picture; reflections go over it
+        static const int show = ENV_HOT("PSPRECOMP_RT_GI_SHOW") ? std::atoi(ENV_HOT("PSPRECOMP_RT_GI_SHOW")) : 0;   // 1 the raw rays, 2 averaged and blurred
+        static const int split = ENV_HOT("PSPRECOMP_RT_GI_SPLIT") ? std::atoi(ENV_HOT("PSPRECOMP_RT_GI_SPLIT")) : 0;   // 1 the left half without, 2 on / off every second
+        const GLuint p = g_gi_apply_p.id;
+        glEnable(GL_BLEND);
+        if (show) glBlendFunc(GL_ONE, GL_ZERO); else glBlendFunc(GL_DST_COLOR, GL_SRC_COLOR);   // 2 x dst x factor
+        set_common(p, w, h);
+        bind_tex(1, g_gi_tex[3], g_smp_nn);
+        glUniform1i(loc(p, "u_gi"), 1);
+        glUniform2f(loc(p, "u_half"), float(g_hw), float(g_hh));
+        bind_tex(2, g_gi_tex[4], g_smp_nn);
+        glUniform1i(loc(p, "u_mean"), 2);
+        bool on = true;
+        if (split == 2) {   // a second on, a second off
+            static const auto t0 = std::chrono::steady_clock::now();
+            static bool was = false;
+            on = int(std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count()) & 1;
+            if (on != was) { std::fprintf(stderr, "[GI] %s\n", on ? "on" : "off"); was = on; }
+        }
+        glUniform1f(loc(p, "u_amt"), on ? env_float("PSPRECOMP_RT_GI_AMT", 1.f) : 0.f);
+        glUniform1i(loc(p, "u_show"), show ? 1 : 0);
+        glUniform1i(loc(p, "u_split"), split == 1 ? 1 : 0);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+    }
     ts_mark(4);
     if (sr || n_lights) {
         glEnable(GL_BLEND);
@@ -2090,7 +2169,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     glDisable(GL_BLEND);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glBindVertexArray(0);
-    for (int u = 4; u >= 0; --u) {
+    for (int u = 5; u >= 0; --u) {
         glActiveTexture(GL_TEXTURE0 + u);
         glBindSampler(u, 0);
         glBindTexture(GL_TEXTURE_2D, 0);

@@ -10,6 +10,8 @@
 #include "gw.h"
 #include "hle/psp_hle.h"
 #include "hle/psp_hle_adhoc.h"
+#include "skin_share.h"
+#include "skins.h"
 #include <atomic>
 #include <algorithm>
 #include <chrono>
@@ -24,6 +26,7 @@
 #include <vector>
 
 bool dissidia_tagteam_overflow_member(); int overflow_index();   // tagteam.cpp
+bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]);   // tagteam.cpp: of a tag battle or Free-for-all
 namespace {
 constexpr uint16_t CH_OWNREC = 6, CH_OWNBAR = 7, CH_OWNSTAT = 9;   // (8: tagteam_menu.cpp kChCpuEdit)
 constexpr uint32_t kPartyTablePtr = 0x089D7F38u, kRowOff = 0x70Cu, kPartySz = 0x6A68u, kRowSz = 0x1548u, kChunk = 960u;
@@ -316,6 +319,63 @@ void dissidia_own_status_reset(uint8_t* rd) {
     g_st_mine.id = -1; g_st_peer.clear(); g_st_all = false; std::memset(g_ram + psp_off(kStatTab), 0, 10 * 18);
 }
 
+// ---- the skins of the match (docs/multiplayer.md "Skins") ----
+static int call_object_id(uint8_t* rd, recomp_context* ctx, int ch, int costume, int kind) {   // FUN_088FB934: a model's object id, -1 = none
+    const FuncPtr f = psp_dispatch_probe_lookup(0x088FB934u);
+    if (!f) return -1;
+    const recomp_context saved = *ctx;
+    ctx->r[4] = ch; ctx->r[5] = costume; ctx->r[6] = kind; ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256);
+    f(rd, ctx);
+    const int id = static_cast<int>(ctx->r[2]);
+    *ctx = saved;
+    return id;
+}
+static FuncPtr g_link_check = nullptr;   // FUN_08907C0C: retail's link check (lost -> event 5)
+// Before the setup exchange (either kind) runs: every machine must load the same models, so it waits here until the group has agreed on the skins.
+static bool skins_wait(uint8_t* rd, recomp_context* ctx, uint32_t root) {
+    g_ram = rd;
+    if (psp_adhoc_retail_mode() || !table()) return false;   // (a PPSSPP player has no skins: member_look then gives the usual outfit)
+    if (const char* t = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_SAVELOOK"))   // test aid, as in tagteam.cpp save_look: also in the records the others get
+        for (int p = 0; p < 2; p++) for (int r = 0; r < 5; r++) if (owner_of(p, r) == own_id()) table()[kRowOff + kPartySz * static_cast<uint32_t>(p) + kRowSz * static_cast<uint32_t>(r) + 0x774] = static_cast<uint8_t>(std::atoi(t));
+    DissidiaSkinPick picks[2];
+    if (!dissidia_tagteam_own_picks(picks)) {
+        int n = 0;
+        for (int p = 0; p < 2; p++) for (int r = 0; r < 5; r++) {
+            const uint8_t* row = table() + kRowOff + kPartySz * static_cast<uint32_t>(p) + kRowSz * static_cast<uint32_t>(r);
+            if (owner_of(p, r) == own_id() && row[0] && n < 2) picks[n++] = {row[0], row[0x774]};
+        }
+    }
+    if (!dissidia_skin_match_wait(rd, own_id(), picks)) return false;
+    if (g_link_check) { const recomp_context saved = *ctx; ctx->r[4] = static_cast<int32_t>(root); ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256); g_link_check(rd, ctx); *ctx = saved; }
+    return true;
+}
+// FUN_088FABA4(side, row of the party table) makes a side's record for the fight. A look that is an added skin's means nothing on the other
+// machines: the agreed skin or the first outfit takes its place, and an assist wears its first outfit.
+static void side_from_row(uint8_t* rd, recomp_context* ctx, FuncPtr orig) {
+    const uint32_t side = static_cast<uint32_t>(ctx->r[4]), row = static_cast<uint32_t>(ctx->r[5]);
+    orig(rd, ctx);
+    g_ram = rd;
+    const uint32_t t = r32(kPartyTablePtr);
+    if (side > 1 || !okp(t) || row < t + kRowOff || !psp_adhoc_in_session()) return;
+    const uint32_t p = (row - t - kRowOff) / kPartySz, r = (row - t - kRowOff) % kPartySz / kRowSz;
+    if (p > 1 || r > 4) return;
+    uint8_t* s = rd + psp_off(0x09AFB8A0u + 0x1060u * side);   // +0x774 look, +0xF3A model id, +0xF3E assist id, +0x1058 the characters and costumes of both
+    const auto first = [&](int ch, int kind) { return static_cast<uint16_t>(call_object_id(rd, ctx, ch, 1, kind)); };
+    if (s[0x774] >= dissidia_skins::kFirstCostume) {
+        int id = -1;
+        const int look = dissidia_skin_match_member_look(owner_of(static_cast<int>(p), static_cast<int>(r)), s[0], &id);
+        const uint16_t m = id >= 0 ? static_cast<uint16_t>(id) : first(s[0], 0);
+        std::fprintf(stderr, "[SKINS] side %u fighter %d: look %d -> %d (object %u)\n", side, s[0], s[0x774], look, m);
+        s[0x774] = s[0x1059] = static_cast<uint8_t>(look);
+        std::memcpy(s + 0xF3A, &m, 2);
+    }
+    if (s[0x105B] >= dissidia_skins::kFirstCostume && s[0x105B] < 0x80) {
+        const uint16_t m = first(s[0x105A], 1);
+        s[0x105B] = 1;
+        std::memcpy(s + 0xF3E, &m, 2);
+    }
+}
+
 // Install (from tagteam_menu.cpp): the record builder hook (spike 0.3) and our state 8.
 void dissidia_own_session_install(uint8_t* rdram) {
     g_ram = rdram;
@@ -323,6 +383,7 @@ void dissidia_own_session_install(uint8_t* rdram) {
         static bool done = false;
         if (!done) { done = true; psp_dispatch_register(0x089080C0u, [](uint8_t* rd, recomp_context* ctx) {
             const uint32_t root = static_cast<uint32_t>(ctx->r[4]);
+            if (skins_wait(rd, ctx, root)) return;
             if (!ownx_tick(rd, ctx, root)) { if (g_x.root == root || stale_x()) g_x = Xchg{}; o8(rd, ctx); }
         }); }
     } else std::fprintf(stderr, "[OWNSESSION] FUN_089080C0 not found: retail's setup exchange stays\n");
@@ -332,9 +393,15 @@ void dissidia_own_session_install(uint8_t* rdram) {
         static bool done = false;
         if (!done) { done = true; psp_dispatch_register(0x089072DCu, [](uint8_t* rd, recomp_context* ctx) {
             o72(rd, ctx);
+            dissidia_skin_match_reset(rd);
             static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OWNSESSION_RESET_OLD") != nullptr;
             if (!old && g_x.on) { std::fprintf(stderr, "[OWNSESSION] retail starts a new setup exchange: ours starts over\n"); g_x = Xchg{}; }
         }); }
+    }
+    g_link_check = psp_dispatch_probe_lookup(0x08907C0Cu);
+    if (static FuncPtr oside = psp_dispatch_probe_lookup(0x088FABA4u); oside) {
+        static bool done = false;
+        if (!done) { done = true; psp_dispatch_register(0x088FABA4u, [](uint8_t* rd, recomp_context* ctx) { side_from_row(rd, ctx, oside); }); }
     }
     static FuncPtr ob0 = psp_dispatch_probe_lookup(0x08907300u), ob1 = psp_dispatch_probe_lookup(0x08908628u), otk = psp_dispatch_probe_lookup(0x08907F14u), olive = psp_dispatch_probe_lookup(0x08907C0Cu);
     if (ob0 && ob1 && otk && olive) {

@@ -1,0 +1,4 @@
+rcheevos v12.5.0, https://github.com/RetroAchievements/rcheevos (MIT, see LICENSE).
+Left out: the hashers except md5, the libretro, external and RAIntegration clients, the editor requests.
+Changed: src/rc_client.c, rc_client_raise_mastery_event: a NULL check (crash when the game is unloaded right after the last
+achievement was earned). Our test: tests/test_achievements.cpp.
