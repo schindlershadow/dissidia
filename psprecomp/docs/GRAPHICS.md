@@ -759,6 +759,8 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | 3v3, ray tracing Low | 57 -> 52 | 15.6 -> 18.6 | 14.0 -> 12.0 W |
 
   With the replay the graphics chip is the limit when ray tracing is on, no longer the processor.
+  Retroid Pocket 6 (Adreno 740, Turnip), Phantom Train, Automatic (Low with ray tracing Low), 2x, cap 120, four runs each, without the replay: 1v1 63 to 68 fps, 3v3 48 to 50. The graphics chip is
+  the limit there (98 % busy at 680 MHz).
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
