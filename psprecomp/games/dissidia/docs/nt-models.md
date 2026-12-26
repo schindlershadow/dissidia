@@ -371,7 +371,11 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
 - Capes (`_chain_weights`, `_smooth_cloth`): an NT cloth-sim vertex hung from the torso has no reach limit on the
   chain pass while a chain segment is nearer than the body (NT capes flare out behind at rest: Kain's traveller
   cape's lower half lay past the reach, stayed on the chest and tore off its top). A childless chain bone retail
-  skins no vertex mostly to (weight > 0.3) gets no segment. Afterwards the weights of cloth-sim vertices on loose
+  skins no vertex mostly to (weight > 0.3) gets no segment. A cloth piece goes on one family, the cape's bones or
+  the turban's / hair's, chosen before its vertices are (v17; log `a cloth piece of N vertices kept to ...`): the
+  middle of Kain's traveller cape lay nearest his turban tail's bone, `_one_region` gave it back to the chest, and
+  `lean` turned only the rest, so it stood out as a box at his waist. Touches Kain's 3P, Firion, Cecil's 3P and the
+  Emperor's 1P only; the other models come out byte for byte the same. Afterwards the weights of cloth-sim vertices on loose
   bones are averaged with their cloth neighbours' (4 passes, UV-seam copies as one; the body's weights stay out,
   or Kain's hip ran down his tail). Log `cloth weights smoothed: N vertices`. `NTMOD_NO_SMOOTH=1` skips it.
 - Recipe `'hang'` (`_hang`): a part turned rigidly about its top (its vertex nearest the bone's head) to lie along
