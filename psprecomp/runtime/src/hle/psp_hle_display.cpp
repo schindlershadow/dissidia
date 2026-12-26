@@ -285,6 +285,7 @@ static void hle_sceDisplayWaitVblankStart(
     if (g_vclock_on) g_vclock_us.fetch_add(16667);
     g_vcount = vblank_count_now();
     t_last_host = std::chrono::steady_clock::now();
+    if (t_defer) g_tick_due.store(t_last_host, std::memory_order_relaxed);   // fast-forward: not deferred, but the frame begins now all the same
     t_last_game = t_last_host + std::chrono::microseconds(g_clock_skew_us.load());
     psp_perfline::game_frame_end();
 

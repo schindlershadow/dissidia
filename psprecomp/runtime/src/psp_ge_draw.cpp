@@ -47,6 +47,7 @@
 #include "psp_touch.h"
 #include "psp_perf.h"
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -9277,7 +9278,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
         const size_t c2 = c == std::string::npos ? std::string::npos : sp.find(',', c + 1);
         if (c2 != std::string::npos) every = std::max(1, std::atoi(sp.c_str() + c2 + 1));
         const size_t ph = dir.find("{pid}"); if (ph != std::string::npos) dir.replace(ph, 5, std::to_string(static_cast<long>(getpid())));
-        std::string mk = "mkdir -p '" + dir + "'"; if (std::system(mk.c_str()) != 0) remaining = 0;
+        std::error_code ec; std::filesystem::create_directories(dir, ec); if (ec) remaining = 0;
     }
     if (remaining <= 0) return;
     // Capture starts when <dir>/go exists (so a script can arm it mid-run), or at once with PSPRECOMP_FRAME_DUMP_NOW=1.
