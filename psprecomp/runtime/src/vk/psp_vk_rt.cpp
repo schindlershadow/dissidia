@@ -340,6 +340,22 @@ static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
     return (trace ? VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_TRACE_BIT_KHR : VK_BUILD_ACCELERATION_STRUCTURE_PREFER_FAST_BUILD_BIT_KHR)
          | VK_BUILD_ACCELERATION_STRUCTURE_ALLOW_UPDATE_BIT_KHR;
 }
+void rt_warm_driver(VkDevice d) {
+    const double t0 = now_ms();
+    VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
+    g.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR; g.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
+    g.geometry.triangles = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_TRIANGLES_DATA_KHR};
+    g.geometry.triangles.vertexFormat = VK_FORMAT_R32G32B32_SFLOAT; g.geometry.triangles.vertexStride = 12;
+    g.geometry.triangles.maxVertex = 2; g.geometry.triangles.indexType = VK_INDEX_TYPE_NONE_KHR;
+    VkAccelerationStructureBuildGeometryInfoKHR bg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_GEOMETRY_INFO_KHR};
+    bg.type = VK_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL_KHR; bg.flags = rt_dyn_flags();
+    bg.mode = VK_BUILD_ACCELERATION_STRUCTURE_MODE_BUILD_KHR; bg.geometryCount = 1; bg.pGeometries = &g;
+    const uint32_t one = 1;
+    VkAccelerationStructureBuildSizesInfoKHR sz{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_BUILD_SIZES_INFO_KHR};
+    p_sizes(d, VK_ACCELERATION_STRUCTURE_BUILD_TYPE_DEVICE_KHR, &bg, &one, &sz);
+    std::fprintf(stderr, "[RT] driver ready for ray tracing builds in %.0f ms (background)\n", now_ms() - t0);
+}
+
 bool RtAccel::allocate(uint32_t cap, uint32_t capv, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);

@@ -90,7 +90,7 @@ fighter is drawn without the lit shader, as its HD picture is not there yet eith
 the game for 9 s on the RP6 (27 NT fighters) and again for 1.2 s when the fighters appeared. `PSPRECOMP_TEXPACK_ASYNC=0` decodes in place.
 
 **Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
-triangle of the body whose UV centre is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
+triangle of the body whose UV centre or a corner is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
 reflectivity `PSPRECOMP_FIGHTER_REFL` (0.45) x metal, roughness from A. Its pixels then get the screen-space or
 ray-traced reflection, tinted by their own colour, like a stage's metal panels. The body reflects itself (an arm in
 the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) of the ray's start are passed, since
@@ -98,8 +98,12 @@ the ray starts from the depth-rebuilt point, a little off the real surface, and 
 metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
 off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
 the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections). Little to see: at fight distance next to nothing, close up on
-High a tint of the surroundings on some stages; cost in nt-models.md. Known limit: metal is chosen per triangle, so its border is jagged where metal
-meets leather (Garland's thighs and boots).
+High a tint of the surroundings on some stages; cost in nt-models.md.
+
+The border between metal and leather is a line through the triangles, not along their edges: each corner's mask value is the triangle's
+byte -0.4 (no metal) to +0.4, and `k_fs_rmask` keeps the metal where the value is at or above the byte. Detail in the map smaller than a
+triangle is still lost. `PSPRECOMP_FIGHTER_REFL_OLD=1` (test) marks whole triangles by their centre, as before: a saw-tooth border
+(Garland's thighs, knees and belt).
 
 **The fighters' own mask.** Fighter triangles go into the reflectivity mask without their textures, so a see-through card
 (Kain's helmet fins, a hair card) covers more than the fighter shows. They are drawn into a mask of their own, with their own

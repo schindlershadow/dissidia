@@ -45,6 +45,10 @@ private:
     double build_ms_ = 0, trace_ms_ = 0;
 };
 
+/// Make the driver build its own programs for acceleration structure builds (Turnip: 0.4 s at the first size question).
+/// Needs an RtAccel that is initialised; any thread.
+void rt_warm_driver(VkDevice d);
+
 /// Per-frame scene acceleration structure: same build as build_scene, but recorded into the caller's command buffer (no
 /// wait) and rebuilt in place every frame (one instance per frame in flight, finished before the layer records into it
 /// again). Grows, with a device wait, when the scene outgrows it.
