@@ -7441,6 +7441,7 @@ static void layer_marks_draw(const LsShown& s, const PresentRect& band, const Pr
         for (const GeLayerVertex& m : tri) v.push_back({(float(band.x0) + m.x * ux) / float(dw) * 2.f - 1.f, (float(band.y1) - m.y * uy) / float(dh) * 2.f - 1.f, 0.5f, 0.5f, {m.rgba[0], m.rgba[1], m.rgba[2], m.rgba[3]}});
     }
     const GLsizei nlive = GLsizei(v.size());
+    g_layer_mesh += int(nlive);   // (the triangles made for this picture count as mesh: fg_check layer)
     if (cells) for (size_t i = 0; i < l.marks.size(); i++) {
         const GeLayerMark& m = l.marks[i]; const LsCell& c = s.cells[i];
         if (!c.w || m.over != over) continue;
