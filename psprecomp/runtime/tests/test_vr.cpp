@@ -370,11 +370,11 @@ int main() {
         set_room([](Room& r) { r.sky = "x"; }); assert(room_frame(false)); room_away(); assert(!room_shown());   // straight into a fight
     }
     {   // marks in the world: digits as wide as their count, centred, the face towards the viewer; they go away when nobody renews them
-        std::vector<MarkVertex> one, four, ring;
+        std::vector<MarkVertex> one, four;
         const auto width = [](const std::vector<MarkVertex>& v) { float a = 9, b = -9, y0 = 9, y1 = -9; for (const auto& p : v) { a = std::min(a, p.x); b = std::max(b, p.x); y0 = std::min(y0, p.y); y1 = std::max(y1, p.y); assert(p.z <= 0); } assert(y0 > -0.7f && y1 < 0.7f); return b - a; };
-        mark_mesh({{0, 0, 0}, 8, 1, 0, 1}, one); mark_mesh({{0, 0, 0}, 8888, 1, 0, 1}, four); mark_mesh({{0, 0, 0}, -1, 1, 0, 1}, ring);
-        assert(one.size() && one.size() % 3 == 0 && four.size() == 4 * one.size() && ring.size() % 3 == 0);
-        assert(width(four) > 3.f * width(one) && std::fabs(width(ring) - 1.12f) < 0.02f);
+        mark_mesh({{0, 0, 0}, 8, 1, 0, 1}, one); mark_mesh({{0, 0, 0}, 8888, 1, 0, 1}, four);
+        assert(one.size() && one.size() % 3 == 0 && four.size() == 4 * one.size());
+        assert(width(four) > 3.f * width(one));
         assert(width(one) > 0.65f && width(one) < 0.8f);   // the dark edge lies outside the digit, not inside
         const WorldMark m{{1, 2, 3}, 5, 1, 0, 1}; set_world_marks(&m, 1); assert(world_marks().size() == 1);
         test_clock(300); assert(world_marks().empty());
@@ -395,6 +395,18 @@ int main() {
         m.keep = true; mark_matrix(0, view, P, m, M); apply(M, o0, q); assert(std::fabs(q[0] / q[3] - 0.95) < 0.1);
         m.pos[2] = 20; assert(!mark_matrix(0, view, P, m, M));   // behind the camera
         std::vector<MarkVertex> own; mark_mesh(m, own); assert(own.size() == 1);
+        // a line: its places are where the scene has them, in the window and in the room, and a side of it stands across the view
+        WorldMark l{{0, 0, 0}, 0, 0.1f, 0.01f, 1}; for (int i = 0; i < 5; i++) l.line.push_back({{-4.f + 2.f * i, 2, 0}, 1, 0x80FFFFFFu});
+        const float at[3] = {0, 2, 6}; std::vector<MarkVertex> t; line_mesh(l, at, t); assert(t.size() == 4 * 18);
+        float y0 = 9, y1 = -9; for (const auto& v : t) { assert(std::fabs(v.z) < 1e-5f); y0 = std::min(y0, v.y); y1 = std::max(y1, v.y); if (std::fabs(v.y - 2) > 0.1f) assert(v.rgba >> 24 == 0); } assert(y1 - y0 > 0.2f && y1 - y0 < 0.4f);
+        for (int room = 0; room < 2; room++) {
+            if (room) { set_burst(false); begin_picture(); assert(!eyes_now().window); set_camera(view); }
+            WorldMark p{{1, 1.5f, 0}, 0, 1, 0, 1}; p.mesh = {{0, 0, 0, ~0u}};   // a mark at the same place
+            for (int e = 0; e < 2; e++) { assert(mark_matrix(e, view, P, l, M) && mark_matrix(e, view, P, p, W)); const double v[4] = {1, 1.5, 0, 1}, o[4] = {0, 0, 0, 1}; apply(M, v, q); apply(W, o, r);
+                assert(std::fabs(q[0] / q[3] - r[0] / r[3]) < 1e-4 && std::fabs(q[1] / q[3] - r[1] / r[3]) < 1e-4); }
+        }
+        std::vector<MarkVertex> hole; mark_shape({{{0, 0}, {4, 0}, {4, 4}, {0, 4}}, {{1, 1}, {1, 3}, {3, 3}, {3, 1}}}, 0.01f, hole);   // a square with a square hole
+        double area = 0; for (size_t i = 0; i + 2 < hole.size(); i += 3) area += 0.5 * std::fabs((hole[i + 1].x - hole[i].x) * (hole[i + 2].y - hole[i].y) - (hole[i + 2].x - hole[i].x) * (hole[i + 1].y - hole[i].y)); assert(std::fabs(area - 12) < 1e-4);
         set_burst(false); begin_picture();
     }
     {   // a summon: its 3D 4 m before the game's camera and the 2D over it stand at the same place, for both eyes

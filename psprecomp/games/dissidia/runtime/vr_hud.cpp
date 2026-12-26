@@ -59,7 +59,7 @@ void find_owners() {
     }
 }
 // The parts and their places. Distances: the numbers stand a little in front of their panel, the panel behind them.
-enum Part { REST, PANEL_L, PANEL_R, BRV_L, BRV_R, STAGE, NOTE_L, NOTE_R, TIMER, TEAM_L, TEAM_R,
+enum Part { REST, PANEL_L, PANEL_R, BRV_L, BRV_R, STAGE, NOTE_L, NOTE_R, TIMER, TEAM_L, TEAM_R, MAP,
     T_CHAOS_M, T_COSMOS_M, T_CHAOS, T_COSMOS, T_LOGO, T_COPY, T_ROWS, T_FADE,   // the title menu's pieces (vr_title.cpp has their places), T_*_M: the figures' mirror images
     MENU, PARTS = MENU + 4 };   // MENU..: the layers of a menu, the farthest first
 constexpr float kPx = 0.0036f;   // metres per pixel of the bars
@@ -74,8 +74,9 @@ const psp_vr::HudPart kParts[PARTS] = {
     {   0,   0, 240, 140,  21,    1, 1.9f, 104,  70, kPx,         0.f},     // booster, accessories, messages
     { 240,   0, 240, 140, -21,    1, 1.9f, 376,  70, kPx,         0.f},
     { 170,   0, 140,  40,   0,   14, 2.2f, 240,  12, kPx,         0.f},
-    {   0,  84, 130,  94,  20,  -19, 1.6f, 104, 208, kPx,         0.f},     // tag team: the partners' panels, over the status panel
-    { 350,  84, 130,  94, -20,  -19, 1.6f, 376, 208, kPx,         0.f},
+    {   0,  84, 140,  94,  20,  -19, 1.6f, 104, 208, kPx,         0.f},     // tag team: the partners' panels, over the status panel
+    { 340,  84, 140,  94, -20,  -19, 1.6f, 376, 208, kPx,         0.f},
+    { 196,  86,  88,  90, -21,   14, 1.9f, 240, 131, kPx,         0.f},     // the mini map, over the messages
     {  60,  28, 184, 120,   0,    0, 0,      0,   0, 0,         0.f,    2, 0},
     { 228,  28, 196, 120,   0,    0, 0,      0,   0, 0,         0.f,    2, 1},
     {  60,   0, 184, 272,   0,    0, 0,      0,   0, 0,         0.f,    2, 2, true, T_CHAOS_M},
@@ -164,7 +165,7 @@ void publish_marks() {
     std::vector<psp_vr::WorldMark> out;
     if (fight && g_lock.on && now - g_lock.t < milliseconds(300)) {
         const float k = g_lock.both && tag.phase > -1.f && tag.gen == g_lock.gen ? tag.phase : 1.f;
-        psp_vr::WorldMark m{{}, -1, 1.1f, 0.09f, 0.9f};
+        psp_vr::WorldMark m{{}, -1, 1.24f, 0.1f, 1.f};
         for (int i = 0; i < 3; i++) m.pos[i] = g_lock.prev[i] + (g_lock.cur[i] - g_lock.prev[i]) * k;
         out.push_back(std::move(m));
     }
@@ -342,14 +343,15 @@ void lock_hook(uint8_t* rdram, recomp_context* ctx) {   // FUN_08B41BDC(crosshai
 
 // The tag team's own HUD (tagteam_hud.cpp) in the parts of the game's: the left 480 of its layer are what stands in the middle, the right 480 the sides.
 void tagteam_vr_pieces(unsigned drawn) {
-    static constexpr psp_vr::LayerPiece kAll[7] = {
+    static constexpr psp_vr::LayerPiece kAll[8] = {
         {0, 0, 0, 480, 272, REST},                                               // tag menu, notices, hit list
-        {480, 0, 84, 130, 94, TEAM_L}, {480, 350, 84, 130, 94, TEAM_R},
+        {480, 0, 84, 140, 94, TEAM_L}, {480, 340, 84, 140, 94, TEAM_R},
         {480, 0, 18, 232, 66, NOTE_L}, {480, 248, 18, 232, 66, NOTE_R},          // reserves
         {480, 20, 180, 216, 92, BRV_L}, {480, 244, 180, 216, 92, BRV_R},         // hits beside the Bravery number, tag cooldown
+        {480, 196, 86, 88, 90, MAP},
     };
-    psp_vr::LayerPiece p[7]; int n = 0;
-    for (int i = 0; i < 7; i++) if (drawn >> i & 1u) p[n++] = kAll[i];
+    psp_vr::LayerPiece p[8]; int n = 0;
+    for (int i = 0; i < 8; i++) if (drawn >> i & 1u) p[n++] = kAll[i];
     psp_vr::set_layer_pieces(p, n);
 }
 

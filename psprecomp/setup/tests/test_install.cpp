@@ -176,6 +176,8 @@ static void disc_checks(const std::filesystem::path& tmp) {
         CHECK(explain_failure(c).todo.find("Fast build") != std::string::npos);
         c.tail = ""; c.error = "compiling failed: generated/batch_0070.cpp:1:2: error: boo";
         CHECK(explain_failure(c).kind == "compile" && explain_failure(c).why.find("batch_0070.cpp") != std::string::npos);
+        { FailureCtx t = c; t.stage = "Translating the game to C++ (recompile)"; t.tail = "UnicodeEncodeError: 'cp932' codec can't encode character"; t.error = "";
+          CHECK(explain_failure(t).kind == "translate"); }   // (#261: "recompile" was taken for the compiler)
         c.error = "linking failed: ld.lld: error: undefined symbol: x"; CHECK(explain_failure(c).kind == "link");
         c.step = "Reading your game file"; c.stage = ""; c.error = "not a 2048-byte-sector ISO 9660 image (no 'CD001' at sector 16)"; CHECK(explain_failure(c).kind == "iso");
         c.error = "ISO truncated while reading PSP_GAME/USRDIR/x"; CHECK(explain_failure(c).kind == "damaged");
@@ -237,6 +239,13 @@ int main() {
     CHECK(std::fabs(plan[1].base - plan[0].weight) < 1e-9);
     {   // Change extras on an installed game: no build step, only what changed (setup/extras.cpp)
         const std::string w = (tmp / "w").string();
+        const auto removes_our_pack = [&](const Step& st) {   // one step that deletes our pack and nothing else (remove_paths.py)
+            size_t i = 0;
+            while (i < st.argv.size() && st.argv[i].find("remove_paths.py") == std::string::npos) i++;
+            bool ours = i + 1 < st.argv.size();
+            while (++i < st.argv.size()) ours = ours && st.argv[i] == (tmp / "w/mods/texpacks/recomp-hd").string();
+            return ours;
+        };
         Options prev, e;
         prev.set("hd_textures", "0");
         auto ep = plan_extras(l, w, prev, e);
@@ -253,9 +262,8 @@ int main() {
             Options pa = prev, ea = e;
             ea.set("hd_astc", "1");
             auto ap = plan_extras(l, w, pa, ea);
-            CHECK(ap.size() == 1 && !fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
-            if (ap.size() == 1) CHECK(std::find(ap[0].argv.begin(), ap[0].argv.end(), "astc") != ap[0].argv.end());
-            fs::create_directories(tmp / "w/mods/texpacks/recomp-hd");
+            CHECK(ap.size() == 2 && removes_our_pack(ap[0]));
+            if (ap.size() == 2) CHECK(std::find(ap[1].argv.begin(), ap[1].argv.end(), "astc") != ap[1].argv.end());
             pa.set("hd_astc", "1");
             CHECK(plan_extras(l, w, pa, ea).empty());          // stays on: nothing to do
         }
@@ -282,8 +290,10 @@ int main() {
         { std::ofstream(tmp / "w/mods/texpacks/my-pack/textures.ini") << "x"; }
         Options off;
         off.set("hd_textures", "0");                         // turned off: our pack goes, the player's stays
-        CHECK(plan_extras(l, w, prev, off).empty());
-        CHECK(!fs::exists(tmp / "w/mods/texpacks/recomp-hd") && fs::exists(tmp / "w/mods/texpacks/my-pack"));
+        ep = plan_extras(l, w, prev, off);
+        CHECK(ep.size() == 1 && removes_our_pack(ep[0]));
+        CHECK(fs::exists(tmp / "w/mods/texpacks/recomp-hd"));   // planning deletes nothing
+        fs::remove_all(tmp / "w/mods/texpacks/recomp-hd");
         prev.set("hd_textures", "0");
         CHECK(plan_extras(l, w, prev, off).empty());
     }
@@ -294,6 +304,11 @@ int main() {
             CHECK(x.disc.key.empty() || !x.disc.what.empty());
         }
         CHECK(extras_json(l, true).find("\"key\":\"jp_audio\"") != std::string::npos);
+    }
+    {   // every optional step's note stays on the end page
+        CHECK(add_note("", "NT models: not done: x.") == "NT models: not done: x");
+        CHECK(add_note(add_note("", "NT models: not done: x."), "Added to Steam") == "NT models: not done: x. Added to Steam");
+        CHECK(add_note("a", "") == "a");
     }
     {   // the Steam shortcut is one optional step (a failure does not fail the install)
         auto sp = plan_steam(l, "/w");
@@ -411,6 +426,10 @@ int main() {
     auto up1 = plan_update(l, "/w", Options(), u);
     feed_line(q, up1, "[update] PROGRESS 50", 10);
     CHECK(q.detail == "Downloading: 50%" && q.fraction > 0.2 && q.fraction < 0.6);
+    feed_line(q, up1, "[update] STEP 3/3 Installing", 20);
+    CHECK(q.stage == "Installing");
+    { Progress x; feed_line(x, up1, "PROGRESS 65", 10); CHECK(x.fraction > up1[0].base + up1[0].weight * .6 && x.fraction < up1[0].base + up1[0].weight * .7);
+      Progress y; feed_line(y, up1, "[textures] STEP 2/2 Unpacking", 10); feed_line(y, up1, "[textures] PROGRESS 50", 10); CHECK(std::abs(y.fraction - up1[0].base - up1[0].weight * .75) < .01); }   // an extra's tool (d1_moves.py)
 
     // settings opt-out
     { std::ofstream f(tmp / "settings.ini"); f << "fps=60\ncheck_updates=0\n"; }

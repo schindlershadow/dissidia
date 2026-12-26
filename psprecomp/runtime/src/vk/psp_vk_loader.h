@@ -23,7 +23,6 @@
     X(vkCmdBindDescriptorSets) \
     X(vkCmdBindIndexBuffer) \
     X(vkCmdBindPipeline) \
-    X(vkCmdBindIndexBuffer) \
     X(vkCmdBindVertexBuffers) \
     X(vkCmdBlitImage) \
     X(vkCmdBuildAccelerationStructuresKHR) \

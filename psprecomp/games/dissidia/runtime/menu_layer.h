@@ -4,6 +4,7 @@
 #include "psp_simd.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <functional>
@@ -17,6 +18,9 @@
 namespace dissidia {
 
 struct LayerColor { float r, g, b, a; };   // 0..255 for r, g, b; 0..1 for a
+
+/// The outline of one letter (Unicode) of the game's bold text font, in font sizes, y up; returns how far the next one stands.
+float font_outline(uint32_t letter, std::vector<std::vector<std::pair<float, float>>>* loops);
 
 class MenuLayer {
 public:
@@ -57,6 +61,10 @@ public:
     template <class F> void band(float x0, float y0, float x1, float y1, F color_at);
     void line(float x0, float x1, float y, float thick, LayerColor c);
     void glow(float cx, float cy, float rad, LayerColor c);   // soft round dot
+    // Coloured triangles (three points each, design units), for what moves or bends every frame: no sprite is made of them. The caller feathers its edges (alpha 0 outside).
+    // shortcut: drawn in sprite mode only, nothing with PSPRECOMP_MENUGPU_OLD=1; write a rasteriser if that mode is ever shipped again.
+    struct Point { float x, y; LayerColor c; };
+    void mesh(const std::vector<Point>& tri);
     // RGBA8 image (straight alpha, w x h), source rect (sx, sy, sw, sh) drawn to (x, y, w, h) design units.
     void image(const uint32_t* px, int iw, int ih, int sx, int sy, int sw, int sh, float x, float y, float w, float h, float alpha);
     // Text in the game's font (bold or regular), em size in design units, left x and baseline y; returns the advance width.
@@ -75,6 +83,7 @@ public:
     void clear();     // remove it
 
     void blend(int x, int y, float r, float g, float b, float a);   // pixel space, straight alpha "over" (a cached screen's own loops: note() their parameters, skip them when dry())
+    float serif_slant = 0.f;   // serif_caps: italic (units to the right per unit up); set it back to 0
     float opacity = 1.f;   // multiplies every element drawn from now on (a faded group: the overhead mini panels)
     // Zoom about a design-unit point: everything drawn from now on is scaled by k around (ox, oy). Measured widths stay
     // in unzoomed design units, so a layout written for k = 1 shrinks as a whole. set_zoom(1, 0, 0) turns it off.
@@ -85,7 +94,11 @@ public:
     // y): anchor() returns the shift in design units (*dx, *dy = x, y) the caller takes off its coordinates; the layer
     // places the part at (x, y) rounded to whole pixels, which is not in the sprite keys, so the part found again after
     // a move is the same GPU texture (it was a new one every pixel the fighter moved).
-    bool anchor(float x, float y, float margin, float* dx, float* dy);
+    bool anchor(float x, float y, float margin, float* dx, float* dy, float margin_y = -1.f);   // margin: the part's reach from its anchor (margin_y: up and down, when it is less)
+    // The parts drawn until anchor_end() move by (dx, dy) design units, rounded to whole pixels, without new sprites (a shake); calls add up. False: not in sprite mode, the caller moves them itself.
+    bool nudge(float dx, float dy) {
+        if (!gpu_) return false;
+        mvx_ += int(std::lround(dx * float(s_))); mvy_ += int(std::lround(dy * float(s_))); mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); return true; }
     void anchor_end() { mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; }
     float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_ + mvx_d_) * float(s_); }   // design unit -> pixel
     float PY(float y) const { return (zy_ + (y - zy_) * zk_ + mvy_d_) * float(s_); }
@@ -116,7 +129,7 @@ private:
     int spr_new_ = 0; double spr_new_px_ = 0;
     uint64_t spr_tot_new_ = 0, spr_tot_px_ = 0; uint32_t spr_tot_frames_ = 0; std::unordered_map<uint64_t, uint32_t> spr_boxes_;   // [MENUSPR]: sprites made in the last 600 published frames
     std::unordered_map<uint64_t, Spr> sprites_;
-    std::vector<GeLayerQuad> quads_;
+    std::vector<GeLayerQuad> quads_; std::vector<GeLayerVertex> mesh_;
     void convert(int x0, int y0, int x1, int y1) const;           // px_ -> out_ for the rectangle
     void row_done(int y, int lo, int hi) {   // a row's pixels lo..hi were written by put_nb: the spans and boxes once for the row
         rs_hit(y, lo, hi);

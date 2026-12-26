@@ -89,6 +89,22 @@ Above 30 fps the battle can run its gameplay at the PSP's 30 updates a second in
 match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms frame; with 30 Hz logic every move plays as at 30 fps
 (docs/testing.md "30 Hz logic" for the parity results).
 
+- **Online the setting does not turn it off** (`logic30()`): a lock-step frame is a 30 Hz frame for the other player and the rollback. With it off on one copy or
+  on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check
+  `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
+- **The frame rate decides whether a fight starts with it, not whether it keeps it.** A fight that starts at 30 runs without it (the frames are the same
+  gameplay steps). A fight that has it keeps it when the copy drops to 30 (a Frame Rate change): every frame is
+  then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
+  group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
+  cap at 0); the switch fails both, so it does not test the two apart.
+- **At 30 with it on**, the clock-paced schedule is not read, so the time sync makes a copy that is ahead wait instead (`dissidia_l30_slip_ms`; check
+  `net_ts_lead_drop30`). A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
+  frame, and the undo restores every line changed since the target pass, the frame end's included. Put back, the next frame waited one vblank less, so at 30
+  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). `PSPRECOMP_ROLLBACK_LASTFLIP_OLD=1` = put back. Checks
+  `rb_pace_kept` (every scenario) and `fps_not_fast` (`det_force7_30`).
+- **A harmful lead** is more than 2.5 frames for 300 frames or longer (GGPO's time sync leaves leads under 3 frames alone and corrects at most every 240
+  frames). Check `no_lasting_lead` in `net_ts_lead` (30 against 30 from the start), `net_ts_lead_drop30` and `det_rate_flip` (60 <-> 30, no hitch): the lead,
+  logged every 60 frames (`PSPRECOMP_TEST_TS_LOG`); a lead that starts in a run's last 300 frames is not judged.
 - **Pacing** (`l30_decide_next`): in play a gameplay frame is due every 33.3 ms of real time (the frame shown nearest to it runs the
   gameplay), and each frame is blended by the time actually passed since the last gameplay frame. Counting frames instead (every
   rate / 30-th frame, phases k/n) looked jittery on the RP6 at 120 fps while moving: it drops ~7 % of frames, and a late frame then

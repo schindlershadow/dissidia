@@ -174,7 +174,8 @@ constexpr unsigned kLeaveOut = 0x400;   // not drawn, in a menu that is taken ap
 constexpr unsigned kShot = 0x200;   // a draw with this mark is Kind::Shot (3D) or ShotFlat (2D)
 void set_hud_spot(int i, const float pos[3], float ax, float ay);
 bool hud_spot(int i, float pos[3], float anchor[2]);
-/// Solid marks in the world, facing the viewer: a damage number, or (number < 0) the lock-on ring. The game module says all of them for
+struct LinePoint { float pos[3], w; uint32_t rgba; };   // w: its width there, 1 = the line's own
+/// Solid marks in the world, facing the viewer: a damage number, or (number < 0) the lock-on ring (ge_draw_set_lock_ring_look has its shape). The game module says all of them for
 /// every picture; size: metres high, but at least `angle` times the distance to the viewer.
 struct WorldMark {
     float pos[3]; int number; float size, angle, alpha;
@@ -182,12 +183,16 @@ struct WorldMark {
     bool upright = false;             // it only turns around the vertical, so x and z lie on the floor
     bool keep = false;                // Mode::Window: at the window's edge when its place is outside
     int tone = 0;                     // a number's colour: 0 white, 1 red, 2 green
-    bool solid() const { return number >= 0 && mesh.empty(); }   // a damage number: a little nearer than its place, hidden by what is nearer still
+    std::vector<LinePoint> line{};    // not empty: a line through these places in the world (pos: 0, 0, 0). size: metres from its middle to its side; angle: how far (times the distance) that side fades out
+    bool solid() const { return number >= 0 && mesh.empty() && line.empty(); }   // a damage number: a little nearer than its place, hidden by what is nearer still
 };
 /// seq: the picture they are for (GeInterpTag::seq of its display list); asked for by the same number, or the newest ones when there are none.
 void set_world_marks(const WorldMark* m, int n, uint32_t seq = 0);
 std::vector<WorldMark> world_marks(uint32_t seq = 0);
 void mark_mesh(const WorldMark& m, std::vector<MarkVertex>& triangles);
+void line_mesh(const WorldMark& m, const float viewer[3], std::vector<MarkVertex>& triangles);   // added to them, in places of the world
+/// The inside of outlines (even-odd, x and y as they are), without corners that move them by less than `coarse`; no colour yet.
+void mark_shape(std::vector<std::vector<std::pair<float, float>>> loops, float coarse, std::vector<MarkVertex>& triangles);
 /// The same digits flat, for a mesh: x their middle, y their foot. Colours 0..1, at the top and the foot.
 void mark_number(int number, float x, float y, float high, const float top[3], const float low[3], float alpha, std::vector<MarkVertex>& triangles);
 /// The dark ring around the view for this strength (edges()): x and y are tangents of the angle from straight ahead, the same for both eyes.

@@ -1176,6 +1176,8 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
         g_link.ts_last_frame = frame;
         const double adv = (g_link.ts_local - g_link.ts_remote) / 2.0;
         static int nlog = 0;
+        static const int lead_log = ENV_HOT("PSPRECOMP_TEST_TS_LOG") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_TS_LOG")) : 0;   // test aid: the lead every N frames (suite check no_lasting_lead)
+        if (lead_log > 0 && frame % static_cast<uint32_t>(lead_log) == 0) std::fprintf(stderr, "[NETLINK] frame %u: time sync: lead %.2f frames\n", frame, adv);
         // On a link whose trip is longer than the depth bound, this copy's frames are paced by the other's pads
         // (rb_frame waits at the bound), so slowing down does not reduce their lateness and only costs fps. So slow
         // down only when the lateness is below the bound, and give up an episode that does not bring the lead down

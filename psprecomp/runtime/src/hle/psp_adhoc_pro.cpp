@@ -267,8 +267,10 @@ std::atomic<bool> g_stop{false};
 std::thread g_thread;
 bool g_thread_up = false;
 
-struct Ev { int kind = 0; uint32_t func = 0, arg = 0; int a = 0, b = 0; Mac mac{}; std::vector<uint8_t> data; };   // kind 0 handler(flag, error, arg); 1 matching(id, event, mac, optlen, opt)
+struct Ev { const void* owner = nullptr; int64_t queued = 0; int kind = 0; uint32_t func = 0, arg = 0; int a = 0, b = 0; Mac mac{}; std::vector<uint8_t> data; };   // kind 0 handler(flag, error, arg); 1 matching(id, event, mac, optlen, opt)
 std::deque<Ev> g_events;
+const void* g_ctl_caller = nullptr; int64_t g_ctl_call_t = 0;   // the guest thread of the last connect / disconnect / scan call, and when: psp_adhoc_ctl_held
+void ctl_called() { g_ctl_caller = sched_current_thread(); g_ctl_call_t = now_us(); }
 std::map<int, std::pair<uint32_t, uint32_t>> g_handlers;
 int g_next_handler = 1;
 
@@ -319,9 +321,12 @@ bool peer_visible(const Friend& f, int64_t now) {
     return now >= f.visible_at;
 }
 
+template <class F> void drop_ctl_events(F f) {   // g_mu held: a removed handler gets no late event
+    g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [&](const Ev& e) { return e.kind == 0 && f(e); }), g_events.end());
+}
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
-        Ev e; e.kind = 0; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
+        Ev e; e.kind = 0; e.owner = g_ctl_caller; e.queued = g_ctl_call_t; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
         g_events.push_back(std::move(e));
     }
 }
@@ -1307,14 +1312,14 @@ void h_CtlInit(uint8_t* rdram, recomp_context* ctx) {   // (stacksize, prio, adh
     }
     g_ctl_init = true;
     if (g_cfg.builtin) psp_adhoc_pro_server::start(); else psp_adhoc_pro_server::stop();
-    g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [](const Ev& e) { return e.kind == 0; }), g_events.end());
+    drop_ctl_events([](const Ev&) { return true; });
     g_srv.next_try = 0;
     PLOG("adhocctl init: product %s", g_product);
     ret(ctx, 0);
 }
 void h_CtlTerm(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_ctl_init = false; g_handlers.clear();
+    g_ctl_init = false; g_handlers.clear(); drop_ctl_events([](const Ev&) { return true; });
     if (g_state != S_DISCONNECTED || g_in_group) { uint8_t o = OP_DISCONNECT; srv_send(&o, 1); }
     g_state = S_DISCONNECTED; g_in_group = false; std::memset(g_group, 0, 8);
     g_srv.want_connect = g_srv.want_scan = false;
@@ -1330,7 +1335,10 @@ void h_CtlAddHandler(uint8_t*, recomp_context* ctx) {
 }
 void h_CtlDelHandler(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_handlers.erase((int)ARG(0));
+    if (const auto h = g_handlers.find((int)ARG(0)); h != g_handlers.end()) {
+        drop_ctl_events([&](const Ev& e) { return e.func == h->second.first && e.arg == h->second.second; });
+        g_handlers.erase(h);
+    }
     ret(ctx, 0);
 }
 bool valid_group(const char g[8]) {
@@ -1342,6 +1350,7 @@ bool valid_group(const char g[8]) {
     return true;
 }
 int ctl_connect(const char name[8]) {   // g_mu held
+    ctl_called();
     if (!g_ctl_init) return CE_NOT_INITIALIZED;
     if (!valid_group(name)) return CE_INVALID_ARG;
     if (g_state == S_CONNECTED) { queue_ctl(EV_ERROR, CE_ALREADY_CONNECTED); return 0; }
@@ -1357,10 +1366,11 @@ int ctl_connect(const char name[8]) {   // g_mu held
     return 0;
 }
 void h_CtlConnect(uint8_t* rdram, recomp_context* ctx) {   // Connect and Create: (group name[8])
-    std::lock_guard<std::mutex> lk(g_mu);
+    std::unique_lock<std::mutex> lk(g_mu);
     if (!ARG(0)) { ret(ctx, CE_INVALID_ARG); return; }
     char name[8]; std::memcpy(name, gp(rdram, ARG(0)), 8);
     ret(ctx, ctl_connect(name));
+    lk.unlock(); psp_adhoc_test_create_stall(name[0]);
 }
 void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {   // (scaninfo*): group name at +8
     std::lock_guard<std::mutex> lk(g_mu);
@@ -1370,6 +1380,7 @@ void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {   // (scaninfo*): group na
 }
 void h_CtlDisconnect(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
+    ctl_called();
     if (!g_ctl_init) { ret(ctx, CE_NOT_INITIALIZED); return; }
     if (g_state != S_DISCONNECTED || g_in_group) {
         uint8_t o = OP_DISCONNECT;
@@ -1386,6 +1397,7 @@ void h_CtlDisconnect(uint8_t*, recomp_context* ctx) {
 }
 void h_CtlScan(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
+    ctl_called();
     if (!g_ctl_init) { ret(ctx, CE_NOT_INITIALIZED); return; }
     if (g_state == S_CONNECTED) { g_networks.clear(); queue_ctl(EV_ERROR, CE_ALREADY_CONNECTED); ret(ctx, 0); return; }
     if (g_state != S_DISCONNECTED) { ret(ctx, CE_BUSY); return; }
@@ -2028,6 +2040,8 @@ void pump(uint8_t* rdram, recomp_context* ctx) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_events.empty()) break;
+            const Ev& h = g_events.front();
+            if (psp_adhoc_ctl_held(h.owner, now_us() - h.queued)) break;   // not before the game's call returned
             e = std::move(g_events.front());
             g_events.pop_front();
             if (e.kind == 1) {   // PPSSPP's __NetMatchingCallbacks bookkeeping

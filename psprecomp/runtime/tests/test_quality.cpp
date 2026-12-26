@@ -32,6 +32,12 @@ int main() {
     CHECK(psp_quality_parse("battery") == PSP_Q_BATTERY);
     for (const char* off : {"relief", "grass", "trees", "crystals", "marks", "water", "air", "ssao", "rt_shadow_level"}) CHECK(row(off) && !std::strcmp(row(off)->value[PSP_Q_BATTERY], "0"));
     CHECK(psp_battery_fps(0) == 30 && psp_battery_fps(60) == 60);   // Battery Saver's frame cap, and one the player set while it is on
+    {   // a headset: never the one-eyed effects; a standalone one is sharper the lower its rate is, and a preset picked by hand keeps its own scale (psp_settings.cpp quality_value)
+        const auto scale = [](int hz) { const char* v = psp_quality_headset("render_scale", true, hz); return v ? std::atof(v) : 0.0; };
+        CHECK(scale(0) == scale(72) && scale(72) >= scale(80) && scale(80) >= scale(90) && scale(90) >= scale(120) && scale(120) >= 1.5);
+        CHECK(!psp_quality_headset("render_scale", false, 90) && !std::strcmp(psp_quality_headset("ssao", false, 90), "0") && !std::strcmp(psp_quality_headset("rt_shadow_level", true, 72), "0"));
+        CHECK(!psp_quality_headset("grass", true, 72));
+    }
     if (!fails) std::printf("quality: ok\n");
     return fails != 0;
 }

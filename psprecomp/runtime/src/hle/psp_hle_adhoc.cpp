@@ -136,6 +136,8 @@ struct PingStat {
 };
 
 struct Ev {  // queued guest callback
+    const void* owner = nullptr;  // adhocctl: the guest thread whose call queued it (null: the network thread)
+    int64_t queued = 0;           // adhocctl: now_us() at that call
     int kind = 0;  // 0 adhocctl handler, 1 matching
     uint32_t func = 0, arg = 0;
     int a = 0, b = 0;  // ctl: flag,error ; matching: id,event
@@ -385,9 +387,13 @@ bool same_group(const Mac& m) {
 
 void queue_ctl(int flag, int err) {
     for (auto& [id, h] : g_handlers) {
-        Ev e; e.kind = 0; e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
+        Ev e; e.kind = 0; e.owner = sched_current_thread(); e.queued = now_us(); e.func = h.first; e.arg = h.second; e.a = flag; e.b = err;
         g_events.push_back(std::move(e));
     }
+}
+
+template <class F> void drop_ctl_events(F f) {   // g_mu held: a removed handler gets no late event
+    g_events.erase(std::remove_if(g_events.begin(), g_events.end(), [&](const Ev& e) { return e.kind == 0 && f(e); }), g_events.end());
 }
 
 void queue_match(Match& m, int ev, const Mac& mac, const std::vector<uint8_t>& data) {
@@ -1799,6 +1805,7 @@ void h_CtlInit(uint8_t*, recomp_context* ctx) { ensure_net(); if (!g_ctl_init) g
 void h_CtlTerm(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
     g_ctl_init = false; g_connected = false; std::memset(g_group, 0, 8); g_handlers.clear();
+    drop_ctl_events([](const Ev&) { return true; });
     ret(ctx, 0);
 }
 void h_CtlAddHandler(uint8_t*, recomp_context* ctx) {
@@ -1809,7 +1816,10 @@ void h_CtlAddHandler(uint8_t*, recomp_context* ctx) {
 }
 void h_CtlDelHandler(uint8_t*, recomp_context* ctx) {
     std::lock_guard<std::mutex> lk(g_mu);
-    g_handlers.erase((int)ARG(0));
+    if (const auto h = g_handlers.find((int)ARG(0)); h != g_handlers.end()) {
+        drop_ctl_events([&](const Ev& e) { return e.func == h->second.first && e.arg == h->second.second; });
+        g_handlers.erase(h);
+    }
     ret(ctx, 0);
 }
 void join_group(const char name[8]) {
@@ -1823,8 +1833,8 @@ void join_group(const char name[8]) {
 void h_CtlConnect(uint8_t* rdram, recomp_context* ctx) {  // also Create: (const char group[8])
     if (!ensure_net() || !ARG(0)) { ret(ctx, E_INVALID_ARG); return; }
     char name[8]; std::memcpy(name, gp(rdram, ARG(0)), 8);
-    std::lock_guard<std::mutex> lk(g_mu);
-    join_group(name);
+    { std::lock_guard<std::mutex> lk(g_mu); join_group(name); }
+    psp_adhoc_test_create_stall(name[0]);
     ret(ctx, 0);
 }
 void h_CtlJoin(uint8_t* rdram, recomp_context* ctx) {  // (scaninfo*) group name at +8
@@ -2551,9 +2561,11 @@ int psp_adhoc_group_game_data(uint8_t (*out)[kAdhocGameDataMax], int* lens, int 
     return k;
 }
 
+static std::atomic<bool> g_test_cap_zero{false};
+void psp_adhoc_test_cap_zero(bool on) { g_test_cap_zero = on; }
 int psp_adhoc_group_fps_cap() {
     std::lock_guard<std::mutex> lk(g_mu);
-    if (!g_connected) return 0;
+    if (!g_connected || g_test_cap_zero) return 0;
     int cap = 0;
     bool any = false;
     for (auto& [m, p] : g_peers)
@@ -2681,6 +2693,19 @@ int psp_adhoc_group_size() {
     return n;
 }
 
+// The event of a Connect / Disconnect / Scan call waits for the thread that called (`since` us ago). Not for one that ended,
+// and 15 s at most (stalls of 3.7 s were seen): every later event is behind it.
+bool psp_adhoc_ctl_held(const void* owner, int64_t since) {
+    static const bool old = ENV_HOT("PSPRECOMP_ADHOC_CTLOWNER_OLD") != nullptr;
+    return !old && owner && owner != sched_current_thread() && static_cast<const PspThread*>(owner)->status != DEAD && since < 15000000;
+}
+// Test aid PSPRECOMP_ADHOC_TEST_CREATE_STALL_MS=<ms>[:<characters>]: the calling thread is late; only for groups whose name starts with one of them.
+void psp_adhoc_test_create_stall(char first) {
+    const char* t = ENV_HOT("PSPRECOMP_ADHOC_TEST_CREATE_STALL_MS"); if (!t) return;
+    const char* only = std::strchr(t, ':');
+    if (!only || (first && std::strchr(only + 1, first))) std::this_thread::sleep_for(std::chrono::milliseconds(std::atoi(t)));
+}
+
 void (*g_pump_hook)(uint8_t* rdram) = nullptr;
 void psp_adhoc_set_pump_hook(void (*hook)(uint8_t* rdram)) { g_pump_hook = hook; }
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
@@ -2693,6 +2718,9 @@ void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx) {
         {
             std::lock_guard<std::mutex> lk(g_mu);
             if (g_events.empty()) break;
+            // The game stores its new state after its Create / Join call returns: another thread's pump must not run the handler before that.
+            const Ev& h = g_events.front();
+            if (psp_adhoc_ctl_held(h.owner, now_us() - h.queued)) break;
             e = std::move(g_events.front());
             g_events.pop_front();
         }
@@ -2906,9 +2934,13 @@ int psp_adhoc_side_recv(uint16_t chan, uint8_t src[6], uint8_t* buf, int max) {
 // The nickname of the peer with this MAC (the out-of-sync notice names who differs); "" when unknown or the peer table is busy.
 std::string psp_adhoc_peer_nick(const uint8_t* mac) {
     if (psp_adhoc_pro::active()) return psp_adhoc_pro::peer_nick(mac);
-    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
-    if (!lk.owns_lock()) return {};
+    // The network thread has the lock now and then: the last known name then, not none (a name on the screen blinked to
+    // "PLAYER 2" for a frame). PSPRECOMP_ADHOC_NICKLAST_OLD=1: none, as before.
+    static const bool old = std::getenv("PSPRECOMP_ADHOC_NICKLAST_OLD") != nullptr;
+    static thread_local std::map<Mac, std::string> last;
     Mac m{}; std::memcpy(m.data(), mac, 6);
+    std::unique_lock<std::mutex> lk(g_mu, std::try_to_lock);
+    if (!lk.owns_lock()) return old ? std::string() : last[m];
     auto it = g_peers.find(m);
-    return it == g_peers.end() ? std::string() : std::string(it->second.nick);
+    return last[m] = it == g_peers.end() ? std::string() : std::string(it->second.nick);
 }

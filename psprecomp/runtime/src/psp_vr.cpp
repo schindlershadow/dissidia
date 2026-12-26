@@ -740,11 +740,12 @@ constexpr double kBefore = 0.8;   // metres a damage number stands before the pl
 // In the window the mark goes the way of the scene (window_matrix), its place and each of its directions. It lies straight in the picture; an upright
 // one turns to the game's camera.
 static bool window_mark(int eye, const float V[12], const float P[16], const WorldMark& mark, float out[16]) {
-    double v[3], axis[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}};
+    double v[3], axis[3][3] = {{1, 0, 0}, {0, 1, 0}, {0, 0, 1}}; const bool line = !mark.line.empty();
+    if (line) for (int c = 0; c < 9; c++) axis[c / 3][c % 3] = V[c];   // the world's own
     for (int j = 0; j < 3; j++) v[j] = mark.pos[0] * V[j] + mark.pos[1] * V[3 + j] + mark.pos[2] * V[6 + j] + V[9 + j];
     if (mark.solid()) { const double f = 1.0 - std::min(0.4, kBefore / std::max(1e-3, std::fabs(v[2]))); for (double& c : v) c *= f; }
     double w = P[11] * v[2] + P[15], x = P[0] * v[0] + P[8] * v[2] + P[12], y = P[5] * v[1] + P[9] * v[2] + P[13];
-    if (w < 0.3) return false;
+    if (w < 0.3 && !line) return false;
     if (mark.upright) {
         double n[3], r[3], u[3];
         for (int i = 0; i < 3; i++) n[i] = -(V[i * 3] * v[0] + V[i * 3 + 1] * v[1] + V[i * 3 + 2] * v[2]);   // the camera is the view's origin
@@ -756,7 +757,7 @@ static bool window_mark(int eye, const float V[12], const float P[16], const Wor
     if (mark.keep && (std::fabs(x) > ex * w || std::fabs(y) > ey * w)) {   // at the edge, in the window's own plane
         const double p = window_plane(); x = p * std::clamp(x / w, -ex, ex); y = p * std::clamp(y / w, -ey, ey); w = p;
     }
-    const double k = mark.angle > 0 ? mark.angle * w : mark.size;   // (the least size is for a viewer among the fighters)
+    const double k = line ? 1.0 : mark.angle > 0 ? mark.angle * w : mark.size;   // (the least size is for a viewer among the fighters)
     for (int c = 0; c < 4; c++) {
         const double* e = axis[c < 3 ? c : 0];
         const double q[3] = {c == 3 ? x : k * (P[0] * e[0] + P[8] * e[2]), c == 3 ? y : k * (P[5] * e[1] + P[9] * e[2]), c == 3 ? w : k * P[11] * e[2]};
@@ -773,9 +774,11 @@ bool mark_matrix(int eye, const float view43[12], const float proj[16], const Wo
     for (int i = 0; i < 3; i++) for (int k = 0; k < 4; k++) s[i] += g_stage[k * 4 + i] * v[k];
     for (int i = 0; i < 3; i++) n[i] = 0.5 * (g_eyes.eye[0].pos[i] + g_eyes.eye[1].pos[i]) / scale - s[i];   // the same for both eyes
     double dist = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
-    if (dist < 0.6 || !facing(n, mark.upright, r, u)) return false;
+    const bool line = !mark.line.empty();
+    if (line) for (int i = 0; i < 3; i++) { r[i] = u[i] = n[i] = 0; for (int j = 0; j < 3; j++) { r[i] += g_stage[j * 4 + i] * view43[j]; u[i] += g_stage[j * 4 + i] * view43[3 + j]; n[i] += g_stage[j * 4 + i] * view43[6 + j]; } }   // the world's axes
+    else if (dist < 0.6 || !facing(n, mark.upright, r, u)) return false;
     if (mark.solid()) { const double b = std::min(kBefore, 0.4 * dist); for (int i = 0; i < 3; i++) s[i] += b * n[i]; dist -= b; }
-    const double k = std::max<double>(mark.size, mark.angle * dist);
+    const double k = line ? 1.0 : std::max<double>(mark.size, mark.angle * dist);
     double q[16] = {}, m[16]; const float none[16] = {};
     for (int i = 0; i < 3; i++) { q[i] = k * r[i]; q[4 + i] = k * u[i]; q[8 + i] = k * n[i]; q[12 + i] = s[i]; }
     q[15] = 1.0;

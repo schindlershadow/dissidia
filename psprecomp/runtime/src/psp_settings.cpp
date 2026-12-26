@@ -422,7 +422,14 @@ int quality_level() {   // the preset in use
     (void)said;
     return psp_quality_auto(h);
 }
+int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
 std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
+#ifdef __ANDROID__
+    constexpr bool standalone = true;
+#else
+    constexpr bool standalone = false;
+#endif
+    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone && g_quality == PSP_Q_AUTO, quality_hz())) return v;
     if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     return r.value[quality_level()];
 }
@@ -450,8 +457,8 @@ void quality_apply() {   // main thread, the renderer is up
         const PspQualityRow& r = k_quality_rows[i];
         if (g_quality_env[i] || quality_own(r)) continue;
         const std::string v = quality_value(r); const int n = std::atoi(v.c_str()); const std::string_view k = r.key;
-        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(n); }   // the tick switches to it (desired_rs)
-        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(n); }
+        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(std::atof(v.c_str())); }   // the tick switches to it (desired_rs)
+        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(std::atof(v.c_str())); }
         else if (k == "aniso") ge_texture_set_aniso(n);
         else if (k == "post_aa") psp_post_set_aa(n);
         else if (k == "ssao") psp_fx_set_ssao(n);
@@ -5632,7 +5639,7 @@ static void hdr_display_tick() {
 }
 
 void psp_settings_tick() {
-    if (static bool q = false; !q) { q = true; quality_apply(); }   // Automatic needs the graphics device, which is up now
+    if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
@@ -6033,7 +6040,10 @@ bool psp_settings_block_input(uint32_t raw_buttons) {
 
 void psp_settings_set_in_game(bool in_game) { g_in_game.store(in_game); }
 
-void psp_settings_guest_wait() {
+static std::atomic<void (*)(uint8_t*, recomp_context*)> g_pause_tick{nullptr};
+void psp_settings_set_pause_tick(void (*fn)(uint8_t*, recomp_context*)) { g_pause_tick.store(fn); }
+
+void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx) {
     if (!g_open.load(std::memory_order_relaxed)) {
         if (g_pending_rs.load(std::memory_order_relaxed) == 0) return;
         // a render scale switch (menus <-> battle) is waiting: stand still at the vblank until the main thread has resized the targets
@@ -6043,7 +6053,10 @@ void psp_settings_guest_wait() {
         return;
     }
     g_parked.fetch_add(1);
-    while (g_open.load() && !g_should_exit.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 1; g_open.load() && !g_should_exit.load(); i++) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        if (i % 3 == 0) if (auto* fn = g_pause_tick.load()) fn(rdram, ctx);
+    }
     g_parked.fetch_sub(1);
 }
 

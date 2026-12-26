@@ -20,6 +20,7 @@ std::string dissidia_save_summary(const std::string& dir);   // save_summary.cpp
 
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
+#include "hle/psp_hle_kernel.h"   // psp_kernel_check_callbacks
 #include "recomp.h"   // psp_mem_read
 #include "../../../runtime/src/hle/psp_savemgr.h"
 #include <string>
@@ -355,12 +356,28 @@ static bool bgm_loop_policy(int endSample, int) {
     static const bool off = ENV_HOT("PSPRECOMP_BGM_LOOP") && std::atoi(ENV_HOT("PSPRECOMP_BGM_LOOP")) == 0;
     return !off && dissidia_battle_age() > 0.f && endSample >= 60 * 44100;
 }
+// Streamed music (fights, some menus) is refilled by the sound task on the game thread, one step a frame: FUN_088A0098. The settings menu
+// holds that thread, so the 98 KB buffer ran dry after about 6 s and the track played silence. While the menu is open that one step goes on.
+// PSPRECOMP_PAUSE_MUSIC_OLD=1: off.
+static FuncPtr g_bgm_step = nullptr;
+static thread_local bool t_bgm_thread = false;   // this guest thread runs the sound task (a loading thread can be parked too)
+static void bgm_step(uint8_t* rdram, recomp_context* ctx) { t_bgm_thread = true; g_bgm_step(rdram, ctx); }
+static void bgm_pause_tick(uint8_t* rdram, recomp_context* ctx) {
+    static const bool old = ENV_HOT("PSPRECOMP_PAUSE_MUSIC_OLD") != nullptr;
+    if (old || !t_bgm_thread || psp_mem_read<uint32_t>(rdram, 0x089D6C50u) == 0u) return;   // the streamer's state: 0 = nothing plays, 4 = a track is streaming
+    const recomp_context saved = *ctx;
+    ctx->r[29] = static_cast<int32_t>(saved.r[29] - 256);
+    g_bgm_step(rdram, ctx);
+    psp_kernel_check_callbacks(rdram, ctx);   // the read's completion callback hands the data to the decoder
+    *ctx = saved;
+}
 void dissidia_register_hooks(uint8_t* rdram) {
     dissidia_cheats_register();   // System > Cheats
     dissidia_credits_register();  // System > Credits (credits.cpp)
     g_stage_ram = rdram;
     psp_savemgr::set_summary_hook(dissidia_save_summary);   // the cloud conflict screen compares saves by it
     psp_atrac_set_loop_policy(bgm_loop_policy);
+    if ((g_bgm_step = psp_dispatch_probe_lookup(0x088A0098u))) { psp_dispatch_register(0x088A0098u, bgm_step); psp_settings_set_pause_tick(bgm_pause_tick); }
     psp_set_stage_id_provider(dissidia_stage_id);
     dissidia_register_reflectivity();
     dissidia_register_relief();

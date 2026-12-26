@@ -18,6 +18,7 @@
 #include <memory>
 #include <string>
 #include <vector>
+struct recomp_context;
 
 union SDL_Event;
 
@@ -198,4 +199,8 @@ bool psp_settings_block_input(uint32_t raw_buttons);
 void psp_settings_set_in_game(bool in_game);
 
 /// Guest threads (vblank wait): blocks while the menu is open (and briefly while a render scale switch is applied).
-void psp_settings_guest_wait();
+void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx);
+
+/// A game module's work that must go on while the menu holds the game (feeding streamed music): called about 60 times a second on every
+/// parked guest thread, with that thread's context.
+void psp_settings_set_pause_tick(void (*fn)(uint8_t* rdram, recomp_context* ctx));

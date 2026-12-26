@@ -107,22 +107,6 @@ const Digits& digits() {   // a little bolder than the font, on a dark edge: rea
     }();
     return all;
 }
-const Shape& ring() {   // four arcs with a point outwards between them
-    static const Shape s = [] {
-        Shape r; const float deg = std::acos(-1.f) / 180.f;
-        for (int q = 0; q < 4; q++) {
-            std::vector<std::pair<float, float>> arc;
-            for (int i = 0; i <= 8; i++) { const float a = (q * 90.f + 12.f + 66.f * i / 8) * deg; arc.push_back({0.5f * std::cos(a), 0.5f * std::sin(a)}); }
-            for (int i = 8; i >= 0; i--) { const float a = (q * 90.f + 12.f + 66.f * i / 8) * deg; arc.push_back({0.43f * std::cos(a), 0.43f * std::sin(a)}); }
-            r.loops.push_back(arc);
-            const float a = q * 90.f * deg, c = std::cos(a), n = std::sin(a);
-            const auto at = [&](float x, float y) { return std::pair<float, float>{x * c - y * n, x * n + y * c}; };
-            r.loops.push_back({at(0.36f, 0.f), at(0.56f, 0.07f), at(0.56f, -0.07f)});
-        }
-        return filled(r);
-    }();
-    return s;
-}
 }  // namespace
 
 void set_world_marks(const WorldMark* m, int n, uint32_t seq) {
@@ -153,13 +137,29 @@ static void digits_mesh(int number, float x0, float y, float high, float depth, 
 void mark_number(int number, float x, float y, float high, const float top[3], const float low[3], float alpha, std::vector<MarkVertex>& out) {
     digits_mesh(std::max(0, number), x, y, high, 0.f, top, low, alpha, out);
 }
+void mark_shape(std::vector<std::vector<std::pair<float, float>>> loops, float coarse, std::vector<MarkVertex>& out) {
+    Shape s; s.loops = std::move(loops); for (auto& l : s.loops) thin(l, coarse);
+    for (const Corner& c : filled(std::move(s)).face) out.push_back({c.x, c.y, 0, 0});
+}
+void line_mesh(const WorldMark& m, const float viewer[3], std::vector<MarkVertex>& out) {
+    constexpr float kLeast = 0.0019f, kMost = 0.0088f;   // half its width, times the distance
+    MarkVertex last[4]; bool have = false;
+    for (size_t i = 0; i < m.line.size(); i++) {
+        const LinePoint &p = m.line[i], &a = m.line[i ? i - 1 : 0], &b = m.line[std::min(i + 1, m.line.size() - 1)];
+        float t[3], n[3], s[3]; for (int k = 0; k < 3; k++) { t[k] = b.pos[k] - a.pos[k]; n[k] = viewer[k] - p.pos[k]; }
+        for (int k = 0; k < 3; k++) s[k] = t[(k + 1) % 3] * n[(k + 2) % 3] - t[(k + 2) % 3] * n[(k + 1) % 3];   // across the line, as the viewer sees it
+        const float d = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]), l = std::sqrt(s[0] * s[0] + s[1] * s[1] + s[2] * s[2]);
+        if (l < 1e-6f) continue;   // it points at the viewer
+        const float in = std::clamp(m.size, kLeast * d, kMost * d) * p.w, o = in + m.angle * d; const uint32_t none = p.rgba & 0xFFFFFFu;
+        const auto at = [&](float w, uint32_t c) { return MarkVertex{p.pos[0] + s[0] / l * w, p.pos[1] + s[1] / l * w, p.pos[2] + s[2] / l * w, c}; };
+        const MarkVertex now[4] = {at(-o, none), at(-in, p.rgba), at(in, p.rgba), at(o, none)};
+        if (have) for (int k = 0; k < 3; k++) out.insert(out.end(), {last[k], last[k + 1], now[k], last[k + 1], now[k + 1], now[k]});
+        std::copy(now, now + 4, last); have = true;
+    }
+}
 void mark_mesh(const WorldMark& m, std::vector<MarkVertex>& out) {
     if (!m.mesh.empty()) { out = m.mesh; return; }
-    if (m.number < 0) {
-        static const float top[3] = {0.55f, 1.f, 1.f}, low[3] = {0.1f, 0.65f, 1.f};
-        solid(ring(), 0, 0, 1, 0.07f, top, low, m.alpha, -0.5f, 0.5f, out);
-        return;
-    }
+    if (m.number < 0 || !m.line.empty()) return;
     static const float top[3][3] = {{1.f, 1.f, 1.f}, {1.f, 0.42f, 0.38f}, {0.45f, 1.f, 0.65f}}, low[3][3] = {{0.72f, 0.76f, 0.86f}, {0.9f, 0.08f, 0.08f}, {0.12f, 0.7f, 0.35f}};
     const int c = std::clamp(m.tone, 0, 2);
     digits_mesh(m.number, 0.f, -0.5f, 1.f, 0.2f, top[c], low[c], m.alpha, out);
