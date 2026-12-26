@@ -129,7 +129,7 @@ mean, standard deviation, median, p99, max and the frames shown for more than 1.
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
 
 ### `PSPRECOMP_PRESENT_TIMED`
-`1` = timed presentation (a test switch, Vulkan only; off by default). Each swap copies the picture into one of 6 queue images and a
+`1` = timed presentation (a test switch, Vulkan only; off by default). Each swap copies the picture into one of 14 queue images and a
 presenter thread shows it at its due time: the next step of the current frame rate's grid. A frame more than one period late is skipped, and so is one whose
 successor is already due. With vertical sync on, the swapchain uses MAILBOX while this is on (FIFO where the driver has none);
 Frame generation keeps the MAILBOX swapchain for as long as a mode is picked, also while it generates nothing. Frames it shows directly then are held to the screen's refresh rate, as FIFO would (not when the refresh rate is unknown: FIFO then). With the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown, late and replaced frames (every 600 swaps).

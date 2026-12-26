@@ -337,16 +337,16 @@ void FgHost::watch() {
         if (WaitForMultipleObjects(2, w, FALSE, INFINITE) == WAIT_OBJECT_0) lost_ = true;
         if (lost_ || quit_) break;
     }
-    if (!lost_) return;   // a loss that stop() came right behind still calls the handler
-    std::function<void()> f;
-    { std::lock_guard<std::mutex> l(mu_); f = on_loss_; }
-    if (f) f();
 }
 
 void psp_fg_engine(std::string* program, std::string* arg) {   // our helper beside the game, on the player's model files
     program->clear();
     if (char* base = SDL_GetBasePath()) { *program = std::string(base) + "psprecomp-fg-mako.exe"; SDL_free(base); }
     *arg = psp_fg_dir() + "/model";
+}
+
+FgFail psp_fg_start_fail(bool mako, bool program_there, const std::string& err) {   // our helpers, shipped with the game
+    return fg_start_fail(!mako || psp_fg_installed(psp_fg_manifest()), program_there, false, err, nullptr);
 }
 
 std::string psp_fg_lsfg_program() {

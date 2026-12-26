@@ -19,6 +19,9 @@
 
 union SDL_Event;
 
+/// The player's chosen Internal Resolution for play (n times), not the scale drawn right now.
+float psp_settings_render_scale();
+
 /// A game module that can run its logic at more than one rate registers this;
 /// without it the menu has no Frame Rate row. `set` is called on the main
 /// thread while the game is paused and must take effect at the next frame.

@@ -10,7 +10,14 @@ static int g_failed = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); g_failed++; } } while (0)
 
 int main() {
+    {   // the back-off's question: the player's scale change is another one; a dynamic scale step and a camera cut are not inputs
+        const FgJudged was{90, 90, 1280, 720, 3};
+        CHECK(!(was != FgJudged{90, 90, 1280, 720, 3}));
+        CHECK(was != (FgJudged{90, 90, 1280, 720, 2}));
+        CHECK(was != (FgJudged{60, 90, 1280, 720, 3}));
+    }
     int w, h;
+    fg_scene_size(1920, 1088, 0, 0, &w, &h); CHECK(w == 0 && h == 0);                // minimised: no size, the context stays
     fg_scene_size(1920, 1088, 1920, 1088, &w, &h); CHECK(w == 1920 && h == 1088);
     fg_scene_size(1920, 1088, 960, 544, &w, &h); CHECK(w == 960 && h == 544);        // never above the picture in the window
     fg_scene_size(480, 272, 1920, 1088, &w, &h); CHECK(w == 480 && h == 272);        // never above the render target
@@ -555,12 +562,29 @@ int main() {
     }
     {   // the cold batch: history and frames together, unless the frame before was skipped because the host was busy
         bool behind = false;
-        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
-        CHECK(!fg_cold_batch(FgSend::Frames, 1, behind));
-        CHECK(!fg_cold_batch(FgSend::Nothing, 1, behind) && behind);
-        CHECK(!fg_cold_batch(FgSend::Both, 1, behind) && !behind);
-        CHECK(!fg_cold_batch(FgSend::Nothing, 0, behind) && !behind);   // nothing wanted: not the host being busy
-        CHECK(fg_cold_batch(FgSend::Both, 1, behind));
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 2000));
+        CHECK(!fg_cold_batch(FgSend::Frames, 1, behind, 2000));
+        CHECK(!fg_cold_batch(FgSend::Nothing, 1, behind, 2000) && behind);
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 2000) && !behind);
+        CHECK(!fg_cold_batch(FgSend::Nothing, 0, behind, 2000) && !behind);   // nothing wanted: not the host being busy
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 2000));
+        // Fill with few frames missing: a batch every few frames, the frames between want nothing. The host is warm then
+        // and its time must be learnt, or every picture is due at once and dropped.
+        FgHostTime h;
+        double sent = -1e9, now = 0;
+        behind = false;
+        for (int i = 0; i < 300; i++, now += 10.7) {
+            const int gens = i % 4 == 3;
+            const bool cold = fg_cold_batch(gens ? FgSend::Both : FgSend::Nothing, gens, behind, now - sent);
+            if (!gens) continue;
+            if (cold) h.restart();
+            h.first(false, true, false, 7, 7, 7);
+            sent = now;
+        }
+        CHECK(h.lead() > 5);
+        behind = false;
+        CHECK(!fg_cold_batch(FgSend::Both, 1, behind, 1000));
+        CHECK(fg_cold_batch(FgSend::Both, 1, behind, 1001));
     }
     // every message: two short lines, the first ends the Result row's part at ':', no path
     for (const FgFail f : {FgFail::Damaged, FgFail::Missing, FgFail::TooOld, FgFail::NoStart, FgFail::WrongVersion, FgFail::Refused, FgFail::Stopped, FgFail::Removed, FgFail::Queue, FgFail::BadDll, FgFail(99)}) {
@@ -575,6 +599,40 @@ int main() {
     // SDL2 on Windows reads 59.94 / 119.88 / 143.86 / 164.8 / 239.76 Hz as one less; a true rate stays
     for (const auto& [read, hz] : {std::pair{59, 60}, {60, 60}, {75, 75}, {119, 120}, {120, 120}, {143, 144}, {144, 144}, {164, 165}, {165, 165}, {239, 240}, {240, 240}, {0, 0}})
         CHECK(fg_screen_hz(read) == hz);
+
+    {   // the game's own work is looked for until it is seen, however long after the pictures were given up
+        FgWork w;
+        uint64_t done = 4;
+        double got = -1;
+        int times = 0;
+        const auto look = [&](double now) { w.look(now, [&](uint64_t v) { return v <= done; }, [&](double ms) { got = ms; times++; }); };
+        look(1);
+        CHECK(times == 0);   // nothing sent
+        w = {5, 100};
+        look(110); look(160);
+        CHECK(times == 0);
+        done = 5;
+        look(175); look(200);
+        CHECK(times == 1 && got == 75);
+    }
+
+    {   // frames that cannot be generated from (HUD layer fails, unknown blend): the cap is lifted after 3 s of them
+        FgBackoff b;
+        double now = 1000, pause = 0;
+        const auto feed = [&](double seconds, bool ok) {
+            int steps = 0;
+            for (const double end = now + seconds * 1000; now < end - 1; now += 1000.0 / 30) steps += b.cannot(ok, now, 1000.0 / 30, &pause);
+            return steps;
+        };
+        CHECK(feed(2.5, false) == 0 && feed(0.1, true) == 0 && feed(2.5, false) == 0);   // short stretches do not add up
+        b.restart_window();                                                              // nor across a pause or a menu
+        CHECK(feed(2.5, false) == 0);
+        CHECK(b.cannot(false, now, 800, &pause) == false);                               // one long frame counts as 100 ms
+        CHECK(feed(1, false) == 1 && pause == 30000 && b.off(now));
+        CHECK(!b.off(now + 30000) && feed(3.1, false) == 1 && pause == 60000);           // still unusable: longer each time
+        b.new_fight();
+        CHECK(!b.off(now) && b.pause == 30000 && b.stuck == 0);
+    }
 
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);
     return g_failed ? 1 : 0;

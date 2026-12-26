@@ -199,7 +199,7 @@ off.
 - **Order:** the game signals value `v` after writing a source; the generator signals the values after it, one per output. The game
   only submits a wait for a value the host has already reached (it polls with a CPU wait first), so a hung or dead generator cannot
   hang the queue. Every timeline submit holds the queue mutex.
-- **Presenter thread** (`vkgl_present.cpp`, queue in `vkgl_present_queue.h`): 6 queue images; the render thread copies a finished
+- **Presenter thread** (`vkgl_present.cpp`, queue in `vkgl_present_queue.h`): 14 queue images; the render thread copies a finished
   picture into one with its due time, the thread acquires, blits and presents it then. Late frames are skipped, a newer due frame
   replaces an older one, a full queue is waited for at most 100 ms. With vertical sync on it uses MAILBOX (FIFO where the driver has
   none). Both threads use one graphics queue under `Context::queue_mutex()`, so a present that blocks also delays the render thread's

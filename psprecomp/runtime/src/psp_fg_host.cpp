@@ -38,11 +38,6 @@ bool FgHost::collect(int timeout_ms) {
     return false;
 }
 
-void FgHost::set_loss_handler(std::function<void()> f) {
-    std::lock_guard<std::mutex> l(mu_);
-    on_loss_ = std::move(f);
-}
-
 #ifndef _WIN32
 #include "vk/vkgl.h"
 #include <SDL_filesystem.h>
@@ -57,6 +52,9 @@ void FgHost::set_loss_handler(std::function<void()> f) {
 #include <sys/wait.h>
 #include <signal.h>
 #include <unistd.h>
+#ifdef __GLIBC__
+#include <gnu/libc-version.h>
+#endif
 #include <algorithm>
 #include <cerrno>
 #include <chrono>
@@ -250,16 +248,21 @@ void FgHost::watch() {
         if (p[0].revents) lost_ = true;
         if (lost_ || quit_) break;
     }
-    if (!lost_) return;   // a loss that stop() came right behind still calls the handler
-    std::function<void()> f;
-    { std::lock_guard<std::mutex> l(mu_); f = on_loss_; }
-    if (f) f();
 }
 
 void psp_fg_engine(std::string* program, std::string* arg) {   // MAKO FG's own host, from the player's files
     const std::string dir = psp_fg_dir();
     *program = dir + "/runtime/x64/bin/mako-fg-host";
     *arg = dir + "/model";
+}
+
+FgFail psp_fg_start_fail(bool mako, bool program_there, const std::string& err) {
+    const char* glibc = nullptr;
+#ifdef __GLIBC__
+    if (mako) glibc = gnu_get_libc_version();   // our helpers are built for old ones
+    if (glibc && std::getenv("PSPRECOMP_FG_TEST_GLIBC")) glibc = std::getenv("PSPRECOMP_FG_TEST_GLIBC");
+#endif
+    return fg_start_fail(!mako || psp_fg_installed(psp_fg_manifest()), program_there, mako, err, glibc);
 }
 
 std::string psp_fg_lsfg_program() {
@@ -310,8 +313,8 @@ bool FgHost::schedule(const float*, int, float, int) { return false; }
 bool FgHost::collect(int) { return false; }
 void psp_fg_engine(std::string* program, std::string* arg) { program->clear(); arg->clear(); }
 std::string psp_fg_lsfg_program() { return ""; }
+FgFail psp_fg_start_fail(bool, bool, const std::string&) { return FgFail::NoStart; }
 bool psp_fg_other_generator() { return false; }
-void FgHost::set_loss_handler(std::function<void()>) {}
 void FgHost::close_context() {}
 void FgHost::stop() {}
 

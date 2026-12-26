@@ -266,7 +266,7 @@ std::string frame_gen_result();
 bool frame_gen_restart_helps();
 int frame_gen_target();
 int frame_gen_hz();
-constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
+constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam), run by LSFG4-VK (GPL-3.0). Nothing from it is copied or changed.";
 constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
 std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
 std::atomic<bool> g_fg_downloading{false};
@@ -405,7 +405,7 @@ std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to
 // two render scales: "render_scale" (while a battle runs) and "menu_render_scale" (everything else), both default 2x.
 // The game module says which is live (psp_settings_set_in_game); the switch happens while the game thread is parked at
 // the vblank wait.
-float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
+std::atomic<float> g_rs_game{2}, g_rs_menu{2};   // the chosen values; atomic: the frame generation on the render thread reads them
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
@@ -1318,7 +1318,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
                      fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
-                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. " +
+                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use."));
             // the chip says it: "(next start)" in the value cut off the row's name
             if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
@@ -5041,6 +5041,7 @@ void pointer_release(float ux, float uy) {
 }
 
 }  // namespace
+float psp_settings_render_scale() { return g_rs_game; }
 bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include my names" switch (psp_netplay.cpp, automatic desync report)
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }

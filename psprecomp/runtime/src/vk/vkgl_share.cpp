@@ -201,12 +201,14 @@ void discard_contents(unsigned tex) {
     if (Tex* t = G ? get_tex(tex) : nullptr) t->img.layout = VK_IMAGE_LAYOUT_UNDEFINED;
 }
 
-void release_to_host(unsigned tex, uint64_t signal) {
+bool release_to_host(unsigned tex, uint64_t signal) {
     Tex* t = G ? get_tex(tex) : nullptr;
-    if (!t || !g_timeline) return;
+    if (!t || !g_timeline) return true;
+    if (timeline_reached(signal, 0)) return false;   // only we signal this value: the host has signalled past ours
     core_image_barrier(t->img, VK_IMAGE_LAYOUT_GENERAL, core_context().queue_family(), VK_QUEUE_FAMILY_EXTERNAL);
     flush();
     submit_timeline(nullptr, &signal);
+    return true;
 }
 
 void return_to_host(unsigned tex) {   // goes out with the next release_to_host, whose signal the host waits for
@@ -237,7 +239,7 @@ bool timeline_reached(uint64_t, uint32_t) { return false; }
 void discard_contents(unsigned) {}
 void return_to_host(unsigned) {}
 void close_handle(FgHandle) {}
-void release_to_host(unsigned, uint64_t) {}
+bool release_to_host(unsigned, uint64_t) { return true; }
 bool acquire_from_host(unsigned, uint64_t) { return false; }
 }  // namespace vkgl
 

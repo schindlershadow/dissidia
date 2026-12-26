@@ -1,4 +1,5 @@
 // Frame generation pacing (psp_fg_pace.h): which frames are shown and when.
+#include "psp_fg_logic.h"
 #include "psp_fg_pace.h"
 #include "vk/vkgl_present_queue.h"
 
@@ -563,7 +564,145 @@ static void changes_settle() {
     }
 }
 
+// A full GPU: the game's own picture of a real frame is done only long after its hand-over, with generation off too. The
+// lead may be that much longer than the host's 13 ms.
+static void backlog_lifts_the_lead() {
+    FgHostTime h;
+    const auto late = [&](double ms) { for (int i = 0; i < 200; i++) h.first(false, false, true, ms, 0, 0); };
+    late(30);   // the first one is the cold batch
+    CHECK(h.extra() == 0 && h.lead() == 13 && h.floor() == 13);
+    h.backlog(17.5);
+    CHECK(h.extra() > 0 && h.extra() < 2);   // smoothed: one slow frame moves it little
+    for (int i = 0; i < 300; i++) h.backlog(17.5);
+    CHECK(std::fabs(h.extra() - 17.5) < 0.1);
+    late(45);
+    CHECK(std::fabs(h.lead() - 30.5) < 0.1 && std::fabs(h.floor() - 30.5) < 0.1);
+    for (int i = 0; i < 500; i++) h.backlog(1000);
+    CHECK(h.extra() == 40);
+    for (int i = 0; i < 500; i++) h.backlog(-1000);
+    CHECK(h.extra() == 0);
+    for (int i = 0; i < 300; i++) h.backlog(20);
+    late(45);
+    h.backlog_reset();   // a camera cut, another mode
+    CHECK(h.extra() == 0 && h.lead() == 13 && h.floor() == 13);
+}
+
+// The schedule follows: with a backlog the generated frame is due that much later, without one it is back at once, and due
+// times never go back.
+static void backlog_shifts_the_schedule() {
+    for (const int n : {0, 2}) {
+        FgPace p;
+        const double fps = 45, step = 1000.0 / fps, period = 1000.0 / 90;
+        double t = 0, last = -1e9, got = 0;
+        const auto run = [&](int frames, double extra) {
+            for (int i = 0; i < frames; i++, t += step) {
+                FgShow out[8];
+                const int c = p.push(t, period, n, out, 8, 13 + extra, 13 + extra, extra);
+                for (int k = 0; k < c; k++) { CHECK(out[k].due_ms >= last - 1e-9); last = out[k].due_ms; }
+                got = out[0].due_ms - t;
+            }
+        };
+        run(900, 0);
+        CHECK(got < 14.5);
+        run(900, 20);
+        CHECK(got > 32 && got < 36);
+        const double with = got;
+        run(45, 0);   // the backlog's part goes within a second; the host's own 16 ms of shift goes slowly, as before
+        CHECK(got < with - 3 && got < 30);
+    }
+}
+
+// psp_fg's loop: 18 ms real frames filled to 90, host(t) ms for each generated frame (< 0: nothing missing), the game's
+// own backlog backlog(t). Times are from `from`.
+struct Sim { double in_time = -1, out = -1; int late = 0, pictures = 0, judged = 0; bool forwards = true; };
+template <class Host, class Backlog> static Sim sim(Host host, Backlog backlog, double from, double until) {
+    FgHostTime h;
+    FgPace p;
+    FgBackoff b;
+    b.base = 60;
+    FgShow out[8];
+    Sim r;
+    const double real = 18, period = 1000.0 / 90;
+    double last_due = 0;
+    std::vector<std::pair<FgPending, double>> pend;   // a batch and when its host has finished it
+    int shown = 0;
+    double now = 0;
+    // as psp_fg_poll looks: every ms, through fg_collect itself, so first() is told exactly what the game tells it
+    const auto collect = [&] {
+        for (auto& [q, done_at] : pend) {
+            const int dropped = fg_collect(q, h, now, [&, at = done_at](uint64_t) { return now >= at; }, [&](int) {
+                shown++;
+                if (now >= from && r.in_time < 0) r.in_time = now - from;
+                if (now > from + 1000) r.pictures++;
+                return true;
+            });
+            if (now > from + 1000) { r.late += dropped; r.pictures += dropped; }
+        }
+    };
+    for (double t = 0; t < until && r.out < 0; t += real) {
+        const double took = host(t);
+        if (took < 0) { p.reset(); pend.clear(); now = t; continue; }
+        h.backlog(backlog(t));
+        for (; now < t; now++) collect();
+        now = t;
+        const int n = p.push(t, period, 0, out, 4, h.lead(), h.floor(), h.extra());
+        for (int i = 0; i < n; i++) { r.forwards &= out[i].due_ms >= last_due; last_due = out[i].due_ms; }
+        if (n >= 2) {
+            FgPending q;
+            q.gens = n - 1;
+            q.arrived = t;
+            for (int k = 0; k < n - 1; k++) { q.due[k] = out[k].due_ms; q.slack[k] = (out[k + 1].due_ms - out[k].due_ms) / 2; }
+            pend.push_back({q, t + took});
+        }
+        while (!pend.empty() && pend.front().first.empty()) pend.erase(pend.begin());
+        double pause = 0;
+        if (!b.catching_up(p.behind(), real)) {
+            const double had = b.ms;
+            if (b.add(t, real, shown, 90, &pause)) r.out = t - from;
+            r.judged += had + real >= 3000 && b.ms == 0;
+        }
+        shown = 0;
+    }
+    return r;
+}
+
+static void a_slow_host_is_in_time_within_a_second() {
+    const Sim r = sim([](double) { return 25.0; }, [](double) { return 16.0; }, 0, 8000);
+    CHECK(r.in_time >= 0 && r.in_time <= 1300 && r.out < 0);   // aim was 1 s, it takes 1.18: the estimate grows 0.5 ms a picture
+    CHECK(r.pictures > 100 && r.late * 20 < r.pictures);
+}
+
+static void a_light_fight_that_turns_heavy_is_caught_up() {
+    const Sim r = sim([](double t) { return t < 30000 ? 5.0 : 25.0; }, [](double t) { return t < 30000 ? 0.0 : 16.0; }, 30000, 40000);
+    CHECK(r.in_time >= 0 && r.in_time <= 1500 && r.out < 0 && r.forwards);
+    CHECK(r.late * 20 < r.pictures);
+    // the same after a Fill that idled 10 s
+    const Sim i = sim([](double t) { return t < 180 ? 4.0 : t < 10200 ? -1.0 : 25.0; }, [](double) { return 16.0; }, 10200, 18000);
+    CHECK(i.in_time >= 0 && i.in_time <= 1200 && i.out < 0);   // aim was 1 s, it takes 1.04
+}
+
+static void a_hopeless_or_jumping_host_is_judged() {
+    const Sim r = sim([](double) { return 100.0; }, [](double) { return 0.0; }, 0, 20000);
+    CHECK(r.out > 3000 && r.out < 6500);
+    const Sim j = sim([](double t) { return std::fmod(t, 2000) < 1000 ? 5.0 : 80.0; }, [](double) { return 16.0; }, 0, 60000);
+    CHECK((j.judged > 0 || j.out >= 0) && j.forwards);
+    const Sim k = sim([](double t) { return std::fmod(t, 2000) < 1000 ? 5.0 : 25.0; }, [](double) { return 16.0; }, 0, 60000);
+    CHECK((k.judged > 10 || k.out >= 0) && k.forwards);
+    // one held frame every 3 s does not put the judgement off
+    FgBackoff b;
+    b.base = 60;
+    double out_at = -1, pause = 0;
+    for (double t = 0; t < 60000 && out_at < 0; t += 18)
+        if (!b.catching_up(std::fmod(t, 2500) < 18, 18) && b.add(t, 18, 0, 90, &pause)) out_at = t;
+    CHECK(out_at > 0 && out_at < 3500);
+}
+
 int main() {
+    a_slow_host_is_in_time_within_a_second();
+    a_light_fight_that_turns_heavy_is_caught_up();
+    a_hopeless_or_jumping_host_is_judged();
+    backlog_lifts_the_lead();
+    backlog_shifts_the_schedule();
     delay_is_near_the_least();
     slower_host_is_covered_at_once();
     late_look_grows_the_lead();

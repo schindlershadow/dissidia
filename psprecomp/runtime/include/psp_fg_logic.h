@@ -9,8 +9,9 @@
 #include <string>
 
 // The size the host works at: the render target's, at most 2560x1440 pixels in total and never above the picture's size in
-// the window.
+// the window. 0 x 0: the window has no size (minimised), which asks for none.
 inline void fg_scene_size(int w, int h, int pic_w, int pic_h, int* out_w, int* out_h) {
+    if (pic_w <= 0 || pic_h <= 0) { *out_w = *out_h = 0; return; }
     double k = std::min(1.0, std::sqrt(2560.0 * 1440.0 / (double(w) * h)));
     k = std::min({k, double(pic_w) / w, double(pic_h) / h});
     *out_w = std::max(1, int(w * k + 1e-6));
@@ -74,6 +75,14 @@ inline int fg_screen_hz(int read) { return read == 59 || read == 119 || read == 
 // vsync the game may draw more than that under 2x/3x/4x, so for them there is none (1e9).
 inline double fg_limit(double target, bool nx, bool unlocked, double hz) { return nx && unlocked && hz <= 0 ? 1e9 : target; }
 
+// What the back-off's judgement holds for: another target, refresh rate (or vsync), window size or chosen Internal
+// Resolution is another question. The player's chosen scale, not the one drawn: a dynamic one steps under the very load
+// that is judged and measured.
+struct FgJudged {
+    double limit = 0, hz = 0, pw = 0, ph = 0, chosen_scale = 0;
+    bool operator!=(const FgJudged& o) const { return limit != o.limit || hz != o.hz || pw != o.pw || ph != o.ph || chosen_scale != o.chosen_scale; }
+};
+
 // Generation must be better than Off, or it steps back. `limit` is the most Off could show (fg_limit):
 // while generation shows 95 % of it, Off cannot be better, and nothing is measured. `base` is the rate the game reaches with
 // real frames only, from frames presented as with Off: for Fill, the last quarter to half second before it switches on (the
@@ -100,13 +109,35 @@ struct FgBackoff {
     double saw_shown = 0, saw_real = 0, saw_base = 0;                   // fps of the window that stepped back
     double asked = 0;                // ms of frames the measuring pause has had
     int frames = 0, shown = 0;
+    double caught = 0;               // ms not judged for catching up, since the last judgement
     double long_ms = 0;              // the judged window's long frames, for the real-frame floor
     int long_n = 0;
+    double stuck = 0;                // ms in a row of frames that cannot be generated from while the cap holds
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
-    void restart_window() { ms = long_ms = 0; frames = shown = long_n = 0; }
+    void restart_window() { ms = long_ms = stuck = 0; frames = shown = long_n = 0; }
+    // True: don't judge this frame, the schedule is still moving out to the host's time (FgPace::behind). At most 3 s of
+    // generating, then not again until a judgement is through, so a hopeless or wildly varying host is still judged.
+    bool catching_up(bool behind, double dt_ms) {
+        if (!behind || caught >= 3000) return false;
+        if (caught == 0) restart_window();   // only once: a held frame now and then must not put judging off for minutes
+        caught += std::clamp(dt_ms, 0.0, 100.0);
+        return true;
+    }
     // the cut frame is not judged; restarting the 3 s here would let frequent cuts hide a harmful mode
     void cut() { settle = std::max(settle, kSettle); }
+    // Every frame of a running fight. ok: it can be used, or no cap holds. True: the cap has stood for 3 s with nothing
+    // to generate from (the HUD layer fails, an unknown blend, no HUD mark), so it steps back.
+    bool cannot(bool ok, double now_ms, double dt_ms, double* pause_ms = nullptr) {
+        stuck = ok ? 0 : stuck + std::clamp(dt_ms, 0.0, kLong);
+        if (stuck < 3000) return false;
+        if (pause_ms) *pause_ms = pause;
+        until = now_ms + pause;
+        pause = std::min(2 * pause, 300000.0);
+        held = unchecked = saw_shown = saw_real = saw_base = 0;
+        restart_window();
+        return true;
+    }
     static bool slower(double real, double base) { return real < 0.9 * std::min(base, kGameFps); }
     // Fill idle: in a light moment a pause is dropped. Not while the game is still slow, or its speed is not known.
     void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }
@@ -168,6 +199,7 @@ struct FgBackoff {
         frames++;
         shown += shown_n;
         if (ms < 3000) return false;
+        caught = 0;
         const double out = (frames + shown) * 1000.0 / ms;
         const bool often = long_n * 5 > frames + long_n;
         const double real = (frames + (often ? long_n : 0)) * 1000.0 / (ms + (often ? long_ms : 0));
@@ -223,9 +255,10 @@ inline FgSend fg_send(bool pending, bool owed_reached, bool fed, bool history, b
     return have_prev ? FgSend::Both : FgSend::Nothing;
 }
 // The host's first batch after a break runs cold: true = its time is learnt anew. Not after a frame skipped because the host
-// was busy (`behind`): with every other batch skipped, its time would never be learnt. Call once per frame, with what was sent.
-inline bool fg_cold_batch(FgSend plan, int gens, bool& behind) {
-    const bool cold = plan == FgSend::Both && !behind;
+// was busy (`behind`): with every other batch skipped, its time would never be learnt. Nor after a few frames that wanted
+// nothing (Fill with little missing): a break is over 1 s since the last batch. Call once per frame, with what was sent.
+inline bool fg_cold_batch(FgSend plan, int gens, bool& behind, double since_sent_ms) {
+    const bool cold = plan == FgSend::Both && !behind && since_sent_ms > 1000;
     behind = gens > 0 && plan == FgSend::Nothing;
     return cold;
 }
@@ -351,6 +384,18 @@ inline std::string fg_refused_text(int w, int h) {
 
 // A generated frame that is already past due when its turn comes (after a hitch) is not shown.
 inline bool fg_past_due(double due_ms, double now_ms) { return now_ms - due_ms > 2.0; }
+
+// The game's own GPU work for the last batch sent: the value it signals and when the real frame was handed over. Kept apart
+// from FgPending: a batch given up before that work is done is exactly the load the lead has to learn (FgHostTime::backlog).
+struct FgWork {
+    uint64_t release = 0;   // 0: nothing to look for
+    double arrived = 0;
+    template <class Reached, class Seen> void look(double now_ms, Reached reached, Seen seen) {
+        if (!release || !reached(release)) return;
+        release = 0;
+        seen(now_ms - arrived);
+    }
+};
 
 // The generated frames of the last batch that are not queued yet. Nothing waits for them: fg_collect takes what the host has
 // finished, at whatever points the render thread has. One batch is enough: the host shares one timeline, so the game cannot

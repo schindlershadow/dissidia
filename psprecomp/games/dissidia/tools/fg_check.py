@@ -824,7 +824,7 @@ def case_switch(a, bad):
             if hosts != ([1, 0] if engine == 'lsfg' else [0, 1]):
                 bad.append('switch %d: hosts (lsfg, mako) %s' % (i + 1, hosts))
         for what in ('[FG] host lost', '[FG] off for this session', '[VK ERROR]'):
-            n = r.log().count(what) - (r.log().count('ClipDistance') if what == '[VK ERROR]' else 0)
+            n = sum(what in l and not (what == '[VK ERROR]' and 'ClipDistance' in l) for l in r.log().splitlines())
             if n > 0:
                 bad.append('switch: %d x %s' % (n, what))
         r.host = r.lsfg_host   # the last switch left LSFG on: off for the session, and another engine starts afresh
@@ -872,7 +872,7 @@ def case_quality(a, bad):
 
 def case_off(a, bad):
     if not a.base:
-        bad.append('off: nothing to compare with, give --base <work folder of the base build>')
+        print('off: skipped, nothing to compare with without --base <work folder of the base build>')
         return
     res = {}
     for name, work in (('off', a.work), ('base', a.base)):

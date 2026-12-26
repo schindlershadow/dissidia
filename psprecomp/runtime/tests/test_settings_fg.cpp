@@ -343,7 +343,7 @@ int main() {
     // ---- the engine row (LSFG) ----
     static const char* const kEngine = "Frame Generation Engine";
     static const char* const kLsfgRow = "Frame Generation (LSFG)";
-    static const char* const kHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam). Nothing from it is copied or changed.";
+    static const char* const kHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam), run by LSFG4-VK (GPL-3.0). Nothing from it is copied or changed.";
     const auto looked = [] { tick_until([] { return !g_ls_busy; }); };
     const auto reopen = [&] { lossless_look(); looked(); };
     const auto engine_row = [] { return row_of("Frame Generation Engine"); };
