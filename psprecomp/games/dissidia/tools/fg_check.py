@@ -42,7 +42,7 @@ The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga / .white.tga next to the split=1 one."""
 import argparse
-import functools, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
+import functools, glob, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
 from PIL import Image
 
@@ -193,6 +193,13 @@ def hud(a):
     return 1 if bad else 0
 
 
+GONE = []   # runs whose game had exited before the check closed it
+
+
+def crashes(a):   # the crash files the games leave in their work folders
+    return {f for w in (a.work, a.base) if w for f in glob.glob(os.path.join(os.path.expanduser(w), 'crash-*.txt'))}
+
+
 class Run:
     """One game with frame generation, its own log and its own copy (links) of MAKO FG's folder, so that the host it starts
     can be told apart from any other by its command line."""
@@ -278,6 +285,8 @@ class Run:
         raise RuntimeError('no game process')
 
     def close(self):
+        if not self.g.alive():
+            GONE.append('%s: the game exited by itself' % os.path.basename(self.out))
         self.g.stop()
         self.xp.terminate()
 
@@ -963,7 +972,7 @@ CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx
 
 
 def run(a):
-    bad = []
+    bad = GONE
     for name in a.cases.split(','):
         print('=== %s (load %.1f %.1f %.1f)' % ((name,) + os.getloadavg()), flush=True)
         try:
@@ -998,6 +1007,7 @@ def main():
     p.add_argument('--hudfeed', choices=['all', 'part'], help='run, case hudsame / 2x: a fault the check must catch: the whole HUD, or only the '
                    "player's BRV number, goes through the engine")
     a = p.parse_args()
+    before = crashes(a)
     if a.hudfeed:   # rectangle on the PSP's 480 x 272 screen, rows from the bottom (psp_fg.cpp)
         a.env.append('PSPRECOMP_FG_TEST_HUDFEED=' + {'all': '1', 'part': '60,32,140,77'}[a.hudfeed])
     a.out = os.path.abspath(a.out)
@@ -1005,7 +1015,11 @@ def main():
                       BT_WINDOW=os.environ.get('BT_WINDOW', '1280x544' if a.wide else '960x544'))
     os.environ.pop('BT_GPU', None)
     print('out:', a.out)
-    return run(a) if a.check == 'run' else hud(a)
+    rc = run(a) if a.check == 'run' else hud(a)
+    new = sorted(crashes(a) - before)
+    for f in new:
+        print('FAIL: a run left a crash file:', f)
+    return 1 if new else rc
 
 
 if __name__ == '__main__':
