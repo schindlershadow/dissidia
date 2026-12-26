@@ -21,7 +21,7 @@
 namespace dissidia_skins {
 namespace {
 constexpr size_t kPiece = 1024, kWindow = 64, kMaxFace = 128 * 1024, kMaxPeers = 16, kMaxHas = 16;
-constexpr int64_t kResendUs = 400000, kSayUs = 1000000, kGoneUs = 2500000;   // (the group list can blink while a room is joined)
+constexpr int64_t kResendUs = 400000, kSayUs = 1000000, kGoneUs = 2500000, kKeepUs = 30000000;   // (the group list can blink while a room is joined; received skins outlast a short network drop)
 const Mac kAll{0xff, 0xff, 0xff, 0xff, 0xff, 0xff};
 const Sha kNoSha{};
 void put32(Bytes& b, uint32_t v) { for (int i = 0; i < 4; i++) b.push_back(uint8_t(v >> (8 * i))); }
@@ -159,7 +159,8 @@ void SkinNet::finish(Got& g) {
 void SkinNet::tick(const std::vector<Mac>& group, int64_t now) {
     for (auto it = peers_.begin(); it != peers_.end();) {
         if (std::find(group.begin(), group.end(), it->first) != group.end()) it->second.seen = now;
-        if (now - it->second.seen > kGoneUs) it = peers_.erase(it); else ++it;
+        if (now - it->second.seen > kGoneUs) { it->second.has.clear(); it->second.refused.clear(); }   // it may come back as a new start that holds nothing
+        if (now - it->second.seen > kKeepUs) it = peers_.erase(it); else ++it;
     }
     if (group.empty()) return;
     if (now >= next_say_) {

@@ -14,9 +14,9 @@ float dissidia_own_clock_scale() { return 1.0f; }
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
-FuncPtr ovl_extra_lookup(uint32_t) { return nullptr; }
-FuncPtr ovl_battle_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_extra_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t) { return nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}

@@ -71,7 +71,11 @@ int main() {
         CHECK(l.a.heard(Z) && l.a.state(Z, 0) == SkinState::None);
         l.a.pick(0, 0, nullptr); l.run(100);                       // the pick goes: the memory too
         CHECK(l.z.state(A, 0) == SkinState::None && l.z.held(A) == 0);
-        l.a.pick(0, 14, &good); l.run(100); l.t += 3000000; l.z.tick({}, l.t);   // A leaves the group
+        l.a.pick(0, 14, &good); l.run(100); const Sha sha = l.z.sha(A, 0);
+        l.t += 10000000; l.a.tick({}, l.t); l.z.tick({}, l.t);     // the line is dead for ten seconds: Z keeps the skin, A no longer counts on it (Z may have started anew)
+        CHECK(l.z.state(A, 0) == SkinState::Ready && !l.a.peer_has(Z, sha));
+        l.run(100); CHECK(l.a.peer_has(Z, sha));                   // back, through 10 % loss
+        l.t += 31000000; l.z.tick({}, l.t);                        // A leaves the group
         CHECK(!l.z.heard(A) && l.z.held(A) == 0);
     }
     {   // both players pick the same skin, in different slots: both ready

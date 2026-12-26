@@ -1,6 +1,7 @@
 #include "psp_relief_height.h"
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <cstdlib>
 #include <sstream>
 #include <utility>
@@ -270,6 +271,29 @@ std::vector<uint8_t> psp_relief_layers(const uint8_t* rgba, int sw, int sh, cons
     return o;
 }
 
+// Two channels per 32-bit word, 16 bits each. shortcut: f up to 16 (pictures up to 8 K), 32-bit sums if larger ones ever load.
+std::vector<uint8_t> psp_relief_shrink(const uint8_t* rgba, int w, int h, int f) {
+    const int sw = w / f, sh = h / f; const uint64_t inv = (1u << 24) / uint32_t(f * f) + 1;   // (v * inv >> 24 is v / (f * f) for every sum here)
+    if (f == 1) return {rgba, rgba + size_t(w) * h * 4};
+    std::vector<uint8_t> out(size_t(sw) * sh * 4); std::vector<uint32_t> sum(size_t(sw) * 2);
+    for (int y = 0; y < sh; y++) {
+        std::fill(sum.begin(), sum.end(), 0u);
+        for (int j = 0; j < f; j++) {
+            const uint8_t* p = rgba + size_t(y * f + j) * w * 4;
+            for (int x = 0; x < sw; x++) {
+                uint32_t even = 0, odd = 0;
+                for (int i = 0; i < f; i++, p += 4) { uint32_t v; std::memcpy(&v, p, 4); even += v & 0xFF00FFu; odd += (v >> 8) & 0xFF00FFu; }
+                sum[size_t(x) * 2] += even; sum[size_t(x) * 2 + 1] += odd;
+            }
+        }
+        uint8_t* o = out.data() + size_t(y) * sw * 4;
+        for (int x = 0; x < sw; x++, o += 4) {
+            const uint32_t e = sum[size_t(x) * 2], d = sum[size_t(x) * 2 + 1];
+            o[0] = uint8_t((e & 0xFFFF) * inv >> 24); o[1] = uint8_t((d & 0xFFFF) * inv >> 24); o[2] = uint8_t((e >> 16) * inv >> 24); o[3] = uint8_t((d >> 16) * inv >> 24);
+        }
+    }
+    return out;
+}
 int psp_relief_repeats(const uint8_t* rgba, int w, int h) {
     auto diff = [&](int x0, int y0, int x1, int y1) { int d = 0; for (int c = 0; c < 3; c++) d += std::abs(int(rgba[(size_t(y0) * w + x0) * 4 + c]) - int(rgba[(size_t(y1) * w + x1) * 4 + c])); return d; };
     int out = 0;

@@ -11,10 +11,10 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 static int g_fx_calls = 0;
 void orig_fxdir(uint8_t*, recomp_context* ctx) { g_fx_calls++; ctx->r[4] = ctx->r[5] = 0; }
-FuncPtr ovl_battle_lookup(uint32_t a) { return a == 0x08AD20BCu ? orig_fxdir : nullptr; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AD20BCu ? orig_fxdir : nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}

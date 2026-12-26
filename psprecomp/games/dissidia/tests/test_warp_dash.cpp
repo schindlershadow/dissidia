@@ -14,7 +14,7 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}
@@ -137,7 +137,7 @@ FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
     if (a == 0x08834C10u) return orig_state;
     return orig_other;
 }
-FuncPtr ovl_battle_lookup(uint32_t a) {
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) {
     if (!g_have_overlay) return nullptr;
     if (a == 0x08B382B8u) return fake_start_action;
     if (a == 0x08A50C08u) return orig_dash;

@@ -10,7 +10,7 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 static int g_batt_calls = 0;
 void orig_dash_move(uint8_t* rdram, recomp_context* ctx) {   // writes (1, 2, 3, 1) to out, clobbers the argument registers
     g_batt_calls++;
@@ -18,7 +18,7 @@ void orig_dash_move(uint8_t* rdram, recomp_context* ctx) {   // writes (1, 2, 3,
     std::memcpy(rdram + (static_cast<uint32_t>(ctx->r[4]) & 0x07FFFFFFu), v, sizeof v);
     ctx->r[4] = ctx->r[5] = ctx->r[6] = 0;
 }
-FuncPtr ovl_battle_lookup(uint32_t a) { return a == 0x08A50CD0u ? orig_dash_move : nullptr; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08A50CD0u ? orig_dash_move : nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}

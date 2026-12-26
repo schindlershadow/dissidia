@@ -36,6 +36,8 @@ std::vector<uint8_t> psp_relief_ends(int w, int h, int repeats, const ReliefRule
 // (128 = the edge, above = metal, 127 steps = k_relief_edge / 512 of the texture).
 constexpr float k_relief_edge = 12.0f;
 std::vector<uint8_t> psp_relief_layers(const uint8_t* rgba, int sw, int sh, const ReliefRule& rule, int* w, int* h);
+// The picture at 1/f of its size: the mean of each f x f pixels. On the draw thread, so rows are summed first (20 ms of a fight's first frame before).
+std::vector<uint8_t> psp_relief_shrink(const uint8_t* rgba, int w, int h, int f);
 // Does the picture go on over its left / right (1) and top / bottom (2) edge? Elsewhere the view ray must not leave it.
 int psp_relief_repeats(const uint8_t* rgba, int w, int h);
 // The level a device starts with: 1 (Low) on phones and GPUs that share the memory with the CPU, 3 (High) on a graphics card.

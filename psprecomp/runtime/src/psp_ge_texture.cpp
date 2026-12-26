@@ -774,11 +774,7 @@ static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {
     if (t.asked_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
     t.asked_w = w;
     ReliefRule rule = it->second; if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(rgba, w, h);
-    const int f = std::max(1, std::min(w, h) / 512), sw = w / f, sh = h / f; std::vector<uint8_t> px(size_t(sw) * sh * 4);   // the maps are at most 512
-    for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) for (int c = 0; c < 4; c++) {
-        int sum = 0; for (int j = 0; j < f; j++) for (int i = 0; i < f; i++) sum += rgba[(size_t(y * f + j) * w + size_t(x * f + i)) * 4 + size_t(c)];
-        px[(size_t(y) * sw + x) * 4 + size_t(c)] = uint8_t(sum / (f * f));
-    }
+    const int f = std::max(1, std::min(w, h) / 512), sw = w / f, sh = h / f; std::vector<uint8_t> px = psp_relief_shrink(rgba, w, h, f);   // the maps are at most 512
     std::thread([tid, w, sw, sh, rule = std::move(rule), px = std::move(px)] {
         ReliefDone& d = relief_done(); std::lock_guard<std::mutex> turn(d.one);
         ReliefMap m{tid, w, 0, 0, rule.ends.repeats, {}};
