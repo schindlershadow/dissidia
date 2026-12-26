@@ -224,7 +224,7 @@ A second thread records the Vulkan draws (`vk/vkgl_record.h`, `PSPRECOMP_VK_HELP
 A fight runs the game's own 30 frames a second; the graphics chip makes the pictures between them from a recording (`docs/GRAPHICS.md`, "Frame replay"), each with the head where it is when that picture is seen. What the headset adds:
 
 - **When.** `xrWaitFrame` runs on a thread of its own (`psp_xr.cpp`, `Waiter`), so the render thread can process a display list meanwhile. When it returns, one picture is made (`psp_replay_run`). `shown_at` turns the headset's time into ours by the waits that ended in time; one after a hitch says nothing about the distance between the clocks.
-- **Where.** A recording keeps how every draw is placed (`VrPlace`: scene, sheet, mark, own camera) instead of its matrices. For each picture `vr_take_eyes` works out the matrices of both eyes for all places (up to 800; a 3v3 needs about 300, nearly all of them sheets) and writes them into a table on the chip, from which the blend program copies them (job kind 5). A picture with more places is drawn once and not replayed.
+- **Where.** A recording keeps how every draw is placed (`VrPlace`: scene, sheet, mark, own camera) instead of its matrices. For each picture `vr_take_eyes` works out the matrices of both eyes for all places (up to 800; a 3v3 needs 300 to 525, nearly all of them sheets) and writes them into a table on the chip, from which the blend program copies them (job kind 5). A picture with more places is drawn once and not replayed.
 - **Marks** (ring, bars, numbers) go from their place on the game frame before to the present one.
 - **Culling** while recording leaves room at the edges, since the head may turn before the recording is used up.
 
@@ -238,7 +238,16 @@ Simulated headset on the PC (GTX 1660 Super shared with other work, 72 Hz, fight
 | 3v3 | 13-17 | 72 |
 | Processor work per picture, 3v3 | 48-50 ms | 0.9 ms, and 7 ms for each of the 30 lists |
 
-The 1v1 runs were of different views (without: view 2, with: view 1). Not measured on the Quest yet.
+The 1v1 runs were of different views (without: view 2, with: view 1).
+
+Quest 3 (3v3 with fighting CPUs, view 2, Order's Sanctuary, stage effects Low, one run of 45 s each):
+
+| | 72 Hz, 2.5x | 120 Hz, 1.5x |
+|---|---|---|
+| Without: pictures/s, pictures that took too long | 70.6, 10 % | 101, 76 % |
+| With replay | 70.6, 1 % | 107 (91-119), 10 % |
+
+A display list costs the render thread 9-10 ms either way, but is processed 30 times a second instead of 70-105. From the game's step to its picture on the display: 40-57 ms with replay (`delay` in the `[REPLAY]` line); not measured without. A 3v3 needed up to 525 places.
 
 ### Foveation with a shading rate image
 
