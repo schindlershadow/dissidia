@@ -434,5 +434,26 @@ int main() {
             assert(std::fabs(x) < 1e-4 && std::fabs(y) < 1e-4 && std::fabs(w - 8) < 1e-4 && std::fabs(c4[2][1] - c4[1][1] - P[5]) < 0.02);
         }
     }
+    {   // the head's own camera: the eyes stand where they are, and going through it lands a point where the eye's own matrix does
+        double F[2][4][4]; const double yaw = 0.7, c = std::cos(yaw), d = std::sin(yaw);
+        for (int e = 0; e < 2; e++) {   // eyes 6 cm apart around (3, 2, 5), turned, each with its own lopsided projection
+            const double at[3] = {3 + (e ? 0.03 : -0.03) * c, 2, 5 - (e ? 0.03 : -0.03) * d}, v[3][3] = {{c, 0, -d}, {0, 1, 0}, {d, 0, c}};
+            double s[3][4]; for (int i = 0; i < 3; i++) { for (int k = 0; k < 3; k++) s[i][k] = v[i][k]; s[i][3] = -(v[i][0] * at[0] + v[i][1] * at[1] + v[i][2] * at[2]); }
+            for (int k = 0; k < 4; k++) { F[e][0][k] = 0.9 * s[0][k] + (e ? -0.1 : 0.1) * s[2][k]; F[e][1][k] = 1.1 * s[1][k]; F[e][2][k] = -0.2 * (k == 3) + 0.01 * s[2][k]; F[e][3][k] = -s[2][k]; }
+        }
+        float view[12], proj[16], m[2][16], pos[2][3]; assert(head_camera(F, view, proj, m, pos));
+        assert(std::fabs(pos[0][0] - (3 - 0.03 * c)) < 1e-4 && std::fabs(pos[1][2] - (5 - 0.03 * d)) < 1e-4 && std::fabs(pos[1][1] - 2) < 1e-4);
+        const double X[4] = {1, 2.5, -4, 1};
+        for (int e = 0; e < 2; e++) {
+            double q[4], h[4], got[4], want[4];
+            for (int i = 0; i < 3; i++) q[i] = view[i] * X[0] + view[3 + i] * X[1] + view[6 + i] * X[2] + view[9 + i]; q[3] = 1;
+            ::apply(proj, q, h); ::apply(m[e], h, got);
+            for (int i = 0; i < 4; i++) want[i] = F[e][i][0] * X[0] + F[e][i][1] * X[1] + F[e][i][2] * X[2] + F[e][i][3];
+            want[0] = 0.5 * (want[0] + (e ? 1 : -1) * want[3]);
+            for (int i = 0; i < 4; i++) assert(std::fabs(got[i] - want[i]) < 1e-3);
+        }
+        for (auto& r : F[0]) for (double& x : r) x = 0;
+        assert(!head_camera(F, view, proj, m, pos));
+    }
     std::puts("vr matrices ok");
 }

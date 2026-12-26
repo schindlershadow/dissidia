@@ -15,11 +15,11 @@ bool requested();
 bool available(std::string* why);
 /// Creates the Vulkan context for `window` (which must have been created with SDL_WINDOW_VULKAN) and installs the GL
 /// entry points into glad's pointers. Returns false (with *err) if Vulkan cannot be used; nothing is installed then.
-bool init(SDL_Window* window, bool vsync, std::string* err);
+bool init(SDL_Window* window, int vsync, std::string* err);
 void shutdown();
 /// SDL_GL_SwapWindow equivalent: submit the frame, flip-blit the default framebuffer to the swapchain, present.
 void swap();
-void set_swap_interval(bool vsync);
+void set_swap_interval(int vsync);   // 0 off, 1 on, 2 VRR (psp_present_sync.h)
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).
 void drawable_size(SDL_Window* window, int* w, int* h);
@@ -39,6 +39,7 @@ struct DeviceInfo {
     std::string api;             // "Vulkan 1.2.xxx"
     std::string driver;          // decoded driverVersion
     unsigned vendor = 0;
+    bool discrete = false;       // a graphics card, not a GPU sharing the memory with the CPU
     double vram_total_gb = -1;   // largest device-local heap
 };
 bool device_info(DeviceInfo* out);

@@ -36,8 +36,18 @@ after-numbers on the RP6 are in the hand-back report. Not changed: the time befo
 * **Desktop (Linux, Windows, Steam Deck):** `splash_show()` in `runtime/src/psp_event_loop.cpp`. As soon as the window exists (before the
   Vulkan / GL context, the shader warm-up and everything else heavy) the window's own software surface is filled with a dark gradient, the
   game icon and "LOADING..." (a built-in 5x7 font); the surface is then given up (`SDL_DestroyWindowSurface`) and the picture stays until the
-  game's first presented frame replaces it (the init's black clear-and-swap is skipped meanwhile). No window surface (SDL's offscreen /
+  renderer's first present continues it (the init's black clear-and-swap is skipped meanwhile). No window surface (SDL's offscreen /
   dummy drivers) = no splash. `PSPRECOMP_SPLASH_OLD=1` = no splash. On Wayland the splash is off unless `PSPRECOMP_SPLASH=1` (drawing a window surface and then making a Vulkan swapchain on the same Wayland surface could not be tested on the dev host: no usable compositor there; X11, XWayland and the Deck game mode (gamescope X11) use it).
+
+* **Animation (every platform):** from the renderer's first present, `present_startup_splash()` (`runtime/src/psp_ge_draw.cpp`) draws the same
+  picture with a shader (`runtime/src/psp_splash.cpp`, timeline in `include/psp_splash.h`): drifting motes, a breathing glow, a light sweep over
+  the icon every 3 s and a line with no fake progress. Its first frame equals the still picture. `ge_draw_splash_tick()` in the main loop keeps it at
+  about 60 Hz while the game loads. If the shader does not work on a device, the still picture is shown (`[SPLASH]` in the log).
+* **The end:** the SQUARE ENIX logo fades in over 20 frames (0.33 s) from its first non-black pixel. The splash leaves at that pixel and is gone
+  0.09 s later, while the logo is at about a quarter of its brightness. There is no minimum time.
+* **Vulkan windows** take SDL's software framebuffer for the still picture; an accelerated one makes SDL recreate the window without its Vulkan
+  flag, and the game then falls back to OpenGL.
+* `PSPRECOMP_SPLASH_HOLD_MS=<ms>` keeps the splash up at least that long (test rigs). Test: `ctest -R splash`.
 
 ## 3. One compile on the PC
 

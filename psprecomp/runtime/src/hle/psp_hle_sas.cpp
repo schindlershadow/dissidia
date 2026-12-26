@@ -1,11 +1,16 @@
 #include "hle/psp_hle.h"
+#include "hle/psp_audio_sink.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
+#include "psp_reverb.h"
+#include "psp_surround.h"
 #include "recomp.h"
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -20,7 +25,8 @@
 //
 // Voice lifetime also drives __sceSasGetEndFlag (issue #29: the game's
 // sound-completion gate polls it, so voices must really end).
-// Reverb is not implemented (settings are accepted, logged once).
+// The guest's buffer gets the dry stereo mix. The reverb and the 5.1 channels are for the host's speakers only
+// (psp_sas_take_host_mix): nothing the game can read depends on them.
 //
 // Argument convention: PSP syscalls pass a0..a3 in ctx->r[4..7] and
 // the 5th+ args in t0.. (ctx->r[8..]) -- same as sceIoLseek's whence
@@ -44,7 +50,6 @@ enum SrcType { SRC_NONE, SRC_VAG, SRC_PCM, SRC_NOISE };
 bool g_trace = false;
 bool g_trace_init = false;
 bool g_logged_keyon = false;
-bool g_logged_reverb = false;
 
 /// One envelope stage: rate = number of samples for a full-scale ramp
 /// (0 = instant), mode = curve type.
@@ -83,7 +88,8 @@ struct SasVoice {
     bool keyed = false;
     // volume (0x1000 = 1.0)
     int32_t vol_l = 0x1000, vol_r = 0x1000;
-    int32_t fx_l = 0, fx_r = 0;
+    int32_t fx_l = 0, fx_r = 0;   // sent to the reverb
+    float angle = NAN;            // direction round the listener (psp_sas_set_direction), NaN = none: the game's own left / right
     // envelope
     Stage st[4];                // attack, decay, sustain, release
     int64_t sustain_level = SAS_ENV_MAX;
@@ -105,6 +111,18 @@ int g_outmode = 0;
 // SAS calls come from the PCM thread while voice setup may come from
 // other game threads -- guard all state with one mutex.
 std::mutex g_sas_mtx;
+
+// ---- what only the host's speakers get
+PspReverb g_reverb;
+int32_t g_rev_vol_l = 0, g_rev_vol_r = 0;   // 0x1000 = 1.0
+bool g_rev_wet = false;
+std::atomic<bool> g_reverb_on{true};        // the player's setting
+int g_rev_type = -1;                        // what the guest asked for
+int (*g_place_reverb)() = nullptr;          // the game layer's choice instead
+int32_t g_send_l[SAS_GRAIN_MAX], g_send_r[SAS_GRAIN_MAX];
+int32_t g_spk[SPK_COUNT][SAS_GRAIN_MAX];    // the voices with a direction, by speaker (5.1 only)
+struct HostMix { uint32_t off = 0; int frames = 0, channels = 0; std::vector<int16_t> pcm; } g_host;
+float g_bass = 0;
 
 bool trace_on() {
     if (!g_trace_init) {
@@ -351,6 +369,13 @@ void env_step(SasVoice& v) {
 /// Render one voice for `frames` samples, adding into mix_l/mix_r.
 void render_voice(uint8_t* rdram, SasVoice& v, int frames,
                   int32_t* mix_l, int32_t* mix_r) {
+    const bool placed = psp_audio_channels() == SPK_COUNT && !std::isnan(v.angle);
+    float gain[SPK_COUNT];
+    if (placed) {
+        psp_surround_gains(v.angle, gain);
+        const float vol = std::hypot(float(v.vol_l), float(v.vol_r)) / 4096.f;   // the game pans with constant power
+        for (float& g : gain) g *= vol;
+    }
     for (int i = 0; i < frames && v.playing; i++) {
         // interpolate between s0 and s1
         int32_t smp = v.s0 + static_cast<int32_t>(
@@ -359,6 +384,13 @@ void render_voice(uint8_t* rdram, SasVoice& v, int frames,
         int64_t scaled = (static_cast<int64_t>(smp) * env) >> 16;
         mix_l[i] += static_cast<int32_t>((scaled * v.vol_l) >> 12);
         mix_r[i] += static_cast<int32_t>((scaled * v.vol_r) >> 12);
+        g_send_l[i] += static_cast<int32_t>((scaled * v.fx_l) >> 12);
+        g_send_r[i] += static_cast<int32_t>((scaled * v.fx_r) >> 12);
+        if (placed) {   // moved from the front pair to its own speakers
+            g_spk[SPK_FL][i] -= static_cast<int32_t>((scaled * v.vol_l) >> 12);
+            g_spk[SPK_FR][i] -= static_cast<int32_t>((scaled * v.vol_r) >> 12);
+            for (int c = 0; c < SPK_COUNT; c++) g_spk[c][i] += static_cast<int32_t>(float(scaled) * gain[c]);
+        }
         if (trace_on()) { int32_t a = static_cast<int32_t>(std::abs((scaled * std::max(v.vol_l, v.vol_r)) >> 12)); if (a > v.trace_peak) v.trace_peak = a; }
 
         env_step(v);
@@ -379,7 +411,8 @@ void render_voice(uint8_t* rdram, SasVoice& v, int frames,
 /// Run all voices for one grain into stereo mix buffers (grain frames).
 void sas_render(uint8_t* rdram, int32_t* mix_l, int32_t* mix_r) {
     int frames = g_grain;
-    for (int i = 0; i < frames; i++) mix_l[i] = mix_r[i] = 0;
+    for (int i = 0; i < frames; i++) mix_l[i] = mix_r[i] = g_send_l[i] = g_send_r[i] = 0;
+    for (auto& c : g_spk) std::fill(c, c + frames, 0);
     for (int vi = 0; vi < SAS_VOICE_COUNT; vi++) {
         SasVoice& v = g_voices[vi];
         if (!v.playing || v.paused) continue;
@@ -402,6 +435,38 @@ void sas_render(uint8_t* rdram, int32_t* mix_l, int32_t* mix_r) {
 
 int16_t clamp16(int32_t x) {
     return static_cast<int16_t>(x > 32767 ? 32767 : (x < -32768 ? -32768 : x));
+}
+
+/// The host's version of the grain the guest gets at `off`: `l` / `r` is the full dry mix before clamping.
+void host_mix(uint32_t off, const int32_t* l, const int32_t* r, int frames) {
+    g_host.frames = 0;
+    const int ch = psp_audio_channels();
+    const int type = g_place_reverb ? g_place_reverb() : g_rev_type;
+    static int logged = -2;
+    if (type != logged) std::fprintf(stderr, "[SAS] reverb: type %d plays, the game asked for %d\n", logged = type, g_rev_type);
+    g_reverb.set_type(type);
+    const bool wet_on = g_reverb_on && g_rev_wet && type >= 0;
+    if (ch == 2 && !wet_on) return;   // the guest's own buffer is all there is
+    int32_t wl[SAS_GRAIN_MAX], wr[SAS_GRAIN_MAX];
+    g_reverb.process(g_send_l, g_send_r, wl, wr, frames);
+    g_host.off = off; g_host.frames = frames; g_host.channels = ch;
+    g_host.pcm.resize(size_t(frames) * size_t(ch));
+    for (int i = 0; i < frames; i++) {
+        int16_t* o = &g_host.pcm[size_t(i) * size_t(ch)];
+        const int32_t ql = wet_on ? static_cast<int32_t>((int64_t(wl[i]) * g_rev_vol_l) >> 12) : 0;
+        const int32_t qr = wet_on ? static_cast<int32_t>((int64_t(wr[i]) * g_rev_vol_r) >> 12) : 0;
+        if (ch == 2) {   // on top of what the guest's buffer holds: with a silent reverb the same bits
+            o[0] = clamp16(clamp16(l[i]) + ql);
+            o[1] = clamp16(clamp16(r[i]) + qr);
+            continue;
+        }
+        o[SPK_FL] = clamp16(l[i] + g_spk[SPK_FL][i] + ql);
+        o[SPK_FR] = clamp16(r[i] + g_spk[SPK_FR][i] + qr);
+        o[SPK_FC] = clamp16(g_spk[SPK_FC][i]);
+        o[SPK_LFE] = clamp16(int32_t(psp_surround_bass(g_bass, l[i], r[i])));
+        o[SPK_BL] = clamp16(g_spk[SPK_BL][i] + ql * 7 / 10);
+        o[SPK_BR] = clamp16(g_spk[SPK_BR][i] + qr * 7 / 10);
+    }
 }
 
 // ---- HLE handlers ----
@@ -465,6 +530,7 @@ void hle_sceSasSetVoice(uint8_t* rdram, recomp_context* ctx) {
         v->addr = addr;
         v->size = size;
         v->loop = ctx->r[8] != 0;
+        v->angle = NAN;
         vag_restart(*v);
         SAS_TRACE("SetVoice v=%d addr=%08x size=%u loop=%d",
                   ctx->r[5], addr, size, ctx->r[8]);
@@ -482,6 +548,7 @@ void hle_sceSasSetVoicePCM(uint8_t* rdram, recomp_context* ctx) {
         v->addr = static_cast<uint32_t>(ctx->r[6]);
         v->size = static_cast<uint32_t>(ctx->r[7]);
         v->loop = ctx->r[8] != 0;
+        v->angle = NAN;
         vag_restart(*v);
         SAS_TRACE("SetVoicePCM v=%d addr=%08x n=%u loop=%d",
                   ctx->r[5], v->addr, v->size, ctx->r[8]);
@@ -661,15 +728,25 @@ void hle_sceSasSetKeyOff(uint8_t* rdram, recomp_context* ctx) {
     (void)rdram;
 }
 
-void note_reverb(const char* what) {
-    if (!g_logged_reverb) {
-        g_logged_reverb = true;
-        std::fprintf(stderr, "[SAS] reverb (%s) not implemented; ignored\n", what);
-    }
+void hle_sceSasRevType(uint8_t* rdram, recomp_context* ctx) {   // (core=a0, type=a1)
+    std::lock_guard<std::mutex> lock(g_sas_mtx);
+    std::fprintf(stderr, "[SAS] reverb type %d\n", ctx->r[5]);
+    g_rev_type = ctx->r[5];
+    ctx->r[2] = SCE_OK;
+    (void)rdram;
 }
 
-void hle_sas_rev(uint8_t* rdram, recomp_context* ctx) {
-    note_reverb("Rev*");
+void hle_sceSasRevEVOL(uint8_t* rdram, recomp_context* ctx) {   // (core=a0, left=a1, right=a2), 0x1000 = 1.0
+    std::lock_guard<std::mutex> lock(g_sas_mtx);
+    g_rev_vol_l = std::clamp(ctx->r[5], 0, 0x1000);
+    g_rev_vol_r = std::clamp(ctx->r[6], 0, 0x1000);
+    ctx->r[2] = SCE_OK;
+    (void)rdram;
+}
+
+void hle_sceSasRevVON(uint8_t* rdram, recomp_context* ctx) {   // (core=a0, dry=a1, wet=a2); the dry sound is never switched off here
+    std::lock_guard<std::mutex> lock(g_sas_mtx);
+    g_rev_wet = ctx->r[6] != 0;
     ctx->r[2] = SCE_OK;
     (void)rdram;
 }
@@ -688,6 +765,7 @@ void hle_sceSasCore(uint8_t* rdram, recomp_context* ctx) {
             p[i * 2] = clamp16(ml[i]);
             p[i * 2 + 1] = clamp16(mr[i]);
         }
+        host_mix(off, ml, mr, g_grain);
         psp_wmark_range(off, frames * 4U);
     }
     ctx->r[2] = 0;
@@ -712,7 +790,9 @@ void hle_sceSasCoreWithMix(uint8_t* rdram, recomp_context* ctx) {
             int32_t r = ((p[i * 2 + 1] * rvol) >> 12) + mr[i];
             p[i * 2] = clamp16(l);
             p[i * 2 + 1] = clamp16(r);
+            ml[i] = l; mr[i] = r;
         }
+        host_mix(off, ml, mr, g_grain);
         psp_wmark_range(off, frames * 4U);
     }
     ctx->r[2] = 0;
@@ -774,13 +854,31 @@ void hle_sceSasGetAllEnvelopeHeights(
     ctx->r[2] = 0;
 }
 
-/// Wave-shape / ATRAC3 voice setters: accepted, no effect.
+/// Reverb delay / feedback (only the echo types use them) and wave-shape / ATRAC3 voice setters: accepted, no effect.
 void hle_sas_noop(uint8_t* rdram, recomp_context* ctx) {
     ctx->r[2] = SCE_OK;
     (void)rdram;
 }
 
 }  // namespace
+
+const int16_t* psp_sas_take_host_mix(uint32_t off, int frames, int* channels, std::vector<int16_t>& hold) {
+    std::lock_guard<std::mutex> lock(g_sas_mtx);
+    if (g_host.frames != frames || g_host.off != off) return nullptr;
+    g_host.frames = 0;
+    *channels = g_host.channels;
+    hold.swap(g_host.pcm);
+    return hold.data();
+}
+
+void psp_sas_set_direction(int voice, float angle) {
+    std::lock_guard<std::mutex> lock(g_sas_mtx);
+    if (voice >= 0 && voice < SAS_VOICE_COUNT) g_voices[voice].angle = angle;
+}
+
+void psp_audio_set_reverb(bool on) { g_reverb_on = on; }
+bool psp_audio_reverb() { return g_reverb_on; }
+void psp_audio_set_place_reverb(int (*type)()) { g_place_reverb = type; }
 
 // ---- Registration ----
 
@@ -808,10 +906,10 @@ void psp_hle_register_sas() {
     psp_hle_register("__sceSasSetSL", hle_sceSasSetSL);
     psp_hle_register("__sceSasSetSimpleADSR", hle_sceSasSetSimpleADSR);
     psp_hle_register("__sceSasSetNoise", hle_sceSasSetNoise);
-    psp_hle_register("__sceSasRevParam", hle_sas_rev);
-    psp_hle_register("__sceSasRevType", hle_sas_rev);
-    psp_hle_register("__sceSasRevEVOL", hle_sas_rev);
-    psp_hle_register("__sceSasRevVON", hle_sas_rev);
+    psp_hle_register("__sceSasRevParam", hle_sas_noop);
+    psp_hle_register("__sceSasRevType", hle_sceSasRevType);
+    psp_hle_register("__sceSasRevEVOL", hle_sceSasRevEVOL);
+    psp_hle_register("__sceSasRevVON", hle_sceSasRevVON);
     psp_hle_register("__sceSasGetOutputmode", hle_sceSasGetOutputmode);
     psp_hle_register("__sceSasSetOutputmode", hle_sceSasSetOutputmode);
     psp_hle_register("__sceSasSetTriangularWave", hle_sas_noop);

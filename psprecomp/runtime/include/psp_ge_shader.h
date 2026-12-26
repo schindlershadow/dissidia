@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include "psp_ge.h"
 #include "psp_gl.h"
 
@@ -47,6 +48,11 @@ void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex
 void ge_shader_set_ink(float on, float base = 1.f, float per_row = 0.f);   // VR: white becomes see-through (psp_vr::HudPart::ink); alpha times base + per_row * gl_FragCoord.y
 void ge_shader_set_eyes(const float left[16], const float right[16], bool scene);   // both at once, when ge_shader_eyes_instanced()
 bool ge_shader_eyes_instanced();
+/// Programs made elsewhere from ge_shader_vertex_body() or ge_shader_eyes_src(): the eyes noted last go to `prog`. Nothing with VR off.
+void ge_shader_note_eyes(const float left[16], const float right[16], bool scene);
+void ge_shader_set_eye_pos(const float left[3], const float right[3]);   // in the world, for relief (v_eyepos)
+void ge_shader_eyes_to(GLuint prog);
+std::string ge_shader_eyes_src(std::string vertex_src);
 
 /// Vertex stage passes a_position through (CPU-transformed vertices).
 void ge_shader_set_xform_passthrough();
@@ -90,6 +96,7 @@ GLuint ge_shader_get_program();
 /// with "#define PSP_FX 1" in between adds the v_fx_* outputs.
 const char* ge_shader_vertex_version();
 const char* ge_shader_vertex_body();
+const char* ge_shader_fragment_body();
 
 /// Look up the uber-shader's uniform names in `prog` (missing ones are -1).
 void ge_shader_query_locations(GLuint prog, ShaderUniforms* u);

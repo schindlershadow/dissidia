@@ -51,6 +51,7 @@ constexpr const char* kProjectUrl = "https://github.com/schindlershadow/dissidia
 constexpr uint32_t OVL_BASE = 0x089DD4C0u;   // loaded overlay id: 1 battle, 2 menu
 uint8_t* g_ram = nullptr;
 uint32_t r32(uint32_t a) { uint32_t v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
+float rf(uint32_t a) { float v; std::memcpy(&v, g_ram + psp_off(a), 4); return v; }
 
 // charId (1..33) -> name; the manikin ("type 5" model) of the same character
 const char* const kChars[34] = {nullptr,
@@ -253,6 +254,24 @@ bool provide(psp_discord::Activity* out) {
 }
 
 }  // namespace
+
+// The F2 mark's lines (psp_mark.h): the stage and the fighters on it, the player's first.
+std::string dissidia_mark_info() {
+    std::string s;
+    if (const char* st = g_ram ? stage_name(psp_stage_id()) : nullptr) s += std::string("stage ") + st + "\n";
+    uint32_t f[4];
+    const int n = g_ram ? dissidia_live_fighters(f, 4) : 0;
+    for (int mine = 1; mine >= 0; --mine)
+        for (int i = 0; i < n; i++) {
+            if (dissidia_fighter_local(f[i]) != (mine != 0)) continue;
+            float p[3];
+            for (int k = 0; k < 3; k++) p[k] = rf(f[i] + 0x80u + 4u * uint32_t(k));
+            char b[160];
+            std::snprintf(b, sizeof b, "%s %s at %.2f %.2f %.2f\n", mine ? "player" : "other fighter", fighter_name(f[i]).c_str(), p[0], p[1], p[2]);
+            s += b;
+        }
+    return s;
+}
 
 // The save-data player name for the report button's contact lines (empty before a save is loaded).
 std::string dissidia_player_name() { return g_ram ? player_name() : ""; }

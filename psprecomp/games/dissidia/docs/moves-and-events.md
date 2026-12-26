@@ -192,6 +192,19 @@ The names in the left column are the ones used in the mod folders' `timelines/*.
 - **Manager modules:** 0x08AC9xxx = EX_REVENGE_MANAGER; `FUN_08B01B74` = ASSIST_MANAGER::Update.
 - **Effects:** an effect's lifetime is at fx+0xE4. Ground-effect queue at actor+0xD08 (2 per tick), processed by `FUN_0885436C`.
 
+## Blend times: how a motion starts
+
+`FUN_0882FA10(controller = actor + 0x130, script)` starts a motion script. `f12` is the blend time in motion frames: the old pose is mixed into the new one over that time, 0 = the new pose at once.
+
+Measured with `PSPRECOMP_POSE_LOG=1` (`runtime/pose_blend.cpp`; 746 starts in CPU fights of Cloud, Tidus, Kefka and a short one of Lightning, 23 Dec 2026):
+
+- **Attacks never blend.** All 212 starts by `FUN_08B382B8` (the `plya` action start, call at 08B38598) had blend 0. The bone that moved most jumped 1.03 units in one gameplay frame (median, worst 11.25); in an ordinary frame it moves 0.14.
+- Other callers do blend: 08A58654, 08A61334, 08A52C30, 08A56D8C and 089341EC pass 8, 16 or 20.
+- On screen the cut is spread over one gameplay frame (about 33 ms) at 60 fps and up, because the renderer mixes bone matrices between gameplay frames (`ip_apply`).
+- Tried and dropped: mixing the old pose out over 66 or 100 ms in the renderer. Next to the 33 ms above the difference is hard to see even at a quarter
+  of the speed, and the drawn weapon trails its hit.
+- All draws of a fighter, weapon and cape too, have the model's matrix (position = actor +0x80) as GE world matrix, with the bone matrices relative to it.
+
 ## Dissidia 012: how a move is defined
 
 > Early notes (15–16 Oct, from the first look at the EU disc). Later sections and docs supersede them where they disagree. The event list below was guesswork from timing; the table above is the traced version.

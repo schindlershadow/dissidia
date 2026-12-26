@@ -35,6 +35,7 @@
 // PSPRECOMP_FPS_SCOPE=battle|all, PSPRECOMP_FPS_LOG=1 (logic rate, dt, step and how often body poses change, every
 // 5 s, plus each switch), PSPRECOMP_FX60=0 (leave the effect components below as they are, for A/B checks).
 
+#include "psp_livefx.h"
 #include "watch.h"
 #include "psp_debug_cam.h"
 #include "psp_env_hot.h"
@@ -366,7 +367,7 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "fxlights") {   // fxlights <0|1>: lights from glowing effects off / on (psp_fx_lights_set), for an A/B of the same trial in one run
             int v = 1; ss >> v;
             ev.push_back({t, 16, static_cast<uint32_t>(v), 0, "", rel});
-        } else if (cmd == "vsync") {   // vsync <0|1>: vertical sync off / on while running (psp_vsync_set), for pacing A/B in one run
+        } else if (cmd == "vsync") {   // vsync <0|1|2>: vertical sync off / on / VRR while running (psp_vsync_set), for pacing A/B in one run
             int v = 1; ss >> v;
             ev.push_back({t, 30, static_cast<uint32_t>(v), 0, "", rel});
         } else if (cmd == "train") {   // train <option row> <value>: set a Training option as the options panel would (0 CPU ACTION: 0 normal 1 stand 2 guard)
@@ -416,9 +417,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
         } else if (cmd == "shot") {   // shot <path>: save a screenshot (TGA) of the picture shown at this game time (renderer comparisons)
             std::string path; ss >> path;
             ev.push_back({t, 6, 0, 0, path});
-        } else if (cmd == "gauge") {   // gauge <side> <0..10000>: set a side's assist gauge (side 0 / 1 = the controller table order of the HUD)
+        } else if (cmd == "gauge" || cmd == "assist") {   // gauge / assist <side> <0..10000>: set a side's EX (+0x18) / assist (+0x1C) gauge (side 0 / 1 = the controller table order of the HUD)
             unsigned side = 1; double v = 0; ss >> side >> v;
-            ev.push_back({t, 5, side, 0, std::to_string(v)});
+            ev.push_back({t, 5, side, cmd == "assist" ? 1u : 0u, std::to_string(v)});
         } else if (cmd == "exburst") {   // exburst [who]: start the EX Burst (controller FUN_08A3EB70) of a fighter without the EX gauge / trigger
             std::string who = "player"; ss >> who;
             ev.push_back({t, 7, 0, who == "cpu" ? 1u : (who == "player" ? 0u : 2u + static_cast<uint32_t>(std::atoi(who.c_str()))), ""});
@@ -705,7 +706,7 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
             g_injected_ranalog_deadline_ms.store(e.b == 0x8080u ? 0 : INT64_MAX, std::memory_order_relaxed);
             continue;
         }
-        if (e.kind == 30) { psp_vsync_set(e.a != 0); continue; }
+        if (e.kind == 30) { psp_vsync_set(int(e.a)); continue; }
         if (e.kind == 41) {
             for (uint32_t i = 0; i < 2; i++) if (const uint32_t a = i ? test_fighter(1) : test_player())
                 std::fprintf(stderr, "[TEST] where %u %.4f %.4f %.4f\n", i, rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u));
@@ -799,8 +800,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (e.kind == 6) { const bool ok = ge_draw_capture_screenshot(e.text.c_str(), 10000); std::fprintf(stderr, "[TEST] gt=%.0f shot %s: %s\n", g_gt_ms, e.text.c_str(), ok ? "saved" : "FAILED"); }
         else if (e.kind == 5) {
             const uint32_t ga = assist_gauge_addr(static_cast<int>(e.a));
-            if (ga) wrf(ga, static_cast<float>(std::atof(e.text.c_str())));
-            std::fprintf(stderr, "[TEST] gt=%.0f gauge side %u = %s (%s)\n", g_gt_ms, e.a, e.text.c_str(), ga ? "set" : "no gauge");
+            if (ga) wrf(ga + 4u * e.b, static_cast<float>(std::atof(e.text.c_str())));
+            std::fprintf(stderr, "[TEST] gt=%.0f %s side %u = %s (%s)\n", g_gt_ms, e.b ? "assist" : "gauge", e.a, e.text.c_str(), ga ? "set" : "no gauge");
         }
         else if (e.kind == 8) {
             const uint32_t a = test_fighter(e.b);
@@ -917,7 +918,9 @@ uint32_t dissidia_training_pad(uint32_t raw);   // training.cpp: Training mode's
 bool dissidia_training_ai_skip(uint32_t brain);
 void dissidia_training_frame_end(uint8_t* rdram, recomp_context* ctx, const uint32_t f[4], int idle, float age);
 void dissidia_rumble_frame(uint8_t* rdram, bool running);   // rumble.cpp
+void dissidia_touch_moves_frame(uint8_t* rdram, recomp_context* ctx, bool running);   // touch_moves.cpp
 void dissidia_cheats_frame(uint8_t* rdram);   // cheats.cpp
+void dissidia_achievements_frame(float ticks);   // achievements.cpp
 void dissidia_saveguard_frame(uint8_t* rdram);   // saveguard.cpp
 void dissidia_training_overlay(bool paused_hint); bool dissidia_training_paused();
 uint32_t dissidia_roster_pad(uint32_t raw); void dissidia_roster_frame(uint8_t* rdram, recomp_context* ctx);
@@ -1464,7 +1467,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (g_logic_step > 0.f) g_logic_tick++;
         g_fx_period = rate / 30;
-        psp_display_set_unlocked(unlocked_cfg && g_unlock_ok && rate == 240 && l30_active() && l30_clock_paced() && !g_scope_all);
+        const int vrr_cap = psp_present_cap_fps();   // VRR: a cap above what the display can show runs like Unlocked, just under its rate
+        psp_display_set_unlocked(((unlocked_cfg && rate == 240) || (vrr_cap > 0 && rate > vrr_cap)) && g_unlock_ok && l30_active() && l30_clock_paced() && !g_scope_all);
     }
     g_orig_frame_end(rdram, ctx);
     psp_netplay_frame_end(battle_running());
@@ -1481,8 +1485,13 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         if (!lsage_old && dissidia_ttnet_running()) { const uint32_t lf = dissidia_netplay_ls_frame(); if (lf) { g_battle_age = static_cast<float>(lf) * 2.0f; static uint32_t once = 0; if (once++ == 0) std::fprintf(stderr, "[LSAGE] the battle age follows the lock-step frame (frame %u -> age %.0f)\n", lf, g_battle_age); } }
     } else g_battle_age = 0.f;
     dissidia_cheats_frame(rdram);   // cheats.cpp: Settings > Cheats
+    dissidia_achievements_frame(overlay_id() == 1 ? g_logic_step : g_ticks);   // achievements.cpp: RetroAchievements
     dissidia_saveguard_frame(rdram);   // saveguard.cpp: a battle never changes a loadout in the save
     dissidia_rumble_frame(rdram, battle_running() && g_battle_age > 0.f);   // rumble.cpp: controller vibration on hits / breaks / KOs (view only)
+    if (!battle_running() || g_logic_step > 0.f) {   // touch_moves.cpp: which on-screen move buttons to offer (view only)
+        const uint32_t mgr = r32(UI_MGR_PTR);
+        dissidia_touch_moves_frame(rdram, ctx, battle_running() && g_battle_age > 0.f && !(ok(mgr) && g_ram[psp_off((mgr + 34u))] != 0));
+    }
     dissidia_spectate_frame(battle_running(), g_battle_age, ctx);   // spectate.cpp: copy-only state collection for the spectator site (online matches only)
     {   // Training mode (training.cpp; inert unless Battle Mode > Training was chosen): the fighters, the frames since one stepped (the pause menu) and the fight's age
         int idle = 1 << 20; uint32_t tf[4] = {}; for (int i = 0; i < 4; i++) if (g_fighters[i] && g_tick - g_fighter_seen[i] < 3600) { tf[i] = g_fighters[i]; idle = std::min<int>(idle, static_cast<int>(g_tick - g_fighter_seen[i])); }
@@ -3453,5 +3462,29 @@ void dissidia_ui_run_between(uint8_t* rdram, recomp_context* ctx) {
     recomp_context c = *ctx;
     g_ui_forced = true; f(rdram, &c); g_ui_forced = false;
 }
+// psp_livefx.h: the fighters for the drawing, with script 702 / 752 (down on the floor) as the slam; reads only
+int dissidia_live_fighters(LiveFighter* out, int max) {
+    int n = 0;
+    for (uint32_t a : g_fighters) {
+        if (n >= max || !a || !ok(a)) continue;
+        LiveFighter& f = out[n]; const int s = int(r32(a + 0x180u) & 0xFFFFu);
+        f = {{rdf(a + 0x110u), rdf(a + 0x34u), rdf(a + 0x118u)}, {rdf(a + 0x110u), rdf(a + 0x114u), rdf(a + 0x118u)}, s == 702 || s == 752 ? 1 : 0};   // (0x34: its feet, 0x114 the hip)
+        if (!std::isfinite(f.hip[0] + f.hip[1] + f.hip[2] + f.feet[1]) || std::fabs(f.hip[0]) > 500.f || std::fabs(f.hip[2]) > 500.f) continue;
+        n++;
+    }
+    return n;
+}
 // rb_journal.cpp: is fn one of the pause-filter tasks that change gameplay (l30_skip_list)?
 bool dissidia_l30_skip_task(uint32_t fn) { for (uint32_t f : l30_skip_list()) if (f == fn) return true; return false; }
+
+// The drawing asks where the fighters are (grass bends away from them); reads only
+int dissidia_fighter_places(float* xyz, int max) {
+    int n = 0;
+    for (uint32_t a : g_fighters) {
+        if (n >= max || !a || !ok(a)) continue;
+        const float p[3] = {rdf(a + 0x110u), rdf(a + 0x34u), rdf(a + 0x118u)};   // (0x34: its feet, 0x114 is the hip)
+        if (!std::isfinite(p[0] + p[1] + p[2]) || std::fabs(p[0]) > 500.f || std::fabs(p[2]) > 500.f) continue;
+        std::memcpy(xyz + 3 * n++, p, 12);
+    }
+    return n;
+}

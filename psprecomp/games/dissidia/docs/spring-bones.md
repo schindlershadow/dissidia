@@ -23,7 +23,9 @@ every retail file. **Guess** = inferred from how a value is used or from retail 
   copies it to entry+0x160 (0 if the model has no table). **Confirmed** (code path + values: Garland `b_mant3`
   DISTANCE 0.5716 = `b_mant2`'s Translate x). The simulated point is the bone's tip = (length, 0, 0) in the bone's
   frame, so **game bones point along local +X**. Retail chains: each child sits at (parent DISTANCE, 0, 0).
-- Vaan (gst120) and Feral Chaos (org210) have an **empty** set (36-byte header only). Ramza's
+- Vaan (gst120) and Feral Chaos (org210) have an **empty** set (36-byte header only). Vaan's model has no hair, cloth or cape
+  bones at all (52 bones: body, fingers, weapons), so data alone cannot give him physics. Feral Chaos has `tail1..6`, `l/r_wing1..3` and `cloth1/2`,
+  moved by his animations. Ramza's
   `sections/03_p_gs_6.bin` is that empty set.
 
 ## 2. File layout (all little-endian)

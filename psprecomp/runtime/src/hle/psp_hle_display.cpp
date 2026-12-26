@@ -1,6 +1,8 @@
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
+#include "psp_present_sync.h"
+#include <algorithm>
 #include <atomic>
 #include <cstdlib>
 #include "psp_prof.h"
@@ -178,7 +180,9 @@ static void hle_sceDisplayWaitVblankStart(
         }
         if (g_unlocked.load(std::memory_order_relaxed)) {
             // Unlocked: no wait for the boundary; only a floor on the frame time (a frame that costs a few microseconds would spin a core)
-            static const double min_ms = [] { const char* e = ENV_HOT("PSPRECOMP_UNLOCK_MAX"); const int f = e && e[0] ? std::atoi(e) : 1000; return f > 0 ? 1000.0 / f : 0.0; }();
+            static const double floor_ms = [] { const char* e = ENV_HOT("PSPRECOMP_UNLOCK_MAX"); const int f = e && e[0] ? std::atoi(e) : 1000; return f > 0 ? 1000.0 / f : 0.0; }();
+            const int cap = psp_present_cap_fps();   // VRR: just under the display's rate
+            const double min_ms = cap > 0 ? std::max(floor_ms, 1000.0 / cap) : floor_ms;
             if (min_ms > 0 && t_last_host.time_since_epoch().count() != 0)
                 std::this_thread::sleep_until(t_last_host + std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::duration<double, std::milli>(min_ms)));
         } else if (!late_ok) std::this_thread::sleep_until(next - skew);

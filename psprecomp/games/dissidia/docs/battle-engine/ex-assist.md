@@ -372,7 +372,7 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 | `{0,0x200}` | SQUARE (burst row) | `FUN_08B31FFC` pressed (0x13): **accept EX Burst** |
 | `{0,0x400}` | CIRCLE (burst row) | `FUN_08B3214C` pressed (0x14): **decline EX Burst** |
 | `{0,0x08}` | CROSS (row) | `FUN_08B31640` pressed (0x0D) = special (class 6) |
-| `{0,0x10}/{0,0x80}` | R+CROSS / R+TRIANGLE | `FUN_08B313BC` (dash / air dash, effects `0x10F`, `0x111`; AI 0x10 held) |
+| `{0,0x10}/{0,0x80}` | R+CROSS / R+TRIANGLE | `FUN_08B313BC` (**dodge**: ground effects `0x10E` / `0x110`, air `0x10F` / `0x111`; AI 0x10 held). It only leads to `FUN_08B2D84C`, which starts the dodge states 5 / 7 / 8. The dash is `FUN_08B30CC0` (section 4.3) |
 | `{0,0x40000}` | L + CIRCLE | `FUN_08B321F4` (0x1B): **call assist kind 1** (also gate `FUN_08B34E38` clear) |
 | `{0,0x80000}` | L + SQUARE | `FUN_08B322B8` (0x1C): **call assist kind 2** |
 | `{0x10000,0}` held + `{0x20000,0}` pressed | L (held) + R (press) | `FUN_08B3315C` (AI 0x1D): **form change** (needs `actor+0xD5C` form record type 1, not in burst phase > 1) |
@@ -392,7 +392,7 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 7. Return if `+0x5B1 & 0x80` (cinematic lock).
 8. **EX press** (`FUN_08B337A0` && foe not busy && `FUN_08B34E38 == 0` && `FUN_08B31F54` && alive masks clear): in a hit reaction -> **EX Revenge** (3.5), else -> **EX Mode** (`+0x5B6 |= 0x40` first if mid-action, `FUN_08ACAFAC`).
 9. If `+0x5B6 & 0x20` skip to the end; else **action commands** (sub-order, first match wins; `iVar3` = dash result):
-   a. dash / air-dash input `FUN_08B313BC` -> `FUN_08B2D84C` (dodge / dash start, `FUN_08B3A5BC` direction);
+   a. dodge input `FUN_08B313BC` -> `FUN_08B2D84C` (dodge start: states 5 / 7 / 8, scripts 400 / 460 / 440; gate `FUN_08B3A5BC`);
    b. cross-press with `FUN_08B31C2C && FUN_08B3362C` (chase-from-air gate) -> **dodge / chase actions**: `FUN_08B33580` true -> `FUN_08AB6348(chase mgr, actor, foe, 0)` = **chase start** (`FUN_08B35018`, `FUN_08B333F0`, HUD `FUN_08ABB458`); `FUN_08B3362C` true on the partner (assist chase) similarly; otherwise `FUN_08834C10(actor, 0x1A, 0)` (state 0x1A, "chase / wall-rush finisher") [G];
    c. ground / air jump: scripts `0x64` (jump start) / `0x67` (air hop), `+0x1074` jump counter `++`, `FUN_08834894`;
    d. effects `0x130 / 0x132 / 0x12F`: one-shot passives (`FUN_08A573CC`, chase `FUN_08AB6348`);
@@ -406,6 +406,20 @@ Logical mask values and the default buttons (table B, `research/vcking101/pad-mo
 11. **Tail**: if `+0x5B6 & 0x20 == 0`: air-hold states: `+0x384 & 4` handling -> states `0x10 / 0x11` (landing animations, chosen by `+0xBC` y velocity), and from them `FUN_08834C10(actor, 0x12, 0)` when chrp mask `0x40` and not EX Mode (glide, Terra / Kefka / Sephiroth [L]); then pad-held test for `+0x12AD` (lock-held latch); `FUN_08B31DA4` (L release) -> `FUN_08B3AFD4(camera)` and `FUN_08B306D8(actor, 0)` (switch target); `+0x5B0 & 2` cleared with the same call.
 
 (The sub-steps 9b..9i are listed in source order; the distinction between ground / air variants lives inside `FUN_08B382B8`, `FUN_08B2D84C`, not here.)
+
+
+### 4.3 Can the fighter do it now? (read only, for a display) [C unless marked]
+
+These tests look at the fighter without the pad and write nothing (all of guest memory compared around the calls, 5400 frames, 3 fighters). `runtime/touch_moves.cpp` uses them for the touch buttons. Compared with scripted presses in 1v1 fights: a dodge or dash offered started 74 of 74 times; the BRV assist appeared at 5000 and not at 4900, HP only at 10000 (the idle drain takes it below within a frame or two).
+
+| Move | True when |
+|---|---|
+| Dodge | `FUN_08AB344C(actor)`: gate `FUN_08B3A5BC(actor, 0)` and the dodge effect (ground `0x10E` or `0x110`, air `0x10F` or `0x111`) |
+| Dash | `FUN_08B2FBCC(actor, 0)`, `FUN_08B34E38(actor) == 0` and `FUN_08A52FE4(actor) != -1`. The last one picks the kind from the dash effects (ground `0x38` / `0x39` / `0x3A`, else `0x11B` / `0x11C` / `0x118`) and returns -1 when the uses since landing (`+0x1075`) reach the effect's limit (+4, 0 = no limit). 6 starts `FUN_08A50C08`, other values `FUN_08A53290` (state 0x13) |
+| Brave assist (kind 1) | `+0x12AC` and `FUN_08B3418C`: gauge (status `+0x1C`) >= 5000 |
+| HP assist (kind 2) | `+0x12AC` and `FUN_08B341E8`: gauge >= 10000 |
+| EX Mode | `FUN_08B337A0`: gauge (status `+0x18`) >= 10000, not in EX Mode, no EX Burst (`*(0x08A405E0)+0x278 == 0`), no cinematic lock |
+| EX move | in EX Mode (`+0x5B2 & 4`), `+0x5B7 & 2` clear, chrp (`*(+0x2F8)`) `+8 & 4` clear, and `FUN_08B2FAEC` (free to act, or a block just started) or `FUN_08B33544` (inside a move: `+0x195 & 2` set, `+0x5B4 & 2` clear) |
 
 ---------------------------------------------------------------------------------------------------------------
 

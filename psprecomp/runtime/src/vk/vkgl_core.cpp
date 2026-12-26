@@ -71,7 +71,7 @@ struct Frame {
 struct Globals {
     Context ctx;
     SDL_Window* window = nullptr;
-    bool vsync = false;
+    int vsync = 0;
     VkDevice dev = VK_NULL_HANDLE;
     VmaAllocator vma = nullptr;
     Frame frames[kFrames];
@@ -267,6 +267,7 @@ static VkCommandBuffer new_cb(Frame& f) {
     vkBeginCommandBuffer(cb, &bi);
     return cb;
 }
+static bool g_untimed = false;   // the next main command buffer gets no GPU time stamps
 static VkCommandBuffer main_cb() {
     rec_drain();
     Frame& f = fr();
@@ -274,7 +275,7 @@ static VkCommandBuffer main_cb() {
         f.main = new_cb(f);
         f.main_open = true;
         if (f.pp && g().passprof && f.pp_labels.empty()) { vkCmdResetQueryPool(f.main, f.pp, 0, kPpMax); pp_mark(f.main, "other"); }
-        if (f.ts && f.ts_pairs < kTsPairs) {
+        if (f.ts && f.ts_pairs < kTsPairs && !g_untimed) {
             vkCmdResetQueryPool(f.main, f.ts, (uint32_t)f.ts_pairs * 2, 2);
             vkCmdWriteTimestamp(f.main, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT, f.ts, (uint32_t)f.ts_pairs * 2);
             f.ts_open = true;
@@ -1321,11 +1322,12 @@ static void pipe_records_load() {
     std::fprintf(stderr, "[VKGL] pipeline list tidied: %zu records -> %zu\n", read, gl.rec_loaded.size());
 }
 
-static void pipe_cache_init() {
+static void pipe_cache_init(bool rt_forced_off) {
     Globals& gl = *G;
     const auto& uuid = gl.ctx.props().pipelineCacheUUID;
     char hex[40]; for (int i = 0; i < VK_UUID_SIZE; i++) std::snprintf(hex + i * 2, 3, "%02x", uuid[i]);
     gl.pipe_tag = hex;
+    if (rt_forced_off) gl.pipe_tag += "_nort";   // its own files: the other list has ray query programs, which crash a device made without the extension
     const char* e = ENV_HOT("PSPRECOMP_PIPE_CACHE");
     gl.pipe_rec_on = !(e && e[0] == '0');
     std::vector<char> blob;
@@ -1701,7 +1703,7 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
     return true;
 }
 
-void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws) {
+void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei ndraws, const IndexRange* ix) {
     Tmr tdraw(&G->t_draw);
     GLState& s = st();
     if (s.discard || ndraws <= 0) return;
@@ -1948,7 +1950,13 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     psp_spike::count_draws((unsigned)ndraws);
     const uint32_t inst = g_instances;
     const auto one = [&](GLint c, GLint at) { cmd([cb, inst, c, at](const void*) { vkCmdDraw(cb, (uint32_t)c, inst, (uint32_t)at, 0); }); };
-    if (ndraws == 1) {
+    if (ix) {
+        Buffer* eb = vao ? get_buf(vao->element) : nullptr;
+        if (!eb || !eb->buf || (ix->first + ix->count) * 4 > eb->size) return;
+        note_read(*eb, ix->first * 4, (ix->first + ix->count) * 4);
+        cmd([cb, inst, b = eb->buf, n = ix->count, at = (uint32_t)ix->first](const void*) { vkCmdBindIndexBuffer(cb, b, 0, VK_INDEX_TYPE_UINT32); vkCmdDrawIndexed(cb, n, inst, at, 0, 0); });
+        g().idx_bound = false;   // (join_segments' own)
+    } else if (ndraws == 1) {
         if (counts[0] > 0) one(counts[0], firsts[0]);
     } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
@@ -1962,7 +1970,8 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) one(counts[i], firsts[i]);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer
+    if (g_mirror.on && !p->conv.uses_rt && !ix) {   // (indexed draws add no light: the caller sees to it)
+      // note the draw for the highlight layer
         const Target mt = resolve(g_mirror.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;
@@ -2175,7 +2184,7 @@ static bool create_fb0(int w, int h) {
     return true;
 }
 
-bool core_init(SDL_Window* w, bool vsync, std::string* err) {
+bool core_init(SDL_Window* w, int vsync, std::string* err) {
     G = new Globals();
     Globals& gl = *G;
     gl.window = w; gl.vsync = vsync;
@@ -2266,7 +2275,7 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     VkDescriptorPoolSize ps0{VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, kFrames};
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = kFrames; dp.poolSizeCount = 1; dp.pPoolSizes = &ps0;
     vkcheck(vkCreateDescriptorPool(gl.dev, &dp, nullptr, &gl.set0_pool), "set0 pool");
-    pipe_cache_init();
+    pipe_cache_init(!o.want_ray_query);
 
     // frames
     for (int i = 0; i < kFrames; i++) {
@@ -2515,7 +2524,7 @@ static void log_stats() {
 
 static bool g_hdr_dirty = false;
 static bool g_vsync_dirty = false;   // vertical sync switched in the settings: new present mode (psp_present_sync.cpp)
-void core_set_vsync(bool v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
+void core_set_vsync(int v) { if (G && G->vsync != v) { G->vsync = v; g_vsync_dirty = true; } }
 void core_set_hdr(bool on) { if (!G) return; G->ctx.set_hdr_wanted(on); g_hdr_dirty = true; }
 std::string core_hdr_display_id() { return G ? G->ctx.hdr_display_id() : std::string(); }
 int core_hdr_white() { return G ? G->ctx.hdr_white() : 0; }
@@ -2554,7 +2563,7 @@ bool core_device_info(DeviceInfo* out) {
     if (p.vendorID == 0x10DE) std::snprintf(b, sizeof b, "%u.%u.%u.%u", (v >> 22) & 0x3ff, (v >> 14) & 0xff, (v >> 6) & 0xff, v & 0x3f);   // NVIDIA packs it differently
     else std::snprintf(b, sizeof b, "%u.%u.%u", VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v));
     out->driver = b;
-    out->vendor = p.vendorID;
+    out->vendor = p.vendorID; out->discrete = p.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU;
     VkPhysicalDeviceMemoryProperties mp;
     vkGetPhysicalDeviceMemoryProperties(G->ctx.physical(), &mp);
     uint64_t best = 0;
@@ -2803,7 +2812,12 @@ void core_swap() {
         finish();
         return;
     }
+    // The frame's own work goes first, without waiting for the window's image. Only the copy into it waits, and it is not timed: with
+    // vertical sync that wait is most of a refresh and would read as GPU load (dynamic resolution, the performance overlay).
+    flush();
+    g_untimed = true;
     VkCommandBuffer cb = main_cb();
+    g_untimed = false;
     Img& src = gl.fb0_color;
     barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
     src.used_serial = gl.serial;

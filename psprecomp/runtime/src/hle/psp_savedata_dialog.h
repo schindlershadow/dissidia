@@ -216,9 +216,11 @@ struct SetRow {
     bool on = false;            // Toggle
     float progress = 0.f;       // Progress: 0..1
     int steps = 0, cur = 0;     // Slider: number of positions (>= 2) and the current one
+    std::shared_ptr<const std::vector<uint8_t>> pic;   // a small picture left of the label (RGBA8, pic_w x pic_h)
+    int pic_w = 0, pic_h = 0;
     bool selectable() const { return kind != SetKind::Header; }
 };
-constexpr int SET_MAX_IDS = 1024;
+constexpr int SET_MAX_IDS = 1280;
 struct SetCat { std::string name; int icon = 0; };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;
@@ -271,6 +273,10 @@ struct SetScene {
     bool hide_side = false;                   // no category sidebar: the list and the description panel use the full width (single-page screens such as the setup wizard)
     bool focus_tabs = false;                  // the category list (left) has the focus; Back there closes
     std::string brand = "Dissidia 012 Recompiled";   // the plate in the top right corner (a Back button inside a sub-menu)
+    bool view = false;                        // a big picture in the right part of the list panel (a model being looked at)
+    std::shared_ptr<const std::vector<uint8_t>> view_px;   // RGBA8, view_w x view_h; drawn when it has the size in SetGeom::view_w / view_h
+    int view_w = 0, view_h = 0;
+    std::string view_note;                    // shown while there is no picture
     SetKeyboardState kb;
     SetDialog dlg;
     SetTest test;
@@ -291,6 +297,7 @@ struct SetGeom {
     std::vector<Row> rows;                    // the rows at least partly inside the list
     std::vector<std::vector<SetKey>> keys;    // the keyboard modal's keys by row, while it is open
     SetRect kb_field;
+    int view_w = 0, view_h = 0;               // the size of SetScene::view's picture, in canvas pixels
 };
 class SettingsView {
 public:

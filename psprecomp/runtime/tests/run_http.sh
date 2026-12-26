@@ -6,7 +6,7 @@ cd "$(dirname "$0")/.."
 PFX="${MBEDTLS_PREFIX:-/usr}"
 SRV=""; T=$(mktemp -d); trap 'kill $SRV 2>/dev/null || true; rm -rf "$T"' EXIT
 cmake -DPEM=assets/ca/cacert.pem -DOUT="$T/cacert.cpp" -P assets/embed_cacert.cmake
-g++ -O1 -std=c++17 -Wall -Werror -DPSPRECOMP_HAVE_MBEDTLS -Isrc/hle -I"$PFX/include" tests/test_http.cpp src/hle/psp_http.cpp \
+g++ -O1 -std=c++17 -Wall -Werror -DPSPRECOMP_HAVE_MBEDTLS -Iinclude -Isrc/hle -I"$PFX/include" tests/test_http.cpp src/hle/psp_http.cpp \
     "$T/cacert.cpp" -L"$PFX/lib" -lmbedtls -lmbedx509 -lmbedcrypto -o "$T/test_http" -lpthread
 openssl req -x509 -newkey rsa:2048 -nodes -keyout "$T/key.pem" -out "$T/cert.pem" -days 2 -subj "/CN=localhost" \
     -addext "subjectAltName=DNS:localhost" 2>/dev/null

@@ -1,4 +1,7 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
+#include "psp_relief.h"
+#include "psp_grass.h"
+#include "psp_livefx.h"
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
 #include "psp_settings.h"
@@ -32,12 +35,16 @@
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
+#include "psp_achievements.h"
 #include "psp_spectate_cfg.h"
 #include "psp_rank_notify.h"
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
 #include "psp_file_dialog.h"
+#include "psp_dynres.h"
+#include "psp_quality.h"
+#include "psp_frame_hint.h"
 
 #include <SDL.h>
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -151,6 +158,8 @@ std::vector<PspCredit> g_credits;            // game-supplied System > Credits r
 int g_cheat_armed = -1;   // the cheat the open question (g_dlg_kind 8) is about
 std::string g_cheat_note; int g_cheat_note_row = -1;     // the last result, shown as the row's value
 PspTexPackHook g_texpack{nullptr};
+PspModPicks g_picks{};                  // Mods > the game module's own page of things in groups (psp_settings_set_mod_picks)
+std::vector<std::string> g_pick_groups; std::vector<PspModPick> g_pick_items; int g_pick_group = 0, g_pick_del = 0; bool g_pick_del_armed = false, g_pick_clean_armed = false; std::string g_pick_note;
 std::vector<PspModOption> g_mod_opts;   // Mods page: a game module's on/off options (psp_settings_add_mod_option)
 std::vector<PspModInstaller> g_installers;   // Mods page: one Install row each (an ISO patch, a DLC folder, a DLC zip ...)
 // Installers with the same group share one row: its value picks the member (left / right), Confirm runs it. g_inst_choice[i] (on the group's first member) = the member shown.
@@ -276,8 +285,8 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
-           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
+enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+           ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
            ROW_CLOUD_AUTO, ROW_CLOUD_REPLAYS, ROW_CLOUD_NOW, ROW_CLOUD_STATUS,   // Cloud page
@@ -287,7 +296,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_DBG0, ROW_DBG_END = ROW_DBG0 + 255,   // Debug page rows a game module adds (psp_settings_add_debug_toggle)
            ROW_GPU, ROW_GPU_GET, ROW_GPU_DEL,   // custom GPU drivers (Android, Adreno): Drivers page
            ROW_SUB_HDR, ROW_SUB_RT,             // rows that open a sub-menu
-           ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls and Graphics
+           ROW_SUB_MODINST, ROW_SUB_ADV_NET, ROW_SUB_ADV_CTRL, ROW_SUB_ADV_GFX, ROW_SUB_ADV_FX,   // Mods > Install / Remove Mods, and the Advanced sub-menus of Network, Controls, Graphics and Effects
            ROW_SUB_ENV0, ROW_SUB_ENV_END = ROW_SUB_ENV0 + 15,   // Debug page: one row per developer-options category (psp_env_options.inc)
            ROW_ENV0, ROW_ENV_END = ROW_ENV0 + 63,               // a developer-options category page: one row per environment variable
            ROW_MOD0, ROW_MOD_END = ROW_MOD0 + 31, ROW_MODS_NONE, ROW_MODOPT0, ROW_MODOPT_END = ROW_MODOPT0 + 7,   // ROW_MODOPT: a game module's Mods page options (psp_settings_add_mod_option)
@@ -298,7 +307,7 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
-           ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_DYNRES, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
+           ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
@@ -307,9 +316,10 @@ enum Row { ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_FPS, ROW_FPS_MEN
            ROW_PM_INFO, ROW_PM_NOPAD, ROW_PM_RESET, ROW_KM_RESET, ROW_KM_FIXED, ROW_PADMAP_PAGE,
            ROW_VIB_PAGE, ROW_VIB_RESET, ROW_VIBEV0, ROW_VIBEV_END = ROW_VIBEV0 + 15,   // Vibration Strength sub-menu: one slider per event a game names (psp_rumble_event)
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
+           ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
            ROW_SEC_WINDOW, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
-           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
+           ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
 // Settings > Saves (psp_saves_page.h): its rows are ROW_EXT0 + i.
@@ -326,11 +336,11 @@ int p1_index(const std::vector<std::pair<std::string, std::string>>& v);
 int g_sel = 0;
 // Pages: the categories shown in the sidebar, and the sub-menus a row can open (PAGE_HDR under Image, PAGE_RT under Effects).
 enum Page { PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS, PAGE_CONTROLS, PAGE_NETWORK, PAGE_CLOUD, PAGE_SYSTEM, PAGE_GPU, PAGE_DEBUG, PAGE_MODS,
-            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGES };
+            PAGE_SAVES, PAGE_HDR, PAGE_RT, PAGE_KEYS, PAGE_DBGGRP, PAGE_REPORT, PAGE_PADMAP, PAGE_MODINST, PAGE_ADV_NET, PAGE_ADV_CTRL, PAGE_ADV_GFX, PAGE_ADV_FX, PAGE_ENV0, PAGE_ENV_END = PAGE_ENV0 + 10, PAGE_CHEATS, PAGE_VIB, PAGE_CREDITS, PAGE_PICKS, PAGES };
 constexpr int k_env_cats = 11;   // = EC_COUNT (psp_env_options.inc)
 const char* const k_page_names[PAGES] = {"Display", "Graphics", "Image", "Effects", "Controls", "Network", "Cloud", "System", "Drivers", "Debug", "Mods", "Saves",
-                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced",
-                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength", "Credits"};
+                                         "HDR", "Ray Tracing", "Keyboard Controls", "Group", "Report an issue", "Controller Layout", "Install / Remove Mods", "Advanced", "Advanced", "Advanced", "Advanced",
+                                         "Camera", "Input", "Timing", "Graphics", "Effects tuning", "Vulkan", "Textures", "Audio / video", "Game data", "Game logs", "Engine logs", "Cheats", "Vibration Strength", "Credits", "Skins"};
 int g_page = 0;                        // the category (an index into page_list()): L / R, Q / E or Tab, the sidebar
 int g_sub = -1;                        // the open sub-menu page, -1 = none
 int g_sel_page[PAGES] = {};
@@ -340,7 +350,7 @@ bool g_touch_ui = false;               // a touch screen is present (or the on-s
 std::vector<int> g_pages;
 std::vector<std::string> g_dbg_groups;   // the distinct PspDebugToggle::group names, in registration order (the Debug page's submenus)
 int g_dbg_group = 0;                     // the group the PAGE_DBGGRP page shows
-std::string page_title(int page) { return page == PAGE_DBGGRP && g_dbg_group >= 0 && g_dbg_group < int(g_dbg_groups.size()) ? g_dbg_groups[size_t(g_dbg_group)] : std::string(k_page_names[page]); }
+std::string page_title(int page) { return page == PAGE_PICKS && g_picks.label ? std::string(g_picks.label) : page == PAGE_DBGGRP && g_dbg_group >= 0 && g_dbg_group < int(g_dbg_groups.size()) ? g_dbg_groups[size_t(g_dbg_group)] : std::string(k_page_names[page]); }
 const std::vector<int>& page_list() {
     if (g_pages.empty()) {
         g_pages = {PAGE_DISPLAY, PAGE_GRAPHICS, PAGE_IMAGE, PAGE_EFFECTS};
@@ -355,9 +365,9 @@ const std::vector<int>& page_list() {
 int page_id() { return g_sub >= 0 ? g_sub : page_list()[size_t(g_page)]; }
 bool on_gfx() { return page_id() == PAGE_GRAPHICS || page_id() == PAGE_ADV_GFX; }   // the texture pack rows live on both
 bool on_net() { return page_id() == PAGE_NETWORK || page_id() == PAGE_ADV_NET; }
-bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST; }
+bool on_mods() { return page_id() == PAGE_MODS || page_id() == PAGE_MODINST || page_id() == PAGE_PICKS; }
 // Sidebar icon of a page (settings_render.inc draw_icon).
-int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CREDITS ? PAGE_SYSTEM : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
+int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINST || page == PAGE_PICKS ? PAGE_MODS : page == PAGE_ADV_NET ? PAGE_NETWORK : page == PAGE_ADV_CTRL ? PAGE_CONTROLS : page == PAGE_ADV_GFX ? PAGE_GRAPHICS : (page == PAGE_HDR ? PAGE_IMAGE : page == PAGE_KEYS || page == PAGE_PADMAP || page == PAGE_VIB ? PAGE_CONTROLS : page == PAGE_DBGGRP || page == PAGE_REPORT ? PAGE_DEBUG : page == PAGE_CREDITS ? PAGE_SYSTEM : page == PAGE_CHEATS ? 12 : page >= PAGE_ENV0 ? PAGE_DEBUG : PAGE_EFFECTS); }
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_dirty = true;
 int g_drawn_scale = 0;
@@ -374,14 +384,98 @@ std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to
 float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
-// Dynamic Resolution (headset only): on in the headset's own app, where the graphics chip is the limit in a 3v3 at 2.5x
-#ifdef __ANDROID__
-bool g_dynres = true;
-#else
-bool g_dynres = false;
-#endif
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
+bool g_dynres = true;                  // Dynamic Resolution
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
+// The stage effects (Effects > Advanced): Off / Low / Medium / High each, no more than looks. The rows, the saved keys and the presets go by this table.
+struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
+const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
+    {ROW_RELIEF, "relief", "PSPRECOMP_RELIEF", psp_relief_level, psp_relief_set_level, "Raised Surfaces",
+     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
+    {ROW_GRASS, "grass", "PSPRECOMP_GRASS", psp_grass_level, psp_grass_set_level, "Grass",
+     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
+     "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
+     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World and the crystal walls of Lunar Subterrane. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_MARKS, "marks", "PSPRECOMP_MARKS", psp_marks_level, psp_marks_set_level, "Hit Marks",
+     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for a while, and dust rolls away. Higher levels keep more of them, longer. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_WATER, "water", "PSPRECOMP_WATER", psp_water_level, psp_water_set_level, "Water",
+     "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+    {ROW_AIR, "air", "PSPRECOMP_AIR", psp_air_level, psp_air_set_level, "Air",
+     "Air (PSPRECOMP_AIR)\nSomething in the air that fits each stage: embers, petals, moon dust, pyreflies, confetti. Higher levels show more. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+};
+const StageFx* stage_fx(int row) { for (const StageFx& f : k_stage_fx) if (f.row == row) return &f; return nullptr; }
+// ---- Quality presets (psp_quality.h) ----
+int g_quality = PSP_Q_AUTO;                                       // what was chosen
+bool g_quality_env[std::size(k_quality_rows)] = {};               // set by the launch environment: no preset touches it
+const char* quality_name(int q) { static const char* const k[] = {"Automatic", "Battery Saver", "Low", "Medium", "High", "Ultra"}; return k[q + 1]; }
+int quality_level() {   // the preset in use
+    if (g_quality != PSP_Q_AUTO) return g_quality;
+    PspHardware h{false, false, -1, SDL_GetCPUCount(), SDL_GetSystemRAM() / 1024.0};
+#ifdef __ANDROID__
+    h.phone = true;
+#elif defined(PSPRECOMP_HAVE_VKGL)
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; }
+#endif
+    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
+    (void)said;
+    return psp_quality_auto(h);
+}
+std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
+    if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
+    return r.value[quality_level()];
+}
+bool quality_own(const PspQualityRow& r) {   // the player's own value: saved under this key, or an older one that still counts for it
+    if (g_saved.count(r.key)) return true;
+    return (!std::strcmp(r.key, "menu_render_scale") && g_saved.count("render_scale")) || (!std::strcmp(r.key, "rt_shadow_level") && g_saved.count("rt_shadows"))
+        || (!std::strcmp(r.key, "rt_refl_level") && g_saved.count("rt_reflections"));
+}
+// The two frame caps (battles, menus). Battery Saver has its own pair of keys, so the player's caps are back when it is left.
+int g_fps_env[2] = {};                 // from the launch environment
+const char* fps_key(bool menu) { return g_quality == PSP_Q_BATTERY ? (menu ? "battery_menu_fps" : "battery_fps") : (menu ? "menu_fps" : "fps"); }
+int fps_wanted(bool menu) {   // 0: not set
+    auto saved = [](const char* k) { auto it = g_saved.find(k); return it != g_saved.end() ? std::atoi(it->second.c_str()) : 0; };
+    const int f = saved(fps_key(menu));
+    return g_quality == PSP_Q_BATTERY ? psp_battery_fps(f) : f > 0 ? f : g_fps_env[menu];
+}
+bool quality_changed() {
+    if (g_quality == PSP_Q_BATTERY && (g_saved.count("battery_fps") || g_saved.count("battery_menu_fps"))) return true;
+    for (const auto& r : k_quality_rows) if (auto it = g_saved.find(r.key); it != g_saved.end() && std::atof(it->second.c_str()) != std::atof(quality_value(r).c_str())) return true;
+    return false;
+}
+void quality_apply() {   // main thread, the renderer is up
+    std::string log;
+    for (size_t i = 0; i < std::size(k_quality_rows); ++i) {
+        const PspQualityRow& r = k_quality_rows[i];
+        if (g_quality_env[i] || quality_own(r)) continue;
+        const std::string v = quality_value(r); const int n = std::atoi(v.c_str()); const std::string_view k = r.key;
+        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(n); }   // the tick switches to it (desired_rs)
+        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(n); }
+        else if (k == "aniso") ge_texture_set_aniso(n);
+        else if (k == "post_aa") psp_post_set_aa(n);
+        else if (k == "ssao") psp_fx_set_ssao(n);
+        else if (k == "contact_shadows") psp_fx_set_contact(n);
+        else if (k == "ssr") psp_fx_set_ssr(n);
+        else if (k == "rt_shadow_level") { if (psp_rt_available()) psp_rt_set_quality(n); }
+        else if (k == "rt_refl_level") { if (psp_rt_available()) psp_rt_refl_set_quality(n); }
+        else for (const StageFx& f : k_stage_fx) if (k == f.key) f.set(n);
+        log += " " + std::string(k) + "=" + v;
+    }
+    std::fprintf(stderr, "[SETTINGS] quality %s -> %s:%s\n", quality_name(g_quality), quality_name(quality_level()), log.c_str());
+}
+void quality_choose(int q) {   // the row: the preset's values replace the player's own
+    for (const auto& r : k_quality_rows) unsave(r.key);
+    unsave("rt_shadows"); unsave("rt_reflections");
+    unsave("battery_fps"); unsave("battery_menu_fps");
+    const bool caps = q == PSP_Q_BATTERY || g_quality == PSP_Q_BATTERY;
+    g_quality = q; g_psp_battery_saver = q == PSP_Q_BATTERY; std::fill(std::begin(g_quality_env), std::end(g_quality_env), false);
+    save("quality", q == PSP_Q_AUTO ? "auto" : k_quality_keys[q]);
+    quality_apply();
+    if (!caps || g_fps.count < 1) return;
+    if (const int f = fps_wanted(false); g_fps.set) g_fps.set(f ? f : g_fps.rates[g_fps.count - 1]);   // not set: unlocked (apply_default_frame_rate)
+    if (const int f = fps_wanted(true); g_fps.menu_set) g_fps.menu_set(f ? f : 60);
+}
 int g_pending_wide = -1;               // widescreen (0 / 1) waiting for the game to park, -1 = none
 
 // Display: fullscreen or a window. Window sizes: k x 480x272, or the Steam Deck's 1280 x 800 (k = K_DECK; the
@@ -525,12 +619,12 @@ struct Edit {
     bool shift = false, symbols = false;
 } g_edit;
 const char* edit_label() {
-    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname"};
+    static const char* const n[] = {"Server", "Room", "Direct Peers", "Sync Folder", "WebDAV Address", "WebDAV User", "WebDAV Password", "", "Short title (optional)", "Describe the issue", "Note for the developer (optional)", "Server Address", "Nickname", "Spectator Server", "Recovery Code", "User Name", "Password"};
     if (g_edit.field == 7) { static std::string t; psp_saves::TextAsk a; g_saves.text(&a); t = a.title; return t.c_str(); }
     return n[g_edit.field];
 }
 size_t edit_max() {
-    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90};
+    static const size_t m[] = {63, 31, 127, 255, 255, 63, 63, 400, 100, 1500, 400, 63, 31, 63, 90, 63, 127};
     return m[g_edit.field];
 }
 
@@ -598,6 +692,7 @@ static void setenv_bg(bool on) {   // the saved choice also lives in the environ
 #endif
 }
 std::string g_spec_server_edit;   // field 11 (Network > Spectator Server)
+std::string g_ach_user, g_ach_pass;   // fields 15, 16 (System > RetroAchievements)
 std::string& edit_target() {
     switch (g_edit.field) {
     case 7: return g_ext_text;
@@ -608,6 +703,8 @@ std::string& edit_target() {
     case 12: return g_pro.nick;
     case 13: g_spec_server_edit = psp_spectate_cfg::server(); return g_spec_server_edit;
     case 14: return g_spec_recover_edit;
+    case 15: return g_ach_user;
+    case 16: return g_ach_pass;
     case 0: return g_net_server;
     case 1: return g_net_room;
     case 2: return g_net_peers;
@@ -643,6 +740,7 @@ void edit_end() {
     if (ext) { g_saves.text_done(false, ""); saves_sync(0); }   // cancelled
 }
 void build_rows();
+void enter_sub(int page);
 void edit_commit() {
     std::string v = g_edit.buf;
     if (g_edit.field == 7) {   // a Saves page question: hand the text over (paths keep their spaces)
@@ -651,8 +749,10 @@ void edit_commit() {
         saves_sync(1);
         return;
     }
-    while (!v.empty() && v.back() == ' ') v.pop_back();
-    while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+    if (g_edit.field != 16) {   // a password keeps its spaces
+        while (!v.empty() && v.back() == ' ') v.pop_back();
+        while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+    }
     if (g_edit.field == 0 && v.empty()) v = NET_DEFAULT_SERVER;
     if (g_edit.field == 11 && v.empty()) v = "127.0.0.1";
     const int field = g_edit.field;
@@ -661,6 +761,13 @@ void edit_commit() {
     edit_end();
     if (field == 11 || field == 12) { net_apply(); build_rows(); }
     else if (fld == 14) { psp_spectate_cfg::recover_async(v); g_spec_recover_edit.clear(); }
+    else if (fld == 16) {   // the password goes to the login and nowhere else
+        psp_ach::login(g_ach_user, v);
+        std::fill(g_ach_pass.begin(), g_ach_pass.end(), '\0'); g_ach_pass.clear();
+        g_edit.buf.clear();
+        build_rows();
+    }
+    else if (fld == 15) build_rows();
     else if (fld == 13) { psp_spectate_cfg::set_server(v); save("spectate_server", v); }
     else if (g_edit.field >= 8) {}
     else if (g_edit.field >= 3) cloud_apply();
@@ -921,6 +1028,103 @@ const char* action_help(int a) {
     return "";
 }
 bool is_mod_row(Row r) { return r >= ROW_MOD0 && r <= ROW_MOD_END; }
+// ---- Mods > a game module's page of things in groups (PspModPicks) --------------------------------------------------------
+void mod_install_choose(int which);
+void build_rows();
+void picks_load() {   // the groups and the shown group's items, after anything changed
+    g_pick_groups = g_picks.groups ? g_picks.groups() : std::vector<std::string>();
+    g_pick_group = std::clamp(g_pick_group, 0, std::max(0, int(g_pick_groups.size()) - 1));
+    g_pick_items = g_pick_groups.empty() ? std::vector<PspModPick>() : g_picks.items(size_t(g_pick_group));
+    g_pick_del = std::clamp(g_pick_del, 0, std::max(0, int(g_pick_items.size()) - 1));
+}
+size_t picks_off() {   // how many of all groups are off
+    size_t n = 0;
+    for (size_t k = 0; k < g_pick_groups.size(); k++) for (const PspModPick& i : g_picks.items(k)) n += !i.on;
+    return n;
+}
+const PspModPick* pick_shown() {   // the one the big view shows: the selected row's, else the group's first
+    if (g_pick_items.empty() || g_sel < 0 || g_sel >= int(g_rows.size())) return nullptr;
+    const Row r = g_rows[size_t(g_sel)];
+    const size_t i = r == ROW_PICK_DEL ? size_t(g_pick_del) : r >= ROW_PICK0 && r <= ROW_PICK_END ? size_t(r - ROW_PICK0) : 0;
+    return i < g_pick_items.size() ? &g_pick_items[i] : nullptr;
+}
+void pick_picture(const std::string& id, psp_sddialog::SetRow* o) {
+    static std::map<std::string, std::shared_ptr<const PspModPicture>> read;   // (the rows are rebuilt all the time)
+    static std::string group;
+    const std::string now = g_pick_groups.empty() ? std::string() : g_pick_groups[size_t(g_pick_group)];
+    if (group != now) { group = now; read.clear(); }
+    const auto it = read.find(id);
+    const std::shared_ptr<const PspModPicture> pic = it != read.end() ? it->second : (read[id] = g_picks.picture ? g_picks.picture(id) : nullptr);
+    if (pic && pic->w > 0) { o->pic = std::shared_ptr<const std::vector<uint8_t>>(pic, &pic->rgba); o->pic_w = pic->w; o->pic_h = pic->h; }
+}
+void pick_row(Row r, psp_sddialog::MenuRow* m) {
+    const bool sel = g_sel >= 0 && g_sel < int(g_rows.size()) && g_rows[size_t(g_sel)] == r;
+    if (r == ROW_SUB_PICKS) { m->label = g_picks.label; m->help = g_picks.help; return; }
+    if (r == ROW_PICK_INSTALL) { m->label = g_picks.install_label; m->help = g_picks.install_help; return; }
+    if (r == ROW_PICK_CLEAN) {
+        const size_t n = picks_off();
+        m->label = "Delete All That Are Off";
+        m->value = g_pick_clean_armed ? "Delete " + std::to_string(n) + "?" : std::to_string(n);
+        m->help = "Delete all that are off\nConfirm, then Confirm again, deletes the files of every one that is switched off, of all groups, to free the space. To use them again, install the pack again.";
+        return;
+    }
+    if (r == ROW_PICK_GROUP) {
+        int on = 0; for (const PspModPick& i : g_pick_items) on += i.on;
+        m->label = g_picks.group_label;
+        m->value = g_pick_groups.empty() ? "none" : g_pick_groups[size_t(g_pick_group)] + "  " + std::to_string(on) + "/" + std::to_string(g_pick_items.size());
+        m->can_dec = m->can_inc = g_pick_groups.size() > 1;
+        m->help = std::string(g_picks.group_label) + "\n" + std::to_string(on) + " of " + std::to_string(g_pick_items.size()) + " are on. Left / right: another one.";
+        return;
+    }
+    const size_t i = r == ROW_PICK_DEL ? size_t(g_pick_del) : size_t(r - ROW_PICK0);
+    if (i >= g_pick_items.size()) return;
+    const PspModPick& p = g_pick_items[i];
+    if (r == ROW_PICK_DEL) {
+        m->label = "Delete";
+        m->value = (g_pick_del_armed ? "Delete " : "") + p.name + (g_pick_del_armed ? "?" : "");
+        m->can_dec = m->can_inc = g_pick_items.size() > 1;
+        m->help = "Delete\nLeft / right picks one; Confirm, then Confirm again, deletes its files. To use it again, install its pack again.";
+        return;
+    }
+    m->label = p.name; m->value = p.on ? "On" : "Off"; m->can_dec = p.on; m->can_inc = !p.on;
+    m->help = p.name + "\n" + (sel && !g_pick_note.empty() ? g_pick_note + "\n" : "") + p.note;
+}
+void pick_act(Row r, int d) {   // d: left / right; 0: confirm
+    g_dirty = true;
+    g_pick_note.clear();
+    if (r == ROW_SUB_PICKS) { if (!d) { g_pick_del_armed = g_pick_clean_armed = false; enter_sub(PAGE_PICKS); } return; }
+    const bool was_armed = std::exchange(g_pick_del_armed, false), clean_armed = std::exchange(g_pick_clean_armed, false);
+    if (r == ROW_PICK_INSTALL) {
+        for (size_t i = 0; !d && i < g_installers.size(); i++) if (g_installers[i].start == g_picks.install && g_installers[i].pick == 2) { mod_install_choose(int(i)); break; }
+        return;
+    }
+    if (r == ROW_PICK_CLEAN) {
+        if (d || !picks_off()) return;
+        if (!clean_armed) { g_pick_clean_armed = true; return; }
+        for (size_t k = 0; k < g_pick_groups.size(); k++) for (const PspModPick& i : g_picks.items(k)) if (!i.on) g_picks.remove(i.id);
+        g_sel_page[page_id()] = g_sel;
+        build_rows();
+        return;
+    }
+    if (r == ROW_PICK_GROUP) {
+        const int n = int(g_pick_groups.size());
+        if (n > 1) { g_pick_group = (g_pick_group + (d ? d : 1) + n) % n; g_pick_del = 0; }
+    } else if (r == ROW_PICK_DEL) {
+        const int n = int(g_pick_items.size());
+        if (n < 1) return;
+        if (d) g_pick_del = (g_pick_del + d + n) % n;
+        else if (!was_armed) g_pick_del_armed = true;
+        else { g_picks.remove(g_pick_items[size_t(g_pick_del)].id); g_restart_pending = true; }
+    } else if (const size_t i = size_t(r - ROW_PICK0); i < g_pick_items.size()) {
+        const bool on = d ? d > 0 : !g_pick_items[i].on;
+        if (on == g_pick_items[i].on) return;
+        std::string why;
+        if (g_picks.set_on(g_pick_items[i].id, on, &why)) g_restart_pending = true;
+        else g_pick_note = why + ".";
+    }
+    g_sel_page[page_id()] = g_sel;
+    build_rows();
+}
 bool is_modopt_row(Row r) { return r >= ROW_MODOPT0 && r <= ROW_MODOPT_END && size_t(r - ROW_MODOPT0) < g_mod_opts.size(); }
 void modopt_set(Row r, bool on) { psp_settings_save_value(g_mod_opts[size_t(r - ROW_MODOPT0)].key, on ? "1" : "0"); }
 
@@ -1110,6 +1314,11 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             out.push_back(std::move(m));
             continue;
         }
+        if (r >= ROW_SUB_PICKS && r <= ROW_PICK_END) {
+            pick_row(r, &m);
+            out.push_back(std::move(m));
+            continue;
+        }
         if (r == ROW_CREDITS_PAGE || (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END)) {   // System > Credits
             if (r == ROW_CREDITS_PAGE) {
                 m.label = "Credits";
@@ -1238,6 +1447,15 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = hb;
             break;
         }
+        case ROW_DYNRES: {
+            const bool vk = renderer_vulkan_at_start(), on = vk && g_dynres;
+            m.label = "Dynamic Resolution";
+            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = vk && !on;
+            m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
+            if (psp_vr::headset()) m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
+            break;
+        }
         case ROW_WIDE: {
             const bool on = g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen();
             m.label = "Ultrawide";
@@ -1326,13 +1544,6 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Refresh Rate\nPictures the headset shows in a second. Higher is smoother but needs more power; go lower if fights stutter. \"(now 72)\" means the headset holds its screen at 72 Hz: turn off Battery Saver in its settings (General > Power), or let it cool down.";
             break;
         }
-        case ROW_DYNRES: {
-            m.label = "Dynamic Resolution";
-            m.value = g_dynres ? "On" : "Off"; m.toggle = true;
-            m.can_dec = g_dynres; m.can_inc = !g_dynres;
-            m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
-            break;
-        }
         case ROW_VR_FOVEA: {
             static const char* const names[3] = {"Off", "Low", "High"};
             const int v = psp_vr::foveation();
@@ -1372,6 +1583,22 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = std::to_string(v) + "%";
             m.can_dec = v > 0; m.can_inc = v < 100;
             m.help = "Master volume\nThe loudness of all game audio. 100% is the original.";
+            break;
+        }
+        case ROW_SPEAKERS: {
+            const int s = psp_audio_speakers();
+            m.label = "Speakers";
+            m.value = s == 6 ? "5.1 Surround" : s == 2 ? "Stereo" : psp_audio_channels() == 6 ? "Auto (5.1)" : "Auto (Stereo)";
+            m.can_dec = s != 0; m.can_inc = s != 6;
+            m.help = "Speakers\nAuto: 5.1 surround when the system's sound output is set to 5.1 or more, else stereo. In 5.1 the music plays in front and battle sounds come from where they happen, behind you too. Choose 5.1 only with such speakers: on others it can lose sounds. Applies at once. Saved.";
+            break;
+        }
+        case ROW_REVERB: {
+            const bool on = psp_audio_reverb();
+            m.label = "Reverb";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Reverb\nThe echo of closed places, such as Pandaemonium or the Phantom Train. Open places have none. Saved.";
             break;
         }
         case ROW_MUTE_BG: {
@@ -1709,6 +1936,35 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Discord Rich Presence\nShows the mode, fighters and stage you are playing on your Discord profile. Needs the Discord desktop app running.";
             break;
         }
+        case ROW_ACH_ON: {
+            const bool on = psp_ach::enabled();
+            m.label = "RetroAchievements";
+            m.value = on ? "On" : "Off";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "RetroAchievements\nEarn this game's achievements from retroachievements.org with your account there. Casual mode only: the site's rule for games like this one. "
+                     "Achievements pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods. Nothing is sent before you log in. Saved.";
+            break;
+        }
+        case ROW_ACH_USER:
+            m.label = "User Name";
+            m.value = g_ach_user.empty() ? "not set" : tail_fit(g_ach_user, 30);
+            m.help = "RetroAchievements user name\nPress Cross to type it, then enter the password below.";
+            break;
+        case ROW_ACH_PASS:
+            m.label = "Password";
+            m.value = g_ach_user.empty() ? "enter the user name first" : "enter to log in";
+            m.disabled = g_ach_user.empty();
+            m.help = "RetroAchievements password\nPress Cross to type it: this logs you in. The password is not saved; the game keeps a login token in retroachievements.key next to settings.ini. With cloud sync on, your other devices are logged in too.";
+            break;
+        case ROW_ACH_LOGOUT:
+            m.label = "Log Out";
+            m.help = "Log out of RetroAchievements\nPress Cross: this device forgets the login. Earned achievements stay on your account.";
+            break;
+        case ROW_ACH_STATUS:
+            m.label = "Status";
+            m.value = psp_ach::status();
+            m.help = "RetroAchievements status\nUnlocks made without a connection are sent when it is back, as long as the game stays open.";
+            break;
         case ROW_SPEC_ON: {
             const bool on = psp_spectate_cfg::enabled();
             m.label = "Share My Online Matches";
@@ -1926,7 +2182,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SUB_MODINST: {
             m.label = "Install / Remove Mods";
             m.value = g_install_busy ? "working..." : "";
-            m.help = "Install / Remove Mods\nInstall a mod, DLC or ISO patch from a file or folder, or uninstall a mod.";
+            m.help = "Install / Remove Mods\nInstall a mod, a DLC skin mod, DLC or an ISO patch from a file or folder, or uninstall a mod.";
             break;
         }
         case ROW_SUB_ADV_NET:
@@ -1941,6 +2197,19 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.label = "Advanced";
             m.help = "Advanced graphics settings\nThe graphics API, compressed textures on the GPU, and installing or deleting a texture pack.";
             break;
+        case ROW_SUB_ADV_FX:
+            m.label = "Advanced";
+            m.help = "Advanced effect settings\nEach stage effect with its own level, or off. Quality (Graphics) sets them all at once.";
+            break;
+        case ROW_QUALITY: {
+            m.label = "Quality";
+            m.value = quality_name(g_quality);
+            if (g_quality == PSP_Q_AUTO) m.value += std::string(" (") + quality_name(quality_level()) + ")";
+            if (quality_changed()) m.value += ", custom";
+            m.can_dec = g_quality > PSP_Q_AUTO; m.can_inc = g_quality < PSP_Q_ULTRA;
+            m.help = "Quality\nSets render scale, anti-aliasing, texture filtering, shadows, reflections and the stage effects together. Automatic picks by your graphics chip, processor and memory. Battery Saver turns effects off and caps the game at 30 fps. Every row can still be changed by itself (\"custom\"); choosing a quality again takes those changes back.";
+            break;
+        }
         case ROW_SUB_RT: {
             static const char* const k_rq[4] = {"Off", "Low", "Medium", "High"};
             const bool avail = psp_rt_available();
@@ -1974,10 +2243,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_SEC_SERVER: m.label = "Connection"; break;
         case ROW_SEC_PRO: m.label = "PPSSPP Compatible"; break;
         case ROW_SEC_DISCORD: m.label = "Discord"; break;
+        case ROW_SEC_ACH: m.label = "RetroAchievements"; break;
         case ROW_SEC_SPECTATE: m.label = "Spectator Site"; break;
         case ROW_SEC_SYNC: m.label = "Sync"; break;
         case ROW_SEC_DRIVER: m.label = "Driver"; break;
         case ROW_SEC_CHEATS: m.label = "Cheats"; break;
+        case ROW_SUB_PICKS: case ROW_PICK_INSTALL: case ROW_PICK_GROUP: case ROW_PICK_DEL: case ROW_PICK_CLEAN: case ROW_PICK0: case ROW_PICK_END:
         case ROW_COUNT: case ROW_CREDITS_PAGE: case ROW_CREDIT0: case ROW_CREDIT_END: break;   // (credits: handled above)
         case ROW_DBG_CHORD: {
             const int ms = psp_ctrl_chord_ms();
@@ -2062,11 +2333,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Quit\nCloses the game.";
             break;
         case ROW_VSYNC: {
-            const bool on = psp_vsync_wanted() != 0;
+            const int v = psp_vsync_wanted();
             m.label = "Vertical Sync";
-            m.value = on ? "On" : "Off"; m.toggle = true;
-            m.can_dec = on; m.can_inc = !on;
-            m.help = "Vertical sync\nOn: no tearing; with a variable refresh rate screen the picture stays smooth at any frame rate. "
+            m.value = v == 2 ? "VRR" : v ? "On" : "Off";
+            m.can_dec = v > 0; m.can_inc = v < 2;
+            m.help = "Vertical sync\nOn: no tearing. VRR: for a FreeSync, G-Sync or HDMI VRR screen, needs Display on Fullscreen; the battle "
+                     "stays just under the screen's rate for the lowest delay without tearing. "
                      "Off: the lowest delay, but the picture can tear.";
             break;
         }
@@ -2275,6 +2547,12 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
                    : "Screen-space reflections (PSPRECOMP_SSR)\nFloors mirror the characters, ruins and sky. Only what is on screen can be reflected. Higher levels cost more GPU time.";
             break;
         }
+        case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: {
+            static const char* const k_q[4] = {"Off", "Low", "Medium", "High"};
+            const StageFx& f = *stage_fx(r); const int v = f.level();
+            m.label = f.label; m.value = k_q[v]; m.can_dec = v > 0; m.can_inc = v < 3; m.help = f.help;
+            break;
+        }
         case ROW_RT_SOFT: {
             static const char* const k_names[5] = {"Sharp", "Firm", "Normal", "Soft", "Very Soft"};
             const int v = psp_rt_softness();
@@ -2429,6 +2707,7 @@ bool slider_of(Row r, int* steps, int* cur) {
     case ROW_SHARP: *steps = 5; *cur = std::clamp(psp_post_sharpen(), 0, 4); return true;
     case ROW_AA: *steps = 3; *cur = std::clamp(psp_post_aa(), 0, 2); return true;
     case ROW_SSAO: *steps = 4; *cur = std::clamp(psp_fx_ssao(), 0, 3); return true;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: *steps = 4; *cur = stage_fx(r)->level(); return true;
     case ROW_CONTACT: *steps = 4; *cur = std::clamp(psp_fx_contact(), 0, 3); return true;
     case ROW_SSR: *steps = 4; *cur = std::clamp(psp_fx_ssr(), 0, 3); return true;
     case ROW_RT: *steps = 4; *cur = psp_rt_available() ? std::clamp(psp_rt_quality(), 0, 3) : 0; return true;
@@ -2452,6 +2731,11 @@ psp_sddialog::SetKind row_kind(Row r) {
     using K = psp_sddialog::SetKind;
     if (is_ext_row(r)) { const auto& v = g_saves.rows(); const size_t i = size_t(r - ROW_EXT0); return i < v.size() ? v[i].kind : K::Info; }
     if (r == ROW_CLOUD_CONFLICTS || r == ROW_KEYS_INFO || r == ROW_PADMAP_PAGE || r == ROW_VIB_PAGE || r == ROW_CREDITS_PAGE) return K::Submenu;
+    if (r >= ROW_PICK0 && r <= ROW_PICK_END) return K::Toggle;
+    if (r == ROW_SUB_PICKS) return K::Submenu;
+    if (r == ROW_PICK_GROUP) return K::Choice;
+    if (r == ROW_PICK_DEL || r == ROW_PICK_CLEAN) return K::Danger;
+    if (r == ROW_PICK_INSTALL) return K::Action;
     if (r >= ROW_CREDIT0 && r <= ROW_CREDIT_END) return K::Info;
     if (r == ROW_VIB_RESET) return K::Action;
     if (r >= ROW_KEYMAP0 && r <= ROW_KEYMAP_END) return K::Action;
@@ -2473,18 +2757,19 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
-    case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
+    case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
     case ROW_MOD_UNINSTALL: case ROW_TEXPACK_DEL: case ROW_TEXPACK: return K::Choice;
     case ROW_QUIT: return K::Danger;
-    case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: return K::Submenu;
+    case ROW_SUB_HDR: case ROW_SUB_RT: case ROW_SUB_MODINST: case ROW_SUB_ADV_NET: case ROW_SUB_ADV_CTRL: case ROW_SUB_ADV_GFX: case ROW_SUB_ADV_FX: return K::Submenu;
+    case ROW_QUALITY: return K::Choice;
     case ROW_PRO_ADDR: case ROW_PRO_NICK: case ROW_SPEC_SERVER: case ROW_SPEC_RESTORE: return K::Text;
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: return K::Text;
-    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_ACH_USER: case ROW_ACH_PASS: return K::Text;
+    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_ACH_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
 }
@@ -2543,7 +2828,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_SCALE: case ROW_SCALE_MENU: { const float n = r == ROW_SCALE_MENU ? g_rs_menu : g_rs_game; return lv(n <= 1 ? 0 : n < 2 ? 1 : n == 2 ? 2 : 4); }
     case ROW_FPS: { const int f = g_fps.get ? g_fps.get() : 30; return lv(f <= 30 ? 1 : f <= 60 ? 2 : f <= 120 ? 3 : 4); }   // CPU + GPU, in proportion to the rate (not a GPU-ms row)
     case ROW_WIDE: return lv(0);
-    case ROW_FPSCOUNT: return lv(0);
+    case ROW_DYNRES: case ROW_FPSCOUNT: return lv(0);
     case ROW_FPS_MENUS: return lv(0);
     case ROW_PERF: return lv(0);
     case ROW_KEEPLOGS: return lv(0);
@@ -2556,6 +2841,7 @@ bool cost_of(Row r, std::string& out) {
     case ROW_SAT: return lv(psp_post_saturation() != 100 ? 1 : 0);
     case ROW_HDR: return lv(0);
     case ROW_SSAO: return lv(psp_fx_ssao() > 0 ? 1 : 0);
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: return lv(stage_fx(r)->cost(stage_fx(r)->level()));
     case ROW_CONTACT: return lv(psp_fx_contact() > 0 ? 1 : 0);
     case ROW_SSR: { const int l = psp_fx_ssr(); return lv(l <= 0 ? 0 : l == 1 ? 3 : 4); }
     case ROW_RT: { const int l = psp_rt_available() ? psp_rt_quality() : 0; return lv(l <= 0 ? 0 : l <= 2 ? 3 : 4); }
@@ -2609,6 +2895,7 @@ std::vector<psp_sddialog::SetRow> make_set_rows() {
         }
         polish_help(o.help, o.badge);
         cost_of(r, o.cost);
+        if (r >= ROW_PICK0 && r <= ROW_PICK_END) if (const size_t k = size_t(r - ROW_PICK0); k < g_pick_items.size()) pick_picture(g_pick_items[k].id, &o);
         if (m.value.find("next start") != std::string::npos || m.value.find("next launch") != std::string::npos) o.badge = "Next start";
         out.push_back(std::move(o));
     }
@@ -2686,7 +2973,7 @@ void apply_render_scale(float n, bool menu) {
 void apply_fps(int i) {
     if (!g_fps.set || i < 0 || i >= g_fps.count) return;
     g_fps.set(g_fps.rates[i]);
-    save("fps", std::to_string(g_fps.rates[i]));
+    save(fps_key(false), std::to_string(g_fps.rates[i]));
 }
 
 // Voice language: the saved choice, else the launch environment; changes apply at the next start.
@@ -2976,6 +3263,7 @@ void change(int d) {   // left / right on the selected row
         if (i < g_installers.size() && g_installers[i].group && !g_install_busy && !g_install_picking) { inst_cycle(i, d); g_dirty = true; }
         return;
     }
+    if (g_rows[size_t(g_sel)] >= ROW_SUB_PICKS && g_rows[size_t(g_sel)] <= ROW_PICK_END) { pick_act(g_rows[size_t(g_sel)], d); return; }
     if (g_rows[size_t(g_sel)] == ROW_MOD_UNINSTALL) {   // pick another mod folder (and disarm)
         const int n = int(uninstallable().size());
         if (n > 0) g_uninstall_pick = (g_uninstall_pick + d + n) % n;
@@ -3038,7 +3326,6 @@ void change(int d) {   // left / right on the selected row
     case ROW_VR_COMFORT: set_vr_comfort(vr_comfort_step() + d); break;
     case ROW_VR_HUD_SIZE: psp_vr::set_hud_size(psp_vr::hud_size() + d * 10); save("vr_hud_size", std::to_string(psp_vr::hud_size())); break;
     case ROW_VR_HUD_DIST: psp_vr::set_hud_distance(psp_vr::hud_distance() + d * 25); save("vr_hud_distance", std::to_string(psp_vr::hud_distance())); break;
-    case ROW_DYNRES: g_dynres = d > 0; save("dynamic_res", g_dynres ? "1" : "0"); break;
     case ROW_VR_MENUS: set_vr_menus_3d(d > 0); break;
     case ROW_VR_HUD_AROUND: set_vr_hud_around(d > 0); break;
     case ROW_VR_FOVEA: set_vr_foveation(psp_vr::foveation() + d); break;
@@ -3072,6 +3359,7 @@ void change(int d) {   // left / right on the selected row
     case ROW_TEXPACK: apply_texpack_index(std::min(std::max(texpack_index() + d, 0), int(g_texpacks.size()))); break;
     case ROW_UPDATES: apply_updates(d > 0); break;
     case ROW_DISCORD: apply_discord(d > 0); break;
+    case ROW_ACH_ON: psp_ach::set_enabled(d > 0); save("achievements", d > 0 ? "1" : "0"); build_rows(); break;
     case ROW_SPEC_ON: psp_spectate_cfg::set_enabled(d > 0); save("spectate", d > 0 ? "1" : "0"); if (d > 0) psp_spectate_cfg::register_async(); break;
     case ROW_SPEC_NAME: psp_spectate_cfg::set_name_mode(d > 0 ? 0 : 1); save("spectate_name", d > 0 ? "discord" : "save"); break;
     case ROW_SPEC_RANK: { const int m = std::clamp(psp_spectate_cfg::rank_mode() + d, 0, 2); psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
@@ -3179,7 +3467,7 @@ void change(int d) {   // left / right on the selected row
         save("net_input_delay", std::to_string(v));
         break;
     }
-    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: break;
+    case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_SPEC_SERVER: case ROW_ACH_USER: case ROW_ACH_PASS: case ROW_ACH_LOGOUT: case ROW_ACH_STATUS: break;
     case ROW_REP_DUMP: g_rep_dump = d > 0; break;
     case ROW_REP_CONTACT: g_rep_contact = d > 0; break;
     case ROW_REP_CRASHASK: g_crash_ask = d > 0; save("crash_report_ask", g_crash_ask ? "1" : "0"); break;
@@ -3198,17 +3486,18 @@ void change(int d) {   // left / right on the selected row
     case ROW_CLOUD_REPLAYS: if (g_cloud.replays != (d > 0)) { g_cloud.replays = d > 0; cloud_apply(); } break;
     case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_CLOUD_GOOGLE:
     case ROW_CLOUD_NOW: case ROW_CLOUD_STATUS: case ROW_SPEC_DELETE: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_RESTORE: break;
+    case ROW_DYNRES: if (renderer_vulkan_at_start()) { g_dynres = d > 0; save("dynamic_res", d > 0 ? "1" : "0"); } break;
     case ROW_VSYNC:
-        if ((d > 0) != (psp_vsync_wanted() != 0)) {
-            psp_vsync_set(d > 0);
-            save("vsync", d > 0 ? "1" : "0");
+        if (const int v = std::clamp(psp_vsync_wanted() + (d > 0 ? 1 : -1), 0, 2); v != psp_vsync_wanted()) {
+            psp_vsync_set(v);
+            save("vsync", std::to_string(v));
         }
         break;
     case ROW_FPS_MENUS: {
         if (!g_fps.menu_set || g_fps.count < 1) break;
         const int i = std::clamp(menu_fps_index() + (d > 0 ? 1 : -1), 0, g_fps.count - 1);
         g_fps.menu_set(g_fps.rates[i]);
-        save("menu_fps", std::to_string(g_fps.rates[i]));
+        save(fps_key(true), std::to_string(g_fps.rates[i]));
         break;
     }
     case ROW_FPSCOUNT:
@@ -3250,6 +3539,15 @@ void change(int d) {   // left / right on the selected row
     }
     case ROW_TALL:
         if ((d > 0) != psp_touch_tall_enabled()) { psp_touch_set_tall_enabled(d > 0); save("tall_screen", d > 0 ? "1" : "0"); }
+        break;
+    case ROW_SPEAKERS: {
+        static const int modes[3] = {0, 2, 6};
+        const int i = psp_audio_speakers() == 6 ? 2 : psp_audio_speakers() == 2 ? 1 : 0, n = std::clamp(i + (d > 0 ? 1 : -1), 0, 2);
+        if (n != i) { psp_audio_set_speakers(modes[n]); save("speakers", n == 0 ? "auto" : std::to_string(modes[n])); }
+        break;
+    }
+    case ROW_REVERB:
+        if ((d > 0) != psp_audio_reverb()) { psp_audio_set_reverb(d > 0); save("reverb", d > 0 ? "1" : "0"); }
         break;
     case ROW_MUTE_BG:
         if ((d > 0) != psp_audio_mute_unfocused()) { psp_audio_set_mute_unfocused(d > 0); save("mute_unfocused", d > 0 ? "1" : "0"); }
@@ -3318,9 +3616,15 @@ void change(int d) {   // left / right on the selected row
         if (v != was) { psp_hdr_set_paper(v < 80 ? 0 : v); save(hdr_key("hdr_paper").c_str(), v < 80 ? "0" : std::to_string(v)); }
         break;
     }
+    case ROW_QUALITY: quality_choose(std::clamp(g_quality + d, int(PSP_Q_AUTO), int(PSP_Q_ULTRA))); break;
     case ROW_SSAO: {
         const int v = std::min(3, std::max(0, psp_fx_ssao() + d));
         if (v != psp_fx_ssao()) { psp_fx_set_ssao(v); save("ssao", std::to_string(v)); }
+        break;
+    }
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: {
+        const StageFx& f = *stage_fx(g_rows[size_t(g_sel)]); const int v = std::clamp(f.level() + d, 0, 3);
+        if (v != f.level()) { f.set(v); save(f.key, std::to_string(v)); }
         break;
     }
     case ROW_CONTACT: {
@@ -3444,7 +3748,8 @@ void build_rows() {
         add(ROW_FPSCOUNT);
         break;
     case PAGE_GRAPHICS:
-        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
+        add(ROW_QUALITY);
+        add(ROW_SEC_QUALITY); add(ROW_SCALE_MENU); add(ROW_SCALE); add(ROW_DYNRES); add(ROW_ANISO); add(ROW_SOFT); add(ROW_BLOOM);
         add(ROW_SEC_AA); add(ROW_AA); add(ROW_SHARP);
         texpacks_refresh();
         add(ROW_SEC_TEX);   // packs: switch, install one from a file, delete
@@ -3473,6 +3778,10 @@ void build_rows() {
         if (!psp_rt_active()) add(ROW_CONTACT);   // ray-traced shadows replace them
         if (!psp_rt_refl_active()) add(ROW_SSR);  // ray-traced reflections replace them
         add(ROW_SEC_RT); add(ROW_SUB_RT);
+        add(ROW_SUB_ADV_FX);
+        break;
+    case PAGE_ADV_FX:
+        for (const StageFx& f : k_stage_fx) add(f.row);
         break;
     case PAGE_KEYS:
         add(ROW_SEC_KEYS_BASIC);
@@ -3559,6 +3868,7 @@ void build_rows() {
     case PAGE_MODS:
         mods_load();
         if (!g_installers.empty() || !uninstallable().empty()) add(ROW_SUB_MODINST);
+        if (g_picks.groups) add(ROW_SUB_PICKS);
         if (g_mods_info) add(ROW_MODS_FP);
         for (size_t i = 0; i < g_mod_opts.size() && i < 8; i++) add(Row(ROW_MODOPT0 + int(i)));   // options first: they are not installed mods
         add(ROW_SEC_MODS);
@@ -3599,14 +3909,28 @@ void build_rows() {
     }
     default:   // PAGE_SYSTEM
         add(ROW_SEC_GAME);
-        add(ROW_VOLUME); add(ROW_MUTE_BG);
+        add(ROW_VOLUME); add(ROW_SPEAKERS); add(ROW_REVERB); add(ROW_MUTE_BG);
         if (voice_row_wanted()) add(ROW_VOICE);
         add(ROW_UPDATES); if (!g_credits.empty()) add(ROW_CREDITS_PAGE); add(ROW_RESET_DEFAULTS);
+        add(ROW_SEC_ACH); add(ROW_ACH_ON);
+        if (psp_ach::enabled()) {
+            if (psp_ach::logged_in()) add(ROW_ACH_LOGOUT);
+            else { add(ROW_ACH_USER); add(ROW_ACH_PASS); }
+            add(ROW_ACH_STATUS);
+        }
         add(ROW_SEC_SESSION); add(ROW_QUIT);
         break;
     case PAGE_VIB:
         add(ROW_SEC_PAD); for (int i = 0; i < psp_rumble_event_count() && i < 16; i++) add(Row(ROW_VIBEV0 + i));
         add(ROW_VIB_RESET);
+        break;
+    case PAGE_PICKS:
+        picks_load();
+        add(ROW_PICK_INSTALL);
+        if (!g_install_text.empty()) add(ROW_MOD_INSTALL_STATUS);
+        if (!g_pick_items.empty()) add(ROW_PICK_GROUP);
+        for (size_t i = 0; i < g_pick_items.size() && i <= size_t(ROW_PICK_END - ROW_PICK0); i++) add(Row(ROW_PICK0 + int(i)));
+        if (!g_pick_items.empty()) { add(ROW_PICK_DEL); if (picks_off()) add(ROW_PICK_CLEAN); }
         break;
     case PAGE_CREDITS:
         for (size_t i = 0; i < g_credits.size() && i <= size_t(ROW_CREDIT_END - ROW_CREDIT0); i++) add(Row(ROW_CREDIT0 + int(i)));
@@ -3796,7 +4120,10 @@ void reset_all_settings() {   // System > Reset to Default Settings: settings.in
     }
     write_file("*", "defaults");
     if (g_fps.set && g_fps.count > 0) g_fps.set(g_fps.rates[g_fps.count - 1]);   // the default frame rate: the last entry, Unlocked
-    psp_vsync_set(true);
+    psp_vsync_set_auto();
+    psp_audio_set_speakers(0);
+    psp_audio_set_reverb(true);
+    psp_ach::set_enabled(true);
     g_restart_pending = true;   // most of the rest is read at the start
     ge_draw_toast("Settings reset to default", 2500);
 }
@@ -4413,6 +4740,7 @@ void confirm_row() {
         if (rr == ROW_KM_RESET) { padmap::reset_keys(); psp_input_remap_changed(); g_dirty = true; return; }
         if (rr == ROW_PADMAP_PAGE) { enter_sub(PAGE_PADMAP); return; }
         if (rr == ROW_VIB_PAGE) { enter_sub(PAGE_VIB); return; }
+        if (rr >= ROW_SUB_PICKS && rr <= ROW_PICK_END) { pick_act(rr, 0); return; }
         if (rr == ROW_CREDITS_PAGE) { enter_sub(PAGE_CREDITS); return; }
         if (rr >= ROW_CREDIT0 && rr <= ROW_CREDIT_END) return;
         if (rr == ROW_VIB_RESET) { for (int i = 0; i < psp_rumble_event_count(); i++) if (psp_rumble_event_pct(i) != 100) { psp_rumble_set_event_pct(i, 100); save((std::string("vibration.") + psp_rumble_event_key(i)).c_str(), "100"); } g_dirty = true; return; }
@@ -4454,6 +4782,8 @@ void confirm_row() {
     case ROW_SUB_ADV_NET: enter_sub(PAGE_ADV_NET); return;
     case ROW_SUB_ADV_CTRL: enter_sub(PAGE_ADV_CTRL); return;
     case ROW_SUB_ADV_GFX: enter_sub(PAGE_ADV_GFX); return;
+    case ROW_SUB_ADV_FX: enter_sub(PAGE_ADV_FX); return;
+    case ROW_QUALITY: change(g_quality >= PSP_Q_ULTRA ? PSP_Q_AUTO - PSP_Q_ULTRA : 1); return;
     case ROW_KEYS_INFO: enter_sub(PAGE_KEYS); return;
     case ROW_REPORT: enter_sub(PAGE_REPORT); return;
     case ROW_REP_TITLE: edit_begin(8); return;
@@ -4528,6 +4858,11 @@ void confirm_row() {
     case ROW_TEXPACK: apply_texpack_index((texpack_index() + 1) % (int(g_texpacks.size()) + 1)); break;
     case ROW_UPDATES: apply_updates(!updates_choice()); break;
     case ROW_DISCORD: apply_discord(!psp_discord::enabled()); break;
+    case ROW_ACH_ON: change(psp_ach::enabled() ? -1 : 1); return;
+    case ROW_ACH_USER: edit_begin(15); return;
+    case ROW_ACH_PASS: if (!g_ach_user.empty()) edit_begin(16); return;
+    case ROW_ACH_LOGOUT: psp_ach::logout(); build_rows(); break;
+    case ROW_ACH_STATUS: break;
     case ROW_SPEC_ON: { const bool on = !psp_spectate_cfg::enabled(); psp_spectate_cfg::set_enabled(on); save("spectate", on ? "1" : "0"); if (on) psp_spectate_cfg::register_async(); break; }
     case ROW_SPEC_NAME: { const int m = psp_spectate_cfg::name_mode() ? 0 : 1; psp_spectate_cfg::set_name_mode(m); save("spectate_name", m ? "save" : "discord"); break; }
     case ROW_SPEC_RANK: { const int m = (psp_spectate_cfg::rank_mode() + 1) % 3; psp_spectate_cfg::set_rank_mode(m); save("spectate_rank", m == 0 ? "normal" : m == 1 ? "all" : "off"); psp_rank_bg_refresh(); break; }
@@ -4594,8 +4929,8 @@ void confirm_row() {
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
-    case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save("menu_fps", std::to_string(g_fps.rates[0])); } return; }
-    case ROW_VSYNC: change(psp_vsync_wanted() ? -1 : 1); return;
+    case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save(fps_key(true), std::to_string(g_fps.rates[0])); } return; }
+    case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
     case ROW_PERF: change(ge_draw_perf_overlay() ? -1 : 1); return;
     case ROW_KEEPLOGS: change(keep_logs_on() ? -1 : 1); return;
     case ROW_FX: change(ge_draw_fx_shaders() ? -1 : 1); return;
@@ -4604,6 +4939,8 @@ void confirm_row() {
     case ROW_LOCK_RING: change(ge_draw_lock_ring() ? -1 : 1); return;
     case ROW_SOFT: change(ge_soft_focus() ? -1 : 1); return;
     case ROW_BLOOM: change(ge_draw_bloom() ? -1 : 1); return;
+    case ROW_SPEAKERS: if (psp_audio_speakers() != 6) change(1); else { psp_audio_set_speakers(0); save("speakers", "auto"); } return;
+    case ROW_REVERB: change(psp_audio_reverb() ? -1 : 1); return;
     case ROW_MUTE_BG: change(psp_audio_mute_unfocused() ? -1 : 1); return;
     case ROW_TALL: change(psp_touch_tall_enabled() ? -1 : 1); return;
     case ROW_WIDE_HUD: change(wide_hud_pos() >= 2 ? -2 : 1); return;
@@ -4613,6 +4950,7 @@ void confirm_row() {
     case ROW_SHARP: change(psp_post_sharpen() >= 4 ? -4 : 1); return;
     case ROW_HDR: if (psp_hdr_available()) change(psp_hdr_wanted() ? -1 : 1); return;
     case ROW_SSAO: change(psp_fx_ssao() >= 3 ? -3 : 1); return;
+    case ROW_RELIEF: case ROW_GRASS: case ROW_TREES: case ROW_CRYSTALS: case ROW_MARKS: case ROW_WATER: case ROW_AIR: change(stage_fx(g_rows[size_t(g_sel)])->level() >= 3 ? -3 : 1); return;
     case ROW_CONTACT: change(psp_fx_contact() >= 3 ? -3 : 1); return;
     case ROW_RT_SOFT: if (psp_rt_available() && psp_rt_quality() >= 2) change(1); return;
     case ROW_RT_REFL_FX: if (psp_rt_available() && psp_rt_refl_quality() >= 2) change(1); return;
@@ -4882,6 +5220,7 @@ void psp_settings_set_texpack_hook(const PspTexPackHook& hook) { g_texpack = hoo
 void psp_settings_set_mods_info(std::string (*info)()) { g_mods_info = info; }
 void psp_settings_set_mod_installer(const PspModInstaller& inst) { g_installers.assign(1, inst); }
 void psp_settings_add_mod_installer(const PspModInstaller& inst) { if (g_installers.size() < 6) g_installers.push_back(inst); }
+void psp_settings_set_mod_picks(const PspModPicks& p) { g_picks = p; }
 void psp_settings_add_mod_option(const PspModOption& opt) { if (g_mod_opts.size() < 8) g_mod_opts.push_back(opt); }
 bool psp_mod_option_on(const PspModOption& opt) { const std::string v = psp_settings_saved_value(opt.key); return v.empty() ? opt.def : v != "0"; }
 
@@ -4895,7 +5234,11 @@ void psp_settings_load_early() {
     if (keep_logs_on()) psp_keeplogs_archive_async();   // gzip the run before (prev_run.log) into logs/, off the startup path
     { auto co = g_saved.find("cloud_offer"); g_cloud_offer_on = co == g_saved.end() || co->second != "0"; }
     { auto ca = g_saved.find("crash_report_ask"); g_crash_ask = ca == g_saved.end() || ca->second != "0"; }
-    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "1");   // default: VSync on (a saved vsync value below wins)
+    if (!std::getenv("PSPRECOMP_VSYNC")) psp_plat::setenv_("PSPRECOMP_VSYNC", "auto");   // default: VRR or On by the display (a saved vsync value below wins)
+    if (!std::getenv("PSPRECOMP_FULLSCREEN") && !std::getenv("PSPRECOMP_BORDERLESS") && !std::getenv("PSPRECOMP_WINDOW") && !std::getenv("PSPRECOMP_SCALE"))
+        psp_plat::setenv_("PSPRECOMP_FULLSCREEN", "1");   // default: full screen (a saved display value below wins)
+    if (auto dr = g_saved.find("dynamic_res"); dr != g_saved.end()) psp_plat::setenv_("PSPRECOMP_DYNAMIC_RES", dr->second == "0" ? "0" : "1");
+    { const char* dr = std::getenv("PSPRECOMP_DYNAMIC_RES"); g_dynres = !(dr && !std::strcmp(dr, "0")); }   // default: on
     {   // Rollback netcode: 1-on-1 by default (PSPRECOMP_ROLLBACK=1; the tag / FFA switches 0), All modes = all three 1, Off = all three 0; the environment wins
         const char* env_rb = std::getenv("PSPRECOMP_ROLLBACK");   // (PSPRECOMP_ROLLBACK=0 in the environment = off everywhere: the tag / FFA switches follow it)
         const int mode = (env_rb && env_rb[0] == '0') ? 0 : rollback_setting();
@@ -4909,7 +5252,10 @@ void psp_settings_load_early() {
         if (const char* e = std::getenv("PSPRECOMP_XR_RATE")) psp_vr::set_rate(std::atoi(e));
     };
     vr_env();
-    if (g_saved.empty() && env_menu <= 0) return;
+    { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); g_psp_battery_saver = g_quality == PSP_Q_BATTERY; }
+    for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
+    for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
+    if (g_saved.empty() && g_quality != PSP_Q_BATTERY && env_menu <= 0) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
         psp_plat::setenv_(var, v.c_str());
@@ -4921,6 +5267,8 @@ void psp_settings_load_early() {
             else put(("PSPRECOMP_" + kv.first.substr(4)).c_str(), kv.second);
         }
     if (auto vit = g_saved.find("volume"); vit != g_saved.end()) { psp_audio_set_master_volume(std::atoi(vit->second.c_str())); applied += " volume=" + std::to_string(psp_audio_master_volume()); }
+    if (auto sit = g_saved.find("speakers"); sit != g_saved.end()) psp_audio_set_speakers(std::atoi(sit->second.c_str()));
+    if (auto rit = g_saved.find("reverb"); rit != g_saved.end()) psp_audio_set_reverb(rit->second != "0");
     if (auto mit = g_saved.find("mute_unfocused"); mit != g_saved.end()) psp_audio_set_mute_unfocused(mit->second != "0");
     auto it = g_saved.find("display");
     if (it != g_saved.end() && it->second == "fullscreen") put("PSPRECOMP_FULLSCREEN", "1");
@@ -4965,6 +5313,7 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("hdr_peak")) != g_saved.end()) put("PSPRECOMP_HDR_PEAK", it->second);
     if ((it = g_saved.find("hdr_paper")) != g_saved.end()) put("PSPRECOMP_HDR_PAPER", it->second);
     if ((it = g_saved.find("ssao")) != g_saved.end()) put("PSPRECOMP_SSAO", it->second);
+    for (const StageFx& f : k_stage_fx) if ((it = g_saved.find(f.key)) != g_saved.end()) put(f.env, it->second);
     if ((it = g_saved.find("contact_shadows")) != g_saved.end()) put("PSPRECOMP_CONTACT_SHADOWS", it->second);
     if ((it = g_saved.find("rt_soft")) != g_saved.end()) psp_rt_set_softness(std::atoi(it->second.c_str()));
     if ((it = g_saved.find("rt_refl_fx")) != g_saved.end()) psp_rt_refl_fx_set_enabled(it->second != "0");
@@ -4977,13 +5326,14 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("upscale")) != g_saved.end() && (it->second == "bilinear" || it->second == "sharp" || it->second == "bicubic" || it->second == "fsr"))
         put("PSPRECOMP_UPSCALE", it->second);
     if ((it = g_saved.find("fsr_sharp")) != g_saved.end()) put("PSPRECOMP_FSR_SHARPNESS", it->second == "-1" ? std::string("off") : std::to_string(std::atoi(it->second.c_str()) / 100.0));
-    if ((it = g_saved.find("fps")) != g_saved.end() && std::atoi(it->second.c_str()) > 0) put("PSPRECOMP_FPS", it->second);
+    if (const int f = fps_wanted(false)) put("PSPRECOMP_FPS", std::to_string(f));
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
     if ((it = g_saved.find("texture_pack_at")) != g_saved.end()) put("PSPRECOMP_TEXPACK_AT", it->second);
+    if ((it = g_saved.find("achievements")) != g_saved.end()) put("PSPRECOMP_ACHIEVEMENTS", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("discord")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_DISCORD", it->second);
     if ((it = g_saved.find("spectate")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE", it->second);
     if ((it = g_saved.find("spectate_name")) != g_saved.end()) put("PSPRECOMP_SPECTATE_NAME", it->second);
@@ -5042,9 +5392,9 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("net_ping")) != g_saved.end()) put("PSPRECOMP_PING_OVERLAY", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("auto_desync")) != g_saved.end()) put("PSPRECOMP_AUTO_DESYNC", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("net_input_delay")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_NET_DELAY", it->second);
-    if ((it = g_saved.find("menu_fps")) != g_saved.end() && !it->second.empty()) put("PSPRECOMP_MENU_FPS", it->second);
+    if (const int f = fps_wanted(true)) put("PSPRECOMP_MENU_FPS", std::to_string(f));
     if ((it = g_saved.find("fps_counter")) != g_saved.end()) put("PSPRECOMP_FPS_COUNTER", it->second == "1" ? "1" : "0");
-    if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_VSYNC", it->second);
+    if ((it = g_saved.find("vsync")) != g_saved.end() && (it->second == "0" || it->second == "1" || it->second == "2")) put("PSPRECOMP_VSYNC", it->second);
     if ((it = g_saved.find("perf_overlay")) != g_saved.end()) put("PSPRECOMP_PERF_HUD", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("ge_ring")) != g_saved.end() && (it->second == "map" || it->second == "sub"))
         put("PSPRECOMP_GE_RING", it->second);
@@ -5282,6 +5632,7 @@ static void hdr_display_tick() {
 }
 
 void psp_settings_tick() {
+    if (static bool q = false; !q) { q = true; quality_apply(); }   // Automatic needs the graphics device, which is up now
     apply_default_frame_rate();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
@@ -5357,8 +5708,8 @@ void psp_settings_tick() {
             if (now_ms() - t_first > int64_t(at) * 1000) {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
-                    static const struct { const char* name; int cat, sub; } k_pages[] = {{"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
+                    static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
@@ -5405,8 +5756,10 @@ void psp_settings_tick() {
             g_pending_rs = 0;
         }
     }
-    const bool dyn = g_dynres && psp_vr::headset() && g_in_game.load();
-    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(g_fps.get ? g_fps.get() : 1000, 1, psp_vr::shown_rate(), 0)));
+    const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
+    const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
+    const int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
+    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) return;
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back
         std::fprintf(stderr, "[SETTINGS] closing: multiplayer session started\n");
@@ -5458,6 +5811,14 @@ void psp_settings_tick() {
         { std::string c; if (g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dirty = true; } }   // (only while the Network page is up, i.e. the menu is open)
         const std::string ds = psp_discord::status();
         if (g_discord_status != ds) { g_discord_status = ds; g_dirty = true; }
+    }
+    if (page_id() == PAGE_SYSTEM && !g_edit.active && t >= g_status_next) {   // a login finishes on its own thread: the rows and the status follow
+        g_status_next = t + 500;
+        static std::string shown; static bool shown_in = false;
+        const std::string st = psp_ach::status();
+        const bool in = psp_ach::logged_in();
+        if (in != shown_in) { shown_in = in; build_rows(); g_dirty = true; }
+        if (st != shown) { shown = st; g_dirty = true; }
     }
     if (page_id() == PAGE_GPU && !g_edit.active) {   // the list / download run on a worker thread
         if (!g_gpu_list_asked) { g_gpu_list_asked = true; psp_gpu::refresh(); }   // load the live list the first time the page is seen
@@ -5577,6 +5938,17 @@ void psp_settings_tick() {
     if (g_crash_stage >= 0 && g_dlg_kind == 2) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back("Bug report"); }
     if (g_dlg_open && (g_dlg_kind == 5 || g_dlg_kind == 6)) { sc.rows.clear(); sc.cats.clear(); sc.crumbs.clear(); sc.crumbs.push_back(g_dlg_kind == 5 ? "Cloud sync" : "Save conflict"); }   // the crash question stands alone
     sc.sel = g_sel;
+    std::shared_ptr<const PspModPicture> view_pic;
+    if (const PspModPick* p = page_id() == PAGE_PICKS && g_picks.view ? pick_shown() : nullptr) {
+        static std::string id; static int64_t since = 0;
+        if (id != p->id) { id = p->id; since = t; }
+        sc.view = true;
+        sc.view_note = t - since > 1500 ? "No picture" : "";
+        const psp_sddialog::SetGeom& g = g_view.geom();
+        if (g.view_w > 0 && (view_pic = g_picks.view(id, double(t - since) / 1000.0, g.view_w, g.view_h))) {
+            sc.view_px = std::shared_ptr<const std::vector<uint8_t>>(view_pic, &view_pic->rgba); sc.view_w = view_pic->w; sc.view_h = view_pic->h;
+        }
+    }
     sc.hover_row = g_hover_row; sc.hover_cat = g_hover_cat; sc.hover_part = g_hover_part; sc.hover_back = g_hover_back;
     sc.press_row = g_press_row;
     sc.device = g_device;
@@ -5586,7 +5958,7 @@ void psp_settings_tick() {
         sc.kb.active = true;
         sc.kb.title = edit_label();
         sc.kb.text = g_edit.buf;
-        sc.kb.secret = g_edit.field == 6;
+        sc.kb.secret = g_edit.field == 6 || g_edit.field == 16;
         sc.kb.shift = g_edit.shift; sc.kb.symbols = g_edit.symbols;
         sc.kb.row = g_edit.row; sc.kb.col = g_edit.col;
     }

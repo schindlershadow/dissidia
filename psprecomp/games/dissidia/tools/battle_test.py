@@ -96,11 +96,12 @@ class Game:
         shutil.copytree(src, ms0, ignore=shutil.ignore_patterns('cloud', 'cloud.ini', 'cloud*.json'))   # (never a cloud config in a test copy)
         ini = os.path.join(self.out, 'settings_%d.ini' % self.fps)
         with open(ini, 'w') as f:
-            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nhd_textures=%d\n' % (
+            f.write('display=%s\nfps=%d\nrender_scale=%g\nwidescreen=%d\nvoice=%s\ncheck_updates=0\nquality=low\nhd_textures=%d\nnet_mode=%s\n' % (
                 os.environ.get('BT_DISPLAY_MODE', 'window'),   # BT_DISPLAY_MODE=fullscreen: a real-display test the way players run (VRR, pacing)
                 self.fps, self.render_scale, self.widescreen,
                 os.environ.get('BT_VOICE', 'en'),              # BT_VOICE=jp: the Japanese voices (needs voice_jp/ next to the run's ms0, i.e. in --out)
-                1 if os.environ.get('PSPRECOMP_TEXPACK') or os.environ.get('BT_HD_TEXTURES') == '1' else 0))   # BT_HD_TEXTURES=1: the installed packs
+                1 if os.environ.get('PSPRECOMP_TEXPACK') or os.environ.get('BT_HD_TEXTURES') == '1' else 0,   # BT_HD_TEXTURES=1: the installed packs
+                os.environ.get('PSPRECOMP_ADHOC_MODE') or 'lan'))   # the game's own default is Internet: a test must not show up on the live party server
             for line in filter(None, os.environ.get('BT_SETTINGS_EXTRA', '').split(';')):   # e.g. "texture_pack=red-pack;texture_pack_at=3000"
                 f.write(line.strip() + '\n')
         env = dict(os.environ, DISPLAY=self.display, PSPRECOMP_SETTINGS=ini, PSPRECOMP_MS0=ms0, PSPRECOMP_FIGHTER_LOG='1',
@@ -108,6 +109,7 @@ class Game:
         if not os.environ.get('BT_ALLOW_SAVE'):   # tests never write save data (utility writes / deletes, save manager, cloud are blocked in the runtime)
             env['PSPRECOMP_NO_SAVE'] = '1'; env['PSPRECOMP_CLOUD'] = '0'
         env.pop('PSPRECOMP_FPS', None)
+        env.setdefault('PSPRECOMP_DYNAMIC_RES', '0')   # pictures and GPU times at the asked render scale
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
         env.setdefault('PSPRECOMP_ADHOC_SERVER', '127.0.0.1:9')   # nor join the public multiplayer server (24 Dec: single-player runs sat in its player list); a test that needs a server names one
         if gpu_headless():

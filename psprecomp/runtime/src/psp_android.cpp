@@ -11,6 +11,7 @@
 #include <sys/stat.h>
 #include <sys/system_properties.h>
 #include "psp_android.h"
+#include "psp_frame_hint.h"
 #include "psp_crashreport.h"
 #include "psp_gpu_driver.h"
 #include "hle/psp_cloud_service.h"
@@ -285,8 +286,8 @@ void psp_android_frame_hint() {
     typedef int (*PFN_report)(void*, int64_t);
     static PFN_report report = nullptr;
     static void* session = nullptr;
-    static bool tried = false;
-    static int64_t last = 0, target = 0;
+    static bool tried = false, on = true;
+    static int64_t last = 0, last_cpu = 0, target = 0;
     timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
     const int64_t now = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
@@ -296,7 +297,8 @@ void psp_android_frame_hint() {
         const char* f = ENV_HOT("PSPRECOMP_FPS");
         const int fps = f && std::atoi(f) >= 30 ? std::atoi(f) : 30;
         target = 1000000000ll / fps;
-        void* lib = (off && off[0] == '0') ? nullptr : dlopen("libandroid.so", RTLD_NOW);
+        on = !(off && off[0] == '0');
+        void* lib = on ? dlopen("libandroid.so", RTLD_NOW) : nullptr;
         auto get = lib ? reinterpret_cast<PFN_mgr>(dlsym(lib, "APerformanceHint_getManager")) : nullptr;
         auto create = lib ? reinterpret_cast<PFN_create>(dlsym(lib, "APerformanceHint_createSession")) : nullptr;
         report = lib ? reinterpret_cast<PFN_report>(dlsym(lib, "APerformanceHint_reportActualWorkDuration")) : nullptr;
@@ -305,8 +307,16 @@ void psp_android_frame_hint() {
         if (mgr && create && report) session = create(mgr, &tid, 1, target);
         std::fprintf(stderr, "[ANDROID] performance hint session: %s (target %.1f ms)\n", session ? "on" : "unavailable", target / 1e6);
     }
-    if (session && last && now - last < 2 * target) report(session, now - last);   // slower than twice the target = a menu or a load: no hint
-    last = now;
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &ts);
+    const int64_t cpu = int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec;
+    if (const int64_t told = session && last ? psp_frame_hint_ns(now - last, cpu - last_cpu, target) : 0) report(session, told);
+    static PspFrameKick kick; static int64_t spun = 0;
+    const int64_t busy_for = on && last ? kick.next(now - last, cpu - last_cpu - spun, target) : 0; spun = 0;
+    last = now; last_cpu = cpu;
+    if (busy_for > 0) {
+        do clock_gettime(CLOCK_MONOTONIC, &ts); while (int64_t(ts.tv_sec) * 1000000000ll + ts.tv_nsec - now < busy_for);
+        spun = busy_for;
+    }
 }
 
 std::string psp_android_workdir() {

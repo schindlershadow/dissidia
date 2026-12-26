@@ -1,6 +1,7 @@
 #include "psp_memory.h"
 #include "psp_env_hot.h"
 #include "psp_debug_cam.h"
+#include "psp_mark.h"
 #include "psp_debug_socket.h"
 #include "psp_runtime.h"
 #include "psp_ge.h"
@@ -559,6 +560,46 @@ PspDebugReply psp_debug_handle_line(const char* line,
         ge_draw_dyn_trace(std::atoi(line + 2));
         return make_ok_empty();
     }
+    if (std::strncmp(line, "GRASS ", 6) == 0) {
+        // GRASS <0..3>: the level of the grass, as the settings row (A/B aid; not saved)
+        extern void psp_grass_set_level(int level);
+        psp_grass_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "TREES ", 6) == 0) {   // the same for the leaves of trees
+        extern void psp_trees_set_level(int level);
+        psp_trees_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "CRYSTALS ", 9) == 0) {   // the same for the crystals one sees into
+        extern void psp_crystals_set_level(int level);
+        psp_crystals_set_level(std::atoi(line + 9));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "MARKS ", 6) == 0) {
+        // MARKS <0..3>: the same for the broken floors that stay
+        extern void psp_marks_set_level(int level);
+        psp_marks_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "WATER ", 6) == 0) {
+        // WATER <0..3>: the same for the rings and splashes on water
+        extern void psp_water_set_level(int level);
+        psp_water_set_level(std::atoi(line + 6));
+        return make_ok_empty();
+    }
+    if (std::strncmp(line, "AIR ", 4) == 0) {
+        // AIR <0..3>: the same for what is in the air
+        extern void psp_air_set_level(int level);
+        psp_air_set_level(std::atoi(line + 4));
+        return make_ok_empty();
+    }
+    if (line[0] == 'M' && line[1] == 'X' && line[2] == ' ') {
+        // MX <0|1|2>: the extra shapes of the stages (gear teeth, corners): off, on, painted green (A/B aid)
+        extern void ge_draw_set_mesh_extra_mode(int m);
+        ge_draw_set_mesh_extra_mode(std::atoi(line + 3));
+        return make_ok_empty();
+    }
     if (line[0] == 'S' && line[1] == 'T' && line[2] == ' ') {
         // ST <bits>: stencil emulation mode (bit0 test/ops, bit1 stencil-to-alpha); 0 = off
         extern void ge_draw_set_stencil_mode(int m);
@@ -622,6 +663,7 @@ PspDebugReply psp_debug_handle_line(const char* line,
         psp_mem_watch_set(static_cast<uint32_t>(std::strtoul(line + 2, nullptr, 16)));
         return make_ok_empty();
     }
+    if (std::strcmp(line, "MARK") == 0) { psp_mark_request(); return make_ok_empty(); }   // the F2 key
     if (std::strncmp(line, "DCAM", 4) == 0) {
         // DCAM: debug camera on / off; DCAM 0|1; DCAM RUN (game runs / stops); DCAM POSE <yaw deg> <pitch deg> <x> <y> <z> (in the game camera's eye space); DCAM LOOK <eye xyz> <target xyz> [zoom] (world space)
         const char* a = skip_spaces(line + 4);

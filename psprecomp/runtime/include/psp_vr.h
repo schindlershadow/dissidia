@@ -236,6 +236,10 @@ void note_fighter(const float pos[3]);
 void stand_sprite(const float proj[16], float w, float* const corner[4]);
 void eye_matrix(Kind kind, int eye, const float proj[16], const float vp[4], float out[16], const float* sheet = nullptr);
 
+/// The viewer's head as an ordinary camera (view 4x3, proj 4x4, column-major) from the two eyes' world -> clip matrices world[eye][row][column], and for each eye the
+/// matrix from that camera's clip space to the eye's half of a picture with both side by side. pos: the eyes in the world. false: no such place.
+bool head_camera(const double world[2][4][4], float view[12], float proj[16], float m[2][16], float pos[2][3]);
+
 std::chrono::steady_clock::time_point clock_now();   // what everything here goes by
 void test_clock(int ms);   // tests: from the first call on that clock stands still and only these calls move it
 

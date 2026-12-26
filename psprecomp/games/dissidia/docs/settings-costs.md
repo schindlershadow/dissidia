@@ -51,6 +51,7 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 | HDR, highlights on (any level) | on | | about +1.6 GPU ms in a fight with effects (109 to 100 fps); Steam Deck +1.1 |
 
 ## How the rows use it
+- Dynamic Resolution shows None: it only lowers the render scale. Its memory reuse at 4x was not measured. Reverb, Speakers and Vertical Sync have no badge.
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).
 - FSR: the cost is the upscale pass (Upscale row = High). The FSR sharpness row (it replaces the normal Sharpness slider while FSR is on) carries only the
   sharpening pass: Low while FSR is on and sharpening is not off, None otherwise. The normal Sharpness row shows its (CAS) cost only while FSR is off.

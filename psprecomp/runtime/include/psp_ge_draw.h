@@ -1,6 +1,9 @@
 #pragma once
+#include "psp_ge_vertex.h"
+#include <memory>
 #include <vector>
 #include <cstdint>
+struct GeGrass;   // psp_grass.h
 
 /// Computed GL viewport rectangle (FBO pixels, GL bottom-left origin) and
 /// depth range, derived from the PSP viewport scale/offset + depth registers.
@@ -87,6 +90,22 @@ void ge_draw_set_wide_hud_amount(int percent);
 int ge_draw_hud_bottom_rows();   // the room kept for the HUD under the touch controls, PSP rows (0 = none)
 // Textures (tex_addr & 0xFFFFFF) whose 2D draws are never pinned: markers that follow a fighter (the lock-on ring) stay on the picture.
 void ge_draw_set_hud_fixed_tex(const uint32_t* addrs, int n);
+// Other triangles for a stage draw while surface relief is on (round corners, gear teeth), and the grass on it, from the game module. Render thread. Picture only: the
+// screen, the ray-traced scene and the reflection mask use them; the game's memory never changes.
+struct GeStageMesh { std::vector<GeGpuVertex> v; std::vector<uint32_t> idx; std::vector<uint8_t> moved; std::shared_ptr<const GeGrass> grass; uint32_t id = 0; bool plain = false, own = false, hidden = false; mutable uint32_t store = 0, at = 0, iat = 0, seen = 0; mutable bool boxed = false; mutable float lo[3], hi[3]; };   // v: each vertex once, in the draw's own numbers; idx: the triangles; own: the shape is the game's; hidden: not drawn, `grass` shows it (the ray-traced scene and the reflections have it); moved: 1 = a vertex the model does not have there (MX 2 paints it); grass: blades drawn after it, may be null (screen only); id: another mesh, another id; plain: its shape is real, no painted relief is laid over it; store, at, seen: the render thread's note of where the graphics card has it; boxed, lo, hi: its note of the box round v
+struct GeStageMeshes {
+    // `shape`: the draw's vertices (where they are and what they hold), `world`: its matrix (12 numbers, the GE's order). nullptr: draw it as it is
+    const GeStageMesh* (*find)(uint64_t shape, const float* world, bool* known);
+    // a draw `find` did not know, decoded; solid: opaque and not a cut-out; picture coordinate = uv * uvxf[0..1] + uvxf[2..3]
+    void (*add)(uint64_t shape, const float* world, uint64_t tex, bool solid, const GeGpuVertex* v, int n, bool strip, const float* uvxf);
+    void (*next)();    // once per picture: only here may what `find` gives change
+    void (*clear)();   // another stage: every mesh is gone
+    // a texture's pixels as they are uploaded (the pack's or the game's, RGBA, top row first). rgba null: only asks whether the module wants
+    // this texture's. Render thread, so it must be quick. May be null.
+    bool (*picture)(uint64_t tex, const uint8_t* rgba, int w, int h);
+};
+void ge_draw_set_stage_meshes(const GeStageMeshes* m);
+bool ge_draw_stage_picture(uint64_t tex, const uint8_t* rgba, int w, int h);   // GeStageMeshes::picture of the module, false without one
 // The world position (feet) of the target the lock-on ring is on, for gameplay frame `gen` (the interpolation tag's
 // gen): newest `cur` and the frame before `prev` (null: unknown); cur null = the target has no usable position: the
 // ring gets no offset.
@@ -173,6 +192,7 @@ void ge_draw_set_perf_overlay(bool on);
 /// Whether the game is in gameplay (a battle) right now: the overlay's average / 1% low frame rates count only those frames and restart
 /// when gameplay begins again. Call it every frame; a game that never calls it has every frame counted.
 void ge_draw_perf_set_gameplay(bool on);
+bool ge_draw_perf_gameplay();
 
 /// A short message over the picture, top centre, for `ms` milliseconds (a new call replaces the old
 /// message). Any thread. Used for "frame rate set to 30 fps" when a multiplayer group agrees on one.
@@ -240,6 +260,7 @@ void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n);
 /// Present the last frame with the dialog/menu overlay now (game paused).
 /// Main (GL) thread.
 void ge_draw_present_overlay_now();
+void ge_draw_splash_tick();   // main loop: keeps the start-up splash moving while the game loads
 /// Where the 480x272 overlay was last drawn, as fractions (0..1) of the window: lets the settings menu map a pointer to its canvas.
 void ge_draw_overlay_rect(float* fx0, float* fy0, float* fx1, float* fy1);
 

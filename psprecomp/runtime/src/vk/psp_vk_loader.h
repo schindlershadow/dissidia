@@ -23,6 +23,7 @@
     X(vkCmdBindDescriptorSets) \
     X(vkCmdBindIndexBuffer) \
     X(vkCmdBindPipeline) \
+    X(vkCmdBindIndexBuffer) \
     X(vkCmdBindVertexBuffers) \
     X(vkCmdBlitImage) \
     X(vkCmdBuildAccelerationStructuresKHR) \
@@ -58,8 +59,8 @@
     X(vkCreateFramebuffer) \
     X(vkCreateGraphicsPipelines) \
     X(vkCreateImage) \
-    X(vkGetImageMemoryRequirements) \
     X(vkCreateImageView) \
+    X(vkGetImageMemoryRequirements) \
     X(vkCreatePipelineCache) \
     X(vkGetPipelineCacheData) \
     X(vkCreatePipelineLayout) \

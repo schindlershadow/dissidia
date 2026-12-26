@@ -754,12 +754,44 @@ struct SettingsDraw {
         default: {   // Info
             float left = xr;
             if (!r.value.empty()) {
-                const float w = P.text(body, vs, xr, cy + 3.2f, r.value, vcol, 170.f, 1);   // a fact, not a control: regular weight, quiet label
+                // a fact, not a control: regular weight, quiet label. A long one ends in " ..." before the label; the help below shows it whole.
+                const float room = std::max(40.f, xr - rr.x - 11.f - P.text_width(bodyb, 9.4f * fs, r.label) - 12.f);
+                std::string v = r.value;
+                while (!v.empty() && P.text_width(body, vs, v == r.value ? v : v + " ...") > room) { while (!v.empty() && (v.back() & 0xC0) == 0x80) v.pop_back(); if (!v.empty()) v.pop_back(); }
+                if (v != r.value) v += " ...";
+                const float w = P.text(body, vs, xr, cy + 3.2f, v, vcol, room, 1);
                 left -= w + 6.f;
             }
             return left;
         }
         }
+    }
+
+    static constexpr float VIEW_W = 122.f;
+    // A picture with transparency, scaled to a box.
+    void blit(const std::vector<uint8_t>& px, int pw, int ph, float x, float y, float w, float h) {
+        const int X0 = int(std::lround(x * P.s)), Y0 = int(std::lround(y * P.s)), W = std::max(1, int(std::lround(w * P.s))), H = std::max(1, int(std::lround(h * P.s)));
+        if (pw < 1 || ph < 1 || px.size() < size_t(pw) * size_t(ph) * 4) return;
+        const int n = std::clamp((pw + W - 1) / W, 1, 4);   // points per pixel each way when it gets smaller
+        for (int j = 0; j < H; j++)
+            for (int i = 0; i < W; i++) {
+                float s[4] = {0, 0, 0, 0};
+                for (int k = 0; k < n * n; k++) {
+                    const int u = std::min(pw - 1, ((i * n + k % n) * 2 + 1) * pw / (2 * n * W)), v = std::min(ph - 1, ((j * n + k / n) * 2 + 1) * ph / (2 * n * H));
+                    const uint8_t* q = &px[(size_t(v) * size_t(pw) + size_t(u)) * 4];
+                    for (int c4 = 0; c4 < 3; c4++) s[c4] += float(q[c4]) * float(q[3]);
+                    s[3] += float(q[3]);
+                }
+                if (s[3] > 0.f) P.put(X0 + i, Y0 + j, {s[0] / s[3] / 255.f, s[1] / s[3] / 255.f, s[2] / s[3] / 255.f, 1.f}, s[3] / (255.f * float(n * n)));
+            }
+    }
+    void draw_view(const SetRect& r) {
+        P.rrect(r.x - 0.8f, r.y - 0.8f, r.w + 1.6f, r.h + 1.6f, 3.8f, with_a(GOLD, 0.9f));
+        P.rrect(r.x, r.y, r.w, r.h, 3.f, Ramp(rgb(92, 100, 178), rgb(26, 28, 88), r.y, r.y + r.h));
+        const float w = r.w - 4.f, h = r.h - 4.f;
+        V.g_.view_w = int(std::lround(w * P.s)); V.g_.view_h = int(std::lround(h * P.s));
+        if (S.view_px && S.view_w == V.g_.view_w && S.view_h == V.g_.view_h) blit(*S.view_px, S.view_w, S.view_h, r.x + 2.f, r.y + 2.f, w, h);
+        else if (!S.view_note.empty()) P.text(body, 8.2f * fs, r.x + r.w / 2.f, r.y + r.h / 2.f + 3.f, S.view_note, rgb(214, 220, 255), r.w - 8.f, 2);
     }
 
     void draw_list() {
@@ -776,7 +808,9 @@ struct SettingsDraw {
         const float body_ga = base_ga * (0.15f + 0.85f * pe);
         P.ga = body_ga;
         P.clip(list.y + 1.5f, list.y + list.h - 1.5f);
-        const float rx = list.x + 5.f + pdx, rw = list.w - 10.f - (V.scroll_max_ > 0.f ? 6.f : 0.f);
+        const float vw = S.view ? VIEW_W : 0.f;
+        const float rx = list.x + 5.f + pdx, rw = list.w - 10.f - vw - (V.scroll_max_ > 0.f ? 6.f : 0.f);
+        if (S.view) draw_view(SetRect{list.x + list.w - vw, list.y + 5.f, vw - 5.f, list.h - 10.f});
         const int sel = std::clamp(S.sel, 0, std::max(0, n - 1));
         // selection bar (glides)
         float hl_c = -1e9f;
@@ -839,7 +873,9 @@ struct SettingsDraw {
             gr.idx = i;
             gr.r = rr;
             const float left = draw_controls(r, rr, sf, fg, dim, gr, hov, S.hover_part);
-            P.text(bodyb, 9.4f * fs, rr.x + 17.f, cy + 3.5f, r.label, r.kind == SetKind::Info ? dim : fg, std::max(30.f, left - (rr.x + 17.f)));
+            const float lx = rr.x + 17.f + (r.pic ? rr.h + 2.f : 0.f);
+            if (r.pic) blit(*r.pic, r.pic_w, r.pic_h, lx - rr.h - 2.f, rr.y + 0.5f, rr.h - 1.5f, rr.h - 1.5f);
+            P.text(bodyb, 9.4f * fs, lx, cy + 3.5f, r.label, r.kind == SetKind::Info ? dim : fg, std::max(30.f, left - lx));
             P.ga = body_ga;
             V.g_.rows.push_back(gr);
         }
@@ -851,7 +887,7 @@ struct SettingsDraw {
         P.unclip();
         P.ga = base_ga;
         if (V.scroll_max_ > 0.5f) {   // scroll bar
-            const SetRect tr{list.x + list.w - 8.f, list.y + 6.f, 3.5f, list.h - 12.f};
+            const SetRect tr{list.x + list.w - 8.f - vw, list.y + 6.f, 3.5f, list.h - 12.f};
             const float th = std::max(16.f, tr.h * list.h / content_h);
             const float ty = tr.y + (tr.h - th) * (list_scroll / V.scroll_max_);
             P.rrect(tr.x, tr.y, tr.w, tr.h, 1.75f, rgb(140, 150, 204, 0.40f));
