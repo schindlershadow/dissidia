@@ -14,6 +14,7 @@
 #include "psp_fg_pace.h"
 #include "psp_ge_draw.h"
 #include "psp_present_sync.h"
+#include "psp_render_queue.h"
 #include "psp_settings.h"
 #include "vk/vkgl.h"
 #include "vk/vkgl_present_queue.h"   // vkgl::present_now_ms
@@ -38,6 +39,7 @@ std::atomic<FgEngine> g_engine{FgEngine::Mako};
 std::atomic<FgQuality> g_quality{FgQuality::Balanced};
 std::atomic<int> g_target{0};
 std::atomic<bool> g_unlocked{false};   // Battle Frame Cap "Unlocked": g_target is the refresh rate
+bool split_screen() { int n = 0, v = 0; psp_split_get(&n, &v); return n > 1; }
 std::atomic<bool> g_allow{false}, g_cut_in{false};
 std::atomic<unsigned> g_rollbacks{0}, g_dll_found{0}, g_picks{0}, g_fights{0};
 std::atomic<bool> g_damaged{false};
@@ -557,6 +559,8 @@ bool present(GLuint fbo) {
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
     }
+    // split screen: several views in one window, the split and the generator know one: real pictures only
+    if (split_screen()) { ge_draw_want_scene(false); S.prev = GeSceneFrame{}; return direct("split screen"); }
     // no picture is generated for nobody, and what happens meanwhile is not judged
     if (vkgl::minimized()) { S.backoff.restart_window(); return direct("window minimised"); }
     const bool allow = g_allow, menu = psp_settings_menu_open();
@@ -779,9 +783,16 @@ FgEngine psp_fg_engine() { return g_engine; }
 void psp_fg_set_target(int fps, bool unlocked) { g_target = fps; g_unlocked = unlocked; }
 void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight; }
 void psp_fg_new_fight() { g_fights++; }
+bool psp_fg_needs_lists() {
+#ifdef PSPRECOMP_HAVE_FG
+    return g_mode != FgMode::Off && !split_screen();
+#else
+    return false;
+#endif
+}
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;
-    if (!g_capping || g_real_only || m < FgMode::X2) return target;
+    if (!g_capping || g_real_only || m < FgMode::X2 || split_screen()) return target;
 #ifdef PSPRECOMP_HAVE_FG
     const int chosen = g_target;
     return fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target);   // Unlocked: the display's refresh rate

@@ -40,6 +40,8 @@ void psp_fg_set_target(int fps, bool unlocked = false);            // what the p
 void psp_fg_allow(bool fight, bool cut_in = false);
 void psp_fg_new_fight();                    // game module: a battle has begun; its frame rate is judged afresh
 int  psp_fg_real_cap(int target);           // fps the game should draw at; `target` when nothing is capped
+// Generation is chosen and can run (not split screen): every game frame must be drawn from its display list, so no frame replay (psp_replay.h). Any thread.
+bool psp_fg_needs_lists();
 /// Can it be turned on here? *why says why not. Any thread; off the main thread the main thread's last answer.
 bool psp_fg_available(std::string* why);
 // Queues generated frames the host has finished since the real frame was presented, without waiting. Render thread, between

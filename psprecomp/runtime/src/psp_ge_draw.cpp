@@ -9669,7 +9669,7 @@ void ge_draw_take_poll() {
     // Not with what draws a second time outside the list's own draws (screen-space effects, ray tracing, FX shader overrides, the HDR highlight layer), with the debug
     // camera (it replaces the view while the list is processed), or with the diagnostic drawing modes.
     g_tk_ok.store(!off && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
-                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed)) && !psp_screenfx_active() && !psp_hdr_highlights_live() && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
+                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed)) && !psp_screenfx_active() && !psp_hdr_highlights_live() && !psp_debug_cam_active() && !psp_fg_needs_lists() && vkgl::take_supported(), std::memory_order_relaxed);
 #endif
 }
 bool ge_draw_take_begin() {

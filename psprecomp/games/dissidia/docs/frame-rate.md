@@ -131,6 +131,9 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
+- While a mode is picked there is no frame replay (the fight is drawn as with `PSPRECOMP_REPLAY=0`, so it does not save the CPU time
+  replay saves): the scene and HUD split needs every frame drawn from its display list.
+- Split screen: real frames only, whatever the mode (one window holds several views; replay stays on there).
 - Guest memory is never written, so rollback and netplay state do not change.
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
