@@ -516,7 +516,9 @@ bool connect_to(Sock& s, const sockaddr_in& to, const Control& c, int ms) {
 std::string pair(bool sender, const std::string& name, Link& l, Control& c, const Say& say) {
     psp_plat::net_init();
 #ifdef __ANDROID__
-    psp_android_wifi_multicast_lock();   // or the Wi-Fi driver drops the other device's announcements
+    // or the Wi-Fi driver drops the other device's announcements
+    // shortcut: stays on until a LAN session ends or the app closes (releasing it here could take it from a running session), count users if battery matters
+    psp_android_wifi_multicast_lock(true);
 #endif
     Random rnd;
     uint8_t idb[4];
