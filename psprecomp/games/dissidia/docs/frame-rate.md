@@ -257,8 +257,15 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   `Lossless.dll` removed at start or in a battle (the reason shown; the battle ran on). On the panel at 165 and 60 Hz, MAKO FG 2x
   showed 60 presents a second from 30 real ones; no visible-window run of LSFG or of Fill.
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
-  second, and a 10 minute fight stays level. Under a load that leaves only about 30-40 real frames a second (Internal Resolution 4x
-  in a 3v3) Fill and 2x make no frames at all and only add 30-45 ms of delay: turn frame generation off there.
+  second, and a 10 minute fight stays level. Measured on 25 Dec (commit 7ed86c56, target 90, dynamic resolution off, 3 runs
+  each, a 3v3 retail fight):
+  - Internal Resolution 3x (the GPU alone makes about 40-55 real frames): generation runs, below the target. The first
+    generated frames that arrive in time take 1.6 to 3.8 s after generation starts (one run 8 s), and a generated frame is
+    due about 26 to 33 ms after the GPU has finished its real frame. It is stepped back where it does not pay: LSFG in 5 of 6
+    runs, MAKO in 2 of 6. Use Frame Gen Mode Performance there (table above).
+  - Load rising inside a fight (1x to 3x): the first generated frame is shown after 0.75 s to 2.8 s, no step back in 6 runs.
+  - A few short stalls of the generator inside one 3 s judging window can switch generation off for 30 to 60 s (seen with
+    LSFG, its host stopped for 0.4 s three times).
 - **MAKO Renderer (Decky plugin, 3.1.0)** can run on top of the game through its launcher (builds from before the Vulkan loader fix
   crash at start). It gets only the finished picture, so it blends the HUD along with the scene.
 
