@@ -63,6 +63,7 @@ releases. Code the patch loads at run time is supported as described below (it n
 <mods>/<name>/package_tail.bin    data the patch appended to PACKAGE.BIN after the last entry; its code reads it by
                                   offset, so the runtime serves PACKAGE.BIN bytes past the retail end from this file
 <mods>/<name>/usrdir/<PATH>       other changed files under PSP_GAME/USRDIR (upper case), served instead of the disc's
+                                  (which mods have this folder is looked up once, at the first disc file)
 <mods>/<name>/code/               EBOOT.BIN / OVL_*_APP.ELF as patched, eboot.patch (the changed EBOOT bytes)
 ```
 

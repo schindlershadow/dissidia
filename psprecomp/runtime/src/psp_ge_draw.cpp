@@ -4104,19 +4104,29 @@ static void decode_pos_color_into(const GeState& st, uint8_t* rdram, int prim_ty
 }
 // PSPRECOMP_CAPTURE_UNIQ_VERIFY=1 (test aid): each capture's triangles again from the per-index gathered decode (the old way), compared
 // float for float with what the by-index walk wrote; [CAPUNIQ] lines on stderr.
+// The fighter mask's value at every triangle corner of a draw, in the order fighter_capture walks them, degenerate triangles included
+// (fighter_tri_materials).
+struct TriMat {
+    int prim = 0;
+    std::vector<float> v;   // 3 per triangle
+    float at(size_t tri, int corner) const { return tri * 3 + 2 < v.size() ? v[tri * 3 + size_t(corner)] : 1.f; }
+    size_t index(size_t tri, int corner) const {   // that corner's place in the draw's vertex order
+        return prim == GE_PRIM_TRIANGLES ? tri * 3 + size_t(corner) : prim == GE_PRIM_TRIANGLE_STRIP || corner ? tri + size_t(corner) : 0;
+    }
+};
 static const bool g_capuniq_verify = ENV_HOT("PSPRECOMP_CAPTURE_UNIQ_VERIFY") != nullptr;
 static void capuniq_check(const char* what, const CapDec& dv, int prim_type, const float* got, size_t got_n, int stride,
-                          const std::function<void(const DecodedVertex&, float*)>& xf, const std::vector<uint8_t>* tm) {
+                          const std::function<void(const DecodedVertex&, float*)>& xf, const TriMat* tm) {
     static long n_ok = 0, n_bad = 0;
     std::vector<float> ref;
     const size_t n = dv.size();
     size_t ti = 0;
     auto tri = [&](const DecodedVertex& a, const DecodedVertex& b, const DecodedVertex& c) {
-        const float mb = tm && ti < tm->size() ? float((*tm)[ti]) : 1.f;
-        ti++;
+        const size_t t0 = ti++;
         auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
         if (same(a, b) || same(b, c) || same(a, c)) return;
-        for (const DecodedVertex* v : {&a, &b, &c}) { float o[5]; xf(*v, o); if (stride == 5) o[4] = mb; ref.insert(ref.end(), o, o + stride); }
+        int j = 0;
+        for (const DecodedVertex* v : {&a, &b, &c}) { float o[5]; xf(*v, o); if (stride == 5) o[4] = tm ? tm->at(t0, j) : 1.f; j++; ref.insert(ref.end(), o, o + stride); }
     };
     std::vector<DecodedVertex> g(n);
     for (size_t i = 0; i < n; i++) g[i] = dv.at(i);   // the gathered copy, as before
@@ -4444,9 +4454,11 @@ static bool self_shadow_on() { static const bool on = [] { const char* e = ENV_H
 // triangle. It keeps the fighter mark: reflective (>= 32) with both the metal and water bits, a pair no stage material
 // uses. PSPRECOMP_FIGHTER_REFL: reflectivity of full metal (0.45).
 static bool fighter_metal_wanted() { return (psp_fx_ssr() > 0 || psp_rt_refl_active()) && psp_refl_table_active(); }
-// One material byte per triangle of the draw (in the order fighter_capture walks them, degenerate ones included), from the material
-// map at the triangle's UV centroid. UVs do not change with the pose, so it is worked out once per vertex source and kept.
-using TriMats = std::shared_ptr<const std::vector<uint8_t>>;
+// The material byte of a triangle comes from the material map at its UV centroid, or at its most metal corner. The map is also read
+// at each corner, and the corner's value is the byte -0.4 (no metal) to +0.4: the mask shader (k_fs_rmask) keeps the metal where the
+// value is at or above the byte, so the border runs smoothly through the triangles instead of along their edges.
+// UVs do not change with the pose, so it is worked out once per vertex source and kept.
+using TriMats = std::shared_ptr<const TriMat>;
 static TriMats fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim_type, int count, uint64_t tex_id) {
     const PspFxMaterialMap* mm = psp_fx_material_map(tex_id);
     if (!mm) return nullptr;
@@ -4462,18 +4474,25 @@ static TriMats fighter_tri_materials(const GeState& st, uint8_t* rdram, int prim
     ge_decode_vertices(rdram, st, prim_type, count, dv);
     const size_t n = dv.size();
     e.gen = psp_fx_material_generation();
-    auto b = std::make_shared<std::vector<uint8_t>>();
-    auto mat = [&](const DecodedVertex& p, const DecodedVertex& q, const DecodedVertex& r) {
-        float u = (p.uv[0] + q.uv[0] + r.uv[0]) / 3.f * st.tex_scale_u + st.tex_offset_u;
-        float v = (p.uv[1] + q.uv[1] + r.uv[1]) / 3.f * st.tex_scale_v + st.tex_offset_v;
-        u = std::min(std::max(u, 0.f), 1.f); v = std::min(std::max(v, 0.f), 1.f);
+    static const bool whole = ENV_HOT("PSPRECOMP_FIGHTER_REFL_OLD") != nullptr;   // test: whole triangles, by their centre alone
+    auto b = std::make_shared<TriMat>();
+    b->prim = prim_type;
+    auto texel = [&](float u, float v) {
+        u = std::min(std::max(u * st.tex_scale_u + st.tex_offset_u, 0.f), 1.f); v = std::min(std::max(v * st.tex_scale_v + st.tex_offset_v, 0.f), 1.f);
         const int x = std::min(mm->w - 1, int(u * float(mm->w))), y = std::min(mm->h - 1, int(v * float(mm->h)));
-        const uint8_t* t = &mm->rgba[(size_t(y) * mm->w + x) * 4];
-        const float metal = t[2] / 255.f;
-        if (metal < 0.5f || refl <= 0.f) { b->push_back(1); return; }
+        return &mm->rgba[(size_t(y) * mm->w + x) * 4];
+    };
+    auto mat = [&](const DecodedVertex& p, const DecodedVertex& q, const DecodedVertex& r) {
+        const uint8_t* c[3] = {texel(p.uv[0], p.uv[1]), texel(q.uv[0], q.uv[1]), texel(r.uv[0], r.uv[1])};
+        const uint8_t* t = texel((p.uv[0] + q.uv[0] + r.uv[0]) / 3.f, (p.uv[1] + q.uv[1] + r.uv[1]) / 3.f);
+        const bool mid = t[2] >= 128;
+        bool corner = false;
+        if (!whole) for (const uint8_t* k : c) { corner |= k[2] >= 128; if (!mid && k[2] > t[2]) t = k; }
+        if (t[2] < 128 || refl <= 0.f) { b->v.insert(b->v.end(), 3, 1.f); return; }
         PspReflMaterial m;
-        m.refl = std::max(refl * metal, 1.f / 7.f); m.rough = t[3] / 255.f; m.metal = true; m.water = true;
-        b->push_back(psp_refl_encode(m));
+        m.refl = std::max(refl * float(t[2]) / 255.f, 1.f / 7.f); m.rough = t[3] / 255.f; m.metal = true; m.water = true;
+        const float byte = float(psp_refl_encode(m));
+        for (const uint8_t* k : c) b->v.push_back(byte + (corner ? std::min(std::max(k[2] / 255.f - 0.5f, -0.4f), 0.4f) : 0.4f));
     };
     if (prim_type == GE_PRIM_TRIANGLES) { for (size_t i = 0; i + 2 < n; i += 3) mat(dv[i], dv[i + 1], dv[i + 2]); }
     else if (prim_type == GE_PRIM_TRIANGLE_STRIP) { for (size_t i = 0; i + 2 < n; i++) mat(dv[i], dv[i + 1], dv[i + 2]); }
@@ -4515,6 +4534,12 @@ static void fighter_capture(const GeState& st, uint8_t* rdram, int prim_type, in
             for (int r = 0; r < 4; ++r) c[r] = p[r] * vx + p[4 + r] * vy + p[8 + r] * vz + p[12 + r];
             o[0] = c[0] * wx; o[1] = c[1]; o[2] = c[2]; o[3] = c[3]; }, tm.get());
 }
+// The mask value of corner i of the draw's triangle list. The list may wind a triangle the other way: the corner is found by its vertex.
+static float cap_corner(const GeVertexUniq& u, const TriMat& tm, size_t i) {
+    const size_t t = u.tri_src[i / 3];
+    for (int j = 0; j < 2; j++) if (u.ix[tm.index(t, j)] == u.tri[i]) return tm.at(t, j);
+    return tm.at(t, 2);
+}
 // A fighter's triangle list with its material bytes: a vertex belongs to the first byte that uses it, another byte gets a copy of it. Neither
 // changes with the pose, so it is worked out once per triangle list and material list (it was half of the capture workers' time).
 struct CapSplit {
@@ -4539,9 +4564,8 @@ static std::shared_ptr<const CapSplit> cap_split(const std::shared_ptr<const GeV
     std::vector<uint32_t> next(nv, ~0u);   // from a vertex to its next copy
     s->g.tri.reserve(u->tri.size());
     for (size_t i = 0; i < u->tri.size(); i++) {
-        const uint32_t src = u->tri_src[i / 3];
-        const float b = src < tm->size() ? float((*tm)[src]) : 1.f;
         uint32_t k = u->tri[i];
+        const float b = cap_corner(*u, *tm, i);
         if (s->mb[k] == 0.f) s->mb[k] = b;
         while (s->mb[k] != b && next[k] != ~0u) k = next[k];
         if (s->mb[k] != b) {
@@ -4556,8 +4580,8 @@ static std::shared_ptr<const CapSplit> cap_split(const std::shared_ptr<const GeV
         static std::atomic<long> n{0}, bad{0};
         bool same = s->g.tri.size() == u->tri.size() && s->mb.size() == nv + s->from.size();
         for (size_t i = 0; same && i < u->tri.size(); i++) {
-            const uint32_t k = s->g.tri[i], src = u->tri_src[i / 3];
-            same = (k < nv ? k : s->from[k - nv]) == u->tri[i] && s->mb[k] == (src < tm->size() ? float((*tm)[src]) : 1.f);
+            const uint32_t k = s->g.tri[i];
+            same = (k < nv ? k : s->from[k - nv]) == u->tri[i] && s->mb[k] == cap_corner(*u, *tm, i);
         }
         if (!same) bad++;
         if (++n % 100 == 1 || !same) std::fprintf(stderr, "[CAPSPLIT] %ld lists made, %ld wrong (%u vertices, %zu copies)\n", n.load(), bad.load(), nv, s->from.size());
@@ -4628,10 +4652,9 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
     size_t ti = 0;   // triangle index, for tm
     auto same = [](const DecodedVertex& x, const DecodedVertex& y) { return std::memcmp(x.pos, y.pos, sizeof x.pos) == 0; };
     auto tri = [&](uint32_t ia, uint32_t ib, uint32_t ic) {
-        const float mb = tm && ti < tm->size() ? float((*tm)[ti]) : 1.f;
-        ti++;
+        const size_t t0 = ti++;
         if (!keep_degen && (same(dv.v[ia], dv.v[ib]) || same(dv.v[ib], dv.v[ic]) || same(dv.v[ia], dv.v[ic]))) return;
-        op[0] = vert(ia, mb); op[1] = vert(ib, mb); op[2] = vert(ic, mb); op += 3;
+        op[0] = vert(ia, tm ? tm->at(t0, 0) : 1.f); op[1] = vert(ib, tm ? tm->at(t0, 1) : 1.f); op[2] = vert(ic, tm ? tm->at(t0, 2) : 1.f); op += 3;
     };
     if (prim_type == GE_PRIM_TRIANGLES) {
         for (size_t i = 0; i + 2 < n; i += 3) tri(dv.id(i), dv.id(i + 1), dv.id(i + 2));

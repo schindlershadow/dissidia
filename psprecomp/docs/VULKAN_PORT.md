@@ -162,6 +162,8 @@ calls GL directly, so introducing Vulkan means first isolating the GL calls.
    shadows/AO** in the existing screen-effects stage (`psp_screenfx.cpp`, which already reconstructs from depth),
    because it does not need a full RT pipeline, only ray queries from a fragment/compute shader. Not available on
    Android in general and not on MoltenVK; always optional, always with the raster path as fallback.
+   The driver may build programs of its own at the first acceleration structure (Turnip: about 0.4 s, which showed as a
+   hitch on the first fight frame), so `rt_warm_driver` asks for a build size once on a thread at start.
 
 ## Milestones (each is testable and leaves GL working)
 

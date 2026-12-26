@@ -302,10 +302,21 @@ std::string dissidia_xmod_package_tail() {
 
 // hooks_io.cpp: a changed disc file (path relative to PSP_GAME/USRDIR, any case) from a mod that is on, or "".
 std::string dissidia_xmod_usrdir_file(const std::string& rel_upper) {
-    for (const std::string& root : dissidia_mod_roots()) {
-        const size_t s = root.find_last_of('/');
-        if (s == std::string::npos) continue;
-        const std::string p = root.substr(0, s) + "/usrdir/" + rel_upper;
+    // Asked for every disc file, so the mods folder is listed once: on Android storage a listing takes tens of
+    // milliseconds. Mods are switched on and off at the next start.
+    static const std::vector<std::string> dirs = [] {
+        std::vector<std::string> v;
+        for (const std::string& root : dissidia_mod_roots()) {
+            const size_t s = root.find_last_of('/');
+            if (s == std::string::npos) continue;
+            const std::string d = root.substr(0, s) + "/usrdir";
+            struct stat st;
+            if (::stat(d.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) v.push_back(d + "/");
+        }
+        return v;
+    }();
+    for (const std::string& d : dirs) {
+        const std::string p = d + rel_upper;
         if (is_file(p)) return p;
     }
     return "";

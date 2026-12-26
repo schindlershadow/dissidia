@@ -105,6 +105,7 @@ struct Globals {
     std::vector<std::string> rec_loaded; // the records of earlier runs, one of each (pipe_cache_init)
     bool cache_loaded = false;           // the driver accepted a saved pipeline cache: the warm-up runs beside the game
     std::atomic<bool> cache_dirty{false}; // the warm-up built pipelines: save the cache even if play asks for nothing new
+    std::thread rt_warm_thread;          // rt_warm_driver
     std::thread warm_thread;             // background warm-up; pre_pipes is shared with it under pre_mutex
     std::mutex pre_mutex;
     std::atomic<bool> warm_stop{false};
@@ -1418,6 +1419,7 @@ static void pipe_warm_stop() {
     Globals& gl = *G;
     gl.warm_stop.store(true);
     if (gl.warm_thread.joinable()) gl.warm_thread.join();
+    if (gl.rt_warm_thread.joinable()) gl.rt_warm_thread.join();
 }
 
 static VkDescriptorSet alloc_set1(VkDescriptorSetLayout layout) {
@@ -2168,6 +2170,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
             if (!gl.rt[i].init(gl.ctx)) gl.rt_on = false;
         }
         std::fprintf(stderr, "[VKGL] ray query: %s\n", gl.rt_on ? "available (settings: Ray-Traced Shadows)" : "init failed");
+        if (gl.rt_on) gl.rt_warm_thread = std::thread(rt_warm_driver, gl.dev);
     } else if (o.want_ray_query) std::fprintf(stderr, "[VKGL] ray query requested but not available on this device\n");
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = gl.set2_layout ? 3 : 2; pl.pSetLayouts = sl;
     vkcheck(vkCreatePipelineLayout(gl.dev, &pl, nullptr, &gl.pipe_layout), "pipeline layout");
