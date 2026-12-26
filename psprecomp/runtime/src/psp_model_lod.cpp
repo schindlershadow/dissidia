@@ -47,6 +47,9 @@ struct Inst {
     float m[kMaxBones][12];
     uint32_t stamp[kMaxBones];
     bool far = false;
+    bool full = false;            // drawn in full before
+    bool held = false;            // this frame: the stand-in although near (another fighter's first full draw is in it)
+    bool hidden = false;          // ... and its first frame: not drawn
     uint32_t far_frame = ~0u;     // frame the far decision was made for
     bool part_ok[kMaxParts];           // this frame: the part is drawn as the stand-in (near: the rays get the stand-in)
 };
@@ -63,6 +66,8 @@ Inst* g_cur = nullptr;
 int g_mode = [] { const char* e = ENV_HOT("PSPRECOMP_MODEL_LOD"); return e ? std::atoi(e) : 1; }();
 bool g_enabled = true, g_rays = true;
 bool g_in_emit = false;
+uint32_t g_full_frame = ~0u;                       // the last frame with a fighter's first full draw
+const bool g_one_new = [] { const char* e = ENV_HOT("PSPRECOMP_MODEL_LOD_ONE_NEW"); return !(e && e[0] == '0'); }();   // 0: every new fighter in full at once (comparison)
 const bool g_log = ENV_HOT("PSPRECOMP_MODEL_LOD_LOG") != nullptr;
 const float g_near = ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE") ? float(std::atof(ENV_HOT("PSPRECOMP_MODEL_LOD_SIZE"))) : 0.12f;
 
@@ -242,7 +247,7 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
     *rays_done = false;
     if (g_in_emit || g_models.empty() || g_mode == 0) return false;
     if (g_loaded < g_models.size()) {
-        if (g_preloads.load()) return false;   // still reading: the full model until then (a wait was 11 s with 228 files not in the disk cache)
+        if (g_preloads.load()) return false;   // still reading: the full model until then, no draw waits for the disk
         std::lock_guard<std::mutex> lk(g_read_mu); read_new();
     }
     for (size_t mi = g_loaded; mi < g_models.size(); mi++) {
@@ -264,6 +269,8 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
         if (in.model != mi) { std::memset(&in, 0, sizeof in); in.model = mi; std::memset(in.stamp, 0xFF, sizeof in.stamp); in.far_frame = ~0u; }
         g_cur = &in;
         if (in.far_frame != frame) {
+            const bool fresh = in.far_frame == ~0u || frame - in.far_frame > 2;   // no matrices from the frame before
+            if (frame - in.far_frame > 600) in.full = false;   // away for long: its vertices and pictures may be gone from the graphics card
             in.far_frame = frame;
             const float* w = st.world_matrix; const float* v = st.view_matrix; const float* p = st.proj_matrix;
             const float vx = v[0] * w[9] + v[3] * w[10] + v[6] * w[11] + v[9], vy = v[1] * w[9] + v[4] * w[10] + v[7] * w[11] + v[10], vz = v[2] * w[9] + v[5] * w[10] + v[8] * w[11] + v[11];
@@ -271,6 +278,15 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
             const float size = cw > 1e-3f ? std::fabs(p[5]) / cw : 1.f;   // screen-height fraction of one unit (about a fighter's half height)
             const bool was = in.far;
             in.far = g_mode == 2 || (g_enabled && (in.far ? size < g_near * 1.15f : size < g_near));
+            // A model's first full draw takes ~50 ms on a phone, and an intro brings four partners in at once: one new model per frame, the others
+            // as their stand-in until it is their turn. In a fighter's very first frame the stand-in cannot be posed (its parts need bones that come with
+            // later draws) and the full model was drawn after all: the fighter appears one frame later instead.
+            in.held = in.hidden = false;
+            if (!in.far && !in.full) {
+                if (g_one_new && g_enabled && g_full_frame == frame) { in.held = true; in.hidden = fresh; }
+                else { in.full = true; g_full_frame = frame; }
+                if (g_log) std::fprintf(stderr, "[MODEL_LOD] fighter %08X new: %s (frame %u)\n", st.vertex_addr, in.hidden ? "not yet" : in.held ? "stand-in for now" : "full model", frame);
+            }
             for (bool& b : in.part_ok) b = false;
             if (g_log && was != in.far) std::fprintf(stderr, "[MODEL_LOD] fighter %08X %s (size %.3f)\n", st.vertex_addr, in.far ? "far: stand-in" : "near: full model", size);
         }
@@ -281,9 +297,11 @@ bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count
         const int b = r.pal[s];
         if (b < kMaxBones) { std::memcpy(in.m[b], &st.bone_matrix[s * 12], sizeof in.m[b]); in.stamp[b] = frame; }
     }
-    if (!in.far && !rays) return false;
-    if (r.part_first) in.part_ok[r.part] = emit_part(rdram, frame, in, md, r.part, in.far ? emit : rays);
-    if (!in.far) { *rays_done = in.part_ok[r.part]; return false; }
+    if (in.hidden) return true;
+    const bool far = in.far || in.held;
+    if (!far && !rays) return false;
+    if (r.part_first) in.part_ok[r.part] = emit_part(rdram, frame, in, md, r.part, far ? emit : rays);
+    if (!far) { *rays_done = in.part_ok[r.part]; return false; }
     (void)prim_type;
     return in.part_ok[r.part];
 }

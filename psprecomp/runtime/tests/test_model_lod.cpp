@@ -1,4 +1,5 @@
 // Far-distance stand-ins: memory for more than a couple of fighters, models of more than 16 parts, two files with equal rows.
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
 #include <chrono>
@@ -99,6 +100,24 @@ int main() {
     psp_model_lod_set_enabled(true);
      // far: drawn as the stand-in, whose own draw is what the rays capture
     CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && emitted == 1 && rays_emitted == 2);
+    // near fighters seen for the first time together: one in full per frame, the others not at all in the first frame (no bones yet)
+    // and as stand-ins until their turn; then all in full
+    g_st.proj_matrix[15] = 1.f; frame += 1000;
+    for (int f = 0; f < 5; f++, frame++) {
+        int full = 0; emitted = 0;
+        for (int i = 0; i < 4; i++) {
+            g_st.vertex_addr = 0x08910000u + uint32_t(i) * 0x100u;
+            std::memset(ram.data() + psp_off(g_st.vertex_addr), i + 1, 64);
+            const bool standin = psp_model_lod_draw(ram.data(), frame, 3, 30, emit, nullptr, &skip);
+            CHECK(standin == (i > f));   // in full once, in full from then on
+            full += !standin;
+        }
+        CHECK(full == std::min(f + 1, 4));
+        CHECK(emitted == (f == 0 ? 0 : 4 - full));
+    }
+    psp_model_lod_set_enabled(false); frame += 1000;   // stand-ins off: never one
+    for (int i = 0; i < 4; i++) { g_st.vertex_addr = 0x08910000u + uint32_t(i) * 0x100u; CHECK(!psp_model_lod_draw(ram.data(), frame, 3, 30, emit, nullptr, &skip)); }
+    psp_model_lod_set_enabled(true);
     for (const auto& p : files) std::remove(p.c_str());
     std::printf(failures ? "%d failed\n" : "ok\n", failures);
     return failures != 0;
