@@ -286,7 +286,8 @@ void ge_draw_clear_game_layer();
 void ge_draw_set_game_layer_ttl(int ms);
 /// Counts every set / clear of the layer; a module that caches its own image compares it to know the layer is still its own.
 uint64_t ge_draw_game_layer_serial();
-/// Keeps the layer shown as it is for another ttl (the one set by ge_draw_set_game_layer_ttl, else 150 ms) without a new image (no upload).
+/// Keeps the layer shown as it is for another ttl (the one set by ge_draw_set_game_layer_ttl, else 150 ms) without a new image (no upload). The time is that of
+/// the pictures shown: one long frame counts as 50 ms (psp_layer_clock.h).
 /// False when no layer is held (it expired or was cleared): publish again.
 bool ge_draw_game_layer_touch();
 /// Parts of the game's own picture redrawn elsewhere under the game layer from this frame's pixels (e.g. a neighbouring

@@ -7701,11 +7701,11 @@ def check_sp_panel_numbers(a, out):
 
 def check_sp_target_lines(a, out):
     """25 Dec (user: Dissidia NT's target lines and mini map): a 3 vs 3 on a stage with walls. The lines are drawn; one is red only while its fighter runs a move of his own (script 10000+), and turns
-    blue again; the map shows six fighters and walls; and the HUD makes few new GPU sprites a frame although panels shake. PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1, PSPRECOMP_TAGTEAM_MINIMAP_OFF=1 and
-    PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1 (--env) fail it, each its own line."""
+    blue again; the map shows six fighters and walls; and the HUD makes few new GPU sprites a frame although panels shake. PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1, PSPRECOMP_TAGTEAM_MINIMAP_OFF=1,
+    PSPRECOMP_WALLCACHE_OLD=1 and PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1 (--env) fail it, each its own line."""
     v = Verdict()
-    env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_TEST_FB_STAGE=3'] + list(a.env_extra)
-    runs = [fast_run(a, os.path.join(out, 'run'), '3v3', env, 45), fast_run(a, os.path.join(out, 'core'), '3v3', env, 100)]   # (the first EX core comes out after 50 to 70 s)
+    env = ['PSPRECOMP_TAGTEAM_LOG=1', 'PSPRECOMP_STAGE_OUTLINE_LOG=1'] + list(a.env_extra)
+    runs = [fast_run(a, os.path.join(out, k), '3v3', ['PSPRECOMP_TEST_FB_STAGE=%d' % stage] + env, s) for k, stage, s in (('run', 3, 45), ('core', 19, 100))]   # (the first EX core comes out after 50 to 70 s; stage 19: scenery that moves)
     lines, core = [log_lines(r) for r in fast_wait(runs)]
     t = [(m.group(1), m.group(2), int(m.group(3)), m.group(4)) for l in lines for m in [re.search(r'\[TARGETLINE\] t=\S+ (\S+) -> \S+ (red|blue) script (-?\d+)(.*)', l)] if m]
     red, blue = [x for x in t if x[1] == 'red'], [x for x in t if x[1] == 'blue']
@@ -7718,6 +7718,8 @@ def check_sp_target_lines(a, out):
     v.check(bool(n) and max(n) >= 2, 'the lines are drawn (%s)' % (n or 'none'))
     mm = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[MINIMAP\] .* (\d+) fighters, \d+ wall pieces, (\d+) on the map', l)] if m]
     v.check(bool(mm) and max(x[0] for x in mm) >= 6 and max(x[1] for x in mm) > 0, 'the map shows the fighters and walls (%s)' % (mm or 'no map'))
+    c = [int(m.group(1)) for l in core for m in [re.search(r'\[OUTLINE\] y .* pieces from (\d+) meshes', l)] if m]
+    v.check(len(c) >= 10 and min(c[-10:]) < 8000, 'moving scenery does not pile up in the wall cache (%s, the lowest of the last ten < 8000)' % (c[-10:] or 'no map'))   # 3,000 to 4,800; 23,000 with the opt-out
     r = [float(m.group(1)) for l in lines for m in [re.search(r'\[MENUSPR\] hud:battle 600 frames: \d+ new sprites \(([\d.]+) a frame', l)] if m]
     v.check(len(r) >= 2 and max(r[1:]) <= 8.0, 'few new GPU sprites a frame (%s)' % (r or 'no [MENUSPR] line'))
     return v.ok, v.lines

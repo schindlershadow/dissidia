@@ -325,6 +325,7 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_INTERP` (`_GUESS`, `_TURN`, `_MESH`, `_SPLINE`, `_2D`, `_LOG`, `_TRACE`, `_DUMP`) | `runtime/src/psp_ge_draw.cpp`, `vk/vkgl_core.cpp` | `0` / `1` / `2`, `=0` | Drawing the frames between two gameplay frames, its parts one by one, and its logs (games/dissidia/docs/frame-rate.md "Drawing the frames between"). |
 | `PSPRECOMP_IO_LOG` | `runtime/src/hle/psp_hle_io.cpp`, `psp_hle_kernel_thread.cpp` | `=1` | A line for every file read and callback; otherwise only the first ones are printed. |
 | `PSPRECOMP_VK_NO_PRELOAD` | `runtime/src/vk/vkgl_api.cpp` | presence | Do not open the Vulkan driver on a thread of its own at the start. |
+| `PSPRECOMP_LAYER_CLOCK_OLD` | `runtime/src/psp_ge_draw.cpp` | presence | The team HUD goes after its time by the wall clock again: one frame longer than 0.2 s and the next picture has none (`ctest -R layer_clock`). |
 | `PSPRECOMP_WALLCACHE_OLD` | `runtime/src/psp_ge_draw.cpp` | presence | The walls kept for the camera and the mini map: pieces that move stay 30 s too, and the map is cut anew whenever their number changes (check `sp_target_lines`). |
 | `PSPRECOMP_VK_PRELOAD_OLD` | `runtime/src/vk/vkgl_api.cpp` | presence | The window does not wait for that thread's Vulkan instance: a crash at the start (check `tools/start_test.py`). |
 | `PSPRECOMP_SETTINGS_CHECK` | `runtime/src/hle/psp_settings_render.inc` | presence | Paint every picture of the settings menu a second time from nothing and compare (`[SETTINGS]` lines). |

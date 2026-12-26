@@ -12,6 +12,7 @@
 #include "psp_gl_window.h"
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
+#include "psp_layer_clock.h"
 #include "psp_ge_draw.h"
 #include "psp_glow_set.h"
 #include "psp_mark.h"
@@ -7122,7 +7123,12 @@ static bool g_gl_dirty = false;
 static bool g_gl_full = true;                 // the whole image must go to the texture (new size, new life); else only g_gl_dr
 static int g_gl_dr[4] = {0, 0, -1, -1};      // dirty rectangle (inclusive x0, y0, x1, y1): what differs from the texture's content
 static const bool g_gl_old_upload = ENV_HOT("PSPRECOMP_MENUFPS_OLD") != nullptr;   // upload the whole image every time, as before
-static std::chrono::steady_clock::time_point g_gl_time;
+static PspLayerClock g_gl_clock;   // (g_gl_mu)
+static std::chrono::steady_clock::time_point gl_now() {
+    static const bool old = ENV_HOT("PSPRECOMP_LAYER_CLOCK_OLD") != nullptr;
+    const auto n = std::chrono::steady_clock::now(); return old ? n : g_gl_clock.now(n);
+}
+static std::chrono::steady_clock::time_point g_gl_time;   // of the last publish, by gl_now()
 static int g_gl_next_ttl = 150, g_gl_ttl = 150;   // ms the layer stays without a new publish (ge_draw_set_game_layer_ttl: for the next publish only)
 void ge_draw_set_game_layer_ttl(int ms) { std::lock_guard<std::mutex> lk(g_gl_mu); g_gl_next_ttl = std::clamp(ms, 50, 2000); }
 static std::vector<GeLayerCopy> g_gl_copies;
@@ -7137,7 +7143,7 @@ static bool split_layer_view() { int n = 0, v = 0; psp_split_get(&n, &v); return
 uint64_t ge_draw_game_layer_serial() { std::lock_guard<std::mutex> lk(g_gl_mu); return g_gl_serial; }
 bool ge_draw_game_layer_touch() {
     std::lock_guard<std::mutex> lk(g_gl_mu);
-    const auto now = std::chrono::steady_clock::now();
+    const auto now = gl_now();
     if (g_gl_w <= 0 || now - g_gl_time > std::chrono::milliseconds(g_gl_ttl) || split_layer_view()) return false;   // (split screen: each view publishes its own)
     g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
     return true;
@@ -7178,13 +7184,13 @@ static void game_layer_set(const uint32_t* rgba, int w, int h, const uint8_t* ro
             g_gl_dr[0] = x0; g_gl_dr[1] = y0; g_gl_dr[2] = x1; g_gl_dr[3] = y1; g_gl_dirty = true;
         }
         g_gl_serial++;
-        g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+        g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
         return;
     }
     g_gl_px.assign(rgba, rgba + size_t(w) * size_t(h));
     g_gl_full = false; g_gl_dr[0] = 0; g_gl_dr[1] = 0; g_gl_dr[2] = w - 1; g_gl_dr[3] = h - 1;
     g_gl_w = w; g_gl_h = h; g_gl_dirty = true; g_gl_serial++;
-    g_gl_time = std::chrono::steady_clock::now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+    g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
 void ge_draw_set_game_layer_rows(const uint32_t* rgba, int w, int h, const uint8_t* rows) { game_layer_set(rgba, w, h, rows, nullptr); }
 void ge_draw_set_game_layer_zones(const uint32_t* rgba, int w, int h, const uint16_t* zones) { game_layer_set(rgba, w, h, nullptr, zones); }
@@ -7252,7 +7258,7 @@ void ge_draw_set_game_layer_sprites(int w, int h, const GeLayerQuad* q, int n, c
     l.ops.swap(g_ls_ops); g_ls_wait.push_back(std::move(l));
     g_ls_mode = true;
     g_gl_px.clear(); g_gl_w = w; g_gl_h = h; g_gl_full = true; g_gl_dirty = false; g_gl_serial++;   // (an image layer after this one is uploaded whole)
-    g_gl_time = now; g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
+    g_gl_time = gl_now(); g_gl_ttl = g_gl_next_ttl; g_gl_next_ttl = 150;
 }
 
 // The GL state an overlay pass changes, put back at the end of the scope; texture unit 0 is active meanwhile.
@@ -7560,7 +7566,7 @@ static void present_game_layer_copies(GLuint src_tex, int spw, int h272, const P
     std::vector<GeLayerCopy> copies;
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w <= 0 || std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) return;
+        if (g_gl_w <= 0 || gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) return;
         copies = g_gl_copies;
     }
     if (copies.empty() || !src_tex || spw <= 0 || h272 <= 0) return;
@@ -7587,7 +7593,8 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     bool sprites = false;   // (else the image layer)
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
-        if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
+        g_gl_clock.picture(std::chrono::steady_clock::now());
+        if (g_gl_w > 0 && gl_now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; ls_end(); }
         sprites = g_ls_mode;
     }
     static std::chrono::steady_clock::time_point ls_shown_at{}, img_shown{};
