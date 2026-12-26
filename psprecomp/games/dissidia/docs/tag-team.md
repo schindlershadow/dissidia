@@ -1031,7 +1031,7 @@ alive at the same time. Test: `tests/run_ram_copy_test.sh`.
 `load_character` runs the game's own loader (`LOAD_FILE_GROUP`) inside one frame. With HD models that is 50 MB for four partners, and the game copied it one byte per loop pass, one
 call per vertex (2.6 million calls), and looked up each of 56000 vertex arrays by walking the list from its start. `hooks_models.cpp` does the same work natively (26 Dec):
 `guest_memcpy_hook` (any memcpy), `vertex_loop_rest` (the rest of the model builder's vertex loop in one go), `chunk_find_hook` (goes on from the arrays it already saw, for one builder call).
-Desktop, 3v3 with four NT partners: `tt_frame` 176 -> 40 ms; every vertex of 25 models the same as before. Loading screens use it too. `PSPRECOMP_GUEST_MEMCPY_OLD=1` = the game's loops.
+Desktop, 3v3 with four NT partners: `tt_frame` 176 -> 40 ms; the whole loading frame on the Deck 510 / 476 -> 181 / 202 ms, on the RP6 542 / 596 -> 105 to 224 ms; every vertex of 25 models the same as before. Loading screens use it too. `PSPRECOMP_GUEST_MEMCPY_OLD=1` = the game's loops.
 The hooks go by the place they are called from: the index of the next vertex is at `r16 + 16` there, a wrong offset garbles models without an error. Test: `tests/run_guest_copy_test.sh`.
 
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
