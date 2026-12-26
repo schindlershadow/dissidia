@@ -295,7 +295,7 @@ displayed frame, fixed in `task_run_hook`, `PSPRECOMP_L30_PAUSEDRAW_OLD=1` = old
 `runtime/framerate.cpp` (`psp_adhoc_group_fps_cap()`).
 
 With the frame replay ([frame-rate.md](frame-rate.md) "Frame replay", Vulkan) a copy above 30 fps runs the game exactly like a player at plain 30 fps, and
-the rest of this section does not apply to it. It is on where such a player may have their own rate, so not in tag battles with tag rollback.
+the rest of this section does not apply to it. It is on where such a player may have their own rate: 1-on-1 and tag battles, with or without rollback.
 
 Without it, above 30 fps a fight runs on 30 Hz logic: the game advances on one displayed frame in two, three or
 four. Its network manager task (`FUN_0890E794`, which runs the battle's per-frame pad exchange `FUN_0890D664`) only runs on those logic

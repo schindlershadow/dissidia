@@ -51,6 +51,7 @@
 #include "psp_touch.h"
 #include "psp_perf.h"
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -262,6 +263,7 @@ namespace { extern uint32_t g_ip_seq; }
 static float cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static unsigned long long g_front_take = 0;   // frame replay: the recording whose picture it shows (0: drawn as usual)
+static bool g_front_glow = false;             // ... and whether that recording lit the HDR highlight layer (GlowLayer::used is about the newest one)
 static uint64_t g_target_clock = 0; // monotonic LRU counter
 
 // Normalize any guest framebuffer address to its eDRAM 2 MB offset key. Strips the cached/uncached/eDRAM base via the
@@ -10140,7 +10142,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
         const size_t c2 = c == std::string::npos ? std::string::npos : sp.find(',', c + 1);
         if (c2 != std::string::npos) every = std::max(1, std::atoi(sp.c_str() + c2 + 1));
         const size_t ph = dir.find("{pid}"); if (ph != std::string::npos) dir.replace(ph, 5, std::to_string(static_cast<long>(getpid())));
-        std::string mk = "mkdir -p '" + dir + "'"; if (std::system(mk.c_str()) != 0) remaining = 0;
+        std::error_code ec; std::filesystem::create_directories(dir, ec); if (ec) remaining = 0;
     }
     if (remaining <= 0) return;
     // Capture starts when <dir>/go exists (so a script can arm it mid-run), or at once with PSPRECOMP_FRAME_DUMP_NOW=1.
@@ -10377,7 +10379,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     vkgl::mirror_flush();   // the effects noted since
 #endif
     const GlowLayer* glow = nullptr;   // the shown buffer's HDR highlight layer
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo && g_glow[i].used) glow = &g_glow[i];
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo == fbo && (g_front_take && i == g_front_target ? g_front_glow && g_glow[i].fbo : g_glow[i].used)) glow = &g_glow[i];
     psp_post_set_glow(glow ? glow->color : 0, pr.x0, pr.y0, pr.x1, pr.y1);
     {   // PSPRECOMP_HDR_STATS=1: one [HDRSTATS] line every 15 presents on the light in the highlight layer. Off by default:
         // the read back stalls the render thread (~35 ms on the Steam Deck).
@@ -10800,11 +10802,12 @@ unsigned ge_draw_takes_unseen() {
 void ge_draw_take_poll() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TAKES"); return e && e[0] == '0'; }();
-    // Not with what draws a second time outside the list's own draws (the screen effects psp_screenfx_replays() leaves out, the HDR highlight layer), with the debug
+    static const bool hdr_old = ENV_HOT("PSPRECOMP_TAKE_HDR_OLD") != nullptr;   // not with the HDR highlight layer, as before
+    // Not with what draws a second time outside the list's own draws (the screen effects psp_screenfx_replays() leaves out; the HDR highlight layer in a headset), with the debug
     // camera (it replaces the view while the list is processed) or with the diagnostic drawing modes. In a headset (VrTake) with both eyes in one draw.
     static const bool vr_on = [] { const char* e = std::getenv("PSPRECOMP_VR_REPLAY"); return !(e && e[0] == '0'); }();
     g_tk_ok.store(!off && (psp_vr::mode() == psp_vr::Mode::Off || (vr_on && psp_vr::headset() && ge_shader_eyes_instanced())) && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
-                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !psp_hdr_highlights_live() && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
+                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !((hdr_old || psp_vr::headset()) && psp_hdr_highlights_live()) && !psp_debug_cam_active() && vkgl::take_supported(), std::memory_order_relaxed);
 #endif
 }
 bool ge_draw_take_begin() {
@@ -10849,6 +10852,7 @@ bool ge_draw_take_end(GeTakeFrame* out) {
         std::fprintf(stderr, " | camera %.5f,%.5f,%.5f,%.3f\n", g_tk_cur.p1[0], g_tk_cur.p1[5], g_tk_cur.p1[10], g_tk_cur.p1[14]); }
     if (left > 0) { left--; std::fprintf(stderr, "[TAKE] gen %u: %u 3D draws blended, %u without a previous state, %u through the CPU (%u of them should move), %u 2D, %u marks | recorded%s: %u draws in %u passes, %u uniform blocks, %u blended, %u vertices blended, %u images, %u kept | shows %06X, camera %s\n",
         g_tk_cur.gen, g_tk_stat.moved, g_tk_stat.still, g_tk_stat.cpu3d, g_tk_stat.cpu3d_moved, g_tk_stat.through, g_tk_stat.follow, ok ? "" : " (ended early)", info.draws, info.passes, info.blocks, info.jobs, info.verts, info.images, info.kept, g_tk_cur.key, g_tk_cur.cam ? "known" : "unknown"); }
+    g_tk_cur.glow = g_tk_cur.slot >= 0 && g_glow[g_tk_cur.slot].used;
     if (VrTake* t = g_vr_rec) {
         g_vr_rec = nullptr;
         psp_vr::set_cull_slack(0); g_vr_recording = false; t->men = g_vr_men;
@@ -11015,7 +11019,7 @@ static bool take_play(const GeTakeFrame& f, float t, const void* = nullptr) {
 #endif
 }
 static void take_show(const GeTakeFrame& f) {
-    g_front_target = f.slot; g_front_take = f.id;
+    g_front_target = f.slot; g_front_take = f.id; g_front_glow = f.glow;
     g_targets[f.slot].last_use = ++g_target_clock;
     g_targets[f.slot].mip_dirty = true;
     FrontView view;
@@ -11055,18 +11059,26 @@ bool ge_draw_take_group(const GeTakeFrame* f, int n, float t) {
 
 // PSPRECOMP_TAKE_CHECK: the displayed picture of a list drawn both ways.
 int ge_draw_take_check_every() { static const int n = [] { const char* e = std::getenv("PSPRECOMP_TAKE_CHECK"); return e ? std::max(0, std::atoi(e)) : 0; }(); return n; }
-static struct { std::vector<uint8_t> px[2]; int w = 0, h = 0; } g_tk_chk;
+static struct { std::vector<uint8_t> px[2]; std::vector<float> glow[2]; int w = 0, h = 0; } g_tk_chk;
 void ge_draw_take_check_grab(int which, uint32_t seq) {
     flush_batch();
     int slot = -1; uint32_t most = 0;
     for (int i = 0; i < GE_MAX_TARGETS; ++i) if (g_targets[i].fbo && g_tgt_trace[i].seq == seq && g_tgt_trace[i].n > most && is_main_key(g_targets[i].key)) { most = g_tgt_trace[i].n; slot = i; }
-    g_tk_chk.px[which].clear();
+    g_tk_chk.px[which].clear(); g_tk_chk.glow[which].clear();
     if (slot < 0) return;
     const GeTarget& t = g_targets[slot];
     g_tk_chk.w = rs_px(t.w480, t.rs); g_tk_chk.h = rs_px(t.h272, t.rs);
     g_tk_chk.px[which].resize(size_t(g_tk_chk.w) * g_tk_chk.h * 4);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, t.fbo);
     glReadPixels(0, 0, g_tk_chk.w, g_tk_chk.h, GL_RGBA, GL_UNSIGNED_BYTE, g_tk_chk.px[which].data());
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (const GlowLayer& L = g_glow[slot]; L.used) {
+        vkgl::mirror_flush();
+        g_tk_chk.glow[which].resize(size_t(L.w) * L.h * 4);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, L.fbo);
+        glReadPixels(0, 0, L.w, L.h, GL_RGBA, GL_FLOAT, g_tk_chk.glow[which].data());
+    }
+#endif
 }
 void ge_draw_take_check_play(const GeTakeFrame& f, float t) { take_play(f, t); }
 void ge_draw_take_check_pictures(bool restore) {
@@ -11099,6 +11111,16 @@ void ge_draw_take_check_compare(float t, bool take_first) {
         dumped++;
     }
     worst_share = std::max(worst_share, share);
+    if (const auto &ga = g_tk_chk.glow[0], &gb = g_tk_chk.glow[1]; !ga.empty() || !gb.empty()) {   // the HDR highlight layer: light that differs by more than 1/32
+        static uint64_t gn = 0, one = 0, lit = 0, off = 0, all_px = 0;
+        gn++;
+        if (ga.size() != gb.size()) one++;
+        else for (size_t k = 0; k < ga.size(); k += 4) {
+            float d = 0, m = 0; for (int c = 0; c < 3; c++) { d = std::max(d, std::fabs(ga[k + c] - gb[k + c])); m = std::max(m, ga[k + c]); }
+            all_px++; lit += m > 0.1f; off += !(d <= 1.0f / 32);
+        }
+        if (gn <= 4 || gn % 25 == 0) std::fprintf(stderr, "[TAKECHK] highlight layer: %llu lists, %llu lit one way only, %.4f%% of the pixels lit, %.4f%% differ\n", (unsigned long long)gn, (unsigned long long)one, 100.0 * double(lit) / double(std::max<uint64_t>(all_px, 1)), 100.0 * double(off) / double(std::max<uint64_t>(all_px, 1)));
+    }
     static const bool all = std::getenv("PSPRECOMP_TAKE_CHECK_ALL") != nullptr;   // a line for each list, with the brightness of both pictures
     if (all) { double m[2] = {}; for (int i = 0; i < 2; i++) { const auto& p = i ? b : a; for (size_t k = 0; k < p.size(); k += 4) m[i] += p[k] + p[k + 1] + p[k + 2]; }
         std::fprintf(stderr, "[TAKECHK] gen %u blend %.2f: mean brightness %.1f usual, %.1f take, %.3f%% of the pixels off by more than 8\n", g_ip_gen, t, m[0] / (3.0 * double(px)), m[1] / (3.0 * double(px)), share); }
