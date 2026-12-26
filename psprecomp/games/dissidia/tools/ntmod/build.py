@@ -407,7 +407,8 @@ def fit_body(nt, recipe, rig_bytes, tex_size=None):
         rch, rco, rtri, rb, rw, _p = motion.load(rig_bytes)
         rn = [b.name for b in rch.bones]
         _skirt(gco, src.weights, src.attrs['part'], recipe['skirt'],
-               (rco, rtri, [{rn[b]: float(x) for b, x in zip(bb, ww) if x > 1e-4} for bb, ww in zip(rb, rw)]), log)
+               (rco, rtri, [{rn[b]: float(x) for b, x in zip(bb, ww) if x > 1e-4} for bb, ww in zip(rb, rw)]), log, gmo_pos)
+        _dye(gco, src.tri, src.uv, src.mat, src.weights, src.attrs['part'], recipe['skirt'], log)
         src.co = to_world(gco)
     if recipe.get('hang'):
         _hang(gco, src.weights, sw0, src.attrs['part'], recipe['hang'], rig_bytes, gmo_pos, log)
@@ -1149,11 +1150,42 @@ def _retail_skin(co, W, part, parts, rig_bytes, log, k=4):
     log('skin: parts %s (%d vertices) as retail skins them' % (sorted(parts), len(sel)))
 
 
-def _skirt(co, W, part, specs, retail, log):
+def _dye(co, tri, uv, mat, W, part, specs, log, low=0.14):
+    """the legs a closed gown hides at rest get its picture (specs: `dye`), each triangle that of the cloth nearest to it: 012's strides are made for
+    a dress open in front, and a shin that pushes through reads as the cloth over it. From the ankle (`low`) up. uv, mat changed in place"""
+    from scipy.spatial import cKDTree
+    leg = np.array([sum(x for b, x in w.items() if b.endswith(('_femur', '_tibia', '_foot'))) for w in W]) > .5
+    for sp in specs:
+        if not sp.get('dye'):
+            continue
+        own = np.isin(part, sp['parts'])
+        cloth = np.flatnonzero(own[tri].all(1)); c = co[tri].mean(1)
+        body = np.flatnonzero((leg & ~own)[tri].all(1) & (co[tri][..., 1].min(1) > low) & (c[:, 1] < sp.get('y', (1.02, 0.92))[1]))
+        if not len(cloth) or not len(body):
+            continue
+        n = np.cross(co[tri[cloth, 1]] - co[tri[cloth, 0]], co[tri[cloth, 2]] - co[tri[cloth, 0]])
+        d, j = cKDTree(c[cloth]).query(c[body], k=min(48, len(cloth))); d, j = d.reshape(len(body), -1), j.reshape(len(body), -1)
+        d = np.where(((c[cloth[j]] - c[body][:, None]) * n[j]).sum(-1) > 0, d, np.inf)      # its outside, not the dark lining
+        q = d.argmin(1); r = np.arange(len(body)); near = d[r, q] < .25; body, j = body[near], cloth[j[r, q][near]]
+        a, b, q = (co[tri[j, k]] for k in range(3)); e1, e2 = b - a, q - a
+        g11, g12, g22 = (e1 * e1).sum(1), (e1 * e2).sum(1), (e2 * e2).sum(1); det = np.maximum(g11 * g22 - g12 * g12, 1e-18)
+        mid = c[body]
+        for k in range(3):                                    # flat on the cloth's triangle; from its middle, so nothing smears far over the sheet
+            v = co[tri[body, k]] - mid; x, y = (v * e1).sum(1), (v * e2).sum(1)
+            u = np.clip(np.stack([(g22 * x - g12 * y) / det, (g11 * y - g12 * x) / det], 1), -1, 1)
+            new = uv[j].mean(1) + u[:, :1] * (uv[j, 1] - uv[j, 0]) + u[:, 1:] * (uv[j, 2] - uv[j, 0])
+            at = new if k == 0 else np.concatenate([at, new])
+        uv[body] = at.reshape(3, len(body), 2).transpose(1, 0, 2); mat[body] = mat[j]
+        log('dye: %d triangles of the legs in the colours of the cloth over them' % len(body))
+
+
+def _skirt(co, W, part, specs, retail, log, pos=None):
     """a dress on retail's own skirt bones: each vertex of the parts takes the weights at the closest point of retail's dress
     (the triangles on bones named with `bones`, and those next to them), fading in over `y` (from, whole at). On the thighs and shins, as nearness had
     it, Ultimecia's split round each leg that kicked back. `out`: m further out from the hips, changing co (cloth that lies too
-    close on what moves under it). `tuck`: (body parts, m): what lies under the cloth that far in, less near the skin that shows. retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
+    close on what moves under it). `tuck`: (body parts, m): what lies under the cloth that far in, less near the skin that shows.
+    `legs`: the share of the legs' own movement in it (a closed gown: they came through its front in a step and through its back in a kick), going over
+    from one leg to the other round the middle. pos: {bone: where it is}. retail: (co, tri, [{bone: weight}]). Sleeves, hands stay"""
     from scipy.spatial import cKDTree
     rco, rtri, RW = retail
     hip = rco[[w.get('hip', 0) > .5 for w in RW]].mean(0) if any(sp.get('out') or sp.get('tuck') for sp in specs) else None
@@ -1177,6 +1209,15 @@ def _skirt(co, W, part, specs, retail, log):
             for v, s in zip(t[js[q]], sh[q]):
                 for b, y in RW[v].items():
                     m[b] = m.get(b, 0.0) + f * float(s) * float(y)
+            if sp.get('legs'):
+                ss = lambda x: min(max(x, 0.), 1.) ** 2 * (3 - 2 * min(max(x, 0.), 1.))
+                k = pos['l_tibia']
+                l, shin = ss(.5 + float(co[i, 0]) * np.sign(k[0]) / .2), ss((k[1] + .1 - float(co[i, 1])) / .2)
+                a = sp['legs'] * ss((y1 - float(co[i, 1])) / .25)
+                m = {b: (1 - a) * x for b, x in m.items()}
+                for side, q in (('l', l), ('r', 1 - l)):
+                    for b, x in (('femur', 1 - shin), ('tibia', shin)):
+                        m['%s_%s' % (side, b)] = m.get('%s_%s' % (side, b), 0.0) + a * q * x
             W[i] = {b: x for b, x in m.items() if x > 1e-3}
             if sp.get('out'):
                 d = (co[i] - hip) * [1, 0, 1]

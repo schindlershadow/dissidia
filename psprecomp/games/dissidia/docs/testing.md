@@ -368,7 +368,8 @@ Tag-team baseline checks that have failed once and passed on a rerun of the same
 | `mp_rb_loadresim_tt` | `copy A: a loading-loop re-simulation ran with the playing filter (none)` (no loading-loop re-simulation happened at all) | 15 Dec merge regression, 1 of 2 | Passed alone on the v0.1.38 tree. Timing-dependent: it needs a rollback during a loading loop |
 | `sp_ffa_solo` | "SELECT + Triangle tags your reserve in" + "no network socket was opened ()": the harness stopped before its socket line | 25 Dec, 1 of 5 | The reason was not logged then; it is in the run's `steps.txt` now |
 
-Not intermittent (they fail every run; open rollback items, rollback-qa.md "Known failures" / HANDOFF): `mp_rb_ts_lead` (`A is even again within 400 frames (at None)`), `mp_rb_intro_replay` (`the intro window was delivered strictly`). Both failed on 14 and 15 Dec before and after the v0.1.38 merges.
+Not intermittent (it fails every run; open rollback item, rollback-qa.md "Known failures" / HANDOFF): `mp_rb_intro_replay` (`the intro window was delivered strictly`), 14 and 15 Dec before and after the v0.1.38 merges.
+`mp_rb_ts_lead` failed every run then too (`A is even again within 400 frames (at None)`). 26 Dec, dbde67bf: the time sync passes 4 of 4 on a quiet PC (even again at frame 445-462), 2 of 4 while a build ran (first slow-down `None`, fps too low): run it alone. What is left is `no_memory_growth` in 1 run of 4, a late step in its short window.
 
 ## Rendering on the GPU without an X server (`BT_GPU=1`)
 

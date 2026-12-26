@@ -307,6 +307,10 @@ hair, tails, ribbons, fur, wings, belts, shoulder pads, toes; survey: every figh
   Emperor's cape tore from his mantle when he was hit.
 - `'skirt': [{'parts', 'bones': 'cuffs'}]` puts a dress on the bones of retail's dress (closest point on its surface).
   Ultimecia's rode on her thighs and shins, so a leg kicking back came through it and the train folded up.
+  `'legs': 0.7` (her closed black gown, 3rd costume) gives the cloth that share of the legs' movement, left to right round the middle: a heel no
+  longer shows through its back in attacks (part of the leg outside, mean of 320 poses: 5.5 % -> 3.3 %, torn edges 142 -> 27; 0.85 and more, or a wider
+  gown on top, is worse). 012's strides are made for a dress open in front, so in a run a shin still pushes through: `'dye': True` gives the
+  part of the legs hidden at rest the picture of the gown's outside over them, and it reads as cloth over a leg.
   The Emperor's pink hip cloth too (a thigh stood out of it at rest), `'out'` 2 cm further from him: his hip still showed in a run.
   `'tuck'` moves the body under it 2 cm in: the rest of his hip showed as a speck in a jump (102 of 426 checked poses, now 11, all but a few with
   his thigh lifted past the cloth, as retail's). Not the Onion Knight's: NT's cape hangs closer, it came through it.

@@ -159,6 +159,16 @@ if importlib.util.find_spec('scipy'):
     c_ = np.array([[0.5, 0, .02], [.9, .8, .02], [.5, .5, 0]]); W_ = [{'l_tibia': 1.0}, {'r_femur': 1.0}, {'l_hand': 1.0}]
     B._skirt(c_, W_, np.array([1, 1, 1]), [{'parts': [1], 'bones': 'cuffs'}], (r_, rt_, rw_), lambda *a: None)
     assert abs(W_[0]['b_cuffs1a'] - .5) < 1e-6 and W_[1].get('l_femur', 0) > .8 and 'r_femur' not in W_[1] and W_[2] == {'l_hand': 1.0}, W_
+    # a closed gown goes part way with the legs: each side with its own, the middle with both
+    W_ = [{'hip': 1.0} for _ in range(3)]; pos_ = {'l_tibia': [.07, .5, 0]}
+    B._skirt(np.array([[.5, .1, 0], [-.5, .1, 0], [0, .1, 0]]), W_, np.array([1, 1, 1]), [{'parts': [1], 'bones': 'cuffs', 'legs': .7}], (r_, rt_, rw_), lambda *a: None, pos_)
+    assert abs(W_[0]['l_tibia'] - .7) < 1e-6 and 'r_tibia' not in W_[0] and abs(W_[1]['r_tibia'] - .7) < 1e-6 and abs(W_[2]['l_tibia'] - .35) < 1e-6, W_
+    assert all(abs(sum(w.values()) - 1) < 1e-6 for w in W_), W_
+    # the leg under it takes the cloth's picture, at the cloth's scale; the foot keeps its own
+    k_ = np.array([[0, .3, 0], [1, .3, 0], [0, .9, 0], [.1, .4, -.1], [.2, .4, -.1], [.1, .5, -.1], [.1, 0, -.1], [.2, 0, -.1], [.1, .1, -.1]])
+    t_, u_, m_ = np.arange(9).reshape(3, 3), np.zeros((3, 3, 2)), np.array([1, 0, 0]); u_[0] = [[0, .3], [1, .3], [0, .9]]   # (the cloth faces away from the leg)
+    B._dye(k_, t_, u_, m_, [{'hip': 1.0}] * 3 + [{'l_tibia': 1.0}] * 6, np.array([1] * 3 + [0] * 6), [{'parts': [1], 'dye': True}], lambda *a: None)
+    assert m_.tolist() == [1, 1, 0] and np.allclose(u_[1, 1] - u_[1, 0], [.1, 0]) and np.allclose(u_[1, 2] - u_[1, 0], [0, .1]) and not u_[2].any(), u_
     c2, hip_ = np.array([[0.5, 0, .02]]), r_[2]
     B._skirt(c2, [{'l_tibia': 1.0}], np.array([1]), [{'parts': [1], 'bones': 'cuffs', 'out': .1}], (r_, rt_, rw_), lambda *a: None)
     d0, d1 = (np.linalg.norm((x - hip_)[[0, 2]]) for x in (c_[0], c2[0])); assert abs(d1 - d0 - .1) < 1e-6 and c2[0, 1] == 0, c2
