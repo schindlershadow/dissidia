@@ -149,6 +149,9 @@ const EnvOpt k_env_opts[] = {
     {"RT_HIDDEN", EC_EFFECTS, 'e', "", "Ray-traced reflections: include objects hidden behind a fighter."},
     {"RT_DEBUG", EC_EFFECTS, 'e', "", "Ray tracing: log the scene it builds and the debug views."},
     {"RT_REFL_DEBUG", EC_EFFECTS, 'c', "1|2|3", "Show a debug view of the ray-traced reflections (1, 2 or 3)."},
+    {"RT_GI", EC_EFFECTS, 'e', "", "Ray-traced light trial: one bounce of light between surfaces. Hard to notice, costs graphics time; needs a graphics card with ray tracing."},
+    {"RT_GI_AMT", EC_EFFECTS, 'c', "0.5|2", "Ray-traced light trial: strength (default 1)."},
+    {"RT_GI_SPLIT", EC_EFFECTS, 'c', "1|2", "Ray-traced light trial: 1 = only on the right half of the picture, 2 = on and off every second."},
     {"STAGE_DARK", EC_EFFECTS, 'c', "0.3|0.6|1", "Override how much of the scene's light every stage has for ray-traced shadows (1 = unchanged)."},
     {"LIGHT_EDIT", EC_EFFECTS, 'e', "", "Stage-light editor: show the hand-placed stage lights and let the movement keys drop and move them."},
 

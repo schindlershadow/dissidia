@@ -256,6 +256,11 @@ set(PSP_XZ_SOURCES
 set_source_files_properties(${PSP_XZ_SOURCES} PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64;XZ_DEC_ANY_CHECK" COMPILE_OPTIONS "-w")
 set_source_files_properties(src/psp_vcdiff.cpp PROPERTIES COMPILE_DEFINITIONS "XZ_USE_CRC64")
 
+# rcheevos: the RetroAchievements client (src/psp_achievements.cpp; MIT, third_party/rcheevos/LICENSE)
+file(GLOB PSP_RCHEEVOS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src/*.c ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src/*/*.c)
+set_source_files_properties(${PSP_RCHEEVOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-w"
+    INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
+
 # ARM astc-encoder, decompress-only: decodes the phone texture pack's .astc files (src/psp_astc.cpp, issue #145; Apache-2.0,
 # third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
 file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
@@ -269,6 +274,7 @@ endif()
 
 set(RUNTIME_SOURCES
     ${PSP_XZ_SOURCES}
+    ${PSP_RCHEEVOS_SOURCES} src/psp_achievements.cpp
     ${PSP_ASTCENC_SOURCES}
     src/psp_vcdiff.cpp
     src/psp_file_dialog.cpp
@@ -298,6 +304,12 @@ set(RUNTIME_SOURCES
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
     src/psp_ge_texture.cpp
+    src/psp_relief.cpp
+    src/psp_grass.cpp
+    src/psp_livefx.cpp
+    src/psp_relief_height.cpp
+    src/psp_mark.cpp
+    src/psp_mark_pick.cpp
     src/psp_tex_pack.cpp
     src/psp_astc.cpp
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
@@ -308,6 +320,7 @@ set(RUNTIME_SOURCES
     src/psp_fep_log.cpp
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
+    src/psp_splash.cpp
     src/psp_model_lod.cpp
     src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
@@ -686,14 +699,61 @@ add_test(NAME refl_table COMMAND test_refl_table)
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
+add_executable(test_frame_hint tests/test_frame_hint.cpp)
+target_include_directories(test_frame_hint PRIVATE include)
+add_test(NAME frame_hint COMMAND test_frame_hint)
+add_executable(test_box_view tests/test_box_view.cpp)
+target_include_directories(test_box_view PRIVATE include)
+add_test(NAME box_view COMMAND test_box_view)
 add_executable(test_rt_level tests/test_rt_level.cpp)
 target_include_directories(test_rt_level PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME rt_level COMMAND test_rt_level)
+add_executable(test_quality tests/test_quality.cpp)
+target_include_directories(test_quality PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME quality COMMAND test_quality)
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
 endif()
 add_test(NAME memcmp COMMAND test_memcmp)
+add_executable(test_present_sync tests/test_present_sync.cpp)
+target_include_directories(test_present_sync PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_present_sync PRIVATE PkgConfig::SDL2)
+add_test(NAME present_sync COMMAND test_present_sync)
+add_executable(test_edid tests/test_edid.cpp)
+target_include_directories(test_edid PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME edid COMMAND test_edid)
+add_executable(test_surround tests/test_surround.cpp)
+target_include_directories(test_surround PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+add_test(NAME surround COMMAND test_surround)
+add_executable(test_vkgl_memfit tests/test_vkgl_memfit.cpp)
+target_include_directories(test_vkgl_memfit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vk)
+add_test(NAME vkgl_memfit COMMAND test_vkgl_memfit)
+add_executable(test_touch_moves tests/test_touch_moves.cpp)
+target_include_directories(test_touch_moves PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME touch_moves COMMAND test_touch_moves)
+add_executable(test_achievements tests/test_achievements.cpp src/psp_achievements.cpp ${PSP_RCHEEVOS_SOURCES})
+target_include_directories(test_achievements PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_link_libraries(test_achievements PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME achievements COMMAND test_achievements)
+add_executable(test_dynres tests/test_dynres.cpp)
+target_include_directories(test_dynres PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME dynres COMMAND test_dynres)
+add_executable(test_relief_height tests/test_relief_height.cpp src/psp_relief_height.cpp)
+target_include_directories(test_relief_height PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME relief_height COMMAND test_relief_height)
+add_executable(test_wind tests/test_wind.cpp)
+target_include_directories(test_wind PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME wind COMMAND test_wind)
+add_executable(test_livefx tests/test_livefx.cpp)
+target_include_directories(test_livefx PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME livefx COMMAND test_livefx)
+add_executable(test_mark tests/test_mark.cpp src/psp_mark_pick.cpp)
+target_include_directories(test_mark PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME mark COMMAND test_mark)
+add_executable(test_splash tests/test_splash.cpp)
+target_include_directories(test_splash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME splash COMMAND test_splash)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
@@ -950,7 +1010,7 @@ add_test(NAME mem_report_tests COMMAND test_mem_report)
 
 # The game's texture cache over a stand-in for OpenGL: what every draw samples, the byte count, the limit, the trim. No window.
 if(NOT ANDROID)   # it stands in for glad's function pointers
-    add_executable(test_ge_texture_cache tests/test_ge_texture_cache.cpp src/psp_ge_texture.cpp src/psp_astc_gl.cpp src/psp_mem_report.cpp src/glad.c)
+    add_executable(test_ge_texture_cache tests/test_ge_texture_cache.cpp src/psp_ge_texture.cpp src/psp_astc_gl.cpp src/psp_mem_report.cpp src/psp_relief_height.cpp src/glad.c)
     target_include_directories(test_ge_texture_cache PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${PSPRECOMP_OUTPUT_DIR}/include)
     target_link_libraries(test_ge_texture_cache PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread> ${CMAKE_DL_LIBS})
     target_compile_options(test_ge_texture_cache PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
@@ -1009,7 +1069,7 @@ endif()
 
 # Custom GPU driver module: release-list parsing, meta.json, zip unpacking (no network, no Android).
 add_executable(test_gpu_driver tests/test_gpu_driver.cpp src/psp_gpu_driver.cpp src/hle/psp_http.cpp)
-target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+target_include_directories(test_gpu_driver PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
 target_link_libraries(test_gpu_driver PRIVATE ZLIB::ZLIB $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 target_compile_options(test_gpu_driver PRIVATE -O1 -Wall -Wextra -Wno-unused-parameter)
 add_test(NAME gpu_driver_tests COMMAND test_gpu_driver)

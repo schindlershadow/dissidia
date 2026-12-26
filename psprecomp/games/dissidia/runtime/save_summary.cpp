@@ -52,6 +52,8 @@ long find_table(const std::vector<uint8_t>& p) {
 }
 }  // namespace
 
+const char* dissidia_fighter_name(int id) { return id > 0 && id < int(sizeof kNames / sizeof kNames[0]) ? kNames[id] : "?"; }
+
 std::string dissidia_save_summary(const std::string& dir) {
     uint8_t key[16];
     if (!psp_sdcrypto::remembered_key(key)) return "";

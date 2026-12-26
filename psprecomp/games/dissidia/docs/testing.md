@@ -44,8 +44,19 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | The always-on stuck-clock detector reports a clock left off 1.0 with its channels and writer | `tagteam_test.py --only sp_clkwatch` (in `--baseline`; `TEST_CLKSTICK=8`; `--env PSPRECOMP_TAGTEAM_CLKWATCH_OFF=1` fails it) | ~14 s |
 | A fight's music plays on, over its loop point, while the settings menu is open | `tagteam_test.py --only sp_pause_music` (in `--baseline`; `--env PSPRECOMP_PAUSE_MUSIC_OLD=1` fails it) | ~55 s |
 | File callbacks, read ahead, depth of the sound queue, the native copy / fill / chunk search, the copy of guest memory | ctest `callback_tests`, `readahead_tests`, `audio_depth_tests`; `tests/run_native_fns_test.sh` (needs the generated `recomp.h`), `tests/run_guest_copy_test.sh`. In the game: the switches in loading.md | seconds |
+| Costume skins without the game: import and rows; the disc's travel and hit bones in a model; sending and the host's decision (losses, a player who leaves, damaged data) | `tests/run_skins_test.sh`, `tests/run_skin_model_test.sh`, `tests/run_skin_net_test.sh` | - |
+| A picture-only change (raised surfaces, gear teeth, grass, camera fade) stays out of the fight | `MP_LOBBY_STAGE=<stage> RBQA_ENV_B='<it switched off>' tools/rollback_suite.py run --only tag2_rb_100`: `[NETSYNC] ... mismatched 0` on both copies. `[HOMING]` distances may differ a little: they are logged on the guessed pass. `PSPRECOMP_NETSYNC_WIDE=1` differs in `extra0/1.lockblk` from frame 164 also with equal settings (open), so run it against that control | ~2 min |
+| The teeth of the castle's gears: count, height, which way they face | `tests/run_gear_teeth_test.sh` | - |
+| Finer stage models: a closed model stays closed, the game's points and borders are kept, limits on growth and triangles, heights on stairs, matrices, planks follow the rail, a ring on a disc stays round, relief stays closed, built poles and crescents (round, as high, closed, the picture's own part) | `tests/run_stage_models_test.sh` (in game: `MX 0` / `MX 1` as below) | - |
+| Round corners: nothing outside the model's walls, no gaps between draws, inner corners, things that stick into each other, light, matrices; which draw has which mesh and when | `tests/run_stone_corners_test.sh`, `tests/run_stage_meshes_test.sh` (in game: debug socket `MX 0`, `MX 1`, `MX 2` = the model's own shapes, the new ones, moved points painted green; with `DCAM 1` + `DCAM LOOK` the same view in all three) | - |
+| Grass: only on level ground that is green in the picture, none through walls or paving, the same every time, never over the limit | `tests/run_stage_grass_test.sh` (in game: debug socket `GRASS 0` to `GRASS 3`) | - |
+| Living stages: a piece of a broken floor is kept once, stays and fades; a hit the rollback takes back leaves no piece, dust or ring; limits | `ctest -R livefx` (in game: debug socket `MARKS`, `WATER`, `AIR` with `0` to `3`; `PSPRECOMP_LIVE_LOG=1`) | - |
+| The Skins page's turning model: pose, damaged models | `tests/run_skin_view_test.sh` | - |
+| A skin's hits stay on the disc's bones in a fight | any offline fight with `PSPRECOMP_SKIN_HITS_LOG=1` (largest difference between a hidden bone and the costume's own; formats.md "Hit bones") | - |
+| Skins online, a joiner without the pack | `RBQA_ENV='PSPRECOMP_MODS=<mods with skins>;PSPRECOMP_TAGTEAM_TEST_SAVELOOK=5' RBQA_ENV_B='PSPRECOMP_MODS=<empty folder>;PSPRECOMP_TAGTEAM_TEST_SAVELOOK=1' tools/rollback_suite.py run --only net_100` (also `tag2_rb_100`, `ffa_rb_100`); the `[SKINS] this match` lines of both logs must be the same. Two copies need two mods folders | - |
 | Logs from a running game (also a phone user adb cannot read) | `tools/pull_log.py HOST` (the game's debug socket, TCP 9999) | - |
 | A fallen CPU slot fighter's pending park (4 s, held back by the human's lock) must not fire on the tag-in rebuilt into the body (issue #206: invisible enemy, FFA never ends) | `tagteam_test.py --only sp_ffa_park_callin` (in `--baseline`; `fast_start ffa4`, `KOLIST=cpu:6` + `KOLIST_NAT=1` + `CALLIN_DELAY=6` + `TEST_PARKHOLD=12`, 1000 and 30 fps; `--env PSPRECOMP_TAGTEAM_PARKCANCEL_OLD=1` makes it fail) | ~1-4 min (2 runs in parallel) |
+| The game must not hang on the way into a fight when an add-on (DLC) file loads slowly: the music start took the loader while the file's callback was still running, then `sceIoClose(-1)` for ever (seen on the RP6, 25 Dec) | `tests/run_loader_guard_test.sh`; in the game: `fast_start.py 1v1 --env PSPRECOMP_MODS=<folder with the DLC mod> --env PSPRECOMP_TEST_NPDRM_DELAY_MS=80` reaches the fight; `--env PSPRECOMP_LOADER_GUARD_OLD=1` makes it hang | 1 s; ~20 s |
 | The last fighter standing is an extra: he is the winner of the finish (camera, victory pose, VICTORY / DEFEATED, result rows per side), and no "level 1 -> 100" between two characters is shown | `tagteam_test.py --only sp_ffa_finwinner` (in `--baseline`; `--env PSPRECOMP_TAGTEAM_FINWINNER_OLD=1` or `PSPRECOMP_TAGTEAM_RESLEVEL_OLD=1` = FAIL) |
 | A player who lost early still sees a fighter in the DEFEATED pose at the end of a free-for-all (was a grey screen) | `tagteam_test.py --only sp_ffa_finpose`; `--env PSPRECOMP_TAGTEAM_FINPOSE_OLD=1` must fail |
 | Two free-for-alls in a row on three copies: the same fighters in the slots of match 2 on every copy (copy B frees last match's files late), and every copy leaves match 1 through the result screen, none goes on to a "round 2" | `tagteam_test.py --only mp_ffa_leftnew` (~8 min; `--env PSPRECOMP_TAGTEAM_LEFTNEW_OLD=1` or `PSPRECOMP_TAGTEAM_FINBOOK_OLD=1` = FAIL) |
@@ -340,6 +351,8 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 
 **Automated runs never publish as real matches to the spectator site.** Every harness that starts a game copy (`battle_test.Game`, `fast_start.py`, `mp_test.Copy` and so mp_fast / mp_diverge / mp_party5 / tagteam_test, `xdev_test.py`, `deck_battle.py`, `android_battle.py`, `tt_remote.py`, `controller_test.py`, `crash_report_test.py`, `ffa_then_2v2.py`, `rollback_suite.py`, `full_regression.sh`) sets `PSPRECOMP_SPECTATE_DEBUG=1`, and the game itself also treats any run with `PSPRECOMP_NO_SAVE` as debug when the flag is unset (`=0` opts out). The server keeps such matches out of the normal history, live list and rankings; watch them at `/watch/?debug=1` (or a local server's `?debug=1`). A NEW tool that launches the game must set `PSPRECOMP_SPECTATE_DEBUG=1` (or `PSPRECOMP_NO_SAVE=1`); details in spectator.md "Debug publishers".
 
+**Single-copy test runs stay off the live party server.** The game's own default is Internet, so `battle_test.py`, `android_battle.py`, `deck_battle.py`, `crash_report_test.py` and `replay_convert.py` write `net_mode=lan` into the settings they start the game with (`battle_test.Game` takes `PSPRECOMP_ADHOC_MODE` when it is set). A NEW tool that writes its own settings must do the same; the log then says `[ADHOC] network: LAN`.
+
 **Extended (release-only) tag-team checks** (`tagteam_test.py --extended`, `full_regression.sh --release`, or by name with `--only`; not in `--baseline`: niche single-player regressions found by hand, each a few `fast_start.py` fights run in parallel; `--env K=V` adds an `_OLD` opt-out to see a check fail; details in tag-team.md "Regression: extended checks"):
 
 | Check | Asserts | ~Time |
@@ -414,6 +427,9 @@ processor and the GPU mostly idle, and at their full 30 / 120 fps with it off. `
 - Speed: with the GPU, drawing is no longer what limits a fast-forwarded run (a 120 fps parity run took 78 s drawing and 79 s with
   drawing off; with llvmpipe, turning drawing off made 120 fps runs 2.6x faster). Several games share the GPU fine.
 - Older notes in this file that say a run used the GPU on Xvfb were wrong: those runs were llvmpipe.
+- Software GL shows small dark dashes on the floor of Order's Sanctuary, near the posts, with every effect off. A real card (GTX 1660, OpenGL and Vulkan) does not: not a fault of the game. Real NVIDIA GL:
+  `SDL_VIDEODRIVER=offscreen __EGL_VENDOR_LIBRARY_FILENAMES=/usr/share/glvnd/egl_vendor.d/10_nvidia.json`.
+- At a frame rate limit a graphics card lowers its clock until the work just fits, so the GPU ms of two settings look the same. Read the clock at the same time (`freq1_input` on AMD) and compare ms x MHz.
 
 ## No window on the user's desktop (`tools/hidden_run.sh`)
 
@@ -531,7 +547,7 @@ Revolver Drive is a ground HP attack (hold the HP attack button, Triangle by def
 - `battle_test.py scan --work W --script S --rates 30,120 --at 3000,13000 [--range 08800000-0A000000]`: RAM snapshots at game times
   at each rate (debug socket `RAW`), lists float words whose change per game second differs between the rates. Noisy (heap
   addresses move between runs); good for narrowing a value down, then use a watch.
-- Script command `gauge <side> <0..10000>`: sets a side's assist gauge (side 0 / 1 = HUD controller order, not fighter order).
+- Script commands `gauge <side> <0..10000>` (EX gauge, status `+0x18`) and `assist <side> <0..10000>` (assist gauge, `+0x1C`): side 0 / 1 = HUD controller order, not fighter order.
 - `PSPRECOMP_ASSIST_GAUGE=1`: `[ASSIST]` (gauge float changes), `[GAUGE_HUD]` (what the HUD reads, percent), `[GAUGE_ADD]`
   (every call of the add routine with the amount), `[GAUGE_DRAIN]` (changes made by the event handler FUN_08AEC7D8).
   `=2` arms the memory-write watch on the first gauge change after 0.5 s.
@@ -747,6 +763,10 @@ setup screen builds (rules 0, judgement 0, strength 5). CPU level: no option (th
 rules / tag team settings: the runtime env aids with `--env` (`PSPRECOMP_TAGTEAM_*`, see tag-team.md).
 Without `--save-dir` the work folder's `ms0` is copied (default work `~/dissidia/work_faststart`; a built tree, see "Pieces"); the fighters' records
 (level, abilities, looks) come from that save.
+
+**Two numbers for a stage.** The battle lobby (`MP_LOBBY_STAGE`, `kStages`) uses the stage's own number: 12 is Edge of Madness, 13 Empyreal Paradox, 14 Sky Fortress, 16 Pandaemonium - Top Floor, 17 Crystal
+Tower. `STAGE_INDEX` / `PSPRECOMP_TEST_FB_STAGE` are positions in the round dialog's list, which leaves out what the save has not unlocked: without Edge of Madness everything after 11 is one lower (Crystal Tower 16).
+The lobby offers only unlocked stages; a locked one forced on it by a test loads a random stage. Checked 25 Dec, two copies on LAN: lobby 11, 13, 14, 16-19 loaded the stage of their name.
 
 **How the direct start works** (`PSPRECOMP_TEST_FAST_BOOT=1`, set by `fast_start.py` and by every `battle_test.Game` that is given the default walk;
 `BT_BOOT=replay` keeps the walk; `[FASTBOOT]` lines in the log):
@@ -1011,6 +1031,12 @@ bug and is not. Measured on a 3440x1440 175 Hz VRR monitor (GNOME 50 Wayland, VR
 (FIFO) 6.67 ms, standard deviation 0.14-0.63, at most 2 uneven frames. On a fixed 175 Hz refresh FIFO would put 150 fps frames on a
 5.71 ms grid (5.7 / 11.4 ms); even 6.67 ms frames mean the refresh followed the game. Both modes show a single 20-26 ms frame every
 few seconds: that comes from the game side, not from presenting.
+A test script turns the clock pacing off, and with it Unlocked and the VRR cap: set `PSPRECOMP_L30_PACE=clock` to measure them.
+If FIFO hitches to 20-26 ms many times a second, check the desktop first: `vkcube --c 1750 --present_mode 2 --wsi wayland` takes 10 s
+at 175 Hz on a healthy one (it took 40 s on a desktop whose graphics driver and window manager had been updated without a restart).
+Below the display's rate the game never waits for the screen, so `[PRESENT_STATS]` looks even with and without VRR. Proof of VRR is the
+display's own refresh: on Windows time `D3DKMTWaitForVerticalBlankEvent` next to the game (165 Hz laptop, 90 fps cap: 91 refreshes a second
+with VRR, 165 without).
 
 ## Building the Android APK on this host
 No desktop needed. One-time setup (done 14 Nov, ~2.7 GB under `~/dissidia/android_vk` and `~/dissidia/android_local`):

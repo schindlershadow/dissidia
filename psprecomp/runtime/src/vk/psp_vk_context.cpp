@@ -396,7 +396,7 @@ bool Context::recreate_surface(std::string* err) {
     return create_surface(err);
 }
 
-bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
+bool Context::create_swapchain(int w, int h, int vsync, std::string* err) {
     if (!surface_) { if (err) *err = "no surface"; return false; }
     VkSurfaceCapabilitiesKHR caps; vkGetPhysicalDeviceSurfaceCapabilitiesKHR(phys_, surface_, &caps);
     uint32_t nf = 0; vkGetPhysicalDeviceSurfaceFormatsKHR(phys_, surface_, &nf, nullptr);
@@ -481,12 +481,13 @@ bool Context::create_swapchain(int w, int h, bool vsync, std::string* err) {
     std::vector<VkPresentModeKHR> pm(np); vkGetPhysicalDeviceSurfacePresentModesKHR(phys_, surface_, &np, pm.data());
     VkPresentModeKHR mode = VK_PRESENT_MODE_FIFO_KHR;
     if (!vsync) for (auto m : pm) { if (m == VK_PRESENT_MODE_IMMEDIATE_KHR) { mode = m; break; } if (m == VK_PRESENT_MODE_MAILBOX_KHR) mode = m; }
+    if (vsync == 2) for (auto m : pm) if (m == VK_PRESENT_MODE_FIFO_RELAXED_KHR) mode = m;   // VRR: a late frame is shown at once
     if (const char* pe = ENV_HOT("PSPRECOMP_VK_PRESENT")) {   // fifo | mailbox | immediate: pick the present mode by hand (pacing tests)
         const VkPresentModeKHR want = !std::strcmp(pe, "mailbox") ? VK_PRESENT_MODE_MAILBOX_KHR : !std::strcmp(pe, "immediate") ? VK_PRESENT_MODE_IMMEDIATE_KHR : VK_PRESENT_MODE_FIFO_KHR;
         for (auto m : pm) if (m == want) mode = m;
     }
-    psp_perfline::present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other";
-    std::fprintf(stderr, "[VK] present mode %s (of %u)\n", mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other", np);
+    psp_perfline::present_mode = mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "FIFO_RELAXED" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other";
+    std::fprintf(stderr, "[VK] present mode %s (of %u)\n", mode == VK_PRESENT_MODE_FIFO_KHR ? "FIFO" : mode == VK_PRESENT_MODE_FIFO_RELAXED_KHR ? "FIFO_RELAXED" : mode == VK_PRESENT_MODE_MAILBOX_KHR ? "MAILBOX" : mode == VK_PRESENT_MODE_IMMEDIATE_KHR ? "IMMEDIATE" : "other", np);
     uint32_t cnt = std::max(caps.minImageCount + 1, 3u);
     if (caps.maxImageCount && cnt > caps.maxImageCount) cnt = caps.maxImageCount;
     VkSwapchainCreateInfoKHR si{VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR};

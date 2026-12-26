@@ -1,7 +1,7 @@
 // WebDAV and Google Drive providers: see psp_cloud_providers.h.
 #include "psp_cloud_providers.h"
 
-#include "psp_http.h"
+#include "hle/psp_http.h"
 
 #include <mutex>
 #include <algorithm>

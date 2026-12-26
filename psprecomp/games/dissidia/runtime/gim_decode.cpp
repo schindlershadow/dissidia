@@ -23,10 +23,10 @@ struct Gim {
 
 void walk(const uint8_t* d, size_t n, size_t off, size_t end, Gim* g, int depth) {
     if (depth > 8) return;
-    while (off + 16 <= end && off + 16 <= n) {
+    while (off + 16 <= end) {
         const uint16_t id = rd16(d + off);
         const uint32_t size = rd32(d + off + 4);
-        if (size < 16 || off + size > n) return;
+        if (size < 16 || size > end - off) return;   // (past its group: blocks would be read over and over)
         if (id == 2 || id == 3) {
             walk(d, n, off + 16, off + size, g, depth + 1);
         } else if (id == 4 || id == 5) {
@@ -86,7 +86,7 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
     if (!bpp) return fail("unsupported pixel format");
     const size_t rowb = (size_t(im.w) * size_t(bpp) + 7) / 8;
     const size_t pitch = im.order ? (rowb + 15) / 16 * 16 : rowb;
-    const size_t need = pitch * size_t(im.h);
+    const size_t need = pitch * (im.order ? (size_t(im.h) + 7) / 8 * 8 : size_t(im.h));   // a swizzled picture is stored in whole 8-row blocks
     if (im.data + need > n) return fail("image data truncated");
     // Linear rows (undo the PSP swizzle when set).
     std::vector<uint8_t> lin(pitch * size_t(im.h));
@@ -101,7 +101,7 @@ bool gim_decode(const uint8_t* d, size_t n, int index, GimImage* out, std::strin
                     if (y < im.h) std::memcpy(&lin[size_t(y) * pitch + bx * 16], src + i, 16);
                 }
     } else {
-        std::memcpy(lin.data(), d + im.data, need);
+        std::memcpy(lin.data(), d + im.data, lin.size());
     }
     std::vector<uint32_t> pal;
     if (im.fmt >= 4) {

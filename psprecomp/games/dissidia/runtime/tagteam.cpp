@@ -27,6 +27,8 @@
 #include "tagteam_result.h"
 #include "tagteam_teams.h"
 #include "tagteam_lobby.h"
+#include "skins.h"
+#include "skin_share.h"
 #include "psp_ge_draw.h"
 #include "package_mods.h"
 #include "hle/psp_hle.h"
@@ -363,7 +365,7 @@ constexpr uint32_t GB_REGS = 0x09B6F2B4u;        // the characters this player r
 struct NetPlayer { int party = -1; bool host = false, local = false, overflow = false; uint8_t room_count = 0; uint8_t mode = 0, serial = 0, cpu_mask = 0, own_mask = 0; int n = 0; uint8_t regs[5] = {}; uint8_t mac[6] = {};
     uint8_t cfg[5][3] = {{5,0,0},{5,0,0},{5,0,0},{5,0,0},{5,0,0}};
     // The CPU party (docs "Proper PvE"): only the host's counts. Up to 5 CPU rows for the party OPPOSITE the host's (no human of it needed): characters and settings, bytes 24-39 of the beacon.
-    uint8_t look2 = 0;   // [ONLOOK]: the outfit (LOOK 1-8 from his own save) of his first / second own row, low / high nibble (beacon byte 39, roster byte 54)
+    uint8_t look2 = 0;   // [ONLOOK]: the outfit (LOOK 1-12 from his own save) of his first / second own row, low / high nibble (beacon byte 39, roster byte 54)
     uint8_t lv_row[5] = {};   // his save level of each own registered row (beacon bytes 48..52, 0 = none / an older build)
     uint8_t adj_row[5] = {}; uint8_t job = 0, job_tag = 0, cpu_job[4] = {}, ready = 0, cpu_seed = 0;   // adj: this player's Adjust Level entries (char, level) in beacon bytes 34..39
        // the jobs of this player's main / tag-in rows (beacon bytes 27 / 28) and, from the host, the CPU teams' jobs
@@ -633,7 +635,7 @@ int save_look(int charId) {
     if (const char* t = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_SAVELOOK")) return std::atoi(t);   // test aid: every character of this machine's save wears that look
     const uint32_t base = static_cast<uint32_t>(g_ram[psp_off(0x089D712Cu)]) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Du)]) << 8) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Eu)]) << 16) | (static_cast<uint32_t>(g_ram[psp_off(0x089D712Fu)]) << 24);
     if (base < 0x08800000u || base >= 0x0A000000u) return 0;
-    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) { const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))]; return lk >= 1 && lk <= 8 ? lk : 0; }
+    for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) { const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))]; return lk <= dissidia_skins::kLastCostume && dissidia_skins::costume_ok(lk) ? lk : 0; }
     return 0;
 }
 bool ownteams_on();   // below
@@ -671,7 +673,7 @@ void mp_sync_mode() {
     { static uint8_t last[5] = {}; uint32_t h = 0; for (int r = 0; r < 5; r++) { uint8_t a = 0; const uint8_t c = g_me.regs[r]; if (g_ram && c && c < 0x40 && !ENV_HOT("PSPRECOMP_TAGTEAM_ADJLV_OFF")) { a = adj_local(c); } g_me.adj_row[r] = a; h = h * 131 + a; }
       key[63] = static_cast<uint8_t>(h ^ (h >> 8)); static uint8_t lregs[5] = {}; if (g_log && (std::memcmp(last, g_me.adj_row, 5) != 0 || std::memcmp(lregs, g_me.regs, 5) != 0)) { std::memcpy(last, g_me.adj_row, 5); std::memcpy(lregs, g_me.regs, 5); std::fprintf(stderr, "[ADJLV] sending rows (chars %d %d %d %d %d) levels %d %d %d %d %d%s\n", g_me.regs[0], g_me.regs[1], g_me.regs[2], g_me.regs[3], g_me.regs[4], last[0], last[1], last[2], last[3], last[4], (g_me.host && g_me.bp_n > 0) ? " (host CPU party: bytes taken, not sent)" : ""); } }
     { uint8_t lk = 0; int k = 0; static const bool lo = ENV_HOT("PSPRECOMP_TAGTEAM_ONLOOK_OLD") != nullptr;
-      for (int r = 0; r < 5 && k < 2 && !lo; r++) if ((g_me.own_mask >> r) & 1) { const int l = save_look(g_me.regs[r]); lk = static_cast<uint8_t>(lk | ((l >= 1 && l <= 8 ? l : 1) << (4 * k))); k++; }
+      for (int r = 0; r < 5 && k < 2 && !lo; r++) if ((g_me.own_mask >> r) & 1) { const int l = save_look(g_me.regs[r]); lk = static_cast<uint8_t>(lk | ((dissidia_skins::costume_ok(l) ? l : 1) << (4 * k))); k++; }
       g_me.look2 = lk; key[55] = lk; }
     key[62] = g_me.ready; key[56] = g_me.job; key[57] = g_me.job_tag; for (int k = 0; k < 4; k++) key[58 + k] = g_me.host ? g_me.cpu_job[k] : 0;
     uint8_t lob[8] = {}; dissidia_tagteam_lobby_encode(lob); if (g_me.host) std::memcpy(key + 47, lob, 8);
@@ -1292,7 +1294,7 @@ std::string face_code(int ch, uint32_t actor = 0) {
 // Looks: Alt 1 / Alt 2 (2 / 3) are other model entries (P_<code>_2P / _3P), and DLC looks (4..) are model entries too
 // (P_<code>_4P ..), with the look also in the record's +0x774. In a single player Free-for-all every lookup of a picked
 // character's entry (model load, extras, slot rebuilds, file finds) gives the look's entry.
-int look_entry_max() { static const int m = ENV_HOT("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : 8; return m; }
+int look_entry_max() { static const int m = ENV_HOT("PSPRECOMP_TAGTEAM_DLCLOOK_OLD") ? 3 : dissidia_skins::kLastNetCostume; return m; }
 uint32_t info_for_char_look(int charId, int look) {
     const uint32_t t = rd(0x089D4968u), h = ok(t, 8) ? rd(t) : 0u;
     if (!ok(h, 16) || look < 2 || look > look_entry_max()) return 0;
@@ -1303,7 +1305,7 @@ uint32_t info_for_char_look(int charId, int look) {
         const uint8_t ty = g_ram[psp_off((r + 8u))]; if (ty == 5 || ty == 8 || ty == 13) continue;
         char nm[17] = {}; std::memcpy(nm, g_ram + psp_off((r + 36u)), 16);
         const size_t len = strnlen(nm, 16);
-        if (len >= 6 && nm[0] == 'P' && nm[1] == '_' && nm[len - 1] == 'P' && nm[len - 3] == '_' && nm[len - 2] == '0' + look) {
+        if (len >= 6 && nm[0] == 'P' && nm[1] == '_' && nm[len - 1] == 'P' && nm[len - 3] == '_' && nm[len - 2] == dissidia_skins::costume_char(look)) {
             static std::set<int> logged; if (logged.insert(charId * 16 + look).second) std::fprintf(stderr, "[FFA] char %d look %d: model entry %s (id %u)\n", charId, look, nm, rdh(r));
             return r;
         }
@@ -1337,9 +1339,9 @@ int fighter_look(uint32_t a) {
     if (!mold && actor_char(a) > 0 && g_ram[psp_off((REC_BASE + 0x1060u * sd))] == actor_char(a)) {
         const uint16_t model = rdh(REC_BASE + 0x1060u * sd + 0xF3Au);
         for (int k = 2; k <= look_entry_max(); k++) if (const uint32_t e = info_for_char_look(actor_char(a), k); e && rdh(e) == model) return k;
-        if (lk >= 2 && lk <= 8 && !info_for_char_look(actor_char(a), lk)) return 1;   // (an outfit with no model entry of its own, e.g. a DLC look the files lack: it wears the 1P model)
+        if (lk >= 2 && dissidia_skins::costume_ok(lk) && !info_for_char_look(actor_char(a), lk)) return 1;   // (an outfit with no model entry of its own, e.g. a DLC look the files lack: it wears the 1P model)
     }
-    return lk >= 1 && lk <= 8 ? lk : 1;
+    return dissidia_skins::costume_ok(lk) ? lk : 1;
 }
 int ffa_seat_of(uint32_t a);
 static bool seat_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LOOKSEAT_OLD") != nullptr; return o; }
@@ -1367,7 +1369,7 @@ int dup_alt_look(int charId, int curLook, uint32_t self) {
         auto it = memo.find(key);
         if (it == memo.end()) {
             unsigned used = 0; for (const auto& kv : memo) if (kv.first.second == charId && kv.first.first != key.first) used |= 1u << kv.second;
-            const int lmax = seat_old() ? 3 : look_entry_max();   // a 4th copy may wear a DLC outfit when its files are there
+            const int lmax = seat_old() ? 3 : std::min(look_entry_max(), dissidia_skins::kFirstCostume - 1);   // a 4th copy may wear the official DLC outfit when its files are there; never an added skin: the other machines may not have it
             int pick = c; if ((used >> c) & 1u) { pick = c; for (int lk = 1; lk <= lmax; lk++) if (!((used >> lk) & 1u) && (lk == 1 || info_for_char_look(charId, lk))) { pick = lk; break; } }
             it = memo.emplace(key, pick).first;
             if (g_log) std::fprintf(stderr, "[LOOKPLAN] t=%.2fs seat %d char %d: outfit %d decided for the match (asked %d, worn by others %X)\n", dissidia_battle_age() / 60.0f, key.first, charId, pick, c, used);
@@ -2013,7 +2015,7 @@ uint32_t record_for(uint32_t G, int newChar) {
     struct LookSide { int old; LookSide(uint32_t g) : old(g_look_side_val) { g_look_side_val = (g >= REC_BASE && g < REC_BASE + 2u * 4192u) ? static_cast<int>((g - REC_BASE) / 4192u) : -1; } ~LookSide() { g_look_side_val = old; } } look_side_(G);
     const uint32_t R = record_for_raw(G, newChar);
     if (R == g_rec_scratch && R && g_force_look.gen == g_battle_gen && g_force_look.charId == newChar && g_force_look.side == g_look_side_val) { gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(g_force_look.look); g_force_look.gen = ~0u; }
-    else if (R == g_rec_scratch && R && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); lk >= 1 && lk <= 8) gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
+    else if (R == g_rec_scratch && R && !ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD")) if (const int lk = dissidia_tagteam_ffa_char_look(newChar); dissidia_skins::costume_ok(lk)) gw_b(g_ram, psp_off((R + 0x774u))) = static_cast<uint8_t>(lk);   // the FFA pick's LOOK
     if (R != G && R == g_rec_scratch && R) { rules_filter_record(R); g_made_rec_gen = g_battle_gen; }
     return R;
 }
@@ -21637,7 +21639,7 @@ void ffa_test_p1() { static bool done = false; if (done) return; done = true; ff
 void dissidia_tagteam_ffa_p1_get(uint8_t out[2]) { ffa_test_p1(); out[0] = g_ffa_p1[0]; out[1] = g_ffa_p1[1]; }
 // The LOOK each Free-for-all fighter was given in Player Select (slot 0 = P1 .. 3 = P4; [0] main, [1] tag-in; 0 = not
 // picked there: the save's) (declared above, zero-initialised)
-void dissidia_tagteam_ffa_look_set(int slot, int field, int look) { if (slot < 0 || slot > 3 || field < 1 || field > 2) return; g_ffa_look[slot][field - 1] = static_cast<uint8_t>(look >= 1 && look <= 8 ? look : 0); }
+void dissidia_tagteam_ffa_look_set(int slot, int field, int look) { if (slot < 0 || slot > 3 || field < 1 || field > 2) return; g_ffa_look[slot][field - 1] = static_cast<uint8_t>(dissidia_skins::costume_ok(look) ? look : 0); }
 // The human's own members (single player party, rows not set to CPU) come in with the LOOK his save has for them
 // (+0x774 of the save record, the Party / Player Select value), not the default entry.
 int own_member_look(int charId) {
@@ -21651,11 +21653,16 @@ int own_member_look(int charId) {
     for (uint32_t i = 0; i < 31; i++) if (g_ram[psp_off((0x089CBC98u + i))] == charId) {
         const int lk = g_ram[psp_off((base + 0xF58u + 0x778u * i + 0x774u))];
         static std::set<int> logged; if (lk > 1 && logged.insert(charId).second) std::fprintf(stderr, "[OWNLOOK] char %d: the human's own member wears look %d from his save\n", charId, lk);
-        return lk >= 1 && lk <= 8 ? lk : 0; }
+        return dissidia_skins::costume_ok(lk) ? lk : 0; }
     return 0;
 }
 int dissidia_tagteam_look_model_id(int charId, int look) { const uint32_t r = info_for_char_look(charId, look); return r ? static_cast<int>(rdh(r)) : -1; }
 int dissidia_tagteam_look_entry_max() { return look_entry_max(); }   // direct_battle.cpp: the highest look that is a model entry of its own (P_<code>_<n>P)
+bool dissidia_tagteam_own_picks(DissidiaSkinPick out[2]) {   // this player's own fighters among his first two rows, as look2 sends them
+    if (!g_me.n || !g_me.own_mask) return false;
+    for (int r = 0, k = 0; r < 5 && k < 2; r++) if ((g_me.own_mask >> r) & 1) { if (!((g_me.cpu_mask >> r) & 1)) out[k] = {g_me.regs[r], save_look(g_me.regs[r])}; k++; }
+    return true;
+}
 int dissidia_tagteam_ffa_char_look(int charId) {
     if (g_watch.on) { int look = 0; if (g_watch.look.ch == charId) watch_info(charId, g_watch.look.costume, look); return look; }   // (never this player's own outfits)
     if (const char* tl = ENV_HOT("PSPRECOMP_TAGTEAM_TEST_LOOKS")) {   // test aid "<charId>:<look>[,..]": the human's own look of that character (his side only), whatever his save has
@@ -21667,14 +21674,14 @@ int dissidia_tagteam_ffa_char_look(int charId) {
     // the battle's roster owns wears that player's outfit, on every copy. Otherwise (several owners, unknown driver)
     // the default, then the same-outfit rule.
     if ((psp_adhoc_in_session() || comms_battle()) && charId > 0 && !ENV_HOT("PSPRECOMP_TAGTEAM_ONLOOK_OLD") && g_snap_valid) {
-        auto row_look = [&](const NetPlayer& p) { int k = 0; for (int r = 0; r < p.n && r < 5; r++) if ((p.own_mask >> r) & 1) { if (p.regs[r] == charId && !((p.cpu_mask >> r) & 1)) return k < 2 ? (p.look2 >> (4 * k)) & 15 : 1; k++; } return 0; };
+        auto row_look = [&](const NetPlayer& p) { int k = 0; for (int r = 0; r < p.n && r < 5; r++) if ((p.own_mask >> r) & 1) { if (p.regs[r] == charId && !((p.cpu_mask >> r) & 1)) { const int lk = k < 2 ? (p.look2 >> (4 * k)) & 15 : 1; return lk >= dissidia_skins::kFirstCostume ? dissidia_skin_match_look(p.mac, charId) : lk; } k++; } return 0; };   // (an added skin: what the group agreed on)
         int owners = 0, look = 0;
         if (g_look_driver >= 0) {   // the fighter's driver is known (an extra made for a player's row): his outfit for that character
             const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
             if (g_look_driver < static_cast<int>(ps.size())) { look = row_look(*ps[static_cast<size_t>(g_look_driver)]); owners = look ? 1 : 0; }
         }
         if (!owners) for (const NetPlayer& p : g_snap) if (const int l = row_look(p)) { owners++; look = l; }
-        if (owners == 1 && look >= 1 && look <= 8) { static std::set<int> lg; if (lg.insert(charId * 16 + look + 1000 * static_cast<int>(g_battle_gen & 0xFFFF)).second) std::fprintf(stderr, "[ONLOOK] char %d: outfit %d (its owner's pick)\n", charId, look); return look; }
+        if (owners == 1 && dissidia_skins::costume_ok(look)) { static std::set<int> lg; if (lg.insert(charId * 16 + look + 1000 * static_cast<int>(g_battle_gen & 0xFFFF)).second) std::fprintf(stderr, "[ONLOOK] char %d: outfit %d (its owner's pick)\n", charId, look); return look; }
         return 0;
     }
     if (!sp_ffa_custom()) return own_member_look(charId);

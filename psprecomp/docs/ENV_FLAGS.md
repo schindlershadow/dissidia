@@ -124,10 +124,18 @@ backend is not built in or no device is usable the runtime stops at start-up (se
 `0` (default on desktops) or `1` (default on Android). Vertical sync: with `1` each frame waits for the display (Vulkan FIFO present mode, GL
 swap interval -1 where the driver offers adaptive sync, else 1), so the picture never tears, and on a variable refresh rate display
 (FreeSync, G-Sync, HDMI VRR) the refresh follows the game's frame rate. With `0` frames are shown at once (Vulkan IMMEDIATE / MAILBOX, GL
-swap interval 0). Also Settings > Display > Vertical Sync (saved as `vsync=0|1`, changes at the next frame, wins over this variable).
+swap interval 0). `2` = VRR: like `1`, but a late frame is shown at once (Vulkan FIFO_RELAXED where the driver has it) and an Unlocked
+battle is capped just under the display's refresh rate (59 at 60 Hz, 116 at 120, 138 at 144, 224 at 240). Also Settings > Display > Vertical Sync (saved as `vsync=0|1|2`; unset there = `auto`: VRR in fullscreen on a display whose EDID reports it, else `1`; changes at the next frame, wins over this variable).
 `runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
+
+### `PSPRECOMP_DYNAMIC_RES`
+On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
+chosen scale (`runtime/include/psp_dynres.h`). Also Settings > Graphics > Dynamic Resolution (saved as `dynamic_res=0|1`, wins over this variable).
+Each change is logged as `[DYNRES] 8x -> 5.4x: gpu .. ms, frame .. ms (slowest ..), goal 60 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>` (with it on)
+changes the scale every so many seconds whatever the load: `slowest` on the next line is the worst frame after the switch.
+On a virtual display (Xvfb) with the NVIDIA driver the present call waits for the GPU; measure there with `PSPRECOMP_VK_NO_PRESENT=1`.
 
 ### `PSPRECOMP_DISC0`
 - **Read in:** `runtime/src/main.cpp`
@@ -317,6 +325,7 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_INTERP` (`_GUESS`, `_TURN`, `_MESH`, `_SPLINE`, `_2D`, `_LOG`, `_TRACE`, `_DUMP`) | `runtime/src/psp_ge_draw.cpp`, `vk/vkgl_core.cpp` | `0` / `1` / `2`, `=0` | Drawing the frames between two gameplay frames, its parts one by one, and its logs (games/dissidia/docs/frame-rate.md "Drawing the frames between"). |
 | `PSPRECOMP_IO_LOG` | `runtime/src/hle/psp_hle_io.cpp`, `psp_hle_kernel_thread.cpp` | `=1` | A line for every file read and callback; otherwise only the first ones are printed. |
 | `PSPRECOMP_VK_NO_PRELOAD` | `runtime/src/vk/vkgl_api.cpp` | presence | Do not open the Vulkan driver on a thread of its own at the start. |
+| `PSPRECOMP_WALLCACHE_OLD` | `runtime/src/psp_ge_draw.cpp` | presence | The walls kept for the camera and the mini map: pieces that move stay 30 s too, and the map is cut anew whenever their number changes (check `sp_target_lines`). |
 | `PSPRECOMP_VK_PRELOAD_OLD` | `runtime/src/vk/vkgl_api.cpp` | presence | The window does not wait for that thread's Vulkan instance: a crash at the start (check `tools/start_test.py`). |
 | `PSPRECOMP_SETTINGS_CHECK` | `runtime/src/hle/psp_settings_render.inc` | presence | Paint every picture of the settings menu a second time from nothing and compare (`[SETTINGS]` lines). |
 | `PSPRECOMP_CAM_EVEN_OLD` | `games/dissidia/runtime/camera.cpp` | presence | The camera's uneven steps above 30 fps, from before the fix (A/B test). |
@@ -329,11 +338,23 @@ flags toggle individual experimental fixes/band-aids in a game module.
 | `PSPRECOMP_RT_MEMO_OLD`, `PSPRECOMP_RT_MEMO_VERIFY` | `runtime/src/psp_ge_draw.cpp` | `=1` | Ray tracing's CPU side (issue #255). OLD: the stage's fixed draws, its small glow quads and the reflectivity mask's stage triangles are looked up / worked out again every frame. VERIFY (test): each remembered result is compared with a fresh one, `[RTMEMO]` lines count them. |
 | `PSPRECOMP_TAGTEAM_OWNPARTY_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | Online tag modes: retail's Party Select join messages place the members again (off: every copy places them itself from the member table). |
 | `PSPRECOMP_TAGTEAM_OWNSTART_OLD`, `PSPRECOMP_TEST_OWNSTART_LAG` | `games/dissidia/runtime/own_session.cpp`, `games/dissidia/runtime/tagteam_menu.cpp` | `=1`, `=<ms>` | OLD: the start's confirm records go over retail's session again. LAG (test): this copy's records leave that much later. |
+| `PSPRECOMP_LOADER_GUARD_OLD`, `PSPRECOMP_TEST_NPDRM_DELAY_MS` | `games/dissidia/runtime/loader_guard.cpp`, `runtime/src/hle/psp_hle_io.cpp` | `=1`, `=<ms>` | OLD: file requests may start inside another one again. DELAY (test): slow storage while an add-on file is opened; 80 with OLD hangs the game before the first fight. |
 | `PSPRECOMP_TAGTEAM_OVFREC_OLD` | `games/dissidia/runtime/tagteam.cpp` | `=1` | An online player past the 10th no longer builds its own fighter record rows (every copy then uses its own save for them: desync). |
 | `PSPRECOMP_RT_LEN`, `PSPRECOMP_RT_DEBUG`, `PSPRECOMP_CONTACT_AMT` | `psp_screenfx.cpp`, `psp_ge_draw.cpp`, `vk/*` | float / presence / float | Ray length (default 40 world units); log the ray-query scene build; override the contact-shadow strength (1.0 with `PSPRECOMP_SSAO=0` makes the shadow mask visible). |
 | `PSPRECOMP_SELF_SHADOW`, `PSPRECOMP_RT_SELF_LEN` | `psp_ge_draw.cpp`, `psp_screenfx.cpp` | `1` / float | `1`: fighters shadow their own bodies again (off by default: the low-poly models and their hair / fur cards blotched faces and bodies; the stage and objects still shadow fighters). On a fighter pixel, fighter triangles closer than `PSPRECOMP_RT_SELF_LEN` world units (default 3) along a ray-traced shadow ray are treated as its own body. |
 | `PSPRECOMP_FX_DEPTH_SNAP`, `PSPRECOMP_FX_SHOW` | `runtime/src/psp_screenfx.cpp` | `=0` / seconds | DEPTH_SNAP=0: the screen-space passes read the depth unsnapped as before (at render scale 2 a half-resolution pixel centre is on a depth texel border; Adreno rounded it inconsistently and AO / ray-traced shadows drew lines on walls). FX_SHOW=<s>: from <s> seconds after the first 3D frame the picture is the AO x shadow factor alone (debug). |
 | `PSPRECOMP_REFLECTIVITY`, `PSPRECOMP_REFL_MASK_DEBUG`, `PSPRECOMP_REFL_LOG` | `runtime/src/psp_refl_table.cpp`, `psp_screenfx.cpp`, `psp_ge_draw.cpp` | path / presence | Which surfaces reflect (issue #2, docs/GRAPHICS.md "Screen-space effects"). REFLECTIVITY: the per-texture reflectivity file (default `reflectivity.txt` in the working directory; `<texture-pack id> <reflectivity> [roughness] [metal] [water]` per line, overrides the game's built-in list, re-read when it changes). REFL_MASK_DEBUG: tint reflective surfaces green by reflectivity. REFL_LOG: print each surface texture id once with its material and the stage id. `PSPRECOMP_REFL_BLUR` (half-res texels at roughness 1, default 10), `PSPRECOMP_REFL_BLUR_OFF`, `PSPRECOMP_REFL_ROUGH_JITTER` (ray-traced lobe at roughness 1, default 0.12): glossy reflections. `PSPRECOMP_REFL_WAVE` (0.8), `PSPRECOMP_REFL_WAVE_MAX` (0.08): how far a water material's ripples bend its reflection. |
+| `PSPRECOMP_QUALITY` | `runtime/src/psp_settings.cpp` | `auto` / `battery` / `low` / `medium` / `high` / `ultra` | Quality preset (settings row, saved as `quality`). [GRAPHICS.md](GRAPHICS.md#quality-presets). |
+| `PSPRECOMP_RELIEF` | `runtime/src/psp_relief.cpp` | `0`-`3` | Raised Surfaces: Off / Low / Medium / High (settings row, saved as `relief`). Unset: by the GPU. [GRAPHICS.md](GRAPHICS.md#surface-relief). |
+| `PSPRECOMP_GRASS` | `runtime/src/psp_grass.cpp` | `0`-`3` | Grass: Off / Low / Medium / High (settings row, saved as `grass`). Unset: by the GPU. [GRAPHICS.md](GRAPHICS.md#grass). |
+| `PSPRECOMP_TREES` | `runtime/src/psp_grass.cpp` | `0`-`3` | Leafy trees: Off / Low / Medium / High. Unset: the Quality preset. [GRAPHICS.md](GRAPHICS.md#trees). |
+| `PSPRECOMP_CRYSTALS` | `runtime/src/psp_relief.cpp` | `0`-`3` | Crystals one sees into: Off / Low / Medium / High. Unset: the Quality preset. [GRAPHICS.md](GRAPHICS.md#crystals). |
+| `PSPRECOMP_WIND_STEP` | `runtime/src/psp_grass.cpp` | ms | Moves the wind by this much every picture instead of by the clock, for films. [GRAPHICS.md](GRAPHICS.md#grass). |
+| `PSPRECOMP_MARKS` | `runtime/src/psp_livefx.cpp` | `0`-`3` | The broken floor of a slam stays, with dust: Off / Low / Medium / High. Unset: the Quality preset. [GRAPHICS.md](GRAPHICS.md#living-stages). |
+| `PSPRECOMP_WATER` | `runtime/src/psp_livefx.cpp` | `0`-`3` | Rings and splashes on water: Off / Low / Medium / High. Unset: the Quality preset. [GRAPHICS.md](GRAPHICS.md#living-stages). |
+| `PSPRECOMP_AIR` | `runtime/src/psp_livefx.cpp` | `0`-`3` | What floats in a stage's air: Off / Low / Medium / High. Unset: the Quality preset. [GRAPHICS.md](GRAPHICS.md#living-stages). |
+| `PSPRECOMP_LIVE_FLIP`, `PSPRECOMP_LIVE_LOG` | `runtime/src/psp_livefx.cpp` | seconds / presence | Switch the three above off and on every s seconds and log the GPU time of each; log each piece of a broken floor that is kept. |
+| `PSPRECOMP_RELIEF_MAP`, `PSPRECOMP_RELIEF_LOG`, `PSPRECOMP_RELIEF_FLIP` | `runtime/src/psp_ge_texture.cpp`, `psp_relief.cpp` | path / presence / seconds | A rule file instead of the built-in rules; log stage textures without a rule; switch off and on every s seconds and log the GPU time. |
 | `PSPRECOMP_VK_RT_REFL` | `runtime/src/psp_screenfx.cpp`, `psp_ge_draw.cpp`, `vk/*` | `=0` .. `=3` | Initial level of Ray-Traced Reflections (settings row, saved as `rt_refl_level`; same default level and availability as Ray-Traced Shadows). On, the floor reflection is a ray query along the reflected view ray (closest hit) instead of the screen-space march, and the Reflections row is hidden. Independent of `PSPRECOMP_VK_RT` (either one makes the draw path capture the frame's triangles + per-triangle colours). |
 | `PSPRECOMP_RT_REFL_LEN`, `PSPRECOMP_RT_SKY_AMT`, `PSPRECOMP_RT_SKY_R/G/B` | `psp_screenfx.cpp` | float | Reflection ray length (default 300 world units, long enough to reach the sky dome); strength of a reflection of the sky relative to geometry (0.4: the floor texture already carries a baked sky); colour shown when the ray hits nothing and the sky is off screen (0.45 0.55 0.75). `PSPRECOMP_FX_SKY_DIST` (view units, default 150) decides what counts as the dome. |
 | `PSPRECOMP_RT_REFL_SPLIT`, `PSPRECOMP_RT_REFL_DEBUG`, `PSPRECOMP_REFL_ONLY` | `psp_screenfx.cpp` | presence | Debug views for the ray-traced reflection. SPLIT: the left half of the picture keeps the screen-space reflection, the right half is ray-traced (same frame, so a screenshot is a before/after). DEBUG: tints the floor by what the ray found (red hit shaded by the triangle colour, green hit visible on screen, yellow sky from the picture, blue miss). REFL_ONLY: write the reflection layer instead of blending it (the game's glow pass saturates it; DEBUG is more useful). |
@@ -401,9 +422,10 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan` and an Adreno GPU. A driver that crashed during start-up is skipped until it is picked again. |
 | `PSPRECOMP_GPU_DRIVER_DIR` | `psp_gpu_driver.cpp`, `psp_android.cpp` | path | Where drivers are installed (default `<app internal storage>/gpu_drivers`; it must not be on the sd card). |
 | `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default `K11MCH1/AdrenoToolsDrivers`). |
+| `TU_DEBUG` | the Turnip driver itself | `sysmem`, `gmem`, empty | Draw straight to memory / in tiles / the driver's own guess. Unset on an Adreno 730-799: the game sets `sysmem` (`direct_drawing`). [VULKAN_PORT.md](VULKAN_PORT.md) has the numbers. |
 | `PSPRECOMP_VK_RECORD` | `vk/psp_vk_glsl.cpp` | `1` / `0` | Write every shader source handed to the SPIR-V cache to `<cache>/src/<hash>.<stage>.glsl` (default on for Android, off elsewhere): how `android/shaders/` is kept complete. |
 | `PSPRECOMP_SHADER_PACK` | `vk/psp_vk_warmup.cpp` | file | Shader pack to compile at start ("Preparing graphics"); default `shaders.pack` (cwd, then next to the executable) (Android: the APK's `assets/shaders.pack`). |
-| `PSPRECOMP_PIPE_CACHE` | `vk/vkgl_core.cpp` | 0 | 0 = no pipeline cache file / pipeline record list / start-up pipeline warm-up (`pipecache_<uuid>.bin`, `pipelines_<uuid>.rec` in the Vulkan cache folder). |
+| `PSPRECOMP_PIPE_CACHE` | `vk/vkgl_core.cpp` | 0 | 0 = no pipeline cache file / pipeline record list / start-up pipeline warm-up (`pipecache_<uuid>.bin`, `pipelines_<uuid>.rec` in the Vulkan cache folder; `<uuid>_nort` when the environment turns all ray tracing off). |
 | `PSPRECOMP_VK_SELFTEST` | `vk/psp_vk_selftest.cpp` | 0 / fail | 0 = skip the known-picture test of the Vulkan driver at start; `fail` forces it to fail (tests the OpenGL fallback). |
 | `PSPRECOMP_WARMUP_DELAY_MS` | `vk/psp_vk_warmup.cpp` | ms | Testing: wait this long after each shader of the start-up compile so the "Preparing graphics" screen can be looked at. |
 | `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp` | fraction of a vblank period, default `0.5`; `0` = off | Above 60 Hz a frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
@@ -415,7 +437,9 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_X11EXIT_OLD` | `psp_event_loop.cpp` | `1` | Linux: when the X server goes away the game ends at once. `1`: Xlib's `exit()`, which crashed or hung. |
 | `PSPRECOMP_CRASHEXIT_OLD` | `psp_crashreport.cpp` | `1` | Android: an exit record from before the last run started is ignored (a power loss leaves no record, so the newest one is an earlier run's crash). `1`: it counts. |
 | `PSPRECOMP_VK_JOIN` | `vk/vkgl_core.cpp` | `0` / `alt` | `0`: draw every strip of a GE draw by itself; `alt`: test, on and off in turn. By default the strips of one draw go as one indexed draw (`join_segments`). |
-| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time; harmless, no measurable gain on the RP6. |
+| `PSPRECOMP_ADPF` | `psp_android.cpp` | `0` = off | Android performance hint session (API 33) reporting the frame time (`psp_frame_hint.h`), also while a busy fight is stuck at half the rate; not in menus and loads. In such a fight the presenting thread also stays busy for some frames (`PspFrameKick`): that brings the clock up, the hint alone does not. |
+| `PSPRECOMP_STAY_AWAKE` | `psp_present_sync.cpp` | `0` / `1` | Linux, Windows and Mac with a graphics chip that shares the processor's power: the render thread stays awake during a slow fight (`docs/GRAPHICS.md` "Quality presets"). `0` = never, `1` = always, also with a graphics card. |
+| `PSPRECOMP_SKIP_OFFSCREEN` | `psp_ge_draw.cpp` | `0` / `2` | `0` = also draw the stage pieces the camera does not show; `2` = skip them only every other second of the clock (two pictures of one frozen scene). |
 
 
 ## Controllers (dissidia / generic runtime, `psp_padmap.cpp`)
@@ -430,6 +454,14 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_BUTTON_PROMPTS=auto\|psp\|xbox\|playstation\|nintendo\|keyboard` | what the button symbols look like (Controls > Button Prompts; default `auto`, the device player 1 used last) |
 | `PSPRECOMP_NO_TEXTURE_EDITS=1` | the game's textures keep the PSP's button symbols, whatever the style |
 | `PSPRECOMP_PROMPTS_LOG=1` | log every redrawn texture with its time, and the keys of other textures of the same sizes |
+| `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 
 See games/dissidia/docs/controllers.md.
+
+## RetroAchievements
+
+| Variable | Where | Values | What |
+|---|---|---|---|
+| `PSPRECOMP_ACHIEVEMENTS` | `src/main.cpp` | `0` = off | RetroAchievements client (the saved setting `achievements` wins) |
+| `PSPRECOMP_ACH_LOG` | `games/dissidia/runtime/achievements.cpp` | `1` | Log achievement frames per second every 5 s (60 at full game speed); also the events that show no message |

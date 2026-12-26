@@ -17,4 +17,8 @@ struct Result {
 // of `index_file` when readable). Nothing is written when refused. `progress` may be null.
 Result install(const std::string& src, const std::string& mods, const std::string& index_file, void (*progress)(const std::string&) = nullptr);
 
+// Whether `src` (a folder or a .zip) holds DLC files, e.g. a costume pack: <8 hex>.edat files, none of them an entry of the disc's
+// index, and nothing of a mod. Reads the names only.
+bool is_dlc(const std::string& src, const std::string& index_file);
+
 }  // namespace dissidia_modzip

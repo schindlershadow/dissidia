@@ -76,20 +76,24 @@ bool safe_rel(std::string name, std::string* out) {
 
 struct Writer {
     fs::path dest;
-    uint64_t total = 0;
+    uint64_t total = 0, max_total = kMaxTotal;
     int entries = 0;
+    std::function<void(unsigned long long)> progress;
     std::string file(const std::string& name, const uint8_t* data, size_t n) {
         std::string rel;
         if (!safe_rel(name, &rel)) return "the archive has an unsafe file name (" + name + ")";
         if (++entries > kMaxEntries) return "the archive has too many files";
         total += n;
-        if (total > kMaxTotal) return "the archive is too big for saves";
+        if (total > max_total) return "the archive is too big";
         const fs::path p = dest / P(rel);
         std::error_code ec;
         fs::create_directories(p.parent_path(), ec);
         std::ofstream f(p, std::ios::binary | std::ios::trunc);
         if (n) f.write(reinterpret_cast<const char*>(data), std::streamsize(n));
-        return f ? "" : "cannot write " + rel;
+        f.close();   // (a full disk shows here)
+        if (!f) return "cannot write " + rel + " (is the disk full?)";
+        if (progress) progress(total);
+        return "";
     }
     void dir(const std::string& name) {
         std::string rel;
@@ -128,17 +132,40 @@ std::string inflate_raw(const uint8_t* src, size_t n, size_t expect, Bytes* out,
     return "";
 }
 
-std::string extract_zip(const Bytes& d, Writer& w) {
-    if (d.size() < 22) return "not a zip file";
+// The parts of a zip that are needed, read from the file (a pack of costumes is larger than what should be held in memory).
+struct ZipFile {
+    std::ifstream f;
+    uint64_t size = 0;
+    bool open(const fs::path& p) { std::error_code ec; size = fs::file_size(p, ec); f.open(p, std::ios::binary); return !ec && bool(f); }
+    bool read(uint64_t at, size_t n, Bytes* out) {
+        if (at > size || n > size - at) return false;
+        out->resize(n);
+        f.clear();
+        f.seekg(std::streamoff(at));
+        if (n) f.read(reinterpret_cast<char*>(out->data()), std::streamsize(n));
+        return bool(f);
+    }
+};
+// The central directory's bytes and its number of entries. "" on success.
+std::string read_directory(ZipFile& z, Bytes* out, uint32_t* entries) {
+    Bytes& d = *out;
+    if (z.size < 22) return "not a zip file";
+    if (!z.read(z.size - std::min<uint64_t>(z.size, 22 + 65535), size_t(std::min<uint64_t>(z.size, 22 + 65535)), &d)) return "cannot read the archive";
     size_t eocd = std::string::npos;
-    const size_t lo = d.size() > 22 + 65535 ? d.size() - 22 - 65535 : 0;
-    for (size_t i = d.size() - 22 + 1; i-- > lo;)
+    for (size_t i = d.size() - 22 + 1; i-- > 0;)
         if (g32(d, i) == 0x06054b50) { eocd = i; break; }
     if (eocd == std::string::npos) return "the zip file is damaged (no directory)";
     const uint32_t count = g16(d, eocd + 10), cd_size = g32(d, eocd + 12), cd_off = g32(d, eocd + 16);
     if (count == 0xFFFF || cd_off == 0xFFFFFFFFu) return "zip64 archives are not supported (unpack it first)";
-    if (size_t(cd_off) + cd_size > d.size()) return "the zip file is damaged (directory out of range)";
-    size_t p = cd_off;
+    if (cd_size > (64u << 20) || !z.read(cd_off, cd_size, &d)) return "the zip file is damaged (directory out of range)";
+    *entries = count;
+    return "";
+}
+std::string extract_zip(ZipFile& z, Writer& w) {
+    Bytes d;
+    uint32_t count = 0;
+    if (std::string e = read_directory(z, &d, &count); !e.empty()) return e;
+    size_t p = 0;
     for (uint32_t i = 0; i < count; ++i) {
         if (g32(d, p) != 0x02014b50) return "the zip file is damaged (directory entry)";
         const uint16_t flags = g16(d, p + 8), method = g16(d, p + 10);
@@ -152,22 +179,18 @@ std::string extract_zip(const Bytes& d, Writer& w) {
         if (name.rfind("__MACOSX/", 0) == 0) continue;   // macOS resource forks
         if (flags & 1) return "the zip file is password-protected";
         if (csize == 0xFFFFFFFFu || usize == 0xFFFFFFFFu || loff == 0xFFFFFFFFu) return "zip64 archives are not supported (unpack it first)";
-        if (g32(d, loff) != 0x04034b50) return "the zip file is damaged (local header)";
-        const size_t data = size_t(loff) + 30 + g16(d, loff + 26) + g16(d, loff + 28);
-        if (data + csize > d.size()) return "the zip file is damaged (data out of range)";
-        Bytes buf;
-        const uint8_t* src = &d[data];
-        size_t n = csize;
+        if (csize > kMaxTotal || usize > kMaxTotal) return "the archive is too big";   // (one file, held in memory)
+        Bytes head, raw, buf;
+        if (!z.read(loff, 30, &head) || g32(head, 0) != 0x04034b50) return "the zip file is damaged (local header)";
+        if (!z.read(uint64_t(loff) + 30 + g16(head, 26) + g16(head, 28), csize, &raw)) return "the zip file is damaged (data out of range)";
         if (method == 8) {
-            if (usize > kMaxTotal) return "the archive is too big for saves";
-            if (std::string e = inflate_raw(src, csize, usize, &buf, -15); !e.empty()) return e;
-            src = buf.data();
-            n = buf.size();
+            if (std::string e = inflate_raw(raw.data(), raw.size(), usize, &buf, -15); !e.empty()) return e;
         } else if (method != 0) {
             return "the zip file uses a compression this game cannot unpack (method " + std::to_string(method) + "); unpack it first";
         }
-        if (n != usize || uint32_t(crc32(0, src, uInt(n))) != crc) return "the zip file is damaged (" + name + " fails its check)";
-        if (std::string e = w.file(name, src, n); !e.empty()) return e;
+        const Bytes& b = method == 8 ? buf : raw;
+        if (b.size() != usize || uint32_t(crc32(0, b.data(), uInt(b.size()))) != crc) return "the zip file is damaged (" + name + " fails its check)";
+        if (std::string e = w.file(name, b.data(), b.size()); !e.empty()) return e;
     }
     return "";
 }
@@ -260,7 +283,7 @@ bool run_tool(const std::vector<std::string>& argv) {
 }
 #endif
 
-std::string extract_with_tool(const std::string& archive, const std::string& dest, Kind k) {
+std::string extract_with_tool(const std::string& archive, const std::string& dest, Kind k, uint64_t max_total) {
     std::error_code ec;
     fs::create_directories(P(dest), ec);
     std::vector<std::vector<std::string>> tries;
@@ -282,7 +305,7 @@ std::string extract_with_tool(const std::string& archive, const std::string& des
             std::error_code e2;
             if (it->is_symlink(e2)) { fs::remove(it->path(), e2); continue; }
             if (it->is_regular_file(e2)) total += it->file_size(e2);
-            if (++n > kMaxEntries || total > kMaxTotal) return "the archive is too big for saves";
+            if (++n > kMaxEntries || total > max_total) return "the archive is too big";
         }
         std::fprintf(stderr, "[SAVEMGR] unpacked %s with %s\n", archive.c_str(), t[0].c_str());
         return "";
@@ -337,7 +360,24 @@ Kind detect(const std::string& path) {
     return Kind::None;
 }
 
-std::string extract(const std::string& archive, const std::string& dest) {
+std::vector<std::string> zip_names(const std::string& archive) {
+    std::vector<std::string> v;
+    ZipFile z;
+    Bytes d;
+    uint32_t count = 0;
+    if (detect(archive) != Kind::Zip || !z.open(P(archive)) || !read_directory(z, &d, &count).empty()) return v;
+    size_t p = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (g32(d, p) != 0x02014b50) return {};
+        const size_t n = g16(d, p + 28);
+        if (p + 46 + n > d.size()) return {};
+        v.emplace_back(reinterpret_cast<const char*>(&d[p + 46]), n);
+        p += 46 + n + g16(d, p + 30) + g16(d, p + 32);
+    }
+    return v;
+}
+
+std::string extract(const std::string& archive, const std::string& dest, unsigned long long max_total, const std::function<void(unsigned long long)>& progress) {
     const Kind k = detect(archive);
     if (k == Kind::None) return "this file is not an archive this game knows (.zip, .7z, .rar, .tar.gz)";
     std::error_code ec;
@@ -345,10 +385,12 @@ std::string extract(const std::string& archive, const std::string& dest) {
     if (ec) return "cannot create " + dest + ": " + ec.message();
     Writer w;
     w.dest = P(dest);
-    if (k == Kind::Zip || k == Kind::Tar || k == Kind::TarGz) {
+    w.max_total = max_total;
+    w.progress = progress;
+    if (k == Kind::Zip) { ZipFile z; return z.open(P(archive)) ? extract_zip(z, w) : "cannot read the archive"; }
+    if (k == Kind::Tar || k == Kind::TarGz) {
         Bytes d;
         if (!read_all(P(archive), &d, kMaxTotal)) return "cannot read the archive (missing, unreadable or too big)";
-        if (k == Kind::Zip) return extract_zip(d, w);
         if (k == Kind::Tar) return extract_tar(d, w);
         Bytes t;
         if (std::string e = inflate_raw(d.data(), d.size(), 0, &t, 16 + 15); !e.empty()) return e;
@@ -356,7 +398,7 @@ std::string extract(const std::string& archive, const std::string& dest) {
         if (r.empty() && w.entries == 0) return "the .gz file does not hold a tar archive";
         return r;
     }
-    return extract_with_tool(archive, dest, k);
+    return extract_with_tool(archive, dest, k, max_total);
 }
 
 std::string write_zip(const std::string& zip_path, const std::vector<std::string>& dirs, const std::string& prefix_in) {

@@ -18,7 +18,7 @@ class H(http.server.BaseHTTPRequestHandler):
         p = self.path
         if p == "/hello": self._send(200, b"hello")
         elif p == "/echo":
-            self._send(200, body, [("X-Method", self.command), ("X-Auth", self.headers.get("Authorization", "")),
+            self._send(200, body, [("X-Method", self.command), ("X-Auth", self.headers.get("Authorization", "")), ("X-Agents", "|".join(self.headers.get_all("User-Agent") or [])),
                                    ("X-Type", self.headers.get("Content-Type", ""))])
         elif p == "/redir": self._send(302, b"", [("Location", "/hello")])
         elif p == "/redir307": self._send(307, b"", [("Location", "/echo")])

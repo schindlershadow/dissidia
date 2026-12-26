@@ -4088,6 +4088,7 @@ char dissidia_rb_line_class(uint32_t guest) {
 }
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
+bool dissidia_rb_tracking() { return rb::tracking; }   // achievements.cpp: a fight runs with rollback
 // framerate.cpp task_run_hook, battle scene list only (see rb::g_resim_scm): a live tracked pass notes the filter the list runs with; a re-simulated pass gets its original
 // pass's filter in *m / *v (returns true) when one of the two is the loading loop's wait value 0x10 / 0x10 and they differ.
 bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v) {

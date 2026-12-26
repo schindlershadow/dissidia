@@ -1,9 +1,15 @@
+#include "psp_relief.h"
+#include "psp_relief_height.h"
+#include <sstream>
+#include "psp_ge_shader.h"
+#include <fstream>
 #include "psp_spike.h"
 #include "psp_env_hot.h"
 #include <unordered_set>
 #include <cstdlib>
 #include <cstring>
 #include "psp_ge_texture.h"
+#include "psp_ge_draw.h"
 #include "psp_perf.h"
 #include "hle/psp_hle_mpeg.h"
 #include "hle/psp_hle_font.h"
@@ -31,6 +37,8 @@ void psp_ge_note_tex_range(uint32_t addr, uint32_t len);   // psp_render_queue.c
 #include <algorithm>
 #include <atomic>
 #include <filesystem>
+#include <mutex>
+#include <thread>
 
 // ---- Module state ----
 static std::array<TexCacheEntry, TEX_CACHE_SIZE> g_tex_cache;
@@ -734,7 +742,91 @@ static void snap_note(uint64_t id, int w, int h, bool hd, const uint8_t* rgba) {
 }
 
 static uint64_t g_bound_pack_id = 0;
+// Surface relief (psp_relief.h): a height map per texture id, by the game's rules or those in PSPRECOMP_RELIEF_MAP=<file>.
+struct ReliefRules { std::unordered_map<uint64_t, ReliefRule> shape; std::unordered_map<uint64_t, float> crystal; };
+static const ReliefRules& relief_table() {
+    static const ReliefRules m = [] {
+        ReliefRules t; auto& r = t.shape; std::unordered_map<uint64_t, ReliefRule> ends; std::string line; uint64_t id; ReliefRule rule;
+        std::ifstream f; std::istringstream b(psp_relief_builtin()); const char* p = ENV_HOT("PSPRECOMP_RELIEF_MAP");
+        if (p) f.open(p);
+        std::istream& in = p ? static_cast<std::istream&>(f) : b;
+        while (std::getline(in, line)) if (psp_relief_parse(line, &id, &rule)) { if (rule.kind == ReliefRule::Crystal) t.crystal[id] = rule.crystal(); else (rule.kind == ReliefRule::Ends ? ends : r)[id] = rule; }
+        for (const auto& [i, e] : ends) if (const auto it = r.find(i); it != r.end()) it->second.ends = e.ends;
+        std::fprintf(stderr, "[RELIEF] %zu texture rules, %zu crystals\n", r.size(), t.crystal.size());
+        return t;
+    }();
+    return m;
+}
+static const std::unordered_map<uint64_t, ReliefRule>& relief_rules() { static const std::unordered_map<uint64_t, ReliefRule> none; return psp_relief_level() ? relief_table().shape : none; }
+static bool crystals_on() { return psp_crystals_level() > 0 && !relief_table().crystal.empty(); }
+struct ReliefTex { GLuint tex = 0; int asked_w = 0, src_w = 0, repeats = 3; float scale = 1.0f, layers = 0.0f; uint32_t used = 0; };   // used: g_relief_stage at the last draw
+static uint32_t g_relief_stage = 0;
+static std::unordered_map<uint64_t, ReliefTex> g_relief_tex;
+struct ReliefMap { uint64_t tid; int src_w, w, h, repeats; std::vector<uint8_t> rgba; };
+static std::atomic<int> g_relief_ready{0};
+struct ReliefDone { std::mutex one, lock; std::vector<ReliefMap> maps; };
+static ReliefDone& relief_done() { static auto* d = new ReliefDone; return *d; }   // never freed: a thread may outlive the statics
+// A map takes 0.05 to 0.2 s, a stage has thirty: made on threads of their own, one at a time; until it is there the surface is drawn flat.
+static void relief_make(uint64_t tid, const uint8_t* rgba, int w, int h) {
+    const auto it = relief_rules().find(tid);
+    if (it == relief_rules().end() || !rgba || w <= 0 || h <= 0) return;
+    ReliefTex& t = g_relief_tex[tid];
+    if (t.asked_w >= w) return;   // again only from a sharper picture (the pack's, which loads later)
+    t.asked_w = w;
+    ReliefRule rule = it->second; if (rule.ends.repeats < 0) rule.ends.repeats = psp_relief_repeats(rgba, w, h);
+    const int f = std::max(1, std::min(w, h) / 512), sw = w / f, sh = h / f; std::vector<uint8_t> px(size_t(sw) * sh * 4);   // the maps are at most 512
+    for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) for (int c = 0; c < 4; c++) {
+        int sum = 0; for (int j = 0; j < f; j++) for (int i = 0; i < f; i++) sum += rgba[(size_t(y * f + j) * w + size_t(x * f + i)) * 4 + size_t(c)];
+        px[(size_t(y) * sw + x) * 4 + size_t(c)] = uint8_t(sum / (f * f));
+    }
+    std::thread([tid, w, sw, sh, rule = std::move(rule), px = std::move(px)] {
+        ReliefDone& d = relief_done(); std::lock_guard<std::mutex> turn(d.one);
+        ReliefMap m{tid, w, 0, 0, rule.ends.repeats, {}};
+        if (rule.kind == ReliefRule::Bars) m.rgba = psp_relief_layers(px.data(), sw, sh, rule, &m.w, &m.h);
+        else {   // r = the height, a = the room to the picture's ends
+            const std::vector<uint8_t> z = psp_relief_height(px.data(), sw, sh, rule, &m.w, &m.h), room = psp_relief_ends(m.w, m.h, m.repeats, rule);
+            m.rgba.resize(z.size() * 4); for (size_t i = 0; i < z.size(); i++) { std::memset(&m.rgba[i * 4], z[i], 3); m.rgba[i * 4 + 3] = room[i]; }
+        }
+        std::lock_guard<std::mutex> l(d.lock); d.maps.push_back(std::move(m)); g_relief_ready.fetch_add(1, std::memory_order_release);
+    }).detach();
+}
+static void relief_upload() {
+    std::vector<ReliefMap> maps; { ReliefDone& d = relief_done(); std::lock_guard<std::mutex> l(d.lock); maps.swap(d.maps); }
+    g_relief_ready.fetch_sub(int(maps.size()));
+    glActiveTexture(GL_TEXTURE1);   // the relief program's own unit
+    for (const ReliefMap& m : maps) {
+        const auto it = relief_rules().find(m.tid); ReliefTex& t = g_relief_tex[m.tid];
+        if (it == relief_rules().end() || m.rgba.empty() || t.src_w > m.src_w) { if (it == relief_rules().end()) t.asked_w = t.src_w; continue; }
+        const bool layers = it->second.kind == ReliefRule::Bars;
+        if (!t.tex) glGenTextures(1, &t.tex);
+        t.src_w = m.src_w; t.repeats = m.repeats; t.scale = layers ? it->second.depth : it->second.scale(); t.layers = layers ? k_relief_edge / 512 : 0.0f;
+        glBindTexture(GL_TEXTURE_2D, t.tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, m.w, m.h, 0, GL_RGBA, GL_UNSIGNED_BYTE, m.rgba.data());
+        glGenerateMipmap(GL_TEXTURE_2D);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    }
+    glActiveTexture(GL_TEXTURE0);
+}
+float ge_texture_bound_crystal() { const auto& m = relief_table().crystal; const auto it = m.find(g_bound_pack_id); return it == m.end() ? 0.0f : it->second; }
+unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers) {
+    if (relief_rules().empty()) return 0;
+    if (g_relief_ready.load(std::memory_order_acquire) > 0) relief_upload();
+    const auto it = g_relief_tex.find(g_bound_pack_id);
+    if (it != g_relief_tex.end()) { it->second.used = g_relief_stage; *repeats = it->second.repeats; *scale = it->second.scale; *layers = it->second.layers; return it->second.tex; }
+    static const bool log = ENV_HOT("PSPRECOMP_RELIEF_LOG") != nullptr;   // the stage textures that still need a rule
+    if (log && g_bound_pack_id) { static std::unordered_map<uint64_t, int> seen; if (++seen[g_bound_pack_id] == 300) std::fprintf(stderr, "[RELIEF] no rule: %016llx\n", (unsigned long long)g_bound_pack_id); }
+    return 0;
+}
+void ge_texture_relief_new_stage() {
+    std::vector<std::pair<uint64_t, uint32_t>> maps; for (const auto& [id, t] : g_relief_tex) if (t.tex) maps.emplace_back(id, t.used);
+    const std::vector<uint64_t> drop = psp_relief_drop(std::move(maps), 64, g_relief_stage++);   // 64: two or three stages, at most 90 MB
+    if (drop.empty()) return;
+    for (const uint64_t id : drop) { glDeleteTextures(1, &g_relief_tex[id].tex); g_relief_tex.erase(id); }
+    for (auto& e : g_tex_cache) if (e.valid && std::find(drop.begin(), drop.end(), e.pack_id) != drop.end()) e.valid = false;   // loaded again when it is drawn: that makes its map again
+    std::fprintf(stderr, "[RELIEF] %zu height maps of earlier stages dropped, %zu left\n", drop.size(), g_relief_tex.size());
+}
 uint64_t ge_texture_bound_pack_id() { return g_bound_pack_id; }
+unsigned ge_texture_bound_name() { return g_bound_tex; }
 // Content ids for other users (ge_texture_want_ids): the id last bound at each texture address, so a draw can be
 // matched by what its texture holds before it is bound (a game texture's address can change between scenes).
 // Direct-mapped, by the whole address (its high part comes with TEXBUFWIDTH). Render thread.
@@ -888,6 +980,14 @@ GLuint ge_texture_bind(
     if (g_aniso_seen_epoch != g_aniso_epoch.load()) {   // anisotropic setting changed: reload every texture
         g_aniso_seen_epoch = g_aniso_epoch.load();
         ge_texture_invalidate_all();
+    }
+    {   // surface relief or crystals switched on: the height maps are made, and the ids known, when a texture loads
+        const int on = (psp_relief_level() > 0) | (psp_crystals_level() > 0) << 1; static int had = on;
+        if (on != had) { if (on & ~had) ge_texture_invalidate_all(); had = on; }
+    }
+    {   // somebody wants the ids from now on: textures that came in without one are loaded again
+        static bool had = false; const bool on = g_want_ids.load(std::memory_order_relaxed);
+        if (on != had) { had = on; if (on) for (auto& e : g_tex_cache) if (e.valid && !e.pack_id) e.valid = false; }
     }
     {   // another texture editor: reload every texture; it draws something else now (another controller style): only the ones it knows
         static unsigned seen = 0, seen_style = 0;
@@ -1141,7 +1241,7 @@ GLuint ge_texture_bind(
     const bool pack_on = fmt <= GE_TFMT_CLUT8 && psp_texpack_active();
     // The FX shader overrides match draws by the same id (psp_fx_shader.h).
     // The reflectivity table (psp_refl_table.h) is keyed by the same id.
-    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
+    const bool id_on = pack_on || (fmt <= GE_TFMT_CLUT8 && (snap || !relief_rules().empty() || crystals_on() || psp_fx_want_ids() || psp_refl_table_active() || psp_texpack_watching() || g_want_ids.load(std::memory_order_relaxed)));
     uint64_t tid = 0;
     std::vector<uint8_t> pack_px;      // replacement / upscaled pixels
     int pack_w = 0, pack_h = 0;
@@ -1440,6 +1540,10 @@ GLuint ge_texture_bind(
         set_bytes(entry, entry.mips ? px * 16 / 3 : px * 4);
     }
     entry.reuse = astc_levels > 0 || entry.screen_pic ? 0 : entry.mips ? 2 : 1;
+    if (tid && ge_draw_stage_picture(tid, nullptr, 0, 0)) {   // a stage model that takes shape from its picture
+        if (!pack_px.empty()) ge_draw_stage_picture(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) ge_draw_stage_picture(tid, rgba.data(), width, height);
+    }
+    if (tid && !relief_rules().empty()) { if (!pack_px.empty()) relief_make(tid, pack_px.data(), pack_w, pack_h); else if (!rgba.empty()) relief_make(tid, rgba.data(), width, height); bind_tex2d(0); bind_tex2d(entry.gl_tex); }
     entry.replaced = pack_px_used;
     entry.pack_id = tid;
     // A pack image still loading stays pending even when the editor drew this provisional copy from the game's pixels

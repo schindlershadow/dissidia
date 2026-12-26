@@ -24,6 +24,7 @@
 //                                     model entry (P_<code>_1P: byte 6 charId, byte 7 costume 1, byte 8 type 0 (Prishe: 16); table *(0x089D4968));
 //                                     it is set to <to>'s entry on every poll. The assist (+0xF3E) stays as the menu picked it.
 // All are off by default; with none set the filter returns the pad state unchanged.
+#include "skins.h"
 #include "psp_game_module.h"
 #include "psp_env_hot.h"
 #include "psp_memory.h"
@@ -94,7 +95,7 @@ int model_id(int charId, int costume = 1) {   // object table id of a character'
         if (len < 6 || std::strncmp(name, "P_", 2) != 0) continue;
         const bool is_pub = len >= 4 && std::strcmp(name + len - 4, "_PUB") == 0;
         const size_t e = is_pub ? len - 4 : len;   // _<n>P
-        if (e < 3 || name[e - 1] != 'P' || name[e - 3] != '_' || name[e - 2] != '0' + costume) continue;
+        if (e < 3 || name[e - 1] != 'P' || name[e - 3] != '_' || name[e - 2] != dissidia_skins::costume_char(costume)) continue;
         uint16_t id; std::memcpy(&id, r, 2);
         if (!is_pub) return id;
         if (pub < 0) pub = id;
@@ -183,7 +184,7 @@ void force_cpu_char(int to) {
     // +0x774, as retail's 1-on-1 record).
     int want = model_id(to); const int lk = ENV_HOT("PSPRECOMP_TAGTEAM_FFA_LOOK_OLD") ? 0 : dissidia_tagteam_ffa_char_look(to);
     if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }
-    if (lk >= 1 && lk <= 8 && rec[0x774] != lk) { rec[0x774] = static_cast<uint8_t>(lk); std::fprintf(stderr, "[FFA] P2 %d: look %d (model id %d)\n", to, lk, want); }
+    if (dissidia_skins::costume_ok(lk) && rec[0x774] != lk) { rec[0x774] = static_cast<uint8_t>(lk); std::fprintf(stderr, "[FFA] P2 %d: look %d (model id %d)\n", to, lk, want); }
     uint16_t m; std::memcpy(&m, rec + 0xF3A, 2);
     if (want >= 0 && m != want) { const uint16_t w = static_cast<uint16_t>(want); std::memcpy(rec + 0xF3A, &w, 2); }
 }
@@ -205,7 +206,7 @@ void force_human_chars(const uint8_t* c, int n) {
     int want = model_id(to); uint8_t lkv = 1;
     if (!ENV_HOT("PSPRECOMP_TAGTEAM_FFA_COSTUME_OLD")) { const uint32_t src = save_record(to); if (src) { const int pl = dissidia_tagteam_ffa_char_look(to); const uint8_t lk = pl ? static_cast<uint8_t>(pl) : *g_at(src + 0x774u); lkv = lk;
         if (lk >= 2 && lk <= dissidia_tagteam_look_entry_max()) { const int mm = lk >= 4 ? dissidia_tagteam_look_model_id(to, lk) : model_id(to, lk); if (mm >= 0) want = mm; }   // retail (checked with Lightning in 1-on-1: Alt 1 = look 2 -> model id 597 = P_GST130_2P, DLC 1 = look 4 -> 596 = the 1P entry + look 4 in the record)
-        if (lk >= 1 && lk <= 8 && rec[0x774] != lk) { rec[0x774] = lk; static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[FFA] human main %d: look %d (model id %d)\n", to, lk, want); } } }
+        if (dissidia_skins::costume_ok(lk) && rec[0x774] != lk) { rec[0x774] = lk; static int lg = 0; if (lg++ < 6) std::fprintf(stderr, "[FFA] human main %d: look %d (model id %d)\n", to, lk, want); } } }
     uint16_t m; std::memcpy(&m, rec + 0xF3A, 2);
     if (want >= 0 && m != want) { const uint16_t w = static_cast<uint16_t>(want); std::memcpy(rec + 0xF3A, &w, 2); }
     if (ids[-6] != n || ids[0] != c[0] || (n > 1 && ids[1] != c[1])) { ids[-6] = static_cast<uint8_t>(n); ids[0] = c[0]; ids[1] = n > 1 ? c[1] : 0xFF; for (int k = 2; k < 5; k++) ids[k] = 0xFF; std::fprintf(stderr, "[FFA] human team: %d %d\n", c[0], n > 1 ? c[1] : -1); }

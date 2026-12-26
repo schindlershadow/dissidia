@@ -340,6 +340,11 @@ static void APIENTRY f_UniformMatrix4fv(GLint l, GLsizei n, GLboolean tr, const 
 
 // ---- draw ----
 static void APIENTRY f_DrawArrays(GLenum mode, GLint first, GLsizei count) { draw_arrays(mode, first, count); }
+static void APIENTRY f_DrawRangeElements(GLenum mode, GLuint start, GLuint end, GLsizei count, GLenum type, const void* at) {   // 32-bit indices only
+    if (count <= 0 || type != GL_UNSIGNED_INT) return;
+    const GLint first = (GLint)start; const GLsizei n = (GLsizei)(end - start + 1); const IndexRange ix{reinterpret_cast<size_t>(at) / 4, (uint32_t)count};
+    draw_multi(mode, &first, &n, 1, &ix);
+}
 static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) { draw_multi(mode, first, count, n); }
 
 // ---- queries (diagnostics only: always "nothing drawn / 0 ns") ----
@@ -392,7 +397,7 @@ static void install() {
     SET(CreateProgram); SET(AttachShader); SET(BindAttribLocation); SET(TransformFeedbackVaryings); SET(LinkProgram);
     SET(GetProgramiv); SET(GetProgramInfoLog); SET(DeleteProgram); SET(UseProgram); SET(GetUniformLocation);
     SET(Uniform1i); SET(Uniform1f); SET(Uniform2f); SET(Uniform3f); SET(Uniform4f); SET(Uniform3i); SET(Uniform4fv); SET(UniformMatrix4fv);
-    SET(DrawArrays);
+    SET(DrawArrays); SET(DrawRangeElements);
 #ifdef PSP_GLES
     g_psp_multi_draw = f_MultiDrawArrays;
 #else
@@ -480,9 +485,11 @@ bool active() { return g_active; }
 bool device_info(DeviceInfo* out) { return g_active && core_device_info(out); }
 bool astc_ldr(unsigned gl_format) { return g_active && astc_supported((GLenum)gl_format); }
 void set_profile(bool on) { if (g_active) core_set_profile(on); }
+void keep_images(bool on) { if (g_active) core_keep_images(on); }
+double take_gpu_ms() { return g_active ? core_take_gpu_ms() : -1; }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
-bool init(SDL_Window* window, bool vsync, std::string* err) {
+bool init(SDL_Window* window, int vsync, std::string* err) {
     const bool up = core_init(window, vsync, err);
     preload_over();
     if (!up) return false;
@@ -513,7 +520,7 @@ void mirror_off() { if (g_active) mirror_end(); }
 void mirror_flush() { if (g_active) mirror_run(); }
 void mirror_drop(unsigned fbo) { if (g_active) mirror_forget(fbo); }
 bool swap_ready() { return !g_active || core_swap_ready(); }
-void set_swap_interval(bool vsync) { core_set_vsync(vsync); }
+void set_swap_interval(int vsync) { core_set_vsync(vsync); }
 void drawable_size(SDL_Window* window, int* w, int* h) { core_drawable_query(window, w, h); }
 
 }  // namespace vkgl

@@ -2675,3 +2675,5 @@ stage_clear:lg	tagteam.cpp:10872	DIAG	log counter / throttle or test aid; never 
 tagteam_hud_follow_target:s_lasts	tagteam_hud.cpp:1021	VIEW	HUD: where a mark was a frame ago, for the pictures between
 vf_of:next	camera.cpp:368	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
 view_slot_frame:wn	camera.cpp:411	DIAG	log counter / throttle or test aid; never read by game logic
+g_orig_nearfade	camera.cpp:90	CONST	Original function pointer, set at install.
+dissidia_cam_nearfade:left	camera.cpp:1178	DIAG	log counter / throttle or test aid; never read by game logic

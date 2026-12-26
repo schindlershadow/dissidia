@@ -88,6 +88,7 @@ GLuint ge_shader_get_program();
 /// with "#define PSP_FX 1" in between adds the v_fx_* outputs.
 const char* ge_shader_vertex_version();
 const char* ge_shader_vertex_body();
+const char* ge_shader_fragment_body();
 
 /// Look up the uber-shader's uniform names in `prog` (missing ones are -1).
 void ge_shader_query_locations(GLuint prog, ShaderUniforms* u);

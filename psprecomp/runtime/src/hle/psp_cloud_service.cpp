@@ -5,6 +5,7 @@
 #include "psp_cloud_keys.h"
 #include "psp_cloud_providers.h"
 #include "psp_savemgr.h"
+#include "psp_achievements.h"
 #include "psp_spectate_cfg.h"
 
 #include <algorithm>
@@ -236,6 +237,23 @@ void sync_identity(CloudProvider& p, bool allow_pull) {
     if (mine.empty() && allow_pull) psp_spectate_cfg::key_import(std::string(remote.begin(), remote.end()));
 }
 
+// The RetroAchievements login (user name and token, never the password): one login serves every device. A login typed on this
+// device replaces the cloud's; psp_ach decides whether the cloud's is taken here.
+void sync_achievements_login(CloudProvider& p, bool allow_pull) {
+    static const char* kName = "retroachievements-login.key";
+    std::vector<RemoteItem> items;
+    if (!p.list(&items).empty()) return;   // (a failed get() could also mean "no connection": it must not overwrite a newer login)
+    const bool have_remote = std::any_of(items.begin(), items.end(), [](const RemoteItem& i) { return i.name == kName; });
+    bool fresh = false;
+    const std::string mine = psp_ach::key_export(&fresh);
+    if (!mine.empty() && (fresh || !have_remote)) {
+        if (p.put(kName, Bytes(mine.begin(), mine.end())).empty()) psp_ach::key_exported(mine);
+    } else if (mine.empty() && have_remote && allow_pull) {
+        Bytes b;
+        if (p.get(kName, &b).empty()) psp_ach::key_import(std::string(b.begin(), b.end()));
+    }
+}
+
 void do_sync(std::unique_lock<std::mutex>& lk, Job::Cause cause) {
     const bool allow_pull = !g.quit, by_hand = cause == Job::ByHand;
     const Config cfg = g.cfg;
@@ -254,7 +272,7 @@ void do_sync(std::unique_lock<std::mutex>& lk, Job::Cause cause) {
     lk.unlock();
     std::string fatal;
     std::vector<Item> items = sync_all(*p, make_options(cfg, paths, allow_pull, by_hand), &fatal);
-    if (fatal.empty()) sync_identity(*p, allow_pull);
+    if (fatal.empty()) { sync_identity(*p, allow_pull); sync_achievements_login(*p, allow_pull); }
     lk.lock();
     summarise(items, fatal, !allow_pull || !by_hand);
 }

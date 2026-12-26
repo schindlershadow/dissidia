@@ -59,7 +59,7 @@ public:
 
     bool create_surface(std::string* err);
     bool recreate_surface(std::string* err);   // after VK_ERROR_SURFACE_LOST_KHR (Android window recreated)
-    bool create_swapchain(int w, int h, bool vsync, std::string* err);
+    bool create_swapchain(int w, int h, int vsync, std::string* err);   // vsync: 0 off, 1 on, 2 VRR
     void destroy_swapchain();
     const Swapchain& swapchain() const { return sc_; }
     // HDR output: the swapchain takes an HDR format when the user wants it and the surface offers one (needs

@@ -26,7 +26,7 @@
 #                            automatically from <workdir>/gamecontrollerdb.txt if that file exists.
 #   --scale N                PSPRECOMP_SCALE: window = N x 480x272 (default: largest integer scale that fits the desktop)
 #   --window WxH             PSPRECOMP_WINDOW: explicit window size (the picture is letterboxed into it)
-#   --fullscreen             PSPRECOMP_FULLSCREEN=1 (borderless desktop fullscreen). F11 / Alt+Enter toggle at runtime.
+#   --fullscreen             PSPRECOMP_FULLSCREEN=1 (borderless desktop fullscreen; the default without --scale / --window). F11 / Alt+Enter toggle at runtime.
 #   --stretch                PSPRECOMP_STRETCH=1: fill the window instead of keeping the 480:272 aspect (no bars)
 #   --filter MODE            PSPRECOMP_FILTER: nearest | linear | integer (largest crisp integer multiple, centred).
 #                            Default: crisp when the window is an exact multiple, bilinear otherwise.

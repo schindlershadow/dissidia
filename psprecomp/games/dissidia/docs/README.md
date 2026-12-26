@@ -17,6 +17,7 @@ Everything about the game itself, the native build and the modding tools, in one
 - [replay-fidelity.md](replay-fidelity.md): why Battle Replays drifted, the walk data kept next to them, what cannot be replayed.
 - [savedata.md](savedata.md): saves between regions: `savemgr` list / import / export; `savetool` to repair a damaged character record.
 - [cloud-sync.md](cloud-sync.md): saves between devices through a folder, WebDAV or Google Drive.
+- [retroachievements.md](retroachievements.md): RetroAchievements (login, when achievements pause, how it works).
 - [discord.md](discord.md): Discord Rich Presence (mode, fighters, stage, the other players on your Discord profile).
 - [controllers.md](controllers.md): controllers, keyboard and mouse.
 - [split-screen.md](split-screen.md): 2 to 4 players on one PC: setting it up, how it works, switches.
@@ -51,7 +52,7 @@ Short guides next to the tools, and the full reference here:
 - [spawned-objects.md](spawned-objects.md): the `wpnp` table and the objects `hold_prop` / `summon_object` spawn (Gilgamesh's swords, Yuna's aeons).
 - [effects.md](effects.md): how the game draws effects (placement, timing, colour and blending, every component), and corrections to the FEP notes.
 - [stage-light-sources.md](stage-light-sources.md): lamps, crystals, lava and lasers of every stage with texture hash and position, for ray-traced lights and HDR.
-- [audio.md](audio.md): extra BGM tracks, voice banks.
+- [audio.md](audio.md): reverb, 5.1 speakers, extra BGM tracks, voice banks.
 - [related-projects.md](related-projects.md): other Dissidia 012 projects (VCKing101's port, DissidiaDecompProject, RecompLauncher), credited, and what is worth taking from them.
 - [research/vcking101/](research/vcking101/README.md): VCKing101's six research notes (pad module, battle camera, movesets and their format, character assets, roster and save), MIT, with how their addresses map to ours.
 - [character-lighting.md](character-lighting.md): live key and rim lighting on character bodies in the native build (`body.lighting`).

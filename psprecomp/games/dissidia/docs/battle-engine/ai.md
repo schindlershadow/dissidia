@@ -137,7 +137,7 @@ OR'd with the real pad (ex-assist.md 4.1); the AI never writes `actor+0x5C0` (se
 | 0x0D | CROSS: jump / special (`FUN_08B31B48`, `FUN_08B31CFC`, `FUN_08B31640`) |
 | 0x0E | TRIANGLE held (`FUN_08B318BC`, `FUN_08B31964`) |
 | 0x0F | L: lock-on switch / target toggle (`FUN_08B31DA4`) |
-| 0x10 | dash / air dash press (`FUN_08B313BC`, `FUN_08B31B48`); the hazard dodge sets it |
+| 0x10 | dodge press, ground and air (`FUN_08B313BC`, `FUN_08B31B48`); the hazard dodge sets it |
 | 0x11 | R held: guard (`FUN_08B316E8`) |
 | 0x12 | R + SQUARE: EX press (`FUN_08B31F54`); also the tactic "EX when gauge ready" (`FUN_08A9B0AC` sets it) |
 | 0x13 / 0x14 | accept / decline EX Burst (`FUN_08B31FFC` / `FUN_08B3214C`) |

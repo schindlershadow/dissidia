@@ -101,6 +101,11 @@ void ge_texture_invalidate_hash_memo();
 /// ge_texture_bind_external bound; 0 when none, a render target, a movie, or
 /// when neither the texture pack nor the FX shaders (psp_fx_shader.h) are on.
 uint64_t ge_texture_bound_pack_id();
+float ge_texture_bound_crystal();   // ReliefRule::crystal() of the bound texture
+/// Its GL texture (0 = none).
+unsigned ge_texture_bound_name();
+void ge_texture_relief_new_stage();   // height maps not used for a long time leave the graphics memory
+unsigned ge_texture_bound_height(int* repeats, float* scale, float* layers);   // surface relief: the GL height map of the bound texture, 0 = none; repeats: psp_relief_repeats(), scale: ReliefRule::scale(), layers: 0 or, for psp_relief_layers(), k_relief_edge as a part of the texture
 // Content ids (psp_texpack_make_id) for formats up to CLUT8 even with no texture pack, and the id last bound at the address of the
 // state's texture (0 = none yet, or texturing off): lets a draw be recognised by its texture's content before the texture is bound.
 void ge_texture_want_ids(bool on);
