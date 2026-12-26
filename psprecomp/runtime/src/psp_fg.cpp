@@ -4,6 +4,7 @@
 // presented as without frame generation.
 #include "psp_fg.h"
 #include "psp_perfline.h"
+#include "psp_render_queue.h"
 
 #ifdef PSPRECOMP_HAVE_FG
 #include "../fg_helper/lossless_find.h"
@@ -14,7 +15,6 @@
 #include "psp_fg_pace.h"
 #include "psp_ge_draw.h"
 #include "psp_present_sync.h"
-#include "psp_render_queue.h"
 #include "psp_settings.h"
 #include "vk/vkgl.h"
 #include "vk/vkgl_present_queue.h"   // vkgl::present_now_ms

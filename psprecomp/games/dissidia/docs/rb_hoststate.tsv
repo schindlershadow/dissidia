@@ -2685,3 +2685,21 @@ vf_of:next	camera.cpp:368	VIEW	camera.cpp: the late camera turn, view limits and
 view_slot_frame:wn	camera.cpp:411	DIAG	log counter / throttle or test aid; never read by game logic
 g_orig_nearfade	camera.cpp:90	CONST	Original function pointer, set at install.
 dissidia_cam_nearfade:left	camera.cpp:1178	DIAG	log counter / throttle or test aid; never read by game logic
+g_arrays	hooks_models.cpp:1316	CONST	Chunk positions of the part being built, cleared before and after every model builder call; same answer as the walk it replaces.
+g_build_tag	tagteam_hud.cpp:968	VIEW	Drawing tag of the headset marks being built; HUD only.
+g_building	tagteam_hud.cpp:968	VIEW	True only inside tagteam_vr_marks; HUD only.
+g_orig_build	hooks_models.cpp:1315	CONST	Original function pointer set at install.
+g_orig_chunk_find	hooks_models.cpp:1315	CONST	Original function pointer set at install.
+g_orig_guest_memcpy	hooks_models.cpp:1291	CONST	Original function pointer set at install.
+g_orig_stagecull	camera.cpp:1186	CONST	Original function pointer set at install.
+letter:all	tagteam_hud.cpp:1552	VIEW	Cache of letter shapes for the headset marks.
+lines_step:body	tagteam_hud.cpp:1255	VIEW	A static member function (no variable): width along the target line.
+lines_step:light	tagteam_hud.cpp:1256	VIEW	A static member function (no variable): light along the target line.
+tagteam_vr_marks:last	tagteam_hud.cpp:1609	VIEW	Last headset marks, reused while the layer is drawn.
+turn_own_stick:dx	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:dy	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:known	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:pressed	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:pushed	input.cpp:124	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:turn	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.
+turn_own_stick:was	input.cpp:121	VIEW	This player's own pad, turned before it is sent; exchanged pads (and so a replayed step online) never pass here.

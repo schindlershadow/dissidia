@@ -7765,14 +7765,12 @@ def check_sp_spawn_scan(a, out):
 def check_sp_capture_wake(a, out):
     """22 Dec (Deck, six fighters: 60 fps, 84 with 2 workers instead of 6): every fighter draw woke every shadow-capture worker for a job of a few microseconds. A 4-fighter FFA with contact shadows, 40 s.
     Passes with fewer than 1 worker wake-up per 8 jobs ([CAPMT] lines) and, in a second run, with worker captures equal to the inline ones. PSPRECOMP_CAPTURE_WAKE_OLD=1 (--env) fails it.
-    26 Dec: the ring of capture jobs went round all its 1024 slots, each keeping the biggest model part it ever held (3v3 with NT models: 4.7 GB instead of 0.7): fewer than 768 may ever be in use (a scene takes about 300, and two are sometimes collected together). PSPRECOMP_CAPTURE_RING_OLD=1 (--env) fails it."""
+    (The slots of the job ring are in use all round while a scene's triangles stay in them: PSPRECOMP_CAPTURE_RING_OLD=1 is measured by memory only.)"""
     v = Verdict()
     env = ['PSPRECOMP_CONTACT_SHADOWS=3'] + list(a.env_extra)
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'run'), 'ffa4', env, 40)])[0])
     n = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[CAPMT\] (\d+) worker wake-ups for the last (\d+) jobs', l)] if m]
     v.check(bool(n) and sum(w for w, _ in n) * 8 < sum(j for _, j in n), '%d worker wake-ups for %d jobs (< 1 in 8)' % (sum(w for w, _ in n), sum(j for _, j in n)))
-    n = [int(m.group(1)) for l in lines for m in [re.search(r'\[CAPMT\] .* jobs, (\d+) slots in use', l)] if m]
-    v.check(bool(n) and n[-1] < 768, 'capture job slots in use: %s (< 768 of 1024)' % (n[-1] if n else 'no line',))
     lines = log_lines(fast_wait([fast_run(a, os.path.join(out, 'verify'), 'ffa4', env + ['PSPRECOMP_CAPTURE_MT_VERIFY=1'], 25)])[0])
     n = [(int(m.group(1)), int(m.group(2))) for l in lines for m in [re.search(r'\[CAPMT\] verify: (\d+) .* inline ones, (\d+) differ', l)] if m]
     v.check(bool(n) and n[-1][0] >= 300 and n[-1][1] == 0, 'scenes equal to the inline captures / different: %s' % (n[-1] if n else 'no line',))

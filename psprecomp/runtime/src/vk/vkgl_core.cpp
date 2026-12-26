@@ -7,9 +7,9 @@
 #include "../../include/psp_mem_report.h"
 #include "vkgl_memfit.h"
 #include "vkgl_record.h"
+#include "psp_vr.h"
 #ifdef PSPRECOMP_OPENXR
 #include "psp_xr.h"
-#include "psp_vr.h"
 #endif
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"

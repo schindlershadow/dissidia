@@ -28,6 +28,8 @@ uint32_t psp_kmem_bump_alloc_named(uint32_t, const char*) { host++; return 0; } 
 
 static int emitted = 0;
 static void emit(uint8_t*, int, int) { emitted++; }
+static float bone_was = -1, bone_now = -1;
+static void bones(uint8_t*, int, int) { bone_was = psp_model_lod_prev_bones()[9]; bone_now = g_st.bone_matrix[9]; }
 static int rays_emitted = 0;
 static void rays(uint8_t*, int, int) { rays_emitted++; }
 
@@ -100,6 +102,10 @@ int main() {
     psp_model_lod_set_enabled(true);
      // far: drawn as the stand-in, whose own draw is what the rays capture
     CHECK(psp_model_lod_draw(ram.data(), ++frame, 3, 30, emit, rays, &skip) && !skip && emitted == 1 && rays_emitted == 2);
+    // frame replay: the stand-in's bones on the frame before; its own again when that is long ago
+    g_st.bone_matrix[0] = g_st.bone_matrix[4] = g_st.bone_matrix[8] = 1.f;
+    for (float x : {1.f, 2.f, 3.f}) { g_st.bone_matrix[9] = x; psp_model_lod_draw(ram.data(), ++frame, 3, 30, bones, nullptr, &skip); CHECK(bone_now == x && (x == 1.f || bone_was == x - 1.f)); }
+    frame += 10; g_st.bone_matrix[9] = 9.f; psp_model_lod_draw(ram.data(), frame, 3, 30, bones, nullptr, &skip); CHECK(bone_was == 9.f && !psp_model_lod_prev_bones());
     // near fighters seen for the first time together: one in full per frame, the others not at all in the first frame (no bones yet)
     // and as stand-ins until their turn; then all in full
     g_st.proj_matrix[15] = 1.f; frame += 1000;

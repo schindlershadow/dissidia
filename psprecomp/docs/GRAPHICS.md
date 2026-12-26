@@ -395,6 +395,10 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 - Two recordings may wait for their turn when the computer is busy, and the game draws into two buffers in turn: the buffer being shown is then
   already part of a later recording. What uses a buffer in the normal way first plays everything recorded into it, so a picture is shown, and read for
   screenshots, between `take_view(id)` and `take_view(0)` (`FrontView`): what that recording drew is used as it is.
+- The fighters' triangles for the rays and the fighter mask are indexed parts that stay with the capture workers (`g_rt_parts`, `g_rml_parts`). While a
+  list is recorded they are taken apart into the flat lists instead, with the frame before beside them (`cap_collect`): each vertex is blended in its place.
+  With many big character models that is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording for 2 s (`tk_note_scene`). A stand-in
+  drawn for a fighter has bones of its own; it blends from the ones it had on the frame before (`psp_model_lod_prev_bones`).
 - **A turn at the last moment** (`ge_draw_set_late_view`): the game may give a motion of view space with every play. A draw with the scene's
   projection gets it between view and projection, one whose vertices are already in clip space gets it as a clip-space matrix, and a 2D mark that follows a
   point of the scene (the lock-on ring) moves with that point; the rest (HUD, menus, full-screen pictures) stays (`take_late`, kinds 1 to 3). It costs a few
