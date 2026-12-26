@@ -172,6 +172,27 @@ Windows helper's code and model built for Linux.
   (our LSFG engine runs LSFG 4).
 - Fast attacks smear the sword in every mode and engine.
 
+Steam Deck OLED, 25 Dec, commit 7ed86c56: 2x with target 90, the mode switched while the game ran, 2 runs of 2 rounds of 20 s
+per cell. Real / shown fps and lead (ms) are medians over the 5 s log lines in which pictures were generated, so they leave out
+the time generation was stepped back; step backs are counted over all the time.
+
+| Engine, Internal Resolution | Mode | Flow scale | Real / shown | Lead ms | Step backs |
+|---|---|---|---|---|---|
+| MAKO 2x | Performance | 0.6 | 59 / 90 | 18 | 0 |
+| MAKO 2x | Balanced | 0.8 | 60 / 90 | 18 | 0 |
+| MAKO 2x | Quality | 0.8 | 59 / 90 | 18 | 0 |
+| MAKO 3x | Performance | 0.6 | 54 / 74 | 24 | 0 |
+| MAKO 3x | Balanced | 0.8 | 54 / 70 | 29 | 2 |
+| MAKO 3x | Quality | 0.8 | 53 / 69 | 30 | 2 |
+| LSFG 2x | Performance | 0.5 | 60 / 89 | 20 | 0 |
+| LSFG 2x | Balanced | 0.5 | 60 / 89 | 20 | 1 |
+| LSFG 2x | Quality | 0.8 | 65 / 83 | 22 | 3 |
+| LSFG 3x | Performance | 0.37 | 51 / 62 | 28 | 2 |
+| LSFG 3x | Balanced | 0.5 | 50 / 60 | 30 | 3 |
+| LSFG 3x | Quality | 0.8 | 42 / 51 | 29 | 4 |
+
+On the Deck, Performance keeps generation on in heavy scenes, while LSFG with Quality does not hold.
+
 ### Button-to-screen delay
 
 `tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
