@@ -35,7 +35,7 @@ struct LiveAir {
     float band[2] = {0, 0};   // only between these heights (the world's), when the second is higher
 };
 /// What the stage has. water: its floor at height water_y is water. air: a static list.
-struct LiveStage { bool water = false; float water_y = 0; const LiveAir* air = nullptr; int n_air = 0; };
+struct LiveStage { float age = 0; bool water = false; float water_y = 0; const LiveAir* air = nullptr; int n_air = 0; };
 void psp_livefx_set_stage(LiveStage (*fn)());
 /// The textures of the game's broken floors and walls, by texture-pack id. A static list.
 void psp_marks_set_textures(const uint64_t* ids, int n);

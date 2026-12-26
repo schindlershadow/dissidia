@@ -2428,13 +2428,13 @@ bool move_ptr_word(uint32_t a) {
     for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) { for (uint32_t o : MOVE_PTR) if (a - r.lo == o) return true; for (uint32_t o : MOVE_BASE) if (a - r.lo == o) return true; return false; }
     return false;
 }
-// Flag words of a fighter in which only some bits are per viewer (netplay.cpp viewer_mask). Learned as by-design for those bits, the
+// The fighters' flag words (rb_tables.h FLAG_WORD). Learned as by-design for their per-viewer bits, the
 // whole word was never repaired: the other flags stayed wrong and the fighters parted again. rs_apply takes the shared bits from
 // the host and keeps ours. PSPRECOMP_ROLLBACK_RS_FLAGS_OLD=1: old.
-constexpr uint32_t FLAG_WORD[] = {0x380u, 0x388u, 0x5B0u};
+using rbt::FLAG_WORD;
 bool rs_flags_old() { static const bool v = ENV_HOT("PSPRECOMP_ROLLBACK_RS_FLAGS_OLD") != nullptr; return v; }
 bool flag_word(uint32_t a) {
-    for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) { for (uint32_t o : FLAG_WORD) if (a - r.lo == o) return true; return false; }
+    for (const SimRange& r : sim_ranges()) if (r.hi - r.lo == 0x12D0u && a >= r.lo && a < r.hi) return rbt::flag_off(a - r.lo);
     return false;
 }
 uint16_t line_hash_struct(const uint8_t* p, uint32_t line) {

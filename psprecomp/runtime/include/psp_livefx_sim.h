@@ -10,12 +10,18 @@
 namespace livefx {
 using Place = std::array<float, 12>;   // 4x3, column-major: where a draw stands in the world
 
+// Marks stay for the whole fight, until newer ones need the room: pieces per level (a slam has up to 70).
+constexpr double k_stay = 1e9;
+constexpr int k_marks_room[4] = {0, 160, 320, 640};
+/// was, is: the fight's age in 1/60 s, a picture ago and now. A rollback takes it back by some frames only.
+inline bool new_fight(float was, float is) { return is < was - 60; }
+
 // The broken floor or wall of a slam, as the game draws it: pieces that pop in, stand still and are gone after half a second to two. A piece that stood
 // still for k_still seconds, or that the game begins to fade, is ours: the game's draw of it is left out, we draw the same picture in its place and go on
 // after the game has stopped. A hit the rollback takes back is gone within k_back, so nothing of it is kept.
 struct Cracks {
     static constexpr double k_still = 0.15, k_stands = 0.7, k_back = 0.35, k_fade = 2.0; static constexpr unsigned k_missed = 2;   // pictures without it: the game is done with it
-    struct Piece { uint64_t look; Place place; double first, last, still, gone = -1; unsigned seen; float best = 0; bool ours = false, back = false; uint32_t id = 0, burst = 0; };
+    struct Piece { uint64_t look; Place place; double first, last, still, gone = -1; unsigned seen; float best = 0; bool ours = false, back = false, over = false; uint32_t id = 0, burst = 0; };
     struct Burst { double t; float mid[3] = {}, n[3] = {}; int count = 0; uint32_t id = 0, rgb = 0x808080; };   // dust, where new pieces came in
     std::vector<Piece> pieces; std::vector<Burst> bursts;
 
@@ -35,10 +41,10 @@ struct Cracks {
         }
         for (Burst& b : bursts) if (now - b.t < k_back) { bool any = false; for (const Piece& p : pieces) any = any || (p.burst == b.id && pic_ - p.seen <= k_missed); if (!any) b.t = -1e9; }
         drop(bursts, [&](const Burst& b) { return now - b.t > 4.0; });
-        drop(pieces, [&](const Piece& p) { return p.ours ? p.gone >= 0 && now - p.gone > hold + k_fade : pic_ - p.seen > k_missed; });
+        drop(pieces, [&](const Piece& p) { return p.ours ? p.gone >= 0 && now - p.gone > stays(p) + k_fade : pic_ - p.seen > k_missed; });
     }
     /// Is this draw of the game ours already? Then the caller leaves it out.
-    bool takes(uint64_t look, const Place& place) { Piece* p = find(look, place); if (!p || !p->ours) return false; p->seen = pic_; p->last = now_; p->gone = -1; return true; }
+    bool takes(uint64_t look, const Place& place) { Piece* p = find(look, place); if (!p || !p->ours) return false; p->seen = pic_; p->last = now_; p->gone = -1; p->over = false; return true; }
     /// A draw of the game that is not ours; strength: how opaque it is. The piece, once, when it has just become ours: the caller keeps its picture.
     Piece* note(uint64_t look, const Place& place, const float mid[3], const float n[3], uint32_t rgb = 0x808080, float strength = 1) {
         Piece* p = find(look, place);
@@ -50,12 +56,13 @@ struct Cracks {
         if (p->ours || p->back || !(fades || now_ - p->first >= k_stands || (now_ - p->first >= 0.2 && now_ - p->still >= k_still)) || int(std::count_if(pieces.begin(), pieces.end(), [](const Piece& o) { return o.ours && o.gone < 0; })) >= limit_) return nullptr;
         p->ours = true; return p;
     }
-    float alpha(const Piece& p) const { return p.gone < 0 ? 1.0f : float(std::clamp((hold_ + k_fade - (now_ - p.gone)) / k_fade, 0.0, 1.0)); }
+    float alpha(const Piece& p) const { return p.gone < 0 ? 1.0f : float(std::clamp((stays(p) + k_fade - (now_ - p.gone)) / k_fade, 0.0, 1.0)); }
     double now() const { return now_; }
 private:
     double now_ = 0, hold_ = 0; int limit_ = 0; unsigned pic_ = 0; uint32_t ids_ = 0;
-    bool fresh(const Piece& p) const { return p.ours && (p.gone < 0 || now_ - p.gone <= hold_); }   // not fading yet
-    int retire(Piece& p) { if (!fresh(p)) return 0; if (p.gone < 0) { p.ours = false; p.back = true; } else p.gone = now_ - hold_ - 0.6 * k_fade; return 1; }   // back to the game, or a quick fade
+    double stays(const Piece& p) const { return p.over ? 0 : hold_; }
+    bool fresh(const Piece& p) const { return p.ours && !p.over && (p.gone < 0 || now_ - p.gone <= hold_); }   // not fading yet
+    int retire(Piece& p) { if (!fresh(p)) return 0; if (p.gone < 0) { p.ours = false; p.back = true; } else { p.over = true; p.gone = std::max(now_ - 0.6 * k_fade, 0.0); } return 1; }   // back to the game, or a quick fade
     template <class V, class F> static void drop(V& v, F f) { v.erase(std::remove_if(v.begin(), v.end(), f), v.end()); }
     static float apart(const Place& a, const Place& b) { float d = 0; for (size_t k = 0; k < 12; k++) d = std::max(d, std::fabs(a[k] - b[k])); return d; }
     Piece* find(uint64_t look, const Place& at) {   // the nearest one that looks the same
