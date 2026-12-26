@@ -264,15 +264,19 @@ struct Prog {
         }
         if (!id) return false;
         const float* w = sc.view; const float v[16] = {w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1};
-        glUseProgram(id); glUniformMatrix4fv(proj, 1, GL_FALSE, sc.proj); glUniformMatrix4fv(view, 1, GL_FALSE, v); ge_shader_eyes_to(id); gap(depth, dz, pz, sc); return true;
+        glUseProgram(id); glUniformMatrix4fv(proj, 1, GL_FALSE, sc.proj); glUniformMatrix4fv(view, 1, GL_FALSE, v); ge_shader_eyes_to(id); gap(depth, dz, pz, sc);
+        GeXform3D was{}; const float none[12] = {}; was.world = none; was.view = sc.was_view; was.proj = sc.was_proj;
+        ge_shader_set_xform_prev(sc.was_view ? &was : nullptr); ge_shader_set_late(sc.late >= 0, std::max(sc.late, 0)); return true;
     }
     static void gap(GLint depth, GLint dz, GLint pz, const ScreenFxScene& sc) {
         if (depth >= 0) glUniform1i(depth, 1);
         if (dz >= 0) glUniform4f(dz, sc.near_z, sc.far_z, g_copy ? 1.0f : 0.0f, 0.0f);
         if (pz >= 0) glUniform4f(pz, sc.proj[10], sc.proj[14], sc.proj[11], sc.proj[15]);
+        const float* w = sc.was_proj; const float was[4] = {w ? w[10] : 0, w ? w[14] : 0, w ? w[11] : 0, w ? w[15] : 0}; vkgl::take_prev_uniform(pz, w ? was : nullptr, 4);
     }
-    void draw(const float* at, float strength, const float* up, float seed, const float* rgb, float t, int quads) const {
+    void draw(const float* at, float strength, const float* up, float seed, const float* rgb, float t, int quads, float t_was, const float* at_was = nullptr) const {   // _was: on the picture before
         glUniform4f(c, at[0], at[1], at[2], strength); glUniform4f(n, up[0], up[1], up[2], seed); glUniform1f(age, t);
+        vkgl::take_prev_uniform(age, &t_was, 1); vkgl::take_prev_uniform(c, at_was, 3);
         if (tint >= 0) glUniform4f(tint, rgb[0], rgb[1], rgb[2], 1.0f);
         glDrawArrays(GL_TRIANGLES, 0, quads * 6);
     }
@@ -280,10 +284,10 @@ struct Prog {
 Prog g_dust("dust", {k_lib, k_dust_vs}, {k_gap, k_noise, k_dust_fs}), g_ring("rings", {k_lib, k_ring_vs}, {k_noise, k_ring_fs}), g_drop("drops", {k_lib, k_drop_vs}, {k_drop_fs}), g_mist("mist", {k_lib, k_mist_vs}, {k_gap, k_noise, k_dust_fs});
 
 // ---- the picture's own clock and depth ----
-double g_now = 0; bool g_open = false, g_drawn = false;   // of this picture: its marks can come; ours are drawn
+double g_now = 0, g_before = 0; bool g_open = false, g_drawn = false;   // of this picture: its marks can come; ours are drawn
 void tick() {   // stands still with a long stall
     using Clock = std::chrono::steady_clock; static Clock::time_point last = Clock::now(); const auto t = Clock::now(); const double d = std::chrono::duration<double>(t - last).count(); last = t;
-    g_now = psp_wind_now();   // even steps: moved by the time as measured, what floats trembles
+    g_before = g_now; g_now = psp_wind_now(); if (g_now - g_before > 0.2) g_before = g_now;   // even steps: moved by the time as measured, what floats trembles
     static int stage = -1; if (const int s = psp_stage_id(); (d > 2.0 && !ge_draw_recording()) || s != stage) { stage = s; psp_livefx_forget(); }
 }
 GLuint g_vao = 0, g_dtex = 0, g_dfbo = 0; int g_dw = 0, g_dh = 0;
@@ -300,6 +304,7 @@ void depth_copy(GLuint fbo, int w, int h) {
     glBlitFramebuffer(0, 0, w, h, 0, 0, w, h, GL_DEPTH_BUFFER_BIT, GL_NEAREST);
     glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D, g_dtex); glActiveTexture(GL_TEXTURE0);
 }
+float age_was(double born) { return float(std::max(g_before - born, 0.0)); }
 void begin(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // behind what stands in front of it, blended, no depth written; the alpha is the game's stencil
     if (!g_vao) glGenVertexArrays(1, &g_vao);
     glBindFramebuffer(GL_FRAMEBUFFER, fbo); glViewport(0, 0, w, h); glDepthRange(sc.near_z, sc.far_z); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST); glDisable(GL_CULL_FACE);
@@ -377,6 +382,8 @@ void marks_draw(const ScreenFxScene& sc) {
         } else glBindVertexArray(k.vao);
         float view[12]; mul43(sc.view, k.from, view); k.x.world = k.world; k.x.view = view; k.x.proj = sc.proj;   // the light stays where it was for the piece
         ge_shader_upload_to(p.u, k.state, &k.x, k.dbl); glUniform1f(p.fade, a);
+        GeXform3D was = k.x; float view_was[12]; if (sc.was_view) { mul43(sc.was_view, k.from, view_was); was.view = view_was; was.proj = sc.was_proj; }
+        ge_shader_set_xform_prev(sc.was_view ? &was : nullptr); ge_shader_set_late(sc.late >= 0, std::max(sc.late, 0));
         glBlendFunc(GL_SRC_ALPHA, k.state.blend_mode >> 4 == 0xA ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA); glDepthMask(!k.state.depth_write_disable && a >= 1 ? GL_TRUE : GL_FALSE);
         if (k.cull) { glEnable(GL_CULL_FACE); glCullFace(k.cull); } else glDisable(GL_CULL_FACE);
         glDrawArrays(k.mode, 0, GLsizei(k.v.size()));
@@ -399,7 +406,7 @@ void dust(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the fin
     if (g_dust.use(sc)) for (const auto& b : g_cracks.bursts) {
         const float up[3] = {0, 1, 0}, *n = std::hypot(b.n[0], b.n[1], b.n[2]) > 1e-4f ? b.n : up;
         float rgb[3]; for (int k = 0; k < 3; k++) rgb[k] = 0.12f + 0.55f * float(b.rgb >> (8 * k) & 255) / 255.0f;   // the ground's colour, paler
-        g_dust.draw(b.mid, 1.0f, n, float(b.id % 50), rgb, float(g_now - b.t), k_marks[psp_marks_level()].puffs);
+        g_dust.draw(b.mid, 1.0f, n, float(b.id % 50), rgb, float(g_now - b.t), k_marks[psp_marks_level()].puffs, age_was(b.t));
     }
     end();
 }
@@ -409,13 +416,13 @@ struct WaterLevel { int rings; bool idle; float uneven; int drops, mist; };   //
 constexpr WaterLevel k_water[4] = {{}, {12, false, 0, 14, 0}, {24, true, 1, 40, 6}, {40, true, 1, 90, 16}};
 livefx::Rings g_rings; LiveStage g_stage; LiveFighter g_who[8]; int g_n_who = 0;
 int (*g_fighters)(LiveFighter*, int) = nullptr; LiveStage (*g_stage_of)() = nullptr;
-void eye_of(const ScreenFxScene& sc, float* e) { for (int k = 0; k < 3; k++) e[k] = -(sc.view[3 * k] * sc.view[9] + sc.view[3 * k + 1] * sc.view[10] + sc.view[3 * k + 2] * sc.view[11]); }
+void eye_of(const float* v, float* e) { for (int k = 0; k < 3; k++) e[k] = -(v[3 * k] * v[9] + v[3 * k + 1] * v[10] + v[3 * k + 2] * v[11]); }
 void rings(GLuint fbo, int w, int h, const ScreenFxScene& sc) {
     const WaterLevel& l = k_water[psp_water_level()]; if (g_rings.rings.empty()) return;
-    begin(fbo, w, h, sc); float eye[3]; eye_of(sc, eye);
+    begin(fbo, w, h, sc); float eye[3]; eye_of(sc.view, eye);
     if (g_ring.use(sc)) for (const auto& r : g_rings.rings) {
         const float t = float(g_now - r.t), at[3] = {r.x, g_stage.water_y, r.z}, n[3] = {r.size, r.hit && l.uneven > 0 ? 0.8f * r.strength : 0.0f, l.uneven};
-        g_ring.draw(at, std::min(1.0f, 0.35f + r.strength) * std::pow(std::max(0.0f, 1.0f - t / float(livefx::Rings::k_life)), 1.3f), n, float(r.id % 50), eye, t, 1);
+        g_ring.draw(at, std::min(1.0f, 0.35f + r.strength) * std::pow(std::max(0.0f, 1.0f - t / float(livefx::Rings::k_life)), 1.3f), n, float(r.id % 50), eye, t, 1, age_was(r.t));
     }
     end();
 }
@@ -424,7 +431,7 @@ void splashes(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the
     if (std::none_of(g_rings.rings.begin(), g_rings.rings.end(), wet)) return;
     begin(fbo, w, h, sc); const float up[3] = {0, 1, 0};
     for (Prog* p : {&g_mist, &g_drop}) if (const int most = p == &g_drop ? l.drops : l.mist; most && p->use(sc)) for (const auto& r : g_rings.rings) if (wet(r)) {
-        const float at[3] = {r.x, g_stage.water_y, r.z}, k = r.strength / 1.5f; p->draw(at, r.strength, up, float(r.id % 50), up, float(g_now - r.t), std::max(3, int(float(most) * k * (p == &g_drop ? k : 1.0f))));
+        const float at[3] = {r.x, g_stage.water_y, r.z}, k = r.strength / 1.5f; p->draw(at, r.strength, up, float(r.id % 50), up, float(g_now - r.t), std::max(3, int(float(most) * k * (p == &g_drop ? k : 1.0f))), age_was(r.t));
     }
     end();
 }
@@ -432,22 +439,25 @@ void splashes(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the
 // ---- in the air ----
 constexpr float k_air[4] = {0, 0.35f, 0.65f, 1};   // of a layer's count
 struct AirProg { Prog p{"air", {k_lib, k_wind, k_air_vs}, {k_noise, k_air_fs}}; GLint b = -1, move = -1, size = -1, band = -1, who = -1, eye = -1, shape = -1; } g_air_prog;
-double air_clock(double stop) {   // with stops: every 4 + stop seconds it starts and comes to rest softly
-    if (stop <= 0) return std::fmod(g_now, 28 * PSP_WIND_WRAP);   // whole turns of the wind
-    const double all = 4 + stop, n = std::floor(g_now / all), x = std::min((g_now - n * all) / 4, 1.0); return std::fmod(n * 2.5 + 2.5 * x * x * (3 - 2 * x), 3600.0);
+double air_clock(double now, double stop) {   // with stops: every 4 + stop seconds it starts and comes to rest softly
+    if (stop <= 0) return std::fmod(now, 28 * PSP_WIND_WRAP);   // whole turns of the wind
+    const double all = 4 + stop, n = std::floor(now / all), x = std::min((now - n * all) / 4, 1.0); return std::fmod(n * 2.5 + 2.5 * x * x * (3 - 2 * x), 3600.0);
 }
 void air(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the finished scene
     if (!g_stage.n_air || !g_n_who) return;   // only in a fight
     AirProg& p = g_air_prog; const bool fresh = !p.p.tried; begin(fbo, w, h, sc); if (!p.p.use(sc)) { end(); return; }
     if (fresh) { const auto u = [&](const char* s) { return glGetUniformLocation(p.p.id, s); }; p.b = u("u_b"); p.move = u("u_move"); p.size = u("u_size"); p.band = u("u_band"); p.who = u("u_who"); p.eye = u("u_from"); p.shape = u("u_shape"); }
-    float eye[3], at[3], who[16] = {}; eye_of(sc, eye); for (int k = 0; k < 3; k++) at[k] = eye[k] - 10.0f * sc.view[3 * k + 2];   // the box lies in front of the camera
+    float eye[3], at[3], at_was[3], who[16] = {}; const float* const V = sc.was_view;
+    eye_of(sc.view, eye); for (int k = 0; k < 3; k++) at[k] = eye[k] - 10.0f * sc.view[3 * k + 2];   // the box lies in front of the camera
+    if (V) { eye_of(V, at_was); for (int k = 0; k < 3; k++) at_was[k] -= 10.0f * V[3 * k + 2]; }
     for (int i = 0; i < std::min(g_n_who, 4); i++) { std::memcpy(who + 4 * i, g_who[i].hip, 12); who[4 * i + 3] = 1; }
     glUniform4fv(p.who, 4, who); glUniform4f(p.eye, eye[0], eye[1], eye[2], 0); const float box[3] = {26, 12, 26};
     for (int i = 0; i < g_stage.n_air; i++) {
         const LiveAir& l = g_stage.air[i]; const int n = std::max(1, int(float(l.count) * k_air[psp_air_level()]));
         glUniform4f(p.b, l.b[0], l.b[1], l.b[2], l.glow); glUniform4f(p.move, l.move[0], l.move[1], l.move[2], l.sway); glUniform4f(p.size, l.size[0], l.size[1], l.flicker, l.rate);
         glUniform4f(p.band, l.band[0], l.band[1], l.wind, l.alpha); glUniform1i(p.shape, int(l.shape));
-        p.p.draw(at, 1, box, float(i * 7 + 3), l.a, float(air_clock(l.stop)), l.shape == LiveAir::Light ? n * 8 : n);
+        const float t = float(air_clock(g_now, l.stop)), t0 = float(air_clock(g_before, l.stop));
+        p.p.draw(at, 1, box, float(i * 7 + 3), l.a, t, l.shape == LiveAir::Light ? n * 8 : n, t0 <= t ? t0 : t, V ? at_was : nullptr);
     }
     end();
 }
@@ -473,6 +483,7 @@ void psp_livefx_set_stage(LiveStage (*fn)()) { g_stage_of = fn; }
 
 bool psp_livefx_on() { return psp_marks_level() > 0 || psp_water_level() > 0 || psp_air_level() > 0; }
 void psp_livefx_forget() { g_cracks.clear(); g_kept.clear(); g_rings.clear(); }
+void psp_livefx_again() { g_open = g_drawn = g_copy = false; }
 void psp_livefx_next() {
     g_open = g_drawn = g_copy = false;
     if (!psp_marks_level() && !g_cracks.pieces.empty()) { g_cracks.clear(); g_kept.clear(); }

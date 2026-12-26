@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Stage pieces keep their in-between pictures at 120 fps while the camera turns (docs/frame-rate.md "30 Hz logic"): copies of one mesh are paired by place, so a
 copy that enters the view does not freeze the others for a gameplay frame.
-  interp_pairs_test.py --work W --out O [--stages 21,16]     about 30 s; --env PSPRECOMP_INTERP_PAIR_OLD=1 fails it"""
+  interp_pairs_test.py --work W --out O [--stages 21,16]     about 30 s"""
 import argparse, os, re, shutil, sys, time
 from concurrent.futures import ThreadPoolExecutor
 import hdr_check as h
@@ -29,7 +29,7 @@ def one(work, out, stage, extra):
         g.stop()
         xp.terminate()
     with open(g.log, errors='replace') as f:
-        rows = re.findall(r'\[INTERP\] .*?: (\d+) 3D draws, (\d+) blended, \d+ no match, \d+ far \((\d+) of', f.read()[skip:])
+        rows = re.findall(r'\[INTERP\] .*?: (\d+) 3D draws, (\d+) blended, \d+ no match, \d+ far, (\d+) of', f.read()[skip:])
     left = [(int(n) - int(b) - int(v), int(n)) for n, b, v in rows if int(n) > 200]
     left = [x for x, n in left if x < n / 2]   # more than half: a camera cut, meant to jump
     bad = sum(x > 10 for x in left)

@@ -1,4 +1,6 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
+#include "psp_env_gen.h"
+#include "psp_wait.h"
 #include "psp_relief.h"
 #include "psp_grass.h"
 #include "psp_livefx.h"
@@ -20,6 +22,7 @@
 #include "psp_rt.h"
 #include "psp_ge_texture.h"
 #include "hle/psp_savedata_dialog.h"
+#include "hle/psp_sd_buttons.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_upnp.h"
 #include "hle/psp_adhoc_pro.h"
@@ -371,7 +374,8 @@ int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINS
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_dirty = true;
 int g_drawn_scale = 0;
-int64_t g_last_present = 0;
+int64_t g_last_present = 0, g_draw_at = 0;   // when the menu was drawn last and wants to be drawn next
+bool g_redraw = true;                  // draw it even if it looks the same (the window was resized or uncovered)
 int g_ui_cap = 3;                      // the highest canvas scale the animated screen is drawn at (lowered when drawing is slow)
 double g_ui_ms = 5.0;
 int g_ui_interval = 15;                // ms between redraws: a slow CPU gets a lower frame rate before it gets a blurrier picture
@@ -403,9 +407,9 @@ float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
 const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
     {ROW_RELIEF, "relief", "PSPRECOMP_RELIEF", psp_relief_level, psp_relief_set_level, "Raised Surfaces",
-     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones and the Steam Deck; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
+     "Raised surfaces (PSPRECOMP_RELIEF)\nGives painted stone, brick and carvings of a stage real depth. Low is made for phones; Medium and High add shadows inside the gaps and finer steps, more GPU time. Looks only: nothing in a fight changes. Saved.", [](int v) { return v; }},
     {ROW_GRASS, "grass", "PSPRECOMP_GRASS", psp_grass_level, psp_grass_set_level, "Grass",
-     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones and the Steam Deck; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Grass (PSPRECOMP_GRASS)\nReal blades that bend in the wind and under the fighters' feet on the lawns of The Rift and the meadow of the Crystal Tower. Low is made for phones; Medium and High have more and finer blades and show them farther away. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
      "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
@@ -428,9 +432,9 @@ int quality_level() {   // the preset in use
 #ifdef __ANDROID__
     h.phone = true;
 #elif defined(PSPRECOMP_HAVE_VKGL)
-    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; }
+    if (vkgl::DeviceInfo d; vkgl::device_info(&d)) { h.discrete = d.discrete; h.vram_gb = d.vram_total_gb; h.deck = psp_is_deck(d.name.c_str()); }
 #endif
-    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
+    static const bool said = [&] { std::fprintf(stderr, "[SETTINGS] hardware: %s, %.1f GB video memory, %d processor threads, %.1f GB memory\n", h.deck ? "Steam Deck" : h.discrete ? "graphics card" : "shared graphics", h.vram_gb, h.threads, h.ram_gb); return true; }();
     (void)said;
     return psp_quality_auto(h);
 }
@@ -705,7 +709,7 @@ std::string g_spec_link_url;        // the web sign-in link shown in that dialog
 int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
 static void setenv_bg(bool on) {   // the saved choice also lives in the environment (read by psp_rank_notify.cpp)
 #ifdef _WIN32
-    _putenv_s("PSPRECOMP_SPECTATE_BG", on ? "1" : "0");
+    _putenv_s("PSPRECOMP_SPECTATE_BG", on ? "1" : "0"); psp_env_changed();
 #else
     setenv("PSPRECOMP_SPECTATE_BG", on ? "1" : "0", 1);
 #endif
@@ -1217,7 +1221,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const int a = int(r - ROW_PM0);
             if (a < padmap::kNumActions) {
                 m.label = padmap::kActions[a].label;
-                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.guid) : "-";
+                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid) : "-";
                 m.help = std::string(padmap::kActions[a].label) + "\nOn " + g_pm_pad.name + ": " + m.value + ". Select this, then press the new button or trigger. A button already in use swaps places with it. Esc or Guide cancels. " + action_help(a);
             }
             out.push_back(std::move(m)); continue;
@@ -1718,7 +1722,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = t ? "Triggers" : "Shoulders";
             m.can_dec = t;
             m.can_inc = !t;
-            m.help = "L and R on the controller\nShoulders: LB / RB and the triggers all press L and R. Triggers: only LT / RT press L and R."
+            m.help = "L and R on the controller\nShoulders: LB / RB press L and R; the triggers do what Controller Layout shows. Triggers: only LT / RT press L and R."
                      "\nCredit: VCKing101's idea (Dissidia012-pc).";
             break;
         }
@@ -1914,7 +1918,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = mode == 0 ? "Off" : mode == 2 ? "All modes" : "1-on-1";
             m.can_dec = mode > 0;
             m.can_inc = mode < 2;
-            m.help = "Rollback netcode\nHides lag by predicting the other player's buttons. 1-on-1 (default): 1-on-1 fights and Group Battle. All modes: also Tag Team and Free-for-all, which can still desync. Off: every battle waits for each player's buttons. All players need the same setting. Takes effect the next time the game starts."
+            m.help = "Rollback netcode\nHides lag by predicting the other player's buttons. 1-on-1 (default): 1-on-1 fights and Group Battle. All modes: also Tag Team and Free-for-all, which can still desync. Off: every battle waits for each player's buttons. If one of the two players in a 1-on-1 has it off, both play without it; in the other modes all players need the same setting. Takes effect the next time the game starts."
                      "\nCredit: pad link after VCKing101's design (Dissidia012-pc).";
             break;
         }
@@ -3979,6 +3983,8 @@ void build_rows() {
 
 // ---- the screen ------------------------------------------------------------------------------------------------
 psp_sddialog::SettingsView g_view;
+std::shared_ptr<psp_sddialog::Canvas> g_canvas;   // what it is drawn on
+int64_t g_closed_at = 0;               // when the screen was closed; 0: it is open, or what it keeps is freed already
 std::vector<psp_sddialog::SetRow> g_set_rows;   // the rows as drawn (rebuilt when something changes, and every 250 ms)
 int64_t g_rows_next = 0;
 int g_device = 0;                      // 0 pad, 1 keyboard / mouse, 2 touch: what the hints show
@@ -4534,6 +4540,7 @@ void set_open(bool open) {
         g_dir_held = 0;
         g_press_row = g_hover_row = g_hover_cat = -1; g_hover_back = false;
         g_open = true;
+        g_closed_at = 0;
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
         if (!g_open.load() || g_closing) return;
@@ -4551,9 +4558,11 @@ void set_open(bool open) {
         std::fprintf(stderr, "[SETTINGS] menu closing\n");
     }
 }
+void open_unasked() { g_device = psp_input_device(); set_open(true); }   // not by a button of its own (which tells the device): the hints name what the player uses
 void finish_close() {   // the close animation has ended: give the game back
     g_closing = false;
     g_open = false;
+    g_closed_at = now_ms();
     g_wait_release = true;
     psp_sddialog::menu_overlay_clear();
     psp_hdr_set_test(0, 0, 0, 0);
@@ -4721,16 +4730,17 @@ void cap_done(const std::string& note, const char* what) {
 }
 // While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
 bool cap_event(const SDL_Event& ev) {
-    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.guid); };
+    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid); };
     switch (ev.type) {
     case SDL_KEYDOWN: {
         if (ev.key.repeat) return true;
         const SDL_Keycode k = ev.key.keysym.sym;
         if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_AC_BACK) { cap_end("Cancelled, nothing changed"); return true; }
         if (g_cap.pad) return true;                 // a controller is expected
-        if (padmap::key_reserved(k)) { g_pm_note = std::string(SDL_GetKeyName(k)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
-        const std::string note = padmap::bind_key(g_cap.action, k);
-        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(k)).c_str());
+        const SDL_Keycode key = padmap::game_key(ev.key.keysym);   // as the game will read it
+        if (padmap::key_reserved(key)) { g_pm_note = std::string(SDL_GetKeyName(key)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
+        const std::string note = padmap::bind_key(g_cap.action, key);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(key)).c_str());
         return true;
     }
     case SDL_KEYUP: return false;   // (the release of the key that opened the dialog must still reach the key tracking)
@@ -5486,7 +5496,7 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
             }
             return false;
         }
-        switch (k) {
+        switch (padmap::latin_key(ev.key.keysym)) {
         case SDLK_UP: nav(1); g_device = 1; break;
         case SDLK_DOWN: nav(2); g_device = 1; break;
         case SDLK_LEFT: nav(4); g_device = 1; break;
@@ -5669,6 +5679,20 @@ static void hdr_display_tick() {
 #endif
 }
 
+// The texts call the button that confirms Cross: `word` is what the player presses instead (on a touch screen he taps).
+static void name_confirm(std::string& s, const std::string& word) {
+    const bool tap = g_device == 2;
+    if (word == "Cross" && !tap) return;
+    const std::pair<const char*, std::string> names[] = {{tap ? "Press Cross (or click)" : "Press Cross", tap ? "Tap" : "Press " + word}, {"Press Cross", "Tap"},
+                                                         {"(or Cross)", tap ? "(or a tap)" : "(or " + word + ")"}, {"; Cross downloads", (tap ? "; a tap" : "; " + word) + " downloads"},
+                                                         {", Cross adds", (tap ? ", a tap" : ", " + word) + " adds"}};
+    for (const auto& n : names)
+        for (size_t i = 0, len = std::strlen(n.first); (i = s.find(n.first, i)) != std::string::npos; i += n.second.size()) s.replace(i, len, n.second);
+}
+
+void psp_settings_redraw() { g_redraw = true; }
+int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(), 0, 100)); }
+
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
@@ -5676,7 +5700,7 @@ void psp_settings_tick() {
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown
     report_tick();
-    if (g_request_open.exchange(false) && !g_open.load()) { set_open(true); g_gate_dirty.store(true); }
+    if (g_request_open.exchange(false) && !g_open.load()) { open_unasked(); g_gate_dirty.store(true); }
     {   // the run before ended abnormally: ask once, a few seconds after the start (psp_crashreport.cpp)
         static bool watch = false;
         if (!watch) { watch = true; psp_crash::install_event_watch(); }
@@ -5685,7 +5709,7 @@ void psp_settings_tick() {
         if (!g_crash_shown && now_ms() - t_first > 4000) {
             if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run was not a crash"); }
             else if (!g_open.load() && !psp_adhoc_connected() && !psp_adhoc_in_session()) {
-                set_open(true);
+                open_unasked();
                 if (g_open.load()) {
                     g_crash_shown = true; g_crash_stage = 0; g_crash_note.clear();
                     g_dlg_kind = 2; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
@@ -5710,7 +5734,7 @@ void psp_settings_tick() {
             const bool offer = !conflict && (req & 2) && g_cloud_offer_on && !g_cloud_offer_shown && !psp_cloud_svc::configured() &&
                                psp_cloud_svc::config().provider == psp_cloud_svc::Provider::Off;
             if (conflict || offer) {
-                set_open(true);
+                open_unasked();
                 if (g_open.load()) {
                     g_cloud_prompt_req.store(0);
                     g_dlg_kind = conflict ? 6 : 5; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
@@ -5725,7 +5749,7 @@ void psp_settings_tick() {
         else shown = 0;
     }
     if (g_request_saves.exchange(false)) {
-        if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
+        if (!g_open.load()) { open_unasked(); g_gate_dirty.store(true); }
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
     }
     {   // test rigs: PSPRECOMP_TEST_OPEN_TESTCONTROLS=<seconds after start> opens Settings > Controls > Test Controls by itself
@@ -5798,7 +5822,13 @@ void psp_settings_tick() {
     const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
     const int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
-    if (!g_open.load()) return;
+    if (!g_open.load()) {
+        if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)
+            g_closed_at = 0;
+            psp_sddialog::settings_free_images(std::move(g_canvas));
+        }
+        return;
+    }
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back
         std::fprintf(stderr, "[SETTINGS] closing: multiplayer session started\n");
         set_open(false);
@@ -5823,7 +5853,7 @@ void psp_settings_tick() {
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
             next = tn + 1000;
             if (!psp_adhoc_connected() && !psp_adhoc_in_session()) {
-                std::string c; if (!g_open.load()) set_open(true);
+                std::string c; if (!g_open.load()) open_unasked();
                 if (g_open.load() && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] showing the recovery code dialog (once)\n"); }
             }
         }
@@ -5833,7 +5863,7 @@ void psp_settings_tick() {
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && !psp_spectate_cfg::recovery_notice_pending()) {
             next = tn + 5000;
             if (!psp_adhoc_connected() && !psp_adhoc_in_session() && psp_spectate_cfg::discord_offer_pending()) {
-                if (!g_open.load()) set_open(true);
+                if (!g_open.load()) open_unasked();
                 if (g_open.load()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] offering the Discord link (once)\n"); }
             }
         }
@@ -5921,7 +5951,8 @@ void psp_settings_tick() {
         }
         const bool active = t - g_ui_active_at < 900;
         const int iv = std::max(g_ui_interval, active ? floor_ms : 33);
-        if (t - g_last_present < iv) return;
+        g_draw_at = std::max(t, g_last_present + iv);
+        if (t < g_draw_at) return;
     }
     g_last_present = t;
     if ((g_dirty || t >= g_rows_next) && page_id() == PAGE_DISPLAY && g_sub < 0) {   // Window Size only shows while windowed
@@ -5991,7 +6022,9 @@ void psp_settings_tick() {
     sc.press_row = g_press_row;
     sc.device = g_device;
     sc.confirm_cross = g_confirm_cross;
-    sc.prompt_style = psp_input_prompts().style;
+    sc.btn = psp_sd_buttons(psp_input_menu_prompts());
+    const std::string confirm_word = g_device == 1 ? "Enter" : (g_confirm_cross ? sc.btn.cross : sc.btn.circle).word;
+    for (psp_sddialog::SetRow& r : sc.rows) { name_confirm(r.help, confirm_word); name_confirm(r.value, confirm_word); }
     if (g_edit.active) {
         sc.kb.active = true;
         sc.kb.title = edit_label();
@@ -6019,12 +6052,14 @@ void psp_settings_tick() {
         tt.view_frac = g_test.view_t0 && !g_test.view_done ? float(tn - g_test.view_t0) / 1000.f : 0.f;
         tt.keyboard = true;
     }
-    static std::unique_ptr<psp_sddialog::Canvas> canvas;
     const int scale = std::max(1, std::min(psp_sddialog::output_scale(), g_ui_cap));
     const int dh = ge_draw_tall_rows();   // a tall window: the screen is as tall as the picture (480 x dh design units)
-    if (!canvas || canvas->scale != scale || canvas->dh != dh) { canvas = std::make_unique<psp_sddialog::Canvas>(scale, dh); g_canvas_dh = dh; }
+    const bool fresh = !g_canvas || g_canvas->scale != scale || g_canvas->dh != dh;
+    if (fresh) { g_canvas = std::make_shared<psp_sddialog::Canvas>(scale, dh); g_canvas_dh = dh; g_redraw = true; }
+    if (!g_redraw && g_view.can_wait(sc, double(t))) return;   // the picture on the screen stays (for a moment at least)
+    g_redraw = false;
     const auto r0 = Clock::now();
-    g_view.render(*canvas, sc, double(t));
+    psp_sddialog::menu_overlay_draw([&] { g_view.render(*g_canvas, sc, double(t)); });
     {   // the HDR page: the test picture (psp_post.cpp) in the free space below its rows
         const psp_sddialog::SetGeom& g = g_view.geom();
         const float top = g.rows.empty() ? 0.f : g.rows.back().r.y + g.rows.back().r.h + 5.f, bot = g.list.y + g.list.h - 5.f;
@@ -6036,10 +6071,10 @@ void psp_settings_tick() {
         else psp_hdr_set_test(0, 0, 0, 0);
     }
     const auto r1 = Clock::now();
-    psp_sddialog::menu_overlay_publish(*canvas, g_view.translucent());
+    psp_sddialog::menu_overlay_publish(g_canvas, g_view.translucent());
     const double pub_ms = std::chrono::duration<double, std::milli>(Clock::now() - r1).count();
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
-    g_ui_ms = g_ui_ms * 0.6 + ms * 0.4;
+    if (!fresh) g_ui_ms = g_ui_ms * 0.6 + ms * 0.4;   // (the first picture of a size makes the artwork and letters that are kept: it says nothing about the next ones)
     // Sharpness first: a slow CPU redraws less often (down to ~15 fps) at the full canvas scale; the interval follows the
     // draw time directly. Only a hopeless draw time lowers the scale, and never below 2.
     g_ui_interval = g_ui_ms > 12.0 ? std::min(66, int(g_ui_ms * 1.15) + 1) : 7;   // 7 ms between redraws at best: the picture follows the display
@@ -6079,14 +6114,14 @@ void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx) {
         if (g_pending_rs.load(std::memory_order_relaxed) == 0) return;
         // a render scale switch (menus <-> battle) is waiting: stand still at the vblank until the main thread has resized the targets
         g_parked.fetch_add(1);
-        for (int i = 0; i < 400 && g_pending_rs.load() != 0 && !g_open.load() && !g_should_exit.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int i = 0; i < 400 && g_pending_rs.load() != 0 && !g_open.load() && !g_should_exit.load(); i++) psp_sleep_for(std::chrono::milliseconds(5));
         g_parked.fetch_sub(1);
         return;
     }
     g_parked.fetch_add(1);
     for (int i = 1; g_open.load() && !g_should_exit.load(); i++) {
-        std::this_thread::sleep_for(std::chrono::milliseconds(5));
-        if (i % 3 == 0) if (auto* fn = g_pause_tick.load()) fn(rdram, ctx);
+        psp_sleep_for(std::chrono::milliseconds(8));
+        if (i % 2 == 0) if (auto* fn = g_pause_tick.load()) fn(rdram, ctx);
     }
     g_parked.fetch_sub(1);
 }

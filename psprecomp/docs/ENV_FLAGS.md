@@ -117,7 +117,8 @@ backend is not built in or no device is usable the runtime stops at start-up (se
 `renderer=gl|vulkan`, applied at the next start, and wins over this variable). Related, all Vulkan-only: `PSPRECOMP_VK_VALIDATION=1` (validation layer),
 `PSPRECOMP_VK_DEVICE=<index|name>` (GPU), `PSPRECOMP_VK_CACHE_DIR` (SPIR-V cache; default `~/.cache/dissidia-vk`, `<workdir>/vk_cache` on Android),
 `PSPRECOMP_VK_SUBMIT_EVERY=<draws>` (early GPU submits; 0 = only at sync points), `PSPRECOMP_VK_NO_PRESENT=1` (benchmark: never present),
-`PSPRECOMP_VK_NO_MULTIDRAW=1`, `PSPRECOMP_VK_TRACE=1` (log every draw). `[VKGL]` lines in the log give draws, pipelines, GPU time and CPU cost per frame.
+`PSPRECOMP_VK_NO_MULTIDRAW=1`, `PSPRECOMP_VK_TRACE=1` (log every draw). `[VKGL]` lines in the log give draws, pipelines, GPU time and CPU cost per frame,
+`[VKMEM]` lines the graphics memory (GRAPHICS.md, "Graphics memory (Vulkan)").
 
 ### `PSPRECOMP_VSYNC`
 `0` (default on desktops) or `1` (default on Android). Vertical sync: with `1` each frame waits for the display (Vulkan FIFO present mode, GL
@@ -190,6 +191,43 @@ On a virtual display (Xvfb) with the NVIDIA driver the present call waits for th
   presented once (a no-flip safety net).
 - **Set it when:** tuning the no-flip present heartbeat for a title that flips
   rarely.
+
+### `PSPRECOMP_CB_OLD`
+- **Read in:** `runtime/src/hle/psp_hle_kernel_thread.cpp` (the table: `runtime/include/hle/psp_callbacks.h`)
+- **Type:** env (`=1`).
+- **Default:** off.
+- **Effect:** By default all pending callbacks (`sceKernelCreateCallback`) of a thread run on that thread while it is in a callback wait,
+  the vblank wait `sceDisplayWaitVblankStartCB` included. With `=1` one callback runs per check, on whichever thread checks, and none in the
+  vblank wait. An ad-hoc group always uses the second way, so that linked players keep the same loading steps. A game module can leave the
+  callbacks to the other threads for a time (`psp_kernel_callbacks_elsewhere`; Dissidia: in a fight, `games/dissidia/docs/loading.md`).
+- **Set it when:** comparing loading times, or looking for the cause of a callback in the wrong place.
+
+### `PSPRECOMP_DELAY_OLD`
+- **Read in:** `runtime/src/hle/psp_hle_kernel_thread.cpp`
+- **Type:** env (`=1`).
+- **Default:** off.
+- **Effect:** `sceKernelDelayThread` sleeps with the standard library (up to 2 ms late on Windows) instead of the exact wait of `psp_wait.h`.
+- **Set it when:** comparing the pacing of a guest thread.
+
+### `PSPRECOMP_READAHEAD`
+- **Read in:** `runtime/src/psp_readahead.cpp`
+- **Type:** env (`=0` turns it off).
+- **Default:** on.
+- **Effect:** Disc files of 256 KB to 16 MB that the game opens, and files a game module announces, are read once in the background so that the
+  game's own reads find them in the system's file cache. One thread of the lowest priority, only while the game itself has read nothing for
+  100 ms. `PSPRECOMP_IO_LOG=1` prints what it read.
+- **Set it when:** comparing hitches at loads with a cold file cache.
+
+### `PSPRECOMP_AUDIO_ADAPT`
+- **Read in:** `runtime/src/hle/psp_audio_sink.cpp` (the rules: `runtime/include/hle/psp_audio_depth.h`)
+- **Type:** env (`=1`).
+- **Default:** off.
+- **Effect:** The sound is heard after a queue of 64 ms (`PSPRECOMP_AUDIO_LAT_MS`) and the device's own buffer (`PSPRECOMP_AUDIO_DEV_SAMPLES`,
+  1024 frames = 23 ms). With `=1` the queue of each source follows the machine: down in steps of 4 ms, to 28 ms at the least, as long as 12 ms
+  were left after every device callback of the last 10 s; an underrun raises it by 16 ms at once and the depth where it happened is not tried
+  again. The device buffer is 512 frames (not on Android). While files are loaded and while an ad-hoc group is joined the queue is 64 ms.
+  Ignored when `PSPRECOMP_AUDIO_LAT_MS` is given.
+- **Set it when:** measuring how short the sound's delay can be on a machine; `PSPRECOMP_AUDIO_STATS=1` prints underruns and depth every 5 s.
 
 ### `PSPRECOMP_GEOM_SELFTEST`
 - **Read in:** `runtime/src/psp_ge_draw.cpp`
@@ -278,8 +316,25 @@ flags toggle individual experimental fixes/band-aids in a game module.
 |------|---------|------------|--------|
 | `PSPRECOMP_PC_TRACE` | `runtime/src/psp_dispatch.cpp` (declared `crates/psp-emitter/src/cpp_generator.rs`) | `=1` | Logs every generated-function entry with per-address frequency counting; dumps a summary at exit. No-op otherwise. |
 | `PSPRECOMP_FUNC_TRACE` | `runtime/src/psp_dispatch.cpp` | `=1` | Turns the per-function-entry bookkeeping of `psp_trace_checkpoint` on (last/previous function address, the 32-entry ring used by `[LOOKUP_MISS_CTX]`/`NANTRAP`/`FN_WATCH_RING`/`PKG_TRACE` dumps, the cross-thread ring behind the debug socket `I` command). **Off by default**: the checkpoint is then one load and a return (it ran on every generated function entry, ~6% of the game thread). Also switched on by `MEM_WATCH`, `ARG_WATCH`, `FIRSTCALL`, `LKP_LOG`, `PC_TRACE`, `VFPU_NANTRAP`, `FN_WATCH_RING`, `PKG_TRACE` and the debug socket `M` command. |
+| `PSPRECOMP_SHOT_KEY` | `runtime/src/psp_ge_draw.cpp` | hex number | The debug socket's `S <file>` writes the render target with this key (e.g. `044000`) instead of the current one. `FT <n>` logs every draw of the next n frames (`[FTRACE]`), with colour, vertex address and, for screen effects, the texture transform and vertices |
+| `PSPRECOMP_MEM_LOG`, `PSPRECOMP_MEM_MAP` | `runtime/src/psp_mem_report.cpp` | seconds / `=1` | The log has one `[MEM] <when>: resident N MB, own N MB, peak N MB \| <owner> N MB, ...` line where a scene starts or ends (start, menu, battle start, battle end, 600 frames into a menu or a battle, the rollback tracker's start and stop). `resident` is what is in RAM, `own` the process's own memory without files and libraries (Windows: everything it has committed, Linux: what it has touched), the names after the bar are the big owners' own counts (`psp_mem::owner`). MEM_LOG adds such a line every so many seconds. MEM_MAP adds to every line the sums per kind of memory and the 20 largest regions of the address space (some milliseconds each time). |
 | `PSPRECOMP_ASYNC_PRESENT` | `runtime/src/psp_render_queue.cpp`, `hle/psp_hle_display.cpp` | `=1` | Frame pipelining prototype: `sceDisplaySetFrameBuf` returns once the present is queued instead of when the render thread has finished it, so the next frame's game logic overlaps the present. Default off. |
+| `PSPRECOMP_REPLAY`, `PSPRECOMP_REPLAY_LOG` | `games/dissidia/runtime/framerate.cpp`, `runtime/src/psp_replay.cpp` | `=0` / `=1` | Frame replay (docs/GRAPHICS.md): `0` turns it off, a fight above 30 fps then runs the game's drawing code for every picture. `_LOG=1`: a `[REPLAY]` line every 5 s. |
+| `PSPRECOMP_NET_REPLAY` | `games/dissidia/runtime/framerate.cpp` | `=0` | Linked sessions use drawn-only frames instead of the frame replay (games/dissidia/docs/frame-rate.md). |
+| `PSPRECOMP_TAKES`, `PSPRECOMP_TAKE_LOG`, `PSPRECOMP_TAKE_CHECK` (`_PLAYS`, `_T`, `_ALL`, `_DIR`) | `runtime/src/psp_ge_draw.cpp`, `psp_render_queue.cpp` | `=0` / number | The recordings behind the frame replay: off, what they hold, and the comparison with drawing the usual way (docs/GRAPHICS.md "Frame replay"). |
+| `PSPRECOMP_INTERP` (`_GUESS`, `_TURN`, `_MESH`, `_SPLINE`, `_2D`, `_LOG`, `_TRACE`, `_DUMP`) | `runtime/src/psp_ge_draw.cpp`, `vk/vkgl_core.cpp` | `0` / `1` / `2`, `=0` | Drawing the frames between two gameplay frames, its parts one by one, and its logs (games/dissidia/docs/frame-rate.md "Drawing the frames between"). |
+| `PSPRECOMP_IO_LOG` | `runtime/src/hle/psp_hle_io.cpp`, `psp_hle_kernel_thread.cpp` | `=1` | A line for every file read and callback; otherwise only the first ones are printed. |
+| `PSPRECOMP_VK_NO_PRELOAD` | `runtime/src/vk/vkgl_api.cpp` | presence | Do not open the Vulkan driver on a thread of its own at the start. |
+| `PSPRECOMP_LAYER_CLOCK_OLD` | `runtime/src/psp_ge_draw.cpp` | presence | The team HUD goes after its time by the wall clock again: one frame longer than 0.2 s and the next picture has none (`ctest -R layer_clock`). |
+| `PSPRECOMP_WALLCACHE_OLD` | `runtime/src/psp_ge_draw.cpp` | presence | The walls kept for the camera and the mini map: pieces that move stay 30 s too, and the map is cut anew whenever their number changes (check `sp_target_lines`). |
+| `PSPRECOMP_VK_PRELOAD_OLD` | `runtime/src/vk/vkgl_api.cpp` | presence | The window does not wait for that thread's Vulkan instance: a crash at the start (check `tools/start_test.py`). |
+| `PSPRECOMP_SETTINGS_CHECK` | `runtime/src/hle/psp_settings_render.inc` | presence | Paint every picture of the settings menu a second time from nothing and compare (`[SETTINGS]` lines). |
+| `PSPRECOMP_CAM_EVEN_OLD` | `games/dissidia/runtime/camera.cpp` | presence | The camera's uneven steps above 30 fps, from before the fix (A/B test). |
+| `PSPRECOMP_GAME_SLOW`, `PSPRECOMP_GE_SLOW` | `games/dissidia/runtime/framerate.cpp`, `runtime/src/psp_render_queue.cpp` | `<ms>:<every>` | Test aids: the game thread in a fight, or the render thread, stands still for `<ms>` after every `<every>`-th frame or display list. With `PSPRECOMP_GE_SLOW_FILE=<path>` the second only while that file exists. |
+| `PSPRECOMP_LATE_CAMERA`, `_ROOM`, `_LEAD`, `_TEST`, `_LOG` | `games/dissidia/runtime/camera.cpp` | `=0` / number | Camera at the display's rate (games/dissidia/docs/frame-rate.md "Frame replay"): `0` turns it off. `_ROOM=<percent>`: how much wider the game draws (default 12). `_LEAD=<ms>`: fixed look-ahead of the game's frames instead of the measured one. `_TEST=<yaw>[,<pitch>]`: every picture turned by that much more (radians). `_LOG=<n>`: a line for each of the first n pictures. |
 | `PSPRECOMP_TEX_HASH_MEMO` | `runtime/src/psp_ge_texture.cpp` | `=0` disables | Texture content-hash memo (see VULKAN_PORT.md). Default on. |
+| `PSPRECOMP_TEX_CACHE_MB` | `runtime/src/psp_ge_texture.cpp` | MB | What the game's textures may take on the graphics card before the longest unused ones are deleted. Default: a sixteenth of the RAM and at most a quarter of the card's memory, 256 to 1024. Textures drawn in the last 600 display lists always stay. |
+| `PSPRECOMP_TEXPACK_CACHE_MB` | `runtime/src/psp_tex_pack.cpp` | MB | Decoded texture-pack pictures kept in RAM, so a texture that comes back is not read from disk again. Default: a thirty-second of the RAM, 128 to 384 (384 when the RAM's size is unknown). |
 | `PSPRECOMP_VK_RT` | `runtime/src/psp_screenfx.cpp`, `vk/vkgl_core.cpp` | `=0` .. `=3` | Initial level of Ray-Traced Shadows (off, Low, Medium, High; settings row, saved as `rt_shadow_level`). Not set and nothing saved: the GPU's level (`psp_rt_level_for` in `psp_rt.h`): 3 on a graphics card with 10 GB or more, 2 on a smaller one, 1 on integrated graphics (Steam Deck, phones), 0 on a GeForce GTX or a CPU renderer, which have no ray tracing hardware. (The row shows on Vulkan with a ray-query GPU). The Vulkan layer always creates the ray-query device when the GPU has it (Android: the phone's own Adreno 740 driver has it; a Turnip custom driver may too) (`PSPRECOMP_VK_NO_RT=1` at start prevents that); the switch decides whether scenes are captured and the contact shadows are traced. Needs `PSPRECOMP_CONTACT_SHADOWS` > 0. |
 | `PSPRECOMP_RT_MEMO_OLD`, `PSPRECOMP_RT_MEMO_VERIFY` | `runtime/src/psp_ge_draw.cpp` | `=1` | Ray tracing's CPU side (issue #255). OLD: the stage's fixed draws, its small glow quads and the reflectivity mask's stage triangles are looked up / worked out again every frame. VERIFY (test): each remembered result is compared with a fresh one, `[RTMEMO]` lines count them. |
 | `PSPRECOMP_TAGTEAM_OWNPARTY_OLD` | `games/dissidia/runtime/tagteam_menu.cpp` | `=1` | Online tag modes: retail's Party Select join messages place the members again (off: every copy places them itself from the member table). |
@@ -321,7 +376,8 @@ Flags read only by a game module live with that module in `games/<id>/runtime/` 
 compiled only under its `-DPSPRECOMP_GAME=<id>`. For Dissidia 012 see
 `games/dissidia/README.md` and `games/dissidia/docs/steamdeck.md`; the `PSPRECOMP_WATCH_*` flags are in
 `games/dissidia/docs/watch-mode.md`, the `PSPRECOMP_REPLAY_*` flags in `games/dissidia/docs/battle-replay.md`, and
-`PSPRECOMP_SPECTATE_*` in `games/dissidia/docs/spectator.md`.
+`PSPRECOMP_SPECTATE_*` in `games/dissidia/docs/spectator.md`;
+loading: `games/dissidia/docs/loading.md`; split screen: `games/dissidia/docs/split-screen.md`.
 
 ### Stereo prototype (issue #132, [VR.md](VR.md))
 
@@ -366,8 +422,11 @@ Consolidated `PSPRECOMP_*` flags discovered in-tree so contributors do not have 
 | Flag | Where referenced |
 |------|------------------|
 | `PSPRECOMP_ALLOW_STALE` | `docs/ENV_FLAGS.md`, `runtime/CMakeLists.txt` |
+| `PSPRECOMP_AUDIO_ADAPT` | `docs/ENV_FLAGS.md`, `runtime/include/hle/psp_audio_sink.h`, `runtime/src/hle/psp_audio_sink.cpp` |
+| `PSPRECOMP_CB_OLD` | `docs/ENV_FLAGS.md`, `games/dissidia/docs/loading.md`, `runtime/src/hle/psp_hle_kernel_thread.cpp` |
 | `PSPRECOMP_COALESCE_DEBUG` | `crates/psp-cli/src/recompile.rs`, `docs/ENV_FLAGS.md` |
 | `PSPRECOMP_CROSS_MID` | `ARCHITECTURE.md`, `CLAUDE.md`, `DEBUGGING.md`, `README.md`, `crates/psp-cli/src/config.rs` |
+| `PSPRECOMP_DELAY_OLD` | `docs/ENV_FLAGS.md`, `games/dissidia/docs/loading.md`, `runtime/src/hle/psp_hle_kernel_thread.cpp` |
 | `PSPRECOMP_DISC0` | `README.md`, `docs/ADDING_A_GAME.md`, `docs/ENV_FLAGS.md`, `runtime/src/main.cpp` |
 | `PSPRECOMP_FP_ERROR` | `docs/ENV_FLAGS.md`, `runtime/CMakeLists.txt` |
 | `PSPRECOMP_FP_OUTPUT` | `docs/ENV_FLAGS.md`, `runtime/CMakeLists.txt` |
@@ -384,6 +443,7 @@ Consolidated `PSPRECOMP_*` flags discovered in-tree so contributors do not have 
 | `PSPRECOMP_PC_TRACE` | `DEBUGGING.md`, `crates/psp-emitter/src/cpp_generator.rs`, `docs/ENV_FLAGS.md`, `runtime/src/psp_dispatch.cpp` |
 | `PSPRECOMP_PREEMPT` | `crates/psp-emitter/src/cpp_generator.rs`, `crates/psp-emitter/src/function.rs`, `docs/ENV_FLAGS.md`, `docs/SCHEDULER-DESIGN.md`, `runtime/include/psp_scheduler.h` |
 | `PSPRECOMP_PRESENT_STALE_MS` | `docs/ENV_FLAGS.md`, `runtime/include/psp_ge_draw.h`, `runtime/src/psp_ge_draw.cpp` |
+| `PSPRECOMP_READAHEAD` | `docs/ENV_FLAGS.md`, `games/dissidia/docs/loading.md`, `runtime/include/psp_readahead.h`, `runtime/src/psp_readahead.cpp` |
 | `PSPRECOMP_REGEN_CMD` | `docs/ENV_FLAGS.md`, `runtime/CMakeLists.txt` |
 | `PSPRECOMP_SCREENSHOT` | `DEBUGGING.md`, `docs/ENV_FLAGS.md`, `docs/GRAPHICS.md`, `runtime/src/psp_ge_draw.cpp` |
 | `PSPRECOMP_SEMA_TRACE` | `DEBUGGING.md`, `docs/ENV_FLAGS.md`, `runtime/src/hle/psp_hle_kernel_sema.cpp` |
@@ -411,6 +471,8 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_WARMUP_DELAY_MS` | `vk/psp_vk_warmup.cpp` | ms | Testing: wait this long after each shader of the start-up compile so the "Preparing graphics" screen can be looked at. |
 | `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp` | fraction of a vblank period, default `0.5`; `0` = off | Above 60 Hz a frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
+| `PSPRECOMP_VK_BLOCK_MB` | `vk/psp_vk_context.cpp` | MB, 4 to 1024, default 64 | Size of the blocks in which graphics memory is taken from the driver (heaps above 1 GB). Larger: fewer calls, more memory reserved and unused. |
+| `PSPRECOMP_VK_BLOCK_AHEAD` | `vk/psp_vk_context.cpp` | `0` = off | A thread takes the next block of graphics memory before it is needed and gives unused ones back. Off (also with blocks above 64 MB): the render thread does both, and takes a block when it is needed. |
 | `PSPRECOMP_VK_SWAP_LOG` | `vk/vkgl_core.cpp` | `1` | Every 600 frames: acquire / present call times and the last 64 swap intervals (frame pacing). |
 | `PSPRECOMP_VK_SMALLBAR_OLD` | `vk/vkgl_core.cpp` | `1` | A graphics card without resizable BAR lets the CPU reach only 256 MB of its memory, shared by all programs; when that is full, writing vertices there is ~10 times slower for the whole run. Vertices and uploads are in plain memory on such cards. `1`: in the card's window, as before. The start log says which (`[VK] the CPU reaches`). |
 | `PSPRECOMP_X11EXIT_OLD` | `psp_event_loop.cpp` | `1` | Linux: when the X server goes away the game ends at once. `1`: Xlib's `exit()`, which crashed or hung. |
@@ -430,8 +492,12 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_STEAM_NO_VIRTUAL=1` | do not set `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1` when Steam started the game |
 | `PSPRECOMP_GAMECONTROLLERDB=<file>` | extra SDL controller mappings, loaded after the built-in SDL_GameControllerDB |
 | `PSPRECOMP_PAD_LOG=1` / `PSPRECOMP_KEY_LOG=1` | log every pad press with its PSP mask / every key and every change of the PSP buttons the game reads |
+| `PSPRECOMP_BUTTON_PROMPTS=auto\|psp\|xbox\|playstation\|nintendo\|keyboard` | what the button symbols look like (Controls > Button Prompts; default `auto`, the device player 1 used last) |
+| `PSPRECOMP_NO_TEXTURE_EDITS=1` | the game's textures keep the PSP's button symbols, whatever the style |
+| `PSPRECOMP_PROMPTS_LOG=1` | log every redrawn texture with its time, and the keys of other textures of the same sizes |
 | `PSPRECOMP_TOUCH_MOVES=<mask>`, `PSPRECOMP_TOUCH_MOVES_LOG=1` | touch move buttons: show these (1 Dodge, 2 Dash, 4 BRV, 8 HP, 16 EX) whatever the game says; log each change of what the fighter can do and of its script |
 | `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
+| `PSPRECOMP_TTRB_LOADUI_LATE_OLD` | `games/dissidia/runtime/rollback.cpp` | presence | A frame delivered in the loading loop gets its UI update after the battle scene, as before 26 Dec, instead of before it: a summon cut-in can end a frame later on that copy (check `mp_rb_loadui_order`). |
 
 See games/dissidia/docs/controllers.md.
 

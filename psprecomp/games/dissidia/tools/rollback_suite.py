@@ -94,7 +94,7 @@ COUNT = {   # counters: name -> regex
 }
 
 
-PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync', '[KOCAM]')   # ([KOCAM]: kofin, the match-ending finish)
+PREFIXES = ('[GAME]', '[NETLINK]', '[ROLLBACK]', '[FPS]', '[SPIKE]', '[GE]', '[NETSYNC]', '[CLOUD]', '[NETPLAY]', '[GE_', 'DrawSync', '[KOCAM]', '[FG]')   # ([KOCAM]: kofin, the match-ending finish)
 CRASHKW = re.compile(r'SIGSEGV|SIGABRT|SIGBUS|FATAL|Segmentation|abort\(\)|0xCDCDCDCD|DrawSync timeout|unhandled exception|backtrace watchdog|game process exited, code (?:139|134|135|136)\b')
 
 
@@ -135,6 +135,8 @@ class Tail:
                     self.wait_t.append(t)
                 if k == 'crash' and len(self.crash_lines) < 5:
                     self.crash_lines.append(s[:200])
+        mg = FGGEN.search(s)
+        if mg: self.ev.append((t, 'fggen', mg.groups()))
         if 'time sync: ' in s:
             mt = TSSLIP.search(s)
             if mt: self.ev.append((t, 'tsslip', mt.groups()))
@@ -148,6 +150,7 @@ class Tail:
 
 
 TSLEAD = re.compile(r'frame (\d+): time sync: lead (-?[\d.]+) frames')   # (test aid PSPRECOMP_TEST_TS_LOG)
+FGGEN = re.compile(r'\[FG\] real \d+ shown \d+ generated ([1-9]\d*)')   # a second with frames generated
 # A harmful lead: more than max_lead frames for LEAD_SPAN frames without a break (10 s at 30 fps; the time sync removes
 # one frame in about 11 frames of slowing, so even the 7 frames of net_ts_lead's hitch are due to be gone in 3 s).
 LEAD_SPAN = 300
@@ -188,7 +191,7 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
     # A lock-step link (ROLLBACK=0) logs no 'check at frame N agrees' line (comm_battle.cpp prints those for rollback
     # links only; a lock-step mismatch ends the battle with 'the battles differ', caught by battle_not_ended_early): its
     # checks are counted from the summary line.
-    if rb_off and not os.environ.get('RBQA_LSCHECKS_OLD'):
+    if (rb_off or sc.get('expect') == 'rb_off_one') and not os.environ.get('RBQA_LSCHECKS_OLD'):   # (rb_off_one: the copy with rollback steps down, both run in lock step)
         for _, s_, g in evs(tails, 'lsstat'):
             M['checks_agree'][s_] = max(M['checks_agree'].get(s_, 0), int(g[1]))
     M['checks_differ'] = {s: sum(1 for a in differ if a[1] == s) for s in tails}
@@ -409,6 +412,9 @@ def analyze(sc, tails, rss, fight_t0, fight_t1, windows, procs_alive, timed=True
             M['ts_lead'] = {x: {'max': max((l for _, l in v), default=None), 'span': span[x], 'last': v[-1][1] if v else None} for x, v in samples.items()}
             C.append(ck('no_lasting_lead', all(len(v) >= 10 for v in samples.values()) and all(n < LEAD_SPAN for n in span.values()), M['ts_lead'],
                         'never over %.1f frames ahead for %d frames' % (sc['max_lead'], LEAD_SPAN)))
+        if sc.get('need_fg'):   # (without generation the scenario tests nothing)
+            n = {side: len([1 for _, x, _g in evs(tails, 'fggen') if x == side]) for side in tails}
+            C.append(ck('fg_generated', all(v >= 10 for v in n.values()), n, '>= 10 [FG] lines with frames generated per copy'))
         lm = sc.get('rss_mb_min', lim['rss_mb_min'])
         C.append(ck('no_memory_growth', all(v <= lm for v in M['rss_mb_per_min'].values()) and bool(M['rss_mb_per_min']), M['rss_mb_per_min'], '<=%.0f MB/min' % lm))
     if exp in ('normal', 'corrupt') and sc.get('battle_must_last', True):
@@ -535,6 +541,11 @@ def scenarios():
     # The same hitch in a fight that began at 60 (30 Hz logic on) and is at 30 by then: the schedule is not read at 30, so the slow copy has to wait.
     L.append(S('net_ts_lead_drop30', 'net', ['net', 'all'], 'as net_ts_lead, both copies 60 fps dropping to 30 at frame 400, the hitch at 900', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 30, 'B': 30},
                env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_TEST_RATE_CAP_AT': '400'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '900:240'}, max_lead=2.5))
+    # The same hitch with frame generation 2x on: the game runs 30 real frames under a group cap of 60, and a late frame goes at once while generating.
+    # VBLANK_LATE=1: a frame up to a whole sync late goes at once, so a sleep alone is always absorbed (at the default half, in about half the runs).
+    # Needs a Vulkan GPU and MAKO FG's files (PSPRECOMP_MAKO_FG_DIR); not in 'all'.
+    L.append(S('net_ts_lead_fg2', 'net', ['fg'], 'net_ts_lead with frame generation 2x at a cap of 60 (30 real frames)', secs=90, rss_from=40, fps_a=60, fps_b=60, fps_target={'A': 30, 'B': 30},
+               env={'PSPRECOMP_TEST_TS_LOG': '60', 'PSPRECOMP_RENDERER': 'vulkan', 'PSPRECOMP_FRAME_GEN': '2', 'PSPRECOMP_VBLANK_LATE': '1'}, env_b={'PSPRECOMP_TEST_TS_HITCH': '300:240'}, max_lead=2.5, need_fg=True))
     # B hitches 330 ms at frame 150, in the intro: ~8 frames behind (the intro delay caps it; 260 ms gave 6.7, under the
     # bound) at the battle proper
     L.append(S('net_ts_start', 'net', ['net', 'all'], 'no lag, B hitches 330 ms at frame 150 (intro): A ~8 frames ahead at the battle proper on a short link; no input delay for it', secs=90, rss_from=40,

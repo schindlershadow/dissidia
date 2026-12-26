@@ -14,6 +14,8 @@ void psp_fx_set_ssr(int level);
 
 /// True when any of the effects is on.
 bool psp_screenfx_active();
+/// Once per present: the effects' textures go when all effects have been off for PSP_FX_IDLE_PRESENTS presents (psp_post.h).
+void psp_screenfx_idle();
 /// The game module reports the stage being fought (-1 = unknown / no battle); used for per-stage lighting looks.
 void psp_set_stage_id_provider(int (*fn)());
 int psp_stage_id();
@@ -60,6 +62,8 @@ struct ScreenFxScene {
     float view[12];        // PSP view matrix, 4x3 column-major (3 floats per column, the last column the translation)
     float near_z, far_z;   // glDepthRange of the scene's draws
     float clear_z;         // what the buffer's depth was cleared to (the sky / background)
+    const float *was_view = nullptr, *was_proj = nullptr;   // recorded for replay: the camera of the frame before (null: none)
+    int late = -1;         // and the projection's number for the late turn (ge_shader_set_late)
     bool rt_fx = false;    // psp_rt.h: the scene also has an effects layer (blended draws), traced by the reflection
     GLuint fx_color = 0;   // screen-space effects layer (psp_ge_draw.cpp fxl_*): blended draws, RGBA8 (alpha = coverage) + depth texture; 0 = none
     GLuint fx_depth = 0;
