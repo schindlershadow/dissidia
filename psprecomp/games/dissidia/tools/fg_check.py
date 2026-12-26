@@ -1034,6 +1034,7 @@ def case_gate(a, bad):
 def case_gates(a, bad):
     """Both gates at work, no test switch (ours, and frame replay's own "[REPLAY] ... without" one): 2x at 120 with the renderer slowed for 25 s of a fight, then
     not for 30 s. The changes between replay and the generator stay few."""
+    os.makedirs(a.out, exist_ok=True)
     slow_gate = os.path.join(a.out, 'slow_gates')
     open(slow_gate, 'w').close()
     r = Run(a, 'gates', 90, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_GE_SLOW': a.slow, 'PSPRECOMP_GE_SLOW_FILE': slow_gate}, window='480x272', fps=120)
