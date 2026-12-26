@@ -28,9 +28,6 @@
 #include <memory>
 #include <mutex>
 #include <thread>
-#ifdef __GLIBC__
-#include <gnu/libc-version.h>
-#endif
 #endif
 #include <algorithm>
 #include <atomic>
@@ -320,20 +317,8 @@ void host_step(double now, int w, int h) {
             const auto path = std::filesystem::u8path(program);
             s.file = program.empty() ? "psprecomp-fg-lsfg" : path.filename().u8string();
             if (!program.empty() && s.host.start(program, model, gpu, &s.err)) return true;
-            const char* glibc = nullptr;
-#ifdef __GLIBC__
-            if (engine == FgEngine::Mako) glibc = gnu_get_libc_version();   // our helpers are built for old ones
-            if (glibc && std::getenv("PSPRECOMP_FG_TEST_GLIBC")) glibc = std::getenv("PSPRECOMP_FG_TEST_GLIBC");
-#endif
             std::error_code ec;
-            s.fail = fg_start_fail(engine != FgEngine::Mako || psp_fg_installed(psp_fg_manifest()),
-                                   !program.empty() && std::filesystem::exists(path, ec),
-#ifdef _WIN32
-                                   false,
-#else
-                                   engine == FgEngine::Mako,
-#endif
-                                   s.err, glibc);
+            s.fail = psp_fg_start_fail(engine == FgEngine::Mako, !program.empty() && std::filesystem::exists(path, ec), s.err);
             return false;
         });
         break;
@@ -494,7 +479,7 @@ void show(GLuint fbo, unsigned scene, const GeSceneFrame& hud, double due, doubl
 }
 
 // The scene into a source image, then handed to the host.
-void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
+bool feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::discard_contents(S.im.src[b.src].tex);
     ge_draw_copy_texture(f.scene_tex, f.w, f.h, S.im.read_fbo, S.im.src_fbo[b.src], S.im.w, S.im.h);
     // Test aid PSPRECOMP_FG_TEST_HUDFEED=1: the HUD goes through the engine too. =x0,y0,x1,y1: only that rectangle of the PSP's
@@ -511,7 +496,7 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
         glBlitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, GL_COLOR_BUFFER_BIT, GL_NEAREST);
     }
     if (g_hud_test) log_hud_input(f, S.im.src_fbo[b.src]);
-    vkgl::release_to_host(S.im.src[b.src].tex, b.release);
+    return vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
 // The GPU may be full: the game's own work for a real frame is then done long after its hand-over, with generation off too.
@@ -583,7 +568,7 @@ bool present(GLuint fbo) {
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
     // a new fight also has to settle first
-    if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; judged != S.judged) {
+    if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; pw > 0 && judged != S.judged) {
         if (judged.limit != S.judged.limit) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
         S.judged = judged;
         reset_backoff();
@@ -602,6 +587,12 @@ bool present(GLuint fbo) {
     }
     g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
+    double stuck_pause = 0;
+    if (S.backoff.cannot(usable || !nx || g_real_only || !g_capping, now, dt, &stuck_pause)) {   // else the cap stays for nothing
+        std::fprintf(stderr, "[FG] stepping back: the frames cannot be generated from; trying again in %.0f s\n", stuck_pause / 1000);
+        g_real_only = true;
+        return direct("generation does not help here");
+    }
     if (!usable && !(real_only && !S.timed)) {   // a HUD the layer cannot hold: the real picture as it is, now
         if (S.timed) {   // a frame apart from the game's own that is still queued: that one is shown too
             vkgl::present_drop_generated();
@@ -682,15 +673,16 @@ bool present(GLuint fbo) {
             S.history = n == 0;
             return ok;
         };
-        bool ok = true;
-        if (plan == FgSend::Both) { feed(S.tl.next(0), prev); ok = schedule(nullptr, 0); }
+        bool ok = true, over = false;   // over: the host signalled a value that was ours to signal
+        if (plan == FgSend::Both) { over = !feed(S.tl.next(0), prev); ok = !over && schedule(nullptr, 0); }
         if (ok) {
             b = S.tl.next(gens);
-            feed(b, cur);
-            ok = schedule(t, gens);
+            over = !feed(b, cur);
+            ok = !over && schedule(t, gens);
             S.sent_at = present_now_ms();
         }
         if (!ok) {
+            if (over) { host_lost(now, "it signalled past the timeline values"); S.shown++; return false; }
             if (S.s->host.lost()) { host_lost(now, "schedule failed " + std::to_string(int(host.used)) + " ms into the wait"); S.shown++; return false; }
             if (!S.late) std::fprintf(stderr, "[FG] the host's reply is late: real frames until it comes\n");
             S.late = true;

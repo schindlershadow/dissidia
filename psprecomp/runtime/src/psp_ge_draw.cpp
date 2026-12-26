@@ -8077,7 +8077,11 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
 void ge_draw_picture_size(unsigned fbo, int* w, int* h) {
     g_present_w480 = w480_of_fbo(fbo);
     g_present_h272 = h272_of_fbo(fbo);
-    const PresentRect pr = present_layout(psp_get_sdl_window());
+    SDL_Window* window = psp_get_sdl_window();
+    int dw = 0, dh = 0;
+    psp_gl_drawable_size(window, &dw, &dh);
+    if (dw <= 0 || dh <= 0) { *w = *h = 0; return; }   // minimised: present_layout would answer with the PSP's size
+    const PresentRect pr = present_layout(window);
     *w = pr.x1 - pr.x0; *h = pr.y1 - pr.y0;
 }
 

@@ -200,8 +200,6 @@ static void old_helper_is_refused() {
 
 static void reports_loss() {
     FgHost h; std::string err;
-    std::atomic<int> calls{0};
-    h.set_loss_handler([&] { calls++; });
     CHECK(start_fake(h, "--die-after=3", &err));
     CHECK(open_fake(h, 1280, &err));
     const float t = 0.5f;
@@ -215,14 +213,12 @@ static void reports_loss() {
     CHECK(!h.schedule(&t, 1, 1.f / 30));
     sleep_ms(50);
     h.stop();
-    CHECK(calls == 1);
+    CHECK(h.lost());
 }
 
 // A host that stops answering: no call waits longer than it is given, and it is lost 2 s after the request.
 static void hang_is_loss() {
     FgHost h; std::string err;
-    std::atomic<int> calls{0};
-    h.set_loss_handler([&] { calls++; });
     CHECK(start_fake(h, "--hang-after=3", &err));
     CHECK(open_fake(h, 1280, &err));
     for (int i = 0; i < 3; i++) CHECK(h.schedule(nullptr, 0, 1.f / 30));
@@ -242,8 +238,6 @@ static void hang_is_loss() {
     std::printf("  lost after %.0f ms, longest call %.0f ms\n", took, worst);
     CHECK(h.lost() && took >= 1990 && took < 3000);
     CHECK(worst < 180);   // 100 ms and what a loaded machine adds
-    sleep_ms(50);
-    CHECK(calls == 1);
 }
 
 // A reply after 300 ms is not a loss: the call gives up after its 100 ms, the reply is taken later, scheduling goes on.
@@ -425,18 +419,16 @@ static void waiting_reply_is_taken() {
 }
 #endif
 
-// stop() right behind the failed schedule must not swallow the handler
+// stop() right behind the failed schedule keeps the loss
 static void loss_then_stop() {
     for (int i = 0; i < 20; i++) {
         FgHost h; std::string err;
-        std::atomic<int> calls{0};
-        h.set_loss_handler([&] { calls++; });
         CHECK(start_fake(h, "--die-on=0", &err));
         CHECK(open_fake(h, 1280, &err));
         CHECK(!h.schedule(nullptr, 0, 1.f / 30));
         CHECK(h.lost());
         h.stop();
-        CHECK(calls == 1);
+        CHECK(h.lost());
     }
 }
 
@@ -610,6 +602,7 @@ static void unsignalled_timeline_never_blocks() {
     CHECK(vkgl::create_shared_image(64, 64, &img) && vkgl::create_timeline(&timeline));
     vkgl::release_to_host(img.tex, 1);
     CHECK(vkgl::timeline_reached(1, 2000));    // our own signal
+    CHECK(!vkgl::release_to_host(img.tex, 1));   // at the value already: the other side went past us, nothing is signalled
     double t0 = now_ms();
     CHECK(!vkgl::acquire_from_host(img.tex, 2));
     CHECK(!vkgl::timeline_reached(2, 20));

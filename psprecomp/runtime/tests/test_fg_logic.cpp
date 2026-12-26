@@ -17,6 +17,7 @@ int main() {
         CHECK(was != (FgJudged{60, 90, 1280, 720, 3}));
     }
     int w, h;
+    fg_scene_size(1920, 1088, 0, 0, &w, &h); CHECK(w == 0 && h == 0);                // minimised: no size, the context stays
     fg_scene_size(1920, 1088, 1920, 1088, &w, &h); CHECK(w == 1920 && h == 1088);
     fg_scene_size(1920, 1088, 960, 544, &w, &h); CHECK(w == 960 && h == 544);        // never above the picture in the window
     fg_scene_size(480, 272, 1920, 1088, &w, &h); CHECK(w == 480 && h == 272);        // never above the render target
@@ -613,6 +614,24 @@ int main() {
         done = 5;
         look(175); look(200);
         CHECK(times == 1 && got == 75);
+    }
+
+    {   // frames that cannot be generated from (HUD layer fails, unknown blend): the cap is lifted after 3 s of them
+        FgBackoff b;
+        double now = 1000, pause = 0;
+        const auto feed = [&](double seconds, bool ok) {
+            int steps = 0;
+            for (const double end = now + seconds * 1000; now < end - 1; now += 1000.0 / 30) steps += b.cannot(ok, now, 1000.0 / 30, &pause);
+            return steps;
+        };
+        CHECK(feed(2.5, false) == 0 && feed(0.1, true) == 0 && feed(2.5, false) == 0);   // short stretches do not add up
+        b.restart_window();                                                              // nor across a pause or a menu
+        CHECK(feed(2.5, false) == 0);
+        CHECK(b.cannot(false, now, 800, &pause) == false);                               // one long frame counts as 100 ms
+        CHECK(feed(1, false) == 1 && pause == 30000 && b.off(now));
+        CHECK(!b.off(now + 30000) && feed(3.1, false) == 1 && pause == 60000);           // still unusable: longer each time
+        b.new_fight();
+        CHECK(!b.off(now) && b.pause == 30000 && b.stuck == 0);
     }
 
     std::printf(g_failed ? "fg_logic: %d check(s) failed\n" : "fg_logic: all checks passed\n", g_failed);

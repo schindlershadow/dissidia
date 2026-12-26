@@ -123,7 +123,8 @@ void state_restore();
 void return_to_host(unsigned tex);
 /// GENERAL + EXTERNAL ownership, then submits. Always signals `signal` (there is no release without a signal); does
 /// nothing for an unknown texture or without a timeline.
-void release_to_host(unsigned tex, uint64_t signal);
+/// False, with nothing signalled: the counter is already at signal (the host over-signalled): treat it as lost.
+bool release_to_host(unsigned tex, uint64_t signal);
 /// Takes the image back after the host's signal `wait`. False, with nothing queued, unless `wait` is already reached.
 bool acquire_from_host(unsigned tex, uint64_t wait);
 

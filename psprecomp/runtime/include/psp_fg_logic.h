@@ -9,8 +9,9 @@
 #include <string>
 
 // The size the host works at: the render target's, at most 2560x1440 pixels in total and never above the picture's size in
-// the window.
+// the window. 0 x 0: the window has no size (minimised), which asks for none.
 inline void fg_scene_size(int w, int h, int pic_w, int pic_h, int* out_w, int* out_h) {
+    if (pic_w <= 0 || pic_h <= 0) { *out_w = *out_h = 0; return; }
     double k = std::min(1.0, std::sqrt(2560.0 * 1440.0 / (double(w) * h)));
     k = std::min({k, double(pic_w) / w, double(pic_h) / h});
     *out_w = std::max(1, int(w * k + 1e-6));
@@ -111,9 +112,10 @@ struct FgBackoff {
     double caught = 0;               // ms not judged for catching up, since the last judgement
     double long_ms = 0;              // the judged window's long frames, for the real-frame floor
     int long_n = 0;
+    double stuck = 0;                // ms in a row of frames that cannot be generated from while the cap holds
 
     void new_fight() { *this = FgBackoff{}; settle = kFight; }
-    void restart_window() { ms = long_ms = 0; frames = shown = long_n = 0; }
+    void restart_window() { ms = long_ms = stuck = 0; frames = shown = long_n = 0; }
     // True: don't judge this frame, the schedule is still moving out to the host's time (FgPace::behind). At most 3 s of
     // generating, then not again until a judgement is through, so a hopeless or wildly varying host is still judged.
     bool catching_up(bool behind, double dt_ms) {
@@ -124,6 +126,18 @@ struct FgBackoff {
     }
     // the cut frame is not judged; restarting the 3 s here would let frequent cuts hide a harmful mode
     void cut() { settle = std::max(settle, kSettle); }
+    // Every frame of a running fight. ok: it can be used, or no cap holds. True: the cap has stood for 3 s with nothing
+    // to generate from (the HUD layer fails, an unknown blend, no HUD mark), so it steps back.
+    bool cannot(bool ok, double now_ms, double dt_ms, double* pause_ms = nullptr) {
+        stuck = ok ? 0 : stuck + std::clamp(dt_ms, 0.0, kLong);
+        if (stuck < 3000) return false;
+        if (pause_ms) *pause_ms = pause;
+        until = now_ms + pause;
+        pause = std::min(2 * pause, 300000.0);
+        held = unchecked = saw_shown = saw_real = saw_base = 0;
+        restart_window();
+        return true;
+    }
     static bool slower(double real, double base) { return real < 0.9 * std::min(base, kGameFps); }
     // Fill idle: in a light moment a pause is dropped. Not while the game is still slow, or its speed is not known.
     void fill_idle(double real_ms, double limit) { if (real_ms > 0 && real_ms * 0.99 * limit <= 1000) again = false; }

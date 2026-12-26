@@ -8,8 +8,6 @@
 #include <chrono>
 #include <memory>
 #include <cstdint>
-#include <functional>
-#include <mutex>
 #include <string>
 #include <thread>
 
@@ -20,6 +18,8 @@ struct FgGpu { uint8_t driver_uuid[16], device_uuid[16]; };
 void psp_fg_engine(std::string* program, std::string* arg);
 /// LSFG's program: our helper beside the game ("" = the game's folder is unknown).
 std::string psp_fg_lsfg_program();
+/// Why a start failed (psp_fg_logic.h fg_start_fail), with what this platform knows. mako: the engine is MAKO FG.
+FgFail psp_fg_start_fail(bool mako, bool program_there, const std::string& err);
 
 class FgHost {
 public:
@@ -37,8 +37,6 @@ public:
     /// no, or has not replied 2 s after the request, is lost.
     bool collect(int timeout_ms = 0);
     bool lost() const { return lost_; }
-    /// Called once per start, from the watch thread, when the host dies or stops answering. Must not call stop().
-    void set_loss_handler(std::function<void()> f);
     void close_context();
     void stop();
 
@@ -54,7 +52,5 @@ private:
     std::intptr_t proc_ = -1, job_ = -1;   // Windows: the helper, and the job that ends it with us; Linux: job_ = the pipe to its killer
     int device_ = -1;
     std::atomic<bool> lost_{false}, quit_{false};
-    std::mutex mu_;
-    std::function<void()> on_loss_;
     std::thread watch_;
 };
