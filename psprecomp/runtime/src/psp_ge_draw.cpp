@@ -11377,6 +11377,7 @@ bool ge_draw_present_ready() {
 static std::atomic<GeLateView> g_late_hook{nullptr};
 void ge_draw_set_late_view(GeLateView hook) { g_late_hook.store(hook); }
 bool ge_draw_take_ok() { return g_tk_ok.load(std::memory_order_relaxed); }
+bool ge_draw_take_on_break() { return tk_now_ms() <= g_tk_heavy_until.load(std::memory_order_relaxed); }
 bool ge_draw_take_recording() { return g_tk_rec; }
 unsigned ge_draw_takes_unseen() {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -11610,6 +11611,7 @@ static void take_show(const GeTakeFrame& f) {
     g_targets[f.slot].last_use = ++g_target_clock;
     g_targets[f.slot].mip_dirty = true;
     FrontView view;
+    psp_fg_replayed(true);
     present_blit(g_targets[f.slot].fbo);
 }
 bool ge_draw_take_present(const GeTakeFrame& f, float t) {

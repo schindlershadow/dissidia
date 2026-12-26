@@ -48,6 +48,11 @@ std::atomic<int> g_real{0}, g_shown{0}, g_generated{0};
 std::atomic<bool> g_active{false};
 std::atomic<bool> g_real_only{true};   // no generation for now (FgBackoff: measuring Off, or stepped back): no cap either
 std::atomic<bool> g_capping{false};   // there is an open host context (destroy_images clears it): a fixed multiple may cap the game
+// Frame replay and generation never run at once. Closed (false): replay shows the pictures. Open: replay could not keep up, so
+// every picture is drawn from its list and the generator fills in. Where there is no replay, the gate changes nothing.
+std::atomic<bool> g_gate{false};
+// Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays; N >= 100 = it changes every N ms.
+int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
 #ifdef PSPRECOMP_HAVE_FG
 // vkgl is for the render thread, which is the main one (psp_event_loop.cpp): the one running static initialisers here.
 const std::thread::id g_render_thread = std::this_thread::get_id();
@@ -121,6 +126,11 @@ struct State {
     GeSceneFrame prev;       // the real frame before, if it was usable
     double last = 0, real_ms = 0, period = 0;
     unsigned rollbacks = 0;
+    // the gate: what replay showed (closed), and what a drawn frame cost the GPU (open)
+    FgNeed gate_need;
+    double replay_ms = 0, replay_at = 0;
+    double gpu_from = 0, gpu_at = 0, gpu_good = 0, gate_hold = 3000, gate_closed_at = 0;
+    int gpu_frames = 0, switches = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
     // the 5 s window of the summary line
     double t0 = 0, delay = 0;
@@ -232,6 +242,46 @@ void stop_output(const char* why) {
     g_active = false;
     if (why && why != S.why) std::fprintf(stderr, "[FG] real frames: %s\n", why);
     S.why = why;
+}
+
+double fg_target(double hz) {
+    const double t = g_target > 0 ? double(g_target) : 60.0;
+    return hz > 0 ? std::min(t, hz) : t;
+}
+
+void gate_to(bool generate, const char* why) {
+    if (g_gate == generate) return;
+    const double now = present_now_ms();
+    // back again soon after returning to replay: the GPU figure was too hopeful, so it must hold longer next time
+    if (generate) S.gate_hold = S.gate_closed_at > 0 && now - S.gate_closed_at < 10000 ? std::min(2 * S.gate_hold, 60000.0) : 3000.0;
+    else S.gate_closed_at = now;
+    S.gpu_at = S.gpu_good = 0;
+    S.gate_need.reset();
+    S.replay_ms = 0;
+    g_gate = generate;
+    ge_draw_want_scene(generate);
+    std::fprintf(stderr, "[FG] gate: %s (%s), switch %d\n", generate ? "generator" : "replay", why, ++S.switches);
+}
+
+// Gate open, a drawn real frame: back to replay when the generator does not help, or when replay would now reach the target.
+void gate_watch(double now, double target) {
+    if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
+    if (S.backoff.again) return gate_to(false, "measuring the rate without generation");
+    if (ge_draw_take_on_break()) { S.gpu_at = S.gpu_good = 0; return; }   // replay is off anyway
+    if (gate_test() > 1) { if (!(int64_t(now / gate_test()) & 1)) gate_to(false, "test"); return; }
+    if (gate_test()) return;
+    // shortcut: without GPU timestamps (the total stays 0) the generator stays until a new fight or mode
+    if (S.gpu_at <= 0) { S.gpu_from = vkgl::gpu_total_ms(); S.gpu_at = now; S.gpu_frames = 0; return; }
+    S.gpu_frames++;
+    if (now - S.gpu_at < 1000) return;
+    const double cost = (vkgl::gpu_total_ms() - S.gpu_from) / S.gpu_frames, load = cost * target / 1000.0;
+    S.gpu_good = cost > 0 && load <= 0.8 ? S.gpu_good + (now - S.gpu_at) : 0;
+    S.gpu_at = 0;
+    if (S.gpu_good >= S.gate_hold) {
+        char why[96];
+        std::snprintf(why, sizeof why, "GPU %.1f ms a frame: replay would use %.0f %%", cost, 100 * load);
+        gate_to(false, why);
+    }
 }
 
 // Another mode, engine or size is another question: what did not help before is tried afresh.
@@ -534,6 +584,24 @@ void collect(double queue_until) {
     });
 }
 
+// Ending timed presentation without losing the queued real frame: `put` queues this picture, due at once, until nothing is
+// left. False: present it directly.
+template <class Put> bool drain(const char* why, double queue_until, Put put) {
+    if (!S.timed || (S.draining && vkgl::present_drained())) return false;
+    // A presenter no faster than the game (FIFO only, a stuck compositor) never empties it: after 100 ms add nothing
+    // more and wait for what is queued. What is still there after that is dropped, and counted as lost.
+    if (S.draining && present_now_ms() - S.drain_at > 100) { vkgl::present_wait_drained(500); return false; }
+    if (!S.draining) S.drain_at = present_now_ms();
+    put(std::max(present_now_ms(), S.due + 1), queue_until);
+    S.draining = true;
+    S.pace.reset();
+    S.pend = FgPending{};
+    S.fed = false;
+    S.seen_taken = S.taken; S.seen_skips = S.skips;
+    g_active = false;
+    return true;
+}
+
 bool present(GLuint fbo) {
     const double now = present_now_ms();
     const double queue_until = now + 100;   // one limit for this frame's waits for a free slot of the present queue
@@ -556,6 +624,7 @@ bool present(GLuint fbo) {
     // while a mode is picked: generation stops and starts often, and a new swapchain each time would be a hitch
     vkgl::present_keep(!S.off);
     if (S.off) {
+        gate_to(false, "off for this session");
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
     }
@@ -572,15 +641,17 @@ bool present(GLuint fbo) {
     }
     host_step(now, w, h);
     see_backlog();
-    if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause, a menu or a fight's end
+    if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); S.gpu_at = 0; }   // a pause, a menu or a fight's end
+    else if (g_gate) gate_watch(now, fg_target(refresh_hz()));
+    // replay gave up on this scene for a moment (ge_draw_take_on_break): the gate opens, so that the two do not alternate
+    else if (ge_draw_take_on_break() && !S.backoff.again && S.backoff.until <= 0) gate_to(true, "the scene is too heavy for frame replay");
     if (!allow) return direct("not in a running fight");
     S.allowed++;
     if (menu) return direct("settings menu");
     if (S.step != Step::Ready || (w && (w != S.im.w || h != S.im.h))) return direct("the host is not ready");
     const FgMode mode = g_mode;
     const double hz = refresh_hz();
-    double target = g_target > 0 ? double(g_target) : 60.0;
-    if (hz > 0) target = std::min(target, hz);
+    const double target = fg_target(hz);
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
     // a new fight also has to settle first
@@ -589,7 +660,7 @@ bool present(GLuint fbo) {
         S.judged = judged;
         reset_backoff();
     }
-    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); }
+    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); gate_to(false, "new fight"); }
     if (usable && cur.cut) S.backoff.cut();
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
@@ -597,7 +668,7 @@ bool present(GLuint fbo) {
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
     if (!wants && !stepped_back) S.backoff.fill_idle(S.real_ms, limit);
     const bool real_only = stepped_back || (wants && S.backoff.again);
-    if ((real_only || !wants) && !S.timed && dt > 0 && dt < FgBackoff::kLong) {   // presented as with Off
+    if ((real_only || !wants) && !g_gate && !S.timed && dt > 0 && dt < FgBackoff::kLong) {   // presented as with Off
         if (S.backoff.off_frame(dt, limit, !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
         if (stepped_back && S.backoff.until <= 0) std::fprintf(stderr, "[FG] trying again: the scene got heavier\n");
     }
@@ -624,19 +695,8 @@ bool present(GLuint fbo) {
     // No generated frame wanted: frames are presented as with Off (no delay, nothing sent to the host). The real frame
     // still queued must reach the screen, so this one goes through the queue, due at once, and the next is direct.
     auto none = [&](const char* why) {
-        if (!S.timed || (S.draining && vkgl::present_drained())) return direct(why);   // direct() drops what is queued
-        // A presenter no faster than the game (FIFO only, a stuck compositor) never empties it: after 100 ms add nothing
-        // more and wait for what is queued. What is still there after that is dropped, and counted as lost.
-        if (S.draining && present_now_ms() - S.drain_at > 100) { vkgl::present_wait_drained(500); return direct(why); }
-        if (!S.draining) S.drain_at = present_now_ms();
-        show(fbo, cur.scene_tex, cur, std::max(present_now_ms(), S.due + 1), queue_until, fbo, true);
-        S.draining = true;
-        S.pace.reset();
-        S.pend = FgPending{};
-        S.fed = false;
-        S.seen_taken = S.taken; S.seen_skips = S.skips;
-        g_active = false;
-        return true;
+        if (drain(why, queue_until, [&](double due, double until) { show(fbo, cur.scene_tex, cur, due, until, fbo, true); })) return true;
+        return direct(why);   // direct() drops what is queued
     };
 
     if (real_only) {
@@ -808,7 +868,7 @@ void psp_fg_allow(bool fight, bool cut_in) { g_cut_in = cut_in; g_allow = fight;
 void psp_fg_new_fight() { g_fights++; }
 bool psp_fg_needs_lists() {
 #ifdef PSPRECOMP_HAVE_FG
-    return g_mode != FgMode::Off && !split_screen();
+    return g_mode != FgMode::Off && !split_screen() && (g_gate || gate_test() == 1);
 #else
     return false;
 #endif
@@ -914,7 +974,7 @@ bool psp_fg_present(GLuint fbo) {
         reset_backoff();
         S.host_time = FgHostTime{};
     }
-    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.host_time.backlog_reset(); S.backoff_mode = m; }
+    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.host_time.backlog_reset(); S.backoff_mode = m; gate_to(false, "mode picked"); }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
     // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
     // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a
@@ -924,6 +984,49 @@ bool psp_fg_present(GLuint fbo) {
 #else
     (void)fbo;
     return false;
+#endif
+}
+
+void psp_fg_replayed(bool presented) {
+#ifdef PSPRECOMP_HAVE_FG
+    if (!vkgl::active()) return;
+    const double now = present_now_ms();
+    // the first replayed pictures after generating: through the queue, so that its last real frame is shown
+    if (presented && S.timed && !drain("frame replay shows the pictures", now + 100, [&](double due, double until) { vkgl::present_due(due, until, true); S.due = due; }))
+        stop_output("frame replay shows the pictures");
+    const FgMode mode = g_mode;
+    if (mode == FgMode::Off || split_screen() || S.off) { gate_to(false, "no mode"); return; }
+    if (g_gate) return;   // the pictures replay still had when the gate opened
+    ge_draw_want_scene(false);   // a replayed picture needs no scene without HUD
+    const double dt = now - S.replay_at;
+    S.replay_at = S.last = now;
+    if (fg_frame_time(dt, &S.replay_ms)) S.gate_need.reset();
+    if (!g_allow || psp_settings_menu_open()) { S.gate_need.reset(); S.backoff.restart_window(); return; }
+    if (mode != S.backoff_mode) { reset_backoff(); S.host_time.backlog_reset(); S.backoff_mode = mode; }
+    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); }
+    const double hz = refresh_hz(), target = fg_target(hz);
+    const bool nx = mode != FgMode::Fill;
+    // Off, to FgBackoff, is the rate with replay
+    bool retry = false;
+    const bool stepped_back = S.backoff.off(now, &retry);
+    if (retry) std::fprintf(stderr, "[FG] trying again\n");
+    if (S.backoff.off_frame(dt, fg_limit(target, nx, g_unlocked, hz), !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
+    g_real_only = true;   // no cap on the game
+    if (gate_test() > 1) { if (int64_t(now / gate_test()) & 1) gate_to(true, "test"); return; }
+    if (stepped_back || S.backoff.again || S.backoff.settle > 0 || S.replay_ms <= 0) { S.gate_need.reset(); return; }
+    const double rate = 1000.0 / S.replay_ms;
+    if (!S.gate_need.update(rate, target, now)) return;
+    char why[64];
+    std::snprintf(why, sizeof why, "replay shows %.0f of %.0f fps", rate, target);
+    S.backoff.base = rate;
+    // FgNeed has already asked for its 500 ms: the drawn path need not ask again
+    S.real_ms = S.replay_ms;
+    S.need.reset();
+    S.need.update(0, target, now - 500);
+    S.need.update(0, target, now);
+    gate_to(true, why);
+#else
+    (void)presented;
 #endif
 }
 

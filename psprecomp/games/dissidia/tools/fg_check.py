@@ -5,6 +5,8 @@
       PSPRECOMP_FRAME_GEN_ENGINE=lsfg in the environment (or --env) runs the cases with the LSFG engine (Lossless.dll from Steam)
 run: frame generation in a direct battle, mode 2x at a frame rate of 60 unless the case says otherwise (cases: 2x hudsame 3x 4x fill modes
 noroom burst summon pause end cut kill kill3 resize scale long off switch quality dynres).
+  gate    frame replay and the generator change places every 4 s (the other cases keep the generator on: replay would
+          show the pictures wherever it reaches the rate)
   2x      at 120: [FG] real 60 shown 120 generated 60 (+-2), and dumped generated frames: the newest real HUD layer over the
           host's output (pictures in <out>/2x/dump), and no HUD in that output
   hudsame at 120, the player attacking: over 1000 generated frames, each carries byte for byte the HUD of its real frame, is
@@ -43,6 +45,7 @@ The same direct battle at fixed game times with PSPRECOMP_FG_SPLIT=0 and =1:
   (c) the split is usable ([FGSPLIT] usable N / M) on at least 95 % of the presented frames.
 --script: another test script (framerate.cpp "Test driver"); its `shot NAME` lines (bare names) are the pictures compared.
 Each shot is written to <out>/split{0,1}/NAME.tga, with NAME.tga.scene.tga / .hud.tga / .white.tga next to the split=1 one."""
+import statistics
 import argparse
 import functools, glob, os, re, shutil, signal, subprocess, sys, tempfile, threading, time
 import numpy as np
@@ -236,7 +239,9 @@ class Run:
              'PSPRECOMP_FG_DUMP_GEN': os.path.join(self.out, 'dump'), 'PSPRECOMP_FG_ENGINE_FILE': self.engine_file,
              'PSPRECOMP_TEST_DIRECT_BATTLE': os.path.abspath(bt.DIRECT_WALK),
              # without it the fighter seen first (the CPU) counts as the player, and PSPRECOMP_TEST_FREEZE_CPU freezes the one the pad drives
-             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall'])}
+             'PSPRECOMP_TEST_PLAYER_CHAR': str(bt.CHAR_ID['squall']),
+             # frame replay would show the pictures wherever it reaches the rate: these cases are about generated ones
+             'PSPRECOMP_FG_TEST_GATE': '1'}
         e.update(env or {})
         e.update(kv.split('=', 1) for kv in a.env)
         if e.get('PSPRECOMP_FRAME_GEN_ENGINE', os.environ.get('PSPRECOMP_FRAME_GEN_ENGINE')) == 'lsfg':
@@ -985,7 +990,44 @@ def case_off(a, bad):
         bad.append('off: differs from the base build: %s' % res)
 
 
-CASES = {'2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
+def case_gate(a, bad):
+    """Frame replay and the generator changing places every 4 s of a fight (PSPRECOMP_FG_TEST_GATE), 2x and Fill at 120: both
+    directions happen, the generated pictures pass the HUD check, no real frame is lost and no picture is late at a change."""
+    for fg in ('2', 'fill'):
+        name = 'gate_' + fg
+        r = Run(a, name, 75, env={'PSPRECOMP_FRAME_GEN': fg, 'PSPRECOMP_FG_TEST_GATE': '4000', 'PSPRECOMP_PRESENT_STATS': '2'}, fps=120)
+        try:
+            r.wait(r'\[FG\] gate: generator', timeout=200)
+            open(os.path.join(r.out, 'dump', 'go'), 'w').close()
+            r.wait(r'\[FG\] gate: replay', count=6, timeout=120)
+            time.sleep(3)
+            log = r.log()
+        finally:
+            r.close()
+        gates = [m.start() for m in re.finditer(r'\[FG\] gate: ', log)]
+        times = [(m.start(), float(m.group(1))) for m in re.finditer(r'\[PRESENT_T\] ([\d.]+) ', log)]
+        first = [t for t in times if t[0] > gates[0]]
+        gaps = [(b[0], b[1] - a_[1]) for a_, b in zip(first, first[1:])]
+        near_gate = [max([d for at, d in gaps if g < at][:40] or [0]) for g in gates[1:]]
+        away = sorted(d for _, d in gaps)
+        lost = sum(int(x) for x in re.findall(r'real frames lost (\d+)', log))
+        made = sum(int(x) for x in re.findall(r'generated (\d+) \(wanted', log))
+        print('%s: %d changes, %d generated a second summed, real frames lost %d, longest gap in the 40 pictures after a change %.1f ms (median %.1f, 99th %.1f ms of all)'
+              % (name, len(gates), made, lost, max(near_gate), statistics.median(near_gate), away[int(len(away) * 0.99)]))
+        if len(gates) < 12:
+            bad.append('%s: only %d changes' % (name, len(gates)))
+        if not made:
+            bad.append('%s: nothing generated' % name)
+        if lost:
+            bad.append('%s: %d real frames lost' % (name, lost))
+        if max(near_gate) > 100:
+            bad.append('%s: a picture %.0f ms late at a change' % (name, max(near_gate)))
+        if '[REPLAY] on' not in log:
+            bad.append('%s: frame replay never on' % name)
+        bad.extend('%s: %s' % (name, l) for l in check_dumps(os.path.join(r.out, 'dump'), moving=1))
+
+
+CASES = {'gate': case_gate, '2x': case_2x, 'hudsame': case_hudsame, '3x': functools.partial(case_nx, 3), '4x': functools.partial(case_nx, 4), 'fill': case_fill, 'dips': case_dips, 'modes': case_modes, 'late': case_late,
          'noroom': case_noroom, 'burst': case_burst, 'summon': case_summon, 'pause': case_pause, 'end': case_end, 'cut': case_cut, 'kill': case_kill, 'kill3': case_kill3, 'resize': case_resize, 'minimize': case_minimize,
          'scale': case_scale, 'long': case_long, 'off': case_off, 'switch': case_switch, 'quality': case_quality, 'layer': case_layer, 'dynres': case_dynres}
 

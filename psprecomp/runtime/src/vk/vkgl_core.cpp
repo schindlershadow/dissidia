@@ -203,6 +203,7 @@ struct Globals : PassState {
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
     double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
+    double gpu_total = 0;                                              // never reset (core_gpu_total_ms)
     double ov_gpu_sum = 0; uint64_t ov_gpu_n = 0;                       // the overlay's own GPU-time window (core_take_perf)
     std::unordered_map<std::string, std::pair<double, uint64_t>> ov_pp;  // pass label -> (ms, count) for the overlay
     std::atomic<bool> want_prof{false};                                    // overlay on: record the per-pass profile
@@ -571,6 +572,7 @@ static void frame_begin(int i) {
             g().dr_gpu_sum += ns * g().ts_period * 1e-6;
             g().dr_gpu_n++;
             if (f.ab >= 0) { g().ab_gpu[f.ab] += ns * g().ts_period * 1e-6; g().ab_ng[f.ab]++; }
+            g().gpu_total += ns * g().ts_period * 1e-6;
         }
     }
     pp_read(f, "");
@@ -3811,6 +3813,7 @@ int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
+double core_gpu_total_ms() { return G ? G->gpu_total : 0.0; }
 double core_take_gpu_ms() {
     if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
     const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);

@@ -1599,9 +1599,6 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
           if (at > 0 && own_rate && overlay_id() == 1) { const uint32_t f = dissidia_comm_rb_frame(); if (f != 0xFFFFFFFFu && f >= static_cast<uint32_t>(at)) rate = 30; } }
         const bool unlocked_cfg = g_target.load(std::memory_order_relaxed) == kUnlocked;
         if (unlocked_cfg && rate >= kUnlocked) rate = 240;
-        // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the
-        // draw rate: offline, or online when everyone keeps their own rate (30 Hz logic); else it would run other steps.
-        if (fg_fight_phase() && (own_rate || (!cap && !dissidia_ttnet_running()))) rate = psp_fg_real_cap(rate);
         // Frame replay in a linked session: to the others this machine is one that plays at 30 fps, so only where such a player may
         // have their own rate (tag battles with rollback too). PSPRECOMP_NET_REPLAY=0: drawn-only frames there, as before.
         static const bool net_replay = [] { const char* v = std::getenv("PSPRECOMP_NET_REPLAY"); return !(v && v[0] == '0'); }();
@@ -1609,6 +1606,9 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         bool replay = replay_wanted(g_target.load(std::memory_order_relaxed) > 30 ? rate : 30, !linked || (net_replay && mixed_ok && (cap == 0 || own_rate) && (mixed30_tag || !dissidia_tagteam_comms_battle())));
         if (replay && !g_replay && l30_active() && g_l30_dec_frame == g_l30_frame && !g_l30_next_logic) replay = false;   // the coming pass is already set up as a drawn-only one: from the next gameplay pass on
         g_replay = replay;
+        // frame generation 2x / 3x / 4x: the game draws 1 frame of every N (psp_fg.h). Only where the logic does not follow the
+        // draw rate: offline, or online when everyone keeps their own rate (30 Hz logic); else it would run other steps.
+        if (!replay && fg_fight_phase() && (own_rate || (!cap && !dissidia_ttnet_running()))) rate = psp_fg_real_cap(rate);
         const bool ran_drawn = g_rv_n && g_rv_pass != 0;   // the pass that just ran drew another view of a gameplay frame
         if (g_replay) { replay_views_next(); rate = g_rv_n ? 30 * g_rv_n : 30; } else g_rv_n = g_rv_pass = 0;
         psp_replay_set(g_replay, unlocked_cfg ? 0 : g_target.load(std::memory_order_relaxed));

@@ -195,6 +195,7 @@ void ge_draw_set_late_view(GeLateView hook);   // null: none
 /// angle back. Any thread; it goes by the projection, so lists on their way keep what they were made with.
 void ge_draw_set_cull_room(float aspect, float room);
 bool ge_draw_take_late(const GeTakeFrame& f, float t, std::chrono::steady_clock::time_point shown);   // asks the hook for the picture shown next; true: it differs from the last one
+bool ge_draw_take_on_break();                  // the scene was too heavy to record a moment ago: no replay for 2 s. Any thread.
 bool ge_draw_take_ok();                        // any thread: the renderer and the picture settings in use allow it (kept up to date by ge_draw_take_poll)
 void ge_draw_take_poll();
 bool ge_draw_take_begin();                     // the list about to be processed is recorded; false: draw it as usual

@@ -136,8 +136,17 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
-- While a mode is picked there is no frame replay (the fight is drawn as with `PSPRECOMP_REPLAY=0`, so it does not save the CPU time
-  replay saves): the scene and HUD split needs every frame drawn from its display list.
+- **Frame replay comes first.** Replay and generation never run at once (the gate, `psp_fg.cpp`). While the [frame replay](#frame-replay-vulkan-on-by-default-psprecomp_replay0-turns-it-off)
+  reaches the number, it shows the pictures and nothing is generated, with 2x to 4x as with Fill: the table above holds only once the
+  generator has taken over.
+  - To the generator: replay shows less than 95 % of the number for 0.5 s (also: its scene is too heavy to record, `[TAKE] no frame
+    replay`). Every frame is then drawn from its display list, which the scene and HUD split needs.
+  - Back to replay: the GPU time of a drawn frame says that replay would take 80 % of the GPU or less, for 3 s in a row (twice as long
+    each time the generator was needed again within 10 s, at most a minute). Also when generation is stepped back or a rate without it
+    is measured: "without generation" now means with replay. Without GPU timestamps the generator stays until a new fight or mode.
+  - Each change is a `[FG] gate:` line with its reason and number. Where there is no replay (OpenGL, `PSPRECOMP_REPLAY=0`, the debug
+    camera) the modes work as before.
+  - `PSPRECOMP_FG_TEST_GATE=1`: the generator takes over at once and stays; `=<ms>`: it changes that often.
 - Split screen: real frames only, whatever the mode (one window holds several views; replay stays on there).
 - Guest memory is never written, so rollback and netplay state do not change.
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and

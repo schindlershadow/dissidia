@@ -1580,7 +1580,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
                      fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
-                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
+                     "2x to 4x draw fewer real frames and generate the rest. Frame replay goes first: nothing is generated while it reaches the number by itself. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
                      (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use."));
             // the chip says it: "(next start)" in the value cut off the row's name
             if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
