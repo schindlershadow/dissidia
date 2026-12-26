@@ -4,6 +4,7 @@
 #pragma once
 #include <functional>
 #include "psp_gl.h"
+#include "psp_par_copy.h"
 
 int psp_fx_ssao();               // 0 off, 1..3 strength; PSPRECOMP_SSAO / settings 'ssao'
 void psp_fx_set_ssao(int level);
@@ -77,7 +78,10 @@ struct ScreenFxScene {
     const float* refl_mesh = nullptr;   // the stage meshes' part of them: each vertex once (the same five numbers) and the triangles by number
     const uint32_t* refl_mesh_idx = nullptr;
     int refl_mesh_nverts = 0, refl_mesh_n = 0;
-    bool fighters = false;     // refl_tris also holds fighter triangles (material byte 1): the shadow pass leaves out a fighter's own body
+    bool fighters = false;     // there are fighter triangles (material byte 1): the shadow pass leaves out a fighter's own body
+    bool fighters_inline = false;              // some of them are in refl_tris
+    const PspTriPart* fighter_parts = nullptr;   // the others: indexed, the same five floats per vertex
+    size_t n_fighter_parts = 0;
     int n_glow_lights = 0;     // lights from glowing stage pieces (psp_ge_draw.cpp glow_draw): same layout as fx_lights
     float glow_lights[12][9];
     int n_fx_lights = 0;       // lights from glowing effects (psp_ge_draw.cpp fx_blob_lights): x y z, r g b, radius, intensity, clear

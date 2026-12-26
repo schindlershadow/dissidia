@@ -4,6 +4,7 @@
 #include "psp_startup.h"
 #include "psp_ge_draw.h"
 #include "psp_env_hot.h"
+#include "psp_vblank_late.h"
 #include "psp_settings.h"
 #include "psp_present_sync.h"
 #include "psp_wait.h"
@@ -231,7 +232,7 @@ static void hle_sceDisplayWaitVblankStart(
 
     psp_prof::seq("vblank-begin");
     // A slip moves the grid and is slept here: a frame with time to spare waits that much longer (the sleep is part of the wait), one with
-    // none still loses it. A sleep alone was absorbed: a late frame goes at once (psp_vblank_late_fraction), and the next one is on the grid again.
+    // none still loses it. A sleep alone was absorbed: a late frame goes at once (PspVblankLate), and the next one is on the grid again.
     if (const std::chrono::nanoseconds slip{g_slip_ns.exchange(0)}; slip.count() > 0) {
         { std::lock_guard<std::mutex> lk(g_vb_mutex); g_vb_anchor += slip; }
         std::this_thread::sleep_for(slip);

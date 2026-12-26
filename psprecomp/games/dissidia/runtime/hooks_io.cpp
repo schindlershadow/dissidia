@@ -10,6 +10,7 @@
 // guest memory at boot, then seeks/reads PACKAGE.BIN by (sector * 2048, size) from that index. Patching those bytes
 // therefore patches every consumer of size/offset without knowing the engine's data structures.
 
+#include "model_anims.h"
 #include "package_mods.h"
 #include "ability_merge.h"
 #include "extras_merge.h"
@@ -58,6 +59,7 @@ extern int dissidia_roster_overlay_of(const char* lower_path);
 extern void dissidia_roster_patch_overlay(int mod, int64_t off, uint32_t size, uint8_t* dest);
 std::string dissidia_mods_dir();
 std::vector<std::string> dissidia_mod_roots();
+const std::string& dissidia_nt_merged_dir();
 // xdelta_mods.cpp: installed xdelta (ISO patch) mods
 bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say);
 std::string dissidia_xmod_overlay_file(int ovl);
@@ -75,6 +77,7 @@ void dissidia_dlc_register_installers();
 void dissidia_player_models_register();   // player_models.cpp: Settings > Mods > HD Models: Player Only
 bool dissidia_player_models_on();
 void dissidia_player_models_set_retail(const std::vector<dissidia::Override>& ovs);     // dlc_mod.cpp: Settings > Mods > Install DLC
+void dissidia_transfer_register();           // mod_transfer.cpp: Settings > Mods > Share Mods
 void dissidia_modzip_register_installers();  // modzip_import.cpp: Settings > Mods > Install Mod (.zip / folder)
 std::string dissidia_dlc_remap_ms(const std::string& host);   // dlc_mod.cpp: the game's DLC files (ms0:/PSP/GAME/<id>/<hash>.edat)
 
@@ -260,6 +263,13 @@ bool mod_json_off(const std::string& path) {
     while (v < js.size() && std::isspace((unsigned char)js[v])) ++v;
     return js.compare(v, 5, "false") == 0;
 }
+// A model built from the player's own Dissidia NT (tools/nt_mod.py): its files win over every other mod's.
+bool mod_json_is_nt(const std::string& path) {
+    std::ifstream f(path, std::ios::binary);
+    const std::string js((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return js.find("from your own NT install") != std::string::npos;
+}
+bool nt_root(const std::string& install) { return install.size() > 8 && mod_json_is_nt(install.substr(0, install.size() - 8) + "/mod.json"); }   // <folder>/install
 // An ISO patch mod folder (mod.json "kind": "xdelta"): the patched disc itself, the one thing retail (PPSSPP-compatible) mode keeps.
 bool mod_json_is_xdelta(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
@@ -296,6 +306,7 @@ std::vector<std::string> mod_roots() {
         if (!dissidia_xmod_folder_usable(root, say)) continue;   // an xdelta mod whose code is not in this build
         out.push_back(root + "/install");
     }
+    std::stable_partition(out.begin(), out.end(), nt_root);
     return out;
 }
 
@@ -575,6 +586,85 @@ bool merge_ability_adds(const std::string& dir, const std::vector<std::string>& 
     return true;
 }
 
+// Stand-in files next to a fighter model x.gmo (tools/model_lod.py): the body, and the EX Mode / second form bodies (ntmod/build.py write_lods)
+constexpr const char* kLodSides[] = {".lod", ".ex1.lod", ".ex2.lod"};
+
+// NT fighter models that replace a model another mod brings with other animations (Bartz's Dissidia (2008) moves): the NT model with that mod's
+// animations, written to <mods>/.merged_models/ and served ahead of all others. Returns that folder, "" when there is nothing to merge.
+// Kept until one of the files changes: a merged model is 8 MB, too much to write at every start of a phone.
+std::string merge_nt_models() {
+    namespace fs = std::filesystem;
+    if (retail_gate()) return "";
+    const std::string dir = mods_dir(), merged = dir + "/.merged_models";
+    std::error_code ec;
+    std::vector<std::string> nt, others{dir};
+    for (const std::string& r : mod_roots()) (nt_root(r) ? nt : others).push_back(r);
+    std::set<std::string> off;   // loose files of moves mods that are off
+    for (const MovesMod& m : moves_mods(dir)) if (!m.on) off.insert(m.files.begin(), m.files.end());
+    std::map<std::string, std::string> have;   // "obj/x.gmo" or "by_crc/<crc>" -> the other mods' file; the first folder's wins
+    auto names = [&](const std::string& root, const char* sub, auto&& use) {
+        for (auto it = fs::directory_iterator(root + "/" + sub, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
+            use(dissidia::normalize_asset_path(std::string(sub) + "/" + it->path().filename().u8string()), it->path().u8string());
+        ec.clear();
+    };
+    if (!nt.empty()) for (const std::string& r : others) {
+        names(r, "obj", [&](const std::string& n, const std::string& p) { if (r != dir || !off.count(n)) have.emplace(n, p); });
+        names(r, "by_crc", [&](const std::string& n, const std::string& p) { have.emplace(n.substr(0, n.find('.')), p); });
+    }
+    struct Job { std::string asset, model, donor; };
+    std::vector<Job> jobs;
+    std::set<std::string> seen;
+    std::string stamp = "1\n";
+    if (!have.empty()) for (const std::string& r : nt) names(r, "obj", [&](const std::string& n, const std::string& p) {
+        if (n.size() < 4 || n.compare(n.size() - 4, 4, ".gmo") != 0 || !seen.insert(n).second) return;
+        char hex[32];
+        std::snprintf(hex, sizeof hex, "by_crc/%08x", dissidia::package_crc(n));
+        auto o = have.find(n);
+        if (o == have.end()) o = have.find(hex);
+        if (o == have.end()) return;
+        jobs.push_back({n, p, o->second});
+    });
+    std::sort(jobs.begin(), jobs.end(), [](const Job& a, const Job& b) { return a.asset < b.asset; });
+    for (const Job& j : jobs) {
+        std::vector<std::string> files{j.model, j.donor, j.model.substr(0, j.model.size() - 4) + ".face"};
+        for (const char* side : kLodSides) files.push_back(j.model.substr(0, j.model.size() - 4) + side);
+        for (const std::string& f : files) {
+            struct stat st{};   // (zeros: no such side file)
+            ::stat(f.c_str(), &st);
+            stamp += f + "\t" + std::to_string((long long)st.st_size) + "\t" + std::to_string((long long)st.st_mtime) + "\n";
+        }
+    }
+    if (jobs.empty()) { fs::remove_all(merged, ec); return ""; }
+    std::vector<uint8_t> was;
+    auto rd = [](const std::string& p, std::vector<uint8_t>* b) {
+        std::ifstream in(p, std::ios::binary);
+        b->assign((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return !b->empty();
+    };
+    if (rd(merged + "/.stamp", &was) && std::string(was.begin(), was.end()) == stamp) return merged;
+    fs::remove_all(merged, ec);
+    fs::create_directories(merged + "/obj", ec);
+    for (const Job& j : jobs) {
+        std::vector<uint8_t> model, donor;
+        std::string why;
+        if (!rd(j.model, &model) || !rd(j.donor, &donor)) continue;
+        const std::vector<uint8_t> out = dissidia::model_with_anims(model, donor, &why);
+        if (out.empty()) { if (!why.empty()) std::fprintf(stderr, "[MERGE] %s: the NT model keeps its own animations, %s has %s\n", j.asset.c_str(), j.donor.c_str(), why.c_str()); continue; }
+        const std::string to = merged + "/" + j.asset;
+        std::ofstream o(to, std::ios::binary | std::ios::trunc);
+        o.write(reinterpret_cast<const char*>(out.data()), (std::streamsize)out.size());
+        o.close();
+        if (!o) { std::fprintf(stderr, "[MERGE] cannot write %s: %s keeps the NT model's own animations\n", to.c_str(), j.asset.c_str()); fs::remove_all(merged, ec); return ""; }
+        auto copy_side = [&](const char* side) { fs::copy_file(j.model.substr(0, j.model.size() - 4) + side, to.substr(0, to.size() - 4) + side, ec); };   // looked for next to the model
+        copy_side(".face");
+        for (const char* side : kLodSides) copy_side(side);
+        ec.clear();
+        std::fprintf(stderr, "[MERGE] %s: NT model with the animations of %s (%zu B)\n", j.asset.c_str(), j.donor.c_str(), out.size());
+    }
+    std::ofstream(merged + "/.stamp", std::ios::binary) << stamp;
+    return merged;
+}
+
 // Menu pictures and names of the added characters that ship as slot-less folders (extras_merge.cpp), merged into the packs and served from
 // <mods>/.merged/. Returns true when it wrote files.
 bool merge_extras_menus(const std::string& dir, const std::vector<std::string>& roots, const std::set<std::string>& skip, const std::string& data_dir) {
@@ -731,11 +821,22 @@ void ensure_built(const std::string& host_info_path) {
             first = dir + "/.merged";
         }
     }
+    {   // the NT models last of all put in front of every other file, merged ones first
+        std::vector<std::string> order{first};
+        order.insert(order.end(), rest.begin(), rest.end());
+        std::stable_partition(order.begin(), order.end(), nt_root);
+        if (const std::string m = dissidia_nt_merged_dir(); !m.empty()) order.insert(order.begin(), m);
+        first = order.front();
+        rest.assign(order.begin() + 1, order.end());
+    }
     {
         static bool reg = false;
         if (!reg) { reg = true; dissidia_player_models_register(); }
         if (dissidia_player_models_on()) g_mods.set_keep_retail(dissidia::is_fighter_model_asset);
     }
+    // A model over the staging budget would be read past its heap into the effect pool behind it (19.5 MB Gabranth: no effects for the rest of
+    // the session). The request raises the budget where the layout still can.
+    g_mods.set_size_limit([](const std::string& a, uint32_t size) { return a.compare(0, 4, "obj/") == 0 ? dissidia_model_budget_request(size) : 0u; });
     if (!g_mods.build(orig, (uint64_t)pst.st_size + (tail_size + dissidia::kSectorSize - 1) / dissidia::kSectorSize * dissidia::kSectorSize, first, &log, &err,
                       g_index_capacity, rest)) {
         std::fprintf(stderr, "[MODS] cannot parse %s: %s (overrides off)\n", host_info_path.c_str(), err.c_str());
@@ -754,22 +855,32 @@ void ensure_built(const std::string& host_info_path) {
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
     dissidia_player_models_set_retail(g_mods.overrides());
+    {   // the models of a partner are read as the fight begins: 28 MB, 200 ms from the Deck's SD card
+        std::vector<std::string> models;
+        for (const auto& o : g_mods.overrides()) if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0) models.push_back(o.file);
+        psp_io_readahead(std::move(models));
+    }
     {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
         // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
         static const PspModOption kLodOpt{"HD Models: Simple When Far",
             "On: a far-away fighter with an HD model is drawn with its original model, which is much faster. Off: always the HD model.",
             "model_lod", true};
+        static const PspModOption kRaysOpt{"HD Models: Original Model Shadows",
+            "On: ray-traced shadows and reflections of a fighter with an HD model use its original model, which is much faster. The fighter itself stays the HD model. Off: they use the HD model.",
+            "model_lod_rays", true};
         static bool lod_reg = false;
         for (const auto& o : g_mods.overrides()) {
             const std::string& f = o.file;
             if (f.size() < 5 || f.compare(f.size() - 4, 4, ".gmo") != 0) continue;
-            const std::string lod = f.substr(0, f.size() - 4) + ".lod";
-            std::error_code ec;
-            if (!std::filesystem::exists(lod, ec)) continue;
-            psp_model_lod_add(lod);
-            if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); }
+            for (const char* side : kLodSides) {
+                const std::string lod = f.substr(0, f.size() - 4) + side;
+                std::error_code ec;
+                if (!std::filesystem::exists(lod, ec)) continue;
+                psp_model_lod_add(lod);
+                if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); psp_settings_add_mod_option(kRaysOpt); }
+            }
         }
-        if (lod_reg) psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt));
+        if (lod_reg) { psp_model_lod_preload(); psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt)); psp_model_lod_set_rays(psp_mod_option_on(kRaysOpt)); }
     }
     {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
         // model has its .face there too, under the look's name: the files are matched by content, not by name)
@@ -799,7 +910,7 @@ void ensure_built(const std::string& host_info_path) {
         // (<mods>/.conflicts.txt: "<row key>\t<note>", written at every start; settings reads it).
         auto who = [&](const std::string& file, std::string* key) -> std::string {   // "" = not a mod (voice pack copies)
             key->clear();
-            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos) return "";
+            if (file.find("/.voice_jp_merged/") != std::string::npos || file.find("/voice_jp/") != std::string::npos || file.find("/.merged/") != std::string::npos || file.find("/.merged_models/") != std::string::npos) return "";
             if (file.compare(0, dir.size() + 1, dir + "/") != 0) return "";
             const std::string rel = file.substr(dir.size() + 1);
             const size_t inst = rel.find("/install/");
@@ -862,6 +973,10 @@ void ensure_built(const std::string& host_info_path) {
                 txt += folder + "\tConflict: the added characters (roster.txt) use the same character slots as this mod's own characters. Turn this mod or the added characters off.\n";
                 txt += "roster.txt\tConflict: an ISO patch mod (" + folder + ") brings characters of its own in the slots the added characters use. Turn one of them off.\n";
             }
+        for (const auto& t : g_mods.too_big()) {   // the retail model is used instead
+            std::string key; who(t.file, &key);
+            if (!key.empty()) txt += key + "\tNot fully active: " + t.asset + " is too big for the game (" + std::to_string(t.size) + " bytes, at most " + std::to_string(t.limit) + "). The original model is used.\n";
+        }
         for (const std::string& f : dissidia::extras_skipped()) {   // added characters the game has no charId left for
             std::fprintf(stderr, "[MODS] %s: not loaded, the roster is full\n", f.c_str());
             txt += f + "\tNot loaded: the roster is full (at most " + std::to_string(DISSIDIA_ROSTER_MAX - DISSIDIA_RETAIL_SLOTS) + " added characters at once). Turn another added character off to make room.\n";
@@ -894,9 +1009,6 @@ void ensure_built(const std::string& host_info_path) {
             std::fprintf(stderr, "[MODS] %s (%u B) exceeds the retail model budget (%u B): staging budget raised to %u B\n",
                          which.c_str(), biggest, retail, b);
         }
-        for (const auto& o : g_mods.overrides())
-            if (o.asset.compare(0, 4, "obj/") == 0 && o.size > dissidia_model_budget())
-                std::fprintf(stderr, "[MODS] warning: %s (%u B) exceeds the game's model budget (%u B)\n", o.asset.c_str(), o.size, dissidia_model_budget());
     }
     if (const char* t = ENV_HOT("PSPRECOMP_MODS_TRACE")) g_trace_left = std::atoi(t);
 }
@@ -990,6 +1102,8 @@ bool overlay_read(int tag, int host_fd, int64_t off, uint32_t size, uint8_t* des
 
 std::string dissidia_mods_dir() { return mods_dir(); }
 std::vector<std::string> dissidia_mod_roots() { return mod_roots(); }
+bool dissidia_mod_folder_is_nt(const std::string& folder) { return mod_json_is_nt(folder + "/mod.json"); }
+const std::string& dissidia_nt_merged_dir() { static const std::string d = merge_nt_models(); return d; }
 // Abilities that mod folders add (install/abilities.add), on or off: folder, on, ability ids (roster.cpp: retail moves of a folder).
 std::vector<DissidiaFolderAbilities> dissidia_folder_abilities() {
     std::vector<DissidiaFolderAbilities> out;
@@ -1142,6 +1256,7 @@ void dissidia_install_mod_io() {
     dissidia_modzip_register_installers();      // (the Install a Mod row: .zip, folder, then the ISO patch)
     dissidia_xdelta_register_installer();
     dissidia_dlc_register_installers();
+    dissidia_transfer_register();
     // Texture packs (runtime/include/psp_tex_pack.h): the one applied of those under <mods>/texpacks (psp_texpacks.h:
     // chosen in Settings, or the newest), plus the textures/ of each installed mod folder that is on. Without any pack,
     // <mods>/textures (dumps).
@@ -1160,6 +1275,7 @@ void dissidia_install_mod_io() {
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
     });
+    psp_texpack_start();
     // FX shader overrides (runtime/include/psp_fx_shader.h, FX_SHADERS.md) live under <mods>/fx_shaders.
     psp_fx_set_dir_provider([]() -> std::string { return mods_dir() + "/fx_shaders"; });
 }

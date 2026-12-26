@@ -500,7 +500,7 @@ def device_build(adir, work, jobs, say, tag, die, jobs_fixed=False):
     libmain = os.path.join(base, "build", "libmain.so")
     os.makedirs(os.path.dirname(libmain), exist_ok=True)
     cmd = [zig, "ld.lld", "-m", "aarch64linux", "-shared", "-z", "noexecstack", "-z", "relro", "-z", "now", "-z", "max-page-size=16384",
-           "--hash-style=gnu", "--eh-frame-hdr", "--build-id=sha1", "--gc-sections", "--threads=1", "-s", "--no-rosegment", "--no-undefined",
+           "--hash-style=gnu", "-Bsymbolic-functions", "--eh-frame-hdr", "--build-id=sha1", "--gc-sections", "--threads=1", "-s", "--no-rosegment", "--no-undefined",
            "--fatal-warnings", "-soname", "libmain.so", "-o", libmain, cl + "/crtbegin_so.o", obj_of(main_cpp),
            "--start-group", os.path.join(adir, "sdk", "lib", "libpsprecomp_core.a")] + objs + ["--end-group",
            dl + "/libSDL2.so", dl + "/libfreetype.a", cl + "/libz.so", "-L" + cl, "-L" + lib, "-lGLESv3", "-llog", "-landroid"] + extra_libs + [

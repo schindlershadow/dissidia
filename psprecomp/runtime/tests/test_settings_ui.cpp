@@ -104,6 +104,24 @@ int main() {
     CHECK(v.geom().keys[1][3].r.w > 5);
     s.kb.active = false; s.kb.symbols = true;
     for (int i = 0; i < 30; ++i) { t += 16; v.render(c, s, t); }
+    // a very long list (Settings > Mods has no limit): the last row is reached, and its switch moves like any other
+    {
+        s = scene(); s.rows.clear();
+        for (int i = 0; i < 1500; ++i) { SetRow m = row(SetKind::Toggle, 700 + i, "Mod", "On", "Mod"); m.on = true; s.rows.push_back(m); }
+        s.sel = 1499; v.page_changed(1);
+        for (int i = 0; i < 200; ++i) { t += 16; v.render(c, s, t); }
+        const auto shown = [&] { for (auto& r : v.geom().rows) if (r.idx == s.sel) return r.inc.w > 0 && r.r.y + r.r.h <= v.geom().list.y + v.geom().list.h + 1.f; return false; };
+        CHECK(shown());
+        const std::vector<uint32_t> on = c.px;
+        s.rows[1499].on = false; s.rows[1499].value = "Off";
+        t += 16; v.render(c, s, t); const std::vector<uint32_t> moving = c.px;
+        for (int i = 0; i < 100; ++i) { t += 16; v.render(c, s, t); }
+        CHECK(shown() && on != moving && moving != c.px);
+        dump(dir, "long_list", c);
+        s.sel = 0;
+        for (int i = 0; i < 200; ++i) { t += 16; v.render(c, s, t); }
+        CHECK(shown());
+    }
     // the Google sign-in dialog with a QR code (clipboard could not be used); DUMP_SETTINGS=/dir: qr_dialog.ppm, decoded by tests/check_qr_screen.py
     {
         s = scene(); s.cat = 6;

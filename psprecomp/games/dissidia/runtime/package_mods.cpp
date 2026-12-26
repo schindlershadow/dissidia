@@ -13,6 +13,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <dirent.h>
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -283,6 +284,17 @@ bool PackageMods::build(const std::vector<uint8_t>& original_index, uint64_t pac
             auto sk = skipped_.find(src.dir);
             if (sk != skipped_.end() && sk->second.count(norm)) { note("[MODS] skip (its mod is off): " + rel); continue; }
         }
+        std::string kind = norm;
+        if (size_limit_ && st.st_size > (4 << 20) && norm.compare(0, 7, "by_crc/") == 0) {   // a model named by its checksum has the same limit (retail's are under 3 MB)
+            char magic[4] = {};
+            std::ifstream(src.dir + "/" + rel, std::ios::binary).read(magic, 4);
+            if (!std::memcmp(magic, "OMG.", 4)) kind = "obj/" + norm.substr(7);
+        }
+        if (const uint32_t lim = size_limit_ ? size_limit_(kind, (uint32_t)st.st_size) : 0u; lim && (uint64_t)st.st_size > lim) {
+            note("[MODS] skip (" + std::to_string(st.st_size) + " B, the game has room for " + std::to_string(lim) + " B): " + rel);
+            too_big_.push_back({norm, src.dir + "/" + rel, (uint32_t)st.st_size, lim});
+            continue;
+        }
         bool dup = false;
         for (auto& o : overrides_)
             if (o.crc == crc) {
@@ -453,6 +465,7 @@ bool PackageMods::add_override(const std::string& asset, const std::string& file
     std::string err;
     if (patched_.empty() || !idx.parse(patched_.data(), patched_.size(), &err) || size == 0 || size > kSizeMask) return false;
     const std::string norm = normalize_asset_path(asset);
+    if (const uint32_t lim = size_limit_ ? size_limit_(norm, size) : 0u; lim && size > lim) return false;
     const uint32_t crc = package_crc(norm);
     IndexEntry* e = nullptr;
     for (auto& x : idx.entries) if (x.crc == crc) e = &x;

@@ -75,6 +75,7 @@ class AndroidGame(bt.Game):
         self.adb('push', envf, DEV + '/env.txt')
         self.adb('shell', 'rm -f ' + self.go_file)
         self.adb('shell', 'am force-stop ' + PKG)
+        self.adb('shell', ': > %s; chmod 666 %s' % (self.log, self.log), check=False)   # else lines() reads the last run's log first and misses this one's until it is longer
         self.adb('forward', 'tcp:%d' % self.port, 'tcp:9999')
         self.adb('shell', 'monkey -p %s -c android.intent.category.LAUNCHER 1' % PKG)
         for _ in range(30):                      # wait for the process

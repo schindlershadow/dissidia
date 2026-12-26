@@ -218,6 +218,8 @@ constexpr long long kNeededBytesAndroid = 7LL << 29;      // phone: 3.5 GB peak 
 // Are the game's disc files still there (the phone keeps the only copy in game_dir/disc0; an older install has them in workdir/disc0)? When
 // not (the player deleted the game folder), a rebuild / extras change needs the game file (.iso / .cso) again.
 bool disc_files_present(const std::string& workdir, const std::string& game_dir);
+struct Extra;
+long long extra_bytes(const Extra& e, const Options& o);   // Extra::need_bytes, less for some of the Dissidia NT fighters
 long long needed_bytes(bool android, const std::string& workdir, const Options& o, bool extras_only);
 // "" when `workdir`'s drive has room for `need`, else the failure text (explain_failure's "space") to show BEFORE the install
 // starts. PSPRECOMP_SKIP_SPACE_CHECK=1 turns the check off. Unknown free space (-1) passes.

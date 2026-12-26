@@ -654,6 +654,9 @@ void main() {
         vec3 up = abs(an.y) < 0.99 ? vec3(0.0, 1.0, 0.0) : vec3(1.0, 0.0, 0.0);
         vec3 tx = normalize(cross(up, an)), ty = cross(an, tx);
         float occ = 0.0;
+        // A fighter's layered hair cards darken each other to black at the outline (NT Lightning): a fighter gets no
+        // occlusion from fighters, as with the contact shadow. Sharp: like the stage.
+        bool self_ao = u_fmask != 0 && u_char_mode != 2 && fighter_at(v_uv);
         for (int i = 0; i < u_n_ao; ++i) {
             float t = (float(i) + 0.5) / float(u_n_ao);
             float a = noise * 6.2831853 + float(i) * 2.39996323;
@@ -666,7 +669,7 @@ void main() {
             vec2 uv2 = cl.xy / cl.w * 0.5 + 0.5;
             if (uv2.x < 0.0 || uv2.x > 1.0 || uv2.y < 0.0 || uv2.y > 1.0) continue;
             float wd2 = wd_at(uv2);
-            if (is_far(wd2)) continue;
+            if (is_far(wd2) || (self_ao && fighter_at(uv2))) continue;
             float dq = length(vpos(uv2, wd2)), ds = length(S);
             if (ds - dq > 0.02 * rad && !grass_at(uv2)) occ += smoothstep(0.0, 1.0, rad / max(abs(lp - dq), 1e-4));
         }
@@ -839,7 +842,8 @@ void main() {
     // the fighters' pass keeps its depth in rgb (24 bits): the resolve then samples one depth texture only
     vec3 z = vec3(0.0);
     if (u_fighters != 0) { z = fract(gl_FragCoord.z * vec3(1.0, 255.0, 65025.0)); z -= z.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0); }
-    o_color = vec4(z, v_mat * u_byte);
+    if (u_fighters != 0 && v_mat < b) b = min(b, 1.0);   // this side of a triangle is not metal
+    o_color = vec4(z, b * u_byte);
 }
 )GLSL";
 // Mask resolve, half resolution, into the alpha of the colour copy (which pass 1 reads as u_color anyway, so it costs no sampler
@@ -1237,13 +1241,14 @@ const char* const k_rt_lights = R"GLSL(
                 continue;
             }
             if (self_l) {   // every triangle a candidate; a fighter's own (low bit of its coverage) within u_rt_self_len: passed through (Off) / part of the light (Soft)
-                rayQueryInitializeEXT(rl, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Pw + nw * 0.06, 0.0, L, max(dist - 0.1 - u_lc[li].w, 0.01));
+                rayQueryInitializeEXT(rl, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Pw + nw * 0.06, 0.12, L, max(dist - 0.1 - u_lc[li].w, 0.13));
                 while (rayQueryProceedEXT(rl)) {
                     if (rayQueryGetIntersectionTypeEXT(rl, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
                     uint pc = rt_tri_col[rayQueryGetIntersectionInstanceCustomIndexEXT(rl, false) + rayQueryGetIntersectionPrimitiveIndexEXT(rl, false)];
                     float th = rayQueryGetIntersectionTEXT(rl, false);
                     if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
-                        if (u_char_mode == 1 && th > 0.12) ltrans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                        if (u_char_mode == 1) ltrans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                        if (ltrans < 0.02) { ltrans = 0.0; rayQueryTerminateEXT(rl); }
                         continue;
                     }
                     rayQueryConfirmIntersectionEXT(rl);
@@ -1287,15 +1292,16 @@ const char* const k_rt_code = R"GLSL(
                     if (self_rx) {
                         // on a fighter: every triangle is a candidate; a fighter's triangle (low bit of its coverage, psp_ge_draw.cpp
                         // rt_capture) within u_rt_self_len is its own body: passed through (Off) or taking part of the light (Soft:
-                        // coverage x u_char_amt, hits right at the start skipped: the faceted body's own surface), anything else blocks
+                        // coverage x u_char_amt), anything else blocks. The ray starts a little off the body: its own surface does not count
                         float trans = 1.0;
-                        rayQueryInitializeEXT(rq, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Ow, 0.0, ld, u_rt_len);
+                        rayQueryInitializeEXT(rq, u_tlas, gl_RayFlagsNoOpaqueEXT, 0x1, Ow, 0.12, ld, u_rt_len);   // (an HD fighter has many layers right at the skin)
                         while (rayQueryProceedEXT(rq)) {
                             if (rayQueryGetIntersectionTypeEXT(rq, false) != gl_RayQueryCandidateIntersectionTriangleEXT) continue;
                             uint pc = rt_tri_col[rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false) + rayQueryGetIntersectionPrimitiveIndexEXT(rq, false)];
                             float th = rayQueryGetIntersectionTEXT(rq, false);
                             if ((pc & 0x01000000u) != 0u && th < u_rt_self_len) {
-                                if (u_char_mode == 1 && th > 0.12) trans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                                if (u_char_mode == 1) trans *= 1.0 - u_char_amt * float(pc >> 24) / 255.0;
+                                if (trans < 0.02) { trans = 0.0; rayQueryTerminateEXT(rq); }   // dark already: an HD fighter has dozens of layers
                                 continue;
                             }
                             rayQueryConfirmIntersectionEXT(rq);
@@ -1349,6 +1355,47 @@ GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_ibo = 0;
 GLuint g_grass_fbo = 0, g_grass_tex = 0;                      // where grass blades are, full resolution, over the scene's depth copy; made when there is grass
 GLuint g_gi_tex[5] = {0, 0, 0, 0, 0}, g_gi_fbo[5] = {0, 0, 0, 0, 0};   // light trial: 0 this frame's rays (then blur scratch), 1 / 2 the averages, 3 the result, 4 the mean (one texel)
 bool g_gi_have = false;                                       // the averages hold the last frame
+GLuint g_rm_part_vao = 0, g_rm_part_vbo = 0, g_rm_part_ibo = 0;
+// The fighters' parts into the bound framebuffer (k_vs_rmask): each vertex goes to the graphics card once.
+void draw_fighter_parts(const ScreenFxScene& sc) {
+    size_t nv = 0, nt = 0;
+    for (size_t i = 0; i < sc.n_fighter_parts; i++) { nv += sc.fighter_parts[i].nv; nt += sc.fighter_parts[i].nt; }
+    if (!nt) return;
+    static uint64_t ix_sig = 0;   // what g_rm_part_ibo holds
+    if (!g_rm_part_vao) { ix_sig = 0; glGenVertexArrays(1, &g_rm_part_vao); glGenBuffers(1, &g_rm_part_vbo); glGenBuffers(1, &g_rm_part_ibo); }
+    glBindVertexArray(g_rm_part_vao);
+    glBindBuffer(GL_ARRAY_BUFFER, g_rm_part_vbo);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_part_ibo);
+    glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)(nv * 20), nullptr, GL_STREAM_DRAW);
+    // the triangles are the same from frame to frame until a draw comes or goes: sent only then
+    uint64_t sig = nt;
+    for (size_t i = 0; i < sc.n_fighter_parts; i++) sig = ((sig ^ sc.fighter_parts[i].sig) * 0x9E3779B97F4A7C15ull) ^ sc.fighter_parts[i].nv;
+    const bool send_ix = sig != ix_sig;
+    if (send_ix) glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)(nt * 12), nullptr, GL_STREAM_DRAW);
+    char* v = (char*)glMapBufferRange(GL_ARRAY_BUFFER, 0, (GLsizeiptr)(nv * 20), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    char* ix = !send_ix ? nullptr : (char*)glMapBufferRange(GL_ELEMENT_ARRAY_BUFFER, 0, (GLsizeiptr)(nt * 12), GL_MAP_WRITE_BIT | GL_MAP_INVALIDATE_BUFFER_BIT);
+    if (v && (ix || !send_ix)) {
+        static std::vector<PspCopyPart> cp;
+        cp.clear();
+        size_t av = 0, at = 0;
+        for (size_t i = 0; i < sc.n_fighter_parts; i++) {
+            const PspTriPart& p = sc.fighter_parts[i];
+            cp.push_back({v + av * 20, p.v, (size_t)p.nv * 20});
+            if (ix) cp.push_back({ix + at * 12, p.ix, (size_t)p.nt * 12, (uint32_t)av});
+            av += p.nv; at += p.nt;
+        }
+        psp_par_copy(cp.data(), cp.size());
+        ix_sig = sig;
+    }
+    if (v) glUnmapBuffer(GL_ARRAY_BUFFER);
+    if (ix) glUnmapBuffer(GL_ELEMENT_ARRAY_BUFFER);
+    if (!v || (send_ix && !ix)) return;
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, 20, (const void*)0);
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 20, (const void*)16);
+    glDrawElements(GL_TRIANGLES, (GLsizei)(nt * 3), GL_UNSIGNED_INT, (const void*)0);
+}
 GLuint g_env_tex = 0, g_env_fbo = 0;                          // the sky map (k_fs_env), not tied to the screen size
 int g_env_stage = -2;
 constexpr int kEnvW = 512, kEnvH = 256;
@@ -1856,9 +1903,9 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     // 0a: the reflectivity mask into the alpha of the half-resolution colour copy (k_fs_mask)
     // (it also marks where fighters are, material byte 1, when their shadows on themselves are left out: psp_ge_draw.cpp fighter_capture)
     const bool refl_mask = sr && sc.refl_table;
-    const bool fmask_want = (cs > 0 || use_gi) && sc.fighters;
+    const bool fmask_want = (cs > 0 || ao > 0 || use_gi) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
+    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n || sc.n_fighter_parts) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); glGenBuffers(1, &g_rm_ibo); }
@@ -1895,11 +1942,12 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (const void*)(4 * sizeof(float)));
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);   // the stage's reflective triangles
         if (sc.refl_mesh_n) glDrawRangeElements(GL_TRIANGLES, 0, sc.refl_mesh_nverts - 1, sc.refl_mesh_n, GL_UNSIGNED_INT, nullptr);
-        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
+        if (sc.refl_nverts >= 3) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
         glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);                         // the fighters', into their own mask and depth
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 1);
-        if (sc.refl_nverts) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
+        if (sc.fighters_inline && sc.refl_nverts >= 3) glDrawArrays(GL_TRIANGLES, sc.refl_mesh_nverts, sc.refl_nverts);
+        draw_fighter_parts(sc);
         glBindBuffer(GL_ARRAY_BUFFER, 0);
         glDisable(GL_DEPTH_TEST);
         glDepthRange(0.0, 1.0);

@@ -66,12 +66,13 @@ has a copy in `studio/lighting.js` (`LIT_PRESETS`).
 | `light`, `shadow` | `#fffaf2`, `#8b889c` | tint of the lit tone and of the shadow tone |
 | `shadow_sat` | 0.3 | how much richer (more saturated) the shadow colours are |
 | `face` | 0.7 | how rounded the head's shading is (0 = as modelled); the vertices weighted to the `head` and `hair` bones. Applied when the model is built, not live in game |
-| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. Build time |
+| `skip` | [] | body texture indices left unlit, e.g. `[0]` for an animated eyelid texture (lit, the open eye's clear lid showed as a pale film). Ignored on a one-texture body. An NT body's lids are lit all the same, through the ids of all their pictures (`ntmod.face.lid_ids`). Build time |
 | `spec`, `spec_size` | 0.25, 0.15 | the hard highlight on bright parts: strength and size |
 | `rim` | 0.75 | rim light strength (0 = none) |
 | `rim_width` | 0.18 | rim width |
 | `rim_dir` | `[0.6, 0.3, -0.75]` | which side the rim is on, relative to the camera (right and up) |
 | `rim_colour` | `#e2efff` | rim colour |
+| `glow`, `glow_fill`, `glow_colour` | 0, 0.25, `#ffffff` | the body gives off light, most towards its edges: strength, how much of it covers the whole body, colour |
 | `bump` | 1.0 | with a material map: how much its normal map shapes the light (0 = the mesh's own normals) |
 | `metal` | 1.0 | with a material map: how much its metal parts shine like metal (colour from tinted reflections and a tinted highlight, sharper the smoother) instead of flat paint |
 
@@ -84,15 +85,27 @@ and the draw samples it as `u_mat`. The shader builds the tangent frame from scr
 needs no tangents. With a material map, ntmod paints none of the normal map's relief into the colour picture, so it
 is not shaded twice.
 
+**Loading.** A map is decoded on a worker thread the first time a draw wants it (`material_pic`, `psp_fx_shader.cpp`); until then the
+fighter is drawn without the lit shader, as its HD picture is not there yet either. All maps at the first draw, on the render thread, froze
+the game for 9 s on the RP6 (27 NT fighters) and again for 1.2 s when the fighters appeared. `PSPRECOMP_TEXPACK_ASYNC=0` decodes in place.
+The pack folders (5000 files) and the stand-in models' tables (228 files) are read on threads at start too (`psp_texpack_start`,
+`psp_model_lod_preload`): on the drawing thread they held up a boot frame and the first fight frame on the RP6.
+
 **Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
-triangle of the body whose UV centre is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
+triangle of the body whose UV centre or a corner is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
 reflectivity `PSPRECOMP_FIGHTER_REFL` (0.45) x metal, roughness from A. Its pixels then get the screen-space or
 ray-traced reflection, tinted by their own colour, like a stage's metal panels. The body reflects itself (an arm in
 the chest plate); only its own triangles within `PSPRECOMP_RT_REFL_SELF` (0.15) of the ray's start are passed, since
 the ray starts from the depth-rebuilt point, a little off the real surface, and would otherwise hit the surface it leaves. The mask byte keeps the fighter mark (reflective with both the
 metal and the water bit: no stage material uses that pair), so fighters still do not shadow themselves. Turn it
 off in Settings > Mods, *HD Models: Metal Reflections* (shown when a fighter has a material map; takes effect at
-the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections).
+the next start). It needs reflections on (Effects > Reflections, or Ray-Traced Reflections). Little to see: at fight distance next to nothing, close up on
+High a tint of the surroundings on some stages; cost in nt-models.md.
+
+The border between metal and leather is a line through the triangles, not along their edges: each corner's mask value is the triangle's
+byte -0.4 (no metal) to +0.4, and `k_fs_rmask` keeps the metal where the value is at or above the byte. Detail in the map smaller than a
+triangle is still lost. `PSPRECOMP_FIGHTER_REFL_OLD=1` (test) marks whole triangles by their centre, as before: a saw-tooth border
+(Garland's thighs, knees and belt).
 
 **The fighters' own mask.** Fighter triangles go into the reflectivity mask without their textures, so a see-through card
 (Kain's helmet fins, a hair card) covers more than the fighter shows. They are drawn into a mask of their own, with their own

@@ -34,6 +34,7 @@
 //
 // All blocks come from one bump allocator, so none overlap; psp_kmem_log_layout() prints them ([MEM] lines).
 #include "psp_memory.h"
+#include "guest_plain.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -65,6 +66,7 @@ FuncPtr dissidia_xmod_changed_code(uint32_t vaddr);   // xdelta_mods.cpp: runs c
 extern bool dissidia_roster_enabled();   // roster.cpp
 extern uint32_t dissidia_menu_heap_block(int which);   // roster.cpp: 0 Customization, 1 Story Player Select
 extern uint32_t dissidia_menu_heap_size();
+const std::string& dissidia_nt_merged_dir();   // hooks_io.cpp: NT models with another mod's animations, "" = none
 std::vector<std::string> dissidia_mod_roots();   // hooks_io.cpp: installed mod folders that are on
 uint32_t dissidia_model_budget_request(uint32_t bytes);
 uint32_t dissidia_net_packs_biggest_obj();   // net_packs.cpp
@@ -94,7 +96,7 @@ bool emendatus_code(uint8_t* rdram) {
 bool g_emd = false;        // its pool request came
 bool g_emd_req = false;    // alloc_hook runs for that request
 bool is_file_req(uint32_t n) { return n == kRetailFile || n == kStoryFile || (g_emd && n == kEmdFile); }
-constexpr uint32_t kMaxStaging = 0x1200000u;   // ceiling: 18 MiB, i.e. GMOs up to 16 MiB plus headroom. What really fits is decided by the fit check against the host heap (see the header comment); the heap is 24 MiB + region 2
+constexpr uint32_t kMaxStaging = 0x1300000u;   // ceiling: 19 MiB (Gabranth's NT body is 18.6 MiB). hooks_io.cpp leaves bigger files out; every MiB more comes off the effect pool behind the file heap
 constexpr uint32_t kRetailMaxGmo = 2280840u;   // largest retail character GMO (p_thr200_1p.gmo)
 constexpr uint32_t kLaterReserve = 4050944u + 0x100000u;   // still to come from the host heap after the pool request: the EFFECT_ALLOCATOR block (4,050,944 B, seen in the boot log) + 1 MiB margin
 constexpr uint32_t kPoolValidatedStaging = 0x440000u;   // the pool extra below is sized for models up to ~4.25 MB; larger files add their growth 1:1
@@ -215,6 +217,7 @@ void prescan_mods_for_budget() {
     std::error_code ec;
     std::vector<std::string> dirs{dissidia_mods_dir()};
     for (const std::string& r : dissidia_mod_roots()) dirs.push_back(r);
+    dirs.push_back(dissidia_nt_merged_dir());
     uint64_t biggest = 0;
     for (const std::string& dir : dirs) {   // <mods> and the installed mod folders that are on
         if (dir.empty() || !fs::is_directory(dir, ec)) { ec.clear(); continue; }
@@ -1284,7 +1287,57 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
 }
 constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 
+// The game's memcpy (native: native_fns.cpp), with the rest of the model builder's vertex loop. First on the address after it: roster.cpp's hooks wrap this one.
+static FuncPtr g_orig_guest_memcpy = nullptr;
+// Called from the model builder's vertex loop (FUN_089B54E4 at 089B6000: r17 of r19 vertices done, the next index at r16 + 16, r23 the place after this one;
+// stride at sp + 36, vertices at sp + 48), millions of times for an HD model: the rest of the loop's vertices too, and it ends.
+static void vertex_loop_rest(uint8_t* rdram, recomp_context* ctx, uint32_t n) {
+    const uint32_t left = static_cast<uint32_t>(ctx->r[19]) - static_cast<uint32_t>(ctx->r[17]), idx = static_cast<uint32_t>(ctx->r[16]) + 16u, to = static_cast<uint32_t>(ctx->r[23]);
+    const uint32_t stride = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 36u), from = psp_mem_read<uint32_t>(rdram, static_cast<uint32_t>(ctx->r[29]) + 48u);
+    if (!left || left > 0x100000u || n > 256u || stride > 256u || stride < n || !guest_plain(idx, left * 2u)) return;
+    const uint8_t* ix = rdram + psp_off(idx); uint32_t last = 0;
+    for (uint32_t i = 0; i < left; i++) { uint16_t k; std::memcpy(&k, ix + i * 2u, 2); last = std::max<uint32_t>(last, k); }
+    const uint32_t out = left * n;
+    if (!guest_apart(to, out, from, last * stride + n) || !guest_apart(to, out, idx, left * 2u)) return;
+    uint8_t* d = rdram + psp_off(to); const uint8_t* v = rdram + psp_off(from);
+    for (uint32_t i = 0; i < left; i++, d += n) { uint16_t k; std::memcpy(&k, ix + i * 2u, 2); std::memcpy(d, v + k * stride, n); }
+    psp_wmark_range(psp_off(to), out);
+    ctx->r[17] = ctx->r[19]; ctx->r[16] += static_cast<int32_t>(left * 2u); ctx->r[23] = static_cast<int32_t>(to + out);
+}
+static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t n = static_cast<uint32_t>(ctx->r[6]);
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
+    g_orig_guest_memcpy(rdram, ctx);
+    if (ra == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
+}
+// FUN_089B49F4(parent, type, n): the n-th chunk of a type, walked from the first one each time. A model builder asks for each vertex array of a part by
+// number (an HD model: 56000 chunks for four fighters, twice): the walk goes on from what it already saw, for as long as one builder call runs.
+static FuncPtr g_orig_chunk_find = nullptr, g_orig_build[2] = {};
+static struct { uint32_t parent = 0, next = 0, end = 0; std::vector<uint32_t> at; } g_arrays;
+template <int N> static void build_hook(uint8_t* rdram, recomp_context* ctx) { g_arrays.parent = 0; g_orig_build[N](rdram, ctx); g_arrays.parent = 0; }
+static void chunk_find_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]), parent = static_cast<uint32_t>(ctx->r[4]), type = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
+    if ((ra != 0x089B5910u && ra != 0x089B7954u) || type != 12u || !parent) { g_orig_chunk_find(rdram, ctx); return; }   // (12: the vertex arrays; the two callers in the loops)
+    auto& g = g_arrays;
+    if (g.parent != parent) {
+        g.parent = parent; g.at.clear(); g.end = parent + psp_mem_read<uint32_t>(rdram, parent + 4u);
+        g.next = psp_mem_read<int16_t>(rdram, parent) < 0 ? g.end : parent + psp_mem_read<uint32_t>(rdram, parent + 8u);
+    }
+    while (g.at.size() <= n && g.next < g.end) {
+        const uint32_t size = psp_mem_read<uint32_t>(rdram, g.next + 4u);
+        if ((psp_mem_read<uint16_t>(rdram, g.next) & 0x7FFFu) == type) g.at.push_back(g.next);
+        if (!size) break;
+        g.next += size;
+    }
+    if (n >= g.at.size()) { g.parent = 0; g_orig_chunk_find(rdram, ctx); return; }
+    ctx->r[2] = ctx->r[4] = static_cast<int32_t>(g.at[n]); ctx->r[6] = ctx->r[8] = -1; ctx->r[7] = static_cast<int32_t>(g.end);
+}
 void dissidia_models_install() {
+    g_orig_chunk_find = psp_dispatch_probe_lookup(0x089B49F4u); g_orig_build[0] = psp_dispatch_probe_lookup(0x089B54E4u); g_orig_build[1] = psp_dispatch_probe_lookup(0x089B72F4u);
+    if (g_orig_chunk_find && g_orig_build[0] && g_orig_build[1] && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) {
+        psp_dispatch_register(0x089B54E4u, build_hook<0>); psp_dispatch_register(0x089B72F4u, build_hook<1>); psp_dispatch_register(0x089B49F4u, chunk_find_hook);
+    }
+    if ((g_orig_guest_memcpy = psp_dispatch_probe_lookup(0x08935524u)) && !ENV_HOT("PSPRECOMP_GUEST_MEMCPY_OLD")) psp_dispatch_register(0x08935524u, guest_memcpy_hook);
     psp_kmem_set_partition_alloc_observer(partition_alloc_observer);
     if (const char* e = ENV_HOT("PSPRECOMP_EFFECT_POOL_EXTRA")) { g_fx_extra = static_cast<uint32_t>(std::strtoul(e, nullptr, 0)); g_fx_extra_forced = true; }
     g_orig_fx_heap_init = psp_dispatch_probe_lookup(0x08867310u);

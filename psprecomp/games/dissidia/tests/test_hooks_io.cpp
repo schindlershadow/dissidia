@@ -35,6 +35,7 @@ void psp_fx_set_dir_provider(std::string (*)()) {}
 int dissidia_roster_overlay_of(const char*) { return -1; }
 void dissidia_roster_patch_overlay(int, int64_t, uint32_t, uint8_t*) {}
 #include "../runtime/hooks_io.cpp"
+#include "hooks_io_stubs.h"
 
 // ---- the rest of the game module and the runtime, doing nothing ----
 bool dissidia_in_battle_overlay() { return false; }

@@ -274,12 +274,12 @@ file(GLOB PSP_RCHEEVOS_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/
 set_source_files_properties(${PSP_RCHEEVOS_SOURCES} PROPERTIES COMPILE_OPTIONS "-w"
     INCLUDE_DIRECTORIES "${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/include;${CMAKE_CURRENT_SOURCE_DIR}/third_party/rcheevos/src")
 
-# ARM astc-encoder, decompress-only: decodes the phone texture pack's .astc files (src/psp_astc.cpp, issue #145; Apache-2.0,
-# third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
+# ARM astc-encoder: decodes the phone texture pack's .astc files and, on a phone, makes them from the pictures of a mod that is sent
+# to it (src/psp_astc.cpp, issue #145; Apache-2.0, third_party/astcenc/LICENSE.txt). Its SIMD path follows the target's compiler flags (NEON on arm64, plain C++ on baseline x86-64).
 file(GLOB PSP_ASTCENC_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/third_party/astcenc/astcenc_*.cpp)
 # Compiled into psprecomp_core itself (the Android SDK ships that one archive): per-file C++20 (upstream uses std::bit_cast), no warnings.
-set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY" COMPILE_OPTIONS "-w;-std=c++20")
-set_source_files_properties(src/psp_astc.cpp PROPERTIES COMPILE_DEFINITIONS "ASTCENC_DECOMPRESS_ONLY")
+# NDEBUG: its asserts stop at cases the release build handles (astcenc_weight_align.cpp, "missing-candidate sentinel").
+set_source_files_properties(${PSP_ASTCENC_SOURCES} PROPERTIES COMPILE_DEFINITIONS "NDEBUG" COMPILE_OPTIONS "-w;-std=c++20")
 # x86: the SSE4.1 decoder (about 4x the plain C++ one); psp_astc_cpu_ok() keeps CPUs without it away from it.
 if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64|amd64|i.86)$" AND NOT MSVC)
     set_property(SOURCE ${PSP_ASTCENC_SOURCES} APPEND PROPERTY COMPILE_OPTIONS "-msse4.1;-mpopcnt")
@@ -341,6 +341,7 @@ set(RUNTIME_SOURCES
     src/psp_ge_shader.cpp
     src/psp_ge_draw.cpp
     src/psp_splash.cpp
+    src/psp_par_copy.cpp
     src/psp_model_lod.cpp
     src/psp_draw_variant.cpp
     src/psp_ge_viewport.cpp
@@ -746,9 +747,9 @@ set_tests_properties(present_queue PROPERTIES TIMEOUT 120)   # a wrong queue han
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
-add_executable(test_frame_hint tests/test_frame_hint.cpp)
-target_include_directories(test_frame_hint PRIVATE include)
-add_test(NAME frame_hint COMMAND test_frame_hint)
+add_executable(test_model_lod tests/test_model_lod.cpp src/psp_model_lod.cpp)
+target_include_directories(test_model_lod PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME model_lod COMMAND test_model_lod)
 add_executable(test_box_view tests/test_box_view.cpp)
 target_include_directories(test_box_view PRIVATE include)
 add_test(NAME box_view COMMAND test_box_view)
@@ -824,6 +825,9 @@ add_test(NAME mark COMMAND test_mark)
 add_executable(test_splash tests/test_splash.cpp)
 target_include_directories(test_splash PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME splash COMMAND test_splash)
+add_executable(test_frame_hint tests/test_frame_hint.cpp)
+target_include_directories(test_frame_hint PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME frame_hint COMMAND test_frame_hint)
 add_executable(test_discord tests/test_discord.cpp src/psp_discord.cpp)
 target_include_directories(test_discord PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_discord PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
@@ -980,7 +984,10 @@ add_executable(test_ge_vertex
     tests/stub_ge_texture_id.cpp   # ge_texture_id_at (spread HUD) without the texture cache
     src/psp_ge_vertex.cpp
     src/psp_simd.cpp
+    src/psp_par_copy.cpp
 )
+find_package(Threads REQUIRED)
+target_link_libraries(test_ge_vertex PRIVATE Threads::Threads)
 
 target_include_directories(test_ge_vertex PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -995,6 +1002,14 @@ target_compile_options(test_ge_vertex PRIVATE
 )
 
 add_test(NAME ge_vertex_tests COMMAND test_ge_vertex)
+
+# Copies shared between threads (psp_par_copy.h).
+add_executable(test_par_copy tests/test_par_copy.cpp src/psp_par_copy.cpp)
+target_include_directories(test_par_copy PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+target_compile_options(test_par_copy PRIVATE -O2 -Wall -Wextra)
+find_package(Threads REQUIRED)
+target_link_libraries(test_par_copy PRIVATE Threads::Threads)
+add_test(NAME par_copy_tests COMMAND test_par_copy)
 
 # GE viewport/depth-range mapping unit test (issue #23). Pure math: links
 # psp_ge_viewport.cpp only -- no SDL2/GL/scheduler deps.
@@ -1215,7 +1230,7 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
         target_compile_options(test_vk_fx PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
         add_test(NAME vk_fx_tests COMMAND test_vk_fx ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/fx_shaders)
         # Ray-queried shadows prototype (src/vk/psp_vk_rt.h): GPU ray casts vs a CPU reference. SKIPs without a ray-query device.
-        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
+        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/psp_par_copy.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
         target_include_directories(test_vk_rt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} /usr/include/glslang)
         target_link_libraries(test_vk_rt PRIVATE PkgConfig::SDL2 glslang SPIRV MachineIndependent GenericCodeGen OSDependent
             glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools pthread)

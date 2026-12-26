@@ -107,6 +107,7 @@
     X(glUniformMatrix4fv) \
     X(glDrawArrays) \
     X(glDrawRangeElements) \
+    X(glDrawElements) \
     X(glGenQueries) \
     X(glDeleteQueries) \
     X(glBeginQuery) \
@@ -226,6 +227,7 @@ void psp_gl_table_use_gles();   // psp_gl_table.cpp
 #define glUniformMatrix4fv g_psp_gl.glUniformMatrix4fv
 #define glDrawArrays g_psp_gl.glDrawArrays
 #define glDrawRangeElements g_psp_gl.glDrawRangeElements
+#define glDrawElements g_psp_gl.glDrawElements
 #define glGenQueries g_psp_gl.glGenQueries
 #define glDeleteQueries g_psp_gl.glDeleteQueries
 #define glBeginQuery g_psp_gl.glBeginQuery
@@ -338,6 +340,7 @@ void psp_gl_table_use_gles();   // psp_gl_table.cpp
 #undef glUniformMatrix4fv
 #undef glDrawArrays
 #undef glDrawRangeElements
+#undef glDrawElements
 #undef glGenQueries
 #undef glDeleteQueries
 #undef glBeginQuery

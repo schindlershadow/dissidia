@@ -200,6 +200,23 @@ int main(int argc, char** argv) {
         CHECK(m2.build(orig, package_size, dir + "/does_not_exist", &l2, &err) && m2.empty());
         CHECK(m2.patched_index() == orig);
     }
+    // a file over the size limit is left out (the retail entry stays), one exactly at it is used; add_override obeys it too
+    {
+        CHECK(small.size() > big.size());   // the replaced .gmo is the file over the limit here
+        PackageMods m4; std::string l4; IndexEntry e4;
+        const uint32_t lim = (uint32_t)big.size();
+        m4.set_size_limit([&](const std::string& a, uint32_t) { return a.compare(0, 4, "obj/") == 0 ? lim : 0u; });
+        CHECK(m4.build(orig, package_size, dir, &l4, &err));
+        bool gmo = false, objx = false;
+        for (const auto& o : m4.overrides()) { gmo |= o.asset == "obj/p_fiv100_1p.gmo"; objx |= o.asset == "obj/p_fiv100.objx"; }
+        CHECK(!gmo && objx);
+        CHECK(m4.too_big().size() == 1 && m4.too_big()[0].asset == "obj/p_fiv100_1p.gmo" && m4.too_big()[0].limit == lim);
+        PackageIndex i4; CHECK(i4.parse(m4.patched_index().data(), m4.patched_index().size(), &err));
+        const IndexEntry* r4 = i4.find(package_crc("obj/p_fiv100_1p.gmo"));
+        CHECK(r4 && r4->sector == g0.sector && r4->size() == g0.size());
+        CHECK(!m4.add_override("obj/p_fiv100_1p.gmo", dir + "/OBJ/P_FIV100_1P.GMO", lim + 1, &e4));
+        CHECK(m4.add_override("obj/p_fiv100_1p.gmo", dir + "/OBJ/P_FIV100_1P.GMO", lim, &e4));
+    }
     // index capacity: 400 NEW entries overflow the retail buffer (first `room` kept, rest dropped), all fit the extended one
     {
         std::string d2 = dir + "_many";

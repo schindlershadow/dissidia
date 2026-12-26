@@ -253,7 +253,7 @@ void psp_hle_register_mpeg();
 /// Rate of the simulated vblank clock (default 60). A game that waits for one vblank per frame then runs at this
 /// rate. The vblank count carries on without a jump. 30..480.
 void psp_display_set_vblank_hz(int hz);
-// The game module says a fight runs whose logic is paced by the clock: late frames then skip the vblank wait.
+/// The game module says a fight runs whose logic is paced by the clock: late frames then skip the vblank wait.
 void psp_display_set_clock_fight(bool on);
 // Online time sync: this copy's vertical syncs come `ms` later from the next wait on, so a game loop paced by them runs that much behind.
 void psp_display_slip_ms(double ms);

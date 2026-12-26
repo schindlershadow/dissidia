@@ -133,6 +133,12 @@ public:
     /// when they would fit the retail span), so the retail bytes stay readable: Override::retail is their old entry.
     void set_keep_retail(std::function<bool(const std::string&)> keep) { keep_retail_ = std::move(keep); }
 
+    /// The largest file accepted for an asset (0 = no limit): a bigger one is left out and the retail file stays, since the
+    /// game reads a model into a block of fixed size without checking. Set before build(); add_override obeys it too.
+    void set_size_limit(std::function<uint32_t(const std::string& norm, uint32_t size)> limit) { size_limit_ = std::move(limit); }
+    struct TooBig { std::string asset, file; uint32_t size, limit; };
+    const std::vector<TooBig>& too_big() const { return too_big_; }
+
     /// An asset two scanned files both supply: `used` (from the earlier directory) wins over `unused`.
     struct Duplicate { uint32_t crc; std::string asset, used, unused; };
     const std::vector<Duplicate>& duplicates() const { return duplicates_; }
@@ -155,6 +161,8 @@ private:
     std::map<std::string, std::set<std::string>> skipped_;
     std::vector<Duplicate> duplicates_;
     std::function<bool(const std::string&)> keep_retail_;
+    std::function<uint32_t(const std::string&, uint32_t)> size_limit_;
+    std::vector<TooBig> too_big_;
     std::set<uint32_t> lazy_crcs_;
     uint64_t lazy_lo_ = 0, lazy_hi_ = 0, lazy_next_ = 0;   // the lazy window and where the next placement goes (sectors)
 };

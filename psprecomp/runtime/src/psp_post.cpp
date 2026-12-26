@@ -724,6 +724,8 @@ bool psp_post_final_active() {
     return psp_post_saturation() != 100 || psp_post_brightness() != 100 || psp_post_contrast() != 100 || psp_hdr_encoding() != 0;
 }
 
+unsigned psp_post_sdr_fbo() { return psp_hdr_encoding() != 0 && !g_ffailed ? g_comp_fbo : 0; }
+
 void psp_post_scene_snapshot(int dw, int dh) {
     g_scene_valid = false;
     if (dw <= 0 || dh <= 0 || psp_hdr_encoding() == 0 || !ensure_final_program()) return;

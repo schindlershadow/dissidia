@@ -22,6 +22,23 @@ struct PspFrameKick {
         const int64_t idle = 2 * target - busy - 1500000; return idle > 0 ? idle : 0;
     }
 };
+// Frames later than the player's cap although the presenting thread works for a good part of each: it then stays awake while it waits for work
+// (render_queue_wait_for_work). The clock follows how busy a thread is, so one that sleeps a quarter of each frame keeps a low clock, and
+// every saving in its work lowers the clock instead of the frame time. On time, or waiting for the GPU: it sleeps.
+// fast_core: it also belongs on the fastest core, which Android leaves idle for a thread that is only three quarters busy (RP6: a fight's lists
+// take 6.8 ms there, 8.8 on the others). Kept until its work would fit on a slower one: letting go as soon as frames are on time would go back
+// and forth.
+struct PspFrameBehind {
+    double interval_avg = 0, busy_avg = 0;
+    bool on = false, fast_core = false;
+    bool next(int64_t interval, int64_t busy, int64_t target) {   // busy: without the time it stayed awake for nothing
+        if (interval >= 4 * target) { *this = PspFrameBehind{}; return false; }   // a menu or a load
+        interval_avg += (double(interval) - interval_avg) / 16; busy_avg += (double(busy) - busy_avg) / 16;
+        on = interval_avg > 1.04 * double(target) && busy_avg > 0.4 * interval_avg;
+        if (on) fast_core = true; else if (busy_avg < 0.4 * double(target)) fast_core = false;
+        return on;
+    }
+};
 // Steam Deck and the like (chips that share power and memory with the graphics): the render thread sleeps for moments between two pieces of work, the
 // processor takes that for little to do and stays at a low clock for the whole fight. In a fight that misses its frame rate for two seconds the thread waits awake, until the fight is over.
 // Not while the frame replay (psp_replay.h) shows the pictures: the thread then has a third of the work or less, and waiting awake took 3 W of the Deck's 8 for nothing.

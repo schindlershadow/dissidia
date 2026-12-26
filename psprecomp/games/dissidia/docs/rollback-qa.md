@@ -643,7 +643,7 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   rematch5 samples the driver's per-process GPU memory (`rbqa1211/scripts/gpumem_sampler.sh`) to see whether it is a GL object leak.
   rematch5 (30 min, build 808b922c, host GTX 1660): per process GPU memory 522 -> 652 MiB (~5 MiB/min), address space 6 -> 55 GB, resident
   424 -> 577 MB; threads stay at 10-11. So GL / the driver keeps allocating. Not the GPU vertex cache: it is keyed by the decode cache's entries,
-  which are capped at 64 MB (cleared together, `ge_decode_cache_generation`), and the soak's decode cache reached only 18 MB. `PSPRECOMP_GL_STATS=1`
+  which were capped at 64 MB then, and the soak's decode cache reached only 18 MB. `PSPRECOMP_GL_STATS=1`
   now prints `[GLOBJ]` every 10 s (running totals of every GL create / delete / storage call, 657c3f50) to find the object kind that grows;
   desksoak1 runs the same soak on the desktop's AMD GPU (`rbqa1211/scripts/desksoak.sh`, smaps + DRM fdinfo) to see whether it is NVIDIA-only.
   Result: desksoak1 (AMD, desktop) grew 3.6 / 3.5 MB/min resident, like the NVIDIA soaks (rematch3-5: 3.0-4.2), so not NVIDIA-only; desksoak2

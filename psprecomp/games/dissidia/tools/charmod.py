@@ -304,7 +304,8 @@ def check_mod_files(name):
                 continue
             ext = os.path.splitext(low)[1]
             rel = os.path.relpath(os.path.join(dp, f), root)
-            if ext in MOD_CODE or os.access(os.path.join(dp, f), os.X_OK) and ext not in MOD_DATA:
+            # (Windows has no executable mark: os.access says yes for every file there)
+            if ext in MOD_CODE or os.name != 'nt' and os.access(os.path.join(dp, f), os.X_OK) and ext not in MOD_DATA:
                 code.append(rel)
             elif ext not in MOD_DATA:
                 odd.append(rel)
@@ -471,9 +472,11 @@ def skin_hd(root, skin, model, gp=None):
         if p:
             tid = TP.gim_id(mm.texture_image(t)[4:])[0]
             out['textures/%016x.png' % tid] = read(p)
+    out.update(_lid_hd(d, model))
     for k in range(1, G.mesh_sections(model)):          # an EX Mode / second form section with a body of its own: hd_ex<k>/
         dk = '%s_ex%d' % (d, k)
         if not os.path.isdir(dk):
+            out.update(_lid_hd(d, G.swap_section(model, k)))
             continue
         mk = G.Model(G.own_body_slots(G.swap_section(model, k))[0])
         for n, t in enumerate(mk.slots()['body']['textures']):
@@ -481,12 +484,34 @@ def skin_hd(root, skin, model, gp=None):
             if p:
                 tid = TP.gim_id(mk.texture_image(t)[4:])[0]
                 out['textures/%016x.png' % tid] = read(p)
+        out.update(_lid_hd(dk, G.swap_section(model, k)))
     return out
+
+
+_LIDS = {}                                              # (hd folder, id) -> png: a character's models share their eyelid pictures
+
+
+def _lid_hd(d, model):
+    """the pictures the face animation makes of the eyelids, from hd/lids.npz (ntmod.face.save_cells) -> {game path: png bytes}"""
+    p = os.path.join(d, 'lids.npz')
+    if not os.path.exists(p):
+        return {}
+    import io
+    import numpy as np
+    from PIL import Image
+    from ntmod import face
+    ids = face.lid_ids(model)
+    new = face.lid_pictures(model, dict(np.load(p)), {i for i in ids if (d, i) in _LIDS}) if any((d, i) not in _LIDS for i in ids) else {}
+    for i, a in new.items():
+        b = io.BytesIO(); Image.fromarray(a).save(b, 'PNG')
+        _LIDS[d, i] = b.getvalue()
+    return {'textures/%016x.png' % i: _LIDS[d, i] for i in ids}
 
 
 def apply_body(m, root, gp, rig, skin, disc, cache):
     import charmod_gmo as G
     import charmod_light as LT
+    from ntmod.face import lid_ids
     if skin in (None, 'as_is', RETAIL_BODY):
         return rig
     key = (skin, hashlib.md5(rig).hexdigest())
@@ -511,14 +536,32 @@ def apply_body(m, root, gp, rig, skin, disc, cache):
             for k in range(1, G.mesh_sections(cache[key])):
                 pk = os.path.join(root, 'skins', skin, '%s.ex%d.skin' % (stem, k))
                 if os.path.exists(pk):
-                    cache[key] = G.swap_section(G.apply_skin(G.swap_section(cache[key], k), G.skin_from_bytes(read(pk))), k)
+                    sec = G.apply_skin(G.swap_section(cache[key], k), G.skin_from_bytes(read(pk)))
+                    if LT.settings(m.get('body')):      # lit like the main body; a body of its own (hd_ex<k>/) brings its textures
+                        sec = LT.light_model(sec, LT.settings(m.get('body')))
+                        dk = '%s_ex%d' % (hd_dir(root, skin, gp), k)
+                        own = os.path.join(dk, 'light.json')            # settings of its own (ntmod: the Trance glow)
+                        cache.setdefault(('ex_lit', key), []).append((LT.material_maps(sec, dk), rj(own) if os.path.isfile(own) else {}, lid_ids(sec)))
+                    cache[key] = G.swap_section(sec, k)
         if LT.settings(m.get('body')):                  # body.lighting: normals for the native build's live lighting
             cache[key] = LT.light_model(cache[key], LT.settings(m.get('body')))
+            cache['lids', key] = lid_ids(cache[key])
     if LT.settings(m.get('body')):
         lit = m.setdefault('_lit_ids', [])
         lit += [i for i in LT.body_texture_ids(cache[key], LT.settings(m.get('body')).get('skip')) if i not in lit]
         m.setdefault('_lit_mats', {}).update(LT.material_maps(cache[key], hd_dir(root, skin, gp),
                                                               LT.settings(m.get('body')).get('skip')))
+        lids = m.setdefault('_lit_lids', [])                    # [(the animated eyelid texture's ids, settings over the body's)]
+        def add_lids(ids, over):
+            ids = [i for i in ids if not any(i in x for x, _ in lids)]
+            lids.extend([(ids, over)] if ids else [])
+        add_lids(cache.get(('lids', key), []), {})
+        for mats, over, blink in cache.get(('ex_lit', key), []):
+            add_lids(blink, over)
+            lit += [i for i in (int(h, 16) for h in mats) if i not in lit]
+            m['_lit_mats'].update(mats)
+            if over:
+                m.setdefault('_lit_over', {}).update(dict.fromkeys(mats, over))
     return cache[key]
 
 
@@ -769,7 +812,7 @@ def _build(a, added):
             import charmod_light as LT
             fx = m.setdefault('fx_shaders', {})
             fx['draws'] = [d for d in fx.get('draws', []) if not d.get('name', '').startswith('lit/')] + \
-                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'))
+                LT.fx_draws(n, m['_lit_ids'], LT.settings(m['body']), m.get('_lit_mats'), over=m.get('_lit_over'), lids=m.get('_lit_lids') or ())
             files[LT.SHADER_GAME_PATH] = read(LT.SHADER_SRC)
             for h, p in (m.get('_lit_mats') or {}).items():
                 files['fx_shaders/' + LT.mat_file(n, h)] = read(p)

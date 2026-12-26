@@ -23,6 +23,7 @@
 #include <memory>
 #include <functional>
 #include <string>
+#include <unordered_map>
 #include <tuple>
 #include <vector>
 
@@ -236,7 +237,7 @@ void render_menu(Canvas& c, const std::string& title, const std::string& tab,
 enum class SetKind { Choice, Toggle, Slider, Action, Danger, Submenu, Text, Info, Header, Progress };   // Progress: a bar filled to `progress` (0..1) with `value` (e.g. "42%") on its right
 struct SetRow {
     SetKind kind = SetKind::Choice;
-    int id = 0;                 // stable per row (animation memory); < SET_MAX_IDS
+    int id = 0;                 // stable per row (animation memory); any number >= 0
     std::string label, value;
     std::string help;           // "Title\nBody": the description panel
     std::string badge;          // small chip beside the title in the description panel ("Saved", "Next start", ...)
@@ -252,7 +253,6 @@ struct SetRow {
     auto tied() const { return std::tie(kind, id, label, value, help, badge, cost, can_dec, can_inc, disabled, on, progress, steps, cur); }
     bool operator==(const SetRow& o) const { return tied() == o.tied(); }
 };
-constexpr int SET_MAX_IDS = 1280;
 struct SetCat { std::string name; int icon = 0; bool operator==(const SetCat& o) const { return icon == o.icon && name == o.name; } };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;
@@ -383,9 +383,8 @@ public:
     bool glide_init_ = false;
     int last_cat_ = -1;
     float page_p_ = 1.f; int page_dir_ = 0;
-    float knob_[SET_MAX_IDS] = {}, fill_[SET_MAX_IDS] = {}, pulse_[SET_MAX_IDS] = {};
-    bool knob_init_[SET_MAX_IDS] = {};
-    std::string last_val_[SET_MAX_IDS];
+    struct RowAnim { float knob = 0, fill = 0, pulse = 0; std::string last_val; };
+    std::unordered_map<int, RowAnim> anim_;   // by SetRow::id
     float help_t_ = 0, help_cyc_ = 0; std::string help_key_;   // help_cyc_: how long one pass of a text that does not fit takes (0: it fits)
     std::vector<std::string> help_lines_;   // description panel: wrapped text
     bool help_more_ = false, help_open_ = false; float help_p_ = 0.f;                 // more lines than fit; opened over the list (toggle_help)

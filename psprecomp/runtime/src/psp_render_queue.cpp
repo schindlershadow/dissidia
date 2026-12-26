@@ -554,27 +554,25 @@ void render_queue_process() {
 // ---------------------------------------------------------------------------
 std::chrono::steady_clock::time_point g_render_awake_until{};
 int64_t g_render_awake_ns = 0;
+static bool render_work_waiting() {
+    std::lock_guard<std::mutex> lock(g_render_mutex);
+    if (g_render_req.pending || g_should_exit.load()) return true;
+    for (const auto& e : g_ge_queue)
+        if (!e.stalled) return true;
+    return false;
+}
 void render_queue_wait_for_work(std::chrono::steady_clock::time_point until) {
-    const auto work = [] {
-        if (g_render_req.pending || g_should_exit.load()) return true;
-        for (const auto& e : g_ge_queue)
-            if (!e.stalled) return true;
-        return false;
-    };
+    if (render_work_waiting()) return;
     const auto t0 = std::chrono::steady_clock::now();
-    if (t0 < g_render_awake_until) {
+    if (t0 < g_render_awake_until) {   // look again and again, 2 ms at most: the caller also has the window's events to read
+        const auto end = std::min(until, t0 + std::chrono::milliseconds(2));
         auto now = t0;
-        for (bool found = false; !found && now < until; now = std::chrono::steady_clock::now()) {
+        for (bool found = false; !found && now < end; now = std::chrono::steady_clock::now()) {
             for (const auto t = now; std::chrono::steady_clock::now() - t < std::chrono::microseconds(5);) {}   // leave the lock to the game threads
-            std::lock_guard<std::mutex> lock(g_render_mutex);
-            found = work();
+            found = render_work_waiting();
         }
         g_render_awake_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(now - t0).count();
         return;
-    }
-    {
-        std::lock_guard<std::mutex> lock(g_render_mutex);
-        if (work()) return;
     }
     psp_main_wait(until);
 }

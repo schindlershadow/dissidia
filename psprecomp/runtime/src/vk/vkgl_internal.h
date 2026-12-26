@@ -1,5 +1,6 @@
 // Internal state of the GL-on-Vulkan layer. Everything runs on the render (GL) thread like GL did, except the presenter thread (vkgl_present.cpp).
 #pragma once
+#include "psp_par_copy.h"
 #include "psp_vk_context.h"
 #include "psp_vk_glsl.h"
 #include "../../third_party/vk_mem_alloc.h"
@@ -211,8 +212,9 @@ bool core_init(SDL_Window* w, int vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was, const PspTriPart* parts, size_t nparts);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();
+bool core_integrated();   // graphics built into the processor
 int rt_default_level();   // rt_available() only
 void core_set_hdr(bool on);
 bool core_hdr_supported();
@@ -287,8 +289,8 @@ void tex_compressed_image(GLuint id, int level, GLenum ifmt, int w, int h, size_
 void rbo_storage(GLuint id, GLenum ifmt, int w, int h);
 bool link_program(Program& p);
 void draw_arrays(GLenum mode, GLint first, GLsizei count);
-struct IndexRange { size_t first; uint32_t count; };   // 32-bit indices in the vertex array's element buffer
-void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n, const IndexRange* ix = nullptr);   // state prepared once, n draws. ix: one indexed draw, first / count = the vertices it uses
+void draw_elements(GLenum mode, GLsizei count, GLenum type, size_t offset, size_t lo = 0, size_t hi = 0);   // with the vertex array's element buffer; lo..hi: the vertices it uses (hi 0 = not known)
+void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n);   // state prepared once, n draws
 void clear(GLbitfield mask);
 void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid = false, GLuint white = 0);   // see vkgl.h
 void mirror_end();

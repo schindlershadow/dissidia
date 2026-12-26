@@ -401,6 +401,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     block_ = (VkDeviceSize)(bm && std::atoi(bm) >= 4 ? std::min(std::atoi(bm), 1024) : 64) << 20;
     vi.preferredLargeHeapBlockSize = block_;
     VmaAllocator a = nullptr;
+    if (props_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) vi.preferredLargeHeapBlockSize = VkDeviceSize(128) << 20;   // vkgl_core.cpp spare_memory keeps one spare
     r = vmaCreateAllocator(&vi, &a);
     if (r != VK_SUCCESS) return fail("vmaCreateAllocator failed", r);
     vma_ = a;

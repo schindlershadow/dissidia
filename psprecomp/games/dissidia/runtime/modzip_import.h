@@ -21,4 +21,9 @@ Result install(const std::string& src, const std::string& mods, const std::strin
 // index, and nothing of a mod. Reads the names only.
 bool is_dlc(const std::string& src, const std::string& index_file);
 
+// Shared with mod_transfer.cpp: a program or script by its name, and a mod.json's "enabled".
+bool bad_ext(const std::string& name);
+bool json_is_off(const std::string& js);
+std::string json_set_off(const std::string& js);
+
 }  // namespace dissidia_modzip

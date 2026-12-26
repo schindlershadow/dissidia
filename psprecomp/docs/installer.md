@@ -84,7 +84,7 @@ of the fork.
      that enables it, title / help, on / off or choices, a parent switch (the texture pack shows under HD textures), an optional second disc
      (key, the texts of its "pick the file" page and `check`, which refuses a wrong disc at pick time), how it is applied (`steps`, given an `ExtraCtx` that knows the platform: `tool()` runs a
      script of `game/tools` with the right Python and environment, `download()` fetches files with the app on Android and with `tools/download.py`
-     on the desktop) and, for extras that are redone when changed (Redo), `present` / `remove`. The desktop Options and Change extras rows, the
+     on the desktop) and, for extras that are redone when changed (Redo), `present` / `remove` (or `off_steps`, when only its own tool can take it out). The desktop Options and Change extras rows, the
      disc pages, `install.ini`, `plan_install` / `plan_extras` and the Android app's Options page (from `Engine.extrasJson`) and plans are all made
      from it, so **a new extra is one entry there** (plus its tool and its `features.ini` line) and appears in both the PC wizard and the Android
      setup app. `desktop = false` / `android = false` keep it off a platform where it cannot work. `setup/tests/test_install.cpp` checks the list.
@@ -284,6 +284,10 @@ mod has to rebuild it on the player's machine. Every included mod follows the sa
 - **Where it runs.** Desktop: after every app update (an optional step of `plan_update`) and before every launch through the app
   (`migrate_included_mods`). Android: a picked disc is only a descriptor (`fd:N`), so nothing can find it again. The start page runs
   every update step with `--check` (`extras_needing_update_disc`, JNI `Engine.extrasNeedingUpdateDisc`).
+- **Too slow for that:** the Dissidia NT models (`tools/nt_mod.py`, extra `nt_models`; `games/dissidia/docs/character-mods.md`) set
+  `Extra::update_at_start = false`: updated only as a step of an app update, never before a launch. They need no disc, so no `NEED_DISC`.
+- **Fighters page** (`Screen::Fighters`): `nt_fighters` is an extra with `picks`: its value is `all` or a comma list, ticked on a page of
+  its own. Names and times come from `nt_mod.py estimate`, run in the background when the NT row is on; no list is kept in the setup.
 - **Asking for the disc.** A `NEED_DISC` line opens the desktop's **Mod update** page (`Screen::DiscNeeded`: Choose the disc / Not now),
   or shows an **Update <extra>** card on the Android start page. Both run that extra's own install with the picked disc (Change
   extras, no rebuild). The page and card texts come from the extra's entry, so a new included mod needs no UI code.

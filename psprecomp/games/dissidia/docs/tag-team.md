@@ -1028,6 +1028,13 @@ changed and put some of it back. `guest_copy.h` (`GuestCopy`) keeps the buffer f
 small benchmark on the server, against 11-12 ms the first times and 4 ms later before. Not measured in a fight. One buffer of 24 MB is kept, until the battle ends.
 Test: `tests/run_guest_copy_test.sh`.
 
+### Loading a partner in the middle of a fight
+`load_character` runs the game's own loader (`LOAD_FILE_GROUP`) inside one frame. With HD models that is 50 MB for four partners, and the game copied it one byte per loop pass, one
+call per vertex (2.6 million calls), and looked up each of 56000 vertex arrays by walking the list from its start. `hooks_models.cpp` does the same work natively (26 Dec):
+`native_fns.cpp` (any copy, fill or chunk search), `guest_memcpy_hook` with `vertex_loop_rest` (the rest of the model builder's vertex loop in one go), `chunk_find_hook` (goes on from the arrays it already saw, for one builder call).
+Desktop, 3v3 with four NT partners: `tt_frame` 176 -> 40 ms; the whole loading frame on the Deck 510 / 476 -> 181 / 202 ms, on the RP6 542 / 596 -> 105 to 224 ms; every vertex of 25 models the same as before. Loading screens use it too. `PSPRECOMP_GUEST_MEMCPY_OLD=1` = without the two last ones, `PSPRECOMP_NATIVE_FNS_OLD=1` = without the first.
+The hooks go by the place they are called from: the index of the next vertex is at `r16 + 16` there, a wrong offset garbles models without an error. Test: `tests/run_guest_plain_test.sh`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
@@ -1449,6 +1456,8 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights. Hidden with Hide Tag Team UI and in the intro.
   Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
   scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
+  Cost on the Deck (26 Dec, 3v3): the walls are collected in one frame of 8 when only the map wants them (0.4 ms a frame before); the layer is
+  drawn anew every frame while the map or a line moves (0.3 ms).
   With the frame replay (frame-rate.md) the lines are laid anew for every picture (`GeLayerLive`); the map, like the rest of the HUD, changes once a game frame (30 Hz).
 - **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not
   for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.

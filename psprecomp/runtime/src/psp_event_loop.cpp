@@ -141,6 +141,8 @@ std::atomic<int64_t> g_rstick_consumed_until_ms{0};
 std::atomic<bool> g_fight_cam{false};
 std::atomic<bool> g_mouse_cam{[] { const char* v = ENV_HOT("PSPRECOMP_MOUSE_CAMERA"); return v && v[0] == '1'; }()};
 void psp_ctrl_set_fight_camera(bool on) { g_fight_cam.store(on, std::memory_order_relaxed); }   // publish_input reads it at the next key / pad change
+std::atomic<uint32_t> g_select_faces_used{0};
+void psp_ctrl_set_select_faces_used(uint32_t buttons) { g_select_faces_used.store(buttons, std::memory_order_relaxed); }
 bool psp_ctrl_mouse_camera() { return g_mouse_cam.load(std::memory_order_relaxed); }
 void psp_ctrl_set_mouse_camera(bool on) { g_mouse_cam.store(on, std::memory_order_relaxed); }
 namespace { std::atomic<int> g_look_x{0}, g_look_y{0}; std::atomic<bool> g_mouse_captured{false}; }
@@ -321,6 +323,7 @@ bool pad_allowed(SDL_JoystickID which) {
     auto it = g_pads.find(which);
     return it != g_pads.end() && pad_guid(it->second) == g_p1_pad;
 }
+uint8_t g_mark_button = SDL_CONTROLLER_BUTTON_X;   // with SELECT held: the F2 mark (prompts_update)
 void prompts_update() {
     SDL_GameController* gc = nullptr;
     if (g_last_pad >= 0 && g_pads.count(g_last_pad) && pad_allowed(g_last_pad)) gc = g_pads[g_last_pad];
@@ -339,6 +342,7 @@ void prompts_update() {
     // (A Steam Input virtual pad has an Xbox pad's positions whatever is behind it: its buttons are never swapped.)
     const bool labels = pad_style == PSP_PROMPT_NINTENDO && gc && !padmap::is_steam_virtual_guid(pad_guid(gc)) &&
                         SDL_GetHintBoolean(SDL_HINT_GAMECONTROLLER_USE_BUTTON_LABELS, SDL_TRUE);
+    g_mark_button = p.style == PSP_PROMPT_NINTENDO && !labels ? SDL_CONTROLLER_BUTTON_Y : SDL_CONTROLLER_BUTTON_X;   // the one the prompts call X
     // the pad's layout (Controls > Controller Layout), or the keys (Keyboard Controls)
     padmap::prompt_buttons(p, gc ? padmap::layout(pad_guid(gc)) : padmap::default_layout(), p.style == pad_style && numbered, labels,
                            gc ? SDL_GameControllerGetType(gc) : SDL_CONTROLLER_TYPE_PS4);
@@ -919,6 +923,15 @@ static void handle_sdl_event(const SDL_Event& ev) {
         }
         if (ev.cbutton.button == SDL_CONTROLLER_BUTTON_LEFTSTICK) g_l3_raw = down;
         if (!pad_allowed(ev.cbutton.which)) { publish_local_pads(); return; }   // Controls > Player 1 Controller: another pad
+        {   // SELECT held, then X: the F2 mark. The game never sees that X
+            uint32_t& held = g_pstate[ev.cbutton.which].btn;
+            const auto pad = g_pads.find(ev.cbutton.which);
+            if (down && ev.cbutton.button == g_mark_button && (held & (1u << SDL_CONTROLLER_BUTTON_BACK)) && pad != g_pads.end() &&
+                !(padmap::layout(pad_guid(pad->second)).in[g_mark_button] & g_select_faces_used.load(std::memory_order_relaxed))) {
+                held &= ~(1u << g_mark_button);
+                psp_mark_request(); return;
+            }
+        }
         {   // debug camera (psp_debug_cam.h): SELECT + R3 on / off; while on START runs / stops the game, R3 alone puts the camera back
             const uint32_t held = g_pstate[ev.cbutton.which].btn;
             const bool sel = held & (1u << SDL_CONTROLLER_BUTTON_BACK), r3 = held & (1u << SDL_CONTROLLER_BUTTON_RIGHTSTICK);

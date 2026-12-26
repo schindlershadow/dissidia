@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <string>
+#include <vector>
 
 // PSP I/O open flags
 constexpr int PSP_O_RDONLY   = 0x0001;
@@ -53,6 +54,8 @@ void psp_io_init(const char* disc0_host_path);
 // Host directory the PSP's ms0: maps to (PSPRECOMP_MS0, or <disc0>/../ms0).
 // Valid after psp_io_init().
 std::string psp_io_ms0_host_path();
+/// Reads these files once in the background, slowly, so that a later read finds them in memory (PSPRECOMP_READAHEAD_OFF=1: not).
+void psp_io_readahead(std::vector<std::string> files);
 
 // Map PSP path to host path
 std::string psp_path_to_host(const char* psp_path);

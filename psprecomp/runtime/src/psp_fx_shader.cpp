@@ -19,13 +19,18 @@
 #endif
 #include <sys/stat.h>
 #include <algorithm>
+#include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <deque>
 #include <memory>
+#include <mutex>
 #include <sstream>
+#include <thread>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -63,7 +68,16 @@ std::unordered_map<GLuint, ProgInfo> g_prog;
 
 struct Tex { GLuint id = 0; bool ok = false; };
 std::unordered_map<std::string, Tex> g_tex;   // by relative path
-std::unordered_map<uint64_t, std::shared_ptr<PspFxMaterialMap>> g_mat;   // by texture-pack id ("material": true textures)
+// A material map ("material": true texture), decoded on a worker the first time a draw wants it: 85 ms each on a phone, over a hundred in the NT mods.
+struct MatPic {
+    std::atomic<bool> done{false};   // the rest is the worker's until then
+    std::string err;
+    std::vector<uint8_t> rgba;       // full size, until get_tex uploads it
+    int w = 0, h = 0;
+    PspFxMaterialMap map;            // for the reflectivity mask
+};
+std::unordered_map<std::string, std::shared_ptr<MatPic>> g_mat_pics;   // by relative path
+std::unordered_map<uint64_t, std::string> g_mat;   // texture-pack id -> path of its material map
 uint32_t g_mat_gen = 0;
 const PspModOption kMetalOpt{"HD Models: Metal Reflections",
     "On: the metal parts of an HD model with a material map (Dissidia NT fighters) reflect the stage, with ray-traced or screen-space reflections. Off: they are lit but reflect nothing.",
@@ -170,44 +184,67 @@ unsigned compile_program(const psp_fx::ProgramSource& ps, std::string* log) {
     return p;
 }
 
-// The material maps of the manifest's draws, on the CPU at <= 256 texels a side (box filtered): the reflectivity mask reads one
-// value per triangle, so the full map is not needed.
-void load_materials() {
-    g_mat.clear();
-    g_mat_gen++;
-    std::unordered_map<std::string, std::shared_ptr<PspFxMaterialMap>> by_path;
-    for (const auto& d : g_reg.manifest().draws) {
-        for (const auto& tb : d.textures) {
-            if (!tb.material) continue;
-            std::shared_ptr<PspFxMaterialMap>& mp = by_path[tb.path];
-            if (!mp) {
-                std::string data, err;
-                std::vector<uint8_t> rgba;
-                int w = 0, h = 0;
-                if (!read_file(g_dir + "/" + tb.path, &data) || !psp_png_decode_rgba((const uint8_t*)data.data(), data.size(), rgba, w, h, &err)
-                    || w <= 0 || h <= 0) {
-                    log_line("material map " + tb.path + ": cannot read " + err);
-                    continue;
+// Reads and decodes one material map. Its copy for the reflectivity mask is <= 256 texels a side (box filtered): the mask reads one
+// value per triangle.
+void decode_material(const std::string& file, MatPic& p) {
+    std::string data;
+    if (!read_file(file, &data)) p.err = "not found";
+    else if (psp_png_decode_rgba((const uint8_t*)data.data(), data.size(), p.rgba, p.w, p.h, &p.err) && p.w > 0 && p.h > 0) {
+        const int f = std::max(1, std::max(p.w, p.h) / 256), ow = std::max(1, p.w / f), oh = std::max(1, p.h / f);
+        p.map.w = ow; p.map.h = oh; p.map.rgba.assign(size_t(ow) * oh * 4, 0);
+        for (int y = 0; y < oh; y++)
+            for (int x = 0; x < ow; x++)
+                for (int c = 0; c < 4; c++) {
+                    unsigned s = 0;
+                    for (int j = 0; j < std::min(f, p.h); j++)
+                        for (int i = 0; i < std::min(f, p.w); i++) s += p.rgba[(size_t(y * f + j) * p.w + size_t(x * f + i)) * 4 + c];
+                    p.map.rgba[(size_t(y) * ow + x) * 4 + c] = uint8_t(s / unsigned(std::min(f, p.h) * std::min(f, p.w)));
                 }
-                const int f = std::max(1, std::max(w, h) / 256), ow = std::max(1, w / f), oh = std::max(1, h / f);
-                mp = std::make_shared<PspFxMaterialMap>();
-                mp->w = ow; mp->h = oh; mp->rgba.assign(size_t(ow) * oh * 4, 0);
-                for (int y = 0; y < oh; y++)
-                    for (int x = 0; x < ow; x++)
-                        for (int c = 0; c < 4; c++) {
-                            unsigned s = 0;
-                            for (int j = 0; j < f; j++)
-                                for (int i = 0; i < f; i++) s += rgba[(size_t(y * f + j) * w + size_t(x * f + i)) * 4 + c];
-                            mp->rgba[(size_t(y) * ow + x) * 4 + c] = uint8_t(s / unsigned(f * f));
-                        }
-            }
-            for (uint64_t h : d.hashes) g_mat[h] = mp;
+    } else if (p.err.empty()) p.err = "empty picture";
+    p.done.store(true, std::memory_order_release);
+}
+
+// The material map if it is decoded; null while a worker is still at it (PSPRECOMP_TEXPACK_ASYNC=0: decoded here, never null).
+MatPic* material_pic(const std::string& rel) {
+    std::shared_ptr<MatPic>& p = g_mat_pics[rel];
+    if (!p) {
+        p = std::make_shared<MatPic>();
+        static const bool async = !env_off("PSPRECOMP_TEXPACK_ASYNC");
+        if (!async) decode_material(g_dir + "/" + rel, *p);
+        else {
+            struct Pool { std::mutex mu; std::condition_variable cv; std::deque<std::pair<std::string, std::shared_ptr<MatPic>>> q; };
+            static Pool* pool = [] {   // (leaked: the workers outlive static destruction)
+                Pool* o = new Pool;
+                for (int i = 0; i < 2; i++) std::thread([o] {
+                    for (;;) {
+                        std::unique_lock<std::mutex> lk(o->mu);
+                        o->cv.wait(lk, [&] { return !o->q.empty(); });
+                        auto job = std::move(o->q.front());
+                        o->q.pop_front();
+                        lk.unlock();
+                        decode_material(job.first, *job.second);
+                    }
+                }).detach();
+                return o;
+            }();
+            { std::lock_guard<std::mutex> lk(pool->mu); pool->q.emplace_back(g_dir + "/" + rel, p); }
+            pool->cv.notify_one();
         }
     }
+    return p->done.load(std::memory_order_acquire) ? p.get() : nullptr;
+}
+
+void load_materials() {
+    g_mat.clear();
+    g_mat_pics.clear();
+    g_mat_gen++;
+    for (const auto& d : g_reg.manifest().draws)
+        for (const auto& tb : d.textures)
+            if (tb.material) for (uint64_t h : d.hashes) g_mat[h] = tb.path;
     if (!g_mat.empty()) {
         static bool reg = false;
         if (!reg) { reg = true; psp_settings_add_mod_option(kMetalOpt); }
-        log_line(std::to_string(g_mat.size()) + " material map(s) for the reflectivity mask" + (psp_mod_option_on(kMetalOpt) ? "" : " (Metal Reflections off)"));
+        log_line(std::to_string(g_mat.size()) + " texture(s) with a material map for the reflectivity mask" + (psp_mod_option_on(kMetalOpt) ? "" : " (Metal Reflections off)"));
     }
 }
 
@@ -218,6 +255,7 @@ void unload() {
     g_tex.clear();
     g_reg.clear();
     g_mat.clear();
+    g_mat_pics.clear();
     g_mat_gen++;
     ge_shader_note_external_program();
 }
@@ -264,17 +302,22 @@ void load() {
                     log_line("  " + psp_fx::hash_str(h) + " -> " + d.frag + " (" + d.name + ")");
 }
 
-GLuint get_tex(const std::string& rel) {
+GLuint get_tex(const psp_fx::TexBinding& tb) {
+    const std::string& rel = tb.path;
     auto it = g_tex.find(rel);
     if (it != g_tex.end()) return it->second.id;
     Tex t;
     std::string data, err;
     std::vector<uint8_t> rgba;
     int w = 0, h = 0;
-    if (!read_file(g_dir + "/" + rel, &data)) {
-        log_line("texture " + rel + " not found (sampler reads black)");
-    } else if (!psp_png_decode_rgba((const uint8_t*)data.data(), data.size(), rgba, w, h, &err)) {
-        log_line("texture " + rel + ": " + err);
+    if (tb.material) {
+        MatPic* p = material_pic(rel);
+        if (!p) return 0;   // (psp_fx_begin_batch waits for it)
+        rgba = std::move(p->rgba); w = p->w; h = p->h; err = p->err;
+    } else if (!read_file(g_dir + "/" + rel, &data)) err = "not found";
+    else psp_png_decode_rgba((const uint8_t*)data.data(), data.size(), rgba, w, h, &err);
+    if (rgba.empty()) {
+        log_line("texture " + rel + ": " + err + " (sampler reads black)");
     } else {
         glGenTextures(1, &t.id);
         glBindTexture(GL_TEXTURE_2D, t.id);
@@ -347,7 +390,9 @@ const PspFxMaterialMap* psp_fx_material_map(uint64_t tex_id) {
     static const bool on = psp_mod_option_on(kMetalOpt);   // read once: the option takes effect at the next start
     if (!on) return nullptr;
     auto it = g_mat.find(tex_id);
-    return it == g_mat.end() ? nullptr : it->second.get();
+    if (it == g_mat.end()) return nullptr;
+    const MatPic* p = material_pic(it->second);
+    return p && p->map.w ? &p->map : nullptr;
 }
 uint32_t psp_fx_material_generation() { return g_mat_gen; }
 
@@ -360,6 +405,10 @@ bool psp_fx_begin_batch(const PspFxDrawIn& in, PspFxDrawOut* out) {
     const psp_fx::DrawEntry& e = *b->entry;
     auto pit = g_prog.find(b->program);
     if (pit == g_prog.end()) return false;
+    // A fighter's material maps are still being decoded: drawn without the override meanwhile, as its HD texture is not there yet either.
+    bool ready = true;
+    for (const auto& tb : e.textures) if (tb.material && !g_tex.count(tb.path) && !material_pic(tb.path)) ready = false;
+    if (!ready) return false;
     ProgInfo& pi = pit->second;
     const GeState& st = *in.state;
 
@@ -446,7 +495,7 @@ bool psp_fx_begin_batch(const PspFxDrawIn& in, PspFxDrawOut* out) {
         const GLint l = pi.loc(tb.uniform, b->program);
         if (l < 0) continue;
         glActiveTexture(GL_TEXTURE0 + unit);
-        const GLuint id = get_tex(tb.path);
+        const GLuint id = get_tex(tb);
         glBindTexture(GL_TEXTURE_2D, id);
         if (id) {
             const GLint wrap = tb.clamp ? GL_CLAMP_TO_EDGE : GL_REPEAT;

@@ -144,7 +144,7 @@ bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say) {
         return false;
     }
     if (!has_code(js) || built_in(name, json_str(js, "code_stamp"))) {
-        chosen = name;
+        if (chosen != name) chosen = name;   // (asked from several threads: written once, at start)
         if (read_text(folder_dir + "/status.txt").compare(0, 10, "Not active") == 0)   // an old "not active" note is no longer true
             std::remove((folder_dir + "/status.txt").c_str());
         return true;
@@ -152,7 +152,7 @@ bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say) {
     int fn = 0;
     dissidia_xmod_functions(0, &fn);
     if (fn) {   // this build follows changed code: the mod runs now, the functions it changes interpreted
-        chosen = name;
+        if (chosen != name) chosen = name;   // (asked from several threads: written once, at start)
         std::ofstream st(folder_dir + "/status.txt", std::ios::trunc);
         st << "On. The game code this mod changes runs in an interpreter until the game is rebuilt (Rebuild in the setup, or pipeline.sh), which makes it as fast as the rest.\n";
         if (say) std::fprintf(stderr, "[XMOD] %s: its code changes are not compiled in this build: interpreted until the next build\n", name.c_str());
@@ -302,10 +302,21 @@ std::string dissidia_xmod_package_tail() {
 
 // hooks_io.cpp: a changed disc file (path relative to PSP_GAME/USRDIR, any case) from a mod that is on, or "".
 std::string dissidia_xmod_usrdir_file(const std::string& rel_upper) {
-    for (const std::string& root : dissidia_mod_roots()) {
-        const size_t s = root.find_last_of('/');
-        if (s == std::string::npos) continue;
-        const std::string p = root.substr(0, s) + "/usrdir/" + rel_upper;
+    // Asked for every disc file, so the mods folder is listed once: on Android storage a listing takes tens of
+    // milliseconds. Mods are switched on and off at the next start.
+    static const std::vector<std::string> dirs = [] {
+        std::vector<std::string> v;
+        for (const std::string& root : dissidia_mod_roots()) {
+            const size_t s = root.find_last_of('/');
+            if (s == std::string::npos) continue;
+            const std::string d = root.substr(0, s) + "/usrdir";
+            struct stat st;
+            if (::stat(d.c_str(), &st) == 0 && S_ISDIR(st.st_mode)) v.push_back(d + "/");
+        }
+        return v;
+    }();
+    for (const std::string& d : dirs) {
+        const std::string p = d + rel_upper;
         if (is_file(p)) return p;
     }
     return "";

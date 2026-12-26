@@ -29,7 +29,7 @@ static std::string calls;
 static bool replay = false, can_begin = true;    // the replay is on / a recording can begin
 static bool keeps = true; static int slot = 0;   // what a recording's end answers
 bool g_ge_no_callbacks = false;
-uint32_t g_ge_state_gen = 0, g_ge_xf_gen = 0;
+uint32_t g_ge_state_gen = 0; uint32_t g_ge_xf_gen = 0;
 GeState& ge_get_state_mut() { static GeState s; return s; }
 bool ge_draw_take_ok() { return true; }
 void ge_draw_take_poll() {}

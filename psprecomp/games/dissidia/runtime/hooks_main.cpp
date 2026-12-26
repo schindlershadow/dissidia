@@ -58,6 +58,7 @@ extern const int supacc_nid_stub_count;
 
 // hooks_io.cpp: PSPRECOMP_MODS loose-file overrides of PACKAGE.BIN entries.
 extern void dissidia_install_mod_io();
+extern void dissidia_transfer_apply_pending();   // mod_transfer.cpp
 extern void dissidia_index_install();
 // savedata_theme.cpp: Load/Save dialog drawn from the game's own menu textures.
 extern void dissidia_install_savedata_theme();
@@ -404,6 +405,7 @@ void dissidia_register_hooks(uint8_t* rdram) {
     psp_set_window_title("Dissidia 012 Duodecim Final Fantasy");
     psp_set_window_icon(k_app_icon_rgba, k_app_icon_w, k_app_icon_h);
     psp_set_splash_art(k_splash_icon_rgba, k_splash_icon_w, k_splash_icon_h, k_splash_text_a, k_splash_text_w, k_splash_text_h);
+    dissidia_transfer_apply_pending();   // mods received in the last run (Share Mods), before anything reads the mods folder
     dissidia_native_fns_install();    // native_fns.cpp: the copy / fill loops and the model library's chunk search; first, so that a mod's version of one of them replaces it
     dissidia_xmods_install();    // xdelta mods' code first (also in PPSSPP-compatible mode: an ISO patch is the patched disc a PPSSPP player runs; mod_roots lists nothing else there): the hooks below wrap the mod's version (xdelta_mods.cpp)
     dissidia_modinfo_install();    // game-data fingerprint of the ISO patch mods (runs on its own thread; xmod_fingerprint.cpp)

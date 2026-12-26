@@ -1,3 +1,5 @@
+#include <cctype>
+#include <string_view>
 #include <atomic>
 #include "psp_env_hot.h"
 #include "psp_vk_glsl.h"
@@ -64,6 +66,16 @@ const std::regex& re_io() {
     return r;
 }
 
+// The first word of a line: the declaration patterns are only tried on lines that can match (std::regex on every line took 55 ms at the
+// start of a fight on the RP6).
+std::string_view first_word(const std::string& s) {
+    size_t a = 0;
+    while (a < s.size() && std::isspace((unsigned char)s[a])) a++;
+    size_t b = a;
+    while (b < s.size() && !std::isspace((unsigned char)s[b])) b++;
+    return std::string_view(s).substr(a, b - a);
+}
+
 bool convert_stage(Stage st, const std::string& src, Shared& sh, std::string* body, std::string* err) {
     std::istringstream in(src);
     std::string line, out;
@@ -72,7 +84,8 @@ bool convert_stage(Stage st, const std::string& src, Shared& sh, std::string* bo
         static const std::regex re_vid(R"(\bgl_VertexID\b)"), re_iid(R"(\bgl_InstanceID\b)");
         if (line.find("gl_VertexID") != std::string::npos) line = std::regex_replace(line, re_vid, "gl_VertexIndex");
         if (line.find("gl_InstanceID") != std::string::npos) line = std::regex_replace(line, re_iid, "gl_InstanceIndex");
-        if (std::regex_search(line, m, re_uniform())) {
+        const std::string_view word = first_word(line);
+        if (word == "uniform" && std::regex_search(line, m, re_uniform())) {
             const std::string type = m[1], name = m[2];
             const int arr = m[3].matched ? std::stoi(m[3]) : 0;
             if (type == "accelerationStructureEXT") {
@@ -100,7 +113,7 @@ bool convert_stage(Stage st, const std::string& src, Shared& sh, std::string* bo
             out += "\n";   // keep line numbers; the declaration moves into the block
             continue;
         }
-        if (std::regex_search(line, m, re_io())) {
+        if ((word == "in" || word == "out") && std::regex_search(line, m, re_io())) {
             const bool is_in = m[1] == "in";
             const std::string name = m[3];
             int loc;

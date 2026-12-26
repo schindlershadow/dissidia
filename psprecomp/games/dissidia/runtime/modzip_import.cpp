@@ -66,6 +66,7 @@ std::string crc_name(const std::string& file) {
 
 const char* const kBadExt[] = {".py", ".pyc", ".sh", ".exe", ".dll", ".so", ".bat", ".cmd", ".app", ".js", ".blend", ".ps1", ".vbs",
                                ".jar", ".apk", ".dylib", ".msi", ".com", ".scr", ".lnk"};
+}  // namespace
 bool bad_ext(const std::string& name) {
     const std::string l = lower(name);
     for (const char* e : kBadExt) {
@@ -74,6 +75,8 @@ bool bad_ext(const std::string& name) {
     }
     return false;
 }
+
+namespace {
 
 // the top-level folders of a game's asset tree (loose-file-mods.md)
 const char* const kGameDirs[] = {"obj", "by_crc", "menu", "text", "voice", "general_archive", "textures", "sound", "movie", "roster"};
@@ -107,6 +110,7 @@ std::string json_escape(const std::string& s) {
     return o;
 }
 
+}  // namespace
 // sets "enabled": false in a mod.json (replaces the value, or adds the key)
 std::string json_set_off(const std::string& js) {
     const size_t k = js.find("\"enabled\"");
@@ -133,6 +137,8 @@ bool json_is_off(const std::string& js) {
     while (v < js.size() && std::isspace((unsigned char)js[v])) ++v;
     return js.compare(v, 5, "false") == 0;
 }
+
+namespace {
 
 struct Scan {
     std::string bad;   // the first program / script found (relative path)

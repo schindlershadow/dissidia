@@ -32,6 +32,9 @@ DEFAULTS = {                        # u_* uniforms of fx_shaders/lit/character.f
     'rim_width': 0.18,                # rim width
     'rim_dir': [0.6, 0.3, -0.75],     # which side the rim is on, camera space (right and up)
     'rim_colour': '#e2efff',
+    'glow': 0.0,                      # the body gives off light, most towards its edges (NT's Trance forms)
+    'glow_fill': 0.25,                # how much of the glow is over the whole body (0..1)
+    'glow_colour': '#ffffff',
     'bump': 1.0,                      # with a material map (skins/<skin>/hd/<n>_mat.png): how much its normal map shapes the light
     'metal': 1.0,                     # and how much its metal parts shine like metal (tinted reflections) instead of paint
     'face': 0.7,                      # build time, not a uniform: how round the head's shading is (0 = as modelled)
@@ -91,42 +94,39 @@ def add_normals(part_bytes, ranges, crease_deg=60.0, head=None):
         info[i] = (fmt, va, va.positions_norm() * scl + off_)
     if not info:
         return part_bytes
-    # every triangle of the part, as (array, vertex) corners
-    tris = []
+    # every triangle of the part, its corners numbered through all arrays (vertex vi of array ai: at[ai] + vi)
+    at, n = {}, 0
+    for ai, (_, _, P) in info.items():
+        at[ai] = n; n += len(P)
+    tris = [np.zeros((0, 3), int)]
     for mesh in p.find(C.MESH):
         for dc in mesh.find(0x8066):
             d = gmo.DrawCall.from_payload(dc.payload)
             ai = d.array_ref & 0xFFF
             if ai in info:
-                tris += [(ai, t) for t in d.triangles()]
+                tris.append(np.asarray(d.triangles(), int).reshape(-1, 3) + at[ai])
+    tris = np.concatenate(tris)
     # weld corners by position across arrays (the exporter splits vertices at UV / colour seams and bone batches)
-    keys, gid = {}, {}
-    ext = max(float(np.ptp(np.concatenate([v[2] for v in info.values()]), 0).max()), 1e-6)
-    q = 1e-4 * ext
-    for ai, (_, _, P) in info.items():
-        for vi, pos in enumerate(P):
-            k = tuple(np.round(pos / q).astype(np.int64))
-            gid[(ai, vi)] = keys.setdefault(k, len(keys))
-    fn, fv = [], []
-    for ai, (a, b, c) in tris:
-        P = info[ai][2]
-        n = np.cross(P[b] - P[a], P[c] - P[a])          # area weighted
-        fn.append(n)
-        fv.append(((ai, a), (ai, b), (ai, c)))
-    fn = np.array(fn) if fn else np.zeros((0, 3))
+    allP = np.concatenate([v[2] for v in info.values()])
+    q = 1e-4 * max(float(np.ptp(allP, 0).max()), 1e-6)
+    gid = np.unique(np.round(allP / q).astype(np.int64), axis=0, return_inverse=True)[1].ravel()
+    A, B_, C_ = (allP[tris[:, k]] for k in range(3))
+    fn = np.cross(B_ - A, C_ - A)                       # area weighted
+    if float((A * np.cross(B_, C_)).sum()) < 0:         # wound the other way (clockwise front faces): turn them out
+        fn = -fn
     unit = fn / np.maximum(np.linalg.norm(fn, axis=1, keepdims=True), 1e-12)
-    at = {}                                             # welded position -> faces
-    for f, corners in enumerate(fv):
-        for cv in corners:
-            at.setdefault(gid[cv], []).append(f)
-    own = {}                                            # array vertex -> faces that use it directly
-    for f, corners in enumerate(fv):
-        for cv in corners:
-            own.setdefault(cv, []).append(f)
-    vol = sum(float(np.dot(info[ai][2][a], np.cross(info[ai][2][b], info[ai][2][c]))) for ai, (a, b, c) in tris)
-    if vol < 0:                                         # wound the other way (clockwise front faces): turn them out
-        fn, unit = -fn, -unit
-    cos_c = np.cos(np.radians(crease_deg))
+    add = lambda who, x: np.stack([np.bincount(who, x[:, k], n) for k in range(3)], 1)
+    corner, face = tris.ravel(), np.repeat(np.arange(len(tris)), 3)
+    seed = add(corner, unit[face])                      # the faces that use the vertex itself
+    seed /= np.maximum(np.linalg.norm(seed, axis=1, keepdims=True), 1e-12)
+    used = np.flatnonzero(np.bincount(corner, minlength=n))
+    # each used vertex with every face at its welded position: those within the crease angle of its own shape its normal
+    order = np.argsort(gid[corner], kind='stable'); count = np.bincount(gid[corner], minlength=n); start = np.cumsum(count) - count
+    k = count[gid[used]]; v = np.repeat(used, k)
+    f = face[order[np.arange(len(v)) - np.repeat(np.cumsum(k) - k, k) + np.repeat(start[gid[used]], k)]]
+    keep = (unit[f] * seed[v]).sum(1) >= np.cos(np.radians(crease_deg)); v, f = v[keep], f[keep]
+    allN = np.zeros((n, 3)); allN[:, 2] = 1
+    allN[used] = np.where(np.bincount(v, minlength=n)[used, None] > 0, add(v, fn[f])[used], seed[used])
     normals, weights = {}, {}
     if head:
         subset = {}                                     # array -> its mesh's BlendSubset (indices into BlendBones)
@@ -136,17 +136,7 @@ def add_normals(part_bytes, ranges, crease_deg=60.0, head=None):
             for dc in mesh.find(0x8066):
                 subset.setdefault(gmo.DrawCall.from_payload(dc.payload).array_ref & 0xFFF, ids)
     for ai, (fmt, va, P) in info.items():
-        N = np.zeros((len(P), 3))
-        for vi in range(len(P)):
-            mine = own.get((ai, vi))
-            if not mine:
-                N[vi] = (0, 0, 1)
-                continue
-            seed = unit[mine].sum(0)
-            seed /= max(np.linalg.norm(seed), 1e-12)
-            fs = at[gid[(ai, vi)]]
-            keep = [f for f in fs if unit[f] @ seed >= cos_c]
-            N[vi] = fn[keep].sum(0) if keep else seed
+        N = allN[at[ai]:at[ai] + len(P)]
         normals[ai] = N / np.maximum(np.linalg.norm(N, axis=1, keepdims=True), 1e-12)
         if head:
             blend, hb, _ = head
@@ -280,23 +270,27 @@ def settings(body):
     return s
 
 
-def fx_draws(name, ids, s, mats=None, tag=''):
+def fx_draws(name, ids, s, mats=None, tag='', over=None, lids=()):
     """manifest draws for one character's lit body. mats: material_maps(); a draw with one samples it as u_mat
     (installed as fx_shaders/lit/<name>/<id>_mat.png, mat_file()). tag: in the draw names (lit/<name>/<tag><k>), 'w' for
-    the weapons"""
+    the weapons. over: {id: settings of its own over s} (an EX Mode section's light.json). lids: [(ids, settings over s)]
+    of the animated eyelid textures (ntmod.face.lid_ids: one id per picture), one draw each"""
     import math
     def unit(v):
         n = math.sqrt(sum(x * x for x in v)) or 1.0
         return [round(x / n, 4) for x in v]
-    u = {'u_' + k: (unit(v) if k.endswith('_dir') else v) for k, v in s.items() if k not in NOT_UNIFORMS}
+    uniforms = lambda s: {'u_' + k: (unit(v) if k.endswith('_dir') else v) for k, v in s.items() if k not in NOT_UNIFORMS}
     out = []
     for k, tid in enumerate(dict.fromkeys(ids)):
         h = '%016x' % tid
-        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(u, u_mat_on=0.0)}
+        d = {'name': 'lit/%s/%s%d' % (name, tag, k), 'hash': h, 'frag': SHADER, 'uniforms': dict(uniforms({**s, **(over or {}).get(h, {})}), u_mat_on=0.0)}
         if h in (mats or {}):
             d['uniforms']['u_mat_on'] = 1.0
             d['textures'] = {'u_mat': {'file': mat_file(name, h), 'clamp': True, 'material': True}}   # material: reflections too
         out.append(d)
+    for k, (tids, o) in enumerate(lids):
+        out.append({'name': 'lit/%s/lid%d' % (name, k), 'hash': ['%016x' % t for t in tids], 'frag': SHADER,
+                    'uniforms': dict(uniforms({**s, **o}), u_mat_on=0.0)})
     return out
 
 

@@ -73,7 +73,7 @@ struct Rec {
 };
 
 struct State {
-    bool inited = false;
+    std::atomic<bool> inited{false};
     bool dump = false, replace = false, upscale_on = false;
     int upscale = 0;               // 2..4
     int repl_filter = 0;
@@ -165,9 +165,7 @@ void load_index() {
     std::fclose(f);
 }
 
-void init_once() {
-    if (g.inited) return;
-    g.inited = true;
+void init() {
     const char* e;
     g.dump = (e = ENV_HOT("PSPRECOMP_TEX_DUMP")) && e[0] == '1';
     if (const char* m = ENV_HOT("PSPRECOMP_TEX_DUMP_MAX")) g.dump_max = (size_t)std::strtoull(m, nullptr, 10);
@@ -210,6 +208,7 @@ void init_once() {
         auto scan = [](const std::string& dir, bool main) {
             DIR* d = opendir(dir.c_str());
             if (!d) return;
+            std::unordered_set<uint64_t> pngs;   // this folder's
             while (dirent* de = readdir(d)) {
                 size_t n = std::strlen(de->d_name);
                 const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
@@ -220,11 +219,13 @@ void init_once() {
                 if (!parse_hex16(stem.c_str(), &id)) continue;
                 bool supplies = true;   // this folder is where the id is read from
                 if (main) { g.pack.insert(id); g.extra_dir.erase(id); }
-                else if ((supplies = g.pack.insert(id).second)) g.extra_dir[id] = dir;
+                else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
+                else { auto it = g.extra_dir.find(id); supplies = it != g.extra_dir.end() && it->second == dir; }
                 if (!supplies) continue;
                 // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
-                if (png) g.astc.erase(id);
-                else if (!file_exists(dir + "/" + stem + ".png")) g.astc.insert(id);
+                // (no stat per file: 5000 of them took 6 s on a phone)
+                if (png) { pngs.insert(id); g.astc.erase(id); }
+                else if (!pngs.count(id)) g.astc.insert(id);
             }
             closedir(d);
         };
@@ -239,12 +240,15 @@ void init_once() {
                      g.pack.size(), (g.pack.empty() && !g.dump && !g.upscale_on) ? " (empty: ids not computed)" : "");
     }
     if (g.upscale_on) std::fprintf(stderr, "[TEXPACK] built-in upscaler: %dx\n", g.upscale);
+    g.inited = true;
 }
+void init_once() { static std::once_flag once; std::call_once(once, init); }   // (a caller waits for psp_texpack_start's thread)
 
 }  // namespace
 
 void psp_texpack_set_dir_provider(PspTexPackDirFn fn) { g_provider = fn; }
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn) { g_extra_provider = fn; }
+void psp_texpack_start() { std::thread(init_once).detach(); }
 
 bool psp_texpack_active() {
     init_once();

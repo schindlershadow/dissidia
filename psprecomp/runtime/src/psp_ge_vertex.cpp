@@ -3,7 +3,9 @@
 #include "psp_memory.h"
 #include "psp_ge_vertex.h"
 #include "psp_simd.h"
+#include "psp_par_copy.h"
 #if defined(PSP_SIMD_X86)
+#include <memory>
 #include <immintrin.h>
 #elif defined(PSP_SIMD_NEON)
 #include <arm_neon.h>
@@ -289,7 +291,8 @@ static uint64_t vtx_end(uint32_t max_idx) {
 #if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
 namespace {
 // True when the fast kernel decoded the draw into `out` (formats it has no kernel for, through mode and out-of-range guest memory: false, the reference loop runs).
-bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out) {
+// pick: these vertices of a draw without indices (all inside it) instead of all of them.
+bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const VtxLayout& L, std::vector<DecodedVertex>& out, const std::vector<uint32_t>* pick = nullptr) {
     const uint32_t vtype = state.vertex_type;
     const int idx_type = ge_vtype_idx(vtype);
     auto range_ok = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
@@ -309,10 +312,11 @@ bool decode_poscolor_fast(uint8_t* rdram, const GeState& state, int count, const
         }
     }
     if (!range_ok(state.vertex_addr, vtx_end(max_idx) * uint64_t(L.stride))) return false;
+    if (pick) count = int(pick->size());
     const int wn = std::min(L.wcount, 8);
     PcCtx c;
     c.vb = rdram + psp_off(state.vertex_addr);
-    c.idx = idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
+    c.idx = pick ? pick->data() : idx_type != GE_VTYPE_IDX_NONE ? idx.data() : nullptr;
     c.count = count; c.stride = L.stride; c.weight_off = L.weight_off; c.col_off = L.col_off; c.pos_off = L.pos_off; c.wn = wn;
     c.def_col[0] = uint8_t(state.material_ambient & 0xFF); c.def_col[1] = uint8_t((state.material_ambient >> 8) & 0xFF);
     c.def_col[2] = uint8_t((state.material_ambient >> 16) & 0xFF); c.def_col[3] = uint8_t(state.material_alpha & 0xFF);
@@ -341,6 +345,94 @@ bool decoded_same(const DecodedVertex& a, const DecodedVertex& b) {   // field b
 }
 }  // namespace
 #endif
+
+// The game expands an indexed model into one draw without indices, so an NT fighter's vertices come ~2.7 times each, with up to 8 weights
+// to skin. The map (which vertices differ in weights, colour or position, and which of them each one is) is made once per source; every
+// use compares the bytes, or one eighth of them in turn once they were the same for 30 uses (as in the decode cache; PSPRECOMP_DECODE_STEADY=0: always all).
+// Positions and weights are always read fresh, so an outdated map can only join the wrong vertices, for at most 8 uses.
+bool ge_decode_vertices_unique(uint8_t* rdram, const GeState& state, int prim_type, int count, std::vector<DecodedVertex>& out, std::shared_ptr<const GeVertexUniq>& map) {
+#if defined(PSP_SIMD_X86) || defined(PSP_SIMD_NEON)
+    const uint32_t vtype = state.vertex_type;
+    if (ge_vtype_idx(vtype) != GE_VTYPE_IDX_NONE || (vtype & GE_VTYPE_THROUGH) || count < 64 || decode_level_now() <= 0) return false;
+    const VtxLayout L = vtx_layout(vtype);
+    if (L.wt == 0 || L.stride <= 0 || state.vertex_addr < 0x00010000U || uint64_t(psp_off(state.vertex_addr)) + uint64_t(count) * L.stride > PSP_MEM_SIZE) return false;
+    const uint8_t* vb = rdram + psp_off(state.vertex_addr);
+    static const size_t unit[4] = {0, 1, 2, 4};
+    const size_t wsz = size_t(L.wcount) * unit[L.wt & 3], psz = 3 * unit[ge_vtype_pos(vtype) & 3];
+    const int col = ge_vtype_col(vtype);
+    const size_t csz = col == GE_VTYPE_COL_NONE ? 0 : col == GE_VTYPE_COL_8888 ? 4 : 2;
+    auto same = [&](uint32_t a, uint32_t b) {
+        const uint8_t *p = vb + size_t(a) * L.stride, *q = vb + size_t(b) * L.stride;
+        return !std::memcmp(p + L.weight_off, q + L.weight_off, wsz) && !std::memcmp(p + L.pos_off, q + L.pos_off, psz) && (!csz || !std::memcmp(p + L.col_off, q + L.col_off, csz));
+    };
+    struct Ent { std::shared_ptr<const GeVertexUniq> u; int made = 0; uint32_t steady = 0, used = 0; };
+    static std::mutex mu;
+    static size_t bytes = 0; static uint32_t cleaned = 0;
+    const uint32_t now = ge_cache_seconds();
+    static std::unordered_map<uint64_t, Ent> maps;
+    const uint64_t key = ((uint64_t(state.vertex_addr) << 32) | uint32_t(count)) ^ ((uint64_t(vtype) << 3 | uint64_t(prim_type & 7)) * 0x9E3779B97F4A7C15ull);
+    static const bool steady_on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_STEADY"); return !(e && e[0] == '0'); }();
+    std::shared_ptr<const GeVertexUniq> u;
+    int from = 0, to = count;
+    {
+        std::lock_guard<std::mutex> lk(mu);
+        if ((bytes > kGeTableBytes || maps.size() > 4096) && now != cleaned) { cleaned = now; bytes = ge_drop_idle(maps, now, [](const Ent& e) { return e.u ? ge_uniq_bytes(*e.u) : 0; }); }
+        Ent& e = maps[key];
+        e.used = now;
+        if (e.made > 8) { e.u.reset(); return false; }   // its vertices change all the time
+        if (e.steady == 30) e.made = 0;   // they do not: other models came to this address, one after the other
+        u = e.u;
+        if (u && ++e.steady > 30 && steady_on) { const int64_t k = e.steady % 8; from = int(count * k / 8); to = int(count * (k + 1) / 8); }
+    }
+    bool ok = u != nullptr;
+    for (int i = from; ok && i < to; i++) { const uint32_t k = u->pick[u->ix[size_t(i)]]; ok = k == uint32_t(i) || same(uint32_t(i), k); }
+    if (!ok) {
+        auto n = std::make_shared<GeVertexUniq>();
+        n->ix.resize(size_t(count));
+        std::unordered_multimap<uint64_t, uint32_t> seen;   // hash -> index into pick
+        seen.reserve(size_t(count));
+        for (int i = 0; i < count; i++) {
+            const uint8_t* p = vb + size_t(i) * L.stride;
+            uint64_t h = 0xCBF29CE484222325ull;
+            auto add = [&](const uint8_t* b, size_t len) { for (size_t k = 0; k < len; k++) h = (h ^ b[k]) * 0x100000001B3ull; };
+            add(p + L.weight_off, wsz); add(p + L.pos_off, psz); if (csz) add(p + L.col_off, csz);
+            uint32_t at = ~0u;
+            for (auto r = seen.equal_range(h); r.first != r.second && at == ~0u; ++r.first) if (same(uint32_t(i), n->pick[r.first->second])) at = r.first->second;
+            if (at == ~0u) { at = uint32_t(n->pick.size()); n->pick.push_back(uint32_t(i)); seen.emplace(h, at); }
+            n->ix[size_t(i)] = at;
+        }
+        struct Tri { uint32_t a, b, c; bool operator==(const Tri& o) const { return a == o.a && b == o.b && c == o.c; } };
+        struct TriHash { size_t operator()(const Tri& t) const { uint64_t h = (uint64_t(t.a) << 32 | t.b) * 0x9E3779B97F4A7C15ull ^ t.c; return size_t((h ^ (h >> 29)) * 0xBF58476D1CE4E5B9ull); } };
+        std::unordered_set<Tri, TriHash> have;
+        const int nt = prim_type == GE_PRIM_TRIANGLES ? count / 3 : count - 2;
+        for (int i = 0; i < nt; i++) {
+            uint32_t v[3];
+            if (prim_type == GE_PRIM_TRIANGLES) { v[0] = 3 * i; v[1] = 3 * i + 1; v[2] = 3 * i + 2; }
+            else if (prim_type == GE_PRIM_TRIANGLE_STRIP) { v[0] = i + (i & 1); v[1] = i + !(i & 1); v[2] = i + 2; }
+            else { v[0] = 0; v[1] = i + 1; v[2] = i + 2; }
+            for (uint32_t& x : v) x = n->ix[x];
+            if (v[0] == v[1] || v[1] == v[2] || v[0] == v[2]) continue;
+            uint32_t k[3] = {v[0], v[1], v[2]};
+            std::sort(k, k + 3);
+            if (!have.insert({k[0], k[1], k[2]}).second) continue;
+            n->tri.insert(n->tri.end(), v, v + 3);
+            n->tri_src.push_back(uint32_t(i));
+        }
+        n->tri_sig = ge_index_sig(n->tri.data(), n->tri.size());
+        u = n;
+        std::lock_guard<std::mutex> lk(mu);
+        Ent& e = maps[key];
+        e.u = u; e.made++; e.steady = 0; e.used = now;
+        bytes += ge_uniq_bytes(*u);
+    }
+    if (!decode_poscolor_fast(rdram, state, count, L, out, &u->pick)) return false;
+    map = std::move(u);
+    return true;
+#else
+    (void)rdram; (void)state; (void)count; (void)out; (void)map;
+    return false;
+#endif
+}
 
 void ge_decode_vertices(
     uint8_t* rdram,
@@ -1443,7 +1535,11 @@ void decode_run(const uint8_t* vb, const uint32_t* idx, int count, int stride, i
 // vertex type, material colour) and a hash of the source bytes. PSPRECOMP_DECODE_CACHE=0 turns it off.
 namespace {
 constexpr int kDecodeCacheMin = 512;
-constexpr size_t kDecodeCacheBudget = size_t(64) << 20;   // bytes of decoded vertices; cleared when over
+// Bytes of decoded vertices. Over the budget, entries not drawn for kDecodeCacheIdle frames are dropped; what is still
+// drawn stays, up to the limit (six NT fighters draw more than the budget every frame: clearing it all then meant that
+// every model was decoded and uploaded again on every frame).
+constexpr size_t kDecodeCacheBudget = size_t(64) << 20, kDecodeCacheLimit = size_t(512) << 20;
+constexpr uint32_t kDecodeCacheIdle = 30;
 struct DecodeKey {
     uint32_t vaddr, iaddr, vtype, amb, alpha;
     int count;
@@ -1458,14 +1554,33 @@ struct DecodeKeyHash {
         return size_t(x ^ (x >> 31));
     }
 };
-struct DecodeEntry { std::vector<GeGpuVertex> v; uint64_t serial = 0; };
+struct DecodeEntry { PspRawVec<GeGpuVertex> v; uint64_t serial = 0; uint32_t used = 0; };
+// What a draw's source (its key without the hash) held last time. The source is hashed in kDecodeStripes parts; once it
+// was the same for kDecodeSteady draws, each draw checks one part in turn instead of all of it (hashing every vertex of
+// six NT fighters was a third of the render thread). A change is then seen after at most kDecodeStripes draws, and the
+// source is hashed in full again until it is steady. PSPRECOMP_DECODE_STEADY=0 always hashes in full;
+// PSPRECOMP_DECODE_STEADY_VERIFY=1 (test aid) counts the draws that got an outdated decode.
+constexpr int kDecodeStripes = 8;
+constexpr uint32_t kDecodeSteady = 30;
+struct DecodeSeen { uint64_t part[kDecodeStripes] = {}, nverts = 0, h = 0; uint32_t steady = 0, next = 0; };
 struct DecodeCache {
     std::mutex mu;
+    std::unordered_map<DecodeKey, DecodeSeen, DecodeKeyHash> seen;   // (key hash 0)
     std::unordered_map<DecodeKey, DecodeEntry, DecodeKeyHash> map;
     size_t bytes = 0;
-    uint64_t hits = 0, misses = 0, serial = 0, generation = 1;
+    uint64_t hits = 0, misses = 0, serial = 0;
+    uint32_t frame = 0;
+    std::vector<uint64_t> dropped;   // serials of dropped entries, until ge_decode_cache_take_dropped
 };
 DecodeCache& decode_cache() { static DecodeCache c; return c; }
+void decode_cache_trim(DecodeCache& c, uint32_t idle) {   // drop the entries not drawn for `idle` frames (0: all)
+    for (auto it = c.map.begin(); it != c.map.end();) {
+        if (c.frame - it->second.used < idle) { ++it; continue; }
+        c.bytes -= it->second.v.size() * sizeof(GeGpuVertex);
+        c.dropped.push_back(it->second.serial);
+        it = c.map.erase(it);
+    }
+}
 bool decode_cache_on() {
     static const bool on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_CACHE"); return !(e && e[0] == '0'); }();
     return on;
@@ -1486,8 +1601,27 @@ inline uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t h) {
 }
 }  // namespace
 
+// decode_vertices_gpu_uncached with a big draw shared between the copy helpers: each piece is a draw that starts further into
+// the lists. The first frame with a new NT fighter decodes ~10 MB of vertices into fresh memory.
+static bool decode_vertices_shared(uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out) {
+    static constexpr int kPiece = 4096;   // ~280 KB decoded
+    if (count < 2 * kPiece || psp_simd::verify_on()) return decode_vertices_gpu_uncached(rdram, state, count, out);
+    const int idx_type = ge_vtype_idx(state.vertex_type);
+    struct Job { uint8_t* rdram; const GeState& state; int count; GeGpuVertex* out; uint32_t isz, stride; std::atomic<bool> ok{true}; }
+        job{rdram, state, count, out, idx_type == GE_VTYPE_IDX_NONE ? 0u : idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u,
+            uint32_t(vtx_layout(state.vertex_type).stride)};
+    psp_par_for(size_t((count + kPiece - 1) / kPiece), [](void* c, size_t i) {
+        Job& j = *static_cast<Job*>(c);
+        const int at = int(i) * kPiece;
+        GeState s = j.state;
+        if (j.isz) s.index_addr += uint32_t(at) * j.isz; else s.vertex_addr += uint32_t(at) * j.stride;
+        if (!decode_vertices_gpu_uncached(j.rdram, s, std::min(int(kPiece), j.count - at), j.out + at)) j.ok = false;
+    }, &job);
+    return job.ok;
+}
+
 // The cache entry for this draw (decoded and stored on a miss), nullptr when the draw is not cached. Holds c.mu while it
-// works; the returned pointer is valid until the next call (an insert may clear the map).
+// works; the returned pointer is valid until the next call (an insert may drop it).
 static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& state, int count) {
     if (count < kDecodeCacheMin || !decode_cache_on()) return nullptr;
     const uint32_t vtype = state.vertex_type;
@@ -1495,38 +1629,67 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     const int idx_type = ge_vtype_idx(vtype);
     if (stride <= 0) return nullptr;
     auto in_ram = [](uint32_t addr, uint64_t bytes) { return addr >= 0x00010000U && (uint64_t)(psp_off(addr)) + bytes <= PSP_MEM_SIZE; };
-    uint64_t h = 0xCBF29CE484222325ull;
-    uint64_t nverts = (uint64_t)count;
-    if (idx_type != GE_VTYPE_IDX_NONE) {
-        const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
-        if (!in_ram(state.index_addr, (uint64_t)count * isz)) return nullptr;
-        const uint8_t* ip = rdram + psp_off(state.index_addr);
-        h = hash_bytes(ip, (size_t)count * isz, h);
-        uint32_t mx = 0;
-        if (isz == 2) { for (int i = 0; i < count; i++) { uint16_t v; std::memcpy(&v, ip + i * 2, 2); mx = std::max<uint32_t>(mx, v); } }
-        else if (isz == 1) { for (int i = 0; i < count; i++) mx = std::max<uint32_t>(mx, ip[i]); }
-        else { for (int i = 0; i < count; i++) { uint32_t v; std::memcpy(&v, ip + i * 4, 4); mx = std::max(mx, v); } }
-        nverts = vtx_end(mx);
-    }
-    if (!in_ram(state.vertex_addr, nverts * stride)) return nullptr;
-    h = hash_bytes(rdram + psp_off(state.vertex_addr), (size_t)nverts * stride, h);
-    const DecodeKey key{state.vertex_addr, idx_type != GE_VTYPE_IDX_NONE ? state.index_addr : 0u, vtype,
-                        state.material_ambient, state.material_alpha, count, h};
+    const uint32_t isz = idx_type == GE_VTYPE_IDX_NONE ? 0u : idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u;
+    const uint8_t* ip = rdram + psp_off(state.index_addr);
+    const uint8_t* vp = rdram + psp_off(state.vertex_addr);
+    auto part_hash = [&](int k, uint64_t nverts) {   // part k of the index and vertex bytes
+        uint64_t h = 0xCBF29CE484222325ull;
+        auto add = [&](const uint8_t* p, size_t n) { const size_t a = n * k / kDecodeStripes; h = hash_bytes(p + a, n * (k + 1) / kDecodeStripes - a, h); };
+        if (isz) add(ip, (size_t)count * isz);
+        add(vp, (size_t)nverts * stride);
+        return h;
+    };
     DecodeCache& c = decode_cache();
+    DecodeKey key{state.vertex_addr, isz ? state.index_addr : 0u, vtype, state.material_ambient, state.material_alpha, count, 0};
+    if (c.seen.size() > 8192) c.seen.clear();
+    DecodeSeen& seen = c.seen[key];
+    static const bool steady_on = [] { const char* e = ENV_HOT("PSPRECOMP_DECODE_STEADY"); return !(e && e[0] == '0'); }();
+    static const bool steady_verify = ENV_HOT("PSPRECOMP_DECODE_STEADY_VERIFY") != nullptr;
+    const int next = int(seen.next++ % kDecodeStripes);
+    const bool one_part = steady_on && seen.steady >= kDecodeSteady && part_hash(next, seen.nverts) == seen.part[next];
+    if (one_part) {
+        key.h = seen.h;
+        if (steady_verify) {
+            static uint64_t n = 0, stale = 0;
+            bool same = true;
+            for (int k = 0; k < kDecodeStripes && same; k++) same = part_hash(k, seen.nverts) == seen.part[k];
+            if (!same) stale++;
+            if (++n % 50000 == 0 || (!same && stale <= 20)) std::fprintf(stderr, "[DECODE_STEADY] %llu draws by one part, %llu outdated (this one: count %d vtype %06X)\n", (unsigned long long)n, (unsigned long long)stale, count, (unsigned)vtype);
+        }
+    } else {
+        uint64_t nverts = (uint64_t)count;
+        if (isz) {
+            if (!in_ram(state.index_addr, (uint64_t)count * isz)) return nullptr;
+            uint32_t mx = 0;
+            if (isz == 2) { for (int i = 0; i < count; i++) { uint16_t v; std::memcpy(&v, ip + i * 2, 2); mx = std::max<uint32_t>(mx, v); } }
+            else if (isz == 1) { for (int i = 0; i < count; i++) mx = std::max<uint32_t>(mx, ip[i]); }
+            else { for (int i = 0; i < count; i++) { uint32_t v; std::memcpy(&v, ip + i * 4, 4); mx = std::max(mx, v); } }
+            nverts = vtx_end(mx);
+        }
+        if (!in_ram(state.vertex_addr, nverts * stride)) return nullptr;
+        uint64_t h = nverts;
+        for (int k = 0; k < kDecodeStripes; k++) { seen.part[k] = part_hash(k, nverts); h = (h ^ seen.part[k]) * 0x9E3779B97F4A7C15ull; h ^= h >> 29; }
+        seen.steady = h == seen.h ? seen.steady + 1 : 0;
+        seen.h = h; seen.nverts = nverts;
+        key.h = h;
+    }
     auto report = [&] {
         if (((c.hits + c.misses) & 0xFFF) == 0)
             std::fprintf(stderr, "[DECODE_CACHE] %llu hits, %llu misses, %zu entries, %.1f MB\n", (unsigned long long)c.hits,
                          (unsigned long long)c.misses, c.map.size(), c.bytes / 1048576.0);
     };
     auto it = c.map.find(key);
-    if (it != c.map.end()) { c.hits++; report(); return &it->second; }
+    if (it != c.map.end()) { c.hits++; report(); it->second.used = c.frame; return &it->second; }
+    if (one_part) { seen.steady = 0; return decode_cache_entry(rdram, state, count); }   // dropped meanwhile: look at all of it, or changed vertices are kept under the old hash
     DecodeEntry e;
     e.v.resize((size_t)count);
-    if (!decode_vertices_gpu_uncached(rdram, state, count, e.v.data())) return nullptr;
+    if (!decode_vertices_shared(rdram, state, count, e.v.data())) return nullptr;
     c.misses++; report();
     const size_t b = (size_t)count * sizeof(GeGpuVertex);
-    if (c.bytes + b > kDecodeCacheBudget) { c.map.clear(); c.bytes = 0; c.generation++; }
+    if (c.bytes + b > kDecodeCacheBudget) decode_cache_trim(c, kDecodeCacheIdle);
+    if (c.bytes + b > kDecodeCacheLimit) decode_cache_trim(c, 0);
     e.serial = ++c.serial;
+    e.used = c.frame;
     c.bytes += b;
     return &c.map.emplace(key, std::move(e)).first->second;
 }
@@ -1582,10 +1745,17 @@ const GeGpuVertex* ge_decode_vertices_gpu_cached(uint8_t* rdram, const GeState& 
     return e->v.data();
 }
 
-uint64_t ge_decode_cache_generation() {
+void ge_decode_cache_new_frame() {
     DecodeCache& c = decode_cache();
     std::lock_guard<std::mutex> lk(c.mu);
-    return c.generation;
+    c.frame++;
+}
+
+void ge_decode_cache_take_dropped(std::vector<uint64_t>& ids) {
+    ids.clear();
+    DecodeCache& c = decode_cache();
+    std::lock_guard<std::mutex> lk(c.mu);
+    ids.swap(c.dropped);
 }
 
 static bool decode_vertices_gpu_uncached(

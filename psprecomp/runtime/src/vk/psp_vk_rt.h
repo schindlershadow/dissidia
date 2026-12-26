@@ -3,6 +3,7 @@
 // ray per query point toward the light (VK_KHR_ray_query). Needs a device that exposes ray query
 // (Context::has_ray_query()); everything else keeps the raster path.
 #pragma once
+#include "psp_par_copy.h"
 #include "psp_vk_context.h"
 #include <string>
 
@@ -52,17 +53,24 @@ public:
     ~RtAccel() { destroy(); }
     bool init(Context& ctx);
     void destroy();
+    /// Make the driver build its own programs for acceleration structure builds (Turnip: 0.4 s at the first size question, 90 ms more at the
+    /// first builds): records one build of every kind that is never submitted. Any thread.
+    static void warm_driver(Context& ctx);
+    /// Buffers for this many triangles, vertices, effects triangles and static triangles, made before the first build.
+    void reserve(const uint32_t caps[4]);
+    /// The largest scene so far, in the same order.
+    const uint32_t* need() const { return need_; }
     /// Record vertex upload, BLAS and TLAS builds and the barrier to shader reads into cb (outside a render pass).
     /// `tri_cols` (optional): one RGBA8 per triangle, read as rt_tri_col[]; grey when null. `st_*`: static stage
     /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour
-    /// offset.
+    /// offset. `parts`: indexed triangles, before xyz's (psp_rt.h).
     bool record_build(VkCommandBuffer cb, const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                      const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err)
-        { return upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, err) && (record(cb), true); }
+                      const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts, std::string* err)
+        { return upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, parts, nparts, err) && (record(cb), true); }
     /// Its two halves, for a scene that is built more than once (vkgl takes): the data (grows if needed; the GPU must be done with this
     /// structure), and the builds from what verts_buffer() / fx_verts_buffer() hold when the GPU gets there.
     bool upload(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, std::string* err);
+                const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const PspTriPart* parts, size_t nparts, std::string* err);
     void record(VkCommandBuffer cb);
     VkBuffer verts_buffer() const { return verts_.buf; }      // 3 floats per vertex, storage buffers too
     VkBuffer fx_verts_buffer() const { return verts2_.buf; }
@@ -77,18 +85,23 @@ public:
     uint32_t tris() const { return tris_; }
 private:
     struct Buf { VkBuffer buf = VK_NULL_HANDLE; VkDeviceMemory mem = VK_NULL_HANDLE; VkDeviceAddress addr = 0; void* map = nullptr; VkDeviceSize size = 0; };
-    bool make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err);
+    bool make_buffer(Buf* b, VkDeviceSize size, VkBufferUsageFlags usage, bool host, std::string* err, bool on_card = false);
     void free_buffer(Buf* b);
-    bool allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err);
+    bool allocate(uint32_t cap, uint32_t capv, uint32_t cap2, uint32_t cap3, std::string* err);
     void free_all();
+    uint32_t need_[4] = {};
     Context* ctx_ = nullptr;
     VkAccelerationStructureKHR blas_ = VK_NULL_HANDLE, blas2_ = VK_NULL_HANDLE, blas3_ = VK_NULL_HANDLE, tlas_ = VK_NULL_HANDLE;
-    Buf verts_, blas_buf_, tlas_buf_, inst_buf_, scratch_, cols_, verts2_, blas2_buf_, cols2_, verts3_, blas3_buf_;
+    Buf verts_, index_, blas_buf_, tlas_buf_, inst_buf_, scratch_, cols_, verts2_, blas2_buf_, cols2_, verts3_, blas3_buf_;
     VkDeviceSize scratch_align_ = 128;
-    uint32_t cap_ = 0, cap2_ = 0, cap3_ = 0, tris_ = 0, fx_tris_ = 0, gen_ = 0, st_tris_ = 0;
+    uint32_t cap_ = 0, capv_ = 0, cap2_ = 0, cap3_ = 0, tris_ = 0, fx_tris_ = 0, gen_ = 0, st_tris_ = 0;
+    uint32_t up_nv_ = 0; uint64_t up_sig_ = 0;            // of the uploaded dynamic part: its vertices, what its triangles are
     bool st_pending_ = false; uint64_t st_ver_ = ~0ull;   // uploaded, not built yet
     uint64_t st_built_ = ~0ull;   // the static version the static structure holds (~0: none)
     uint32_t built_n_[2] = {0, 0}, since_build_[2] = {0, 0};   // dynamic / effects: triangles at the last full build, updates since (refits)
+    struct PartIx { uint64_t sig; uint32_t nv, nt; };
+    std::vector<PartIx> ix_has_;   // the parts whose triangles index_ holds, in order
+    uint64_t built_sig_ = 0;   // the dynamic part's triangles at the last full build (a refit may only move vertices)
 };
 
 }  // namespace pspvk

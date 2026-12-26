@@ -1725,6 +1725,10 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         psp_vr::set_hud_split(in_battle && !g_hud_pause_hold && (burst || in_fight()));   // VR: the parts float on their own
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
+        // not the intro, the victory / defeat scene or the results (docs/battle-engine/camera-hud.md); EX Bursts and summon
+        // cut-ins too: the 30 Hz logic stays on and clock-paced through them (l30_active)
+        const uint32_t ph = overlay_id() == 1 ? dissidia_rb_battle_phase() : 0;
+        psp_display_set_clock_fight((ph == 3 || (ph == 4 && dissidia_tagteam_mid_finish())) && l30_active() && l30_clock_paced() && !g_hud_pause_hold && !on_world_map());
     }
     psp_settings_set_in_game(overlay_id() == 1);   // the battle overlay is loaded: Settings > Render Scale (In Game), else (Menus)
     fighter_log_frame();
