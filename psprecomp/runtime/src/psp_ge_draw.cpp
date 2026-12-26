@@ -1581,7 +1581,8 @@ struct Xf3D {
 static bool g_tk_rec = false;
 static GeTakeFrame g_tk_cur;   // the take being recorded
 // Recorded, the fighters' triangles for the rays and the mask are separate ones, twice (this frame and the one before): too much with many big
-// character models. A scene over these limits stops the recording for 2 s. PSPRECOMP_TAKE_HEAVY_TRIS=<rays>: another limit (the mask: half of it).
+// character models. A scene over these limits stops the recording until none came for a minute: every switch moves the picture in time, and a fighter out of
+// view for 2 s was enough for two of them. PSPRECOMP_TAKE_HEAVY_OLD=1: those 2 s. PSPRECOMP_TAKE_HEAVY_TRIS=<rays>: another limit (the mask: half of it).
 static std::atomic<int64_t> g_tk_heavy_until{0};
 static int64_t tk_now_ms() { return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 static void tk_note_scene(size_t rays, size_t mask) {
@@ -1589,7 +1590,8 @@ static void tk_note_scene(size_t rays, size_t mask) {
     if (rays <= most && mask <= most / 2) return;
     static int n = 0; const int64_t now = tk_now_ms();
     if (now > g_tk_heavy_until.load(std::memory_order_relaxed) && n++ < 5) std::fprintf(stderr, "[TAKE] no frame replay: %zu triangles for the rays, %zu for the fighter mask\n", rays, mask);
-    g_tk_heavy_until.store(now + 2000, std::memory_order_relaxed);
+    static const int64_t hold = ENV_HOT("PSPRECOMP_TAKE_HEAVY_OLD") ? 2000 : 60000;
+    g_tk_heavy_until.store(now + hold, std::memory_order_relaxed);
 }
 static uint32_t g_tk_pv = 0;
 static constexpr uint32_t kTkGuess = 0x80000000u;   // (in g_tk_pv: the rest is an entry of g_ip_guess)

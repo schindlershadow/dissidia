@@ -22,6 +22,7 @@ constexpr uint64_t k_solid[] = {
     /* org00 */ 0xc91aaa1105377589ull, 0x3e66fe86c09168e7ull,
     /* org50 */ 0xa86f83e7d6190d72ull,
     /* sev00 */ 0x87217f0cfc828aa6ull,
+    /* one00 */ 0x2de26e62083a11b6ull,   // clouds painted on flat breaks (the fallen pillars): with a relief rule they swam when the camera moved
     /* ten00 */ 0x0ccb68e1810e9493ull, 0x953fcce62635ceaaull, 0xbeae3b3cdc33c754ull, 0xdff743919d026b6full, 0x74afdd2ab8d2a713ull,
     /* thn00 */ 0x909afd982a3176f8ull, 0x44548d3da6c87a2cull, 0xc501c4506f713d48ull, 0x1a40f7c3d1db3062ull, 0x5e3d837a9cda26fbull, 0x1f1409c5a01e7011ull, 0xa7b9494721f4ab4eull, 0x151b684600b04351ull, 0xd23b6ed37300e7faull, 0x6abe6c46ece1c303ull, 0x4d3a9cd7b21284caull, 0xbcd2789458ed0783ull,
     /* thr00 */ 0x31bea33f782a8f19ull, 0x1478272058b7beffull, 0x7154b99d598003b0ull, 0x25333767961fb9baull,

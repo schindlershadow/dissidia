@@ -81,7 +81,6 @@ d87ed00203a32ef0 raised 0.5
 1ed421d54f39c775 raised 0.5
 43501f8f97cdd501 raised 0.5
 57dd36f712fbfd1f framed 1 1.5
-2de26e62083a11b6 raised 0.6
 # World of Darkness
 b1e4a71372cf5b7a raised 0.84
 ad1288db0566480c raised 0.84
@@ -430,7 +429,6 @@ d87ed00203a32ef0 ends 0 14 14
 1ed421d54f39c775 ends 0 14 14
 43501f8f97cdd501 ends 0 14 14
 57dd36f712fbfd1f ends 2 19 20
-2de26e62083a11b6 ends 3 19 19
 b1e4a71372cf5b7a ends 0 19 20
 ad1288db0566480c ends 2 19 19
 ce1fb82352c4e6be ends 3 19 19
