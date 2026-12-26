@@ -575,5 +575,9 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - With `rollback-solid` merged (7a3ea986, branch `rp6-ntm3`): RP6 9.8 ms per frame in the 3v3 (10.7 before), t = 0.01 s 128-155 ms, the second one (now t = 0.17 s)
   208-265 ms. Deck 11.6 ms per frame, t = 0.01 s 235-255 ms, t = 0.04 s 93-113 ms. The Deck's first frame is longer than before the merge: the pictures of raised
   surfaces are made smaller on the draw thread (`psp_relief_shrink`, 20 ms before it was sped up).
-- Left on the RP6 at t = 0.11 s: no single cause. Of 209 ms the render thread works about 120 and waits about 90 in many small pieces, none over 5 ms.
-  Smaller GPU memory blocks (64 instead of 256 MB) did not help.
+- One new fighter per frame (44caa75d, `psp_model_lod_draw`): the vs shot of a 3v3 brings four partners in at once. Now one new model per frame is drawn
+  in full; the others are left out of their very first frame and are stand-ins until their turn (at most three frames in all). RP6, longest frame there:
+  218-248 -> 54-66 ms (59 ms in the final app; the longest of the frames right after it 64-93 ms, before 60-71). Leaving a fighter out of its first frame is
+  needed: a stand-in cannot be posed before all bones have come by with its draws, so without that the full model was drawn after all and nothing was won.
+  On screen: a distant partner is the simple model for one or two pictures. `PSPRECOMP_MODEL_LOD_ONE_NEW=0` = all at once. Off with "Simple When Far" off.
+- Left on the RP6: t = 0.01 s, 120-145 ms (one new NT fighter there, so nothing to spread).
