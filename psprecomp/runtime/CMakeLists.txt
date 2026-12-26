@@ -762,6 +762,12 @@ target_link_libraries(test_fg_pace PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthre
 add_test(NAME fg_pace COMMAND test_fg_pace)
 add_test(NAME fg_pace_max_host COMMAND test_fg_pace max_host)
 set_tests_properties(fg_pace_max_host PROPERTIES ENVIRONMENT "PSPRECOMP_FG_MAX_HOST_MS=28")
+get_target_property(fg_pace_inc test_fg_pace INCLUDE_DIRECTORIES)
+add_executable(test_fg_pace_android tests/test_fg_pace.cpp src/psp_fg_pace.cpp)   # Android's default limit, without an Android build
+target_include_directories(test_fg_pace_android PRIVATE ${fg_pace_inc})
+target_compile_definitions(test_fg_pace_android PRIVATE PSP_FG_TEST_ANDROID)
+target_link_libraries(test_fg_pace_android PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME fg_pace_android_default COMMAND test_fg_pace_android max_host)
 add_executable(test_fg_logic tests/test_fg_logic.cpp src/psp_fg_pace.cpp)
 target_include_directories(test_fg_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME fg_logic COMMAND test_fg_logic)

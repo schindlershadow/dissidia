@@ -376,6 +376,17 @@ SELinux: shared pictures are dma-bufs, which Turnip takes from `/dev/dma_heap/sy
 that is refused the row says Frame Generation is not available and the game runs as with Off (`PSPRECOMP_TEST_FG_NO_SHARE=1` forces
 it). Tested on a Retroid Pocket 6, whose SELinux is permissive: **no enforcing device has been tried**.
 
+**On a slow graphics chip it gains little.** Retroid Pocket 6, a 1-on-1 at cap 120, MAKO 2x Performance, frame replay on (one run
+each, so differences under 10 % are not reliable):
+
+- Render scale 4, the light part of the fight: 64-65 pictures a second against 56-60 without frame generation, from about half as
+  many real frames (32-33) and with about 40 ms more delay.
+- Render scale 3: no gain (87-89 against 90-92).
+- The heavy part of the fight: no gain; the game draws under 30 real frames a second with it and the generator steps back.
+
+The generator needs 16 ms a picture there at scale 3 and 24-29 ms at scale 4, so Android waits up to 28 ms for it (Linux and Windows:
+12 ms) before a picture is dropped. The delay follows the time it really takes; 28 ms is only the limit.
+
 ### How it is built
 
 The generator is a separate program; the game talks to it over a local socket (Windows: a named pipe) and shares two source images,

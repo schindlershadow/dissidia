@@ -20,8 +20,14 @@ constexpr int kOutliers = 3;     // of 256 host times: longer ones than the 4th 
 constexpr double kWindowMs = 2000;   // the lead runs through its range as the two clocks slide: the lowest of 2-4 s counts
 // ms: a slower host drops frames (and the schedule is not shifted further for it); plus the game's backlog. The shift may be
 // 4 ms more. PSPRECOMP_FG_MAX_HOST_MS=12..40 (test aid): read on first use, the game loads env.txt after static init.
+// Only a cap, the schedule follows the measured time below it. Android: a RP6 takes 16..29 ms (PSP_FG_TEST_ANDROID: unit test).
+#if defined(__ANDROID__) || defined(PSP_FG_TEST_ANDROID)
+constexpr double kMaxHost = 28;
+#else
+constexpr double kMaxHost = 12;
+#endif
 double max_host() {
-    static const double v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX_HOST_MS"); return std::clamp(e ? std::atof(e) : 12.0, 12.0, 40.0); }();
+    static const double v = [] { const char* e = std::getenv("PSPRECOMP_FG_MAX_HOST_MS"); return std::clamp(e ? std::atof(e) : kMaxHost, 12.0, 40.0); }();
     return v;
 }
 double max_shift() { return max_host() + 4; }
