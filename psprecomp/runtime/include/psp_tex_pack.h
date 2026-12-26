@@ -28,6 +28,9 @@ void psp_texpack_set_dir_provider(PspTexPackDirFn fn);
 /// Called once with the pack. Replacements only (dumps and textures.ini stay in the main pack).
 using PspTexPackDirsFn = std::vector<std::string> (*)();
 void psp_texpack_set_extra_dirs_provider(PspTexPackDirsFn fn);
+/// List the pack folders on a thread now, once the providers are set (a phone needs most of a second for 5000 files); without it the
+/// first draw does it.
+void psp_texpack_start();
 
 /// True when any of dump / replacement (non-empty pack) / upscale is on.
 /// Cheap after the first call; when false ge_texture_bind computes no ids.

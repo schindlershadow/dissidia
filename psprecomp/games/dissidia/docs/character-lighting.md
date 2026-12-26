@@ -88,6 +88,8 @@ is not shaded twice.
 **Loading.** A map is decoded on a worker thread the first time a draw wants it (`material_pic`, `psp_fx_shader.cpp`); until then the
 fighter is drawn without the lit shader, as its HD picture is not there yet either. All maps at the first draw, on the render thread, froze
 the game for 9 s on the RP6 (27 NT fighters) and again for 1.2 s when the fighters appeared. `PSPRECOMP_TEXPACK_ASYNC=0` decodes in place.
+The pack folders (5000 files) and the stand-in models' tables (228 files) are read on threads at start too (`psp_texpack_start`,
+`psp_model_lod_preload`): on the drawing thread they held up a boot frame and the first fight frame on the RP6.
 
 **Metal reflections.** The map is bound with `"material": true`, so the runtime also reads it on the CPU. Each
 triangle of the body whose UV centre or a corner is metal (B >= 0.5) goes into the reflectivity mask as a reflective metal surface:
