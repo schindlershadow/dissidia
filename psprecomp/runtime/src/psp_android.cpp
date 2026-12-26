@@ -13,6 +13,7 @@
 #include "psp_android.h"
 #include "psp_frame_hint.h"
 #include "psp_crashreport.h"
+#include "psp_gpu_driver.h"
 #include "hle/psp_cloud_boot.h"
 #include <chrono>
 #include <thread>
@@ -105,7 +106,15 @@ static void hide_from_gallery(const std::string& game) {
     if (FILE* f = std::fopen(nm.c_str(), "wb")) std::fclose(f);
 }
 __attribute__((constructor(101))) static void early_env() {
-    const std::string game = pick_workdir("/sdcard/Android/data/org.psprecomp.game/files/game");
+    char pkg[128] = "org.psprecomp.game";   // the process is named after the package (the VR build has its own)
+    if (FILE* f = std::fopen("/proc/self/cmdline", "r")) { if (!std::fgets(pkg, sizeof pkg, f)) std::strcpy(pkg, "org.psprecomp.game"); std::fclose(f); }
+#ifdef PSPRECOMP_OPENXR   // the VR app's defaults; env.txt and saved settings still win
+    for (const auto& kv : {std::pair<const char*, const char*>{"PSPRECOMP_XR", "1"}, {"PSPRECOMP_RENDERER", "vulkan"}, {"PSPRECOMP_VR_NOCULL", "1"},
+                           {"PSPRECOMP_TOUCH", "0"}, {"PSPRECOMP_PAD_BACKGROUND", "1"}, {"PSPRECOMP_VK_NO_RT", "1"},
+                           {"SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x2833/0x0160"}})   // Quest also shows the Touch controllers as a gamepad: psp_xr.cpp reads them
+        setenv(kv.first, kv.second, 0);
+#endif
+    const std::string game = pick_workdir(std::string("/sdcard/Android/data/") + pkg + "/files/game");
     load_env_file(game);
     hide_from_gallery(game);
 }
@@ -496,6 +505,13 @@ void psp_android_init() {
     setenv("PSPRECOMP_VK_CACHE_DIR", (wd + "/vk_cache").c_str(), 0);   // precompiled SPIR-V for the Vulkan backend (src/vk/psp_vk_glsl.h)
     if (const char* in = SDL_AndroidGetInternalStoragePath())   // custom GPU drivers (psp_gpu_driver.h): dlopen refuses a library on the sd card
         setenv("PSPRECOMP_GPU_DRIVER_DIR", (std::string(in) + "/gpu_drivers").c_str(), 0);
+    if (SDL_RWops* rw = SDL_RWFromFile("gpu_driver.zip", "rb")) {   // the APK's assets/gpu_driver.zip (headset build): a driver of its own
+        std::vector<uint8_t> z(size_t(std::max<Sint64>(0, SDL_RWsize(rw))));
+        const bool ok = !z.empty() && SDL_RWread(rw, z.data(), 1, z.size()) == z.size();
+        SDL_RWclose(rw);
+        std::string err = "cannot read it";
+        if (!ok || !psp_gpu::install_bundled(z, &err)) std::fprintf(stderr, "[GPU-DRIVER] the app's own driver: %s\n", err.c_str());
+    }
     setenv("PSPRECOMP_FULLSCREEN", "1", 0);
     setenv("PSPRECOMP_VSYNC", "1", 0);
     std::fprintf(stderr, "[ANDROID] work folder %s\n", wd.c_str());

@@ -33,6 +33,7 @@ std::mutex g_mu;
 bool g_swap_ab = false, g_lr = false;
 uint32_t g_l2 = K_L, g_r2 = K_R;
 std::map<std::string, Layout> g_layouts;
+std::string g_vr_guid;
 std::vector<KeyBind> g_keys;
 bool g_keys_loaded = false;
 
@@ -48,7 +49,7 @@ int input_from_id(const std::string& s) {
     const SDL_GameControllerButton b = SDL_GameControllerGetButtonFromString(s.c_str());
     return b == SDL_CONTROLLER_BUTTON_INVALID ? -1 : int(b);
 }
-Layout make_default() {
+Layout make_default(const std::string& guid = "") {
     Layout l{};
     l.in[SDL_CONTROLLER_BUTTON_A] = g_swap_ab ? K_CIRCLE : K_CROSS;
     l.in[SDL_CONTROLLER_BUTTON_B] = g_swap_ab ? K_CROSS : K_CIRCLE;
@@ -65,10 +66,14 @@ Layout make_default() {
     l.in[SDL_CONTROLLER_BUTTON_RIGHTSTICK] = CAM;
     l.in[I_LT] = g_lr ? K_L : g_l2;
     l.in[I_RT] = g_lr ? K_R : g_r2;
+    if (!guid.empty() && guid == g_vr_guid) {
+        l.in[SDL_CONTROLLER_BUTTON_LEFTSHOULDER] = K_L; l.in[SDL_CONTROLLER_BUTTON_RIGHTSHOULDER] = K_R;
+        l.in[I_LT] = K_R | K_TRI; l.in[I_RT] = K_R | K_CROSS; l.in[SDL_CONTROLLER_BUTTON_LEFTSTICK] = K_SELECT;
+    }
     return l;
 }
-std::string layout_to_string(const Layout& l) {   // only what differs from the defaults
-    const Layout d = make_default();
+std::string layout_to_string(const Layout& l, const std::string& guid) {   // only what differs from the defaults
+    const Layout d = make_default(guid);
     std::string s;
     for (int i = 0; i < N_INPUTS; ++i)
         if (l.in[i] != d.in[i]) {
@@ -78,8 +83,8 @@ std::string layout_to_string(const Layout& l) {   // only what differs from the 
         }
     return s;
 }
-Layout string_to_layout(const std::string& s) {
-    Layout l = make_default();
+Layout string_to_layout(const std::string& s, const std::string& guid) {
+    Layout l = make_default(guid);
     size_t p = 0;
     while (p < s.size()) {
         size_t e = s.find(',', p);
@@ -151,17 +156,18 @@ void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2, uint32_t r2) {
     g_swap_ab = swap_ab; g_lr = lr_triggers; g_l2 = l2; g_r2 = r2;
     g_layouts.clear();
 }
+void set_vr_pad(const std::string& guid) { std::lock_guard<std::mutex> lk(g_mu); g_vr_guid = guid; g_layouts.erase(guid); }   // (called from the render thread)
 Layout default_layout() { std::lock_guard<std::mutex> lk(g_mu); return make_default(); }
-const Layout& layout(const std::string& guid) {
+Layout layout(const std::string& guid) {
     std::lock_guard<std::mutex> lk(g_mu);
     auto it = g_layouts.find(guid);
-    if (it == g_layouts.end()) it = g_layouts.emplace(guid, string_to_layout(saved("pad." + guid))).first;
+    if (it == g_layouts.end()) it = g_layouts.emplace(guid, string_to_layout(saved("pad." + guid), guid)).first;
     return it->second;
 }
 bool layout_is_default(const std::string& guid) {
     const Layout l = layout(guid);
     std::lock_guard<std::mutex> lk(g_mu);
-    return layout_to_string(l).empty();
+    return layout_to_string(l, guid).empty();
 }
 std::string bind(const std::string& guid, int action, int input) {
     if (action < 0 || action >= kNumActions || input < 0 || input >= N_INPUTS) return "";
@@ -182,7 +188,7 @@ std::string bind(const std::string& guid, int action, int input) {
         if (!still) { const int a = action_of_mask(displaced); if (a >= 0) note = std::string(kActions[a].label) + " is now unbound"; }
     }
     g_layouts[guid] = l;
-    psp_settings_save_value(("pad." + guid).c_str(), layout_to_string(l));
+    psp_settings_save_value(("pad." + guid).c_str(), layout_to_string(l, guid));
     std::fprintf(stderr, "[PAD] layout %s: %s <- %s%s%s\n", guid.c_str(), kActions[action].label, input_id(input), note.empty() ? "" : " (", note.empty() ? "" : (note + ")").c_str());
     return note;
 }
@@ -193,7 +199,16 @@ void reset(const std::string& guid) {
     std::fprintf(stderr, "[PAD] layout %s reset to the default\n", guid.c_str());
 }
 
-std::string input_name(int input, int style, bool deck, int type) {
+std::string input_name(int input, int style, bool deck, int type, const std::string& guid) {
+    bool touch = !guid.empty();
+    if (touch) { std::lock_guard<std::mutex> lk(g_mu); touch = guid == g_vr_guid; }
+    if (touch) switch (input) {
+    case SDL_CONTROLLER_BUTTON_LEFTSHOULDER: return "Left trigger";
+    case SDL_CONTROLLER_BUTTON_RIGHTSHOULDER: return "Right trigger";
+    case I_LT: return "Left grip";
+    case I_RT: return "Right grip";
+    default: break;
+    }
     static const char* const xbox[] = {"A", "B", "X", "Y", "View", "Xbox", "Menu", "L3", "R3", "LB", "RB", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Share", "P1", "P2", "P3", "P4", "Touchpad"};
     static const char* const ps[] = {"Cross", "Circle", "Square", "Triangle", "Share", "PS", "Options", "L3", "R3", "L1", "R1", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Mute", "Paddle 1", "Paddle 2", "Paddle 3", "Paddle 4", "Touchpad"};
     static const char* const nin[] = {"A", "B", "X", "Y", "-", "Home", "+", "L3", "R3", "L", "R", "D-pad Up", "D-pad Down", "D-pad Left", "D-pad Right", "Capture", "P1", "P2", "P3", "P4", "Touchpad"};
@@ -231,10 +246,10 @@ int input_for(const Layout& l, uint32_t mask) {
     for (int i = 0; i < N_INPUTS; ++i) if (l.in[i] == mask) return i;
     return -1;
 }
-std::string describe(const Layout& l, int action, int style, bool deck, int type) {
+std::string describe(const Layout& l, int action, int style, bool deck, int type, const std::string& guid) {
     std::string s;
     for (int i = 0; i < N_INPUTS; ++i)
-        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " + "; s += input_name(i, style, deck, type); }
+        if (l.in[i] == kActions[action].mask) { if (!s.empty()) s += " + "; s += input_name(i, style, deck, type, guid); }
     return s.empty() ? "Unbound" : s;
 }
 

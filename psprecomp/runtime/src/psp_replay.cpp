@@ -4,6 +4,10 @@
 #include "psp_perfline.h"
 #include "psp_present_sync.h"
 #include "psp_settings.h"
+#include "psp_vr.h"
+#if defined(PSPRECOMP_HAVE_VKGL)
+#include "vk/vkgl.h"
+#endif
 #include <SDL.h>
 #include <algorithm>
 #include <atomic>
@@ -94,9 +98,11 @@ void note_free(tp now) {
     g_rf.at += e / 8;
 }
 
-bool vsync() { return psp_vsync_wanted() != 0; }
+bool vsync() { return psp_vr::headset() || psp_vsync_wanted() != 0; }
 // How long before its refresh a picture is handed over.
+double g_xr_lead = 25;   // headset: from the moment a picture can be begun until it is seen
 double lead_ms() {
+    if (psp_vr::headset()) return g_xr_lead;
     if (!vsync()) return 0.0;
     const double p = to_ms(g_rf.period);
     return g_rf.exact ? std::clamp(p * 0.6, 2.0, 5.0) : p;
@@ -145,7 +151,7 @@ bool show(tp now, tp vis) {
     if (g_last_t >= 0 && g_st.t0.time_since_epoch().count()) {   // how even the motion is: blend steps against the time between the pictures
         const double err = (advanced ? (1.0 - g_last_t) * g_last_len + t * it.len : (t - g_last_t) * it.len) - to_ms(vis - g_vis);
         g_st.st += err; g_st.st2 += err * err; g_st.nst++;
-        if (vsync() && vis - g_vis > g_rf.period * 3 / 2) g_st.missed++;
+        if (vsync() && g_rf.period.count() > 0 && vis - g_vis > g_rf.period * 3 / 2) g_st.missed++;
     }
     if (!ge_draw_take_group(it.f, it.n, t)) return false;
     g_last_id = it.f[0].id; g_last_t = t; g_last_len = it.len; g_vis = vis; g_drawn = now;
@@ -205,6 +211,9 @@ void psp_replay_add(const GeTakeFrame& f, tp tick, double tick_ms, double list_m
 
 void psp_replay_stop() {
     part_drop();
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (psp_vr::headset()) vkgl::xr_async(false);
+#endif
     if (g_q.empty()) return;
     ge_draw_take_drop(g_q.back().newest());
     g_q.clear();
@@ -219,6 +228,25 @@ void psp_replay_run(bool before_list) {
     if (g_q.empty()) return;
     tp now = clk::now();
     if (psp_settings_menu_open()) { g_next = now + std::chrono::milliseconds(4); return; }   // the menu draws over the last picture itself
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (psp_vr::headset()) {   // it says when: a picture for each of its own, with the head where it is then
+        log_line(now);
+        vkgl::xr_async(true);
+        // A list keeps this thread for a while: what falls due meanwhile is waited for and shown first.
+        const double soon = before_list && vkgl::xr_frame_due_ms() < g_list_ms * 1.15 + 0.3 ? vkgl::xr_frame_due_ms() + 2.0 : 0.0;
+        while (!g_q.empty()) {
+            if (!vkgl::xr_frame_ready(soon)) { g_next = clk::now() + std::chrono::milliseconds(4); return; }   // (the end of the wait wakes this thread)
+            now = clk::now();
+            const tp vis = vkgl::xr_shown_at();
+            g_xr_lead += (std::clamp(to_ms(vis - now), 0.0, 60.0) - g_xr_lead) * 0.05;
+            if (show(now, vis)) { g_next = clk::now() + std::chrono::milliseconds(4); return; }
+            ge_draw_take_drop(g_q.front().newest());
+            g_q.pop_front();
+        }
+        g_next = tp::max();
+        return;
+    }
+#endif
     refresh_poll(now);
     log_line(now);
     // One picture at a time when the graphics card has to be waited for: a waiting game frame goes first, or one hitch adds to the delay for good.

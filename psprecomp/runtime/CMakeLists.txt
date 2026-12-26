@@ -105,6 +105,15 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         if(ANDROID)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
+        if(ANDROID OR APPLE)   # Android: only the VR app has it; macOS has no headset software
+            set(psp_openxr_default "")
+        else()
+            set(psp_openxr_default ${CMAKE_CURRENT_SOURCE_DIR}/third_party/openxr)
+        endif()
+        set(PSPRECOMP_OPENXR_INCLUDE "${psp_openxr_default}" CACHE PATH "Folder with openxr/openxr.h: builds the VR headset output (docs/VR.md); empty = left out")
+        if(PSPRECOMP_OPENXR_INCLUDE)
+            list(APPEND PSP_VKGL_SOURCES src/vk/psp_xr.cpp)
+        endif()
         list(APPEND PSP_VKGL_SOURCES src/vk/psp_vk_rt.cpp)   # ray-queried shadows (desktop; Android with a custom driver that has ray query)
         message(STATUS "psprecomp: Vulkan backend enabled")
     elseif(PSPRECOMP_REQUIRE_VULKAN)
@@ -288,6 +297,10 @@ set(RUNTIME_SOURCES
     src/psp_event_loop.cpp
     src/psp_rumble.cpp
     src/psp_debug_cam.cpp
+    src/psp_vr.cpp
+    src/psp_vr_marks.cpp
+    src/psp_vr_room.cpp
+    src/psp_vr_mirror.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_env_win.cpp
@@ -614,6 +627,10 @@ target_link_libraries(psprecomp_runtime PRIVATE
 if(PSP_VKGL_SOURCES)
     target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_VKGL)
     target_include_directories(psprecomp_core PRIVATE ${PSP_VKGL_INCLUDES})
+    if(PSPRECOMP_OPENXR_INCLUDE)
+        target_compile_definitions(psprecomp_core PRIVATE PSPRECOMP_OPENXR)
+        target_include_directories(psprecomp_core PRIVATE ${PSPRECOMP_OPENXR_INCLUDE})
+    endif()
     if(ANDROID AND NOT PSP_ANDROID_GLSLANG)
         target_compile_definitions(psprecomp_core PRIVATE PSPVK_NO_GLSLANG)   # no compiler: only the SPIR-V cache
     endif()
@@ -696,6 +713,15 @@ add_test(NAME astc_levels COMMAND test_astc_levels)
 add_executable(test_refl_table tests/test_refl_table.cpp src/psp_refl_table.cpp)
 target_include_directories(test_refl_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME refl_table COMMAND test_refl_table)
+add_executable(test_vkgl_memfit tests/test_vkgl_memfit.cpp)
+target_include_directories(test_vkgl_memfit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vk)
+add_test(NAME vkgl_memfit COMMAND test_vkgl_memfit)
+add_executable(test_vkgl_record tests/test_vkgl_record.cpp)
+target_link_libraries(test_vkgl_record PRIVATE $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
+add_test(NAME vkgl_record COMMAND test_vkgl_record)
+add_executable(test_dynres tests/test_dynres.cpp)
+target_include_directories(test_dynres PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME dynres COMMAND test_dynres)
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
@@ -711,6 +737,8 @@ add_test(NAME rt_level COMMAND test_rt_level)
 add_executable(test_quality tests/test_quality.cpp)
 target_include_directories(test_quality PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME quality COMMAND test_quality)
+add_executable(test_xr_runtime tests/test_xr_runtime.cpp)
+add_test(NAME xr_runtime COMMAND test_xr_runtime)
 add_executable(test_memcmp tests/test_memcmp.cpp)
 if(PSPRECOMP_FASTCMP)
     target_sources(test_memcmp PRIVATE src/psp_memcmp.cpp)
@@ -726,9 +754,6 @@ add_test(NAME edid COMMAND test_edid)
 add_executable(test_surround tests/test_surround.cpp)
 target_include_directories(test_surround PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
 add_test(NAME surround COMMAND test_surround)
-add_executable(test_vkgl_memfit tests/test_vkgl_memfit.cpp)
-target_include_directories(test_vkgl_memfit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vk)
-add_test(NAME vkgl_memfit COMMAND test_vkgl_memfit)
 add_executable(test_touch_moves tests/test_touch_moves.cpp)
 target_include_directories(test_touch_moves PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME touch_moves COMMAND test_touch_moves)
@@ -736,9 +761,6 @@ add_executable(test_achievements tests/test_achievements.cpp src/psp_achievement
 target_include_directories(test_achievements PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_achievements PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
 add_test(NAME achievements COMMAND test_achievements)
-add_executable(test_dynres tests/test_dynres.cpp)
-target_include_directories(test_dynres PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
-add_test(NAME dynres COMMAND test_dynres)
 add_executable(test_relief_height tests/test_relief_height.cpp src/psp_relief_height.cpp)
 target_include_directories(test_relief_height PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME relief_height COMMAND test_relief_height)
@@ -933,6 +955,11 @@ target_compile_options(test_ge_viewport PRIVATE
 )
 
 add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
+
+# Eye matrices of the stereo prototype (issue #132). Pure math.
+add_executable(test_vr tests/test_vr.cpp src/psp_vr.cpp src/psp_vr_marks.cpp)
+target_include_directories(test_vr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+add_test(NAME vr_tests COMMAND test_vr)
 
 # Frames in between: the rules for effect meshes (psp_pieces.h) and turning objects (psp_turn.h). Headers only.
 add_executable(test_blend tests/test_blend.cpp)

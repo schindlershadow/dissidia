@@ -900,7 +900,8 @@ static inline float vfpu_dot_finish(int32_t val, uint32_t ehi) {
 #if PPSSPP_ARCH(ARM64_NEON)
 
 // The reference, four lanes at a time. Bit-exact with it.
-static float vfpu_dot_neon(const float a[4], const float b[4]) {
+template <bool kFixNan>
+static inline float vfpu_dot_neon(const float a[4], const float b[4]) {
 	const uint32x4_t x = vld1q_u32((const uint32_t *)a);
 	const uint32x4_t y = vld1q_u32((const uint32_t *)b);
 	const uint32x4_t expBits = vdupq_n_u32(0x7F800000);
@@ -914,8 +915,16 @@ static float vfpu_dot_neon(const float a[4], const float b[4]) {
 	uint32x4_t emax = vpmaxq_u32(e, e);
 	emax = vpmaxq_u32(emax, emax);
 	const uint32_t ehi = vgetq_lane_u32(emax, 0);
-	if (ehi >= 0x7FF)
-		return vfpu_dot_special(a, b);
+	if (ehi >= 0x7FF) {
+		float r = vfpu_dot_special(a, b);
+		uint32_t bits;
+		memcpy(&bits, &r, sizeof(bits));
+		if (kFixNan && (bits & 0x7FFFFFFF) > 0x7F800000) {
+			bits = 0x7F800001;
+			memcpy(&r, &bits, sizeof(r));
+		}
+		return r;
+	}
 
 	// 24x24-bit products, kept to 2 extra bits with round-to-odd.
 	const uint32x4_t mantMask = vdupq_n_u32(0x007FFFFF), implicitBit = vdupq_n_u32(0x00800000);
@@ -1054,7 +1063,7 @@ static bool vfpu_dot_cpu_avx2() {
 
 float vfpu_dot(const float a[4], const float b[4]) {
 #if PPSSPP_ARCH(ARM64_NEON)
-	return vfpu_dot_neon(a, b);
+	return vfpu_dot_neon<false>(a, b);
 #elif PPSSPP_ARCH(SSE2)
 #ifdef VFPU_DOT_HAVE_AVX2
 	static const bool avx2 = vfpu_dot_cpu_avx2();
@@ -1066,6 +1075,12 @@ float vfpu_dot(const float a[4], const float b[4]) {
 	return vfpu_dot_reference(a, b);
 #endif
 }
+
+#if PPSSPP_ARCH(ARM64_NEON)
+// psp_vfpu_ops.cpp has it for the others: vfpu_dot, a NaN as 0x7f800001 and no subnormals. Those never leave vfpu_dot_finish, and a NaN only
+// comes from the special inputs, so the usual case needs no second look.
+float vfpu_native_dot(const float *s, const float *t) { return vfpu_dot_neon<true>(s, t); }
+#endif
 
 //==============================================================================
 // The code below attempts to exactly match behaviour of

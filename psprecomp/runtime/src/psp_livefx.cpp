@@ -4,6 +4,7 @@
 #include "psp_ge_vertex.h"
 #include "psp_livefx_sim.h"
 #include "psp_relief_height.h"
+#include "psp_vr.h"
 #include "psp_wind.h"
 #include "vk/vkgl.h"
 #include <atomic>
@@ -12,7 +13,9 @@
 #include <cstdio>
 #include <ctime>
 #include <memory>
+#include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -168,7 +171,7 @@ uniform vec4 u_move;   // way, sway
 uniform vec4 u_size;   // from, to, flicker, its rate
 uniform vec4 u_band;   // from, to, wind, alpha
 uniform vec4 u_who[4];
-uniform vec4 u_eye;
+uniform vec4 u_from;
 uniform int u_shape;
 out vec3 v_q;
 out vec4 v_col;
@@ -183,7 +186,7 @@ void main() {
     float a = u_band.w * (1.0 - smoothstep(0.36, 0.5, max(max(abs(r.x) / L.x, abs(r.y) / L.y), abs(r.z) / L.z))) * smoothstep(1.8, 4.5, dist);   // none in front of the lens
     if (u_band.y > u_band.x) a *= smoothstep(u_band.x, u_band.x + 0.3, p.y) * (1.0 - smoothstep(mix(u_band.x, u_band.y, 0.4), u_band.y, p.y));
     for (int j = 0; j < 4; j++) if (u_who[j].w > 0.0) {   // and little in front of a fighter
-        vec3 d = u_who[j].xyz - u_eye.xyz; float along = clamp(dot(p - u_eye.xyz, d) / dot(d, d), 0.0, 1.0); a *= mix(1.0, 0.25 + 0.75 * smoothstep(0.5, 1.5, length(p - u_eye.xyz - along * d)), along < 1.0 ? 1.0 : 0.0);
+        vec3 d = u_who[j].xyz - u_from.xyz; float along = clamp(dot(p - u_from.xyz, d) / dot(d, d), 0.0, 1.0); a *= mix(1.0, 0.25 + 0.75 * smoothstep(0.5, 1.5, length(p - u_from.xyz - along * d)), along < 1.0 ? 1.0 : 0.0);
     }
     a *= mix(1.0, pow(0.5 + 0.5 * sin(w * u_size.w), 1.0 + 14.0 * u_size.z) * (1.0 + u_size.z), min(1.0, u_size.z * 2.0));
     float size = mix(u_size.x, u_size.y, h1(i, 7.0) * h1(i, 7.0)), least = 0.0016 * dist; if (size < least) { a *= size / least; size = least; }
@@ -237,7 +240,9 @@ void main() { o_c = texture(u_src, v_uv); }
 GLuint link(const char* what, const std::vector<const char*>& vs, const std::vector<const char*>& fs) {
     char log[1024] = ""; const GLuint id = glCreateProgram(); GLuint made[2];
     for (int i = 0; i < 2; i++) {
-        const auto& src = i ? fs : vs; const GLuint sh = made[i] = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
+        auto src = i ? fs : vs; std::string eyes;   // in VR the last part, with main, is for both eyes
+        if (!i && std::strstr(src.back(), "u_eye_clip") == nullptr && what != std::string_view("copy")) { eyes = ge_shader_eyes_src(src.back()); src.back() = eyes.c_str(); }
+        const GLuint sh = made[i] = glCreateShader(i ? GL_FRAGMENT_SHADER : GL_VERTEX_SHADER);
         glShaderSource(sh, GLsizei(src.size()), src.data(), nullptr); glCompileShader(sh); glAttachShader(id, sh);
         GLint good = 0; glGetShaderiv(sh, GL_COMPILE_STATUS, &good);
         if (!good) { glGetShaderInfoLog(sh, sizeof log, nullptr, log); std::fprintf(stderr, "[LIVE] %s does not build:\n%s\n", what, log); }
@@ -259,7 +264,7 @@ struct Prog {
         }
         if (!id) return false;
         const float* w = sc.view; const float v[16] = {w[0], w[1], w[2], 0, w[3], w[4], w[5], 0, w[6], w[7], w[8], 0, w[9], w[10], w[11], 1};
-        glUseProgram(id); glUniformMatrix4fv(proj, 1, GL_FALSE, sc.proj); glUniformMatrix4fv(view, 1, GL_FALSE, v); gap(depth, dz, pz, sc);
+        glUseProgram(id); glUniformMatrix4fv(proj, 1, GL_FALSE, sc.proj); glUniformMatrix4fv(view, 1, GL_FALSE, v); ge_shader_eyes_to(id); gap(depth, dz, pz, sc);
         GeXform3D was{}; const float none[12] = {}; was.world = none; was.view = sc.was_view; was.proj = sc.was_proj;
         ge_shader_set_xform_prev(sc.was_view ? &was : nullptr); ge_shader_set_late(sc.late >= 0, std::max(sc.late, 0)); return true;
     }
@@ -363,7 +368,7 @@ void copy_textures(int size) {
 }
 void marks_draw(const ScreenFxScene& sc) {
     const MarkProg& p = mark_program(); if (!p.id || g_kept.empty()) return;
-    glUseProgram(p.id); glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f); Prog::gap(p.depth, p.dz, p.pz, sc);
+    glUseProgram(p.id); ge_shader_eyes_to(p.id); glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f); Prog::gap(p.depth, p.dz, p.pz, sc);
     if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
     if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, 0.0f);
     uint64_t tex = 0;
@@ -391,7 +396,7 @@ void marks_scene(GLuint fbo, int w, int h, const ScreenFxScene& sc, bool draw) {
     for (auto it = g_kept.begin(); it != g_kept.end();) { const uint32_t id = it->first; if (std::none_of(g_cracks.pieces.begin(), g_cracks.pieces.end(), [&](const auto& p) { return p.id == id && p.ours; })) it = g_kept.erase(it); else ++it; }
     copy_textures(level >= 3 ? 1024 : 512);
     if (!draw || (g_kept.empty() && g_cracks.bursts.empty())) return;
-    if (l.depth) { depth_copy(fbo, w, h); g_copy = true; }
+    if (l.depth && psp_vr::mode() == psp_vr::Mode::Off) { depth_copy(fbo, w, h); g_copy = true; }
     if (g_kept.empty()) return;
     begin(fbo, w, h, sc); marks_draw(sc); end();
 }
@@ -441,7 +446,7 @@ double air_clock(double now, double stop) {   // with stops: every 4 + stop seco
 void air(GLuint fbo, int w, int h, const ScreenFxScene& sc) {   // over the finished scene
     if (!g_stage.n_air || !g_n_who) return;   // only in a fight
     AirProg& p = g_air_prog; const bool fresh = !p.p.tried; begin(fbo, w, h, sc); if (!p.p.use(sc)) { end(); return; }
-    if (fresh) { const auto u = [&](const char* s) { return glGetUniformLocation(p.p.id, s); }; p.b = u("u_b"); p.move = u("u_move"); p.size = u("u_size"); p.band = u("u_band"); p.who = u("u_who"); p.eye = u("u_eye"); p.shape = u("u_shape"); }
+    if (fresh) { const auto u = [&](const char* s) { return glGetUniformLocation(p.p.id, s); }; p.b = u("u_b"); p.move = u("u_move"); p.size = u("u_size"); p.band = u("u_band"); p.who = u("u_who"); p.eye = u("u_from"); p.shape = u("u_shape"); }
     float eye[3], at[3], at_was[3], who[16] = {}; const float* const V = sc.was_view;
     eye_of(sc.view, eye); for (int k = 0; k < 3; k++) at[k] = eye[k] - 10.0f * sc.view[3 * k + 2];   // the box lies in front of the camera
     if (V) { eye_of(V, at_was); for (int k = 0; k < 3; k++) at_was[k] -= 10.0f * V[3 * k + 2]; }

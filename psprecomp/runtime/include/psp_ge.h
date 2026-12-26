@@ -139,6 +139,8 @@ struct GeState {
 
     /// Zero-initialize all fields.
     void reset() { std::memset(this, 0, sizeof(*this)); }
+
+    uint32_t mark;            // set by the game module's own NOPs (0x00A5xxxx, vr_hud.cpp): which part of the HUD the draws belong to
 };
 
 /// Initialize the GE subsystem. Call once before any display list processing.

@@ -1738,6 +1738,10 @@ bool overlay_view(const std::function<void(const OverlayPic&)>& fn) {
     fn(o);
     return true;
 }
+bool overlay_opaque() {
+    std::lock_guard<std::mutex> g(g_ovl_mu);
+    return g_menu ? !g_menu_translucent : g_ovl_active;
+}
 bool overlay_fetch(std::vector<uint32_t>& out, int* w, int* h, bool* translucent) {
     return overlay_view([&](const OverlayPic& o) {
         out.assign(o.px, o.px + size_t(o.w) * size_t(o.h));

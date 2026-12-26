@@ -47,7 +47,7 @@ Source: every call of the task-creation thunk `FUN_08865088(list, flags, priorit
 ## Managers created through their own constructors (name seen in strings)
 `OBJ_MANAGER__ExecAllTask / ExecTask / DrawTask / DrawShadowTask / DrawAfterShadowTask / DrawAlphaScreenTask / DestroyTask` (every actor is ticked and drawn by the object manager, `FUN_08841798` is its task function; `*(0x089D4958)`),
 `PAD_MANAGER__ReadTask` (pad polling; see the pad link in multiplayer.md), `NETWORK_MANAGER__Update` (`FUN_0890E794`), `EFFECT_MANAGER__MainTask / ExecBefore / ExecAfter / DrawFirst / DrawSecond / DrawBefore / DrawAfter`,
-`OBJ_CAMERA_MANAGER__DrawTask`, `ACHASE_MODE_MANAGER__Update` (the chase camera mode, "A chase"), `MAP__CullingTask / DrawTask / DrawAfterChrTask`, `MAP_DISTORTION_MANAGER__Draw`, `DEPTH_BLUR__Draw`, `SEPIA__Draw`,
+`OBJ_CAMERA_MANAGER__DrawTask`, `ACHASE_MODE_MANAGER__Update` (the chase camera mode, "A chase"), `MAP__CullingTask / DrawTask / DrawAfterChrTask` (culling = `FUN_088935CC`, camera-hud.md 2.1), `MAP_DISTORTION_MANAGER__Draw`, `DEPTH_BLUR__Draw`, `SEPIA__Draw`,
 `SOUND_MANAGER__ExecTask`, `I_SCREEN_SHAKE__ExecTask`, `VOLATILE_MEMORY_LOADER__Update`, `GRAPHICS__DlStartTask / DlSendTask / DlFinishTask`, `pBVSYNC__VsyncTask`, `BFRAMETIME__ExecTask`, `GAME_MODE__ExecTask`, `OVERLAY_MODE__MainTask` (`FUN_08933F50`, the overlay switcher: title / menu / battle), `MENU_MANAGER__ExecuteUpdate / Draw / DrawAfter`, `COMMON_MENU__Update`, `SYSTEM_FONT__Update / Draw`.
 
 ## Reading the battle ones

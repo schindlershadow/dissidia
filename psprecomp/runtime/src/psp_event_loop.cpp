@@ -8,6 +8,7 @@
 #include "psp_gl_window.h"
 #include "psp_event_loop.h"
 #include "psp_debug_cam.h"
+#include "psp_vr.h"
 #include "psp_mark.h"
 #include "psp_runtime.h"
 #include "psp_render_queue.h"
@@ -153,7 +154,7 @@ bool psp_ctrl_take_mouse_look(float* x, float* y) {
 // a free camera (psp_ctrl_take_camera_recenter). L3 together with R3 is the settings menu hotkey, so a press
 // while L3 is down, or while the menu is open, is not a request.
 static std::atomic<bool> g_recenter_request{false};
-bool psp_ctrl_take_camera_recenter() { return g_recenter_request.exchange(false); }
+bool psp_ctrl_take_camera_recenter() { const bool r = g_recenter_request.exchange(false); if (r) psp_vr::recenter(); return r; }
 
 namespace {
 constexpr uint32_t P_SELECT = 0x0001, P_START = 0x0008, P_UP = 0x0010,
@@ -428,7 +429,7 @@ void publish_input() {
     const uint32_t pad_buttons = pad_ok ? g_pad_buttons : 0;
     const uint32_t pad_triggers = pad_ok ? g_pad_triggers : 0;
     const int16_t lx_raw = pad_ok ? g_lx_raw : 0, ly_raw = pad_ok ? g_ly_raw : 0;
-    const int16_t rx_raw = pad_ok ? g_rx_raw : 0, ry_raw = pad_ok ? g_ry_raw : 0;
+    int16_t rx_raw = pad_ok ? g_rx_raw : 0, ry_raw = pad_ok ? g_ry_raw : 0;
     // The left stick as the game reads it (keyboard arrows stand in while the pad stick is centred)
     uint8_t lx = axis_to_psp(lx_raw), ly = axis_to_psp(ly_raw);
     if (lx == 128 && ly == 128 && !g_arrows_dpad_only && g_kb_arrows) {
@@ -449,6 +450,7 @@ void publish_input() {
         g_host_ranalog.store(0x8080, std::memory_order_relaxed);
         return;
     }
+    if (psp_vr::arena_stick(rx_raw / 32767.f, -ry_raw / 32767.f)) rx_raw = ry_raw = 0;   // headset, view 2: it moves the viewer
     uint32_t kb = g_kb_buttons;
     if (g_fight_cam.load(std::memory_order_relaxed) && g_kb_arrows && !g_arrows_dpad_only) {   // in a fight the direction keys steer only (the D-pad is the camera there)
         for (const auto& h : g_kb_held) if (h.second.arrow) kb &= ~h.second.buttons;
@@ -519,7 +521,7 @@ void test_fill_pad(SDL_GameController* gc, PspInputSample* out) {
     out->lraw_y = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_LEFTY);
     out->lt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT);
     out->rt = SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERRIGHT);
-    const padmap::Layout& lay = padmap::layout(pad_guid(gc));
+    const padmap::Layout lay = padmap::layout(pad_guid(gc));
     out->pad_map.assign(SDL_CONTROLLER_BUTTON_MAX, std::string());
     for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i) {
         if (SDL_GameControllerGetButton(gc, SDL_GameControllerButton(i))) out->pad_buttons |= 1u << i;
@@ -599,7 +601,7 @@ bool psp_input_sample(int player, PspInputSample* out) {
     out->present = true;
     { const char* n = SDL_GameControllerName(gc); out->name = n ? n : "Controller"; }
     uint32_t b = 0;
-    const padmap::Layout& lay2 = padmap::layout(pad_guid(gc));
+    const padmap::Layout lay2 = padmap::layout(pad_guid(gc));
     for (int i = 0; i < SDL_CONTROLLER_BUTTON_MAX; ++i)
         if (SDL_GameControllerGetButton(gc, SDL_GameControllerButton(i))) b |= lay2.in[i];
     if (SDL_GameControllerGetAxis(gc, SDL_CONTROLLER_AXIS_TRIGGERLEFT) > 16000) b |= lay2.in[padmap::I_LT];
@@ -634,6 +636,7 @@ void pad_open(int device_index) {
     pad_reconcile();
 }
 
+void pad_axis(uint8_t axis, int16_t v);
 void pad_close(SDL_JoystickID id) {
     auto it = g_pads.find(id);
     if (it == g_pads.end()) return;
@@ -643,11 +646,17 @@ void pad_close(SDL_JoystickID id) {
     g_pads.erase(it);
     g_pstate.erase(id);
     g_hidden.erase(id);
-    if (g_pads.empty()) {  // nothing left to hold buttons down
-        g_pad_buttons = g_pad_triggers = 0;
-        g_lx_raw = g_ly_raw = g_rx_raw = g_ry_raw = 0;
-    }
+    g_lx_raw = g_ly_raw = g_rx_raw = g_ry_raw = 0;   // nothing stays held from it
+    g_l3_raw = false;
+    if (g_pads.empty()) g_pad_buttons = g_pad_triggers = 0;
     pad_reconcile();
+    for (auto& pr : g_pads) {   // a stick held still on another pad sends no event of its own
+        if (!pad_allowed(pr.first)) continue;
+        for (int a = SDL_CONTROLLER_AXIS_LEFTX; a <= SDL_CONTROLLER_AXIS_RIGHTY; ++a)
+            if (const int16_t v = SDL_GameControllerGetAxis(pr.second, SDL_GameControllerAxis(a)); v > 8000 || v < -8000) pad_axis(uint8_t(a), v);
+        if (SDL_GameControllerGetButton(pr.second, SDL_CONTROLLER_BUTTON_LEFTSTICK)) g_l3_raw = true;
+    }
+    publish_input();
 }
 
 // The analogue triggers count as pressed from ~18% travel: with a higher threshold, R + X (dodge) pressed together
@@ -978,6 +987,7 @@ static void handle_sdl_event(const SDL_Event& ev) {
 static SDL_Window*  g_window     = nullptr;
 static std::string  g_window_title = "PSPrecomp Runtime";
 // A game module names its window (the title shown in the taskbar / window list).
+const char* psp_window_title() { return g_window_title.c_str(); }
 void psp_set_window_title(const char* title) {
     if (!title || !*title) return;
     g_window_title = title;
@@ -1518,6 +1528,11 @@ int psp_runtime_init_sdl() {
         std::fprintf(stderr, "[RT] NOTICE: %s\n", msg);
         ge_draw_toast_deferred(msg, 12000, 10);
     }
+    if (!use_vk) psp_vr::no_headset("VR needs Vulkan");
+    if (*psp_vr::headset_missing()) {
+        static const std::string msg = std::string("VR headset not in use: ") + psp_vr::headset_missing() + ".";
+        ge_draw_toast_deferred(msg.c_str(), 12000, 10);
+    }
     std::fprintf(stderr, "[RT] SDL/GL initialized (480x272)\n");
     psp_startup_mark("SDL/GL initialised");
     return 0;
@@ -1800,6 +1815,9 @@ void psp_runtime_shutdown() {
     }
 
     step("gl context");
+#ifdef __ANDROID__
+    if (psp_vr::headset_wanted()) return;   // the session is over and the app no longer in front: SDL_Quit never came back on the Quest 3 (the process ends right after this)
+#endif
     // 5. Destroy SDL window
     if (g_window) {
         SDL_DestroyWindow(g_window);

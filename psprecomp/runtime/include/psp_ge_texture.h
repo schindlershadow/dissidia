@@ -74,6 +74,8 @@ GLuint ge_texture_bind(
 /// the current texture: clamp-to-edge wrap, filter from GE TEXFILTER. Does not
 /// touch the texture cache.
 GLuint ge_texture_bind_external(GLuint gl_tex, const GeState& state);
+/// Before an untextured draw into `target`: unbinds it if it is still the current texture (texture unit 0 must be active).
+void ge_texture_release(GLuint target);
 
 /// Invalidate the entire texture cache (debug/reset).
 void ge_texture_invalidate_all();

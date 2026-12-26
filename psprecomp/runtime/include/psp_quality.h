@@ -2,6 +2,7 @@
 // Quality presets (Settings > Graphics > Quality, saved as `quality`, env PSPRECOMP_QUALITY). A preset gives a value to every row below that the
 // player has not set (settings.ini) and the environment does not set. docs/GRAPHICS.md "Quality presets".
 #include <cstring>
+#include <initializer_list>
 
 enum PspQuality { PSP_Q_AUTO = -1, PSP_Q_BATTERY, PSP_Q_LOW, PSP_Q_MEDIUM, PSP_Q_HIGH, PSP_Q_ULTRA, PSP_Q_COUNT };
 struct PspQualityRow { const char* key; const char* env; const char* value[PSP_Q_COUNT]; };   // settings.ini key, its variable, Battery Saver / Low / Medium / High / Ultra
@@ -35,6 +36,18 @@ inline int psp_quality_auto(const PspHardware& h) {
     const int cpu = h.threads <= 0 ? PSP_Q_HIGH : h.threads < 4 ? PSP_Q_LOW : h.threads < 6 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     const int ram = h.ram_gb <= 0 ? PSP_Q_HIGH : h.ram_gb < 6 ? PSP_Q_LOW : h.ram_gb < 11 ? PSP_Q_MEDIUM : PSP_Q_HIGH;
     return gpu < cpu ? (gpu < ram ? gpu : ram) : (cpu < ram ? cpu : ram);
+}
+/// A headset, whatever the preset: null: the preset's value. Ray tracing and smooth edges know one eye only and stay off; `standalone` (the game runs on the headset itself) has no
+/// time for the other effects of the finished picture either (shading in corners, reflections). With Automatic there (`automatic`): a sharper picture the lower the refresh rate hz is (0: not known yet), so that a fight of six stays under
+/// the time of one picture; Dynamic Resolution takes care of the rest.
+inline const char* psp_quality_headset(const char* key, bool standalone, bool automatic, int hz) {
+    for (const char* k : {"rt_shadow_level", "rt_refl_level", "post_aa"}) if (!std::strcmp(key, k)) return "0";
+    if (!standalone) return nullptr;
+    for (const char* k : {"ssao", "contact_shadows", "ssr"}) if (!std::strcmp(key, k)) return "0";
+    if (!automatic) return nullptr;
+    if (!std::strcmp(key, "menu_render_scale")) return "3";
+    if (!std::strcmp(key, "render_scale")) return hz <= 72 ? "3" : hz <= 80 ? "2.5" : hz <= 90 ? "2" : "1.5";
+    return nullptr;
 }
 inline constexpr const char* k_quality_keys[PSP_Q_COUNT] = {"battery", "low", "medium", "high", "ultra"};
 inline int psp_quality_parse(const char* s) {

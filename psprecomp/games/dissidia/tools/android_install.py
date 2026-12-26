@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Install the Android build on a connected device with adb and copy the game's files to it.
 
-  android_install.py <workdir> [--adb PATH] [--apk FILE] [--serial S] [--no-data] [--only NAME,NAME]
+  android_install.py <workdir> [--adb PATH] [--apk FILE] [--serial S] [--no-data] [--only NAME,NAME] [--package org.psprecomp.vr]
 
 Needs adb (Android platform-tools, https://developer.android.com/tools/releases/platform-tools) in PATH, next to the release's android/
 folder, or given with --adb, and a device with USB or wireless debugging on. Installs <workdir>/android/dissidia.apk, then copies the
@@ -18,7 +18,6 @@ import sys
 import tarfile
 
 PACKAGE = "org.psprecomp.game"
-DEVICE_DIR = "/sdcard/Android/data/%s/files/game" % PACKAGE
 DEFAULT_PARTS = ["disc0", "ms0", "voice_jp", "movie_jp", "mods"]
 
 
@@ -47,7 +46,9 @@ def main():
     ap.add_argument("--serial")
     ap.add_argument("--no-data", action="store_true", help="install the APK only")
     ap.add_argument("--only", help="comma-separated folders to copy (default: %s)" % ",".join(DEFAULT_PARTS))
+    ap.add_argument("--package", default=PACKAGE, help="the app to copy to (org.psprecomp.vr: the VR test app, docs/VR.md)")
     a = ap.parse_args()
+    device_dir = "/sdcard/Android/data/%s/files/game" % a.package
     work = os.path.abspath(a.workdir)
     apk = a.apk or os.path.join(work, "android", "dissidia.apk")
     if not os.path.isfile(apk):
@@ -73,7 +74,7 @@ def main():
     if a.no_data:
         return
     parts = a.only.split(",") if a.only else DEFAULT_PARTS
-    run(["shell", "mkdir", "-p", DEVICE_DIR])
+    run(["shell", "mkdir", "-p", device_dir])
     for name in parts:
         src = os.path.join(work, name)
         if not os.path.isdir(src):
@@ -81,14 +82,14 @@ def main():
                 die("%s is missing: nothing to copy" % src)
             continue
         print("Copying %s ..." % name, flush=True)
-        p = subprocess.Popen(adb + ["exec-in", "tar xf - -C %s" % DEVICE_DIR], stdin=subprocess.PIPE)
-        with tarfile.open(fileobj=p.stdin, mode="w|") as t:
+        p = subprocess.Popen(adb + ["exec-in", "tar xf - -C %s" % device_dir], stdin=subprocess.PIPE)
+        with tarfile.open(fileobj=p.stdin, mode="w|", dereference=True) as t:
             t.add(src, arcname=name)
         p.stdin.close()
         if p.wait() != 0:
             die("copying %s failed (exec-in unsupported? update platform-tools)" % name)
     # files copied by adb belong to the shell user: make them writable for the app (saves, settings)
-    run(["shell", "chmod", "-R", "a+rwX", DEVICE_DIR])
+    run(["shell", "chmod", "-R", "a+rwX", device_dir])
     print("Done. Start \"Dissidia 012\" on the device. Touch the screen to show the on-screen controls.", flush=True)
 
 

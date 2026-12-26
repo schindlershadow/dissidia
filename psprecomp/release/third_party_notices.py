@@ -65,6 +65,8 @@ IN_REPO = [
      "runtime/third_party/rcheevos/LICENSE"),
     ("XZ Embedded (Lasse Collin and others)", "0BSD", "xz decompression of mod deltas (runtime/third_party/xz-embedded)",
      "runtime/third_party/xz-embedded/COPYING"),
+    ("OpenXR headers (github.com/KhronosGroup/OpenXR-SDK)", "Apache-2.0 OR MIT", "headers of the VR headset output (runtime/third_party/openxr), nothing linked",
+     "runtime/third_party/openxr/LICENSE"),
     ("Vulkan Memory Allocator (AMD)", "MIT", "GPU memory of the Vulkan renderer (runtime/third_party/vk_mem_alloc.h)",
      "runtime/third_party/vk_mem_alloc.h"),
     ("glad 2 loader", "(WTFPL OR CC0-1.0) AND Apache-2.0", "the OpenGL loader (runtime/src/glad.c, runtime/include/glad)", None),

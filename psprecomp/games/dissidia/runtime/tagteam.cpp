@@ -5,6 +5,7 @@
 //   PSPRECOMP_TAGTEAM=1        turn the spike on
 //   PSPRECOMP_TAGTEAM_EXTRAS=n 1 = the enemy's second fighter, 2 = the human's partner, 3 = both (default)
 //   PSPRECOMP_TAGTEAM_LOG=1    log what the hook does
+#include "psp_vr.h"
 #include "psp_env_gen.h"
 #include <utility>
 #include "psp_env_hot.h"
@@ -18324,6 +18325,7 @@ void ao9_extra_step(const Extra& e) {
     ao9_call(k, E, M, kind, by);
 }
 }  // namespace
+bool dissidia_tagteam_killcam() { return g_xko.t0 >= 0.f && g_xko.gen == g_battle_gen; }   // an extra's kill camera runs (view only: framerate.cpp, camera.cpp)
 bool dissidia_tagteam_sp_assist_on() { return g_sp_assist_on || g_ffa; }   // free-for-all: always On (no Assist Off in FFA)
 void dissidia_tagteam_sp_assist_toggle() { if (g_ffa) { std::fprintf(stderr, "[TTSP] Assist: On (free-for-all has no Assist Off)\n"); return; } g_sp_assist_on = !g_sp_assist_on; std::fprintf(stderr, "[TTSP] Assist: %s\n", g_sp_assist_on ? "On" : "Off"); }
 namespace {
@@ -19433,6 +19435,7 @@ void split_takeover(uint32_t S, uint32_t T) {
 }
 int dissidia_tagteam_split_views() {
     const int n = split_cfg();
+    if (psp_vr::headset()) return 0;   // (one player wears it: one picture)
     if (!(n && g_bs && g_ram && g_hud_up && !comms_battle())) return 0;   // g_hud_up: the battle ticks the HUD (a fight is running)
     const uint32_t ph = rd(g_bs + 72u);
     return ph < 3u || (ph > 3u && g_decided) || exb_running() ? 0 : n;   // the intro, an EX Burst and the finish are for everybody: one picture in the whole window

@@ -894,6 +894,13 @@ static uint32_t average_rgba(const uint8_t* px, long n) {
 
 extern bool ge_draw_prefilter(GLuint tex, float* bias);   // psp_ge_draw.cpp
 
+// An untextured draw into `target` after a pass that read it: still bound, it counts as read again, and the Vulkan layer copies the whole
+// picture first (4-6 times a picture in a 3v3).
+void ge_texture_release(GLuint target) {
+    if (g_bound_tex != target && g_bound_tex != ~0u) return;
+    bind_tex2d(0);
+}
+
 GLuint ge_texture_bind_external(GLuint gl_tex, const GeState& state) {
     g_bound_pack_id = 0;
     g_bound_avg = 0xFF808080u;

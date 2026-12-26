@@ -11,6 +11,7 @@
 
 #include <ft2build.h>
 #include FT_FREETYPE_H
+#include FT_OUTLINE_H
 #include <tuple>
 
 #include <cmath>
@@ -571,14 +572,32 @@ const CGlyph& cached_glyph(FT_Face face, unsigned px, FT_UInt gi) {
     return c;
 }
 
+static std::mutex g_text_mu;   // the text faces
+float font_outline(uint32_t letter, std::vector<std::vector<std::pair<float, float>>>* loops) {
+    std::lock_guard<std::mutex> lk(g_text_mu);
+    const FT_Face face = faces().bold; if (!face || FT_Load_Char(face, letter, FT_LOAD_NO_SCALE | FT_LOAD_NO_BITMAP) || face->glyph->format != FT_GLYPH_FORMAT_OUTLINE) return 0.f;
+    struct To { std::vector<std::vector<std::pair<float, float>>>& l; float k; std::pair<float, float> at(const FT_Vector* v) const { return {float(v->x) * k, float(v->y) * k}; } } to{*loops, 1.f / float(face->units_per_EM)};
+    FT_Outline_Funcs f = {};
+    f.move_to = [](const FT_Vector* a, void* p) { To& t = *static_cast<To*>(p); t.l.push_back({t.at(a)}); return 0; };
+    f.line_to = [](const FT_Vector* a, void* p) { To& t = *static_cast<To*>(p); t.l.back().push_back(t.at(a)); return 0; };
+    f.conic_to = [](const FT_Vector* c, const FT_Vector* a, void* p) {
+        To& t = *static_cast<To*>(p); const auto p0 = t.l.back().back(), p1 = t.at(c), p2 = t.at(a);
+        for (int i = 1; i <= 4; i++) { const float u = float(i) / 4.f, v = 1.f - u; t.l.back().push_back({v * v * p0.first + 2 * u * v * p1.first + u * u * p2.first, v * v * p0.second + 2 * u * v * p1.second + u * u * p2.second}); }
+        return 0; };
+    f.cubic_to = [](const FT_Vector* c, const FT_Vector* d, const FT_Vector* a, void* p) {
+        To& t = *static_cast<To*>(p); const auto p0 = t.l.back().back(), p1 = t.at(c), p2 = t.at(d), p3 = t.at(a);
+        for (int i = 1; i <= 6; i++) { const float u = float(i) / 6.f, v = 1.f - u, a0 = v * v * v, a1 = 3 * u * v * v, a2 = 3 * u * u * v, a3 = u * u * u; t.l.back().push_back({a0 * p0.first + a1 * p1.first + a2 * p2.first + a3 * p3.first, a0 * p0.second + a1 * p1.second + a2 * p2.second + a3 * p3.second}); }
+        return 0; };
+    FT_Outline_Decompose(&face->glyph->outline, &f, &to);
+    return float(face->glyph->advance.x) * to.k;
+}
 float MenuLayer::text(const std::string& str, bool bold, float em, float x, float baseline, LayerColor c, bool measure_only) {
     psp_spike::Scope pf_spk_(psp_spike::P_HUD);
     Faces& f = faces();
     FT_Face face = bold ? f.bold : f.reg;
     if (!face) return 0.f;
     em = std::max(em, min_em);
-    static std::mutex mu;
-    std::lock_guard<std::mutex> lk(mu);
+    std::lock_guard<std::mutex> lk(g_text_mu);
     const unsigned px = unsigned(std::lround(em * S()));
     if (cache_on_ && !measure_only) { note(4); note(bold); notef(em); notef(x); notef(baseline); notef(c.r); notef(c.g); notef(c.b); notef(c.a); note_state(); uint64_t sh = 1469598103934665603ull; for (unsigned char ch : str) sh = (sh ^ ch) * 1099511628211ull; note(sh); note(str.size()); }
     const bool draw = !measure_only && (!cache_on_ || gate());

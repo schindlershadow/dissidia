@@ -20,6 +20,9 @@ namespace dissidia {
 
 struct LayerColor { float r, g, b, a; };   // 0..255 for r, g, b; 0..1 for a
 
+/// The outline of one letter (Unicode) of the game's bold text font, in font sizes, y up; returns how far the next one stands.
+float font_outline(uint32_t letter, std::vector<std::vector<std::pair<float, float>>>* loops);
+
 class MenuLayer {
 public:
     // PSPRECOMP_MENUFPS_LOG=1: one line a second per screen.

@@ -30,6 +30,8 @@ float g_busy_prio = 0;
 bool g_log = false;
 SDL_Haptic* g_haptic = nullptr;
 bool g_haptic_tried = false;
+bool g_device_ran = false;                              // the pattern used the device's vibrator
+std::chrono::steady_clock::time_point g_still_at{};     // when to stop it once more
 
 float scale() { const int v = g_level.load(); return v <= 0 ? 0.f : v == 1 ? 0.45f : v == 2 ? 0.75f : 1.f; }
 
@@ -169,7 +171,7 @@ void play_step(const PspRumbleStep& r) {
                                         static_cast<Uint32>(r.ms + 20)) == 0;   // (+20 ms: no gap before the next step starts)
     if (!done) {
         if (r.low <= 0.f && r.high <= 0.f) { device_stop(); done = true; }
-        else done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
+        else g_device_ran |= done = device_vibrate(std::max(r.low, r.high) * k, r.ms + 20);
     }
     if (g_log) std::fprintf(stderr, "[RUMBLE] t=%u ms low %.2f high %.2f %d ms x%.2f -> %s\n", static_cast<unsigned>(SDL_GetTicks()), r.low, r.high, r.ms, k, done ? "played" : "no vibration device");
 }
@@ -187,12 +189,16 @@ void psp_rumble_pump() {
     }
     {
         std::lock_guard<std::mutex> lk(g_m);
-        if (g_req.fresh) { g_play.swap(g_req.steps); g_req.steps.clear(); g_req.fresh = false; g_step = 0; g_step_end = now; if (g_play.empty()) return; play_step(g_play[0]); g_step_end = now + std::chrono::milliseconds(g_play[0].ms); return; }
+        if (g_req.fresh) { g_play.swap(g_req.steps); g_req.steps.clear(); g_req.fresh = false; g_step = 0; g_step_end = now; g_still_at = {}; if (g_play.empty()) return; play_step(g_play[0]); g_step_end = now + std::chrono::milliseconds(g_play[0].ms); return; }
     }
+    // A Bluetooth pad behind Android's vibrator can lose the stop and hums on until the next vibration; Android sends nothing for a
+    // vibrator it takes for idle, so: one hardly felt vibration, which ends with a stop of its own.
+    if (g_still_at != std::chrono::steady_clock::time_point{} && now >= g_still_at) { g_still_at = {}; device_vibrate(0.004f, 30); }
     if (g_play.empty() || now < g_step_end) return;
     if (++g_step >= g_play.size()) {   // the pattern is over: make sure the motors stop
         g_play.clear();
         if (SDL_GameController* gc = psp_rumble_p1_pad()) SDL_GameControllerRumble(gc, 0, 0, 1);
+        if (g_device_ran) { device_stop(); g_device_ran = false; g_still_at = now + std::chrono::milliseconds(150); }
         return;
     }
     play_step(g_play[g_step]);

@@ -30,15 +30,16 @@ struct Layout { uint32_t in[N_INPUTS]; };   // what each input does: a PSP butto
 // The defaults depend on Controls > L / R Buttons and on PSPRECOMP_SWAP_AB / PSPRECOMP_PAD_L2 / _R2 (set once by the event loop).
 void set_defaults(bool swap_ab, bool lr_triggers, uint32_t l2_mask, uint32_t r2_mask);
 Layout default_layout();
-const Layout& layout(const std::string& guid);      // default + this controller's saved changes (settings.ini "pad.<guid>")
+void set_vr_pad(const std::string& guid);           // the headset's own controllers: the grips are the analog triggers (dodge, dash) and the left stick's click is Select
+Layout layout(const std::string& guid);             // default + this controller's saved changes (settings.ini "pad.<guid>")
 bool layout_is_default(const std::string& guid);
 // Make `action` (index into kActions) answer to `input`; the action's old input(s) are released (the first one takes
 // over what `input` did before: a swap). Saved. Returns a note ("Square is now unbound") when something was left
 // without an input, else "".
 std::string bind(const std::string& guid, int action, int input);
 void reset(const std::string& guid);                // back to the defaults (the saved entry is cleared)
-std::string input_name(int input, int style /*PspPromptStyle*/, bool deck, int type);   // type: SDL_GameControllerType, for the PlayStation pads' Share and Options
-std::string describe(const Layout& l, int action, int style, bool deck, int type);   // "A + LT" or "Unbound"
+std::string input_name(int input, int style /*PspPromptStyle*/, bool deck, int type, const std::string& guid = "");   // type: SDL_GameControllerType, for the PlayStation pads' Share and Options
+std::string describe(const Layout& l, int action, int style, bool deck, int type, const std::string& guid = "");   // "A + LT" or "Unbound"
 std::string mask_name(uint32_t mask);                // "Cross", "R + Cross", "Camera re-center"
 int  action_of_mask(uint32_t mask);                  // -1 when no row stands for it
 // The input that presses exactly `mask` (a chord does not count), -1 = none. Of several: a face button, then a shoulder, a trigger, Back / Start,

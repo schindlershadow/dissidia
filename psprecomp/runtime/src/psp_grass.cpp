@@ -229,7 +229,7 @@ void psp_grass_draw(const GeGrass& g, const GeState& state, const GeXform3D& x, 
             }
             there = b.sent / sizeof(GeGrassVertex); glUseProgram(p.id); ge_shader_note_external_program();
             ge_shader_upload_to(p.u, state, &x, alpha_double); ge_shader_set_xform_prev(take.was); ge_shader_set_late(take.late >= 0, std::max(take.late, 0));
-            glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f);
+            ge_shader_eyes_to(p.id); glUniform4f(p.u.u_tex_remap, 1.0f, 1.0f, 0.0f, 0.0f);
             if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);
             if (p.u.u_alpha_override >= 0) glUniform1f(p.u.u_alpha_override, alpha_override >= 0.0f ? alpha_override + 1.0f : 0.0f);
             Done& o = g_done.emplace_back(); o.state = state; o.x = x; o.vao = b.vao; o.far = g.far; o.leaves = g.leaves; if (g.leaves && p.u.u_alpha_test_enable >= 0) glUniform1i(p.u.u_alpha_test_enable, 0);   // the shader cuts
@@ -252,7 +252,7 @@ bool psp_grass_draw_again(const float view[12]) {
         if (d.leaves || d.ranges.empty() || std::memcmp(d.view, view, 48)) continue;
         d.x.world = d.world; d.x.view = d.view; d.x.proj = d.proj;
         d.state.texture_enable = d.state.alpha_test_enable = false;   // only where they are counts
-        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false);
+        glUseProgram(p.id); ge_shader_upload_to(p.u, d.state, &d.x, false); ge_shader_eyes_to(p.id);
         d.was.world = d.was_world; d.was.view = d.was_view; d.was.proj = d.was_proj;
         ge_shader_set_xform_prev(d.moved ? &d.was : nullptr); ge_shader_set_late(d.late >= 0, std::max(d.late, 0));
         if (p.u.u_color_test_enable >= 0) glUniform1i(p.u.u_color_test_enable, 0);

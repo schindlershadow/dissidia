@@ -1,0 +1,165 @@
+--- a/src/freedreno/vulkan/tu_image.cc
++++ b/src/freedreno/vulkan/tu_image.cc
+@@ -812,6 +812,19 @@
+       if (TU_DEBUG(LAYOUT))
+          fdl_dump_layout(layout);
+ 
++      /* The proprietary driver has the pixels of a shared (opaque fd) image first, then the UBWC metadata,
++       * and 5300 bytes of its own. Match it, so that a compositor on that driver can share images with us.
++       */
++      if (modifier == DRM_FORMAT_MOD_INVALID && i == 0 && image->vk.mip_levels == 1 &&
++          (image->vk.external_handle_types & VK_EXTERNAL_MEMORY_HANDLE_TYPE_OPAQUE_FD_BIT)) {
++         if (layout->ubwc) {
++            const uint32_t layers = image->vk.array_layers;
++            layout->slices[0].offset = 0;
++            layout->ubwc_slices[0].offset = layout->layer_size * layers;
++         }
++         layout->size += 5300;
++      }
++
+       /* fdl6_layout can't take explicit offset without explicit pitch
+        * add offset manually for extra layouts for planes
+        */
+--- a/src/freedreno/vulkan/tu_knl_kgsl.cc
++++ b/src/freedreno/vulkan/tu_knl_kgsl.cc
+@@ -303,8 +303,10 @@
+       }
+    }
+ 
+-   struct kgsl_gpumem_alloc_id req = {
+-      .size = size,
++   /* HorizonOS denies the legacy GPUMEM_ALLOC_ID ioctl to untrusted apps.
++    * GPUOBJ_ALLOC/INFO/FREE are allowlisted and use the same KGSL backing. */
++   struct kgsl_gpuobj_alloc req = {
++       .size = size,
+    };
+ 
+    if (mem_property & VK_MEMORY_PROPERTY_HOST_CACHED_BIT) {
+@@ -335,10 +337,10 @@
+    int ret;
+ 
+    ret = safe_ioctl(dev->physical_device->local_fd,
+-                    IOCTL_KGSL_GPUMEM_ALLOC_ID, &req);
++                    IOCTL_KGSL_GPUOBJ_ALLOC, &req);
+    if (ret) {
+       return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-                       "GPUMEM_ALLOC_ID failed (%s)", strerror(errno));
++                       "GPUOBJ_ALLOC failed (%s)", strerror(errno));
+    }
+ 
+    struct tu_bo* bo = tu_device_lookup_bo(dev, req.id);
+@@ -347,7 +349,7 @@
+    *bo = (struct tu_bo) {
+       .gem_handle = req.id,
+       .size = req.mmapsize,
+-      .iova = req.gpuaddr,
++      .iova = 0,
+       .name = tu_debug_bos_add(dev, req.mmapsize, name),
+       .refcnt = 1,
+       .shared_fd = -1,
+@@ -362,6 +364,19 @@
+       result = kgsl_sparse_vma_map(dev, lazy_vma, bo, 0);
+    } else if (flags & TU_BO_ALLOC_REPLAYABLE) {
+       result = kgsl_bo_user_map(dev, bo, client_iova);
++   } else {
++      struct kgsl_gpuobj_info info = {
++         .id = req.id,
++      };
++
++      ret = safe_ioctl(dev->physical_device->local_fd,
++                       IOCTL_KGSL_GPUOBJ_INFO, &info);
++      if (ret) {
++         return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
++                          "GPUOBJ_INFO failed (%s)", strerror(errno));
++      }
++
++      bo->iova = info.gpuaddr;
+    }
+ 
+    if (result != VK_SUCCESS)
+@@ -505,14 +520,14 @@
+ 
+    TU_RMV(bo_destroy, dev, bo);
+ 
+-   struct kgsl_gpumem_free_id req = {
++   struct kgsl_gpuobj_free req = {
+       .id = bo->gem_handle
+    };
+ 
+    /* Tell sparse array that entry is free */
+    memset(bo, 0, sizeof(*bo));
+ 
+-   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req);
++   safe_ioctl(dev->physical_device->local_fd, IOCTL_KGSL_GPUOBJ_FREE, &req);
+ }
+ 
+ static VkResult
+@@ -566,18 +581,17 @@
+       if (result != VK_SUCCESS)
+          return result;
+    } else {
+-      /* For some cursed reason, the ioctl doesn't return the GPU address so
+-       * we have to query it.
+-       */
+-      struct kgsl_gpumem_get_info info = {
++      /* GPUOBJ_ALLOC does not return the GPU address. Use its matching
++       * allowlisted INFO ioctl instead of the legacy GPUMEM query. */
++      struct kgsl_gpuobj_info info = {
+          .id = req.id,
+       };
+ 
+       ret = safe_ioctl(dev->physical_device->local_fd,
+-                       IOCTL_KGSL_GPUMEM_GET_INFO, &info);
++                       IOCTL_KGSL_GPUOBJ_INFO, &info);
+       if (ret) {
+          return vk_errorf(dev, VK_ERROR_OUT_OF_DEVICE_MEMORY,
+-                          "GPUMEM_GET_INFO failed (%s)", strerror(errno));
++                          "GPUOBJ_INFO failed (%s)", strerror(errno));
+       }
+ 
+       bo->iova = info.gpuaddr;
+@@ -619,12 +633,12 @@
+ static bool
+ kgsl_is_memory_type_supported(int fd, uint32_t flags)
+ {
+-   struct kgsl_gpumem_alloc_id req_alloc = {
+-      .flags = flags,
++   struct kgsl_gpuobj_alloc req_alloc = {
+       .size = 0x1000,
++      .flags = flags,
+    };
+ 
+-   int ret = safe_ioctl(fd, IOCTL_KGSL_GPUMEM_ALLOC_ID, &req_alloc);
++   int ret = safe_ioctl(fd, IOCTL_KGSL_GPUOBJ_ALLOC, &req_alloc);
+    if (ret) {
+       return false;
+    }
+@@ -636,9 +650,9 @@
+     */
+    bool supported = (req_alloc.flags & flags) == flags;
+ 
+-   struct kgsl_gpumem_free_id req_free = { .id = req_alloc.id };
++   struct kgsl_gpuobj_free req_free = { .id = req_alloc.id };
+ 
+-   safe_ioctl(fd, IOCTL_KGSL_GPUMEM_FREE_ID, &req_free);
++   safe_ioctl(fd, IOCTL_KGSL_GPUOBJ_FREE, &req_free);
+ 
+    return supported;
+ }
+--- a/src/util/u_gralloc/u_gralloc_fallback.c
++++ b/src/util/u_gralloc/u_gralloc_fallback.c
+@@ -156,6 +156,14 @@
+    }
+ #endif
+ 
++   /* HorizonOS gralloc's private-handle layout is not the QTI gmsm layout.
++    * Its app swapchains are linear; choosing tiled for an unknown modifier
++    * corrupts the compositor-visible image. */
++   if (out->modifier == DRM_FORMAT_MOD_INVALID) {
++      mesa_logi("gralloc: unknown private handle layout, assuming LINEAR");
++      out->modifier = DRM_FORMAT_MOD_LINEAR;
++   }
++
+    return 0;
+ }
+ 

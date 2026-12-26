@@ -36,6 +36,10 @@ uniform int u_snap_split;   // debug PSPRECOMP_FX_SNAP_SPLIT=1
 vec2 snap_uv(vec2 uv) { return u_depth_snap == 0 ? uv : (floor(uv * u_size - 0.25) + 0.5) / u_size; }
 float wd_at(vec2 uv) { return texture(u_depth, snap_uv(uv)).r; }
 float depth_t(float wd) { return (wd - u_dr.x) / (u_dr.y - u_dr.x); }   // 0 at the near plane, 1 at the far plane
+uniform vec4 u_edge;        // a headset's lens: tangents at the picture's edges (ScreenFxScene::edge), all 0 on a flat screen
+// Towards the edge of a lens nobody looks for these effects: gone from 50 degrees off its middle, where the passes then do nothing.
+float lens_fade() { return u_edge.x == u_edge.z ? 1.0 : 1.0 - smoothstep(0.84, 1.19, length(mix(u_edge.xy, u_edge.zw, v_uv))); }
+bool off_lens() { return lens_fade() <= 0.0; }
 bool is_far(float wd) { return abs(wd - u_clearz) < 3.0 / 65535.0 || depth_t(wd) > u_sky; }
 vec3 vpos(vec2 uv, float wd) {
     float z = depth_t(wd) * 2.0 - 1.0;

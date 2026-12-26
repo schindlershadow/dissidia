@@ -66,7 +66,7 @@ static GLboolean APIENTRY f_IsEnabled(GLenum cap) {
     }
 }
 static void APIENTRY f_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) { GLState& s = st(); s.vp[0] = x; s.vp[1] = y; s.vp[2] = w; s.vp[3] = h; }
-static void APIENTRY f_Scissor(GLint x, GLint y, GLsizei w, GLsizei h) { int* r = st().sc_rect; r[0] = x; r[1] = y; r[2] = w; r[3] = h; }   // draws ignore it (the runtime disables the test); glClear honours it
+static void APIENTRY f_Scissor(GLint x, GLint y, GLsizei w, GLsizei h) { int* r = st().sc_rect; r[0] = x; r[1] = y; r[2] = w; r[3] = h; }
 #ifndef PSP_GLES
 static void APIENTRY f_DepthRange(GLdouble n, GLdouble f) { st().depth_range[0] = n; st().depth_range[1] = f; }
 #endif
@@ -345,7 +345,10 @@ static void APIENTRY f_DrawRangeElements(GLenum mode, GLuint start, GLuint end, 
     const GLint first = (GLint)start; const GLsizei n = (GLsizei)(end - start + 1); const IndexRange ix{reinterpret_cast<size_t>(at) / 4, (uint32_t)count};
     draw_multi(mode, &first, &n, 1, &ix);
 }
-static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) { draw_multi(mode, first, count, n); }
+static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) {
+    if (!ab_on("multi")) { for (GLsizei i = 0; i < n; i++) draw_arrays(mode, first[i], count[i]); return; }
+    draw_multi(mode, first, count, n);
+}
 
 // ---- queries (diagnostics only: always "nothing drawn / 0 ns") ----
 static void APIENTRY f_GenQueries(GLsizei n, GLuint* ids) { for (GLsizei i = 0; i < n; i++) ids[i] = (GLuint)g_query_next++; }

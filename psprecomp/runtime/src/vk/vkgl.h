@@ -2,6 +2,7 @@
 // vkgl_api.cpp. Images are stored in GL orientation (row 0 = bottom), so coordinates behave as in GL; only the window
 // present flips, culling front-face is inverted, and clip depth is remapped to [0,w] in the vertex shader.
 #pragma once
+#include <chrono>
 #include <string>
 #include <vector>
 
@@ -28,6 +29,25 @@ void set_swap_interval(int vsync);   // 0 off, 1 on, 2 VRR (psp_present_sync.h)
 /// SDL_GL_GetDrawableSize equivalent. Also resizes the default framebuffer to the new size (so a resize is never seen
 /// half-applied by the renderer).
 void drawable_size(SDL_Window* window, int* w, int* h);
+bool can_instance();              // two eyes in one draw: the device has clip distances
+void set_xr_hud(unsigned tex, unsigned parts);    // headset: the game's 2D over a fight, for the next swap; parts: a bit for each part (psp_vr::HudPart) with something in it
+/// Headset: the wait for its next picture runs on a thread of its own, so that the render thread can record meanwhile. xr_frame_ready: that wait is over
+/// and the head's place known (wait_ms: for so long at most; < 0: until it is). xr_shown_at: when the picture about to be drawn will be seen.
+void xr_async(bool on);
+bool xr_frame_ready(double wait_ms);
+double xr_frame_due_ms();        // how long until then, going by the last ones
+std::chrono::steady_clock::time_point xr_shown_at();
+void keep_xr_hud();               // headset: the HUD of the last swap once more, nothing new in it
+bool ab_on(const char* what);     // PSPRECOMP_VK_AB=<pictures>,<what>: false / true by turns, every so many pictures of a fight, for comparing two ways in one run ([AB] lines); always true for anything else
+void set_xr_scene(unsigned tex);  // headset: the picture for both eyes behind the window's (0 = none: the window's picture is opaque), for the next swap
+bool xr_mirror_wanted(int* w, int* h);   // headset on a PC: the window can take a picture of what it shows now; its size
+struct XrShown { unsigned scene, hud, parts; int hud_w, hud_h; bool panel; };
+XrShown xr_shown();               // what the next swap gives the headset (the panel is framebuffer 0)
+void set_xr_mirror(unsigned tex);   // the window's picture for the next swap
+bool can_foveate();               // headset: the device takes a shading rate image
+void set_foveation(int level);    // headset: 0 off, 1 low, 2 high: one colour for several pixels away from the lens' middle, from the next render pass on
+void set_full_rate(bool on);      // the following draws are left out of it (fine lines, cut-out textures)
+void set_instances(int n);        // copies of every following draw (gl_InstanceID); set it back to 1
 bool active();
 /// What the Vulkan device is, for the debug overlay (the GL strings of this layer are placeholders).
 struct DeviceInfo {
@@ -94,7 +114,16 @@ bool take_end(TakeInfo* info = nullptr);            // false: the take was ended
 /// matrix of its kind (4x4 column-major) if its projection's bit is set in `projs` (marks: bit 31).
 struct TakeTurn { unsigned projs = 0; float view[16], clip[16], mark[16]; };
 void take_late(int kind, int proj);
-bool take_play(unsigned long long id, float t, const TakeTurn* turn = nullptr);
+/// A headset: the matrices of the two eyes (u_eye, u_eye1) belong to the picture shown, not to the recording. take_eyes() says from which entry of the
+/// table given to take_play() the next draws of the bound program take theirs. which: 0 = both, 1 / 2 = the left / right eye's in u_eye; slot < 0: as recorded.
+/// The table: `n` entries of 32 floats, the two matrices of a slot each. pos: where the two eyes are in the world (u_eyepos0, u_eyepos1), 4 floats each.
+constexpr int kTakeEyes = 800;
+struct TakeEyes { const float* table = nullptr; int n = 0; float pos[8] = {}; };
+void take_eyes(int slot, int which);
+/// The same for a uniform of the bound program that is made from one eye's camera (screen effects). M is the matrix of `eye` (0 / 1) in entry `slot`.
+/// op: 1 M itself, 2 directions and 3 points in the world, `n` floats (3 or whole vec4s; a fourth number stays as recorded): M times the blend of was and now.
+void take_eye_uniform(int loc, int op, int slot, int eye, const float* was = nullptr, const float* now = nullptr, int n = 16);
+bool take_play(unsigned long long id, float t, const TakeTurn* turn = nullptr, const TakeEyes* eyes = nullptr);
 void take_drop(unsigned long long id);              // not wanted any more (this one and every older one)
 void take_drop_one(unsigned long long id);          // only this one
 /// Takes that are always played together, in this order (split screen: the views of one frame). Each then finds what it reads the way it was when the

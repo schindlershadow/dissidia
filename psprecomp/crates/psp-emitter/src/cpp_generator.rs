@@ -170,15 +170,24 @@ extern __thread uint8_t* psp_wmap;
 #else
 extern __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec")));
 #endif
+#if defined(__ANDROID__) && defined(__aarch64__)
+// In a dlopen()ed Android library a __thread look-up is a resolver call, one per function that stores (5 % of the game thread on a Quest 3).
+// The thread that sets a map first (the game's) owns these two, so its look-up is a compare; every other thread takes the slow way.
+extern void* psp_wmap_tp;
+extern uint8_t* psp_wmap_own;
+static inline uint8_t* psp_wmap_now() { return __builtin_expect(__builtin_thread_pointer() == psp_wmap_tp, 1) ? psp_wmap_own : psp_wmap; }
+#else
+static inline uint8_t* psp_wmap_now() { return psp_wmap; }
+#endif
 // Each map is the line bytes (PSP_MAP_SIZE / 64) followed by one byte per 4 KB page (at +PSP_WMAP_PG): the page byte says "a line of this page
 // is marked", so a reader looks at the pages written since its last look instead of the whole 2 MB (psp_wmap_take; 10 Dec: the full
 // read of five maps every gameplay frame cost 2.8 ms on a Steam Deck and 9.5 ms on a Pixel 10 Pro Fold).
-static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap; m[off >> 6] = 1; m[PSP_WMAP_PG + (off >> 12)] = 1; }
+static inline void psp_wmark(uint32_t off) { uint8_t* m = psp_wmap_now(); m[off >> 6] = 1; m[PSP_WMAP_PG + (off >> 12)] = 1; }
 static inline void psp_wmark_range(uint32_t off, uint32_t n) {   // off already masked; n bytes (0 = nothing)
     if (n == 0 || off >= PSP_MAP_SIZE) return;
     uint32_t end = off + n - 1;
     if (end >= PSP_MAP_SIZE || end < off) end = PSP_MAP_SIZE - 1U;
-    uint8_t* m = psp_wmap;
+    uint8_t* m = psp_wmap_now();
     for (uint32_t l = off >> 6; l <= (end >> 6); l++) { m[l] = 1; m[PSP_WMAP_PG + (l >> 6)] = 1; }
 }
 template<typename T>
@@ -361,7 +370,9 @@ void psp_hle_syscall(uint8_t* rdram, recomp_context* ctx, uint32_t code);
 
 // PC tracing checkpoint (Phase 06.1 -- runtime provides implementation)
 // No-op when PSPRECOMP_PC_TRACE env var is not set to "1".
-extern void psp_trace_checkpoint(uint32_t addr);
+extern bool g_func_trace_on;
+extern void psp_trace_checkpoint_on(uint32_t addr);
+static inline void psp_trace_checkpoint(uint32_t addr) { if (g_func_trace_on) psp_trace_checkpoint_on(addr); }
 
 // Instruction-budget preemption point (#66, design approach (a) — runtime
 // provides the implementation in psp_scheduler.cpp). Emitted at loop back-edges

@@ -41,6 +41,7 @@
 #include "hle/psp_hle.h"
 #include "psp_ge_draw.h"
 #include "psp_ge.h"
+#include "psp_vr.h"
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -58,6 +59,7 @@ uint32_t dissidia_nearest_actor();   // framerate.cpp
 extern uint32_t g_dissidia_cine_actor, g_dissidia_cine_seq;   // roster.cpp (hitcam=)
 extern int g_dissidia_cine_ticks;
 float dissidia_battle_age();
+bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_tagteam_exb_running();   // tagteam.cpp: an EX Burst is on (anyone's)
 float dissidia_tagteam_age();   // tagteam.cpp: its battle clock (moves with the simulation)
 bool dissidia_tagteam_body(uint32_t A, float* ymin, float* ymax);   // tagteam.cpp: lowest / highest bone of the fighter's model now (model space, metres)
@@ -163,6 +165,12 @@ bool rdvec(uint32_t a, float* v) {
     if (!ram_ok(a, 12)) return false;
     for (int i = 0; i < 3; i++) { v[i] = rdf(a + 4 * i); if (!std::isfinite(v[i]) || std::fabs(v[i]) > 2000.f) return false; }
     return true;
+}
+// The fighter is in a move of its own (attack, dodge, guard): it cannot act (+0x190 on the ground, +0x193 in the air) and is not being hit (scripts
+// 500-798). The same bytes as the tag menu's "neutral" (tagteam.cpp teamtag_neutral).
+bool in_own_move(uint32_t a) {
+    int16_t script; std::memcpy(&script, g_ram + psp_off((a + 0x180u)), 2);
+    return !(g_ram[psp_off((a + 0x190u))] & 1u) && !(g_ram[psp_off((a + 0x193u))] & 1u) && !(script >= 500 && script <= 798);
 }
 float smooth01(float x) { x = x < 0 ? 0 : x > 1 ? 1 : x; return x * x * (3 - 2 * x); }
 
@@ -444,7 +452,7 @@ void dissidia_camera_set_view_follow(uint32_t actor) { g_view_actor = actor; }
 // only: it is applied to the local stick before it is sent, never to the pad slots every machine simulates with.
 float dissidia_camera_turn() {
     if (!(now_s() - g_last_t < 0.5 && g_last_t != 0)) return 0.f;
-    return g_holding ? g_turn + g_ahead_y : g_ahead_y - g_yaw;
+    return (g_holding ? g_turn + g_ahead_y : g_ahead_y - g_yaw) + psp_vr::stick_turn();   // (VR view 2 looks from a place of its own)
 }
 
 namespace {
@@ -743,9 +751,10 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
         // hide the winner. PSPRECOMP_CAM_HOLD_VICTORY_OLD=1: as before.
         static const bool hold_vic_old = ENV_HOT("PSPRECOMP_CAM_HOLD_VICTORY_OLD") != nullptr;
         const uint32_t ph = battle_flow_phase();
-        const bool filmed = !hold_vic_old && !field && ph >= 4u && ph != 0xFFFFu;
+        const bool filmed = !field && ((!hold_vic_old && ph >= 4u && ph != 0xFFFFu) || (psp_vr::headset() && dissidia_tagteam_killcam()));
         if (filmed) { g_held_valid = g_holding = false; g_relock_w = 0.f; }
         const uint32_t pl = g_hold_on && g_lock_fn && !field && !filmed ? dissidia_player_actor() : 0;
+        bool told = false;
         if (pl && ram_ok(pl, 0x5B0)) {
             uint32_t blk; std::memcpy(&blk, g_ram + psp_off((pl + ACT_LOCK)), 4);
             if (ram_ok(blk, 0x140)) {
@@ -755,6 +764,10 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
                 const uint32_t tgt = static_cast<uint32_t>(ctx->r[2]);
                 *ctx = saved;
                 locked = tgt != 0; known = true;
+                if (psp_vr::headset()) {
+                    float me[3], foe[3];
+                    if ((told = rdvec(pl + ACT_POS, me))) psp_vr::set_duel(me, tgt && ram_ok(tgt, 0x100) && rdvec(tgt + ACT_POS, foe) ? foe : nullptr, tgt, in_own_move(pl));
+                }
                 if (locked && !g_ever_locked) { g_ever_locked = true; g_first_lock_t = t; }
                 if (g_force_unlock_s >= 0 && g_ever_locked && t - g_first_lock_t > g_force_unlock_s) locked = false;
                 if (g_lock_logs && (locked != g_locked || !g_lock_known)) {
@@ -763,6 +776,7 @@ void dissidia_cam_update(uint8_t* rdram, recomp_context* ctx) {
                 }
             }
         }
+        if (!told) psp_vr::end_duel();
         if (g_lock_logs > 0 && !known) { static int n = 0; if (n++ % 60 == 0) std::fprintf(stderr, "[CAMLOCK] unknown: player %08X\n", pl); }
         if (!g_ever_locked && dissidia_battle_age() - dissidia_tagteam_intro_delay() < g_arm_ticks) { locked = true; known = false; }   //    // intro: the game's camera runs
         if (g_locked && !locked && g_game_valid) {
@@ -1166,6 +1180,16 @@ void dissidia_cam_seteye(uint8_t* rdram, recomp_context* ctx) {
     g_orig_seteye(rdram, ctx);
 }
 
+// Stereo prototype (psp_vr.h, docs/VR.md): the stage's cull test FUN_08894B64(planes, boxes, 1, count) sets +68 of every
+// 80-byte box record to "seen by the game's camera". PSPRECOMP_VR_NOCULL=1 (default with a headset): all of them, for a viewer who looks elsewhere.
+// Drawing only: MAP::CullingTask turns the flag into the stage nodes' show / hide bit.
+FuncPtr g_orig_stagecull = nullptr;
+void vr_stage_cull(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t boxes = static_cast<uint32_t>(ctx->r[5]); const int n = ctx->r[7];
+    g_orig_stagecull(rdram, ctx);
+    for (int i = 0; i < n; i++) MEM_W_WRITE(rdram, boxes + 80 * i + 68, 1);
+}
+
 // The game makes a fighter half see-through when its camera is inside of them. It measures from its own camera, which a
 // wall can push into the fighter while ours (turned or held) is metres away: measure from the eye that is shown.
 void dissidia_cam_nearfade(uint8_t* rdram, recomp_context* ctx) {
@@ -1212,8 +1236,10 @@ bool dissidia_camera_split_matrix(float V[12]) {
 bool dissidia_player_pos(float* P) { return g_ram && pl_pos(P); }   // stage light editor / effect-light log (psp_screenfx.cpp)
 
 void dissidia_lock_ring_install();   // lock_ring.cpp
+void dissidia_vr_hud_install(uint8_t* rdram);   // vr_hud.cpp
 void dissidia_camera_install(uint8_t* rdram) {
     dissidia_lock_ring_install();
+    dissidia_vr_hud_install(rdram);
     const char* e = ENV_HOT("PSPRECOMP_HITCAM");
     g_cine_on = !(e && e[0] == '0');
     e = ENV_HOT("PSPRECOMP_CAM_FREE");
@@ -1256,6 +1282,8 @@ void dissidia_camera_install(uint8_t* rdram) {
         return;
     }
     psp_dispatch_register(CAM_UPDATE, dissidia_cam_update);
+    if ((psp_vr::mode() != psp_vr::Mode::Off || psp_vr::headset_wanted()) && (std::getenv("PSPRECOMP_VR_NOCULL") ? std::atoi(std::getenv("PSPRECOMP_VR_NOCULL")) != 0 : psp_vr::headset_wanted()) && (g_orig_stagecull = psp_dispatch_probe_lookup(0x08894B64u)))
+        psp_dispatch_register(0x08894B64u, vr_stage_cull);
     psp_dispatch_register(CAM_SETEYE, dissidia_cam_seteye);
     if ((e = std::getenv("PSPRECOMP_LATE_CAMERA_ROOM")) && e[0]) g_late_room = std::fmin(std::fmax(static_cast<float>(std::atof(e)) * 0.01f, 0.f), 1.f);
     if (g_free && g_late_on) ge_draw_set_late_view(late_view);

@@ -21,6 +21,7 @@ struct ContextOptions {
     int  device_index = -1;           // PSPRECOMP_VK_DEVICE=<index|name substring>; -1 = best (discrete first)
     std::string device_name;          // substring match, wins over device_index when non-empty
     SDL_Window* window = nullptr;     // null = headless (no surface, no swapchain)
+    bool xr = false;                  // the headset's OpenXR runtime makes the instance and device (psp_xr.h)
     bool want_ray_query = false;      // enable VK_KHR_ray_query + acceleration structure when the device has them
 };
 
@@ -53,7 +54,9 @@ public:
     VkSurfaceKHR surface() const { return surface_; }
     const VkPhysicalDeviceProperties& props() const { return props_; }
     bool has_ray_query() const { return ray_query_; }
+    VkExtent2D rate_texel() const { return rate_texel_; }
     bool has_multi_draw() const { return multi_draw_; }
+    bool has_clip_distance() const { return clip_distance_; }
     bool has_astc_ldr() const { return astc_ldr_; }   // textureCompressionASTC_LDR, enabled on the device
     const std::string& device_name() const { return name_; }
 
@@ -98,6 +101,8 @@ private:
     std::string name_;
     bool ray_query_ = false;
     bool multi_draw_ = false;           // VK_EXT_multi_draw enabled (one command for a batch of strip segments)
+    bool clip_distance_ = false;
+    VkExtent2D rate_texel_{};           // headset: VK_KHR_fragment_shading_rate enabled (foveation), pixels per texel of its rate image; 0 = no
     Swapchain sc_;
     bool hdr_wanted_ = false, hdr_auto_ = false, hdr_supported_ = false, colorspace_ext_ = false;
     int hdr_peak_ = 0;                  // Android only: the others follow hdr_display_now

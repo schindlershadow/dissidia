@@ -115,6 +115,7 @@ if(ANDROID)
     # SDL's Java activity loads libmain.so and calls SDL_main (src/main.cpp); android/build_game.py packs it into the APK.
     add_library(psprecomp_runtime SHARED "${CMAKE_CURRENT_LIST_DIR}/src/main.cpp")
     set_target_properties(psprecomp_runtime PROPERTIES OUTPUT_NAME main)
+    target_link_options(psprecomp_runtime PRIVATE -Wl,-Bsymbolic)   # the library's own calls and addresses go direct, not through the PLT / GOT
 else()
     add_executable(psprecomp_runtime "${CMAKE_CURRENT_LIST_DIR}/src/main.cpp")
 endif()

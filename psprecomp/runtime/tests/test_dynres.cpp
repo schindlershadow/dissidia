@@ -99,6 +99,17 @@ int main() {
         CHECK(psp_dynres_goal(60, 1, 0, 0) == 60);       // refresh rate not known
         CHECK(psp_dynres_goal(1000, 1, 0, 0) == 0);
     }
+    {   // a headset (72 Hz): single late frames with a GPU at 12.3 of 13.9 ms are the processor's; at 14 ms the GPU's
+        DynRes d; double t = 0; const float H = 1000 / 72.f;
+        for (int i = 0; i < 40; i++) CHECK(psp_dynres_update(d, 2, 12.3f, 14.3f, H, t += .5, 0.92f) == 2);
+        for (int i = 0; i < 4; i++) psp_dynres_update(d, 2, 14, 14.7f, H, t += .5, 0.92f);
+        CHECK(d.rs < 2);
+    }
+    {   // its chip slows down when there is less to do: 14 ms at every scale. The floor holds
+        DynRes d; double t = 0; const float H = 1000 / 72.f;
+        for (int i = 0; i < 80; i++) CHECK(psp_dynres_update(d, 2.5f, 14, 14.7f, H, t += .5, 0.92f, 2) >= 2);
+        CHECK(near(d.rs, 2));
+    }
     if (!fails) std::printf("dynres: all passed\n");
     return fails != 0;
 }

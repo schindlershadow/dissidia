@@ -99,6 +99,13 @@ void tagteam_hud_spectate(const std::string& text);   // "Spectating NAME - L: n
 
 // Once per frame (tagteam.cpp's frame end): draws the HUD and the effects (tagteam_fx.cpp) on the game layer; in_battle = false clears it.
 void tagteam_layer_frame(bool in_battle);
+/// VR: what belongs to a fighter (overhead bars, the eye, the arrow, floating hits, the entrance's light) as marks in the world. View only.
+namespace psp_vr { struct WorldMark; }
+struct GeInterpTag;
+void tagteam_vr_marks(std::vector<psp_vr::WorldMark>& out, const GeInterpTag& tag);   // tag: of the display list that is being built
+void tagteam_fx_marks(std::vector<psp_vr::WorldMark>& out);   // tagteam_fx.cpp: the entrance alone
+/// VR: which parts of the layer have something in them, a bit for each of vr_hud.cpp's pieces; 0: the layer is an ordinary flat picture.
+void tagteam_vr_pieces(unsigned drawn);
 // Same, but the raster runs on a worker thread (the game thread only posts the request; the HUD shows one frame late). PSPRECOMP_TAGTEAM_HUDTHREAD_OFF=1: draws in the call.
 void tagteam_layer_frame_async(bool in_battle);
 // A small overlay layer drawn off the game thread too (Training): `job` rasters and publishes it; slot 0..1, the newest job of a slot wins. HUDTHREAD_OFF=1: run in the call.

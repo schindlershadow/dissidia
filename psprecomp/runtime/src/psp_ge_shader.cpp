@@ -8,8 +8,13 @@
 
 #include "psp_gl.h"
 #include "psp_ge_shader_src.h"
+#include "psp_vr.h"
+#include "psp_gl_window.h"
+#include <algorithm>
 #include <cstdio>
 #include <cstring>
+#include <string>
+#include <vector>
 
 // ---- Shader source ----
 
@@ -89,10 +94,111 @@ static GLuint compile_shader_n(GLenum type, const char* const* srcs, int n) {
 
 // ---- Public API ----
 
+// Stereo prototype (psp_vr.h): the same shaders plus the eye's matrix and its half of a render target read as a texture.
+// Built from the shared source at run time, so that source (the key of Android's compiled shaders) stays as it is.
+static GLint g_u_eye1 = -1, g_u_eye_clip = -1;
+static bool g_eye_instanced = false;   // both eyes in one draw: copy 0 to the left half, copy 1 to the right half of the target
+bool ge_shader_eyes_instanced() { return g_eye_instanced; }
+static GLint g_u_eye = -1, g_u_eye_scene = -1, g_u_eye_tex = -1, g_u_ink = -1;
+// The Quest's chip skips whole blocks of a picture that its coarse depth says are hidden, and gets it wrong in EX Bursts (square holes in Kain, or no
+// Kain at all). A pixel that writes its depth itself is never skipped. PSPRECOMP_VR_DEPTH=0/1: off / on.
+static bool own_depth() {
+#ifdef __ANDROID__
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_VR_DEPTH"); return !e || e[0] != '0'; }();
+#else
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_VR_DEPTH"); return e && e[0] != '0'; }();
+#endif
+    return on;
+}
+// A vertex shader that writes gl_Position with the game's camera, for both eyes. v_eyepos (PSP_FX): where the eye is in the world, for relief.
+std::string ge_shader_eyes_src(std::string s) {
+    if (psp_vr::mode() == psp_vr::Mode::Off) return s;
+    s.replace(s.find("void main()"), 11, "void ge_main()");
+    if (g_eye_instanced)
+        return s + "\n#ifdef PSP_FX\nuniform vec3 u_eyepos0;\nuniform vec3 u_eyepos1;\nflat out vec3 v_eyepos;\n#endif\nuniform mat4 u_eye;\nuniform mat4 u_eye1;\nuniform float u_eye_scene;\nuniform float u_eye_clip;\nvoid main() { ge_main(); vec4 p = gl_Position; if (u_eye_scene > 0.5) p.z = 1.0;\n#ifdef PSP_FX\nv_eyepos = gl_InstanceID == 0 ? u_eyepos0 : u_eyepos1;\n#endif\n"
+                   "p = (gl_InstanceID == 0 ? u_eye : u_eye1) * p; gl_Position = p; gl_ClipDistance[0] = u_eye_clip > 0.5 ? (gl_InstanceID == 0 ? -p.x : p.x) : 1.0; }\n";
+    return s + "\n#ifdef PSP_FX\nuniform vec3 u_eyepos0;\nflat out vec3 v_eyepos;\n#endif\nuniform mat4 u_eye;\nuniform float u_eye_scene;\nvoid main() { ge_main(); vec4 p = gl_Position; if (u_eye_scene > 0.5) p.z = 1.0;\n#ifdef PSP_FX\nv_eyepos = u_eyepos0;\n#endif\ngl_Position = u_eye * p; }\n";
+}
+static std::string vr_fragment_src() {
+    std::string s = k_fragment_shader_src;
+    s.insert(s.find("vec4 tex = texture(u_texture, tc);"), "tc.x = tc.x * u_eye_tex.x + u_eye_tex.y;\n        ");
+    if (own_depth()) s.insert(s.find("{", s.find("void main()")) + 1, "\n    gl_FragDepth = gl_FragCoord.z;");
+    // a drawing on white paper (psp_vr::HudPart::ink): the paper's white (252 of 255) becomes see-through, the ink a little stronger than on paper; y, z: fades along the picture's rows
+    const std::string end = "frag_color = clamp(color, 0.0, 1.0);";
+    s.insert(s.find(end) + end.size(), "\n    if (u_ink.x > 0.5) { float w = min(1.0, min(frag_color.r, min(frag_color.g, frag_color.b)) / 0.985); float a = 1.0 - w; "
+                                       "frag_color = vec4(clamp((frag_color.rgb - vec3(w)) / max(a, 0.004), 0.0, 1.0), frag_color.a * min(1.0, a * 1.4) * clamp(u_ink.y + u_ink.z * gl_FragCoord.y, 0.0, 1.0)); }");
+    s.insert(s.find("void main()"), "uniform vec2 u_eye_tex;\nuniform vec3 u_ink;\n");
+    return s;
+}
+// The same for the programs made from these shaders elsewhere (relief, grass, living stages): what was set last goes to them as a whole.
+static struct { float m[2][16], pos[2][3], tex[2] = {1, 0}, scene = 0, clip = 0; } g_eyes;
+static int g_eye_slot = -1, g_eye_which = 0;
+void ge_shader_eyes_slot(int slot, int which) { g_eye_slot = slot; g_eye_which = which; }
+static void eyes_slot_now() {   // for the program in use
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::take_eyes(g_eye_slot, g_eye_which);
+#endif
+}
+void ge_shader_set_eye_pos(const float a[3], const float b[3]) { std::memcpy(g_eyes.pos[0], a, 12); std::memcpy(g_eyes.pos[1], b, 12); }
+void ge_shader_eyes_to(GLuint prog) {
+    if (psp_vr::mode() == psp_vr::Mode::Off || !prog) return;
+    struct Locs { GLuint prog; GLint eye, eye1, clip, scene, tex, pos0, pos1; }; static std::vector<Locs> known;
+    auto it = std::find_if(known.begin(), known.end(), [&](const Locs& l) { return l.prog == prog; });
+    if (it == known.end()) { const auto u = [&](const char* s) { return glGetUniformLocation(prog, s); }; it = known.insert(it, {prog, u("u_eye"), u("u_eye1"), u("u_eye_clip"), u("u_eye_scene"), u("u_eye_tex"), u("u_eyepos0"), u("u_eyepos1")}); }
+    if (it->eye >= 0) glUniformMatrix4fv(it->eye, 1, GL_FALSE, g_eyes.m[0]);
+    if (it->eye1 >= 0) glUniformMatrix4fv(it->eye1, 1, GL_FALSE, g_eyes.m[1]);
+    if (it->clip >= 0) glUniform1f(it->clip, g_eyes.clip);
+    if (it->scene >= 0) glUniform1f(it->scene, g_eyes.scene);
+    if (it->tex >= 0) glUniform2f(it->tex, g_eyes.tex[0], g_eyes.tex[1]);
+    if (it->pos0 >= 0) glUniform3f(it->pos0, g_eyes.pos[0][0], g_eyes.pos[0][1], g_eyes.pos[0][2]);
+    if (it->pos1 >= 0) glUniform3f(it->pos1, g_eyes.pos[1][0], g_eyes.pos[1][1], g_eyes.pos[1][2]);
+    eyes_slot_now();
+}
+static bool eyes_elsewhere() {   // the batch about to be drawn has a program of its own
+    if (g_used_program == g_program) return false;
+    GLint p = 0; glGetIntegerv(GL_CURRENT_PROGRAM, &p); if (GLuint(p) == g_program) return false;
+    ge_shader_eyes_to(GLuint(p)); return true;
+}
+void ge_shader_note_eyes(const float m0[16], const float m1[16], bool scene) {
+    std::memcpy(g_eyes.m[0], m0, 64); std::memcpy(g_eyes.m[1], m1, 64); g_eyes.scene = scene; g_eyes.clip = 1; g_eyes.tex[0] = 1; g_eyes.tex[1] = 0;
+}
+void ge_shader_set_eyes(const float m0[16], const float m1[16], bool scene) {
+    ge_shader_note_eyes(m0, m1, scene);
+    if (eyes_elsewhere()) return;
+    ge_shader_set_eye(m0, scene, 1.f, 0.f);
+    const float on = 1.f;
+    if (u_changed(g_u_eye1, m1, 16 * sizeof(float))) glUniformMatrix4fv(g_u_eye1, 1, GL_FALSE, m1);
+    if (u_changed(g_u_eye_clip, &on, sizeof on)) glUniform1f(g_u_eye_clip, on);
+}
+void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex_offset) {
+    if (g_used_program != g_program) {
+        std::memcpy(g_eyes.m[0], m, 64); g_eyes.scene = scene; g_eyes.clip = 0; g_eyes.tex[0] = tex_scale; g_eyes.tex[1] = tex_offset;
+        if (eyes_elsewhere()) return;
+    }
+    const float off = 0.f;
+    if (g_eye_instanced && u_changed(g_u_eye_clip, &off, sizeof off)) glUniform1f(g_u_eye_clip, off);
+    const float sc = scene ? 1.f : 0.f;
+    if (u_changed(g_u_eye_scene, &sc, sizeof sc)) glUniform1f(g_u_eye_scene, sc);
+    if (u_changed(g_u_eye, m, 16 * sizeof(float))) glUniformMatrix4fv(g_u_eye, 1, GL_FALSE, m);
+    const float t[2] = {tex_scale, tex_offset};
+    if (u_changed(g_u_eye_tex, t, sizeof t)) glUniform2f(g_u_eye_tex, t[0], t[1]);
+    eyes_slot_now();
+}
+
+void ge_shader_set_ink(float on, float base, float per_row) {
+    const float v[3] = {on, base, per_row};
+    if (u_changed(g_u_ink, v, sizeof v)) glUniform3f(g_u_ink, on, base, per_row);
+}
+
 void ge_shader_init() {
-    const char* const vsrc[2] = {k_vertex_version, k_vertex_shader_src};
+    const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+#if defined(PSPRECOMP_HAVE_VKGL)
+    g_eye_instanced = vr && vkgl::active() && vkgl::can_instance() && !std::getenv("PSPRECOMP_VR_TWO_PASS");
+#endif
+    const std::string vr_vs = vr ? ge_shader_eyes_src(k_vertex_shader_src) : std::string(), vr_fs = vr ? vr_fragment_src() : std::string();
+    const char* const vsrc[2] = {k_vertex_version, vr ? vr_vs.c_str() : k_vertex_shader_src};
     GLuint vert = compile_shader_n(GL_VERTEX_SHADER, vsrc, 2);
-    const char* const fsrc[2] = {k_vertex_version, k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
+    const char* const fsrc[2] = {k_vertex_version, vr ? vr_fs.c_str() : k_fragment_shader_src};   // same #version (+ ES precisions) as the vertex stage
     GLuint frag = compile_shader_n(GL_FRAGMENT_SHADER, fsrc, 2);
 
     if (!vert || !frag) {
@@ -131,6 +237,7 @@ void ge_shader_init() {
 
     if (g_program) {
         ge_shader_query_locations(g_program, &g_uniforms);
+        g_u_eye = glGetUniformLocation(g_program, "u_eye"); g_u_eye1 = glGetUniformLocation(g_program, "u_eye1"); g_u_eye_clip = glGetUniformLocation(g_program, "u_eye_clip"); g_u_eye_scene = glGetUniformLocation(g_program, "u_eye_scene"); g_u_eye_tex = glGetUniformLocation(g_program, "u_eye_tex"); g_u_ink = glGetUniformLocation(g_program, "u_ink");
         ge_shader_invalidate_cache();
 
         std::fprintf(stderr,
@@ -291,8 +398,9 @@ GLuint ge_shader_get_program() {
 // ---- Shared with the FX shader overrides (psp_fx_shader.cpp) ----
 
 const char* ge_shader_vertex_version() { return k_vertex_version; }
-const char* ge_shader_vertex_body() { return k_vertex_shader_src; }
-const char* ge_shader_fragment_body() { return k_fragment_shader_src; }
+// (in VR with the eyes: made after ge_shader_init, which knows how both are drawn)
+const char* ge_shader_vertex_body() { if (psp_vr::mode() == psp_vr::Mode::Off) return k_vertex_shader_src; static const std::string s = ge_shader_eyes_src(k_vertex_shader_src); return s.c_str(); }
+const char* ge_shader_fragment_body() { if (psp_vr::mode() == psp_vr::Mode::Off) return k_fragment_shader_src; static const std::string s = vr_fragment_src(); return s.c_str(); }
 
 void ge_shader_query_locations(GLuint prog, ShaderUniforms* u) {
     auto L = [&](const char* n) { return glGetUniformLocation(prog, n); };

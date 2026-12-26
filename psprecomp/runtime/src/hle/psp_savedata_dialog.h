@@ -401,6 +401,7 @@ std::vector<std::vector<SetKey>> settings_keyboard(bool shift, bool symbols);
 // Cross-thread overlay hand-off (game thread publishes, GL thread fetches).
 void overlay_publish(const Canvas& c);   // activates the overlay
 void overlay_clear();                    // deactivates it
+bool overlay_opaque();                   // one is up and nothing of the picture behind it shows
 // Copies the current overlay into `out` (w*h uint32, top row first). Returns
 // false when no dialog is active. The menu overlay (below) wins while active.
 bool overlay_fetch(std::vector<uint32_t>& out, int* w = nullptr, int* h = nullptr, bool* translucent = nullptr);   // translucent: pixels carry alpha (the settings screen's opening circle shows the game around it)

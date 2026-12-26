@@ -1,4 +1,5 @@
 #pragma once
+#include <string>
 #include "psp_ge.h"
 #include "psp_gl.h"
 
@@ -41,6 +42,18 @@ struct GeXform3D {
     float lt[20][4];
 };
 
+/// Stereo prototype (psp_vr.h) only: the matrix applied to every clip-space position, and which part (u scale, u offset) of
+/// the texture this eye reads (render targets hold both eyes side by side).
+void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex_offset);
+void ge_shader_set_ink(float on, float base = 1.f, float per_row = 0.f);   // VR: white becomes see-through (psp_vr::HudPart::ink); alpha times base + per_row * gl_FragCoord.y
+void ge_shader_set_eyes(const float left[16], const float right[16], bool scene);   // both at once, when ge_shader_eyes_instanced()
+bool ge_shader_eyes_instanced();
+/// Programs made elsewhere from ge_shader_vertex_body() or ge_shader_eyes_src(): the eyes noted last go to `prog`. Nothing with VR off.
+void ge_shader_note_eyes(const float left[16], const float right[16], bool scene);
+void ge_shader_set_eye_pos(const float left[3], const float right[3]);   // in the world, for relief (v_eyepos)
+void ge_shader_eyes_to(GLuint prog);
+std::string ge_shader_eyes_src(std::string vertex_src);
+
 /// Vertex stage passes a_position through (CPU-transformed vertices).
 void ge_shader_set_xform_passthrough();
 
@@ -50,6 +63,7 @@ void ge_shader_set_xform_3d(const GeXform3D& x);
 /// Frame replay: the previous gameplay frame's transforms of the draws that follow (null: the draw has none).
 /// Only world, view, proj, uvxf and the bones count. Call after ge_shader_set_xform_3d / _passthrough.
 void ge_shader_set_xform_prev(const GeXform3D* x);
+void ge_shader_eyes_slot(int slot, int which = 0);   // recording, in a headset: where the replays take the eyes' matrices of the next draws from (vkgl.h take_eyes); < 0: they stay as recorded
 void ge_shader_set_late(int kind, int proj);   // recording: how the late turn reaches the next draws (vkgl.h take_late)
 
 /// Forget cached uniform values (after anything else touched the program).

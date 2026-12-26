@@ -10,6 +10,7 @@
 #include "psp_keeplogs.h"
 #include "psp_touch.h"
 #include "psp_padmap.h"
+#include "psp_vr.h"
 #include "psp_platform.h"
 #include "psp_ge_vertex.h"
 #include "psp_runtime.h"
@@ -33,6 +34,7 @@
 #include "hle/psp_saves_page.h"
 #include "hle/psp_conflict_view.h"
 #include "psp_file_dialog.h"
+#include "psp_dynres.h"
 #include "psp_gpu_driver.h"
 #include "psp_gl_window.h"
 #include "psp_discord.h"
@@ -122,6 +124,15 @@ void save(const char* key, const std::string& value) {
     g_saved[key] = value;
     write_file(key, value);
 }
+void set_vr_view(int v) { v = std::clamp(v, 1, 3); psp_vr::set_view(psp_vr::Mode(v)); save("vr_view", std::to_string(v)); }
+void set_vr_rate(int hz) { if (hz > 0) { psp_vr::set_rate(hz); save("vr_rate", std::to_string(hz)); } }
+constexpr psp_vr::Comfort k_vr_comfort[3] = {psp_vr::Comfort::Full, psp_vr::Comfort::Edges, psp_vr::Comfort::Off};
+int vr_comfort_step() { return int(std::find(k_vr_comfort, k_vr_comfort + 2, psp_vr::comfort()) - k_vr_comfort); }
+void set_vr_comfort(int step) { if (step < 0 || step > 2) return; psp_vr::set_comfort(k_vr_comfort[step]); save("vr_comfort", std::to_string(int(k_vr_comfort[step]))); }
+void set_vr_window(int w, int h) { psp_vr::set_window_size(w, h); save("vr_window_width", std::to_string(psp_vr::window_width())); save("vr_window_height", std::to_string(psp_vr::window_height())); }
+void set_vr_hud_around(bool on) { psp_vr::set_hud_around(on); save("vr_hud_around", on ? "1" : "0"); }
+void set_vr_foveation(int v) { psp_vr::set_foveation(v); save("vr_foveation", std::to_string(psp_vr::foveation())); }
+void set_vr_menus_3d(bool on) { psp_vr::set_menus_3d(on); save("vr_menus_3d", on ? "1" : "0"); }
 void unsave(const char* key) { g_saved.erase(key); }   // dropped at the next save()
 void write_file(const char* key, const std::string& value) {
     const std::string path = settings_path();
@@ -191,6 +202,13 @@ bool g_install_busy = false;
 std::string g_install_text;
 std::string (*g_mods_info)() = nullptr;   // psp_settings_set_mods_info
 
+bool can_foveate() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    return vkgl::can_foveate();
+#else
+    return false;
+#endif
+}
 // Graphics API (OpenGL / Vulkan). Chosen at start-up (the window is created for one or the other), so a change applies at the next start.
 bool renderer_vulkan_at_start() {
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -292,6 +310,7 @@ enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYN
            ROW_TEXPACK_DEL,                                         // Graphics page: delete an installed texture pack (pick, then confirm twice)
            ROW_TEXPACK_INSTALL, ROW_TEXPACK_INSTALL_STATUS,         // Graphics page: install a pack archive with the file picker, and how it went
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
+           ROW_VR_ON, ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
@@ -302,7 +321,7 @@ enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYN
            ROW_CHEAT0, ROW_CHEAT_END = ROW_CHEAT0 + 15,   // Cheats tab: rows a game module adds (psp_settings_add_cheat)
            ROW_SUB_PICKS, ROW_PICK_INSTALL, ROW_PICK_GROUP, ROW_PICK_DEL, ROW_PICK_CLEAN, ROW_PICK0, ROW_PICK_END = ROW_PICK0 + 255,   // Mods > a game module's picks
            ROW_CREDITS_PAGE, ROW_CREDIT0, ROW_CREDIT_END = ROW_CREDIT0 + 23,   // System > Credits: rows a game module adds (psp_settings_add_credit)
-           ROW_SEC_WINDOW, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
+           ROW_SEC_WINDOW, ROW_SEC_VR, ROW_SEC_PERF, ROW_SEC_QUALITY, ROW_SEC_AA, ROW_SEC_TEX, ROW_SEC_ENGINE, ROW_SEC_COLOUR, ROW_SEC_HDR, ROW_SEC_LIGHT,
            ROW_SEC_RT, ROW_SEC_TOUCH, ROW_SEC_GAME, ROW_SEC_SESSION, ROW_SEC_REFL, ROW_SEC_SERVER, ROW_SEC_SYNC, ROW_SEC_DRIVER, ROW_SEC_MODS, ROW_SEC_DEV, ROW_SEC_DISCORD, ROW_SEC_ACH, ROW_SEC_SPECTATE, ROW_SEC_PAD, ROW_SEC_KEYBOARD, ROW_SEC_KEYS_MOVE, ROW_SEC_KEYS_BASIC, ROW_SEC_PM_BASIC, ROW_SEC_PM_EXTRA, ROW_SEC_PRO, ROW_SEC_CHEATS,   // section captions (not selectable)
            ROW_COUNT };
 static_assert(ROW_COUNT < psp_sddialog::SET_MAX_IDS, "row ids are animation slots");
@@ -371,6 +390,18 @@ std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
 bool g_dynres = true;                  // Dynamic Resolution
+// VR Headset (Display > VR): a PC build with the headset output (vk/psp_xr.cpp). The Quest app is always on.
+constexpr bool vr_row_wanted() {
+#if defined(PSPRECOMP_OPENXR) && !defined(__ANDROID__)
+    return true;
+#else
+    return false;
+#endif
+}
+bool g_vr_at_start = false, g_saved_renderer_off = false;   // the second: VR needs Vulkan, whatever Graphics API is saved
+bool vr_env_on() { const char* e = std::getenv("PSPRECOMP_XR"); return e && e[0] == '1'; }
+bool vr_on_at_start() { return g_vr_at_start; }
+bool vr_on_saved() { auto it = g_saved.find("vr_headset"); return it != g_saved.end() ? it->second == "1" : g_vr_at_start; }
 float desired_rs() { return g_in_game.load() ? g_rs_game : g_rs_menu; }
 // The stage effects (Effects > Advanced): Off / Low / Medium / High each, no more than looks. The rows, the saved keys and the presets go by this table.
 struct StageFx { Row row; const char* key; const char* env; int (*level)(); void (*set)(int); const char* label; const char* help; int (*cost)(int); };
@@ -407,7 +438,14 @@ int quality_level() {   // the preset in use
     (void)said;
     return psp_quality_auto(h);
 }
+int quality_hz() { const int hz = psp_vr::shown_rate(); return hz ? hz : psp_vr::rate(); }   // a headset's
 std::string quality_value(const PspQualityRow& r) {   // what the preset gives a row
+#ifdef __ANDROID__
+    constexpr bool standalone = true;
+#else
+    constexpr bool standalone = false;
+#endif
+    if (psp_vr::headset_wanted()) if (const char* v = psp_quality_headset(r.key, standalone, g_quality == PSP_Q_AUTO, quality_hz())) return v;
     if (g_quality == PSP_Q_AUTO && !std::strncmp(r.key, "rt_", 3)) return std::to_string(psp_rt_available() && g_psp_rt.default_level ? g_psp_rt.default_level() : 0);
     return r.value[quality_level()];
 }
@@ -435,8 +473,8 @@ void quality_apply() {   // main thread, the renderer is up
         const PspQualityRow& r = k_quality_rows[i];
         if (g_quality_env[i] || quality_own(r)) continue;
         const std::string v = quality_value(r); const int n = std::atoi(v.c_str()); const std::string_view k = r.key;
-        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(n); }   // the tick switches to it (desired_rs)
-        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(n); }
+        if (k == "render_scale") { if (g_rs_split) g_rs_game = float(std::atof(v.c_str())); }   // the tick switches to it (desired_rs)
+        else if (k == "menu_render_scale") { if (g_rs_split) g_rs_menu = float(std::atof(v.c_str())); }
         else if (k == "aniso") ge_texture_set_aniso(n);
         else if (k == "post_aa") psp_post_set_aa(n);
         else if (k == "ssao") psp_fx_set_ssao(n);
@@ -1183,7 +1221,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const int a = int(r - ROW_PM0);
             if (a < padmap::kNumActions) {
                 m.label = padmap::kActions[a].label;
-                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type) : "-";
+                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid) : "-";
                 m.help = std::string(padmap::kActions[a].label) + "\nOn " + g_pm_pad.name + ": " + m.value + ". Select this, then press the new button or trigger. A button already in use swaps places with it. Esc or Guide cancels. " + action_help(a);
             }
             out.push_back(std::move(m)); continue;
@@ -1438,6 +1476,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off";
             m.can_dec = on; m.can_inc = vk && !on;
             m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
+            if (psp_vr::headset()) m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
             break;
         }
         case ROW_WIDE: {
@@ -1476,6 +1515,90 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_inc = avail && !vk;
             m.help = avail ? "Graphics API (PSPRECOMP_RENDERER)\nVulkan is the default where the GPU supports it. OpenGL is the fallback. Takes effect the next time the game starts."
                            : "Graphics API: Vulkan unavailable\n" + why + " OpenGL is used.";
+            break;
+        }
+        case ROW_VR_ON: {
+            const bool on = vr_on_saved();
+            m.label = "VR Headset";
+            m.value = std::string(on ? "On" : "Off") + (on != vr_on_at_start() ? "  (next start)" : ""); m.toggle = true;
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "VR headset\nPlay in a VR headset connected to this PC (SteamVR, Meta Quest Link, WiVRn or another OpenXR program). Connect it before the game starts. Without one the game runs in its window. Needs Vulkan.";
+            if (*psp_vr::headset_missing()) m.help = std::string("VR headset not in use\nReason: ") + psp_vr::headset_missing() + ".";
+            break;
+        }
+        case ROW_VR_COMFORT: {
+            static const char* const names[3] = {"Full", "Dark Edges Only", "Off"};
+            const int i = vr_comfort_step();
+            m.label = "Comfort";
+            m.value = names[i];
+            m.can_dec = i > 0; m.can_inc = i < 2;
+            m.help = "Comfort: against motion sickness\nFull: the edges darken while you are moved, and view 1 does not turn or shake by itself; it follows your fighter in short dark steps. Dark Edges Only: view 1 keeps the game camera's turns and shakes. Off: no dark edges, and white flashes at full brightness.";
+            break;
+        }
+        case ROW_VR_HUD_SIZE: {
+            const int v = psp_vr::hud_size();
+            m.label = "HUD Size";
+            m.value = std::to_string(v) + "%";
+            m.can_dec = v > 70; m.can_inc = v < 120;
+            m.help = "Size of the HUD in a fight\nA bigger HUD also moves outwards, so the middle of the view stays free.";
+            break;
+        }
+        case ROW_VR_HUD_DIST: {
+            const int v = psp_vr::hud_distance();
+            m.label = "HUD Distance";
+            m.value = std::to_string(v) + "%";
+            m.can_dec = v > 75; m.can_inc = v < 175;
+            m.help = "How far away the HUD of a fight floats\nIt looks as big as before; your eyes focus nearer or further. At 100% the status panels are 1.6 metres away.";
+            break;
+        }
+        case ROW_VR_WIN_W: case ROW_VR_WIN_H: {
+            const bool wide = r == ROW_VR_WIN_W; const int v = wide ? psp_vr::window_width() : psp_vr::window_height();
+            m.label = wide ? "3D Window Width" : "3D Window Height";
+            m.value = std::to_string(v) + "%";
+            m.can_dec = v > 50; m.can_inc = v < 200;
+            m.help = std::string(wide ? "Width" : "Height") + " of the screen in view 3 and in EX Bursts\nRaise both to make the picture bigger. Raise only one to see more of the arena on that side; nothing is stretched.";
+            break;
+        }
+        case ROW_VR_HUD_AROUND: {
+            const bool on = psp_vr::hud_around();
+            m.label = "3D Window HUD";
+            m.value = on ? "Around the Screen" : "On the Screen";
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "HUD in view 3 and in EX Bursts\nAround the Screen: HP, Bravery and gauges hang under the screen, accessories and messages stand above it. On the Screen: where the game has them. HUD Size changes only the first.";
+            break;
+        }
+        case ROW_VR_RATE: {
+            const int hz = psp_vr::rate();
+            m.label = "Refresh Rate";
+            const int now = psp_vr::shown_rate();   // the headset may hold another one (battery saver, heat): say so
+            m.value = std::to_string(hz) + " Hz" + (now && now != hz ? " (now " + std::to_string(now) + ")" : "");
+            m.can_dec = psp_vr::next_rate(hz, -1) != hz; m.can_inc = psp_vr::next_rate(hz, 1) != hz;
+            m.help = "Refresh Rate\nPictures the headset shows in a second. Higher is smoother but needs more power; go lower if fights stutter. \"(now 72)\" means the headset holds its screen at 72 Hz: turn off Battery Saver in its settings (General > Power), or let it cool down.";
+            break;
+        }
+        case ROW_VR_FOVEA: {
+            static const char* const names[3] = {"Off", "Low", "High"};
+            const int v = psp_vr::foveation();
+            m.label = "Foveated Rendering";
+            m.value = names[v];
+            m.can_dec = v > 0; m.can_inc = v < 2;
+            m.help = "Foveated Rendering\nThe arena, the sky and effects are drawn less finely towards the edge of your view, which saves the graphics chip work. Fighters, numbers and the HUD stay sharp. High starts nearer to the middle and saves more. No effect in view 3.";
+            break;
+        }
+        case ROW_VR_MENUS: {
+            const bool on = psp_vr::menus_3d();
+            m.label = "Menus in 3D";
+            m.value = on ? "On" : "Off"; m.toggle = true;
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Menus in 3D\nMenus stand in the room in layers, with the text and the hand nearest. Videos stay flat.";
+            break;
+        }
+        case ROW_VR_VIEW: {
+            const int v = int(psp_vr::mode());
+            m.label = "View";
+            m.value = v == 3 ? "3: 3D Window" : v == 2 ? "2: Arena" : "1: Game Camera";
+            m.can_dec = v > 1; m.can_inc = v < 3;
+            m.help = "View (PSPRECOMP_XR_VIEW)\n1: Game Camera puts you where the game's own camera is. 2: Arena puts you behind your fighter, facing the target. 3: 3D Window shows the game on a floating screen, with depth; the most comfortable. EX Bursts are always shown that way.";
             break;
         }
         case ROW_ASTC_GPU: {
@@ -2046,7 +2169,8 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = gpu_trim(nm, 30) + (cur != psp_gpu::selected() ? "  (next start)" : "");
             m.can_dec = idx > 0;
             m.can_inc = idx + 1 < int(ids.size());
-            m.help = "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own. The others are newer community builds (Mesa Turnip) that can add features such as ray tracing. Needs Graphics API: Vulkan. If a driver crashes, the game goes back to the system one. Takes effect the next time the game starts."
+            m.help = (psp_gpu::bundled() ? std::string("GPU Driver\nSystem default is the headset's own graphics driver. Turnip is a free one that comes with this app and does the same work faster. If it crashes, the game goes back to the headset's own. Takes effect the next time the game starts.")
+                : std::string() + "GPU driver (PSPRECOMP_GPU_DRIVER)\nThe Vulkan driver the game uses. System default is the phone's own. The others are newer community builds (Mesa Turnip) that can add features such as ray tracing. Needs Graphics API: Vulkan. If a driver crashes, the game goes back to the system one. Takes effect the next time the game starts.")
                 + (psp_gpu::crashed(cur) ? std::string("\nThis driver crashed or drew a wrong picture last time. Choose it again to retry.") : std::string());
             break;
         }
@@ -2128,6 +2252,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             break;
         }
         case ROW_SEC_WINDOW: m.label = "Window"; break;
+        case ROW_SEC_VR: m.label = "VR"; break;
         case ROW_SEC_PERF: m.label = "Performance"; break;
         case ROW_SEC_QUALITY: m.label = "Image quality"; break;
         case ROW_SEC_AA: m.label = "Edges and sharpness"; break;
@@ -2594,6 +2719,10 @@ bool slider_of(Row r, int* steps, int* cur) {
     auto lin = [&](int lo, int hi, int step, int v) { *steps = (hi - lo) / step + 1; *cur = std::clamp((v - lo) / step, 0, *steps - 1); return true; };
     switch (r) {
     case ROW_FOV: return lin(k_fov_min, k_fov_max, 5, ge_fov_offset());
+    case ROW_VR_HUD_SIZE: return lin(70, 120, 10, psp_vr::hud_size());
+    case ROW_VR_WIN_W: return lin(50, 200, 10, psp_vr::window_width());
+    case ROW_VR_WIN_H: return lin(50, 200, 10, psp_vr::window_height());
+    case ROW_VR_HUD_DIST: return lin(75, 175, 25, psp_vr::hud_distance());
     case ROW_WIDE_HUD_AMT: return lin(10, 100, 10, ge_draw_wide_hud_amount());
     case ROW_VOLUME: return lin(0, 100, 5, psp_audio_master_volume());
     case ROW_BRIGHT: return lin(50, 150, 5, psp_post_brightness());
@@ -3226,6 +3355,17 @@ void change(int d) {   // left / right on the selected row
         break;
     }
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", d > 0 ? "vulkan" : "gl"); break;   // left: OpenGL, right: Vulkan
+    case ROW_VR_ON: save("vr_headset", d > 0 ? "1" : "0"); break;
+    case ROW_VR_COMFORT: set_vr_comfort(vr_comfort_step() + d); break;
+    case ROW_VR_HUD_SIZE: psp_vr::set_hud_size(psp_vr::hud_size() + d * 10); save("vr_hud_size", std::to_string(psp_vr::hud_size())); break;
+    case ROW_VR_HUD_DIST: psp_vr::set_hud_distance(psp_vr::hud_distance() + d * 25); save("vr_hud_distance", std::to_string(psp_vr::hud_distance())); break;
+    case ROW_VR_MENUS: set_vr_menus_3d(d > 0); break;
+    case ROW_VR_HUD_AROUND: set_vr_hud_around(d > 0); break;
+    case ROW_VR_FOVEA: set_vr_foveation(psp_vr::foveation() + d); break;
+    case ROW_VR_WIN_W: set_vr_window(psp_vr::window_width() + d * 10, psp_vr::window_height()); break;
+    case ROW_VR_WIN_H: set_vr_window(psp_vr::window_width(), psp_vr::window_height() + d * 10); break;
+    case ROW_VR_VIEW: set_vr_view(int(psp_vr::mode()) + d); break;
+    case ROW_VR_RATE: set_vr_rate(psp_vr::next_rate(psp_vr::rate(), d)); break;
     case ROW_ASTC_GPU: save("astc_gpu", d > 0 ? "1" : "0"); break;
     case ROW_GPU: {
         const std::string cur = gpu_choice();
@@ -3632,7 +3772,10 @@ void build_rows() {
     auto add = [&](Row r) { g_rows.push_back(r); };
     switch (page_id()) {
     case PAGE_DISPLAY:
-        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
+        if (vr_row_wanted() || psp_vr::headset()) add(ROW_SEC_VR);
+        if (vr_row_wanted()) add(ROW_VR_ON);
+        if (psp_vr::headset()) { add(ROW_VR_VIEW); add(ROW_VR_COMFORT); add(ROW_VR_HUD_SIZE); add(ROW_VR_HUD_DIST); add(ROW_VR_WIN_W); add(ROW_VR_WIN_H); add(ROW_VR_HUD_AROUND); add(ROW_VR_MENUS); if (psp_vr::next_rate(0, 1)) add(ROW_VR_RATE); add(ROW_DYNRES); if (can_foveate()) add(ROW_VR_FOVEA); }
+        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring() && !psp_vr::headset()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
@@ -3705,7 +3848,7 @@ void build_rows() {
         add(ROW_SEC_PAD); add(ROW_P1_PAD); add(ROW_LR_BUTTONS); add(ROW_CHORD); add(ROW_TEST_CTRL);
         break;
     case PAGE_GPU:
-        add(ROW_SEC_DRIVER); add(ROW_GPU); add(ROW_GPU_GET); add(ROW_GPU_DEL);
+        add(ROW_SEC_DRIVER); add(ROW_GPU); if (!psp_gpu::bundled()) { add(ROW_GPU_GET); add(ROW_GPU_DEL); }   // the headset's app brings its own: the others do not run there
         break;
     case PAGE_NETWORK:
         net_load();
@@ -4587,7 +4730,7 @@ void cap_done(const std::string& note, const char* what) {
 }
 // While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
 bool cap_event(const SDL_Event& ev) {
-    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type); };
+    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type, g_pm_pad.guid); };
     switch (ev.type) {
     case SDL_KEYDOWN: {
         if (ev.key.repeat) return true;
@@ -4714,6 +4857,18 @@ void confirm_row() {
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
     case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); break;
+    case ROW_VR_ON: save("vr_headset", vr_on_saved() ? "0" : "1"); break;
+    case ROW_VR_COMFORT: set_vr_comfort((vr_comfort_step() + 1) % 3); break;
+    case ROW_VR_HUD_SIZE: change(psp_vr::hud_size() >= 120 ? -5 : 1); return;
+    case ROW_VR_HUD_DIST: change(psp_vr::hud_distance() >= 175 ? -4 : 1); return;
+    case ROW_DYNRES: change(g_dynres ? -1 : 1); return;
+    case ROW_VR_MENUS: set_vr_menus_3d(!psp_vr::menus_3d()); break;
+    case ROW_VR_HUD_AROUND: set_vr_hud_around(!psp_vr::hud_around()); break;
+    case ROW_VR_FOVEA: set_vr_foveation((psp_vr::foveation() + 1) % 3); break;
+    case ROW_VR_WIN_W: change(psp_vr::window_width() >= 200 ? -15 : 1); return;
+    case ROW_VR_WIN_H: change(psp_vr::window_height() >= 200 ? -15 : 1); return;
+    case ROW_VR_VIEW: set_vr_view(int(psp_vr::mode()) % 3 + 1); break;
+    case ROW_VR_RATE: { const int hz = psp_vr::rate(), up = psp_vr::next_rate(hz, 1); set_vr_rate(up != hz ? up : psp_vr::next_rate(0, 1)); break; }   // round
     case ROW_ASTC_GPU: save("astc_gpu", astc_gpu_choice() ? "0" : "1"); break;
     case ROW_GPU: {   // cycles round: system, each installed driver
         const std::string cur = gpu_choice();
@@ -4815,7 +4970,6 @@ void confirm_row() {
     case ROW_TEXPACK_DOWNLOAD: texpack_download_start(); return;
     case ROW_MOD_UNINSTALL: mod_uninstall_confirm(); return;
     case ROW_TEXPACK_DEL: texpack_delete_confirm(); return;
-    case ROW_DYNRES: change(g_dynres ? -1 : 1); return;
     case ROW_FPSCOUNT: change(ge_draw_fps_counter() ? -1 : 1); return;
     case ROW_FPS_MENUS: { const int i = menu_fps_index(); if (i + 1 < g_fps.count) change(1); else if (g_fps.menu_set) { g_fps.menu_set(g_fps.rates[0]); save(fps_key(true), std::to_string(g_fps.rates[0])); } return; }
     case ROW_VSYNC: if (psp_vsync_wanted() < 2) change(1); else { psp_vsync_set(0); save("vsync", "0"); } return;
@@ -5134,10 +5288,22 @@ void psp_settings_load_early() {
         for (const char* v : {"PSPRECOMP_TTROLLBACK", "PSPRECOMP_TAGTEAM_FFA_ROLLBACK"})
             if (!std::getenv(v)) psp_plat::setenv_(v, mode == 2 ? "1" : "0");
     }
+    if (auto it = g_saved.find("vr_headset"); vr_row_wanted() && it != g_saved.end() && !std::getenv("PSPRECOMP_XR")) psp_plat::setenv_("PSPRECOMP_XR", it->second == "1" ? "1" : "0");
+    g_vr_at_start = vr_env_on();
+    if (vr_env_on() && vr_row_wanted()) {   // the player looks at the headset, not at the window
+        if (!std::getenv("PSPRECOMP_PAD_BACKGROUND")) psp_plat::setenv_("PSPRECOMP_PAD_BACKGROUND", "1");
+        if (!std::getenv("PSPRECOMP_RENDERER")) { psp_plat::setenv_("PSPRECOMP_RENDERER", "vulkan"); g_saved_renderer_off = true; }
+    }
+    const float env_menu = std::getenv("PSPRECOMP_MENU_RENDER_SCALE") ? rs_parse(std::getenv("PSPRECOMP_MENU_RENDER_SCALE")) : 0.f;   // the VR app's default: menus sharper than fights
+    const auto vr_env = [] {   // these two win over the saved choice, and count without one
+        if (const char* e = std::getenv("PSPRECOMP_DYNAMIC_RES")) g_dynres = std::strcmp(e, "0") != 0;
+        if (const char* e = std::getenv("PSPRECOMP_XR_RATE")) psp_vr::set_rate(std::atoi(e));
+    };
+    vr_env();
     { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); g_psp_battery_saver = g_quality == PSP_Q_BATTERY; }
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
     for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
-    if (g_saved.empty() && g_quality != PSP_Q_BATTERY) return;
+    if (g_saved.empty() && g_quality != PSP_Q_BATTERY && env_menu <= 0) return;
     std::string applied;
     auto put = [&](const char* var, const std::string& v) {
         psp_plat::setenv_(var, v.c_str());
@@ -5170,7 +5336,7 @@ void psp_settings_load_early() {
         if (!env_auto || saved_game > 0 || saved_menu > 0) {
             const float fallback = envn > 0 ? envn : 2.f;
             const float game = saved_game > 0 ? saved_game : fallback;
-            const float menu = saved_menu > 0 ? saved_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
+            const float menu = saved_menu > 0 ? saved_menu : env_menu > 0 ? env_menu : (saved_game > 0 ? saved_game : fallback);   // an old single saved value covers both
             g_rs_game = std::min(game, float(k_max_rs)); g_rs_menu = std::min(menu, float(k_max_rs));
             put("PSPRECOMP_RENDER_SCALE", rs_text(g_rs_menu));
         } else g_rs_split = false;
@@ -5222,7 +5388,21 @@ void psp_settings_load_early() {
     if ((it = g_saved.find("spectate_rank")) != g_saved.end()) put("PSPRECOMP_SPECTATE_RANK", it->second);
     if ((it = g_saved.find("spectate_bg")) != g_saved.end() && (it->second == "0" || it->second == "1")) put("PSPRECOMP_SPECTATE_BG", it->second);
     if ((it = g_saved.find("spectate_server")) != g_saved.end() && !it->second.empty() && !ENV_HOT("PSPRECOMP_SPECTATE_SERVER")) put("PSPRECOMP_SPECTATE_SERVER", it->second);
-    if ((it = g_saved.find("renderer")) != g_saved.end() && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
+    if ((it = g_saved.find("renderer")) != g_saved.end() && !g_saved_renderer_off && (it->second == "gl" || it->second == "vulkan")) put("PSPRECOMP_RENDERER", it->second);
+    if ((it = g_saved.find("vr_rate")) != g_saved.end()) psp_vr::set_rate(std::atoi(it->second.c_str()));
+    if ((it = g_saved.find("dynamic_res")) != g_saved.end()) g_dynres = it->second != "0";
+    vr_env();
+    if ((it = g_saved.find("vr_comfort")) != g_saved.end()) psp_vr::set_comfort(it->second == "0" ? psp_vr::Comfort::Off : it->second == "2" ? psp_vr::Comfort::Edges : psp_vr::Comfort::Full);   // (1 was On)
+    if ((it = g_saved.find("vr_hud_size")) != g_saved.end()) if (const int v = std::atoi(it->second.c_str()); v > 0) psp_vr::set_hud_size(70 + (std::clamp(v, 70, 120) - 70) / 10 * 10);
+    if ((it = g_saved.find("vr_hud_distance")) != g_saved.end()) if (const int v = std::atoi(it->second.c_str()); v > 0) psp_vr::set_hud_distance(75 + (std::clamp(v, 75, 175) - 75) / 25 * 25);
+    {
+        const auto pct = [&](const char* key) { auto f = g_saved.find(key); const int v = f == g_saved.end() ? 0 : std::atoi(f->second.c_str()); return v > 0 ? std::clamp(v, 50, 200) / 10 * 10 : 100; };
+        psp_vr::set_window_size(pct("vr_window_width"), pct("vr_window_height"));
+    }
+    if ((it = g_saved.find("vr_foveation")) != g_saved.end()) psp_vr::set_foveation(std::atoi(it->second.c_str()));
+    if ((it = g_saved.find("vr_hud_around")) != g_saved.end()) psp_vr::set_hud_around(it->second != "0");
+    if ((it = g_saved.find("vr_menus_3d")) != g_saved.end()) psp_vr::set_menus_3d(it->second != "0");
+    if ((it = g_saved.find("vr_view")) != g_saved.end() && (it->second == "1" || it->second == "2" || it->second == "3") && !ENV_HOT("PSPRECOMP_XR_VIEW")) put("PSPRECOMP_XR_VIEW", it->second);
     if ((it = g_saved.find("astc_gpu")) != g_saved.end() && (it->second == "0" || it->second == "1") && !ENV_HOT("PSPRECOMP_TEXPACK_ASTC_GPU"))
         put("PSPRECOMP_TEXPACK_ASTC_GPU", it->second);   // (an explicit env, e.g. a test's A/B, wins)
     if ((it = g_saved.find("gpu_driver")) != g_saved.end()) {
@@ -5514,7 +5694,7 @@ void psp_settings_redraw() { g_redraw = true; }
 int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(), 0, 100)); }
 
 void psp_settings_tick() {
-    if (static bool q = false; !q) { q = true; quality_apply(); }   // Automatic needs the graphics device, which is up now
+    if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
@@ -5591,12 +5771,13 @@ void psp_settings_tick() {
                 if (!g_open.load()) { if (stage == 0) { set_open(true); g_gate_dirty.store(true); } }
                 else if (!g_closing) {
                     static const struct { const char* name; int cat, sub; } k_pages[] = {{"skins", PAGE_MODS, PAGE_PICKS}, {"modsinst", PAGE_MODS, PAGE_MODINST}, {"mods", PAGE_MODS, -1}, {"netadv", PAGE_NETWORK, PAGE_ADV_NET},
-                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
+                        {"ctrladv", PAGE_CONTROLS, PAGE_ADV_CTRL}, {"ctrl", PAGE_CONTROLS, -1}, {"gfxadv", PAGE_GRAPHICS, PAGE_ADV_GFX}, {"gfxvr", PAGE_DISPLAY, -1}, {"gpu", PAGE_GPU, -1}, {"gfx", PAGE_GRAPHICS, -1}, {"fxadv", PAGE_EFFECTS, PAGE_ADV_FX}, {"vib", PAGE_CONTROLS, PAGE_VIB}, {"credits", PAGE_SYSTEM, PAGE_CREDITS}};
                     int pick = -1;
                     for (int k = 0; k < int(sizeof k_pages / sizeof k_pages[0]) && pick < 0; k++) { const size_t n = std::strlen(k_pages[k].name); if (!std::strncmp(spec, k_pages[k].name, n) && (!spec[n] || spec[n] == ':')) pick = k; }
                     if (pick >= 0) {
                         open_category(k_pages[pick].cat);
                         if (k_pages[pick].sub >= 0) enter_sub(k_pages[pick].sub);
+                        if (!std::strcmp(k_pages[pick].name, "gfxvr")) for (size_t i = 0; i < g_rows.size(); i++) if (int(g_rows[i]) == ROW_VR_FOVEA) { g_sel = int(i); g_sel_page[page_id()] = g_sel; g_dirty = true; }   // the last row of the VR section
                         stage = 2;
                     } else if (!std::strncmp(spec, "net", 3)) {   // netspec / netpro: Settings > Network with the Spectator Site / PPSSPP Compatible section's first row selected
                         open_category(PAGE_NETWORK);
@@ -5638,8 +5819,9 @@ void psp_settings_tick() {
         }
     }
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
-    const int cap = g_fps.get ? g_fps.get() : 30;
-    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps())));
+    const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
+    const int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
+    ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) {
         if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)
             g_closed_at = 0;

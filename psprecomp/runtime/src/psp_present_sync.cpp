@@ -2,6 +2,7 @@
 #include "psp_present_sync.h"
 #include "psp_edid.h"
 #include "psp_env_hot.h"
+#include "psp_vr.h"
 #include "psp_frame_hint.h"
 #include "psp_ge_draw.h"
 #include "psp_perfline.h"
@@ -155,7 +156,7 @@ void android_frame_rate(SDL_Window* w) {
     static ANativeWindow* s_win = nullptr;
     static int s_fps = -1;
     const int fps = g_target_fps.load();
-    if (fps <= 0 || !w) return;
+    if (fps <= 0 || !w || psp_vr::headset()) return;   // in a headset OpenXR sets the rate (psp_xr.cpp); this vote is for the hidden window
     SDL_SysWMinfo info;
     SDL_VERSION(&info.version);
     if (!SDL_GetWindowWMInfo(w, &info) || info.subsystem != SDL_SYSWM_ANDROID) return;

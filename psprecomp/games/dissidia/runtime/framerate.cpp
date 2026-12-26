@@ -53,6 +53,8 @@
 #include "hle/psp_hle_adhoc.h"
 bool dissidia_ttnet_running(); uint32_t dissidia_netplay_ls_frame();   // tagteam_net.cpp / netplay.cpp
 uint32_t dissidia_rb_battle_phase();   // rollback.cpp: 3 = the fight itself
+extern uint32_t g_dissidia_entr_actor; extern float g_dissidia_entr_until;   // camera.cpp: the close-up of a tag-in
+bool dissidia_tagteam_killcam();   // tagteam.cpp
 bool dissidia_comm_link_active();   // comm_battle.cpp
 bool dissidia_ttnet_rollback_cfg();   // tagteam_net.cpp
 bool dissidia_tagteam_comms_battle();   // tagteam.cpp: a tag battle of linked machines
@@ -84,6 +86,7 @@ void ge_texture_trim(uint32_t unused, size_t keep_bytes);
 #include <cstring>
 #include <fstream>
 #include <map>
+#include "psp_vr.h"
 #include <string>
 #include <sstream>
 #include <string>
@@ -404,7 +407,9 @@ void parse_script(std::istream& in, std::vector<TestEvent>& ev) {
             ev.push_back({t, 31, static_cast<uint32_t>(std::strtoul(a.c_str(), nullptr, 16)), static_cast<uint32_t>(v), "", rel});
         } else if (cmd == "poke") {   // poke <player|cpu|0..3> <hex offset into the fighter> <int value>: write one word of a fighter (finding which stat a number on the HUD comes from)
             std::string who = "player", off; long v = 0; ss >> who >> off >> v;
-            ev.push_back({t, 15, static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), static_cast<uint32_t>(v), who, rel});
+            const size_t via = off.find('>');   // 52C>8: offset 8 of what the pointer at +0x52C points to
+            const uint32_t at = static_cast<uint32_t>(std::strtoul(off.c_str(), nullptr, 16)), in = via == std::string::npos ? 0u : static_cast<uint32_t>(std::strtoul(off.c_str() + via + 1, nullptr, 16));
+            ev.push_back({t, 15, via == std::string::npos ? at : 0x80000000u | at << 16 | in, static_cast<uint32_t>(v), who, rel});
         } else if (cmd == "where") {   // where: log both fighters' body root x y z ([TEST] where <i> x y z; the face-shot harness aims the debug camera from it)
             ev.push_back({t, 41, 0, 0, "", rel});
         } else if (cmd == "place" || cmd == "home") {   // place <metres>: the player stands that far from the dummy (on the line they were on), at once
@@ -746,7 +751,8 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         if (e.kind == 40) { g_test_pad_live = true; std::fprintf(stderr, "[TEST] gt=%.0f pad is live from here\n", g_gt_ms); continue; }
         if (e.kind == 15) {
             const uint32_t a = (e.text.size() > 2 && e.text[0] == '0' && e.text[1] == 'x') ? static_cast<uint32_t>(std::strtoul(e.text.c_str(), nullptr, 16)) : test_fighter(e.text == "cpu" ? 1u : (!e.text.empty() && std::isdigit(static_cast<unsigned char>(e.text[0])) ? 2u + static_cast<uint32_t>(std::atoi(e.text.c_str())) : 0u));   // (a slot number too: poke 2 D60 1 = the third fighter seen)
-            if (a) { w32(a + e.a, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
+            const uint32_t to = !a ? 0u : e.a & 0x80000000u ? r32(a + (e.a >> 16 & 0x7FFFu)) + (e.a & 0xFFFFu) : a + e.a;
+            if (to >= 0x08800000u) { w32(to, e.b); std::fprintf(stderr, "[TEST] gt=%.0f poke %s +%X = %d\n", g_gt_ms, e.text.c_str(), e.a, static_cast<int>(e.b)); }
             continue;
         }
         if (e.kind == 12) {   // place: both fighters back at their start spot (the dummy where it stood at the first `place`, the player <m> metres from it on the x axis);
@@ -809,7 +815,11 @@ void testdrive_frame(uint8_t* rdram, recomp_context* ctx) {
         else if (e.kind == 2) {
             std::fprintf(stderr, "[TEST] gt=%.0f mark%s\n", g_gt_ms, e.text.c_str());
             if (e.text.find("summon") != std::string::npos) {   // test aid: "<ms> mark summon": the player's fighter gets the summon request bit (0x10 of +0x5B3, as R + Circle sets it); the retail step may still refuse (no gauge / stone)
-                const uint32_t a = test_fighter(0);
+                const uint32_t who = e.text.find("cpu") != std::string::npos;   // "mark summon 28 cpu": the opponent's
+                const uint32_t a = test_fighter(who);
+                int stone = -1; std::sscanf(e.text.c_str() + e.text.find("summon"), "summon %d", &stone);   // "mark summon 28": with this summonstone (28 = Asura)
+                const uint32_t bs = r32(0x089D6A10u);
+                if (stone >= 0 && ok(bs)) for (uint32_t o = 20; o <= 24; o += 4) { const uint32_t v = uint32_t(stone); std::memcpy(g_ram + psp_off(bs + 0x754u + 40u * who + o), &v, 4); }
                 if (a && ok(a)) { gw_b(g_ram, psp_off((a + 0x5B3u))) |= 0x10u; std::fprintf(stderr, "[TEST] gt=%.0f summon requested on %08X\n", g_gt_ms, a); }
             }
         }
@@ -1653,7 +1663,8 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         static bool in_battle = false;
         if (overlay_id() != 1) in_battle = false;
         else if (g_battle_age > 0.f) in_battle = true;
-        if (in_battle) ge_draw_note_scene_view();
+        if (in_battle) ge_draw_note_scene_view(); else psp_vr::end_duel();
+        psp_vr::set_menu(in_battle && (g_hud_pause_hold || !in_fight()));   // VR: the left stick is the D-pad there
         // ultrawide HUD sides only while the fight runs: not from the moment the pause menu opens until the fighters
         // move again (its bars and help line are drawn in the HUD's rows and must stay whole), and not during an EX
         // Burst (its prompts, gauge and dial are drawn over the HUD's rows and belong together).
@@ -1665,6 +1676,22 @@ void frame_end_hook(uint8_t* rdram, recomp_context* ctx) {
         // find texture ids with PSPRECOMP_WIDE_HUD_LOG=1).
         static const int burst_mode = [] { const char* e = ENV_HOT("PSPRECOMP_WIDE_HUD_BURST"); return !e ? 1 : e[0] == '0' ? 0 : std::strcmp(e, "all") == 0 ? 2 : 1; }();
         ge_draw_hud_sides_restrict(burst && burst_mode == 1);
+        // VR: outside the fight itself (battle phase 3) the game films: the lines before it, the final hit, the result
+        const uint32_t bo = r32(0x089D6A10u);
+        const bool film = in_fight() && r32(bo + 72u) != 3u;
+        psp_vr::set_flat(in_battle && g_hud_pause_hold);
+        if (psp_vr::headset()) {   // (in a burst the fighters' own places are 100 m up, not where they are drawn)
+            const auto f = [&](uint32_t at) { return psp_mem_read<float>(rdram, at); };
+            psp_vr::Man men[4]; int n = 0;
+            if (film && !burst) for (uint32_t a : g_fighters) if (ok(a)) men[n++] = {{f(a + 0x80u), f(a + 0x84u), f(a + 0x88u)}, f(a + 0x3C0u)};
+            psp_vr::set_men(men, n);
+        }
+        // a tag-in in the middle of the fight: the game's camera goes to the newcomer (camera.cpp entr_frame), which views 1 and 2 only show in the window
+        const bool entrance = in_fight() && !film && g_dissidia_entr_actor && dissidia_tagteam_age() < g_dissidia_entr_until;
+        // the final hit: the game's own finish (phase 4), or the tag team's for an extra fighter, which plays inside the fight. The same window, whoever did it
+        const bool killcam = in_fight() && (r32(bo + 72u) == 4u || dissidia_tagteam_killcam());
+        psp_vr::set_burst(in_battle && (burst || film), in_battle && (burst || entrance || killcam));   // (after set_men: it needs them)
+        psp_vr::set_hud_split(in_battle && !g_hud_pause_hold && (burst || in_fight()));   // VR: the parts float on their own
         if (burst && burst_mode == 0) ge_draw_hud_sides_off();
         else if (in_battle && !g_hud_pause_hold) ge_draw_note_hud_sides();
     }
@@ -3477,6 +3504,8 @@ void dissidia_framerate_install(uint8_t* rdram) {
                                                  0x1E1517AEF61068D8ull, 0x9ED2A19B68CE565Dull, 0xE0B29F7C3D1316E1ull, 0xB08C9C934B786D42ull,
                                                  0x843AF5766873A6AEull};   // the BREAK label in place of a broken fighter's Bravery
             ge_draw_set_hud_restrict_ids(burst_ids, 10);
+            static const uint64_t hp[] = {0x9D3B9E83403A7369ull}, brv[] = {0x00D0D604541AB9EFull};   // damage digits
+            ge_draw_add_vr_hud(VrHudPart::Target, RING, 2); ge_draw_add_vr_hud(VrHudPart::Target, brv, 1); ge_draw_add_vr_hud(VrHudPart::Fighter, hp, 1);
         }
         // the four arcs of the lock-on ring go with the fighter they are on: on the blended scene, on the turned view and with a
         // changed field of view (psp_ge_draw.cpp ge_draw_follow_mark)

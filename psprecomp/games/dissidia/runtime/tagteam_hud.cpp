@@ -27,6 +27,7 @@
 #include "package_mods.h"
 #include "prompt_glyphs.h"
 #include "psp_ge_draw.h"
+#include "psp_vr.h"
 #include "psp_runtime.h"
 #include "hle/psp_hle_io.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
@@ -963,6 +964,7 @@ namespace {
 // and the list's own by the list's phase (ge_draw_last_view_proj_tag), or markers would stutter. View only.
 struct PosRec { uint32_t gen; float p[3]; };
 std::map<uint32_t, std::vector<PosRec>> g_poshist;   // per actor: its position at the last few gameplay frames (oldest first)
+GeInterpTag g_build_tag; bool g_building = false;      // tagteam_vr_marks: the marks are for the list being built, not for the last one drawn
 uint32_t g_view_gen = 0; bool g_view_on = false;     // the gameplay frame the frame being drawn belongs to (tagteam_hud_view)
 float g_anim_t = 0.f, g_anim_rate = 1.f; double g_anim_wall = -1.0;
 bool smooth_old() { static const bool o = ENV_ONCE("PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD") != nullptr; return o; }
@@ -974,7 +976,7 @@ bool raw_pos(uint32_t actor, float p[3]) {
 }
 void track_pos(uint32_t actor) {   // once per frame for every actor the HUD follows: records its position under this gameplay frame
     if (!g_view_gen || smooth_old()) return;
-    PosRec r; r.gen = g_view_gen; if (!raw_pos(actor, r.p)) return;
+    PosRec r; r.gen = g_building ? g_build_tag.gen : g_view_gen; if (!raw_pos(actor, r.p)) return;
     auto& h = g_poshist[actor];
     if (!h.empty() && h.back().gen == r.gen) { std::memcpy(h.back().p, r.p, 12); return; }
     if (!h.empty() && h.back().gen > r.gen) h.clear();   // a new battle: the numbering restarted
@@ -1002,7 +1004,8 @@ bool tagteam_hud_pos(uint32_t actor, float p[3]) { std::lock_guard<std::recursiv
     if (!raw_pos(actor, p)) return false;
     if (!g_view_on || smooth_old() || smooth_mode() == 0) return true;
     uint32_t rg = 0; float ph = -1.f;
-    if (!ge_draw_last_view_proj_tag(&rg, &ph) || !(ph > -1.0f)) return true;
+    if (g_building) { rg = g_build_tag.gen; ph = g_build_tag.phase; } else if (!ge_draw_last_view_proj_tag(&rg, &ph)) return true;
+    if (!(ph > -1.0f)) return true;
     track_pos(actor);
     auto it = g_poshist.find(actor); if (it == g_poshist.end()) return true;
     const std::vector<PosRec>& h = it->second;
@@ -1204,6 +1207,7 @@ bool world_pos(uint32_t actor, float p[3]);   // below
 bool lines_old() { static const bool o = ENV_HOT("PSPRECOMP_TAGTEAM_LOCKLINES_OLD") != nullptr; return o; }
 struct LineState { double born = 0, seen = 0, last = 0; float red = 0.f; };
 std::map<std::pair<uint32_t, uint32_t>, LineState> g_lines;   // (from, to)
+constexpr double kLineFade = 0.18;
 using Pt = dissidia::MenuLayer::Point;
 void quad(std::vector<Pt>& v, const Pt& a, const Pt& b, const Pt& c, const Pt& d) { for (const Pt* p : {&a, &b, &c, &b, &d, &c}) v.push_back(*p); }   // a b / c d
 struct Knot { float x, y, w, a; };   // a point of a line on the screen: half width, alpha
@@ -1221,6 +1225,41 @@ void ribbon(std::vector<Pt>& v, const std::vector<Knot>& k, float widen, float s
     }
 }
 LayerColor mix(LayerColor a, LayerColor b, float t) { return {a.r + (b.r - a.r) * t, a.g + (b.g - a.g) * t, a.b + (b.b - a.b) * t, a.a + (b.a - a.a) * t}; }
+void lines_step(double tnow) {
+    const TagHudLockInd& li = g_lockind;
+    if (li.lines && li.me && !g_intro_running) for (const TagHudLink& l : li.links) if (l.to == li.me) {
+        const auto [it, fresh] = g_lines.try_emplace({l.from, l.to}); LineState& s = it->second;
+        if (fresh) { s.born = s.last = tnow; s.red = l.attack ? 1.f : 0.f; }
+        s.red += ((l.attack ? 1.f : 0.f) - s.red) * (1.f - std::exp(-static_cast<float>(std::min(0.1, tnow - s.last)) / (l.attack ? 0.04f : 0.15f)));   // red at once, back to blue softly
+        s.last = s.seen = tnow;
+    }
+    for (auto it = g_lines.begin(); it != g_lines.end();) { if (tnow - it->second.seen > kLineFade || !li.me) it = g_lines.erase(it); else ++it; }
+}
+// The line as it is now: an arc from him over to his target.
+struct LineArc {
+    float A[3], B[3], rise, bow, reach, alpha, age, sx, sz;
+    bool set(const std::pair<uint32_t, uint32_t>& key, const LineState& s, double tnow) {
+        if (!world_pos(key.first, A) || !world_pos(key.second, B)) return false;
+        age = static_cast<float>(tnow - s.born);
+        const float dist = std::sqrt((B[0] - A[0]) * (B[0] - A[0]) + (B[1] - A[1]) * (B[1] - A[1]) + (B[2] - A[2]) * (B[2] - A[2]));
+        A[1] += top_of(key.first) + 0.15f; B[1] += top_of(key.second) + 0.15f;
+        const float grow = std::min(1.f, age / 0.22f); rise = std::min(6.f, 0.6f + 0.17f * dist); bow = std::min(4.f, 0.11f * dist); reach = 1.f - (1.f - grow) * (1.f - grow);   // it shoots over to the target
+        const float near_a = std::clamp((dist - 1.5f) / 2.5f, 0.25f, 1.f);   // (two who stand together: only a hint)
+        alpha = near_a * static_cast<float>(1.0 - std::max(0.0, tnow - s.seen - 0.05) / kLineFade);
+        // to the side too, his left as he looks at the target: a line straight ahead is an arc and not a pole
+        const float hl = std::max(0.5f, std::hypot(B[0] - A[0], B[2] - A[2])); sx = (B[2] - A[2]) / hl; sz = -(B[0] - A[0]) / hl;
+        return alpha > 0.01f;
+    }
+    std::array<float, 3> at(float t) const { const float arc = 4.f * t * (1.f - t); return {A[0] + (B[0] - A[0]) * t + sx * bow * arc, A[1] + (B[1] - A[1]) * t + rise * arc, A[2] + (B[2] - A[2]) * t + sz * bow * arc}; }
+    static float body(float t) { return std::min(1.f, (1.f - t) / 0.12f + 0.12f) * (0.35f + 0.65f * t); }   // thin at him, thicker on its way to you, a point at the end
+    static float light(float t) { const float flow = std::fmod(static_cast<float>(g_anim_t) * 0.75f, 1.5f), d = (t - flow) / 0.10f; return std::min(1.f, t / 0.06f) * (0.72f + 0.28f * std::exp(-d * d)); }   // a light that runs to the target
+};
+struct LineTone { LayerColor glow, core, hot; };
+LineTone line_tone(const LineState& s, float alpha, float age) {
+    const LayerColor base = mix({70, 214, 226, 1.f}, {255, 58, 52, 1.f}, s.red), hot = mix({206, 252, 255, 1.f}, {255, 214, 196, 1.f}, s.red);
+    const float flash = age < 0.4f ? 1.f - age / 0.4f : 0.f, g = alpha * (0.30f + 0.12f * s.red + 0.25f * flash);
+    return {{base.r, base.g, base.b, g}, {base.r, base.g, base.b, alpha * 0.92f}, {hot.r, hot.g, hot.b, alpha * 0.9f}};
+}
 void lines_track() { for (const auto& kv : g_lines) { track_pos(kv.first.first); track_pos(kv.first.second); } }
 // A line as it is handed to the renderer, which draws it again for every picture between the game frames.
 struct LineSnap { GeLayerMark a, b; float age, alpha, red, flow; };
@@ -1262,22 +1301,14 @@ void lines_build(const std::vector<LineSnap>& lines, const float V[12], const fl
     }
 }
 void lines_draw(double tnow) {
-    const TagHudLockInd& li = g_lockind;
-    if (li.lines && li.me && !g_intro_running) for (const TagHudLink& l : li.links) if (l.to == li.me) {
-        const auto [it, fresh] = g_lines.try_emplace({l.from, l.to}); LineState& s = it->second;
-        if (fresh) { s.born = s.last = tnow; s.red = l.attack ? 1.f : 0.f; }
-        s.red += ((l.attack ? 1.f : 0.f) - s.red) * (1.f - std::exp(-static_cast<float>(std::min(0.1, tnow - s.last)) / (l.attack ? 0.04f : 0.15f)));   // red at once, back to blue softly
-        s.last = s.seen = tnow;
-    }
-    constexpr double kFade = 0.18;
-    for (auto it = g_lines.begin(); it != g_lines.end();) { if (tnow - it->second.seen > kFade || !li.me) it = g_lines.erase(it); else ++it; }
+    lines_step(tnow);
     if (g_lines.empty()) return;
     const bool live = marks_on(); std::vector<LineSnap> snaps;
     for (const auto& [key, s] : g_lines) {
         LineSnap l; const float ta = top_of(key.first) + 0.15f, tb = top_of(key.second) + 0.15f;
         if (live) { if (!tagteam_hud_mark(key.first, ta, l.a) || !tagteam_hud_mark(key.second, tb, l.b)) continue; }
         else { if (!world_pos(key.first, l.a.cur) || !world_pos(key.second, l.b.cur)) continue; l.a.cur[1] += ta; l.b.cur[1] += tb; }
-        l.age = static_cast<float>(tnow - s.born); l.alpha = static_cast<float>(1.0 - std::max(0.0, tnow - s.seen - 0.05) / kFade); l.red = s.red; l.flow = std::fmod(static_cast<float>(g_anim_t) * 0.75f, 1.5f);
+        l.age = static_cast<float>(tnow - s.born); l.alpha = static_cast<float>(1.0 - std::max(0.0, tnow - s.seen - 0.05) / kLineFade); l.red = s.red; l.flow = std::fmod(static_cast<float>(g_anim_t) * 0.75f, 1.5f);
         snaps.push_back(l);
     }
     if (snaps.empty()) return;
@@ -1298,17 +1329,18 @@ void lines_draw(double tnow) {
     if (lg && tnow - said > 5.0) { said = tnow; std::fprintf(stderr, "[LINES] %zu target lines, %zu triangles\n", g_lines.size(), tris.load()); }
 }
 // ---- the mini map (Dissidia NT): the camera looks up, you in the middle, the walls at your height, everybody's number and who is locked on to whom ----
-void minimap_draw(double tnow) {
+bool minimap_draw(double tnow, bool vr_parts) {   // drawn? A headset: in the free middle of the sides' half of the layer (tagteam_vr_pieces)
     const TagHudLockInd& li = g_lockind;
     float V[12], P[16], me[3];
-    if (li.map.empty() || !li.me || g_intro_running || g_hide_panels || !world_pos(li.me, me) || !ge_draw_last_view_proj(V, P)) return;
+    if (li.map.empty() || !li.me || g_intro_running || g_hide_panels || !world_pos(li.me, me) || !ge_draw_last_view_proj(V, P)) return false;
     static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr; static double said = 0.0; constexpr float R = 35.f, kMetres = 26.f, k = R / kMetres;   // units, metres to the rim
     int rows = 0; for (const TagHudReserve& r : g_reserves) rows += r.side != 0 && (!r.names.empty() || r.cd > 0.f) ? 1 : 0;
     static float cy_s = 0.f; const float want = 63.f + (rows ? 1.f + 22.f * static_cast<float>(std::min(rows, 2)) : 0.f); if (cy_s == 0.f || std::fabs(cy_s - want) > 60.f) cy_s = want;
     cy_s = std::fabs(cy_s - want) < 0.5f ? want : cy_s + std::clamp(want - cy_s, -1.5f, 1.5f);   // (under the reserve rows)
-    g_layer.set_shift(g_pic_shift + spread_dx(1)); struct Back { ~Back() { g_layer.set_shift(g_pic_shift); } } back_;
-    const float cx = 480.f - 9.f - R, cy = cy_s;
+    g_layer.set_shift(vr_parts ? 480.f : g_pic_shift + spread_dx(1)); struct Back { ~Back() { g_layer.set_shift(g_pic_shift); } } back_;
+    const float cx = vr_parts ? 240.f : 480.f - 9.f - R, cy = vr_parts ? 131.f : cy_s;
     static float rx = 1.f, rz = 0.f; { const float l = std::hypot(V[0], V[6]); if (l > 0.2f) { rx = V[0] / l; rz = V[6] / l; } }   // the camera's right, flat on the ground
+    if (const float a = psp_vr::headset() ? psp_vr::stick_turn() : 0.f; a != 0.f) { const float c = std::cos(a), n = std::sin(a), x = rx; rx = x * c - rz * n; rz = rz * c + x * n; }   // where the player looks
     const auto map = [&](float x, float z) { const float dx = x - me[0], dz = z - me[2]; return std::array<float, 2>{(dx * rx + dz * rz) * k, (dx * -rz + dz * rx) * k}; };   // right, down (the camera looks along (rz, -rx))
     // the disc, rings and the view cone never change: one sprite
     float ax = 0.f, ay = 0.f; g_layer.anchor(cx, cy, R + 8.f, &ax, &ay);
@@ -1382,6 +1414,7 @@ void minimap_draw(double tnow) {
     }
     if (lg) { static int last = 0; if (nc != last) { last = nc; std::fprintf(stderr, "[MINIMAP] %d EX cores on the map\n", nc); } }
     g_layer.mesh(v);
+    return true;
 }
 // ---- lock-on indicator from before: who has the player as their target ----
 bool world_pos(uint32_t actor, float p[3]) {
@@ -1486,6 +1519,138 @@ void lockind_draw(double tnow) {
 }
 }  // namespace
 
+// ---- VR: the same markers as shapes in the world (psp_vr::WorldMark), in HUD pixels from the top of the head, y up ----
+namespace {
+using Mesh = std::vector<psp_vr::MarkVertex>;
+constexpr float kPxAngle = 0.0034f, kPxMetres = 0.012f;   // a pixel of the game's 272 rows with its 50 degree lens; not smaller than this close by
+void tri(Mesh& m, float ax, float ay, LayerColor a, float bx, float by, LayerColor b, float cx, float cy, LayerColor c) {
+    const auto v = [&](float x, float y, const LayerColor& k) {
+        const auto u = [](float f) { return static_cast<uint32_t>(std::clamp(f, 0.f, 255.f)); };
+        m.push_back({x, y, 0.f, u(k.r) | u(k.g) << 8 | u(k.b) << 16 | u(k.a * 255.f) << 24});
+    };
+    v(ax, ay, a); v(bx, by, b); v(cx, cy, c);
+}
+void box(Mesh& m, float x0, float y0, float x1, float y1, LayerColor low, LayerColor top) { tri(m, x0, y0, low, x1, y0, low, x1, y1, top); tri(m, x0, y0, low, x1, y1, top, x0, y1, top); }
+void disc(Mesh& m, float x, float y, float r, LayerColor mid, LayerColor rim) {
+    constexpr int n = 20;
+    for (int i = 0; i < n; i++) { const float a = 6.2831853f * i / n, b = 6.2831853f * (i + 1) / n; tri(m, x, y, mid, x + r * std::cos(a), y + r * std::sin(a), rim, x + r * std::cos(b), y + r * std::sin(b), rim); }
+}
+void almond(Mesh& m, float y, float hw, float hh, LayerColor c) {
+    constexpr int n = 14;
+    for (int i = 0; i < n; i++) {
+        const float a = 2.f * i / n - 1.f, b = 2.f * (i + 1) / n - 1.f, ha = hh * (1.f - a * a), hb = hh * (1.f - b * b);
+        tri(m, a * hw, y - ha, c, b * hw, y - hb, c, b * hw, y + hb, c); tri(m, a * hw, y - ha, c, b * hw, y + hb, c, a * hw, y + ha, c);
+    }
+}
+void mark_at(std::vector<psp_vr::WorldMark>& out, const float pos[3], float up, Mesh&& m, bool keep = false) {
+    out.push_back({{pos[0], pos[1] + up, pos[2]}, 0, kPxMetres, kPxAngle, 1.f, std::move(m), false, keep});
+}
+// Text as shapes: every letter's triangles once.
+struct Letter { Mesh mesh; float wide = 0.f; };
+const Letter& letter(uint32_t c) {
+    static std::map<uint32_t, Letter> all; const auto [it, fresh] = all.try_emplace(c);
+    if (fresh) { std::vector<std::vector<std::pair<float, float>>> l; it->second.wide = dissidia::font_outline(c, &l); psp_vr::mark_shape(std::move(l), 0.008f, it->second.mesh); }
+    return it->second;
+}
+std::vector<uint32_t> letters(const std::string& s) {   // of UTF-8
+    std::vector<uint32_t> r;
+    for (const char ch : s) { const uint32_t c = static_cast<unsigned char>(ch); if ((c & 0xC0u) != 0x80u) r.push_back(c < 0x80u ? c : c & (c < 0xE0u ? 0x1Fu : c < 0xF0u ? 0x0Fu : 0x07u)); else if (!r.empty()) r.back() = r.back() << 6 | (c & 0x3Fu); }
+    return r;
+}
+float width_of(const std::vector<uint32_t>& t) { float w = 0.f; for (const uint32_t c : t) w += letter(c).wide; return w; }
+void name_mark(Mesh& m, const std::string& name, float x, float y, float em, float room, LayerColor c) {   // from x, on the line y; too long: smaller, then cut
+    std::vector<uint32_t> t = letters(name);
+    if (const float w = width_of(t) * em; w > room) em *= std::max(0.78f, room / w);
+    if (width_of(t) * em > room) { while (!t.empty() && (width_of(t) + 3.f * letter('.').wide) * em > room) t.pop_back(); t.insert(t.end(), 3, '.'); }
+    const uint32_t rgba = static_cast<uint32_t>(c.r) | static_cast<uint32_t>(c.g) << 8 | static_cast<uint32_t>(c.b) << 16 | static_cast<uint32_t>(c.a * 255.f) << 24;
+    for (const uint32_t ch : t) { const Letter& l = letter(ch); for (const psp_vr::MarkVertex& v : l.mesh) m.push_back({x + v.x * em, y + v.y * em, 0.f, rgba}); x += l.wide * em; }
+}
+void bar_mark(const TagHudOverhead& o, std::vector<psp_vr::WorldMark>& out) {   // overhead_hp's look, whichever style is chosen: the others are panels of the flat picture
+    float pos[3]; if (!world_pos(o.actor, pos)) return;
+    const float k = o.target ? 1.15f : 0.95f, a = o.target ? 1.f : 0.85f, w = 44.f * k, r = 5.4f * k, x0 = -w * 0.5f, x1 = w * 0.5f, y = 8.f * k, th = 0.95f * k, bx = x0 + r, lx = bx + r, lw = x1 - lx;
+    const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
+    Mesh m; const auto flat = [&](float u0, float u1, float h, LayerColor c) { if (u1 > u0) box(m, u0, y - h, u1, y + h, c, c); };
+    box(m, bx, y - 8.f * k, x1 + 1.f, y, LayerColor{10, 6, 18, 0.f}, LayerColor{10, 6, 18, 0.55f * a});   // a shade under the name
+    flat(bx, x1 + 0.4f, 0.8f * k, LayerColor{10, 4, 12, 0.7f * a}); flat(lx, x1, 0.35f * k, LayerColor{170, 48, 62, a}); flat(x1 - 0.7f, x1, th, LayerColor{226, 70, 84, a});
+    if (trail > frac) flat(lx, lx + lw * trail, th, LayerColor{255, 232, 222, a});
+    if (frac > 0.f) {
+        const float fx = lx + lw * std::max(frac, 0.03f), gh = 2.6f * k; const LayerColor g0{255, 40, 64, 0.f}, g1{255, 40, 64, 0.35f * a};
+        box(m, lx, y, fx, y + gh, g1, g0); box(m, lx, y - gh, fx, y, g0, g1);
+        box(m, lx, y - th, fx, y + th, LayerColor{219, 30, 50, a}, LayerColor{255, 104, 116, a}); flat(fx - 0.8f, fx, th, LayerColor{255, 214, 210, a});
+    }
+    // shortcut: always the number, not the friend card icon (a picture, these are shapes); a small textured mark if players miss it
+    static const float white[3] = {1.f, 1.f, 1.f}, zero[3] = {1.f, 0.45f, 0.43f};
+    const LayerColor rim = o.target ? LayerColor{255, 246, 242, a} : LayerColor{255, 150, 156, a}, dark{10, 4, 12, 0.6f * a}, red{205, 30, 50, a};
+    disc(m, bx, y, r * 1.2f, dark, dark); disc(m, bx, y, r + (o.target ? 0.6f : 0.3f), rim, rim); disc(m, bx, y, r - 0.1f, red, red);
+    if (o.num > 0) psp_vr::mark_number(o.num, bx, y - r * 0.5f, r, white, white, a, m);
+    if (!o.who.empty()) { const float em = (o.target ? 6.8f : 6.4f) * k; name_mark(m, o.who, lx + 1.2f, y - th - em * 0.95f, em, x1 - lx - 0.2f, LayerColor{255, 168, 172, a}); }
+    if (o.brv >= 0) psp_vr::mark_number(o.brv, (lx + x1) * 0.5f, y + th + 2.4f * k, o.target ? 7.6f : 6.f, o.brv ? white : zero, o.brv ? white : zero, a, m);
+    mark_at(out, pos, top_of(o.actor), std::move(m));
+}
+void line_marks(double tnow, std::vector<psp_vr::WorldMark>& out) {   // lines_draw, in the world: the glow, the line, its bright middle
+    lines_step(tnow);
+    for (const auto& [key, s] : g_lines) {
+        LineArc arc; if (!arc.set(key, s, tnow)) continue;
+        const LineTone q = line_tone(s, arc.alpha, arc.age); constexpr int N = 22;
+        const struct { LayerColor c; float widen, soft; } kind[3] = {{q.glow, 1.f, 3.4f + 1.4f * s.red}, {q.core, 1.f, 0.55f}, {q.hot, 0.35f, 0.4f}};
+        for (const auto& b : kind) {
+            psp_vr::WorldMark m{{0, 0, 0}, 0, 0.105f, b.soft * kPxAngle, 1.f}; m.line.reserve(N + 1);
+            for (int i = 0; i <= N; i++) {
+                const float t = arc.reach * static_cast<float>(i) / N; const std::array<float, 3> p = arc.at(t);
+                m.line.push_back({{p[0], p[1], p[2]}, LineArc::body(t) * b.widen, static_cast<uint32_t>(b.c.r) | static_cast<uint32_t>(b.c.g) << 8 | static_cast<uint32_t>(b.c.b) << 16 | static_cast<uint32_t>(std::clamp(b.c.a * LineArc::light(t), 0.f, 1.f) * 255.f) << 24});
+            }
+            out.push_back(std::move(m));
+        }
+    }
+}
+}  // namespace
+void tagteam_vr_marks(std::vector<psp_vr::WorldMark>& out, const GeInterpTag& tag) {
+    static std::vector<psp_vr::WorldMark> last;
+    std::unique_lock<std::recursive_mutex> lk(tagteam_hud_mutex(), std::try_to_lock);
+    if (!lk) { out.insert(out.end(), last.begin(), last.end()); return; }   // the layer is being drawn: the game does not wait for it
+    last.clear();
+    g_build_tag = tag; g_building = true; struct Built { ~Built() { g_building = false; } } built_;
+    const double tnow = now_s();
+    if (!lines_old()) line_marks(tnow, last);
+    for (const bool target : {false, true}) for (const TagHudOverhead& o : g_overhead) if (o.target == target) bar_mark(o, last);   // the target's over the others
+    const TagHudLockInd& li = g_lockind; float me[3];
+    if (lines_old() && !li.by.empty() && li.me) {
+        const float pulse = 0.5f + 0.5f * std::sin(g_anim_t * 6.f);
+        for (uint32_t a : li.by) {   // eye_icon, on each enemy that is locked on
+            float pos[3]; if (!world_pos(a, pos)) continue;
+            const float age = lock_age(a, tnow), flash = age < 0.6f ? 1.f - age / 0.6f : 0.f, w = 14.f * (age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f), hw = w * 0.5f, hh = w * 0.26f, y = li.oh_style ? 18.f : 7.f;
+            Mesh m;
+            if (flash > 0.01f) disc(m, 0.f, y, w * (0.7f + 1.1f * (1.f - flash)), LayerColor{255, 150, 90, 0.75f * flash}, LayerColor{255, 150, 90, 0.f});
+            almond(m, y, hw + 1.6f, hh + 1.6f, LayerColor{14, 10, 24, 0.78f}); almond(m, y, hw, hh, LayerColor{250, 232, 218, 0.95f});
+            const LayerColor iris{255.f, 80.f + 60.f * pulse, 40.f + 30.f * pulse, 0.95f}, pupil{20, 6, 10, 0.95f};
+            disc(m, 0.f, y, hh * 0.92f, iris, iris); disc(m, 0.f, y, hh * 0.42f, pupil, pupil);
+            mark_at(last, pos, top_of(a), std::move(m), true);
+        }
+        if (world_pos(li.me, me)) {   // the arrow over the player's fighter, "xN" with more than one
+            const float y = -1.5f * std::sin(g_anim_t * 5.f), wd = 10.f, ht = 8.f, th = 4.8f; Mesh m;
+            const auto vee = [&](float d, LayerColor low, LayerColor top) {   // d: the edge's width
+                for (const float s : {-1.f, 1.f}) { const float x1 = s * (wd + d), y0 = y - th - d, y1 = y0 + ht * (wd + d) / wd, t = th + 2.f * d; tri(m, 0.f, y0, low, x1, y1, low, x1, y1 + t, top); tri(m, 0.f, y0, low, x1, y1 + t, top, 0.f, y0 + t, top); }
+            };
+            vee(1.4f, LayerColor{14, 10, 24, 0.75f}, LayerColor{14, 10, 24, 0.75f});
+            vee(0.f, LayerColor{255.f, 60.f + 60.f * pulse, 45.f + 30.f * pulse, 0.95f}, LayerColor{255.f, 90.f + 60.f * pulse, 45.f + 30.f * pulse, 0.95f});
+            if (li.by.size() > 1) {
+                const LayerColor c{255, 214, 150, 1.f}; const float x = wd + 5.f;
+                for (const float s : {-1.f, 1.f}) { tri(m, x - 2.f, y + s * 2.f - 0.6f, c, x + 2.f, y - s * 2.f - 0.6f, c, x + 2.f, y - s * 2.f + 0.6f, c); tri(m, x - 2.f, y + s * 2.f - 0.6f, c, x + 2.f, y - s * 2.f + 0.6f, c, x - 2.f, y + s * 2.f + 0.6f, c); }
+                static const float col[3] = {1.f, 0.84f, 0.59f}; psp_vr::mark_number(static_cast<int>(li.by.size()), x + 6.f, y - 3.f, 7.f, col, col, 1.f, m);
+            }
+            mark_at(last, me, top_of(li.me) + 0.3f, std::move(m));
+        }
+    }
+    if (hpdmg_mode() >= 2) for (const HitRec& r : g_hits) {   // hit_floating
+        const float age = static_cast<float>(tnow - r.t0); if (age >= 1.1f || !r.h.have_pos) continue;
+        static const float top[3] = {1.f, 0.6f, 0.5f}, low[3] = {1.f, 0.15f, 0.12f}; Mesh m;
+        psp_vr::mark_number(r.h.dmg, 0.f, 6.f + age * 14.f, 10.f, top, low, std::min(1.f, (1.1f - age) / 0.35f), m);
+        mark_at(last, r.h.pos, r.h.victim ? top_of(r.h.victim) : 2.05f, std::move(m));
+    }
+    tagteam_fx_marks(last);
+    out.insert(out.end(), last.begin(), last.end());
+}
+
 void tagteam_hud_draw(const std::vector<TagHudFighter>& fighters, const std::vector<TagHudReserve>& reserves) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex());
     g_fighters = fighters; g_reserves = reserves;
     // Every change of the rows the HUD gets, from any path, and every hide that drops shown rows, with the time, so a
@@ -1526,16 +1691,22 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
     // Widescreen: the canvas spans the whole picture and the 480 wide layout is shifted to its middle (as the runtime
     // centred the old 480 canvas), so the lock-on pulse can reach the real screen corners
     static const bool vig_wide_old = ENV_ONCE("PSPRECOMP_TAGTEAM_VIG_WIDE_OLD") != nullptr;
-    const float canvas_w = (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
-    g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
+    // A headset in a fight: the markers stand in the world (tagteam_vr_marks). With the HUD in parts the layer has the sides beside the middle (tagteam_vr_pieces).
+    const bool vr = in_battle && psp_vr::headset() && psp_vr::scene_drawn(), vr_parts = vr && !pm && psp_vr::hud_split();
+    const float canvas_w = vr_parts ? static_cast<float>(psp_vr::kLayerWide) : (!vig_wide_old && ge_draw_widescreen()) ? static_cast<float>(std::max(480, ge_draw_widescreen_width())) : 480.f;
+    g_layer.design_w = static_cast<int>(canvas_w); g_pic_shift = vr_parts ? 0.f : (canvas_w - 480.f) * 0.5f; g_pic_w = canvas_w;
     if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOG")) { static float l0 = -1e9f, l1 = -1e9f; const float d0 = spread_dx(0), d1 = spread_dx(1); if (d0 != l0 || d1 != l1) { l0 = d0; l1 = d1; std::fprintf(stderr, "[TTSPREAD] side panels / reserves moved by %.1f (left) %.1f (right), canvas %.0f wide\n", d0, d1, canvas_w); } }
     const int cell = dissidia_tagteam_split_views() > 1 ? ge_draw_split_scale() : 0;   // split screen: a player's part of the window
     L.lap("prep"); g_layer.begin(std::max(2, cell ? cell : psp_sddialog::output_scale())); L.lap("begin");
     g_layer.set_shift(g_pic_shift); g_layer.frame_gen(g_view_gen); g_marks_over = pm == 0 && !tagmenu_active(tnow);
+    const auto side_shift = [&](int s) { return vr_parts ? 480.f : g_pic_shift + spread_dx(s); };
+    bool map_drawn = false;
     if (any) {
-        if (!lines_old()) { lines_draw(tnow); L.lap("lines"); }   // (under everything else)
-        for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
-        for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
+        if (!vr) {
+            if (!lines_old()) { lines_draw(tnow); L.lap("lines"); }   // (under everything else)
+            for (const TagHudOverhead& o : g_overhead) if (!o.target) overhead_bar(o);   // (under the panels; the target's bar last, on top of the others)
+            for (const TagHudOverhead& o : g_overhead) if (o.target) overhead_bar(o);
+        }
         L.lap("overhead"); int row[2] = {0, 0}, rows[2] = {0, 0}; for (const TagHudFighter& f : g_fighters) rows[f.side != 0]++;
         for (const TagHudFighter& f : g_fighters) {
             if (g_hide_panels || g_intro_running) break;   // (not in the banters / intro) Settings > Debug > Hide Tag Team UI
@@ -1543,30 +1714,41 @@ void tagteam_layer_frame(bool in_battle) { std::lock_guard<std::recursive_mutex>
             const bool g = f.ex >= 0.f || f.assist >= 0.f;   // with the gauges a panel is 31 high (rows 34 apart) and its EX tube sits outside it
             // Smaller and a little see-through: the stack is zoomed to kSideZoom about the panels' outer bottom corner
             // (above the retail big panel), so it keeps its place at the screen edge.
-            constexpr float kSideZoom = 0.68f;
-            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = 0.85f; g_layer.set_shift(g_pic_shift + spread_dx(s));
             static const bool pold = ENV_HOT("PSPRECOMP_TAGTEAM_PANEL_OLD") != nullptr;
-            if (!pold) { g_layer.opacity = 0.95f; const float m = 12.f + 5.f * static_cast<float>(std::min(rows[s], 5) - 1 - std::min(row[s], 4)); panel(f, s == 0 ? m : 480.f - m - 112.f, 146.f - 30.f * static_cast<float>(row[s]), tnow); row[s]++; }   // (each row a little further in than the one above)
+            const float kSideZoom = vr_parts && rows[s] <= (pold && g ? 2 : 3) ? 1.f : 0.68f;   // a headset: full size while they fit their part
+            g_layer.set_zoom(kSideZoom, s == 0 ? 0.f : 480.f, 173.f); g_layer.opacity = vr_parts ? 1.f : 0.85f; g_layer.set_shift(side_shift(s));
+            if (!pold) { if (!vr_parts) g_layer.opacity = 0.95f; const float m = 12.f + 5.f * static_cast<float>(std::min(rows[s], 5) - 1 - std::min(row[s], 4)); panel(f, s == 0 ? m : 480.f - m - 112.f, 146.f - 30.f * static_cast<float>(row[s]), tnow); row[s]++; }   // (each row a little further in than the one above)
             else panel_old(f, s == 0 ? (g ? 9.f : 4.f) : 480.f - (g ? 9.f : 4.f) - 112.f, 142.f - (g ? 34.f : 27.f) * row[s]++, tnow);
             g_layer.set_zoom(1.f, 0.f, 0.f); g_layer.opacity = 1.f; g_layer.set_shift(g_pic_shift);
         }
-        L.lap("panels"); g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); L.lap("vig"); if (lines_old()) { lockind_draw(tnow); L.lap("lockind"); } minimap_draw(tnow); L.lap("map");
-        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(g_pic_shift + spread_dx(r.side)); reserve(r, row[r.side != 0]++, tnow); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } L.lap("reserves");
+        L.lap("panels"); if (!vr) { g_layer.set_shift(0.f); vig_draw(tnow); g_layer.set_shift(g_pic_shift); } L.lap("vig"); if (!vr && lines_old()) { lockind_draw(tnow); L.lap("lockind"); } map_drawn = minimap_draw(tnow, vr_parts); L.lap("map");
+        L.lap("panels"); g_res_geo.clear(); { int row[2] = {0, 0}; for (const TagHudReserve& r : g_reserves) { const float op = g_layer.opacity; if (g_tagmenu.on && r.side == 0 && !ENV_ONCE("PSPRECOMP_TAGTEAM_TAGMENU_LOOK_OLD")) g_layer.opacity = 0.3f; g_layer.set_shift(side_shift(r.side)); reserve(r, row[r.side != 0]++, tnow); g_layer.set_shift(g_pic_shift); g_layer.opacity = op; } } if (vr_parts) g_res_geo.clear(); L.lap("reserves");
         if (hpdmg_mode() > 0 && !g_hits.empty()) {   // fighters on the retail big panels (bottom corners, number beside the BRV): ours sits next to the retail pulse
+            g_layer.set_shift(side_shift(0));
             for (int s = 0; s < 2; s++) {
                 bool small = false; for (const TagHudFighter& f : g_fighters) if (f.id == g_big[s]) small = true;
                 if (!small) hit_numbers_at(g_big[s], tnow, s == 0 ? 148.f : 332.f, 243.f, s != 0, 14.f, 9.f);   // (was 11)
             }
-            hit_floating(tnow);
-            { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, top); }
+            g_layer.set_shift(g_pic_shift); if (!vr) hit_floating(tnow);
+            { float top = 0.f; for (const Notice& n : g_notices) if (n.kind != 0) top += 19.f; hit_feed(tnow, vr_parts ? std::max(top, 24.f) : top); }   // a headset: the move's name is there, and big enough to read
         }
-        L.lap("hits"); if (!g_hide_panels && !g_intro_running) { cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
+        L.lap("hits"); if (!g_hide_panels && !g_intro_running) { if (vr_parts) g_layer.set_shift(480.f); cd_ring(g_big[0] ? g_big[0] : 1u, g_bigcd[0], g_bigcd_s[0], 186.f, 214.f, tnow); cd_ring(g_big[1] ? g_big[1] : 2u, g_bigcd[1], g_bigcd_s[1], 294.f, 214.f, tnow); g_layer.set_shift(g_pic_shift); } tagmenu_draw(tnow); if (!g_banner.empty()) banner(g_banner); if (!g_spec_label.empty()) banner(g_spec_label, 8.f, g_banner.empty() ? 46.f : 70.f); netbadge(tnow); L.lap("banner");
         { float yd = 70.f, yj = 0.f;   // falls under the join banner, job powers along the top edge
           for (const Notice& n : g_notices) { if (n.kind == 0) { notice(n, yd, tnow); yd += 13.f; } else { notice(n, yj, tnow); yj += 19.f; } } }
     }
     if (pm) pause_menu(pm, pm_sel);
-    L.lap("notices"); const bool fx = tagteam_fx_draw(g_layer, g_marks_over); L.lap("fx");
+    L.lap("notices"); const bool fx = !vr && tagteam_fx_draw(g_layer, g_marks_over); L.lap("fx");
+    unsigned drawn = 0;
+    if (vr_parts && any) {
+        bool team[2] = {}, res[2] = {}; for (const TagHudFighter& f : g_fighters) team[f.side != 0] = !g_hide_panels && !g_intro_running; for (const TagHudReserve& r : g_reserves) res[r.side != 0] = true;
+        const bool hits = hpdmg_mode() > 0 && !g_hits.empty();
+        if (hits || tagmenu_active(tnow) || !g_banner.empty() || !g_spec_label.empty() || g_netbadge.mode != 0 || !g_notices.empty()) drawn |= 1u;
+        for (int s = 0; s < 2; s++) drawn |= (team[s] ? 2u << s : 0u) | (res[s] ? 8u << s : 0u) | (hits || g_bigcd[s] > 0.f || !g_cd_ready.empty() ? 32u << s : 0u);
+        if (map_drawn) drawn |= 128u;
+    }
+    tagteam_vr_pieces(drawn);
     if (!any && !fx) { if (g_layer_shown) { g_layer.clear(); g_layer_shown = false; } g_layer.skip(); return; }
+    if (vr) ge_draw_set_game_layer_ttl(500);   // a stutter must not make the panels blink
     g_layer.tag(pm ? "pause_menu" : "battle"); g_layer.publish(); L.lap("publish");
     g_layer_shown = true;
 }

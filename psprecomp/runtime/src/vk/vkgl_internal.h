@@ -47,7 +47,7 @@ struct SamplerParams {
     int base_level = 0, max_level = 1000;
 };
 
-struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; };   // site: the caller that made it (PSPRECOMP_VK_TEXSITES)
+struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; bool eyes = false; };   // eyes: a headset's picture, both eyes side by side; site: the caller that made it (PSPRECOMP_VK_TEXSITES)
 
 // The textures by name. A name is never used again (one that is still noted somewhere must not lead to another texture), and tag fights use up thousands a
 // minute. So the names are in pieces of 1024, and a piece whose textures are all gone is freed.
@@ -99,6 +99,7 @@ struct Fbo {
     VkFramebuffer fb_nd = VK_NULL_HANDLE;
     VkRenderPass rp_nd = VK_NULL_HANDLE;
     uint64_t bnd_color = 0, bnd_color1 = 0;   // Img::gen of the attachments the VkFramebuffer was built from
+    uint64_t built_rate = 0, bnd_rate = 0;    // Img::gen of the shading rate image in them (headset foveation; 0 = none)
     int w = 0, h = 0;
 };
 
@@ -110,6 +111,7 @@ struct Program {
     std::string log;
     pspvk::ConvertedProgram conv;
     VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+    VkShaderModule fs_shared = VK_NULL_HANDLE;   // fs without its own depth write, for pixels that share a colour (create_pipeline); null: fs has none
     uint64_t vs_h = 0, fs_h = 0;        // pspvk::cache_hash of the two stages (the pipeline warm-up list names programs by these)
     uint64_t uid = 0;                   // unique per link: shader module handles can be reused after a delete, this cannot
     std::vector<uint8_t> shadow;        // uniform block contents
@@ -123,8 +125,10 @@ struct Program {
     bool prev_on = false;
     int prev_bones = 0;
     int late = 0, late_proj = 0;        // take_late
+    int eoff[4] = {-1, -1, -1, -1};     // u_eye, u_eye1, u_eyepos0, u_eyepos1 in the uniform block
+    int eye_slot = -1, eye_which = 0;   // take_eyes
     std::vector<float> prev;
-    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; int turn = 0, proj = -1; };
+    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; int turn = 0, proj = -1; int eye_op = 0; uint32_t eye_at = 0; std::vector<float> now; };   // eye_*: take_eye_uniform
     std::vector<PrevUniform> prev_u;    // take_prev_uniform
     int unit[kMaxSamplerBindings] = {};
     int psize_idx = -1;                 // index of u_psize in conv.uniforms, if any
@@ -150,7 +154,7 @@ struct PipeKey {
     uint64_t prog = 0;
     uint64_t rp = 0;
     uint32_t topology = 0;
-    uint8_t flags = 0;            // 1 depth test, 2 depth write, 4 stencil, 8 blend, 16 cull, 32 pass has depth
+    uint8_t flags = 0;            // 1 depth test, 2 depth write, 4 stencil, 8 blend, 16 cull, 32 pass has depth, 64 every pixel its own colour in a pass with a shading rate image
     uint8_t cmask = 15;
     uint8_t depth_func = 0, stencil_func = 0, sfail = 0, zfail = 0, zpass = 0, cull = 0;
     uint8_t bsrc_rgb = 0, bdst_rgb = 0, bsrc_a = 0, bdst_a = 0, beq_rgb = 0, beq_a = 0;
@@ -165,7 +169,7 @@ struct GLState {
     // enables
     bool blend = false, depth_test = false, cull = false, stencil = false, scissor = false, discard = false;
     BlendState bl;
-    int sc_rect[4] = {0, 0, 0, 0};   // glScissor rectangle (GL origin); only glClear honours it (the flash bars along the screen edge)
+    int sc_rect[4] = {0, 0, 0, 0};   // glScissor rectangle (GL origin)
     float blend_color[4] = {0, 0, 0, 0};
     uint8_t color_mask = 15;
     GLenum depth_func = GL_LESS;

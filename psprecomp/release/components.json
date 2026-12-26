@@ -7,7 +7,7 @@
    "setup/*",
    "games/dissidia/runtime/dlc_import.*", "games/dissidia/runtime/dlc_official.inc", "games/dissidia/runtime/skins.*",
    "games/dissidia/runtime/skin_model.*", "games/dissidia/runtime/gim_decode.*", "games/dissidia/runtime/gmo_chunks.h",
-   "runtime/src/hle/psp_savedata_dialog.*", "runtime/src/hle/psp_settings_render.inc", "runtime/src/hle/psp_savemgr.*",
+   "runtime/src/hle/psp_savemgr.*",
    "runtime/src/hle/psp_savebackup.*", "runtime/src/hle/psp_savedata_crypto.*", "runtime/src/hle/psp_http.*", "runtime/include/hle/psp_http.h",
    "runtime/src/psp_report.cpp", "runtime/include/psp_report.h", "runtime/include/psp_platform.h",
    "runtime/src/psp_astc.cpp", "runtime/include/psp_astc*.h", "runtime/third_party/astcenc/*",

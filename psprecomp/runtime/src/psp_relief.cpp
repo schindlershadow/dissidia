@@ -11,6 +11,7 @@
 #include "psp_env_hot.h"
 #include "psp_ge_texture.h"
 #include "psp_relief_height.h"
+#include "psp_vr.h"
 #include "vk/vkgl.h"
 #include <algorithm>
 #include <atomic>
@@ -177,6 +178,12 @@ std::string fragment_src(int level, int crystal) {   // either may be 0
     if (!level) put(smp, at, false); else put(smp, at + k_tc + "        vec4 tex = textureGrad(u_texture, tc, r_dx, r_dy);\n"
         "        if (r_two) { tex.rgb = mix(mix(r_fill, textureGrad(u_texture, r_low, r_dx, r_dy).rgb, r_own) * r_dark, tex.rgb * r_shade, r_top); r_shade = 1.0; }\n", false, smp.size());
     put("uniform sampler2D u_texture;\n", std::string(level ? std::string(k_level[level]) + k_decl : std::string("in vec3 v_fx_wpos;\nuniform mat4 u_view;\nuniform bool u_blends;\n")) + k_crystal_level[crystal] + (crystal ? k_crystal_decl : ""), true);
+    if (psp_vr::mode() != psp_vr::Mode::Off) {   // each eye looks along its own ray
+        const std::string minus = "-(transpose(mat3(u_view)) * u_view[3].xyz)", plus = "+ transpose(mat3(u_view)) * u_view[3].xyz";
+        if (const size_t p = s.find(minus); p != std::string::npos) s.replace(p, minus.size(), "v_eyepos");
+        if (const size_t p = s.find(plus); p != std::string::npos) s.replace(p, plus.size(), "- v_eyepos");
+        put("uniform sampler2D u_texture;\n", "flat in vec3 v_eyepos;\n", true);
+    }
     return ok ? s : std::string();
 }
 struct Prog { GLuint id = 0; bool tried = false; ShaderUniforms u{}; GLint height = -1, inside = -1, deep = -1, layers = -1, blends = -1, crystal = -1; };

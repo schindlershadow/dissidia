@@ -64,6 +64,10 @@ void ge_draw_set_hud_fixed_ids(const uint64_t* ids, int n);
 void ge_draw_add_hud_follow_piece(uint64_t id, int u0, int u1, int v0, int v1);
 // Called by the game module every frame the sides may be moved (the fight running, not paused). Any thread.
 void ge_draw_note_hud_sides();
+/// VR: parts of the fight HUD by texture content id. Target: stands in the world at the lock-on target (its ring); Fighter: at the nearest fighter (damage
+/// numbers). Everything else goes where the game module's marks say (psp_vr::HudPart).
+enum class VrHudPart { Target, Fighter };   // Target: replaced by psp_vr::world_marks
+void ge_draw_add_vr_hud(VrHudPart part, const uint64_t* ids, int n);
 void ge_draw_hud_sides_off();   // at once (the pause menu opened), until the next ge_draw_note_hud_sides
 // Restricted sides (an EX Burst: its own prompts and gauges sit in the HUD rows): while on, only draws of the textures (content ids)
 // given to ge_draw_set_hud_restrict_ids move; everything else stays centred. Any thread.

@@ -702,6 +702,7 @@ GeListResult ge_process_display_list(
         switch (cmd) {
         // ---- Control flow ----
         case GE_CMD_NOP:
+            if (data >> 16 == 0xA5) g_ge_state.mark = data & 0xFFFF;
             break;
 
         case GE_CMD_END:

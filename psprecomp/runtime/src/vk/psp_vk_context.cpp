@@ -1,4 +1,7 @@
 #include "psp_vk_context.h"
+#ifdef PSPRECOMP_OPENXR
+#include "psp_xr.h"
+#endif
 #include "psp_env_hot.h"
 #include <SDL.h>
 #include "../../include/psp_perfline.h"
@@ -234,7 +237,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     ici.pApplicationInfo = &ai;
     ici.enabledLayerCount = (uint32_t)layers.size(); ici.ppEnabledLayerNames = layers.data();
     ici.enabledExtensionCount = (uint32_t)iext.size(); ici.ppEnabledExtensionNames = iext.data();
+#ifdef PSPRECOMP_OPENXR
+    VkResult r = opt.xr ? psp_xr::create_instance(&ici, &instance_) : vkCreateInstance(&ici, nullptr, &instance_);
+#else
     VkResult r = vkCreateInstance(&ici, nullptr, &instance_);
+#endif
     if (r != VK_SUCCESS) return fail("vkCreateInstance failed", r);
     load_instance(instance_);
     if (dbg) {
@@ -250,6 +257,11 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     // Pick a device: has a graphics queue (+ present support when windowed), then name/index, then discrete > integrated > other.
     uint32_t nd = 0; vkEnumeratePhysicalDevices(instance_, &nd, nullptr);
     std::vector<VkPhysicalDevice> devs(nd); vkEnumeratePhysicalDevices(instance_, &nd, devs.data());
+#ifdef PSPRECOMP_OPENXR
+    if (opt.xr) devs.assign(1, psp_xr::physical_device(instance_));
+    if (!devs.empty() && !devs[0]) devs.clear();
+    nd = uint32_t(devs.size());
+#endif
     int best = -1, best_score = -1; uint32_t best_q = 0;
     for (uint32_t i = 0; i < nd; i++) {
         VkPhysicalDeviceProperties p; vkGetPhysicalDeviceProperties(devs[i], &p);
@@ -260,7 +272,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         for (uint32_t k = 0; k < nq; k++) {
             if (!(qp[k].queueFlags & VK_QUEUE_GRAPHICS_BIT)) continue;
             VkBool32 ok = VK_TRUE;
-            if (surface_) vkGetPhysicalDeviceSurfaceSupportKHR(devs[i], k, surface_, &ok);
+            if (surface_ && !opt.xr) vkGetPhysicalDeviceSurfaceSupportKHR(devs[i], k, surface_, &ok);
             if (ok) { q = (int)k; break; }
         }
         if (q < 0) continue;
@@ -271,6 +283,10 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     }
     if (best < 0) return fail("no suitable Vulkan 1.1 device");
     phys_ = devs[best]; qfam_ = best_q;
+    if (opt.xr && surface_) {   // the headset says which device; another one may drive the monitor
+        VkBool32 ok = VK_FALSE; vkGetPhysicalDeviceSurfaceSupportKHR(phys_, qfam_, surface_, &ok);
+        if (!ok) { std::fprintf(stderr, "[XR] no picture on the monitor: another graphics device drives it\n"); vkDestroySurfaceKHR(instance_, surface_, nullptr); surface_ = VK_NULL_HANDLE; }
+    }
     vkGetPhysicalDeviceProperties(phys_, &props_);
     name_ = props_.deviceName;
 
@@ -304,6 +320,20 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         vkGetPhysicalDeviceFeatures2(phys_, &f2);
         if (mdf.multiDraw) { dext.push_back(VK_EXT_MULTI_DRAW_EXTENSION_NAME); multi_draw_ = true; }
     }
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR srf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    if (opt.xr && has_ext(dep, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME) && has_ext(dep, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) && vkGetPhysicalDeviceFeatures2 && vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f2.pNext = &srf;
+        vkGetPhysicalDeviceFeatures2(phys_, &f2);
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR srp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2}; p2.pNext = &srp;
+        vkGetPhysicalDeviceProperties2(phys_, &p2);
+        if (srf.pipelineFragmentShadingRate && srf.attachmentFragmentShadingRate && srp.fragmentShadingRateNonTrivialCombinerOps) {
+            const VkExtent2D lo = srp.minFragmentShadingRateAttachmentTexelSize, hi = srp.maxFragmentShadingRateAttachmentTexelSize;
+            rate_texel_ = {std::clamp(8u, lo.width, hi.width), std::clamp(8u, lo.height, hi.height)};   // 8x8 on Adreno and AMD, 16x16 on NVIDIA
+        }
+        srf.primitiveFragmentShadingRate = VK_FALSE;
+        if (rate_texel_.width) { dext.push_back(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME); dext.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME); }
+    }
     const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
@@ -314,19 +344,26 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     feat.samplerAnisotropy = avail.samplerAnisotropy;
     feat.dualSrcBlend = avail.dualSrcBlend;      // GE blend modes that GL expresses with dual-source
     feat.independentBlend = avail.independentBlend;
+    if (opt.xr) feat.shaderClipDistance = avail.shaderClipDistance;   // headset: both eyes in one draw (psp_ge_shader.cpp)
+    clip_distance_ = feat.shaderClipDistance == VK_TRUE;
     feat.textureCompressionASTC_LDR = avail.textureCompressionASTC_LDR;   // texture packs as ASTC blocks (issue #145; phones have it, desktop GPUs mostly not)
     astc_ldr_ = avail.textureCompressionASTC_LDR == VK_TRUE;
     VkDeviceCreateInfo di{VK_STRUCTURE_TYPE_DEVICE_CREATE_INFO};
     di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = (uint32_t)dext.size(); di.ppEnabledExtensionNames = dext.data();
     di.pEnabledFeatures = &feat;
-    // Feature chain: [multi draw] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query]
+    // Feature chain: [multi draw] -> [shading rate] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query]
     const void** tail = &di.pNext;
     if (multi_draw_) { mdf.pNext = nullptr; *tail = &mdf; tail = (const void**)&mdf.pNext; }
+    if (rate_texel_.width) { srf.pNext = nullptr; *tail = &srf; tail = (const void**)&srf.pNext; }
     if (ray_query_) {
         *tail = &f12; f12.pNext = &asf; asf.pNext = &rqf; rqf.pNext = nullptr;
     }
+#ifdef PSPRECOMP_OPENXR
+    r = opt.xr ? psp_xr::create_device(phys_, &di, &dev_) : vkCreateDevice(phys_, &di, nullptr, &dev_);
+#else
     r = vkCreateDevice(phys_, &di, nullptr, &dev_);
+#endif
     if (r != VK_SUCCESS) return fail("vkCreateDevice failed", r);
     load_device(dev_);
     if (meta) set_metadata_ = (PFN_vkSetHdrMetadataEXT)vkGetDeviceProcAddr(dev_, "vkSetHdrMetadataEXT");

@@ -9,6 +9,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#ifdef __ANDROID__
+#include <unistd.h>
+#endif
 
 #if defined(__linux__) && !defined(__ANDROID__)
 #define PSP_SPIKE_SAMPLER 1
@@ -38,7 +41,17 @@ struct Frame {
     uint64_t hle_tk[kHleSlots]; uint32_t hle_cnt[kHleSlots];
 };
 inline Frame g_f;                       // game thread only
-inline thread_local bool tl_game = false;   // set by psp_perfline::game_frame_end
+#if defined(__ANDROID__) && defined(__aarch64__)
+// a thread_local in a dlopen()ed library costs a resolver call per look, and the render thread asks several times per draw: compare the thread pointer instead
+inline std::atomic<void*> g_game_tp{nullptr};
+inline std::atomic<int> g_game_tid{0};   // for psp_xr.cpp
+inline bool on_game() { return __builtin_thread_pointer() == g_game_tp.load(std::memory_order_relaxed); }
+inline void set_game() { g_game_tp.store(__builtin_thread_pointer(), std::memory_order_relaxed); g_game_tid.store(gettid(), std::memory_order_relaxed); }
+#else
+inline thread_local bool tl_game = false;
+inline bool on_game() { return tl_game; }
+inline void set_game() { tl_game = true; }
+#endif   // set_game: by psp_perfline::game_frame_end
 // Functions, not variables: the order in which two inline variables are set up at start is not defined across object
 // files, and on Windows the second one was set from a first one that was still 0 (the logger was always off there).
 inline int limit_ms() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_SPIKE_MS"); return e && e[0] ? std::atoi(e) : 100; }(); return v; }
@@ -46,12 +59,12 @@ inline bool enabled() { return limit_ms() > 0; }
 
 struct Scope {
     Ph p; uint64_t t0;
-    explicit Scope(Ph ph) : p(ph), t0(0) { if (tl_game) t0 = ticks(); }
+    explicit Scope(Ph ph) : p(ph), t0(0) { if (on_game()) t0 = ticks(); }
     ~Scope() { if (t0) { g_f.tk[p] += ticks() - t0; g_f.cnt[p]++; } }
 };
-inline void count_list() { if (tl_game) g_f.lists++; }
-inline void count_prim() { if (tl_game) g_f.prims++; }
-inline void count_draws(unsigned n) { if (tl_game) g_f.draws += n; }
+inline void count_list() { if (on_game()) g_f.lists++; }
+inline void count_prim() { if (on_game()) g_f.prims++; }
+inline void count_draws(unsigned n) { if (on_game()) g_f.draws += n; }
 
 // HLE calls (psp_hle_dispatch.cpp): per-slot ticks, and the slot in progress for the sampler
 inline const char* g_hle_name[kHleSlots];

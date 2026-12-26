@@ -61,6 +61,7 @@ Open: judge classes, Rules-menu flag mapping, lobby screens, modes 0/2/3/6-14, E
 | [menu-comm.md](menu-comm.md) | Communications menu: LBY room app, MULTI_LOBBY, battle start |
 | [menu-multilobby.md](menu-multilobby.md) | MULTI_LOBBY (Group Battle room app): screens, net state machine, room-view message types, start / return paths |
 | [menu-other.md](menu-other.md) | Story, Labyrinth, Arcade, Colosseum, Original Quest, Party Battle, pause and result screens |
+| [menu-sheets.md](menu-sheets.md) | Which sheets each menu draws (background, panel, text, cursor), logged live |
 | [lobby.md](lobby.md) | Lobby net layer, room and player blocks, 0xDBDC setup block |
 | [truncated-functions.md](truncated-functions.md) | Functions the decompiler truncated, read from MIPS |
 | [runtime-data.md](runtime-data.md) | Values read from a live fight |

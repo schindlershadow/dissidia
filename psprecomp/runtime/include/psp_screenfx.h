@@ -2,6 +2,7 @@
 // the HUD are drawn over it (so neither is darkened or reflected): SSAO, contact shadows, screen-space reflections.
 // Render (GL) thread only.
 #pragma once
+#include <functional>
 #include "psp_gl.h"
 
 int psp_fx_ssao();               // 0 off, 1..3 strength; PSPRECOMP_SSAO / settings 'ssao'
@@ -81,6 +82,12 @@ struct ScreenFxScene {
     float glow_lights[12][9];
     int n_fx_lights = 0;       // lights from glowing effects (psp_ge_draw.cpp fx_blob_lights): x y z, r g b, radius, intensity, clear
     float fx_lights[8][9];
+    // One eye's picture in a target that holds both side by side (proj and view are that eye's own then):
+    int x0 = 0, target_w = 0;          // its first column; the whole target's width (0: this is all of it)
+    const float* refl_to = nullptr;    // refl_tris / refl_mesh: (clip x, clip y, 1, clip w) -> this eye's clip space; null: they are in it
+    std::function<bool()> grass;       // draws the grass again as it was drawn, for the whole target; none: psp_grass_draw_again(view)
+    int eye = 0, eye_at = -1;          // recorded for replay: which eye, and the entry of the eye table (vkgl.h take_eye_uniform) with view, view_inv, proj, its inverse, refl_to. -1: not
+    float edge[4] = {};                // what the lens shows: tangents at the left, bottom, right, top edge. The effects fade out away from its middle. All 0: they do not
     float fx_lights_was[8][9]; // the same ones on the scene before
 };
 
