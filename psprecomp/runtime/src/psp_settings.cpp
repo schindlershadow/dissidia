@@ -6150,7 +6150,7 @@ void psp_settings_tick() {
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
     int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
-    if (goal > 0) goal = psp_fg_real_cap(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
+    if (goal > 0) goal = psp_fg_goal(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) {
         if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)

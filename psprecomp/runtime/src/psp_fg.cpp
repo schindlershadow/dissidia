@@ -51,6 +51,7 @@ std::atomic<bool> g_capping{false};   // there is an open host context (destroy_
 // Frame replay and generation never run at once. Closed (false): replay shows the pictures. Open: replay could not keep up, so
 // every picture is drawn from its list and the generator fills in. Where there is no replay, the gate changes nothing.
 std::atomic<bool> g_gate{false};
+std::atomic<bool> g_stepped{false};   // the generator is out for now (stepped back, or off for the session)
 // Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays, and FgBackoff never switches it off
 // (for tests that count pictures); 2 = it stays, FgBackoff as ever (rate tests); N >= 100 = it changes every N ms, no FgBackoff.
 int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
@@ -291,6 +292,7 @@ void gate_watch(double now, double target) {
 void reset_backoff() {
     ge_draw_want_scene(!S.off);
     S.backoff = FgBackoff{};
+    g_stepped = false;
     g_real_only = true;
 }
 
@@ -627,6 +629,7 @@ bool present(GLuint fbo) {
     // while a mode is picked: generation stops and starts often, and a new swapchain each time would be a hitch
     vkgl::present_keep(!S.off);
     if (S.off) {
+        g_stepped = true;
         gate_to(false, "off for this session");
         ge_draw_want_scene(false);   // nothing will use the scene split any more
         return direct("off for this session");
@@ -667,6 +670,7 @@ bool present(GLuint fbo) {
     if (usable && cur.cut) S.backoff.cut();
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
+    g_stepped = stepped_back;
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     const bool wants = !stepped_back && (nx || (S.real_ms > 0 && S.need.update(1000.0 / S.real_ms, target, now)));
     if (!wants && !stepped_back) S.backoff.fill_idle(S.real_ms, limit);
@@ -876,6 +880,18 @@ bool psp_fg_needs_lists() {
     return false;
 #endif
 }
+// What Dynamic Resolution has to reach. 2x / 3x / 4x: the real frames' share all the time, also while frame replay shows the
+// pictures: the generator takes over where replay misses the target, so only its share is worth a lower resolution.
+int psp_fg_goal(int target) {
+    const FgMode m = g_mode;
+    if (!g_allow || g_stepped || m < FgMode::X2 || split_screen()) return target;
+#ifdef PSPRECOMP_HAVE_FG
+    const int chosen = g_target;
+    return fg_real_cap(int(m), chosen > 0 ? std::min(target, chosen) : target);
+#else
+    return target;
+#endif
+}
 int psp_fg_real_cap(int target) {
     const FgMode m = g_mode;
     if (!g_capping || g_real_only || m < FgMode::X2 || split_screen()) return target;
@@ -1014,6 +1030,7 @@ void psp_fg_replayed(bool presented) {
     // Off, to FgBackoff, is the rate with replay
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
+    g_stepped = stepped_back;
     if (retry) std::fprintf(stderr, "[FG] trying again\n");
     if (S.backoff.off_frame(dt, fg_limit(target, nx, g_unlocked, hz), !nx)) std::fprintf(stderr, "[FG] %.0f real fps without generation\n", S.backoff.base);
     g_real_only = true;   // no cap on the game

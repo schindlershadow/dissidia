@@ -873,6 +873,9 @@ little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can me
   Switches between 1.2x and 4x: the worst frame after one was at most 1.5 ms over a normal one.
 
 ## Dynamic resolution
+
+- With Frame Generation 2x, 3x or 4x picked, the goal in a fight is the real frames' share of the target (60 for 2x at 120), also while frame replay
+  shows the pictures: the resolution drops only when even that is missed (`psp_fg_goal`). Fill keeps the full target, as does a stepped back generator.
 Goal: a steady frame rate at the player's Battle Frame Cap; the sharpest picture that allows it comes second. At a 60 fps cap a frame that takes a
 little over 16.7 ms waits for the next slot, so a slightly overloaded GPU can mean 30 fps, not 58.
 - Rate to hold (`psp_dynres_goal`): the cap, at most the screen's refresh rate with vertical sync. Unlocked: the screen's rate (VRR: just under it);

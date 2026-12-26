@@ -77,6 +77,7 @@ void psp_fg_set_target(int fps, bool) { g_target = fps; ++g_target_calls; }
 void psp_fg_allow(bool, bool) {}
 void psp_fg_new_fight() {}
 int psp_fg_real_cap(int target) { return target; }
+int psp_fg_goal(int target) { return target; }
 bool psp_fg_present(GLuint) { return false; }
 bool psp_fg_needs_lists() { return false; }
 void psp_fg_poll() {}
