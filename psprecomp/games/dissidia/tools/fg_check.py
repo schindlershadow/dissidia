@@ -1083,23 +1083,29 @@ def case_pick(a, bad):
 
 
 def case_again(a, bad):
-    """Two fights in a row with replay too slow: the first starts with replay and the generator takes over, the second starts with the generator. The second
-    fight is the game's signal for one, raised through the engine file: the pad script cannot get through the result screens to another battle."""
-    r = Run(a, 'again', 60, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_TEST_TAKE_SLOW': '12'}, window='480x272', fps=120)
-    try:
-        first = r.wait(r'\[FG\] gate: generator', timeout=200)
-        time.sleep(10)
-        second = len(r.log())
+    """Two fights with replay too slow and 40 s of menu between them: the first starts with replay and the generator takes over, the second starts with the
+    generator, also though the first one's time for another try with replay ran out meanwhile. Menu and second fight are raised through the engine file: the
+    pad script runs on the fight's time, so it can neither close a pause menu nor get through the result screens to another battle."""
+    r = Run(a, 'again', 110, env={'PSPRECOMP_FG_TEST_GATE': '0', 'PSPRECOMP_TEST_TAKE_SLOW': '12'}, window='480x272', fps=120)
+
+    def say(word):
         with open(r.engine_file, 'w') as f:
-            f.write('newfight')
-        r.wait(r'\[FG\] new fight', after=second, timeout=30)
+            f.write(word)
+    try:
+        r.wait(r'\[FG\] gate: generator', timeout=200)
+        time.sleep(5)
+        paused = len(r.log())
+        say('menu')
+        time.sleep(40)
+        say('newfight')
+        r.wait(r'\[FG\] new fight', after=paused, timeout=30)
         time.sleep(12)
-        log = r.log()[second:]
+        log = r.log()[paused:]
     finally:
         r.close()
     changes = re.findall(r'\[FG\] gate: (\w+) \((.*)\), switch', log)
     made = [int(x) for x in re.findall(r'\[FG\] real \d+ shown \d+ generated (\d+)', log)]
-    print('again: second fight, gate changes %s, generated a second %s' % (changes, made))
+    print('again: after the menu, gate changes %s, generated a second %s' % (changes, made))
     if changes or '[REPLAY] on' in log or 'stepping back' in log or not any(made):
         bad.append('again: the second fight did not start and go on with the generator: %s' % changes)
 

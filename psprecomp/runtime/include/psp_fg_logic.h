@@ -103,6 +103,7 @@ struct FgBackoff {
     struct Rate { double ms = 0; int n = 0; };
     double base = 0;                 // 0: not known
     bool again = false;              // a measuring pause is due: frames must be presented as with Off
+    bool carried = false;            // base is from the fight before: measured again before it may step back
     double settle = kSettle;         // ms of frames to go before a rate counts
     Rate cur, prev, meas;            // settled Off frames: the running quarter second, the one before, the measurement
     double last[2] = {0, 0};         // the two measurements before this one, since generating last
@@ -188,12 +189,12 @@ struct FgBackoff {
         if (early) last[0] = last[1] = 0;
         if (waited || early) cur = prev = Rate{};   // asked for: Fill keeps this one, not the last quarter second
         base = rate;
-        again = false;
+        again = carried = false;
         return waited;
     }
     // Every real frame that is generated from: the Off frames before are used up. fill: they are the baseline.
     void generating(double dt_ms, bool fill) {
-        if (fill && prev.n) base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms);
+        if (fill && prev.n) { base = (prev.n + cur.n) * 1000.0 / (prev.ms + cur.ms); carried = false; }
         settle = std::max(settle - std::clamp(dt_ms, 0.0, 250.0), kSettle);
         cur = prev = meas = Rate{};
         last[0] = last[1] = 0;
@@ -216,7 +217,7 @@ struct FgBackoff {
         const bool behind = out < 0.95 * limit || slower(real, kGameFps);
         const bool worse = out < std::min(1.15 * base, 0.95 * limit) || (base > 0 && slower(real, base));
         if (behind) unchecked += ms;
-        if (worse) {
+        if (worse && !carried) {
             saw_shown = out;
             saw_real = real;
             saw_base = base;
@@ -227,10 +228,10 @@ struct FgBackoff {
         } else {
             if ((held += ms) >= 15000) { pause = 30000; held = 0; }
             // no base yet: once the fight's first 5 s are over (the settle time is down to its floor)
-            if (unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; asked = 0; unchecked = 0; }
+            if (worse || unchecked >= kAgain || (base <= 0 && behind && settle <= kSettle)) { again = true; asked = 0; unchecked = 0; }
         }
         restart_window();
-        return worse;
+        return worse && !carried;
     }
 };
 
@@ -254,10 +255,11 @@ struct FgGate {
     // A new fight. True: the generator was running and the question is the same, so the fight starts with it. The way back
     // stays as it was; kFight keeps the load's hitches out of it (and out of the back-off: settling()).
     bool next_fight(double now, const FgJudged& is) {
-        if (!open || judged != is) return false;
+        if (!open || judged != is || (stay && load < 0)) return false;   // no GPU times: replay gets every fight's start
         settled = now + FgBackoff::kFight;
         good = at = back_at = 0;
-        if (stay && load >= 0) { retried = false; retry_at = settled + kRetry; }
+        retried = false;
+        retry_at = settled + kRetry;   // also without stay: a fight that costs 80 to 100 % has no other way back
         return true;
     }
     bool settling(double now) const { return now < settled; }   // a new fight or mode pick
@@ -289,12 +291,12 @@ struct FgGate {
     bool drawn(double now, double gpu_ms, double want, double* cost) {
         if (want != target) { target = want; good = 0; at = 0; }
         if (settling(now)) { at = 0; return false; }
-        if (stay) {
-            if (retry_at <= 0 || now < retry_at) return false;
+        if (retry_at > 0 && now >= retry_at) {
             retried = true;
             retry_at = *cost = 0;
             return true;
         }
+        if (stay) return false;
         if (at <= 0 || now - at >= 2 * kLook) { at = now; gpu = gpu_ms; frames = 0; return false; }
         frames++;
         if (now - at < kLook) return false;

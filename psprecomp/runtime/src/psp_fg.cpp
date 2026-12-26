@@ -53,6 +53,7 @@ std::atomic<bool> g_capping{false};   // there is an open host context (destroy_
 // every picture is drawn from its list and the generator fills in. Where there is no replay, the gate changes nothing.
 std::atomic<bool> g_gate{false};
 std::atomic<bool> g_stepped{false};   // the generator is out for now (stepped back, or off for the session)
+std::atomic<bool> g_test_menu{false};   // test aid: PSPRECOMP_FG_ENGINE_FILE "menu"
 // Test aid PSPRECOMP_FG_TEST_GATE: 1 = the generator takes over at once and stays, and FgBackoff never switches it off
 // (for tests that count pictures); 2 = it stays, FgBackoff as ever (rate tests); N >= 100 = it changes every N ms, no FgBackoff.
 int gate_test() { static const int v = [] { const char* e = std::getenv("PSPRECOMP_FG_TEST_GATE"); return e ? std::atoi(e) : 0; }(); return v; }
@@ -275,9 +276,10 @@ bool generator_out() { return S.off || S.step == Step::None || (S.step == Step::
 // Gate open, a drawn real frame: back to replay when the generator does not help, or when replay would now reach the target.
 void gate_watch(double now, double target) {
     if (generator_out()) return gate_to(false, "the generator cannot run");
+    if (g_fights != S.fights) return;   // a new fight: the last one's retry time and measuring pause decide nothing (present())
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
     if (S.backoff.again) {   // staying: a pause would only show the slower replay for a few seconds
-        if (!S.gate.stay || S.backoff.base <= 0) return gate_to(false, "measuring the rate without generation");   // no baseline: the back-off needs this one
+        if (!S.gate.stay || S.backoff.base <= 0 || S.backoff.carried) return gate_to(false, "measuring the rate without generation");   // no baseline: the back-off needs this one
         S.backoff.again = false;
     }
     if (ge_draw_take_on_break()) { S.gate.pause(); return; }   // replay is off anyway (a heavy scene)
@@ -687,7 +689,7 @@ bool present(GLuint fbo) {
     if (split_screen()) { ge_draw_want_scene(false); S.prev = GeSceneFrame{}; return direct("split screen"); }
     // no picture is generated for nobody, and what happens meanwhile is not judged
     if (vkgl::minimized()) { S.backoff.restart_window(); return direct("window minimised"); }
-    const bool allow = g_allow, menu = psp_settings_menu_open();
+    const bool allow = g_allow, menu = psp_settings_menu_open() || g_test_menu;
     int w = 0, h = 0, pw = 0, ph = 0;
     ge_draw_picture_size(fbo, &pw, &ph);
     if (usable) {
@@ -717,7 +719,7 @@ bool present(GLuint fbo) {
         S.backoff.new_fight();
         std::fprintf(stderr, "[FG] new fight\n");
         // with the generator running and nothing else changed it goes on; else the fight starts with replay
-        if (g_gate && S.gate.next_fight(now, S.judged)) S.backoff.base = base;   // no pause to learn the rate without generation again
+        if (g_gate && S.gate.next_fight(now, S.judged)) { S.backoff.base = base; S.backoff.carried = base > 0; }   // no pause to learn the rate without generation again
         else { gate_to(false, "new fight"); S.gate.question(); }
     }
     if (g_gate) S.gate.judged = S.judged;
@@ -867,7 +869,7 @@ bool present(GLuint fbo) {
         if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
-        g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0));   // (a skipped pause lifts no cap)
+        g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0 && !S.backoff.carried));   // (a skipped pause lifts no cap)
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     // against Off, where the picture is not on screen before the GPU has drawn it either
@@ -911,7 +913,8 @@ void engine_file_poll() {
             std::string want, mode;
             static std::string last;
             if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row; "newfight": once each time it is written anew
-                if (want == "newfight") { if (last != want) g_fights++; }
+                if (want == "newfight") { if (last != want) g_fights++; g_test_menu = false; }
+                else if (want == "menu") g_test_menu = true;   // as with a menu open, until "newfight"
                 else if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
                 else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
                 last = want;
@@ -1095,6 +1098,7 @@ void psp_fg_replayed(GLuint fbo) {
     char why[64];
     std::snprintf(why, sizeof why, "replay shows %.0f of %.0f fps", rate, target);
     S.backoff.base = rate;
+    S.backoff.carried = false;
     // FgNeed has already asked for its 500 ms: the drawn path need not ask again
     S.real_ms = S.replay_ms;
     S.need.reset();

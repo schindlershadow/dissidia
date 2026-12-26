@@ -64,6 +64,34 @@ static void test_gate() {
         CHECK(!gate_drawn(g, now, gpu, 34000, 3));
         CHECK(gate_drawn(g, now, gpu, 2000, 3));
     }
+    {   // a GPU-limited take-over and a new fight that costs 80 to 100 %: the cost never says yes, so the one try
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        CHECK(!gate_drawn(g, now, gpu, 600000, 7.5));   // the first fight: by the cost alone
+        CHECK(g.next_fight(now, g.judged) && !g.stay);
+        CHECK(!gate_drawn(g, now, gpu, 34000, 7.5));
+        CHECK(gate_drawn(g, now, gpu, 2000, 7.5));
+    }
+    {   // no GPU times: the generator is not carried into the next fight, or one heavy fight would keep it for the session
+        FgGate g;
+        g.take_over(now, gpu, true);
+        CHECK(g.stay && !g.next_fight(now, g.judged));
+    }
+    {   // a baseline from the fight before does not step back by itself: the rate is measured first (light fight 100, this one 90 against 50)
+        FgBackoff b;
+        b.base = 100;
+        b.carried = true;
+        b.settle = 0;
+        double t = 0;
+        while (!b.again && t < 10000) CHECK(!b.add(t += 1000.0 / 45, 1000.0 / 45, 1, 120));
+        CHECK(b.again && b.until == 0);
+        for (int i = 0; i < 300 && b.again; i++) b.off_frame(20, 120, false);
+        CHECK(!b.again && !b.carried && b.base == 50);
+        b.settle = 0;
+        for (int i = 0; i < 400; i++) CHECK(!b.add(t += 1000.0 / 45, 1000.0 / 45, 1, 120));
+        CHECK(b.until == 0);
+    }
     {   // only one such try a fight, also when the next stretch comes much later
         FgGate g;
         gate_replay(g, now, gpu, 1500, 0.4);
