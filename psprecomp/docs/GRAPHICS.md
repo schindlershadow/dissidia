@@ -402,7 +402,8 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
 - **Is it worth it?** A recorded list still costs more than a drawn one, and no picture can be shown while it is made. Where the replay misses three
   quarters of its goal, `ReplayGate` (`psp_replay_gate.h`) measures both ways in turn and leaves the replay out if the game shows at least 15 % more pictures
   without; it looks again after 30 s, then after twice as long each time (`[REPLAY] ... with it, ... without`). `PSPRECOMP_REPLAY_GATE=0`: always replay. Measure with that.
-- With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording for 2 s (`tk_note_scene`). A stand-in
+- With many big character models recording is too much, so a scene over `PSPRECOMP_TAKE_HEAVY_TRIS` stops the recording until none came for a minute (`tk_note_scene`): each switch
+  moves the picture in time, and with NT models just over the limit a fighter out of view for 2 s was enough for two of them (`PSPRECOMP_TAKE_HEAVY_OLD=1`: those 2 s). A stand-in
   drawn for a fighter has bones of its own; it blends from the ones it had on the frame before (`psp_model_lod_prev_bones`).
 - **A turn at the last moment** (`ge_draw_set_late_view`): the game may give a motion of view space with every play. A draw with the scene's
   projection gets it between view and projection, one whose vertices are already in clip space gets it as a clip-space matrix, and a 2D mark that follows a
@@ -830,6 +831,8 @@ a saved value it follows Quality.
 - The number after the depth of `joints` and `framed` is the gain: 2-3 for faint lines, below 0 for light mortar.
 - In `joints` a dark place shorter than an eighth of the picture is a stain, not a joint, and stays flat. Stone with faint
   joints and blotchy faces still comes out crumpled: give it `plates`, or `rects`, stone by stone.
+- Clouds painted on a flat face get no rule at all: they slide over the face when the camera moves (`2de26e62083a11b6`, the broken ends of the fallen pillars in
+  the Old Chaos Shrine; put it in `k_solid` of `stone_corners.cpp` so that its edges stay round).
 - On a stage change the height maps not used for the longest time leave the graphics memory until 64 are left (at most about 90 MB; never one of the stage just played): `ge_texture_relief_new_stage`,
   `psp_relief_drop`. Their textures are loaded again when they are next drawn, which makes the map again.
 - The height map leaves outlines as the model has them. Where a real outline is needed the stage's draw gets another mesh (`GeStageMeshes`,
