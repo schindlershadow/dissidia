@@ -310,7 +310,7 @@ def check_dumps(d, moving=3):
         # the host never gets the HUD: where the HUD changes the scene a lot, its output is the scene, not the scene with HUD
         with_hud = np.minimum((nxt[..., :3] * (255 - hud[..., 3:]) + 127) // 255 + hud[..., :3], white[..., :3])
         apart_hud = (np.abs(with_hud - nxt[..., :3]).max(2) > 64) & (np.abs(prev - nxt)[..., :3].max(2) <= 8)
-        leak = apart_hud & (np.abs(raw[..., :3] - with_hud).max(2) < np.abs(raw - nxt)[..., :3].max(2))
+        leak = apart_hud & (np.abs(raw[..., :3] - with_hud).max(2) <= 16)   # looks like the HUD; "nearer to it than to the scene" also counts a limb that moved there
         told += int(apart_hud.sum())
         inside += int(leak.sum())
         for y, x in zip(*np.nonzero(apart_hud)):
@@ -338,8 +338,8 @@ def check_dumps(d, moving=3):
         bad.append('generated frames do not carry the newest HUD layer (%d dumps, max %d)' % (n, worst))
     if not opaque:
         bad.append('no dumped frame has an opaque HUD pixel: the HUD was not checked')
-    # A host output without HUD has a few such pixels by chance, scattered (measured: 4 to 183 in 180000 to 630000, at most
-    # 0.04 %, under 1 % of any square); one leaking number is 1.5 % of all and every pixel of its squares
+    # A host output without HUD has a few such pixels by chance, scattered (measured: 45 of 574472 with MAKO, 49 of 441172
+    # with LSFG, the same with the HUD mask moved elsewhere); one leaking number is 1.5 % of all and every pixel of its squares
     leaking = {(x * 32, y * 32): tuple(c) for (y, x), c in cells.items() if c[0] >= 16 and c[0] > c[1] // 20}
     print('dumps: %d of %d HUD pixels that stand apart from the scene are in the host output; squares of 32 where they gather: %s'
           % (inside, told, sorted(leaking.items())[:6]))
