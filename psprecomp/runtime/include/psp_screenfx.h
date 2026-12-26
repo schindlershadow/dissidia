@@ -14,6 +14,8 @@ void psp_fx_set_ssr(int level);
 
 /// True when any of the effects is on.
 bool psp_screenfx_active();
+/// Whether a frame with the effects that are on can be recorded and replayed (psp_ge_draw.h "Frame replay").
+bool psp_screenfx_replays();
 /// Once per present: the effects' textures go when all effects have been off for PSP_FX_IDLE_PRESENTS presents (psp_post.h).
 void psp_screenfx_idle();
 /// The game module reports the stage being fought (-1 = unknown / no battle); used for per-stage lighting looks.
@@ -71,6 +73,7 @@ struct ScreenFxScene {
     bool refl_table = false;   // psp_refl_table.h is active: only surfaces in the reflectivity mask reflect (none without triangles)
     const float* refl_tris = nullptr;   // the reflective draws' triangles (psp_ge_draw.cpp g_rml_tris): per vertex clip x y z w + material byte
     int refl_nverts = 0;
+    const float *refl_tris_was = nullptr, *refl_mesh_was = nullptr;   // recorded for replay: both lists on the frame before (null: they stand still)
     const float* refl_mesh = nullptr;   // the stage meshes' part of them: each vertex once (the same five numbers) and the triangles by number
     const uint32_t* refl_mesh_idx = nullptr;
     int refl_mesh_nverts = 0, refl_mesh_n = 0;
@@ -83,7 +86,9 @@ struct ScreenFxScene {
     int x0 = 0, target_w = 0;          // its first column; the whole target's width (0: this is all of it)
     const float* refl_to = nullptr;    // refl_tris / refl_mesh: (clip x, clip y, 1, clip w) -> this eye's clip space; null: they are in it
     std::function<bool()> grass;       // draws the grass again as it was drawn, for the whole target; none: psp_grass_draw_again(view)
+    int eye = 0, eye_at = -1;          // recorded for replay: which eye, and the entry of the eye table (vkgl.h take_eye_uniform) with view, view_inv, proj, its inverse, refl_to. -1: not
     float edge[4] = {};                // what the lens shows: tangents at the left, bottom, right, top edge. The effects fade out away from its middle. All 0: they do not
+    float fx_lights_was[8][9]; // the same ones on the scene before
 };
 
 /// Apply the effects to the colour of `fbo` (w x h texels, colour texture `color_tex`, depth renderbuffer attached).

@@ -353,14 +353,15 @@ static bool take_check(GePendingList& e, GeListResult* res) {
     static uint32_t k = 0; k++;
     static const float fixed_t = [] { const char* p = std::getenv("PSPRECOMP_TAKE_CHECK_T"); return p && p[0] ? float(std::atof(p)) : -1.0f; }();   // always the same blend
     const float t = fixed_t >= 0 ? fixed_t : kT[k % 7]; const bool take_first = (k / 7) & 1;
+    static const bool self = std::getenv("PSPRECOMP_TAKE_CHECK_SELF") != nullptr;   // the usual way both times: what the check itself makes different
     extern bool g_ge_no_callbacks; extern uint32_t g_ge_state_gen, g_ge_xf_gen;
     const GeState before = ge_get_state_mut();
     bool ok = true;
     for (int pass = 0; pass < 2 && ok; pass++) {
-        const bool take = take_first == (pass == 0);
+        const bool as_take = take_first == (pass == 0), take = as_take && !self;
         if (pass) { ge_get_state_mut() = before; g_ge_state_gen += 2; g_ge_xf_gen++; }
         ge_draw_take_check_pictures(pass != 0);
-        GeInterpTag tag = e.ip_tag; tag.phase = take ? 1.0f : t; tag.seq += take ? 0x40000000u : 0u;
+        GeInterpTag tag = e.ip_tag; tag.phase = take ? 1.0f : t; tag.seq += as_take ? 0x40000000u : 0u;
         ge_interp_list_tag(tag);
         if (take && !ge_draw_take_begin()) { ok = false; if (pass) break; }
         g_ge_no_callbacks = pass != 0;
@@ -371,7 +372,7 @@ static bool take_check(GePendingList& e, GeListResult* res) {
             ok = ge_draw_take_end(&f);
             static const int plays = [] { const char* p = std::getenv("PSPRECOMP_TAKE_CHECK_PLAYS"); return p ? std::max(1, std::atoi(p)) : 1; }();   // more than once: a play must not see what the one before drew
             if (ok) { for (int i = 1; i < plays; i++) ge_draw_take_check_play(f, float(i) / float(plays)); ge_draw_take_check_play(f, t); ge_draw_take_check_grab(1, tag.seq); ge_draw_take_drop(f); }
-        } else if (!take) ge_draw_take_check_grab(0, tag.seq);
+        } else if (!take) ge_draw_take_check_grab(as_take ? 1 : 0, tag.seq);
         if (!res->completed) ok = false;
     }
     if (ok) ge_draw_take_check_compare(t, take_first);

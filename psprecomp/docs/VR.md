@@ -228,7 +228,7 @@ A fight runs the game's own 30 frames a second; the graphics chip makes the pict
 - **Marks** (ring, bars, numbers) go from their place on the game frame before to the present one.
 - **Culling** while recording leaves room at the edges, since the head may turn before the recording is used up.
 
-The strength of outlines, the side of target lines that faces the viewer and see-through walls are those of the recording (30 a second). With screen effects or ray tracing there is no replay. `PSPRECOMP_VR_REPLAY=0` turns it off in a headset only.
+The strength of outlines, the side of target lines that faces the viewer and see-through walls are those of the recording (30 a second). The screen effects are replayed too: each eye's camera, its inverse, projection and the matrix for the reflective triangles are five more places (`VrPlace::fx`), and the effects' directions and lights are kept in the world and turned by them on the chip (`take_eye_uniform`, job kinds 10 to 12). `PSPRECOMP_TAKE_CHECK` finds no more difference with effects than without. `PSPRECOMP_VR_REPLAY=0` turns it off in a headset only.
 
 Simulated headset on the PC (GTX 1660 Super shared with other work, 72 Hz, fights at real speed):
 

@@ -3565,7 +3565,8 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
             if (!on) return;
             const long long u = static_cast<long long>(dissidia_ui_live_calls() - u0), sc = static_cast<long long>(dissidia_step_live_calls() - s0), f = static_cast<int32_t>(P_frame() - f0);
             static long long du = 0; du += u - f;
-            if (u != f || sc != f) std::fprintf(stderr, "[UILOG] mask %d l30 %d frame %u +%lld: UI updates %lld, step calls %lld (UI ahead by %lld in all)\n", m, dissidia_l30_pass_bits(), f0, f, u, sc, du);
+            const bool drawn = f == 0 && (dissidia_l30_pass_bits() & 2);   // a drawn-only pass at 30 Hz logic: its step call has step 0
+            if (u != f || (sc != f && !drawn)) std::fprintf(stderr, "[UILOG] mask %d l30 %d frame %u +%lld: UI updates %lld, step calls %lld (UI ahead by %lld in all)\n", m, dissidia_l30_pass_bits(), f0, f, u, sc, du);
         }
     } ui_log(ctx);
     g_heartbeat++; g_phase = 1;

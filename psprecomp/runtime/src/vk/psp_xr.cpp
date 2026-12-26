@@ -708,7 +708,9 @@ static void waited(bool good, clk::time_point at_) {
     for (int i = 0; i < 2; i++) {
         const XrPosef& p = v[i].pose; const XrFovf& f = v[i].fov;
         const float pos[3] = {p.position.x, p.position.y, p.position.z}, r[4] = {p.orientation.x, p.orientation.y, p.orientation.z, p.orientation.w}, fov[4] = {f.angleLeft, f.angleRight, f.angleUp, f.angleDown};
-        static const float turn = std::getenv("PSPRECOMP_XR_TEST_TURN") ? float(std::atof(std::getenv("PSPRECOMP_XR_TEST_TURN"))) * 0.00872665f : 0.f;   // test aid: the head turned this many degrees to the left (half the angle, radians)
+        static const char* const test = std::getenv("PSPRECOMP_XR_TEST_TURN");   // test aid: the head turned this many degrees to the left; "a,b": and swaying by b degrees, once in two seconds
+        static const float by = test ? float(std::atof(test)) : 0.f, sway = test && std::strchr(test, ',') ? float(std::atof(std::strchr(test, ',') + 1)) : 0.f;
+        const float turn = (by + (sway != 0.f ? sway * float(std::sin(double(vl.displayTime % 2000000000) * 3.14159265e-9)) : 0.f)) * 0.00872665f;   // half the angle, radians
         const float ts = std::sin(turn), tc = std::cos(turn), q[4] = {tc * r[0] + ts * r[2], tc * r[1] + ts * r[3], tc * r[2] - ts * r[0], tc * r[3] - ts * r[1]};
         std::copy(pos, pos + 3, e.eye[i].pos); std::copy(q, q + 4, e.eye[i].quat); std::copy(fov, fov + 4, e.eye[i].fov);
     }

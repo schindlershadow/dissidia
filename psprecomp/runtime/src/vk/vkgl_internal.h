@@ -128,7 +128,7 @@ struct Program {
     int eoff[4] = {-1, -1, -1, -1};     // u_eye, u_eye1, u_eyepos0, u_eyepos1 in the uniform block
     int eye_slot = -1, eye_which = 0;   // take_eyes
     std::vector<float> prev;
-    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; };
+    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; int turn = 0, proj = -1; int eye_op = 0; uint32_t eye_at = 0; std::vector<float> now; };   // eye_*: take_eye_uniform
     std::vector<PrevUniform> prev_u;    // take_prev_uniform
     int unit[kMaxSamplerBindings] = {};
     int psize_idx = -1;                 // index of u_psize in conv.uniforms, if any
@@ -207,7 +207,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();
 int rt_default_level();   // rt_available() only
 void core_set_hdr(bool on);

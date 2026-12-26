@@ -202,7 +202,7 @@ card together with the matrices of the frame before, and the card draws the reco
 that picture is on the screen. A picture between costs one small submit: no game pass, no list, the same picture (docs/GRAPHICS.md "Frame replay").
 
 - **When** (`replay_wanted`, framerate.cpp): 30 Hz logic would run (a rate above 30, in the fight), the renderer can (`ge_draw_take_ok`: Vulkan,
-  no screen-space effects or ray tracing, no debug camera). It stays on in the pause menu. Else the drawn-only frames above are used. The log says
+  no debug camera; screen effects and ray tracing are replayed too). It stays on in the pause menu. Else the drawn-only frames above are used. The log says
   `[REPLAY] on` / `off`.
 - **The game then runs exactly as at 30 fps**: `g_rate` is 30, no drawn-only frame exists, everything in "30 Hz logic" that is about them does not apply.
 - **Online**: to the others this machine plays at 30 fps, so the replay is on where such a player may have their own rate (multiplayer.md "Frame rate"):

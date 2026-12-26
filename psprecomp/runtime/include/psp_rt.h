@@ -14,8 +14,9 @@ struct PspRtHooks {
     ///
     /// st_* is static stage geometry, rebuilt only when st_version changes; its colours come first in rt_tri_col[]
     /// (index = instance custom index + primitive index).
+    /// xyz_was / fx_was (null: no motion): recorded for replay (vkgl.h takes), the same triangles on the frame before.
     bool (*set_scene)(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) = nullptr;
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was) = nullptr;
     /// Set by the Vulkan layer whenever it is active: why ray tracing is not available on this GPU (null / empty = available).
     const char* (*unavailable_reason)() = nullptr;
     /// psp_rt_level_for of this GPU.
