@@ -874,7 +874,7 @@ void ensure_built(const std::string& host_info_path) {
                 if (!lod_reg) { lod_reg = true; psp_settings_add_mod_option(kLodOpt); psp_settings_add_mod_option(kRaysOpt); }
             }
         }
-        if (lod_reg) { psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt)); psp_model_lod_set_rays(psp_mod_option_on(kRaysOpt)); }
+        if (lod_reg) { psp_model_lod_preload(); psp_model_lod_set_enabled(psp_mod_option_on(kLodOpt)); psp_model_lod_set_rays(psp_mod_option_on(kRaysOpt)); }
     }
     {   // mouth copies (psp_draw_variant.h): every .face file in the obj/ folders the replaced models come from (a DLC look's
         // model has its .face there too, under the look's name: the files are matched by content, not by name)
@@ -1249,6 +1249,7 @@ void dissidia_install_mod_io() {
         for (const std::string& r : mod_roots()) if (is_dir(r + "/textures")) v.push_back(r + "/textures");
         return v;
     });
+    psp_texpack_start();
     // FX shader overrides (runtime/include/psp_fx_shader.h, FX_SHADERS.md) live under <mods>/fx_shaders.
     psp_fx_set_dir_provider([]() -> std::string { return mods_dir() + "/fx_shaders"; });
 }

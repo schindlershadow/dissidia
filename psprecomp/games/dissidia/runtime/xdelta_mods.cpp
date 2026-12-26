@@ -144,7 +144,7 @@ bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say) {
         return false;
     }
     if (!has_code(js) || built_in(name, json_str(js, "code_stamp"))) {
-        chosen = name;
+        if (chosen != name) chosen = name;   // (asked from several threads: written once, at start)
         if (read_text(folder_dir + "/status.txt").compare(0, 10, "Not active") == 0)   // an old "not active" note is no longer true
             std::remove((folder_dir + "/status.txt").c_str());
         return true;
@@ -152,7 +152,7 @@ bool dissidia_xmod_folder_usable(const std::string& folder_dir, bool say) {
     int fn = 0;
     dissidia_xmod_functions(0, &fn);
     if (fn) {   // this build follows changed code: the mod runs now, the functions it changes interpreted
-        chosen = name;
+        if (chosen != name) chosen = name;   // (asked from several threads: written once, at start)
         std::ofstream st(folder_dir + "/status.txt", std::ios::trunc);
         st << "On. The game code this mod changes runs in an interpreter until the game is rebuilt (Rebuild in the setup, or pipeline.sh), which makes it as fast as the rest.\n";
         if (say) std::fprintf(stderr, "[XMOD] %s: its code changes are not compiled in this build: interpreted until the next build\n", name.c_str());
