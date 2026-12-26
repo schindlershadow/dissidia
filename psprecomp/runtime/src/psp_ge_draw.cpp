@@ -2495,7 +2495,7 @@ static void stage_meshes_next() {   // once per present
     psp_wind_next(); psp_livefx_next();
     if (!g_stage_meshes) return;
     static int last = -1; const int stage = psp_stage_id();
-    if (stage >= 0 && stage != last) { if (last >= 0) { g_stage_meshes->clear(); mesh_store_drop(); psp_grass_drop(); glc::vao = ~0u; gpu_vcache_drop_all(); } last = stage; }
+    if (stage >= 0 && stage != last) { if (last >= 0) { ge_texture_relief_new_stage(); g_stage_meshes->clear(); mesh_store_drop(); psp_grass_drop(); glc::vao = ~0u; gpu_vcache_drop_all(); } last = stage; }
     g_mesh_frame++; auto& ms = g_mesh_store; ms.used_before = ms.used; ms.iused_before = ms.iused; ms.used = ms.iused = 0;
     g_stage_meshes->next();
 }

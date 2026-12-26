@@ -2,6 +2,7 @@
 // Height maps for the surface relief (psp_relief.h), made from a texture's own pixels by a rule per texture id. No GL.
 #include <cstdint>
 #include <string>
+#include <utility>
 #include <vector>
 
 struct ReliefRule {
@@ -39,6 +40,9 @@ std::vector<uint8_t> psp_relief_layers(const uint8_t* rgba, int sw, int sh, cons
 int psp_relief_repeats(const uint8_t* rgba, int w, int h);
 // The level a device starts with: 1 (Low) on phones and GPUs that share the memory with the CPU, 3 (High) on a graphics card.
 int psp_relief_default(bool phone, bool discrete_gpu);
+// Which height maps leave the graphics memory so that `keep` stay: maps = texture id and the stage it was last used in. The longest unused go first,
+// one used in the stage `last` or after it never goes.
+std::vector<uint64_t> psp_relief_drop(std::vector<std::pair<uint64_t, uint32_t>> maps, size_t keep, uint32_t last);
 // The game module's rules (lines as above); PSPRECOMP_RELIEF_MAP=<file> replaces them. A static string.
 void psp_relief_set_builtin(const char* rules);
 const char* psp_relief_builtin();
