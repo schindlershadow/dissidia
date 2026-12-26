@@ -568,5 +568,13 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
   (`PSPRECOMP_VK_NOSPARE=1` turns that off). A big model's vertices are unpacked by several threads (`psp_par_for`; 65 -> 35 ms on the RP6,
   but the frame there is not shorter for it: 217 ms before, 230 ms after, 6 fights each).
 - The partner's model file is read ahead of the fight (`psp_io_readahead`): from the Deck's SD card its 28 MB took 198 ms in the frame.
+- No draw waits for the stand-in files any more (`psp_model_lod.cpp`): the first fighter drawn waited for the thread that reads the tables of all 228 `.lod`
+  files; until they are read the full model is drawn. The commit (18fd9da7) and the code comment call this the cause of an 11 s stall seen on the Deck.
+  That is not proven: the stall came in a few runs on 26 Dec, with builds from before and after PR #262. In the 11 s run the disk was very slow (170 ms for a 60 KB picture)
+  and the render thread was asleep on a lock just before the first stand-in is placed. A cold disk cache, a disk held to 60 reads per
+  second and 24 readers beside the game did not bring it back in 14 runs. If it returns, look at who holds a lock then.
+- With `rollback-solid` merged (7a3ea986, branch `rp6-ntm3`): RP6 9.8 ms per frame in the 3v3 (10.7 before), t = 0.01 s 128-155 ms, the second one (now t = 0.17 s)
+  208-265 ms. Deck 11.6 ms per frame, t = 0.01 s 235-255 ms, t = 0.04 s 93-113 ms. The Deck's first frame is longer than before the merge: the pictures of raised
+  surfaces are made smaller on the draw thread (`psp_relief_shrink`, 20 ms before it was sped up).
 - Left on the RP6 at t = 0.11 s: no single cause. Of 209 ms the render thread works about 120 and waits about 90 in many small pieces, none over 5 ms.
   Smaller GPU memory blocks (64 instead of 256 MB) did not help.
