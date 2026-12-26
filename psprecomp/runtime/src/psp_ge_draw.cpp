@@ -6202,8 +6202,8 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
 
 // ---- Game layer (ge_draw_set_game_layer) ----
 static std::mutex g_gl_mu;
-static int g_layer_drawn = 0;   // ge_draw_game_layer_drawn
-int ge_draw_game_layer_drawn() { return g_layer_drawn; }
+static int g_layer_drawn = 0, g_layer_mesh = 0;   // ge_draw_game_layer_drawn
+int ge_draw_game_layer_drawn(int* mesh) { *mesh = g_layer_mesh; return g_layer_drawn; }
 static bool g_ls_mode = false, g_ls_dirty = false;   // the layer is made of sprites (ge_draw_set_game_layer_sprites, below)
 static std::vector<uint32_t> g_gl_px;
 static int g_gl_w = 0, g_gl_h = 0;
@@ -6459,12 +6459,12 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
     static int tw = 0, th = 0;
     static bool shown = false;
     int sw = 0, sh = 0;   // sprite layer size (0 = the image layer)
-    int quads = 0;
-    g_layer_drawn = 0;
+    int quads = 0, mesh = 0;
+    g_layer_drawn = g_layer_mesh = 0;
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
         if (g_gl_w > 0 && std::chrono::steady_clock::now() - g_gl_time > std::chrono::milliseconds(g_gl_ttl)) { g_gl_px.clear(); g_gl_w = g_gl_h = 0; g_gl_dirty = true; g_gl_full = true; g_ls_mode = false; }
-        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; quads = int(g_ls_quads.size()); }
+        if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; quads = int(g_ls_quads.size()); mesh = int(g_ls_mesh.size()); }
     }
     if (sw > 0) {
         const GLuint st = layer_sprites_texture(sw, sh);
@@ -6472,7 +6472,7 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
         PresentRect r = band;
         if (int64_t(sw) * 272 > int64_t(sh) * 480 + int64_t(sh) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
         g_overlay_quad_premul = true; draw_overlay_alpha(st, r); g_overlay_quad_premul = false;
-        g_layer_drawn = quads;
+        g_layer_drawn = quads; g_layer_mesh = mesh;
         return;
     }
     {

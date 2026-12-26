@@ -426,7 +426,7 @@ def case_hudsame(a, bad):
 
 
 def case_layer(a, bad):
-    """The team HUD the game module lays over the picture (menu_layer.cpp: overhead bars, side panels, lock eye): on every
+    """The team HUD the game module lays over the picture (menu_layer.cpp: overhead bars, side panels, lock eye; and as triangle meshes the target lines and the mini map): on every
     presented picture, generated ones too, and never an older one than the picture before. (The generator cannot get it:
     it is drawn at present time, after the engine's inputs are made.)"""
     import fast_start
@@ -439,15 +439,16 @@ def case_layer(a, bad):
         try:
             first = r.wait(r'\[FG\] generating at')
             r.wait(r'\[FGLAYER\] real=0', count=600, after=first, timeout=200)
-            seen = [tuple(map(int, m)) for m in re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) serial=(\d+)', r.log()[first:])]
-            seen = seen[next((i for i, s in enumerate(seen) if s[1]), len(seen)):]   # from the HUD's first picture on
+            seen = [tuple(map(int, m)) for m in re.findall(r'\[FGLAYER\] real=(\d) quads=(\d+) mesh=(\d+) serial=(\d+)', r.log()[first:])]
+            seen = seen[next((i for i, s in enumerate(seen) if s[1] and s[2]), len(seen)):]   # from the first picture with the whole HUD on
         finally:
             r.close()
-        gens, reals = ([q for real, q, _ in seen if real == k] for k in (0, 1))
-        back = sum(b[2] < a_[2] for a_, b in zip(seen, seen[1:]))
-        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, older layer than before %d'
-              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), back))
-        if gens.count(0) or reals.count(0) or back:
+        gens, reals = ([q for real, q, _, _ in seen if real == k] for k in (0, 1))
+        back = sum(b[3] < a_[3] for a_, b in zip(seen, seen[1:]))
+        meshes = [m for _, _, m, _ in seen]
+        print('%s: %d generated and %d real pictures, without the layer %d and %d, fewest sprites %d and %d, without a mesh %d (fewest %d vertices), older layer than before %d'
+              % (name, len(gens), len(reals), gens.count(0), reals.count(0), min(gens), min(reals), meshes.count(0), min(meshes), back))
+        if gens.count(0) or reals.count(0) or meshes.count(0) or back:
             bad.append('%s: the team HUD is missing from, or goes back in, some pictures' % name)
 
 
