@@ -1,4 +1,7 @@
 #include "psp_par_copy.h"
+#include "psp_replay.h"
+#include "psp_replay_gate.h"
+#include "psp_frame_hint.h"
 #include "psp_startup.h"
 #include "psp_env_hot.h"
 #include "psp_splash.h"
@@ -6415,6 +6418,7 @@ static void fighter_emit(const GeState& st, const CapDec& dv, int prim_type, flo
         for (size_t i = 1; i + 1 < n; i++) tri(dv.id(0), dv.id(i), dv.id(i + 1));
     }
     t.own.resize(size_t(op - t.own.data()));
+    t.sig = ge_index_sig(t.own.data(), t.own.size());
 }
 
 // Fighter captures on worker threads: a skinned draw's RT-scene and fighter-mask captures become jobs, and their
@@ -6445,7 +6449,7 @@ static CapJob& cap_slot(size_t i) { return *g_cap_jobs[i % kCapRing]; }
 static const bool g_capmt_verify = ENV_HOT("PSPRECOMP_CAPTURE_MT_VERIFY") != nullptr;
 static const bool g_cap_lag = ENV_HOT("PSPRECOMP_CAPTURE_LAG") != nullptr && !g_capmt_verify;
 // A slot keeps the memory of the biggest model part it ever held. So what only the job itself needs is kept per thread, and a scene starts at the
-// first slot again when none holds triangles still to be drawn (recorded for replay: always): going round all 1024 was 11 GB with NT fighters.
+// first slot again when none holds triangles still to be drawn (cap_job_for): going round all 1024 was 11 GB with NT fighters.
 static const bool g_cap_ring_old = ENV_HOT("PSPRECOMP_CAPTURE_RING_OLD") != nullptr;
 static void cap_run_job(CapJob& j) {
     if (j.after != SIZE_MAX) {   // (its slot reused = it finished long ago)
@@ -6566,6 +6570,10 @@ static CapJob& cap_job_for(const GeState& st, uint8_t* rdram, int prim_type, int
     // the capture LOD entry first: at a frame change lod_slot joins the pending jobs, which must not include a half-made one
     bool refresh = true, measure = false; float* radius = nullptr; size_t* last = nullptr; CapDec* dec = nullptr;
     if (capture_lod_on() && !g_tk_rec) dec = lod_slot(st, prim_type, count, refresh, radius, &last, &measure);
+    if (!g_cap_lag && !g_cap_ring_old && g_cap_head == g_cap_lag0 && g_cap_head % kCapRing && std::none_of(g_cap_part0, g_cap_part0 + GE_MAX_TARGETS, [](size_t p) { return p != 0; })) {   // a new scene, every earlier one is drawn
+        g_cap_lag0 = g_cap_lag1 = g_cap_scene0 = g_cap_head = (g_cap_head / kCapRing + 1) * kCapRing;
+        cap_pool()->skip(g_cap_head);
+    }
     cap_pool()->publish(g_cap_head);   // the jobs of earlier draws are complete
     const size_t i = g_cap_head++;
     std::unique_ptr<CapJob>& up = g_cap_jobs[i % kCapRing];
@@ -6609,18 +6617,21 @@ static void cap_defer_fighter(const GeState& st, uint8_t* rdram, int prim_type, 
         fighter_emit(st, dv, prim_type, wx, tm, j.ref_rml);
     }
 }
+// PSPRECOMP_TAKE_FLATTEN_OLD=1: a list recorded for replay gets the fighters as separate triangles, as before: three vertices each, twice (this frame's and
+// the one before), written by the render thread. With NT fighters a recorded list took three times as long as a normal one.
+static bool cap_flat() { static const bool old = ENV_HOT("PSPRECOMP_TAKE_FLATTEN_OLD") != nullptr; return old && g_tk_rec; }
 static void cap_collect(size_t a, size_t b, int dst = -1) {   // jobs [a, b) (finished) become parts of their scenes, in job order (dst >= 0: all of that target's)
     static long ok = 0, bad = 0;
     bool same = true;
-    auto add = [](CapParts& to, const CapTris& t, size_t stride) {
+    auto add = [](CapParts& to, const CapTris& t, const CapTris& was, size_t stride) {   // (another shape on the frame before: it stands still)
         if (!t.nt()) return;
-        to.p.push_back({t.v.data(), uint32_t(t.v.size() / stride), t.ix(), uint32_t(t.nt()), t.cols.empty() ? nullptr : t.cols.data(), t.sig});
+        to.p.push_back({t.v.data(), uint32_t(t.v.size() / stride), t.ix(), uint32_t(t.nt()), t.cols.empty() ? nullptr : t.cols.data(), t.sig, was.v.size() == t.v.size() && was.nt() == t.nt() && was.sig == t.sig ? was.v.data() : nullptr});
         to.tris += t.nt();
     };
     for (size_t i = a; i < b; i++) {
         const CapJob& j = cap_slot(i);
         const int t = dst >= 0 ? dst : j.target;
-        if (g_tk_rec) {   // recorded for replay: as separate triangles, with the frame before where it has the same shape
+        if (cap_flat()) {   // recorded for replay: as separate triangles, with the frame before where it has the same shape
             auto flat = [](const CapTris& now, const CapTris& was, PspRawVec<float>& to, PspRawVec<float>& to_was, size_t stride) {
                 was_fill(to_was, to); (was.nt() == now.nt() ? was : now).add_to(to_was, stride); now.add_to(to, stride);
             };
@@ -6628,8 +6639,8 @@ static void cap_collect(size_t a, size_t b, int dst = -1) {   // jobs [a, b) (fi
             if (j.fm) { flat(j.rml_out, j.rml_was, g_rml_tris[t], g_rml_tris_was[t], 5); g_rml_inline[t] = true; same = same && (!g_capmt_verify || j.rml_out == j.ref_rml); }
             continue;
         }
-        if (j.rt) { add(g_rt_parts[t], j.rt_out, 3); same = same && (!g_capmt_verify || j.rt_out == j.ref_rt); }
-        if (j.fm) { add(g_rml_parts[t], j.rml_out, 5); same = same && (!g_capmt_verify || j.rml_out == j.ref_rml); }
+        if (j.rt) { add(g_rt_parts[t], j.rt_out, j.rt_was, 3); same = same && (!g_capmt_verify || j.rt_out == j.ref_rt); }
+        if (j.fm) { add(g_rml_parts[t], j.rml_out, j.rml_was, 5); same = same && (!g_capmt_verify || j.rml_out == j.ref_rml); }
         if (!g_cap_part0[t]) g_cap_part0[t] = i + 1;
     }
     for (int t = 0; t < GE_MAX_TARGETS; t++) g_cap_pend_rt[t] = g_cap_pend_rml[t] = 0;
@@ -6641,7 +6652,6 @@ static void cap_join_all() {   // every pending job into its scene now
     if (g_cap_head == g_cap_lag0) return;
     cap_pool()->wait(g_cap_lag0, g_cap_head);
     cap_collect(g_cap_lag0, g_cap_head);
-    if (!g_cap_ring_old && std::all_of(g_cap_part0, g_cap_part0 + GE_MAX_TARGETS, [](size_t p) { return !p; })) { g_cap_head = (g_cap_head / kCapRing + 1) * kCapRing; cap_pool()->skip(g_cap_head); }
     g_cap_lag0 = g_cap_lag1 = g_cap_scene0 = g_cap_head;
 }
 static void cap_scene_end(int target) {   // the scene's end on this target: its jobs (lag mode: the scene before's) into the lists
@@ -9529,7 +9539,9 @@ static std::string perf_detail_text(double frame_ms) {
     return r;
 }
 
+static uint32_t g_pictures = 0;   // shown, however they were made (ReplayGate)
 static void perf_note_present() {
+    g_pictures++;
     if (perf_stats_wanted()) g_perf.presents++;
 }
 
@@ -11385,6 +11397,18 @@ unsigned ge_draw_takes_unseen() {
     return 0;
 #endif
 }
+#if defined(PSPRECOMP_HAVE_VKGL)
+// PSPRECOMP_REPLAY_GATE=0: frame replay also where the machine shows more pictures without it.
+static bool tk_gate() {
+    static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_REPLAY_GATE"); return e && e[0] == '0'; }();
+    static ReplayGate gate;
+    if (off || psp_vr::headset() || g_psp_battery_saver) return true;
+    const ReplayGate::Say was = gate.said;
+    const bool ok = gate.step(double(tk_now_ms()), ge_draw_perf_gameplay() && !psp_settings_menu_open(), psp_replay_showing(), g_pictures, psp_replay_goal());
+    if (gate.said != was && gate.said != ReplayGate::Say::None) std::fprintf(stderr, "[REPLAY] %.0f pictures/s with it, %.0f without: %s for %.0f s\n", gate.with, gate.without, ok ? "stays on" : "off", gate.held / 1000);
+    return ok;
+}
+#endif
 void ge_draw_take_poll() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     static const bool off = [] { const char* e = std::getenv("PSPRECOMP_TAKES"); return e && e[0] == '0'; }();
@@ -11393,14 +11417,14 @@ void ge_draw_take_poll() {
     // camera (it replaces the view while the list is processed) or with the diagnostic drawing modes. In a headset (VrTake) with both eyes in one draw.
     static const bool vr_on = [] { const char* e = std::getenv("PSPRECOMP_VR_REPLAY"); return !(e && e[0] == '0'); }();
     g_tk_ok.store(!off && (psp_vr::mode() == psp_vr::Mode::Off || (vr_on && psp_vr::headset() && ge_shader_eyes_instanced())) && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
-                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !((hdr_old || psp_vr::headset()) && psp_hdr_highlights_live()) && !psp_debug_cam_active() && !psp_fg_needs_lists() && tk_now_ms() > g_tk_heavy_until.load(std::memory_order_relaxed) && vkgl::take_supported(), std::memory_order_relaxed);
+                  && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !((hdr_old || psp_vr::headset()) && psp_hdr_highlights_live()) && !psp_debug_cam_active() && !psp_fg_needs_lists() && tk_now_ms() > g_tk_heavy_until.load(std::memory_order_relaxed) && vkgl::take_supported() && tk_gate(), std::memory_order_relaxed);
 #endif
 }
 bool ge_draw_take_begin() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     ge_draw_take_poll();
     if (!ge_draw_take_ok() || g_tk_rec) return false;
-    for (const size_t p : g_cap_part0) if (p) return false;   // a scene begun in an earlier list, its fighters already indexed parts
+    if (static const bool flat_old = ENV_HOT("PSPRECOMP_TAKE_FLATTEN_OLD") != nullptr; flat_old) for (const size_t p : g_cap_part0) if (p) return false;   // a scene begun in an earlier list, its fighters already indexed parts
     flush_batch();
     const unsigned long long id = vkgl::take_begin();
     if (!id) return false;
