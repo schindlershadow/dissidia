@@ -36,27 +36,35 @@ static int g_next_fd = PSP_FD_BASE;
 
 // A disc file of 256 MB or more (the game's data archive) is read once in the background after it is first opened, so a
 // character loaded in the middle of a match comes from memory: its reads froze the Deck (SD card) for up to 504 ms. The
-// thread rests as long as each read took, so the game's own reads get their share.
+// thread rests as long as each read took, so the game's own reads get their share. The game module adds the models of installed mods, which are
+// files of their own (a list is left out when it is more than an eighth of the RAM).
 // shortcut: not on Windows (its reads cost 46 ms a match), nor with less than 6 GB of RAM (the cache would push other apps out).
-static void readahead_file(const std::string& path, off_t size) {
+void psp_io_readahead(std::vector<std::string> files) {
 #ifndef _WIN32
-    static std::atomic<bool> begun{false};
-    if (size < (off_t(256) << 20) || std::getenv("PSPRECOMP_READAHEAD_OFF") || begun.exchange(true)) return;
-    if (double(sysconf(_SC_PHYS_PAGES)) * double(sysconf(_SC_PAGESIZE)) < 6e9) return;
-    std::thread([path] {
-        const int fd = ::open(path.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) return;
-        std::vector<char> b(1u << 20); off_t at = 0; const auto t0 = std::chrono::steady_clock::now();
-        for (;;) {
-            const auto t = std::chrono::steady_clock::now();
-            const ssize_t n = ::pread(fd, b.data(), b.size(), at); if (n <= 0) break;
-            at += n; std::this_thread::sleep_for(std::max<std::chrono::steady_clock::duration>(std::chrono::steady_clock::now() - t, std::chrono::milliseconds(1)));
+    const double ram = double(sysconf(_SC_PHYS_PAGES)) * double(sysconf(_SC_PAGESIZE));
+    double all = 0;
+    for (const std::string& f : files) { struct stat st{}; if (::stat(f.c_str(), &st) == 0) all += double(st.st_size); }
+    if (files.empty() || std::getenv("PSPRECOMP_READAHEAD_OFF") || ram < 6e9 || (files.size() > 1 && all > ram / 8)) return;
+    std::thread([files = std::move(files)] {
+        std::vector<char> b(1u << 20); long long sum = 0; const auto t0 = std::chrono::steady_clock::now();
+        for (const std::string& f : files) {
+            const int fd = ::open(f.c_str(), O_RDONLY | O_CLOEXEC); if (fd < 0) continue;
+            for (off_t at = 0;;) {
+                const auto t = std::chrono::steady_clock::now();
+                const ssize_t n = ::pread(fd, b.data(), b.size(), at); if (n <= 0) break;
+                at += n; sum += n; std::this_thread::sleep_for(std::max<std::chrono::steady_clock::duration>(std::chrono::steady_clock::now() - t, std::chrono::milliseconds(1)));
+            }
+            ::close(fd);
         }
-        ::close(fd);
-        std::fprintf(stderr, "[IO] read ahead: %lld MB of %s in %.1f s\n", (long long)(at >> 20), path.c_str(), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+        std::fprintf(stderr, "[IO] read ahead: %lld MB of %s%s in %.1f s\n", sum >> 20, files[0].c_str(), files.size() > 1 ? (" and " + std::to_string(files.size() - 1) + " more").c_str() : "", std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
     }).detach();
 #else
-    (void)path; (void)size;
+    (void)files;
 #endif
+}
+static void readahead_file(const std::string& path, off_t size) {
+    static std::atomic<bool> begun{false};
+    if (size >= (off_t(256) << 20) && !begun.exchange(true)) psp_io_readahead({path});
 }
 
 // ---- Pre-registration state ----

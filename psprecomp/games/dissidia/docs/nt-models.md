@@ -557,7 +557,8 @@ The NT pictures are 1024x2048 up to 4096x8192 PNGs. A phone unpacked each to 8-1
 (RP6: 100-350 ms at t = 0.2 to 0.45 s). As `.astc` with mip levels they go to the GPU as they are, about an eighth of the memory. Per mod:
 `python3 tools/texpack_astc.py --astcenc .../astcenc-avx2 MOD/install/textures OUT` (all 27 models: 1082 pictures, 4 minutes on 12 cores, every one 6x6 at 40 dB or more),
 then replace the phone's `mods/<mod>/install/textures` by OUT. Take the PNGs away: a `.png` beside an `.astc` of the same id wins.
-Not for PCs or the Deck: their GPUs have no ASTC and would unpack it on the CPU. Copying a mod from a PC to the phone again brings its PNGs back.
+Not for PCs or the Deck: their GPUs have no ASTC and would unpack it on the CPU. *Settings > Mods > Share Mods* does all of this by itself: a phone that
+receives a mod makes the ASTC files as they arrive (`psp_astc_encode`, the same 40 dB rule; `loose-file-mods.md`).
 Same app, same fight on the RP6: with PNGs stalls of 194, 373 and 174 ms at t = 0.24 / 0.38 / 0.51 s, with ASTC none after t = 0.24 s.
 Left in both: about 270 ms at t = 0.01 and t = 0.11 s (first draw of the new fighters: vertex buffers, textures, ray tracing scene, GPU memory; 64 MB
 instead of 256 MB memory blocks did not help).

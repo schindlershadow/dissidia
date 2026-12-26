@@ -6,7 +6,8 @@ here=$(cd "$(dirname "$0")" && pwd)
 core="$here/../../../runtime"
 tmp=$(mktemp -d "${TMPDIR:-/tmp}/mod_transfer.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT
+ls "$core"/third_party/astcenc/astcenc_*.cpp | xargs -P 8 -I{} sh -c 'g++ -std=c++20 -O2 -w -DNDEBUG -msse4.1 -mpopcnt -c "$1" -o "$2/$(basename "$1").o"' _ {} "$tmp"
 g++ -std=c++17 -O1 -g -fsanitize=address,undefined -Wall -Wextra -DPSPRECOMP_HAVE_MBEDTLS -I"${MBEDTLS_PREFIX:-/usr}/include" -DMODTRANSFER_HOST_TEST -DMODZIP_HOST_TEST -I"$core/include" -I"$core/src" -o "$tmp/t" \
     "$here/test_mod_transfer.cpp" "$here/../runtime/mod_transfer.cpp" "$here/../runtime/modzip_import.cpp" "$here/../runtime/package_mods.cpp" \
-    "$core/src/hle/psp_savearchive.cpp" -L"${MBEDTLS_PREFIX:-/usr}/lib" -lmbedcrypto -lz -lpthread
+    "$core/src/hle/psp_savearchive.cpp" "$core/src/psp_tex_pack.cpp" "$core/src/psp_astc.cpp" "$tmp"/*.o -L"${MBEDTLS_PREFIX:-/usr}/lib" -lmbedcrypto -lz -lpthread
 "$tmp/t" "$tmp"

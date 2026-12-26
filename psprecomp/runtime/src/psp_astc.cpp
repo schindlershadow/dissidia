@@ -1,5 +1,5 @@
 // ASTC texture files (ARM's .astc container: 16-byte header + 16-byte blocks) decoded to RGBA8 on the CPU with ARM's astc-encoder
-// library (third_party/astcenc, Apache-2.0, built decompress-only). The phone texture pack is stored as ASTC to cut its size (issue #145).
+// library (third_party/astcenc, Apache-2.0), and made with it on a phone that is sent a mod's PNGs (mod_transfer.cpp). The phone texture pack is stored as ASTC to cut its size (issue #145).
 #include "psp_tex_pack.h"
 
 #include "../third_party/astcenc/astcenc.h"
@@ -10,6 +10,7 @@
 #endif
 #include <cstring>
 #include <algorithm>
+#include <cmath>
 #include <map>
 
 namespace {
@@ -101,7 +102,7 @@ bool psp_astc_levels(const uint8_t* d, size_t len, PspAstcLevels& o, std::string
     const size_t l0 = psp_astc_level_bytes(o.bx, o.by, o.w, o.h);
     if (len < 16 + l0) return fail("ASTC file cut short");
     o.levels = 1; o.data[0] = d + 16; o.size[0] = l0;
-    // Tail: "PRMP", version 1, count of extra levels, 10 zero bytes; then the levels, nothing after them.
+    // Tail: "PRMP", version 1, count of extra levels, 2 zero bytes, psp_astc_encode's source (8 bytes, or zero); then the levels, nothing after them.
     size_t p = 16 + l0;
     if (len - p < 16 || std::memcmp(d + p, "PRMP", 4) != 0) return true;   // a plain .astc (trailing bytes of another kind are ignored, like before)
     const int ver = d[p + 4], n = d[p + 5];
@@ -120,6 +121,93 @@ bool psp_astc_levels(const uint8_t* d, size_t len, PspAstcLevels& o, std::string
     if (!ok) { o.tail_bad = true; return true; }   // level 0 is still good
     o = t;
     return true;
+}
+
+namespace {
+bool encode_level(astcenc_context* c, const uint8_t* rgba, int w, int h, uint8_t* out, size_t size) {
+    void* slice = const_cast<uint8_t*>(rgba);
+    astcenc_image img{};
+    img.dim_x = unsigned(w); img.dim_y = unsigned(h); img.dim_z = 1;
+    img.data_type = ASTCENC_TYPE_U8;
+    img.data = &slice;
+    const astcenc_swizzle sw{ASTCENC_SWZ_R, ASTCENC_SWZ_G, ASTCENC_SWZ_B, ASTCENC_SWZ_A};
+    const astcenc_error e = astcenc_compress_image(c, &img, &sw, out, size, 0);
+    astcenc_compress_reset(c);
+    return e == ASTCENC_SUCCESS;
+}
+double psnr(const uint8_t* a, const uint8_t* b, size_t px) {   // colour counts by its alpha (texpack_astc.py psnr)
+    double col = 0, al = 0;
+    for (size_t i = 0; i < px; i++, a += 4, b += 4) {
+        int s = 0;
+        for (int k = 0; k < 3; k++) { const int d = a[k] - b[k]; s += d * d; }
+        const int d = a[3] - b[3];
+        col += s * (a[3] / 255.0); al += d * d;
+    }
+    const double mse = col / (3.0 * double(px)) + al / double(px) * 0.25;
+    return mse < 1e-6 ? 99.0 : 10.0 * std::log10(255.0 * 255.0 / mse);
+}
+template <class T> std::vector<float> half_axis(const T* a, int w, int h, bool x) {   // each sample the mean of the span it covers, one axis
+    const int m = x ? w : h, n = std::max(1, m >> 1), other = x ? h : w;
+    if (m == n) return std::vector<float>(a, a + size_t(w) * size_t(h) * 4);
+    const float step = float(m) / float(n);
+    const size_t at = x ? 4 : size_t(w) * 4, line = x ? size_t(w) * 4 : 4, oat = at, oline = x ? size_t(n) * 4 : 4;
+    std::vector<float> o(size_t(n) * size_t(other) * 4);
+    for (int i = 0; i < n; i++) {
+        const float s0 = float(i) * step, s1 = float(i + 1) * step;
+        for (int k = int(s0); k < m && float(k) < s1 - 1e-4f; k++) {
+            const float f = (std::min(s1, float(k + 1)) - std::max(s0, float(k))) / step;
+            for (int j = 0; j < other; j++) for (int c = 0; c < 4; c++) o[size_t(i) * oat + size_t(j) * oline + size_t(c)] += f * float(a[size_t(k) * at + size_t(j) * line + size_t(c)]);
+        }
+    }
+    return o;
+}
+}  // namespace
+
+bool psp_astc_encode(const uint8_t* rgba, int w, int h, double min_db, uint64_t source, std::vector<uint8_t>& out) {
+    if (!psp_astc_cpu_ok() || w <= 0 || h <= 0 || w > 16384 || h > 16384) return false;
+    struct Ctx { astcenc_context* c = nullptr; ~Ctx() { if (c) astcenc_context_free(c); } };
+    thread_local Ctx ctx[3];   // one per block size, kept: costly to make
+    static const int kBlocks[3] = {6, 5, 4};
+    std::vector<uint8_t> back;
+    int b = 0;
+    for (;; b++) {
+        if (!ctx[b].c) {
+            astcenc_config cfg{};
+            if (astcenc_config_init(ASTCENC_PRF_LDR, unsigned(kBlocks[b]), unsigned(kBlocks[b]), 1, ASTCENC_PRE_FAST, 0, &cfg) != ASTCENC_SUCCESS ||
+                astcenc_context_alloc(&cfg, 1, &ctx[b].c, nullptr) != ASTCENC_SUCCESS) return false;
+        }
+        const uint8_t head[16] = {0x13, 0xAB, 0xA1, 0x5C, uint8_t(kBlocks[b]), uint8_t(kBlocks[b]), 1, uint8_t(w), uint8_t(w >> 8), 0, uint8_t(h), uint8_t(h >> 8), 0, 1, 0, 0};
+        out.assign(head, head + 16);
+        out.resize(16 + psp_astc_level_bytes(kBlocks[b], kBlocks[b], w, h));
+        int bw = 0, bh = 0;
+        if (!encode_level(ctx[b].c, rgba, w, h, out.data() + 16, out.size() - 16) || !psp_astc_decode_rgba(out.data(), out.size(), back, bw, bh, nullptr)) return false;
+        if (b == 2 || psnr(rgba, back.data(), size_t(w) * size_t(h)) >= min_db) break;
+    }
+    if (w == 1 && h == 1) return true;   // no levels, no tail
+    const size_t tail = out.size();
+    out.resize(tail + 16);
+    std::memcpy(&out[tail], "PRMP\1", 5);
+    std::memcpy(&out[tail + 8], &source, 8);
+    std::vector<float> lv;
+    while (w > 1 || h > 1) {
+        lv = lv.empty() ? half_axis(rgba, w, h, false) : half_axis(lv.data(), w, h, false); h = std::max(1, h >> 1);
+        lv = half_axis(lv.data(), w, h, true); w = std::max(1, w >> 1);
+        back.resize(lv.size());
+        for (size_t i = 0; i < lv.size(); i++) back[i] = uint8_t(std::min(255.f, std::max(0.f, lv[i] + 0.5f)));
+        const size_t at = out.size(), n = psp_astc_level_bytes(kBlocks[b], kBlocks[b], w, h);
+        out.resize(at + n);
+        if (!encode_level(ctx[b].c, back.data(), w, h, &out[at], n)) return false;
+        out[tail + 5]++;
+    }
+    return true;
+}
+
+uint64_t psp_astc_source(const uint8_t* d, size_t len) {
+    PspAstcLevels L;
+    if (!psp_astc_levels(d, len, L, nullptr) || L.levels < 2) return 0;
+    uint64_t s = 0;
+    std::memcpy(&s, L.data[1] - 8, 8);
+    return s;
 }
 
 // A 12x12 picture in 6x6 blocks (made with astcenc -thorough) and the fnv1a64 of its decoded RGBA (astcenc -dl).
