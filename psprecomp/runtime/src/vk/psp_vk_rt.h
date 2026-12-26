@@ -45,10 +45,6 @@ private:
     double build_ms_ = 0, trace_ms_ = 0;
 };
 
-/// Make the driver build its own programs for acceleration structure builds (Turnip: 0.4 s at the first size question).
-/// Needs an RtAccel that is initialised; any thread.
-void rt_warm_driver(VkDevice d);
-
 /// Per-frame scene acceleration structure: same build as build_scene, but recorded into the caller's command buffer (no
 /// wait) and rebuilt in place every frame (one instance per frame in flight, finished before the layer records into it
 /// again). Grows, with a device wait, when the scene outgrows it.
@@ -57,6 +53,13 @@ public:
     ~RtAccel() { destroy(); }
     bool init(Context& ctx);
     void destroy();
+    /// Make the driver build its own programs for acceleration structure builds (Turnip: 0.4 s at the first size question, 90 ms more at the
+    /// first builds): records one build of every kind that is never submitted. Any thread.
+    static void warm_driver(Context& ctx);
+    /// Buffers for this many triangles, vertices, effects triangles and static triangles, made before the first build.
+    void reserve(const uint32_t caps[4]);
+    /// The largest scene so far, in the same order.
+    const uint32_t* need() const { return need_; }
     /// Record vertex upload, BLAS and TLAS builds and the barrier to shader reads into cb (outside a render pass).
     /// `tri_cols` (optional): one RGBA8 per triangle, read as rt_tri_col[]; grey when null. `st_*`: static stage
     /// geometry, rebuilt only when `st_version` changes; its colours come first and instance custom index = colour
@@ -78,6 +81,7 @@ private:
     void free_buffer(Buf* b);
     bool allocate(uint32_t cap, uint32_t capv, uint32_t cap2, uint32_t cap3, std::string* err);
     void free_all();
+    uint32_t need_[4] = {};
     Context* ctx_ = nullptr;
     VkAccelerationStructureKHR blas_ = VK_NULL_HANDLE, blas2_ = VK_NULL_HANDLE, blas3_ = VK_NULL_HANDLE, tlas_ = VK_NULL_HANDLE;
     Buf verts_, index_, blas_buf_, tlas_buf_, inst_buf_, scratch_, cols_, verts2_, blas2_buf_, cols2_, verts3_, blas3_buf_;

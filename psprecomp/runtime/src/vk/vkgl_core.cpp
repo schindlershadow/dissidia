@@ -105,7 +105,9 @@ struct Globals {
     std::vector<std::string> rec_loaded; // the records of earlier runs, one of each (pipe_cache_init)
     bool cache_loaded = false;           // the driver accepted a saved pipeline cache: the warm-up runs beside the game
     std::atomic<bool> cache_dirty{false}; // the warm-up built pipelines: save the cache even if play asks for nothing new
-    std::thread rt_warm_thread;          // rt_warm_driver
+    std::thread rt_warm_thread;          // RtAccel::warm_driver, then reserve() on rt[]: joined before the first scene
+    std::thread spare_thread;            // spare_memory
+    uint32_t rt_sizes[4] = {};           // the largest scene of earlier runs (rt_sizes_load)
     std::thread warm_thread;             // background warm-up; pre_pipes is shared with it under pre_mutex
     std::mutex pre_mutex;
     std::atomic<bool> warm_stop{false};
@@ -1415,11 +1417,74 @@ size_t core_warm_pipelines(void (*progress)(int, int)) {
     return total;
 }
 
+static bool integrated() { return g().ctx.props().deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU; }
+
+// The largest ray tracing scene of earlier runs: its buffers are made at start-up. Growing them in a fight waits for the graphics chip and asks the
+// kernel for memory (five times in the first second of a 3v3 with NT models). Integrated graphics only: elsewhere it costs card memory and nobody saw a stall.
+static void rt_sizes_load() {
+    Globals& gl = *G;
+    const std::string f = integrated() ? pipe_file("rt_sizes", ".txt") : std::string();
+    if (f.empty()) return;
+    if (FILE* fp = std::fopen(f.c_str(), "r")) {
+        uint32_t v[4];
+        if (std::fscanf(fp, "%u %u %u %u", v, v + 1, v + 2, v + 3) == 4 && v[0] <= 4000000 && v[1] <= 3 * 4000000 && v[2] <= 400000 && v[3] <= 1000000)
+            for (int k = 0; k < 4; k++) gl.rt_sizes[k] = v[k];
+        std::fclose(fp);
+    }
+}
+static void rt_sizes_save() {
+    Globals& gl = *G;
+    if (!gl.rt_on || gl.rt_warm_thread.joinable()) return;   // (no scene yet)
+    static const uint32_t kMin[4] = {30000, 90000, 8192, 16384};   // what record_build starts with
+    bool more = false;
+    for (int k = 0; k < 4; k++) {
+        uint32_t n = 0;
+        for (const RtAccel& a : gl.rt) n = std::max(n, a.need()[k]);
+        n = std::max(n + n / 16, kMin[k]);
+        if (n > gl.rt_sizes[k]) { gl.rt_sizes[k] = n; more = true; }
+    }
+    const std::string f = more && integrated() ? pipe_file("rt_sizes", ".txt") : std::string();
+    if (f.empty()) return;
+    if (FILE* fp = std::fopen(f.c_str(), "w")) { std::fprintf(fp, "%u %u %u %u\n", gl.rt_sizes[0], gl.rt_sizes[1], gl.rt_sizes[2], gl.rt_sizes[3]); std::fclose(fp); }
+}
+
+// Keeps free room in the memory blocks: a new block is cleared by the kernel (45 ms for 256 MB on the RP6) while the frame that needs it waits.
+// VMA keeps one empty block, so a chunk taken and given back leaves its block there.
+static void spare_memory() {
+    Globals& gl = *G;
+    constexpr VkDeviceSize kSpare = VkDeviceSize(48) << 20;
+    uint32_t types[2] = {~0u, ~0u};
+    VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
+    ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R8G8B8A8_UNORM; ii.extent = {1024, 1024, 1}; ii.mipLevels = 1; ii.arrayLayers = 1;
+    ii.samples = VK_SAMPLE_COUNT_1_BIT; ii.usage = kTexUsage;
+    VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+    vmaFindMemoryTypeIndexForImageInfo(gl.vma, &ii, &ai, &types[0]);
+    VkBufferCreateInfo bi{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO}; bi.size = 1 << 20; bi.usage = VK_BUFFER_USAGE_VERTEX_BUFFER_BIT;
+    VmaAllocationCreateInfo ab{}; ab.usage = VMA_MEMORY_USAGE_CPU_TO_GPU; ab.memoryTypeBits = write_types();
+    vmaFindMemoryTypeIndexForBufferInfo(gl.vma, &bi, &ab, &types[1]);
+    if (types[1] == types[0]) types[1] = ~0u;
+    while (!gl.warm_stop.load()) {
+        VmaTotalStatistics st;
+        vmaCalculateStatistics(gl.vma, &st);
+        for (uint32_t t : types) {
+            if (t == ~0u || st.memoryType[t].unusedRangeSizeMax >= kSpare) continue;
+            const VkMemoryRequirements mr{kSpare, 65536, 1u << t};
+            VmaAllocationCreateInfo ac{}; ac.memoryTypeBits = 1u << t;
+            VmaAllocation a;
+            if (vmaAllocateMemory(gl.vma, &mr, &ac, &a, nullptr) != VK_SUCCESS) return;   // short of memory: no spare
+            vmaFreeMemory(gl.vma, a);
+        }
+        for (int i = 0; i < 5 && !gl.warm_stop.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+}
+
 static void pipe_warm_stop() {
     Globals& gl = *G;
     gl.warm_stop.store(true);
     if (gl.warm_thread.joinable()) gl.warm_thread.join();
     if (gl.rt_warm_thread.joinable()) gl.rt_warm_thread.join();
+    if (gl.spare_thread.joinable()) gl.spare_thread.join();
+    rt_sizes_save();
 }
 
 static VkDescriptorSet alloc_set1(VkDescriptorSetLayout layout) {
@@ -2170,7 +2235,6 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
             if (!gl.rt[i].init(gl.ctx)) gl.rt_on = false;
         }
         std::fprintf(stderr, "[VKGL] ray query: %s\n", gl.rt_on ? "available (settings: Ray-Traced Shadows)" : "init failed");
-        if (gl.rt_on) gl.rt_warm_thread = std::thread(rt_warm_driver, gl.dev);
     } else if (o.want_ray_query) std::fprintf(stderr, "[VKGL] ray query requested but not available on this device\n");
     VkPipelineLayoutCreateInfo pl{VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO}; pl.setLayoutCount = gl.set2_layout ? 3 : 2; pl.pSetLayouts = sl;
     vkcheck(vkCreatePipelineLayout(gl.dev, &pl, nullptr, &gl.pipe_layout), "pipeline layout");
@@ -2178,6 +2242,14 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     VkDescriptorPoolCreateInfo dp{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp.maxSets = kFrames; dp.poolSizeCount = 1; dp.pPoolSizes = &ps0;
     vkcheck(vkCreateDescriptorPool(gl.dev, &dp, nullptr, &gl.set0_pool), "set0 pool");
     pipe_cache_init(!o.want_ray_query);
+    if (gl.rt_on) {
+        rt_sizes_load();
+        gl.rt_warm_thread = std::thread([] {
+            RtAccel::warm_driver(G->ctx);
+            for (RtAccel& a : G->rt) a.reserve(G->rt_sizes);
+        });
+    }
+    if (integrated() && !ENV_HOT("PSPRECOMP_VK_NOSPARE")) gl.spare_thread = std::thread(spare_memory);
 
     // frames
     for (int i = 0; i < kFrames; i++) {
@@ -2231,6 +2303,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
     Globals& gl = g();
     gl.rt_ready[gl.cur] = false;
     if (!gl.rt_on || (!tri_count && !st_count && !nparts)) return false;
+    if (gl.rt_warm_thread.joinable()) gl.rt_warm_thread.join();
     // The same triangles as the last scene, moved: every second frame reads that structure again, so the fighters in ray-traced shadows and
     // reflections are one drawn frame behind. A phone's driver takes a full build for every refit: 4 ms of an 11 ms frame for two NT fighters.
     // PSPRECOMP_RT_DYN_EVERY=N: a build every N frames (1 = every frame; default 2 on Android, 1 elsewhere).
@@ -2480,7 +2553,7 @@ const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vu
 
 void core_swap() {
     Globals& gl = *G;
-    { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
+    { static unsigned n = 0; if (++n % 900 == 0) { pipe_cache_flush(); rt_sizes_save(); } }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
     mirror_run();   // notes point into this frame's rings
     end_pass();

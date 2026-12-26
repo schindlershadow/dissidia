@@ -184,6 +184,7 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     vf.vkGetInstanceProcAddr = vkGetInstanceProcAddr; vf.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
     vi.pVulkanFunctions = &vf;
     VmaAllocator a = nullptr;
+    if (props_.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU) vi.preferredLargeHeapBlockSize = VkDeviceSize(128) << 20;   // vkgl_core.cpp spare_memory keeps one spare
     r = vmaCreateAllocator(&vi, &a);
     if (r != VK_SUCCESS) return fail("vmaCreateAllocator failed", r);
     vma_ = a;
