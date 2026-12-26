@@ -3905,7 +3905,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     // ---- CPU-transformed path ----
     static thread_local std::vector<DecodedVertex> decoded, decoded_was;
     static thread_local std::vector<PackedVertex> packed, packed_was;
-    static thread_local std::vector<float> rect_w;   // VR: how far away each 3D sprite is (clip w), which the divide takes away
+    static thread_local std::vector<float> rect_w, rect_w_was;   // VR: how far away each 3D sprite is (clip w), which the divide takes away; and was on the gameplay frame before
     {
         psp_prof::Scope ps(psp_prof::S_DECODE);
         ge_decode_vertices(rdram, state, prim_type, count, decoded);
@@ -3923,20 +3923,24 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         if (through && g_ge_tex_halves) read_tex_halves(decoded, state, prim_type);
     }
     bool was = false;   // recorded for replay: the same vertices with the matrices of the gameplay frame before
+    static GeState ws;
     if (g_tk_rec && g_tk_pv && !through) {
-        static GeState ws;
         ws = state;
         tk_prev_state(ws);
         ge_decode_vertices(rdram, ws, prim_type, count, decoded_was);
         if (mesh_was && decoded_was.size() == (size_t)count) ip_mesh_put(decoded_was.data(), count, mesh_was);
         tall_extend_strips(decoded_was, prim_type);
         ge_transform_vertices(decoded_was, ws);
+        rect_w_was.clear();
+        if (!rect_w.empty()) for (size_t i = 0; i + 1 < decoded_was.size(); i += 2) rect_w_was.push_back(decoded_was[i + 1].w);
         rect_clip_to_ndc(decoded_was, ws, prim_type);
         was = decoded_was.size() == decoded.size();
+        size_t kept = 0;   // (rect_w has the sprites in front of the eye only: so has rect_w_was after this)
         if (was && prim_type == GE_PRIM_RECTANGLES)
             for (size_t i = 0; i + 1 < decoded.size(); i += 2) {   // (a sprite behind the eye at either end does not move)
                 const bool now_ok = decoded[i].w > 0.0f && decoded[i + 1].w > 0.0f, was_ok = decoded_was[i].w > 0.0f && decoded_was[i + 1].w > 0.0f;
                 if (!now_ok || !was_ok) { decoded_was[i] = decoded[i]; decoded_was[i + 1] = decoded[i + 1]; }
+                if (now_ok && kept < rect_w.size() && kept < rect_w_was.size()) { rect_w_was[kept] = was_ok ? rect_w_was[i / 2] : rect_w[kept]; kept++; }
             }
     }
     auto pack = [&](const std::vector<DecodedVertex>& decoded, std::vector<PackedVertex>& packed) {
@@ -4004,12 +4008,16 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     if (vr) vr_log_draw(state, vkind, fbo_tex, &packed);
     if (vkind == psp_vr::Kind::Skip) return;
     if (vkind == psp_vr::Kind::Scene && rect_w.size() * 6 == packed.size()) {   // particles: at their own depth, or they all stand 1 m before the game's camera
-        float proj[16]; std::copy(state.proj_matrix, state.proj_matrix + 16, proj);
-        for (int c = 0; c < 4; c++) proj[c * 4] *= draw_wide_x(state);
-        for (size_t r = 0; r < rect_w.size(); r++) {
-            PackedVertex* q = &packed[r * 6]; float* const corner[4] = {q[0].pos, q[1].pos, q[2].pos, q[5].pos};
-            psp_vr::stand_sprite(proj, rect_w[r], corner); q[3] = q[0]; q[4] = q[2];
-        }
+        const auto stand = [&](std::vector<PackedVertex>& v, const std::vector<float>& w, const float* p) {
+            float proj[16]; std::copy(p, p + 16, proj);
+            const float wx = draw_wide_x(state, p); for (int c = 0; c < 4; c++) proj[c * 4] *= wx;
+            for (size_t r = 0; r * 6 < v.size(); r++) {
+                PackedVertex* q = &v[r * 6]; float* const corner[4] = {q[0].pos, q[1].pos, q[2].pos, q[5].pos};
+                psp_vr::stand_sprite(proj, w[r], corner); q[3] = q[0]; q[4] = q[2];
+            }
+        };
+        stand(packed, rect_w, state.proj_matrix);
+        if (was) stand(packed_was, rect_w_was, ws.proj_matrix);   // (both ends of the way, or the replay's pictures bring each sprite in from 1 m before the camera)
     }
     if (vr && psp_vr::headset()) {
         const int part = g_vr_part; const VrMark tag = g_vr_tag;   // this draw's, said by vr_kind

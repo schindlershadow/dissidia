@@ -118,7 +118,7 @@ A weapon that is not in the hand stands sunk in the floor in these scenes; the g
 
 **Flat effects.** Glows, flashes and sparks are flat sheets that the game turns to its own camera. Seen from elsewhere they would stand aslant or edge-on, beside the model they belong to. `vr_sheet` finds them (flat, blended, lying across the game's view) and `sheet_turn` turns each round its own middle to face the player's head, upright. Many effects also have a slightly changed projection, to win over what they lie on; `headset_matrix` keeps that step in its own depth range.
 
-**3D sprites** (`GE_PRIM_RECTANGLES` with a projection: water drops, rings, EX spheres). They were divided by w on the way in and so all stood 1 m before the game's camera. Now each keeps its own w (`rect_w`) and `stand_sprite` puts it at its own depth, facing the player, in every view.
+**3D sprites** (`GE_PRIM_RECTANGLES` with a projection: water drops, rings, EX spheres). They were divided by w on the way in and so all stood 1 m before the game's camera. Now each keeps its own w (`rect_w`) and `stand_sprite` puts it at its own depth, facing the player, in every view. A recording for the frame replay does this for both ends of a sprite's way (`rect_w_was`): with one end left at 1 m, the pictures between bring every sprite in from there 30 times a second.
 
 **Depth on the Quest's chip.** The fragment shader writes `gl_FragDepth = gl_FragCoord.z` (`own_depth`, default on Android, `PSPRECOMP_VR_DEPTH`). Without it parts of a fighter, or all of him, were missing for seconds in Kain's burst: the chip skips blocks by a coarse depth of its own, and it was wrong there. Found by filming on the headset with it off and on; a desktop GPU does not show the fault.
 

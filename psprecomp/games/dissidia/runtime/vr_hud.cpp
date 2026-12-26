@@ -355,6 +355,8 @@ void tagteam_vr_pieces(unsigned drawn) {
     psp_vr::set_layer_pieces(p, n);
 }
 
+extern const int kVrTitleRows, kVrTitleFade;   // vr_title.cpp
+const int kVrTitleRows = T_ROWS, kVrTitleFade = T_FADE;
 void dissidia_vr_hud_install(uint8_t* rdram) {
     if (!psp_vr::headset_wanted()) return;
     g_ram = rdram;
