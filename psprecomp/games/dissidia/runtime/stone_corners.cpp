@@ -181,17 +181,19 @@ bool stone_solid(uint64_t tex) {
     return solid.count(tex) != 0;
 }
 
-std::vector<std::vector<GeGpuVertex>> round_corners(const std::vector<StageDraw>& draws, std::vector<std::vector<uint8_t>>* moved) {
+std::vector<std::vector<GeGpuVertex>> round_corners(std::vector<StageDraw> draws, std::vector<std::vector<uint8_t>>* moved) {
     std::vector<std::vector<GeGpuVertex>> out(draws.size());
     if (moved) moved->assign(draws.size(), {});
     struct Tri { V3 p[3], n; uint32_t id[3]; };
     std::vector<std::vector<Tri>> tris(draws.size()); std::vector<float> side(draws.size());
     Points pts;
     for (size_t d = 0; d < draws.size(); d++) {
-        const StageDraw& D = draws[d]; const float* m = D.world;
+        StageDraw& D = draws[d]; const float* m = D.world;
         side[d] = dot(V3{m[0], m[1], m[2]}, cross(V3{m[3], m[4], m[5]}, V3{m[6], m[7], m[8]})) < 0 ? -1.f : 1.f;   // a mirrored part
         for (size_t i = 0; i + 2 < D.v.size(); i += 3) {
             Tri t; for (size_t k = 0; k < 3; k++) { t.p[k] = place(m, D.v[i + k].pos); t.id[k] = pts.weld(t.p[k]); }
+            // the same triangle in two layers of water, listed from different corners on, must give the same pieces, or one layer hides the other: from its first point on
+            const long first = std::min_element(t.id, t.id + 3) - t.id; const auto at = D.v.begin() + long(i); std::rotate(at, at + first, at + 3); std::rotate(t.p, t.p + first, t.p + 3); std::rotate(t.id, t.id + first, t.id + 3);
             t.n = cross(t.p[1] - t.p[0], t.p[2] - t.p[0]); const float size = len(t.n);
             t.n = size > 1e-6f ? t.n * (side[d] / size) : V3{};
             tris[d].push_back(t);
