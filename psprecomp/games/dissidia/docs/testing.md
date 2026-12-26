@@ -369,7 +369,7 @@ Tag-team baseline checks that have failed once and passed on a rerun of the same
 | `sp_ffa_solo` | "SELECT + Triangle tags your reserve in" + "no network socket was opened ()": the harness stopped before its socket line | 25 Dec, 1 of 5 | The reason was not logged then; it is in the run's `steps.txt` now |
 
 Not intermittent (it fails every run; open rollback item, rollback-qa.md "Known failures" / HANDOFF): `mp_rb_intro_replay` (`the intro window was delivered strictly`), 14 and 15 Dec before and after the v0.1.38 merges.
-`mp_rb_ts_lead` failed every run then too (`A is even again within 400 frames (at None)`). 26 Dec, dbde67bf: the time sync passes 4 of 4 on a quiet PC (even again at frame 445-462), 2 of 4 while a build ran (first slow-down `None`, fps too low): run it alone. What is left is `no_memory_growth` in 1 run of 4, a late step in its short window.
+`mp_rb_ts_lead` failed every run then too (`A is even again within 400 frames (at None)`). 26 Dec, dbde67bf: the time sync passes 4 of 4 on a quiet PC (even again at frame 445-462), 2 of 4 while a build ran (first slow-down `None`, fps too low): run it alone. `no_memory_growth` failed in 1 run of 4 there, a late step in its short window and no leak: over 3 minutes (`RBQA_SECS=180`) both copies stay at 400-420 MB, 3-6 MB/min, and it passes 4 of 4.
 
 ## Rendering on the GPU without an X server (`BT_GPU=1`)
 
