@@ -3536,6 +3536,7 @@ void hard_hook(const char* name, uint8_t*, recomp_context* ctx) {
     static int n = 0; if (n++ < 60) std::fprintf(stderr, "[ROLLBACK] hard call %s at frame %u waited %.1f ms for the confirmed pads%s\n", name, g_cur_frame, ms, r == 2 ? ": a GUESSED PAD WAS WRONG (frame poisoned, the check / resync repairs it)" : r < 0 ? ": TIMED OUT" : "");
 }
 
+bool g_load_ui = false; uint32_t g_load_ui_frame = 0; uint64_t g_load_ui_calls = 0;   // a loading pass is running: the frame and the UI updates at its start (dissidia_rb_load_ui)
 void root_hook(uint8_t* rdram, recomp_context* ctx) {
     struct StateLog {   // diagnostic PSPRECOMP_ROLLBACK_STATELOG=1: after every root-list pass while tracking, the fighters' state word +0x524, motion time +0x1A8, flags +0x380
         bool on = false; int m = 0; bool logic = false, rs = false; uint32_t f0 = 0;
@@ -3647,14 +3648,18 @@ void root_hook(uint8_t* rdram, recomp_context* ctx) {
         const uint32_t lf0 = P_frame();
         const bool is_load_pass = static_cast<uint32_t>(ctx->r[4]) == ROOT_LIST && ctx->r[5] == 2;   // (read before the pump: the callee changes the argument registers)
         const uint64_t steps0 = dissidia_step_live_calls(), ui0 = dissidia_ui_live_calls();
+        static const bool loadui_old = ENV_HOT("PSPRECOMP_TTRB_LOADUI_OLD") != nullptr, loadui_late = ENV_HOT("PSPRECOMP_TTRB_LOADUI_LATE_OLD") != nullptr;
+        // (only the root list's own pass sets it: the lists its tasks run come through here too, inside it)
+        if (is_load_pass) { g_load_ui = !loadui_old && !loadui_late && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_mode(); g_load_ui_frame = lf0; g_load_ui_calls = ui0; }
         g_orig_pump(rdram, ctx);
+        if (is_load_pass) g_load_ui = false;
         // A frame delivered by a loading pass has no undo record, but its state hash is kept (the checks of the 10th
         // frames, and the log of the first frame that differs, work for it too). every simulated frame gets one call of
         // the global step / slow-motion task FUN_08864DD8.
         // The same for the UI update (T_UI, before the step in the list): some HUD animations decide gameplay. Kain's EX
         // Burst waits for its button icon, a summon cut-in for its banner, so a copy one UI step short ended them a frame
         // later than the other.
-        static const bool loadui_old = ENV_HOT("PSPRECOMP_TTRB_LOADUI_OLD") != nullptr;
+        // (normally dissidia_rb_load_ui has run it already, before the battle scene; this is for a pass without one)
         if (!loadui_old && tracking && !g_resim_on && lf0 != 0xFFFFFFFFu && P_frame() == lf0 + 1 && is_load_pass && P_mode() && dissidia_ui_live_calls() == ui0) {
             dissidia_ui_run_between(rdram, ctx);
             static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its UI update: run now\n", lf0);
@@ -4088,6 +4093,14 @@ char dissidia_rb_line_class(uint32_t guest) {
 }
 
 bool dissidia_rb_resim_active() { return rb::g_resim_on; }
+// framerate.cpp, right before the battle scene list: a loading pass that delivered a frame runs its UI update here, where a
+// normal pass has it. After the scene, a cut-in that looks at its banner in that very frame saw it end one frame late.
+void dissidia_rb_load_ui(uint8_t* rdram, recomp_context* ctx) {
+    if (!rb::g_load_ui || P_frame() != rb::g_load_ui_frame + 1 || dissidia_ui_live_calls() != rb::g_load_ui_calls) return;
+    rb::g_load_ui = false;
+    dissidia_ui_run_between(rdram, ctx);
+    static int n = 0; if (n++ < 20) std::fprintf(stderr, "[ROLLBACK] frame %u delivered in a loading pass without its UI update: run now (before the scene)\n", rb::g_load_ui_frame);
+}
 bool dissidia_rb_tracking() { return rb::tracking; }   // achievements.cpp: a fight runs with rollback
 // framerate.cpp task_run_hook, battle scene list only (see rb::g_resim_scm): a live tracked pass notes the filter the list runs with; a re-simulated pass gets its original
 // pass's filter in *m / *v (returns true) when one of the two is the loading loop's wait value 0x10 / 0x10 and they differ.

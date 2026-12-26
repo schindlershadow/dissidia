@@ -1321,6 +1321,7 @@ float next_frame_step() {
 }  // namespace
 bool dissidia_rb_resim_active();   // rollback.cpp
 bool dissidia_rb_scene_filter(uint32_t* m, uint32_t* v);   // rollback.cpp: the filter a re-simulated pass's original pass ran the battle scene list with
+void dissidia_rb_load_ui(uint8_t* rdram, recomp_context* ctx);   // rollback.cpp: the UI update of a frame a loading pass delivered
 bool dissidia_rb_in_root_pass();   // rollback.cpp
 extern std::atomic<uint32_t> g_ge_stale_seq;   // psp_render_queue.cpp: not 0 from a rollback until the next list
 bool dissidia_rb_gap_pass();       // rollback.cpp: a drawn-only pass between two recorded gameplay passes of a rollback fight
@@ -2375,7 +2376,9 @@ void hold_runlog(const recomp_context* ctx) {
     std::fprintf(stderr, "[HOLDRUN] tick %llu %s\n", (unsigned long long)g_tick, line.c_str());
 }
 void task_run_hook(uint8_t* rdram, recomp_context* ctx) {
-    if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {   // (before the 30 Hz / hold filters below: those act on the game's value)
+    if (overlay_id() == 1 && battle_scene_list(static_cast<uint32_t>(ctx->r[4]))) {
+        dissidia_rb_load_ui(rdram, ctx);
+        // (before the 30 Hz / hold filters below: those act on the game's value)
         // Test aid PSPRECOMP_ROLLBACK_TEST_SCENEWAIT=<lock-step frame>: in the LIVE pass of that frame the scene list
         // runs with the loading loop's wait value 0x10 / 0x10, as the loop leaves it for a frame delivered right after
         // it (a live value: never in a re-simulated pass). Give it to every copy.
