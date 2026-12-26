@@ -83,13 +83,18 @@ uneven (3 of 5 runs, about 400 short and long intervals in 30 s; none with the r
 older, adds little to the queue, and a game that holds its target keeps that rule: only frames more than half a period late,
 which the rule would sleep through, count towards "not reaching the target". Counting every late frame latched: after one
 hitch a game at 95 to 98 % load ran off the grid, each following frame was late, and letting them through kept it so
-(simulated in `test_fg_logic`, 120 Hz, a hitch every 600 frames: 0.91 to 0.95 pictures waiting on average with any late
+(simulated in `test_fg_logic`, 120 Hz, a hitch every 600 frames: 0.91 to 0.94 pictures waiting on average at 95 to 98 % load with any late
 frame let through, 0.00 with the rule; from a load of 1.1 frame periods up the rule gives the same frame rate).
 
 On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
 frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
 the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
 Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
+
+With the "does not reach its target" condition (Steam Deck OLED, 3 runs each, the same fight at render scale 1, dynamic
+resolution off, target 90, frame generation Off): 87.0 real fps with the condition, 87.7 with every late frame let through
+in a fight, 77.4 with the half period rule alone (`PSPRECOMP_VBLANK_LATE=0.5`; 74 to 82) and 46.2 with
+`PSPRECOMP_VBLANK_LATE=0`. The condition switched off and on again 16 to 33 times in 40 s and cost under 1 %.
 
 On a Retroid Pocket 6 (4 runs of 10 minutes, 2v2, on the charger) the rule took the two pairs from 67.0 and 62.0 fps to 69.7 and
 68.6 fps, and the 95th percentile frame time from 24.6-25.0 ms to 21.8-22.5 ms, so it stays on there too. Battery draw was not

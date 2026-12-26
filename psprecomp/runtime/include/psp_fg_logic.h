@@ -169,7 +169,8 @@ struct FgBackoff {
         if (meas.ms < kMeasure && !late) return false;
         const Rate r = meas.n ? meas : prev;
         if (!r.n) { again = false; return false; }
-        // the best of three in a row: a short dip (a cut, a hitch, shaders compiling) neither becomes the base nor ends a step back
+        // the best of up to three in a row: a short dip (a cut, a hitch, shaders compiling) neither becomes the base nor ends a
+        // step back (a first reading, at the measuring pause, has no others and can still become the base)
         const double now_rate = r.n * 1000.0 / r.ms, rate = std::max({now_rate, last[0], last[1]});
         const bool three = last[1] > 0;   // a first reading alone does not end a step back either
         last[1] = last[0];
