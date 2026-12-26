@@ -106,6 +106,8 @@ struct Take : Frame {
     Buffer vsrc;                         // ... their words at both ends of the blend
     size_t vsrc_used = 0;                // (words)
     VkDescriptorPool vpool = VK_NULL_HANDLE;
+    RtAccel rt; VkDescriptorSet rt_set = VK_NULL_HANDLE; uint32_t rt_gen = 0;   // the ray-traced scene of this take, blended with the vertices and built before a play
+    bool rt_used = false, rt_moves = false; float rt_t = -1.f;                  // ... it has one / something in it moves / the blend it is built for
     TakeInfo info;
 };
 
@@ -1820,11 +1822,12 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
 
 // ---- uniform memory ----
 // One blend job: `n` vec4 of the uniform memory from vec4 `dst` on become a + (b - a) * t. (std430 layout of the blend program)
-// kind: 0 as it is, 1 an object's placement (psp_turn_axes), 2..4 a projection the late turn applies to (1 + take_late's kind; pad: its number).
+// kind: 0 as it is, 1 an object's placement (psp_turn_axes), 2..4 a projection the late turn applies to (1 + take_late's kind; pad: its number),
+// 5 / 6 directions / points in the view space of projection `pad` (take_prev_uniform's turn; xyz only), 7 / 8 its view matrix / the inverse of it.
 struct BlendJob { uint32_t dst, n, kind, pad; float a[16], b[16]; };
 static_assert(sizeof(BlendJob) == 144, "matches the blend program's Job");
 static constexpr size_t kUboChunk = 4u << 20, kTakeUboChunk = 2u << 20, kTakeJobs = 1u << 20;
-static constexpr uint32_t kJobCap = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kPrevUniformJobs = 16, kJobsPerBlock = 4 + 8 + kPrevUniformJobs;
+static constexpr uint32_t kJobCap = (uint32_t)(kTakeJobs / sizeof(BlendJob)), kPrevUniformJobs = 40, kJobsPerBlock = 4 + 8 + kPrevUniformJobs;
 
 // A piece of `f` with room for a block of `sz` bytes at f.ubo_off (and, in a take, for its jobs).
 static UboChunk* ubo_room(Frame& f, size_t sz) {
@@ -1895,7 +1898,8 @@ static void take_jobs(UboChunk& c, const Program& p, uint32_t off) {
             j.dst = (off + at) / 16; j.n = n / 16;
             std::memcpy(j.b, &p.shadow[at], n); std::memcpy(j.a, j.b, n);
             std::memcpy((char*)j.a + (from - at), (const char*)u.v.data() + (from - u.off), to - from);
-            if (std::memcmp(j.a, j.b, n) == 0) continue;
+            if (u.turn) { j.kind = 4u + (uint32_t)u.turn; j.pad = (uint32_t)u.proj; g().take->info.late++; }
+            else if (std::memcmp(j.a, j.b, n) == 0) continue;
             std::memcpy(&out[c.njobs++], &j, sizeof j);
             g().take->info.jobs++; left--;
         }
@@ -1926,7 +1930,6 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         std::fprintf(stderr, "[VKTRACE]  u_res %g %g\n", res[0], res[1]);
     }
     if (!p || !p->linked) return;
-    if (p->conv.uses_rt && g().take) take_break("ray tracing");
     Target t = resolve(s.draw_fbo, s.depth_test || s.stencil);
     if (!t.color) return;
 
@@ -2125,8 +2128,9 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
 
     if (p->conv.uses_rt) {
         // ray-query programs need this frame's acceleration structure; without one the draw is skipped (the scene was not built)
-        if (!g().rt_on || !g().rt_ready[g().cur]) return;
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().cur], 0, nullptr);
+        const Take* tk = g().take;
+        if (!g().rt_on || !(tk ? tk->rt_used : g().rt_ready[g().cur])) return;
+        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, tk ? &tk->rt_set : &g().rt_set[g().cur], 0, nullptr);
     }
 
     // 6. vertex buffers + draw
@@ -2398,8 +2402,25 @@ void main() {
     if (i >= pc.n) return;
     uint to = jobs.j[i].dst, n = jobs.j[i].n, kind = jobs.j[i].kind;
     if (kind >= 2u) {
-        bool turns = ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;
-        if (pc.kind != (turns ? kind : 0u)) return;
+        bool turns = jobs.j[i].pad < 32u && ((pc.projs >> jobs.j[i].pad) & 1u) != 0u;   // (else no projection's)
+        if (pc.kind != (turns ? (kind >= 5u ? 2u : kind) : 0u)) return;
+        if (kind >= 7u) {
+            mat4 a, b;
+            for (uint k = 0u; k < 4u; ++k) { a[k] = jobs.j[i].a[k]; b[k] = jobs.j[i].b[k]; }
+            if (kind == 8u) { a = inverse(a); b = inverse(b); }
+            mat4 v = a + (b - a) * pc.t;
+            if (turns) v = pc.turn * v;
+            if (kind == 8u) v = inverse(v);
+            for (uint k = 0u; k < 4u; ++k) dst.d[to + k] = v[k];
+            return;
+        }
+        if (kind >= 5u) {
+            for (uint k = 0u; k < n; ++k) {
+                vec3 a = jobs.j[i].a[k].xyz, b = jobs.j[i].b[k].xyz, o = a + (b - a) * pc.t;
+                dst.d[to + k].xyz = turns ? (pc.turn * vec4(o, kind == 6u ? 1.0 : 0.0)).xyz : o;
+            }
+            return;
+        }
         if (turns) {
             mat4 m;
             for (uint k = 0u; k < 4u; ++k) { vec4 a = jobs.j[i].a[k], b = jobs.j[i].b[k]; m[k] = a + (b - a) * pc.t; }
@@ -2494,11 +2515,9 @@ static bool vtx_ready() {
     gl.vtx_state = 1;
     return true;
 }
-void take_vertices(GLuint id, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
-    if (!G || !G->take || !n || (off & 3) || (stride & 3) || !vtx_ready()) return;
+static void take_vertices_in(VkBuffer dst, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
+    if (!n || (off & 3) || (stride & 3) || !vtx_ready()) return;
     Take& k = *g().take;
-    Buffer* b = get_buf(id);
-    if (!b || !b->buf) return;
     int word[32], nw = 0;
     for (int i = 0; i < 32; i++) if (((fmask | umask) >> i) & 1u) word[nw++] = i;
     const size_t words = n * (size_t)nw * 2;
@@ -2516,11 +2535,30 @@ void take_vertices(GLuint id, size_t off, size_t stride, size_t n, const void* p
         for (int j = 0; j < nw; j++) std::memcpy(d++, c + word[j] * 4, 4);
     }
     Take::Vtx v{};
-    v.dst = b->buf;
+    v.dst = dst;
     v.pc = {(uint32_t)(off / 4), (uint32_t)k.vsrc_used, (uint32_t)n, (uint32_t)(stride / 4), fmask, umask, 1.f};
     k.vtx.push_back(v);
     k.vsrc_used += words;
     k.info.verts += (unsigned)n;
+}
+void take_vertices(GLuint id, size_t off, size_t stride, size_t n, const void* prev, const void* cur, unsigned fmask, unsigned umask) {
+    if (!G || !G->take) return;
+    Buffer* b = get_buf(id);
+    if (b && b->buf) take_vertices_in(b->buf, off, stride, n, prev, cur, fmask, umask);
+}
+// The triangles (9 floats) of the ray-traced scene that moved: one job per run of them, short gaps included. True = there are some.
+static bool take_triangles(VkBuffer dst, size_t n, const float* prev, const float* cur) {
+    if (!prev || !vtx_ready()) return false;
+    constexpr size_t kGap = 256;
+    bool any = false;
+    for (size_t i = 0; i < n;) {
+        if (!std::memcmp(prev + i * 9, cur + i * 9, 36)) { i++; continue; }
+        size_t end = i + 1;
+        for (size_t j = end; j < n && j < end + kGap; j++) if (std::memcmp(prev + j * 9, cur + j * 9, 36)) end = j + 1;
+        take_vertices_in(dst, i * 36, 12, (end - i) * 3, prev + i * 9, cur + i * 9, 0x7u, 0);
+        any = true; i = end;
+    }
+    return any;
 }
 // The descriptor sets of a finished take's vertex jobs: its stores and its source are final now.
 static void take_vertices_end(Take& k) {
@@ -2641,6 +2679,13 @@ static void take_play_one(Take& k, float t, const TakeTurn* turn = nullptr) {
         k.turned = turn != nullptr;
         if (turn) k.turn = *turn;
     }
+    if (k.rt_used && (k.rt_t < 0.f || (k.rt_moves && t != k.rt_t))) {   // (the late turn moves the camera only, not the world)
+        sync();
+        if (gl.passprof) pp_mark(cb, "rt acceleration structure build");
+        k.rt.record(cb);
+        if (gl.passprof) pp_mark(cb, "take");
+        k.rt_t = t;
+    }
     for (TakeImg& e : k.imgs) if (e.in_t) to(e.cell, e.image, e.aspect, e.levels, e.t_first);
     sync();
     if (k.t) splice(k.t);
@@ -2667,6 +2712,7 @@ static void take_free_memory(Take& k) {
     }
     k.ubos.clear();
     destroy_buffer_now(k.stage); destroy_buffer_now(k.vsrc);
+    if (k.rt.ready()) k.rt.destroy();
     k.stage_off = k.stage_over = 0;
 }
 
@@ -2715,6 +2761,7 @@ unsigned long long take_begin() {
     k->closed = k->played = k->dead = k->grouped = false;
     k->blend_t = 1.f; k->turned = false; k->last_serial = 0;
     k->vtx.clear(); k->vsrc_used = 0;
+    k->rt_used = k->rt_moves = false; k->rt_t = -1.f;
     k->info = TakeInfo{};
     gl.take_q.push_back(k);
     gl.take_lo = gl.take_q.front()->id;
@@ -2804,7 +2851,8 @@ void take_prev(const TakePrev* v) {
     if (ch) p->dirty = true;   // the block already written goes with the other previous values
 }
 
-void take_prev_uniform(int loc, const float* v, int n) {
+void take_prev_uniform(int loc, const float* v, int n, int turn, int proj) {
+    if (proj < 0 && turn < 3) turn = 0;
     if (!G || !G->take) return;
     Program* p = get_prog(st().program);
     if (!p || !p->linked || loc < 0 || (size_t)loc >= p->conv.uniforms.size()) return;
@@ -2812,7 +2860,7 @@ void take_prev_uniform(int loc, const float* v, int n) {
     if (!v) { if (it != p->prev_u.end()) { p->prev_u.erase(it); p->dirty = true; } return; }
     const UniformMember& m = p->conv.uniforms[(size_t)loc];
     if (it == p->prev_u.end()) {
-        for (const UniformMember& o : p->conv.uniforms)   // a whole number is no float: the blend could flush it to 0
+        if (!turn) for (const UniformMember& o : p->conv.uniforms)   // a whole number is no float: the blend could flush it to 0
             if (&o != &m && o.type.find("vec") == std::string::npos && o.type != "float" && o.type.compare(0, 3, "mat") != 0 && o.offset < ((m.offset + m.size + 15u) & ~15u) && o.offset + o.size > (m.offset & ~15u)) {
                 static bool said = false; if (!said) { said = true; std::fprintf(stderr, "[TAKE] %s shares its place with %s: not blended\n", m.name.c_str(), o.name.c_str()); }
                 return;
@@ -2820,7 +2868,7 @@ void take_prev_uniform(int loc, const float* v, int n) {
         it = p->prev_u.insert(p->prev_u.end(), {loc, m.offset, {}});
     }
     const std::vector<float> now(v, v + std::min((size_t)n, (size_t)m.size / 4));
-    if (it->v != now) { it->v = now; p->dirty = true; }
+    if (it->v != now || it->turn != turn || it->proj != proj) { it->v = now; it->turn = turn; it->proj = proj; p->dirty = true; }
 }
 
 void take_late(int kind, int proj) {
@@ -2886,6 +2934,7 @@ static void takes_destroy() {   // (the device is idle)
         for (auto& u : k->ubos) { destroy_buffer_now(u.b); destroy_buffer_now(u.jobs); }
         destroy_buffer_now(k->stage);
         destroy_buffer_now(k->vsrc);
+        k->rt.destroy();
         destroy_buffer_now(k->idx);
         if (k->vpool) vkDestroyDescriptorPool(gl.dev, k->vpool, nullptr);
         if (k->pool) vkDestroyCommandPool(gl.dev, k->pool, nullptr);
@@ -2982,8 +3031,8 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
         VkDescriptorSetLayoutCreateInfo l2{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO}; l2.bindingCount = 3; l2.pBindings = b2;
         vkcheck(vkCreateDescriptorSetLayout(gl.dev, &l2, nullptr, &gl.set2_layout), "set2 layout");
         sl[2] = gl.set2_layout;
-        VkDescriptorPoolSize ps2[2] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kFrames}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * kFrames}};
-        VkDescriptorPoolCreateInfo dp2{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp2.maxSets = kFrames; dp2.poolSizeCount = 2; dp2.pPoolSizes = ps2;
+        VkDescriptorPoolSize ps2[2] = {{VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR, kFrames + kTakes}, {VK_DESCRIPTOR_TYPE_STORAGE_BUFFER, 2 * (kFrames + kTakes)}};
+        VkDescriptorPoolCreateInfo dp2{VK_STRUCTURE_TYPE_DESCRIPTOR_POOL_CREATE_INFO}; dp2.maxSets = kFrames + kTakes; dp2.poolSizeCount = 2; dp2.pPoolSizes = ps2;
         vkcheck(vkCreateDescriptorPool(gl.dev, &dp2, nullptr, &gl.set2_pool), "set2 pool");
         for (int i = 0; i < kFrames; i++) {
             VkDescriptorSetAllocateInfo a2{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; a2.descriptorPool = gl.set2_pool; a2.descriptorSetCount = 1; a2.pSetLayouts = &gl.set2_layout;
@@ -3042,9 +3091,42 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     return true;
 }
 
+static void rt_write_set(VkDescriptorSet set, const RtAccel& rt) {
+    VkWriteDescriptorSetAccelerationStructureKHR wa{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET_ACCELERATION_STRUCTURE_KHR};
+    const VkAccelerationStructureKHR t = rt.tlas();
+    wa.accelerationStructureCount = 1; wa.pAccelerationStructures = &t;
+    const VkDescriptorBufferInfo bi[2] = {{rt.cols_buffer(), 0, rt.cols_size()}, {rt.fx_cols_buffer(), 0, rt.fx_cols_size()}};
+    VkWriteDescriptorSet w[3] = {};
+    for (uint32_t i = 0; i < 3; i++) {
+        w[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; w[i].dstSet = set; w[i].dstBinding = i; w[i].descriptorCount = 1;
+        w[i].descriptorType = i ? VK_DESCRIPTOR_TYPE_STORAGE_BUFFER : VK_DESCRIPTOR_TYPE_ACCELERATION_STRUCTURE_KHR;
+        if (i) w[i].pBufferInfo = &bi[i - 1]; else w[i].pNext = &wa;
+    }
+    vkUpdateDescriptorSets(g().dev, 3, w, 0, nullptr);
+}
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version) {
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was) {
     Globals& gl = g();
+    if (gl.take && gl.rt_on && (tri_count || st_count)) {
+        Take& k = *gl.take;
+        std::string err;
+        if (k.rt_used) take_break("a second ray-traced scene in one list");   // (one is built per play; the rest is drawn the usual way)
+        else if (!(k.rt.ready() || k.rt.init(gl.ctx)) || !k.rt.upload(xyz, tri_count, tri_cols, fx_xyz, fx_tri_count, fx_cols, st_xyz, st_count, st_cols, st_version, &err)) {
+            std::fprintf(stderr, "[VKGL] RT scene of a take failed: %s\n", err.c_str()); return false;
+        } else {
+            if (!k.rt_set) {
+                VkDescriptorSetAllocateInfo a2{VK_STRUCTURE_TYPE_DESCRIPTOR_SET_ALLOCATE_INFO}; a2.descriptorPool = gl.set2_pool; a2.descriptorSetCount = 1; a2.pSetLayouts = &gl.set2_layout;
+                if (vkAllocateDescriptorSets(gl.dev, &a2, &k.rt_set) != VK_SUCCESS) { k.rt_set = VK_NULL_HANDLE; return false; }
+                k.rt_gen = 0;
+            }
+            if (k.rt_gen != k.rt.generation()) { rt_write_set(k.rt_set, k.rt); k.rt_gen = k.rt.generation(); }
+            end_pass();
+            const bool a = take_triangles(k.rt.verts_buffer(), tri_count, xyz_was, xyz), b = take_triangles(k.rt.fx_verts_buffer(), fx_tri_count, fx_was, fx_xyz);
+            k.rt_moves = a || b;
+            k.rt_used = true;
+            return true;
+        }
+    }
     const int i = gl.cur;
     gl.rt_ready[i] = false;
     if (!gl.rt_on || (!tri_count && !st_count)) return false;

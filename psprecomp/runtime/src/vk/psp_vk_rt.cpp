@@ -3,6 +3,7 @@
 #include "psp_vk_glsl.h"
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
@@ -303,7 +304,7 @@ void RtAccel::free_all() {
     if (blas3_) { p_destroy(ctx_->device(), blas3_, nullptr); blas3_ = VK_NULL_HANDLE; }
     free_buffer(&verts_); free_buffer(&blas_buf_); free_buffer(&tlas_buf_); free_buffer(&inst_buf_); free_buffer(&scratch_); free_buffer(&cols_); free_buffer(&verts2_); free_buffer(&blas2_buf_); free_buffer(&cols2_);
     free_buffer(&verts3_); free_buffer(&blas3_buf_);
-    cap_ = 0; cap2_ = 0; cap3_ = 0; fx_tris_ = 0; tris_ = 0; st_tris_ = 0; st_built_ = ~0ull;
+    cap_ = 0; cap2_ = 0; cap3_ = 0; fx_tris_ = 0; tris_ = 0; st_tris_ = 0; st_built_ = ~0ull; st_pending_ = false;
     built_n_[0] = built_n_[1] = 0; since_build_[0] = since_build_[1] = 0;
 }
 
@@ -369,7 +370,7 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
     VkDeviceSize scratch_sz = std::max({bsz.buildScratchSize, bsz2.buildScratchSize, bsz3.buildScratchSize, tsz.buildScratchSize, bsz.updateScratchSize, bsz2.updateScratchSize}) + scratch_align_;
     const VkBufferUsageFlags asu = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_STORAGE_BIT_KHR;
     const VkBufferUsageFlags bi = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR;
-    if (!make_buffer(&verts_, (VkDeviceSize)cap * 36, bi, true, err) || !make_buffer(&verts2_, (VkDeviceSize)cap2 * 36, bi, true, err)
+    if (!make_buffer(&verts_, (VkDeviceSize)cap * 36, bi | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err) || !make_buffer(&verts2_, (VkDeviceSize)cap2 * 36, bi | VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, true, err)
         || !make_buffer(&blas_buf_, bsz.accelerationStructureSize, asu, false, err) || !make_buffer(&blas2_buf_, bsz2.accelerationStructureSize, asu, false, err)
         || !make_buffer(&tlas_buf_, tsz.accelerationStructureSize, asu, false, err)
         || !make_buffer(&scratch_, scratch_sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, false, err)
@@ -391,28 +392,53 @@ bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* 
     return true;
 }
 
-bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_n, const uint32_t* fx_cols,
-                           const float* st_xyz, uint32_t st_n, const uint32_t* st_cols, uint64_t st_version, std::string* err) {
+bool RtAccel::upload(const float* xyz, uint32_t n, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_n, const uint32_t* fx_cols,
+                     const float* st_xyz, uint32_t st_n, const uint32_t* st_cols, uint64_t st_version, std::string* err) {
     std::string e; if (!err) err = &e;
     if (!ctx_ || (!n && !st_n)) return false;
-    if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] record_build n=%u cap=%u fx=%u\n", n, cap_, fx_n);
+    if (ENV_HOT("PSPRECOMP_RT_DEBUG")) {
+        auto bad = [](const float* p, uint32_t c) { uint32_t b = 0, h = 0; for (uint32_t i = 0; p && i < c * 9; i++) { if (!std::isfinite(p[i])) b++; else if (std::fabs(p[i]) > 1e6f) h++; } return std::pair<uint32_t, uint32_t>(b, h); };
+        const auto x = bad(xyz, n), y = bad(fx_xyz, fx_n), z = bad(st_xyz, st_n);
+        std::fprintf(stderr, "[RT] upload n=%u cap=%u fx=%u static=%u, not finite / over 1e6: %u/%u effects %u/%u static %u/%u, built before %u/%u\n", n, cap_, fx_n, st_n, x.first, x.second, y.first, y.second, z.first, z.second, built_n_[0], built_n_[1]);
+    }
     static const uint32_t fx_min = ENV_HOT("PSPRECOMP_RT_FX_CAP") ? (uint32_t)std::atoi(ENV_HOT("PSPRECOMP_RT_FX_CAP")) : 8192u;   // test knob: a small start forces re-allocations when an effect spawns
     if ((n > cap_ || fx_n > cap2_ || st_n > cap3_ || !cap_)
         && !allocate(n > cap_ || !cap_ ? std::max<uint32_t>(n + n / 2, 30000u) : cap_, fx_n > cap2_ ? std::max<uint32_t>(fx_n + fx_n / 2, fx_min) : (cap2_ ? cap2_ : fx_min),
                      st_n > cap3_ ? std::max<uint32_t>(st_n + st_n / 4, 16384u) : (cap3_ ? cap3_ : 16384u), err)) return false;
     // the static part: re-uploaded and rebuilt only when it changed (or this frame slot's structures were re-allocated)
-    const bool st_build = st_n && st_version != st_built_;
-    if (st_build) {
+    if (st_n && st_version != (st_pending_ ? st_ver_ : st_built_)) {
+        st_pending_ = true; st_ver_ = st_version;
         std::memcpy(verts3_.map, st_xyz, (size_t)st_n * 36);
         if (st_cols) std::memcpy(cols_.map, st_cols, (size_t)st_n * 4);
         else for (uint32_t i = 0; i < st_n; i++) static_cast<uint32_t*>(cols_.map)[i] = 0xFF808080u;
     }
-    if (!st_n) st_built_ = ~0ull;
+    if (!st_n) { st_built_ = ~0ull; st_pending_ = false; }
     uint32_t* dcols = static_cast<uint32_t*>(cols_.map) + st_n;
     if (n) std::memcpy(verts_.map, xyz, (size_t)n * 36);
     if (tri_cols) std::memcpy(dcols, tri_cols, (size_t)n * 4);
     else for (uint32_t i = 0; i < n; i++) dcols[i] = 0xFF808080u;
     if (fx_n) { std::memcpy(verts2_.map, fx_xyz, (size_t)fx_n * 36); if (fx_cols) std::memcpy(cols2_.map, fx_cols, (size_t)fx_n * 4); }
+    // three instances: 0 the dynamic opaque scene and 2 the static one (mask 1; custom index = where their colours start in rt_tri_col[]),
+    // 1 the effects layer (mask 2). Reference 0 = inactive when a part is empty.
+    VkAccelerationStructureInstanceKHR inst[3] = {};
+    VkAccelerationStructureDeviceAddressInfoKHR dai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
+    const VkAccelerationStructureKHR as_of[3] = {blas_, blas2_, blas3_};
+    const uint32_t cnt_of[3] = {n, fx_n, st_n};
+    for (int k = 0; k < 3; k++) {
+        inst[k].transform.matrix[0][0] = inst[k].transform.matrix[1][1] = inst[k].transform.matrix[2][2] = 1.0f;
+        inst[k].mask = k == 1 ? 0x2 : 0x1; inst[k].flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        inst[k].instanceCustomIndex = k == 0 ? st_n : 0;
+        dai.accelerationStructure = as_of[k];
+        inst[k].accelerationStructureReference = cnt_of[k] ? p_addr(ctx_->device(), &dai) : 0;
+    }
+    std::memcpy(inst_buf_.map, inst, sizeof inst);
+    tris_ = n + st_n; fx_tris_ = fx_n; st_tris_ = st_n;
+    return true;
+}
+
+void RtAccel::record(VkCommandBuffer cb) {
+    const uint32_t st_n = st_tris_, n = tris_ - st_n, fx_n = fx_tris_;
+    const bool st_build = st_pending_;
     const VkDeviceSize sa = (scratch_.addr + scratch_align_ - 1) & ~(scratch_align_ - 1);
     auto build_blas = [&](VkAccelerationStructureKHR dst, const Buf& vb, uint32_t cnt, bool fast_trace = false, bool update = false) {
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
@@ -458,21 +484,7 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     };
     if (n) dyn_build(0, blas_, verts_, n); else built_n_[0] = 0;
     if (fx_n) dyn_build(1, blas2_, verts2_, fx_n); else built_n_[1] = 0;
-    if (st_build) { build_blas(blas3_, verts3_, st_n, true); as_barrier(asrw, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR); st_built_ = st_version; }
-    // three instances: 0 the dynamic opaque scene and 2 the static one (mask 1; custom index = where their colours start in rt_tri_col[]),
-    // 1 the effects layer (mask 2). Reference 0 = inactive when a part is empty.
-    VkAccelerationStructureInstanceKHR inst[3] = {};
-    VkAccelerationStructureDeviceAddressInfoKHR dai{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_DEVICE_ADDRESS_INFO_KHR};
-    const VkAccelerationStructureKHR as_of[3] = {blas_, blas2_, blas3_};
-    const uint32_t cnt_of[3] = {n, fx_n, st_n};
-    for (int k = 0; k < 3; k++) {
-        inst[k].transform.matrix[0][0] = inst[k].transform.matrix[1][1] = inst[k].transform.matrix[2][2] = 1.0f;
-        inst[k].mask = k == 1 ? 0x2 : 0x1; inst[k].flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
-        inst[k].instanceCustomIndex = k == 0 ? st_n : 0;
-        dai.accelerationStructure = as_of[k];
-        inst[k].accelerationStructureReference = cnt_of[k] ? p_addr(ctx_->device(), &dai) : 0;
-    }
-    std::memcpy(inst_buf_.map, inst, sizeof inst);
+    if (st_build) { build_blas(blas3_, verts3_, st_n, true); as_barrier(asrw, VK_PIPELINE_STAGE_ACCELERATION_STRUCTURE_BUILD_BIT_KHR); st_built_ = st_ver_; st_pending_ = false; }
     VkAccelerationStructureGeometryKHR tg{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};
     tg.geometryType = VK_GEOMETRY_TYPE_INSTANCES_KHR; tg.flags = VK_GEOMETRY_OPAQUE_BIT_KHR;
     tg.geometry.instances = {VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_INSTANCES_DATA_KHR};
@@ -485,8 +497,6 @@ bool RtAccel::record_build(VkCommandBuffer cb, const float* xyz, uint32_t n, con
     const VkAccelerationStructureBuildRangeInfoKHR* trp = &tr;
     p_build(cb, 1, &tb, &trp);
     as_barrier(VK_ACCESS_ACCELERATION_STRUCTURE_READ_BIT_KHR, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT | VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT);
-    tris_ = n + st_n; fx_tris_ = fx_n; st_tris_ = st_n;
-    return true;
 }
 
 }  // namespace pspvk

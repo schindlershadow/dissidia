@@ -400,8 +400,15 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   point of the scene (the lock-on ring) moves with that point; the rest (HUD, menus, full-screen pictures) stays (`take_late`, kinds 1 to 3). It costs a few
   more matrices in the blend shader and no draw. So that something is there to turn into the picture, the game can ask for a wider view when it leaves
   things out: `ge_draw_set_cull_room(aspect, room)` draws a projection with exactly that aspect ratio `room` times as wide, which undoes the widening.
-- `ge_draw_take_ok()` says whether the renderer can. It cannot with anything that draws a second time outside the list's own draws
-  (screen-space effects, ray tracing, FX shader overrides), with the debug camera, or with the diagnostic drawing modes.
+- `ge_draw_take_ok()` says whether the renderer can. It cannot with FX shader overrides, the
+  global-illumination trial, the debug camera, or the diagnostic drawing modes.
+- **Screen effects and ray tracing** are part of the recording (`psp_screenfx_replays()`). What they derive from the camera (projection and its
+  inverse, light and up direction, view matrix and its inverse, lights in view space) is blended with `take_prev_uniform`; its `turn` argument says how the
+  turn at the last moment changes the value. The reflection mask and the ray-tracing scene are built from vertices the CPU captured, so while recording
+  the frame before is captured too (`g_rml_tris_was`, `g_rml_mesh_was`, `g_rt_tris_was`, `g_rt_fx_tris_was`) and `take_vertices` blends them on the
+  card. Each recording has its own acceleration structures (`Take::rt`); a play builds them again after the vertex blend, only when t changed and
+  something in the scene moves. One scene per list: a second one ends the recording. `PSPRECOMP_TAKE_FX_OLD=1`: no replay with any of these effects,
+  `_SSR_OLD`: not with screen-space reflections, `_RT_OLD`: not with ray tracing.
 - Grass, leaves, marks, water and what floats in the air have programs of their own. Theirs are blended too: the matrices with `take_prev`, their clocks
   and places with `take_prev_uniform(loc, was, n)` (any float uniform; one that shares its 16 bytes with a whole number is refused and logged). What is
   left out because the camera does not see it (blades, stage pieces) is tested against both cameras, with room for the late turn (`kTkSeen`).
@@ -409,7 +416,7 @@ A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, 
   corrected by the swap chain) it picks the recording and t. The same recording at the same t is not drawn again. A window nobody sees gets one
   picture per game frame. The settings menu, the performance overlay and toasts draw over the last picture as usual.
 - **Check**: `PSPRECOMP_TAKE_CHECK=<n>` draws every n-th list both ways and compares the pictures (`[TAKECHK]`: mean and worst difference, share of pixels
-  off by more than 8). `_PLAYS=<k>`: compare after k plays; `_T=<0..1>`: at this t; `_ALL=1`: a line for each list; `_DIR=<folder>`: writes the pictures
+  off by more than 8). `_PLAYS=<k>`: compare after k plays; `_T=<0..1>`: at this t; `_ALL=1`: a line for each list; `_SELF=1`: both times the usual way, which shows what the check itself makes different; `_DIR=<folder>`: writes the pictures
   that differ. `PSPRECOMP_TAKE_LOG=<n>` prints what the first n recordings hold. `PSPRECOMP_TAKES=0`: no recordings.
 - The recordings' uniform blocks, vertices and uploads are kept for the next ones and freed after 600 frames without a recording (a menu after a fight).
 

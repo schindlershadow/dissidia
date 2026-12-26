@@ -79,7 +79,10 @@ struct TakeInfo { unsigned draws = 0, passes = 0, blocks = 0, jobs = 0, verts = 
 bool take_supported();
 unsigned long long take_begin();                    // 0: not now (no Vulkan, no free take): draw as usual
 /// The same for any other float uniform of the bound program (a clock, a place): what the `n` floats at `loc` were. null: nothing to blend.
-void take_prev_uniform(int loc, const float* v, int n);
+/// turn: how the late turn below reaches it if it is drawn for projection `proj`: 0 not, 1 a direction in view space, 2 a point in view space
+/// (their xyz; a fourth number stays as recorded), 3 the view matrix
+/// (4x4) itself, 4 its inverse. With a turn the value goes along even if nothing moved.
+void take_prev_uniform(int loc, const float* v, int n, int turn = 0, int proj = -1);
 void take_prev(const TakePrev* p);                  // for the next draws of the bound program; null: nothing to blend
 /// Vertices that move by themselves: the `n` vertices of `stride` bytes at byte `off` of a vertex buffer were `prev` on the frame before and
 /// are `cur` as recorded (both laid out like the buffer). fmask: the 32-bit words of a vertex that are floats, umask: words of four 8-bit parts.
