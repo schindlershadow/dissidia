@@ -888,7 +888,8 @@ void main() {
     // the fighters' pass keeps its depth in rgb (24 bits): the resolve then samples one depth texture only
     vec3 z = vec3(0.0);
     if (u_fighters != 0) { z = fract(gl_FragCoord.z * vec3(1.0, 255.0, 65025.0)); z -= z.yzz * vec3(1.0 / 255.0, 1.0 / 255.0, 0.0); }
-    o_color = vec4(z, v_mat * u_byte);
+    if (u_fighters != 0 && v_mat < b) b = min(b, 1.0);   // this side of a triangle is not metal
+    o_color = vec4(z, b * u_byte);
 }
 )GLSL";
 // Mask resolve, half resolution, into the alpha of the colour copy (which pass 1 reads as u_color anyway, so it costs no sampler
