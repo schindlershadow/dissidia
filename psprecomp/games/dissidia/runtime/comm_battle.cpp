@@ -81,7 +81,7 @@ void dissidia_netsync_log_build();                     // netplay.cpp
 void dissidia_netplay_frame_delivered_rb(uint32_t frame);   // netplay.cpp: sets the lock-step frame the fighters' effect emitters seed their random numbers from (framerate.cpp fxemit_hook)
 void dissidia_netplay_ls_reset();                      // netplay.cpp
 void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly);   // input.cpp
-bool dissidia_l30_slip_ms(double ms);                  // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
+void dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push this copy's frame schedule back
 
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp: the player's name, empty when unknown
 void dissidia_netspeed_held(const std::string& who);   // framerate.cpp: a pass held for this player (the SLOW icon's blame)
@@ -199,7 +199,7 @@ struct Link {
     int late_max_cur = -1000, late_max_prev = -1000;   // the most frames late the other's frames arrived here, this second and the one before (input delay)
     int64_t late_second_us = 0;                        // when the current second started
     int peer_late = -1;                                // the same as measured on the other copy for this copy's frames (-1: not heard yet)
-    bool ts_slipping = false; uint32_t ts_last_frame = 0xFFFFFFFFu; double ts_debt_ms = 0, ts_slipped_ms = 0; uint64_t ts_slips = 0;
+    bool ts_slipping = false; uint32_t ts_last_frame = 0xFFFFFFFFu; double ts_slipped_ms = 0; uint64_t ts_slips = 0;
     uint32_t rb_delay_next = 0;         // the frame of the next look at the auto delay
     int64_t rb_delay_lower_since = 0;   // since when the auto delay has wanted a lower delay (0 = it does not)
     uint32_t rb_from = 0xFFFFFFFFu;     // a late real pad differed from the prediction: re-simulate from this frame
@@ -1165,7 +1165,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
     // copy measures how late the other's frames arrive and sends it; half the difference is how far this copy is ahead.
     //
     // Ahead by more than 0.75 frame, it slows until within 0.25: 3 ms later per gameplay frame on the 30 Hz schedule,
-    // or with 30 Hz logic off one whole frame once 33 ms are due. PSPRECOMP_ROLLBACK_TIMESYNC=0: off.
+    // at 30 through the vertical sync grid. PSPRECOMP_ROLLBACK_TIMESYNC=0: off.
     static const bool ts_off = ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC") && ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0';
     {   // test aid (PSPRECOMP_TEST_TS_HITCH=<frame>:<ms>): one hitch of that length on this copy at that frame (a hitch past 100 ms restarts the 30 Hz schedule: this copy stays behind)
         static uint32_t hf = 0; static int hms = 0; static bool init = false;
@@ -1213,10 +1213,7 @@ void handler_hook(uint8_t* rdram, recomp_context* ctx) {
             const double ms = 3.0;
             g_link.ts_slipped_ms += ms; g_link.ts_slips++;
             dissidia_netspeed_held(peer_tag());   // (slowed down for the other player: the SLOW icon's name, as a held pass)
-            if (!dissidia_l30_slip_ms(ms)) {
-                g_link.ts_debt_ms += ms;
-                if (g_link.ts_debt_ms >= 1000.0 / 30.0) { g_link.ts_debt_ms -= 1000.0 / 30.0; std::this_thread::sleep_for(std::chrono::microseconds(33333)); }
-            }
+            dissidia_l30_slip_ms(ms);
         }
     }
     // This copy's pad for frame + delay (once per frame: a retried frame keeps its sample). If the delay grew, the

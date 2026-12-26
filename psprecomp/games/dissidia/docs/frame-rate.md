@@ -364,8 +364,10 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
   group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
   cap at 0); the switch fails both, so it does not test the two apart.
-- **At 30 with it on**, the clock-paced schedule is not read, so the time sync makes a copy that is ahead wait instead (`dissidia_l30_slip_ms`; check
-  `net_ts_lead_drop30`). A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
+- **At 30 with it on**, the clock-paced schedule is not read and the vertical syncs pace the fight, so the time sync moves their grid 3 ms later per
+  gameplay frame (`psp_display_slip_ms`; checks `net_ts_lead_drop30`, `net_ts_lead_fg2`). It slept a whole 33 ms frame once that much was due before:
+  with frame generation on, a late frame goes at once (up to half a sync late), and the loop was back on the grid a frame later, so 2x at a cap of 60
+  stayed 3.5 to 4.6 frames ahead after 590 ms of slowing down. The grid moves the same way in a fight that starts at 30 without 30 Hz logic. A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
   frame, and the undo restores every line changed since the target pass, the frame end's included. Put back, the next frame waited one vblank less, so at 30
   the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). Checks `rb_pace_kept` (every scenario) and `fps_not_fast`
   (`det_force7_30`).

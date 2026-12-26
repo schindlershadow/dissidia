@@ -139,7 +139,7 @@ void dissidia_input_heading_save();                              // input.cpp (a
 void dissidia_input_heading_restore();
 std::string psp_adhoc_peer_nick(const uint8_t* mac);   // psp_hle_adhoc.cpp
 void dissidia_netspeed_held(const std::string& who);   // framerate.cpp: a pass held for this player (the SLOW icon's blame)
-bool dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push the clock-paced 30 Hz schedule back (false = not clock-paced now)
+void dissidia_l30_slip_ms(double ms);                   // framerate.cpp: push this copy's frame schedule back
 namespace {
 constexpr uint32_t NET_DISPATCH = 0x0890C5BCu;   // EBOOT: per-frame lock-step update (a0 = net object; +64: 0 = FUN_0890D664, 1 = FUN_0890DF58)
 constexpr uint32_t NET_PACK = 0x0890CE58u;       // EBOOT: (net object, SceCtrlData*) -> 16-bit input word
@@ -504,7 +504,7 @@ uint32_t want_cap() {
     }
     return c;
 }
-bool g_ts_slipping = false; double g_ts_slipped_ms = 0, g_ts_debt_ms = 0;
+bool g_ts_slipping = false; double g_ts_slipped_ms = 0;
 uint32_t g_ev_delay = 0, g_ev_delay_F = 0;   // the input delay a tag event window raised (rbt_event_delay_step)
 uint32_t g_rbt_delay = 0, g_rbt_delay_next = 0; int64_t g_rbt_delay_lower_ms = 0; bool g_rbt_proper = false; uint32_t g_rbt_delay_told = 0;
 uint64_t g_rbt_rollbacks = 0, g_rbt_frames = 0, g_rbt_predicted = 0, g_rbt_decided_waits = 0, g_rbt_rebuild_holds = 0;
@@ -598,7 +598,7 @@ void reset(uint32_t obj) {
     g_local = Ring{}; g_remote.clear(); for (LowHp& l : g_lowhp) l.done = false;
     g_rb_floor = g_F; g_rb_from = 0xFFFFFFFFu; g_tagin_hold = 0xFFFFFFFFu; g_mp_pend = 0xFFFFFFFFu; g_hash_next = 0; g_rs_frame = 0xFFFFFFFFu; g_rs_busy = false; g_rs_ignore = 0; g_standdown = false; g_pred.clear(); g_used.clear(); g_used_out.clear(); g_rs_in.clear(); g_pads_changed = false;
     { PspNetMismatch ev; while (psp_netplay_take_mismatch(&ev)) {} }
-    g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = g_ts_debt_ms = 0; g_rbt_delay = g_rb_delay; g_ev_delay = 0; g_ev_delay_F = 0; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
+    g_ts.clear(); g_battle_ms0 = now_ms(); g_ts_slipping = false; g_ts_slipped_ms = 0; g_rbt_delay = g_rb_delay; g_ev_delay = 0; g_ev_delay_F = 0; g_rbt_delay_next = 0; g_rbt_delay_lower_ms = 0; g_rbt_proper = false; g_rbt_delay_told = 0;
     g_pm_state = 0; g_pm_sel = 0; g_pm_prev = g_pm_mask = 0; g_pm_stick_prev = 0; g_my_forfeit = 0; g_forfeit_at.clear(); g_forfeit_done.clear(); g_sj.clear(); g_sj_seq = 0; g_sched_forfeit.clear();
     for (int k = 0; k < 2; k++) { g_streams[k].s.clear(); g_streams[k].last = 0; }   // the extras' pads (2+) are registered by tagteam.cpp when they are made
     for (int k = 2; k < MAX_STREAMS; k++) if (g_streams[k].gen != dissidia_tagteam_battle_gen()) { g_streams[k].s.clear(); g_streams[k].pad = g_streams[k].ctrl = 0; g_streams[k].last = 0; }
@@ -728,7 +728,7 @@ void rbt_event_delay_step() {
 
 // Time sync of a rollback tag battle (as comm_battle.cpp's): half the difference between how late a player's frames
 // arrive here and how late ours arrive there is how far this copy runs ahead. Ahead of anyone by more than 0.75 frame:
-// 3 ms later per frame (or a whole frame's wait once 33 ms are due, if not clock-paced) until within 0.25.
+// 3 ms later per frame (on the 30 Hz schedule, at 30 on the vertical sync grid) until within 0.25.
 // PSPRECOMP_ROLLBACK_TIMESYNC=0 / PSPRECOMP_TTRB_TIMESYNC=0: off.
 void rbt_time_sync() {
     static const bool off = (ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC") && ENV_HOT("PSPRECOMP_ROLLBACK_TIMESYNC")[0] == '0') || (ENV_HOT("PSPRECOMP_TTRB_TIMESYNC") && ENV_HOT("PSPRECOMP_TTRB_TIMESYNC")[0] == '0');
@@ -738,16 +738,15 @@ void rbt_time_sync() {
     for (auto& [m, p] : g_ts) if (p.have_local && p.have_remote && t - p.heard_ms < 2000) { const double a = (p.local - p.remote) / 2.0; if (a > adv) { adv = a; am = m; } }
     if (adv < -1e8) return;
     static int nlog = 0;
+    static const int lead_log = ENV_HOT("PSPRECOMP_TEST_TS_LOG") ? std::atoi(ENV_HOT("PSPRECOMP_TEST_TS_LOG")) : 0;   // test aid: the lead every N frames
+    if (lead_log > 0 && g_F % static_cast<uint32_t>(lead_log) == 0) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: lead %.2f frames\n", g_F, adv);
     if (!g_ts_slipping && adv > 0.75) { g_ts_slipping = true; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: this copy runs %.2f frames ahead of %s: slowing down\n", g_F, adv, mac_str(am).c_str()); }
     else if (g_ts_slipping && adv < 0.25) { g_ts_slipping = false; if (nlog++ < 40) std::fprintf(stderr, "[TTLOCK] frame %u: time sync: even (%.2f frames ahead; %.0f ms slipped so far)\n", g_F, adv, g_ts_slipped_ms); }
     if (!g_ts_slipping) return;
     { const std::string n = psp_adhoc_peer_nick(am.data()); dissidia_netspeed_held(n.empty() ? mac_str(am).substr(12) : n); }   // (slowed down for that player: the SLOW icon's name, as a held pass)
     const double ms = 3.0;
     g_ts_slipped_ms += ms;
-    if (!dissidia_l30_slip_ms(ms)) {
-        g_ts_debt_ms += ms;
-        if (g_ts_debt_ms >= 1000.0 / 30.0) { g_ts_debt_ms -= 1000.0 / 30.0; std::this_thread::sleep_for(std::chrono::microseconds(33333)); }
-    }
+    dissidia_l30_slip_ms(ms);
 }
 
 void receive() {
