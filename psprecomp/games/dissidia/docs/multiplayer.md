@@ -156,7 +156,10 @@ The values: the battle clock; for each fighter its origin and body position, cur
 block (+0x10A8..+0x10B8), the assist gauge, and FNV hashes of the fighter struct in 256-byte blocks (`fighter1.block300`
 = bytes +0x300..+0x3FF). Fields that differ between the two players by design (data only the local player's fighter
 fills: camera, lock-on, the pad number, and any word holding a heap pointer, because the HUD and effects allocate per
-view) are left out; the list is in `runtime/netplay.cpp` (`viewer_mask`). `PSPRECOMP_NETSYNC_DUMP=300,500` logs those
+view) are left out; the list is in `runtime/netplay.cpp` (`viewer_mask`). The flag words
++0x380, +0x388 and +0x5B0 are always compared, without their per-viewer bits, also when their value looks like a pointer
+(`FLAG_WORD` in `runtime/rb_tables.h`): with a summon requested, +0x5B0 is `10010034` on a copy that has the fighter in view (an
+address in the high RAM) and `90010030` on one that has not, and leaving it out on one copy only reports a split that is none. `PSPRECOMP_NETSYNC_DUMP=300,500` logs those
 blocks word by word every frame (`[NETDUMP]`) so the two logs can be diffed to find the word behind a block mismatch.
 
 The game has a much coarser check of its own (a sum of both fighters' positions and the battle clock every 10 frames,

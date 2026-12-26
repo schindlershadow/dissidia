@@ -27,6 +27,7 @@
 #include "hle/psp_hle_adhoc.h"
 #include "recomp.h"
 #include "gw.h"
+#include "rb_tables.h"
 
 #include <cstdint>
 #include <cstdio>
@@ -186,7 +187,7 @@ uint32_t hashed_word(uint32_t a, uint32_t off) {
     //   above, here on a parked extra).
     static const bool w3c4_mask = ENV_HOT("PSPRECOMP_NETSYNC_3C4_OLD") == nullptr;
     if (off == 0x3C4u && w3c4_mask) return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : (w & 0xFFFFu);
-    return (ok(w) || psp_guest_user_ok(w, 4)) ? 0 : w & viewer_mask(off);   // a pointer (also into the high RAM, where a rebuilt fighter's files live) is not compared
+    return rbt::fighter_ptr(off, w) ? 0 : w & viewer_mask(off);   // a pointer (also into the high RAM, where a rebuilt fighter's files live) is not compared
 }
 // The lock block's two cursor fade values (+0x444 and +0x584, 0..0xFF, FF = fully shown; the lock-on cursors' alpha)
 // are drawing state: the UI update steps them on every game-loop pass, also on the passes where the lock-step waits for
@@ -616,7 +617,7 @@ int apply_chunk(const RsChunk& c, const uint8_t* host) {
     for (uint32_t i = 0; i < c.len; i += 4) {
         const uint32_t off = c.off + i, mask = viewer_mask(off); if (!mask) continue;
         uint32_t hv; std::memcpy(&hv, host + i, 4); const uint32_t lv = r32(a + off);
-        if (ok(hv) || psp_guest_user_ok(hv, 4) || ok(lv) || psp_guest_user_ok(lv, 4)) continue;
+        if (rbt::fighter_ptr(off, hv) || rbt::fighter_ptr(off, lv)) continue;
         const uint32_t nv = (lv & ~mask) | (hv & mask);
         if (nv != lv) { gw_memcpy(g_ram, g_ram + psp_off((a + off)), &nv, 4); changed++; }
     }
