@@ -824,10 +824,13 @@ in float a_mat;
 uniform mat4 u_to;
 uniform int u_eye;          // 1: u_to takes them to one eye's picture (ScreenFxScene::refl_to)
 uniform mat4 u_proj;        // identity; the late turn of a replayed frame (vkgl.h take_late)
+uniform mat4 u_piece;       // u_piece_mat > 0: a stage mesh out of its own buffer (ScreenFxScene::ReflPiece), a_clip is its position
+uniform float u_piece_mat;
 out float v_mat;
 void main() {
-    v_mat = a_mat;
-    gl_Position = u_proj * (u_eye != 0 ? u_to * vec4(a_clip.xy, 1.0, a_clip.w) : a_clip);
+    vec4 c = u_piece_mat > 0.0 ? u_piece * vec4(a_clip.xyz, 1.0) : a_clip;
+    v_mat = u_piece_mat > 0.0 ? u_piece_mat : a_mat;
+    gl_Position = u_proj * (u_eye != 0 ? u_to * vec4(c.xy, 1.0, c.w) : c);
 }
 )GLSL";
 const char* const k_fs_rmask = R"GLSL(
@@ -1906,7 +1909,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool refl_mask = sr && sc.refl_table;
     const bool fmask_want = (cs > 0 || ao > 0 || use_gi) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n || sc.n_fighter_parts) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
+    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n || sc.n_refl_pieces || sc.n_fighter_parts) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); glGenBuffers(1, &g_rm_ibo); }
@@ -1927,6 +1930,25 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         static const float one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
         glUniformMatrix4fv(glGetUniformLocation(g_rmask_p.id, "u_proj"), 1, GL_FALSE, one);
         vkgl::take_late(sc.late >= 0 ? 2 : 0, std::max(sc.late, 0));   // (in clip space already)
+        const GLint u_piece = glGetUniformLocation(g_rmask_p.id, "u_piece"), u_piece_mat = glGetUniformLocation(g_rmask_p.id, "u_piece_mat");
+        if (sc.n_refl_pieces) {   // the stage meshes, out of the buffers they are drawn from
+            glUniform1i(glGetUniformLocation(g_rmask_p.id, "u_fighters"), 0);
+            static GLuint vao = 0; if (!vao) glGenVertexArrays(1, &vao);
+            glBindVertexArray(vao);
+            glBindBuffer(GL_ARRAY_BUFFER, sc.refl_piece_vbo); glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, sc.refl_piece_ibo);
+            glEnableVertexAttribArray(0); glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sc.refl_piece_stride, (const void*)0);
+            glEnableVertexAttribArray(1); glVertexAttribPointer(1, 1, GL_FLOAT, GL_FALSE, sc.refl_piece_stride, (const void*)0);   // (not used)
+            const ScreenFxScene::ReflPiece* b = nullptr;
+            for (size_t i = 0; i < sc.n_refl_pieces; i++) {
+                const ScreenFxScene::ReflPiece& p = sc.refl_pieces[i];
+                if (!b || std::memcmp(b->now, p.now, sizeof p.now + sizeof p.was)) { glUniformMatrix4fv(u_piece, 1, GL_FALSE, p.now); vkgl::take_prev_uniform(u_piece, p.was, 16); }
+                if (!b || b->mat != p.mat) glUniform1f(u_piece_mat, p.mat);
+                glDrawRangeElements(GL_TRIANGLES, p.lo, p.hi, p.n, GL_UNSIGNED_INT, (const void*)p.at);
+                b = &p;
+            }
+            vkgl::take_prev_uniform(u_piece, nullptr, 0);
+        }
+        glUniform1f(u_piece_mat, 0.f);
         glBindVertexArray(g_rm_vao);
         glBindBuffer(GL_ARRAY_BUFFER, g_rm_vbo);
         const GLsizeiptr mesh_size = (GLsizeiptr)sc.refl_mesh_nverts * 5 * sizeof(float), tris_size = (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float);
