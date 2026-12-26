@@ -1414,7 +1414,11 @@ RP6 report: "accessories are not working correctly, it's just applying the acces
 ## Overhead HUD: three styles (21 Nov; Settings > Debug)
 Three Debug rows, one style at a time (turning one on turns the others off); `PSPRECOMP_TAGTEAM_OVERHEAD=1|2|3` starts with one on. With any of them on,
 the small side panels are not drawn (user: "if the overhead hud is toggled on, no need for this one").
-- **Overhead HP Bars** (1): a thin HP bar over each enemy; the target's wider and brighter, with its Bravery.
+- **Overhead HP Bars** (1): an HP bar over each enemy with its Bravery; the lock target's is larger, with a gold rim. New look and place 25 Dec (user: "too low", "redesign it to
+  look better"): slanted ends as the retail HP bar, the retail HP colours (orange below 25 %), serif Bravery numerals (red = 0), and the HP just lost stays pale for 0.5 s
+  (`overhead_hp`, tagteam_hud.cpp). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
+  over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge. The lock-on eye stands on top of it.
+  `PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1` = old place. Check `sp_overhead_choice`; the look must keep `mp_hud_sprites` (1.0 to 1.2 new sprites a frame).
 - **Overhead Mini Panels** (2): a 64 x 19 panel over each enemy (name, Bravery, HP bar and number); the target's at 150 / 256, the other enemy at 70 / 256.
 - **Overhead PPSSPP HUD** (3): the PPSSPP plugin's HUD (v0.52-v0.61), ported as it was: extra copies of the GAME'S OWN status panel, made and updated
   with the retail panel functions (`npanel` in tagteam.cpp), at half size. One over each enemy (the lock target at 150 / 256, the other at 70 / 256 on

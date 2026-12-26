@@ -916,7 +916,66 @@ void tagteam_hud_view(bool on, uint32_t gen, float slow_rate) { std::lock_guard<
     g_view_on = on; g_view_gen = gen; g_anim_rate = std::clamp(slow_rate, 0.f, 1.f);
 }
 namespace {
-// One bar over a fighter's head (2.05 m above the feet): the retail HP bar's colours on a dark plate, the target's bravery above it.
+// ---- the overhead HP bar (style 1) ----
+// The bottom edge of the bar over a fighter: a fixed gap over the top of its head (hx, hy = the head on the screen), and over the lock-on ring (about 14 units
+// around the body) of the lock target. It used to hang down from the head's point, which covered a far fighter's head and cut into the ring.
+// PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1: old place. A fighter close to the camera, whose head is above the picture, keeps the bar at the top. False: not on the screen.
+constexpr float kOhTopMin = 32.f;   // room for the bar, the Bravery and the eye under the top edge
+bool overhead_place(uint32_t actor, const float pos[3], bool target, float* hx, float* bottom) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD") != nullptr;
+    const float head[3] = {pos[0], pos[1] + top_of(actor), pos[2]}, body[3] = {pos[0], pos[1] + 0.9f, pos[2]};
+    float hy, bx, by; if (!tagteam_fx_project(head, *hx, hy) || !tagteam_fx_project(body, bx, by)) return false;
+    if (old) *bottom = hy + 3.2f;
+    else {
+        if (by < 0.f || hy > 272.f) return false;
+        *bottom = std::max(kOhTopMin, target ? std::min(hy - 4.f, by - 18.f) : hy - 4.f);
+    }
+    static const bool lg = ENV_ONCE("PSPRECOMP_TAGTEAM_LOG") != nullptr;
+    if (lg) { static std::map<uint32_t, double> last; const double t = now_s(); double& l = last[actor]; if (t - l > 1.0) { l = t; std::fprintf(stderr, "[OHBAR] %08X %s: head %.1f body %.1f bar bottom %.1f\n", actor, target ? "target" : "foe", hy, by, *bottom); } }
+    return true;
+}
+// A bar with slanted ends, as the retail HP bar's: colour(u 0..1 along, v 0..1 down).
+template <class F> void slant(float x0, float y0, float x1, float y1, float skew, F colour) {
+    const float s = g_layer.S();
+    g_layer.band(x0, y0, x1 + skew, y1, [&](float x, float y) {
+        const float v = std::clamp((y - y0) / (y1 - y0), 0.f, 1.f), l = x0 + skew * (1.f - v), cov = std::min({1.f, (x - l) * s + 0.5f, (l + x1 - x0 - x) * s + 0.5f});
+        if (cov <= 0.f) return LayerColor{0, 0, 0, 0};
+        LayerColor c = colour(std::clamp((x - l) / std::max(0.01f, x1 - x0), 0.f, 1.f), v); c.a *= cov; return c;
+    });
+}
+// The HP just lost stays pale for 0.5 s, then runs out in 1/24 steps (every step is a new GPU sprite, so no smooth run).
+float overhead_trail(uint32_t actor, float frac) {
+    struct Rec { float frac = -1.f, trail = 0.f, t = 0.f; }; static std::map<uint32_t, Rec> m;
+    Rec& r = m[actor];
+    if (r.frac < 0.f || frac > r.frac || g_anim_t < r.t) { r.trail = frac; r.t = g_anim_t; }
+    else if (frac < r.frac) r.t = g_anim_t;
+    r.frac = frac;
+    const float left = r.trail - std::max(0.f, g_anim_t - r.t - 0.5f) * 1.2f;
+    if (left <= frac) { if (g_anim_t - r.t > 0.5f) r.trail = frac; return frac; }
+    return std::min(r.trail, std::max(frac, std::ceil(left * 24.f) / 24.f));
+}
+// The look: a dark slanted plate with a thin rim (gold: your lock target, which is also larger), the retail HP colours (orange from 25 % down) and the
+// Bravery in the game's serif numerals above it (red: broken).
+void overhead_hp(const TagHudOverhead& o, float cx, float bottom) {
+    const float w = o.target ? 46.f : 34.f, h = o.target ? 4.2f : 3.2f, skew = h * 0.7f, x0 = cx - (w + skew) * 0.5f, x1 = x0 + w, y1 = bottom - 1.f, y0 = y1 - h;
+    const float frac = std::clamp(static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), 0.f, 1.f), trail = overhead_trail(o.actor, frac);
+    const LayerColor rim = o.target ? LayerColor{255, 212, 120, 0.95f} : LayerColor{176, 194, 228, 0.6f};
+    slant(x0 - 1.f, y0 - 1.f, x1 + 1.f, y1 + 1.f, skew * (h + 2.f) / h, [&](float, float) { return rim; });
+    slant(x0 - 0.4f, y0 - 0.4f, x1 + 0.4f, y1 + 0.4f, skew * (h + 0.8f) / h, [&](float, float v) { return LayerColor{12 + 10 * v, 14 + 12 * v, 34 + 22 * v, 1.f}; });
+    if (trail > frac) slant(x0, y0, x0 + w * trail, y1, skew, [&](float, float) { return LayerColor{255, 240, 214, 0.95f}; });
+    const bool low = frac < 0.25f;
+    if (frac > 0.f) slant(x0, y0, x0 + w * std::max(frac, 0.02f), y1, skew, [&](float u, float v) {
+        const float t = u * frac, hi = v < 0.35f ? 1.f - v / 0.35f : 0.f, dk = v > 0.6f ? (v - 0.6f) * 0.9f : 0.f;
+        const LayerColor c = low ? LayerColor{255.f, 120.f + 60.f * t, 40.f, 1.f} : LayerColor{30.f + 50.f * t, 130.f + 90.f * t, 250.f, 1.f};
+        return LayerColor{(c.r + (255.f - c.r) * 0.55f * hi) * (1.f - dk), (c.g + (255.f - c.g) * 0.55f * hi) * (1.f - dk), (c.b + (255.f - c.b) * 0.55f * hi) * (1.f - dk), 1.f};
+    });
+    if (o.brv < 0) return;
+    const std::string b = std::to_string(o.brv); const float em = o.target ? 10.f : 8.f, base = y0 - 2.4f, a = o.target ? 1.f : 0.9f;
+    const float bx = cx - g_layer.serif_caps(b, em, 1.f, 0.2f, 0, 0, LayerColor{0, 0, 0, 0}, true) * 0.5f;
+    for (const auto& d : {std::pair<float, float>{0.6f, 0.6f}, {-0.5f, 0.f}, {0.f, -0.5f}}) g_layer.serif_caps(b, em, 1.f, 0.2f, bx + d.first, base + d.second, LayerColor{10, 10, 30, 0.75f * a});
+    g_layer.serif_caps(b, em, 1.f, 0.2f, bx, base, o.brv == 0 ? LayerColor{255, 120, 110, a} : LayerColor{255, 238, 200, a});
+}
+// One bar over a fighter's head.
 void overhead_bar(const TagHudOverhead& o) {
     if (!g_hud_ram || !o.actor) return;
     float pos[3]; if (!tagteam_hud_pos(o.actor, pos)) return;
@@ -944,19 +1003,11 @@ void overhead_bar(const TagHudOverhead& o) {
         g_layer.opacity = 1.f;
         return;
     }
-    // Every enemy gets the same full bar and its bravery; the lock target's is a little brighter and drawn last.
-    const float w = 36.f, a = o.target ? 1.f : 0.55f;   // the other enemies more see-through
-    if (x < -w || x > 480.f + w || y < 0.f || y > 272.f) return;
+    float bottom; if (!overhead_place(o.actor, pos, o.target, &x, &bottom) || x < -36.f || x > 516.f || bottom < 0.f || bottom > 272.f) return;
     // drawn relative to its anchor, so a moving fighter's bar is the same sprites (MenuLayer::anchor)
-    float adx = 0.f, ady = 0.f; g_layer.anchor(x, y, 40.f, &adx, &ady); x -= adx; y -= ady;
-    struct AnchorEnd { ~AnchorEnd() { g_layer.anchor_end(); } } anchor_end_;
-    const float x0 = x - w * 0.5f;
-    g_layer.band(x0 - 1.f, y - 1.f, x0 + w + 1.f, y + 4.2f, [&](float, float) { return LayerColor{14, 16, 40, 0.7f * a}; });
-    hp_bar(x0, y, w, static_cast<float>(o.hp) / static_cast<float>(std::max(1, o.hp_max)), false, a);
-    if (o.brv >= 0) {
-        const std::string b = std::to_string(o.brv);
-        shadow_text(b, true, 7.f, x - text_w(b, true, 7.f) * 0.5f, y - 2.f, o.target ? LayerColor{255, 236, 170, a} : LayerColor{235, 225, 200, a});
-    }
+    float adx = 0.f, ady = 0.f; g_layer.anchor(x, bottom, 28.f, &adx, &ady, 20.f);
+    overhead_hp(o, x - adx, bottom - ady);
+    g_layer.anchor_end();
 }
 }  // namespace
 
@@ -1025,18 +1076,19 @@ void lockind_draw(double tnow) {
         float pos[3]; if (!world_pos(a, pos)) continue;
         const float head[3] = {pos[0], pos[1] + top_of(a), pos[2]};
         float x, y; if (!tagteam_fx_project(head, x, y)) continue;
-        static const float up[4] = {7.f, 19.f, 30.f, 23.f};   // above: nothing / the HP bar + BRV / the mini panel / the PPSSPP panel
+        static const float up[4] = {7.f, 7.f, 30.f, 23.f};   // above: nothing / the HP bar (its own place, below) / the mini panel / the PPSSPP panel
         const float dy = up[std::clamp(li.oh_style, 0, 3)];
-        float ex = x, ey = y - dy; bool edge = false;
+        float ex = x, ey = y - dy; bool edge = false, on_bar = false;
+        if (li.oh_style == 1) for (const TagHudOverhead& o : g_overhead) if (o.actor == a) { float bx, bb; if (overhead_place(a, pos, o.target, &bx, &bb)) { ey = bb - (o.target ? 21.f : 18.f); on_bar = true; } }   // (over the bar and its Bravery)
         if (ex < 12.f) { ex = 12.f; edge = true; } else if (ex > 468.f) { ex = 468.f; edge = true; }
-        if (ey < 30.f) ey = 30.f;
+        if (ey < 30.f && !on_bar) ey = 30.f;
         if (ey > 252.f) { ey = 252.f; edge = true; }
         const float age = lock_age(a, tnow), fl = age < 0.6f ? 1.f - age / 0.6f : 0.f;
         const float pop = age < 0.18f ? 1.35f - 0.35f * (age / 0.18f) : 1.f;
         if (ENV_ONCE("PSPRECOMP_TAGTEAM_LOCKIND_DBG")) {   // test aid: a small green cross where the enemy's body centre (0.9 m up) projects: the retail lock-on ring should be centred on it
             const float bc[3] = {pos[0], pos[1] + 0.9f, pos[2]}; float bx, by; if (tagteam_fx_project(bc, bx, by)) { g_layer.band(bx - 4.f, by - 0.5f, bx + 4.f, by + 0.5f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); g_layer.band(bx - 0.5f, by - 4.f, bx + 0.5f, by + 4.f, [&](float, float) { return LayerColor{80, 255, 80, 1.f}; }); }
         }
-        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(ex, ey, 24.f, &adx, &ady);
+        float adx = 0.f, ady = 0.f; if (!steps_old) g_layer.anchor(ex, ey, 24.f, &adx, &ady, 9.f);
         eye_icon(ex - adx, ey - ady, (edge ? 12.f : 14.f) * pop, edge ? 0.8f : 0.95f, pulse, fl);
         g_layer.anchor_end();
     }

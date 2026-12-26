@@ -85,7 +85,7 @@ public:
     // y): anchor() returns the shift in design units (*dx, *dy = x, y) the caller takes off its coordinates; the layer
     // places the part at (x, y) rounded to whole pixels, which is not in the sprite keys, so the part found again after
     // a move is the same GPU texture (it was a new one every pixel the fighter moved).
-    bool anchor(float x, float y, float margin, float* dx, float* dy);
+    bool anchor(float x, float y, float margin, float* dx, float* dy, float margin_y = -1.f);   // margin: the part's reach from its anchor (margin_y: up and down, when it is less)
     void anchor_end() { mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; }
     float PX(float x) const { return (zx_ + (x - zx_) * zk_ + sx_ + mvx_d_) * float(s_); }   // design unit -> pixel
     float PY(float y) const { return (zy_ + (y - zy_) * zk_ + mvy_d_) * float(s_); }

@@ -859,6 +859,8 @@ def ffa_flow(a, cs, S, out):
             def tagmenu(spec):
                 parts = spec.split(':'); secs, ci, face = parts[:3]; ms = int(parts[3]) if len(parts) > 3 else 400; c = cs[int(ci)]
                 while not done.is_set() and not started(c): time.sleep(0.2)
+                m.battle_until(c, float(secs) - 0.7, time.time())
+                TAG_HOLD[c.side] = time.time() + 60   # (from before the hold: a Cross pressed up to 70 ms ahead of SELECT comes out of the chord window inside it)
                 m.battle_until(c, float(secs), time.time())
                 TAG_HOLD[c.side] = time.time() + ms / 1000.0 + 0.3   # a post-cross Cross sent mid-hold would replace this press (SELECT + face cut short)
                 mask = int(face, 16) if face.startswith('0x') else 0x1 | faces[face]   # "0x100" = that button mask alone, no SELECT: L switches the lock before a tag-in

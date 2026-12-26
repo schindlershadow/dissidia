@@ -2336,6 +2336,7 @@ draw_entrance:cc	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (cc.assign)
 draw_entrance:ce	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (ce.assign) at line 67 before every band draw; drawing only (VIEW)
 g_hud_init	tagteam_hud.cpp:39	CONST	static-init object that sets g_layer.incremental=false once
 g_hud_ram	tagteam_hud.cpp:44	CONST	rdram base pointer set by tagteam_hud_set_ram (same pointer every frame); HUD reads only
+overhead_trail:m	tagteam_hud.cpp:948	VIEW	the pale part of the overhead HP bars (HP just lost): HUD draw only
 vig_draw:n	tagteam_hud.cpp:945	DIAG	[LOCKFX] log counter (HUD draw)
 orb_digest:dhi	tagteam_net.cpp:236	DIAG	ORBDIG_DUMP frame range parsed once from env; orb digest is a desync diagnostic
 g_snap_f_init	tagteam_net.cpp:432	DIAG	const initializer of the TTRB_SNAP diagnostic ring (g_snap_f = 0xFFFFFFFF)

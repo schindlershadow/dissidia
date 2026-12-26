@@ -5554,12 +5554,17 @@ def check_sp_field_fps(a, out):
 
 def check_sp_overhead_choice(a, out):
     """Overhead HP bars switched off in Settings stay off: a 3 vs 3 turned them on again at every battle (off looked the same as never chosen).
-    PSPRECOMP_TEST_OVERHEAD_CHOICE=0 presses the switch. PSPRECOMP_TAGTEAM_OHCHOICE_OLD=1 (--env) fails it."""
+    PSPRECOMP_TEST_OVERHEAD_CHOICE=0 presses the switch. PSPRECOMP_TAGTEAM_OHCHOICE_OLD=1 (--env) fails it.
+    25 Dec (user: "the health bar above fighters heads is too low"): [OHBAR] once a second per bar: its bottom edge is over the head, and over the lock ring of the target, unless the
+    head is at the top of the picture. PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1 fails it."""
     v = Verdict()
     ps = [fast_run(a, os.path.join(out, n), '3v3', e + a.env_extra, 25) for n, e in (('off', ['PSPRECOMP_TEST_OVERHEAD_CHOICE=0']), ('default', []))]
     off, dflt = [[l for l in log_lines(lg) if '[OVERHEAD] t=' in l] for lg in fast_wait(ps)]
     v.check(bool(dflt), 'not chosen: a 3 vs 3 turns the bars on (%d lines)' % len(dflt))
     v.check(not off, 'chosen off: the bars stay off (%d lines)' % len(off))
+    pl = [(m.group(1),) + tuple(float(x) for x in m.groups()[1:]) for l in log_lines(ps[1][1]) for m in [re.search(r'\[OHBAR\] \w+ (target|foe): head (\S+) body (\S+) bar bottom (\S+)', l)] if m]
+    bad = [p for p in pl if p[3] > max(32.0, min(p[1] - 3.9, p[2] - 17.9 if p[0] == 'target' else 999)) + 0.1]
+    v.check({p[0] for p in pl} == {'target', 'foe'} and not bad, "the bars stand over the heads and the target's lock ring (%d places, wrong: %s)" % (len(pl), bad[:2] or 'none'))
     v.check(any('[TAGTEAM] spawn side' in l for l in log_lines(ps[0][1])), 'the 3 vs 3 with the bars off did run')
     return v.ok, v.lines
 

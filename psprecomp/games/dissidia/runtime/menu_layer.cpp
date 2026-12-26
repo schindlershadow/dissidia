@@ -132,11 +132,12 @@ void MenuLayer::take_snapshot(size_t k) {   // px_ now holds the state after the
     sb_[0] = w_; sb_[1] = h_; sb_[2] = sb_[3] = -1;
 }
 
-bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy) {
+bool MenuLayer::anchor(float x, float y, float margin, float* dx, float* dy, float margin_y) {
+    if (margin_y < 0.f) margin_y = margin;
     static const bool old = ENV_HOT("PSPRECOMP_MENU_ANCHOR_OLD") != nullptr;
     mvx_d_ = mvy_d_ = 0.f; mvx_ = mvy_ = 0; *dx = *dy = 0.f;
     const float W = float(w_) / float(s_), H = float(h_) / float(s_);   // the canvas in design units
-    if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin || x > W - margin - sx_ || y > H - margin) return false;
+    if (old || !gpu_ || zk_ != 1.f || x < margin || y < margin_y || x > W - margin - sx_ || y > H - margin_y) return false;
     mvx_ = int(std::lround(x * float(s_))); mvy_ = int(std::lround(y * float(s_)));   // (snapped to whole pixels: the part's own coordinates are then the same every frame)
     mvx_d_ = float(mvx_) / float(s_); mvy_d_ = float(mvy_) / float(s_); *dx = x; *dy = y;
     return true;
