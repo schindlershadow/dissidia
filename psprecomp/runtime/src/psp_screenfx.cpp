@@ -1752,7 +1752,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     { const float l = std::sqrt(wl[0] * wl[0] + wl[1] * wl[1] + wl[2] * wl[2]); if (l > 1e-6f) for (float& c : wl_n) c /= l; }
     bool use_rt = false;
     const bool use_rt_sh = sc.rt_ready && cs > 0 && psp_rt_enabled(), use_rt_refl = sc.rt_ready && rt_refl_on;
-    const bool use_gi = sc.rt_ready && psp_rt_gi_active() && build(g_gi_p, rt_gi_source().c_str()) && build(g_gi_temporal_p, k_fs_gi_temporal)
+    const bool use_gi = sc.rt_ready && !sc.refl_to && psp_rt_gi_active() && build(g_gi_p, rt_gi_source().c_str()) && build(g_gi_temporal_p, k_fs_gi_temporal)
                         && build(g_gi_blur_p, k_fs_gi_blur) && build(g_gi_mean_p, k_fs_gi_mean) && build(g_gi_apply_p, k_fs_gi_apply);
     if (use_rt_sh || use_rt_refl) {
         Prog& rp = use_rt_refl ? g_main_rt_sky_p : g_main_rt_p;

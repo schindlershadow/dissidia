@@ -280,7 +280,11 @@ def walk_fast(m, a, b, slack=0.0, menu_mode=None, shots=None, ff=None, reentry=F
     else:   # the plain Group Battle logs nothing there: the old walk's timing (A answers the retail format dialog with Tournament)
         time.sleep((6.0 + slack) * m.SCALE)
         S.press(a, 'cross')
-        time.sleep(4.0 * m.SCALE)
+        import xdev_test as x
+        try:   # a copy tied to a headset's 72 Hz is still on its way to the dialog: the Cross is lost, press again
+            S.wait(lambda: x.gb_state(a), 12, 'the setup screen (A)', lambda: S.press(a, 'cross'), 3.0)
+        except RuntimeError:
+            pass   # an older build logs no state line
     log('setup screen')
     S.shot('setup')
     try:   # the online 2v2 / 3v3 battle lobby opens by itself on the host (inline step): the walk closes it like the host would (Circle) before it goes on

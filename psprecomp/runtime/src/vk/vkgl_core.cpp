@@ -3215,6 +3215,7 @@ static bool create_fb0(int w, int h) {
     return true;
 }
 
+static bool g_xr_no_rays = false;   // the headset's software refused a device with ray queries
 bool core_init(SDL_Window* w, int vsync, std::string* err) {
     G = new Globals();
     Globals& gl = *G;
@@ -3230,7 +3231,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     if (psp_vr::headset_wanted()) {
         std::string xerr;
         if (psp_xr::start(&xerr)) {
-            o.xr = true; o.want_ray_query = false;
+            o.xr = true; if (g_xr_no_rays) o.want_ray_query = false;
 #ifdef __ANDROID__
             o.window = nullptr;   // (nobody sees it)
 #endif
@@ -3244,6 +3245,10 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
         psp_xr::stop();
 #endif
         delete G; G = nullptr;
+        if (o.xr && o.want_ray_query) {   // the headset's software makes the device: some may not take the ray query extensions
+            std::fprintf(stderr, "[XR] %s; once more without ray tracing\n", err->c_str());
+            g_xr_no_rays = true; err->clear(); return core_init(w, vsync, err);
+        }
         return o.xr && again(*err);
     }
     psp_startup_mark("Vulkan device up");
@@ -3445,6 +3450,7 @@ bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols
 }
 bool rt_available() { return G && G->rt_on; }
 int rt_default_level() {
+    if (psp_vr::headset()) return 0;   // one ray pass per eye at the headset's rate: only when chosen
     static const int level = [] {
         DeviceInfo d; core_device_info(&d);
         const VkPhysicalDeviceType t = G->ctx.props().deviceType;
