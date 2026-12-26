@@ -86,7 +86,7 @@ static double g_view[16];   // the game's camera g_stage goes with
 float g_lo[3], g_hi[3]; bool g_box = false;                   // the fighters seen in the last frame
 double g_anchor[3], g_dist = 12.0, g_yaw = 0.0; bool g_anchor_ok = false;
 double g_cam_yaw = 0.0, g_near = 1.0;
-std::atomic<float> g_stick_turn{0.f};
+std::atomic<float> g_stick_turn{0.f}, g_view_heading{0.f};
 std::atomic<double> g_cam_now{0.0};                            // g_cam_yaw for the game's thread
 float g_men[24][3]; int g_nmen = 0;                                          // every fighter drawn in the last frame
 struct Duel { float me[3], foe[3]; double bearing = 0; unsigned target = 0;   // bearing: heading from me to foe
@@ -506,6 +506,18 @@ void dim_flash(uint8_t c[4]) {
 static bool in_stage() { return g_stage_ok && scene_drawn() && !burst(); }
 bool arena() { return g_headset && mode() == Mode::Arena && in_stage(); }
 float stick_turn() { return (mode() == Mode::Arena || g_ok1) && in_stage() ? g_stick_turn.load() : 0.f; }
+float view_heading() { return g_view_heading; }
+static std::atomic<bool> g_own_dirs{true};
+void set_own_directions(bool on) { g_own_dirs = on; }
+bool own_directions() { return g_own_dirs; }
+void meant_direction(float heading, float rx, float ry, bool attack, float* x, float* z) {
+    const float len = std::hypot(rx, ry), s = std::sin(heading), c = std::cos(heading);
+    if (len < 1e-3f) { *x = *z = 0.f; return; }
+    rx /= len; ry /= len;
+    if (attack && std::fabs(ry) < 0.383f) ry = 0.1f;   // straight to the side the game would toss a coin between towards and away: always away
+    const float n = std::hypot(rx, ry);
+    *x = (rx * c + ry * s) / n; *z = (ry * c - rx * s) / n;
+}
 bool attack_turn(float* radians) {
     if (!arena()) return false;
     std::lock_guard<std::mutex> lk(g_duel_mu);
@@ -1004,7 +1016,7 @@ void set_camera(const float view43[12]) {
     double seen[16], at[3]; mul(g_stage, v, seen);
     for (int i = 0; i < 3; i++) at[i] = -(seen[i * 4] * seen[12] + seen[i * 4 + 1] * seen[13] + seen[i * 4 + 2] * seen[14]);
     note_motion(at, g_yaw, dt); focus(at, g_yaw);
-    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); g_cam_now = g_cam_yaw;
+    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); g_cam_now = g_cam_yaw; g_view_heading = float(g_yaw);
 }
 
 void edge_mesh(float s, std::vector<MarkVertex>& out) {

@@ -104,6 +104,7 @@ float g_dpad_zone = 0.35f;
 // machines get.
 constexpr uint32_t NET_PACK = 0x0890CE58u;
 FuncPtr g_orig_pack = nullptr;
+bool g_own_pad = false;   // the first pad holds this player's live stick: no replay, no exchanged pad
 bool g_in_pack = false, g_net_battle = false, g_legacy_turn = false;   // g_legacy_turn: PSPRECOMP_NET_VIEW_STICK=1, the old behaviour (A/B tests only)   // g_net_battle: NET_PACK ran in this battle (cleared outside the battle overlay)
 void dissidia_net_pack(uint8_t* rdram, recomp_context* ctx) {
     g_net_battle = true; g_in_pack = true;
@@ -123,8 +124,8 @@ void turn_own_stick(float& x, float& y) {
     const auto t = std::chrono::steady_clock::now();
     if (now & ~was & 0xA000u) pressed = t;   // Circle, Square
     was = now;
-    // the game takes a press during a move at that move's end, and some moves take a direction on the way
-    if (float to = 0.f; (psp_vr::in_move() || t - pressed < std::chrono::milliseconds(700)) && psp_vr::attack_turn(&to)) psp_vr::attack_stick(to, cx, cy, &x, &y);
+    // the game takes a press during a move at that move's end, and some moves take a direction on the way. Not with R held: a dodge goes where the stick points
+    if (float to = 0.f; !(now & 0x200u) && psp_vr::own_directions() && (psp_vr::in_move() || t - pressed < std::chrono::milliseconds(700)) && psp_vr::attack_turn(&to)) psp_vr::attack_stick(to, cx, cy, &x, &y);
 }
 
 void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
@@ -138,6 +139,7 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     uint32_t mode = 0;
     std::memcpy(&mode, g_ram + psp_off((out - 0x20u + 0x50u)), 4);
     const bool injected = mode == 1u;
+    if (out - 0x20u == 0x08C15B90u) g_own_pad = !injected;   // PAD_MGR: the first pad
     // Online, the exchanged pads are processed the same way on every copy, whatever this copy's stick settings say;
     // with full-angle movement off, this copy's own pads (and replays) still take the game's own processing.
     const bool online = injected && !g_online_old && psp_adhoc_in_session();
@@ -406,6 +408,39 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
 
 extern FuncPtr ovl_battle_lookup(uint32_t vaddr);
 
+uint32_t dissidia_player_actor();   // framerate.cpp
+constexpr uint32_t PICK_ATTACK = 0x08849B50u, START_DODGE = 0x08B2D84Cu, ACT_AT = 0x80u, ACT_STICK = 0x550u;
+FuncPtr g_orig_pick = nullptr, g_orig_dodge = nullptr;
+// A headset's view 2 stands anywhere around the fighters, so the angle the game measures (the stick through its own camera, against the opponent) is not what
+// the player means: with the opponent between them and their fighter it comes out reversed. As the game decides, the direction is set to what they hold: an attack
+// counts from the opponent, a dodge from the player's view. Online the turned stick has to do: these words must be the same on every machine.
+static void own_direction(uint32_t actor, uint32_t target, bool dodge) {
+    if (!psp_vr::arena() || !psp_vr::own_directions() || !g_own_pad || !actor || actor != dissidia_player_actor()) return;
+    if (psp_adhoc_in_session() || dissidia_comm_link_active() || dissidia_ttnet_running()) return;
+    const float vx = rdf(actor + ACT_STICK), vz = rdf(actor + ACT_STICK + 8), had = std::hypot(vx, vz), len = had < 0.01f ? 1.f : had;   // (0: stick and button in the same instant)
+    uint32_t now = 0, analog = 0x8080u; psp_ctrl_last_sample(&now, &analog);
+    const float rx = float(analog & 255u) - 127.5f, ry = float(analog >> 8 & 255u) - 127.5f;
+    float heading = psp_vr::view_heading(), x = 0.f, z = 0.f;
+    if (std::hypot(rx, ry) < g_dz * 127.5f || (!dodge && !target)) return;
+    if (!dodge) heading = std::atan2(rdf(actor + ACT_AT) - rdf(target + ACT_AT), rdf(actor + ACT_AT + 8) - rdf(target + ACT_AT + 8));
+    psp_vr::meant_direction(heading, rx, ry, !dodge, &x, &z);
+    wrf(actor + ACT_STICK, x * len); wrf(actor + ACT_STICK + 8, z * len);
+    if (static int left = 400; left > 0) {   // which way each attack and dodge went, in degrees to the left of -z: a report of a wrong move can be read from the log
+        left--; const float k = 57.29578f;
+        std::fprintf(stderr, "[VRDIR] %s stick %.0f,%.0f: the game had %.0f%s, now %.0f (opponent %.0f, view %.0f)\n", dodge ? "dodge" : "attack", rx, ry, std::atan2(-vx, -vz) * k, had < 0.01f ? " (none)" : "", std::atan2(-x, -z) * k,
+            target ? std::atan2(rdf(actor + ACT_AT) - rdf(target + ACT_AT), rdf(actor + ACT_AT + 8) - rdf(target + ACT_AT + 8)) * k : 0.f, psp_vr::view_heading() * k);
+    }
+}
+void pick_attack_hook(uint8_t* rdram, recomp_context* ctx) {
+    own_direction(static_cast<uint32_t>(ctx->r[5]), static_cast<uint32_t>(ctx->r[6]), false);
+    g_orig_pick(rdram, ctx);
+}
+void start_dodge_hook(uint8_t* rdram, recomp_context* ctx) {
+    const uint32_t a = static_cast<uint32_t>(ctx->r[4]), foe = rdw(a + 0x2FCu);
+    own_direction(a, foe ? foe : rdw(a + 0x300u), true);
+    g_orig_dodge(rdram, ctx);
+}
+
 void dissidia_input_install(uint8_t* rdram) {
     const char* e = ENV_HOT("PSPRECOMP_ANALOG_FULL");
     g_full = !(e && e[0] == '0');
@@ -427,6 +462,10 @@ void dissidia_input_install(uint8_t* rdram) {
     if ((g_orig_pack = psp_dispatch_probe_lookup(NET_PACK))) psp_dispatch_register(NET_PACK, dissidia_net_pack);
     else std::fprintf(stderr, "[INPUT] lock-step pack hook NOT installed: the camera turn stays off in lock-step battles\n");
     std::fprintf(stderr, "[INPUT] continuous analogue stick direction (dead zone %.2f)\n", g_dz);
+
+    if ((g_orig_pick = psp_dispatch_probe_lookup(PICK_ATTACK))) psp_dispatch_register(PICK_ATTACK, pick_attack_hook);
+    if ((g_orig_dodge = ovl_battle_lookup(START_DODGE))) psp_dispatch_register(START_DODGE, start_dodge_hook);
+    if (!g_orig_pick || !g_orig_dodge) std::fprintf(stderr, "[INPUT] attack and dodge directions NOT hooked\n");
 
     g_walk_local = g_full && !((e = ENV_HOT("PSPRECOMP_ANALOG_WALK")) && e[0] == '0');
     if (!g_walk_local) { std::fprintf(stderr, "[INPUT] walking: original 8 ways\n"); if (g_online_old) return; }

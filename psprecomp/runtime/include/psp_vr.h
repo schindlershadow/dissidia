@@ -83,6 +83,13 @@ bool arena_stick(float x, float y);
 float stick_turn();
 /// Headset, view 2: the fight is seen from outside, not from the game's camera.
 bool arena();
+/// View 2: the heading the player looks along (radians; 0 = -z, to the left is more).
+float view_heading();
+/// Setting: in view 2 attacks and dodges take their direction from what the player sees. Off: the stick is only turned with the view.
+void set_own_directions(bool on);
+bool own_directions();
+/// The world direction (length 1) a stick push (x right, y down) means to somebody looking along heading. attack: to the side counts as slightly backwards.
+void meant_direction(float heading, float rx, float ry, bool attack, float* x, float* z);
 /// View 2, locked on: how far the opponent stands to the right of where the game's camera looks (radians, as stick_turn; from the player's fighter).
 bool attack_turn(float* radians);
 /// The stick (x right, y down) for an attack: the player's up is towards the opponent and their down away from him, wherever he stands. (x, y) is already

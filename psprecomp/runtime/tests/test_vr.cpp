@@ -153,6 +153,10 @@ int main() {
         x = 0, y = 100; attack_stick(pi, 0, 100, &x, &y); assert(y < -99);
         x = 0, y = -100; attack_stick(pi / 2, 0, -100, &x, &y); assert(x > 99);                       // he is on the camera's right
         x = 50, y = -80; attack_stick(pi, 100, 0, &x, &y); assert(x == 50 && y == -80);               // to the side: as for walking
+        float mx, mz;   // the same at the moment the game decides, in the world: 0 looks along -z, right is +x
+        const auto is = [&](float h, float rx, float ry, bool a, float x1, float z1) { meant_direction(h, rx, ry, a, &mx, &mz); return std::fabs(mx - x1) < 0.12f && std::fabs(mz - z1) < 0.12f; };
+        assert(is(0, 0, -90, true, 0, -1) && is(0, 0, 90, true, 0, 1) && is(0, 90, 0, false, 1, 0) && is(pi / 2, 0, -90, false, -1, 0) && is(pi, 90, 0, false, -1, 0));
+        meant_direction(0, 90, 0, true, &mx, &mz); assert(mz > 0.05f); meant_direction(0, -90, -5, true, &mx, &mz); assert(mz > 0.05f);   // to the side is never towards him
         const float south[3] = {0, 0, 20};
         assert(attack_turn(&t) && std::fabs(t) < 0.02f); set_duel(me, south, 2); assert(attack_turn(&t) && std::fabs(std::fabs(t) - pi) < 0.02f);   // known at once, before the next picture
         set_duel(me, north, 2);
