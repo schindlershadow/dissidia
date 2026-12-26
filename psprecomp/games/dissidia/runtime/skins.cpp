@@ -7,11 +7,13 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <mutex>
 #include <random>
 #include <set>
 
@@ -78,6 +80,8 @@ std::string json_str(const std::string& js, const char* key) {   // (written by 
     const size_t a = k + std::strlen(key) + 5, e = js.find('"', a);
     return e == std::string::npos ? "" : js.substr(a, e - a);
 }
+std::mutex g_problem_mu;
+std::map<std::string, std::string> g_problems;   // id -> why (skin_problem)
 constexpr char kGone[] = "deleted";   // a file in a skin's folder: it goes at the next start
 fs::path root(const std::string& mods) { return fs::u8path(mods) / kFolder; }
 
@@ -256,6 +260,10 @@ void skins_clean(const std::string& mods_dir) {
     std::error_code ec, e2;
     std::vector<fs::path> gone;
     for (auto it = fs::directory_iterator(root(mods_dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) if (is_id(it->path().filename().u8string()) && fs::exists(it->path() / kGone, e2)) gone.push_back(it->path());
+    // what a crash in an install left: the unpacked archive (dlc_mod.cpp) and half-written skins. Another copy of the game may be installing: only old ones.
+    const auto old = [](const fs::path& p) { std::error_code e; const auto t = fs::last_write_time(p, e); return !e && fs::file_time_type::clock::now() - t > std::chrono::hours(1); };
+    for (auto it = fs::directory_iterator(root(mods_dir), ec); !ec && it != fs::directory_iterator(); it.increment(ec)) if (const std::string n = it->path().filename().u8string(); n[0] == '.' && is_id(n.substr(1)) && old(it->path())) gone.push_back(it->path());
+    if (const fs::path unpack = fs::u8path(mods_dir) / ".dlc_unpack"; old(unpack)) gone.push_back(unpack);
     for (const auto& d : gone) fs::remove_all(d, e2);
 }
 
@@ -309,6 +317,22 @@ std::map<std::string, std::string> skins_net_rows(const std::string& dir) {
     return out;
 }
 
+std::string skin_problem(const std::string& id) {
+    std::lock_guard<std::mutex> lk(g_problem_mu);
+    const auto it = g_problems.find(id);
+    return it == g_problems.end() ? "" : it->second;
+}
+
+bool skins_net_room(const std::string& dir, uint64_t bytes) {
+    std::error_code ec;
+    const auto s = fs::space(fs::u8path(dir), ec);
+    if (!ec && s.available < bytes) return false;   // (a system that does not say: the test file decides)
+    const fs::path t = fs::u8path(dir) / "room";
+    const bool ok = write_file(t, "1", 1);
+    fs::remove(t, ec);
+    return ok;
+}
+
 std::map<std::string, std::string> skins_net_files(const std::string& code, int k, const std::string& file) {
     std::map<std::string, std::string> out;
     const std::string name = "p_" + code + "_" + char(std::tolower(costume_char(kFirstNetCostume + k))) + "p";
@@ -344,8 +368,11 @@ std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, 
                 }
             }
             std::fprintf(stderr, "[SKINS] %s (%s, %s) not used: %s\n", s.id.c_str(), s.pack.c_str(), file, why.c_str());
+            std::lock_guard<std::mutex> lk(g_problem_mu);
+            g_problems[s.id] = why;
             return false;
         };
+        { std::lock_guard<std::mutex> lk(g_problem_mu); g_problems.erase(s.id); }
         if (!prepare("model", first + ".gmo", row->second)) continue;
         if (!fs::exists(dir / "model.cosx", ec)) { Bytes c; if (retail(first + ".cosx", &c)) write_file(dir / "model.cosx", c); }
         fs::create_directories(gen, ec);

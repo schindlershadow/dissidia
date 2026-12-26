@@ -46,8 +46,6 @@ struct Shared {         // game thread <-> worker, g_in_mu
 
 int64_t now_us() { return std::chrono::duration_cast<std::chrono::microseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
 
-bool g_no_rows = false;   // worker only: this copy cannot show skins, so it refuses all
-
 const RetailRows& disc_rows() {
     static RetailRows rows;
     Bytes main;
@@ -58,7 +56,6 @@ const RetailRows& disc_rows() {
 bool disc_model(int fighter, Bytes* out, std::vector<int>* hit_bones) {   // the disc's first costume of a fighter
     const std::string dir = dissidia_package_dir();
     const RetailRows& rows = disc_rows();
-    if (g_no_rows) return false;
     const auto r = rows.find(fighter);
     Bytes objx;
     if (r == rows.end() || !dissidia::read_asset(dir, "", "obj/p_" + row_code(r->second) + "_1p.gmo", out) || !dissidia::read_asset(dir, "", row_objx(r->second), &objx)) return false;
@@ -117,7 +114,7 @@ std::vector<Place> install() {   // g_mu held
             Bytes cosx;
             bool ok = !code.empty() && g_net.find(e.sha, e.fighter, &f) && write_file(base + ".gmo", f.model) && (f.aura.empty() || write_file(base + ".exex", f.aura)) && (f.face.empty() || write_file(base + ".gim", f.face));
             if (ok && dissidia::read_asset(dissidia_package_dir(), "", "obj/p_" + code + "_1p.cosx", &cosx)) ok = write_file(base + ".cosx", cosx);
-            // shortcut: the others wear it all the same (a full disk); the checksums of the fight would then report it
+            // (only when the disk got full since skins_net_room: the others wear it all the same, and the checksums of the fight report it)
             if (!ok) std::fprintf(stderr, "[SKINS] a skin of this match could not be written to %s\n", base.c_str());
             else {
                 files.merge(skins_net_files(code, k, base));
@@ -247,7 +244,11 @@ void dissidia_skin_worker(const std::vector<Mac>& group) {
             if (running) { g_match.end(); remove_files(); }
             running = wanted;
             if (wanted) {
-                g_no_rows = !rows;
+                if (rows && !skins_net_room(dissidia_net_skins_dir(), uint64_t(kNetRows) * (kNetMaxRaw + 65536))) {
+                    rows = false;
+                    psp_net_notice("skin_disk", 0, "No room to store skins on this device: this match is played in the usual outfits.");
+                }
+                g_net.can_show(rows);
                 for (int s = 0; s < kNetSlots; s++) pick(s, rows ? picks[s] : DissidiaSkinPick{});
                 Mac self;
                 psp_adhoc_local_mac(self.data());

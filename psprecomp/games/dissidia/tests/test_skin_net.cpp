@@ -171,6 +171,12 @@ int main() {
         Room s(3); s.p[1]->net.pick(0, 14, &good); s.drop = [&](size_t from, const Bytes& b) { return from == 1 && b[0] == 'd'; };
         for (size_t i = 0; i < 3; i++) s.begin(i); s.run(500); CHECK(!s.p[0]->match.decided()); s.run(600); CHECK(s.all("1-"));
     }
+    for (size_t who : {0, 2}) {   // a player whose disk got full after the last match, the host or another: that skin is used by nobody, and nobody waits for it
+        Room r(3); r.p[1]->net.pick(0, 14, &good); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(100); CHECK(r.all("1+"));
+        r.run(110); r.p[who]->net.can_show(false); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(60); CHECK(r.all("1-"));
+        r.run(110); r.p[who]->net.can_show(true); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(60); CHECK(r.all("1+"));
+        Room f(3); f.p[who]->net.can_show(false); f.p[1]->net.pick(0, 14, &good); for (size_t i = 0; i < 3; i++) f.begin(i); f.run(100); CHECK(f.all("1-") && f.p[who]->net.held(Room::mac(1)) == 0);   // nor does it fetch one
+    }
     {   // the one who sends leaves in the middle
         Room r(3); r.p[1]->net.pick(0, 14, &good); for (size_t i = 0; i < 3; i++) r.begin(i); r.run(2);
         r.p[1]->gone = true; r.p[0]->group = {Room::mac(2)}; r.p[2]->group = {Room::mac(0)}; r.run(300); CHECK(r.all(""));

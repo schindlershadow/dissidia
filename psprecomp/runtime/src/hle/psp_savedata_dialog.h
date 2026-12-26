@@ -220,7 +220,7 @@ struct SetRow {
     int pic_w = 0, pic_h = 0;
     bool selectable() const { return kind != SetKind::Header; }
 };
-constexpr int SET_MAX_IDS = 1024;
+constexpr int SET_MAX_IDS = 1280;
 struct SetCat { std::string name; int icon = 0; };   // icon: see settings_icon()
 struct SetKeyboardState {    // the text-entry modal
     bool active = false;

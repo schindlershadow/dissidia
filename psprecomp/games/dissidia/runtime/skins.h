@@ -53,7 +53,7 @@ Import skins_import(const std::vector<std::string>& files, const std::string& pa
 std::vector<Skin> skins_list(const std::string& mods_dir);   // by fighter, then pack
 bool skin_set_on(const std::string& mods_dir, const std::string& id, bool on, std::string* why);
 bool skin_delete(const std::string& mods_dir, const std::string& id);   // off the list at once; skins_clean removes the files, which the running game may still use
-void skins_clean(const std::string& mods_dir);                          // at start
+void skins_clean(const std::string& mods_dir);                          // at start: those, and what a crash in an install left over an hour ago
 
 using ReadRetail = std::function<bool(const std::string& asset, Bytes* out)>;   // a file of the disc's package
 using RetailRows = std::map<int, std::array<uint8_t, 0x44>>;                    // fighter -> the disc's row of the first costume (+0x100: the assist's)
@@ -64,9 +64,14 @@ RetailRows retail_rows(const Bytes& objentry);                                  
 /// What the game finds as DLC for the skins that are on: file name -> host path. Gives each model the disc's travel and hit bones the first time.
 std::map<std::string, std::string> skins_dlc_files(const std::string& mods_dir, const RetailRows& rows, const ReadRetail& retail);
 
+/// Why a skin that is on could not be given to the game the last time, "" = it could.
+std::string skin_problem(const std::string& id);
+
 /// The rows kept for online matches, empty (no fighter), written to `dir`: file name -> host path. Every copy has them, so a match can fill them.
 /// Whatever else was in `dir` is removed. Empty when it cannot be written.
 std::map<std::string, std::string> skins_net_rows(const std::string& dir);
+/// Can a match's skins, `bytes` together, be written to `dir`? Asked before the players agree on them.
+bool skins_net_room(const std::string& dir, uint64_t bytes);
 /// The files of the skin in place `k` of an online match, by the names the game asks for. `file` is the path of one without its ending.
 std::map<std::string, std::string> skins_net_files(const std::string& code, int k, const std::string& file);
 

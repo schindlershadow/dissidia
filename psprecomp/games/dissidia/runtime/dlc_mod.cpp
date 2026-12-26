@@ -103,8 +103,8 @@ void build_state() {
     if (dissidia_retail_gate()) return;
     const fs::path mods = fs::u8path(dissidia_mods_dir());
     std::error_code ec;
+    dissidia_skins::skins_clean(dissidia_mods_dir());
     if (fs::is_directory(mods / dissidia_skins::kFolder, ec)) {
-        dissidia_skins::skins_clean(dissidia_mods_dir());
         g_st.worn = dissidia_skins::skins_list(dissidia_mods_dir());
         g_st.skins = skin_files();
         std::fprintf(stderr, "[SKINS] %zu file(s) of added skins\n", g_st.skins.size());
@@ -296,7 +296,8 @@ std::vector<PspModPick> skin_items(size_t group) {
         if (group >= g_skin_fighters.size() || s.fighter != g_skin_fighters[group]) continue;
         PspModPick p;
         p.id = s.id; p.name = (s.pack.empty() ? std::string("Costume pack") : s.pack) + " " + std::to_string(++n[s.pack]); p.on = s.on();
-        p.note = (s.on() ? "On: Player Select shows it as LOOK: DLC " + std::to_string(s.costume - 3) + " (Square) the next time the game starts. " : "Off. ") +
+        const std::string bad = s.on() ? dissidia_skins::skin_problem(s.id) : "";
+        p.note = !bad.empty() ? "On, but it cannot be used: " + bad + ". The fighter keeps the usual look." : (s.on() ? "On: Player Select shows it as LOOK: DLC " + std::to_string(s.costume - 3) + " (Square) the next time the game starts. " : "Off. ") +
                  (s.assist ? "Also as an assist." : "As an assist the fighter keeps the usual look.") + " Up to 8 skins per fighter can be on.";
         v.push_back(std::move(p));
     }

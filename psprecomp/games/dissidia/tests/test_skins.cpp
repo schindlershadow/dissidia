@@ -3,6 +3,8 @@
 #include "../runtime/skin_model.h"
 #include "skin_model_fixture.h"
 
+#include <chrono>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <filesystem>
@@ -126,6 +128,24 @@ int main(int argc, char** argv) {
 
     // a damaged skin.json or a missing model: not shown to the game, no crash
     L = skins_list(mods); save(fs::path(mods) / "skins" / L[0].id / "skin.json", B(5, '{')); fs::remove(fs::path(mods) / "skins" / L[1].id / "model.gmo"); skins_list(mods); skins_dlc_files(mods, rows, read);
+    {   // a skin that cannot be prepared: the Skins page can say why; no longer once it works
+        const std::string m = (W / "mods4").string(); pack(W / "p4", {{1, 13, 4, "sev100", look(70)}}); skins_import(files_of(W / "p4"), "p4", m); const std::string id = skins_list(m)[0].id;
+        const ReadRetail none = [&](const std::string& n, Bytes* o) { return n != "obj/p_sev100_1p.gmo" && read(n, o); };
+        CHECK(skin_problem(id).empty()); CHECK(skins_dlc_files(m, rows, none).empty()); CHECK(skin_problem(id) == "the disc has no obj/p_sev100_1p.gmo");
+        CHECK(!skins_dlc_files(m, rows, read).empty()); CHECK(skin_problem(id).empty());
+    }
+    {   // what a crash during an install leaves behind goes at a later start; an install that another copy of the game is doing now stays
+        const fs::path m = W / "mods5", a = m / ".dlc_unpack", b = m / "skins" / ".0123456789abcdef", mine = m / "skins" / ".rows", other = m / ".picked";
+        for (const auto& d : {a, b, mine, other}) save(d / "x", B(9, 1));
+        skins_clean(m.string()); CHECK(fs::exists(a) && fs::exists(b));
+        for (const auto& d : {a, b, mine, other}) fs::last_write_time(d, fs::file_time_type::clock::now() - std::chrono::hours(2));
+        skins_clean(m.string()); CHECK(!fs::exists(a) && !fs::exists(b) && fs::exists(mine / "x") && fs::exists(other / "x"));
+        fs::remove_all(m / "skins"); save(a / "x", B(9, 1)); fs::last_write_time(a, fs::file_time_type::clock::now() - std::chrono::hours(2)); skins_clean(m.string()); CHECK(!fs::exists(a));   // no skin was ever installed
+    }
+    {   // is there room for a match's skins
+        const fs::path d = W / "room"; fs::create_directories(d);
+        CHECK(skins_net_room(d.string(), 1000) && fs::is_empty(d)); CHECK(!skins_net_room(d.string(), UINT64_MAX)); CHECK(!skins_net_room((d / "none").string(), 1000));
+    }
     {   // the places kept for online matches
         const fs::path d = W / ".net_skins";
         fs::create_directories(d); std::ofstream(d / "left.gmo") << "x";

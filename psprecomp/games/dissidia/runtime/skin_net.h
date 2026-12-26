@@ -59,6 +59,8 @@ public:
     bool find(const Sha& sha, int fighter, SkinFiles* out) const;      // ... its files
     bool any() const;                                                  // somebody has picked a skin
     float progress() const;                                            // of everything on its way to this player, 1 = nothing is
+    /// False: this copy cannot show skins (no rows, a full disk). It then says that it refuses every one, those it holds too, and fetches none.
+    void can_show(bool on) { if (show_ != on) next_say_ = 0; show_ = on; }
     void clear();                                                      // received skins and own picks
 
 private:
@@ -79,6 +81,7 @@ private:
     const Got* got(const Mac& who, int slot) const;
     std::map<Mac, Peer> peers_;
     std::array<Own, kNetSlots> own_;
+    bool show_ = true;
     int64_t next_say_ = 0;
 };
 

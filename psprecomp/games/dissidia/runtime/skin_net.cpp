@@ -117,6 +117,8 @@ void SkinNet::on_message(const Mac& from, const uint8_t* d, size_t n, int64_t no
     if (it == peers_.end()) return;
     if ((d[0] == 'K' || d[0] == 'X') && n == 33) {
         auto& h = d[0] == 'K' ? it->second.has : it->second.refused;
+        auto& not_h = d[0] == 'K' ? it->second.refused : it->second.has;   // what it said last counts
+        not_h.erase(std::remove(not_h.begin(), not_h.end(), s), not_h.end());
         if (std::find(h.begin(), h.end(), s) != h.end()) return;
         if (h.size() >= kMaxHas) h.erase(h.begin());
         h.push_back(s);
@@ -171,8 +173,9 @@ void SkinNet::tick(const std::vector<Mac>& group, int64_t now) {
         }
         std::vector<Sha> said;
         for (const auto& [m, p] : peers_) for (const Got& g : p.slot)
-            if ((g.state == SkinState::Ready || g.state == SkinState::Failed) && std::find(said.begin(), said.end(), g.sha) == said.end()) { said.push_back(g.sha); send(kAll, head(g.state == SkinState::Ready ? 'K' : 'X', g.sha)); }
+            if ((g.state == SkinState::Ready || g.state == SkinState::Failed || (!show_ && g.state == SkinState::Waiting)) && std::find(said.begin(), said.end(), g.sha) == said.end()) { said.push_back(g.sha); send(kAll, head(show_ && g.state == SkinState::Ready ? 'K' : 'X', g.sha)); }
     }
+    if (!show_) return;
     for (auto& [m, p] : peers_) for (Got& g : p.slot) {
         if (g.state != SkinState::Waiting) continue;
         const uint32_t pieces = uint32_t((g.packed + kPiece - 1) / kPiece);
@@ -224,6 +227,7 @@ bool SkinNet::peer_refused(const Mac& who, const Sha& sha) const {
 SkinNet::Here SkinNet::here(const Sha& sha, int fighter) const {
     Here h = Here::No;
     if (fighter <= 0) return h;
+    if (!show_) return Here::Refused;
     for (const Own& o : own_) if (o.fighter == fighter && o.sha == sha) return Here::Yes;
     for (const auto& [m, p] : peers_) for (const Got& g : p.slot) {
         if (g.state == SkinState::None || g.fighter != fighter || g.sha != sha) continue;
