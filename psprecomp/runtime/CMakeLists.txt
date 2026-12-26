@@ -990,7 +990,7 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
         target_compile_options(test_vk_fx PRIVATE -O2 -Wall -Wextra -Wno-unused-parameter)
         add_test(NAME vk_fx_tests COMMAND test_vk_fx ${CMAKE_CURRENT_SOURCE_DIR}/../games/dissidia/fx_shaders)
         # Ray-queried shadows prototype (src/vk/psp_vk_rt.h): GPU ray casts vs a CPU reference. SKIPs without a ray-query device.
-        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
+        add_executable(test_vk_rt tests/test_vk_rt.cpp src/vk/psp_vk_rt.cpp src/psp_par_copy.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_loader.cpp src/vk/psp_vk_glsl.cpp)
         target_include_directories(test_vk_rt PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${CMAKE_CURRENT_SOURCE_DIR}/include ${SDL2_INCLUDE_DIRS} /usr/include/glslang)
         target_link_libraries(test_vk_rt PRIVATE PkgConfig::SDL2 glslang SPIRV MachineIndependent GenericCodeGen OSDependent
             glslang-default-resource-limits SPIRV-Tools-opt SPIRV-Tools pthread)
