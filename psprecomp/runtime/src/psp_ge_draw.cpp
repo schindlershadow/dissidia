@@ -3158,7 +3158,9 @@ static void ge_draw_prim_one(uint8_t* rdram, int prim_type, int count);
 // ---- Frame interpolation (ge_interp_set_frame, psp_ge_draw.h) ----
 namespace {
 static void ip_note_vp_tag();
-struct IpMats { float w[12], v[12], p[16], b[96], tg[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; };   // uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
+struct IpCamMats { float v[12], p[16], tg[12]; };   // what thousands of draws of a picture share: kept once (IpTab::cams)
+struct IpBones { float b[96]; };
+struct IpMats { float w[12], uv[4]; float duv[2] = {}; uint8_t steady[2] = {}; uint32_t cam = 0, bones = 0; };   // cam, bones: numbers in the same IpTab (bones: skinned draws only); uv: texture scale u/v, offset u/v (scrolling textures); duv: the offsets' change since the gameplay frame before, steady: how many changes before it were the same (a scroll)
 std::mutex g_ip_set_mu;
 GeInterpTag g_ip_set;                  // the tag the game thread set for the frame it is building
 uint32_t g_ip_gen = 0;                 // tag of the list being processed (render thread)
@@ -3171,35 +3173,45 @@ bool g_ip_have = false;
 // filled per primitive and emptied every gameplay frame, where std::unordered_map costs too much in allocation and node
 // chasing.
 struct IpFlat {
-    std::vector<uint64_t> k; std::vector<uint32_t> v, ep; uint32_t epoch = 1, n = 0, mask = 0;
+    struct Slot { uint64_t k = 0; uint32_t v = 0, ep = 0; };   // together: a lookup is one miss of the processor's cache, not three
+    std::vector<Slot> s; uint32_t epoch = 1, n = 0, mask = 0;
     static uint64_t mix(uint64_t x) { x ^= x >> 31; x *= 0x7FB5D329728EA185ull; x ^= x >> 27; return x; }
     void grow() {
-        std::vector<uint64_t> ok; std::vector<uint32_t> ov, oe; ok.swap(k); ov.swap(v); oe.swap(ep);
+        std::vector<Slot> o; o.swap(s);
         const uint32_t cap = mask ? (mask + 1) * 2 : 4096;
-        k.assign(cap, 0); v.assign(cap, 0); ep.assign(cap, 0); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
-        for (size_t i = 0; i < ok.size(); i++) if (oe[i] == oldep) slot(ok[i]) = ov[i];
+        s.assign(cap, Slot{}); mask = cap - 1; const uint32_t oldep = epoch; epoch = 1; n = 0;
+        for (const Slot& q : o) if (q.ep == oldep) slot(q.k) = q.v;
     }
     uint32_t* find(uint64_t key) {
         if (!mask) return nullptr;
-        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (ep[i] != epoch) return nullptr; if (k[i] == key) return &v[i]; }
+        for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) { if (s[i].ep != epoch) return nullptr; if (s[i].k == key) return &s[i].v; }
     }
     uint32_t& slot(uint64_t key) {   // insert (value 0) or get
         if ((n + 1) * 2 > mask + 1) grow();
         for (uint32_t i = uint32_t(mix(key)) & mask;; i = (i + 1) & mask) {
-            if (ep[i] != epoch) { ep[i] = epoch; k[i] = key; v[i] = 0; n++; return v[i]; }
-            if (k[i] == key) return v[i];
+            if (s[i].ep != epoch) { s[i] = {key, 0, epoch}; n++; return s[i].v; }
+            if (s[i].k == key) return s[i].v;
         }
     }
-    void clear() { n = 0; if (++epoch == 0) { std::fill(ep.begin(), ep.end(), 0u); epoch = 1; } }
+    void clear() { n = 0; if (++epoch == 0) { for (Slot& q : s) q.ep = 0; epoch = 1; } }
 };
 struct IpTab {   // a gameplay frame's draws: key -> index into mats (the exact and the loose key share one entry)
-    IpFlat idx; std::vector<IpMats> mats;
-    void clear() { idx.clear(); mats.clear(); }
-    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); }
+    IpFlat idx; std::vector<IpMats> mats; std::vector<IpCamMats> cams; std::vector<IpBones> bones;
+    void clear() { idx.clear(); mats.clear(); cams.clear(); bones.clear(); }
+    void swap(IpTab& o) { std::swap(idx, o.idx); mats.swap(o.mats); cams.swap(o.cams); bones.swap(o.bones); }
     const IpMats* find(uint64_t key) { const uint32_t* i = idx.find(key); return i ? &mats[*i] : nullptr; }
     void put(uint64_t a, uint64_t b, const IpMats& m) { const uint32_t i = uint32_t(mats.size()); mats.push_back(m); idx.slot(a) = i; idx.slot(b) = i; }
 };
 IpTab g_ip_prev, g_ip_cur;
+// The draw before: most scenery stands still and comes in runs with the same state, so what the first of a run needs worked out serves the rest.
+struct IpRun {
+    bool ok = false; uint32_t gen = 0;       // g_ge_state_gen of the state below, as the game set it
+    IpCamMats c; float w[12], uv[4];
+    uint32_t cam = ~0u;                      // c in g_ip_cur.cams; ~0: not there yet
+    uint32_t prev = ~0u, id = 0; IpCamMats blend; bool cut = false;   // c blended with g_ip_prev.cams[prev]; id: another number for every blend
+} g_ip_run;
+constexpr uint32_t kIpStill = 0x80000000u;   // g_ge_state_gen while a draw that stands still is drawn blended: the same number for its whole run, so they share the draw key too
+struct IpSaved { float w[12], uv[4], b[96]; bool still, skinned; };   // the camera: g_ip_run.c
 IpFlat g_ip_occ;   // occurrences of each draw key in the frame being drawn
 uint32_t g_ip_occ_seq = ~0u;
 int ip_mode() {
@@ -3262,6 +3274,7 @@ static int ip_trace_level() {   // PSPRECOMP_INTERP_TRACE: 1 = per frame the dra
 void ge_interp_list_tag(const GeInterpTag& tag) {
     if (ip_trace_level() >= 2) std::fprintf(stderr, "[IPL] list tag seq %u gen %u rec %d phase %.3f\n", tag.seq, tag.gen, tag.record ? 1 : 0, tag.phase);
     g_ip_gen = tag.gen; g_ip_phase = tag.phase; g_ip_seq = tag.seq; g_ip_rec = tag.record;
+    g_ip_run.ok = false; g_ip_run.prev = ~0u;   // blended for another moment
 }
 
 // Swap the draw's matrices for interpolated ones (restored by the caller); false = drawn as issued.
@@ -3292,11 +3305,25 @@ bool ip_screen(const float* w, const float* v, const float* p, const float* b, f
 }
 static IpStat g_ip_stat;
 // A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
-struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
+struct IpView { uint32_t seq = ~0u, id = 0; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
 IpView g_ip_view;
-static bool ip_apply_view(GeState& st, const IpMats& cur, IpMats* saved) {
+static void ip_save(const GeState& st, IpSaved* s, bool still) {
+    s->still = still; s->skinned = (st.vertex_type & 0x1C000u) != 0; if (still) return;
+    std::memcpy(s->w, st.world_matrix, sizeof s->w); if (s->skinned) std::memcpy(s->b, st.bone_matrix, sizeof s->b);
+    s->uv[0] = st.tex_scale_u; s->uv[1] = st.tex_scale_v; s->uv[2] = st.tex_offset_u; s->uv[3] = st.tex_offset_v;
+}
+static void ip_restore_state(GeState& st, const IpSaved& s) {
+    std::memcpy(st.view_matrix, g_ip_run.c.v, sizeof g_ip_run.c.v); std::memcpy(st.proj_matrix, g_ip_run.c.p, sizeof g_ip_run.c.p); std::memcpy(st.tgen_matrix, g_ip_run.c.tg, sizeof g_ip_run.c.tg);
+    if (s.still && g_ge_state_gen == (g_ip_run.gen ^ kIpStill)) { g_ge_state_gen = g_ip_run.gen; return; }
+    if (!s.still) {
+        std::memcpy(st.world_matrix, s.w, sizeof s.w); if (s.skinned) std::memcpy(st.bone_matrix, s.b, sizeof s.b);
+        st.tex_scale_u = s.uv[0]; st.tex_scale_v = s.uv[1]; st.tex_offset_u = s.uv[2]; st.tex_offset_v = s.uv[3];
+    }
+    g_ip_run.gen = ++g_ge_state_gen;   // the state the game set, with another number
+}
+static bool ip_apply_view(GeState& st, const IpCamMats& cur, IpSaved* saved) {
     if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
-    *saved = cur;
+    ip_save(st, saved, false);
     std::memcpy(st.view_matrix, g_ip_view.v1, sizeof cur.v); std::memcpy(st.proj_matrix, g_ip_view.p1, sizeof cur.p);
     g_ge_state_gen++; g_ip_stat.viewonly++;
     return true;
@@ -3348,7 +3375,7 @@ static bool rb_tgtlog_on() { static const bool on = ENV_HOT("PSPRECOMP_RB_TGTLOG
 static uint32_t rb_cur_tag() { return g_ip_seq; }
 void ge_draw_note_rollback() { g_rb_window.store(4); static int n = 0; if (rb_tgtlog_on() && n++ < 30) { g_rb_tgtlog.store(40); std::fprintf(stderr, "[RBTGT] ---- rollback (list tag now %u)\n", g_ip_seq); } }
 static bool ip_same_step(float a, float b) { const float d = a - b; return std::fabs(d - std::round(d)) < 1e-3f; }   // two offset changes equal mod 1 (a wrap is the same scroll)
-static bool ip_apply(int prim_type, int count, IpMats* saved) {
+static bool ip_apply(int prim_type, int count, IpSaved* saved) {
     psp_spike::Scope pf_spk_(psp_spike::P_IP);
     { static const bool tx = ENV_HOT("PSPRECOMP_TEX_DIFF") != nullptr;   // diagnostic: which textures a list with far fewer 3D draws than the one before lacks
       if (tx) { static std::map<uint32_t, uint32_t> cur, prev; static uint32_t cseq = ~0u; static uint32_t pn = 0, cn = 0;
@@ -3398,7 +3425,7 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     GeState& st = ge_get_state_mut();
     if (st.clear_mode) { g_ip_stat.flat++; return false; }
     if (g_ip_rec && (!g_ip_have || g_ip_gen != g_ip_tab_gen)) {   // a new gameplay frame: its draws become the current table
-        g_ip_prev.swap(g_ip_cur); g_ip_cur.clear();
+        g_ip_prev.swap(g_ip_cur); g_ip_cur.clear(); g_ip_run.cam = g_ip_run.prev = ~0u;
         g_ip_have = g_ip_tab_gen + 1 == g_ip_gen;                       // the previous table is the gameplay frame just before
         g_ip_tab_gen = g_ip_gen;
     }
@@ -3412,14 +3439,21 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
     const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * kIpOcc);
     const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * kIpOcc);
-    IpMats cur;
-    std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
-    std::memcpy(cur.p, st.proj_matrix, sizeof cur.p); std::memcpy(cur.b, st.bone_matrix, sizeof cur.b);
-    std::memcpy(cur.tg, st.tgen_matrix, sizeof cur.tg);
-    cur.uv[0] = st.tex_scale_u; cur.uv[1] = st.tex_scale_v; cur.uv[2] = st.tex_offset_u; cur.uv[3] = st.tex_offset_v;
-    const IpMats* pvp = g_ip_have ? ip_pair(base, lbase, key, lkey, cur, (st.vertex_type & 0x1C000u) != 0) : nullptr;
+    IpRun& run = g_ip_run; const bool skinned = (st.vertex_type & 0x1C000u) != 0;
+    if (!run.ok || run.gen != g_ge_state_gen) {
+        run.ok = true; run.gen = g_ge_state_gen;
+        IpCamMats c; std::memcpy(c.v, st.view_matrix, sizeof c.v); std::memcpy(c.p, st.proj_matrix, sizeof c.p); std::memcpy(c.tg, st.tgen_matrix, sizeof c.tg);
+        if (std::memcmp(&c, &run.c, sizeof c) != 0) { run.c = c; run.cam = run.prev = ~0u; }
+        std::memcpy(run.w, st.world_matrix, sizeof run.w);
+        run.uv[0] = st.tex_scale_u; run.uv[1] = st.tex_scale_v; run.uv[2] = st.tex_offset_u; run.uv[3] = st.tex_offset_v;
+    }
+    IpMats cur; std::memcpy(cur.w, run.w, sizeof cur.w); std::memcpy(cur.uv, run.uv, sizeof cur.uv);
+    const IpMats* pvp = g_ip_have ? ip_pair(base, lbase, key, lkey, cur, skinned) : nullptr;
     if (g_ip_rec && g_ip_gen == g_ip_tab_gen) {
         if (const IpMats* q = pvp) for (int i = 0; i < 2; i++) { cur.duv[i] = cur.uv[2 + i] - q->uv[2 + i]; cur.steady[i] = ip_same_step(cur.duv[i], q->duv[i]) ? static_cast<uint8_t>(std::min(q->steady[i] + 1, 3)) : 0; }
+        if (run.cam == ~0u) { run.cam = uint32_t(g_ip_cur.cams.size()); g_ip_cur.cams.push_back(run.c); }
+        cur.cam = run.cam;
+        if (skinned) { cur.bones = uint32_t(g_ip_cur.bones.size()); std::memcpy(g_ip_cur.bones.emplace_back().b, st.bone_matrix, sizeof(IpBones)); }
         g_ip_cur.put(key, lkey, cur);
     }
     static const bool diag = ENV_HOT("PSPRECOMP_INTERP_LOG") != nullptr;
@@ -3430,43 +3464,51 @@ static bool ip_apply(int prim_type, int count, IpMats* saved) {
         if (g_ip_gen == g_ip_tab_gen) { if (g_ip_vhash_cur.empty() || g_ip_vhash_cur.count(~0ull) == 0 || g_ip_vhash_cur[~0ull] != g_ip_gen) { g_ip_vhash_prev.swap(g_ip_vhash_cur); g_ip_vhash_cur.clear(); g_ip_vhash_cur[~0ull] = g_ip_gen; } g_ip_vhash_cur[key] = vh; }
         const IpMats* pm = g_ip_prev.find(key); auto ph = g_ip_vhash_prev.find(key);
         if (pm && ph != g_ip_vhash_prev.end()) {
-            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(pm->v, cur.v, sizeof cur.v) || std::memcmp(pm->b, cur.b, sizeof cur.b);
+            const bool mat = std::memcmp(pm->w, cur.w, sizeof cur.w) || std::memcmp(g_ip_prev.cams[pm->cam].v, run.c.v, sizeof run.c.v) || (skinned && std::memcmp(g_ip_prev.bones[pm->bones].b, st.bone_matrix, sizeof(IpBones)));
             if (mat) g_ip_stat.matmove++; else if (ph->second != vh) { g_ip_stat.vtxonly++; g_ip_stat.vtxprims += count; }
         }
     }
     const bool stage_tr = ip_trace_level() >= 2 && !(st.vertex_type & 0x1C000u) && !st.depth_write_disable && st.depth_test_enable && count > g_ip_stat.scount;
     if (stage_tr) {   // trace 2: this (so far biggest unskinned, depth-writing) draw's live view, drawn as issued unless replaced below
         g_ip_stat.scount = count; g_ip_stat.s_key = static_cast<uint32_t>(base); g_ip_stat.s_how = 0; g_ip_stat.s_rec = g_ip_rec;
-        ip_eye(cur.v, g_ip_stat.s_live); ip_eye(cur.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
+        ip_eye(run.c.v, g_ip_stat.s_live); ip_eye(run.c.v, g_ip_stat.s_blend); std::memset(g_ip_stat.s_prev, 0, sizeof g_ip_stat.s_prev);
     }
     if (!g_ip_have) { g_ip_stat.noprev++; return false; }
-    if (!pvp) { g_ip_stat.nomatch++; return ip_apply_view(st, cur, saved); }
-    const IpMats& pv = *pvp;
-    if (stage_tr) { g_ip_stat.s_how = pvp == g_ip_prev.find(key) ? 1 : 2; ip_eye(pv.v, g_ip_stat.s_prev); }
-    if (ip_far(pv.w, cur.w) || ip_cut(pv.v, cur.v)) {
-        static int lg = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
-        if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pv.v, ea); ip_eye(cur.v, eb);
-            std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
-                pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
-        g_ip_stat.cut_n++; return !ip_cut(pv.v, cur.v) && ip_apply_view(st, cur, saved); }
-    g_ip_stat.applied++;
-    *saved = cur;
-    if (st.vertex_type & 0x1C000u) {   // a skinned draw (fighter): its root on screen, newest and blended (for following 2D draws)
-        if (g_ip_anchor_seq != g_ip_seq) { g_ip_anchors.clear(); g_ip_anchor_seq = g_ip_seq; }
-        float bw[12], bv[12], bp[16], bb[12];
-        ip_lerp(bw, pv.w, cur.w, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12); ip_lerp(bv, pv.v, cur.v, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
-        ip_lerp(bp, pv.p, cur.p, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 16); ip_lerp(bb, pv.b, cur.b, ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase, 12);
-        IpAnchor a;
-        if (g_ip_anchors.size() < 64 && ip_screen(cur.w, cur.v, cur.p, cur.b, a.live) && ip_screen(bw, bv, bp, bb, a.drawn)) g_ip_anchors.push_back(a);
-        if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cur.p, sizeof cur.p); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
-    }
-    g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
+    if (!pvp) { g_ip_stat.nomatch++; return ip_apply_view(st, run.c, saved); }
+    const IpMats& pv = *pvp; const IpCamMats& pc = g_ip_prev.cams[pv.cam];
     const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
-    ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
-    ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); ip_lerp(st.bone_matrix, pv.b, cur.b, t, 96);
-    ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
-    g_ip_view.seq = g_ip_seq; std::memcpy(g_ip_view.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_view.p0, cur.p, sizeof cur.p);
-    std::memcpy(g_ip_view.v1, st.view_matrix, sizeof cur.v); std::memcpy(g_ip_view.p1, st.proj_matrix, sizeof cur.p);
+    if (run.prev != pv.cam) {
+        run.prev = pv.cam; run.id++; run.gen = ++g_ge_state_gen;   // (another number: this state may have been drawn with another blend)
+        run.cut = ip_cut(pc.v, run.c.v); ip_lerp(run.blend.v, pc.v, run.c.v, t, 12); ip_lerp(run.blend.p, pc.p, run.c.p, t, 16); ip_lerp(run.blend.tg, pc.tg, run.c.tg, t, 12);
+    }
+    if (stage_tr) { g_ip_stat.s_how = pvp == g_ip_prev.find(key) ? 1 : 2; ip_eye(pc.v, g_ip_stat.s_prev); }
+    if (ip_far(pv.w, cur.w) || run.cut) {
+        static int lg = [] { const char* e = ENV_HOT("PSPRECOMP_INTERP_LOG"); return e ? 12 : 0; }();
+        if (lg > 0) { lg--; float ea[3], eb[3]; ip_eye(pc.v, ea); ip_eye(run.c.v, eb);
+            std::fprintf(stderr, "[INTERPFAR] phase %.2f w %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  v %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f  eye %.2f,%.2f,%.2f -> %.2f,%.2f,%.2f\n", g_ip_phase,
+                pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pc.v[9], pc.v[10], pc.v[11], run.c.v[9], run.c.v[10], run.c.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
+        g_ip_stat.cut_n++; return !run.cut && ip_apply_view(st, run.c, saved); }
+    g_ip_stat.applied++;
+    if (g_ip_view.seq != g_ip_seq || g_ip_view.id != run.id) {
+        g_ip_view.seq = g_ip_seq; g_ip_view.id = run.id; std::memcpy(g_ip_view.v0, run.c.v, sizeof run.c.v); std::memcpy(g_ip_view.p0, run.c.p, sizeof run.c.p);
+        std::memcpy(g_ip_view.v1, run.blend.v, sizeof run.c.v); std::memcpy(g_ip_view.p1, run.blend.p, sizeof run.c.p);
+    }
+    const bool still = !skinned && std::memcmp(pv.w, cur.w, sizeof cur.w) == 0 && std::memcmp(pv.uv, cur.uv, sizeof cur.uv) == 0;   // only the camera moved
+    ip_save(st, saved, still);
+    if (skinned) {   // a fighter: its root on screen, newest and blended (for following 2D draws)
+        const float* pb = g_ip_prev.bones[pv.bones].b;
+        if (g_ip_anchor_seq != g_ip_seq) { g_ip_anchors.clear(); g_ip_anchor_seq = g_ip_seq; }
+        float bw[12], bb[12]; ip_lerp(bw, pv.w, cur.w, t, 12); ip_lerp(bb, pb, st.bone_matrix, t, 12);
+        IpAnchor a;
+        if (g_ip_anchors.size() < 64 && ip_screen(cur.w, run.c.v, run.c.p, st.bone_matrix, a.live) && ip_screen(bw, run.blend.v, run.blend.p, bb, a.drawn)) g_ip_anchors.push_back(a);
+        if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, run.c.v, sizeof run.c.v); std::memcpy(g_ip_cam.p0, run.c.p, sizeof run.c.p); std::memcpy(g_ip_cam.v1, run.blend.v, sizeof run.c.v); std::memcpy(g_ip_cam.p1, run.blend.p, sizeof run.c.p); }   // the scene's camera, newest and blended
+        ip_lerp(st.bone_matrix, pb, saved->b, t, 96);
+    }
+    std::memcpy(st.view_matrix, run.blend.v, sizeof run.c.v); std::memcpy(st.proj_matrix, run.blend.p, sizeof run.c.p); std::memcpy(st.tgen_matrix, run.blend.tg, sizeof run.c.tg);
+    // the draw-key cache (keyed by this number) must not reuse matrices built for another draw: the blend changes them without a GE command
+    if (still) { g_ge_state_gen = run.gen ^ kIpStill; if (stage_tr) ip_eye(st.view_matrix, g_ip_stat.s_blend); return true; }
+    g_ge_state_gen++;
+    ip_lerp(st.world_matrix, pv.w, cur.w, t, 12);
     float uv[4]; ip_lerp(uv, pv.uv, cur.uv, t, 4);
     // A texture offset that moved more than 1/16 of the texture in one gameplay frame is blended only when it is a
     // scroll: the same change as on the two gameplay frames before (mod 1). Otherwise it is a step (a flipbook picking
@@ -3553,12 +3595,8 @@ bool ge_draw_through_ip(float cx, float cy, float* dx, float* dy) {
 void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
     g_ip_rdram = rdram;
     struct Ip2dOff { ~Ip2dOff() { g_ip2d_on = false; } } ip2d_off;
-    IpMats ip_saved;
-    struct IpRestore { IpMats* m; bool on; ~IpRestore() { if (!on) return; GeState& st = ge_get_state_mut();
-        std::memcpy(st.world_matrix, m->w, sizeof m->w); std::memcpy(st.view_matrix, m->v, sizeof m->v);
-        std::memcpy(st.proj_matrix, m->p, sizeof m->p); std::memcpy(st.bone_matrix, m->b, sizeof m->b);
-        std::memcpy(st.tgen_matrix, m->tg, sizeof m->tg);
-        st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3]; g_ge_state_gen++; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+    IpSaved ip_saved;
+    struct IpRestore { const IpSaved* s; bool on; ~IpRestore() { if (on) ip_restore_state(ge_get_state_mut(), *s); } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
     if (!g_ab || !g_fast_enabled || g_current_target < 0 || !g_targets[g_current_target].ab_fbo) {
         ge_draw_prim_one(rdram, prim_type, count);
@@ -5096,10 +5134,15 @@ static bool stage_off_screen(uint8_t* rdram, int prim_type, int count) {
         m->boxed = true; for (int k = 0; k < 3; k++) m->lo[k] = m->hi[k] = m->v[0].pos[k];
         for (const auto& q : m->v) for (int k = 0; k < 3; k++) { m->lo[k] = std::min(m->lo[k], q.pos[k]); m->hi[k] = std::max(m->hi[k], q.pos[k]); }
     }
-    float proj[16]; std::memcpy(proj, st.proj_matrix, sizeof proj);
-    if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
-    tall_proj(proj, draw_tall_y(st));
-    return psp_box_off_screen(m->lo, m->hi, st.world_matrix, st.view_matrix, proj);
+    static PspViewEdges edges; static uint32_t gen = 0; static int w480 = 0, h272 = 0;   // thousands of pieces, one camera
+    if (gen != g_ge_state_gen || w480 != cur_w480() || h272 != cur_h272()) {
+        gen = g_ge_state_gen; w480 = cur_w480(); h272 = cur_h272();
+        float proj[16]; std::memcpy(proj, st.proj_matrix, sizeof proj);
+        if (const float wx = draw_wide_x(st); wx != 1.0f) { proj[0] *= wx; proj[4] *= wx; proj[8] *= wx; proj[12] *= wx; }
+        tall_proj(proj, draw_tall_y(st));
+        edges = psp_view_edges(st.view_matrix, proj);
+    }
+    return psp_box_off_screen(m->lo, m->hi, st.world_matrix, edges);
 }
 static void ge_draw_prim_one(
     uint8_t* rdram,

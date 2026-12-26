@@ -155,6 +155,10 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   cuts (the eye jumps over 3 m) are not blended. Effects whose vertices the CPU writes each update still move at 30 Hz.
   A texture offset that changes by over 1/16 of the texture in one gameplay frame is blended only if the change repeats the two before (a
   scroll); otherwise it is a flipbook step and is shown as it jumps (19 Dec, EX core ring, `PSPRECOMP_INTERP_UVSTEP_OLD=1` = blend steps up to 1/2).
+  A stage is up to 5,000 draws a frame, so this has to be cheap per draw: the camera is recorded once for all draws that share it (`IpTab::cams`), bones only for
+  skinned draws, and a run of draws with the same GE state shares one blended camera (`IpRun`). A draw that stands still (its world matrix and texture offsets are those
+  of the gameplay frame before) also keeps the same state number through its run (`kIpStill`), so the draw-key cache of `fast_prim` serves the whole run; without that every
+  blended draw built its key again. `PSPRECOMP_KEYCACHE_VERIFY=1` compares each cached key with a fresh one.
 
 ## Notes for tools that read the fight (from Training, 9 Dec)
 
