@@ -52,8 +52,9 @@ Holding the Meta button recentres. The game also does it by itself when it comes
 | Booster, accessory row and messages, left and right | To the sides at eye height |
 | Timer | Up in the middle |
 | Damage taken (HP hit numbers, "HIT!") | In the scene, at that side's fighter (`set_hud_spot`) |
-| Lock-on ring; Bravery damage digits | Not the game's: our own solid shapes in the scene (`psp_vr_marks.cpp`), the ring at the game's lock point, each number where the hit landed, a little over half as large to the eye as in the flat game. The same in all three views; only a burst or a filmed scene keeps the game's own in the window. A number comes from the game's own request (`number_hook`: the right fighter, and only where the game shows one, in its colours), stands 0.8 m nearer to the viewer than the hit and is covered by what is nearer still. The ring is blended between two gameplay frames like the scene, and a picture gets the marks of its own display list (`GeInterpTag::seq`). The game's own are told by their textures (`ge_draw_add_vr_hud`) and left out |
-| Tag team: overhead HP bar and Bravery, the eye, the arrow, the light of an entrance | In the scene, over their fighter, in all three views: shapes made by `tagteam_hud.cpp` / `tagteam_fx.cpp` (`WorldMark::mesh`), about as large as the flat game's |
+| Lock-on ring; Bravery damage digits | Not the game's: our own solid shapes in the scene (`psp_vr_marks.cpp`), the ring (the same mesh as the flat game's Dissidia NT ring, `ge_draw_set_lock_ring_look`) at the game's lock point, each number where the hit landed, a little over half as large to the eye as in the flat game. The same in all three views; only a burst or a filmed scene keeps the game's own in the window. A number comes from the game's own request (`number_hook`: the right fighter, and only where the game shows one, in its colours), stands 0.8 m nearer to the viewer than the hit and is covered by what is nearer still. The ring is blended between two gameplay frames like the scene, and a picture gets the marks of its own display list (`GeInterpTag::seq`). The game's own are told by their textures (`ge_draw_add_vr_hud`) and left out |
+| Tag team: overhead HP bar with number badge, name and Bravery, target lines, the light of an entrance | In the scene, over their fighter, in all three views: shapes made by `tagteam_hud.cpp` / `tagteam_fx.cpp` (`WorldMark::mesh`, letters and digits as outlines of the font), about as large as the flat game's. A target line is the flat game's arc (`LineArc`) as a band that always faces the viewer (`WorldMark::line`). With `lines_old()` the eye and the arrow stand there instead. The badge always has the number, not a friend's icon |
+| Tag team: mini map | A part of its own (`MAP`), low to the left, turned to the way the player looks |
 | Tag team: partner panels | Above that side's status panel, parts of their own (`TEAM_L`, `TEAM_R`) |
 | Tag team: reserves, tag cooldown and hits, tag menu, notices | Drawn into the parts of the game's own HUD at the same rows (`tagteam_vr_pieces`: the notes, the Bravery numbers, everything else) |
 | A summon: creature, name, fire and light | As the game's own camera sees them, about 4 m in front of the player (`Kind::Shot`, `ShotFlat`, `shot_matrix`). The creature is flat sheets, the fire real 3D placed right before the game's camera; drawn in the arena they came apart. `vr_hud.cpp` marks both |
@@ -162,6 +163,20 @@ A draw is culled before it is prepared, the draw key is hashed in four chains, a
 | 1, 2.5x with dynamic resolution | not measured | 63-67 |
 | 3, 2.5x with dynamic resolution | not measured | 66-72 |
 
+**Resolution per refresh rate, with the stage effects** (3v3, view 2, moving CPU fighters, 45 s runs, last 30 s counted; "work" = processor time per picture; Meta's driver, dynamic resolution off unless named; one run a line, more where a span is given):
+
+| Rate, scale, stage, effects | Frames/s | Chip ms | Work ms |
+|---|---|---|---|
+| 72 Hz, 3x, Order's Sanctuary, off / Low | 71.7 / 70.9 | 6.2-11.5 / 7.0-11.5 | 10.9 / 11.9 |
+| 72 Hz, 3x, stage 4, off / Low | 71.4 / 71.2 | 7.3-11.4 / 5.4-11.7 | 11.8 / 11.8 |
+| 72 Hz, 3x, stage 19, off / Low (two runs each) | 66-70 / 62-66 | 2.7-13.4 / 2.7-15.4 | 13.7-15.0 / 14.7-15.6 |
+| 72 Hz, Automatic with dynamic resolution, Order's Sanctuary | 71.5 | 6.9-12.0 | 11.9 |
+| 80 Hz, 3x, Order's Sanctuary, Low | 74 | 7.3-12.2 | 13.3 |
+| 90 Hz, 2.5x, Order's Sanctuary, Low | 78 | 7.8-11.0 | 12.8 |
+| 120 Hz, 1.5x, Order's Sanctuary, off / Low | 87-101 / 77-95 | 4.7-9.2 / 4.8-9.9 | 9.9-11.5 / 10.6-12.6 |
+
+The processor is the limit, not the resolution: above 72 Hz a heavy 3v3 misses pictures at any scale. Runs of one setup differ by up to a fifth (every fight differs, and the battery stood at 42-45 C); the effects at Low, the mini map and the target lines are within that (the last two switched off by turns at 120 Hz: 96-104 frames/s in all three setups).
+
 In the headset dynamic resolution goes down by a fifth at most (2.5x to 2x). Without that floor it fell to 1x, because the chip lowers its clock when it has less to do and its time per picture hardly changes. Left over: single pictures of about 40 ms in some runs with the headset at 44-45 °C (cause not proven, heat management suspected). About 5 s into a 3v3, when the other fighters are created, one picture takes about 44 ms and the two that load their assists' models about 30 ms.
 
 **Fighters entering (fixed: 98 to 44 ms).** For every fighter or assist it creates, the tag team compares all 24 MB of game memory before and after. Each time it took a fresh buffer (a page fault per 4 KB) and searched word by word: 20 ms a fighter on the Quest. `games/dissidia/runtime/ram_copy.h` keeps the buffer, compares block by block, and the battle setup touches it while the game still loads: 7 ms a fighter.
@@ -190,7 +205,7 @@ Where the chip's time went before the strips were joined (view 2, parts left out
 
 A binding left over from the glow pass made the Vulkan layer copy the whole picture 4-6 times a picture in heavy fights (`ge_texture_release`).
 
-A second thread records the Vulkan draws (`vk/vkgl_record.h`, `PSPRECOMP_VK_HELPER`): 0.7 ms less work per picture in a 3v3. The `[XR]` line shows the spread (p50, p95, longest, how many missed their slot). The highest performance level (`PSPRECOMP_XR_BOOST`), the game's own stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: 2.5x in fights, 3x in menus.
+A second thread records the Vulkan draws (`vk/vkgl_record.h`, `PSPRECOMP_VK_HELPER`): 0.7 ms less work per picture in a 3v3. The `[XR]` line shows the spread (p50, p95, longest, how many missed their slot). The highest performance level (`PSPRECOMP_XR_BOOST`), the game's own stage culling, Soft Focus off and less texture filtering made no difference beyond the run-to-run noise (about 4 frames/s). Defaults: [Quality presets](GRAPHICS.md#quality-presets), "In a headset".
 
 ### Foveation with a shading rate image
 
@@ -299,7 +314,7 @@ Effects are riskier: out of view some are *paused*, which changes how long they 
 | SSAO, contact shadows, screen-space reflections | Wrong: `psp_screenfx_run` takes one projection for the whole target. Must run per eye |
 | Ray-traced shadows / reflections | Same, and one ray pass per eye. Off by default in VR |
 | The game's own glow / blur | Works: each half samples its own half |
-| Our effect shaders and effects layer | Switched off in the prototype: they lack the eye matrix |
+| Raised surfaces, grass, trees, crystals, hit marks, water, air | Work, one draw for both eyes. The VR variants of their shaders are patched at run time (`psp_ge_shader.cpp`) |
 | Motion blur | Off in VR: uncomfortable |
 
 **6. Comfort.** Cameras that move by themselves: lock-on turns, chase, hit shake, hit close-ups, EX Burst, summons, intro and victory scenes, kill cam. `camera.cpp` already knows most of them: battle phase (`*0x089D6A10 + 72`: 0 intro, 3 fight, 4 finish), `dissidia_tagteam_exb_running()`, the shake added in the second SetEye.

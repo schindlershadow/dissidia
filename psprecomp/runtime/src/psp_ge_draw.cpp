@@ -7951,11 +7951,12 @@ static float vr_fade(uint8_t* rdram, const GeState& st, int n, int prim) {
 }
 // ---- Camera collision (ge_draw_camera_probe_*) ----
 // The stage geometry the main view draws, in world space, one entry per drawn instance (same key as the fade). Static
-// pieces are decoded once; an entry not drawn for 30 s is dropped, and all are dropped when the total gets large (a new
-// stage). Used to keep a turned or held camera from ending up behind a wall.
+// pieces are decoded once; an entry not drawn for 30 s is dropped (one that never stood still, after 1 s: a moving piece
+// makes a new entry every 25 cm), and all are dropped when the total gets large (a new stage). Used to keep a turned or held camera from ending up behind a wall.
 struct CcMesh { float lo[3], hi[3]; std::vector<float> tri; double seen; int frames = 1; };   // frames: how many frames it was drawn in at this spot
 static std::unordered_map<uint64_t, CcMesh> g_cc;
 static size_t g_cc_tris = 0;
+static uint32_t g_cc_settled = 0;   // counts up when a piece has stood still long enough to be a wall (so_frame_end cuts again)
 static double g_cc_last_on = 0;
 static std::mutex g_cc_mu;
 static float g_cc_from[3], g_cc_to[3], g_cc_result = 1.f;
@@ -7984,7 +7985,7 @@ static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim) {
     const uint64_t ikey = key * 0x9E3779B97F4A7C15ull ^ (q(m[9]) * 0xC2B2AE3D27D4EB4Full) ^ (q(m[10]) * 0x165667B19E3779F9ull) ^ (q(m[11]) * 0x27D4EB2F165667C5ull);
     const double now = vb_now();
     auto it = g_cc.find(ikey);
-    if (it != g_cc.end()) { if (now - it->second.seen > 0.005) it->second.frames++; it->second.seen = now; return; }
+    if (it != g_cc.end()) { if (now - it->second.seen > 0.005 && ++it->second.frames == 30) g_cc_settled++; it->second.seen = now; return; }
     if (g_cc_tris > 400000) { g_cc.clear(); g_cc_tris = 0; }
     static thread_local std::vector<GeGpuVertex> tmp;
     tmp.resize((size_t)n);
@@ -8048,10 +8049,10 @@ std::shared_ptr<const std::vector<float>> ge_draw_stage_outline(float y, uint32_
     return g_so_segs;
 }
 static void so_frame_end(double now) {   // cut again when the height or the geometry changed, at most twice a second
-    static double last = 0; static float at = 1e9f; static size_t meshes = 0; float y;
+    static double last = 0; static float at = 1e9f; static uint32_t settled = 0; float y;
     { std::lock_guard<std::mutex> lk(g_cc_mu); if (!g_so_want) return; g_so_want = false; y = g_so_y; }
-    if (now - last < 0.5 || (y == at && g_cc.size() == meshes)) return;
-    last = now; at = y; meshes = g_cc.size();
+    if (now - last < 0.5 || (y == at && g_cc_settled == settled)) return;
+    last = now; at = y; settled = g_cc_settled;
     std::vector<std::array<int, 4>> cut;   // ends on a 0.25 m grid: small detail falls away, and the two sides of a thin wall become one line
     for (const auto& kv : g_cc) {
         const CcMesh& cm = kv.second;
@@ -8094,10 +8095,10 @@ static void cc_frame_end() {
         return;
     }
     static double last_sweep = 0;
-    if (now - last_sweep > 5.0) {
+    if (now - last_sweep > 1.0) {
         last_sweep = now;
         for (auto it = g_cc.begin(); it != g_cc.end();) {
-            if (now - it->second.seen > 30.0) { g_cc_tris -= it->second.tri.size() / 9; it = g_cc.erase(it); } else ++it;
+            if (now - it->second.seen > (it->second.frames < 30 ? 1.0 : 30.0)) { g_cc_tris -= it->second.tri.size() / 9; it = g_cc.erase(it); } else ++it;
         }
     }
     float o[3], d[3]; uint32_t id;

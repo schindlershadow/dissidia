@@ -142,7 +142,7 @@ void mark_shape(std::vector<std::vector<std::pair<float, float>>> loops, float c
     for (const Corner& c : filled(std::move(s)).face) out.push_back({c.x, c.y, 0, 0});
 }
 void line_mesh(const WorldMark& m, const float viewer[3], std::vector<MarkVertex>& out) {
-    constexpr float kLeast = 0.0019f, kMost = 0.0088f;   // half its width, times the distance
+    constexpr float kLeast = 0.0019f, kMost = 0.0062f;   // half its width, times the distance
     MarkVertex last[4]; bool have = false;
     for (size_t i = 0; i < m.line.size(); i++) {
         const LinePoint &p = m.line[i], &a = m.line[i ? i - 1 : 0], &b = m.line[std::min(i + 1, m.line.size() - 1)];

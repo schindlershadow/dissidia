@@ -349,7 +349,7 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_DEPTH` | `0` / `1`, default `1` on Android, else `0` | The VR fragment shader writes its own depth, against missing pieces on the Quest's chip (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_VR_HUD_KEEP` | `0` | Draw the fight's HUD again on every picture. By default the pictures between two game steps show the last one again (`vr_hud_keep`). |
 | `PSPRECOMP_VR_TWO_PASS` | presence | Draws each eye on its own instead of both in one instanced draw (`psp_ge_shader.cpp`). |
-| `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`); the VR app sets 3. |
+| `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`). In the Quest app Quality sets 3. |
 | `PSPRECOMP_XR_LOADER` | path | The OpenXR loader library to open. |
 | `PSPRECOMP_XR_TEST_TURN` | degrees | Test aid: the head is turned this far to the left (the simulated headset lies still). |
 | `PSPRECOMP_XR_TEST_FASTBOOT` | `1` | Test aid for Monado's simulated headset (20 Hz): only every tenth picture waits for it, every third in a fight. |
