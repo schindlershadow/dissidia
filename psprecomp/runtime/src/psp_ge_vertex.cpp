@@ -3,6 +3,7 @@
 #include "psp_memory.h"
 #include "psp_ge_vertex.h"
 #include "psp_simd.h"
+#include "psp_par_copy.h"
 #if defined(PSP_SIMD_X86)
 #include <memory>
 #include <immintrin.h>
@@ -1553,7 +1554,7 @@ struct DecodeKeyHash {
         return size_t(x ^ (x >> 31));
     }
 };
-struct DecodeEntry { std::vector<GeGpuVertex> v; uint64_t serial = 0; uint32_t used = 0; };
+struct DecodeEntry { PspRawVec<GeGpuVertex> v; uint64_t serial = 0; uint32_t used = 0; };
 // What a draw's source (its key without the hash) held last time. The source is hashed in kDecodeStripes parts; once it
 // was the same for kDecodeSteady draws, each draw checks one part in turn instead of all of it (hashing every vertex of
 // six NT fighters was a third of the render thread). A change is then seen after at most kDecodeStripes draws, and the
@@ -1599,6 +1600,25 @@ inline uint64_t hash_bytes(const uint8_t* p, size_t n, uint64_t h) {
     return h;
 }
 }  // namespace
+
+// decode_vertices_gpu_uncached with a big draw shared between the copy helpers: each piece is a draw that starts further into
+// the lists. The first frame with a new NT fighter decodes ~10 MB of vertices into fresh memory.
+static bool decode_vertices_shared(uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out) {
+    static constexpr int kPiece = 4096;   // ~280 KB decoded
+    if (count < 2 * kPiece || psp_simd::verify_on()) return decode_vertices_gpu_uncached(rdram, state, count, out);
+    const int idx_type = ge_vtype_idx(state.vertex_type);
+    struct Job { uint8_t* rdram; const GeState& state; int count; GeGpuVertex* out; uint32_t isz, stride; std::atomic<bool> ok{true}; }
+        job{rdram, state, count, out, idx_type == GE_VTYPE_IDX_NONE ? 0u : idx_type == GE_VTYPE_IDX_8BIT ? 1u : idx_type == GE_VTYPE_IDX_16BIT ? 2u : 4u,
+            uint32_t(vtx_layout(state.vertex_type).stride)};
+    psp_par_for(size_t((count + kPiece - 1) / kPiece), [](void* c, size_t i) {
+        Job& j = *static_cast<Job*>(c);
+        const int at = int(i) * kPiece;
+        GeState s = j.state;
+        if (j.isz) s.index_addr += uint32_t(at) * j.isz; else s.vertex_addr += uint32_t(at) * j.stride;
+        if (!decode_vertices_gpu_uncached(j.rdram, s, std::min(int(kPiece), j.count - at), j.out + at)) j.ok = false;
+    }, &job);
+    return job.ok;
+}
 
 // The cache entry for this draw (decoded and stored on a miss), nullptr when the draw is not cached. Holds c.mu while it
 // works; the returned pointer is valid until the next call (an insert may drop it).
@@ -1663,7 +1683,7 @@ static const DecodeEntry* decode_cache_entry(uint8_t* rdram, const GeState& stat
     if (one_part) { seen.steady = 0; return decode_cache_entry(rdram, state, count); }   // dropped meanwhile: look at all of it, or changed vertices are kept under the old hash
     DecodeEntry e;
     e.v.resize((size_t)count);
-    if (!decode_vertices_gpu_uncached(rdram, state, count, e.v.data())) return nullptr;
+    if (!decode_vertices_shared(rdram, state, count, e.v.data())) return nullptr;
     c.misses++; report();
     const size_t b = (size_t)count * sizeof(GeGpuVertex);
     if (c.bytes + b > kDecodeCacheBudget) decode_cache_trim(c, kDecodeCacheIdle);
