@@ -98,7 +98,7 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
 - Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
 - Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
-  the victory and result screens, movies, the world map or any menu. Summon cut-ins are recognised only with 30 Hz logic on.
+  the victory and result screens, movies, the world map or any menu.
 - A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
   that reads the screen) shows real frames only.
 - Guest memory is never written, so rollback and netplay state do not change.
@@ -314,7 +314,8 @@ It does not wait for the generated frames: it keeps the batch
 and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
 the host's short answer to each request (at most 100 ms per real frame). Generated presents do not use up one of the two
 frames in flight. It works at the render target's size, never above the picture in the window and
-never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_fg_logic.h`.
+never above 2560 x 1440 pixels in total. While it generates, the real frame and the HUD are drawn at that size too, so a 4K
+window looks softer (accepted limit). Decisions that need no GPU are in `psp_fg_logic.h`.
 
 ### How it fails
 
@@ -326,7 +327,8 @@ wait for the game's own previous frame take up to 200 ms a frame until the gener
 |---|---|
 | Download fails | The mode goes back to Off; "Not installed: <reason>. Choose a mode to try again." on a Result row (and a toast). Details: `[FG] download:` in the log. Unverified files are never installed |
 | Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
-| Installed files changed or damaged | Fetched again at the next start with a mode on, not during the game. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
+| Installed files changed or damaged | Fetched again at the next start with a mode on. One found during the game turns frame generation off, and picking a mode downloads it again. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
+| No frame that can be generated from for 3 s of a fight (the HUD layer fails, an unknown blend, no HUD mark) | Real frames at the full rate (the 2x to 4x cap is lifted), tried again after 30 s, then 60 s, up to 5 min; `[FG] stepping back:` in the log |
 | Reply late | Real frames until it comes |
 | Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
 | Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |
@@ -402,8 +404,8 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check
   `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
 - **The frame rate decides whether a fight starts with it, not whether it keeps it.** A fight that starts at 30 runs without it (the frames are the same
-  gameplay steps). A fight that has it keeps it when the copy drops to 30 (a Frame Rate change, frame generation 2x / 3x / 4x capping the game): every frame is
-  then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
+  gameplay steps). Online, a fight that has it keeps it when the copy drops to 30 (a Frame Rate change, frame generation 2x / 3x / 4x capping the game): every frame is
+  then a gameplay frame, shown unblended. Offline it is off at 30, as in a fight that starts there. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
   group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
   cap at 0); the switch fails both, so it does not test the two apart.
 - **At 30 with it on**, the clock-paced schedule is not read and the vertical syncs pace the fight, so the time sync moves their grid 3 ms later per
