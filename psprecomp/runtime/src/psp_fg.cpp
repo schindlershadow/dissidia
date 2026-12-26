@@ -278,7 +278,7 @@ void gate_watch(double now, double target) {
     if (generator_out()) return gate_to(false, "the generator cannot run");
     if (S.backoff.until > 0) return gate_to(false, "generation does not help here");
     if (S.backoff.again) {   // staying: a pause would only show the slower replay for a few seconds
-        if (!S.gate.stay) return gate_to(false, "measuring the rate without generation");
+        if (!S.gate.stay || S.backoff.base <= 0) return gate_to(false, "measuring the rate without generation");   // no baseline: the back-off needs this one
         S.backoff.again = false;
     }
     if (ge_draw_take_on_break()) { S.gate.pause(); return; }   // replay is off anyway (a heavy scene)
@@ -859,7 +859,7 @@ bool present(GLuint fbo) {
         if (!S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
-        g_real_only = S.backoff.until > 0 || S.backoff.again;
+        g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0));   // (a skipped pause lifts no cap)
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
     // against Off, where the picture is not on screen before the GPU has drawn it either
