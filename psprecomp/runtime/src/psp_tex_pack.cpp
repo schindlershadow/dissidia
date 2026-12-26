@@ -208,6 +208,7 @@ void init_once() {
         auto scan = [](const std::string& dir, bool main) {
             DIR* d = opendir(dir.c_str());
             if (!d) return;
+            std::unordered_set<uint64_t> pngs;   // this folder's
             while (dirent* de = readdir(d)) {
                 size_t n = std::strlen(de->d_name);
                 const bool png = n == 20 && !std::strcmp(de->d_name + 16, ".png");
@@ -218,11 +219,13 @@ void init_once() {
                 if (!parse_hex16(stem.c_str(), &id)) continue;
                 bool supplies = true;   // this folder is where the id is read from
                 if (main) { g.pack.insert(id); g.extra_dir.erase(id); }
-                else if ((supplies = g.pack.insert(id).second)) g.extra_dir[id] = dir;
+                else if (g.pack.insert(id).second) g.extra_dir[id] = dir;
+                else { auto it = g.extra_dir.find(id); supplies = it != g.extra_dir.end() && it->second == dir; }
                 if (!supplies) continue;
                 // a .png wins over an .astc of the same id in the same folder (desktop packs, a half-converted folder)
-                if (png) g.astc.erase(id);
-                else if (!file_exists(dir + "/" + stem + ".png")) g.astc.insert(id);
+                // (no stat per file: 5000 of them took 6 s on a phone)
+                if (png) { pngs.insert(id); g.astc.erase(id); }
+                else if (!pngs.count(id)) g.astc.insert(id);
             }
             closedir(d);
         };
