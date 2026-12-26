@@ -13,6 +13,10 @@ void psp_fx_set_ssr(int level);
 
 /// True when any of the effects is on.
 bool psp_screenfx_active();
+/// Whether a frame with the effects that are on can be recorded and replayed (psp_ge_draw.h "Frame replay").
+bool psp_screenfx_replays();
+/// Once per present: the effects' textures go when all effects have been off for PSP_FX_IDLE_PRESENTS presents (psp_post.h).
+void psp_screenfx_idle();
 /// The game module reports the stage being fought (-1 = unknown / no battle); used for per-stage lighting looks.
 void psp_set_stage_id_provider(int (*fn)());
 int psp_stage_id();
@@ -59,6 +63,8 @@ struct ScreenFxScene {
     float view[12];        // PSP view matrix, 4x3 column-major (3 floats per column, the last column the translation)
     float near_z, far_z;   // glDepthRange of the scene's draws
     float clear_z;         // what the buffer's depth was cleared to (the sky / background)
+    const float *was_view = nullptr, *was_proj = nullptr;   // recorded for replay: the camera of the frame before (null: none)
+    int late = -1;         // and the projection's number for the late turn (ge_shader_set_late)
     bool rt_fx = false;    // psp_rt.h: the scene also has an effects layer (blended draws), traced by the reflection
     GLuint fx_color = 0;   // screen-space effects layer (psp_ge_draw.cpp fxl_*): blended draws, RGBA8 (alpha = coverage) + depth texture; 0 = none
     GLuint fx_depth = 0;
@@ -66,6 +72,7 @@ struct ScreenFxScene {
     bool refl_table = false;   // psp_refl_table.h is active: only surfaces in the reflectivity mask reflect (none without triangles)
     const float* refl_tris = nullptr;   // the reflective draws' triangles (psp_ge_draw.cpp g_rml_tris): per vertex clip x y z w + material byte
     int refl_nverts = 0;
+    const float *refl_tris_was = nullptr, *refl_mesh_was = nullptr;   // recorded for replay: both lists on the frame before (null: they stand still)
     const float* refl_mesh = nullptr;   // the stage meshes' part of them: each vertex once (the same five numbers) and the triangles by number
     const uint32_t* refl_mesh_idx = nullptr;
     int refl_mesh_nverts = 0, refl_mesh_n = 0;
@@ -74,6 +81,7 @@ struct ScreenFxScene {
     float glow_lights[12][9];
     int n_fx_lights = 0;       // lights from glowing effects (psp_ge_draw.cpp fx_blob_lights): x y z, r g b, radius, intensity, clear
     float fx_lights[8][9];
+    float fx_lights_was[8][9]; // the same ones on the scene before
 };
 
 /// Apply the effects to the colour of `fbo` (w x h texels, colour texture `color_tex`, depth renderbuffer attached).

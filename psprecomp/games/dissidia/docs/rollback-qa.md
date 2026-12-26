@@ -56,10 +56,12 @@ Checks per run (all must hold; the name is what `failing checks` lists):
 - `copies_alive`, `no_crash` (SIGSEGV / abort / 0xCDCDCDCD ...), `no_cloud_sync`, `no_drawsync_timeout` (DrawSync timeout, GE command limit), `rollback_active`, `checks_ran`.
 - `no_divergence` / `repaired_in_time` / `agree_at_end`: a differing state check (`check at frame N differs`) must be followed by an agreeing one on the same copy within 10 s; none may stay open; fault scenarios additionally need `fault_detected`.
 - `resim_exact` (determinism): no `VERIFY` line; `forced_rollbacks_ran`: enough forced rollbacks happened.
+- `rb_pace_kept`: no `[ROLLBACK] PACE:` line (a rollback moved the frame timer's last flip). `fps_not_fast` (`det_force7_30`): median <= 30.4 fps.
+- `no_lasting_lead` (`net_ts_lead`, `net_ts_lead_drop30`, `det_rate_flip`): the lead (`PSPRECOMP_TEST_TS_LOG=60`) is never over 2.5 frames for 300 frames or longer.
 - `no_stall`: at most 1.5 s between two agreeing checks (every 10 frames), outside injected fault windows; `fps`: lowest 5 s sample >= 93 % of the setting (copies <= 60 fps).
 - `no_wait_storm` (<= 15 `waiting for the other player` / `rollback: waiting` lines in 10 s), `rollback_depth` (<= `PSPRECOMP_ROLLBACK_MAX` 8, +4 for forced rollbacks), `scan_cost` (<= 4 ms/frame), `undo_size` (<= 400 kB/frame),
   `no_memory_growth` (RSS slope <= 25 MB/min after the first 20 s; 8 MB/min in the soak), `battle_not_ended_early`.
-- `fault_rb_off_one`: PASS when the copies agree and play on, or the mix is reported (toast / fallback line); FAIL on a silent desync.
+- `fault_rb_off_one`: PASS when the copies agree and play on (both in lock step: the copy with rollback steps down), or the mix is reported (toast / fallback line); FAIL on a silent desync.
 - `fault_peer_leaves`: the survivor must stay alive and answer its debug socket, and log `battle ends` within 30 s.
 - Baselines (`rollback=False`) only check crash / agree / link; stall and fps are not judged (lock step at 100 ms is slow by design).
 
@@ -76,8 +78,8 @@ Not covered: PvE tag battles (no scripted walk), 3+ humans (`mp_diverge --mode t
 20 runs at SIMLAG 100,20,2; at most 1 resync per run, each < 500 ms, at SIMLAG 250,60,10 (10 runs); every fault scenario PASS; soak PASS with 0 divergences
 and RSS slope <= 8 MB/min; tag 2v2 at SIMLAG 100 in 10 runs with 0 divergences; the `ROLLBACK=0` baselines PASS; 10 Deck-vs-RP6 fights (`device`,
 results under `~/dissidia/rollback_qa/device/`). The gate is INCOMPLETE until the run counts are reached, FAIL as soon as one run breaks a criterion.
-The exactness check is the existing `VERIFY` line (the 66 hashed values); when the full-state hash lands in `rollback.cpp` and prints through the same
-`[ROLLBACK] VERIFY:` line, nothing changes here. Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
+The exactness check is the `[ROLLBACK] VERIFY:` line (the 66 hashed values). `VERIFY-FULL` (the full-state hash, first 30 only) differs on nearly every frame
+and is not a failure: it also covers what the re-simulation does not redo, such as drawing (multiplayer.md). Not judged by the gate: BGM continuity and flashing (need eyes / ears), re-sim p99 per rollback, the Deck's
 logic fps p5. EX Burst / summon / assist coverage: `gate_det_chords` presses L+R, R+Circle, Triangle+Circle, Square+Cross chords in the random pads
 (15 % of the presses), but nothing checks that an EX Burst or summon actually happened (the walk has no script player; `PSPRECOMP_TEST_SCRIPT` only
 exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_diverge.py`'s KO list in the `tag2_*` runs).
@@ -99,7 +101,7 @@ exists for the offline `battle_test.py` runs, and a tag-KO comes only from `mp_d
 | net_reorder (20,120,0) | 3 | 0 | 3 | 2 | 3 | |
 | net_30v60_100 | 5 | 0 | 5 | 3 | 3 | |
 | det_force* (6 scenarios x 2) | 11 | 1 | 2 | 2 | 6 | **0 VERIFY mismatches in all 11 runs** (the exactness holds); failures are GE / fps / splits |
-| fault_* (9 scenarios x 2) | 15 | 1 | 11 | 6 | 8 | rb_off_one PASS (ends the match at frame 12, see below) |
+| fault_* (9 scenarios x 2) | 15 | 1 | 11 | 6 | 8 | rb_off_one PASS (ended the match at frame 12 then, see below) |
 | soak_10min | 1 | 0 | 1 | 1 | 1 | the fight ran 6177 frames (3.4 min of the 10), then one copy froze |
 
 Over all 61 valid runs: divergence seen in 45 (74 %), still open at the end in 29 (48 %); first differing check at frame 10 in 19 runs, <= 100 in 29 runs;
@@ -455,7 +457,7 @@ Runs: `~/dissidia/rbqa1211/{ls,ls0,fv,fv2,fv3,gl,gd}`. Lock step = `RBQA_ENV='PS
   - `PSPRECOMP_ROLLBACK_STARTDIFF=2` with a read-marking build (`[RDLEAK]`; `recomp.h` `psp_rmark` / `psp_rwmark` into a per-word map,
     `psp_rmap_set`, `runtime/src/psp_memory.cpp`; diagnostic tree `~/dissidia/work_rmap` with a patched `output/include/recomp.h`, the emitter does
     not emit the marks): the words a replayed pass READ before writing them whose bytes differed from its first pass's start. `PSPRECOMP_RWATCH=lo-hi,...`
-    records a short backtrace for every read of a watched range (`[RWATCH]`, resolve with `addr2line -f -e psprecomp_runtime`).
+    records a short backtrace for every read of a watched range (`[RWATCH]`, resolve with `addr2line -f -e psprecomp_runtime`; source lines need a build with `-DPSPRECOMP_DEBUG_INFO=ON`).
     Results (rd0 / rw0 / rw1, forced FFA): (1) the sound pool's free list (`0999D954`, `0999DF68`, `09B4CF9C`, class FS/T: the live sound task frees
     nodes, never undone) and the fighter's sound handle `+0xCF4` (DC/T); (2) the camera matrices `08C10EB0..`, `08C11500..`, `0BD17Bxx` (P/R, from the
     second replayed pass on: the replayed pass's camera update ran with our hooks' real-time state), read mostly by `FUN_08940ccc` (callers
@@ -850,7 +852,7 @@ Reproduce a 1-on-1 failure with `tools/rollback_suite.py run --only <scenario> -
 6. **Faults not always detected**: `fault_corrupt_pad_300_r1` (B plays another pad than it sent) shows no differing check at all (`fault_detected`), `fault_corrupt_20_load_r0` likewise: a divergence injected during the loads is not noticed in 1 of 2 runs. This is a silent desync.
 7. **Rollback depth above the limit**: 30 of 61 runs have rollbacks of 9 or more frames (`PSPRECOMP_ROLLBACK_MAX` = 8; histogram 9+ bucket up to 63 per run). Probably a resync's re-simulation counted as a rollback, otherwise the limit is not enforced.
 8. **Scan cost** above 4 ms/frame in 9 runs (3 ms during learning is expected; the doc says ~1 ms); **RSS growth** above 25 MB/min in 5 runs (no growth in the 3-minute `det` runs of the same kind, so related to resyncs / the GE problem); soak slope 0.8 MB/min while the fight lasted.
-9. **ROLLBACK=0 on one side only**: not a bug, graceful. The copy with rollback waits, the lock-step copy ends the match at frame 12 with `the battles differ` (no silent desync); a toast explaining the mismatch (different rollback setting) would help the player.
+9. **ROLLBACK=0 on one side only**: both copies now play that fight in lock step (multiplayer.md "Different settings in one fight"). Before, the lock-step copy ended the match at frame 12 with `the battles differ`.
 10. Infrastructure: the menu walk fails to link in 13 % of runs (`ERROR`); it is not a rollback finding but halves the throughput.
 
 Fixed 11 Dec (tag 2v2 / FFA rollback QA, `mp_diverge.py` lan + internet runs; details in testing.md "Known issues"):
@@ -2188,6 +2190,14 @@ The damage module arrays (`g_afd_*`) had 8 entries for up to 10 extras, so the 9
 
 **Terra herself: gear that was not hers.** The Deck's Terra (char 11) was tagged into the SLOT body, so the extras' missing entries never touched her. Her save record held "Side By Side" (accessory 212: effects 0xEC EX Force Absorption Disabled and 0x53 EX Gauge Freeze) next to "Together As One" (211: 0x82, EX Force absorption -40 %). 0xEC makes her intake range 0 and 0x53 drops every gain. The player never equipped it: our bug put another character's set in the save, see the next section. `[EXFX]` (TAGTEAM_LOG) lists a fighter's range, EX effects and gear ids whenever they change.
 
+### 26 Dec: a cut-in one frame longer, second cause: the loading loop's UI update came after the scene
+
+**Symptom.** An online 3v3 split at a summon cut-in: the fighters stepped again at frame 909 on A and 908 on B, `battle_clock` one step apart. B had stalled for seconds just after the summon.
+
+**Root cause.** The fix of 22 Dec (below) ran the missing UI update after the whole loading pass. In a normal pass the UI task comes before the battle scene (docs/battle-engine/tasks.md). For most frames the order does not matter. When the cut-in looks at its banner in exactly the frame that the loading loop delivers, it saw the banner one step behind and ended a frame late. With a summon at frame 560 that is frame 571 alone: 10 of 10 fights that delivered 571 there split, none of 14 that delivered another frame first.
+
+**Fix.** `dissidia_rb_load_ui` runs the update right before the scene list (`task_run_hook`). `PSPRECOMP_TTRB_LOADUI_LATE_OLD=1` = old (3 of 3 split, with the fix 0 of 6). Check: `mp_rb_loadui_order`.
+
 ### 22 Dec: cut-ins and EX Bursts one frame longer on one copy (ffa_worst)
 
 **Symptom.** `ffa_worst` split about 1 run in 4. Once a summon cut-in ended at frame 716 on A and 717 on B; once a CPU Kain's EX Burst reached stage 8103 a frame later on B (first field: `extras`).
@@ -2269,7 +2279,7 @@ without a check (the serving side did check), so a damaged packet read and wrote
 end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGECHECK_OLD=1` = old, check `mp_rb_badpage`
 (the host sends one garbage number: `PSPRECOMP_ROLLBACK_TEST_BADPAGE=1`).
 
-## Three bugs behind failing checks (24 Dec)
+## Room, rotation and tag-in bugs found by failing checks
 
 - **The next room after the host dropped mid-fight.** The player list of the old battle (`g_snap`) stayed valid in the new group, so
   Free-for-all counted as off there and a guest stayed on the retail Party Select. The list is dropped when the group changes
@@ -2282,3 +2292,11 @@ end of the RAM is now named in the log and ignored. `PSPRECOMP_ROLLBACK_RS_PAGEC
 
 The harness waits by the battle's own clock now (debug socket `G tt.clock`): on a loaded PC a press at "9 s" of wall time landed at
 another moment of the battle, or after the run.
+
+### 25 Dec: open
+- **Out of step at frame 0 of the second online match of a session (seen once): fixed 25 Dec.** One word of fighter 1 (+0x480) was 28 on the host and 30 on the other copy. It was
+  the auto-repeat timer of a pad slot from the match before: a player who had come back from the bench as an extra had his own controller and pad slot, their memory went back to the
+  heap with the battle, and the pad hooks went on updating both addresses until the next lock-step start, for another number of frames on every copy. In match 2 that memory was
+  fighter 1. `dissidia_ttnet_drop_extra_pads` (tagteam_net.cpp) lets the extras' pads go when the battle ends and when the next one is set up. `PSPRECOMP_TTLOCK_STALEPAD_OLD=1`:
+  old, with a `[TTLOCK] STALE PAD` line. Check `sp_battle_reset`. The online mismatch itself was not staged again.
+- **Not covered by a check:** an online rollback across a `[FINSCRUB]`.

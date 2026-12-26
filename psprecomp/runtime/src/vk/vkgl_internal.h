@@ -18,6 +18,15 @@ constexpr int kMaxAttribs = 6;   // the runtime's vertex shaders use locations 0
 constexpr int kMaxSamplerBindings = 5;
 constexpr uint32_t kUboRange = 4096; // descriptor range of the dynamic UBO (>= any program's block)
 
+// Where an image stands on the command stream. Shared by every copy of an Img value (a deferred destruction holds one).
+struct ImgCell {
+    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;   // after everything recorded, and every take played, so far
+    uint64_t used_serial = 0;                           // submission serial of the last command stream use
+    uint64_t take = 0;                                  // newest take that uses the image (vkgl_core.cpp "Takes"; 0 = none) ...
+    uint32_t take_ent = 0;                              // ... and its entry in that take's image table
+    uint64_t view = 0;                                  // the last take whose play drew into it
+};
+
 struct Img {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
@@ -26,9 +35,8 @@ struct Img {
     VkFormat fmt = VK_FORMAT_UNDEFINED;
     int w = 0, h = 0, levels = 1, valid_levels = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
-    VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
     bool shared_mem = false;         // its memory can be given to another image (dynamic resolution)
-    uint64_t used_serial = 0;        // submission serial of the last command stream use
+    ImgCell* cell = nullptr;         // made with the image, freed with it
     uint64_t gen = 0;                // unique per created image (framebuffers compare it; handles can be reused)
     bool valid() const { return image != VK_NULL_HANDLE; }
 };
@@ -40,6 +48,28 @@ struct SamplerParams {
 };
 
 struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; };   // site: the caller that made it (PSPRECOMP_VK_TEXSITES)
+
+// The textures by name. A name is never used again (one that is still noted somewhere must not lead to another texture), and tag fights use up thousands a
+// minute. So the names are in pieces of 1024, and a piece whose textures are all gone is freed.
+struct TexTable {
+    struct Piece { std::unique_ptr<Tex> t[1024]; int alive = 0; };
+    std::vector<std::unique_ptr<Piece>> pieces;
+    GLuint next = 1;
+    GLuint add() {
+        if (next / 1024 == pieces.size()) pieces.emplace_back(new Piece());
+        Piece& p = *pieces[next / 1024];
+        p.t[next % 1024].reset(new Tex()); p.alive++;
+        return next++;
+    }
+    Tex* get(GLuint id) const { const Piece* p = id && id < next ? pieces[id / 1024].get() : nullptr; return p ? p->t[id % 1024].get() : nullptr; }
+    void remove(GLuint id) {   // (the texture exists)
+        std::unique_ptr<Piece>& p = pieces[id / 1024];
+        p->t[id % 1024].reset();
+        if (!--p->alive && id / 1024 != next / 1024) p.reset();
+    }
+    template <class F> void each(F f) { for (auto& p : pieces) if (p) for (auto& t : p->t) if (t) f(*t); }
+};
+
 struct Rbo { Img img; GLenum ifmt = 0; };
 struct Sampler { SamplerParams sp; };
 
@@ -55,6 +85,7 @@ struct Buffer {
     size_t read_lo = 0, read_hi = 0;
     uint64_t mirror_epoch = 0;   // == g_mirror_epoch: noted draws (mirror_to) still have to read [note_lo, note_hi). A range of its own:
     size_t note_lo = 0, note_hi = 0;   // merged with the one above it would grow over the whole ring in a frame and force copies
+    uint64_t take = 0;                  // newest take that reads the store: it may do so again until the take is retired
 };
 
 struct Fbo {
@@ -83,8 +114,18 @@ struct Program {
     uint64_t uid = 0;                   // unique per link: shader module handles can be reused after a delete, this cannot
     std::vector<uint8_t> shadow;        // uniform block contents
     bool dirty = true;
-    uint32_t last_offset = 0;           // dynamic offset of the last upload of `shadow`
-    uint64_t upload_epoch = ~0ull;      // frame epoch of that upload: every frame slot has its own UBO ring, so it is only valid in that frame
+    uint32_t last_offset = 0;           // dynamic offset of the last upload of `shadow` ...
+    VkDescriptorSet last_set0 = VK_NULL_HANDLE;   // ... in the uniform memory this set points at
+    uint64_t upload_epoch = ~0ull;      // recording (Frame::stream) of that upload: every recording has its own uniform memory
+    // Takes: the matrices a take blends between two game frames. boff: their place in the uniform block (-1 = the program has none), in
+    // the order world, view, proj, uvxf, bones. prev: the values of the frame before, for the next draws (take_prev).
+    int boff[5] = {-1, -1, -1, -1, -1};
+    bool prev_on = false;
+    int prev_bones = 0;
+    int late = 0, late_proj = 0;        // take_late
+    std::vector<float> prev;
+    struct PrevUniform { int loc; uint32_t off; std::vector<float> v; int turn = 0, proj = -1; };
+    std::vector<PrevUniform> prev_u;    // take_prev_uniform
     int unit[kMaxSamplerBindings] = {};
     int psize_idx = -1;                 // index of u_psize in conv.uniforms, if any
 };
@@ -162,7 +203,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err);
 void core_shutdown();
 size_t core_warm_pipelines(void (*progress)(int, int));   // vkgl_core.cpp: build the pipelines of earlier runs (see "Pipeline cache + warm-up" there)
 bool rt_set_scene(const float* xyz, uint32_t tri_count, const uint32_t* tri_cols, const float* fx_xyz, uint32_t fx_tri_count, const uint32_t* fx_cols,
-                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
+                 const float* st_xyz, uint32_t st_count, const uint32_t* st_cols, uint64_t st_version, const float* xyz_was, const float* fx_was);   // PSPRECOMP_VK_RT ray-query scene (psp_rt.h)
 bool rt_available();
 int rt_default_level();   // rt_available() only
 void core_set_hdr(bool on);
@@ -180,6 +221,7 @@ int core_hdr_encoding();
 const char* core_hdr_reason();
 const char* rt_unavailable_reason();
 void core_swap();
+bool core_swap_ready();
 void core_set_vsync(int v);
 void core_drawable(int* w, int* h);
 void core_drawable_query(SDL_Window* window, int* w, int* h);   // current window size; resizes the default framebuffer

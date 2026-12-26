@@ -46,6 +46,9 @@
 **Frame Rate -> Unlocked** (last choice after 240; saved as `fps=1000`, `PSPRECOMP_FPS=1000`) draws the battle as often as the
 device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_display_set_unlocked` (`runtime/src/hle/psp_hle_display.cpp`):
 
+- With Vulkan the pictures come from the [frame replay](#frame-replay-vulkan-on-by-default-psprecomp_replay0-turns-it-off): one per
+  refresh with vertical sync on, up to `PSPRECOMP_UNLOCK_MAX` a second with it off. The rest of this list is the way without it (OpenGL,
+  online, screen effects on).
 - Only in the fight itself (30 Hz logic running, paced by the real-time clock). The vblank wait then does not sleep to the next
   boundary; the only floor is `PSPRECOMP_UNLOCK_MAX` frames per second (default 1000) so a trivial frame does not spin a core.
   Gameplay stays at 30 Hz by the clock and the frames between are interpolated by the clock's phase (the 30 Hz pacing uses the
@@ -87,8 +90,27 @@ In multiplayer the lowest rate any player asked for wins, whatever the values.
 Above 30 fps the battle can run its gameplay at the PSP's 30 updates a second instead of `rate` updates with a smaller step: every
 `rate / 30`-th frame is a gameplay frame (timer step 2); the frames between are drawn-only (step 0). Native high-rate play can never
 match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms frame; with 30 Hz logic every move plays as at 30 fps
-(docs/testing.md "30 Hz logic" for the parity results).
+(docs/testing.md "30 Hz logic" for the parity results). With Vulkan, in a fight on one machine, the
+[frame replay](#frame-replay-vulkan-on-by-default-psprecomp_replay0-turns-it-off) takes the place of the drawn-only frames.
 
+- **Online the setting does not turn it off** (`logic30()`): a lock-step frame is a 30 Hz frame for the other player and the rollback. With it off on one copy or
+  on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check
+  `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
+- **The frame rate decides whether a fight starts with it, not whether it keeps it.** A fight that starts at 30 runs without it (the frames are the same
+  gameplay steps). A fight that has it keeps it when the copy drops to 30 (a Frame Rate change): every frame is
+  then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
+  group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
+  cap at 0); the switch fails both, so it does not test the two apart.
+- **At 30 with it on**, the clock-paced schedule is not read and the vertical syncs pace the fight, so the time sync moves their grid 3 ms later per
+  gameplay frame (`psp_display_slip_ms`; checks `net_ts_lead_drop30`, `net_ts_lead_fg2`). It slept a whole 33 ms frame once that much was due before:
+  with frame generation on, a late frame goes at once (up to half a sync late), and the loop was back on the grid a frame later, so 2x at a cap of 60
+  stayed 3.5 to 4.6 frames ahead after 590 ms of slowing down. The grid moves the same way in a fight that starts at 30 without 30 Hz logic. A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
+  frame, and the undo restores every line changed since the target pass, the frame end's included. Put back, the next frame waited one vblank less, so at 30
+  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). `PSPRECOMP_ROLLBACK_LASTFLIP_OLD=1` = put back. Checks
+  `rb_pace_kept` (every scenario) and `fps_not_fast` (`det_force7_30`).
+- **A harmful lead** is more than 2.5 frames for 300 frames or longer (GGPO's time sync leaves leads under 3 frames alone and corrects at most every 240
+  frames). Check `no_lasting_lead` in `net_ts_lead` (30 against 30 from the start), `net_ts_lead_drop30` and `det_rate_flip` (60 <-> 30, no hitch): the lead,
+  logged every 60 frames (`PSPRECOMP_TEST_TS_LOG`); a lead that starts in a run's last 300 frames is not judged.
 - **Pacing** (`l30_decide_next`): in play a gameplay frame is due every 33.3 ms of real time (the frame shown nearest to it runs the
   gameplay), and each frame is blended by the time actually passed since the last gameplay frame. Counting frames instead (every
   rate / 30-th frame, phases k/n) looked jittery on the RP6 at 120 fps while moving: it drops ~7 % of frames, and a late frame then
@@ -111,7 +133,7 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
 - **Copies of one mesh** (floating crystals, pillars, lamps) share their draw key and were told apart by their order in the list only. One entering or leaving the view
   shifted the rest, each met a neighbour more than 3 m away and was drawn without a blend: it stood still for a gameplay frame while the stage moved on, a fast flicker
   while the camera turns (23 Dec, user, RP6 at 120). `ip_pair` (psp_ge_draw.cpp) now pairs by place, and a piece with nothing to continue is drawn through the blended camera.
-  `PSPRECOMP_INTERP_PAIR_OLD=1` = old; check `tools/interp_pairs_test.py`.
+  Check `tools/interp_pairs_test.py`.
 - **Random sequences** (0x09AF84D0, 0x09AFB89C) are put back after drawn-only frames (measured: not drawn from there; a guard).
 - **"Not updated for N frames" = gone is wrong above 120 fps.** With 30 Hz logic an object updates every rate / 30 frames (5 at 150, 8 at 240), so
   a check like `g_tick - seen > 4` drops it on the last frame(s) before each update: it flickers at 150+ fps and is fine at 120 (4 frames). Two such bugs so
@@ -148,18 +170,73 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   it lengthened hitboxes, extra hits at 60 / 120 fps).
 - **Drawing the frames between** (runtime/src/psp_ge_draw.cpp, `PSPRECOMP_INTERP`): the game module tags each display list with
   (gameplay generation, phase) via `ge_interp_set_frame`; the render queue hands the tag to the renderer per list. On gameplay frames the
-  world / view / projection / bone matrices, texture-gen matrix and texture scale / offset of every 3D draw are recorded, keyed by the
-  draw's identity and occurrence (with a looser key without the vertex / index addresses for double-buffered vertices such as weapons).
-  Drawn-only frames draw with those values blended between the last two gameplay frames by phase (1, default: smooth, up to one 30 Hz
-  frame behind) or extrapolated from them (2); 0 draws the last gameplay frame as is. 2D (through-mode) draws, moves over 3 m and camera
-  cuts (the eye jumps over 3 m) are not blended. Effects whose vertices the CPU writes each update still move at 30 Hz.
+  world / view / projection / bone matrices, texture-gen matrix and texture scale / offset of every 3D draw are recorded. The frames
+  between draw with those values blended between the last two gameplay frames by phase (1, default: smooth, up to one 30 Hz
+  frame behind) or extrapolated from them (2); 0 draws the last gameplay frame as is.
   A texture offset that changes by over 1/16 of the texture in one gameplay frame is blended only if the change repeats the two before (a
   scroll); otherwise it is a flipbook step and is shown as it jumps (19 Dec, EX core ring, `PSPRECOMP_INTERP_UVSTEP_OLD=1` = blend steps up to 1/2).
-  A stage is up to 5,000 draws a frame, so this has to be cheap per draw: the camera is recorded once for all draws that share it (`IpTab::cams`), bones only for
-  skinned draws, and a run of draws with the same GE state shares one blended camera (`IpRun`). A draw that stands still (its world matrix and texture offsets are those
-  of the gameplay frame before) also keeps the same state number through its run (`kIpStill`), so the draw-key cache of `fast_prim` serves the whole run; without that every
-  blended draw built its key again. Draws come in the order of the frame before 99 % of the time, so `find_next` tries the next record before it
-  looks a draw up. `PSPRECOMP_KEYCACHE_VERIFY=1` compares each cached key with a fresh one.
+  - **Which draw was which** (`IpTab`, `ip_guess`): the game draws its things in a fixed order; one that ends drops out, a new one joins, the
+    others keep their turn. So the draws of one kind (texture, vertex format, count) form a chain, and a draw is looked for from the last one
+    found on, by where it should be by now. A particle also keeps its size for as long as it lives. Against real frames in between (the logic
+    at 120 Hz) 99.5 % of the draws find the right partner; the draw with the same address, the old rule, is the right one for 94 to 96 %.
+    `PSPRECOMP_INTERP_GUESS=0`: the old rule.
+  - **Turns**: an object's world matrix is turned about its axis and moved, not blended number by number, which made things that spin fast
+    shrink half way (`PSPRECOMP_INTERP_TURN=0`: number by number). A draw whose partner cannot be the same thing (a cut, a teleport) stays as
+    it is; how far it may move follows how far it moved before.
+  - **Pieces that stand still**: a stage is up to 5,000 draws a frame, most with the transforms of the draw before. Such a draw takes that one's blend
+    and its state number as they are (`IpBlend`; 3 of 4 blended draws), so it also shares its batch key. Bones are copied for skinned draws only.
+    Check after a change here: `PSPRECOMP_KEYCACHE_VERIFY=1` logs `[KEYCACHE]` lines that must say 0 mismatches.
+  - **Effect meshes** whose vertices the CPU writes each update (trails, bolts, debris) are blended vertex by vertex, or piece by piece where
+    pieces come and go (`PSPRECOMP_INTERP_MESH=0`, `PSPRECOMP_INTERP_SPLINE=0`: they move at 30 Hz).
+  - **2D draws** of the same kind and count that moved a little (HUD bars sliding in, gauges, captions, fades) are blended too in a frame replay
+    (`PSPRECOMP_INTERP_2D=0`: they move at 30 Hz).
+  - `PSPRECOMP_INTERP_LOG=<n>`: statistics every n gameplay frames, with a check of the partners by their vertices. `PSPRECOMP_INTERP_TRACE=1..4`:
+    `[SETFB]` / `[PRESENTED]`, tags, `[IPFLAT]` (each 2D draw). `PSPRECOMP_INTERP_DUMP=<file>[,<first gen>,<frames>]` writes the draws of a
+    fight for offline comparison.
+
+## Frame replay (Vulkan; on by default, `PSPRECOMP_REPLAY=0` turns it off)
+
+With drawn-only frames the game's whole drawing code and a display list of about 3,000 draws run for every picture: at 144 Hz that is most of the
+CPU time of a fight. The frame replay leaves the game at the PSP's 30 frames a second. Each frame's display list is recorded once on the graphics
+card together with the matrices of the frame before, and the card draws the recording again for every picture, each time blended for the moment
+that picture is on the screen. A picture between costs one small submit: no game pass, no list, the same picture (docs/GRAPHICS.md "Frame replay").
+
+- **When** (`replay_wanted`, framerate.cpp): 30 Hz logic would run (a rate above 30, in the fight), the renderer can (`ge_draw_take_ok`: Vulkan,
+  no debug camera; screen effects and ray tracing are replayed too). It stays on in the pause menu. Else the drawn-only frames above are used. The log says
+  `[REPLAY] on` / `off`.
+- **The game then runs exactly as at 30 fps**: `g_rate` is 30, no drawn-only frame exists, everything in "30 Hz logic" that is about them does not apply.
+- **Online**: to the others this machine plays at 30 fps, so the replay is on where such a player may have their own rate (multiplayer.md "Frame rate"):
+  1-on-1 with or without rollback and tag battles in lock-step, not tag battles with tag rollback. Drawing is behind the exchange of the pads and changes
+  nothing in it. `PSPRECOMP_NET_REPLAY=0`: drawn-only frames in linked sessions.
+- **What it repairs on the way**: a full-screen effect the game shows for a number of drawn frames had that number of *pictures* above 30 fps. The
+  white flash that ends an EX Burst lasts 0.46 s on the PSP (30 and 60 fps: 0.45 to 0.47 s), two flashes of 0.04 s with drawn-only frames, and
+  0.46 to 0.49 s with the replay.
+- **Delay**: a game frame is shown from a fixed delay after its start on, and reaches its own state 1/30 s later. The delay is what the machine needs to
+  have a recording ready in time (12 to 15 ms on a laptop, `psp_replay.cpp`); it moves by at most 8 % of the time that passes, which cannot be seen.
+- **Input** (`psp_display_defer`, `hand_over_list`): the game builds a frame's display list and sends it in its next frame, after the wait between the
+  two, so on a PSP a finished list lies ready for most of a frame. With the replay the list is sent at the end of the frame that built it (the game's
+  own two functions for that, `SEND_LIST` and `BEGIN_LIST`, run there; the next frame's calls then find it done), and the wait comes after it. Key press
+  to the first moving picture, 60 presses each: 72 ms with drawn-only frames, 63 ms with the replay. A rollback at the start of the next frame finds the
+  list already drawn, so it costs no picture.
+- **Camera at the display's rate** (`late_view`, camera.cpp; `PSPRECOMP_LATE_CAMERA=0` turns it off): the right stick and the mouse turn the view of
+  every picture, not only of every game frame. The turn is worked out when the picture is drawn, for the moment it is on the screen, so the camera
+  follows the hand after about one picture instead of about 50 ms.
+  - The game's own frames look ahead by the measured time until they are shown (`g_late_lead`), and the picture gets the difference between the turn
+    now and the turn its two frames have. What the game leaves out because it is outside the view is worked out for a picture 12 % wider
+    (`PSPRECOMP_LATE_CAMERA_ROOM`), so no hole shows at the sides during a quick turn; the picture itself stays as wide as it is.
+  - At most 20 degrees (11 up or down) are added to a frame. It fades in and out over 0.15 s where the game frames the scene (EX Burst, cut-ins), and
+    rests while the game stands still. With the replay only: with OpenGL and at 30 fps the camera turns once a game frame.
+  - Only the pictures change. The game sees the camera of its own frames, as before.
+  - When the game is late (no camera update for 0.12 s) the turn waits for it; after 0.3 s, as in the pause menu, the picture settles on the last
+    game frame's camera. `PSPRECOMP_GAME_SLOW=140:20` makes the game late on purpose.
+  - `PSPRECOMP_LATE_CAMERA_LOG=<n>`: a `[LATE]` line for each picture (the turn, the frame's, what was added, the direction before and after).
+    `_TEST=<yaw>[,<pitch>]` (radians) turns every picture by that much more: with `PSPRECOMP_CAM_FORCE_YAW` and `_PITCH` at the same angles and
+    `PSPRECOMP_LATE_CAMERA=0` in a second run, the two pictures have to be alike (`PSPRECOMP_CAM_DIST_TC=0` in both).
+- **What the HUD's own layer shows over a fighter** (overhead bars, damage numbers, the eyes and the chevron of a lock-on, the entrance effect, Training's
+  spheres) is placed by the renderer in every picture: tag-team.md "Parts over the fighters".
+- `PSPRECOMP_REPLAY_LOG=1`: pictures and game frames a second, the delay, how even the motion is and what came late, every 5 s. "drawn unseen": recordings
+  drawn only because a later one needed them, a few at the start and under load.
+- With a test script the pacing is by frame count, so the replay is off unless `PSPRECOMP_L30_PACE=clock`.
 
 ## Notes for tools that read the fight (from Training, 9 Dec)
 
@@ -241,6 +318,10 @@ once per **update** (archive/open-questions/fx.md item 7, archive/fx-components/
 | 70 smoke path (for ch82) | m2 `0x08967438` (→ `FUN_0896C9B0`) | shift + drift | twice as fast |
 | 105 locus renderer | m2 `0x08964B40` | UV scroll `u -= P+48, v -= P+52` | texture scrolls twice as fast |
 | 106 locus history (weapon / body trails) | `FUN_0896808C` (from m2 `0x089672C4`) | one shift whenever `t += dt` reaches `last + 1`: every update at dt 2 **and** at dt 1 | trails half as long |
+
+Three effects (ch110 zoom blur `FUN_0895BDD4`, `FUN_08960478`, `FUN_0897C4C8`) have two copies of their mesh and flip between them when they
+*draw*, while the update writes the coming copy only. A drawn-only frame therefore draws the copy of its gameplay frame and leaves the number
+alone (`fx_pair_hook`, `PSPRECOMP_FX_PAIR_OLD=1`: as before, every second drawing an old copy).
 
 Fix (`runtime/framerate.cpp`, only at 60 Hz, `PSPRECOMP_FX60=0` turns it off for A/B checks): each of these runs on
 every other update of its own state block, with `instance+352` doubled for that call, so it does exactly what the

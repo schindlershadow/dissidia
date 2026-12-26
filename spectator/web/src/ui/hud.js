@@ -72,16 +72,17 @@ export class Hud {
     } else {
       const n = match.fighters.length, half = Math.ceil(n / 2);
       this.top = h('div', { class: 'hud-top' });
-      for (const t of [0, 1]) { const c = h('div', { class: 'hud-col t' + t }); c.style.setProperty('--n', t ? n - half : half); this.cols.push(c); }
+      for (const t of [0, 1]) { const c = h('div', { class: 'hud-col t' + t }); c.style.setProperty('--n', half); /* both halves use the same columns: every plate is as wide as the others */ this.cols.push(c); }
       this.plates.forEach((p, i) => this.cols[i < half ? 0 : 1].append(p.el));
       this.top.append(this.cols[0], this.mid, this.cols[1]); this.el.classList.add('hud-ffa'); this.el.append(this.top);
     }
     this.el.dataset.teams = teams;
   }
-  update(sample, dt) {
+  /** t0 = where the recording starts: without a time limit the clock counts from there, as the replay bar and the match log do */
+  update(sample, dt, t0 = 0) {
     if (!sample) return;
-    const sec = String(sample.timer);
-    if (sec !== this._timer) { this.clock.firstChild.textContent = fmtClock(sample.timer); this._timer = sec; this.clock.classList.toggle('low', !!this.match.limit && sample.timer <= 30); }
+    const tm = this.match.limit ? sample.timer : Math.max(0, Math.floor(sample.t - t0)), sec = String(tm);
+    if (sec !== this._timer) { this.clock.firstChild.textContent = fmtClock(tm); this._timer = sec; this.clock.classList.toggle('low', !!this.match.limit && sample.timer <= 30); }
     { const sb = (sample.ents || []).find((e) => e.kind === 7), v = sb ? sb.type : -1; if (v !== this._sb) { this._sb = v; this.sbrv.hidden = v < 0; if (v >= 0) this.sbrvNum.textContent = fmtNum(v); } }
     // within a team, only the active member shows full; others collapse to a thin chip
     const activeByTeam = new Map();

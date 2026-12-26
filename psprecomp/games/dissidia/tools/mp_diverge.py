@@ -221,6 +221,11 @@ def extract(text, nick):
     return r
 
 
+def forced_never_ran(env, texts):
+    """PSPRECOMP_ROLLBACK_FORCE was asked for, but no copy rolled back (tag team and free-for-all rollback have switches of their own, off by default)."""
+    return env.get('PSPRECOMP_ROLLBACK_FORCE', '0') != '0' and not any('[ROLLBACK] REDO frames' in t for t in texts)
+
+
 def compare(ea, eb, min_frames, nores=False):
     """List of failure strings: everything that must be equal on both copies."""
     bad = []
@@ -439,6 +444,8 @@ def main(argv):
         time.sleep(6)   # the last NETSYNC summary
         ea, eb = extract(A.text(), 'A'), extract(B.text(), 'B')
         bad = compare(ea, eb, a.min_frames, nores)
+        if forced_never_ran(base, (A.text(), B.text())):
+            bad.append('ROLLBACK: FORCE is set but nothing rolled back (add PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1 to --env)')
         if 'Google Drive sync on' in A.text() + B.text():
             bad.append('CLOUD: a copy synced to Google Drive (the test dirs must carry no cloud.ini)')
         if a.pack:

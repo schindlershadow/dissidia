@@ -1,4 +1,6 @@
 // psp_settings.cpp — in-game settings menu. See include/psp_settings.h.
+#include "psp_env_gen.h"
+#include "psp_wait.h"
 #include "psp_relief.h"
 #include "psp_grass.h"
 #include "psp_livefx.h"
@@ -19,6 +21,7 @@
 #include "psp_rt.h"
 #include "psp_ge_texture.h"
 #include "hle/psp_savedata_dialog.h"
+#include "hle/psp_sd_buttons.h"
 #include "hle/psp_hle_adhoc.h"
 #include "hle/psp_upnp.h"
 #include "hle/psp_adhoc_pro.h"
@@ -267,7 +270,7 @@ int fsr_level() {   // the level nearest to the current setting
     for (int i = 1; i < 5; ++i) if (std::abs(k_fsr_levels[i] - s) < std::abs(k_fsr_levels[best] - s)) best = i;
     return best;
 }
-enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
+enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYNRES, ROW_FPS, ROW_FPS_MENUS, ROW_FPSCOUNT, ROW_VSYNC, ROW_WIDE, ROW_WIDE_HUD, ROW_WIDE_HUD_AMT, ROW_TALL, ROW_FOV, ROW_LOCK_RING, ROW_SOFT, ROW_BLOOM, ROW_RENDERER, ROW_AA, ROW_SHARP, ROW_BRIGHT, ROW_CONTRAST, ROW_SAT, ROW_HDR, ROW_HDR_BOOST, ROW_HDR_GAMUT, ROW_HDR_PEAK, ROW_HDR_PAPER, ROW_SSAO, ROW_CONTACT, ROW_RELIEF, ROW_GRASS, ROW_TREES, ROW_CRYSTALS, ROW_MARKS, ROW_WATER, ROW_AIR, ROW_RT, ROW_RT_SOFT, ROW_RT_CHAR, ROW_RT_REFL, ROW_RT_REFL_FX, ROW_SSR, ROW_ANISO, ROW_UPSCALE, ROW_FSR_SHARP, ROW_VOLUME, ROW_SPEAKERS, ROW_REVERB, ROW_MUTE_BG, ROW_VOICE, ROW_TEXPACK, ROW_TOUCH, ROW_TOUCH_EDIT, ROW_PROMPTS, ROW_LR_BUTTONS, ROW_CHORD, ROW_VIBRATION, ROW_MOUSE_CAM, ROW_P1_PAD, ROW_TEST_CTRL, ROW_KEYS_INFO, ROW_UPDATES, ROW_RESET_DEFAULTS, ROW_QUIT,
            ROW_NET_MODE, ROW_NET_SERVER, ROW_NET_ROOM, ROW_NET_PEERS, ROW_NET_DELAY, ROW_NET_ROLLBACK, ROW_NET_STATUS, ROW_NET_UPNP, ROW_NET_UPNP_STATUS, ROW_NET_PING, ROW_NET_AUTOSYNC, ROW_DISCORD, ROW_DISCORD_STATUS, ROW_ACH_ON, ROW_ACH_USER, ROW_ACH_PASS, ROW_ACH_LOGOUT, ROW_ACH_STATUS, ROW_SPEC_ON, ROW_SPEC_NAME, ROW_SPEC_RANK, ROW_SPEC_BG, ROW_SPEC_SERVER, ROW_SPEC_RECOVERY, ROW_SPEC_RESTORE, ROW_SPEC_WEB, ROW_SPEC_DISCORD_LINK, ROW_SPEC_DELETE,   // Network page
            ROW_PRO_SERVER, ROW_PRO_ADDR, ROW_PRO_BUILTIN, ROW_PRO_STATUS, ROW_PRO_OFFSET, ROW_PRO_MINTO, ROW_PRO_FORCED, ROW_PRO_ORI, ROW_PRO_NICK, ROW_PRO_MAC, ROW_PRO_CHAN, ROW_PRO_RELAY, ROW_PRO_EXT,   // Network page, "PPSSPP compatible" section
            ROW_CLOUD_PROVIDER, ROW_CLOUD_FOLDER, ROW_CLOUD_URL, ROW_CLOUD_USER, ROW_CLOUD_PASS, ROW_CLOUD_GOOGLE,
@@ -352,7 +355,8 @@ int page_icon(int page) { return page <= PAGE_SAVES ? page : page == PAGE_MODINS
 int g_ring_next = -1;                  // vertex upload mode saved for the next launch (-1 = unchanged)
 bool g_dirty = true;
 int g_drawn_scale = 0;
-int64_t g_last_present = 0;
+int64_t g_last_present = 0, g_draw_at = 0;   // when the menu was drawn last and wants to be drawn next
+bool g_redraw = true;                  // draw it even if it looks the same (the window was resized or uncovered)
 int g_ui_cap = 3;                      // the highest canvas scale the animated screen is drawn at (lowered when drawing is slow)
 double g_ui_ms = 5.0;
 int g_ui_interval = 15;                // ms between redraws: a slow CPU gets a lower frame rate before it gets a blurrier picture
@@ -667,7 +671,7 @@ std::string g_spec_link_url;        // the web sign-in link shown in that dialog
 int g_spec_dlg = 0;                 // 1 recovery code, 2 web sign-in link + QR (dialog slot, one Close button)
 static void setenv_bg(bool on) {   // the saved choice also lives in the environment (read by psp_rank_notify.cpp)
 #ifdef _WIN32
-    _putenv_s("PSPRECOMP_SPECTATE_BG", on ? "1" : "0");
+    _putenv_s("PSPRECOMP_SPECTATE_BG", on ? "1" : "0"); psp_env_changed();
 #else
     setenv("PSPRECOMP_SPECTATE_BG", on ? "1" : "0", 1);
 #endif
@@ -1179,7 +1183,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             const int a = int(r - ROW_PM0);
             if (a < padmap::kNumActions) {
                 m.label = padmap::kActions[a].label;
-                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck) : "-";
+                m.value = g_pm_pad.present ? padmap::describe(padmap::layout(g_pm_pad.guid), a, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type) : "-";
                 m.help = std::string(padmap::kActions[a].label) + "\nOn " + g_pm_pad.name + ": " + m.value + ". Select this, then press the new button or trigger. A button already in use swaps places with it. Esc or Guide cancels. " + action_help(a);
             }
             out.push_back(std::move(m)); continue;
@@ -1595,7 +1599,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = t ? "Triggers" : "Shoulders";
             m.can_dec = t;
             m.can_inc = !t;
-            m.help = "L and R on the controller\nShoulders: LB / RB and the triggers all press L and R. Triggers: only LT / RT press L and R."
+            m.help = "L and R on the controller\nShoulders: LB / RB press L and R; the triggers do what Controller Layout shows. Triggers: only LT / RT press L and R."
                      "\nCredit: VCKing101's idea (Dissidia012-pc).";
             break;
         }
@@ -1791,7 +1795,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = mode == 0 ? "Off" : mode == 2 ? "All modes" : "1-on-1";
             m.can_dec = mode > 0;
             m.can_inc = mode < 2;
-            m.help = "Rollback netcode\nHides lag by predicting the other player's buttons. 1-on-1 (default): 1-on-1 fights and Group Battle. All modes: also Tag Team and Free-for-all, which can still desync. Off: every battle waits for each player's buttons. All players need the same setting. Takes effect the next time the game starts."
+            m.help = "Rollback netcode\nHides lag by predicting the other player's buttons. 1-on-1 (default): 1-on-1 fights and Group Battle. All modes: also Tag Team and Free-for-all, which can still desync. Off: every battle waits for each player's buttons. If one of the two players in a 1-on-1 has it off, both play without it; in the other modes all players need the same setting. Takes effect the next time the game starts."
                      "\nCredit: pad link after VCKing101's design (Dissidia012-pc).";
             break;
         }
@@ -2326,6 +2330,14 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.help = "Field of view (PSPRECOMP_FOV)\nWidens (+) or narrows (-) the 3D camera's view, in degrees. A wider view shows more of the stage and makes the fighters smaller. At large values the HUD and lock-on ring drift a little off the fighters.";
             break;
         }
+        case ROW_LOCK_RING: {
+            const bool on = ge_draw_lock_ring();
+            m.label = "Target Ring";
+            m.value = on ? "On" : "Off"; m.toggle = true;
+            m.can_dec = on; m.can_inc = !on;
+            m.help = "Target ring (PSPRECOMP_LOCK_RING)\nMarks your target with a ring that stands in the scene and grows as you get closer. Off: the game's flat crosshair.";
+            break;
+        }
         case ROW_TALL: {
             const bool on = psp_touch_tall_enabled();
             m.label = "Tall Screen";
@@ -2648,7 +2660,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     if (r >= ROW_MOD_INSTALL && r <= ROW_MOD_INSTALL_END && size_t(r - ROW_MOD_INSTALL) < g_installers.size() && g_installers[size_t(r - ROW_MOD_INSTALL)].group) return K::Choice;   // (left / right picks the source, Confirm installs)
     switch (r) {
     case ROW_RT_REFL_FX:
-    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
+    case ROW_DYNRES: case ROW_FPSCOUNT: case ROW_MOUSE_CAM: case ROW_VSYNC: case ROW_WIDE: case ROW_WIDE_HUD: case ROW_TALL: case ROW_LOCK_RING: case ROW_SOFT: case ROW_BLOOM: case ROW_REVERB: case ROW_MUTE_BG: case ROW_UPDATES: case ROW_NET_UPNP: case ROW_NET_ROLLBACK: case ROW_NET_PING: case ROW_NET_AUTOSYNC: case ROW_DISCORD: case ROW_ACH_ON: case ROW_SPEC_ON: case ROW_SPEC_NAME: case ROW_SPEC_RANK: case ROW_SPEC_BG: case ROW_HDR: case ROW_CLOUD_AUTO:
     case ROW_ASTC_GPU: case ROW_CLOUD_REPLAYS: case ROW_PERF: case ROW_KEEPLOGS: case ROW_FX: case ROW_GLOWSOFT: case ROW_GLOWPASS:
     case ROW_FXL_INT: case ROW_FXL_RAD: case ROW_RT_CHAR: case ROW_LR_BUTTONS: return K::Choice;   // Character Shadows: Off / Soft (named values, not a switch)
     case ROW_ACH_LOGOUT: case ROW_SPEC_RECOVERY: case ROW_SPEC_WEB: case ROW_SPEC_DISCORD_LINK: case ROW_SPEC_DELETE: case ROW_TEST_CTRL: case ROW_TOUCH_EDIT: case ROW_CLOUD_NOW: case ROW_CLOUD_GOOGLE: case ROW_GPU_DEL: case ROW_MOD_INSTALL: case ROW_MOD_INSTALL + 1: case ROW_MOD_INSTALL + 2: case ROW_MOD_INSTALL + 3: case ROW_MOD_INSTALL + 4: case ROW_MOD_INSTALL_END: case ROW_TEXPACK_INSTALL: case ROW_TEXPACK_DOWNLOAD: return K::Action;
@@ -3433,6 +3445,9 @@ void change(int d) {   // left / right on the selected row
     case ROW_MUTE_BG:
         if ((d > 0) != psp_audio_mute_unfocused()) { psp_audio_set_mute_unfocused(d > 0); save("mute_unfocused", d > 0 ? "1" : "0"); }
         break;
+    case ROW_LOCK_RING:
+        if ((d > 0) != ge_draw_lock_ring()) { ge_draw_enable_lock_ring(d > 0); save("lock_ring", d > 0 ? "1" : "0"); }
+        break;
     case ROW_SOFT:
         if ((d > 0) != ge_soft_focus()) { ge_set_soft_focus(d > 0); save("soft_focus", d > 0 ? "1" : "0"); }
         break;
@@ -3617,7 +3632,7 @@ void build_rows() {
     auto add = [&](Row r) { g_rows.push_back(r); };
     switch (page_id()) {
     case PAGE_DISPLAY:
-        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
+        add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
@@ -3825,6 +3840,8 @@ void build_rows() {
 
 // ---- the screen ------------------------------------------------------------------------------------------------
 psp_sddialog::SettingsView g_view;
+std::shared_ptr<psp_sddialog::Canvas> g_canvas;   // what it is drawn on
+int64_t g_closed_at = 0;               // when the screen was closed; 0: it is open, or what it keeps is freed already
 std::vector<psp_sddialog::SetRow> g_set_rows;   // the rows as drawn (rebuilt when something changes, and every 250 ms)
 int64_t g_rows_next = 0;
 int g_device = 0;                      // 0 pad, 1 keyboard / mouse, 2 touch: what the hints show
@@ -4380,6 +4397,7 @@ void set_open(bool open) {
         g_dir_held = 0;
         g_press_row = g_hover_row = g_hover_cat = -1; g_hover_back = false;
         g_open = true;
+        g_closed_at = 0;
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
         if (!g_open.load() || g_closing) return;
@@ -4397,9 +4415,11 @@ void set_open(bool open) {
         std::fprintf(stderr, "[SETTINGS] menu closing\n");
     }
 }
+void open_unasked() { g_device = psp_input_device(); set_open(true); }   // not by a button of its own (which tells the device): the hints name what the player uses
 void finish_close() {   // the close animation has ended: give the game back
     g_closing = false;
     g_open = false;
+    g_closed_at = now_ms();
     g_wait_release = true;
     psp_sddialog::menu_overlay_clear();
     psp_hdr_set_test(0, 0, 0, 0);
@@ -4567,16 +4587,17 @@ void cap_done(const std::string& note, const char* what) {
 }
 // While the dialog waits: the next button / key is the new binding. Returns true when the event was used.
 bool cap_event(const SDL_Event& ev) {
-    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck); };
+    const auto name_of = [&](int input) { return padmap::input_name(input, g_pm_pad.style, g_pm_pad.deck, g_pm_pad.sdl_type); };
     switch (ev.type) {
     case SDL_KEYDOWN: {
         if (ev.key.repeat) return true;
         const SDL_Keycode k = ev.key.keysym.sym;
         if (k == SDLK_ESCAPE || k == SDLK_F1 || k == SDLK_AC_BACK) { cap_end("Cancelled, nothing changed"); return true; }
         if (g_cap.pad) return true;                 // a controller is expected
-        if (padmap::key_reserved(k)) { g_pm_note = std::string(SDL_GetKeyName(k)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
-        const std::string note = padmap::bind_key(g_cap.action, k);
-        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(k)).c_str());
+        const SDL_Keycode key = padmap::game_key(ev.key.keysym);   // as the game will read it
+        if (padmap::key_reserved(key)) { g_pm_note = std::string(SDL_GetKeyName(key)) + " is used by the game and cannot be changed"; g_pm_note_at = now_ms(); g_cap.t0 = now_ms(); g_dirty = true; return true; }
+        const std::string note = padmap::bind_key(g_cap.action, key);
+        cap_done(note, (std::string(padmap::kActions[g_cap.action].label) + ": " + SDL_GetKeyName(key)).c_str());
         return true;
     }
     case SDL_KEYUP: return false;   // (the release of the key that opened the dialog must still reach the key tracking)
@@ -4803,6 +4824,7 @@ void confirm_row() {
     case ROW_FX: change(ge_draw_fx_shaders() ? -1 : 1); return;
     case ROW_SYNC: ge_draw_set_sync_mode((ge_draw_sync_mode() + 1) % 5); break;
     case ROW_RING: change((g_ring_next >= 0 ? g_ring_next : ge_draw_ring_mode()) ? -1 : 1); return;
+    case ROW_LOCK_RING: change(ge_draw_lock_ring() ? -1 : 1); return;
     case ROW_SOFT: change(ge_soft_focus() ? -1 : 1); return;
     case ROW_BLOOM: change(ge_draw_bloom() ? -1 : 1); return;
     case ROW_SPEAKERS: if (psp_audio_speakers() != 6) change(1); else { psp_audio_set_speakers(0); save("speakers", "auto"); } return;
@@ -5155,6 +5177,7 @@ void psp_settings_load_early() {
     }
     if ((it = g_saved.find("widescreen")) != g_saved.end()) put("PSPRECOMP_WIDESCREEN", it->second == "1" ? "1" : "0");
     if ((it = g_saved.find("fov")) != g_saved.end()) put("PSPRECOMP_FOV", it->second);
+    if ((it = g_saved.find("lock_ring")) != g_saved.end()) put("PSPRECOMP_LOCK_RING", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("soft_focus")) != g_saved.end()) put("PSPRECOMP_SOFT_FOCUS", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("bloom")) != g_saved.end()) put("PSPRECOMP_BLOOM", it->second == "0" ? "0" : "1");
     if ((it = g_saved.find("wide_hud")) != g_saved.end()) put("PSPRECOMP_WIDE_HUD", it->second == "0" ? "0" : it->second == "2" ? "2" : "1");
@@ -5293,7 +5316,7 @@ bool psp_settings_handle_event(const SDL_Event& ev) {
             }
             return false;
         }
-        switch (k) {
+        switch (padmap::latin_key(ev.key.keysym)) {
         case SDLK_UP: nav(1); g_device = 1; break;
         case SDLK_DOWN: nav(2); g_device = 1; break;
         case SDLK_LEFT: nav(4); g_device = 1; break;
@@ -5476,6 +5499,20 @@ static void hdr_display_tick() {
 #endif
 }
 
+// The texts call the button that confirms Cross: `word` is what the player presses instead (on a touch screen he taps).
+static void name_confirm(std::string& s, const std::string& word) {
+    const bool tap = g_device == 2;
+    if (word == "Cross" && !tap) return;
+    const std::pair<const char*, std::string> names[] = {{tap ? "Press Cross (or click)" : "Press Cross", tap ? "Tap" : "Press " + word}, {"Press Cross", "Tap"},
+                                                         {"(or Cross)", tap ? "(or a tap)" : "(or " + word + ")"}, {"; Cross downloads", (tap ? "; a tap" : "; " + word) + " downloads"},
+                                                         {", Cross adds", (tap ? ", a tap" : ", " + word) + " adds"}};
+    for (const auto& n : names)
+        for (size_t i = 0, len = std::strlen(n.first); (i = s.find(n.first, i)) != std::string::npos; i += n.second.size()) s.replace(i, len, n.second);
+}
+
+void psp_settings_redraw() { g_redraw = true; }
+int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(), 0, 100)); }
+
 void psp_settings_tick() {
     if (static bool q = false; !q) { q = true; quality_apply(); }   // Automatic needs the graphics device, which is up now
     apply_default_frame_rate();
@@ -5483,7 +5520,7 @@ void psp_settings_tick() {
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown
     report_tick();
-    if (g_request_open.exchange(false) && !g_open.load()) { set_open(true); g_gate_dirty.store(true); }
+    if (g_request_open.exchange(false) && !g_open.load()) { open_unasked(); g_gate_dirty.store(true); }
     {   // the run before ended abnormally: ask once, a few seconds after the start (psp_crashreport.cpp)
         static bool watch = false;
         if (!watch) { watch = true; psp_crash::install_event_watch(); }
@@ -5492,7 +5529,7 @@ void psp_settings_tick() {
         if (!g_crash_shown && now_ms() - t_first > 4000) {
             if (!psp_crash::popup_wanted() || !g_crash_ask) { g_crash_shown = true; std::fprintf(stderr, "[CRASHREPORT] no question (%s)\n", !g_crash_ask ? "turned off" : psp_crash::previous().abnormal ? "test run" : "previous run was not a crash"); }
             else if (!g_open.load() && !psp_adhoc_connected() && !psp_adhoc_in_session()) {
-                set_open(true);
+                open_unasked();
                 if (g_open.load()) {
                     g_crash_shown = true; g_crash_stage = 0; g_crash_note.clear();
                     g_dlg_kind = 2; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
@@ -5517,7 +5554,7 @@ void psp_settings_tick() {
             const bool offer = !conflict && (req & 2) && g_cloud_offer_on && !g_cloud_offer_shown && !psp_cloud_svc::configured() &&
                                psp_cloud_svc::config().provider == psp_cloud_svc::Provider::Off;
             if (conflict || offer) {
-                set_open(true);
+                open_unasked();
                 if (g_open.load()) {
                     g_cloud_prompt_req.store(0);
                     g_dlg_kind = conflict ? 6 : 5; g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true);
@@ -5532,7 +5569,7 @@ void psp_settings_tick() {
         else shown = 0;
     }
     if (g_request_saves.exchange(false)) {
-        if (!g_open.load()) { set_open(true); g_gate_dirty.store(true); }
+        if (!g_open.load()) { open_unasked(); g_gate_dirty.store(true); }
         if (g_open.load() && !g_closing) open_category(PAGE_SAVES);
     }
     {   // test rigs: PSPRECOMP_TEST_OPEN_TESTCONTROLS=<seconds after start> opens Settings > Controls > Test Controls by itself
@@ -5603,7 +5640,13 @@ void psp_settings_tick() {
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : 30;
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps())));
-    if (!g_open.load()) return;
+    if (!g_open.load()) {
+        if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)
+            g_closed_at = 0;
+            psp_sddialog::settings_free_images(std::move(g_canvas));
+        }
+        return;
+    }
     if (!g_closing && (psp_adhoc_connected() || psp_adhoc_in_session())) {   // a match started while the menu was open (e.g. from a pad press queued before): give the game back
         std::fprintf(stderr, "[SETTINGS] closing: multiplayer session started\n");
         set_open(false);
@@ -5628,7 +5671,7 @@ void psp_settings_tick() {
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && psp_spectate_cfg::recovery_notice_pending()) {
             next = tn + 1000;
             if (!psp_adhoc_connected() && !psp_adhoc_in_session()) {
-                std::string c; if (!g_open.load()) set_open(true);
+                std::string c; if (!g_open.load()) open_unasked();
                 if (g_open.load() && psp_spectate_cfg::take_recovery_notice(&c)) { g_spec_notice = c; g_spec_dlg = 3; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] showing the recovery code dialog (once)\n"); }
             }
         }
@@ -5638,7 +5681,7 @@ void psp_settings_tick() {
         if (tn >= next && g_spec_dlg == 0 && !g_dlg_open && !psp_spectate_cfg::recovery_notice_pending()) {
             next = tn + 5000;
             if (!psp_adhoc_connected() && !psp_adhoc_in_session() && psp_spectate_cfg::discord_offer_pending()) {
-                if (!g_open.load()) set_open(true);
+                if (!g_open.load()) open_unasked();
                 if (g_open.load()) { psp_spectate_cfg::discord_offer_done(); g_spec_dlg = 4; g_dlg_sel = 0; g_dlg_hover = -1; g_dirty = true; g_gate_dirty.store(true); std::fprintf(stderr, "[SPECSITE] offering the Discord link (once)\n"); }
             }
         }
@@ -5726,7 +5769,8 @@ void psp_settings_tick() {
         }
         const bool active = t - g_ui_active_at < 900;
         const int iv = std::max(g_ui_interval, active ? floor_ms : 33);
-        if (t - g_last_present < iv) return;
+        g_draw_at = std::max(t, g_last_present + iv);
+        if (t < g_draw_at) return;
     }
     g_last_present = t;
     if ((g_dirty || t >= g_rows_next) && page_id() == PAGE_DISPLAY && g_sub < 0) {   // Window Size only shows while windowed
@@ -5796,7 +5840,9 @@ void psp_settings_tick() {
     sc.press_row = g_press_row;
     sc.device = g_device;
     sc.confirm_cross = g_confirm_cross;
-    sc.prompt_style = psp_input_prompts().style;
+    sc.btn = psp_sd_buttons(psp_input_menu_prompts());
+    const std::string confirm_word = g_device == 1 ? "Enter" : (g_confirm_cross ? sc.btn.cross : sc.btn.circle).word;
+    for (psp_sddialog::SetRow& r : sc.rows) { name_confirm(r.help, confirm_word); name_confirm(r.value, confirm_word); }
     if (g_edit.active) {
         sc.kb.active = true;
         sc.kb.title = edit_label();
@@ -5824,12 +5870,14 @@ void psp_settings_tick() {
         tt.view_frac = g_test.view_t0 && !g_test.view_done ? float(tn - g_test.view_t0) / 1000.f : 0.f;
         tt.keyboard = true;
     }
-    static std::unique_ptr<psp_sddialog::Canvas> canvas;
     const int scale = std::max(1, std::min(psp_sddialog::output_scale(), g_ui_cap));
     const int dh = ge_draw_tall_rows();   // a tall window: the screen is as tall as the picture (480 x dh design units)
-    if (!canvas || canvas->scale != scale || canvas->dh != dh) { canvas = std::make_unique<psp_sddialog::Canvas>(scale, dh); g_canvas_dh = dh; }
+    const bool fresh = !g_canvas || g_canvas->scale != scale || g_canvas->dh != dh;
+    if (fresh) { g_canvas = std::make_shared<psp_sddialog::Canvas>(scale, dh); g_canvas_dh = dh; g_redraw = true; }
+    if (!g_redraw && g_view.can_wait(sc, double(t))) return;   // the picture on the screen stays (for a moment at least)
+    g_redraw = false;
     const auto r0 = Clock::now();
-    g_view.render(*canvas, sc, double(t));
+    psp_sddialog::menu_overlay_draw([&] { g_view.render(*g_canvas, sc, double(t)); });
     {   // the HDR page: the test picture (psp_post.cpp) in the free space below its rows
         const psp_sddialog::SetGeom& g = g_view.geom();
         const float top = g.rows.empty() ? 0.f : g.rows.back().r.y + g.rows.back().r.h + 5.f, bot = g.list.y + g.list.h - 5.f;
@@ -5841,10 +5889,10 @@ void psp_settings_tick() {
         else psp_hdr_set_test(0, 0, 0, 0);
     }
     const auto r1 = Clock::now();
-    psp_sddialog::menu_overlay_publish(*canvas, g_view.translucent());
+    psp_sddialog::menu_overlay_publish(g_canvas, g_view.translucent());
     const double pub_ms = std::chrono::duration<double, std::milli>(Clock::now() - r1).count();
     const double ms = std::chrono::duration<double, std::milli>(Clock::now() - r0).count();
-    g_ui_ms = g_ui_ms * 0.6 + ms * 0.4;
+    if (!fresh) g_ui_ms = g_ui_ms * 0.6 + ms * 0.4;   // (the first picture of a size makes the artwork and letters that are kept: it says nothing about the next ones)
     // Sharpness first: a slow CPU redraws less often (down to ~15 fps) at the full canvas scale; the interval follows the
     // draw time directly. Only a hopeless draw time lowers the scale, and never below 2.
     g_ui_interval = g_ui_ms > 12.0 ? std::min(66, int(g_ui_ms * 1.15) + 1) : 7;   // 7 ms between redraws at best: the picture follows the display
@@ -5876,17 +5924,23 @@ bool psp_settings_block_input(uint32_t raw_buttons) {
 
 void psp_settings_set_in_game(bool in_game) { g_in_game.store(in_game); }
 
-void psp_settings_guest_wait() {
+static std::atomic<void (*)(uint8_t*, recomp_context*)> g_pause_tick{nullptr};
+void psp_settings_set_pause_tick(void (*fn)(uint8_t*, recomp_context*)) { g_pause_tick.store(fn); }
+
+void psp_settings_guest_wait(uint8_t* rdram, recomp_context* ctx) {
     if (!g_open.load(std::memory_order_relaxed)) {
         if (g_pending_rs.load(std::memory_order_relaxed) == 0) return;
         // a render scale switch (menus <-> battle) is waiting: stand still at the vblank until the main thread has resized the targets
         g_parked.fetch_add(1);
-        for (int i = 0; i < 400 && g_pending_rs.load() != 0 && !g_open.load() && !g_should_exit.load(); i++) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        for (int i = 0; i < 400 && g_pending_rs.load() != 0 && !g_open.load() && !g_should_exit.load(); i++) psp_sleep_for(std::chrono::milliseconds(5));
         g_parked.fetch_sub(1);
         return;
     }
     g_parked.fetch_add(1);
-    while (g_open.load() && !g_should_exit.load()) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    for (int i = 1; g_open.load() && !g_should_exit.load(); i++) {
+        psp_sleep_for(std::chrono::milliseconds(8));
+        if (i % 2 == 0) if (auto* fn = g_pause_tick.load()) fn(rdram, ctx);
+    }
     g_parked.fetch_sub(1);
 }
 

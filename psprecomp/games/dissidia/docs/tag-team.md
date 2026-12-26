@@ -17,7 +17,6 @@ in Dec 2026; the text may still name them ("Batch forty-two", "round 7"). To rea
 - **TODO (11 Dec, user: low priority): online 3v3 split at frame 999 after a brave break, with forced guesses (`PSPRECOMP_TTRB_MISPREDICT=1`, local mp_diverge team3, 1 run in 3).** Copy B broke an extra (char 8, BRV 139 -> 0, no hit on record) at t=33.20; copy A never did; at frame 999 the battle clock differed by one step (784.3 vs 782.3) and most fighter fields with it. The same class as the 2v2 open item "a break in a guessed frame skips a step" (testing.md). Next step: `PSPRECOMP_NETSYNC_WIDE=1` runs to date the first differing extra block. Logs `~/dissidia/rbqa/mpq3/team3_2/`.
 - **TODO (user): eyes of all fighters stay closed, on any device, trigger unknown.** Not reproduced: 0 cases in `tools/eye_sweep.py` (30-1000 fps, idle, KO, EX Burst, 2v2, FFA, slow GE, 31 characters), nor with pauses (`sps_menus.py --pauses`). Always on: `[EYESTUCK]` (framerate.cpp) logs an eye that has not blinked for 8 s of the fight, with the layer that failed (`state` / `pattern` / `ticks` / `transfer` / `texture`) and the time since the last model form, fps change and face event. Next step: that line from a log where it happened (RP6 logs before the detector: `~/dissidia/rp6logs/eyes_1207/`).
   - *Update 9 Dec (branch vb-a, not fixed, no root cause yet):* `FUN_0886E5D0` is pure integer (no float ops in the generated code), so arm64 vs x86 maths is ruled out. Host (Vulkan/vkgl, 120 fps, LOGIC30 on, `PSPRECOMP_FACE_LOG=1`): `[FACESTAT]` 60 ticks/s per model and 4-15 cell changes per 5 s, so blinks and mouth shapes are stepped and copied (GE block transfers into the face textures, `PSPRECOMP_XFER_LOG=N` logs them) with the face step hook and 30 Hz logic. The RP6 log has the same transfer pattern; one model there copies the same cell (40,96) for all three groups (not seen on the host in 1v1; unexplained). Not tested: HD texture pack on (settings had `hd_textures=1`, `recomp-hd`; no full pack on this host) and Turnip/Adreno. Suspects left: texture-pack replacement of the face target texture after a cell copy (pending/provisional entry in `psp_ge_texture.cpp`), or the Adreno Vulkan upload of a re-decoded texture. Next: RP6 run with `hd_textures=0` and `PSPRECOMP_FACE_LOG=1 PSPRECOMP_XFER_LOG=2000` to split HD pack vs renderer.
-- **GitHub issue #18, loud sound at battle start: fixed, recorded with and without the fix (24 Dec).** The battle's files load over the sample of the menu's confirm sound while it still plays (232-850 ms after its key-on), so its last ~0.3 s were another bank's data: a burst of ~18000 (of 32767) where the sound had faded to ~1600. A voice now plays the bytes it had at its key-on (`psp_hle_sas.cpp`, `[SASSTALE]`, `PSPRECOMP_SAS_LIVE_OLD=1` off), loops too (a fighter's loop under a tag-in's load). Checks: `sp_sas_keyon`, unit test `sas_keyon`; by ear or eye: `PSPRECOMP_AUDIO=1 PSPRECOMP_AUDIO_DUMP=file` (16 bit stereo, 44100 Hz) on a `fast_start.py plain` run.
 - **UPDATE 9 Dec (branch vb-b, fb7ee634): NOT reproduced on the host, still TODO for a device check.** Single player ffa4 (CPU slot / human KO'd), 2v2 and 3v3 (extra KO'd): no CPU fighter's foe / target / lock word ever names a downed fighter (new `[TGTAUDIT]` log, measured before aim_fix; regression `sp_cpu_downed_target`). Existing guards: aim_fix + ai_score valid() use standing(). If it still shows on a device, send the log (TGTAUDIT lines). Original text: **TODO (7 Dec, user): CPUs must not lock on to downed players.** A CPU fighter should never pick a downed (KO'd, waiting to tag in) fighter as its target, and should switch away when its target goes down (2v2, 3v3, FFA; offline and online).
 - **UPDATE 9 Dec (branch vb-b, fb7ee634): single player FFA not reproduced on the host** (cycling L over slot / extraE / extraP, also after a CPU KO + tag-in: [HUDLOCK] panel follows every switch). One gap fixed for online FFA (panel stayed on `other` when a driven extra locked his own former slot body); untested online. Original text: **TODO (5 Dec, user): in FFA, switching targets does not move the HUD to the newly locked-on target** (the lock-on panel keeps the old fighter).
 - **TODO (5 Dec, user, online 2v2): two points left.** CPUs could spawn outside the map: probably fixed by the out-of-map teleport (`[OOB]`, tagteam.cpp), not re-run online. What happens when a spectating human comes back in was never checked.
@@ -36,7 +35,7 @@ in Dec 2026; the text may still name them ("Batch forty-two", "round 7"). To rea
 - **TODO (4 Dec, branch rollback): investigate the L30 slow-tick frame spread before turning it back on.** It is now off by default (`PSPRECOMP_L30_SPREAD=1` or Settings > Debug > Frame Spread turns it on). Rollback re-simulation makes the live frame slow, so every rollback slipped that machine a frame, and 30 fps play got drawn-only frames. To do: exclude re-sim time from the slow-tick test, decide on the online lock-step rule, re-check the Deck spikes, and audit drawn-only frames at 30 fps. Notes: [l30-frame-spread.md](l30-frame-spread.md).
 - **x86-64-v3 follow-ups (30 Nov, shipped in v0.1.29 for Linux x86-64 only):** (1) not yet verified with a real baseline-vs-v3 online session (mp_test with one baseline and one v3 copy, expect 0 desyncs); (2) the installer builds the game twice on capable CPUs (v3 build is ~as long as the first on a clean build; the object cache reuses it on updates); (3) Windows: DONE 2 Dec (branch cpu-level, untested end to end): the baseline exe starts `psprecomp_runtime.v3.exe` (CreateProcess, same command line/cwd, waits, relays the exit code, job object kills the child with the parent) when the cpuid check passes; release ships sdk_v3 for Windows too; Android: outline atomics only (done, branch cpu-level; a separate ARMv8.2 fp16/dot-product build was dropped by the user 2 Dec); (4) measure on the Deck (Zen 2).
 - **PARTLY CHECKED 2 Dec (branch graphics-todos): FoV and tall mode.** Fast start on the host (GL, 900x1000 tall window, `PSPRECOMP_TOUCH=1`, FoV -20 / 0 / +40) and on the desktop (Vulkan, RT shadows + RT reflections + SSAO, tall window, FoV -15 / 0 / +40): the tall layout, HUD rows, touch pads, RT and SSAO draw correctly at every FoV; no new defect reproduced. +40 on a tall window is a 90 degree vertical FoV (the camera field 50 + 40) and stretches the floor and sky textures into radial streaks (expected for that projection, not a bug in the layers). The `[CAMFOV]` path (camera object field, so culling and the lock-on ring follow) works. Still unchecked: effects that read the game's projection (screen-space lock-on ring drift at large FoV, banter close-ups with `ge_set_fov_scale` at the same time as an offset), widescreen + tall + FoV together, the Android window shapes. Needs the user's concrete screenshots of what is still wrong. Original text: - **TODO (user 29 Nov): FoV and tall mode still cause major visual issues.** The field-of-view setting and the tall-screen (portrait / tall aspect) mode still produce big visual problems; investigate both again (see the FoV / borderless work on branch fov-borderless).
-- **PARTLY DONE 2 Dec (branch cpu-level): installer work files out of the home folder.** Since PR #178 everything lives in the `Dissidia012` subfolder of the picked folder (default `~/Games/Dissidia012`), nothing in the home folder itself. Now the wizard's desktop build step sets `PSPRECOMP_TIDY=1`: `psp_build.py tidy_work` deletes the generated code (`output/`, `overlays/`), analysis json, EBOOT/OVL extracts and stamp after a successful build (~0.5 GB; regenerated on the next update/rebuild; the build folder, `objcache` and `.zig-cache` stay so updates remain fast). Not done: a separate temp/XDG location for the build folder (the game binary lives in `build/`, scripts assume one work folder; moving it would need a work/install split in psp_build + setup_from_iso). install.sh (source checkout) still defaults to `~/dissidia/work`. Original text: **TODO (user 29 Nov): installer work files out of the home folder.** The desktop installer creates its work folder (e.g. `work/`) in the home directory. Put build/work files in the system temp folder and spill over into the chosen install folder only when temp lacks space (or keep them inside the install folder's hidden subfolder if that is simpler and avoids a 2nd copy); never leave clutter in the home folder, and clean up after a successful install.
+- **PARTLY DONE 2 Dec (branch cpu-level): installer work files out of the home folder.** Since PR #178 everything lives in the `Dissidia012` subfolder of the picked folder (default `~/Games/Dissidia012`), nothing in the home folder itself. Now the wizard's desktop build step sets `PSPRECOMP_TIDY=1`: `psp_build.py tidy_work` deletes the generated code (`output/`, `overlays/`), analysis json, EBOOT/OVL extracts and stamp after a successful build, and the objects and libraries in the build folder (a few hundred MB; regenerated on the next update/rebuild; `objcache` holds every object, so updates remain fast). Not done: a separate temp/XDG location for the build folder (the game binary lives in `build/`, scripts assume one work folder; moving it would need a work/install split in psp_build + setup_from_iso). install.sh (source checkout) still defaults to `~/dissidia/work`. Original text: **TODO (user 29 Nov): installer work files out of the home folder.** The desktop installer creates its work folder (e.g. `work/`) in the home directory. Put build/work files in the system temp folder and spill over into the chosen install folder only when temp lacks space (or keep them inside the install folder's hidden subfolder if that is simpler and avoids a 2nd copy); never leave clutter in the home folder, and clean up after a successful install.
 - **Cecil's big-panel portrait blank when locked on (user, RP6 26 Nov, FFA 4-way, `desk_logs/rp6_cecil_portrait_1126_1807.log` + `.png`): cause on the device NOT proven; two real defects fixed, check on the RP6** (tree ttcecil, branch tt-cecilface, "Batch seventy-six"): the 20 Nov pixel-arena workaround could never move a portrait (the arena was asked for mid-battle, region 2 is gone by then) and its 0E000000 line missed this portrait (data at 0D155A20); portrait prepare skipped extras with charId 0 and HUD-made pictures. Now the arena is reserved at install, every region-3 portrait is moved, every stage character is prepared at spawn. Next: if it is still blank, the log now has `[TAGTEAM] WARNING portrait pixels of char N changed` and `portrait pixels A -> B`; try `PSPRECOMP_TAGTEAM_PORTHI=1` (data stays) and a run without the HD texture pack.
 - Breaks: general rule + break log (user 26 Nov: repeated breaks in FFA, 2v2 break without being hit) DONE 26 Nov (tree ttffbrk, branch tt-ffabreak2, "Batch fifty-four"). OPEN: the 2v2 no-hit break was NOT reproduced; the new `[BRKEVT]` / `[BRKHUD]` log lines are there to catch it on the next device run. Device test not done (RP6 held by another job).
 - **Pre-battle "Round N / VS" page (user, 25 Nov): shows the real tag line-up (tree ttvs, branch tt-vsscreen).** Done on the host and with two linked copies: see "Batch forty". Open: Opponent Info (the page after it) still shows the retail target; rules text is not on the page; devices not run.
@@ -211,7 +210,8 @@ User spec: no clones in a group battle; the match starts with the two party memb
   extras are queued as before (clones, `g_late_q`) and converted once the battle runs (`bs+72 != 0`, frame hook `dissidia_tagteam_frame`, once per battle):
   `party_partner_char(team, hum, cpu)` returns the party member after the one on the stage (the slot fighter's charId, first match in the list order,
   a count of 1 = no party = 0); with an id and a file record the queue entry becomes `info_slot = 100 + charId`, goes through `g_late_load`
-  (`load_character` from the frame hook, outside any fighter's update) and spawns after the intro like every late extra. Plain battles and
+  (`load_character` from the frame hook, outside any fighter's update; without a linked session one character per frame, [loading.md](loading.md))
+  and spawns after the intro like every late extra. Plain battles and
   `PSPRECOMP_TAGTEAM_NOREAL=1` keep the clone. `g_real_partner[team]` makes the reserve strip start after the partner (members 3+).
 - **Verified (headless Party A: Jecht, Squall, CoD, Terra, Yuna vs Lightning, Vaan, Laguna):** `[TAGTEAM] team 0 extra: party member 15 (SQUALL)`, `team 1 extra:
   party member 30 (VAAN)`, both with their own models in the screenshots, HUD panels `SQUALL` / `VAAN`, strips `COD TERR YUNA | LAGU`, script changes 21-42 per
@@ -380,7 +380,7 @@ All host-tested with three headless copies on one PC (LAN mode, ~/dissidia/mp_tt
 
 ## Rollback in the N-player lock-step (1 Dec, branch rollback; EXPERIMENTAL, see "state" below)
 
-`tagteam_net.cpp` is a provider of the rollback engine (`rollback.cpp`, docs/multiplayer.md "Rollback netcode"; **the Rollback netcode setting is on by default since 11 Dec (off 5-11 Dec; lock-step only 2-4 Dec); `PSPRECOMP_TTROLLBACK=0` opts out to the lock-step**; `PSPRECOMP_ROLLBACK=0` turns it off everywhere).
+`tagteam_net.cpp` is a provider of the rollback engine (`rollback.cpp`, docs/multiplayer.md "Rollback netcode"; **tag battles use it only with the Rollback netcode setting "All modes" or `PSPRECOMP_TTROLLBACK=1`, else the lock-step**; `PSPRECOMP_ROLLBACK=0` turns it off everywhere).
 
 - **Prediction.** A frame no longer waits for a driver's word: the missing word is that player's newest real word, repeated (`pred_word`), up to
   `PSPRECOMP_ROLLBACK_MAX` (8) frames beyond the newest frame whose every driver word is real (`g_rb_floor`). Each guess is remembered (`g_pred[frame][player]`); when the
@@ -990,6 +990,44 @@ User's complaint still open after the memory round: "Bartz and Vaan have no audi
 - **Effects / invisible attacks**: the invisible attacks of the desktop log were the failed pack allocation (memory round above); with it fixed and the
   bind now once per pack, Vaan's reload binds his new pack (`[FXBIND] holder 0BDA7974 pack handle 30 (alloc c30)`). Not seen on screen in this round.
 - Regression `tagteam_test.py --baseline` on this build: RESULT: PASS (`~/dissidia/tt/ffa_reg3`). Nothing heard: "plays" means the SAS mixer was given sample data from that character's own bank.
+### Sound banks past the library's 20
+
+Four fighters and their four assists need 23-24 sound banks (7-8 system / stage + 2 per character); the sound library has 20 (the registry has 32 entries).
+`sndbanks_install` (`tagteam.cpp`) hooks `FUN_088A15B8` (add), `FUN_088A1638` (remove) and `FUN_089918C0` (play): once the 20 are taken, a bank gets id 20..31 in
+a table of our own in guest memory (12 entries of 16 B, laid out as the library's at `*0x089DA420 + 0x34`; a rollback restores it with the registry). To play a
+sound from it, the entry is lent to the library's first slot for that one call, and the voice keeps the real id (`+0x19C`). With 20 or fewer banks (1v1)
+nothing changes. `sndreg_make_room` still decides when more than 32 are needed. `PSPRECOMP_TAGTEAM_SNDBANKS_OLD=1`: 20 only. `PSPRECOMP_SNDREG_LOG=1` logs each
+such sound (`[SNDX]`). Check: `tagteam_test.py --only sp_ffa_assist_banks`.
+
+A member who tags in gets one more bank, his assist lines (`p_<code>[voice](rare)`, `voice_banks_load`, a block of our own in `g_vbanks`). `voice_banks_release` takes it out of the
+registry (`FUN_08842650`) before it frees the data (`FUN_08842450`), as retail's file release does. Left in, each battle filled 1-3 of the 32 entries for good, and a later battle's
+bank of the same name got the old entry with its freed data. The block's unused entries hold index -1: with 0, `FUN_08842650` also took out entry 0, the game's common sounds
+(`sndreg_make_room` calls it in the fight). `PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1`: not taken out. Check: `sp_battle_reset`.
+
+### Assist Change and the finish-mark scrubs
+
+`+0x380` bit 0x20000000 (invincible) is held by six byte flags `+0x1268..+0x126D` (`FUN_08B34E98` sets, `FUN_08B34ED0` clears). `+0x126B` is the finish machine's;
+the others are normal play: 0 EX Burst, 1 EX Mode, 2 the assist-call pose (an Assist Change keeps its caller invincible with it), 4 and 5 evades.
+`own_invincible` tells them apart, so `[EXKOSCRUB]`, `[FINSCRUB]` and `[KOFIX]` leave the bit alone while the game holds it (`exko_scrub` still ends one
+that lasts 5 s). `PSPRECOMP_TAGTEAM_INVSCRUB_OLD=1`: the bit is taken off after 0.75 s, in the middle of the Assist Change (human and CPU fighters alike, only in fights with extra fighters).
+
+`finish_scrub_step` also takes world flag bit 2 (`+908`) and the decided byte (`+0x126B`) off. Those two writes had ended up behind a comment and did nothing for a while
+(`PSPRECOMP_TAGTEAM_FINSCRUB_MARKS_OLD=1` = that).
+
+### Model memory between battles, and the end of an online match
+
+- The blocks the tag code allocates itself in the model pool (loaded characters, spawns, portraits) are noted (`g_pown`) and freed at the next battle's setup when their character is no
+  longer loaded; before, each battle left some behind until loads failed. Log `[POOLGEN] setup: N KB of the earlier battles' blocks freed`, `PSPRECOMP_POOL_LEAKLOG=1` lists them.
+  `PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1` = off. Check `sp_battle_reset`.
+- The KO that ends a match is booked 300 ticks into its finish (`ko_oneround`, `last_ko`), a point of the simulation, so every machine decides at the same frame.
+  `PSPRECOMP_TAGTEAM_KODECIDE_OLD=1` = old, check `mp_match_end`.
+
+### The copy of the game's memory at each new fighter
+Making a fighter (`spawn_fighter`, `xas_build`, `apply_drive`, `rebuild_begin`) copies all 24 MB of the game's memory first, to find what the constructor
+changed and put some of it back. `guest_copy.h` (`GuestCopy`) keeps the buffer for the next one and searches block by block (25 Dec): about 3 ms for a copy and a search in a
+small benchmark on the server, against 11-12 ms the first times and 4 ms later before. Not measured in a fight. One buffer of 24 MB is kept, until the battle ends.
+Test: `tests/run_guest_copy_test.sh`.
+
 ### Sound bank slots: fighters first, missing registrations repaired (20 Nov, tree ttcam; host-only, nothing heard)
 User (RP6, `~/dissidia/rp6logs/rp6_1120_jecht_audio.log`): "My player Kain died and Jecht tagged in but has no audio." The log: `assist bank of char 15 / 11
 skipped: 0 sound bank slots free` already at 7.8 s (the registry was full before the partners' own assists (XAS) loaded their assist files), Jecht's
@@ -1018,7 +1056,7 @@ The RP6 build had no `PSPRECOMP_SNDREG_LOG`, so whether Jecht's own two banks go
      entries' handles are hidden (nothing is registered twice: refs stay 1), after making room. Run at every call-in (`voice_banks_load`: `[SNDREG] call-in
      of char N: its record X (p_code, use count n): 2 bank(s) registered (indices a -1 b), 0 without a slot`), and once a second for every fighter on the stage
      (`sndreg_watch`); an assist that lost its banks gets them back there when slots are free (no room is made for it: `watch (assist): ... registered again`).
-  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 20 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
+  3. Registry dump `[SNDREG] t=.. before/after load_character(N) | call-in | before/after the fix: n of 32 used | #i p_code[entry] FIGHTER|in-use|unused[/assist]`
      (`system/stage` = not a character record) at every load. `voice_banks_load` logs `record X linked by its fighter (use count n), k bank(s) registered, m without a slot`
      instead of "already linked".
   Env: `PSPRECOMP_TAGTEAM_NOSLOTROOM=1` no room made; `PSPRECOMP_TAGTEAM_NOSNDFIX=1` no repair / watch; `PSPRECOMP_TAGTEAM_NOSNDTIER2=1` assists' banks never
@@ -1374,10 +1412,48 @@ RP6 report: "accessories are not working correctly, it's just applying the acces
   ARE used (`character record for char N made from the side record of char M` in the log); worth grepping the RP6 log for that line. (c) CPU party rows (player / CPU toggle) use
   retail's CPU builder, so their accessories are the builder's, not the save's. (d) Multiplayer owner records and the summonstone were not run for this audit.
 
+## Parts over the fighters (marks)
+Overhead bars and panels (styles 1 and 2), damage numbers, the eyes over the enemies who lock on to you, your chevron, the entrance effect and
+Training's spheres and lamps belong to a point of the scene. They are painted once, at a fixed place of the canvas, between `begin_mark()` and `end_mark()` of
+the layer (menu_layer.h). The mark (`GeLayerMark`, psp_ge_draw.h) says which point it is: in this game frame and in the one before (`tagteam_hud_mark`).
+- The renderer puts the part where the point is in every picture it shows, with that picture's own camera and moment between the game frames. So it stays
+  on the fighter at every frame rate, and a part that only moves is not painted again.
+- A layer frame carries its game frame's number (`frame_gen`, `dissidia_frame_gen()`) and waits for that frame's first picture: bars and numbers change
+  together with the scene, not up to two game frames before it.
+- The place is worked out for the shape of the picture shown (`ge_draw_project`): widescreen, ultrawide and tall windows, `keep` and `show` count from the
+  edges of the whole picture.
+- A fighter who jumps (more than 3 m in a game frame that is no flight, `tagteam_hud_jumped`) is not blended, like the scene.
+- Many small parts that change in every frame are one sprite between `begin_group()` and `end_group()` (the entrance effect).
+- `PSPRECOMP_TAGTEAM_LOCKIND_DBG=1`: a green cross on every enemy who locks on to you. `PSPRECOMP_TAGTEAM_HUDSMOOTH_OLD=1` and `PSPRECOMP_MENUGPU_OLD=1`:
+  painted in place, for the camera of the last picture. Style 3 is made of the game's own panels and follows the game's frames.
+
 ## Overhead HUD: three styles (21 Nov; Settings > Debug)
 Three Debug rows, one style at a time (turning one on turns the others off); `PSPRECOMP_TAGTEAM_OVERHEAD=1|2|3` starts with one on. With any of them on,
 the small side panels are not drawn (user: "if the overhead hud is toggled on, no need for this one").
-- **Overhead HP Bars** (1): a thin HP bar over each enemy; the target's wider and brighter, with its Bravery.
+- **The side panels** (every fighter who is not on a big retail panel; `panel`, tagteam_hud.cpp; look after Dissidia NT, 25 Dec, user with a picture; the retail panels stay as they are):
+  a white blade line; the eyes fading into the dark; the fighter's own number (online: the player's friend card icon) at the outer end; slanted Bravery (purple = lethal, red = 0 / break);
+  a thin HP line filled from the left (blue your side, red the others); at its inner end a round badge with the number / icon of the fighter he is LOCKED ON TO (blue = you or your side; an icon has a ring in that colour).
+  Under the line: HP, EX (gold full, magenta EX Mode), assist. Kept: shake, red hit flash, damage numbers, HP trail, low HP glow, lethal glow, BREAK with shards, KO, summon orb, tag cooldown ring.
+  Numbers (`stage_num`, tagteam.cpp): you 1, your side, then the foes, fixed for the battle; one who comes in for a fallen one gets his number (FFA / Teams: the P number).
+  `PSPRECOMP_TAGTEAM_PANEL_OLD=1` = the boxes from before. Checks `sp_panel_numbers`, `mp_hud_sprites` (1.9 new sprites a frame in a 3 vs 3, 2.3 before).
+- **Overhead HP Bars** (1): an HP bar over each enemy with its Bravery; the lock target's is larger, its badge with a white rim. Look after Dissidia NT, 25 Dec (user, with a
+  picture): a thin red HP line that thins out where the HP is gone, a round badge with the player's friend card icon (a CPU, or a player without a card: a number, as on the side panels), slanted,
+  staggered serif Bravery numerals above (red = 0), below it the player's nickname online, a CPU's character; the HP just lost stays pale for 0.5 s (`overhead_hp`,
+  tagteam_hud.cpp; `overhead_who`, tagteam.cpp, reads the seats without filling them). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
+  over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge.
+  `PSPRECOMP_TAGTEAM_OHBAR_LOW_OLD=1` = old place. Check `sp_overhead_choice`; the look must keep `mp_hud_sprites` (1.0 to 1.2 new sprites a frame).
+- **Target lines and mini map** (25 Dec, user: as in Dissidia NT; Settings > Debug > Tag Team > Target Lines / Mini Map, both on by default; settings.ini `tagteam_minimap`).
+  An arc runs to you from each enemy who is locked on to YOU: blue, red from the moment he starts an attack (`in_own_attack`: script 10000-19999 of his moveset running), blue again when it ends.
+  Red means an attack is coming, not that it will hit. No line for your own lock or for the others (user, from NT footage), no arrow head. The mini map (top right, below the retail icons; the camera
+  looks up; 26 m to the rim) has everybody's number / friend card icon, everybody's lock as a line (blue / red), your target's ring, the EX cores that are out (a pulsing blue diamond), and the stage's walls at your height
+  (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights. Hidden with Hide Tag Team UI and in the intro.
+  Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
+  scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
+  With the frame replay (frame-rate.md) the lines are laid anew for every picture (`GeLayerLive`); the map, like the rest of the HUD, changes once a game frame (30 Hz).
+- **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not
+  for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.
+- **Reserve rows** (25 Dec, user): in free-for-all a row starts with its player's badge (friend card icon, else number), in Teams with the team's letter ("A", not "TEAM A"), not a name.
+  `PSPRECOMP_TAGTEAM_RESERVE_NAME_OLD=1` = the names. Check `mp_ffa3_cards`.
 - **Overhead Mini Panels** (2): a 64 x 19 panel over each enemy (name, Bravery, HP bar and number); the target's at 150 / 256, the other enemy at 70 / 256.
 - **Overhead PPSSPP HUD** (3): the PPSSPP plugin's HUD (v0.52-v0.61), ported as it was: extra copies of the GAME'S OWN status panel, made and updated
   with the retail panel functions (`npanel` in tagteam.cpp), at half size. One over each enemy (the lock target at 150 / 256, the other at 70 / 256 on
@@ -1613,6 +1689,16 @@ User design (5 Dec): Communications > Tag Team leads straight to the game's own 
 User feedback on the single player lobby: the lobby must be a step of the flow (after Party Select, before the final screen), full screen and opaque; the mode must be its own menu right after choosing Tag Team Battle; the
 Free-for-all needs its own player setup (players, characters, teams clear).
 - **Flow (single player, 22 Dec):** MODE SELECT, then the ONLINE players screen (`sps_open` / `ps_frame`, `[SPSHARED]`): the team modes set the Battle Lobby first and Done starts the battle; the Free-for-all picks first and Done opens the Battle Lobby. The battle is built from a plan of both teams (`g_sp_plan`; a CPU on Random gets a fighter nobody has). `PSPRECOMP_TAGTEAM_SPSHARED_OLD=1`: the flow below.
+- **The offline Free-for-all and Custom run on the online seat rules (25 Dec, branch ffa-offline, `g_ffa_solo`):** you are seat 0, the CPUs the seats after it, up to six. At the battle's setup
+  `ffa_solo_begin` makes the player list the seat code reads (`g_snap`) with only you in it and takes your lobby as the shared rules (`host_battle_rules`, the online host's own code). `comms_battle()` = the seat
+  rules are on (also offline), `net_battle()` = other machines are in the battle (never offline): everything that sends, waits for or reads another machine asks `net_battle()`. No room, no lock-step, no retail
+  communications menu; the only socket is the one the game opens itself after the save load, in every mode. `PSPRECOMP_TAGTEAM_FFASOLO_OLD=1`: the four-player Free-for-all of before, no Custom row.
+  - Lobby rows offline: TAG-IN, TAG COOLDOWN, TAG COST, TAG TIMING, BANTER INTRO; in Custom also ON STAGE and FIGHTERS. Custom has its lobby before the picks, as online.
+  - Your team record is side 0; side 1's record is CPU row 0 (the second slot fighter), the other CPUs are extras. The tag-in menu reads SELECT from the local pad (`dissidia_tagteam_solo_buttons`).
+  - CPUs tag in by choice (`solo_cpu_think`, offline only): under 40 % HP, able to act, the lobby's cooldown, cost and KO-only rule as for you, and only for a fighter with more HP. The one that goes out keeps its HP
+    and is the CPU's next fighter. `PSPRECOMP_TAGTEAM_CPUTAGIN_OLD=1`: only when they fall, as online.
+  - With seats waiting (ON STAGE below the number of seats) your own next fighter comes in before a waiting team mate, and your tag-in menu lists only your own fighters: online the other player would take over, offline
+    you would only watch. The CPUs of your team take your slot when you have nobody left.
 - **Old flow (single player):** Battle Mode > Tag Team Battle > **MODE SELECT** (1 vs 1 Duel, Team 2 vs 2, Team 3 vs 3, Tag Duel, Free-for-all; Up/Down, Cross, Circle = back) > Quick Battle Party Select > **FREE-FOR-ALL players** (only for
   Free-for-all) > **BATTLE LOBBY** (shown automatically once per entry, Cross / Circle = on to the Tournament screen) > the Tournament screen with Enter Battle. Select on a row of that screen reopens the lobby (its MODE row can still change the
   mode; with Free-for-all it has a PLAYERS row that opens the player setup). Communications > Tag Team Battle shows the same mode select first (the choice seeds the lobby the host starts with; the host's `lobby_apply` now also runs when the

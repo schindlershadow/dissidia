@@ -261,6 +261,16 @@ the texture data in guest memory. On every `ge_texture_bind`:
    evicted and its GL texture deleted; the texture is then decoded and uploaded with
    `glTexImage2D(GL_RGBA8, ...)`.
 
+The pictures have a limit in bytes too, because a texture pack's can take several MB each: a sixteenth of the
+RAM and at most a quarter of the graphics card's memory, 256 MB to 1 GB (`PSPRECOMP_TEX_CACHE_MB`). An upload
+above it deletes up to four of the longest unused textures, never one that was drawn in the last 600 display
+lists. `ge_texture_trim` lets a game module shrink the cache on its loading screens. The `[MEM]` log line shows
+the sum as `game textures`.
+
+A texture without mip levels sets `GL_TEXTURE_MAX_LEVEL` to 0 **before** its first `glTexImage2D`: the Vulkan
+layer makes an image with only the levels that MAX_LEVEL allows at that moment (a full chain adds a third).
+Code that wants `glGenerateMipmap` on a new texture leaves MAX_LEVEL at its default.
+
 Sampler state is fixed: `GL_NEAREST` min/mag filter and `GL_CLAMP_TO_EDGE` wrap, regardless of
 the game's `TEXFILTER`/`TEXWRAP` registers (which are stored but unused). The CLUT contents are
 *not* part of the cache key — a palette swap over identical texel data will incorrectly hit the
@@ -370,6 +380,76 @@ Two consequences of how this is implemented:
   follow the game. It can change while running: the Vulkan layer rebuilds its swapchain at the
   next swap (the same path as the HDR switch), GL changes the swap interval on the presenting thread.
 
+### Frame replay (Vulkan)
+
+A display list can be recorded instead of drawn (`ge_draw_take_begin` / `_end`, a "take" in the Vulkan layer: `take_*` in
+`runtime/src/vk/vkgl_core.cpp`) and then be drawn any number of times, each time at another point between the frame before (t = 0) and this one
+(t = 1), without the list and next to no CPU time.
+
+- While a list is recorded, every draw carries two sets of matrices: its own and those of the draw that was the same thing one frame before
+  (`ip_apply` in `psp_ge_draw.cpp`; games/dissidia/docs/frame-rate.md "Which draw was which"). The draw's own go into its uniform block, the
+  previous ones into a list of blend jobs. A play (`take_play`) runs one compute shader that writes the blended matrices into the uniform
+  blocks (`kBlendShader`), a second one for the vertices of effect meshes (`kVtxShader`), and submits the recorded command buffer again.
+- An image that the recording reads first and draws into later (a feedback pass, the displayed buffer itself) is copied before the first play and put
+  back before every other one, so all plays start alike.
+- Two recordings may wait for their turn when the computer is busy, and the game draws into two buffers in turn: the buffer being shown is then
+  already part of a later recording. What uses a buffer in the normal way first plays everything recorded into it, so a picture is shown, and read for
+  screenshots, between `take_view(id)` and `take_view(0)` (`FrontView`): what that recording drew is used as it is.
+- **A turn at the last moment** (`ge_draw_set_late_view`): the game may give a motion of view space with every play. A draw with the scene's
+  projection gets it between view and projection, one whose vertices are already in clip space gets it as a clip-space matrix, and a 2D mark that follows a
+  point of the scene (the lock-on ring) moves with that point; the rest (HUD, menus, full-screen pictures) stays (`take_late`, kinds 1 to 3). It costs a few
+  more matrices in the blend shader and no draw. So that something is there to turn into the picture, the game can ask for a wider view when it leaves
+  things out: `ge_draw_set_cull_room(aspect, room)` draws a projection with exactly that aspect ratio `room` times as wide, which undoes the widening.
+- `ge_draw_take_ok()` says whether the renderer can. It cannot with the HDR highlight layer, the
+  global-illumination trial, the debug camera, or the diagnostic drawing modes.
+- **FX shader overrides** (`fx_shaders` packs) are part of the recording: `ensure_batch` gives the previous matrices to the program that draws, and
+  `psp_fx_begin_batch` blends the override's own matrices, eye position, clock and age. The turn at the last moment leaves their view and eye alone
+  (the light stays the game frame's). `PSPRECOMP_TAKE_FXSHADER_OLD=1`: no replay while a pack is on; `PSPRECOMP_FX_SHADER_LOG=2` (GPU timers) also stops it.
+- When the graphics card is the brake, one picture is drawn at a time (`psp_replay_run`), so a waiting game frame goes first; else one hitch adds to
+  the delay for good (`PSPRECOMP_REPLAY_LIST_WAITS_OLD=1`: up to three in a row, as before).
+- **Screen effects and ray tracing** are part of the recording (`psp_screenfx_replays()`). What they derive from the camera (projection and its
+  inverse, light and up direction, view matrix and its inverse, lights in view space) is blended with `take_prev_uniform`; its `turn` argument says how the
+  turn at the last moment changes the value. The reflection mask and the ray-tracing scene are built from vertices the CPU captured, so while recording
+  the frame before is captured too (`g_rml_tris_was`, `g_rml_mesh_was`, `g_rt_tris_was`, `g_rt_fx_tris_was`) and `take_vertices` blends them on the
+  card. Each recording has its own acceleration structures (`Take::rt`); a play builds them again after the vertex blend, only when t changed and
+  something in the scene moves. One scene per list: a second one ends the recording. `PSPRECOMP_TAKE_FX_OLD=1`: no replay with any of these effects,
+  `_SSR_OLD`: not with screen-space reflections, `_RT_OLD`: not with ray tracing.
+- **Memory of the vertices**: what the CPU writes for a play lies in the card's memory where the CPU reaches all of it (resizable BAR), the triangles of the
+  ray-tracing structures too (`RtAccel::make_buffer`): in main memory the vertex blend wrote them over PCIe, 9.8 ms a picture instead of 0.5 with 260,000
+  triangles (RX 7900 GRE; `PSPRECOMP_VK_RT_PLAINMEM_OLD=1`). The CPU must never read them back: a buffer that is too small is followed by a second one, not
+  copied (`Take::vsrc_full`, `PSPRECOMP_TAKE_VSRC_COPY_OLD=1`).
+- **Measuring**: `PSPRECOMP_TEST_REPLAY_FLIP=<ms>` turns replay off and on within one fight; compare only that way, with `PSPRECOMP_DYNAMIC_RES=0`. Two runs of
+  a fight do not show the same view. `PSPRECOMP_VK_PASSPROF=1`: `take blend` and `take` are the two parts of a play, `take: ...` the passes inside it.
+- Grass, leaves, marks, water and what floats in the air have programs of their own. Theirs are blended too: the matrices with `take_prev`, their clocks
+  and places with `take_prev_uniform(loc, was, n)` (any float uniform; one that shares its 16 bytes with a whole number is refused and logged). What is
+  left out because the camera does not see it (blades, stage pieces) is tested against both cameras, with room for the late turn (`kTkSeen`).
+- `psp_replay.cpp` decides which recording is shown when: for each refresh of the display (`DwmGetCompositionTimingInfo` on Windows, else a clock
+  corrected by the swap chain) it picks the recording and t. The same recording at the same t is not drawn again. A window nobody sees gets one
+  picture per game frame. The settings menu, the performance overlay and toasts draw over the last picture as usual.
+- **Check**: `PSPRECOMP_TAKE_CHECK=<n>` draws every n-th list both ways and compares the pictures (`[TAKECHK]`: mean and worst difference, share of pixels
+  off by more than 8). `_PLAYS=<k>`: compare after k plays; `_T=<0..1>`: at this t; `_ALL=1`: a line for each list; `_SELF=1`: both times the usual way, which shows what the check itself makes different; `_DIR=<folder>`: writes the pictures
+  that differ. `PSPRECOMP_TAKE_LOG=<n>` prints what the first n recordings hold. `PSPRECOMP_TAKES=0`: no recordings.
+- The recordings' uniform blocks, vertices and uploads are kept for the next ones and freed after 600 frames without a recording (a menu after a fight).
+
+### Graphics memory (Vulkan)
+
+- The layer takes memory from the driver in blocks of 64 MB (`PSPRECOMP_VK_BLOCK_MB`) through the VMA library; an image or buffer above half a block gets
+  memory of its own. What is reserved and not in use is usually about a block per kind of memory, and for some seconds the one taken ahead.
+- VMA gives an empty block back at once. `mem_allocate` / `mem_free` in `runtime/src/vk/psp_vk_context.cpp` stand between it and the driver: a block that is
+  given back waits five seconds and is handed out again when one is wanted, because a call to the driver can hold up a frame. Blocks that are not
+  wanted go back one per frame, or all at once when the driver has no memory left.
+- A thread makes these calls (`mem_job`), one at a time. `Context::memory_ahead` looks at the blocks every 32 frames: when the largest gap of a kind of
+  memory is below a quarter of a block and more is in use than before, the thread takes the next block. It waits until it is wanted, or until that memory has
+  not grown for 20 seconds. The render thread still takes the first, smaller blocks of each kind (8, 16 and 32 MB), the memory of large images, and the blocks
+  of heaps up to 1 GB. `PSPRECOMP_VK_BLOCK_AHEAD=0`, or blocks above 64 MB: no thread, none is taken ahead.
+- The window's depth image is made when something first tests, clears or copies depth in framebuffer 0; showing pictures needs none. The copy of a render
+  target for draws that read what they draw into (`snapshot_of`) is freed after 600 frames without such a draw.
+- The name of a texture is never used again. The table of names (`TexTable` in `runtime/src/vk/vkgl_internal.h`) is in pieces of 1024, and a piece whose textures
+  are all gone is freed: a tag fight uses up thousands of names a minute.
+- `[VKMEM]` in the log, every 600 frames: memory in use and reserved, the number of objects, then the render thread's calls to the driver since the last line
+  (count, time, longest), the blocks the thread took ahead, and the memory that waits to be used again. The `[MEM]` lines show the same sums as `vulkan` and
+  `vulkan reserved`.
+
 ### Present-time post-processing
 
 `runtime/src/psp_post.cpp` replaces the final `glBlitFramebuffer` in `present_blit` when any effect is on. It draws the shown
@@ -398,11 +478,16 @@ spells, beams and other blended effects in the ray-traced reflection (docs/VULKA
 An exact integer-scale (nearest) present keeps its hard pixels: the upscale filter does not apply there, FXAA and sharpening still do.
 If the shader fails to build, the plain blit is used. The pass resets the cached GL state afterwards (`glc::invalidate`).
 
+The passes make their textures at the first use and only those they read: FSR's picture between its two passes only when it also
+sharpens, the scene copy of the final pass only with HDR output, the reflectivity masks of the screen-space effects (four full-size
+textures) only for reflections and contact shadows. What has not been used for 240 presents is deleted again (`psp_post_idle`,
+`psp_screenfx_idle`, `effects_idle` in psp_ge_draw.cpp), so an effect that is switched off costs no graphics memory.
+
 ### Colour grade and HDR output
 
 A second, final pass (`psp_post_final`, same file) runs once per present, after the HUD, menus and overlays, over the whole
-window. It first needs a copy of the scene taken before the overlays (`psp_post_scene_snapshot`) and a copy of the finished window,
-and writes the result back into the default framebuffer. It runs only when a grade is set or an HDR swapchain is live.
+window. It first needs a copy of the finished window and, with HDR output, one of the scene taken before the overlays
+(`psp_post_scene_snapshot`), and writes the result back into the default framebuffer. It runs only when a grade is set or an HDR swapchain is live.
 
 | Setting | Env | Values |
 |---|---|---|
@@ -662,8 +747,8 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   | Medium | 81 | 60 (Crystal World) | 12 | 18 | 6.1 | 10.2 | 11.9 W |
 
   One run can be 10 fps off, the fighters move: Phantom Train on Medium gave 57 to 77 over 14 runs. Repeat a stage before trusting its number.
-  These tables are from before stage pieces that stand still shared their blending (`games/dissidia/docs/frame-rate.md`, "Drawing the frames between"). Phantom Train, Medium, 3v3, old and new taking turns, six
-  runs each: 65.6 -> 76.0 fps without ray tracing, 45.9 -> 52.2 with it. The steadier number is the render list's time per 1,000 draws (`PSPRECOMP_PROF=1`): 3.4 -> 2.8 ms.
+  These tables are from before stage pieces that stand still shared their blending (`games/dissidia/docs/frame-rate.md`, "Drawing the frames between"). Phantom Train, Medium, 3v3, old and new taking turns, five
+  runs each, the middle one: 68 -> 73 fps without ray tracing, 51 -> 53 with it. The steadier number is the render list's time (`PSPRECOMP_PROF=1`), for 4,000 draws: 12.8 -> 11.7 ms, with ray tracing 14.5 -> 11.9.
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.

@@ -111,6 +111,7 @@ class Game:
         env.pop('PSPRECOMP_FPS', None)
         env.setdefault('PSPRECOMP_DYNAMIC_RES', '0')   # pictures and GPU times at the asked render scale
         env.setdefault('PSPRECOMP_SPECTATE_DEBUG', '1')   # automated runs never publish to the production spectator site as real matches (server: debug publisher, unlisted, unrated)
+        env.setdefault('PSPRECOMP_ADHOC_SERVER', '127.0.0.1:9')   # nor join the public multiplayer server (24 Dec: single-player runs sat in its player list); a test that needs a server names one
         if gpu_headless():
             env.update(gpu_env())
         env.setdefault('PSPRECOMP_VK_RT', '0'); env.setdefault('PSPRECOMP_VK_RT_REFL', '0')   # on by default in the game; a test asks for it (builds before 23 Dec crash with both at 0)
@@ -170,7 +171,11 @@ class Game:
         from PIL import Image
         self.n += 1
         p = os.path.join(self.out, 'shot_%d.tga' % (self.n % 3))
-        self.cmd('S ' + p)
+        for _ in range(3):   # (ERR timeout on a slow host: the file is an older picture, or half written)
+            if self.cmd('S ' + p).startswith('OK'):
+                break
+        else:
+            raise RuntimeError('no screenshot: the game answered no S command')
         return Image.open(p).convert('RGB')
 
     def lines(self):

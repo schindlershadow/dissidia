@@ -465,7 +465,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     (`g_rot_back`, in the rollback snapshot); seats that never played come first, then the line in order. A seat with nothing left has
     played. Opt-out `PSPRECOMP_TAGTEAM_ROTBACK_OLD=1` (a fallen seat has played, as before).
   - A player rotating into a SLOT now fields his party row, so his own tag-in later is his NEXT row, not the same fighter again.
-    (24 Dec: since `ONSTAGEOWNER` the slot, which already held him, counted him as on the stage and the row was never marked: he came back with
+    (Since `ONSTAGEOWNER` the slot, which already held him, counted him as on the stage and the row was never marked: he came back with
     the same fighter after every KO and the match never ended. The slot is left out of that count now, as for a normal call-in. Opt-out
     `PSPRECOMP_TAGTEAM_ROTSELF_OLD=1`, check `mp_rotate_humans`.)
   - Result rows: a seat coming back keeps ONE row (the row it started on, else 120 + seat); its second fighter is that row's tag. Before,
@@ -548,6 +548,9 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   BenchRec holds status +0x18 / +0x1C when he goes out (a menu tag-in's assist bar comes off his gauge); the rebuild writes them back when he
   stands, for menu tag-ins, Tag Duel swaps and KO call-ins (`PSPRECOMP_TAGTEAM_BENCHGAUGE_OLD=1` = HP / BRV only). `mp_tag_menu` asserts it
   (Lightning back at 71 s with EX 2000, assist 2000, the same on every copy): tmc7 PASS, tmc7o (opt-out) FAIL.
+- 25 Dec: the same for a fighter who comes back as an EXTRA (his team's extra fell before its slot fighter): online he came back healed, with empty gauges, and offline only
+  his HP was kept. `extra_from_bench` (tagteam.cpp, at the end of `start_extra`); `PSPRECOMP_TAGTEAM_BENCHEXTRA_OLD=1` = old. Check `mp_tag_extra_back`. This was the
+  "gauges back (none)" of `mp_tag_menu`: which of the two fell first differed by run.
   - APK of 73fc5ddc built: ~/dissidia/tt/dissidia_teams_73fc5ddc.apk. Not installed: the RP6 had no adb service on the network, the Deck was offline.
 - 16 Dec: a CPU seat can take a player's extra through the tag-in menu (it was refused "a CPU can't take your place yet"): the extra's stream
   stops (no driver), the player's camera lets go of it (as at its KO), and the rebuild hands the body to the AI (`apply_drive` 2, CPU_MODE, the
@@ -572,7 +575,7 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
     characters with it. The players screen shows each CPU row's fighter and tag-in. In battle, fill_pick (k-th fill), rot_seat_char (seat -
     humans), the CPU tag-ins and the VS page's tag-in plan take the line-up. Offline, fill_pick draws from rand().
   - Roster B (`PSPRECOMP_TAGTEAM_ROSTERB_OLD`): rows grouped by team under a team ribbon, with a divider between teams; a row slides to its new
-    place when its team changes. Friend card icons (beacon bytes 22-23) and fighter face strips; a breathing glow on the rows this copy may edit
+    place when its team changes. Friend card icons (beacon bytes 22-23; since 25 Dec in every room, unless the player has five own rows, and kept when the host's roster arrives) and fighter face strips; a breathing glow on the rows this copy may edit
     (the host's also on the CPU rows). No description box. The TEAM pill is at the right of the row (Right from the tag-in JOB).
   - Harness events (user: "event based actions so harnesses don't have to menu walk"): runtime `G <text>` debug socket command plus the game
     handler `tt.<action>`; see docs/testing.md "Players screen actions by event". mp_menus uses them (`MP_EVENTS_OLD=1`: presses). First run

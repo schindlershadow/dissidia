@@ -337,6 +337,7 @@ g_orig_clkch	tagteam.cpp:19422	CONST	trampoline to the original function, set at
 g_lobby_teamsw	tagteam.cpp:19619	SESSION	host team layout from the lobby
 g_lobby	tagteam.cpp:19620	SESSION	lobby config, edited in menus before the battle
 g_ffa_cfg	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
+g_ffa_x0	tagteam.cpp:19632	SESSION	FFA slot setup from the players screen
 g_ffa_p1	tagteam.cpp:19646	SESSION	FFA slot setup from the players screen
 g_ffa_look	tagteam.cpp:19648	SESSION	FFA slot setup from the players screen
 g_ffa_owner	tagteam.cpp:19711	SAVED	ffatag_save -> tt_ffa_tag_io saves g_ffa_owner
@@ -613,6 +614,7 @@ g_fighters	tagteam_hud.cpp:41	VIEW	HUD/draw-side state fed from sim reads but dr
 g_reserves	tagteam_hud.cpp:42	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_vig_t0	tagteam_hud.cpp:47	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_pic_shift	tagteam_hud.cpp:48	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
+icon_square:seen	tagteam_hud.cpp:955	VIEW	the badge crop of each card icon picture (from the picture alone), drawn only
 g_intro_running	tagteam_hud.cpp:58	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_lockind	tagteam_hud.cpp:59	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
 g_banner	tagteam_hud.cpp:60	VIEW	HUD/draw-side state fed from sim reads but drawn only; tagteam_hud.cpp/tagteam_fx.cpp contain no guest writes
@@ -1351,7 +1353,6 @@ g_rbt_cfg_base	tagteam_net.cpp:424	CONST	copy of the rollback config taken at in
 g_snap_f	tagteam_net.cpp:431	DIAG	ring of frame ids of the TTSNAP debug snapshots (test aid dump)
 g_snap_at	tagteam_net.cpp:431	DIAG	write index of the TTSNAP debug snapshot ring
 g_ts_slipped_ms	tagteam_net.cpp:506	SESSION	time-sync statistic of ms slipped, real time pacing of the delivery (724), reset per battle
-g_ts_debt_ms	tagteam_net.cpp:506	SESSION	time-sync sleep debt in real ms (726-727), pacing only, reset per battle
 g_ev_delay_F	tagteam_net.cpp:507	SESSION	frame stamp of the last event input-delay change (704-705), input delay of the delivery layer, reset per battle
 g_rbt_delay_next	tagteam_net.cpp:508	SESSION	delivered frame of the next input-delay review (671-675), delivery layer, reset per battle
 g_rbt_delay_lower_ms	tagteam_net.cpp:508	SESSION	real-time stamp of the input-delay lowering review (678), delivery layer, reset per battle
@@ -1423,8 +1424,6 @@ g_piv_ok	camera.cpp:137	VIEW	orbit pivot valid flag of the free camera, view onl
 g_rad_ok	camera.cpp:138	VIEW	orbit radius valid flag of the free camera, view only
 g_off_ok	camera.cpp:139	VIEW	held-camera offset valid flag, view only
 g_col_ok	camera.cpp:144	VIEW	camera collision distance valid flag, view only
-g_vf_dx	camera.cpp:354	VIEW	spectator/extra follow-camera forward direction x (view_follow_frame, smoothed), written to the final eye only
-g_vf_dz	camera.cpp:354	VIEW	spectator/extra follow-camera forward direction z, same
 g_fov_base	camera.cpp:416	VIEW	game's own FOV remembered before the FOV slider write (camera.cpp:425), per-player display setting
 g_pool_size	hooks_models.cpp:120	SESSION	model pool size computed at scene load / battle setup (179, 276), not changed by battle frames
 g_od_size	hooks_models.cpp:133	SESSION	OBJDATA heap size set once at heap setup of the scene (358)
@@ -1736,10 +1735,7 @@ excore_light_log:frames_on	framerate.cpp:1325	DIAG	log throttle / change-detect 
 frame_end_hook:in_battle	framerate.cpp:1437	VIEW	in_battle latch only feeds ge_draw_note_scene_view (render)
 frame_end_hook:left	framerate.cpp:1459	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 frame_end_hook:last	framerate.cpp:1460	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-frame_end_hook:rng_saved	framerate.cpp:1480	TRANSIENT	rng_saved: re-captured at every frame end (line 1552) for the coming drawn-only frame before the next frame end reads it; resim runs gameplay frames only
 frame_end_hook:since	framerate.cpp:1493	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-frame_end_hook:gen	framerate.cpp:1543	VIEW	render interpolation frame tag counters (ge_interp_set_frame), presentation only
-frame_end_hook:seq	framerate.cpp:1545	VIEW	render interpolation frame tag counters (ge_interp_set_frame), presentation only
 ui_param_hook:ui_idx	framerate.cpp:1626	CONST	ui_idx only advances with PSPRECOMP_L30_UI=every (A/B env); default path uses k=1
 fighter_dump_frame:ranges	framerate.cpp:1804	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 fighter_dump_frame:ranged	framerate.cpp:1805	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
@@ -1782,7 +1778,6 @@ dispatch_hook:calls	tagteam_net.cpp:1056	DIAG	log throttle / change-detect for a
 dispatch_hook:last	tagteam_net.cpp:1170	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:total	tagteam_net.cpp:1372	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
 dispatch_hook:armed	tagteam_net.cpp:1382	DIAG	log throttle / change-detect for a log line, or diagnostic dump; never read by game logic
-tagteam_hud_follow_target:s_last	tagteam_hud.cpp:884	VIEW	tagteam_hud_follow_target: last follow target for the HUD camera blend
 hud_worker_start:once	tagteam_hud.cpp:1139	CONST	std::call_once for the HUD worker thread
 draw_entrance:cv	tagteam_fx.cpp:67	TRANSIENT	scratch vectors reassigned (assign) at the start of every draw_entrance call
 entr_frame:latched_for	camera.cpp:230	VIEW	entrance/banter camera latch (latched_for/latched_at/ld), camera shot only
@@ -1867,15 +1862,13 @@ l30_decide_next:cnt	framerate.cpp:1211	DIAG	L30_TEST_SLOW test aid: busy-wait co
 l30_decide_next:every	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
 l30_decide_next:init	framerate.cpp:1211	CONST	init flag of env parse
 l30_decide_next:ms	framerate.cpp:1211	CONST	env L30_TEST_SLOW, const
+logic30:said	framerate.cpp:178	DIAG	log throttle
 online_prestep:logged	framerate.cpp:1255	DIAG	log throttle
 excore_light_log:gaps	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:last_t	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:off_run	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 excore_light_log:was_on	framerate.cpp:1325	DIAG	EXCORE_LIGHT_LOG test aid, log only
 frame_end_hook:once	framerate.cpp:1425	DIAG	LSAGE log throttle
-frame_end_hook:rng_frames	framerate.cpp:1480	DIAG	counter for a log line
-frame_end_hook:rng_have	framerate.cpp:1480	TRANSIENT	set at the live frame end (framerate.cpp:1552, with rng_saved) before the next frame end reads it; a rollback's re-sim ends in a gameplay frame whose frame end re-captures it
-frame_end_hook:rng_moved	framerate.cpp:1480	DIAG	counter for a log line
 frame_end_hook:cnt	framerate.cpp:1491	DIAG	L30_TIMING frame-time stats
 frame_end_hook:frames	framerate.cpp:1491	DIAG	L30_TIMING frame-time stats
 frame_end_hook:late	framerate.cpp:1491	DIAG	L30_TIMING frame-time stats
@@ -2334,6 +2327,7 @@ draw_entrance:cc	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (cc.assign)
 draw_entrance:ce	tagteam_fx.cpp:67	TRANSIENT	column cache reassigned (ce.assign) at line 67 before every band draw; drawing only (VIEW)
 g_hud_init	tagteam_hud.cpp:39	CONST	static-init object that sets g_layer.incremental=false once
 g_hud_ram	tagteam_hud.cpp:44	CONST	rdram base pointer set by tagteam_hud_set_ram (same pointer every frame); HUD reads only
+overhead_trail:m	tagteam_hud.cpp:948	VIEW	the pale part of the overhead HP bars (HP just lost): HUD draw only
 vig_draw:n	tagteam_hud.cpp:945	DIAG	[LOCKFX] log counter (HUD draw)
 orb_digest:dhi	tagteam_net.cpp:236	DIAG	ORBDIG_DUMP frame range parsed once from env; orb digest is a desync diagnostic
 g_snap_f_init	tagteam_net.cpp:432	DIAG	const initializer of the TTRB_SNAP diagnostic ring (g_snap_f = 0xFFFFFFFF)
@@ -2535,3 +2529,151 @@ g_own_last	tagteam.cpp:11831	VIEW	the fighter this machine drove last: read only
 g_own_last_gen	tagteam.cpp:11831	VIEW	battle of g_own_last
 g_ent	tagteam_fx.cpp:28	VIEW	The entrance effect being drawn (whose, from when to when); only the effect layer reads it.
 g_watch	tagteam.cpp:703	SESSION	Watch mode: on only while a stored match is shown, never in a played (rolled back) battle.
+g_ffa_solo	tagteam.cpp:3362	SESSION	Set at the setup of an offline Free-for-all, cleared at the next setup / in the menus; always false in an online battle.
+g_orig_sndadd	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_snddel	tagteam.cpp	CONST	original function pointer, set at install
+g_orig_sndplay	tagteam.cpp	CONST	original function pointer, set at install
+g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at the install; its contents are guest memory
+g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
+g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
+pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+hud_update:sg	tagteam.cpp:4318	VIEW	log only (last battle whose panel numbers were logged)
+stage_num:gen	tagteam.cpp:4106	VIEW	the HUD numbers' battle
+stage_num:nums	tagteam.cpp:4106	VIEW	the number each fighter shows on the HUD, read by the HUD only
+g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
+g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only
+g_orig_lock	lock_ring.cpp	CONST	original function pointer, set at install
+g_orig_draw	lock_ring.cpp	CONST	original function pointer, set at install
+online_play:seen	framerate.cpp:180	SESSION	An online fight stays one while the group cap reads 0; reset outside the battle overlay, the same on live and re-simulated passes.
+g_lines	tagteam_hud.cpp:1210	VIEW	The target lines being drawn (age, colour); HUD only.
+g_minimap_on	tagteam.cpp:4209	SESSION	Mini Map option, env / saved setting / menu.
+lines_draw:said	tagteam_hud.cpp:1277	DIAG	Log only: what was printed last.
+lockind_update:gen	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+lockind_update:said	tagteam.cpp:4232	DIAG	Log only: what was printed last.
+minimap_draw:cut_y	tagteam_hud.cpp:1317	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:cy_s	tagteam_hud.cpp:1287	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rx	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:rz	tagteam_hud.cpp:1291	VIEW	Mini map drawing (place on the screen, last camera right, height of the wall cut); HUD only.
+minimap_draw:said	tagteam_hud.cpp:1285	DIAG	Log only: what was printed last.
+dissidia_cam_update:roomy	camera.cpp:719	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+dissidia_split_ev:left	tagteam.cpp:19514	DIAG	log counter / throttle or test aid; never read by game logic
+dissidia_tagteam_frame:last_fe	tagteam.cpp:19692	SESSION	one character load per frame, only without a linked session (spread_on())
+dissidia_tagteam_frame_end:base	tagteam.cpp:19068	VIEW	split screen (offline only): what each view draws
+dissidia_tagteam_frame_end:bx	tagteam.cpp:19068	VIEW	split screen (offline only): what each view draws
+dissidia_tagteam_frame_end:by	tagteam.cpp:19068	VIEW	split screen (offline only): what each view draws
+dissidia_tagteam_split_camera:lk	tagteam.cpp:19540	DIAG	log counter / throttle or test aid; never read by game logic
+dissidia_tagteam_split_camera:ls	tagteam.cpp:19540	DIAG	log counter / throttle or test aid; never read by game logic
+frame_end_hook:every	framerate.cpp:1481	DIAG	log counter / throttle or test aid; never read by game logic
+frame_end_hook:ms	framerate.cpp:1481	DIAG	log counter / throttle or test aid; never read by game logic
+frame_end_hook:n	framerate.cpp:1481	DIAG	log counter / throttle or test aid; never read by game logic
+g_ahead_y	camera.cpp:96	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_cam_clock	camera.cpp:97	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_framed	camera.cpp:553	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_fx_pair_orig	framerate.cpp:3156	CONST	Original function pointer, set at install.
+g_fx_pair_seen	framerate.cpp:3158	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_hit_owner	tagteam.cpp:14398	VIEW	split screen (offline only): what each view draws
+g_ip_gen	framerate.cpp:1235	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_ip_paused	framerate.cpp:1236	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_ip_seq	framerate.cpp:1235	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_late_asked	camera.cpp:545	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_fr	camera.cpp:544	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_gen	camera.cpp:544	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_lead	camera.cpp:547	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_lead_fix	camera.cpp:551	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_log	camera.cpp:552	DIAG	log counter / throttle or test aid; never read by game logic
+g_late_on	camera.cpp:549	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_room	camera.cpp:550	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_test	camera.cpp:551	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_testing	camera.cpp:549	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_late_w	camera.cpp:548	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_list_handed	framerate.cpp:1440	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_live_mu	camera.cpp:542	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_marks_over	tagteam_hud.cpp:57	VIEW	HUD: where a mark was a frame ago, for the pictures between
+g_orig_begin_list	framerate.cpp:1439	CONST	Original function pointer, set at install.
+g_orig_exb_guard	tagteam.cpp:19504	CONST	Original function pointer, set at install.
+g_orig_exb_scene	tagteam.cpp:19498	CONST	Original function pointer, set at install.
+g_orig_hitw	tagteam.cpp:14398	CONST	Original function pointer, set at install.
+g_orig_msgcol	tagteam.cpp:14398	CONST	Original function pointer, set at install.
+g_orig_msgs	tagteam.cpp:14398	CONST	Original function pointer, set at install.
+g_orig_num	tagteam.cpp:14348	CONST	Original function pointer, set at install.
+g_orig_numdraw	tagteam.cpp:14348	CONST	Original function pointer, set at install.
+g_orig_proj	tagteam.cpp:14348	CONST	Original function pointer, set at install.
+g_orig_send_list	framerate.cpp:1439	CONST	Original function pointer, set at install.
+g_orig_startchk	tagteam.cpp:971	CONST	Original function pointer, set at install.
+g_orig_word	tagteam.cpp:14348	CONST	Original function pointer, set at install.
+g_orig_worddraw	tagteam.cpp:14348	CONST	Original function pointer, set at install.
+g_pause_bs	tagteam.cpp:946	SESSION	pause control and battle of the last pause; online play has no battle pause
+g_pause_ctl	tagteam.cpp:946	SESSION	pause control and battle of the last pause; online play has no battle pause
+g_players	tagteam_net.cpp:427	SESSION	machines of the fight that play (not only watch), from the roster before the first frame
+g_players_known	tagteam_net.cpp:427	SESSION	machines of the fight that play (not only watch), from the roster before the first frame
+g_pool_touched	hooks_models.cpp:133	SESSION	pool pieces ever handed out, only grows: what is outside was never written, so a rollback cannot make it wrong
+g_pop	tagteam.cpp:14350	VIEW	split screen (offline only): what each view draws
+g_pop_cap	tagteam.cpp:14350	VIEW	split screen (offline only): what each view draws
+g_pop_now	tagteam.cpp:14350	VIEW	split screen (offline only): what each view draws
+g_replay	framerate.cpp:203	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_rng_have	framerate.cpp:1464	TRANSIENT	Set with g_rng_saved at the live frame end, used up by the next frame end (was frame_end_hook:rng_have).
+g_rng_saved	framerate.cpp:1464	TRANSIENT	Captured at the live frame end for the drawn-only frame that follows and put back by l30_rng_back; a re-simulation runs gameplay frames only (was frame_end_hook:rng_saved).
+g_rv_n	framerate.cpp:204	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_rv_pass	framerate.cpp:204	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+g_sp_split_own	tagteam.cpp:443	SESSION	split screen: offline only, no rollback runs with it
+g_split_act	tagteam.cpp:19306	SESSION	split screen: offline only, no rollback runs with it
+g_split_agen	tagteam.cpp:19307	SESSION	split screen: offline only, no rollback runs with it
+g_split_burst	tagteam.cpp:19484	SESSION	split screen: offline only, no rollback runs with it
+g_split_burst_depth	tagteam.cpp:19491	SESSION	split screen: offline only, no rollback runs with it
+g_split_burst_foe	tagteam.cpp:19484	SESSION	split screen: offline only, no rollback runs with it
+g_split_cam	tagteam.cpp:19511	VIEW	split screen (offline only): what each view draws
+g_split_down_at	tagteam.cpp:19316	SESSION	split screen: offline only, no rollback runs with it
+g_split_down_of	tagteam.cpp:19316	SESSION	split screen: offline only, no rollback runs with it
+g_split_hide	tagteam.cpp:14398	VIEW	split screen (offline only): what each view draws
+g_split_msgs	tagteam.cpp:14273	VIEW	split screen (offline only): what each view draws
+g_split_on	tagteam.cpp:19308	SESSION	split screen: offline only, no rollback runs with it
+g_split_p1	camera.cpp:935	VIEW	split screen (offline only): what each view draws
+g_split_p1_ok	camera.cpp:935	VIEW	split screen (offline only): what each view draws
+g_split_seat	tagteam.cpp:19313	SESSION	split screen: offline only, no rollback runs with it
+g_split_slot1	tagteam.cpp:19308	SESSION	split screen: offline only, no rollback runs with it
+g_split_ui_n	tagteam.cpp:21546	SESSION	split screen: offline only, no rollback runs with it
+g_split_ui_t	tagteam.cpp:21546	SESSION	split screen: offline only, no rollback runs with it
+g_split_view	tagteam.cpp:19305	VIEW	split screen (offline only): what each view draws
+g_split_watch	tagteam.cpp:19378	SESSION	split screen: offline only, no rollback runs with it
+g_split_watch_at	tagteam.cpp:19378	SESSION	split screen: offline only, no rollback runs with it
+g_start_seen	tagteam.cpp:971	SESSION	START between two pause checks; not used in a comms battle (startchk_hook)
+g_start_wait	tagteam.cpp:971	SESSION	START between two pause checks; not used in a comms battle (startchk_hook)
+g_tilt_hi	camera.cpp:554	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_tilt_known	camera.cpp:554	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_tilt_lo	camera.cpp:554	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+g_vf	camera.cpp:365	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+l30_rng_back:frames	framerate.cpp:1472	DIAG	log counter / throttle or test aid; never read by game logic
+l30_rng_back:moved	framerate.cpp:1472	DIAG	log counter / throttle or test aid; never read by game logic
+lines_draw:tris	tagteam_hud.cpp:1284	DIAG	log counter / throttle or test aid; never read by game logic
+lineup_read_ahead:gen	tagteam.cpp:18983	SESSION	which files were read into the system file cache for this battle; loads nothing itself
+lineup_read_ahead:pass	tagteam.cpp:18983	SESSION	which files were read into the system file cache for this battle; loads nothing itself
+lineup_read_ahead:seen	tagteam.cpp:18983	SESSION	which files were read into the system file cache for this battle; loads nothing itself
+lockind_draw:last_bob	tagteam_hud.cpp:1475	VIEW	HUD: where a mark was a frame ago, for the pictures between
+lockind_draw:last_gen	tagteam_hud.cpp:1475	VIEW	HUD: where a mark was a frame ago, for the pictures between
+mem_scenes:fight	framerate.cpp:1421	DIAG	log counter / throttle or test aid; never read by game logic
+mem_scenes:last	framerate.cpp:1421	DIAG	log counter / throttle or test aid; never read by game logic
+mem_scenes:since	framerate.cpp:1421	DIAG	log counter / throttle or test aid; never read by game logic
+net_fight:on	framerate.cpp:483	SESSION	net_fight(): an online fight lasts until its exchange ends; tells the frame pacing only
+overhead_bar:last	tagteam_hud.cpp:1154	VIEW	HUD: where a mark was a frame ago, for the pictures between
+pad_update_hook:fed	tagteam_net.cpp:1642	SESSION	split screen (offline only): which local player feeds the pad
+pad_update_hook:fed0	tagteam_net.cpp:1650	SESSION	split screen (offline only): which local player feeds the pad
+pad_update_hook:keep	tagteam_net.cpp:1650	SESSION	split screen (offline only): which local player feeds the pad
+pad_update_hook:last	tagteam_net.cpp:1650	SESSION	split screen (offline only): which local player feeds the pad
+replay_wanted:last_run_ms	framerate.cpp:3386	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+replay_wanted:on	framerate.cpp:3385	VIEW	pictures between gameplay frames: interpolation tags, frame replay and split-screen draw passes; no gameplay frame reads it
+root_hook:sb	tagteam.cpp:14125	VIEW	split screen (offline only): what each view draws
+root_hook:sbgen	tagteam.cpp:14125	VIEW	split screen (offline only): what each view draws
+split_fader_draw:seen	tagteam.cpp:14954	VIEW	split screen (offline only): what each view draws
+split_frame_step:pads	tagteam.cpp:19457	SESSION	split screen: offline only, no rollback runs with it
+split_popups_install:done	tagteam.cpp:14422	VIEW	split screen (offline only): what each view draws
+split_ui_step:in	framerate.cpp:1825	SESSION	split screen: offline only, no rollback runs with it
+split_ui_step:len	framerate.cpp:1825	SESSION	split screen: offline only, no rollback runs with it
+split_view_eye:sl	camera.cpp:940	DIAG	log counter / throttle or test aid; never read by game logic
+split_watch_step:prev	tagteam.cpp:19410	SESSION	split screen: offline only, no rollback runs with it
+stage_clear:lg	tagteam.cpp:10872	DIAG	log counter / throttle or test aid; never read by game logic
+tagteam_hud_follow_target:s_lasts	tagteam_hud.cpp:1021	VIEW	HUD: where a mark was a frame ago, for the pictures between
+vf_of:next	camera.cpp:368	VIEW	camera.cpp: the late camera turn, view limits and follow view; written to the eye and the pictures only
+view_slot_frame:wn	camera.cpp:411	DIAG	log counter / throttle or test aid; never read by game logic
+g_orig_nearfade	camera.cpp:90	CONST	Original function pointer, set at install.
+dissidia_cam_nearfade:left	camera.cpp:1178	DIAG	log counter / throttle or test aid; never read by game logic

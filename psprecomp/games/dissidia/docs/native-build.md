@@ -41,7 +41,7 @@ regenerated with `tools/ship_analysis.py strip-all`.
 
 ```
 <workdir>/
-  disc0/PSP_GAME/SYSDIR/{EBOOT,BOOT}.BIN   decrypted ELF (the runtime boots this)
+  disc0/PSP_GAME/SYSDIR/EBOOT.BIN           decrypted ELF (the runtime boots this)
   disc0/PSP_GAME/USRDIR/DATA/...            PACKAGE.BIN, PACKAGE_INFO.BIN, OVL_*_APP.ELF, MODULE/, BGM/
   disc0/PSP_GAME/USRDIR/DATA/MOVIE/         movies
   ms0/PSP/{SAVEDATA,GAME}                   Memory Stick root (saves)
@@ -52,7 +52,7 @@ regenerated with `tools/ship_analysis.py strip-all`.
   last_run.log                              runtime log of the last run.sh
   output/  overlays/{battle,menu,extra,supacc}/   generated C++
   objcache/                                 compiled game code kept for the next update (tools/objcache.py)
-  build/psprecomp_runtime                   the runtime
+  build/psprecomp_runtime                   the runtime (next to it x86_level.txt and built_for.json: which CPU and which release it was built for)
   tools/pspdecrypt                          built decryptor
 ```
 
@@ -118,7 +118,7 @@ end caps, EX gauge, multiplier, buffs, messages) to the left and the opponent's 
 stay in the middle. The runtime part is `ge_draw_set_hud_sides` and friends (`psp_ge_draw.h`); the vertex transform moves each 2D draw
 in the HUD zones (`ge_draw_set_hud_zones`: top 40 / bottom 127 PSP rows) by the side its middle is on.
 
-HUD textures are recognised by content id (`ge_texture_want_ids`, `ge_texture_id_at`: the texture pack id of the texels, recorded per
+HUD textures are recognised by content id (`ge_texture_want_ids`, `ge_texture_id_of`: the texture pack id of the texels, recorded per
 address when a texture is bound), not by address: the game loads the HUD at other addresses for the next fight (a Retry moved the
 atlas from 0xC73A70 to 0x1A8D40). The ids are in `framerate.cpp` (find more with `PSPRECOMP_WIDE_HUD_LOG=2`, which logs every
 distinct 2D draw once with its texture id, uv box and rows).
@@ -148,11 +148,12 @@ wraps the battle camera update (`ovl_battle FUN_08B3CA24`, once per frame) and r
 around the fighter you control (the fighter nearest to the game's own eye; the whole rig, eye and look-at, turns about him, so he keeps his place on the screen; `PSPRECOMP_CAM_PIVOT=0` orbits the game's look-at point instead, the old way) by an accumulated yaw/pitch offset, so the game's own d-pad camera, lock-on framing,
 auto-centring and collision pull-in keep working underneath (the stick is an offset on top: when you let go of the stick it
 eases back to the game's camera after 0.5 s, with a time constant of 1 s; `PSPRECOMP_CAM_RECENTER=<s>` changes the time constant,
-`PSPRECOMP_CAM_RECENTER_DELAY=<s>` the pause, `PSPRECOMP_CAM_RECENTER=0` holds the offset until you move it again); R3 (right stick click) or the C key puts the camera back at once. Stick right turns the view right (`PSPRECOMP_CAM_INVERT_X=1` for the other way). While the view is turned, the left stick is turned by the same angle (`PSPRECOMP_CAM_MOVE_REL=0` turns that off), so "up" goes into the screen instead of towards the opponent. When the fighter has no lock-on target (after having had one in the fight, or 10 s into it: `PSPRECOMP_CAM_HOLD_ARM=<ticks>`) the camera keeps following the fighter but holds its direction and distance: the left stick never turns it and it does not re-centre, only the right stick turns it (`PSPRECOMP_CAM_UNLOCK_HOLD=0` turns this off; `PSPRECOMP_CAM_FORCE_UNLOCK=<s>` is a test aid that reports 'not locked' that many seconds after the first lock; `PSPRECOMP_CAMLOCK_LOG=<n>` logs lock changes). The turned view is smoothed: the stick drives a turn speed that eases in and out (`PSPRECOMP_CAM_STICK_TC`, s), the view orbits your own fighter (not whichever fighter is nearest the lens) through a pivot that follows him with a short lag (`PSPRECOMP_CAM_PIVOT_TC`), its distance eases after the game's (`PSPRECOMP_CAM_DIST_TC`; the game zooms and pulls in for its own view direction), the held view follows jumps with a lag (`PSPRECOMP_CAM_HOLD_TC`), and re-centring ramps in. Your own view (turned or held) collides with the stage: the runtime keeps the main view's static stage geometry in world space and traces the line from the fighter's chest to the eye (`ge_draw_camera_probe_*`, a frame late); the eye pulls in fast when it is blocked and lets out slowly, so a turned view stays inside a room instead of looking at the back of a wall (`PSPRECOMP_CAM_COLLIDE=0` turns it off). What still blocks the view of your fighter fades to see-through (`PSPRECOMP_CAM_BLOCKER_FADE=0` turns it off, `PSPRECOMP_CAM_BLOCKER_ALPHA` sets how opaque, default 0.25): rays from the camera to the fighter's knees, chest, head and shoulders; each drawn instance of a non-skinned stage draw (up to 1500 vertices, not lower than his knees) they pass through is drawn blended with constant factors and no depth writes (`ge_draw_set_view_blocker`); it fades out in 0.08 s and back in over 0.3 s, also after the view returns to the game's. `PSPRECOMP_CAMF_LOG=<n>` logs the final eye of n camera updates (tests; the test script's `rstick <x> <y>` holds the right stick). Faded walls still count for the ray-traced shadows (the RT scene is captured separately from drawing). Outside battle (menus) the right stick acts as the
+`PSPRECOMP_CAM_RECENTER_DELAY=<s>` the pause, `PSPRECOMP_CAM_RECENTER=0` holds the offset until you move it again); R3 (right stick click) or the C key puts the camera back at once. Stick right turns the view right (`PSPRECOMP_CAM_INVERT_X=1` for the other way). While the view is turned, the left stick is turned by the same angle (`PSPRECOMP_CAM_MOVE_REL=0` turns that off), so "up" goes into the screen instead of towards the opponent. When the fighter has no lock-on target (after having had one in the fight, or 10 s into it: `PSPRECOMP_CAM_HOLD_ARM=<ticks>`) the camera keeps following the fighter but holds its direction and distance: the left stick never turns it and it does not re-centre, only the right stick turns it (`PSPRECOMP_CAM_UNLOCK_HOLD=0` turns this off; `PSPRECOMP_CAM_FORCE_UNLOCK=<s>` is a test aid that reports 'not locked' that many seconds after the first lock; `PSPRECOMP_CAMLOCK_LOG=<n>` logs lock changes). The turned view is smoothed: the stick drives a turn speed that eases in and out (`PSPRECOMP_CAM_STICK_TC`, s), the view orbits your own fighter (not whichever fighter is nearest the lens) through a pivot that follows him with a short lag (`PSPRECOMP_CAM_PIVOT_TC`), its distance eases after the game's (`PSPRECOMP_CAM_DIST_TC`; the game zooms and pulls in for its own view direction), the held view follows jumps with a lag (`PSPRECOMP_CAM_HOLD_TC`), and re-centring ramps in. Your own view (turned or held) collides with the stage: the runtime keeps the main view's static stage geometry in world space and traces the line from the fighter's chest to the eye (`ge_draw_camera_probe_*`, a frame late); the eye pulls in fast when it is blocked and lets out slowly, so a turned view stays inside a room instead of looking at the back of a wall (`PSPRECOMP_CAM_COLLIDE=0` turns it off). What still blocks the view of your fighter fades to see-through (`PSPRECOMP_CAM_BLOCKER_FADE=0` turns it off, `PSPRECOMP_CAM_BLOCKER_ALPHA` sets how opaque, default 0.3; until 25 Dec the fade never began, `PSPRECOMP_CAM_BLOCKER_FADE_OLD=1` = that; `PSPRECOMP_CAM_BLOCKER_LOG=1` logs `[VBFADE]`): rays from the camera to the fighter's knees, chest, head and shoulders; each drawn instance of a non-skinned stage draw (up to 1500 vertices, not lower than his knees) they pass through is drawn blended with constant factors and no depth writes (`ge_draw_set_view_blocker`); it fades out in 0.08 s and back in over 0.3 s, also after the view returns to the game's. `PSPRECOMP_CAMF_LOG=<n>` logs the final eye of n camera updates (tests; the test script's `rstick <x> <y>` holds the right stick). Faded walls still count for the ray-traced shadows (the RT scene is captured separately from drawing). Outside battle (menus) the right stick acts as the
 D-pad. Options: `PSPRECOMP_CAM_FREE=0` (stick is a plain D-pad everywhere, the game's own camera), `PSPRECOMP_CAM_SENS`
 (default 1.0 = ~150 deg/s at full deflection), `PSPRECOMP_CAM_INVERT_Y=1`, `PSPRECOMP_CAM_PITCH_MIN/MAX` (eye elevation
 limits in degrees, default -5..80), `PSPRECOMP_RSTICK_DEADZONE` (default 0.20), `PSPRECOMP_RSTICK_DPAD=0` (right stick
 never becomes a D-pad). Headless test: debug socket `A2 <x> <y> <ms>` holds the right stick (0..255, 128 centre).
+In a fight with the frame replay the turn is worked out again for every picture (frame-rate.md "Camera at the display's rate").
 The right stick turns the camera only in the fight (retail battle flow phase `*0x089D6A10 + 72` == 3; 0-2 = loading, the intro with its VS card and
 the partners' banters, 4+ = the finish / kill cam, the victory / defeat scenes and the result): in the other phases the stick is ignored and a turned
 view snaps back to the game's camera (`[CAMGATE]` log lines on every phase change; `PSPRECOMP_CAM_STICK_PHASE_OLD=1` = the old, every scene).
@@ -203,8 +204,8 @@ also compiled all of the game's generated C++ again (about 470 files), although 
 - **Android (the phone's own build):** the object files were named after a hash of the compiler flags and of zig's path, and both
   contain the release folder (`release-<version>/...`), which is new with every update. No old object ever matched.
 - **PC:** the translation step deletes and rewrites every generated source, so the build tool sees all of them as new; the build
-  folder is also started over when the toolchain's folder changes (it is inside the release). ccache was used only when the player
-  happened to have it.
+  folder is also started over when the toolchain changes: another folder (it is inside the release) or another one in the same folder
+  (`build/toolchain.sha256`). ccache was used only when the player happened to have it.
 
 The generated code depends only on the game, `game.toml`, the overlay files, the analysis data and the recompiler. The mod code
 (tag team, HUD, ...) is in the precompiled core. From v0.1.15 to v0.1.25 (11 releases) the first four did not change at all and
@@ -228,13 +229,15 @@ An object is kept under a key made from what it was compiled from:
   `recomp_fingerprint.h` is not among them: only the runtime's `main.cpp` includes it;
 - the compiler (its `--version` text without the lines that name folders, its size; on the phone zig's version, the NDK version
   and the API level);
-- the compiler flags without folder paths (a response file is read and treated like the command line).
+- the compiler flags without folder paths and without `-g0` (a response file is read and treated like the command line).
 
 So a new release folder or a new work folder does not change a key, and a change of the code, of a header, of a flag or of the
 compiler does. Sources outside `output/` and `overlays/` (the runtime's `main.cpp`) are compiled by the old rule (when newer).
 
 - **PC:** `psp_build.py` makes `objcache.py` the compiler launcher of the CMake build (`CMAKE_CXX_COMPILER_LAUNCHER`). The objects
-  are in `<work>/objcache` (about 70 MB); the Android build made on a PC has its own, `<work>/android/objcache`.
+  are in `<work>/objcache` (about 57 MB; more with objects that were compiled with debug info: they stay until their code changes);
+  the Android build made on a PC has its own, `<work>/android/objcache`. The setup app's builds keep no other copy: after a build the
+  objects and libraries in the build folder are deleted, and the next build copies them back from the cache.
   `<build>/objcache.manifest/` holds one small file per object of the build folder (which entry it uses); after a build every
   other entry is removed, so the cache does not grow. An error inside the cache never fails a compile: the compiler just runs.
 - **Android:** `android_build.device_build` names the objects in `<work>/android/obj` by the same key and removes the objects
@@ -245,9 +248,20 @@ compiler does. Sources outside `output/` and `overlays/` (the runtime's `main.cp
   `Compiling 140 of 469 files with zig; 329 are unchanged since the last build (why: declarations it uses in funcs.h changed)` (phone).
   The reasons: `first build`, `its code changed`, `the header <name> changed`, `declarations it uses in funcs.h changed`, `the compiler changed`,
   `the compiler flags changed`, `its object was not kept`, `the cache format changed`.
-- zig's own cache folder on the phone (`<work>/android/zig-cache`) held a second copy of every object and was never emptied: it
-  is now emptied before and after the phone's build (`PSPRECOMP_KEEP_ZIG_CACHE=1` keeps it). A compile that fails with zig's
-  `CacheCheckFailed` or a full disk now says how much space is free, and the remaining files are not started.
+- zig copies every object it compiles into its own cache folder and, asked for a dependency file as CMake does, never uses the copy.
+  On the phone that folder (`<work>/android/zig-cache`) is emptied before and after the build (`PSPRECOMP_KEEP_ZIG_CACHE=1` keeps it).
+  On a PC each compile gets a folder of its own below `<work>/.zig-cache-obj`, deleted right after it; `<work>/.zig-cache` is used by
+  the link only (libc++, the start-up code, the import libraries: made once). A `.zig-cache` of an older version, with all the copies in
+  it, is deleted once by the setup app's next build. A compile that fails with zig's `CacheCheckFailed` or a full disk says how much
+  space is free (phone), and the remaining files are not started.
+
+### The old game stays until the new one is finished
+
+`build/` is also where the player's game lies. A build from a release's SDK links into `build/new` and moves the result into place at the
+end, so a build that fails, is cancelled or runs out of disk space leaves the game that was there, and it can be played. A game that is
+running is renamed on Windows (`.replaced`, deleted by the next build). Starting over deletes only what a build makes, never other files
+in the folder. `build/built_for.json` holds the release's version and its two fingerprints; the setup app compares them with its own
+`release.json` to notice a game from before an update that did not finish. A game built without a release has no such file.
 
 ### Compile jobs
 
@@ -285,7 +299,7 @@ the cache off and on again, a failing compiler). `test_objcache.py` passes on Li
 
 - `PSPRECOMP_NO_OBJCACHE=1`: no cache and no gate (objects by time, a fixed job count). `PSPRECOMP_JOBS_FIXED=1`: a fixed job
   count, the cache stays. `--jobs N`: exactly N jobs. `PSPRECOMP_OBJCACHE_LOG=1`: one line per hit / miss (PC).
-- Test: `python3 -I tools/test_objcache.py` (no game data, no compiler; Linux, macOS, Windows).
+- Tests: `python3 -I tools/test_objcache.py` and `python3 -I tools/test_psp_build.py` (no game data, no compiler; Linux, macOS, Windows).
 - **For a release: nothing to do.** A release that changes the recompiler, `game.toml`, an overlay file or the analysis data makes
   players compile the files that change (all of them when `recomp.h` changes), and their log says why; any other release
   compiles `main.cpp` and links.
@@ -298,8 +312,8 @@ the cache off and on again, a failing compiler). `test_objcache.py` passes on Li
 - The first install is still a full compile. A lower optimisation level would shorten it but makes the game's code slower, so
   it is not used (in-game smoothness comes first).
 - The game code as its own shared library, so that an update would not link either.
-- zig's global cache on a PC (`~/.cache/zig`, `%LOCALAPPDATA%\zig`) also keeps a copy of each object it compiles; it holds zig's
-  own runtime libraries too, so it is not emptied. With the object cache it grows only when game code is really compiled.
+- A compiler started by hand (not by `psp_build.py`) uses zig's global cache (`~/.cache/zig`, `%LOCALAPPDATA%\zig`), which also keeps a
+  copy of each object. It holds zig's own runtime libraries too, so nothing here empties it.
 
 ## The phone's build profile (Fast / Full) and resuming
 

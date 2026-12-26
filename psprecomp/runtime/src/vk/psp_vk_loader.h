@@ -21,8 +21,8 @@
     X(vkBindBufferMemory) \
     X(vkCmdBeginRenderPass) \
     X(vkCmdBindDescriptorSets) \
-    X(vkCmdBindPipeline) \
     X(vkCmdBindIndexBuffer) \
+    X(vkCmdBindPipeline) \
     X(vkCmdBindVertexBuffers) \
     X(vkCmdBlitImage) \
     X(vkCmdBuildAccelerationStructuresKHR) \
@@ -95,6 +95,7 @@
     X(vkEnumerateDeviceExtensionProperties) \
     X(vkEnumeratePhysicalDevices) \
     X(vkFreeCommandBuffers) \
+    X(vkFreeDescriptorSets) \
     X(vkFreeMemory) \
     X(vkGetAccelerationStructureBuildSizesKHR) \
     X(vkGetAccelerationStructureDeviceAddressKHR) \

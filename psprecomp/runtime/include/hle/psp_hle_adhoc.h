@@ -15,7 +15,7 @@
 //   PSPRECOMP_ADHOC_PEERS=a,b    LAN mode: extra peers to contact directly: host or host:port, comma separated
 //   PSPRECOMP_ADHOC_NICK=<name>  nickname shown to other players (default: what the game module passes to psp_adhoc_set_nickname
 //                                 (Dissidia: the save's player name), else "Player")
-//   PSPRECOMP_ADHOC_MAC=aa:bb:.. override the virtual MAC (default: random per launch)
+//   PSPRECOMP_ADHOC_MAC=aa:bb:.. override the virtual MAC (default: a random one per installation, kept in net_identity next to settings.ini)
 //   PSPRECOMP_ADHOC_LOG=1        log every packet-level event
 #include <cstddef>
 #include <cstdint>
@@ -26,6 +26,8 @@ struct recomp_context;
 
 void psp_hle_register_adhoc();
 
+bool psp_adhoc_ctl_held(const void* owner, int64_t since);   // both transports: an adhocctl event that must wait for the thread that called
+void psp_adhoc_test_create_stall(char first);
 /// Run queued guest callbacks (adhocctl handlers, matching callbacks) on the calling guest
 /// thread. Safe to call often; does nothing when the queue is empty or a dispatch is running.
 void psp_adhoc_pump(uint8_t* rdram, recomp_context* ctx);
@@ -53,6 +55,7 @@ int psp_adhoc_peer_game_data(const uint8_t mac[6], uint8_t out[kAdhocGameDataMax
 /// The frame rate the whole connected group should run at: the lowest of every player's
 /// preference, or 0 when not in a group with anyone else (no limit).
 int psp_adhoc_group_fps_cap();
+void psp_adhoc_test_cap_zero(bool on);   // test aid: the group cap reads 0 while on
 
 /// True while this instance is in an ad-hoc group with at least one other player.
 bool psp_adhoc_in_session();
@@ -127,6 +130,9 @@ bool psp_net_notice_showing();
 int psp_adhoc_ping_ms();
 int psp_adhoc_ping_loss_permille();   // lost pings of the worst path since the players joined, in 1/1000 (0: not known yet)
 int psp_adhoc_ping_jitter_ms();   // jitter of that path (mean deviation of single round trips, ms); -1 with no ping
+/// The same three values (the round trip is returned) for the slowest of these `n` players only: somebody who just
+/// watches must not decide the delay of those who fight. n = 0, or no ping from any of them yet: the whole group.
+int psp_adhoc_ping_stats(const uint8_t (*macs)[6], int n, int* jitter_ms, int* loss_permille);
 // Side channel for a game module: datagrams to one player (or the broadcast MAC ff:..:ff) of the group on channel
 // `chan`, on ports the game never uses. _recv pops the oldest message of that channel (-1 = none). Not reliable, not
 // ordered.

@@ -14,6 +14,7 @@
 #include "psp_env_hot.h"
 #include "psp_post.h"
 #include "psp_screenfx.h"
+#include "vk/vkgl.h"
 #include "psp_grass.h"
 #include "psp_rt.h"
 #include "psp_screenfx_glsl.h"
@@ -817,10 +818,11 @@ void main() {
 const char* const k_vs_rmask = R"GLSL(
 in vec4 a_clip;
 in float a_mat;
+uniform mat4 u_proj;        // identity; the late turn of a replayed frame (vkgl.h take_late)
 out float v_mat;
 void main() {
     v_mat = a_mat;
-    gl_Position = a_clip;
+    gl_Position = u_proj * a_clip;
 }
 )GLSL";
 const char* const k_fs_rmask = R"GLSL(
@@ -1336,6 +1338,7 @@ GLuint g_main_fbo = 0, g_fx_fbo[2] = {0, 0};                 // main: fx[0] + re
 GLuint g_refl_fbo = 0;                                        // refl alone (the glossy blur's second pass)
 GLuint g_rm_fbo = 0, g_rm_tex = 0, g_rm_depth = 0;            // reflectivity mask, full resolution (k_vs_rmask)
 GLuint g_rmf_fbo = 0, g_rmf_tex = 0, g_rmf_depth = 0;         // the fighters' part of it, with its own depth (k_fs_mask)
+bool g_rm_ok = false;                                         // both masks' targets are there (ensure_mask_targets)
 GLuint g_rm_vao = 0, g_rm_vbo = 0, g_rm_ibo = 0;
 GLuint g_grass_fbo = 0, g_grass_tex = 0;                      // where grass blades are, full resolution, over the scene's depth copy; made when there is grass
 GLuint g_gi_tex[5] = {0, 0, 0, 0, 0}, g_gi_fbo[5] = {0, 0, 0, 0, 0};   // light trial: 0 this frame's rays (then blur scratch), 1 / 2 the averages, 3 the result, 4 the mean (one texel)
@@ -1423,6 +1426,7 @@ GLuint make_tex(GLenum ifmt, GLenum fmt, GLenum type, int w, int h, GLint filter
     GLuint t = 0;
     glGenTextures(1, &t);
     glBindTexture(GL_TEXTURE_2D, t);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);   // no mip levels: a quarter less memory
     glTexImage2D(GL_TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, filter);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, filter);
@@ -1443,6 +1447,7 @@ void free_targets() {
     g_gi_have = false;
     g_depth_fbo = g_color_fbo = g_main_fbo = g_fx_fbo[0] = g_fx_fbo[1] = g_refl_fbo = g_rm_fbo = g_rmf_fbo = 0;
     g_rm_tex = g_rm_depth = g_rmf_tex = g_rmf_depth = 0;
+    g_rm_ok = false;
     g_depth_tex = g_color_tex = g_fx_tex[0] = g_fx_tex[1] = g_refl_tex = 0;
 }
 
@@ -1481,22 +1486,26 @@ bool ensure_targets(int w, int h) {
     glBindFramebuffer(GL_FRAMEBUFFER, g_refl_fbo);
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_refl_tex, 0);
     ok = ok && complete();
-    g_rm_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
-    g_rm_depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
-    glGenFramebuffers(1, &g_rm_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_rm_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rm_tex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rm_depth, 0);
-    ok = ok && complete();
-    g_rmf_tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, w, h, GL_NEAREST);
-    g_rmf_depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, w, h, GL_NEAREST);
-    glGenFramebuffers(1, &g_rmf_fbo);
-    glBindFramebuffer(GL_FRAMEBUFFER, g_rmf_fbo);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_rmf_tex, 0);
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, g_rmf_depth, 0);
-    ok = ok && complete();
     if (!ok) std::fprintf(stderr, "[SCREENFX] framebuffer incomplete (%dx%d)\n", w, h);
     return ok;
+}
+
+// The two masks, four full-size textures: made when the first reflective surface or fighter needs them (ambient occlusion alone never does).
+bool ensure_mask_targets() {
+    if (g_rm_fbo) return g_rm_ok;
+    g_rm_ok = true;
+    for (int i = 0; i < 2; ++i) {
+        GLuint& fbo = i ? g_rmf_fbo : g_rm_fbo; GLuint& tex = i ? g_rmf_tex : g_rm_tex; GLuint& depth = i ? g_rmf_depth : g_rm_depth;
+        tex = make_tex(GL_RGBA8, GL_RGBA, GL_UNSIGNED_BYTE, g_w, g_h, GL_NEAREST);
+        depth = make_tex(GL_DEPTH24_STENCIL8, GL_DEPTH_STENCIL, GL_UNSIGNED_INT_24_8, g_w, g_h, GL_NEAREST);
+        glGenFramebuffers(1, &fbo);
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_TEXTURE_2D, depth, 0);
+        g_rm_ok = g_rm_ok && complete();
+    }
+    if (!g_rm_ok) std::fprintf(stderr, "[SCREENFX] mask framebuffer incomplete (%dx%d)\n", g_w, g_h);
+    return g_rm_ok;
 }
 
 // column-major 4x4 inverse (general)
@@ -1615,6 +1624,22 @@ void psp_fx_set_ssr(int level) { g_sr.store(level < 0 ? 0 : level > 3 ? 3 : leve
 
 bool psp_screenfx_active() { return psp_fx_ssao() || psp_fx_contact() || psp_fx_ssr() || psp_rt_active() || psp_rt_refl_active() || psp_rt_gi_active(); }
 
+bool psp_screenfx_replays() {
+    static const bool old = ENV_HOT("PSPRECOMP_TAKE_FX_OLD") != nullptr, ssr_old = ENV_HOT("PSPRECOMP_TAKE_SSR_OLD") != nullptr, rt_old = ENV_HOT("PSPRECOMP_TAKE_RT_OLD") != nullptr;
+    if (!psp_screenfx_active()) return true;
+    return !old && !(rt_old && (psp_rt_active() || psp_rt_refl_active())) && !psp_rt_gi_active() && !(ssr_old && psp_fx_ssr() > 0);
+}
+
+void psp_screenfx_idle() {
+    static int off = 0;   // presents since the last effect was switched off
+    if (!g_depth_fbo || psp_screenfx_active()) { off = 0; return; }
+    if (++off < PSP_FX_IDLE_PRESENTS) return;
+    free_targets();
+    if (g_env_fbo) glDeleteFramebuffers(1, &g_env_fbo);
+    if (g_env_tex) glDeleteTextures(1, &g_env_tex);
+    g_env_fbo = g_env_tex = 0;
+}
+
 void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFxScene& sc) {
     psp_perf::Scope perf_scope_(psp_perf::SCREENFX);
     (void)color_tex;
@@ -1639,6 +1664,11 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     static const bool dbg_print = ENV_HOT("PSPRECOMP_FX_DEBUG") != nullptr;
     float inv[16];
     if (!invert4(sc.proj, inv)) return;
+    // Recorded for replay: what the camera's uniforms were on the frame before. The late turn (sc.late) only reaches what goes from the
+    // world to the view: the depth of a turned picture gives the turned view space with the same projection.
+    const float* const was_v = sc.was_view ? sc.was_view : sc.view; const float* const was_p = sc.was_proj ? sc.was_proj : sc.proj;
+    float was_inv[16];
+    if (!invert4(was_p, was_inv)) std::memcpy(was_inv, inv, sizeof inv);
     const bool rt_refl_on = psp_rt_refl_active();
     const int ao = psp_fx_ssao(), sr = rt_refl_on ? 3 : psp_fx_ssr();   // ray-traced reflections replace the screen-space ones (full strength)
     const int cs = psp_rt_active() ? 3 : psp_fx_contact();   // ray-traced shadows replace the contact shadows (full contact-shadow strength; a ray query has no sample count)
@@ -1668,7 +1698,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     }
     const float dark = psp_rt_active() ? stage_dark() : 1.f;   // stage looks ride on the ray-traced lighting
     int n_lights = 0;
-    float lp4[kMaxLights * 4], lc4[kMaxLights * 4], lv4[kMaxLights * 4];
+    float lp4[kMaxLights * 4], lc4[kMaxLights * 4], lv4[kMaxLights * 4], was_lp4[kMaxLights * 4], was_lc4[kMaxLights * 4], was_lv4[kMaxLights * 4];   // (was: recorded for replay)
     if (sc.rt_ready && cs > 0 && psp_rt_enabled()) {   // stage lights need the ray-traced scene for their shadows
         const int sid = psp_stage_id();
         lights_service(sid, sc.view);
@@ -1697,14 +1727,19 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             lp4[n_lights * 4 + 3] = l.radius; lc4[n_lights * 4 + 3] = l.clear;
             for (int k = 0; k < 3; ++k) lv4[n_lights * 4 + k] = sc.view[k] * l.p[0] + sc.view[3 + k] * l.p[1] + sc.view[6 + k] * l.p[2] + sc.view[9 + k];
             lv4[n_lights * 4 + 3] = 1.f;
+            const int fx = int(&l - all.data()) - g_light_fx0; const float* f = fx >= 0 && fx < sc.n_fx_lights ? sc.fx_lights_was[fx] : nullptr;   // the others stand still
+            for (int k = 0; k < 3; ++k) { was_lp4[n_lights * 4 + k] = f ? f[k] : l.p[k]; was_lc4[n_lights * 4 + k] = f ? f[3 + k] * f[7] : lc4[n_lights * 4 + k]; }
+            was_lp4[n_lights * 4 + 3] = f ? f[6] : l.radius; was_lc4[n_lights * 4 + 3] = f ? f[8] : l.clear;
+            for (int k = 0; k < 3; ++k) was_lv4[n_lights * 4 + k] = was_v[k] * was_lp4[n_lights * 4] + was_v[3 + k] * was_lp4[n_lights * 4 + 1] + was_v[6 + k] * was_lp4[n_lights * 4 + 2] + was_v[9 + k];
+            was_lv4[n_lights * 4 + 3] = 1.f;
             ++n_lights;
         }
     }
     const float ssr_len = env_float("PSPRECOMP_SSR_LEN", 0.6f);
     // Light: mostly overhead (world space, so the shadows stay put while the camera moves), a little to one side.
     float wl[3] = {env_float("PSPRECOMP_LIGHT_X", 0.4f), env_float("PSPRECOMP_LIGHT_Y", 1.0f), env_float("PSPRECOMP_LIGHT_Z", 0.3f)};
-    float lv[3], up[3], wup[3] = {0.f, 1.f, 0.f};
-    view_dir(sc.view, wl, lv);
+    float lv[3], up[3], wup[3] = {0.f, 1.f, 0.f}, was_lv[3], was_up[3];
+    view_dir(sc.view, wl, lv); view_dir(was_v, wl, was_lv); view_dir(was_v, wup, was_up);
     float wl_n[3] = {wl[0], wl[1], wl[2]};
     { const float l = std::sqrt(wl[0] * wl[0] + wl[1] * wl[1] + wl[2] * wl[2]); if (l > 1e-6f) for (float& c : wl_n) c /= l; }
     bool use_rt = false;
@@ -1762,6 +1797,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform2f(c.step, 1.f / float(pw), 1.f / float(ph));
         glUniformMatrix4fv(c.proj, 1, GL_FALSE, sc.proj);
         glUniformMatrix4fv(c.inv, 1, GL_FALSE, inv);
+        vkgl::take_prev_uniform(c.proj, was_p, 16); vkgl::take_prev_uniform(c.inv, was_inv, 16);
         glUniform2f(c.dr, sc.near_z, sc.far_z);
         glUniform1f(c.clearz, sc.clear_z);
         glUniform1f(c.sky, sky_t);
@@ -1775,6 +1811,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
 
     float vm[16] = {sc.view[0], sc.view[1], sc.view[2], 0.f, sc.view[3], sc.view[4], sc.view[5], 0.f,
                     sc.view[6], sc.view[7], sc.view[8], 0.f, sc.view[9], sc.view[10], sc.view[11], 1.f};
+    float was_vm[16]; for (int c = 0; c < 4; ++c) { for (int r = 0; r < 3; ++r) was_vm[c * 4 + r] = was_v[c * 3 + r]; was_vm[c * 4 + 3] = c == 3 ? 1.f : 0.f; }
     // 0: where grass blades are, for the ambient occlusion: the same draws once more, blended to 0, kept where the scene's depth is theirs
     bool have_grass = false;
     if (ao && psp_grass_level() > 0) {
@@ -1810,7 +1847,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     const bool refl_mask = sr && sc.refl_table;
     const bool fmask_want = (cs > 0 || use_gi) && sc.fighters;
     const bool mask_on = (refl_mask || fmask_want) && build(g_mask_p, k_fs_mask);
-    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask);
+    const bool have_mask = mask_on && (sc.refl_nverts >= 3 || sc.refl_mesh_n) && build_vf(g_rmask_p, k_vs_rmask, k_fs_rmask) && ensure_mask_targets();
     const bool fmask = fmask_want && have_mask;
     if (have_mask) {   // the reflective triangles into the mask, two draws: the stage's, then the fighters' into their own mask (depth range and test as the scene's draws had them)
         if (!g_rm_vao) { glGenVertexArrays(1, &g_rm_vao); glGenBuffers(1, &g_rm_vbo); glGenBuffers(1, &g_rm_ibo); }
@@ -1825,12 +1862,17 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glDepthRange(sc.near_z, sc.far_z);
         glUseProgram(g_rmask_p.id);
         glUniform1f(glGetUniformLocation(g_rmask_p.id, "u_byte"), 1.f / 255.f);
+        static const float one[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        glUniformMatrix4fv(glGetUniformLocation(g_rmask_p.id, "u_proj"), 1, GL_FALSE, one);
+        vkgl::take_late(sc.late >= 0 ? 2 : 0, std::max(sc.late, 0));   // (in clip space already)
         glBindVertexArray(g_rm_vao);
         glBindBuffer(GL_ARRAY_BUFFER, g_rm_vbo);
         const GLsizeiptr mesh_size = (GLsizeiptr)sc.refl_mesh_nverts * 5 * sizeof(float), tris_size = (GLsizeiptr)sc.refl_nverts * 5 * sizeof(float);
         glBufferData(GL_ARRAY_BUFFER, mesh_size + tris_size, nullptr, GL_STREAM_DRAW);
         if (mesh_size) glBufferSubData(GL_ARRAY_BUFFER, 0, mesh_size, sc.refl_mesh);
         if (tris_size) glBufferSubData(GL_ARRAY_BUFFER, mesh_size, tris_size, sc.refl_tris);
+        if (sc.refl_mesh_was && mesh_size) vkgl::take_vertices(g_rm_vbo, 0, 20, size_t(sc.refl_mesh_nverts), sc.refl_mesh_was, sc.refl_mesh, 0xFu, 0);
+        if (sc.refl_tris_was && tris_size) vkgl::take_vertices(g_rm_vbo, size_t(mesh_size), 20, size_t(sc.refl_nverts), sc.refl_tris_was, sc.refl_tris, 0xFu, 0);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g_rm_ibo);
         if (sc.refl_mesh_n) glBufferData(GL_ELEMENT_ARRAY_BUFFER, (GLsizeiptr)sc.refl_mesh_n * 4, sc.refl_mesh_idx, GL_STREAM_DRAW);
         glEnableVertexAttribArray(0);
@@ -1897,6 +1939,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
             bind_tex(1, g_color_tex, g_smp_lin);
             glUniform1i(loc(g_env_p.id, "u_color"), 1);
             glUniformMatrix4fv(loc(g_env_p.id, "u_view"), 1, GL_FALSE, vm);
+            vkgl::take_prev_uniform(loc(g_env_p.id, "u_view"), was_vm, 16, 3, sc.late);
             glUniform1f(loc(g_env_p.id, "u_w"), env_float("PSPRECOMP_RT_SKY_MAP_W", 0.25f));
             glDrawArrays(GL_TRIANGLES, 0, 3);
             glDisable(GL_BLEND);
@@ -1996,6 +2039,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
     glUniform1i(loc(mp.id, "u_n_ssr"), k_n_ssr[sr]);
     glUniform3f(loc(mp.id, "u_light"), lv[0], lv[1], lv[2]);
     glUniform3f(loc(mp.id, "u_up"), up[0], up[1], up[2]);
+    vkgl::take_prev_uniform(loc(mp.id, "u_light"), was_lv, 3, 1, sc.late); vkgl::take_prev_uniform(loc(mp.id, "u_up"), was_up, 3, 1, sc.late);
     glUniform1f(loc(mp.id, "u_cs_len"), cs_len);
     glUniform1f(loc(mp.id, "u_cs_thick"), cs_thick);
     glUniform1f(loc(mp.id, "u_ssr_len"), ssr_len);
@@ -2040,6 +2084,7 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1i(loc(mp.id, "u_env_on"), have_env ? 1 : 0);
         if (!invert4(vm, vinv)) std::memset(vinv, 0, sizeof vinv);
         glUniformMatrix4fv(loc(mp.id, "u_view_inv"), 1, GL_FALSE, vinv);
+        { float wi[16]; if (!invert4(was_vm, wi)) std::memcpy(wi, vinv, sizeof wi); vkgl::take_prev_uniform(loc(mp.id, "u_view_inv"), wi, 16, 4, sc.late); }
         glUniform3f(loc(mp.id, "u_light_w"), wl_n[0], wl_n[1], wl_n[2]);
         glUniform1f(loc(mp.id, "u_rt_len"), env_float("PSPRECOMP_RT_LEN", 40.f));
         glUniform1f(loc(mp.id, "u_rt_self_len"), env_float("PSPRECOMP_RT_SELF_LEN", 3.f));
@@ -2049,7 +2094,8 @@ void psp_screenfx_run(GLuint fbo, GLuint color_tex, int w, int h, const ScreenFx
         glUniform1f(loc(mp.id, "u_rt_soft"), psp_rt_soft_angle());
         glUniform1i(loc(mp.id, "u_n_lights"), n_lights);
         glUniform2f(loc(mp.id, "u_mul_amt"), k_ao_amt[ao], cs_amt);
-        if (n_lights) { glUniform4fv(loc(mp.id, "u_lp"), n_lights, lp4); glUniform4fv(loc(mp.id, "u_lc"), n_lights, lc4); glUniform4fv(loc(mp.id, "u_lvp"), n_lights, lv4); }
+        if (n_lights) { glUniform4fv(loc(mp.id, "u_lp"), n_lights, lp4); glUniform4fv(loc(mp.id, "u_lc"), n_lights, lc4); glUniform4fv(loc(mp.id, "u_lvp"), n_lights, lv4);
+            vkgl::take_prev_uniform(loc(mp.id, "u_lp"), was_lp4, n_lights * 4); vkgl::take_prev_uniform(loc(mp.id, "u_lc"), was_lc4, n_lights * 4); vkgl::take_prev_uniform(loc(mp.id, "u_lvp"), was_lv4, n_lights * 4, 2, sc.late); }
         glUniform1f(loc(mp.id, "u_lscale"), 1.f / std::max(0.05f, dark));
         static const bool mark_all = ENV_HOT("PSPRECOMP_FX_LIGHT_MARK") != nullptr;   // debug: markers on every light (EX cores, effects too)
         glUniform1i(loc(mp.id, "u_edit"), g_light_edit.load() || mark_all ? 1 : 0);

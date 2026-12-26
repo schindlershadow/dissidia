@@ -103,7 +103,7 @@ export default {
       S.t = 0; for (const f of figs) { f.si.forced = null; f.si.act = null; f.si.loopPlay = false; f.si.timeScale = 1; f.hitIdx = 0;
         if (S.anim !== 'script') f.si.play(S.anim); f.si.update(stateAt(0), 0); }
       const si = figs[0] && figs[0].si; realLen = 0;
-      if (real) { const mi = real.map.get(S.anim === 'script' ? S.script : +realSel.value || S.script); const m = mi != null && real.c.motions[mi]; realLen = m ? (m.end - m.start) / 30 : 0; }
+      if (real) { const mi = real.map.get(S.anim === 'script' ? S.script : +realSel.value || S.script); const m = mi != null && real.c.motions[mi]; realLen = m ? m.end / 30 : 0; }
       S.len = S.anim === 'script' ? Math.max(1.5, realLen || 2.5) : si && si.act ? si.actLength() + 0.4 : 2.0;
       el.querySelector('#si-scriptrow').style.opacity = S.anim === 'script' || real ? 1 : 0.5;
       sync();

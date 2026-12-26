@@ -131,7 +131,7 @@ StageMeshes::Meshes StageMeshes::work(Parts parts, std::unordered_map<uint64_t, 
     static const bool log = std::getenv("PSPRECOMP_STAGE_MESH_LOG") != nullptr;
     if (log) {
         size_t was = 0, is = 0, other = 0, blades = 0, grounds = 0; std::unordered_set<const GeGrass*> turf; for (const auto& [pose, m] : out) if (m->grass) { grounds++; if (turf.insert(m->grass.get()).second) blades += m->grass->v.size() / size_t(m->grass->corners); }
-        for (const auto& [pose, m] : out) if (!m->own) { other++; was += parts[pose]->draw.v.size() / 3; is += m->idx.size() / 3; }
+        for (const auto& [pose, m] : out) if (!m->own) { other++; if (const auto p = parts.find(pose); p != parts.end()) was += p->second->draw.v.size() / 3; is += m->idx.size() / 3; }
         std::fprintf(stderr, "[STAGEMESH] %s%zu draws in %zu groups, %zu with another mesh: %zu -> %zu triangles, %zu blades of grass on %zu draws (%.0f ms), %.0f ms\n", quick ? "(statues and teeth) " : "", parts.size(), groups.size(), other, was, is, blades, grounds, grass_ms, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count());
     }
     return out;

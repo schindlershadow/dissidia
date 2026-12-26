@@ -72,3 +72,6 @@
 .stage:has(> .cine-ex) .hud-mid { opacity: 0; }
 /* the camera buttons sit top right in two-team battles: the burst's name starts at the left there, over its numbers */
 .stage:not(.compact):has(> .hud:not(.hud-ffa)) .cx-head { justify-content: flex-start; padding-left: 2cqw; }
+
+/* the winner's name stands on a dark band of its own: readable on a bright stage, and off the figure's legs */
+.vf-title { bottom: 0; padding: 7% 0 3.5%; background: linear-gradient(rgba(2,3,18,0), rgba(2,3,18,.86) 58%); }

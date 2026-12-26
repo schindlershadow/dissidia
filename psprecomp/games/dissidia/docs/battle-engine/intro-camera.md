@@ -16,8 +16,11 @@ So each character is framed for his own size, which one camera for all cannot do
 | 2020 | 23 | close |
 | 2030 | 68 | both ("vs") |
 | 2090 .. 2120 | | not used by the standard intro |
-| 2220, 2230 | 260, 280 | victory, defeat |
+| 2220, 2230 | 400 (loop from 140), 400 (loop from 120) | victory, defeat; four characters' 2220 ends at 440 or 460 |
 | 10000 | | EX Burst prompts |
+
+The position and lens curves are cubic Beziers: a key's in / out values are handle offsets (in = -out = a third of the slope), not slopes. The keys are rounded and made for whole frames at 30 a second,
+so the viewer evens them out before it draws in between (`smoothShot`). Test: `spectator/web/tests/s29_victory_motion.mjs` (`ISO=`).
 
 ## The script: `<stage>.enc`
 
