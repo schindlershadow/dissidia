@@ -195,6 +195,7 @@ Always use the fastest harness that can test the thing at hand; never walk menus
 | Online with a copy at 30 fps while the group cap reads 0 (peer expired / reconnecting): in step | `rollback_suite.py run --only det_cap_zero` (`RBQA_ENV=PSPRECOMP_NET_L30RATE_OLD=1` fails it, and `det_rate_flip` too: the switch does not test the cap case apart) |
 | A rollback does not cost or gain real time at 30 fps | `rollback_suite.py run --only det_force7_30` (checks `rb_pace_kept`, `fps_not_fast`: median <= 30.4 fps) |
 | A copy that runs ahead is slowed: never more than 2.5 frames ahead for 300 frames or longer | checks `no_lasting_lead` of `net_ts_lead`, `net_ts_lead_drop30` and `det_rate_flip` |
+| The same with frame generation 2x on (30 real frames under a 60 cap) | `PSPRECOMP_MAKO_FG_DIR=<MAKO FG files> rollback_suite.py run --only net_ts_lead_fg2` (Vulkan GPU; set `fg`, not in `all`) |
 | A copy that runs ahead in a fight that dropped from 60 to 30 is slowed | `rollback_suite.py run --only net_ts_lead_drop30` |
 | Android: a crash from an earlier run is not reported for a power loss | ctest `exit_record` |
 | The model memory a battle left behind is freed at the next setup, and its sound banks leave the registry | `tagteam_test.py --only sp_battle_reset` (`PSPRECOMP_TAGTEAM_NOPOOLSWEEP=1` or `PSPRECOMP_TAGTEAM_VBANKFREE_OLD=1` fails it) |

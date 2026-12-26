@@ -113,11 +113,15 @@ void psp_display_fast_forward(int64_t ms, int factor) {
     g_fast_forward_until_ms.store(ms > 0 ? now_ms + ms : 0);
 }
 
+static std::atomic<int64_t> g_slip_ns{0};   // psp_display_slip_ms, taken by the next wait
+void psp_display_slip_ms(double ms) { g_slip_ns.fetch_add(static_cast<int64_t>(ms * 1e6)); }
+
 static uint32_t vblank_count_now() {
     if (g_vclock_on) return static_cast<uint32_t>(g_vclock_us.load() / 16667);
     const auto game_now = std::chrono::steady_clock::now() + std::chrono::microseconds(g_clock_skew_us.load());
     std::lock_guard<std::mutex> lk(g_vb_mutex);
-    return static_cast<uint32_t>(g_vb_base + (game_now - g_vb_anchor) / g_vb_period);
+    static uint32_t last = 0;   // a slip moves the grid later: the count waits, never goes back
+    return last = std::max(last, static_cast<uint32_t>(g_vb_base + (game_now - g_vb_anchor) / g_vb_period));
 }
 
 static void display_grid(double* next_ms, double* period_ms) {
@@ -166,6 +170,12 @@ static void hle_sceDisplayWaitVblankStart(
     psp_settings_guest_wait();   // the settings menu pauses the game here
 
     psp_prof::seq("vblank-begin");
+    // A slip moves the grid and is slept here: a frame with time to spare waits that much longer (the sleep is part of the wait), one with
+    // none still loses it. A sleep alone was absorbed: a late frame goes at once (psp_vblank_late_fraction), and the next one is on the grid again.
+    if (const std::chrono::nanoseconds slip{g_slip_ns.exchange(0)}; slip.count() > 0) {
+        { std::lock_guard<std::mutex> lk(g_vb_mutex); g_vb_anchor += slip; }
+        std::this_thread::sleep_for(slip);
+    }
     const auto now = std::chrono::steady_clock::now();
     const auto skew = std::chrono::microseconds(g_clock_skew_us.load());
     std::chrono::steady_clock::time_point next;

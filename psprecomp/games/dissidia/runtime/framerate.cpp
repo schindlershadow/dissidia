@@ -3132,7 +3132,10 @@ bool dissidia_hud_gen(uint32_t* gen) { if (!l30_active() || !(g_l30_list_tag.pha
 // comm_battle.cpp (rollback time sync): push the clock-paced 30 Hz schedule back by `ms` (the next gameplay frames come
 // that much later; the blend phase follows). A wait inside the frame would not do it, since the wall-clock schedule
 // catches up. False = not clock-paced now (the caller waits instead).
-bool dissidia_l30_slip_ms(double ms) { if (g_rate <= 30 || !l30_active() || !l30_clock_paced() || g_l30_due_ms == 0) return false; g_l30_due_ms += ms; return true; }
+void dissidia_l30_slip_ms(double ms) {
+    if (g_rate > 30 && l30_active() && l30_clock_paced() && g_l30_due_ms != 0) g_l30_due_ms += ms;   // the 30 Hz schedule paces the fight
+    else psp_display_slip_ms(ms);   // at 30 the vertical syncs do
+}
 
 // The fighter a person controls (its brain, actor +0x5C4, is in human mode: brain +0x54 != 0), 0 if none is known (camera.cpp).
 uint32_t dissidia_player_actor() {
