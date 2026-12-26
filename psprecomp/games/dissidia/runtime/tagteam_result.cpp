@@ -8,6 +8,7 @@
 #include "gim_decode.h"
 #include "menu_layer.h"
 #include "menu_hints.h"
+#include "prompt_glyphs.h"
 #include "package_mods.h"
 #include "psp_ge_draw.h"
 #include "hle/psp_hle_io.h"

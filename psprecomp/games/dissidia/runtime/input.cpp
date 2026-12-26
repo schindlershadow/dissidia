@@ -224,11 +224,15 @@ int heading_slot_add(uint32_t pad) {   // (a write of a stream pad: an extra's p
     g_head_pad[2] = pad; return 2;
 }
 
+}  // namespace
+bool dissidia_split_is_pad(uint32_t slot);   // tagteam.cpp: split screen: this pad slot is a local player's (2..4)
+namespace {
 bool walk_eligible(uint32_t pad) {
     if (!pad || rdw(pad + 0x34u) != LOGICAL_PAD_VT) return false;           // a CPU brain's or the null pad: the game's way
     if ((rdw(pad + 0x44u) & 1u) || !rdw(pad + 0x4Cu)) return false;         // disabled, or no action map
     if (rdw(PAD_MGR + 0x264u) & 3u) return false;                           // replay playback / muted
     const uint32_t src = rdw(pad + 0x40u);
+    if (dissidia_split_is_pad(src)) return (!g_walk_battle || !g_walk_local) ? false : rdf(pad + 0x2Cu) > 0.f;   // split screen: his own stick
     if (const int xs = (src != PAD_MGR && src != PAD_MGR + 0x60u) ? heading_slot(src) : -1; xs >= 2) {   // an extra driven by a player: its stream's synced heading
         if (g_online_old || !g_sync_heading[xs].valid || !dissidia_ttnet_running()) return false;
         return rdf(pad + 0x2Cu) > 0.f;
@@ -275,6 +279,7 @@ void walk_input_hook(uint8_t* rdram, recomp_context* ctx) {
     g_walk_dx = rdf(pad + 0x20u); g_walk_dy = rdf(pad + 0x24u); g_walk_sync = false;
     if (replayed) { g_walk_dx = rx; g_walk_dy = ry; g_walk_sync = rsync; }
     else if (const int hs0 = heading_slot(rdw(pad + 0x40u)); hs0 >= 2 || (rdw(rdw(pad + 0x40u) + 0x50u) == 1u && !dissidia_comm_link_active())) { const int hs = hs0; if (hs >= 0 && g_sync_heading[hs].valid) { g_walk_dx = g_sync_heading[hs].nx; g_walk_dy = g_sync_heading[hs].ny; g_walk_sync = true; } }
+    if (dissidia_split_is_pad(rdw(pad + 0x40u))) g_walk_sync = true;   // (the camera's follow stays the game's own: his right stick is the D-pad camera)
     if (!replayed) dissidia_replay_walk_put(pad, g_walk_dx, g_walk_dy, g_walk_sync);
     g_orig_walk(rdram, ctx);
     g_walk_sp = prev_sp; g_walk_walker = prev_walker; g_walk_dx = pdx; g_walk_dy = pdy;

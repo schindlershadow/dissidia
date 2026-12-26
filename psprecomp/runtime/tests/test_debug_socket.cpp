@@ -33,6 +33,9 @@ void psp_dump_func_counts(const char*) {}
 void psp_mem_watch_set(uint32_t) {}
 void ge_draw_set_fast(bool) {}
 void ge_draw_set_fb_prefilter(bool) {}
+void psp_input_local_inject(int, uint32_t, uint32_t, int) {}
+void psp_input_test_vpad(int, uint32_t, int, int, int) {}
+void psp_input_test_vpad_plug(int, bool) {}
 // debug camera (psp_debug_cam.cpp needs SDL): the DCAM commands only
 void psp_debug_cam_set(bool) {}
 void psp_debug_cam_toggle() {}
@@ -429,6 +432,17 @@ static void test_concurrent_clients(uint8_t* rdram) {
     ASSERT_STR_EQ(recv_line(a), "OK 2\n",
                   "connection survives an oversized line");
     recv_exact(a, 2);
+
+    // A web page can make the browser talk to a port of this computer: its request is not a command, and no line after it is.
+    int w = connect_client();
+    ASSERT_TRUE(w >= 0, "a third client connects");
+    ASSERT_TRUE(send_str(w, "POST / HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nW 3000 7777\n"), "a browser's request");
+    ASSERT_STR_EQ(recv_line(w), "", "a browser's request: closed without an answer");
+    ::close(w);
+    ASSERT_TRUE(send_str(a, "R 3000 2\n"), "A reads again");
+    ASSERT_STR_EQ(recv_line(a), "OK 2\n", "client A still served");
+    pa = recv_exact(a, 2);
+    ASSERT_TRUE(pa.size() == 2 && pa[0] == 0x01 && pa[1] == 0x02, "the command inside the request was not run");
 
     ::close(a);
     ::close(b);
