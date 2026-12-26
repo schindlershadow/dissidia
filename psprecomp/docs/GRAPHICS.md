@@ -749,6 +749,16 @@ Settings > Graphics > Quality: Automatic (default) / Battery Saver / Low / Mediu
   One run can be 10 fps off, the fighters move: Phantom Train on Medium gave 57 to 77 over 14 runs. Repeat a stage before trusting its number.
   These tables are from before stage pieces that stand still shared their blending (`games/dissidia/docs/frame-rate.md`, "Drawing the frames between"). Phantom Train, Medium, 3v3, old and new taking turns, five
   runs each, the middle one: 68 -> 73 fps without ray tracing, 51 -> 53 with it. The steadier number is the render list's time (`PSPRECOMP_PROF=1`), for 4,000 draws: 12.8 -> 11.7 ms, with ray tracing 14.5 -> 11.9.
+  With the frame replay (the game at 30, the graphics chip draws the pictures between), Phantom Train, Medium, cap 90, before and after taking turns, three runs each, the middle one:
+
+  | | Pictures/s | GPU ms | Chip |
+  |---|---|---|---|
+  | 1v1 | 89 -> 90 (the cap) | 7.5 -> 8.1 | 10.7 -> 8.3 W |
+  | 1v1, ray tracing Low | 73 -> 75 | 12.4 -> 13.3 | 14.8 -> 13.7 W |
+  | 3v3 | 72 -> 88 | 7.3 -> 8.0 | 12.4 -> 8.4 W |
+  | 3v3, ray tracing Low | 57 -> 52 | 15.6 -> 18.6 | 14.0 -> 12.0 W |
+
+  With the replay the graphics chip is the limit when ray tracing is on, no longer the processor.
 
   The processor is the limit, not the graphics chip: the thread that prepares the picture. Medium makes that work longer. On the PC (Crystal Tower, 3v3 standing still, noisy, other
   programs running) all stage effects off saved about 1.7 of 7.1 ms of it; one at a time Raised Surfaces 0.7, Grass 0.35, Trees 0.3.
