@@ -49,7 +49,18 @@ __thread uint8_t* psp_wmap = psp_wmap_other;
 __thread uint8_t* psp_wmap __attribute__((tls_model("initial-exec"))) = psp_wmap_other;
 #endif
 
-uint8_t* psp_wmap_set(uint8_t* map) { uint8_t* old = psp_wmap; psp_wmap = map ? map : psp_wmap_other; return old; }
+#if defined(__ANDROID__) && defined(__aarch64__)
+void* psp_wmap_tp = nullptr; uint8_t* psp_wmap_own = nullptr;   // the first thread to set a map (recomp.h psp_wmap_now)
+#endif
+uint8_t* psp_wmap_set(uint8_t* map) {
+    uint8_t* old = psp_wmap; psp_wmap = map ? map : psp_wmap_other;
+#if defined(__ANDROID__) && defined(__aarch64__)
+    void* const tp = __builtin_thread_pointer();
+    if (psp_wmap_tp == tp) psp_wmap_own = psp_wmap;
+    else if (!psp_wmap_tp) { psp_wmap_own = psp_wmap; __atomic_store_n(&psp_wmap_tp, tp, __ATOMIC_RELEASE); }   // (only the game thread sets maps)
+#endif
+    return old;
+}
 uint8_t* psp_wmap_get() { return psp_wmap; }
 // Read map (diagnostic): one byte per guest word, filled only by a recomp.h built with read marks (psp_rmark: bit 1 = read before the
 // thread wrote the word since the map was cleared, bit 2 = written). Null on every thread unless set; a normal build never reads it.

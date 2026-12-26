@@ -51,7 +51,7 @@ fn fpu_compare_convert_and_fcr31_match_ppsspp() {
         r#"{recomp_h}
 #include <cstdio>
 #include <cmath>
-void psp_trace_checkpoint(uint32_t) {{}}
+bool g_func_trace_on = false; void psp_trace_checkpoint_on(uint32_t) {{}}
 void sched_preempt(recomp_context*) {{}}
 {fns}
 static int fails = 0;

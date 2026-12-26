@@ -276,6 +276,8 @@ set(RUNTIME_SOURCES
     src/psp_rumble.cpp
     src/psp_debug_cam.cpp
     src/psp_vr.cpp
+    src/psp_vr_marks.cpp
+    src/psp_vr_room.cpp
     src/psp_padmap.cpp
     src/psp_present_sync.cpp
     src/psp_startup.cpp
@@ -676,6 +678,15 @@ add_test(NAME astc_levels COMMAND test_astc_levels)
 add_executable(test_refl_table tests/test_refl_table.cpp src/psp_refl_table.cpp)
 target_include_directories(test_refl_table PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME refl_table COMMAND test_refl_table)
+add_executable(test_vkgl_memfit tests/test_vkgl_memfit.cpp)
+target_include_directories(test_vkgl_memfit PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/vk)
+add_test(NAME vkgl_memfit COMMAND test_vkgl_memfit)
+add_executable(test_vkgl_record tests/test_vkgl_record.cpp)
+target_link_libraries(test_vkgl_record PRIVATE $<$<NOT:$<OR:$<PLATFORM_ID:Windows>,$<PLATFORM_ID:Android>>>:pthread>)
+add_test(NAME vkgl_record COMMAND test_vkgl_record)
+add_executable(test_dynres tests/test_dynres.cpp)
+target_include_directories(test_dynres PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME dynres COMMAND test_dynres)
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
@@ -845,7 +856,7 @@ target_compile_options(test_ge_viewport PRIVATE
 add_test(NAME ge_viewport_tests COMMAND test_ge_viewport)
 
 # Eye matrices of the stereo prototype (issue #132). Pure math.
-add_executable(test_vr tests/test_vr.cpp src/psp_vr.cpp)
+add_executable(test_vr tests/test_vr.cpp src/psp_vr.cpp src/psp_vr_marks.cpp)
 target_include_directories(test_vr PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
 add_test(NAME vr_tests COMMAND test_vr)
 

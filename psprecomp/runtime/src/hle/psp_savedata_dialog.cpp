@@ -1504,6 +1504,10 @@ void overlay_clear() {
     g_ovl_active = false;
     g_ovl.clear();
 }
+bool overlay_opaque() {
+    std::lock_guard<std::mutex> g(g_ovl_mu);
+    return g_menu_active ? !g_menu_translucent : g_ovl_active;
+}
 bool overlay_fetch(std::vector<uint32_t>& out, int* w, int* h, bool* translucent) {
     std::lock_guard<std::mutex> g(g_ovl_mu);
     if (translucent) *translucent = g_menu_active && g_menu_translucent;

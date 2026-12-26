@@ -2,6 +2,7 @@
 #include "psp_env_hot.h"
 #include "psp_simd.h"
 #include "psp_spike.h"
+#include "psp_dynres.h"
 #include "psp_gl_window.h"
 #include "psp_quit.h"
 #include "hle/psp_savedata_dialog.h"
@@ -11,6 +12,7 @@
 #include "psp_post.h"
 #include "psp_screenfx.h"
 #include "psp_vr.h"
+#include "psp_vr_room.h"
 #include "psp_rt.h"
 #include "psp_ge.h"
 #include "psp_ge_constants.h"
@@ -77,6 +79,7 @@ struct GeTarget {
     GLuint depth_rb = 0;
     GLuint ab_fbo = 0, ab_tex = 0, ab_depth = 0;   // PSPRECOMP_GE_AB twin (legacy-path shadow)
     uint64_t last_use = 0;     // LRU stamp (monotonic counter)
+    bool screen = false;       // shown on screen: follows the render scale
     float rs = 1;              // this target is (w480*rs) x (272*rs), rounded (rs_px): g_rs for the buffers shown on screen, 1 for the others
     int w480 = 480;            // width in PSP pixels: 480, or wider for a displayed buffer when widescreen is on
     int h272 = 272;            // height in PSP pixels: 272, or taller for a displayed buffer on a tall window (see g_tall_px)
@@ -87,6 +90,7 @@ struct GeTarget {
 };
 
 // Render scale (PSPRECOMP_RENDER_SCALE, 1..16 or auto; default 2): targets are 480*g_rs x 272*g_rs.
+static float g_rs_full = 1;   // the player's choice; g_rs is lower while dynamic resolution holds the frame rate
 static float g_rs = 1;   // 1, 1.5, 2, 3 ...
 // Pixel size of `v` PSP pixels at scale `s` (fractional scales round to the nearest pixel).
 static inline int rs_px(int v, float s) { return (int)(v * s + 0.5f); }
@@ -236,6 +240,7 @@ static int g_current_target = -1;   // slot the GE is rendering into
 static struct { uint32_t seq = 0, n = 0; } g_tgt_trace[GE_MAX_TARGETS];   // diagnostic (PSPRECOMP_INTERP_TRACE): the list tag and the 3D draws last made into each target
 static std::atomic<int> g_rb_tgtlog{0};
 static uint32_t rb_cur_tag();   // (g_ip_seq, defined further down)
+namespace { extern uint32_t g_ip_seq; }
 static float cur_rs();                // scale of that target (g_rs when none)
 static int g_front_target = -1;     // slot last presented / most recent render
 static uint64_t g_target_clock = 0; // monotonic LRU counter
@@ -914,6 +919,7 @@ static GLenum map_prim_type(int prim_type) {
 static constexpr int PSP_FB_WIDTH = 480;
 static constexpr int PSP_FB_HEIGHT = 272;
 float ge_draw_render_scale() { return g_rs; }
+float ge_draw_chosen_scale() { return g_rs_full; }
 
 // Compute the PSP viewport scale/offset and depth range as GL viewport / depth range for the live state. The math is in
 // the pure ge_compute_viewport_depth (tests/test_ge_viewport.cpp); callers issue the GL calls.
@@ -956,7 +962,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
 
     glGenTextures(1, &t.color_tex);
     glBindTexture(GL_TEXTURE_2D, t.color_tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w480 * rs * psp_vr::eyes(), h272 * rs * psp_vr::tallness(), 0,
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, tgt_px(w480, rs), tgt_py(h272, rs), 0,
                  GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
@@ -968,7 +974,7 @@ static GeTarget make_target(uint32_t key, float rs, int w480, int h272 = 272) {
     // Depth + 8-bit stencil: the GE stencil buffer is the framebuffer's alpha
     // channel (STENCILTEST / STENCILOP), emulated with a real GL stencil
     // buffer next to the colour alpha (see apply_gl_pipeline_impl).
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, w480 * rs * psp_vr::eyes(), h272 * rs * psp_vr::tallness());
+    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, tgt_px(w480, rs), tgt_py(h272, rs));
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT,
                               GL_RENDERBUFFER, t.depth_rb);
     if (g_ab) {
@@ -1022,6 +1028,7 @@ static void mark_main_key(uint32_t key) {
     }
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
+        if (t.fbo && t.key == key) t.screen = true;
         if (!t.fbo || t.key != key || (t.rs == g_rs && t.w480 == g_wide_px && t.h272 == g_tall_px)) continue;
         flush_batch();
         GeTarget n = make_target(key, g_rs, g_wide_px, g_tall_px);
@@ -1037,6 +1044,7 @@ static void mark_main_key(uint32_t key) {
         glDeleteTextures(1, &t.color_tex);
         glDeleteRenderbuffers(1, &t.depth_rb);
         n.last_use = t.last_use;
+        n.screen = true;
         t = n;
         glBindFramebuffer(GL_FRAMEBUFFER, i == g_current_target ? t.fbo : (g_current_target >= 0 ? g_targets[g_current_target].fbo : 0));
         glc::invalidate();
@@ -1078,6 +1086,7 @@ static int acquire_target(uint32_t key) {
     }
     const bool mainbuf = is_main_key(key);
     g_targets[slot] = make_target(key, mainbuf ? g_rs : 1.f, mainbuf ? g_wide_px : 480, mainbuf ? g_tall_px : 272);
+    g_targets[slot].screen = mainbuf;
     std::fprintf(stderr, "[DRAW] FBO target created key=0x%06X slot=%d (%gx, %d px wide)\n",
                  key, slot, g_targets[slot].rs, g_targets[slot].w480);
     return slot;
@@ -1213,6 +1222,8 @@ static bool apply_gl_pipeline_impl(uint8_t* rdram, const GeState& state, int pri
             ge_shader_set_tex_remap(1.0f, 1.0f, false);
         }
     } else {
+        gl_active_tex0();
+        if (g_current_target >= 0) ge_texture_release(g_targets[g_current_target].color_tex);
         ge_shader_set_tex_remap(1.0f, 1.0f, false);
     }
     }
@@ -1433,7 +1444,8 @@ bool ge_draw_last_view_proj_tag(uint32_t* gen, float* phase) {   // interpolatio
 }
 bool ge_draw_last_view_proj(float view[12], float proj[16]) { std::memcpy(view, g_last_view, sizeof g_last_view); std::memcpy(proj, g_last_proj, sizeof g_last_proj); return g_last_vp_ok; }
 void ge_draw_last_eye(float eye[3], float fwd[3]) { for (int i = 0; i < 3; i++) { eye[i] = g_dbg_eye[i]; fwd[i] = g_dbg_fwd[i]; } }   // view blocker fade (ge_draw_set_view_blocker)
-static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim);
+static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim, const float (*at)[3] = nullptr, bool near = false);
+static float vr_fade(uint8_t* rdram, const GeState& st, int n, int prim);
 static std::atomic<bool> g_cc_collect{false};   // camera collision: cache the main view's stage geometry (a battle camera is running)
 static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim);
 // Ring size in vertices (3D 68 bytes, 2D 28: 8.9 MB + 3.6 MB). Sized for several frames of high-poly characters yet
@@ -1656,7 +1668,7 @@ static void build_key(KeyBuf& k, const GeState& st, GLenum mode, int path, int p
     }
 }
 
-struct VrMark { float x, y, w, pos[3], proj[16]; };
+struct VrMark { float x, y, w, pos[3], proj[16]; bool anchored = false; float anchor[2] = {}; const psp_vr::WorldMark* world = nullptr; };   // anchored: psp_vr::hud_spot
 struct Batch {
     bool active = false;
     KeyBuf key;
@@ -1674,7 +1686,8 @@ struct Batch {
     size_t persist_n = 0;
     psp_vr::Kind vr_kind = psp_vr::Kind::Screen;   // stereo prototype: how the batch is placed for each eye
     float vr_proj[16] = {};
-    bool vr_3d = false, vr_fbtex = false, vr_tex = false;
+    bool vr_sheet = false; float vr_sheet_at[3] = {};   // a flat effect that faces the game's camera (vr_sheet)
+    bool vr_3d = false, vr_fbtex = false, vr_tex = false, vr_fine = false; int vr_part = 0;   // vr_fine: sharp at the rim too (foveation)
     VrMark vr_tag{};
 };
 static Batch g_batch;
@@ -1692,6 +1705,16 @@ static bool rect_covers_screen(const std::vector<PackedVertex>& v) {
 static VrMark g_vr_marks[8], g_vr_tag;
 static int g_vr_nmarks = 0;
 static uint32_t g_vr_marks_at = ~0u;
+static float g_vr_view[12], g_vr_viewproj[16]; static struct { double near_z = 0, far_z = 1; GLenum func = GL_GEQUAL; } g_vr_depth;   // the camera of this frame's world
+static uint32_t g_vr_cam_frame = ~0u;            // the picture they are of
+static bool vr_make_mark(const float* V, const float* P, const float p[3], VrMark& m) {
+    float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * V[j] + p[1] * V[3 + j] + p[2] * V[6 + j] + V[9 + j];
+    m.w = P[11] * v[2] + P[15];
+    if (m.w < 0.3f) return false;   // behind the game's camera
+    m.x = (P[0] * v[0] + P[8] * v[2] + P[12]) / m.w; m.y = (P[5] * v[1] + P[9] * v[2] + P[13]) / m.w;
+    std::copy(p, p + 3, m.pos); std::copy(P, P + 16, m.proj);
+    return true;
+}
 static void vr_mark(const GeState& st, const float p[3]) {
     if (g_vr_marks_at != g_present_count) { g_vr_marks_at = g_present_count; g_vr_nmarks = 0; }
     for (int i = 0; i < g_vr_nmarks; i++) {
@@ -1699,53 +1722,95 @@ static void vr_mark(const GeState& st, const float p[3]) {
         if (dx * dx + dy * dy + dz * dz < 2.5f * 2.5f) return;   // the same fighter
     }
     if (g_vr_nmarks >= 8) return;
-    const float *V = st.view_matrix, *P = st.proj_matrix;
-    float v[3]; for (int j = 0; j < 3; j++) v[j] = p[0] * V[j] + p[1] * V[3 + j] + p[2] * V[6 + j] + V[9 + j];
-    VrMark m; m.w = P[11] * v[2] + P[15];
-    if (m.w < 0.3f) return;   // behind the game's camera
-    m.x = (P[0] * v[0] + P[8] * v[2] + P[12]) / m.w; m.y = (P[5] * v[1] + P[9] * v[2] + P[13]) / m.w;
-    std::copy(p, p + 3, m.pos); std::copy(P, P + 16, m.proj);
-    g_vr_marks[g_vr_nmarks++] = m;
+    VrMark m;
+    if (vr_make_mark(st.view_matrix, st.proj_matrix, p, m)) g_vr_marks[g_vr_nmarks++] = m;
 }
 static bool vr_fight() {   // the picture being drawn is a fight (decided once per present)
     static uint32_t at = ~0u; static bool f = false;
     if (at != g_present_count) {
         at = g_present_count;
         const uint32_t note = g_scene_note.load(std::memory_order_relaxed);
-        f = note && static_cast<int32_t>(g_present_count - note) < 10;   // (the note is one present ahead)
+        f = note && static_cast<int32_t>(g_present_count - note) < 10 && !(psp_vr::headset() && psp_vr::flat());   // (the note is one present ahead)
     }
     return f;
 }
+// The parts of the fight HUD, told apart by the content of their textures (the game module says which).
+static std::vector<std::pair<uint64_t, VrHudPart>> g_vr_hud_ids;
+void ge_draw_add_vr_hud(VrHudPart part, const uint64_t* ids, int n) { for (int i = 0; i < n; i++) g_vr_hud_ids.push_back({ids[i], part}); }
+static bool vr_hud_is(uint64_t id, VrHudPart part) { for (const auto& e : g_vr_hud_ids) if (id && e.first == id && e.second == part) return true; return false; }
+static bool vr_layers() { return psp_vr::eyes_now().layers && !vr_fight() && cur_w480() == 480 && cur_h272() == 272; }   // the picture being drawn is a menu in depth steps
+// Its layer for a draw: what the game module says, but never behind one already used in this picture, so nothing can cover what the game draws later.
+static int vr_menu_layer(unsigned mark) {
+    static uint32_t at = ~0u; static int last = 0;
+    if (at != g_present_count) { at = g_present_count; last = psp_vr::menu_layer0(); }
+    if (int(mark) >= psp_vr::menu_layer0() && int(mark) < psp_vr::hud_parts()) last = std::max(last, int(mark));
+    return last;
+}
+static int g_vr_part = 0;                      // the HUD part (psp_vr::HudPart) of the draw vr_kind looked at last
 static psp_vr::Kind vr_kind(const GeState& st, GLuint fbo_tex, const std::vector<PackedVertex>* packed) {
     using psp_vr::Kind;
     if (g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return Kind::Screen;
     const bool full = packed && rect_covers_screen(*packed);
     const bool fight = vr_fight();
-    if (packed && fight && psp_vr::headset() && psp_vr::hud_split() && !fbo_tex && !full && st.texture_enable) {
-        // The middle of the picture (not the bars, the command list or the attack names): what is next to a fighter stands
-        // at that fighter, and what only adds light elsewhere is a lens flare.
+    g_vr_part = 0;
+    if (!fight && !ge_vtype_through(st.vertex_type) && st.proj_matrix[11] != 0.f) psp_vr::no_menu_layers();
+    if (vr_layers()) {
+        static uint32_t taken_apart = ~0u;   // the picture whose backdrop, always its first draw, was left out
+        if (st.mark == psp_vr::kLeaveOut) { taken_apart = g_present_count; return Kind::Skip; }
+        if (taken_apart == g_present_count && full && !st.texture_enable && psp_vr::room_fade() >= 0) { g_vr_part = psp_vr::room_fade(); return Kind::Panel; }
+        if (int(st.mark) < psp_vr::hud_parts() && psp_vr::hud_part(int(st.mark)).room == 2) g_vr_part = int(st.mark);
+        else g_vr_part = vr_menu_layer(st.mark);
+        return Kind::Panel;
+    }
+    if (st.mark == psp_vr::kShot && fight && psp_vr::eyes_now().split && !psp_vr::eyes_now().window && !fbo_tex) {
+        if (!ge_vtype_through(st.vertex_type)) { if (st.proj_matrix[11] != 0.f) return Kind::Shot; }
+        else if (g_vr_cam_frame == g_present_count && (!full || st.texture_enable)) return Kind::ShotFlat;
+    }
+    if (packed && fight && psp_vr::eyes_now().window && !fbo_tex && !full && ge_vtype_through(st.vertex_type) && st.texture_enable) {   // the ring and the damage numbers: as deep as the fighter they are at
+        const uint64_t id = ge_texture_id_at(st.tex_addr[0]);
+        if (vr_hud_is(id, VrHudPart::Target) && !psp_vr::burst()) return Kind::Skip;   // psp_vr::world_marks instead
+        if (vr_hud_is(id, VrHudPart::Target) || vr_hud_is(id, VrHudPart::Fighter) || (st.mark & psp_vr::kHudSpot)) {
+            float x0 = 9.f, y0 = 9.f, x1 = -9.f, y1 = -9.f;
+            for (const auto& p : *packed) { x0 = std::min(x0, p.pos[0]); x1 = std::max(x1, p.pos[0]); y0 = std::min(y0, p.pos[1]); y1 = std::max(y1, p.pos[1]); }
+            const VrMark* best = nullptr; float bd = 1e30f;
+            for (int i = 0; i < g_vr_nmarks && g_vr_marks_at == g_present_count; i++) {
+                const float dx = (0.5f * (x0 + x1) - g_vr_marks[i].x) * 240.f, dy = (0.5f * (y0 + y1) - g_vr_marks[i].y) * 136.f;
+                if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = &g_vr_marks[i]; }
+            }
+            if (best) { g_vr_tag = *best; return Kind::Tag; }
+        }
+    }
+    if (packed && fight && psp_vr::eyes_now().split && !fbo_tex && !full && ge_vtype_through(st.vertex_type)) {
+        if (psp_vr::eyes_now().window) { if (int(st.mark) < psp_vr::hud_parts()) g_vr_part = int(st.mark); return Kind::Panel; }
+        const uint64_t id = st.texture_enable ? ge_texture_id_at(st.tex_addr[0]) : 0;
         float x0 = 9.f, y0 = 9.f, x1 = -9.f, y1 = -9.f;
         for (const auto& p : *packed) { x0 = std::min(x0, p.pos[0]); x1 = std::max(x1, p.pos[0]); y0 = std::min(y0, p.pos[1]); y1 = std::max(y1, p.pos[1]); }
-        const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1), row = (1.f - cy) * 136.f;
-        if (row > 48.f && row < 178.f) {
-            int best = -1; float bd = 90.f * 90.f;
+        const float cx = 0.5f * (x0 + x1), cy = 0.5f * (y0 + y1);
+        if (vr_hud_is(id, VrHudPart::Target)) return Kind::Skip;   // psp_vr::world_marks instead
+        if (st.mark & psp_vr::kHudSpot) {   // the game module says at which fighter
+            float at[3], anchor[2];
+            if (psp_vr::hud_spot(int(st.mark & 0xFF), at, anchor) && vr_make_mark(g_vr_view, g_vr_viewproj, at, g_vr_tag)) { g_vr_tag.anchored = true; std::copy(anchor, anchor + 2, g_vr_tag.anchor); return Kind::Tag; }
+        }
+        if (vr_hud_is(id, VrHudPart::Fighter)) {   // at the nearest fighter, in the world
+            int best = -1; float bd = 1e30f;
             for (int i = 0; i < g_vr_nmarks; i++) {
                 const float dx = (cx - g_vr_marks[i].x) * 240.f, dy = (cy - g_vr_marks[i].y) * 136.f;
                 if (dx * dx + dy * dy < bd) { bd = dx * dx + dy * dy; best = i; }
             }
-            if (best >= 0 && (x1 - x0) * 240.f < 120.f && (y1 - y0) * 136.f < 120.f) { g_vr_tag = g_vr_marks[best]; return Kind::Tag; }
-            if (st.alpha_blend_enable && ((st.blend_mode >> 4) & 0xF) == GE_DSTBLEND_FIXB && (st.blend_fix_b & 0xFFFFFF) == 0xFFFFFF) return Kind::Skip;
+            if (best >= 0) { g_vr_tag = g_vr_marks[best]; return Kind::Tag; }
         }
+        else if (int(st.mark) < psp_vr::hud_parts()) g_vr_part = int(st.mark);
+        return Kind::Panel;
     }
     if (ge_vtype_through(st.vertex_type)) return fbo_tex || (full && (fight || !st.texture_enable)) ? Kind::Screen : Kind::Panel;
     if (!fight) return Kind::Panel;
     const GeViewportDepth vp = compute_state_viewport_depth(st);
     const bool persp = st.proj_matrix[11] != 0.0f;
-    if (fbo_tex && !persp) return Kind::Screen;   // the scene bent by an effect: each eye its own
+    // the last picture laid over the new one (a ghost trail): it does not move with the head, and the game's own copy is cut off at column 256
+    if (fbo_tex && !persp) return psp_vr::headset() ? Kind::Skip : Kind::Screen;
     return persp && vp.x <= 0 && vp.x + vp.w >= 480 && vp.y <= 0 && vp.y + vp.h >= 272 ? Kind::Scene : Kind::Panel;
 }
 // Arena view: this frame's camera (the first opaque full-screen 3D draw) and where the fighters are.
-static uint32_t g_vr_cam_frame = ~0u;
 static void vr_note_draw(const GeState& st) {
     if ((psp_vr::mode() != psp_vr::Mode::Arena && !psp_vr::headset()) || !st.depth_test_enable || st.depth_write_disable) return;
     if (ge_vtype_weight(st.vertex_type) != 0) {
@@ -1754,31 +1819,55 @@ static void vr_note_draw(const GeState& st) {
         for (int j = 0; j < 3; j++) p[j] = b[9] * w[j] + b[10] * w[3 + j] + b[11] * w[6 + j] + w[9 + j];
         psp_vr::note_fighter(p);
         vr_mark(st, p);
-    } else if (g_vr_cam_frame != g_present_count) {
+    }
+    // a model's own scale can be built into its view matrix (Kain's EX Burst jump: 33 times): that is not the camera
+    const float* c = st.view_matrix; const float len = c[0] * c[0] + c[3] * c[3] + c[6] * c[6];
+    if (g_vr_cam_frame != g_present_count && len > 0.98f && len < 1.02f) {
         g_vr_cam_frame = g_present_count;
         psp_vr::set_camera(st.view_matrix);
+        std::copy(st.view_matrix, st.view_matrix + 12, g_vr_view); std::copy(st.proj_matrix, st.proj_matrix + 16, g_vr_viewproj);
+        const GeViewportDepth vp = compute_state_viewport_depth(st); g_vr_depth = {vp.near_z, vp.far_z, map_depth_func(st.depth_func, depth_range_reversed(vp))};
     }
+}
+// A flat card in front of the game's lens that covers its picture (a tint, a flash, a darkening) must cover the whole view of each eye.
+static bool vr_lens_card(uint8_t* rdram, const GeState& st, int n) {
+    if (!psp_vr::headset() || n < 3 || n > 16 || !st.alpha_blend_enable || ge_vtype_weight(st.vertex_type) != 0) return false;
+    GeGpuVertex v[16];
+    if (!ge_decode_vertices_gpu(rdram, st, n, v)) return false;
+    const float *W = st.world_matrix, *V = st.view_matrix, *P = st.proj_matrix;
+    float x0 = 9.f, y0 = 9.f, x1 = -9.f, y1 = -9.f, w0 = 1e30f, w1 = 0.f;
+    for (int i = 0; i < n; i++) {
+        float a[3], b[3];
+        for (int j = 0; j < 3; j++) a[j] = v[i].pos[0] * W[j] + v[i].pos[1] * W[3 + j] + v[i].pos[2] * W[6 + j] + W[9 + j];
+        for (int j = 0; j < 3; j++) b[j] = a[0] * V[j] + a[1] * V[3 + j] + a[2] * V[6 + j] + V[9 + j];
+        const float w = P[11] * b[2] + P[15]; if (!(w > 1e-4f)) return false;
+        const float x = (P[0] * b[0] + P[8] * b[2]) / w, y = (P[5] * b[1] + P[9] * b[2]) / w;
+        x0 = std::min(x0, x); x1 = std::max(x1, x); y0 = std::min(y0, y); y1 = std::max(y1, y); w0 = std::min(w0, w); w1 = std::max(w1, w);
+        if (w1 >= w0 * 1.02f) return false;   // not all at one depth
+    }
+    const bool card = x0 <= -0.98f && x1 >= 0.98f && y0 <= -0.98f && y1 >= 0.98f && w1 < w0 * 1.02f;   // all at one depth: it faces the lens
+    static const bool dbg = std::getenv("PSPRECOMP_VR_LOG") != nullptr; static int k = 0;
+    if (card && dbg && k++ < 200) std::fprintf(stderr, "[VRC] card tex=%d %08X id=%016llX blend=%x box %.2f,%.2f..%.2f,%.2f w=%.2f n=%d ztest=%d burst=%d\n", st.texture_enable, st.tex_addr[0], (unsigned long long)(st.texture_enable ? ge_texture_id_at(st.tex_addr[0]) : 0), st.blend_mode, x0, y0, x1, y1, w0, n, st.depth_test_enable, psp_vr::burst());
+    return card;
 }
 // Draws of the world that neither eye can see are left out. A mesh's box is measured once and kept; memory that changes
 // (particles) is always drawn. Fighters: a sphere around the joint.
 static uint32_t g_vr_seen = 0, g_vr_culled = 0;
-static bool vr_culled(uint8_t* rdram, const GeState& st, int n) {
-    static const bool off = std::getenv("PSPRECOMP_VR_CULL") && std::getenv("PSPRECOMP_VR_CULL")[0] == '0';
-    if (off || !psp_vr::headset()) return false;
-    g_vr_seen++;
-    const float *W = st.world_matrix, *V = st.view_matrix;
-    float c[3], rad;
+static bool vr_cull_off() { static const bool off = std::getenv("PSPRECOMP_VR_CULL") && std::getenv("PSPRECOMP_VR_CULL")[0] == '0'; return off; }
+static bool vr_box(uint8_t* rdram, const GeState& st, int n, float c[3], float& rad) {   // the sphere around a draw, in its own space; false: not known
     if (ge_vtype_weight(st.vertex_type) != 0) { std::copy(st.bone_matrix + 9, st.bone_matrix + 12, c); rad = 4.f; }
     else {
-        struct Box { float c[3], r; uint64_t sum; int changes; };
-        static std::unordered_map<uint64_t, Box> boxes;
+        struct Box { uint64_t key, sum; float c[3], r; int changes; uint32_t used; };
+        static std::vector<Box> boxes(8192);   // sets of four: a map kept every address effects ever used and cost a cache miss or three per draw
         static std::vector<GeGpuVertex> tmp;
         const uint64_t key = ((uint64_t(st.vertex_addr) << 32) ^ st.index_addr) * 0x9E3779B97F4A7C15ull ^ (uint64_t(uint32_t(n)) << 32 | st.vertex_type);
         uint64_t a[4]; std::memcpy(a, rdram + psp_off(st.vertex_addr), sizeof a);   // (the caller checked the first vertices are readable)
         const uint64_t sum = (a[0] ^ a[1] * 3) * 0xFF51AFD7ED558CCDull ^ a[2] ^ a[3] * 7;
-        if (boxes.size() > 16384) boxes.clear();
-        auto [it, fresh] = boxes.try_emplace(key, Box{{0, 0, 0}, -1.f, 0, 0});
-        Box& b = it->second;
+        Box* const set = &boxes[((key ^ key >> 32) & 2047u) * 4]; Box* at = set;
+        for (int i = 0; i < 4; i++) { if (set[i].key == key) { at = &set[i]; break; } if (int32_t(set[i].used - at->used) < 0) at = &set[i]; }
+        Box& b = *at; bool fresh = b.key != key;
+        if (fresh) b = Box{key, 0, {0, 0, 0}, -1.f, 0, 0};
+        b.used = g_present_count;
         if (!fresh && b.sum != sum) { b.changes++; fresh = true; }
         if (b.changes > 2) return false;
         if (fresh) {
@@ -1794,33 +1883,161 @@ static bool vr_culled(uint8_t* rdram, const GeState& st, int n) {
         if (!(b.r >= 0.f)) return false;
         std::copy(b.c, b.c + 3, c); rad = b.r;
     }
+    return true;
+}
+static struct { uint32_t va, ia, type; int n; bool ok; float c[3], r; } g_vr_box_kept = {};   // vr_culled_blend's look-up, for vr_culled a moment later on the same draw
+static struct { float c[3], r; bool ok; } g_vr_ball;   // the draw vr_culled looked at last, in the world
+static bool vr_culled(uint8_t* rdram, const GeState& st, int n) {
+    g_vr_ball.ok = false;
+    if (vr_cull_off() || !psp_vr::headset()) return false;
+    g_vr_seen++;
+    const float *W = st.world_matrix, *V = st.view_matrix;
+    float c[3], rad;
+    if (auto& k = g_vr_box_kept; k.n == n && k.va == st.vertex_addr && k.ia == st.index_addr && k.type == st.vertex_type) {
+        k.n = 0;
+        if (!k.ok) return false;
+        std::copy(k.c, k.c + 3, c); rad = k.r;
+    } else if (!vr_box(rdram, st, n, c, rad)) return false;
     float s = 0; for (int k = 0; k < 9; k += 3) s = std::max(s, W[k] * W[k] + W[k + 1] * W[k + 1] + W[k + 2] * W[k + 2]);
     float w[3], v[3];
     for (int j = 0; j < 3; j++) w[j] = c[0] * W[j] + c[1] * W[3 + j] + c[2] * W[6 + j] + W[9 + j];
     for (int j = 0; j < 3; j++) v[j] = w[0] * V[j] + w[1] * V[3 + j] + w[2] * V[6 + j] + V[9 + j];
-    if (psp_vr::sphere_visible(v, rad * (ge_vtype_weight(st.vertex_type) != 0 ? 1.f : std::sqrt(s)) * 1.02f + 0.1f)) return false;
+    rad = rad * (ge_vtype_weight(st.vertex_type) != 0 ? 1.f : std::sqrt(s)) * 1.02f + 0.1f;
+    g_vr_ball = {{w[0], w[1], w[2]}, rad, true};
+    if (psp_vr::sphere_visible(v, rad)) return false;
     g_vr_culled++;
     return true;
 }
+// The same for a draw about to be blended between two gameplay frames (ip_apply): its place is blended first, so one that is out of sight costs
+// no more than that. Whatever needs a closer look (fighters, cards in front of the lens, pictures as textures) goes the long way.
+static bool g_vr_expect_out = false;
+static bool vr_culled_blend(uint8_t* rdram, const GeState& st, int prim_type, int count, const float* Wp, const float* Vp, float t) {
+    if (!psp_vr::headset() || vr_cull_off() || g_vr_cam_frame != g_present_count || ge_vtype_weight(st.vertex_type) != 0 || prim_type == GE_PRIM_RECTANGLES || g_cpu_xform || !g_fast_enabled || g_ab
+        || (st.texture_enable && (st.tex_addr[0] & 0x07E00000u) == 0x04000000u)
+        || psp_screenfx_active() || !ge_gpu_transform_ok(st)) return false;
+    const int n = prim_type == GE_PRIM_TRIANGLES ? count - count % 3 : prim_type == GE_PRIM_LINES ? count & ~1 : count;
+    const float *W = st.world_matrix, *V = st.view_matrix;
+    float c[3] = {}, rad = 0, w[3], v[3], s = 0;
+    if (n <= 0) return false;
+    const bool ok = vr_box(rdram, st, n, c, rad);
+    g_vr_box_kept = {st.vertex_addr, st.index_addr, st.vertex_type, n, ok, {c[0], c[1], c[2]}, rad};
+    if (!ok) return false;
+    const auto to = [](const float* p, const float* m, int j) { return p[0] * m[j] + p[1] * m[3 + j] + p[2] * m[6 + j] + m[9 + j]; };
+    for (int j = 0; j < 3; j++) { const float a = to(c, Wp, j); w[j] = a + (to(c, W, j) - a) * t; }
+    for (int j = 0; j < 3; j++) { const float a = to(w, Vp, j); v[j] = a + (to(w, V, j) - a) * t; }
+    for (const float* m : {W, Wp}) for (int k = 0; k < 9; k += 3) s = std::max(s, m[k] * m[k] + m[k + 1] * m[k + 1] + m[k + 2] * m[k + 2]);   // (a blend is never larger than both)
+    rad *= std::sqrt(s);
+    if (n <= 16 && st.alpha_blend_enable) {   // large enough to cover the game's picture: vr_lens_card must look at it
+        const float deep = st.proj_matrix[11] * v[2] + st.proj_matrix[15];
+        if (rad * std::fabs(st.proj_matrix[0]) >= 0.9f * deep && deep > -rad) return false;
+    }
+    if (psp_vr::sphere_visible(v, rad * 1.02f + 0.1f) || vr_kind(st, 0, nullptr) != psp_vr::Kind::Scene) return false;
+    if (st.depth_test_enable && !st.depth_write_disable && g_cc_collect.load(std::memory_order_relaxed)) cc_collect(rdram, st, n, prim_type);
+    static const bool verify = std::getenv("PSPRECOMP_VR_CULL_VERIFY") != nullptr;   // the draw goes the long way, where vr_culled must say the same
+    if (verify) { g_vr_expect_out = true; return false; }
+    g_vr_seen++; g_vr_culled++;
+    return true;
+}
+// In the scenes it films itself the game puts a weapon that is not in the hand into the floor (before a fight upright, but for its tip; after a
+// win folded, half in it); it films the fighter from the waist up, so nobody sees it. The player in a headset does: it is left out.
+static bool vr_sunk(uint8_t* rdram, const GeState& st, int prim_type, int n) {
+    float floor; const float* W = st.world_matrix;
+    if (!psp_vr::headset() || ge_vtype_weight(st.vertex_type) == 0 || !psp_vr::floor_at(W[9], W[11], &floor)) return false;
+    static std::vector<DecodedVertex> v; v.clear();
+    ge_decode_vertices(rdram, st, prim_type, n, v, true);
+    float lo = 1e30f, hi = -1e30f;
+    for (const auto& p : v) { const float y = p.pos[0] * W[1] + p.pos[1] * W[4] + p.pos[2] * W[7] + W[10]; lo = std::min(lo, y); hi = std::max(hi, y); }
+    return hi < floor + 0.2f && lo < floor - 0.05f;
+}
+// PSPRECOMP_VR_LOG=2: every 2D draw and clear of three fight pictures, in order, with the depth and stencil state (again in the pause menu and a burst)
+static bool vr_log_frame() {
+    static const char mode = [] { const char* e = std::getenv("PSPRECOMP_VR_LOG"); return e ? e[0] : '0'; }();
+    if (mode == '3' || mode == '4') {   // =3: one fight picture in 30, all the time; =4: menus too
+        static uint32_t last = 0;
+        if (g_present_count % 30 == 0 && last != g_present_count) { last = g_present_count; std::fprintf(stderr, "[VRF] ---- picture %u\n", g_present_count); }
+        return g_present_count % 30 == 0 && (mode == '4' || vr_fight());
+    }
+    if (mode != '2') return false;
+    static uint32_t at = ~0u; static bool now = false; static int left[3] = {3, 3, 3}, wait[3] = {90, 40, 90};
+    if (at != g_present_count) {
+        at = g_present_count; now = false;
+        const uint32_t note = g_scene_note.load(std::memory_order_relaxed);
+        const int k = psp_vr::flat() ? 1 : psp_vr::burst() ? 2 : 0;
+        if (note && static_cast<int32_t>(g_present_count - note) < 10 && left[k] > 0 && --wait[k] < 0) { left[k]--; now = true; std::fprintf(stderr, "[VRF] ---- picture %u %s\n", g_present_count, k == 1 ? "pause" : k ? "burst" : "fight"); }
+    }
+    return now;
+}
+// PSPRECOMP_VR_LOG=1: each kind of 2D or picture-textured draw of a fight, once per texture (and again in a burst)
+static void vr_log_draw(const GeState& st, psp_vr::Kind kind, GLuint fbo_tex, const std::vector<PackedVertex>* v) {
+    static const bool on = std::getenv("PSPRECOMP_VR_LOG") != nullptr;
+    if (on && vr_log_frame() && !(kind == psp_vr::Kind::Scene && !fbo_tex)) {
+        float a0 = 9, b0 = 9, a1 = -9, b1 = -9;
+        if (v) for (const auto& p : *v) { a0 = std::min(a0, p.pos[0]); a1 = std::max(a1, p.pos[0]); b0 = std::min(b0, p.pos[1]); b1 = std::max(b1, p.pos[1]); }
+        std::fprintf(stderr, "[VRF] mark=%04X id=%016llX kind=%d t%d main=%d %s tex=%08X fb=%d box=%.0f,%.0f..%.0f,%.0f z=%.4f ztest=%d/%d zwrite=%d stencil=%d atest=%d mask=%06X blend=%d/%x sc=%d,%d,%d,%d n=%zu\n", st.mark, (unsigned long long)(st.texture_enable ? ge_texture_id_at(st.tex_addr[0]) : 0), int(kind), g_current_target, g_current_target >= 0 && is_main_key(g_targets[g_current_target].key),
+                     ge_vtype_through(st.vertex_type) ? "2D" : "3D", st.texture_enable ? st.tex_addr[0] : 0, fbo_tex != 0, (a0 + 1) * 240, (1 - b1) * 136, (a1 + 1) * 240, (1 - b0) * 136, v && !v->empty() ? (*v)[0].pos[2] : 0.f, st.depth_test_enable, st.depth_func,
+                     !st.depth_write_disable, st.stencil_test_enable, st.alpha_test_enable, st.mask_rgb, st.alpha_blend_enable, st.blend_mode, int(st.scissor1 & 1023), int(st.scissor1 >> 10 & 1023), int(st.scissor2 & 1023), int(st.scissor2 >> 10 & 1023), v ? v->size() : 0);
+    }
+    if (!on || !vr_fight() || (kind == psp_vr::Kind::Scene && !fbo_tex && !(psp_vr::burst() && !v))) return;
+    static std::unordered_map<uint64_t, int> seen;
+    float x0 = 9, y0 = 9, x1 = -9, y1 = -9;
+    if (v) for (const auto& p : *v) { x0 = std::min(x0, p.pos[0]); x1 = std::max(x1, p.pos[0]); y0 = std::min(y0, p.pos[1]); y1 = std::max(y1, p.pos[1]); }
+    const uint32_t ta = st.texture_enable ? st.tex_addr[0] : 0;
+    const uint64_t key = (uint64_t(ta) << 16) ^ uint64_t(kind) ^ (fbo_tex ? 16 : 0) ^ (v ? 32 : 0) ^ (psp_vr::burst() ? 64 : 0) ^ (uint64_t(int((y0 + 1) * 4)) & 15) << 8;
+    if (seen[key]++) return;
+    const GeViewportDepth vp = compute_state_viewport_depth(st);
+    std::fprintf(stderr, "[VRD] p%u id=%016llX burst=%d kind=%d target=%d main=%d tex=%08X fbtex=%u through=%d persp=%d vp=%d,%d,%d,%d box=%.0f,%.0f..%.0f,%.0f blend=%d/%x vtx=%x weights=%d\n", g_present_count, (unsigned long long)(ta ? ge_texture_id_at(ta) : 0), psp_vr::burst(), int(kind), g_current_target,
+                 g_current_target >= 0 && is_main_key(g_targets[g_current_target].key), ta, fbo_tex, ge_vtype_through(st.vertex_type), st.proj_matrix[11] != 0.f, int(vp.x), int(vp.y), int(vp.w), int(vp.h),
+                 (x0 + 1) * 240, (1 - y1) * 136, (x1 + 1) * 240, (1 - y0) * 136, st.alpha_blend_enable, st.blend_mode, st.vertex_type, ge_vtype_weight(st.vertex_type));
+}
+// A flat effect (glow, flash, spark) turned to the game's camera: from another place it would be seen aslant or edge-on, beside the model it
+// belongs to. True, and its middle in the camera's space: psp_vr::eye_matrix turns it to the viewer.
+static bool g_vr_sheet = false; static float g_vr_sheet_at[3];   // vr_sheet's answer for the draw at hand
+static bool vr_sheet(uint8_t* rdram, const GeState& st, int n, float at[3]) {
+    if (!psp_vr::headset() || psp_vr::eyes_now().window || n < 3 || n > 64 || !st.alpha_blend_enable || !st.depth_write_disable || ge_vtype_weight(st.vertex_type) != 0) return false;
+    const float *W = st.world_matrix, *V = st.view_matrix; float m[4][3];
+    for (int r = 0; r < 4; r++) for (int j = 0; j < 3; j++) m[r][j] = W[r * 3] * V[j] + W[r * 3 + 1] * V[3 + j] + W[r * 3 + 2] * V[6 + j] + (r == 3 ? V[9 + j] : 0.f);
+    for (int r = 0; r < 2; r++) if (m[r][2] * m[r][2] > 1e-4f * (m[r][0] * m[r][0] + m[r][1] * m[r][1])) return false;   // its own x and y do not lie across the view
+    GeGpuVertex v[64];
+    if (!ge_decode_vertices_gpu(rdram, st, n, v)) return false;
+    float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f};
+    for (int i = 0; i < n; i++) for (int j = 0; j < 3; j++) { lo[j] = std::min(lo[j], v[i].pos[j]); hi[j] = std::max(hi[j], v[i].pos[j]); }
+    if (hi[2] - lo[2] > 0.01f * std::max(hi[0] - lo[0], hi[1] - lo[1])) return false;   // not flat
+    float mid[3];   // its own origin if that lies on it (four quarters of one glow share it), else the middle
+    for (int j = 0; j < 3; j++) mid[j] = (lo[j] + hi[j]) / 2;
+    const float e = 0.02f * std::max(hi[0] - lo[0], hi[1] - lo[1]);
+    if (lo[0] <= e && hi[0] >= -e && lo[1] <= e && hi[1] >= -e) mid[0] = mid[1] = 0;
+    for (int j = 0; j < 3; j++) at[j] = mid[0] * m[0][j] + mid[1] * m[1][j] + mid[2] * m[2][j] + m[3][j];
+    return true;
+}
 static void vr_begin_batch(const GeState& st, psp_vr::Kind kind, GLuint fbo_tex) {
+    g_batch.vr_sheet = kind == psp_vr::Kind::Scene && g_vr_sheet; std::copy(g_vr_sheet_at, g_vr_sheet_at + 3, g_batch.vr_sheet_at);
     g_batch.vr_kind = kind;
+    g_batch.vr_part = g_vr_part;
     g_batch.vr_3d = !ge_vtype_through(st.vertex_type);
     g_batch.vr_fbtex = fbo_tex != 0 && st.texture_enable;
     g_batch.vr_tex = st.texture_enable;
+    const bool holes = st.texture_enable && st.tex_func_rgba && st.alpha_test_enable && (ge_texture_bound_avg_color() >> 24) < 255;   // (the alpha test is on for walls and floors too)
+    g_batch.vr_fine = kind == psp_vr::Kind::Tag || ge_vtype_weight(st.vertex_type) != 0 || (holes && !(st.alpha_blend_enable && st.depth_write_disable));   // marks, fighters, cut-out textures (not effects)
     std::memcpy(g_batch.vr_proj, st.proj_matrix, sizeof g_batch.vr_proj);
     if (kind == psp_vr::Kind::Tag) g_batch.vr_tag = g_vr_tag;
     if (const float wx = draw_wide_x(st); wx != 1.0f) for (int c = 0; c < 4; c++) g_batch.vr_proj[c * 4] *= wx;
 }
 // Headset, in a fight: the game's 2D goes into its own see-through picture, shown on the panel (sharp, and fixed in the
 // room). One per target, since the game draws into one buffer while the other is shown. Colour is premultiplied.
+// Every part of the HUD has its own cell in it (psp_vr::hud_cell).
 static float g_fx_clearz[GE_MAX_TARGETS];
-static constexpr float kVrHudScale = 3.f;   // the panel's own size (psp_xr::panel_size)
-struct VrHud { GLuint fbo = 0, color = 0, depth = 0; uint32_t frame = ~0u; };
+static const float kVrHudScale = [] { const char* e = std::getenv("PSPRECOMP_VR_HUD_SCALE"); return e && e[0] == '2' ? 2.f : 3.f; }();   // 3: the panel's own size (psp_xr::panel_size)
+struct VrHud { GLuint fbo = 0, color = 0, depth = 0; uint32_t frame = ~0u, parts = 0, gen = 0; int rows = 0; };   // parts: a bit for each part drawn this frame; gen: the game step it shows
 static VrHud g_vr_hud[GE_MAX_TARGETS];
+static void vr_hud_free(VrHud& L) { if (L.fbo) { glDeleteFramebuffers(1, &L.fbo); glDeleteTextures(1, &L.color); glDeleteRenderbuffers(1, &L.depth); } L = VrHud{}; }
+// The game's 2D changes only when the game steps (30 a second): on the pictures in between, the headset shows the last one again and its draws are left out.
+static uint32_t g_vr_hud_gen = 0, g_vr_hud_kept = ~0u;   // the game step of the HUD shown last; the picture that shows it again
+namespace { uint32_t vr_hud_gen_now(); bool vr_hud_keep(int ti); }   // (they need the interpolation tag, further down)
 static void vr_hud_bind(int ti) {
     VrHud& L = g_vr_hud[ti];
+    if (L.rows != psp_vr::hud_rows()) vr_hud_free(L);   // from a fight to a menu in layers or back
     if (!L.fbo) {
-        const int w = rs_px(480, kVrHudScale), h = rs_px(272, kVrHudScale);
+        const int w = rs_px(480, kVrHudScale), h = rs_px(psp_vr::hud_rows(), kVrHudScale);
         GLint bound = 0; glGetIntegerv(GL_TEXTURE_BINDING_2D, &bound);   // the batch's texture, bound already
         glGenTextures(1, &L.color); glBindTexture(GL_TEXTURE_2D, L.color);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, w, h, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
@@ -1831,37 +2048,70 @@ static void vr_hud_bind(int ti) {
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, L.color, 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, L.depth);
         glBindTexture(GL_TEXTURE_2D, GLuint(bound));
-        L.frame = ~0u;
+        L.frame = ~0u; L.rows = psp_vr::hud_rows();
     }
     glBindFramebuffer(GL_FRAMEBUFFER, L.fbo);
     if (L.frame == g_present_count) return;
-    L.frame = g_present_count;
+    L.frame = g_present_count; L.parts = 0; L.gen = vr_hud_gen_now();
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glDepthMask(GL_TRUE); glStencilMask(0xFF);
     glClearColor(0.f, 0.f, 0.f, 0.f); glClearDepth(g_fx_clearz[ti]);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT);
     if (glc::dmask >= 0) glDepthMask(glc::dmask ? GL_TRUE : GL_FALSE);
     if (glc::st_mask >= 0) glStencilMask(unsigned(glc::st_mask));
 }
+// The game clears depth between HUD parts, each masked by its own depth: the same clear (values set by the caller) in the HUD's picture.
+static void vr_hud_clear(int ti, GLbitfield bits) {
+    bits &= GL_DEPTH_BUFFER_BIT | GL_STENCIL_BUFFER_BIT;
+    if (!bits || ti < 0 || !psp_vr::headset() || g_vr_hud[ti].frame != g_present_count) return;
+    glBindFramebuffer(GL_FRAMEBUFFER, g_vr_hud[ti].fbo);
+    glClear(bits);
+    glBindFramebuffer(GL_FRAMEBUFFER, g_targets[ti].fbo);
+}
 // One draw into it, with the draw's own blending plus coverage in alpha. fade: a full-screen fade of the scene, which
 // takes the 2D drawn so far with it.
 template <class F> static void vr_hud_issue(int ti, F&& issue, const int v[4], bool fade) {
     static const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    if (vr_hud_keep(ti)) return;
     vr_hud_bind(ti);
     static const bool dbg = std::getenv("PSPRECOMP_VR_LOG") != nullptr;   // one present in 120: every 2D draw of a fight
     if (dbg && g_present_count % 120 == 0)
         std::fprintf(stderr, "[VRH] p%u kind=%d 3d=%d tex=%d fbtex=%d vp=%d,%d,%d,%d blend=%d %x/%x cmask=%d fade=%d depth=%d stencil=%d verts=%zu\n", g_present_count, int(g_batch.vr_kind), g_batch.vr_3d, g_batch.vr_tex, g_batch.vr_fbtex,
                      v[0], v[1], v[2], v[3], glc::blend_en, glc::bsrc, glc::bdst, glc::cmask, fade, glc::depth_en, glc::st_en, g_batch.counts.empty() ? size_t(0) : size_t(g_batch.counts[0]));
     const float k = kVrHudScale / cur_rs();
-    glViewport(int(std::lround(v[0] * k)), int(std::lround(v[1] * k)), int(std::lround(v[2] * k)), int(std::lround(v[3] * k)));
+    bool cut = false;
+    if (fade) glViewport(0, 0, rs_px(480, kVrHudScale), rs_px(psp_vr::hud_rows(), kVrHudScale));   // covers the picture: both parts
+    else {
+        const psp_vr::HudPart& p = psp_vr::hud_part(g_batch.vr_part); int cx, cy; psp_vr::hud_cell(g_batch.vr_part, &cx, &cy);
+        const int rows = psp_vr::hud_rows(), dx = cx - p.x, dy = rows - 272 - cy + p.y;   // PSP pixels, y up: the game's picture is moved until the part is in its cell
+        glViewport(int(std::lround(v[0] * k)) + rs_px(dx, kVrHudScale), int(std::lround(v[1] * k)) + rs_px(dy, kVrHudScale), int(std::lround(v[2] * k)), int(std::lround(v[3] * k)));
+        glScissor(rs_px(cx, kVrHudScale), rs_px(rows - cy - p.h, kVrHudScale), rs_px(p.w, kVrHudScale), rs_px(p.h, kVrHudScale));
+        cut = true; glEnable(GL_SCISSOR_TEST);
+    }
     const bool on = glc::blend_en == 1;
     const GLenum s = on && glc::bsrc ? glc::bsrc : GL_ONE, d = on && glc::bsrc ? glc::bdst : GL_ZERO;
     const int cm = glc::cmask < 0 ? 15 : glc::cmask;
+    if (!fade && (cm & 7)) g_vr_hud[ti].parts |= 1u << g_batch.vr_part;
     if (!on) glEnable(GL_BLEND);
     if (fade) glBlendFuncSeparate(GL_ZERO, on ? GL_ONE_MINUS_SRC_ALPHA : GL_ZERO, GL_ZERO, on ? GL_ONE_MINUS_SRC_ALPHA : GL_ZERO);
     else glBlendFuncSeparate(s, d, d == GL_ONE ? GL_ZERO : GL_ONE, !on ? GL_ZERO : d == GL_ONE ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
     glColorMask(cm & 1, cm & 2, cm & 4, (cm & 7) != 0);   // (none: the HUD's depth-only masks)
     ge_shader_set_eye(id, false, !fade && g_batch.vr_fbtex ? 0.5f : 1.f, 0.f);
+    const psp_vr::HudPart& part = psp_vr::hud_part(g_batch.vr_part); const bool ink = !fade && part.ink;
+    if (ink) { ge_shader_set_ink(1.f); if (!on) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); }
     issue();
+    if (ink && part.twin) {   // once more, upside down, into the cell of its mirror image
+        static const float down[16] = {1, 0, 0, 0, 0, -1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        const psp_vr::HudPart& p = psp_vr::hud_part(part.twin); int cx, cy; psp_vr::hud_cell(part.twin, &cx, &cy);
+        const int rows = psp_vr::hud_rows(), dx = cx - p.x, dy = rows - 272 - cy + p.y;
+        glViewport(rs_px(dx, kVrHudScale), rs_px(dy, kVrHudScale), rs_px(480, kVrHudScale), rs_px(272, kVrHudScale));
+        glScissor(rs_px(cx, kVrHudScale), rs_px(rows - cy - p.h, kVrHudScale), rs_px(p.w, kVrHudScale), rs_px(p.h, kVrHudScale));
+        const float low = float(rs_px(rows - cy - p.h, kVrHudScale)), high = float(rs_px(p.h, kVrHudScale));
+        ge_shader_set_ink(1.f, -0.4f * low / high, 0.4f / high); ge_shader_set_eye(down, false, 1.f, 0.f);
+        if (cm & 7) g_vr_hud[ti].parts |= 1u << part.twin;
+        issue();
+    }
+    if (ink) ge_shader_set_ink(0.f);
+    if (cut) glDisable(GL_SCISSOR_TEST);   // (the game's own draws never use it)
     glColorMask(cm & 1, cm & 2, cm & 4, cm & 8);
     if (!on) glDisable(GL_BLEND);
     if (glc::bsep == 1) glBlendFuncSeparate(glc::bsrc, glc::bdst, GL_ONE, GL_ZERO); else if (glc::bsrc) glBlendFunc(glc::bsrc, glc::bdst);
@@ -1876,6 +2126,7 @@ template <class F> static void vr_issue(F&& issue) {
         t.vr_eyes = psp_vr::eyes_now(); t.vr_frame = g_present_count; t.vr_scene = vr_fight();
         int v[4]; std::memcpy(v, glc::vp, sizeof v);
         auto done = [] { glc::vp[0] = glc::vp[1] = glc::vp[2] = glc::vp[3] = -1; };   // changed behind the cache
+        if (!t.vr_scene && g_batch.vr_kind == psp_vr::Kind::Panel && vr_layers()) { vr_hud_issue(ti, issue, v, false); done(); return; }
         if (!t.vr_scene) {   // menus, videos: an ordinary flat picture, shown on the panel
             static const float id[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
             ge_shader_set_eye(id, false, g_batch.vr_fbtex ? 0.5f : 1.f, 0.f);
@@ -1883,19 +2134,33 @@ template <class F> static void vr_issue(F&& issue) {
             issue(); done();
             return;
         }
-        if (g_batch.vr_kind == psp_vr::Kind::Panel) { vr_hud_issue(ti, issue, v, false); done(); return; }
+        if (g_batch.vr_kind == psp_vr::Kind::Panel && (!t.vr_eyes.window || g_batch.vr_part != 0)) { vr_hud_issue(ti, issue, v, false); done(); return; }
         if (g_batch.vr_kind == psp_vr::Kind::Screen && !g_batch.vr_tex && g_vr_hud[ti].frame == g_present_count) { vr_hud_issue(ti, issue, v, true); done(); glViewport(v[0], v[1], v[2], v[3]); std::memcpy(glc::vp, v, sizeof v); }
     }
+#if defined(PSPRECOMP_HAVE_VKGL)
+    vkgl::set_full_rate(g_batch.vr_fine);
+    struct Coarse { ~Coarse() { vkgl::set_full_rate(false); } } coarse;
+#endif
+    const bool window = psp_vr::eyes_now().window;
     const int W = rs_px(cur_w480(), cur_rs()), H = rs_px(cur_h272(), cur_rs());
     int v[4]; std::memcpy(v, glc::vp, sizeof v);
     const int ys = psp_vr::tallness();
-    const bool tag = g_batch.vr_kind == psp_vr::Kind::Tag;
+    const bool tag = g_batch.vr_kind == psp_vr::Kind::Tag, flat = g_batch.vr_kind == psp_vr::Kind::ShotFlat, shot = flat || g_batch.vr_kind == psp_vr::Kind::Shot;
+    const bool scene = g_batch.vr_kind == psp_vr::Kind::Scene || (shot && !flat);   // takes clip w, not z
     auto matrix = [&](int eye, const float map[4], float* m) {
-        if (tag) { const VrMark& t = g_batch.vr_tag; psp_vr::tag_matrix(eye, t.proj, t.x, t.y, t.w, m); }
-        else psp_vr::eye_matrix(g_batch.vr_kind, eye, g_batch.vr_proj, map, m);
+        if (const psp_vr::WorldMark* w = tag ? g_batch.vr_tag.world : nullptr) { if (!psp_vr::mark_matrix(eye, g_vr_view, g_vr_viewproj, *w, m)) std::fill(m, m + 16, 0.f); }
+        else if (window) {
+            float at[2]; psp_vr::window_place(eye, at);
+            if (scene) psp_vr::window_matrix(at, psp_vr::window_plane(), g_batch.vr_proj, m); else psp_vr::window_matrix_2d(at, psp_vr::window_plane(), tag ? g_batch.vr_tag.w : 0.f, g_batch.vr_kind == psp_vr::Kind::Screen ? nullptr : map, m);
+        }
+        else if (tag) { const VrMark& t = g_batch.vr_tag; psp_vr::tag_matrix(eye, t.proj, t.x, t.y, t.w, m, t.anchored ? t.anchor : nullptr); }
+        else if (shot) psp_vr::shot_matrix(eye, flat, flat ? g_vr_viewproj : g_batch.vr_proj, m);
+        else psp_vr::eye_matrix(g_batch.vr_kind, eye, g_batch.vr_proj, map, m, g_batch.vr_sheet ? g_batch.vr_sheet_at : nullptr);
     };
-    if (tag && glc::depth_en != 0) glDisable(GL_DEPTH_TEST);   // always readable
-    struct Restore { bool on; ~Restore() { if (on) glEnable(GL_DEPTH_TEST); } } restore{tag && glc::depth_en == 1};
+    const bool solid = tag && g_batch.vr_tag.world && g_batch.vr_tag.world->solid();
+    if (solid) { gl_depth_enable(true); gl_depth_range(g_vr_depth.near_z, g_vr_depth.far_z); gl_depth_func(g_vr_depth.func); gl_depth_mask(false); }   // a damage number: behind what is nearer
+    else if ((tag || shot) && glc::depth_en != 0) glDisable(GL_DEPTH_TEST);   // always readable
+    struct Restore { bool on; ~Restore() { if (on) glEnable(GL_DEPTH_TEST); } } restore{!solid && (tag || shot) && glc::depth_en == 1};
     float map[4] = {1.f, 0.f, 1.f, 0.f};
     if (g_batch.vr_kind == psp_vr::Kind::Panel && g_batch.vr_3d) {   // a partial viewport becomes a part of the panel
         map[0] = float(v[2]) / W; map[1] = float(2 * v[0] + v[2]) / W - 1.f;
@@ -1909,7 +2174,7 @@ template <class F> static void vr_issue(F&& issue) {
             matrix(eye, map, m[eye]);
             for (int c = 0; c < 4; c++) m[eye][c * 4] = 0.5f * (m[eye][c * 4] + (eye ? 1.f : -1.f) * m[eye][c * 4 + 3]);   // its half of the target
         }
-        ge_shader_set_eyes(m[0], m[1], g_batch.vr_kind == psp_vr::Kind::Scene);
+        ge_shader_set_eyes(m[0], m[1], scene);
         glViewport(0, 0, 2 * W, H * ys);
         vkgl::set_instances(2);
         issue();
@@ -1925,7 +2190,7 @@ template <class F> static void vr_issue(F&& issue) {
         if (dbg && eye == 1 && g_present_count % 120 == 0)
             std::fprintf(stderr, "[VRB] p%u kind=%d 3d=%d fbtex=%d vp=%d,%d,%d,%d proj=%.3f,%.3f,%.4f,%.3f,%.3f m=%.3f,%.3f,%.4f,%.4f/%.4f,%.4f,%.4f,%.4f/w%.3f,%.3f,%.3f,%.3f\n", g_present_count, int(g_batch.vr_kind), g_batch.vr_3d, g_batch.vr_fbtex,
                          v[0], v[1], v[2], v[3], g_batch.vr_proj[0], g_batch.vr_proj[5], g_batch.vr_proj[10], g_batch.vr_proj[11], g_batch.vr_proj[14], m[0], m[5], m[10], m[15], m[4], m[8], m[12], m[13], m[3], m[7], m[11], m[15]);
-        ge_shader_set_eye(m, g_batch.vr_kind == psp_vr::Kind::Scene, g_batch.vr_fbtex ? 0.5f : 1.f, g_batch.vr_fbtex ? 0.5f * eye : 0.f);
+        ge_shader_set_eye(m, scene, g_batch.vr_fbtex ? 0.5f : 1.f, g_batch.vr_fbtex ? 0.5f * eye : 0.f);
         glViewport(v[0] + eye * W, v[1] * ys, v[2], v[3] * ys);
         issue();
     }
@@ -2628,6 +2893,52 @@ static inline uint8_t* stage_reserve(Stream& s, size_t n) {
     return s.stage.data() + s.stage_n * s.stride;
 }
 
+// Our own shapes over the fight (coloured triangles, blended by their alpha), each its own batch. hud: the state of the draw that comes next
+static void vr_draw_mesh(uint8_t* rdram, const GeState& hud, const std::vector<psp_vr::MarkVertex>& mesh, psp_vr::Kind kind) {
+    flush_batch();
+    GeState st = hud;
+    st.texture_enable = st.depth_test_enable = st.alpha_test_enable = st.color_test_enable = st.stencil_test_enable = st.logic_op_enable = st.cull_enable = st.clear_mode = st.fog_enable = false;
+    st.depth_write_disable = true; st.mask_rgb = st.mask_alpha = 0;
+    st.alpha_blend_enable = true; st.blend_mode = 0x32;   // by the source's alpha
+    static std::vector<PackedVertex> v; v.clear();
+    for (const auto& p : mesh) v.push_back({{p.x, p.y, p.z, 1.f}, {0.f, 0.f}, {uint8_t(p.rgba), uint8_t(p.rgba >> 8), uint8_t(p.rgba >> 16), uint8_t(p.rgba >> 24)}});
+    KeyBuf key; key.n = 0; key.h = 0; build_key(key, st, GL_TRIANGLES, 0, GE_PRIM_TRIANGLES, 0, nullptr); key.seal();
+    ensure_batch(key, g_s2d, g_s2d.vao, GL_TRIANGLES, v.size(), rdram, st, GE_PRIM_TRIANGLES, 0, nullptr);
+    g_vr_part = 0;
+    vr_begin_batch(st, kind, 0);
+    std::memcpy(stage_reserve(g_s2d, v.size()), v.data(), v.size() * sizeof(PackedVertex));
+    g_batch.firsts.push_back(GLint(g_s2d.stage_n)); g_batch.counts.push_back(GLsizei(v.size()));
+    g_s2d.stage_n += v.size();
+    flush_batch();
+}
+// The dark edges of the view while the player is moved (psp_vr::edges): once per picture, over the finished scene and its glow, before the first
+// 2D. The scene's render pass is open then, so this costs only the pixels of the ring.
+static void vr_draw_edges(uint8_t* rdram, const GeState& hud, GLuint fbo_tex) {
+    static uint32_t at = ~0u;
+    if (at == g_present_count || fbo_tex || g_vr_cam_frame != g_present_count || !vr_fight() || !ge_vtype_through(hud.vertex_type)
+        || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return;
+    at = g_present_count;
+    const float s = psp_vr::edges(); if (s <= 0.f) return;
+    static std::vector<psp_vr::MarkVertex> mesh; mesh.clear(); psp_vr::edge_mesh(s, mesh);
+    vr_draw_mesh(rdram, hud, mesh, psp_vr::Kind::Edges);
+}
+// The solid marks of the world (psp_vr::world_marks): once per picture, over the finished 3D scene, before its first 2D.
+static void vr_draw_marks(uint8_t* rdram, const GeState& hud) {
+    static uint32_t at = ~0u;
+    if (at == g_present_count || g_vr_cam_frame != g_present_count || !vr_fight() || !ge_vtype_through(hud.vertex_type)
+        || g_current_target < 0 || !is_main_key(g_targets[g_current_target].key)) return;
+    at = g_present_count;
+    static std::vector<psp_vr::WorldMark> marks; marks = psp_vr::world_marks(g_ip_seq);   // (the batch points into it until it is flushed)
+    static std::vector<psp_vr::MarkVertex> mesh;
+    const psp_vr::Eyes& e = psp_vr::eyes_now(); const bool ours = e.window ? !psp_vr::burst() : e.split;   // else the game's own ring and numbers are shown (vr_kind): in a burst the fighters are not where the fight's state says
+    for (const psp_vr::WorldMark& m : marks) {
+        if (!ours && m.mesh.empty()) continue;
+        mesh.clear(); psp_vr::mark_mesh(m, mesh);
+        flush_batch(); g_vr_tag = VrMark{}; g_vr_tag.world = &m;
+        vr_draw_mesh(rdram, hud, mesh, psp_vr::Kind::Tag);
+    }
+}
+
 // Sprites in transform mode: ge_transform_vertices leaves clip-space positions but the rectangle expansion emits w=1
 // corners, so the perspective divide must happen here. Vertices behind the eye get w=0 and the expansion skips their
 // rectangle.
@@ -2730,7 +3041,28 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     } kc;
     static uint32_t key_serial = 0;
     const int w480 = cur_w480();
-    if (!g_ring_look.replaces.empty() && !through && ge_draw_lock_ring()) ring_note_camera(state);
+    const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
+    if (!g_ring_look.replaces.empty() && !through && !vr && ge_draw_lock_ring()) ring_note_camera(state);
+    psp_vr::Kind vkind = psp_vr::Kind::Screen;
+    const auto vr_look = [&] {   // how a GPU-transformed draw is placed; false: it is not drawn
+        vkind = vr_kind(state, fbo_tex, nullptr);
+        if (vkind == psp_vr::Kind::Scene && vr_lens_card(rdram, state, n)) vkind = psp_vr::Kind::Screen;
+        vr_log_draw(state, vkind, fbo_tex, nullptr);
+        if (vkind == psp_vr::Kind::Skip) return false;
+        if (vkind != psp_vr::Kind::Scene) return true;
+        vr_note_draw(state);
+        return !vr_culled(rdram, state, n) && !vr_sunk(rdram, state, prim_type, n);
+    };
+    // In the headset more than half of a fight's draws are out of sight: they go before a key is built for them.
+    bool vr_looked = false; float vb_f = 1.f;
+    if (vr && psp_vr::headset() && !through && prim_type != GE_PRIM_RECTANGLES && !g_cpu_xform && ge_gpu_transform_ok(state)) {
+        if (ge_vtype_weight(state.vertex_type) == 0 && state.depth_test_enable && !state.depth_write_disable && g_cc_collect.load(std::memory_order_relaxed)) cc_collect(rdram, state, n, prim_type);
+        const bool seen = vr_look();
+        if (g_vr_expect_out) { static uint32_t bad = 0, all = 0; bad += seen; if (++all % 50000 == 0 || (seen && bad < 9)) std::fprintf(stderr, "[VRCULL] %u draws left out before blending, %u of them seen after\n", all, bad); }
+        if (!seen) return;
+        vr_looked = true;
+        if (vkind == psp_vr::Kind::Scene && ge_vtype_weight(state.vertex_type) == 0 && state.depth_test_enable && !state.depth_write_disable) vb_f = vr_fade(rdram, state, n, prim_type);
+    }
     if (!(kc.valid && kc.gen == g_ge_state_gen && kc.mode == mode && kc.prim_type == prim_type && kc.fbo_tex == fbo_tex
           && kc.w480 == w480 && kc.fbw480 == g_fbtex_w480)) {
         kc.valid = true; kc.gen = g_ge_state_gen; kc.mode = mode; kc.prim_type = prim_type; kc.fbo_tex = fbo_tex;
@@ -2774,16 +3106,15 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         const Xf3D& xf = kc.xf;
         const int path = kc.path;
         const KeyBuf& key = kc.key;
-        float vb_f = 1.f;
         if (path == 1 && state.depth_test_enable) {   // debug: the eye of the last depth-tested 3D draw (ge_draw_last_eye)
             const float* V = state.view_matrix;
             g_dbg_eye[0] = -(V[0] * V[9] + V[1] * V[10] + V[2] * V[11]); g_dbg_eye[1] = -(V[3] * V[9] + V[4] * V[10] + V[5] * V[11]); g_dbg_eye[2] = -(V[6] * V[9] + V[7] * V[10] + V[8] * V[11]);
             g_dbg_fwd[0] = -V[2]; g_dbg_fwd[1] = -V[5]; g_dbg_fwd[2] = -V[8];
 
         }
-        if ((g_vb_active.load(std::memory_order_relaxed) || g_vb_linger.load(std::memory_order_relaxed)) && path == 1 && state.depth_test_enable && !state.depth_write_disable)
+        if (!vr_looked && (g_vb_active.load(std::memory_order_relaxed) || g_vb_linger.load(std::memory_order_relaxed)) && path == 1 && state.depth_test_enable && !state.depth_write_disable)
             vb_f = vb_fade_factor(rdram, state, n, prim_type);
-        if (path == 1 && state.depth_test_enable && !state.depth_write_disable && g_cc_collect.load(std::memory_order_relaxed))
+        if (!vr_looked && path == 1 && state.depth_test_enable && !state.depth_write_disable && g_cc_collect.load(std::memory_order_relaxed))
             cc_collect(rdram, state, n, prim_type);
         GeState vb_state; KeyBuf vb_key;
         const bool vb_on = vb_f < 0.999f;
@@ -2795,9 +3126,12 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
             build_key(vb_key, vb_state, mode, path, prim_type, fbo_tex, &xf);
             vb_key.id = key.id ^ 0x40000000u; vb_key.seal();
         }
-        const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
-        const psp_vr::Kind vkind = vr ? vr_kind(state, fbo_tex, nullptr) : psp_vr::Kind::Screen;
-        if (vr) { if (vkind == psp_vr::Kind::Scene) { vr_note_draw(state); if (vr_culled(rdram, state, n)) return; } if (g_batch.active && g_batch.vr_kind != vkind) flush_batch(); }
+        if (vr && !vr_looked && !vr_look()) return;
+        if (vr) { if (vkind == psp_vr::Kind::Scene) {
+                float at[3]; const bool sheet = fbo_tex == 0 && vr_sheet(rdram, state, n, at);
+                if (g_batch.active && (sheet != g_batch.vr_sheet || (sheet && !std::equal(at, at + 3, g_batch.vr_sheet_at)))) flush_batch();
+                if ((g_vr_sheet = sheet)) std::copy(at, at + 3, g_vr_sheet_at);
+            } if (g_batch.active && (g_batch.vr_kind != vkind || g_batch.vr_part != g_vr_part)) flush_batch(); }
         ensure_batch(vb_on ? vb_key : key, g_s3d, path == 2 ? g_s3d.vao : g_s3d.vao_plain, mode, (size_t)n,
                      rdram, vb_on ? vb_state : state, prim_type, fbo_tex, &xf);
         if (vr) vr_begin_batch(state, vkind, fbo_tex);
@@ -2888,6 +3222,7 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
     // ---- CPU-transformed path ----
     static thread_local std::vector<DecodedVertex> decoded;
     static thread_local std::vector<PackedVertex> packed;
+    static thread_local std::vector<float> rect_w;   // VR: how far away each 3D sprite is (clip w), which the divide takes away
     {
         psp_prof::Scope ps(psp_prof::S_DECODE);
         ge_decode_vertices(rdram, state, prim_type, count, decoded);
@@ -2897,6 +3232,8 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         psp_prof::Scope ps(psp_prof::S_XFORM);
         tall_extend_strips(decoded, prim_type);
         ge_transform_vertices(decoded, state);
+        rect_w.clear();
+        if (prim_type == GE_PRIM_RECTANGLES && !through && psp_vr::mode() != psp_vr::Mode::Off) for (size_t i = 0; i + 1 < decoded.size(); i += 2) if (decoded[i].w > 1e-6f && decoded[i + 1].w > 1e-6f) rect_w.push_back(decoded[i + 1].w);
         rect_clip_to_ndc(decoded, state, prim_type);
     }
     packed.clear();
@@ -2944,11 +3281,27 @@ static void fast_prim(uint8_t* rdram, const GeState& state, int prim_type, int c
         kc.has2d = true;
     }
     const KeyBuf& key = kc.key2d;
-    if (!g_ring_look.replaces.empty() && ge_draw_lock_ring() && ring_draw(rdram, state, fbo_tex)) return;   // a piece of the game's crosshair
-    const bool vr = psp_vr::mode() != psp_vr::Mode::Off;
-    const psp_vr::Kind vkind = vr ? vr_kind(state, fbo_tex, &packed) : psp_vr::Kind::Screen;
+    if (!g_ring_look.replaces.empty() && !vr && ge_draw_lock_ring() && ring_draw(rdram, state, fbo_tex)) return;   // a piece of the game's crosshair
+    vkind = vr ? vr_kind(state, fbo_tex, &packed) : psp_vr::Kind::Screen;
+    if (vr) vr_log_draw(state, vkind, fbo_tex, &packed);
     if (vkind == psp_vr::Kind::Skip) return;
-    if (vr && g_batch.active && (g_batch.vr_kind != vkind || (vkind == psp_vr::Kind::Tag && g_batch.vr_tag.x != g_vr_tag.x))) flush_batch();
+    if (vkind == psp_vr::Kind::Scene && rect_w.size() * 6 == packed.size()) {   // particles: at their own depth, or they all stand 1 m before the game's camera
+        float proj[16]; std::copy(state.proj_matrix, state.proj_matrix + 16, proj);
+        for (int c = 0; c < 4; c++) proj[c * 4] *= draw_wide_x(state);
+        for (size_t r = 0; r < rect_w.size(); r++) {
+            PackedVertex* q = &packed[r * 6]; float* const corner[4] = {q[0].pos, q[1].pos, q[2].pos, q[5].pos};
+            psp_vr::stand_sprite(proj, rect_w[r], corner); q[3] = q[0]; q[4] = q[2];
+        }
+    }
+    if (vr && psp_vr::headset()) {
+        const int part = g_vr_part; const VrMark tag = g_vr_tag;   // this draw's, said by vr_kind
+        vr_draw_edges(rdram, state, fbo_tex); vr_draw_marks(rdram, state);
+        g_vr_part = part; g_vr_tag = tag;
+        // the game's white flashes (start of a fight, of a burst) cover all the player sees
+        if (vkind == psp_vr::Kind::Screen && !fbo_tex && !state.texture_enable && vr_fight() && g_current_target >= 0 && is_main_key(g_targets[g_current_target].key))
+            for (PackedVertex& p : packed) psp_vr::dim_flash(p.color);
+    }
+    if (vr && g_batch.active && (g_batch.vr_kind != vkind || g_batch.vr_part != g_vr_part || (vkind == psp_vr::Kind::Tag && g_batch.vr_tag.x != g_vr_tag.x))) flush_batch();
     ensure_batch(key, g_s2d, g_s2d.vao, mode, pn, rdram, state, prim_type, fbo_tex, nullptr);
     if (vr) vr_begin_batch(state, vkind, fbo_tex);
     std::memcpy(stage_reserve(g_s2d, pn), packed.data(), pn * sizeof(PackedVertex));
@@ -3084,6 +3437,7 @@ void ge_draw_init() {
         glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
         while (g_rs > 1 && (480 * g_rs > maxtex || 272 * g_rs > maxtex)) g_rs = g_rs > 2 ? g_rs - 1 : 1;
     }
+    g_rs_full = g_rs;
     if (g_rs > 1) {
         // Keep 1-pixel PSP lines/points the same visual size (best effort:
         // core profiles may clamp wide lines to 1).
@@ -3274,7 +3628,7 @@ void ge_draw_shutdown() {
         if (t.color_tex) glDeleteTextures(1, &t.color_tex);
         if (t.fbo) glDeleteFramebuffers(1, &t.fbo);
         fxl_free(g_fxl[i]);
-        if (VrHud& L = g_vr_hud[i]; L.fbo) { glDeleteFramebuffers(1, &L.fbo); glDeleteTextures(1, &L.color); glDeleteRenderbuffers(1, &L.depth); L = VrHud{}; }
+        vr_hud_free(g_vr_hud[i]);
         glow_free(g_glow[i]);
         t = GeTarget{};
     }
@@ -3376,6 +3730,18 @@ uint64_t ip_key(const GeState& st, int prim_type, int count, bool loose = false)
     mix(st.tex_addr[0]);   // not the render target: the game alternates two framebuffers every frame
     return h;
 }
+uint32_t vr_hud_gen_now() { return g_ip_gen; }
+bool vr_hud_keep(int ti) {
+    static const bool off = [] { const char* e = std::getenv("PSPRECOMP_VR_HUD_KEEP"); return e && e[0] == '0'; }();
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (off || !g_ip_gen || g_ip_rec || g_ip_gen != g_vr_hud_gen || !g_targets[ti].vr_scene || g_vr_hud[ti].frame == g_present_count) return false;
+    if (g_vr_hud_kept != g_present_count && !vkgl::ab_on("hud")) return false;
+    g_vr_hud_kept = g_present_count;
+    return true;
+#else
+    return false;
+#endif
+}
 static void ip_note_vp_tag() { uint32_t pb; std::memcpy(&pb, &g_ip_phase, 4); g_last_vp_tag.store((uint64_t(g_ip_gen) << 32) | pb); }   // ge_draw_last_view_proj_tag
 void ip_lerp(float* dst, const float* a, const float* b, float t, int n) { psp_simd::lerp(dst, a, b, t, n); }   // SIMD, bit-exact (psp_simd.h; PSPRECOMP_SIMD=0 = the scalar loop)
 bool ip_far(const float* a, const float* b) {   // world positions more than 3 m apart: a teleport, do not blend
@@ -3456,7 +3822,7 @@ static IpStat g_ip_stat;
 // A draw with nothing to continue (it just came into view, or jumped): shown where it is, but through the blended camera of the draws around it.
 struct IpView { uint32_t seq = ~0u; float v0[12], p0[16], v1[12], p1[16]; };   // the last blended draw's camera: newest (0) and as drawn (1)
 IpView g_ip_view;
-struct IpSaved { IpMats m; bool skin = false; float b[96]; };   // what ip_apply changed in the draw's state, as it was
+struct IpSaved { IpMats m; bool skin = false, out = false; float b[96]; };   // what ip_apply changed in the draw's state, as it was; out: neither eye sees it, no draw
 static bool ip_apply_view(GeState& st, const IpMats& cur, IpSaved* saved) {
     if (ip_pair_old() || g_ip_view.seq != g_ip_seq || std::memcmp(g_ip_view.v0, cur.v, sizeof cur.v) || std::memcmp(g_ip_view.p0, cur.p, sizeof cur.p)) return false;
     saved->m = cur;
@@ -3573,9 +3939,11 @@ static bool ip_apply(int prim_type, int count, IpSaved* saved) {
     }
     g_ip_stat.draws++;
     const uint64_t base = ip_key(st, prim_type, count), lbase = ip_key(st, prim_type, count, true);
-    g_ip_occ.prefetch(lbase);
+    g_ip_occ.prefetch(base); g_ip_occ.prefetch(lbase);
+    if (const size_t ahead = g_ip_prev.next + 3; ahead < g_ip_prev.mats.size()) for (size_t k = 0; k < sizeof(IpMats); k += 64) __builtin_prefetch(reinterpret_cast<const char*>(&g_ip_prev.mats[ahead]) + k);
     const uint64_t key = base ^ (static_cast<uint64_t>(g_ip_occ.slot(base)++) * kIpOcc);
     const uint64_t lkey = lbase ^ (static_cast<uint64_t>(g_ip_occ.slot(lbase)++) * kIpOcc);
+    if (g_ip_rec) { g_ip_cur.idx.prefetch(key); g_ip_cur.idx.prefetch(lkey); }   // (put below)
     IpMats cur;
     std::memcpy(cur.w, st.world_matrix, sizeof cur.w); std::memcpy(cur.v, st.view_matrix, sizeof cur.v);
     std::memcpy(cur.p, st.proj_matrix, sizeof cur.p);
@@ -3616,6 +3984,8 @@ static bool ip_apply(int prim_type, int count, IpSaved* saved) {
                 pv.w[9], pv.w[10], pv.w[11], cur.w[9], cur.w[10], cur.w[11], pv.v[9], pv.v[10], pv.v[11], cur.v[9], cur.v[10], cur.v[11], ea[0], ea[1], ea[2], eb[0], eb[1], eb[2]); }
         g_ip_stat.cut_n++; return !ip_cut(pv.v, cur.v) && ip_apply_view(st, cur, saved); }
     g_ip_stat.applied++;
+    const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
+    if (vr_culled_blend(g_ip_rdram, st, prim_type, count, pv.w, pv.v, t)) { saved->out = true; return false; }
     saved->m = cur;
     const float* const pb = skin ? g_ip_prev.bones[pv.bone].b : nullptr;   // (both keys hold the vertex type: the one before is skinned too)
     if ((saved->skin = skin)) std::memcpy(saved->b, st.bone_matrix, sizeof saved->b);
@@ -3629,7 +3999,6 @@ static bool ip_apply(int prim_type, int count, IpSaved* saved) {
         if (g_ip_cam.seq != g_ip_seq) { g_ip_cam.seq = g_ip_seq; std::memcpy(g_ip_cam.v0, cur.v, sizeof cur.v); std::memcpy(g_ip_cam.p0, cur.p, sizeof cur.p); std::memcpy(g_ip_cam.v1, bv, sizeof bv); std::memcpy(g_ip_cam.p1, bp, sizeof bp); }   // the scene's camera, newest and blended
     }
     g_ge_state_gen++;   // the draw-key cache (keyed by this) must not reuse matrices built for another draw: the blend changes them without a GE command
-    const float t = ip_mode() == 2 ? 1.0f + g_ip_phase : g_ip_phase;   // 1: prev -> cur (one frame behind); 2: cur projected ahead
     ip_lerp(st.world_matrix, pv.w, cur.w, t, 12); ip_lerp(st.view_matrix, pv.v, cur.v, t, 12);
     ip_lerp(st.proj_matrix, pv.p, cur.p, t, 16); if (skin) ip_lerp(st.bone_matrix, pb, saved->b, t, 96);
     ip_lerp(st.tgen_matrix, pv.tg, cur.tg, t, 12);
@@ -3727,6 +4096,8 @@ void ge_draw_prim(uint8_t* rdram, int prim_type, int count) {
         std::memcpy(st.proj_matrix, m->p, sizeof m->p); if (s->skin) std::memcpy(st.bone_matrix, s->b, sizeof s->b);
         std::memcpy(st.tgen_matrix, m->tg, sizeof m->tg);
         st.tex_scale_u = m->uv[0]; st.tex_scale_v = m->uv[1]; st.tex_offset_u = m->uv[2]; st.tex_offset_v = m->uv[3]; g_ge_state_gen++; } } ip_restore{&ip_saved, count > 0 && ip_apply(prim_type, count, &ip_saved)};
+    if (ip_saved.out) return;
+    struct ExpectOff { ~ExpectOff() { g_vr_expect_out = false; } } expect_off;
     psp_perf::Scope perf_scope_(psp_perf::PRIM);
     if (!g_ab || !g_fast_enabled || g_current_target < 0 || !g_targets[g_current_target].ab_fbo) {
         ge_draw_prim_one(rdram, prim_type, count);
@@ -5532,6 +5903,7 @@ static void ge_draw_prim_one(
             if (cz > 1.0) cz = 1.0;
             glClearDepth(cz);
             if (g_current_target >= 0) g_fx_clearz[g_current_target] = float(cz);
+            if (vr_log_frame()) std::fprintf(stderr, "[VRF] CLEAR t%d flags=%x z=%.4f %.0f,%.0f..%.0f,%.0f\n", g_current_target, state.clear_flags, cz, clear_verts.empty() ? 0.f : clear_verts[0].pos[0], clear_verts.empty() ? 0.f : clear_verts[0].pos[1], clear_verts.empty() ? 0.f : clear_verts.back().pos[0], clear_verts.empty() ? 0.f : clear_verts.back().pos[1]);
         }
 
         // Temporarily disable depth mask restriction. In clear mode the PSP
@@ -5553,6 +5925,7 @@ static void ge_draw_prim_one(
             g_glow[g_current_target].used = false;
         }
         glClear(clear_bits);
+        vr_hud_clear(g_current_target, clear_bits);
         if (g_dyn_trace_n.load() > 0) {
             g_dyn_trace_n--;
             std::fprintf(stderr, "[DT] #%d CLEAR flags=%X bits=%X fb=0x%08X z=%.1f n=%d\n", prim_call_count,
@@ -6138,6 +6511,7 @@ static void present_service_record() {
 // The Vulkan layer's GLSL translator reads one in / out / uniform declaration per line: keep them on separate lines.
 static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float v_top, float u1, float v_bot, bool blend);
 static float g_overlay_quad_alpha = 1.f;   // overall opacity of the next draw_overlay_quad (blend only); the start-up splash fades with it
+static struct { GLuint fbo = 0; int w = 0, h = 0; } g_overlay_quad_into;   // fbo != 0: the next draw_overlay_quad goes into this see-through picture (premultiplied colour)
 static bool g_overlay_quad_premul = false;   // the texture holds premultiplied colour (the game layer made of sprites): blend ONE, ONE_MINUS_SRC_ALPHA
 static void draw_overlay_alpha(GLuint tex, const PresentRect& pr) { draw_overlay_quad(tex, pr, 0.f, 0.f, 1.f, 1.f, true); }
 // A textured quad over the window rectangle `pr` (GL y up: y1 is the top): texture coordinates u0..u1 left to right, v_top at the
@@ -6190,7 +6564,8 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
         glBindVertexArray(GLuint(prev_vao));
     }
     int dw = 0, dh = 0;
-    psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
+    if (g_overlay_quad_into.fbo) { dw = g_overlay_quad_into.w; dh = g_overlay_quad_into.h; }
+    else psp_gl_drawable_size(psp_get_sdl_window(), &dw, &dh);
     if (dw <= 0 || dh <= 0) return;
     auto cx = [&](float x) { return x / float(dw) * 2.f - 1.f; };
     auto cy = [&](float y) { return y / float(dh) * 2.f - 1.f; };
@@ -6219,12 +6594,12 @@ static void draw_overlay_quad(GLuint tex, const PresentRect& pr, float u0, float
     glGetIntegerv(GL_BLEND_DST_ALPHA, &bdst_a);
     glGetIntegerv(GL_DRAW_FRAMEBUFFER_BINDING, &prev_fbo);
     glGetBooleanv(GL_COLOR_WRITEMASK, cmask);
-    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, g_overlay_quad_into.fbo);
     glViewport(0, 0, dw, dh);
     glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDisable(GL_SCISSOR_TEST); glDisable(GL_STENCIL_TEST);
     const bool pm = blend && g_overlay_quad_premul;
-    if (blend) { glEnable(GL_BLEND); if (pm) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
+    if (blend) { glEnable(GL_BLEND); if (pm) glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else if (g_overlay_quad_into.fbo) glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); else glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA); }
     else glDisable(GL_BLEND);
     glBindTexture(GL_TEXTURE_2D, tex);
     glUseProgram(prog);
@@ -6491,7 +6866,17 @@ static void draw_overlay_alpha(GLuint tex, const PresentRect& pr);
 // Draws the game layer over the PSP area `band` (render thread, inside a present).
 // band: the PSP's 480x272 part; full: the whole picture. A canvas wider than 480:272 (a game module's wide layer, made only when widescreen is on)
 // covers the whole width of a wide picture, rows as the band.
+static GLuint game_layer_texture(int& w, int& h, bool& premul);
 static void present_game_layer(const PresentRect& band, const PresentRect& full) {
+    int w = 0, h = 0; bool premul = false;
+    const GLuint tex = game_layer_texture(w, h, premul);
+    if (!tex || (psp_vr::headset() && int64_t(w) * 272 == int64_t(h) * psp_vr::kLayerWide)) return;   // (that one is in the HUD's parts: vr_layer_pieces)
+    PresentRect r = band;
+    if (int64_t(w) * 272 > int64_t(h) * 480 + int64_t(h) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
+    g_overlay_quad_premul = premul; draw_overlay_alpha(tex, r); g_overlay_quad_premul = false;
+}
+// The layer's picture as it is now, 0: there is none.
+static GLuint game_layer_texture(int& w, int& h, bool& premul) {
     static GLuint tex = 0;
     static int tw = 0, th = 0;
     static bool shown = false;
@@ -6502,12 +6887,8 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
         if (g_ls_mode) { sw = g_gl_w; sh = g_gl_h; }
     }
     if (sw > 0) {
-        const GLuint st = layer_sprites_texture(sw, sh);
-        if (!st) return;
-        PresentRect r = band;
-        if (int64_t(sw) * 272 > int64_t(sh) * 480 + int64_t(sh) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
-        g_overlay_quad_premul = true; draw_overlay_alpha(st, r); g_overlay_quad_premul = false;
-        return;
+        w = sw; h = sh; premul = true;
+        return layer_sprites_texture(sw, sh);
     }
     {
         std::lock_guard<std::mutex> lk(g_gl_mu);
@@ -6544,10 +6925,32 @@ static void present_game_layer(const PresentRect& band, const PresentRect& full)
             }
         }
     }
-    if (!shown || !tex) return;
-    PresentRect r = band;
-    if (th > 0 && int64_t(tw) * 272 > int64_t(th) * 480 + int64_t(th) * 4 && full.x1 - full.x0 > band.x1 - band.x0) { r.x0 = full.x0; r.x1 = full.x1; }
-    draw_overlay_alpha(tex, r);
+    w = tw; h = th; premul = false;
+    return shown ? tex : 0;
+}
+// Headset: the game module's layer taken apart, each piece over the HUD part it belongs to (psp_vr::LayerPiece). Once for each picture of the HUD.
+static GLuint g_vr_room_tex = 0;   // the place around a menu, as shown last
+static void vr_layer_pieces(GLuint fbo) {
+    const std::vector<psp_vr::LayerPiece> pieces = psp_vr::headset() ? psp_vr::layer_pieces() : std::vector<psp_vr::LayerPiece>();
+    static uint32_t done[GE_MAX_TARGETS] = {};
+    for (int i = 0; i < GE_MAX_TARGETS && !pieces.empty(); i++) {
+        VrHud& L = g_vr_hud[i]; const GeTarget& t = g_targets[i];
+        if (t.fbo != fbo || !L.fbo || L.frame != t.vr_frame || !t.vr_scene || !t.vr_eyes.split || done[i] == L.frame + 1) continue;
+        done[i] = L.frame + 1;
+        int w = 0, h = 0; bool premul = false; const GLuint tex = game_layer_texture(w, h, premul);
+        if (!tex || int64_t(w) * 272 != int64_t(h) * psp_vr::kLayerWide) return;   // still the flat one
+        const float k = kVrHudScale;
+        g_overlay_quad_into = {L.fbo, rs_px(480, k), rs_px(L.rows, k)}; g_overlay_quad_premul = premul;
+        for (const psp_vr::LayerPiece& p : pieces) {
+            const psp_vr::HudPart& c = psp_vr::hud_part(p.part); int cx, cy; psp_vr::hud_cell(p.part, &cx, &cy);
+            const int x = cx + p.x - c.x, y = L.rows - (cy + p.y - c.y);   // y: the piece's top, upwards
+            PresentRect r = {}; r.x0 = rs_px(x, k); r.x1 = rs_px(x + p.w, k); r.y1 = rs_px(y, k); r.y0 = rs_px(y - p.h, k);
+            const float W = psp_vr::kLayerWide;
+            draw_overlay_quad(tex, r, (p.from + p.x) / W, p.y / 272.f, (p.from + p.x + p.w) / W, (p.y + p.h) / 272.f, true);
+            L.parts |= 1u << p.part;
+        }
+        g_overlay_quad_into = {}; g_overlay_quad_premul = false;
+    }
 }
 
 static void note_overlay_rect(SDL_Window* window, const PresentRect& r);
@@ -7055,10 +7458,11 @@ static bool vb_main_view(const GeState& st, float eye[3]) {
 }
 struct VbBox { float lo[3], hi[3]; };
 static std::unordered_map<uint64_t, VbBox> g_vb_box;   // model-space box of a draw's vertices, by vertex address and count (static geometry: decoded once)
-static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) {
+// at: a headset's view: the player's eyes, his fighter's chest and the target's; near: the draw may lie between them (vr_fade).
+static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim, const float (*at)[3], bool near) {
     if (n < 3) return 1.f;
     static const float k_alpha = [] { const char* e = ENV_HOT("PSPRECOMP_CAM_BLOCKER_ALPHA"); return e ? std::clamp((float)std::atof(e), 0.f, 1.f) : 0.3f; }();
-    const bool want = g_vb_active.load(std::memory_order_relaxed);
+    const bool want = at ? near : g_vb_active.load(std::memory_order_relaxed);
     const float* m = st.world_matrix;
     static thread_local std::vector<GeGpuVertex> tmp;
     const uint64_t key = (uint64_t)st.vertex_addr << 20 ^ (uint64_t)n;
@@ -7066,7 +7470,8 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     auto q = [](float v) { return (uint64_t)(uint32_t)(int32_t)std::lround(v * 4.f); };
     const uint64_t ikey = key * 0x9E3779B97F4A7C15ull ^ (q(m[9]) * 0xC2B2AE3D27D4EB4Full) ^ (q(m[10]) * 0x165667B19E3779F9ull) ^ (q(m[11]) * 0x27D4EB2F165667C5ull);
     float eye[3];
-    if (!vb_main_view(st, eye)) return 1.f;   // not drawn from the game camera (screen-space effects, shadow maps, reflections, ...)
+    if (at) std::copy(at[0], at[0] + 3, eye);
+    else if (!vb_main_view(st, eye)) return 1.f;   // not drawn from the game camera (screen-space effects, shadow maps, reflections, ...)
     const double now = vb_now();
     auto fi = g_vb_fade.find(ikey);
     if (!want && fi == g_vb_fade.end()) return 1.f;   // lingering: only draws that are still faded need work
@@ -7088,18 +7493,21 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
         const float w[3] = {m[0] * x + m[3] * y + m[6] * z + m[9], m[1] * x + m[4] * y + m[7] * z + m[10], m[2] * x + m[5] * y + m[8] * z + m[11]};
         for (int k = 0; k < 3; ++k) { wlo[k] = std::min(wlo[k], w[k]); whi[k] = std::max(whi[k], w[k]); }
     }
-    const float* T = g_vb_target;   // the player's chest
+    const float* T = at ? at[1] : g_vb_target;   // the player's chest
     float hx = T[0] - eye[0], hz = T[2] - eye[2];
     const float hl = std::sqrt(hx * hx + hz * hz);
     if (hl > 1e-3f) { hx /= hl; hz /= hl; } else { hx = 0; hz = 1; }
     // Rays to the body (knee, chest, head, both shoulders, not the feet, which would fade floor pieces), each starting
     // 35 cm behind the eye so a wall the camera touches still counts. Floors and anything lower than the fighter's
     // knees are never faded (the box top test).
-    const float aim[5][3] = {{0, -0.5f, 0}, {0, 0, 0}, {0, 0.75f, 0}, {-hz * 0.4f, 0.25f, hx * 0.4f}, {hz * 0.4f, 0.25f, -hx * 0.4f}};
+    const float aim[7][3] = {{0, -0.5f, 0}, {0, 0, 0}, {0, 0.75f, 0}, {-hz * 0.4f, 0.25f, hx * 0.4f}, {hz * 0.4f, 0.25f, -hx * 0.4f},
+        // a headset shows much more than the fighter: also what hangs in front of the eyes above him, and what hides the target
+        {0, 2.5f, 0}, {at ? at[2][0] - T[0] : 0, at ? at[2][1] - T[1] : 0, at ? at[2][2] - T[2] : 0}};
+    const int rays = at ? 7 : 5;
     bool decoded = false;
     const bool low = whi[1] < T[1] - 0.45f;   // top below the knees (feet are ~1 m below the chest)
     if (n <= 1500 && !low) {   // (a block or a wall, not the whole stage: a single mesh of the floor or the sky would fade as one; Pandaemonium's walls are long slabs of a few triangles)
-        for (int ri = 0; ri < 5 && !hit; ++ri) {
+        for (int ri = 0; ri < rays && !hit; ++ri) {
             const float tg[3] = {T[0] + aim[ri][0], T[1] + aim[ri][1], T[2] + aim[ri][2]};
             float dir[3] = {tg[0] - eye[0], tg[1] - eye[1], tg[2] - eye[2]};
             const float dl = std::sqrt(dir[0] * dir[0] + dir[1] * dir[1] + dir[2] * dir[2]);
@@ -7158,9 +7566,30 @@ static float vb_fade_factor(uint8_t* rdram, const GeState& st, int n, int prim) 
     e.f += (target - e.f) * (1.f - std::exp(-dt / tc));
     if (std::fabs(e.f - target) < 0.01f) e.f = target;
     const float f = e.f;
-    if (f >= 1.f) { g_vb_fade.erase(fi); return 1.f; }
+    if (f >= 1.f && !hit) { g_vb_fade.erase(fi); return 1.f; }   // (a new entry is still at 1: no time has passed yet)
     g_vb_last_faded_t = now;
     return f;
+}
+// The same in a headset, where the player seldom stands at the game's camera (psp_vr::sight). Nearly every draw is off the lines between his eyes and
+// the fighters and costs no more than that test; the rest of the fast path stays as it is.
+static float vr_fade(uint8_t* rdram, const GeState& st, int n, int prim) {
+    static uint64_t frame = ~0ull; static bool on = false; static float at[3][3];
+    if (frame != g_present_count) {
+        frame = g_present_count;
+        on = psp_vr::sight(st.view_matrix, at[0], at[1], at[2]);
+        if (!on && g_vb_active.load(std::memory_order_relaxed)) { on = true; std::copy(g_vb_eye, g_vb_eye + 3, at[0]); for (float* p : {at[1], at[2]}) std::copy(g_vb_target, g_vb_target + 3, p); }
+        static const bool off = [] { const char* e = ENV_HOT("PSPRECOMP_CAM_BLOCKER_FADE"); return e && e[0] == '0'; }();
+        on = on && !off;
+    }
+    bool near = false;
+    for (int k = 1; k < 3 && on && g_vr_ball.ok && !near; k++) {
+        float d[3], o[3], dd = 0, od = 0, off2 = 0;
+        for (int i = 0; i < 3; i++) { d[i] = at[k][i] - at[0][i]; o[i] = g_vr_ball.c[i] - at[0][i]; dd += d[i] * d[i]; od += o[i] * d[i]; }
+        const float t = dd > 1e-6f ? std::clamp(od / dd, 0.f, 1.f) : 0.f, r = g_vr_ball.r + 2.5f;   // (2.5 m: the rays round his chest)
+        for (int i = 0; i < 3; i++) off2 += (o[i] - t * d[i]) * (o[i] - t * d[i]);
+        near = off2 < r * r;
+    }
+    return near || !g_vb_fade.empty() ? vb_fade_factor(rdram, st, n, prim, at, near) : 1.f;
 }
 // ---- Camera collision (ge_draw_camera_probe_*) ----
 // The stage geometry the main view draws, in world space, one entry per drawn instance (same key as the fade). Static
@@ -7915,6 +8344,40 @@ static void present_toast(const PresentRect& pr) {
 
 // PSPRECOMP_FRAME_DUMP=<dir>,<n>: write the next n presented frames (including liveness-net presents) as
 // <dir>/f_<k>.tga, with the present reason in the log. Capture starts once the file <dir>/go exists.
+// With a headset: also both eyes' picture and the HUD's, as they are (RGBA, bottom row first), and how they go to the headset (tools/vr_view.py puts them together).
+static void vr_dump(GLuint fbo, const std::string& dir, int k) {
+    int ti = -1; for (int i = 0; i < GE_MAX_TARGETS; i++) if (g_targets[i].fbo == fbo) ti = i;
+    if (ti < 0) return;
+    const psp_vr::Eyes& e = g_targets[ti].vr_eyes;
+    const VrHud& L = g_vr_hud[ti];
+    const bool hud = L.fbo && L.frame == g_targets[ti].vr_frame;
+    const int w = tgt_px(w480_of_fbo(fbo), rs_of_fbo(fbo)), h = tgt_py(h272_of_fbo(fbo), rs_of_fbo(fbo)), hw = rs_px(480, kVrHudScale), hh = rs_px(L.rows, kVrHudScale);
+    std::vector<uint8_t> px;
+    auto save = [&](GLuint f, const char* what, int pw, int ph) {
+        px.resize(size_t(pw) * ph * 4);
+        glBindFramebuffer(GL_READ_FRAMEBUFFER, f); glReadPixels(0, 0, pw, ph, GL_RGBA, GL_UNSIGNED_BYTE, px.data());
+        if (FILE* o = std::fopen((dir + "/" + what + "_" + std::to_string(k) + ".rgba").c_str(), "wb")) { std::fwrite(px.data(), 1, px.size(), o); std::fclose(o); }
+    };
+    GLuint room_fbo = 0;
+    if (psp_vr::room_shown() && g_vr_room_tex) { glGenFramebuffers(1, &room_fbo); glBindFramebuffer(GL_FRAMEBUFFER, room_fbo); glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, g_vr_room_tex, 0); }
+    save(room_fbo ? room_fbo : fbo, "eyes", w, h);   // (the room of the picture before: the dump comes first)
+    if (room_fbo) glDeleteFramebuffers(1, &room_fbo);
+    if (hud) save(L.fbo, "hud", hw, hh);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    const float *f = e.eye[0].fov, *q = e.eye[0].quat;
+    if (k == 0 || psp_vr::room_shown()) for (int i = 0; i < psp_vr::hud_parts(); i++) {
+        if (k && psp_vr::hud_part(i).room != 2) continue;
+        const psp_vr::HudPart p = psp_vr::hud_sized(psp_vr::hud_part(i)); int x, y; psp_vr::hud_cell(i, &x, &y);
+        std::fprintf(stderr, "[VRPART] %d cell %d,%d rect %d,%d,%d,%d at %g %g %g centre %g,%g size %g lift %g\n", i, x, y, p.x, p.y, p.w, p.h, p.yaw, p.pitch, p.dist, p.cx, p.cy, p.size, p.lift);
+        if (!p.room && !e.window) continue;
+        float at[3], turn[4], size[2]; psp_vr::hud_part_place(p, at, turn, size);
+        std::fprintf(stderr, "[VRLAYER] %d cell %d,%d %dx%d at %g %g %g size %g %g turn %g %g %g %g thick %g\n", i, x, y, p.w, p.h, at[0], at[1], at[2], size[0], size[1], turn[0], turn[1], turn[2], turn[3],
+                     p.room == 2 && psp_vr::room_shown() ? psp_vr::room_shown()->piece[p.piece].depth : 0.f);
+    }
+    float ww = 0, wh = 0; if (e.window) psp_vr::window_metres(&ww, &wh);
+    std::fprintf(stderr, "[VRDUMP] %d eyes %dx%d hud %dx%d fight=%d burst=%d split=%d fade=%.2f fov %.4f %.4f %.4f %.4f quat %.4f %.4f %.4f %.4f layers=%d room=%d parts=%x eyes %.4f %.4f %.4f  %.4f %.4f %.4f window %.4f %.4f\n", k, w, h, hud ? hw : 0, hud ? hh : 0, g_targets[ti].vr_scene, e.burst, e.split, psp_vr::fade(), f[0], f[1], f[2], f[3], q[0], q[1], q[2], q[3], e.layers, psp_vr::room_shown() != nullptr, hud ? L.parts : 0u,
+                 e.eye[0].pos[0], e.eye[0].pos[1], e.eye[0].pos[2], e.eye[1].pos[0], e.eye[1].pos[1], e.eye[1].pos[2], ww, wh);
+}
 static void present_dump_frame(GLuint fbo, const char* why) {
     static const char* spec = ENV_HOT("PSPRECOMP_FRAME_DUMP");
     static std::string dir; static int remaining = -1, k = 0, every = 1, seen = 0;
@@ -7944,6 +8407,7 @@ static void present_dump_frame(GLuint fbo, const char* why) {
     char path[600];
     std::snprintf(path, sizeof path, "%s/f_%04d.tga", dir.c_str(), k);
     write_tga(path, fl.data(), cw, chh);
+    if (psp_vr::headset()) vr_dump(fbo, dir, k);
     long sum = 0; for (size_t i = 0; i < fl.size(); i += 4 * 61) sum += fl[i] + fl[i + 1] + fl[i + 2];
     std::fprintf(stderr, "[FDUMP] %d %s fbo=%u t=%.1fms meansum=%ld\n", k, why, fbo,
                  std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count(), sum);
@@ -7964,12 +8428,65 @@ void ge_draw_overlay_rect(float* fx0, float* fy0, float* fx1, float* fy1) {
     *fx0 = g_ovl_fx0; *fy0 = g_ovl_fy0; *fx1 = g_ovl_fx1; *fy1 = g_ovl_fy1;
 }
 
+// Dynamic resolution. The scale changes right after a finished frame was shown, so no display list is half drawn and the game
+// thread is not touched. Vulkan only (GL has no GPU times here, and new targets cost a hitch).
+static bool set_live_scale(float n);
+static float g_dyn_fps = 0;
+void ge_draw_dynamic_scale(float fps) { g_dyn_fps = fps; }
+static void dynamic_scale_tick() {
+#if defined(PSPRECOMP_HAVE_VKGL)
+    using Clock = std::chrono::steady_clock;
+    static const double cycle = [] { const char* e = std::getenv("PSPRECOMP_TEST_RS_CYCLE"); return e ? std::atof(e) : 0.0; }();   // tests: a new scale every so many seconds, up and down in 0.1x steps
+    static bool active = false;
+    static int warm = 0, frames = 0, step = 0, seen = 0;
+    static float ready_for = 0;   // the chosen scale the target memory was prepared for
+    static DynRes d;
+    static Clock::time_point t0 = Clock::now(), shown{};
+    static float slowest = 0;
+    const auto now = Clock::now();
+    const float iv = std::chrono::duration<float, std::milli>(now - shown).count();
+    shown = now;
+    auto restart = [&] { frames = 0; slowest = 0; t0 = Clock::now(); vkgl::take_gpu_ms(); };
+    const bool on = g_dyn_fps != 0 && g_rs_full > 1 && !g_ab && vkgl::active();
+    if (on != active) {
+        active = on;
+        d = DynRes{};
+        warm = 0; ready_for = 0; seen = 0;
+        vkgl::keep_images(on);
+        restart();
+    }
+    if (!on) { if (g_rs != g_rs_full) set_live_scale(g_rs_full); return; }
+    // One step down and back up a second into the battle (its intro) and after the player changed the scale: two sets of memory for
+    // every target the battle uses, so a later switch needs none. Not earlier: targets made afterwards would use that memory up.
+    if (ready_for != g_rs_full && g_dyn_fps > 0) {
+        if (++seen < 60) { restart(); return; }
+        ready_for = g_rs_full; seen = 0; warm = 2;
+    }
+    if (warm > 0) { set_live_scale(warm-- == 2 ? g_rs_full - 0.1f : g_rs_full); restart(); return; }
+    if (g_dyn_fps < 0) { restart(); return; }
+    frames++;
+    slowest = std::max(slowest, iv);
+    const double s = std::chrono::duration<double>(now - t0).count();
+    if (s < (cycle > 0 ? cycle : 0.5)) return;
+    const float gpu = float(vkgl::take_gpu_ms()), frame = float(s * 1000 / frames);
+    float n;
+    if (cycle > 0) { static const float k[] = {0.9f, 0.5f, 0.7f, 0.3f, 1.f}; n = std::max(1.f, std::round(g_rs_full * k[step++ % 5] * 10) / 10); }
+    else {
+        if (d.rs != g_rs) { d = DynRes{}; d.rs = g_rs; d.last = std::chrono::duration<double>(now.time_since_epoch()).count(); }
+        n = psp_dynres_update(d, g_rs_full, gpu, frame, 1000 / g_dyn_fps, std::chrono::duration<double>(now.time_since_epoch()).count(), psp_vr::headset() ? 0.92f : 0.8f, psp_vr::headset() ? std::max(1.f, 0.8f * g_rs_full) : 1.f);
+    }
+    if (cycle > 0 || n != g_rs) std::fprintf(stderr, "[DYNRES] %gx -> %gx: gpu %.1f ms, frame %.2f ms (slowest %.2f), goal %.0f fps\n", g_rs, n, gpu, frame, slowest, g_dyn_fps);
+    if (n != g_rs) set_live_scale(n);
+    restart();
+#endif
+}
 // Blit the given front FBO to the window and swap. Common to the routine
 // (page-flip) present and the liveness net.
 static void present_blit(GLuint fbo, const char* why = "flip") {
     psp_perf::Scope perf_scope_(psp_perf::PRESENT);
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
+    vr_layer_pieces(fbo);
     present_dump_frame(fbo, why);
     present_service_screenshot(fbo);
     g_present_w480 = w480_of_fbo(fbo);
@@ -7980,7 +8497,10 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         g_vr_seen = g_vr_culled = 0;
     }
     const bool headset = psp_vr::headset();   // the "window" is the flat panel then
-    int vr_ti = -1;                           // the target with a fight, shown behind the panel
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (headset) vkgl::set_foveation(psp_vr::foveation());
+#endif
+    int vr_ti = -1;                           // the target with a fight or a menu in layers, shown behind the panel
     if (headset) for (int i = 0; i < GE_MAX_TARGETS; i++) if (g_targets[i].fbo == fbo) {
         psp_vr::show(g_targets[i].vr_eyes);
 #if defined(PSPRECOMP_HAVE_VKGL)
@@ -7989,16 +8509,26 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
             // The game stands still behind our settings and the save dialogs: a frozen world would come apart as soon as
             // the player looks around, so only the panel is shown.
             if (std::strcmp(why, "menu") != 0 && !psp_settings_menu_open()) vkgl::set_xr_scene(g_targets[i].color_tex);
-        }
+        } else if (g_targets[i].vr_eyes.layers && g_vr_hud[i].fbo && g_vr_hud[i].frame == g_targets[i].vr_frame && !psp_sddialog::overlay_opaque()) vr_ti = i;
+        // (a dialog that covers the panel: the layers behind it would only look out at its edges)
 #endif
     }
+#if defined(PSPRECOMP_HAVE_VKGL)
+    if (headset && !(vr_ti >= 0 && g_targets[vr_ti].vr_scene))
+        if (const psp_vr::Room* room = psp_vr::room_frame(psp_sddialog::overlay_opaque() || psp_settings_menu_open())) {
+            g_vr_room_tex = vr_room_draw(*room, rs_px(960, rs_of_fbo(fbo)), rs_px(272 * psp_vr::kTallness, rs_of_fbo(fbo)));
+            if (g_vr_room_tex) vkgl::set_xr_scene(g_vr_room_tex);
+            glc::invalidate(); ge_texture_invalidate_bind_cache(); ge_shader_note_external_program();
+        }
+    if (vr_ti >= 0 && g_targets[vr_ti].vr_scene) psp_vr::room_away();
+#endif
     // Widescreen: the dialog / settings overlays are 480x272 canvases; they go in the middle of the picture
     auto eye_rect = [&](int eye) { PresentRect r = pr; const int n = psp_vr::window_eyes(), w = (pr.x1 - pr.x0) / n; r.x0 += eye * w; r.x1 = r.x0 + w;
         return n == 1 ? pr : r; };
     const PresentRect cpr = band_rect(eye_rect(0));
     // Tell the savedata-dialog renderer how big the output is so the overlay
     // is rendered at (at least) output resolution rather than upscaled.
-    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs_full), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_READ_FRAMEBUFFER, fbo);
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER, 0);
@@ -8061,8 +8591,11 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
         post_done = true;
         const VrHud* hud = vr_ti >= 0 && g_vr_hud[vr_ti].fbo && g_vr_hud[vr_ti].frame == g_targets[vr_ti].vr_frame ? &g_vr_hud[vr_ti] : nullptr;
         if (vr_ti < 0) glBlitFramebuffer(0, 0, rs_px(spw, srs), tgt_py(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
-        else if (hud) { glBindFramebuffer(GL_READ_FRAMEBUFFER, hud->fbo); glBlitFramebuffer(0, 0, rs_px(480, kVrHudScale), rs_px(272, kVrHudScale), pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, GL_NEAREST); }
-        else {
+        else {   // the game's 2D goes to the headset as it is; the panel holds only our own messages
+#if defined(PSPRECOMP_HAVE_VKGL)
+            if (hud) { vkgl::set_xr_hud(hud->color, hud->parts); g_vr_hud_gen = g_targets[vr_ti].vr_scene ? hud->gen : 0; }
+            else if (g_vr_hud_kept == g_targets[vr_ti].vr_frame) vkgl::keep_xr_hud();
+#endif
             const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
             if (sc) glDisable(GL_SCISSOR_TEST);
             glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE); glClearColor(0.f, 0.f, 0.f, 0.f); glClear(GL_COLOR_BUFFER_BIT);
@@ -8144,6 +8677,7 @@ static void present_blit(GLuint fbo, const char* why = "flip") {
     }
     g_present_dirty = false;
     g_last_present = std::chrono::steady_clock::now();
+    if (!std::strcmp(why, "flip")) dynamic_scale_tick();
 }
 
 
@@ -8422,6 +8956,11 @@ void ge_draw_present_if_stale(uint8_t* rdram) {
 // FBO object, so a captured background is not lost. Scratch copies are rebuilt lazily. Call while paused (no display
 // list mid-way). Refused when the A/B shadow targets are on.
 bool ge_draw_set_render_scale(float n) {
+    if (!set_live_scale(n)) return false;
+    g_rs_full = g_rs;
+    return true;
+}
+static bool set_live_scale(float n) {
     GLint maxtex = 0;
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxtex);
     n = n < 1 ? 1 : n > 16 ? 16 : n;
@@ -8439,7 +8978,7 @@ bool ge_draw_set_render_scale(float n) {
     int resized = 0;
     for (int i = 0; i < GE_MAX_TARGETS; ++i) {
         GeTarget& t = g_targets[i];
-        if (!t.fbo || t.rs != g_rs) continue;   // the 1x buffers of the blur chain stay as they are
+        if (!t.fbo || !t.screen) continue;   // the 1x buffers of the blur chain stay as they are
         const int ow = tgt_px(t.w480, t.rs), oh = tgt_py(t.h272, t.rs), nw = tgt_px(t.w480, n), nh = tgt_py(t.h272, n);
         GLuint tex = 0, rb = 0;
         glGenTextures(1, &tex);
@@ -8487,7 +9026,7 @@ void ge_draw_present_overlay_now() {
     SDL_Window* window = psp_get_sdl_window();
     if (!window) return;
     const PresentRect pr = present_layout(window), cpr = band_rect(pr);
-    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
+    psp_sddialog::set_output_scale(std::max({(int)std::ceil(g_rs_full), (cpr.x1 - cpr.x0 + 479) / 480, 1}));
     note_overlay_rect(window, cpr);
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
     const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);

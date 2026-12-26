@@ -62,6 +62,8 @@
 #include <cstdlib>
 #include <cstring>
 #include <atomic>
+#include <chrono>
+#include "psp_vr.h"
 
 extern std::atomic<bool> g_ge_resim;   // psp_render_queue.cpp: a rollback re-simulation is running
 
@@ -72,6 +74,7 @@ bool dissidia_ttnet_running();      // tagteam_net.cpp: the tag battle's own loc
 uint32_t dissidia_tagteam_battle_gen();   // tagteam.cpp
 void dissidia_replay_walk_put(uint32_t pad, float x, float y, bool sync);     // replay_walk.cpp: a recorded battle keeps its walk headings
 bool dissidia_replay_walk_get(uint32_t pad, float* x, float* y, bool* sync);
+void psp_ctrl_last_sample(uint32_t* buttons, uint32_t* analog);   // psp_hle_ctrl.cpp
 namespace {
 
 constexpr uint32_t STICK_PROCESS = 0x08872138u;
@@ -108,6 +111,26 @@ void dissidia_net_pack(uint8_t* rdram, recomp_context* ctx) {
     g_in_pack = false;
 }
 
+// This player's own stick (centre 0, x right, y down) turned by the angle their view stands away from the game's camera.
+// Which attack comes out (towards / away from the opponent / neither) hangs on the pad's up and down alone (FUN_08849B50), as the game's
+// camera looks at the opponent. A headset's view 2 stands elsewhere, so as an attack button goes down, up and down are taken from the
+// opponent's direction. Done before the stick is sent, like the turn: every machine of an online fight gets the same pad.
+void turn_own_stick(float& x, float& y) {
+    const float cx = x, cy = y, c = std::cos(dissidia_camera_turn()), s = std::sin(dissidia_camera_turn());
+    x = cx * c - cy * s; y = cx * s + cy * c;
+    static uint32_t was = 0; static std::chrono::steady_clock::time_point pressed{}; static float turn = 0.f; static bool known = false;
+    uint32_t now = 0, analog = 0; psp_ctrl_last_sample(&now, &analog);
+    const auto t = std::chrono::steady_clock::now();
+    static float dx = 0.f, dy = 0.f; static std::chrono::steady_clock::time_point pushed{};   // where the stick points, and since when
+    if (const float m = std::sqrt(cx * cx + cy * cy); m < 30.f) dx = dy = 0.f;   // (of 127)
+    else if (dx * cx + dy * cy < 0.7f * m) { dx = cx / m; dy = cy / m; pushed = t; }
+    const bool moving = psp_vr::in_move();
+    if (now & ~was & 0xA000u) { pressed = t; known = psp_vr::attack_turn(dx || dy ? std::chrono::duration<float>(t - pushed).count() : 0.f, &turn); }   // Circle, Square: the direction as the player saw it when they pushed the stick
+    else if (moving && pushed == t) known = psp_vr::attack_turn(0.f, &turn);   // some moves take a direction on the way: as the player saw it when they pushed it
+    was = now;
+    if (known && (moving || t - pressed < std::chrono::milliseconds(700))) psp_vr::attack_stick(turn, cx, cy, &x, &y);   // the game takes a press during a move at that move's end
+}
+
 void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
     const uint32_t out = static_cast<uint32_t>(ctx->r[4]), in = static_cast<uint32_t>(ctx->r[5]);
     float lx = rdf(in), ly = rdf(in + 4);
@@ -134,15 +157,9 @@ void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
         // stick in its own frame (behind the fighter, towards the opponent), so "up" would not go into the screen. The
         // stick is turned by the same angle the view was turned to the right (right and forward are the stick's x and
         // -y).
-        const float psi = dissidia_camera_turn();
-        if (psi != 0.f) {
-            const float sx = (lx - 127.5f) / 127.5f, sf = -(ly - 127.5f) / 127.5f;   // right, forward
-            const float c = std::cos(psi), sn = std::sin(psi);
-            const float mx = sx * c + sf * sn, mf = -sx * sn + sf * c;
-            lx = 127.5f + mx * 127.5f;
-            ly = 127.5f - mf * 127.5f;
-            wrf(in, lx); wrf(in + 4, ly);
-        }
+        float x = lx - 127.5f, y = ly - 127.5f;
+        turn_own_stick(x, y);
+        if (x != lx - 127.5f || y != ly - 127.5f) { lx = 127.5f + x; ly = 127.5f + y; wrf(in, lx); wrf(in + 4, ly); }
     }
     if ((g_8way || fixed) && id == 1) {
         const float dx = lx - 127.5f, dy = ly - 127.5f;
@@ -377,12 +394,11 @@ void dissidia_input_turn_stick(uint8_t* lx, uint8_t* ly) {
     uint32_t id = 0;
     std::memcpy(&id, g_ram + psp_off(OVL_BASE), 4);
     if (id != 1) return;
-    const float psi = dissidia_camera_turn();
-    if (psi == 0.f) return;
-    const float sx = (*lx - 127.5f) / 127.5f, sf = -(*ly - 127.5f) / 127.5f;
-    const float c = std::cos(psi), sn = std::sin(psi);
-    const float mx = sx * c + sf * sn, mf = -sx * sn + sf * c;
-    const float x = 127.5f + mx * 127.5f, y = 127.5f - mf * 127.5f;
+    float x = *lx - 127.5f, y = *ly - 127.5f;
+    const float x0 = x, y0 = y;
+    turn_own_stick(x, y);
+    if (x == x0 && y == y0) return;
+    x += 127.5f; y += 127.5f;
     *lx = static_cast<uint8_t>(std::lround(std::fmin(255.f, std::fmax(0.f, x))));
     *ly = static_cast<uint8_t>(std::lround(std::fmin(255.f, std::fmax(0.f, y))));
 }

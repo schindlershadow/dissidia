@@ -157,6 +157,20 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
         vkGetPhysicalDeviceFeatures2(phys_, &f2);
         if (mdf.multiDraw) { dext.push_back(VK_EXT_MULTI_DRAW_EXTENSION_NAME); multi_draw_ = true; }
     }
+    VkPhysicalDeviceFragmentShadingRateFeaturesKHR srf{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_FEATURES_KHR};
+    if (opt.xr && has_ext(dep, VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME) && has_ext(dep, VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME) && vkGetPhysicalDeviceFeatures2 && vkGetPhysicalDeviceProperties2) {
+        VkPhysicalDeviceFeatures2 f2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2}; f2.pNext = &srf;
+        vkGetPhysicalDeviceFeatures2(phys_, &f2);
+        VkPhysicalDeviceFragmentShadingRatePropertiesKHR srp{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FRAGMENT_SHADING_RATE_PROPERTIES_KHR};
+        VkPhysicalDeviceProperties2 p2{VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2}; p2.pNext = &srp;
+        vkGetPhysicalDeviceProperties2(phys_, &p2);
+        if (srf.pipelineFragmentShadingRate && srf.attachmentFragmentShadingRate && srp.fragmentShadingRateNonTrivialCombinerOps) {
+            const VkExtent2D lo = srp.minFragmentShadingRateAttachmentTexelSize, hi = srp.maxFragmentShadingRateAttachmentTexelSize;
+            rate_texel_ = {std::clamp(8u, lo.width, hi.width), std::clamp(8u, lo.height, hi.height)};   // 8x8 on Adreno and AMD, 16x16 on NVIDIA
+        }
+        srf.primitiveFragmentShadingRate = VK_FALSE;
+        if (rate_texel_.width) { dext.push_back(VK_KHR_CREATE_RENDERPASS_2_EXTENSION_NAME); dext.push_back(VK_KHR_FRAGMENT_SHADING_RATE_EXTENSION_NAME); }
+    }
     const bool meta = surface_ && has_ext(dep, VK_EXT_HDR_METADATA_EXTENSION_NAME);
     if (meta) dext.push_back(VK_EXT_HDR_METADATA_EXTENSION_NAME);
     float prio = 1.0f;
@@ -175,9 +189,10 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     di.queueCreateInfoCount = 1; di.pQueueCreateInfos = &qi;
     di.enabledExtensionCount = (uint32_t)dext.size(); di.ppEnabledExtensionNames = dext.data();
     di.pEnabledFeatures = &feat;
-    // Feature chain: [multi draw] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query]
+    // Feature chain: [multi draw] -> [shading rate] -> [Vulkan 1.2 BDA] -> [acceleration structure] -> [ray query]
     const void** tail = &di.pNext;
     if (multi_draw_) { mdf.pNext = nullptr; *tail = &mdf; tail = (const void**)&mdf.pNext; }
+    if (rate_texel_.width) { srf.pNext = nullptr; *tail = &srf; tail = (const void**)&srf.pNext; }
     if (ray_query_) {
         *tail = &f12; f12.pNext = &asf; asf.pNext = &rqf; rqf.pNext = nullptr;
     }

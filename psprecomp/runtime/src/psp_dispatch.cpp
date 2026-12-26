@@ -308,8 +308,7 @@ void psp_dump_func_ring(const char* tag) {
     std::fprintf(stderr, "\n");
 }
 
-void psp_trace_checkpoint(uint32_t addr) {
-    if (__builtin_expect(!g_func_trace_on, 1)) return;
+void psp_trace_checkpoint_on(uint32_t addr) {   // (recomp.h: psp_trace_checkpoint looks at g_func_trace_on first)
     if (!g_mem_watch_checked) {
         g_mem_watch_checked = true;
         if (const char* e = ENV_HOT("PSPRECOMP_MEM_WATCH"))

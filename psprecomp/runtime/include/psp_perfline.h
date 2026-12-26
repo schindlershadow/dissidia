@@ -186,7 +186,7 @@ inline void game_frame_end() {
     auto& S = detail::st();
     if (!S.have_game.load(std::memory_order_acquire)) {
         S.game_tid.store(std::this_thread::get_id()); S.have_game.store(true, std::memory_order_release);
-        detail::tl_is_game = 1; psp_spike::tl_game = true; S.gt_last_ns = now_ns(); std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
+        detail::tl_is_game = 1; psp_spike::set_game(); S.gt_last_ns = now_ns(); std::memset(S.gt_wait_ns, 0, sizeof S.gt_wait_ns);
         psp_spike::frame_begin(S.gt_last_ns);
         return;
     }

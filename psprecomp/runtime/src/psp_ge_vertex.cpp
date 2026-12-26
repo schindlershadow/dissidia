@@ -631,9 +631,9 @@ static bool ge_view_matrix_all_zero(const GeState& state) {
 static bool ge_proj_matrix_degenerate(const GeState& state) {
     bool bad = std::fabs(state.proj_matrix[0]) < 1e-6f
             || std::fabs(state.proj_matrix[5]) < 1e-6f;
-    for (int i = 0; i < 16 && !bad; i++) {
-        if (!std::isfinite(state.proj_matrix[i])) bad = true;
-    }
+    uint32_t p[16], odd = 0; std::memcpy(p, state.proj_matrix, sizeof p);   // asked for every draw: one straight pass over the exponents
+    for (uint32_t v : p) odd |= (v & 0x7F800000u) == 0x7F800000u;           // infinite or not a number
+    bad = bad || odd;
     if (bad) {
         static bool warned = false;
         if (!warned) {
@@ -1566,9 +1566,11 @@ static bool decode_vertices_gpu_uncached(
     uint8_t* rdram, const GeState& state, int count, GeGpuVertex* out
 ) {
     const uint32_t vtype = state.vertex_type;
-    static thread_local uint32_t memo_vt = ~0u; static thread_local VtxLayout memo_L;   // the same few formats come back draw after draw
-    if (memo_vt != vtype) { memo_L = vtx_layout(vtype); memo_vt = vtype; }
-    const VtxLayout L = memo_L;
+    // (one object: on Android every thread_local looked at is a call)
+    static thread_local struct { uint32_t vt = ~0u; VtxLayout L; std::vector<uint32_t> indices; bool in_verify = false; } tl;
+    auto& t = tl;
+    if (t.vt != vtype) { t.L = vtx_layout(vtype); t.vt = vtype; }   // the same few formats come back draw after draw
+    const VtxLayout L = t.L;
     const int stride = L.stride;
     if (stride <= 0 || count <= 0) return false;
     const int tc_type = ge_vtype_tc(vtype);
@@ -1583,7 +1585,7 @@ static bool decode_vertices_gpu_uncached(
     };
 
     // Indices.
-    static thread_local std::vector<uint32_t> indices;
+    std::vector<uint32_t>& indices = t.indices;
     uint32_t max_idx = static_cast<uint32_t>(count - 1);
     if (idx_type != GE_VTYPE_IDX_NONE) {
         const uint32_t isz = idx_type == GE_VTYPE_IDX_8BIT ? 1u
@@ -1612,7 +1614,7 @@ static bool decode_vertices_gpu_uncached(
         static_cast<uint8_t>((state.material_ambient >> 16) & 0xFF),
         static_cast<uint8_t>(state.material_alpha & 0xFF)};
 
-    static thread_local bool in_verify = false;
+    bool& in_verify = t.in_verify;
     if (!in_verify && g_decode_level < 0 && psp_simd::level() > 0 && psp_simd::verify_on()) {   // live check: the fast path against the reference loop on this very draw
         static thread_local std::vector<GeGpuVertex> ref;
         ref.resize(size_t(count));

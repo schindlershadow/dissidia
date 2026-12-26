@@ -318,14 +318,26 @@ All read in `runtime/src/psp_vr.cpp` unless noted. Nothing here has an effect wi
 | `PSPRECOMP_VR_HEAD_SWAY` | degrees | The head turns left and right by this much, by wall clock. |
 | `PSPRECOMP_VR_NOCULL` | `1` | Draw every stage object, also those outside the game's camera (`games/dissidia/runtime/camera.cpp`). |
 | `PSPRECOMP_XR` | `1` | Use a headset through OpenXR (`vk/psp_xr.cpp`; Vulkan renderer, builds with `PSPRECOMP_OPENXR_INCLUDE` only). No headset: a message, then the window. On by default in the VR app. |
-| `PSPRECOMP_XR_VIEW` | `1` / `2`, default 1 | The view a headset starts with. |
+| `PSPRECOMP_XR_VIEW` | `1` / `2` / `3` (3D window), default 1 | The view a headset starts with; wins over the saved choice (Settings > Display > VR > View). |
+| `PSPRECOMP_VR_ASIDE` | degrees | Test aid: view 2 looks at the fight from this much further round, to check effects from the side. |
 | `PSPRECOMP_VR_CULL` | `0` | Headset: also draws what neither eye can see (`psp_ge_draw.cpp`). |
-| `PSPRECOMP_XR_BOOST` | `1` | Asks the headset for its highest performance level (made no difference on a Quest 3). |
+| `PSPRECOMP_VR_CULL_VERIFY` | `1` | Self-check: draws left out before blending go the long way instead; logs how many of them would have been seen (must be 0). |
+| `PSPRECOMP_XR_THREADS` | `0` | Android headset: only the render thread is named to the headset, not the game's thread (`psp_xr.cpp`). |
+| `PSPRECOMP_XR_RATE` | Hz, e.g. `90` | The headset's display rate; wins over the saved choice (Settings > Display > VR > Refresh Rate). Left out when the headset does not offer it. |
+| `PSPRECOMP_DYNAMIC_RES` | `0` / `1`, default `1` in the Quest app and `0` on a PC, headset only | Dynamic resolution (docs/VR.md); wins over the saved choice. Each change is logged as `[DYNRES] 2x -> 1.8x: gpu .. ms, frame .. ms, goal 72 fps`. `PSPRECOMP_TEST_RS_CYCLE=<seconds>`: test aid, a new scale every so many seconds. |
+| `PSPRECOMP_XR_BOOST` | `0`, `1` | `1` asks the headset for its highest performance level (made no difference on a Quest 3), `0` asks for none. |
+| `PSPRECOMP_VR_DEPTH` | `0` / `1`, default `1` on Android, else `0` | The VR fragment shader writes its own depth, against missing pieces on the Quest's chip (`psp_ge_shader.cpp`). |
+| `PSPRECOMP_VR_HUD_KEEP` | `0` | Draw the fight's HUD again on every picture. By default the pictures between two game steps show the last one again (`vr_hud_keep`). |
 | `PSPRECOMP_VR_TWO_PASS` | presence | Draws each eye on its own instead of both in one instanced draw (`psp_ge_shader.cpp`). |
 | `PSPRECOMP_MENU_RENDER_SCALE` | scale | Default for Render Scale (Menus) when none is saved (`psp_settings.cpp`); the VR app sets 3. |
 | `PSPRECOMP_XR_LOADER` | path | The OpenXR loader library to open. |
+| `PSPRECOMP_XR_TEST_TURN` | degrees | Test aid: the head is turned this far to the left (the simulated headset lies still). |
+| `PSPRECOMP_XR_TEST_FASTBOOT` | `1` | Test aid for Monado's simulated headset (20 Hz): only every tenth picture waits for it, every third in a fight. |
 | `PSPRECOMP_XR_TEST_SWITCH` | seconds | Test aid: switches the view on its own. |
-| `PSPRECOMP_VR_LOG` | presence | Every 120th picture: how each batch was placed, and each 2D draw of a fight (`psp_ge_draw.cpp`). |
+| `PSPRECOMP_VR_HUDLOG` | presence | VR: once a second everything the fight HUD and the menus draw: draw order, layer, sheet layout, owner in the HUD object, VR part, box (`games/dissidia/runtime/vr_hud.cpp`). |
+| `PSPRECOMP_VR_HUD_SCALE` | `2` | VR: the fight HUD at two pixels per PSP pixel instead of three (softer, to measure what it costs). |
+| `PSPRECOMP_VR_LOG` | presence; `2`; `3`; `4` | Every 120th picture: how each batch was placed, and each 2D draw of a fight (`psp_ge_draw.cpp`). `2` adds every 2D draw and clear, with depth and stencil state, of three pictures each of the fight, the pause menu and an EX Burst (`[VRF]`). `3` lists every 2D draw of one picture in 30 of a fight with its texture id, `4` of the menus too. |
+| `PSPRECOMP_FRAME_DUMP` | `<dir>,<first>,<step>` | With a headset it also writes both eyes' and the HUD's picture; `tools/vr_view.py` puts together what an eye sees. |
 
 ## Where each flag is referenced
 
@@ -367,7 +379,12 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_GPU_DRIVER` | `psp_gpu_driver.cpp`, `vk/psp_vk_loader.cpp` | package id (folder under the driver directory), empty = the phone's own | Vulkan driver to load through libadrenotools. Normally set from the saved `gpu_driver` setting (Settings > Drivers > GPU Driver); needs `PSPRECOMP_RENDERER=vulkan` and an Adreno GPU. A driver that crashed during start-up is skipped until it is picked again. |
 | `PSPRECOMP_GPU_DRIVER_DIR` | `psp_gpu_driver.cpp`, `psp_android.cpp` | path | Where drivers are installed (default `<app internal storage>/gpu_drivers`; it must not be on the sd card). |
 | `PSPRECOMP_GPU_DRIVER_FEEDS` | `psp_gpu_driver.cpp` | `owner/repo[,owner/repo...]` | GitHub repositories whose releases hold adrenotools driver zips (default `K11MCH1/AdrenoToolsDrivers`). |
+| `TU_DEBUG` | the Turnip driver itself | `sysmem`, `gmem`, empty | Draw straight to memory / in tiles / the driver's own guess. Unset on an Adreno 730-799: the game sets `sysmem` (`direct_drawing`). [VULKAN_PORT.md](VULKAN_PORT.md) has the numbers. |
 | `PSPRECOMP_VK_RECORD` | `vk/psp_vk_glsl.cpp` | `1` / `0` | Write every shader source handed to the SPIR-V cache to `<cache>/src/<hash>.<stage>.glsl` (default on for Android, off elsewhere): how `android/shaders/` is kept complete. |
+| `PSPRECOMP_VK_HELPER` | `0`, `1` | A second thread records the Vulkan draws (`vk/vkgl_record.h`; default on for Android, off elsewhere). |
+| `PSPRECOMP_VK_JOIN` | `0` | Draw every strip of a GE draw by itself. By default the strips of one draw go as one indexed draw (`join_segments` in `vk/vkgl_core.cpp`). |
+| `PSPRECOMP_XR_FOVEATION` | `<t1>,<t2>` | Headset: full sharpness up to the first angle from the lens' middle (as a tangent), one colour per 2x2 pixels up to the second, then per 4x4. `0.7,1.04` = 35 and 46 degrees. Goes before the setting `vr_foveation`; see VR.md. |
+| `PSPRECOMP_VK_AB` | `<pictures>,<what>` | VR, measuring: switch one thing (`hud` = the HUD kept between game steps, `join` = strips joined, `multi` = a batch's strips handed over together, `rate` = `PSPRECOMP_XR_FOVEATION`) off and on by turns, every so many pictures of a fight (6 is a good number; the turns go 0-1-1-0 and the first 360 pictures do not count). The `[AB]` lines give the chip's and the processor's time per picture for off (0) and on (1), and `work 1 - 0` the difference with its error; about 0.1 ms is the least one run can tell. |
 | `PSPRECOMP_SHADER_PACK` | `vk/psp_vk_warmup.cpp` | file | Shader pack to compile at start ("Preparing graphics"); default `shaders.pack` (cwd, then next to the executable) (Android: the APK's `assets/shaders.pack`). |
 | `PSPRECOMP_PIPE_CACHE` | `vk/vkgl_core.cpp` | 0 | 0 = no pipeline cache file / pipeline record list / start-up pipeline warm-up (`pipecache_<uuid>.bin`, `pipelines_<uuid>.rec` in the Vulkan cache folder). |
 | `PSPRECOMP_VK_SELFTEST` | `vk/psp_vk_selftest.cpp` | 0 / fail | 0 = skip the known-picture test of the Vulkan driver at start; `fail` forces it to fail (tests the OpenGL fallback). |
@@ -388,6 +405,6 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_STEAM_NO_VIRTUAL=1` | do not set `SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=1` when Steam started the game |
 | `PSPRECOMP_GAMECONTROLLERDB=<file>` | extra SDL controller mappings, loaded after the built-in SDL_GameControllerDB |
 | `PSPRECOMP_PAD_LOG=1` / `PSPRECOMP_KEY_LOG=1` | log every pad press with its PSP mask / every key and every change of the PSP buttons the game reads |
-| `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
+| `PSPRECOMP_TEST_OPEN_PAGE=padmap\|keys\|gfx\|gfxvr\|gpu[:<s>]`, `PSPRECOMP_TEST_SDL_EVENTS=<file>` | test rigs: open a remap page by itself; push scripted keyboard / mouse events |
 
 See games/dissidia/docs/controllers.md.

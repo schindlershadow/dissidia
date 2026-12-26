@@ -63,7 +63,7 @@ static GLboolean APIENTRY f_IsEnabled(GLenum cap) {
     }
 }
 static void APIENTRY f_Viewport(GLint x, GLint y, GLsizei w, GLsizei h) { GLState& s = st(); s.vp[0] = x; s.vp[1] = y; s.vp[2] = w; s.vp[3] = h; }
-static void APIENTRY f_Scissor(GLint x, GLint y, GLsizei w, GLsizei h) { int* r = st().sc_rect; r[0] = x; r[1] = y; r[2] = w; r[3] = h; }   // draws ignore it (the runtime disables the test); glClear honours it
+static void APIENTRY f_Scissor(GLint x, GLint y, GLsizei w, GLsizei h) { int* r = st().sc_rect; r[0] = x; r[1] = y; r[2] = w; r[3] = h; }
 #ifndef PSP_GLES
 static void APIENTRY f_DepthRange(GLdouble n, GLdouble f) { st().depth_range[0] = n; st().depth_range[1] = f; }
 #endif
@@ -337,7 +337,10 @@ static void APIENTRY f_UniformMatrix4fv(GLint l, GLsizei n, GLboolean tr, const 
 
 // ---- draw ----
 static void APIENTRY f_DrawArrays(GLenum mode, GLint first, GLsizei count) { draw_arrays(mode, first, count); }
-static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) { draw_multi(mode, first, count, n); }
+static void APIENTRY f_MultiDrawArrays(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n) {
+    if (!ab_on("multi")) { for (GLsizei i = 0; i < n; i++) draw_arrays(mode, first[i], count[i]); return; }
+    draw_multi(mode, first, count, n);
+}
 
 // ---- queries (diagnostics only: always "nothing drawn / 0 ns") ----
 static void APIENTRY f_GenQueries(GLsizei n, GLuint* ids) { for (GLsizei i = 0; i < n; i++) ids[i] = (GLuint)g_query_next++; }
@@ -428,6 +431,8 @@ bool active() { return g_active; }
 bool device_info(DeviceInfo* out) { return g_active && core_device_info(out); }
 bool astc_ldr(unsigned gl_format) { return g_active && astc_supported((GLenum)gl_format); }
 void set_profile(bool on) { if (g_active) core_set_profile(on); }
+void keep_images(bool on) { if (g_active) core_keep_images(on); }
+double take_gpu_ms() { return g_active ? core_take_gpu_ms() : -1; }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
 bool init(SDL_Window* window, bool vsync, std::string* err) {

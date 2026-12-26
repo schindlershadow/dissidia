@@ -27,6 +27,7 @@ struct Img {
     int w = 0, h = 0, levels = 1, valid_levels = 0;
     VkImageAspectFlags aspect = VK_IMAGE_ASPECT_COLOR_BIT;
     VkImageLayout layout = VK_IMAGE_LAYOUT_UNDEFINED;
+    bool shared_mem = false;         // its memory can be given to another image (dynamic resolution)
     uint64_t used_serial = 0;        // submission serial of the last command stream use
     uint64_t gen = 0;                // unique per created image (framebuffers compare it; handles can be reused)
     bool valid() const { return image != VK_NULL_HANDLE; }
@@ -38,7 +39,7 @@ struct SamplerParams {
     int base_level = 0, max_level = 1000;
 };
 
-struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; };   // site: the caller that made it (PSPRECOMP_VK_TEXSITES)
+struct Tex { Img img; SamplerParams sp; GLenum ifmt = 0; void* site = nullptr; bool eyes = false; };   // eyes: a headset's picture, both eyes side by side; site: the caller that made it (PSPRECOMP_VK_TEXSITES)
 struct Rbo { Img img; GLenum ifmt = 0; };
 struct Sampler { SamplerParams sp; };
 
@@ -67,6 +68,7 @@ struct Fbo {
     VkFramebuffer fb_nd = VK_NULL_HANDLE;
     VkRenderPass rp_nd = VK_NULL_HANDLE;
     uint64_t bnd_color = 0, bnd_color1 = 0;   // Img::gen of the attachments the VkFramebuffer was built from
+    uint64_t built_rate = 0, bnd_rate = 0;    // Img::gen of the shading rate image in them (headset foveation; 0 = none)
     int w = 0, h = 0;
 };
 
@@ -78,6 +80,7 @@ struct Program {
     std::string log;
     pspvk::ConvertedProgram conv;
     VkShaderModule vs = VK_NULL_HANDLE, fs = VK_NULL_HANDLE;
+    VkShaderModule fs_shared = VK_NULL_HANDLE;   // fs without its own depth write, for pixels that share a colour (create_pipeline); null: fs has none
     uint64_t vs_h = 0, fs_h = 0;        // pspvk::cache_hash of the two stages (the pipeline warm-up list names programs by these)
     uint64_t uid = 0;                   // unique per link: shader module handles can be reused after a delete, this cannot
     std::vector<uint8_t> shadow;        // uniform block contents
@@ -108,7 +111,7 @@ struct PipeKey {
     uint64_t prog = 0;
     uint64_t rp = 0;
     uint32_t topology = 0;
-    uint8_t flags = 0;            // 1 depth test, 2 depth write, 4 stencil, 8 blend, 16 cull, 32 pass has depth
+    uint8_t flags = 0;            // 1 depth test, 2 depth write, 4 stencil, 8 blend, 16 cull, 32 pass has depth, 64 every pixel its own colour in a pass with a shading rate image
     uint8_t cmask = 15;
     uint8_t depth_func = 0, stencil_func = 0, sfail = 0, zfail = 0, zpass = 0, cull = 0;
     uint8_t bsrc_rgb = 0, bdst_rgb = 0, bsrc_a = 0, bdst_a = 0, beq_rgb = 0, beq_a = 0;
@@ -123,7 +126,7 @@ struct GLState {
     // enables
     bool blend = false, depth_test = false, cull = false, stencil = false, scissor = false, discard = false;
     BlendState bl;
-    int sc_rect[4] = {0, 0, 0, 0};   // glScissor rectangle (GL origin); only glClear honours it (the flash bars along the screen edge)
+    int sc_rect[4] = {0, 0, 0, 0};   // glScissor rectangle (GL origin)
     float blend_color[4] = {0, 0, 0, 0};
     uint8_t color_mask = 15;
     GLenum depth_func = GL_LESS;
@@ -172,6 +175,8 @@ int core_hdr_white();
 std::string core_hdr_display_id();
 bool core_device_info(DeviceInfo* out);
 void core_set_profile(bool on);
+void core_keep_images(bool on);
+double core_take_gpu_ms();
 bool core_take_perf(PerfSample* out);
 int core_hdr_encoding();
 const char* core_hdr_reason();

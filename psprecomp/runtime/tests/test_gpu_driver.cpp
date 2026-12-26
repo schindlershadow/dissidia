@@ -5,6 +5,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace psp_gpu;
@@ -118,6 +119,15 @@ int main() {
         CHECK(psp_gpu::remove("pkg"));
         CHECK(installed().empty());
         CHECK(!psp_gpu::remove("../x"));
+        // the app's own package: unpacked once, under its name; put back when its library is gone
+        const std::string own = std::string(base) + "/" + sanitize_id("Test Turnip"), lib = own + "/vulkan.ad07xx.so";
+        CHECK(!bundled() && install_bundled(z, &err) && bundled() && installed().size() == 1 && access(lib.c_str(), F_OK) == 0);
+        { FILE* m = std::fopen(lib.c_str(), "ab"); CHECK(m != nullptr); if (m) { std::fputc('x', m); std::fclose(m); } }
+        struct stat st; CHECK(install_bundled(z, &err) && stat(lib.c_str(), &st) == 0 && st.st_size == 805);   // the same one is left alone
+        unlink(lib.c_str());
+        CHECK(install_bundled(z, &err) && stat(lib.c_str(), &st) == 0 && st.st_size == 804);
+        CHECK(!install_bundled(std::vector<uint8_t>(100, 0), &err));
+        CHECK(psp_gpu::remove(sanitize_id("Test Turnip")));
         // damaged input
         std::vector<uint8_t> bad = z;
         bad.resize(bad.size() / 2);
@@ -128,6 +138,9 @@ int main() {
         std::string cmd = std::string("rm -rf ") + base;
         if (std::system(cmd.c_str())) {}
     }
+    // which chips draw without tiles under Turnip: the big Adreno 7xx (measured on the 740), nothing we have not measured the like of
+    CHECK(direct_drawing("Adreno740v2") && direct_drawing("Adreno730") && direct_drawing("Adreno750v1"));
+    CHECK(!direct_drawing("Adreno710") && !direct_drawing("Adreno725v1") && !direct_drawing("Adreno660v2") && !direct_drawing("Adreno830") && !direct_drawing("Adreno7") && !direct_drawing(""));
     std::printf(g_fail ? "FAILED (%d)\n" : "OK\n", g_fail);
     return g_fail ? 1 : 0;
 }

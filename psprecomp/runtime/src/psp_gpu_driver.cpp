@@ -357,6 +357,14 @@ int gpu_generation() {
     return 0;
 }
 
+// Turnip's own guess takes tiles for our passes, and on the Adreno 740 that is 2-32 % slower in every fight measured (docs/VULKAN_PORT.md).
+// shortcut: 730-799 only, the family of the one chip measured; add others when someone has measured them.
+bool direct_drawing(const std::string& gpu_model) {
+    size_t i = 0; while (i < gpu_model.size() && !std::isdigit(static_cast<unsigned char>(gpu_model[i]))) i++;
+    const int n = std::atoi(gpu_model.c_str() + i);
+    return n >= 730 && n <= 799;
+}
+
 bool parse_meta(const std::string& json, Installed* out) {
     J j;
     if (!parse_json(json, j) || j.t != J::Obj) return false;
@@ -443,6 +451,28 @@ bool parse_releases(const std::string& json, std::vector<Remote>* out, std::stri
         }
     }
     return true;
+}
+
+static bool g_bundled = false;
+bool bundled() { return g_bundled; }
+bool install_bundled(const std::vector<uint8_t>& zip, std::string* err) {
+    std::vector<ZipEntry> ents;
+    std::vector<uint8_t> mb;
+    Installed in;
+    if (!zip_list(zip, &ents, err)) return false;
+    for (auto& z : ents) if (z.name == "meta.json" && !zip_read(zip, z, &mb, err)) return false;
+    const std::string meta(mb.begin(), mb.end());
+    if (!parse_meta(meta, &in)) { *err = "the driver's meta.json is not valid"; return false; }
+    const std::string id = sanitize_id(in.name), root = root_dir(), tmp = root + "/.tmp-" + id, fin = root + "/" + id;
+    std::string have;
+    if (!read_text(fin + "/meta.json", &have) || have != meta || !is_file(fin + "/" + in.library)) {
+        remove_tree(tmp);
+        if (!unpack_package(zip, tmp, &in, err)) { remove_tree(tmp); return false; }
+        remove_tree(fin);
+        if (rename(tmp.c_str(), fin.c_str()) != 0) { remove_tree(tmp); *err = "cannot move the driver into place"; return false; }
+        clear_crash(id);   // a new one gets a new try
+    }
+    return g_bundled = true;
 }
 
 bool unpack_package(const std::vector<uint8_t>& zip, const std::string& dir, Installed* out, std::string* err) {
@@ -587,6 +617,8 @@ void* open_vulkan(std::string* err) {
     write_file(crash_path(), id.data(), id.size());
     const std::string tmpdir = root_dir() + "/.tmp";
     make_dirs(tmpdir);
+    std::string gpu;
+    if (read_text("/sys/class/kgsl/kgsl-3d0/gpu_model", &gpu) && direct_drawing(gpu)) setenv("TU_DEBUG", "sysmem", 0);   // read by Turnip only; one that is set already wins
     void* h = adrenotools_open_libvulkan(RTLD_NOW, ADRENOTOOLS_DRIVER_CUSTOM, tmpdir.c_str(), (hook + "/").c_str(), dir.c_str(), in.library.c_str(), nullptr, nullptr);
     if (!h) { unlink(crash_path().c_str()); *err = "the system refused to load " + in.name + " (hook libraries missing or driver incompatible)"; return nullptr; }
     void* gpa = dlsym(h, "vkGetInstanceProcAddr");

@@ -85,6 +85,7 @@ void vfpu_ab_frame(double logic_ms) {
     }
 }
 
+#if !defined(__aarch64__) && !defined(_M_ARM64)   // (there: MIPSVFPUUtils.cpp)
 float vfpu_native_dot(const float* s, const float* t) {
     union { float f; uint32_t u; } d;
     d.f = vfpu_dot(s, t);
@@ -92,6 +93,7 @@ float vfpu_native_dot(const float* s, const float* t) {
     else if ((d.u & 0x7F800000) == 0) d.u &= 0xFF800000;
     return d.f;
 }
+#endif
 
 float vfpu_native_dot_raw(const float* s, const float* t) { return vfpu_dot(s, t); }
 

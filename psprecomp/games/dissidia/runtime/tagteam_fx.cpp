@@ -12,6 +12,7 @@
 #include <algorithm>
 #include "menu_layer.h"
 #include "psp_ge_draw.h"
+#include "psp_vr.h"
 #include "tagteam_hud.h"
 #include "../../../runtime/src/hle/psp_savedata_dialog.h"
 #define ENV_ONCE(name) ([]() -> const char* { static const char* e = std::getenv(name); return e; }())   // read once per call site (getenv per frame showed up in perf)
@@ -115,7 +116,52 @@ void draw_entrance(const float pos[3], float age) {
     }
 }
 
+// VR: the same as one shape in metres that stands on the floor (x to the side, y up, z towards the viewer).
+void entrance_mesh(float age, std::vector<psp_vr::MarkVertex>& m) {
+    const float t = (age - g_ent.t0) / 60.f, tp = (age - g_ent.pose_at) / 60.f, total = (g_ent.until - g_ent.t0) / 60.f, fade_out = 1.f - smooth((t - (total - 0.6f)) / 0.6f);
+    using V = psp_vr::MarkVertex;
+    const auto v = [](float x, float y, float z, float r, float g, float b, float a) { const auto u = [](float f) { return uint32_t(std::clamp(f, 0.f, 255.f)); }; return V{x, y, z, u(r) | u(g) << 8 | u(b) << 16 | u(a * 255.f) << 24}; };
+    const auto quad = [&](const V& a, const V& b, const V& c, const V& d) { m.insert(m.end(), {a, b, c, a, c, d}); };
+    const auto glow = [&](float x, float y, float z, float r, float a, int n) {
+        for (int i = 0; i < n; i++) { const float p = 6.2831853f * i / n, q = 6.2831853f * (i + 1) / n; m.insert(m.end(), {v(x, y, z, 235, 245, 255, a), v(x + r * std::cos(p), y + r * std::sin(p), z, 150, 200, 255, 0.f), v(x + r * std::cos(q), y + r * std::sin(q), z, 150, 200, 255, 0.f)}); }
+    };
+    const auto ring = [&](float r, float a) {   // on the floor, soft on both sides
+        constexpr int n = 40;
+        for (int i = 0; a > 0.01f && i < n; i++) for (const float side : {-0.12f, 0.12f}) {
+            const float p = 6.2831853f * i / n, q = 6.2831853f * (i + 1) / n, o = r + side;
+            quad(v(r * std::cos(p), 0.03f, r * std::sin(p), 200, 230, 255, a), v(o * std::cos(p), 0.03f, o * std::sin(p), 150, 200, 255, 0.f), v(o * std::cos(q), 0.03f, o * std::sin(q), 150, 200, 255, 0.f), v(r * std::cos(q), 0.03f, r * std::sin(q), 200, 230, 255, a));
+        }
+    };
+    const float col = smooth(t / 0.25f) * (tp < 0 ? 1.f : 1.f - smooth(tp / 0.5f)) * fade_out;
+    if (col > 0.01f) {
+        constexpr int nx = 14, ny = 10; constexpr float half = 0.85f;
+        const auto at = [&](int i, int j) {
+            const float x = half * 2.4f * (2.f * i / nx - 1.f), h = float(j) / ny, d = x / half, core = std::exp(-d * d * 4.f), edge = i % nx ? std::exp(-d * d * 0.7f) * 0.5f : 0.f;
+            return v(x, 5.f * h, 0.f, 150.f + 100.f * core, 200.f + 50.f * core, 255.f, std::min(1.f, (core + edge) * std::pow(1.f - h, 0.7f) * (0.75f + 0.25f * std::sin(9.f * h - 10.f * t)) * col));
+        };
+        for (int i = 0; i < nx; i++) for (int j = 0; j < ny; j++) quad(at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1));
+        glow(0.f, 0.2f, 0.f, 1.3f, 0.55f * col, 24);
+    }
+    if (tp < 0) ring(0.3f + 1.2f * smooth(t), 0.7f * smooth(t / 0.2f) * fade_out);
+    else if (tp < 0.6f) ring(0.6f + 3.f * smooth(tp / 0.6f), 0.8f * (1.f - smooth(tp / 0.6f)));
+    if (t < 0.35f) glow(0.f, 0.85f, 0.f, 1.4f * (0.6f + t * 2.f), 0.9f * (1.f - smooth(t / 0.35f)), 24);
+    if (tp >= 0 && tp < 0.45f) glow(0.f, 0.85f, 0.f, 1.6f + 0.5f * tp, 0.85f * (1.f - smooth(tp / 0.45f)), 24);
+    for (int i = 0; i < 44; i++) {   // the sparks, as in draw_entrance
+        const float life = 0.9f + 0.6f * hash01(i * 7u + 1u), born = hash01(i * 13u + 5u) * 1.2f; float k = (t - born) / life;
+        if (k < 0.f || (t - born > life && tp > 0.4f)) continue;
+        k = std::fmod(k, 1.f);
+        const float ang = 6.2831853f * hash01(i * 31u + 3u) + k * 1.5f, r = 0.25f + 0.55f * hash01(i * 17u + 9u);
+        glow(std::cos(ang) * r, 0.1f + 2.4f * k, std::sin(ang) * r, 0.03f + 0.03f * hash01(i * 3u), std::sin(3.14159f * k) * 0.9f * fade_out, 8);
+    }
+}
+
 }  // namespace
+void tagteam_fx_marks(std::vector<psp_vr::WorldMark>& out) {   // (called with the HUD's mutex held)
+    if (!g_fx_have) return;
+    psp_vr::WorldMark w{{g_fx_pos[0], g_fx_pos[1], g_fx_pos[2]}, 0, 1.f, 0.f, 1.f}; w.upright = true;
+    entrance_mesh(g_fx_age, w.mesh);
+    if (!w.mesh.empty()) out.push_back(std::move(w));
+}
 bool tagteam_fx_project(const float p[3], float& sx, float& sy) { std::lock_guard<std::recursive_mutex> hl_(tagteam_hud_mutex()); return project(p, sx, sy); }
 
 // tagteam.cpp: the entrance of a member (warp-in from now, the pose at pose_at, the end at until; battle ages in 60ths)

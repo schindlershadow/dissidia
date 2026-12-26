@@ -197,3 +197,42 @@ Our controllers: guest block `0x0B810000` (`TAGTEAM_CHASE2`), controllers 1 and 
 | `FUN_08B38A0C(out, walker, pad, camera)` | Walker input (world map via `FUN_08B36D2C`, and the player's fighter in battle): four logical walk bits -> camera-space step at `sp+0x40` (x or z = +-1, or y with walker `+0x5B1` bit 0x20), rotated by the inverted camera matrix (`FUN_0885EA88` .. `FUN_089A3F40`) or copied (`FUN_089A3BC8`, walker `+0x5B1` bit 0x40), then normalised. So walks are 8-way whatever the stick says. |
 | `FUN_08871BD0` | Pad auto-repeat; counts down by max(step, 2.0). Reload: pad manager `+0x25C` delay 30, `+0x260` interval 4. |
 | `FUN_0890CE58` (NET_PACK) | Packs the local pad into the 16-bit input word (stick survives only as 4 virtual D-pad bits). `FUN_0890D090` unpack every player's word into the pad slots (stick = 0x00 / 0x80 / 0xFF per axis) and run the stick processor on each slot. `FUN_0890D664` = net object reads the local pad. `FUN_0890CD90` = the check value sent every tenth frame. |
+
+## UI manager: who draws which sprite (VR, 23 Dec 2026) [C]
+The menus' sheets: [menu-sheets.md](menu-sheets.md).
+* `FUN_088D16F4(mgr = *0x089D7830, list)` draws every sheet: +0x00 first node (next +0x3C), +0x0C definition, +0x10 texture, +0x14 flags, +0x1C / +0x20 callback and argument when it has no texture (`FUN_088DB318`), +0x24 next sheet. `FUN_088D0700(mgr, group, layout, texture set)` makes one.
+* Per sheet it calls `FUN_088DBE64(time, sheet, ..)` for each node (fills the array at mgr+0x10, count +0x14, 0x50 bytes each: +0 pointer to the sprite index byte, +8 node), then draws the quads in that order with `FUN_089A05F0(4, 0x80011E, 4, quads, 0, vertices)`; quads of an entry = `*(def[1] + 8 * index)`. One call can hold several nodes.
+* A node: +0x10 / +0x14 position, +0x18 / +0x1C scale, +0x2B alpha. The HUD object (`bs+0x7A4`) points to its nodes, so a node's owner is the struct with the pointer: +0x18 + 0xD8 * side HP damage taken by that side ("HIT!", digits; fixed places, row 79, column 102 / 378), +0x200 + 0x54 * k Bravery left / right / stage, +0x36C 14 popups, +0x82C + 0xDC * side status panel, +0x9E4 + 0x28 * side portrait, +0xA8C.. booster, accessories, message lines.
+* Not reachable that way, by layout id: 0x200 BREAK label, 0x204 Bravery orbs, 0x220 message text, 0x222 target ring and off-screen pointer, 0x21A attack name box, 0x246 / 0x248 a burst's prompt line and gauge.
+* Drawn by the HUD's own code (`FUN_089DD80C`): HP digits `FUN_089E5CAC` (side +0xC), accessory row `FUN_089E2630` (side +0x5C), booster number `FUN_089E2CC4` (side +0x10), timer `FUN_089ED3A0`. `FUN_089E95E0(side)`: 0 = shown left, 1 = right.
+
+## HUD textures by content id (VR, 23 Dec 2026) [C]
+The runtime's texture content ids tell the fight's 2D draws apart (named in `runtime/framerate.cpp`, used by the VR HUD):
+target ring `53F4A5375C72ED7D` and `B92A42C70CD0F644`; HP damage digits `9D3B9E83403A7369`; Bravery damage digits `00D0D604541AB9EF`;
+status panel atlas `C3761F427B671E53`.
+
+## Lock-on crosshair and attack direction (VR, 23 Dec 2026) [C]
+* `FUN_08B41BDC(crosshair, actor)` (battle overlay, every tick) works out where the crosshair goes: `+0` and `+1` bytes both set = shown, `+0x2C..+0x34` the lock point in the world (a bone of the target, EX core or assist), `+0x3C` the target (0: none). The VR ring stands there (`vr_hud.cpp` `lock_hook`). Sheet layout 0x222 is the game's own picture of it.
+* `FUN_08849B50(ctx, actor, target, class)` works out the direction bits of a move request (`ctx+0x78`). Attacks only use 0x200000 (towards) and 0x400000 (away). For a human these come from the pad's virtual UP / DOWN (`FUN_08B32AC4` / `FUN_08B32B6C`), so they are relative to the game's camera, not to the opponent: whoever turns the view must hand the game an UP that still means "towards" (`input.cpp` `turn_own_stick`, `psp_vr::attack_turn`).
+
+## Floating Bravery numbers (VR, 24 Dec 2026) [C]
+* `FUN_08858CB8(list = *0x089D4DC8 + 400, victim, amount, kind)` asks for one number; kind bit 0 = critical, bit 1 = HP regained. It names the fighter, so it is right with any number of fighters. Callers: `FUN_08AE6D2C` (a Bravery hit), `FUN_08AE19CC` (Bravery lost to the stage pool), `FUN_08AEFDE0`, `FUN_08B33938` and the heal `FUN_08842D18` (HP regained).
+* The list: 10 entries of 0x50 from `+0x10`, first `+0x330`, count `+0x334`. Update `FUN_08858758` / `FUN_08858AE0`, draw `FUN_0885883C`. Place: the victim's `+0x100` (the middle of the body).
+* Colours: white on a foe, red (255, 50, 50) on a human player, green (63, 223, 127) for HP regained. None is shown when the victim is off the game's screen.
+* `vr_hud.cpp` `number_hook` takes the request, also in a rollback's re-simulation, where a number asked for before is kept and one not asked for again is dropped.
+
+## Summon picture and effects [C, seen in the simulator]
+
+* The creature, its wash and its name are UI sheets with layout ids `0x7200..0x72FF` (`FUN_088D0700` argument 3); no HUD struct owns their nodes.
+* Its flash (layout `0x23E`), the band behind its name (`0x20E`) and the darkening (`0x208`) are ordinary sheets that an EX Burst uses too.
+* The fire and light: `FUN_08AFC870` starts an effect of the group `s_menu_%s_effe`. Per side a struct at `0x09B6C288 + 0x10 * side`: `+0x0` group, `+0xC` the effect instance (0 = none; `+0xDC` bit `0x100` set). The game places it about 4 m before its own camera.
+* The pointer `+0xC` is left behind when the effect ends, and the game gives the same instance to the next attack. It is the summon's only while the instance's `+0xC8` (its group) equals the slot's `+0x0` (`vr_hud.cpp` `summon_fx`).
+* Effect instance -> drawn parts: the instance's `+0xCC` is a handle of 0x50 bytes (`FUN_088A4D7C`); each FEP part has the same handle at `+0x1A0` (with the callback `FUN_088A4EE8` at `+0x19C`). All pieces are drawn by `FUN_0894A960` / `FUN_08949E2C` (writer, part, piece, pass); `FUN_0894A93C` / `FUN_08949E08` only call them. The instance's `+0x1FC` list holds sounds and other timeline objects, not parts.
+
+## Scenes the game films (VR, 23 Dec 2026) [C]
+* `*0x089D6A10 + 72` (battle phase) is 3 only in the fight itself; the lines before it, the final hit and the result have other values, and the game's own camera cuts between shots.
+* A weapon that is not in the hand stays attached to the fighter but is put into the floor (fighter `+0x3C0` = the floor's height): before a fight Lightning's gunblade stands upright in it, only its tip above; after a win it is folded and half in it. The same with VR off, where no shot shows it.
+* In an EX Burst the fighters' own positions (`+0x80`) are about 100 m above the place where they are drawn.
+* The black at the start of an EX Burst is a pane right before the game's camera that breaks and shows the room behind it (task `GLASS_CRACK__Draw`, `FUN_0888815C` -> `FUN_08ACE908(*0x08ACEE24)`; `+8` = active, and its first draw stores the camera in it, so it must run). The flat game looks the same. Views 1 and 2 leave its draws out (`kBurstVeil`).
+* HP hits and the final hit lay a copy of the last picture (texture `0x04178000`, 256 texels wide) over all 480 columns with a repeating texture (u 0 to 1.875). Our copy is 480 wide and does not repeat, so in the flat game the part right of column 256 is darker, with a straight edge. Not fixed; a headset leaves that draw out.
+* Test script: `<ms> mark summon <stone>` starts the player's summon, `<ms> mark summon <stone> cpu` the opponent's (`runtime/framerate.cpp`). The game refuses most stone ids.

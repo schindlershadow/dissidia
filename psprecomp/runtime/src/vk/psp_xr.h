@@ -13,11 +13,17 @@ VkResult create_instance(const VkInstanceCreateInfo* info, VkInstance* out);
 VkPhysicalDevice physical_device(VkInstance inst);
 VkResult create_device(VkPhysicalDevice phys, const VkDeviceCreateInfo* info, VkDevice* out);
 bool create_session(VkInstance inst, VkPhysicalDevice phys, VkDevice dev, uint32_t queue_family, std::string* err);
-enum Layer { SCENE, PANEL };      // the 3D picture (both eyes side by side), and the panel over it
+enum Layer { SCENE, HUD, PANEL, LAYERS };   // the 3D picture (both eyes side by side), the game's 2D over it, the panel (menus, our own messages)
 /// The w x h image to fill for the frame being ended; VK_NULL_HANDLE when there is nothing to show.
-/// It comes and goes in COLOR_ATTACHMENT_OPTIMAL. A new size makes new images: the device must be idle then (size_changes).
-VkImage acquire(Layer l, int w, int h);
+/// It comes and goes in COLOR_ATTACHMENT_OPTIMAL. A new size makes new images: the device must be idle then (size_changes). The scene
+/// keeps the largest size it had (dynamic resolution, psp_dynres.h) and fills the first w x h of it; iw x ih = the whole image.
+VkImage acquire(Layer l, int w, int h, int* iw, int* ih);
 bool size_changes(Layer l, int w, int h);
+void keep_hud();                       // the HUD shown last once more
+float last_work_ms();
+void set_hud_parts(unsigned parts);   // the parts of the HUD layer to show, a bit each; the rest of its picture holds nothing useful
 void end_frame();                 // after the queue submit: hands the picture to the headset
+void end_session();               // pictures, spaces and session; before the Vulkan device goes. The game draws for a flat screen again.
+void stop();                      // the rest, after the Vulkan instance; both do nothing when there is nothing left
 void next_frame();                // events, controllers, wait for the headset's rhythm, the new head pose
 }  // namespace psp_xr

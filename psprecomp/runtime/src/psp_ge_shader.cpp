@@ -94,7 +94,17 @@ static GLuint compile_shader_n(GLenum type, const char* const* srcs, int n) {
 static GLint g_u_eye1 = -1, g_u_eye_clip = -1;
 static bool g_eye_instanced = false;   // both eyes in one draw: copy 0 to the left half, copy 1 to the right half of the target
 bool ge_shader_eyes_instanced() { return g_eye_instanced; }
-static GLint g_u_eye = -1, g_u_eye_scene = -1, g_u_eye_tex = -1;
+static GLint g_u_eye = -1, g_u_eye_scene = -1, g_u_eye_tex = -1, g_u_ink = -1;
+// The Quest's chip skips whole blocks of a picture that its coarse depth says are hidden, and gets it wrong in EX Bursts (square holes in Kain, or no
+// Kain at all). A pixel that writes its depth itself is never skipped. PSPRECOMP_VR_DEPTH=0/1: off / on.
+static bool own_depth() {
+#ifdef __ANDROID__
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_VR_DEPTH"); return !e || e[0] != '0'; }();
+#else
+    static const bool on = [] { const char* e = std::getenv("PSPRECOMP_VR_DEPTH"); return e && e[0] != '0'; }();
+#endif
+    return on;
+}
 static std::string vr_vertex_src() {
     std::string s = k_vertex_shader_src;
     s.replace(s.find("void main()"), 11, "void ge_main()");
@@ -106,7 +116,12 @@ static std::string vr_vertex_src() {
 static std::string vr_fragment_src() {
     std::string s = k_fragment_shader_src;
     s.insert(s.find("vec4 tex = texture(u_texture, tc);"), "tc.x = tc.x * u_eye_tex.x + u_eye_tex.y;\n        ");
-    s.insert(s.find("void main()"), "uniform vec2 u_eye_tex;\n");
+    if (own_depth()) s.insert(s.find("{", s.find("void main()")) + 1, "\n    gl_FragDepth = gl_FragCoord.z;");
+    // a drawing on white paper (psp_vr::HudPart::ink): the paper's white (252 of 255) becomes see-through, the ink a little stronger than on paper; y, z: fades along the picture's rows
+    const std::string end = "frag_color = clamp(color, 0.0, 1.0);";
+    s.insert(s.find(end) + end.size(), "\n    if (u_ink.x > 0.5) { float w = min(1.0, min(frag_color.r, min(frag_color.g, frag_color.b)) / 0.985); float a = 1.0 - w; "
+                                       "frag_color = vec4(clamp((frag_color.rgb - vec3(w)) / max(a, 0.004), 0.0, 1.0), frag_color.a * min(1.0, a * 1.4) * clamp(u_ink.y + u_ink.z * gl_FragCoord.y, 0.0, 1.0)); }");
+    s.insert(s.find("void main()"), "uniform vec2 u_eye_tex;\nuniform vec3 u_ink;\n");
     return s;
 }
 void ge_shader_set_eyes(const float m0[16], const float m1[16], bool scene) {
@@ -123,6 +138,11 @@ void ge_shader_set_eye(const float m[16], bool scene, float tex_scale, float tex
     if (u_changed(g_u_eye, m, 16 * sizeof(float))) glUniformMatrix4fv(g_u_eye, 1, GL_FALSE, m);
     const float t[2] = {tex_scale, tex_offset};
     if (u_changed(g_u_eye_tex, t, sizeof t)) glUniform2f(g_u_eye_tex, t[0], t[1]);
+}
+
+void ge_shader_set_ink(float on, float base, float per_row) {
+    const float v[3] = {on, base, per_row};
+    if (u_changed(g_u_ink, v, sizeof v)) glUniform3f(g_u_ink, on, base, per_row);
 }
 
 void ge_shader_init() {
@@ -172,7 +192,7 @@ void ge_shader_init() {
 
     if (g_program) {
         ge_shader_query_locations(g_program, &g_uniforms);
-        g_u_eye = glGetUniformLocation(g_program, "u_eye"); g_u_eye1 = glGetUniformLocation(g_program, "u_eye1"); g_u_eye_clip = glGetUniformLocation(g_program, "u_eye_clip"); g_u_eye_scene = glGetUniformLocation(g_program, "u_eye_scene"); g_u_eye_tex = glGetUniformLocation(g_program, "u_eye_tex");
+        g_u_eye = glGetUniformLocation(g_program, "u_eye"); g_u_eye1 = glGetUniformLocation(g_program, "u_eye1"); g_u_eye_clip = glGetUniformLocation(g_program, "u_eye_clip"); g_u_eye_scene = glGetUniformLocation(g_program, "u_eye_scene"); g_u_eye_tex = glGetUniformLocation(g_program, "u_eye_tex"); g_u_ink = glGetUniformLocation(g_program, "u_ink");
         ge_shader_invalidate_cache();
 
         std::fprintf(stderr,

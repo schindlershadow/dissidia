@@ -49,7 +49,7 @@ static HleTraceSlot g_trace_slots[HLE_TRACE_MAX_SLOTS];
 static int g_trace_slot_count = 0;
 
 // ---- game-thread HLE call log + pre-call hook (rollback netcode) ----
-// PSPRECOMP_HLE_GAMELOG=1: counts every HLE call by the game thread (psp_spike::tl_game) per function;
+// PSPRECOMP_HLE_GAMELOG=1: counts every HLE call by the game thread (psp_spike::on_game) per function;
 // psp_hle_gamelog_take() returns the counts since the last take (rollback.cpp logs them per frame). The counters are
 // game-thread only.
 //
@@ -93,13 +93,13 @@ static bool hle_trace_match(const char* name) {
 static void hle_trace_call(int slot, uint8_t* rdram,
                            recomp_context* ctx) {
     const auto& s = g_trace_slots[slot];
-    if (psp_spike::tl_game) {
+    if (psp_spike::on_game()) {
         if (g_hle_gamelog) g_gl_counts[slot]++;
         if (g_hle_call_hook && g_slot_hard[slot]) g_hle_call_hook(s.name, rdram, ctx);
     }
     if (!g_hle_trace_enabled && !psp_spike::enabled) { s.original(rdram, ctx); return; }
     if (!g_hle_trace_enabled) {   // spike logger only: time the call, no trace output
-        if (!psp_spike::tl_game) { s.original(rdram, ctx); return; }
+        if (!psp_spike::on_game()) { s.original(rdram, ctx); return; }
         psp_spike::hle_begin(slot, s.name);
         const uint64_t t0 = psp_spike::ticks();
         s.original(rdram, ctx);

@@ -3,8 +3,11 @@
 #include "psp_env_hot.h"
 #include "vkgl.h"
 #include "vkgl_internal.h"
+#include "vkgl_memfit.h"
+#include "vkgl_record.h"
 #ifdef PSPRECOMP_OPENXR
 #include "psp_xr.h"
+#include "psp_vr.h"
 #endif
 #include "../../include/psp_perfline.h"
 #include "../../include/psp_post.h"
@@ -61,6 +64,7 @@ struct Frame {
     size_t pool_idx = 0;
     std::unordered_map<uint64_t, VkDescriptorSet> tex_sets;
     std::vector<std::function<void()>> deferred;
+    int ab = -1;                         // PSPRECOMP_VK_AB: the state it was drawn in, -1 = not counted
     uint64_t end_serial = 0;             // last submission serial of the frame (valid once its fence is pending)
 };
 
@@ -100,6 +104,7 @@ struct Globals {
     std::unordered_map<uint64_t, VkRenderPass> render_passes;
     // Pipeline warm-up (see "Pipeline cache" below): which formats a render pass has, the pipelines built ahead of play, and the list of pipelines the game has asked for
     std::unordered_map<VkRenderPass, std::array<VkFormat, 3>> rp_fmt;
+    std::unordered_set<VkRenderPass> rate_passes;   // those with a shading rate image
     std::unordered_map<PipeKey, VkPipeline, PipeKeyHash> pre_pipes;
     std::unordered_set<std::string> rec_seen;
     std::vector<std::string> rec_new;
@@ -120,6 +125,7 @@ struct Globals {
     uint64_t joined_strips = 0, joined_draws = 0;   // join_segments
     uint64_t conflict_copies = 0, conflict_bytes = 0;   // buffer stores copied because a write overlapped unfinished reads
     double gpu_ms_sum = 0; uint64_t gpu_ms_n = 0;
+    double dr_gpu_sum = 0; uint64_t dr_gpu_n = 0;                       // dynamic resolution's (core_take_gpu_ms)
     double ov_gpu_sum = 0; uint64_t ov_gpu_n = 0;                       // the overlay's own GPU-time window (core_take_perf)
     std::unordered_map<std::string, std::pair<double, uint64_t>> ov_pp;  // pass label -> (ms, count) for the overlay
     std::atomic<bool> want_prof{false};                                    // overlay on: record the per-pass profile
@@ -129,8 +135,19 @@ struct Globals {
     uint64_t n_submit = 0;
     float ts_period = 1.0f;
     bool no_present = false;
-    Img xr_mid[2];                    // headset: the scene / the panel the right way up, before the copy into the OpenXR image
-    GLuint xr_scene = 0;              // set_xr_scene
+    VkRenderPass xr_pass = VK_NULL_HANDLE; VkPipeline xr_pipe = VK_NULL_HANDLE;   // headset: draws a picture the right way up into the OpenXR image
+    std::unordered_map<VkImage, std::pair<VkImageView, VkFramebuffer>> xr_targets[3];   // by psp_xr::Layer: its OpenXR images
+    unsigned xr_hud_parts = 0;
+    bool xr_panel = false;            // something was drawn on the panel (framebuffer 0) since the last present
+    GLuint xr_scene = 0, xr_hud = 0;  // set_xr_scene, set_xr_hud
+    bool xr_hud_keep = false;            // keep_xr_hud
+    float fov_at[2] = {};                // foveation: full sharpness up to the first, one colour per 2x2 pixels up to the second (tangent of the angle from the lens' middle), then per 4x4; 0 = off
+    Img rate_map;                        // its shading rate image, for targets of rate_w x rate_h
+    int rate_w = 0, rate_h = 0;
+    bool fov_env = false, full_rate = false;   // PSPRECOMP_XR_FOVEATION is set; set_full_rate
+    PFN_vkCreateRenderPass2KHR create_rp2 = nullptr;
+    int ab_every = 0, ab = 1, ab_n = 0; std::string ab_what;  // PSPRECOMP_VK_AB
+    double ab_gpu[2] = {}, ab_work[2] = {}; uint64_t ab_ng[2] = {}, ab_nw[2] = {};
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -143,7 +160,7 @@ struct Globals {
     VkRenderPass pass_rp = VK_NULL_HANDLE;
     int pass_w = 0, pass_h = 0;
     VkPipeline bound_pipe = VK_NULL_HANDLE;
-    int cache_vp[4] = {-1, -1, -1, -1};
+    int cache_vp[4] = {-1, -1, -1, -1}, cache_sc[4] = {-1, -1, -1, -1};
     double cache_dr[2] = {-1, -1};
     float cache_bc[4] = {-1, -1, -1, -1};
     int cache_st[3] = {-1, -1, -1};
@@ -196,6 +213,25 @@ size_t PipeKeyHash::operator()(const PipeKey& k) const {
 // ------------------------------------------------------------------------------------------------------------------
 
 static Frame& fr() { return G->frames[G->cur]; }
+// The draws of a pass are recorded by a helper thread (vkgl_record.h): the driver's part of a draw was a seventh of the render thread's time on the
+// Quest 3. Anything else that needs a command buffer (main_cb, upload_cb, main_now) first has the draws before it finished.
+// PSPRECOMP_VK_HELPER=0/1: off / on (default: on Android, where cores are slow and drivers do this work in the caller's thread).
+static Recorder* rec() {
+    static Recorder* const r = [] {
+        const char* e = ENV_HOT("PSPRECOMP_VK_HELPER");
+#ifdef __ANDROID__
+        const bool on = !e || e[0] != '0';
+#else
+        const bool on = e && e[0] && e[0] != '0';
+#endif
+        if (!on) return static_cast<Recorder*>(nullptr);
+        return new Recorder(true);   // (never freed: idle once the last frame is submitted)
+    }();
+    return r;
+}
+static void rec_drain() { if (Recorder* r = rec()) r->drain(); }
+template <class F> static void cmd(F f, const void* extra = nullptr, size_t n = 0) { if (Recorder* r = rec()) r->put(f, extra, n); else f(extra); }
+static VkCommandBuffer main_now() { rec_drain(); return fr().main; }
 static constexpr int kPpMax = 256;
 // Per-pass GPU profile: a stamp outside render passes whenever the kind of work changes; the time up to the next stamp is
 // charged to `label`. Only with PSPRECOMP_VK_PASSPROF=1.
@@ -232,6 +268,7 @@ static VkCommandBuffer new_cb(Frame& f) {
     return cb;
 }
 static VkCommandBuffer main_cb() {
+    rec_drain();
     Frame& f = fr();
     if (!f.main_open) {
         f.main = new_cb(f);
@@ -245,13 +282,59 @@ static VkCommandBuffer main_cb() {
     }
     return f.main;
 }
-static VkCommandBuffer upload_cb() { Frame& f = fr(); if (!f.upload_open) { f.upload = new_cb(f); f.upload_open = true; } return f.upload; }
+static VkCommandBuffer upload_cb() { rec_drain(); /* (one command pool) */ Frame& f = fr(); if (!f.upload_open) { f.upload = new_cb(f); f.upload_open = true; } return f.upload; }
 
 static void destroy_buffer_now(Buffer& b) {
     if (b.buf) vmaDestroyBuffer(g().vma, b.buf, b.alloc);
     b = Buffer{};
 }
+// Dynamic resolution (core_keep_images): getting memory for a large render target can take the driver over 10 ms, a visible hitch
+// at every scale switch. So while it is on, the memory of deleted render targets is kept and new ones of any size are placed in
+// it. Only targets the GPU is done with get here. Oldest first; over the limit they go.
+static bool g_keep_images = false;
+static std::vector<VmaAllocation> g_kept;
+static constexpr VkDeviceSize kKeepBytes = VkDeviceSize(1024) << 20;
+static VkDeviceSize alloc_size(VmaAllocation a) { VmaAllocationInfo i{}; vmaGetAllocationInfo(g().vma, a, &i); return i.size; }
+static void free_img(Img& im);
 static void destroy_img_now(Img& im) {
+    if (g_keep_images && im.shared_mem && im.alloc) {
+        g_kept.push_back(im.alloc);
+        im.alloc = nullptr;   // free_img leaves the memory alone
+        VkDeviceSize sum = 0;
+        for (VmaAllocation k : g_kept) sum += alloc_size(k);
+        while (sum > kKeepBytes) { sum -= alloc_size(g_kept.front()); vmaFreeMemory(g().vma, g_kept.front()); g_kept.erase(g_kept.begin()); }
+    }
+    free_img(im);
+}
+void core_keep_images(bool on) {
+    g_keep_images = on;
+    if (!on) { for (VmaAllocation k : g_kept) vmaFreeMemory(g().vma, k); g_kept.clear(); }
+}
+// A render target in the smallest kept memory that fits (a tiny one does not take a huge block), else in new memory with a quarter to spare (one 0.1x step up needs up to
+// 21 % more). False: nothing made, the caller takes the normal way.
+static bool create_shared_img(const VkImageCreateInfo& ii, Img& n) {
+    if (vkCreateImage(g().dev, &ii, nullptr, &n.image) != VK_SUCCESS) { n.image = VK_NULL_HANDLE; return false; }
+    VkMemoryRequirements rq{};
+    vkGetImageMemoryRequirements(g().dev, n.image, &rq);
+    std::vector<VkglKept> kept;
+    for (VmaAllocation k : g_kept) {
+        VmaAllocationInfo a{};
+        vmaGetAllocationInfo(g().vma, k, &a);
+        kept.push_back({a.size, a.offset, a.memoryType});
+    }
+    const int best = vkgl_best_fit(kept, rq.size, rq.alignment, rq.memoryTypeBits);
+    if (best >= 0) { n.alloc = g_kept[size_t(best)]; g_kept.erase(g_kept.begin() + best); }
+    else {
+        rq.size += rq.size / 4;
+        VmaAllocationCreateInfo ai{}; ai.usage = VMA_MEMORY_USAGE_GPU_ONLY;
+        if (vmaAllocateMemory(g().vma, &rq, &ai, &n.alloc, nullptr) != VK_SUCCESS) n.alloc = nullptr;
+    }
+    if (n.alloc && vmaBindImageMemory(g().vma, n.alloc, n.image) == VK_SUCCESS) { n.shared_mem = true; return true; }
+    vmaDestroyImage(g().vma, n.image, n.alloc);
+    n = Img{};
+    return false;
+}
+static void free_img(Img& im) {
     if (im.att_view && im.att_view != im.view) vkDestroyImageView(g().dev, im.att_view, nullptr);
     if (im.view) vkDestroyImageView(g().dev, im.view, nullptr);
     if (im.image) vmaDestroyImage(g().vma, im.image, im.alloc);
@@ -307,6 +390,9 @@ static void frame_begin(int i) {
             g().gpu_ms_n++;
             g().ov_gpu_sum += ns * g().ts_period * 1e-6;
             g().ov_gpu_n++;
+            g().dr_gpu_sum += ns * g().ts_period * 1e-6;
+            g().dr_gpu_n++;
+            if (f.ab >= 0) { g().ab_gpu[f.ab] += ns * g().ts_period * 1e-6; g().ab_ng[f.ab]++; }
         }
     }
     if (f.pp && f.pp_labels.size() > 1) {
@@ -340,7 +426,7 @@ static const char* g_end_reason = "?";
 static void end_pass();
 
 static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, VkSemaphore signal, VkFence fence_in, bool wait) {
-    g_end_reason = "submit"; end_pass();
+    g_end_reason = "submit"; end_pass(); rec_drain();
     if (fr().main_open && g().passprof) pp_mark(fr().main, "other");
     Tmr tm(&g().t_submit); g().n_submit++;
     psp_perfline::RtScope pf_submit(psp_perfline::RT_SUBMIT);
@@ -423,7 +509,7 @@ static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
     im.layout = nl;
 }
 
-static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect) {
+static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool target = false) {
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = fmt; ii.extent = {(uint32_t)w, (uint32_t)h, 1};
     ii.mipLevels = (uint32_t)levels; ii.arrayLayers = 1; ii.samples = VK_SAMPLE_COUNT_1_BIT;
@@ -435,15 +521,17 @@ static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageU
     // images share blocks; the big ones (screen-size targets) keep what the driver prefers.
     static const bool own_old = std::getenv("PSPRECOMP_VK_OWNBLOCK_OLD") != nullptr;
     static const bool test_own = std::getenv("PSPRECOMP_VK_TEST_OWNBLOCK") != nullptr;   // test aid: as if this driver preferred it too
-    VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
-    if (r == VK_SUCCESS) {
-        VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
-        if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
-        else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
-        if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
-        if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+    if (!(target && g_keep_images && create_shared_img(ii, n))) {
+        VkResult r = vkCreateImage(g().dev, &ii, nullptr, &n.image);
+        if (r == VK_SUCCESS) {
+            VkMemoryRequirements mr; vkGetImageMemoryRequirements(g().dev, n.image, &mr);
+            if (!own_old && mr.size < (16u << 20)) r = vmaAllocateMemory(g().vma, &mr, &ai, &n.alloc, nullptr);
+            else { if (test_own) ai.flags |= VMA_ALLOCATION_CREATE_DEDICATED_MEMORY_BIT; r = vmaAllocateMemoryForImage(g().vma, n.image, &ai, &n.alloc, nullptr); }
+            if (r == VK_SUCCESS) r = vmaBindImageMemory(g().vma, n.alloc, n.image);
+            if (r != VK_SUCCESS) vmaDestroyImage(g().vma, n.image, n.alloc);
+        }
+        if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     }
-    if (r != VK_SUCCESS) { std::fprintf(stderr, "[VKGL] image %dx%d fmt %d failed (%d)\n", w, h, (int)fmt, (int)r); return false; }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = n.image; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = fmt;
     const bool ds = (aspect & VK_IMAGE_ASPECT_DEPTH_BIT) != 0;
@@ -506,8 +594,8 @@ void del_sampler(GLuint id) { if (get_sampler(id)) g().smp[id].reset(); }
 void del_shader(GLuint id) { if (get_shader(id)) g().shd[id].reset(); }
 void del_prog(GLuint id) {
     if (Program* p = get_prog(id)) {
-        VkShaderModule vs = p->vs, fs = p->fs;
-        defer([vs, fs]() { if (vs) vkDestroyShaderModule(G->dev, vs, nullptr); if (fs) vkDestroyShaderModule(G->dev, fs, nullptr); });
+        VkShaderModule vs = p->vs, fs = p->fs, sh = p->fs_shared;
+        defer([vs, fs, sh]() { if (sh) vkDestroyShaderModule(G->dev, sh, nullptr); if (vs) vkDestroyShaderModule(G->dev, vs, nullptr); if (fs) vkDestroyShaderModule(G->dev, fs, nullptr); });
         g().prg[id].reset();
     }
 }
@@ -641,8 +729,8 @@ void tex_image(GLuint id, int level, GLenum ifmt, int w, int h, GLenum fmt, GLen
             defer_destroy(t->img);
             t->img = Img{};
             const bool ok = fi.depth
-                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT)
-                : create_img(t->img, fi.vk, w, h, mip_count(w, h), kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+                ? create_img(t->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, !data)
+                : create_img(t->img, fi.vk, w, h, mip_count(w, h), kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, !data);
             if (!ok) return;
         }
         t->ifmt = ifmt;
@@ -750,18 +838,18 @@ void rbo_storage(GLuint id, GLenum ifmt, int w, int h) {
     defer_destroy(r->img);
     r->img = Img{};
     r->ifmt = ifmt;
-    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT);
-    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+    if (fi.depth) create_img(r->img, fi.vk, w, h, 1, VK_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT | VK_IMAGE_USAGE_SAMPLED_BIT, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT, true);
+    else create_img(r->img, fi.vk, w, h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
 }
 
 // ------------------------------------------------------------------------------------------------------------------
 // Render passes and framebuffers
 // ------------------------------------------------------------------------------------------------------------------
 
-static VkRenderPass get_rp(VkFormat color, VkFormat color1, VkFormat depth, unsigned clear = 0) {
+static VkRenderPass get_rp(VkFormat color, VkFormat color1, VkFormat depth, unsigned clear = 0, bool rate = false) {
     // clear: 1 colour, 2 depth, 4 stencil are cleared by the pass's load op (compatible with the plain LOAD variant: pipelines use that one)
     uint64_t key = 1469598103934665603ull;
-    for (uint64_t v : {(uint64_t)color, (uint64_t)color1, (uint64_t)depth, (uint64_t)clear}) { key ^= v + 0x9E3779B97F4A7C15ull; key *= 1099511628211ull; }
+    for (uint64_t v : {(uint64_t)color, (uint64_t)color1, (uint64_t)depth, (uint64_t)clear | (rate ? 256u : 0u)}) { key ^= v + 0x9E3779B97F4A7C15ull; key *= 1099511628211ull; }
     auto it = g().render_passes.find(key);
     if (it != g().render_passes.end()) return it->second;
     VkAttachmentDescription at[3]{};
@@ -803,7 +891,23 @@ static VkRenderPass get_rp(VkFormat color, VkFormat color1, VkFormat depth, unsi
     ri.attachmentCount = n; ri.pAttachments = at; ri.subpassCount = 1; ri.pSubpasses = &sp;
     ri.dependencyCount = 2; ri.pDependencies = dep;
     VkRenderPass rp = VK_NULL_HANDLE;
-    vkcheck(vkCreateRenderPass(g().dev, &ri, nullptr, &rp), "vkCreateRenderPass");
+    if (rate) {   // the same pass in the newer form, which can take a shading rate image as its last attachment
+        VkAttachmentDescription2 a2[4]{}; VkAttachmentReference2 r2[4]{}; VkSubpassDependency2 d2[2]{};
+        for (uint32_t i = 0; i < n; i++) a2[i] = {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2, nullptr, 0, at[i].format, at[i].samples, at[i].loadOp, at[i].storeOp, at[i].stencilLoadOp, at[i].stencilStoreOp, at[i].initialLayout, at[i].finalLayout};
+        constexpr VkImageLayout lay = VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR;
+        a2[n] = {VK_STRUCTURE_TYPE_ATTACHMENT_DESCRIPTION_2, nullptr, 0, VK_FORMAT_R8_UINT, VK_SAMPLE_COUNT_1_BIT, VK_ATTACHMENT_LOAD_OP_LOAD, VK_ATTACHMENT_STORE_OP_STORE, VK_ATTACHMENT_LOAD_OP_DONT_CARE, VK_ATTACHMENT_STORE_OP_DONT_CARE, lay, lay};
+        for (uint32_t i = 0; i < ncol; i++) r2[i] = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, cr[i].attachment, cr[i].layout, VK_IMAGE_ASPECT_COLOR_BIT};
+        r2[2] = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, dr.attachment, dr.layout, VK_IMAGE_ASPECT_DEPTH_BIT | VK_IMAGE_ASPECT_STENCIL_BIT};
+        r2[3] = {VK_STRUCTURE_TYPE_ATTACHMENT_REFERENCE_2, nullptr, n, lay, VK_IMAGE_ASPECT_COLOR_BIT};
+        VkFragmentShadingRateAttachmentInfoKHR sr{VK_STRUCTURE_TYPE_FRAGMENT_SHADING_RATE_ATTACHMENT_INFO_KHR, nullptr, &r2[3], g().ctx.rate_texel()};
+        VkSubpassDescription2 s2{VK_STRUCTURE_TYPE_SUBPASS_DESCRIPTION_2, &sr};
+        s2.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; s2.colorAttachmentCount = ncol; s2.pColorAttachments = r2; s2.pDepthStencilAttachment = depth ? &r2[2] : nullptr;
+        for (int i = 0; i < 2; i++) d2[i] = {VK_STRUCTURE_TYPE_SUBPASS_DEPENDENCY_2, nullptr, dep[i].srcSubpass, dep[i].dstSubpass, dep[i].srcStageMask, dep[i].dstStageMask, dep[i].srcAccessMask, dep[i].dstAccessMask, 0, 0};
+        VkRenderPassCreateInfo2 i2{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO_2};
+        i2.attachmentCount = n + 1; i2.pAttachments = a2; i2.subpassCount = 1; i2.pSubpasses = &s2; i2.dependencyCount = 2; i2.pDependencies = d2;
+        vkcheck(g().create_rp2(g().dev, &i2, nullptr, &rp), "vkCreateRenderPass2KHR");
+        g().rate_passes.insert(rp);
+    } else vkcheck(vkCreateRenderPass(g().dev, &ri, nullptr, &rp), "vkCreateRenderPass");
     g().render_passes[key] = rp;
     g().rp_fmt[rp] = {color, color1, depth};
     return rp;
@@ -815,6 +919,7 @@ struct Target {
     Img* depth = nullptr;
     Fbo* fbo = nullptr;
     int w = 0, h = 0;
+    bool eyes = false;          // a headset's picture for both eyes (foveation)
 };
 
 static Target resolve(GLuint fbo_id) {
@@ -825,7 +930,7 @@ static Target resolve(GLuint fbo_id) {
         Fbo* f = get_fbo(fbo_id);
         if (!f) return t;
         t.fbo = f;
-        if (f->color_tex) { if (Tex* x = get_tex(f->color_tex)) t.color = &x->img; }
+        if (f->color_tex) { if (Tex* x = get_tex(f->color_tex)) { t.color = &x->img; t.eyes = x->eyes; } }
         else if (f->color_rb) { if (Rbo* r = get_rbo(f->color_rb)) t.color = &r->img; }
         if (f->ndraw >= 2 && f->color_tex1) { if (Tex* x = get_tex(f->color_tex1)) t.color1 = &x->img; }
         if (f->depth_tex) { if (Tex* x = get_tex(f->depth_tex)) t.depth = &x->img; }
@@ -844,7 +949,7 @@ void set_draw_buffers(GLsizei n) { if (Fbo* f = get_fbo(st().draw_fbo)) f->ndraw
 
 static void end_pass() {
     if (!g().pass_active) return;
-    vkCmdEndRenderPass(fr().main);
+    vkCmdEndRenderPass(main_now());
     g().pass_active = false;
     if (g().passprof) pp_mark(fr().main, "other");
 }
@@ -861,12 +966,48 @@ static bool pass_matches(GLuint fbo_id, const Target& t, bool want_depth) {
     return t.fbo->bnd_color == cg && t.fbo->bnd_color1 == c1g;
 }
 
+// Headset foveation: the shading rate image for a picture with both eyes side by side (row 0 = the bottom), or null. Written once per picture size.
+static const Img* rate_image(const Target& t) {
+    Globals& gl = g();
+    const psp_vr::Eyes& e = psp_vr::eyes_shown();
+    if (gl.fov_at[0] <= 0 || !t.eyes || !e.valid || e.window || e.layers || !ab_on("rate")) return nullptr;
+    if (gl.rate_map.valid() && gl.rate_w == t.w && gl.rate_h == t.h) return &gl.rate_map;
+    if (gl.rate_map.valid()) { defer_destroy(gl.rate_map); gl.rate_map = Img{}; }
+    const int tw = (int)gl.ctx.rate_texel().width, th = (int)gl.ctx.rate_texel().height, w = (t.w + tw - 1) / tw, h = (t.h + th - 1) / th;
+    std::vector<uint8_t> px((size_t)w * h);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+        const float u = (x + 0.5f) * 2 * tw / t.w, v = (y + 0.5f) * th / t.h;
+        const int i = u < 1 ? 0 : 1;
+        const float* f = e.eye[i].fov;
+        const float tx = std::tan(f[0]) + (u - i) * (std::tan(f[1]) - std::tan(f[0])), ty = std::tan(f[3]) + v * (std::tan(f[2]) - std::tan(f[3]));
+        const float r = std::sqrt(tx * tx + ty * ty);
+        px[(size_t)y * w + x] = r < gl.fov_at[0] ? 0 : r < gl.fov_at[1] ? 5 : 10;   // log2 width << 2 | log2 height
+    }
+    Img im;
+    if (!create_img(im, VK_FORMAT_R8_UINT, w, h, 1, VK_IMAGE_USAGE_FRAGMENT_SHADING_RATE_ATTACHMENT_BIT_KHR | VK_IMAGE_USAGE_TRANSFER_DST_BIT, VK_IMAGE_ASPECT_COLOR_BIT)) { gl.fov_at[0] = 0; return nullptr; }
+    VkBuffer sb; size_t so;
+    void* p = stage_alloc(px.size(), &sb, &so);
+    if (!p) { destroy_img_now(im); gl.fov_at[0] = 0; return nullptr; }
+    std::memcpy(p, px.data(), px.size());
+    VkCommandBuffer cb = main_cb();
+    barrier(cb, im, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
+    VkBufferImageCopy rg{};
+    rg.bufferOffset = so; rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1}; rg.imageExtent = {(uint32_t)w, (uint32_t)h, 1};
+    vkCmdCopyBufferToImage(cb, sb, im.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &rg);
+    barrier(cb, im, VK_IMAGE_LAYOUT_FRAGMENT_SHADING_RATE_ATTACHMENT_OPTIMAL_KHR);
+    gl.rate_map = im; gl.rate_w = t.w; gl.rate_h = t.h;
+    std::fprintf(stderr, "[VKGL] foveation: rate image %dx%d for %dx%d, full to %.2f, 2x2 to %.2f\n", w, h, t.w, t.h, gl.fov_at[0], gl.fov_at[1]);
+    return &gl.rate_map;
+}
+
 static bool begin_pass(GLuint fbo_id, const Target& t, const ClearReq* clr = nullptr, bool want_depth = true) {
     Globals& gl = g();
     if (pass_matches(fbo_id, t, want_depth)) return true;
     if (gl.pass_active) g_end_reason = gl.pass_fbo != fbo_id ? "fbo-switch" : "needs-depth/attach";
     end_pass();
     const bool use_depth = want_depth && t.depth;
+    const Img* rate = rate_image(t);
+    const uint64_t rg = rate ? rate->gen : 0;
     VkCommandBuffer cb = main_cb();
     barrier(cb, *t.color, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
     if (t.color1) barrier(cb, *t.color1, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -878,29 +1019,31 @@ static bool begin_pass(GLuint fbo_id, const Target& t, const ClearReq* clr = nul
     const uint64_t cg = t.color->gen, c1g = t.color1 ? t.color1->gen : 0, dg = t.depth ? t.depth->gen : 0;
     VkFramebuffer fb;
     VkRenderPass rp;
-    VkImageView views[3]; uint32_t nv = 0;
+    VkImageView views[4]; uint32_t nv = 0;
     views[nv++] = t.color->att_view;
     if (t.color1) views[nv++] = t.color1->att_view;
     const VkFormat f0 = t.color->fmt, f1 = t.color1 ? t.color1->fmt : VK_FORMAT_UNDEFINED;
     if (use_depth) {
         views[nv++] = t.depth->att_view;
-        if (!f.fb || f.built_color != cg || f.built_color1 != c1g || f.built_depth != dg) {
+        if (!f.fb || f.built_color != cg || f.built_color1 != c1g || f.built_depth != dg || f.built_rate != rg) {
             if (f.fb) { VkFramebuffer old = f.fb; defer([old]() { vkDestroyFramebuffer(G->dev, old, nullptr); }); }
-            f.rp = get_rp(f0, f1, t.depth->fmt);
+            f.rp = get_rp(f0, f1, t.depth->fmt, 0, rate);
+            if (rate) views[nv++] = rate->view;
             VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
             fi.renderPass = f.rp; fi.attachmentCount = nv; fi.pAttachments = views; fi.width = t.w; fi.height = t.h; fi.layers = 1;
             vkcheck(vkCreateFramebuffer(gl.dev, &fi, nullptr, &f.fb), "vkCreateFramebuffer");
-            f.built_color = cg; f.built_color1 = c1g; f.built_depth = dg; f.w = t.w; f.h = t.h;
+            f.built_color = cg; f.built_color1 = c1g; f.built_depth = dg; f.built_rate = rg; f.w = t.w; f.h = t.h;
         }
         fb = f.fb; rp = f.rp;
     } else {
-        if (!f.fb_nd || f.bnd_color != cg || f.bnd_color1 != c1g) {
+        if (!f.fb_nd || f.bnd_color != cg || f.bnd_color1 != c1g || f.bnd_rate != rg) {
             if (f.fb_nd) { VkFramebuffer old = f.fb_nd; defer([old]() { vkDestroyFramebuffer(G->dev, old, nullptr); }); }
-            f.rp_nd = get_rp(f0, f1, VK_FORMAT_UNDEFINED);
+            f.rp_nd = get_rp(f0, f1, VK_FORMAT_UNDEFINED, 0, rate);
+            if (rate) views[nv++] = rate->view;
             VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
             fi.renderPass = f.rp_nd; fi.attachmentCount = nv; fi.pAttachments = views; fi.width = t.w; fi.height = t.h; fi.layers = 1;
             vkcheck(vkCreateFramebuffer(gl.dev, &fi, nullptr, &f.fb_nd), "vkCreateFramebuffer");
-            f.bnd_color = cg; f.bnd_color1 = c1g; f.w = t.w; f.h = t.h;
+            f.bnd_color = cg; f.bnd_color1 = c1g; f.bnd_rate = rg; f.w = t.w; f.h = t.h;
         }
         fb = f.fb_nd; rp = f.rp_nd;
     }
@@ -910,7 +1053,7 @@ static bool begin_pass(GLuint fbo_id, const Target& t, const ClearReq* clr = nul
     unsigned clear_flags = 0;
     if (clr && clr->flags) {   // the first thing on this target is a glClear: make it the load op (no read of the old contents)
         clear_flags = clr->flags & (use_depth ? 7u : 1u);
-        bi.renderPass = get_rp(f0, f1, use_depth ? t.depth->fmt : VK_FORMAT_UNDEFINED, clear_flags);
+        bi.renderPass = get_rp(f0, f1, use_depth ? t.depth->fmt : VK_FORMAT_UNDEFINED, clear_flags, rate);
         uint32_t na = 1;
         for (int i = 0; i < 4; i++) cvs[0].color.float32[i] = clr->color[i];
         if (t.color1) { cvs[1] = cvs[0]; na = 2; }
@@ -1104,6 +1247,9 @@ static VkPipeline create_pipeline(const PipeKey& k, VkShaderModule vsm, VkShader
     pi.pRasterizationState = &rs; pi.pMultisampleState = &ms; pi.pDepthStencilState = has_depth ? &ds : nullptr;
     pi.pColorBlendState = &cb; pi.pDynamicState = &dy; pi.layout = g().pipe_layout;
     pi.renderPass = (VkRenderPass)(uintptr_t)k.rp; pi.subpass = 0;
+    VkPipelineFragmentShadingRateStateCreateInfoKHR sr{VK_STRUCTURE_TYPE_PIPELINE_FRAGMENT_SHADING_RATE_STATE_CREATE_INFO_KHR, nullptr, {1, 1},
+        {VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR, k.flags & 64 ? VK_FRAGMENT_SHADING_RATE_COMBINER_OP_KEEP_KHR : VK_FRAGMENT_SHADING_RATE_COMBINER_OP_REPLACE_KHR}};   // KEEP: 1x1, REPLACE: the rate image decides
+    if (g().rate_passes.count(pi.renderPass)) pi.pNext = &sr;
     VkPipeline pipe = VK_NULL_HANDLE;
     vkcheck(vkCreateGraphicsPipelines(g().dev, g().pipe_cache, 1, &pi, nullptr, &pipe), "vkCreateGraphicsPipelines");
     return pipe;
@@ -1243,7 +1389,8 @@ static VkPipeline make_pipeline(const PipeKey& k, Program& p) {
     }
     psp_spike::Scope pf_spk_(psp_spike::P_PIPE);
     const auto t0 = std::chrono::steady_clock::now();
-    VkPipeline pipe = create_pipeline(k, p.vs, p.fs);
+    // One depth for a block of pixels would fight with the sharp draws over it (dark stripes): there the depth is left to the chip, pixel by pixel.
+    VkPipeline pipe = create_pipeline(k, p.vs, p.fs_shared && !(k.flags & 64) && gl.rate_passes.count((VkRenderPass)(uintptr_t)k.rp) ? p.fs_shared : p.fs);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     {
         if (ms > 4.0) {   // a driver compile in the middle of play: a hitch the player sees
@@ -1385,9 +1532,16 @@ bool link_program(Program& p) {
     VkShaderModule nv, nf;
     mi.codeSize = vspv.size() * 4; mi.pCode = vspv.data(); if (vkCreateShaderModule(g().dev, &mi, nullptr, &nv) != VK_SUCCESS) { p.log = "vkCreateShaderModule"; return false; }
     mi.codeSize = fspv.size() * 4; mi.pCode = fspv.data(); if (vkCreateShaderModule(g().dev, &mi, nullptr, &nf) != VK_SUCCESS) { vkDestroyShaderModule(g().dev, nv, nullptr); p.log = "vkCreateShaderModule"; return false; }
-    VkShaderModule ov = p.vs, of = p.fs;
-    if (ov || of) defer([ov, of]() { if (ov) vkDestroyShaderModule(G->dev, ov, nullptr); if (of) vkDestroyShaderModule(G->dev, of, nullptr); });
-    p.vs = nv; p.fs = nf;
+    VkShaderModule nsh = VK_NULL_HANDLE;
+    static const std::string own_depth = "gl_FragDepth = gl_FragCoord.z;";
+    if (const size_t at = conv.fragment.find(own_depth); at != std::string::npos && g().create_rp2) {
+        std::string src = conv.fragment; src.erase(at, own_depth.size());
+        std::vector<uint32_t> spv;
+        if (compile_cached(Stage::Fragment, src, &spv, &err)) { mi.codeSize = spv.size() * 4; mi.pCode = spv.data(); if (vkCreateShaderModule(g().dev, &mi, nullptr, &nsh) != VK_SUCCESS) nsh = VK_NULL_HANDLE; }
+    }
+    VkShaderModule ov = p.vs, of = p.fs, os = p.fs_shared;
+    if (ov || of) defer([ov, of, os]() { if (os) vkDestroyShaderModule(G->dev, os, nullptr); if (ov) vkDestroyShaderModule(G->dev, ov, nullptr); if (of) vkDestroyShaderModule(G->dev, of, nullptr); });
+    p.vs = nv; p.fs = nf; p.fs_shared = nsh;
     p.uid = g().next_gen++;
     p.vs_h = pspvk::cache_hash(Stage::Vertex, conv.vertex); p.fs_h = pspvk::cache_hash(Stage::Fragment, conv.fragment);
     p.conv = std::move(conv);
@@ -1412,7 +1566,7 @@ static Img* snapshot_of(Img& src) {
     if (!sn.valid() || sn.w != src.w || sn.h != src.h || sn.fmt != src.fmt) {
         defer_destroy(sn);
         sn = Img{};
-        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
+        create_img(sn, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT, true);
     }
     g_end_reason = "feedback"; end_pass();
     VkCommandBuffer cb = main_cb();
@@ -1479,7 +1633,7 @@ void mirror_run() {
         }
         ClearReq c{}; c.flags = 1;
         begin_pass(m.fbo, t, m.clear ? &c : nullptr, true);
-        VkCommandBuffer cb = fr().main;
+        VkCommandBuffer cb = main_now();
         const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
         vkCmdSetScissor(cb, 0, 1, &sc);
         vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
@@ -1520,7 +1674,7 @@ void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &fi
 // =alt (test): on and off in turn, 40 pictures each, so one run can compare both (sp_vk_join).
 static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, const GLsizei* counts, GLsizei n, GLint lo, GLint hi) {
     static const char mode = [] { const char* e = ENV_HOT("PSPRECOMP_VK_JOIN"); return e ? e[0] : '1'; }();
-    if (mode == '0' || hi - lo > 0xFFFF) return false;
+    if (mode == '0' || hi - lo > 0xFFFF || !ab_on("join")) return false;
     if (mode == 'a') {
         static int was = -1;
         const int on = int(g().frame_epoch / 40 & 1);
@@ -1538,11 +1692,11 @@ static bool join_segments(VkCommandBuffer cb, bool strips, const GLint* firsts, 
         const uint32_t a = uint32_t(firsts[i] - lo);
         for (GLsizei j = 0; j < counts[i]; j++) *o++ = uint16_t(a + uint32_t(j));
     }
-    const uint32_t cnt = uint32_t(o - base), at = uint32_t(f.idx_off);
+    const uint32_t cnt = uint32_t(o - base), at = uint32_t(f.idx_off), inst = g_instances;
     if (!cnt) return true;
     f.idx_off += cnt;
-    if (!g().idx_bound) { vkCmdBindIndexBuffer(cb, f.idx.buf, 0, VK_INDEX_TYPE_UINT16); g().idx_bound = true; }
-    vkCmdDrawIndexed(cb, cnt, g_instances, at, lo, 0);
+    if (!g().idx_bound) { cmd([cb, b = f.idx.buf](const void*) { vkCmdBindIndexBuffer(cb, b, 0, VK_INDEX_TYPE_UINT16); }); g().idx_bound = true; }
+    cmd([cb, cnt, inst, at, lo](const void*) { vkCmdDrawIndexed(cb, cnt, inst, at, lo, 0); });
     g().joined_draws++; g().joined_strips += uint64_t(n);
     return true;
 }
@@ -1617,7 +1771,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     // 2. render pass
     // Depth is only needed by draws that test it or the stencil (GL: depth writes need the test). Other passes get no depth attachment.
     begin_pass(s.draw_fbo, t, nullptr, s.depth_test || s.stencil);
-    VkCommandBuffer cb = fr().main;
+    const VkCommandBuffer cb = fr().main;   // from here on only through cmd()
 
     // 3. pipeline
     PipeKey k;
@@ -1627,7 +1781,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     k.ncolor = (uint8_t)g().pass_ncolor;
     k.topology = topo;
     const bool has_depth = g().pass_has_depth;
-    k.flags = (s.depth_test ? 1 : 0) | (s.depth_mask ? 2 : 0) | (s.stencil ? 4 : 0) | (s.blend ? 8 : 0) | (s.cull ? 16 : 0) | (has_depth ? 32 : 0);
+    k.flags = (s.depth_test ? 1 : 0) | (s.depth_mask ? 2 : 0) | (s.stencil ? 4 : 0) | (s.blend ? 8 : 0) | (s.cull ? 16 : 0) | (has_depth ? 32 : 0) | (g().full_rate && g().rate_passes.count(g().pass_rp) ? 64 : 0);
     k.cmask = s.color_mask;
     k.depth_func = (uint8_t)cop(s.depth_func);
     k.stencil_func = (uint8_t)cop(s.stencil_func); k.sfail = (uint8_t)sop(s.sfail); k.zfail = (uint8_t)sop(s.zfail); k.zpass = (uint8_t)sop(s.zpass);
@@ -1635,13 +1789,14 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     k.bsrc_rgb = (uint8_t)bfactor(s.bl.src_rgb); k.bdst_rgb = (uint8_t)bfactor(s.bl.dst_rgb);
     k.bsrc_a = (uint8_t)bfactor(s.bl.src_a); k.bdst_a = (uint8_t)bfactor(s.bl.dst_a);
 #ifdef PSPRECOMP_OPENXR
+    if (s.draw_fbo == 0) g().xr_panel = true;
     if (s.draw_fbo == 0 && s.blend && s.bl.src_rgb == GL_SRC_ALPHA && psp_xr::active()) {   // the panel lies over the scene: its alpha must say how much of the scene it covers
         k.bsrc_a = (uint8_t)bfactor(GL_ONE); k.bdst_a = (uint8_t)bfactor(s.bl.dst_rgb == GL_ONE ? GL_ONE : GL_ONE_MINUS_SRC_ALPHA);
     }
 #endif
     k.beq_rgb = (uint8_t)bop(s.bl.eq_rgb); k.beq_a = (uint8_t)bop(s.bl.eq_a);
     Vao* vao = get_vao(s.vao);
-    VkBuffer vbufs[kMaxAttribs]; VkDeviceSize voffs[kMaxAttribs] = {};
+    VkBuffer vbufs[kMaxAttribs];
     GLuint vbuf_gl[kMaxAttribs] = {};
     int nb = 0;
     uint32_t nattr = 0;
@@ -1674,22 +1829,26 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         g().last_key = k; g().last_pipe = pipe; g().last_key_valid = pipe != VK_NULL_HANDLE;
     }
     if (!pipe) return;
-    if (g().bound_pipe != pipe) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); g().bound_pipe = pipe; }
+    if (g().bound_pipe != pipe) { cmd([cb, pipe](const void*) { vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe); }); g().bound_pipe = pipe; }
 
     // 4. dynamic state
     const int vp[4] = {s.vp[0], s.vp[1], s.vp[2], s.vp[3]};
-    if (std::memcmp(vp, g().cache_vp, sizeof vp) != 0 || g().cache_dr[0] != s.depth_range[0] || g().cache_dr[1] != s.depth_range[1]) {
+    int cut[4] = {0, 0, t.w, t.h};   // glScissor (GL orientation, as the picture is stored)
+    if (s.scissor) for (int i = 0; i < 2; i++) { const int most = cut[2 + i], a = std::clamp(s.sc_rect[i], 0, most); cut[2 + i] = std::clamp(s.sc_rect[i] + s.sc_rect[2 + i], a, most) - a; cut[i] = a; }
+    if (std::memcmp(cut, g().cache_sc, sizeof cut) != 0 || std::memcmp(vp, g().cache_vp, sizeof vp) != 0 || g().cache_dr[0] != s.depth_range[0] || g().cache_dr[1] != s.depth_range[1]) {
         VkViewport v{(float)vp[0], (float)vp[1], (float)vp[2], (float)vp[3], (float)std::clamp(s.depth_range[0], 0.0, 1.0), (float)std::clamp(s.depth_range[1], 0.0, 1.0)};
-        vkCmdSetViewport(cb, 0, 1, &v);
-        VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
-        vkCmdSetScissor(cb, 0, 1, &sc);
-        std::memcpy(g().cache_vp, vp, sizeof vp); g().cache_dr[0] = s.depth_range[0]; g().cache_dr[1] = s.depth_range[1];
+        const VkRect2D sc{{cut[0], cut[1]}, {(uint32_t)cut[2], (uint32_t)cut[3]}};
+        cmd([cb, v, sc](const void*) { vkCmdSetViewport(cb, 0, 1, &v); vkCmdSetScissor(cb, 0, 1, &sc); });
+        std::memcpy(g().cache_sc, cut, sizeof cut); std::memcpy(g().cache_vp, vp, sizeof vp); g().cache_dr[0] = s.depth_range[0]; g().cache_dr[1] = s.depth_range[1];
     }
-    if (std::memcmp(g().cache_bc, s.blend_color, sizeof s.blend_color) != 0) { vkCmdSetBlendConstants(cb, s.blend_color); std::memcpy(g().cache_bc, s.blend_color, sizeof s.blend_color); }
+    if (std::memcmp(g().cache_bc, s.blend_color, sizeof s.blend_color) != 0) { cmd([cb](const void* bc) { vkCmdSetBlendConstants(cb, static_cast<const float*>(bc)); }, s.blend_color, sizeof s.blend_color); std::memcpy(g().cache_bc, s.blend_color, sizeof s.blend_color); }
     if (g().cache_st[0] != (int)s.stencil_cmask || g().cache_st[1] != (int)s.stencil_wmask || g().cache_st[2] != s.stencil_ref) {
-        vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, s.stencil_cmask & 0xFF);
-        vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, s.stencil_wmask & 0xFF);
-        vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, (uint32_t)s.stencil_ref & 0xFF);
+        const uint32_t cm = s.stencil_cmask & 0xFF, wm = s.stencil_wmask & 0xFF, ref = (uint32_t)s.stencil_ref & 0xFF;
+        cmd([cb, cm, wm, ref](const void*) {
+            vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, cm);
+            vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, wm);
+            vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, ref);
+        });
         g().cache_st[0] = (int)s.stencil_cmask; g().cache_st[1] = (int)s.stencil_wmask; g().cache_st[2] = s.stencil_ref;
     }
 
@@ -1745,19 +1904,20 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             f.tex_sets[key] = set1;
         }
     }
+    const VkPipelineLayout lay = g().pipe_layout;
     if (g().cache_ubo_off != p->last_offset) {
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &f.set0, 1, &p->last_offset);
+        cmd([cb, lay, set0 = f.set0, off = p->last_offset](const void*) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 0, 1, &set0, 1, &off); });
         g().cache_ubo_off = p->last_offset;
     }
     if (g().cache_set1 != set1) {
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &set1, 0, nullptr);
+        cmd([cb, lay, set1](const void*) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 1, 1, &set1, 0, nullptr); });
         g().cache_set1 = set1;
     }
 
     if (p->conv.uses_rt) {
         // ray-query programs need this frame's acceleration structure; without one the draw is skipped (the scene was not built)
         if (!g().rt_on || !g().rt_ready[g().cur]) return;
-        vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 2, 1, &g().rt_set[g().cur], 0, nullptr);
+        cmd([cb, lay, set2 = g().rt_set[g().cur]](const void*) { vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, lay, 2, 1, &set2, 0, nullptr); });
     }
 
     // 6. vertex buffers + draw
@@ -1782,22 +1942,24 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
     bool vb_changed = false;
     for (int i = 0; i < nb; i++) if (g().cache_vb[i] != vbufs[i]) vb_changed = true;
     if (vb_changed && nb) {
-        vkCmdBindVertexBuffers(cb, 0, nb, vbufs, voffs);
+        cmd([cb, nb](const void* vb) { const VkDeviceSize zero[kMaxAttribs] = {}; vkCmdBindVertexBuffers(cb, 0, nb, static_cast<const VkBuffer*>(vb), zero); }, vbufs, sizeof(VkBuffer) * nb);
         for (int i = 0; i < nb; i++) g().cache_vb[i] = vbufs[i];
     }
     psp_spike::count_draws((unsigned)ndraws);
+    const uint32_t inst = g_instances;
+    const auto one = [&](GLint c, GLint at) { cmd([cb, inst, c, at](const void*) { vkCmdDraw(cb, (uint32_t)c, inst, (uint32_t)at, 0); }); };
     if (ndraws == 1) {
-        if (counts[0] > 0) vkCmdDraw(cb, (uint32_t)counts[0], g_instances, (uint32_t)firsts[0], 0);
+        if (counts[0] > 0) one(counts[0], firsts[0]);
     } else if (join_segments(cb, topo == VK_PRIMITIVE_TOPOLOGY_LINE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_STRIP || topo == VK_PRIMITIVE_TOPOLOGY_TRIANGLE_FAN, firsts, counts, ndraws, lo, hi)) {
     } else if (g().multi_draw) {
         VkMultiDrawInfoEXT mi[256];
         for (GLsizei base = 0; base < ndraws; base += 256) {
             const uint32_t n = (uint32_t)std::min<GLsizei>(256, ndraws - base);
             for (uint32_t i = 0; i < n; i++) mi[i] = {(uint32_t)firsts[base + i], (uint32_t)counts[base + i]};
-            g().cmd_draw_multi(cb, n, mi, g_instances, 0, sizeof(VkMultiDrawInfoEXT));
+            cmd([cb, inst, n, draw = g().cmd_draw_multi](const void* m) { draw(cb, n, static_cast<const VkMultiDrawInfoEXT*>(m), inst, 0, sizeof(VkMultiDrawInfoEXT)); }, mi, n * sizeof mi[0]);
         }
     } else {
-        for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) vkCmdDraw(cb, (uint32_t)counts[i], g_instances, (uint32_t)firsts[i], 0);
+        for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) one(counts[i], firsts[i]);
     }
     g().draws += (uint64_t)ndraws;
     if (g_mirror.on && !p->conv.uses_rt) {   // note the draw for the highlight layer
@@ -1885,7 +2047,7 @@ void clear(GLbitfield mask) {
         n++;
     }
     if (!n) return;
-    vkCmdClearAttachments(fr().main, n, ca, 1, &cr);
+    vkCmdClearAttachments(main_now(), n, ca, 1, &cr);
 }
 
 void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, GLbitfield mask, GLenum filter) {
@@ -1898,6 +2060,9 @@ void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1
     Img* simg = (mask & GL_COLOR_BUFFER_BIT) ? src.color : src.depth;
     Img* dimg = (mask & GL_COLOR_BUFFER_BIT) ? dst.color : dst.depth;
     if (!simg || !dimg) return;
+#ifdef PSPRECOMP_OPENXR
+    if (s.draw_fbo == 0) g().xr_panel = true;   // our settings and the save dialogs, once they stand still, are a copy and not a draw
+#endif
     if (simg == dimg && sx0 == dx0 && sy0 == dy0 && sx1 == dx1 && sy1 == dy1) return;   // a copy onto itself
     if (simg == dimg) { std::fprintf(stderr, "[VKGL] blit within one image is not supported (read fbo %u, draw fbo %u, mask 0x%x, src %d,%d-%d,%d dst %d,%d-%d,%d)\n", s.read_fbo, s.draw_fbo, mask, sx0, sy0, sx1, sy1, dx0, dy0, dx1, dy1); return; }
     auto do_blit = [&](Img* si, Img* di, VkImageAspectFlags asp, VkFilter flt) {
@@ -2022,13 +2187,18 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
     gl.validation = o.validation;
     if (const char* d = ENV_HOT("PSPRECOMP_VK_DEVICE")) { if (*d >= '0' && *d <= '9') o.device_index = std::atoi(d); else o.device_name = d; }
 #ifdef PSPRECOMP_OPENXR
-    if (const char* x = ENV_HOT("PSPRECOMP_XR"); x && x[0] == '1') {
+    if (psp_vr::headset_wanted()) {
         std::string xerr;
         if (psp_xr::start(&xerr)) { o.xr = true; o.window = nullptr; o.want_ray_query = false; }
         else std::fprintf(stderr, "[XR] %s: the game runs in its window\n", xerr.c_str());
     }
 #endif
-    if (!gl.ctx.init(o, err)) { delete G; G = nullptr; return false; }
+    if (!gl.ctx.init(o, err)) {
+#ifdef PSPRECOMP_OPENXR
+        psp_xr::stop();
+#endif
+        delete G; G = nullptr; return false;
+    }
     gl.dev = gl.ctx.device();
     gl.vma = (VmaAllocator)gl.ctx.allocator();
     int dw = 0, dh = 0;
@@ -2050,7 +2220,10 @@ bool core_init(SDL_Window* w, bool vsync, std::string* err) {
         gl.cmd_draw_multi = (PFN_vkCmdDrawMultiEXT)vkGetDeviceProcAddr(gl.dev, "vkCmdDrawMultiEXT");
         gl.multi_draw = gl.cmd_draw_multi != nullptr;
     }
+    if (gl.ctx.rate_texel().width) gl.create_rp2 = (PFN_vkCreateRenderPass2KHR)vkGetDeviceProcAddr(gl.dev, "vkCreateRenderPass2KHR");
+    if (const char* e = ENV_HOT("PSPRECOMP_XR_FOVEATION"); e && gl.create_rp2) { gl.fov_env = true; if (std::sscanf(e, "%f,%f", &gl.fov_at[0], &gl.fov_at[1]) != 2) gl.fov_at[0] = 0; }
     std::fprintf(stderr, "[VKGL] multi-draw: %s\n", gl.multi_draw ? "VK_EXT_multi_draw" : "loop of vkCmdDraw");
+    if (const char* e = ENV_HOT("PSPRECOMP_VK_AB")) { gl.ab_every = std::max(0, std::atoi(e)); if (const char* c = std::strchr(e, ',')) gl.ab_what = c + 1; }
     gl.no_present = ENV_HOT("PSPRECOMP_VK_NO_PRESENT") != nullptr;
     if (const char* e = ENV_HOT("PSPRECOMP_VK_SUBMIT_EVERY")) kSubmitEvery = std::atoi(e) > 0 ? std::atoi(e) : 1 << 30;
     gl.ubo_align = (uint32_t)std::max<VkDeviceSize>(256, gl.ctx.props().limits.minUniformBufferOffsetAlignment);
@@ -2216,12 +2389,27 @@ const char* rt_unavailable_reason() {
     return why.c_str();
 }
 
+#ifdef PSPRECOMP_OPENXR
+static void drop_xr_targets(int l) {   // the device must be idle
+    for (auto& t : g().xr_targets[l]) { vkDestroyFramebuffer(g().dev, t.second.second, nullptr); vkDestroyImageView(g().dev, t.second.first, nullptr); }
+    g().xr_targets[l].clear();
+}
+#endif
+
 void core_shutdown() {
     if (!G) return;
     Globals& gl = *G;
     hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
+    rec_drain();        // the helper may still record into this frame's command buffers
     if (gl.dev) vkDeviceWaitIdle(gl.dev);
+#ifdef PSPRECOMP_OPENXR
+    for (int l = 0; l < psp_xr::LAYERS; l++) drop_xr_targets(l);
+    if (gl.xr_pipe) vkDestroyPipeline(gl.dev, gl.xr_pipe, nullptr);
+    if (gl.xr_pass) vkDestroyRenderPass(gl.dev, gl.xr_pass, nullptr);
+    psp_xr::end_session();   // (before the device it draws with)
+#endif
+    core_keep_images(false);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);
     if (gl.set2_layout) vkDestroyDescriptorSetLayout(gl.dev, gl.set2_layout, nullptr);
@@ -2243,11 +2431,11 @@ void core_shutdown() {
     for (auto& r : gl.rbo) if (r) destroy_img_now(r->img);
     for (auto& b : gl.buf) if (b) destroy_buffer_now(*b);
     for (auto& f : gl.fbo) if (f) { if (f->fb) vkDestroyFramebuffer(gl.dev, f->fb, nullptr); if (f->fb_nd) vkDestroyFramebuffer(gl.dev, f->fb_nd, nullptr); }
-    for (auto& p : gl.prg) if (p) { if (p->vs) vkDestroyShaderModule(gl.dev, p->vs, nullptr); if (p->fs) vkDestroyShaderModule(gl.dev, p->fs, nullptr); }
+    for (auto& p : gl.prg) if (p) { if (p->vs) vkDestroyShaderModule(gl.dev, p->vs, nullptr); if (p->fs) vkDestroyShaderModule(gl.dev, p->fs, nullptr); if (p->fs_shared) vkDestroyShaderModule(gl.dev, p->fs_shared, nullptr); }
     for (auto& kv : gl.pipelines) vkDestroyPipeline(gl.dev, kv.second, nullptr);
     for (auto& kv : gl.render_passes) vkDestroyRenderPass(gl.dev, kv.second, nullptr);
     for (auto& kv : gl.samplers) vkDestroySampler(gl.dev, kv.second, nullptr);
-    destroy_img_now(gl.fb0_color); destroy_img_now(gl.fb0_depth); destroy_img_now(gl.dummy); destroy_img_now(gl.snap);
+    destroy_img_now(gl.fb0_color); destroy_img_now(gl.fb0_depth); destroy_img_now(gl.dummy); destroy_img_now(gl.snap); destroy_img_now(gl.rate_map);
     if (gl.fb0.fb) vkDestroyFramebuffer(gl.dev, gl.fb0.fb, nullptr);
     if (gl.fb0.fb_nd) vkDestroyFramebuffer(gl.dev, gl.fb0.fb_nd, nullptr);
     destroy_buffer_now(gl.dummy_vb);
@@ -2260,6 +2448,9 @@ void core_shutdown() {
     if (gl.set1_layout) vkDestroyDescriptorSetLayout(gl.dev, gl.set1_layout, nullptr);
     for (auto sm : gl.render_sems) vkDestroySemaphore(gl.dev, sm, nullptr);
     gl.ctx.destroy();
+#ifdef PSPRECOMP_OPENXR
+    psp_xr::stop();
+#endif
     delete G;
     G = nullptr;
 }
@@ -2313,7 +2504,7 @@ static void log_stats() {
         if (gl.passprof) {
             std::vector<std::pair<std::string, std::pair<double, uint64_t>>> v(gl.pp_acc.begin(), gl.pp_acc.end());
             std::sort(v.begin(), v.end(), [](auto& a, auto& b) { return a.second.first > b.second.first; });
-            for (size_t i = 0; i < v.size() && i < 8; i++)
+            for (size_t i = 0; i < v.size() && i < 24; i++)
                 std::fprintf(stderr, "[VKPASS]   %-34s %6.2f ms/frame  (%.1f x/frame)\n", v[i].first.c_str(), v[i].second.first / 600.0, (double)v[i].second.second / 600.0);
             gl.pp_acc.clear();
         }
@@ -2332,6 +2523,12 @@ int core_hdr_peak() { return G ? G->ctx.hdr_peak() : 0; }
 bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
+double core_take_gpu_ms() {
+    if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
+    const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);
+    G->dr_gpu_sum = 0; G->dr_gpu_n = 0;
+    return ms;
+}
 bool core_take_perf(PerfSample* out) {
     if (!G || !out || !G->ts_period) return false;
     Globals& gl = *G;
@@ -2370,41 +2567,132 @@ int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
 #ifdef PSPRECOMP_OPENXR
-void set_xr_scene(unsigned tex) { if (G) G->xr_scene = tex; }
+void keep_xr_hud() { if (G) G->xr_hud_keep = true; }
+bool can_foveate() { return G && G->create_rp2; }
+void set_foveation(int level) {
+    static constexpr float at[3][2] = {{0, 0}, {0.84f, 1.19f}, {0.7f, 1.04f}};   // 40 and 50 degrees, 35 and 46
+    if (!can_foveate() || G->fov_env || G->fov_at[0] == at[level][0]) return;
+    G->fov_at[0] = at[level][0]; G->fov_at[1] = at[level][1]; G->rate_w = 0;   // (a new image)
+}
+void set_full_rate(bool on) { if (G) G->full_rate = on; }
+void set_xr_scene(unsigned tex) { if (G) { G->xr_scene = tex; if (Tex* t = get_tex(tex)) t->eyes = true; } }
+void set_xr_hud(unsigned tex, unsigned parts) { if (G) { G->xr_hud = tex; G->xr_hud_parts = parts; } }
 // The blit turns the picture the right way up; the copy keeps the sRGB values as they are.
+static_assert(std::extent_v<decltype(Globals::xr_targets)> == psp_xr::LAYERS);
+// Drawn, not copied: on the Quest each rectangle of a vkCmdCopyImage into the headset's image takes 3-4 ms of processor time, whatever its size.
 static void xr_copy(Img& src, psp_xr::Layer l) {
-    Img& mid = G->xr_mid[l];
-    if (psp_xr::size_changes(l, src.w, src.h)) vkDeviceWaitIdle(G->dev);
-    VkImage out = psp_xr::acquire(l, src.w, src.h);
+    Globals& gl = *G;
+    VkRect2D part[32]; uint32_t n = 0;
+    if (l == psp_xr::HUD) {   // only the parts with something in them
+        const int k = src.w / 480;
+        for (int i = 0; i < std::min(32, psp_vr::hud_parts()); i++) if (gl.xr_hud_parts >> i & 1) {
+            const psp_vr::HudPart& p = psp_vr::hud_part(i); int x, y; psp_vr::hud_cell(i, &x, &y);
+            part[n++] = {{x * k, y * k}, {uint32_t(p.w * k), uint32_t(p.h * k)}};
+        }
+        psp_xr::set_hud_parts(gl.xr_hud_parts);
+        if (!n) return;
+    } else part[n++] = {{0, 0}, {uint32_t(src.w), uint32_t(src.h)}};
+    if (!gl.xr_pipe) {
+        VkAttachmentDescription at{}; at.format = VK_FORMAT_R8G8B8A8_SRGB; at.samples = VK_SAMPLE_COUNT_1_BIT;
+        at.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR; at.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+        at.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE; at.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
+        at.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED; at.finalLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
+        VkAttachmentReference cr{0, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL};
+        VkSubpassDescription sp{}; sp.pipelineBindPoint = VK_PIPELINE_BIND_POINT_GRAPHICS; sp.colorAttachmentCount = 1; sp.pColorAttachments = &cr;
+        VkSubpassDependency dep{VK_SUBPASS_EXTERNAL, 0, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT, 0};
+        VkRenderPassCreateInfo ri{VK_STRUCTURE_TYPE_RENDER_PASS_CREATE_INFO};
+        ri.attachmentCount = 1; ri.pAttachments = &at; ri.subpassCount = 1; ri.pSubpasses = &sp; ri.dependencyCount = 1; ri.pDependencies = &dep;
+        vkcheck(vkCreateRenderPass(gl.dev, &ri, nullptr, &gl.xr_pass), "headset render pass");
+        // The game's pictures have the bottom row first. They hold sRGB values already and the headset's image encodes what is written, hence the decoding.
+        static const char* vs = "#version 450\nvoid main() { gl_Position = vec4(gl_VertexIndex == 1 ? 3.0 : -1.0, gl_VertexIndex == 2 ? 3.0 : -1.0, 0.0, 1.0); }\n";
+        static const char* fs = "#version 450\nlayout(set = 1, binding = 0) uniform sampler2D t;\nlayout(location = 0) out vec4 o;\n"
+            "void main() {\n    vec4 c = texelFetch(t, ivec2(int(gl_FragCoord.x), textureSize(t, 0).y - 1 - int(gl_FragCoord.y)), 0);\n"
+            "    o = vec4(mix(c.rgb / 12.92, pow((c.rgb + 0.055) / 1.055, vec3(2.4)), step(vec3(0.04045), c.rgb)), c.a);\n}\n";
+        VkShaderModule m[2]{}; std::string err;
+        for (int i = 0; i < 2; i++) {
+            std::vector<uint32_t> code;
+            if (!compile_cached(i ? Stage::Fragment : Stage::Vertex, i ? fs : vs, &code, &err)) { std::fprintf(stderr, "[XR] shader: %s\n", err.c_str()); std::abort(); }
+            VkShaderModuleCreateInfo mi{VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO}; mi.codeSize = code.size() * 4; mi.pCode = code.data();
+            vkcheck(vkCreateShaderModule(gl.dev, &mi, nullptr, &m[i]), "headset shader");
+        }
+        PipeKey k; k.topology = VK_PRIMITIVE_TOPOLOGY_TRIANGLE_LIST; k.rp = uint64_t(uintptr_t(gl.xr_pass));
+        gl.xr_pipe = create_pipeline(k, m[0], m[1]);
+        for (VkShaderModule x : m) vkDestroyShaderModule(gl.dev, x, nullptr);
+    }
+    auto& targets = gl.xr_targets[l];
+    if (psp_xr::size_changes(l, src.w, src.h)) {
+        vkDeviceWaitIdle(gl.dev);
+        drop_xr_targets(l);
+    }
+    int iw = 0, ih = 0;
+    VkImage out = psp_xr::acquire(l, src.w, src.h, &iw, &ih);
     if (!out) return;
+    auto& t = targets[out];
+    if (!t.second) {
+        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+        vi.image = out; vi.viewType = VK_IMAGE_VIEW_TYPE_2D; vi.format = VK_FORMAT_R8G8B8A8_SRGB; vi.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+        vkcheck(vkCreateImageView(gl.dev, &vi, nullptr, &t.first), "headset image view");
+        VkFramebufferCreateInfo fi{VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO};
+        fi.renderPass = gl.xr_pass; fi.attachmentCount = 1; fi.pAttachments = &t.first; fi.width = uint32_t(iw); fi.height = uint32_t(ih); fi.layers = 1;
+        vkcheck(vkCreateFramebuffer(gl.dev, &fi, nullptr, &t.second), "headset framebuffer");
+    }
     VkCommandBuffer cb = main_cb();
-    if (mid.valid() && (mid.w != src.w || mid.h != src.h)) { defer_destroy(mid); mid = Img{}; }
-    if (!mid.valid()) create_img(mid, VK_FORMAT_R8G8B8A8_UNORM, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT);
     const VkImageLayout was = src.layout;
-    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);
-    src.used_serial = mid.used_serial = G->serial;
-    VkImageBlit bl{};
-    bl.srcSubresource = bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};
-    bl.dstOffsets[1] = {mid.w, mid.h, 1};
-    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, mid.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    barrier(cb, src, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL);
+    src.used_serial = gl.serial;
+    SamplerParams sp; sp.min = sp.mag = GL_NEAREST;
+    VkDescriptorImageInfo ii{vk_sampler(sp, 1), src.att_view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL};
+    VkDescriptorSet set = alloc_set1(gl.set1_layout);
+    VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
+    w.dstSet = set; w.descriptorCount = 1; w.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER; w.pImageInfo = &ii;
+    vkUpdateDescriptorSets(gl.dev, 1, &w, 0, nullptr);
+    VkClearValue none{};
+    VkRenderPassBeginInfo bi{VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO};
+    bi.renderPass = gl.xr_pass; bi.framebuffer = t.second; bi.renderArea.extent = {uint32_t(src.w), uint32_t(src.h)}; bi.clearValueCount = 1; bi.pClearValues = &none;
+    if (gl.passprof) pp_mark(cb, l == psp_xr::HUD ? "copy HUD" : l == psp_xr::SCENE ? "copy scene" : "copy panel");
+    vkCmdBeginRenderPass(cb, &bi, VK_SUBPASS_CONTENTS_INLINE);
+    vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, gl.xr_pipe);
+    gl.bound_pipe = VK_NULL_HANDLE;
+    vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, gl.pipe_layout, 1, 1, &set, 0, nullptr);
+    VkViewport vp{0, 0, float(src.w), float(src.h), 0, 1};
+    vkCmdSetViewport(cb, 0, 1, &vp);
+    for (uint32_t i = 0; i < n; i++) { vkCmdSetScissor(cb, 0, 1, &part[i]); vkCmdDraw(cb, 3, 1, 0, 0); }
+    vkCmdEndRenderPass(cb);
+    if (gl.passprof) pp_mark(cb, "other");
     if (was != VK_IMAGE_LAYOUT_UNDEFINED) barrier(cb, src, was);
-    barrier(cb, mid, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.image = out; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
-    b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-    b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
-    VkImageCopy cp{}; cp.srcSubresource = cp.dstSubresource = bl.srcSubresource; cp.extent = {uint32_t(mid.w), uint32_t(mid.h), 1};
-    vkCmdCopyImage(cb, mid.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, out, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
-    b.oldLayout = b.newLayout; b.newLayout = VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL; b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT;
-    vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
 }
 #else
+void keep_xr_hud() {}
+bool can_foveate() { return false; }
+void set_foveation(int) {}
+void set_full_rate(bool) {}
 void set_xr_scene(unsigned) {}
+void set_xr_hud(unsigned, unsigned) {}
 #endif
 
+bool ab_on(const char* what) { return !G || G->ab || G->ab_what != what; }
+// PSPRECOMP_VK_AB: one more picture (of a fight or not) and the time the one before took. Short turns (6 pictures = two of the game's steps at 90 Hz) tell small
+// differences apart: both ways see the same moment of the fight. The mean difference over turns 1 0 0 1 comes with its own standard error.
+static void ab_note(bool fight, double ms) {
+    Globals& gl = *G; Frame& f = fr();
+    if (!gl.ab_every) return;
+    static int before = -1; static double sum[2] = {}, d1 = 0, d2 = 0; static int num[2] = {}, groups = 0;
+    const int block = gl.ab_n / gl.ab_every, warm = std::max(1, 360 / (4 * gl.ab_every)) * 4;   // the fight's start is not counted: it has its own slow pictures
+    if (before >= 0) { gl.ab_work[before] += ms; gl.ab_nw[before]++; sum[before] += ms; num[before]++; }
+    if (block % 4 == 0 && gl.ab_n % gl.ab_every == 0) {
+        if (num[0] && num[1]) { const double d = sum[1] / num[1] - sum[0] / num[0]; d1 += d; d2 += d * d; groups++; }
+        sum[0] = sum[1] = 0; num[0] = num[1] = 0;
+    }
+    f.ab = before = fight && block >= warm && gl.ab_n % gl.ab_every >= (gl.ab_every < 30 ? 0 : 8) ? gl.ab : -1;   // in long turns the first ones, which may still have the other way's work in them, are left out
+    if (!fight || ++gl.ab_n % gl.ab_every) return;
+    gl.ab = (block + 2) / 2 % 2;   // 1 0 0 1 1 0 0 1 ..: what changes steadily over the fight falls on both alike
+    const auto avg = [](double a, uint64_t n) { return a / double(std::max<uint64_t>(1, n)); };
+    if (groups > 1 && block % 4 == 3 && (block / 4) % std::max(1, 90 / gl.ab_every) == 0) {
+        const double m = d1 / groups;
+        std::fprintf(stderr, "[AB] 0: gpu %.2f ms, work %.2f ms | 1: gpu %.2f ms, work %.2f ms | work 1 - 0: %+.3f ms +- %.3f | %d pictures\n", avg(gl.ab_gpu[0], gl.ab_ng[0]), avg(gl.ab_work[0], gl.ab_nw[0]),
+                     avg(gl.ab_gpu[1], gl.ab_ng[1]), avg(gl.ab_work[1], gl.ab_nw[1]), m, std::sqrt(std::max(0.0, d2 / groups - m * m) / (groups - 1)), gl.ab_n);
+    }
+}
 void core_swap() {
     Globals& gl = *G;
     { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
@@ -2419,8 +2707,14 @@ void core_swap() {
     if (psp_xr::active()) {
         Tex* st = gl.xr_scene ? get_tex(gl.xr_scene) : nullptr;
         if (st && st->img.valid()) xr_copy(st->img, psp_xr::SCENE);
-        xr_copy(gl.fb0_color, psp_xr::PANEL);
-        gl.xr_scene = 0;
+        Tex* ht = (st || psp_vr::eyes_shown().layers) && gl.xr_hud ? get_tex(gl.xr_hud) : nullptr;   // (a menu in layers has no scene)
+        if (ht && ht->img.valid()) xr_copy(ht->img, psp_xr::HUD);
+        else if (st && gl.xr_hud_keep) { psp_xr::keep_hud(); ht = st; }   // (ht: the panel stays away)
+        gl.xr_hud_keep = false;
+        ab_note(st != nullptr, psp_xr::last_work_ms());
+        if (!(st || ht) || gl.xr_panel) xr_copy(gl.fb0_color, psp_xr::PANEL);   // over a fight only with something on it: an empty one costs the headset's chip as much
+        gl.xr_panel = false;
+        gl.xr_scene = gl.xr_hud = 0;
         submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, f.fence, false);
         f.end_serial = gl.serial - 1;
         f.fence_pending = true;
@@ -2433,6 +2727,11 @@ void core_swap() {
         return;
     }
 #endif
+    if (gl.ab_every) {   // no headset: the time from picture to picture, so only runs without a frame limit tell anything; a fight = many draws
+        static std::chrono::steady_clock::time_point last; static uint64_t draws = 0;
+        const auto now = std::chrono::steady_clock::now(); const uint64_t n = gl.draws - draws;
+        ab_note(n > 1500 && n < 100000, std::chrono::duration<double, std::milli>(now - last).count()); last = now; draws = gl.draws;
+    }
     if (hdr_display_changed()) g_hdr_dirty = true;
     if ((g_hdr_dirty || g_vsync_dirty) && !gl.no_present && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;

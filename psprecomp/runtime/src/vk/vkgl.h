@@ -24,7 +24,13 @@ void set_swap_interval(bool vsync);
 /// half-applied by the renderer).
 void drawable_size(SDL_Window* window, int* w, int* h);
 bool can_instance();              // two eyes in one draw: the device has clip distances
+void set_xr_hud(unsigned tex, unsigned parts);    // headset: the game's 2D over a fight, for the next swap; parts: a bit for each part (psp_vr::HudPart) with something in it
+void keep_xr_hud();               // headset: the HUD of the last swap once more, nothing new in it
+bool ab_on(const char* what);     // PSPRECOMP_VK_AB=<pictures>,<what>: false / true by turns, every so many pictures of a fight, for comparing two ways in one run ([AB] lines); always true for anything else
 void set_xr_scene(unsigned tex);  // headset: the picture for both eyes behind the window's (0 = none: the window's picture is opaque), for the next swap
+bool can_foveate();               // headset: the device takes a shading rate image
+void set_foveation(int level);    // headset: 0 off, 1 low, 2 high: one colour for several pixels away from the lens' middle, from the next render pass on
+void set_full_rate(bool on);      // the following draws are left out of it (fine lines, cut-out textures)
 void set_instances(int n);        // copies of every following draw (gl_InstanceID); set it back to 1
 bool active();
 /// What the Vulkan device is, for the debug overlay (the GL strings of this layer are placeholders).
@@ -59,6 +65,11 @@ struct PerfSample {
 };
 void set_profile(bool on);
 bool take_perf(PerfSample* out);
+/// Dynamic resolution. keep_images(true): the memory of deleted render targets is kept for new ones of any size (at most 1 GB), so
+/// a render scale switch needs no new memory. take_gpu_ms(): GPU time per frame, averaged since its last call;
+/// -1 = none measured. Call both on the GL thread.
+void keep_images(bool on);
+double take_gpu_ms();
 /// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
 /// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
 /// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().
