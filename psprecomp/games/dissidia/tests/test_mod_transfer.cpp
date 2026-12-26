@@ -1,5 +1,6 @@
 // Host test for runtime/mod_transfer.cpp: both sides in one process, over this machine's own network. tests/run_mod_transfer_test.sh runs it.
 #include "../runtime/mod_transfer.h"
+#include "psp_tex_pack.h"
 
 #include <arpa/inet.h>
 #include <cstdio>
@@ -13,6 +14,7 @@
 #include <unistd.h>
 
 namespace fs = std::filesystem;
+std::string psp_io_ms0_host_path() { return "/nonexistent/ms0"; }   // the real one lives in the IO layer
 using namespace dissidia_transfer;
 static int g_fail = 0;
 static void check(const char* what, bool ok) { std::printf("%s  %s\n", ok ? "ok  " : "FAIL", what); g_fail += !ok; }
@@ -115,6 +117,33 @@ int main(int, char** argv) {
     r = transfer(pc, phone, {"../pc"});
     check("nothing outside the mods folder can be picked", r.sent.compare(0, 15, "Nothing to send") == 0);
 
+    {   // a phone makes ASTC of a mod's replacement pictures
+        const fs::path a = fs::path(argv[1]) / "a2", b = fs::path(argv[1]) / "b2", tex = "nt/install/textures";
+        const auto png = [](const fs::path& p, uint8_t v) {
+            fs::create_directories(p.parent_path());
+            std::vector<uint8_t> px(64 * 48 * 4, v);
+            psp_png_encode_rgba(p.string().c_str(), px.data(), 64, 48);
+        };
+        const auto source = [](const fs::path& p) { const std::string s = text(p); return psp_astc_source(reinterpret_cast<const uint8_t*>(s.data()), s.size()); };
+        setenv("PSPRECOMP_TRANSFER_ASTC", "1", 1);
+        put(a / "nt/mod.json", js); png(a / tex / "0123456789abcdef.png", 200); png(a / tex / "0123456789abcde0.png", 90); png(a / tex / "icon.png", 9);
+        put(a / tex / "0123456789abcde1.png", "not a picture"); png(a / tex / "0123456789abcde2.png", 5); put(a / tex / "0123456789abcde2.astc", "its own");
+        png(b / tex / "0123456789abcdef.png", 200); put(b / "nt/mod.json", js);   // here since before phones did this
+        r = transfer(a, b);
+        check("a phone gets ASTC in place of the PNG", source(b / tex / "0123456789abcdef.astc") && source(b / tex / "0123456789abcde0.astc") && !fs::exists(b / tex / "0123456789abcdef.png") && !fs::exists(b / tex / "0123456789abcde0.png"));
+        check("other files stay as they are", fs::exists(b / tex / "icon.png") && text(b / tex / "0123456789abcde1.png") == "not a picture" && fs::exists(b / tex / "0123456789abcde2.png") && text(b / tex / "0123456789abcde2.astc") == "its own");
+        fs::remove(a / tex / "0123456789abcde1.png");
+        transfer(a, b);
+        r = transfer(a, b);
+        check("nothing is sent twice", r.got.compare(0, 24, "Everything is up to date") == 0);
+        const uint64_t was = source(b / tex / "0123456789abcdef.astc");
+        png(a / tex / "0123456789abcdef.png", 30); fs::remove(a / tex / "0123456789abcde0.png");
+        r = transfer(a, b);
+        check("a changed picture is made again, a deleted one goes", source(b / tex / "0123456789abcdef.astc") != was && !fs::exists(b / tex / "0123456789abcde0.astc") && !fs::exists(b / tex / "0123456789abcdef.png"));
+        unsetenv("PSPRECOMP_TRANSFER_ASTC");
+        r = transfer(a, b);
+        check("a PC gets the PNG", fs::exists(b / tex / "0123456789abcdef.png") && !fs::exists(b / tex / "0123456789abcdef.astc"));
+    }
     {   // what arrives waits for the next start; two copies before it add up
         const fs::path a = fs::path(argv[1]) / "a", b = fs::path(argv[1]) / "b";
         const auto man = [&](const char* n, int v) { return "{\"version\": 1, \"draws\": [" + draw(n, v) + "]}"; };

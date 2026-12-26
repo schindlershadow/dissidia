@@ -854,6 +854,11 @@ void ensure_built(const std::string& host_info_path) {
     std::fputs(log.c_str(), stderr);
     std::fprintf(stderr, "[MODS] %s: %zu override(s) active\n", dir.c_str(), g_mods.overrides().size());
     dissidia_player_models_set_retail(g_mods.overrides());
+    {   // the models of a partner are read as the fight begins: 28 MB, 200 ms from the Deck's SD card
+        std::vector<std::string> models;
+        for (const auto& o : g_mods.overrides()) if (o.file.size() > 4 && o.file.compare(o.file.size() - 4, 4, ".gmo") == 0) models.push_back(o.file);
+        psp_io_readahead(std::move(models));
+    }
     {   // far-distance stand-ins: a replacement fighter model with a .lod file next to it (tools/model_lod.py) is drawn as the retail
         // model while the fighter is small on screen (psp_model_lod.h). Settings > Mods row only when one is installed.
         static const PspModOption kLodOpt{"HD Models: Simple When Far",

@@ -13,6 +13,8 @@
 // What arrives waits in <mods>/.transfer_new and goes into place at the next start (apply_pending), before anything reads the mods: the running
 // game knows the old files by size and opens them by path.
 // Loose files directly in the mods folder are not sent: they belong to no mod.
+// A phone keeps a mod's replacement pictures as ASTC, which its GPU reads as they are: a PNG has to be decoded and copied at four times the size,
+// a stutter when a fighter comes in. They are made here as they arrive; the file says which PNG it was made from, so it is not sent again.
 #include "mod_transfer.h"
 
 void dissidia_transfer_register();
@@ -25,6 +27,7 @@ void dissidia_transfer_apply_pending() {}
 #include "psp_env_hot.h"
 #include "psp_platform.h"
 #include "psp_settings.h"
+#include "psp_tex_pack.h"
 
 #include <mbedtls/chachapoly.h>
 #include <mbedtls/ctr_drbg.h>
@@ -313,7 +316,7 @@ bool handshake(Link& l, bool sender, std::string name, Random& rnd, const Contro
 }
 
 // ---- the list
-struct File { uint64_t size = 0, hash = 0; std::string path; fs::path from; };
+struct File { uint64_t size = 0, hash = 0; std::string path; fs::path from; std::string astc; };   // astc: the path it gets when it is made into one
 struct Folder { char kind; std::string name; std::vector<File> files; };   // kind F, T, S: see the top
 fs::path place(const fs::path& mods, const Folder& f) { return f.kind == 'T' ? mods / "texpacks" / fs::u8path(f.name) : mods / fs::u8path(f.name); }
 
@@ -388,7 +391,7 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
         for (const char* n : {"lit/character.frag", "manifest.json"}) {
             std::error_code e2;
             const uint64_t size = fs::file_size(mods / kFx / n, e2);
-            if (!e2) fx.files.push_back({size, 0, n, mods / kFx / n});
+            if (!e2) fx.files.push_back({size, 0, n, mods / kFx / n, {}});
         }
         out.push_back(std::move(fx));
     }
@@ -402,6 +405,62 @@ std::vector<Folder> list_mods(const fs::path& mods, const std::string& what, con
         }
     }
     return out;
+}
+
+bool makes_astc() {
+#ifdef __ANDROID__
+    constexpr bool phone = true;
+#else
+    constexpr bool phone = false;
+#endif
+    const char* e = std::getenv("PSPRECOMP_TRANSFER_ASTC");
+    return e && e[0] ? e[0] != '0' : phone;
+}
+void name_astc(Folder& f) {   // a mod's replacement pictures (<16 hex>.png) that do not come with an ASTC file of their own
+    std::set<std::string> all;
+    for (const File& x : f.files) all.insert(x.path);
+    for (File& x : f.files) {
+        const size_t n = x.path.size();
+        if (n < 21 || x.path[n - 21] != '/' || x.path.compare(n - 4, 4, ".png") != 0 || x.path.find_first_not_of("0123456789abcdefABCDEF", n - 20) != n - 4) continue;
+        const std::string a = x.path.substr(0, n - 4) + ".astc";
+        if (!all.count(a)) x.astc = a;
+    }
+}
+// The pictures among `which` of f, which arrived in dir, as ASTC (their path changes). The sender waits meanwhile, so one that is not done after
+// 2 minutes stays a PNG, which works too and is tried again by the next copy. (An NT fighter's 40 pictures: some seconds.)
+void make_astc(const fs::path& dir, Folder& f, const std::vector<size_t>& which, const Control& c) {
+    std::vector<File*> todo;
+    for (size_t k : which) if (!f.files[k].astc.empty()) todo.push_back(&f.files[k]);
+    const auto end = Clock::now() + std::chrono::seconds(120);
+    std::atomic<size_t> next{0};
+    std::mutex large;   // a 4096x8192 one takes 500 MB: one of those at a time
+    const auto work = [&] {
+        for (size_t i; (i = next++) < todo.size() && !c.stop && Clock::now() < end;) {
+            File& x = *todo[i];
+            const fs::path png = dir / fs::u8path(x.path), out = dir / fs::u8path(x.astc);
+            const std::string in = read_text(png);
+            std::unique_lock<std::mutex> one(large, std::defer_lock);
+            if (in.size() > 24 && (uint64_t(uint8_t(in[18])) * 256 + uint8_t(in[19])) * (uint8_t(in[22]) * 256 + uint8_t(in[23])) > (8u << 20)) one.lock();   // (width and height in the PNG's header)
+            std::vector<uint8_t> px, a;
+            int w = 0, h = 0;
+            std::string err;
+            if (!psp_png_decode_rgba(reinterpret_cast<const uint8_t*>(in.data()), in.size(), px, w, h, &err) || !psp_astc_encode(px.data(), w, h, 40.0, x.hash, a)) continue;
+            std::error_code ec;
+            if (!write_text(out, std::string(a.begin(), a.end()))) { fs::remove(out, ec); continue; }
+            fs::remove(png, ec);
+            x.path = x.astc;
+        }
+    };
+    std::vector<std::thread> t;
+    for (size_t n = std::min<size_t>({todo.size(), 6, std::max(2u, std::thread::hardware_concurrency()) - 1}); n > 1; n--) t.emplace_back(work);
+    work();
+    for (std::thread& x : t) x.join();
+}
+bool made_from(const fs::path& astc, uint64_t hash) {
+    std::error_code ec;
+    if (!fs::is_regular_file(astc, ec)) return false;
+    const std::string s = read_text(astc);
+    return hash && psp_astc_source(reinterpret_cast<const uint8_t*>(s.data()), s.size()) == hash;
 }
 
 bool parse_list(const std::string& t, std::vector<Folder>* out, std::string* err) {
@@ -705,13 +764,13 @@ std::string send(const std::string& mods, const std::string& what, const std::st
         for (uint64_t left = files[i]->size; left;) {
             const size_t n = size_t(std::min<uint64_t>(left, kBlock));
             if (!f.read(reinterpret_cast<char*>(buf.data()), std::streamsize(n))) return "Not finished: a file changed\n" + files[i]->path + " could not be read to its end. Try again.";
-            if (!l.put(buf.data(), n, c)) return c.stop ? "Stopped\nMods that arrived whole are kept there." : lost;
+            if (!l.put(buf.data(), n, c, 300)) return c.stop ? "Stopped\nMods that arrived whole are kept there." : lost;
             left -= n; done += n;
             if (Clock::now() - shown > std::chrono::milliseconds(500)) { shown = Clock::now(); say("Sending " + mb(done) + " of " + mb(total) + "\nTo " + l.peer + ". Choose this row again to stop."); }
         }
     }
     char end[4];
-    if (!l.take(end, 4, c, 120) || std::memcmp(end, "DONE", 4) != 0) return lost;
+    if (!l.take(end, 4, c, 300) || std::memcmp(end, "DONE", 4) != 0) return lost;
     return "Sent to " + l.peer + (count ? ": " + mb(total) : ": nothing had changed") + "\nRestart the game there to use the mods.";
 }
 
@@ -738,8 +797,9 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     std::string skipped, folders;
     uint64_t total = 0;
     uint32_t number = 0;
+    const bool astc = makes_astc();
     for (size_t i = 0; i < list.size(); i++) {
-        const Folder& f = list[i];
+        Folder& f = list[i];
         say("Comparing " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")");
         const fs::path dir = place(mods, f);
         const fs::path wait = pending(mods, f);
@@ -748,14 +808,19 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
         leave[i] = theirs;
         if (theirs) skipped += (skipped.empty() ? "" : ", ") + f.name;
         else if (f.kind == 'F') folders += f.name + "\n";
+        if (astc && f.kind == 'F') name_astc(f);
         for (size_t k = 0; k < f.files.size(); k++, number++) {
             if (c.stop) return "Stopped\nNothing was copied.";
-            const File& x = f.files[k];
+            File& x = f.files[k];
+            if (!x.astc.empty() && !theirs) {
+                const fs::path a = wait / "files" / fs::u8path(x.astc);
+                if (made_from(fs::exists(a, ec) ? a : dir / fs::u8path(x.astc), x.hash)) { x.path = x.astc; continue; }
+            }
             fs::path p = wait / "files" / fs::u8path(x.path);
             if (!fs::exists(p, ec)) p = dir / fs::u8path(x.path);
             uint64_t h = 0;
             ec.clear();
-            if (theirs || (fs::is_regular_file(p, ec) && fs::file_size(p, ec) == x.size && !ec && hash_file(p, x.size, buf, &h) && h == x.hash)) continue;
+            if (theirs || (x.astc.empty() && fs::is_regular_file(p, ec) && fs::file_size(p, ec) == x.size && !ec && hash_file(p, x.size, buf, &h) && h == x.hash)) continue;
             want.push_back(number);
             need[i].push_back(k);
             total += x.size;
@@ -776,7 +841,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
     size_t changed = 0;
     auto shown = Clock::now() - std::chrono::seconds(9);
     for (size_t i = 0; i < list.size(); i++) {
-        const Folder& f = list[i];
+        Folder& f = list[i];
         const fs::path dir = place(mods, f), tmp = stage / std::to_string(i);
         for (size_t k : need[i]) {
             const File& x = f.files[k];
@@ -800,6 +865,7 @@ std::string receive(const std::string& mods_dir, const std::string& name, Contro
             if (h.x != x.hash) return "Not finished: a file arrived damaged\n" + f.name + "/" + x.path + ". Try again.";
         }
         if (leave[i]) continue;
+        if (astc) { say("Preparing the pictures of " + f.name + " (" + std::to_string(i + 1) + " of " + std::to_string(list.size()) + ")\nThis device uses them in a smaller form."); make_astc(tmp, f, need[i], c); }
         const fs::path wait = pending(mods, f);
         std::set<std::string> keep;
         for (const File& x : f.files) keep.insert(x.path);

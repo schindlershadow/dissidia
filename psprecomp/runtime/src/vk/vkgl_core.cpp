@@ -1452,7 +1452,7 @@ static void rt_sizes_save() {
 // VMA keeps one empty block, so a chunk taken and given back leaves its block there.
 static void spare_memory() {
     Globals& gl = *G;
-    constexpr VkDeviceSize kSpare = VkDeviceSize(48) << 20;
+    constexpr VkDeviceSize kSpare = VkDeviceSize(96) << 20;
     uint32_t types[2] = {~0u, ~0u};
     VkImageCreateInfo ii{VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO};
     ii.imageType = VK_IMAGE_TYPE_2D; ii.format = VK_FORMAT_R8G8B8A8_UNORM; ii.extent = {1024, 1024, 1}; ii.mipLevels = 1; ii.arrayLayers = 1;

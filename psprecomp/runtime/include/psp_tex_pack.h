@@ -162,6 +162,10 @@ struct PspAstcLevels {
 };
 bool psp_astc_levels(const uint8_t* d, size_t len, PspAstcLevels& out, std::string* err);
 size_t psp_astc_level_bytes(int bx, int by, int w, int h);   // block data of one level
+// An RGBA picture as such a file, with its mip levels: the largest block of 6x6, 5x5 and 4x4 that keeps `min_db` (as texpack_astc.py does).
+// `source` (a hash of what it was made from) goes into spare bytes of the tail; psp_astc_source gives it back, 0 without one.
+bool psp_astc_encode(const uint8_t* rgba, int w, int h, double min_db, uint64_t source, std::vector<uint8_t>& out);
+uint64_t psp_astc_source(const uint8_t* d, size_t len);
 /// GL_COMPRESSED_RGBA_ASTC_<bx>x<by>_KHR for a 2D block size the formats have, else 0.
 unsigned psp_astc_gl_format(int bx, int by);
 bool psp_png_decode_rgba(const uint8_t* file, size_t len, std::vector<uint8_t>& rgba, int& w, int& h,
