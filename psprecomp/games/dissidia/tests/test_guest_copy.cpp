@@ -20,6 +20,10 @@ int main() {
     want(guest_copy_plain(0x07FFFFF0u, 0x09000000u, 64), false, "over the fold of the mirrors");
     want(guest_copy_plain(0x12000000u, 0x09000000u, 64), true, "host region target");
     want(guest_copy_plain(0xFFFFFFF0u, 0x09000000u, 64), false, "address wrap");
+    want(guest_apart(0x08800000u, 64, 0x08800040u, 64), true, "side by side");
+    want(guest_apart(0x08800000u, 65, 0x08800040u, 64), false, "one byte shared at the end");
+    want(guest_apart(0x08800040u, 64, 0x08800000u, 65), false, "one byte shared at the start");
+    want(guest_apart(0x08800000u, 256, 0x48800040u, 4), false, "inside, uncached mirror");
     std::mt19937 r(1);
     for (int k = 0; k < 20000; k++) {   // small blocks close together: every kind of overlap
         std::vector<uint8_t> a(256); for (auto& b : a) b = static_cast<uint8_t>(r());

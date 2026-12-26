@@ -361,6 +361,7 @@ Needs: Xvfb, python3 + Pillow, a save in `<work>/ms0` (Quick Battle unlocked) an
 The Xvfb display dies with the process (thread) that called `start_xvfb`, also when that is killed (`tests/run_xvfb_orphan_test.sh`).
 A display that must outlive its starter has to be started by hand.
 
+`tests/run_guest_copy_test.sh` checks when the game's memcpy may run as one host copy (`runtime/guest_copy.h`): overlaps, mirrors, NULL page. No game needed.
 `tests/run_ram_copy_test.sh` checks the memory copy the tag team takes for every fighter it makes (`runtime/ram_copy.h`) against a plain word-by-word search. No game needed.
 
 Forced rollbacks in a tag team or free-for-all run of `mp_diverge.py` need all of `PSPRECOMP_ROLLBACK=1 PSPRECOMP_TTROLLBACK=1 PSPRECOMP_TAGTEAM_FFA_ROLLBACK=1 PSPRECOMP_ROLLBACK_FORCE=7` in `--env` (the suite sets the first three itself). Without them the fight is plain lock-step; the run now fails with a `ROLLBACK:` line then.
