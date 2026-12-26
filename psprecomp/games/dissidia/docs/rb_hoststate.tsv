@@ -2547,6 +2547,9 @@ g_sndx	tagteam.cpp	CONST	guest block of the sound banks 20..31, taken once at th
 g_pown	hooks_models.cpp	SESSION	model pool blocks the tag code made, freed at the next setup; not restored: an entry is used only when its header is still in the pool with the same size, and another allocation at the address removes it
 g_pown_gen	hooks_models.cpp	SESSION	counts battle setups, for g_pown
 pool_own_sweep:lg	tagteam.cpp:15437	DIAG	log throttle / debug dump, never read back into game behaviour
+hud_update:sg	tagteam.cpp:4318	VIEW	log only (last battle whose panel numbers were logged)
+stage_num:gen	tagteam.cpp:4106	VIEW	the HUD numbers' battle
+stage_num:nums	tagteam.cpp:4106	VIEW	the number each fighter shows on the HUD, read by the HUD only
 g_pl	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_pl_battle	hooks_models.cpp	DIAG	PSPRECOMP_POOL_LEAKLOG
 g_lock	lock_ring.cpp	VIEW	place of the target ring, read from guest memory; drawn only

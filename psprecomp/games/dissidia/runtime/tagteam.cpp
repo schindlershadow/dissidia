@@ -4099,13 +4099,34 @@ bool g_hide_ui = [] { const char* a = ENV_HOT("PSPRECOMP_TAGTEAM_HIDE_UI"); if (
 // (Settings > Debug > Overhead: Assist Bar).
 void overhead_default_on(bool hide_ui = true) { (void)hide_ui; if (g_overhead == 0 && !g_overhead_chosen) { g_overhead = 1; if (ENV_HOT("PSPRECOMP_TAGTEAM_OH_ASSIST_DEFAULT_OLD")) g_oh_assist = true; if (ENV_HOT("PSPRECOMP_TAGTEAM_FFA_HIDEUI_OLD") && hide_ui) g_hide_ui = true; } }   //    // 3v3 / free-for-all: the side panels cover only two foes
 std::string teamtag_seat_nick(int seat); int player_of_mac(const uint8_t* m); extern std::map<uint32_t, int> g_ffa_seat; extern uint32_t g_ffa_seat_gen;
+// A fighter's number on the HUD, his for the whole battle: you 1, your side next, then the foes (as Dissidia NT). One who comes in for a fallen one gets the number
+// that one had. 0 before the fight has started (nobody is numbered until all stand there). View only.
+bool intro_done();   // below
+int stage_num(uint32_t a) {
+    struct Num { int n, side; }; static std::map<uint32_t, Num> nums; static uint32_t gen = ~0u;
+    if (gen != g_battle_gen) { gen = g_battle_gen; nums.clear(); }
+    if (const auto it = nums.find(a); it != nums.end()) return it->second.n;
+    if (!intro_done()) return 0;
+    uint32_t all[8] = {}; const int n = all_fighters(all); const uint32_t me = hud_panel_fighter(hud_side());
+    auto side = [&](uint32_t f) { return f == me ? 0 : ok(me, 0x12D0) && !foes(me, f) ? 1 : 2; };
+    for (int sd = 0; sd < 3; sd++) for (int i = 0; i < n; i++) if (ok(all[i], 0x12D0) && side(all[i]) == sd && !nums.count(all[i])) {
+        int top = 0, left = 0;   // left: the number of a fallen one of his side (not on the stage any more, nor given on)
+        for (const auto& [f, k] : nums) {
+            top = std::max(top, k.n); if ((k.side == 2) != (sd == 2)) continue;
+            bool held = false; for (const auto& [f2, k2] : nums) held = held || (k2.n == k.n && std::find(all, all + n, f2) != all + n);
+            if (!held && (!left || k.n < left)) left = k.n;
+        }
+        nums[all[i]] = {left ? left : top + 1, sd};
+    }
+    const auto it = nums.find(a); return it == nums.end() ? 0 : it->second.n;
+}
 // Style 1's badge number and name. View only: g_ffa_seat is read, never filled here (ffa_seat_of remembers who asked first, which is battle state).
-void overhead_who(uint32_t a, int order, TagHudOverhead& o) {
+void overhead_who(uint32_t a, TagHudOverhead& o) {
     int seat = -1;
     if (ffa_now()) { if (g_ffa_seat_gen == g_battle_gen) if (const auto it = g_ffa_seat.find(a); it != g_ffa_seat.end()) seat = it->second; }
     else if (const Extra* e = extra_of(a)) seat = e->driver;
     else if (comms_battle()) for (int k = 0; k < 2; k++) { uint8_t m[6]; if (srd(g_bs + 56u + 4u * static_cast<uint32_t>(k)) == a && dissidia_ttnet_driver_mac(k, dissidia_ttnet_frame(), false, m)) seat = player_of_mac(m); }
-    o.num = (ffa_now() && seat >= 0 ? seat : order) + 1;
+    o.num = ffa_now() && seat >= 0 ? seat + 1 : stage_num(a);
     if (comms_battle() && seat >= 0) { const std::string n = teamtag_seat_nick(seat); if (n != "CPU" && n != "YOU") {
         o.who = n; const std::vector<const NetPlayer*> ps = players_sorted(g_snap);
         if (seat < static_cast<int>(ps.size())) o.icon = ps[static_cast<size_t>(seat)]->local ? own_card_icon() : ps[static_cast<size_t>(seat)]->icon; } }
@@ -4126,7 +4147,7 @@ void overhead_update() {
             const uint32_t st = rd(a + 0x52Cu); o.brv = ok(st, 0x40) ? static_cast<int>(rdh(st + 0x14u)) : -1; o.target = a == tgt;
             o.name = char_label(g_label_char.count(a) ? g_label_char[a] : actor_char(a), true);
             o.code = face_code(g_label_char.count(a) ? g_label_char[a] : actor_char(a), a);
-            overhead_who(a, i, o);
+            overhead_who(a, o);
             if (g_log) { static std::map<uint32_t, std::string> said; const std::string now = std::to_string(o.num) + " " + std::to_string(o.icon) + " " + o.who; if (std::string& w = said[a]; w != now) { w = now; std::fprintf(stderr, "[OHBAR] %08X badge %d icon %d name '%s' char %s\n", a, o.num, o.icon, o.who.c_str(), o.name.c_str()); } }
             bars.push_back(o);
         }
@@ -4288,6 +4309,18 @@ void hud_update() {
             nf.push_back(f);
         }
         fs = nf;
+    }
+    if (g_bs) {   // the panels' numbers / friend card icons and whom each one is locked on to, numbered as the overhead bars are
+        const uint32_t me = hud_panel_fighter(hum_side & 1u);
+        auto who = [&](uint32_t a, int& num, uint16_t& icon) { TagHudOverhead o; overhead_who(a, o); num = o.num; icon = o.icon; };
+        for (TagHudFighter& f : fs) {
+            who(f.id, f.num, f.icon);
+            if (g_log && f.num) { static std::map<uint32_t, int> said; static uint32_t sg = ~0u; if (sg != g_battle_gen) { sg = g_battle_gen; said.clear(); } if (int& w = said[f.id]; w != f.num) { std::fprintf(stderr, "[TAGHUD] panel %08X %s side %d number %d%s\n", f.id, f.name.c_str(), f.side, f.num, w ? " CHANGED" : ""); w = f.num; } }
+            if (!ok(f.id, 0x12D0) || f.hp <= 0) continue;
+            uint32_t t = rd(f.id + 0x2FCu); if (const uint32_t b = ao8_body_of(t)) t = b;
+            if (!ok(t, 0x12D0) || t == f.id || is_down(t)) continue;
+            who(t, f.tgt_num, f.tgt_icon); f.tgt_side = t == me || (ok(me, 0x12D0) && !foes(me, t)) ? 0 : 1;
+        }
     }
     if (g_bs) tagteam_hud_big_panels(hud_panel_fighter(hum_side & 1u), hud_panel_fighter(1u - (hum_side & 1u)));
     if (g_bs) { int l = 0, r = 0; const float lf = teamtag_cd_of(hud_panel_fighter(hum_side & 1u), &l), rf = teamtag_cd_of(hud_panel_fighter(1u - (hum_side & 1u)), &r); tagteam_hud_team_cd(lf, l, rf, r); }

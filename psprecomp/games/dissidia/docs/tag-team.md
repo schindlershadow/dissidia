@@ -1414,8 +1414,14 @@ RP6 report: "accessories are not working correctly, it's just applying the acces
 ## Overhead HUD: three styles (21 Nov; Settings > Debug)
 Three Debug rows, one style at a time (turning one on turns the others off); `PSPRECOMP_TAGTEAM_OVERHEAD=1|2|3` starts with one on. With any of them on,
 the small side panels are not drawn (user: "if the overhead hud is toggled on, no need for this one").
+- **The side panels** (every fighter who is not on a big retail panel; `panel`, tagteam_hud.cpp; look after Dissidia NT, 25 Dec, user with a picture; the retail panels stay as they are):
+  a white blade line; the eyes fading into the dark; the fighter's own number (online: the player's friend card icon) at the outer end; slanted Bravery (purple = lethal, red = 0 / break);
+  a thin HP line filled from the left (blue your side, red the others); at its inner end a round badge with the number / icon of the fighter he is LOCKED ON TO (blue = you or your side).
+  Under the line: HP, EX (gold full, magenta EX Mode), assist. Kept: shake, red hit flash, damage numbers, HP trail, low HP glow, lethal glow, BREAK with shards, KO, summon orb, tag cooldown ring.
+  Numbers (`stage_num`, tagteam.cpp): you 1, your side, then the foes, fixed for the battle; one who comes in for a fallen one gets his number (FFA / Teams: the P number).
+  `PSPRECOMP_TAGTEAM_PANEL_OLD=1` = the boxes from before. Checks `sp_panel_numbers`, `mp_hud_sprites` (1.9 new sprites a frame in a 3 vs 3, 2.3 before).
 - **Overhead HP Bars** (1): an HP bar over each enemy with its Bravery; the lock target's is larger, its badge with a white rim. Look after Dissidia NT, 25 Dec (user, with a
-  picture): a thin red HP line that thins out where the HP is gone, a round badge with the player's friend card icon (a CPU, or a player without a card: a number, his P number in FFA / Teams, else the order on the stage), slanted,
+  picture): a thin red HP line that thins out where the HP is gone, a round badge with the player's friend card icon (a CPU, or a player without a card: a number, as on the side panels), slanted,
   staggered serif Bravery numerals above (red = 0), below it the player's nickname online, a CPU's character; the HP just lost stays pale for 0.5 s (`overhead_hp`,
   tagteam_hud.cpp; `overhead_who`, tagteam.cpp, reads the seats without filling them). The bar hung DOWN from a point 0.2 m over the head, so it covered a far fighter's head and cut into the lock ring. Now its bottom edge is 4 units
   over the head, and over the ring for the target (`overhead_place`); a close fighter whose head is above the picture keeps it at the top edge. The lock-on eye stands on top of it.
