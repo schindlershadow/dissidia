@@ -184,9 +184,6 @@ bool Context::init(const ContextOptions& opt, std::string* err) {
     vf.vkGetInstanceProcAddr = vkGetInstanceProcAddr; vf.vkGetDeviceProcAddr = vkGetDeviceProcAddr;
     vi.pVulkanFunctions = &vf;
     VmaAllocator a = nullptr;
-#ifdef __ANDROID__
-    vi.preferredLargeHeapBlockSize = 64u << 20;   // the kernel clears a new block while the frame waits: 256 MB (the default) took 45 ms at the start of a fight on the RP6
-#endif
     r = vmaCreateAllocator(&vi, &a);
     if (r != VK_SUCCESS) return fail("vmaCreateAllocator failed", r);
     vma_ = a;
