@@ -1578,7 +1578,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.can_inc = avail && i < 4;
             if (other) why = helps ? "A lsfg-vk or MAKO layer is active on the game: restart the game first."
                                    : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
-            else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
+            else if (avail && lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
             else if (avail) why.clear();
             m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
                      (why.empty() ? std::string() : why + " ") +
