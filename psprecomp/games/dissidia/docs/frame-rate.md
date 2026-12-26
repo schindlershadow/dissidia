@@ -259,6 +259,8 @@ at 60. The build before the pacing rework, run in turn with it, gave the same wi
   files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
   `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
   extension may show "Size WxH not supported: ..." instead.
+- **Minimised window:** nothing is presented and nothing generated; no swapchain is rebuilt (Windows reports the full size over a
+  surface of none, and every present rebuilt it, with or without frame generation). Restoring carries on with no step back.
 - **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
 - **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
   highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO

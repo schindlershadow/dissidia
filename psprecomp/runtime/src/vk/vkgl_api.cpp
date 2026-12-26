@@ -468,6 +468,7 @@ void present_drop_generated() { if (g_active) core_present_drop_generated(); }
 bool present_queued() { return g_active && core_present_queued(); }
 bool present_drained() { return !g_active || core_present_drained(); }
 bool present_failed() { return g_active && core_present_failed(); }
+bool minimized() { return g_active && core_minimized(); }
 void present_wait_drained(int timeout_ms) { if (g_active) core_present_wait_drained(timeout_ms); }
 void present_keep(bool on) { if (g_active) core_present_keep(on); }
 void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(0, fbo, src, dst, src, dst, clear, times, depth); }
