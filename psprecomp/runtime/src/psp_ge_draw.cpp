@@ -7199,6 +7199,8 @@ struct CcMesh { float lo[3], hi[3]; std::vector<float> tri; double seen; int fra
 static std::unordered_map<uint64_t, CcMesh> g_cc;
 static size_t g_cc_tris = 0;
 static double g_cc_last_on = 0;
+static std::atomic<double> g_cc_probe_t{-10.0};   // the last camera probe
+static int g_cc_step = 1; static bool g_cc_now = true;   // render thread: a frame that collects stands for this many; whether this one does
 static std::mutex g_cc_mu;
 static float g_cc_from[3], g_cc_to[3], g_cc_result = 1.f;
 static uint32_t g_cc_req_id = 0, g_cc_res_id = 0;
@@ -7208,7 +7210,7 @@ void ge_draw_camera_probe_request(const float from[3], const float to[3], uint32
     for (int i = 0; i < 3; i++) { g_cc_from[i] = from[i]; g_cc_to[i] = to[i]; }
     g_cc_req_id = id; g_cc_pending = true;
     g_cc_collect.store(true, std::memory_order_relaxed);
-    g_cc_last_on = vb_now();
+    g_cc_probe_t.store(g_cc_last_on = vb_now(), std::memory_order_relaxed);
 }
 float ge_draw_camera_probe_result(uint32_t* id) {
     std::lock_guard<std::mutex> lk(g_cc_mu);
@@ -7216,7 +7218,7 @@ float ge_draw_camera_probe_result(uint32_t* id) {
     return g_cc_result;
 }
 static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim) {
-    if (n < 3 || n > 12000) return;
+    if (!g_cc_now || n < 3 || n > 12000) return;
     if (prim != GE_PRIM_TRIANGLES && prim != GE_PRIM_TRIANGLE_STRIP && prim != GE_PRIM_TRIANGLE_FAN) return;
     float eye[3];
     if (!vb_main_view(st, eye)) return;
@@ -7226,7 +7228,7 @@ static void cc_collect(uint8_t* rdram, const GeState& st, int n, int prim) {
     const uint64_t ikey = key * 0x9E3779B97F4A7C15ull ^ (q(m[9]) * 0xC2B2AE3D27D4EB4Full) ^ (q(m[10]) * 0x165667B19E3779F9ull) ^ (q(m[11]) * 0x27D4EB2F165667C5ull);
     const double now = vb_now();
     auto it = g_cc.find(ikey);
-    if (it != g_cc.end()) { if (now - it->second.seen > 0.005) it->second.frames++; it->second.seen = now; return; }
+    if (it != g_cc.end()) { if (now - it->second.seen > 0.005) it->second.frames += g_cc_step; it->second.seen = now; return; }
     if (g_cc_tris > 400000) { g_cc.clear(); g_cc_tris = 0; }
     static thread_local std::vector<GeGpuVertex> tmp;
     tmp.resize((size_t)n);
@@ -7329,6 +7331,11 @@ static void so_frame_end(double now) {   // cut again when the height or the geo
 static void cc_frame_end() {
     const double now = vb_now();
     so_frame_end(now);
+    {   // the camera needs every frame; for the mini map alone one in 8 does (0.4 ms a frame on the Deck)
+        static unsigned n = 0;
+        g_cc_step = now - g_cc_probe_t.load(std::memory_order_relaxed) < 1.0 ? 1 : 8;
+        g_cc_now = ++n % unsigned(g_cc_step) == 0;
+    }
     if (g_cc_collect.load(std::memory_order_relaxed) && now - g_cc_last_on > 2.0) {   // no battle camera any more (menus): drop it all
         g_cc_collect.store(false, std::memory_order_relaxed);
         g_cc.clear(); g_cc_tris = 0;

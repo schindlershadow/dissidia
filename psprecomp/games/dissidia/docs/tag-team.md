@@ -1440,6 +1440,8 @@ the small side panels are not drawn (user: "if the overhead hud is toggled on, n
   (`ge_draw_stage_outline`: the camera collision's geometry cut at that height). Not on it: floor edges, heights, the EX core. Hidden with Hide Tag Team UI and in the intro.
   Filled in `lockind_update` (tagteam.cpp), drawn in `lines_draw` / `minimap_draw` (tagteam_hud.cpp) as triangles of the menu layer (`MenuLayer::mesh`: no new GPU texture for a moving shape), over the
   scene with normal alpha. `PSPRECOMP_TAGTEAM_LOCKLINES_OLD=1` = the eye and arrow from before, `PSPRECOMP_TAGTEAM_MINIMAP_OFF=1` = no map. Check `sp_target_lines`.
+  Cost on the Deck (26 Dec, 3v3): the walls are collected in one frame of 8 when only the map wants them (0.4 ms a frame before); the layer is
+  drawn anew every frame while the map or a line moves (0.3 ms).
 - **Shakes, damage numbers and the hit feed** move by whole pixels with `MenuLayer::nudge`, so they make no new GPU sprites (a long 3 vs 3 made up to 46 a frame, now at most 6, in fights full of hits; the check allows 8); a panel shakes only for a real Bravery loss, not
   for the slow drift back to base. `PSPRECOMP_TAGTEAM_PANEL_SHAKE_OLD=1` = before.
 - **Reserve rows** (25 Dec, user): in free-for-all a row starts with its player's badge (friend card icon, else number), in Teams with the team's letter ("A", not "TEAM A"), not a name.
