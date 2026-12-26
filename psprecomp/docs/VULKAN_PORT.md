@@ -211,6 +211,24 @@ Tower). Other chips keep the driver's guess: not measured. The phone's own Qualc
 
 * RT scene fixes for broken-object shadows (issue #4): (a) the game culls draws outside the camera, so a caster just off screen dropped out of the RT scene and its shadow popped away; settled geometry (the same draw, byte for byte, in 3 frames) is now kept while its box is wholly outside the view and dropped once it is inside the view and no longer drawn (`PSPRECOMP_RT_NO_PERSIST=1` turns this off). (b) The broken-block debris (vertex type 0x99) is drawn with its own view matrix, so its world matrix alone put the shadows in the middle of the floor; such draws are re-expressed in the main view's world (`inv(view_main) * view_draw * p`, `PSPRECOMP_RT_NO_VIEWFIX=1` turns it off). Debugging aid: F9 in the window logs every 3D draw of the next frame with its state, bounding box and camera (`rtdump.log`) and saves `rtdump_N.tga`; `PSPRECOMP_RT_DUMP_EVERY=N` does it every N frames for automated runs.
 
+## Frame generation
+
+What the Vulkan layer does for [frame generation](../games/dissidia/docs/frame-rate.md#frame-generation); nothing here runs while it is
+off.
+
+- **Shared images** (`runtime/src/vk/vkgl_share.cpp`): RGBA8 images in exportable memory and one exportable timeline semaphore, passed
+  to the generator as opaque fds (Linux) or NT handles (Windows) after it picked the device with the game's UUIDs. The device extensions
+  (external memory, external semaphore, timeline semaphore) are enabled when the driver has them. The shared images are only blitted
+  into and sampled, never colour attachments.
+- **Order:** the game signals value `v` after writing a source; the generator signals the values after it, one per output. The game
+  only submits a wait for a value the host has already reached (it polls with a CPU wait first), so a hung or dead generator cannot
+  hang the queue. Every timeline submit holds the queue mutex.
+- **Presenter thread** (`vkgl_present.cpp`, queue in `vkgl_present_queue.h`): 14 queue images; the render thread copies a finished
+  picture into one with its due time, the thread acquires, blits and presents it then. Late frames are skipped, a newer due frame
+  replaces an older one, a full queue is waited for at most 100 ms. With vertical sync on it uses MAILBOX (FIFO where the driver has
+  none). Both threads use one graphics queue under `Context::queue_mutex()`, so a present that blocks also delays the render thread's
+  submit. `PSPRECOMP_PRESENT_TIMED=1` runs this path without frame generation.
+
 ## Screen-space reflections: effects layer (issue #7)
 
 The screen-space reflection (`psp_screenfx.cpp`, pass 1) marches against the scene depth, which blended effects (orbs, beams, auras, glass: depth tested,

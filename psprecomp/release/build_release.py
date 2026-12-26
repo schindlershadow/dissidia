@@ -213,6 +213,12 @@ def build_core(a, plat, win, work, j, rec, tcfile, env):
          "-DPSPRECOMP_RELEASE_VERSION=" + a.version] + vk, env=env)   # fail instead of shipping an OpenGL-only release (v0.1.10 did)
     run(["cmake", "--build", core, "-j", j, "--target", "psprecomp_core"], env=env)
     run(["cmake", "--install", core, "--component", "sdk", "--prefix", sdk], env=env)
+    # Frame generation's helper programs, separate from the core (one of them is GPL-3.0). psprecomp-fg-mako is for Windows only
+    # (on Linux the game runs MAKO FG's own host) and needs a glslangValidator on this machine: without one its target does not
+    # exist and the release fails here.
+    if plat in ("linux-x86_64", "windows-x86_64"):
+        run(["cmake", "--build", core, "-j", j, "--target", "psprecomp-fg-lsfg"] + (["psprecomp-fg-mako"] if win else []), env=env)
+        run(["cmake", "--install", core, "--component", "fg", "--prefix", sdk], env=env)
 
     # 3b. x86-64 desktop (Linux, Windows): the same core again with -march=x86-64-v3 (sdk_v3). The player's build compiles the game ONCE: against
     # this one on a v3 CPU (psp_build.py; build/x86_level.txt = v3), against the standard sdk otherwise or when the v3 build fails.

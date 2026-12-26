@@ -23,6 +23,24 @@ class H(http.server.BaseHTTPRequestHandler):
         elif p == "/redir": self._send(302, b"", [("Location", "/hello")])
         elif p == "/redir307": self._send(307, b"", [("Location", "/echo")])
         elif p == "/redir-x": self._send(302, b"", [("Location", "http://localhost:%d/echo" % PORTS[0])])
+        # what Hugging Face answers small files with: a path on the same server, with an encoded query
+        elif p == "/rel": self._send(307, b"", [("Location", "/rel-target?x=%2Fa")])
+        elif p.startswith("/rel-target"): self._send(200, p.encode())
+        elif p == "/to-http": self._send(302, b"", [("Location", "http://localhost:%d/hello" % PORTS[0])])
+        elif p.startswith(("/fg/", "/fgcut/")):              # test_fg_install: a file is its name, 1000 lines
+            data = (p.rsplit("/", 1)[1] + "\n").encode() * 1000
+            if p.startswith("/fgcut/") and p not in CUT:      # the first try loses the connection half way
+                CUT.add(p)
+                self.send_response(200); self.send_header("Content-Length", str(len(data)))
+                self.send_header("Connection", "close"); self.end_headers(); self.wfile.write(data[:len(data) // 2])
+            else: self._send(200, data)
+        elif p.startswith("/fgbig/"):                        # test_fg_install: the file and then more, without end (no length)
+            self.send_response(200); self.send_header("Connection", "close"); self.end_headers()
+            self.wfile.write((p.rsplit("/", 1)[1] + "\n").encode() * 1000)
+            try:
+                for _ in range(200): self.wfile.write(b"x" * (1 << 20))
+            except OSError: pass
+            self.close_connection = True
         elif p == "/404": self._send(404, b"nope")
         elif p == "/chunked":
             self.send_response(200); self.send_header("Transfer-Encoding", "chunked"); self.send_header("Connection", "close")
@@ -46,16 +64,19 @@ class H(http.server.BaseHTTPRequestHandler):
     do_GET = do_POST = do_PUT = do_DELETE = do_PROPFIND = do_any
 
 PORTS = [0, 0]
+CUT = set()
 class S(http.server.ThreadingHTTPServer):
     daemon_threads = True
     request_queue_size = 64
 
-cert, key = sys.argv[1], sys.argv[2]
-plain = S(("127.0.0.1", 0), H)
-secure = S(("127.0.0.1", 0), H)
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(cert, key)
-secure.socket = ctx.wrap_socket(secure.socket, server_side=True)
-PORTS[0], PORTS[1] = plain.server_address[1], secure.server_address[1]
-for s in (plain, secure): threading.Thread(target=s.serve_forever, daemon=True).start()
+servers = [S(("127.0.0.1", 0), H)]
+if len(sys.argv) > 2:                                             # <cert> <key>: https as well
+    secure = S(("127.0.0.1", 0), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(sys.argv[1], sys.argv[2])
+    secure.socket = ctx.wrap_socket(secure.socket, server_side=True)
+    servers.append(secure)
+for i, s in enumerate(servers):
+    PORTS[i] = s.server_address[1]
+    threading.Thread(target=s.serve_forever, daemon=True).start()
 print("READY %d %d" % tuple(PORTS), flush=True)
 sys.stdin.read()    # lives until the test script closes our stdin

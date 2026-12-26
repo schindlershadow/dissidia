@@ -281,15 +281,25 @@ static void stay_awake_frame() {
     if (static bool was = false; on != was) { was = on; std::fprintf(stderr, "[RENDER] the render thread %s\n", on ? "stays awake: the fight is slower than its frame rate" : "sleeps between frames again"); }
 #endif
 }
-void psp_present_after_swap() {
-    stay_awake_frame();
+static void (*g_grid)(double*, double*) = nullptr;
+void psp_display_set_grid(void (*fn)(double*, double*)) { g_grid = fn; }
+void psp_display_grid(double* next_ms, double* period_ms) {
+    *next_ms = *period_ms = 0;
+    if (g_grid) g_grid(next_ms, period_ms);
+}
+
+void psp_present_after_swap(bool real) {
+    if (real) stay_awake_frame();
+    static bool each = false;   // PSPRECOMP_PRESENT_STATS=2: a line per present (tools/fg_delay.py)
     if (!g_stats_init) {
         const char* e = ENV_HOT("PSPRECOMP_PRESENT_STATS");
         g_stats = e && *e && std::strcmp(e, "0") != 0;
+        each = g_stats && std::strcmp(e, "2") == 0;
         g_stats_init = true;
     }
     if (!g_stats) return;
     const auto now = Clock::now();
+    if (each) std::fprintf(stderr, "[PRESENT_T] %.3f %d\n", std::chrono::duration<double, std::milli>(now.time_since_epoch()).count(), int(real));
     if (g_last.time_since_epoch().count()) {
         const float ms = std::chrono::duration<float, std::milli>(now - g_last).count();
         if (ms < 1000.f) g_iv.push_back(ms);   // a loading pause is not a hitch

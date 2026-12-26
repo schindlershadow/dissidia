@@ -16,6 +16,17 @@ load at the same addresses as ours, so they can be used directly (checked: their
 - **[RocherBrockas/DissidiaDecompProject](https://github.com/RocherBrockas/DissidiaDecompProject)**, by Pierre
   Brossy. An early decompilation setup (splat, Ghidra scripts, a `PACKAGE.BIN` extractor, per-format notes). MIT.
   Some format notes in it are credited to Sky Noxt.
+- Frame generation ([frame-rate.md](frame-rate.md#frame-generation)) builds on:
+  - **[MAKO FG](https://huggingface.co/eugeniosegala/MAKO-FG)** by Eugenio Segala,
+    [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/), for non-commercial use. The player's game downloads the author's
+    files, unchanged; none of them is in this repository or a release.
+  - **[LSFG4-VK](https://github.com/AreChen/LSFG4-VK)** by AreChen, GPL-3.0-only: `psprecomp-fg-lsfg`, a program of its own with its
+    licence and source, never linked into the game (which is GPL-2.0). It reads the player's own `Lossless.dll` of Lossless Scaling;
+    nothing of that is copied or shipped.
+  - **[Bloodframe](https://github.com/ducvd89/bloodframe)** by ducvd89, MIT: the MAKO runtime in `psprecomp-fg-mako`, and the idea
+    of using a player's Lossless Scaling from a game.
+  - **[lsfg-vk](https://github.com/PancakeTAS/lsfg-vk)** by PancakeTAS: the Linux layer that first ran Lossless Scaling's frame
+    generation on Vulkan. No code of it is used; the game disables it while its own frame generation is on.
 - **[RecompLauncher](https://recomplauncher.com/game/dissidia012-pc)**: a launcher that lists recomps from their
   GitHub repos, installs them, and runs their setup from the player's disc image. VCKing101's port is listed there.
 
@@ -129,6 +140,20 @@ Their six research notes are copied, with their licence, in [research/vcking101/
   network input paths: [research/pad-module.md](https://github.com/VCKing101/Dissidia012-pc/blob/main/docs/research/pad-module.md).
 - `DES4` files are stage geometry: collision meshes, transforms of breakable objects, EX core positions and fighter
   start and end positions (Sky Noxt, in DissidiaDecompProject `Extract/des4/README.md`).
+
+### 7. Frame generation: filling to a target frame rate
+
+How others reach a target when real frames do not divide it (read 25 Dec, ideas only):
+
+- [MAKO](https://github.com/eugeniosegala/MAKO) (plugin 5.9.0, `plugin/docs/CONFIGURATION.md`; GPL-3, so no code is taken):
+  its Adaptive type defaults to **Steady** in new profiles (real frames at first capped at half the target, for an even cadence;
+  may reduce responsiveness). **Fractional** keeps more real frames through a changing mix of real and generated ones, documented
+  as possibly feeling less even.
+- [Lossless Scaling](https://www.notebookcheck.net/New-Lossless-Scaling-update-adds-Adaptive-Frame-Generation.974605.0.html) adaptive mode: fractional multipliers
+  that hold a chosen rate, so most shown frames can be generated, at more GPU load.
+- [Nvidia's Dynamic mode](https://www.tomshardware.com/pc-components/gpus/dynamic-mfg-comes-to-rtx-50-series-gpus-to-push-monitor-refresh-rates-to-the-max-more-flexible-mode-with-5x-and-6x-multipliers-arrives-march-31)
+  (DLSS Dynamic Multi Frame Generation, RTX 50): changes the multiplier on the fly toward the display's refresh, up to a chosen
+  maximum.
 
 ## Already covered here
 

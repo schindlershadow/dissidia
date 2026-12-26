@@ -515,10 +515,29 @@ bool init(SDL_Window* window, int vsync, std::string* err) {
     std::fprintf(stderr, "[VKGL] GL-on-Vulkan active (%dx%d)\n", w, h);
     return true;
 }
-void shutdown() { if (g_active) { core_shutdown(); g_active = false; } }
+void shutdown() { if (g_active) { destroy_timeline(); core_shutdown(); g_active = false; } }
 void swap() { if (g_active) core_swap(); }
-void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(fbo, src, dst, clear, times, depth); }
-unsigned long long mirror_runs() { return mirror_epoch(); }
+static GLState g_saved_state;
+void state_save() { if (G) g_saved_state = st(); }
+void state_restore() { if (G) st() = g_saved_state; }
+void present_timed(bool on) { if (g_active) core_present_timed(on); }
+void present_due(double due_ms, double wait_until, bool real) { if (g_active) core_present_due(due_ms, wait_until, real); }
+void present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost) {
+    *shown = *late = *replaced = 0;
+    if (real_lost) *real_lost = 0;
+    if (g_active) core_present_counts(shown, late, replaced, real_lost);
+}
+void present_drop() { if (g_active) core_present_drop(); }
+void present_drop_generated() { if (g_active) core_present_drop_generated(); }
+bool present_queued() { return g_active && core_present_queued(); }
+bool present_drained() { return !g_active || core_present_drained(); }
+bool present_failed() { return g_active && core_present_failed(); }
+bool minimized() { return g_active && core_minimized(); }
+void present_wait_drained(int timeout_ms) { if (g_active) core_present_wait_drained(timeout_ms); }
+void present_keep(bool on) { if (g_active) core_present_keep(on); }
+void mirror_to(unsigned fbo, unsigned src, unsigned dst, bool clear, int times, bool depth) { if (g_active) mirror_begin(0, fbo, src, dst, src, dst, clear, times, depth); }
+void mirror_hud(unsigned fbo, unsigned white_fbo, unsigned src, unsigned dst, unsigned asrc, unsigned adst, bool clear, bool solid) { if (g_active) mirror_begin(1, fbo, src, dst, asrc, adst, clear, 1, true, solid, white_fbo); }
+unsigned long long mirror_runs() { return mirror_run_count(); }
 void mirror_off() { if (g_active) mirror_end(); }
 void mirror_flush() { if (g_active) mirror_run(); }
 void mirror_drop(unsigned fbo) { if (g_active) mirror_forget(fbo); }

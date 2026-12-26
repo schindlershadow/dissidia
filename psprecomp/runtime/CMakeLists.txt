@@ -101,7 +101,7 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
         endif()
     endif()
     if(PSP_VKGL_ENABLED)
-        set(PSP_VKGL_SOURCES src/vk/psp_vk_loader.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_glsl.cpp src/vk/vkgl_core.cpp src/vk/vkgl_api.cpp src/vk/psp_vk_warmup.cpp src/vk/psp_vk_selftest.cpp)
+        set(PSP_VKGL_SOURCES src/vk/psp_vk_loader.cpp src/vk/psp_vk_context.cpp src/vk/psp_hdr_display.cpp src/vk/psp_vk_glsl.cpp src/vk/vkgl_core.cpp src/vk/vkgl_api.cpp src/vk/vkgl_present.cpp src/vk/psp_vk_warmup.cpp src/vk/psp_vk_selftest.cpp)
         if(ANDROID)
             list(APPEND PSP_VKGL_SOURCES src/psp_gl_table.cpp)
         endif()
@@ -115,6 +115,10 @@ if(PSPRECOMP_VULKAN AND NOT APPLE)
             list(APPEND PSP_VKGL_SOURCES src/vk/psp_xr.cpp)
         endif()
         list(APPEND PSP_VKGL_SOURCES src/vk/psp_vk_rt.cpp)   # ray-queried shadows (desktop; Android with a custom driver that has ray query)
+        list(APPEND PSP_VKGL_SOURCES src/vk/vkgl_share.cpp)   # images shared with the frame generation host (stubs without PSPRECOMP_HAVE_FG)
+        if(CMAKE_SYSTEM_NAME MATCHES "^(Linux|Windows)$" AND CMAKE_SYSTEM_PROCESSOR MATCHES "x86_64|AMD64")
+            set(PSP_HAVE_FG ON)
+        endif()
         message(STATUS "psprecomp: Vulkan backend enabled")
     elseif(PSPRECOMP_REQUIRE_VULKAN)
         message(FATAL_ERROR "psprecomp: the Vulkan backend was required but the Vulkan headers or glslang were not found")
@@ -328,6 +332,9 @@ set(RUNTIME_SOURCES
     src/psp_astc_gl.cpp   # ASTC pack files as GPU blocks (issue #145)
     src/psp_texpacks.cpp
     src/psp_download.cpp
+    src/psp_fg_install.cpp
+    src/psp_fg_pace.cpp
+    src/psp_fg.cpp
     src/psp_fx_manifest.cpp
     src/psp_fx_shader.cpp
     src/psp_fep_log.cpp
@@ -382,6 +389,9 @@ set(RUNTIME_SOURCES
     src/psp_spectate_cfg.cpp # spectator-site sharing settings state (docs/SPECTATOR_PROTOCOL.md)
     src/psp_gl_stats.cpp
     src/psp_gpu_driver.cpp   # custom Vulkan drivers (Android/Adreno); the list + zip parts build everywhere
+    src/psp_fg_host.cpp      # frame generation host client; stubs without PSPRECOMP_HAVE_FG
+    fg_helper/lossless_find.cpp   # the player's Lossless.dll, for the LSFG engine
+    src/psp_fg_host_win.cpp  # its Windows side; empty elsewhere
     ${PSP_VKGL_SOURCES}
 )
 
@@ -626,6 +636,12 @@ target_link_libraries(psprecomp_runtime PRIVATE
 # Suppress OpenGL deprecation warnings on macOS
 if(PSP_VKGL_SOURCES)
     target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_VKGL)
+    if(PSP_HAVE_FG)
+        target_compile_definitions(psprecomp_core PUBLIC PSPRECOMP_HAVE_FG)
+        if(WIN32)
+            target_link_libraries(psprecomp_core PUBLIC advapi32)   # psp_fg_host_win.cpp, fg_helper/lossless_find.cpp
+        endif()
+    endif()
     target_include_directories(psprecomp_core PRIVATE ${PSP_VKGL_INCLUDES})
     if(PSPRECOMP_OPENXR_INCLUDE)
         target_compile_definitions(psprecomp_core PRIVATE PSPRECOMP_OPENXR)
@@ -722,6 +738,11 @@ add_test(NAME vkgl_record COMMAND test_vkgl_record)
 add_executable(test_dynres tests/test_dynres.cpp)
 target_include_directories(test_dynres PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME dynres COMMAND test_dynres)
+add_executable(test_present_queue tests/test_present_queue.cpp)
+target_include_directories(test_present_queue PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_present_queue PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME present_queue COMMAND test_present_queue)
+set_tests_properties(present_queue PROPERTIES TIMEOUT 120)   # a wrong queue hangs it
 add_executable(test_glow_set tests/test_glow_set.cpp src/psp_glow_set.cpp)
 target_include_directories(test_glow_set PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME glow_set COMMAND test_glow_set)
@@ -734,6 +755,33 @@ add_test(NAME box_view COMMAND test_box_view)
 add_executable(test_rt_level tests/test_rt_level.cpp)
 target_include_directories(test_rt_level PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME rt_level COMMAND test_rt_level)
+add_executable(test_fg_pace tests/test_fg_pace.cpp src/psp_fg_pace.cpp)
+target_include_directories(test_fg_pace PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_link_libraries(test_fg_pace PRIVATE $<$<NOT:$<PLATFORM_ID:Windows>>:pthread>)
+add_test(NAME fg_pace COMMAND test_fg_pace)
+add_executable(test_fg_logic tests/test_fg_logic.cpp src/psp_fg_pace.cpp)
+target_include_directories(test_fg_logic PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+add_test(NAME fg_logic COMMAND test_fg_logic)
+if(NOT ANDROID)
+    # The finder of the player's Lossless.dll (fg_helper/lossless_find.h) on made-up files.
+    add_executable(test_lossless_find tests/test_lossless_find.cpp fg_helper/lossless_find.cpp
+        src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
+    target_include_directories(test_lossless_find PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+    target_link_libraries(test_lossless_find PRIVATE $<IF:$<PLATFORM_ID:Windows>,advapi32,pthread>)
+    add_test(NAME lossless_find COMMAND test_lossless_find)
+    add_executable(test_fg_install tests/test_fg_install.cpp src/psp_fg_install.cpp src/psp_download.cpp src/hle/psp_http.cpp ${PSP_CACERT_CPP}
+        src/hle/psp_cloudsync.cpp src/hle/psp_savemgr.cpp src/hle/psp_savebackup.cpp src/hle/psp_savedata_crypto.cpp)
+    target_include_directories(test_fg_install PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/hle)
+    if(WIN32)   # run by hand against tests/http_test_server.py (no bash there)
+        target_link_libraries(test_fg_install PRIVATE ws2_32 advapi32)
+        if(TARGET PkgConfig::MBEDTLS)
+            target_link_libraries(test_fg_install PRIVATE PkgConfig::MBEDTLS)
+        endif()
+    else()
+        target_link_libraries(test_fg_install PRIVATE pthread)
+        add_test(NAME fg_install COMMAND bash ${CMAKE_CURRENT_SOURCE_DIR}/tests/run_fg_install.sh $<TARGET_FILE:test_fg_install>)
+    endif()
+endif()
 add_executable(test_quality tests/test_quality.cpp)
 target_include_directories(test_quality PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 add_test(NAME quality COMMAND test_quality)
@@ -795,6 +843,18 @@ add_executable(test_settings_ui tests/test_settings_ui.cpp src/hle/psp_savedata_
 target_include_directories(test_settings_ui PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
 target_link_libraries(test_settings_ui PRIVATE PkgConfig::FREETYPE)
 add_test(NAME settings_ui COMMAND test_settings_ui)
+if(NOT WIN32 AND NOT ANDROID)
+    # The Frame Generation row of the real menu, with the download and the GPU faked; once more as a build without it.
+    foreach(t test_settings_fg test_settings_nofg)
+        add_executable(${t} tests/test_settings_fg.cpp)
+        target_include_directories(${t} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src ${PSPRECOMP_OUTPUT_DIR}/include ${PSP_VKGL_INCLUDES})
+        target_compile_definitions(${t} PRIVATE GL_SILENCE_DEPRECATION $<$<BOOL:${PSP_VKGL_SOURCES}>:VK_NO_PROTOTYPES>)
+        target_link_libraries(${t} PRIVATE psprecomp_core)
+    endforeach()
+    target_compile_definitions(test_settings_nofg PRIVATE TEST_NO_FG)
+    add_test(NAME settings_fg COMMAND test_settings_fg)
+    add_test(NAME settings_fg_unsupported COMMAND test_settings_nofg)
+endif()
 add_executable(test_savedata_hle tests/test_savedata_hle.cpp tests/stub_spectate_key.cpp tests/stub_wmap.cpp
     src/hle/psp_savedata_crypto.cpp src/hle/psp_savedata_dialog.cpp
     ${PSP_SAVE_SOURCES} ${PSP_CLOUD_SOURCES} ${PSP_UI_FONTS_CPP})
@@ -1092,6 +1152,34 @@ if(PSP_VULKAN_INCLUDE_DIR AND NOT ANDROID AND NOT PSPRECOMP_BUNDLED_DEPS)
     add_executable(test_hdr_store tests/test_hdr_store.cpp)
     target_include_directories(test_hdr_store PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
     add_test(NAME hdr_store COMMAND test_hdr_store)
+endif()
+
+# Frame generation host client (psp_fg_host.h) against a fake host; with PSPRECOMP_MAKO_FG_DIR set also against MAKO FG's own.
+if(PSP_HAVE_FG)
+    add_executable(fake_fg_host $<IF:$<PLATFORM_ID:Windows>,tests/fake_fg_host_win.cpp,tests/fake_fg_host.cpp>)
+    target_include_directories(fake_fg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include)
+    if(WIN32)
+        target_link_libraries(fake_fg_host PRIVATE shell32)
+    endif()
+    add_executable(test_fg_host tests/test_fg_host.cpp)
+    target_compile_definitions(test_fg_host PRIVATE FAKE_FG_HOST="$<TARGET_FILE:fake_fg_host>" TEST_FG_REAL)
+    target_include_directories(test_fg_host PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src
+        ${PSPRECOMP_OUTPUT_DIR}/include ${SDL2_INCLUDE_DIRS} ${PSP_VKGL_INCLUDES})
+    target_link_libraries(test_fg_host PRIVATE psprecomp_core)
+    add_dependencies(test_fg_host fake_fg_host)
+    # The Vulkan parts are tests of their own: CTest shows them as skipped where they cannot run.
+    add_test(NAME fg_host COMMAND test_fg_host --no-vulkan)
+    add_test(NAME fg_host_vulkan COMMAND test_fg_host unsignalled_timeline_never_blocks)
+    add_test(NAME fg_host_wait COMMAND test_fg_host waits_for_the_last_frame)
+    add_test(NAME fg_host_real COMMAND test_fg_host real_host_midpoint)   # needs PSPRECOMP_MAKO_FG_DIR or PSPRECOMP_FG_HELPER
+    set_tests_properties(fg_host fg_host_vulkan fg_host_wait fg_host_real PROPERTIES FAIL_REGULAR_EXPRESSION "\\[VK ERROR\\]" TIMEOUT 600 SKIP_RETURN_CODE 77)
+    add_subdirectory(fg_helper)   # psprecomp-fg-lsfg / -mako; test_fg_host runs them with PSPRECOMP_FG_HELPER set
+    foreach(helper psprecomp-fg-lsfg psprecomp-fg-mako)   # built beside the game, where it looks for them
+        if(TARGET ${helper})
+            set_target_properties(${helper} PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+            add_dependencies(psprecomp_runtime ${helper})
+        endif()
+    endforeach()
 endif()
 
 # How long a game module's layer (the team HUD) stays without a new one (psp_layer_clock.h).

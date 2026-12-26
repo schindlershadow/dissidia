@@ -126,9 +126,36 @@ swap interval -1 where the driver offers adaptive sync, else 1), so the picture 
 (FreeSync, G-Sync, HDMI VRR) the refresh follows the game's frame rate. With `0` frames are shown at once (Vulkan IMMEDIATE / MAILBOX, GL
 swap interval 0). `2` = VRR: like `1`, but a late frame is shown at once (Vulkan FIFO_RELAXED where the driver has it) and an Unlocked
 battle is capped just under the display's refresh rate (59 at 60 Hz, 116 at 120, 138 at 144, 224 at 240). Also Settings > Display > Vertical Sync (saved as `vsync=0|1|2`; unset there = `auto`: VRR in fullscreen on a display whose EDID reports it, else `1`; changes at the next frame, wins over this variable).
-`runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
+`runtime/src/psp_present_sync.cpp`, issue #67. `PSPRECOMP_PRESENT_STATS=2` adds a line per present (`[PRESENT_T] <steady clock ms> <1 = real frame, 0 = generated>`, for `tools/fg_delay.py`). `PSPRECOMP_PRESENT_STATS=1` logs present-to-present timing every 5 s (`[PRESENT_STATS]`:
 mean, standard deviation, median, p99, max and the frames shown for more than 1.5x the median). Android also asks the display for a
 refresh rate that matches the game's frame rate (`ANativeWindow_setFrameRate`, Android 11+; `[PRESENT] asked the display for ...`).
+
+### `PSPRECOMP_PRESENT_TIMED`
+`1` = timed presentation (a test switch, Vulkan only; off by default). Each swap copies the picture into one of 14 queue images and a
+presenter thread shows it at its due time: the next step of the current frame rate's grid. A frame more than one period late is skipped, and so is one whose
+successor is already due. With vertical sync on, the swapchain uses MAILBOX while this is on (FIFO where the driver has none);
+Frame generation keeps the MAILBOX swapchain for as long as a mode is picked, also while it generates nothing. Frames it shows directly then are held to the screen's refresh rate, as FIFO would (not when the refresh rate is unknown: FIFO then). With the queue full the render thread waits at most 100 ms. `[VKGL] presenter:` lines count shown, late and replaced frames (every 600 swaps).
+`runtime/src/vk/vkgl_present.cpp`.
+
+### Frame generation
+Linux and Windows x86_64, Vulkan ([frame-rate.md](../games/dissidia/docs/frame-rate.md#frame-generation)). A saved setting wins over
+the first two.
+
+| Variable | Value | Effect |
+|---|---|---|
+| `PSPRECOMP_FRAME_GEN` | `off` (default), `fill`, `2`, `3`, `4` | The mode |
+| `PSPRECOMP_FRAME_GEN_ENGINE` | `mako` (default), `lsfg` | The engine |
+| `PSPRECOMP_FRAME_GEN_QUALITY` | `quality`, `balanced` (default), `performance` | Frame Gen Mode |
+| `PSPRECOMP_MAKO_FG_DIR` | folder | MAKO FG's files there instead of the data folder; nothing already in it is replaced |
+| `PSPRECOMP_LSFG_DLL` | path | This `Lossless.dll` instead of the search through Steam's libraries |
+| `PSPRECOMP_FG_TIMING` | any | Our helpers (`psprecomp-fg-*`) log their GPU time |
+| `PSPRECOMP_FG_SPLIT` | `1` | Test: split scene and HUD from the start, without frame generation |
+| `PSPRECOMP_TEST_QUEUE_IMAGE_FAIL` | `N` | Test: the first `N` present queue images fail to be made (frame generation must go off and say so) |
+| `PSPRECOMP_FG_DUMP` | any | Test: a screenshot also writes the scene and HUD layers |
+| `PSPRECOMP_FG_DUMP_GEN` | folder | Test: once `<folder>/go` exists, writes 24 generated frames with what they were made of |
+| `PSPRECOMP_FG_ENGINE_FILE` | file | Test: `mako` / `lsfg`, optionally followed by a Frame Gen Mode, written there changes them in a running game |
+
+With a mode on at the start the game also sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1`, which programs it starts inherit.
 
 ### `PSPRECOMP_DYNAMIC_RES`
 On unless `0`. Vulkan only. A battle holds the player's frame cap by lowering the live render scale in 0.1x steps, between 1x and the
@@ -478,7 +505,7 @@ Default values and semantics live next to the definitions; prefer those sources 
 | `PSPRECOMP_PIPE_CACHE` | `vk/vkgl_core.cpp` | 0 | 0 = no pipeline cache file / pipeline record list / start-up pipeline warm-up (`pipecache_<uuid>.bin`, `pipelines_<uuid>.rec` in the Vulkan cache folder; `<uuid>_nort` when the environment turns all ray tracing off). |
 | `PSPRECOMP_VK_SELFTEST` | `vk/psp_vk_selftest.cpp` | 0 / fail | 0 = skip the known-picture test of the Vulkan driver at start; `fail` forces it to fail (tests the OpenGL fallback). |
 | `PSPRECOMP_WARMUP_DELAY_MS` | `vk/psp_vk_warmup.cpp` | ms | Testing: wait this long after each shader of the start-up compile so the "Preparing graphics" screen can be looked at. |
-| `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp` | fraction of a vblank period, default `0.5`; `0` = off | Above 60 Hz a frame that finishes up to this fraction of a period after a vblank it ran across is let through at once instead of sleeping a whole extra period (one frame in ~16 was lost: 90 / 120 fps measured 84 / 112 on the RP6, now 89.8 / 119.5). |
+| `PSPRECOMP_VBLANK_LATE` | `hle/psp_hle_display.cpp`, `psp_vblank_late.h` | fraction of a vblank period a frame may be late and still go at once; unset = `1` in a clock-paced fight that generates frames or does not reach its target (4 of the last 64 frames over half a period late), else `0.5`; `0` = off | A late frame is let through instead of sleeping a whole extra period: on a Steam Deck the sleep kept the CPU clock low (heavy fight at 90: 62 real frames, 88 with the rule), at about twice the chip power. Nothing at 60 Hz or less unless frames are generated (with vertical sync the queue filled and pacing turned uneven). Table: `games/dissidia/docs/frame-rate.md`, "Late frames in a fight". |
 | `PSPRECOMP_VK_PRESENT` | `vk/psp_vk_context.cpp` | `fifo` / `mailbox` / `immediate` | Swapchain present mode (when the device offers it); the chosen mode is logged. |
 | `PSPRECOMP_VK_BLOCK_MB` | `vk/psp_vk_context.cpp` | MB, 4 to 1024, default 64 | Size of the blocks in which graphics memory is taken from the driver (heaps above 1 GB). Larger: fewer calls, more memory reserved and unused. |
 | `PSPRECOMP_VK_BLOCK_AHEAD` | `vk/psp_vk_context.cpp` | `0` = off | A thread takes the next block of graphics memory before it is needed and gives unused ones back. Off (also with blocks above 64 MB): the render thread does both, and takes a block when it is needed. |

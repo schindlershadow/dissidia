@@ -121,6 +121,8 @@ of the fork.
      (Linux) / `.zip` (Windows) + `.sha256` -> build test -> single file. Windows is cross-built; `build_bundle.py` keeps
      `<bundle>.host/` (host-runnable zig, cmake, ninja + `toolchain-cross.cmake`) for that, and the Windows recompiler comes from a
      Windows runner.
+     The build host needs `glslangValidator` (package `glslang-tools`): it compiles the MAKO shaders of `psprecomp-fg-mako`, which only the Windows release carries.
+     Without it that helper is left out and the build fails. CI installs it; a self-hosted runner, which skips that step, needs it.
    - **Header stub** (the open question of milestone 3, solved): `psprecomp recompile <shipped analysis> --config game.toml
      --headers-only` writes the four small generated headers (`recomp.h`, `recomp_module.h`, `recomp_game_config.h`,
      `recomp_fingerprint.h`) plus a CMakeLists defining `psp::recomp` as an empty interface target, from the shipped analysis
@@ -324,6 +326,12 @@ Not verified: **no Windows binary has been run.** Open questions only a run show
 rules in `psp_path_to_host`), GL context creation through static SDL2 on Windows, the audio sink, threads/fibers in the scheduler, `getenv`
 based settings (settings.ini applies them with `_putenv_s`), Winsock UDP error codes (e.g. `WSAECONNRESET` on ICMP port unreachable).
 Wine is installed on the desktop for a first look; a Windows machine is the real test.
+
+**Timer resolution (2026-12-26).** Windows 11 ignores a process's 1 ms timer request (SDL makes it at start) while all its windows are
+minimised or covered, so the frame waits sleep in 15.6 ms steps. `main()` opts out with
+`SetProcessInformation(ProcessPowerThrottling, IGNORE_TIMER_RESOLUTION)`, looked up at run time so a Windows without the call still starts.
+Measured on one Windows 11 laptop, online against a Linux host, 2x frame generation, window minimised: without the call 28.9-29.8 Hz
+logic, p95 32 ms, the host slowing 9-10 times; with it 29.99-30.01 Hz, p95 18 ms (2 runs undisturbed by other load on the host).
 
 ## pspdecrypt in the bundle (bundle_version 2)
 

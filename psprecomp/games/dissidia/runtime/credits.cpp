@@ -57,8 +57,19 @@ void dissidia_credits_register() {
         "AMD FidelityFX Super Resolution 1\ngithub.com/GPUOpen-Effects/FidelityFX-FSR: the EASU / RCAS upscale filter (MIT)."});
     psp_settings_add_credit({"astc-encoder", "Arm",
         "Arm astc-encoder\ngithub.com/ARM-software/astc-encoder: ASTC decoding for the phone texture format (Apache-2.0)."});
+    psp_settings_add_credit({"MAKO FG", "Eugenio Segala",
+        "Eugenio Segala - MAKO FG\nhuggingface.co/eugeniosegala/MAKO-FG (CC BY-NC 4.0, creativecommons.org/licenses/by-nc/4.0): the "
+        "default frame generation model, unchanged, for non-commercial use. Downloaded from the author by your game, never shipped."});
+    psp_settings_add_credit({"LSFG4-VK", "AreChen",
+        "AreChen - LSFG4-VK\ngithub.com/AreChen/LSFG4-VK (GPL-3.0-only), with DXVK's DXBC translator (zlib) and PicoSHA2 (MIT): runs "
+        "your own Lossless Scaling in a separate frame generation helper program."});
+    psp_settings_add_credit({"Bloodframe, volk", "ducvd89, zeux",
+        "Bloodframe and volk\ngithub.com/ducvd89/bloodframe: the MAKO runtime, with github.com/zeux/volk (MIT), in a separate frame "
+        "generation helper program."});
+    psp_settings_add_credit({"lsfg-vk", "PancakeTAS",
+        "PancakeTAS - lsfg-vk\ngithub.com/PancakeTAS/lsfg-vk: showed the way for Lossless Scaling on Linux."});
     psp_settings_add_credit({"Fonts", "Cinzel, Crimson Text, Noto Sans",
-        "Fonts\nCinzel, Crimson Text and Noto Sans, under the SIL Open Font License 1.1."});
+        "Fonts\nCinzel, Crimson Text, Noto Sans and Noto Sans Mono, under the SIL Open Font License 1.1."});
     psp_settings_add_credit({"Libraries", "licences",
         "Libraries\nSDL2 (zlib), FreeType (FreeType License), FFmpeg's libavcodec / libavutil (LGPL-2.1+), Mbed TLS (Apache-2.0), "
         "zlib, glslang (BSD-3-Clause), Vulkan Headers (Apache-2.0), Vulkan Memory Allocator (MIT), glad (WTFPL / CC0, Apache-2.0), "

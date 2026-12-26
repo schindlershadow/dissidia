@@ -6,7 +6,8 @@
   (both stick buttons) on a pad, or the Settings row in the title screen, start menu and battle pause menu. The game
   pauses while it is open. **Frame Rate** is any multiple of 30 up to 240; the default is Unlocked with Vertical
   Sync on (so it follows the display's refresh rate). Menus stay at 30, battles run at the
-  chosen rate. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
+  chosen rate. A rate the device cannot reach does not slow a fight while it draws at least 30 (30 Hz logic paces
+  gameplay by the clock); with `PSPRECOMP_LOGIC30=0` the fight slows down. **FPS Counter** shows a small frames-per-second number in the top-right corner (saved as `fps_counter`,
   `PSPRECOMP_FPS_COUNTER=1` turns it on without the menu).
 - **Debug page**: L / R (shoulder buttons), or Q / E / Tab on a keyboard, switches between System and Debug:
   - Performance Overlay: for debugging. Frames per second, average and worst frame time over the last half second,
@@ -68,11 +69,364 @@ device manages. What it does, in `runtime/framerate.cpp` (`kUnlocked`) and `psp_
   just runs at that rate.
 - `PSPRECOMP_UNLOCK=0`: Unlocked acts as 240 fps.
 
+## Late frames in a fight
+
+In a running fight whose 30 Hz logic is paced by the clock (play; not at the 30 fps cap) a frame that missed its vblank goes
+out at once instead of waiting for the next one (`PSPRECOMP_VBLANK_LATE`, `../../../docs/ENV_FLAGS.md`; `0` = off), when:
+
+| Vblank rate (Battle Frame Cap) | Frame generation | A late frame goes at once |
+|---|---|---|
+| 60 Hz or less | not generating | never |
+| any | generating | any late frame |
+| above 60 Hz | not generating, the game reaches its target | if under half a period late |
+| above 60 Hz | not generating, 4 or more of the last 64 frames over half a period late | any late frame |
+
+Menus, the pause menu, the intro, the victory screen and fights that are not clock-paced keep waiting unless the frame was under
+half a period late (above 60 Hz or with frames generated): there the wait paces the game, and online time sync with it.
+
+Why the conditions: every frame let through at once puts one more picture into a vertical sync (FIFO) queue, and the queue does
+not drain while the game holds its target, which costs a refresh of delay and, on a 60 Hz Windows laptop, turned the pacing
+uneven (3 of 5 runs, about 400 short and long intervals in 30 s; none with the rule off). Other programs cap the queue instead
+(DXVK and DXGI a maximum frame latency, by present wait); the game has no such cap. Above 60 Hz the half period rule, which is
+older, adds little to the queue, and a game that holds its target keeps that rule: only frames more than half a period late,
+which the rule would sleep through, count towards "not reaching the target". Counting every late frame latched: after one
+hitch a game at 95 to 98 % load ran off the grid, each following frame was late, and letting them through kept it so
+(simulated in `test_fg_logic`, 120 Hz, a hitch every 600 frames: 0.91 to 0.94 pictures waiting on average at 95 to 98 % load with any late
+frame let through, 0.00 with the rule; from a load of 1.1 frame periods up the rule gives the same frame rate).
+
+On a Steam Deck the wait let the CPU clock fall (about 2.0 instead of 3.1 GHz or more): a heavy fight at 90 fps drew 62 real
+frames instead of 88. The price, in such a fight: the chip draws about 16 W instead of 8 W and runs at 76 C instead of 62 C, so
+the battery lasts clearly less (estimate from the chip power, not measured: about 2.5 h instead of 3.5 h on an OLED). A lower
+Battle Frame Cap or `PSPRECOMP_VBLANK_LATE=0` gives the old behaviour back. Fights that already reach the cap are not affected.
+
+With the "does not reach its target" condition (Steam Deck OLED, 3 runs each, the same fight at render scale 1, dynamic
+resolution off, target 90, frame generation Off): 87.0 real fps with the condition, 87.7 with every late frame let through
+in a fight, 77.4 with the half period rule alone (`PSPRECOMP_VBLANK_LATE=0.5`; 74 to 82) and 46.2 with
+`PSPRECOMP_VBLANK_LATE=0`. The condition switched off and on again 16 to 33 times in 40 s and cost under 1 %.
+
+On a Retroid Pocket 6 (4 runs of 10 minutes, 2v2, on the charger) the rule took the two pairs from 67.0 and 62.0 fps to 69.7 and
+68.6 fps, and the 95th percentile frame time from 24.6-25.0 ms to 21.8-22.5 ms, so it stays on there too. Battery draw was not
+measured.
+
+## Frame generation
+
+Battles can show extra frames made between the real ones. **Settings > Display > Frame Generation** (row details:
+[settings-menu.md](settings-menu.md)); default Off.
+
+### What it does
+
+| Mode | Real frames | Shown |
+|---|---|---|
+| Fill to N fps (N = the Battle Frame Cap) | as many as the game manages | filled up to N. Starts after 0.5 s below 95 % of it, stops after 3 s back at 95 % of it or more |
+| 2x / 3x / 4x | the cap divided by N, rounded up to a multiple of 30, at least 30 | at most the cap |
+
+- The limit is the Battle Frame Cap (Unlocked: the display's refresh rate) and the refresh rate, except where the screen really tears
+  (vertical sync off with the IMMEDIATE present mode). A multiple
+  that does not fit under it becomes a smaller whole multiple when the limit is within 0.1 real frames of one; otherwise generated
+  frames fill up to the limit (3x, cap 120, vsync on a 100 Hz screen: 60 real, 100 shown). A change has to hold for 30 real frames.
+  With room for no generated frames at all (2x at a cap of 30), frames go out as with Off: no added delay, nothing sent to
+  the generator.
+- A fixed multiple lowers the game's frame rate for the whole fight, pause menu and EX Bursts included.
+- Only the 3D scene is generated. The HUD, damage numbers and floating texts are drawn over every frame from the newest real one.
+- The team HUD the game module draws itself (overhead HP bars, side panels, lock-on eye, target lines, mini map; `menu_layer.cpp`) is laid over each
+  picture as it is presented, so the generator never gets it (`fg_check.py run --cases layer`). The overhead bars are where a real
+  frame put them: over a 2x generated frame bar and head are apart by up to half a real frame's movement (the target lines' ends the same). Measured 25 Dec in 3 vs 3
+  at 1080p: 9 px or less in 9 frames of 10 at 30 real fps and 4 px at 60; 26 and 13 px in the fastest 1 % (3x and 4x: more).
+- Generated frames appear only in a running fight: not in the pause menu, the settings menu, an EX Burst, a summon cut-in, the intro,
+  the victory and result screens, movies, the world map or any menu.
+- A camera cut, a rollback re-simulation or a frame whose HUD cannot be laid over another scene (subtract or multiply blending, a draw
+  that reads the screen) shows real frames only.
+- While a mode is picked there is no frame replay (the fight is drawn as with `PSPRECOMP_REPLAY=0`, so it does not save the CPU time
+  replay saves): the scene and HUD split needs every frame drawn from its display list.
+- Split screen: real frames only, whatever the mode (one window holds several views; replay stays on there).
+- Guest memory is never written, so rollback and netplay state do not change.
+- **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
+  the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
+  is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
+  On a full GPU the game's own picture is done well after it was handed over, with Off too; the lead may be longer by that
+  (measured each batch, smoothed, at most 40 ms, forgotten with another mode, engine or target). The `[FG]` line's "added
+  delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
+  It is approximate: measured while the generator loads the GPU too, with the measured extra capped at 40 ms.
+  **The true cost against Off at the same target is much larger than the logged figure:** about +35 to +50 ms from button to
+  screen for 2x at 120, because 60 real frames replace 120 (the log says about 10). The log counts only how long a real frame
+  is held; it leaves out that the game runs fewer real frames, so a press waits longer to be read and each step to the screen
+  takes longer. Button-to-screen delay: table below. The render thread does not wait for a generated frame.
+  Where the first generated frame's time is more than 4 ms short of the host's, the schedule moves out 1 ms a real frame
+  instead of 0.1, and generation is not judged meanwhile (at most 3 s of it until the next judgement).
+  A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
+- **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
+  at the host's size) while generating, and up to 14 window-sized images waiting for their time
+  (made only as deep as the queue gets, and freed 5 s after it was last that deep: 3 or 4 at 2x, 10 to 13 at 4x on a 240 Hz
+  screen). One image is about 14 MiB at 2560 x 1440 and 32 MiB at 4K, with HDR 28 and 63: all 14 slots are 443 MiB at 4K, 886 with HDR.
+
+### Frame Gen Mode
+
+**Settings > Display > Frame Gen Mode**: Quality, Balanced (default, what the game did before the setting) or Performance. It
+applies at once: the generator's context is closed and opened again, real frames go on meanwhile. The values (`fg_tune`,
+`psp_fg_logic.h`), as flow scale (size of the motion analysis, 1.0 = the picture's) and MAKO's motion search interval (one real-frame
+pair in N):
+
+| Engine | Quality | Balanced | Performance |
+|---|---|---|---|
+| MAKO FG, Linux (V1.34) | 0.8, every pair | 0.8, 1 in 2 | 0.6, 1 in 3 |
+| MAKO FG, Windows (V1.24) | as Balanced | 0.8 | 0.6, narrower motion search |
+| LSFG | 0.8 | 0.5 | 270 / picture height, within 0.25 to 0.5 |
+
+LSFG has no modes of its own, so only the flow scale moves. Below about 270 analysis lines its picture falls apart (and it refuses
+under about 128), so Performance gives a small picture a larger share: at 960 x 544 it is all but Balanced. A value an engine
+refuses at a picture size, or whose host dies before the first generated frame, is replaced by Balanced's there, with a `[FG]` line
+in the log. Our helpers speak protocol 4, so one left from an older install is refused with a message rather than ignoring the mode.
+
+Measured on 25 Dec, RX 7900 GRE, Linux: GPU ms per generated frame (from handing over a real frame to the generated one,
+back to back; median of 3 runs) and PSNR in dB, over the moving pixels, of 53 generated frames against the true middle frame (a
+60 fps fight, scene only, three bursts). Blending the two real frames gives 18.8 (1080p) and 19.9 (1440p). The V1.24 rows are our
+Windows helper's code and model built for Linux.
+
+| Engine, value | 1905 x 1080: ms / dB | 2541 x 1439: ms / dB |
+|---|---|---|
+| LSFG 1.0 | 3.76 / 23.05 | 5.04 / 22.52 |
+| LSFG 0.8 (Quality) | 3.07 / 22.98 | 4.04 / 22.35 |
+| LSFG 0.6 | 2.62 / 22.59 | 3.13 / 22.17 |
+| LSFG 0.5 (Balanced) | 2.43 / 22.30 | 2.82 / 22.04 |
+| LSFG 0.35 | 2.13 / 21.84 | 2.32 / 21.71 |
+| LSFG 0.25 (Performance) | 2.11 / 21.33 | 2.23 / 21.44 |
+| MAKO V1.34 0.8, every pair (Quality) | 0.70 / 23.14 | 0.92 / 22.69 |
+| MAKO V1.34 0.8, 1 in 2 (Balanced) | 0.56 / 22.85 | 0.73 / 22.29 |
+| MAKO V1.34 0.6, 1 in 3 (Performance) | 0.56 / 22.82 | 0.75 / 22.37 |
+| MAKO V1.34 0.8, 1 in 4 | 0.46 / 21.31 | 0.60 / 21.03 |
+| MAKO V1.34 0.25 or 1.0, 1 in 2 | 0.51 to 0.54 / 22.65 to 22.79 | 0.78 to 0.87 / 22.29 to 22.31 |
+| V1.24 0.8 (Balanced) | 0.61 / 22.54 | 0.86 / 22.32 |
+| V1.24 0.6, narrower search (Performance) | 0.50 / 22.58 | 0.65 / 22.30 |
+| V1.24 1.0 | 0.85 / 22.44 | 1.62 / 22.19 |
+
+- Differences under about 20 % between MAKO's values are noise: its flow rows vary that much without a trend.
+- **MAKO FG on Linux: no gain from Performance on this card.** It is within the noise of Balanced; the flow scale does not change the
+  time either. The one value that is cheaper (1 in 4, MAKO's Extra Performance, about 18 %) tears characters apart, so it is not
+  offered. Quality costs about a quarter more for +0.3 to +0.4 dB.
+- LSFG Performance costs 13 to 21 % less than Balanced and leaves more ghost images around legs and swords; Quality costs 26 to
+  43 % more.
+- No Ultra Performance: no value is a quarter cheaper than Performance with an acceptable picture.
+- Not used from MAKO: its own lowering of the flow scale above 1440p (it would change Balanced) and its LSFG 3.1 Performance model
+  (our LSFG engine runs LSFG 4).
+- Fast attacks smear the sword in every mode and engine.
+
+Steam Deck OLED, 25 Dec, commit 7ed86c56: 2x with target 90, the mode switched while the game ran, 2 runs of 2 rounds of 20 s
+per cell. Real / shown fps and lead (ms) are medians over the 5 s log lines in which pictures were generated, so they leave out
+the time generation was stepped back; step backs are counted over all the time.
+
+| Engine, Internal Resolution | Mode | Flow scale | Real / shown | Lead ms | Step backs |
+|---|---|---|---|---|---|
+| MAKO 2x | Performance | 0.6 | 59 / 90 | 18 | 0 |
+| MAKO 2x | Balanced | 0.8 | 60 / 90 | 18 | 0 |
+| MAKO 2x | Quality | 0.8 | 59 / 90 | 18 | 0 |
+| MAKO 3x | Performance | 0.6 | 54 / 74 | 24 | 0 |
+| MAKO 3x | Balanced | 0.8 | 54 / 70 | 29 | 2 |
+| MAKO 3x | Quality | 0.8 | 53 / 69 | 30 | 2 |
+| LSFG 2x | Performance | 0.5 | 60 / 89 | 20 | 0 |
+| LSFG 2x | Balanced | 0.5 | 60 / 89 | 20 | 1 |
+| LSFG 2x | Quality | 0.8 | 65 / 83 | 22 | 3 |
+| LSFG 3x | Performance | 0.37 | 51 / 62 | 28 | 2 |
+| LSFG 3x | Balanced | 0.5 | 50 / 60 | 30 | 3 |
+| LSFG 3x | Quality | 0.8 | 42 / 51 | 29 | 4 |
+
+On the Deck, Performance keeps generation on in heavy scenes, while LSFG with Quality does not hold.
+
+### Button-to-screen delay
+
+`tools/fg_delay.py`: from a key press (jump) to the present of the first frame that shows it, MAKO FG, Linux, Radeon RX 7900 GRE,
+headless gamescope at 240 Hz, vertical sync off, 960x544 window; display scan-out not included. 96 presses per setting (95
+answered for 3x at 120) over 8 game starts (9 for Off at 60). The figures were recomputed from the saved press curves at the
+0.15 % margin; the run itself used 0.10 %, so its own log (`delay2.out`) differs. The interval is a 95 % bootstrap over starts and presses.
+
+| Setting | Real / shown fps | Median ms [interval] | p95 ms | Against Off at the same target |
+|---|---|---|---|---|
+| Off at 60 | 60 / 60 | 147 [142, 151] | 167 | |
+| Off at 120 | 120 / 120 | 110 [106, 114] | 126 | |
+| Off at 240 | 240 / 240 | 108 [98, 157] | 174 | |
+| Off at 120, game slowed | 77 / 77 | 127 [119, 130] | 146 | |
+| 2x at 60 | 30 / 60 | 200 [191, 249] | 262 | +53 [+44, +103] |
+| 2x at 120 | 60 / 120 | 161 [153, 194] | 216 | +51 [+41, +83] |
+| 3x at 120 | 60 / 120 | 153 [145, 166] | 215 | +43 [+32, +57] |
+| 4x at 240 | 60 / 240 | 145 [138, 155] | 213 | +37 [-13, +55] |
+| Fill at 120, game slowed | 76 / 120 | 139 [129, 185] | 213 | +12 [+2, +58] |
+
+Most of what 2x, 3x and 4x add is the lower real frame rate they ask of the game. Against Off at 60, which has the same real
+rate: 2x at 120 is +14 ms [+4, +46], 3x at 120 +6 ms [-4, +19], 4x at 240 -2 ms [-10, +10].
+
+In some game starts the camera leaves the jumping fighter mostly outside the part of the window the tool reads, and the jump is
+seen about 60 ms late (with Off as with a mode: 3 of 8 starts at Off 240 and at 2x at 60). This is the measurement, not the game:
+the picture starts to change at the same time in those starts. It widens the intervals upward. The detection threshold was
+chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the differences at the same target stay within +37 to
++56 ms for 2x, 3x and 4x and +12 to +15 ms for Fill.
+
+A second run of 25 Dec (same card, 160 presses per setting over 8 game starts, commit 7ed86c56, threshold 1 % / 3 % of the
+picture) gave +34 [+1, +41] / +37 [+17, +57] ms for 2x at 120 against Off at 120, and +51 [+35, +96] / +41 [+24, +69] ms for 2x
+at 60. The build before the pacing rework, run in turn with it, gave the same within the intervals.
+
+### Platforms and engines
+
+| Engine | Linux x86_64 | Windows x86_64 (10 or newer) |
+|---|---|---|
+| MAKO FG (default) | the author's `mako-fg-host`, V1.34, downloaded (24 MB) | our `psprecomp-fg-mako` helper (Bloodframe's runtime) with the V1.24 model, downloaded (about 100 KB) |
+| LSFG (only with your own Lossless Scaling 3.3 or newer) | our `psprecomp-fg-lsfg` helper (LSFG4-VK) | the same |
+
+- On Windows MAKO FG is an older model with another motion search, so the picture differs from Linux: see the next section.
+- Vulkan only, with a driver that shares memory and timeline semaphores between programs; our two helpers need a Vulkan 1.2 device.
+  Picking a mode on OpenGL switches the renderer (restart).
+- MAKO FG on Linux also needs what the author's host needs: glibc 2.35 or newer and Vulkan 1.1 with `VK_KHR_push_descriptor`. The game
+  does not check either beforehand. If a host does not start, it is tried three times, 2 s apart, then a toast and the Result row say
+  "MAKO FG could not start: ... so it is off." with the reason and what to do (system too old, the program did not run, another version,
+  the graphics card, or a program that comes with the game is missing: install again); a host that ran and was lost three times within
+  60 s gives "... stopped". Picking a mode again makes three new attempts; the next run tries again by itself. A damaged model file, or
+  the downloaded Linux host gone (security software may remove it), turns it off at once, and picking a mode downloads the
+  files again (not over a `PSPRECOMP_MAKO_FG_DIR` folder, which is yours). The reason is in the log (`[FG] start failed:`,
+  `[FG] off for this session:`). Not tried on a real old system. A host that starts and then refuses the card for the missing
+  extension may show "Size WxH not supported: ..." instead.
+- **Minimised window:** nothing is presented and nothing generated; no swapchain is rebuilt (Windows reports the full size over a
+  surface of none, and every present rebuilt it, with or without frame generation). Restoring carries on with no step back.
+  With Unlocked the game then runs at no more than 250 fps. Android keeps its own path for a lost surface.
+- **Not supported:** OpenGL, Android, macOS, Linux on ARM (the row is not listed on the last three).
+- **HDR output:** highlights (brighter than paper white) are a separate layer that is not interpolated. A generated frame carries the
+  highlights of the real frame after it, so they step at the real rate, half a generated frame early at 2x. Checked at 2x with MAKO
+  and LSFG on the HDR path (`PSPRECOMP_VK_TEST_HDR=1`, scRGB on an SDR swapchain, Linux, Radeon RX 7900 GRE), about 100 generated
+  frames each: no highlight flickered or doubled, the HUD stayed as in the real frame but for at most 53 of about 40000 unchanging
+  pixels, and switching HDR off and on with 2x picked kept generating.
+- **Not tested:** frame generation on a real HDR screen; HDR highlights with Fill, 3x or 4x; the reaction to a really
+  loaded lsfg-vk layer; MAKO FG on a real old glibc; a real 59.94 Hz screen; on Windows, finding `Lossless.dll` through Steam
+  (the DLL was copied by hand).
+- **Tested on Windows** (a laptop with an RTX 3070, check package of commit `83d1d0b0`, one run each): the Settings row, MAKO FG's
+  download inside the game and again after its files were deleted, MAKO FG 2x in a battle (60 real, 120 shown, none dropped or
+  late), a missing MAKO helper (three tries, then off with the reason; the battle ran on). LSFG: 2x (60 real, 120 shown, about
+  17 ms added delay), Fill with the game slowed (real 60.3, shown 119.7, delay 18.5 ms), a killed helper (generating again), and
+  `Lossless.dll` removed at start or in a battle (the reason shown; the battle ran on). On the panel at 165 and 60 Hz, MAKO FG 2x
+  showed 60 presents a second from 30 real ones; no visible-window run of LSFG or of Fill.
+- **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
+  second, and a 10 minute fight stays level. Measured on 25 Dec (commit 7ed86c56, target 90, dynamic resolution off, 3 runs
+  each, a 3v3 retail fight):
+  - Internal Resolution 3x (the GPU alone makes about 40-55 real frames): generation runs, below the target. The first
+    generated frames that arrive in time take 1.6 to 3.8 s after generation starts (one run 8 s), and a generated frame is
+    due about 26 to 33 ms after the GPU has finished its real frame. It is stepped back where it does not pay: LSFG in 5 of 6
+    runs, MAKO in 2 of 6. Use Frame Gen Mode Performance there (table above).
+  - Load rising inside a fight (1x to 3x): the first generated frame is shown after 0.75 s to 2.8 s, no step back in 6 runs.
+  - A few short stalls of the generator inside one 3 s judging window can switch generation off for 30 to 60 s (seen with
+    LSFG, its host stopped for 0.4 s three times).
+- **MAKO Renderer (Decky plugin, 3.1.0)** can run on top of the game through its launcher (builds from before the Vulkan loader fix
+  crash at start). It gets only the finished picture, so it blends the HUD along with the scene.
+
+The download (`runtime/src/psp_fg_install.cpp`) is pinned by revision and SHA-256 and goes from the author's Hugging Face repository to
+`~/.local/share/psprecomp/mako-fg/1.34` (`$XDG_DATA_HOME`), Windows `%LOCALAPPDATA%\psprecomp\mako-fg\1.24`; `PSPRECOMP_MAKO_FG_DIR`
+names another folder. MAKO FG by Eugenio Segala is CC BY-NC 4.0 and none of it is part of a release. LSFG reads the `Lossless.dll` of
+your Steam installation where it is; nothing from it is copied or written to disk. Only the shader set of the versions LSFG4-VK knows
+is accepted, so an update of Lossless Scaling can make LSFG unavailable.
+
+### The Windows MAKO picture
+
+In the fastest motion V1.24 with our motion search tears: cracked sky, frayed limbs, now and then a character mostly lost.
+Measured on 25 Dec (2x, 75 frame pairs from 544p, 1080p and 1440p captures, against the true middle frame, over the moving
+pixels; mean / worst 10 %). These are other frames and another main measure than the Frame Gen Mode table's.
+
+| 2x, 75 pairs | MS-SSIM | PSNR dB |
+|---|---|---|
+| Windows MAKO as shipped (V1.24, 0.8) | 0.833 / 0.443 | 22.20 / 15.49 |
+| Plain blend of the two real frames | 0.683 / 0.265 | 19.02 / 14.56 |
+| LSFG, flow 1.0 | 0.883 / 0.564 | 22.82 / 16.61 |
+| MAKO V1.34 (Linux, Balanced) | 0.869 / 0.505 | 23.14 / 16.41 |
+
+Tried and not kept, so it is not tried again:
+
+- Blending only the cells whose neighbouring motion vectors disagree: damaged good pictures, and no variant beat doing nothing.
+- Blending the whole frame when the vectors disagree over more than 70 % of it: fires on only 2 of the 75 pairs, no clear gain
+  in the worst 10 %. Repeating a real frame instead of blending is worse on every measure.
+- A higher off-screen penalty in the motion search: real frames got worse (38 worse, 15 better).
+
+Ways out that are within reach: LSFG (needs the player's Lossless Scaling), or porting the Windows helper to V1.34, which does
+better on these frames but tears some of the same ones.
+
+### How it is built
+
+The generator is a separate program; the game talks to it over a local socket (Windows: a named pipe) and shares two source images,
+up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_host.cpp`, `psp_fg_protocol.h`,
+[VULKAN_PORT.md](../../../docs/VULKAN_PORT.md#frame-generation)). Per real frame the render thread (`psp_fg.cpp`) copies the picture as
+it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
+HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
+`ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
+While generating, it first waits for the GPU to finish its own previous frame, so that the game is at most one frame ahead:
+a full GPU otherwise has two queued and the generator's work waits behind both (measured on a Steam Deck: no generated frame
+made it in time without this). This is a CPU wait for the game's own frame, never for a signal of the generator. Where the
+generator's GPU work shares the game's queue engine (LSFG), the frame may sit behind that work, and the wait includes it.
+It does not wait for the generated frames: it keeps the batch
+(`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
+and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
+the host's short answer to each request (at most 100 ms per real frame). Generated presents do not use up one of the two
+frames in flight. It works at the render target's size, never above the picture in the window and
+never above 2560 x 1440 pixels in total. While it generates, the real frame and the HUD are drawn at that size too, so a 4K
+window looks softer (accepted limit). Decisions that need no GPU are in `psp_fg_logic.h`.
+
+### How it fails
+
+Every failure leaves real frames on screen; the render thread never waits for a generated frame, and no more than 100 ms per real
+frame for the generator's answers. The GPU never waits for the generator. A generator that stalls the GPU itself can make the
+wait for the game's own previous frame take up to 200 ms a frame until the generator is given up.
+
+| Event | What happens |
+|---|---|
+| Download fails | The mode goes back to Off; "Not installed: <reason>. Choose a mode to try again." on a Result row (and a toast). Details: `[FG] download:` in the log. Unverified files are never installed |
+| Game quit during the download | Downloaded again at the next start; the old `.part-<pid>` folder is removed by a later start once nothing was written in it for an hour |
+| Installed files changed or damaged | Fetched again at the next start with a mode on. One found during the game turns frame generation off, and picking a mode downloads it again. With `PSPRECOMP_MAKO_FG_DIR`, nothing there is replaced |
+| No frame that can be generated from for 3 s of a fight (the HUD layer fails, an unknown blend, no HUD mark) | Real frames at the full rate (the 2x to 4x cap is lifted), tried again after 30 s, then 60 s, up to 5 min; `[FG] stepping back:` in the log |
+| Generation does not pay (fewer pictures, or a much slower game, than without it) | Stepped back for 30 s, then longer. Sooner again when the scene is seen to be much heavier than before: the rate without generation must stay low for 3 s, so a cut, a hitch or shaders compiling do not count |
+| Reply late | Real frames until it comes |
+| Generator dies, or nothing for 2 s | Restarted after 2 s. The third loss within 60 s turns it off for the session, with a toast |
+| Lossless Scaling missing, too old or unknown (LSFG) | Real frames; the reason on the Result row |
+| lsfg-vk or MAKO Vulkan layer active (Linux) | Both are disabled at a start with a mode on. One loaded because the mode was Off at the start: picking a mode asks for a restart. One that loads anyway: nothing is generated and the Result row says to turn it off |
+| Picture size the generator refuses | Real frames; said once on screen and on the Result row |
+| Driver cannot share images | The row is greyed with the reason |
+
+It can cost frames on a GPU that is already full. Measured with LSFG, offscreen, on a desktop RX 7900 GRE that the test's own GPU load
+kept 88 to 99 % busy, with a test sleep (`PSPRECOMP_GE_SLOW=55:1`) bringing the game to about 16 fps, so not a purely GPU-limited
+case: 2x gave 11 real fps and 11 to 15 shown against 14.6 to 16.1 with Off; Fill 13.7 to 14.7 real and 13 to 18 shown.
+
+### Measured
+
+`[FG]` lines: real / shown / generated per second. The 3440 x 1440 rows are from an early build on X11 with vertical sync on and no
+other game on the card.
+
+| Machine | Case | Result |
+|---|---|---|
+| Desktop, RX 7900 GRE, Linux, 3440 x 1440 at 175 Hz | 2x, cap 120 | 60 / 120 / 60, present interval sd 0.10 ms, 16.7 ms added |
+| same | 4x, real 30 | 30 / 120 / 90, sd 0.09 ms, 33.3 ms added |
+| Laptop, RTX 3070, Windows, 960 x 544, no window on a screen (ssh) | 2x | 60 / 120 / 60, 16.7 ms added; generator GPU time 1.56 ms median |
+| same laptop, 1280 x 720 window on its screen | 2x, vsync on | 60 / 120 / 60, 16.7 ms added |
+
+GPU time of the generator alone per real frame (ms), for 1 / 3 / 7 generated frames (the game asks for at most 3):
+
+| GPU, engine | 1280 x 720 | 2560 x 1440 |
+|---|---|---|
+| GTX 1660 SUPER, MAKO FG V1.34 | 0.59 / 1.27 / 1.79 | 1.45 / 3.68 / 5.31 |
+| RTX 3070 laptop, V1.24 helper | 1.22 / 1.74 / 3.17 | 2.24 / 4.82 / 7.37 |
+| Radeon graphics of the same laptop, V1.24 helper | 3.21 / 4.44 / 7.14 | 7.15 / 11.91 / 23.04 |
+| RX 7900 GRE, LSFG (flow 0.5) | 2.95 / 3.07 / 3.28 | 4.00 / 4.43 / 5.34 |
+
+Memory over 10 minutes on the GTX 1660 SUPER stayed flat; the MAKO FG host used 221 MB of RAM and 43 MB of GPU memory.
+
+### Testing
+
+- Build with `-DPSPRECOMP_SHADER_SYNC=OFF` unless the shader list is what you are updating (on, the build reads shader caches from
+  other devices).
+- `ctest -R 'fg_|lossless_find|present_queue|settings_fg'`: no download and no engine needed. `fg_host` runs against a fake host; with
+  `PSPRECOMP_MAKO_FG_DIR` set it also runs the real one. `PSPRECOMP_FG_HELPER=<helper> PSPRECOMP_FG_ARG=<model folder or
+  Lossless.dll> test_fg_host real_host_midpoint` checks a helper.
+- `tools/fg_check.py hud` checks that scene plus HUD equals the presented picture at every pixel; its `run` case `hudsame` that a
+  generated frame carries its real frame's HUD byte for byte, and `2x` that no HUD is in the engine's output; `tools/fg_check.py run --work <dir> --mako <dir>
+  --cases ...` plays fights and checks each rule above (its header lists the cases). Rate cases need a GPU that holds the rate: on a
+  GTX 1660 SUPER with a virtual X display 2x at 960 x 544 does not reach 60 real fps.
+
 ## In multiplayer
 
 In an ad-hoc session ([multiplayer.md](multiplayer.md)) the game runs at the lowest rate any player asked for, so a
 60 fps player and a 30 fps player both run at 30; the setting returns to normal when the session ends. Every player
-shares the wanted rate in their beacons; `frame_end_hook` in `runtime/framerate.cpp` applies the cap. A toast (`ge_draw_toast`, top centre, 5 s) shows the agreed rate when it changes.
+shares the wanted rate in their beacons; `frame_end_hook` in `runtime/framerate.cpp` applies the cap. A toast (`ge_draw_toast`, top centre, 5 s) shows the agreed rate when it changes. With 30 Hz logic online (the usual case) each copy
+keeps its own rate instead; what that means at 30 fps is under "30 Hz logic" below.
 
 ## Above 60 (90, 120 ... 240)
 
@@ -97,17 +451,17 @@ match 30 fps exactly, because a keyed event at 30 fps acts for a whole 33 ms fra
   on both, a 1-on-1 at 60 fps went out of step (25 Dec). `PSPRECOMP_NET_LOGIC30_OLD=1` = the setting counts; check
   `rollback_suite.py run --only det_logic30_off,det_logic30_off_one`.
 - **The frame rate decides whether a fight starts with it, not whether it keeps it.** A fight that starts at 30 runs without it (the frames are the same
-  gameplay steps). A fight that has it keeps it when the copy drops to 30 (a Frame Rate change): every frame is
+  gameplay steps). Online, a fight that has it keeps it when the copy drops to 30 (a Frame Rate change, frame generation 2x / 3x / 4x capping the game): every frame is
   then a gameplay frame, shown unblended. Switching it off there ran one lock-step frame with a zero step on that copy only: a split. This also holds while the
-  group cap reads 0 (a peer expired or reconnecting). `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
+  group cap reads 0 (a peer expired or reconnecting). Offline it is off at 30, as in a fight that starts there. `PSPRECOMP_NET_L30RATE_OLD=1` = off at 30. Checks `det_rate_flip` (the drop) and `det_cap_zero` (the
   cap at 0); the switch fails both, so it does not test the two apart.
 - **At 30 with it on**, the clock-paced schedule is not read and the vertical syncs pace the fight, so the time sync moves their grid 3 ms later per
   gameplay frame (`psp_display_slip_ms`; checks `net_ts_lead_drop30`, `net_ts_lead_fg2`). It slept a whole 33 ms frame once that much was due before:
   with frame generation on, a late frame goes at once (up to half a sync late), and the loop was back on the grid a frame later, so 2x at a cap of 60
   stayed 3.5 to 4.6 frames ahead after 590 ms of slowing down. The grid moves the same way in a fight that starts at 30 without 30 Hz logic. A rollback leaves the frame timer's last-flip vcount (`*(0x089D69E0)+0x0C`) as it is (`LiveKeep`, rollback.cpp): it paces the real
   frame, and the undo restores every line changed since the target pass, the frame end's included. Put back, the next frame waited one vblank less, so at 30
-  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). `PSPRECOMP_ROLLBACK_LASTFLIP_OLD=1` = put back. Checks
-  `rb_pace_kept` (every scenario) and `fps_not_fast` (`det_force7_30`).
+  the copy gained 16.7 ms per rollback (no effect above 30 fps, where the interval is one vblank). `PSPRECOMP_ROLLBACK_LASTFLIP_OLD=1` = put back. Checks `rb_pace_kept` (every scenario) and `fps_not_fast`
+  (`det_force7_30`).
 - **A harmful lead** is more than 2.5 frames for 300 frames or longer (GGPO's time sync leaves leads under 3 frames alone and corrects at most every 240
   frames). Check `no_lasting_lead` in `net_ts_lead` (30 against 30 from the start), `net_ts_lead_drop30` and `det_rate_flip` (60 <-> 30, no hitch): the lead,
   logged every 60 frames (`PSPRECOMP_TEST_TS_LOG`); a lead that starts in a run's last 300 frames is not judged.

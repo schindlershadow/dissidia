@@ -50,6 +50,21 @@ Badge = extra GPU time per frame over the setting off (render scale: over 1x), t
 | Anisotropic filtering | 4 | 6.33 | 0 |
 | HDR, highlights on (any level) | on | | about +1.6 GPU ms in a fight with effects (109 to 100 fps); Steam Deck +1.1 |
 
+## Frame generation
+
+The Frame Generation row has no badge: the generator runs as its own program beside the game, and what it costs depends on the engine,
+the picture size and the number of generated frames. Its measured GPU times are in [frame-rate.md](frame-rate.md#measured). The
+game's own side, on a GTX 1660 SUPER with MAKO FG, resolution not recorded (`[VKGL]` GPU ms per frame): about 0.45 to 0.5 with Off,
+0.7 to 0.9 with 2x.
+
+**Frame Gen Mode**, GPU ms per generated frame on an RX 7900 GRE at 1080p / 1440p ([the full table](frame-rate.md#frame-gen-mode)):
+
+| Engine | Quality | Balanced | Performance |
+|---|---|---|---|
+| LSFG | 3.07 / 4.04 | 2.43 / 2.82 | 2.11 / 2.23 |
+| MAKO FG, Linux | 0.70 / 0.92 | 0.56 / 0.73 | 0.56 / 0.75 (no gain) |
+| MAKO FG, Windows model (timed on Linux) | as Balanced | 0.61 / 0.86 | 0.50 / 0.65 |
+
 ## How the rows use it
 - Dynamic Resolution shows None: it only lowers the render scale. Its memory reuse at 4x was not measured. Reverb, Speakers and Vertical Sync have no badge.
 - Render scale is judged against 1x (the lowest): 2x Medium, 3x and up Very high (the phone pays +0.8 ms at 3x, the desktop +0.17).

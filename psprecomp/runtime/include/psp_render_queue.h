@@ -50,6 +50,7 @@ struct GePendingList {
     bool begun = false;        // True if ge_draw_begin_list was called
     GeInterpTag ip_tag;        // frame interpolation tag captured at enqueue (ge_interp_set_frame, psp_ge_draw.h)
     bool resim = false;        // enqueued while a rollback re-simulated frames (g_ge_resim): run for its state, draw nothing
+    uint32_t hud_mark = 0;     // where the HUD begins in this list (ge_draw_set_hud_mark), 0 = none
     uint32_t enq_epoch = 0;    // g_ge_restore_epoch at enqueue (diagnostic: a list run after a later restore)
     bool flip = false;         // frame replay: the page flip before this list (render_queue_flip)
     uint32_t flip_fb = 0, flip_stride = 0, flip_format = 0;

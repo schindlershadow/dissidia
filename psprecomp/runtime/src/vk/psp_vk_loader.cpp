@@ -3,6 +3,7 @@
 #include <SDL_vulkan.h>
 #include <cstdio>
 #include <mutex>
+#include <type_traits>
 #ifdef __ANDROID__
 #include "../psp_gpu_driver.h"
 #endif
@@ -18,6 +19,12 @@ PFN_vkCreateAndroidSurfaceKHR vkCreateAndroidSurfaceKHR = nullptr;
 #endif
 
 namespace pspvk {
+
+// Only device commands are asked of the device; instance and physical-device ones keep their instance pointers. A loader answers
+// NULL for them there, a layer may not (MAKO 3.1.0: its hook then ran with the wrong handle and the first surface query crashed).
+template <class R, class H, class... A> constexpr bool device_command(R (VKAPI_PTR*)(H, A...)) {
+    return std::is_same_v<H, VkDevice> || std::is_same_v<H, VkQueue> || std::is_same_v<H, VkCommandBuffer>;
+}
 
 static bool g_custom = false;
 bool using_custom_driver() { return g_custom; }
@@ -79,7 +86,7 @@ void load_instance(VkInstance instance) {
 
 void load_device(VkDevice device) {
     if (!vkGetDeviceProcAddr) return;
-#define L(n) if (auto p = (PFN_##n)vkGetDeviceProcAddr(device, #n)) n = p;
+#define L(n) if constexpr (device_command((PFN_##n)nullptr)) { if (auto p = (PFN_##n)vkGetDeviceProcAddr(device, #n)) n = p; }
     PSP_VK_FUNCS(L)
 #undef L
 }

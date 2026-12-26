@@ -14,6 +14,8 @@
 #include "../../include/psp_post.h"
 #include "../../include/psp_startup.h"
 #include "psp_vk_rt.h"
+#include "psp_present_sync.h"
+#include "psp_fg_logic.h"   // fg_screen_hz
 #include "../../include/psp_rt.h"
 #include <SDL.h>
 #include <SDL_vulkan.h>
@@ -222,6 +224,14 @@ struct Globals : PassState {
     PFN_vkCreateRenderPass2KHR create_rp2 = nullptr;
     int ab_every = 0, ab = 1, ab_n = 0; std::string ab_what;  // PSPRECOMP_VK_AB
     double ab_gpu[2] = {}, ab_work[2] = {}; uint64_t ab_ng[2] = {}, ab_nw[2] = {};
+    // timed presentation (present_timed / PSPRECOMP_PRESENT_TIMED=1): swap() queues a copy of fb0 for the presenter thread
+    bool timed = false, timed_env = false, queued = false;
+    bool present_keep = false;     // the swapchain stays as timed presentation needs it (core_present_keep)
+    bool present_failed = false;   // timed presentation was turned off by a failure (core_present_failed)
+    std::unique_ptr<Presenter> presenter;
+    Img present_img[PresentQueue::kSlots];
+    double next_due = 0, last_due = 0, next_wait_until = 0;
+    bool next_real = true;
     bool multi_draw = false;             // VK_EXT_multi_draw enabled
     PFN_vkCmdDrawMultiEXT cmd_draw_multi = nullptr;
     Buffer dummy_vb;                     // (0,0,0,1) for disabled attributes
@@ -447,6 +457,7 @@ static void free_img(Img& im) {
     if (im.att_view && im.att_view != im.view) vkDestroyImageView(g().dev, im.att_view, nullptr);
     if (im.view) vkDestroyImageView(g().dev, im.view, nullptr);
     if (im.image) vmaDestroyImage(g().vma, im.image, im.alloc);
+    if (im.own) vkFreeMemory(g().dev, im.own, nullptr);
     delete im.cell;
     im = Img{};
 }
@@ -592,7 +603,10 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
     si.commandBufferCount = n; si.pCommandBuffers = cbs.data();
     if (wait_sem) { si.waitSemaphoreCount = 1; si.pWaitSemaphores = &wait_sem; si.pWaitDstStageMask = &wait_stage; }
     if (signal) { si.signalSemaphoreCount = 1; si.pSignalSemaphores = &signal; }
-    if (n || wait_sem || signal || fence) vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
+    if (n || wait_sem || signal || fence) {
+        std::lock_guard<std::mutex> lk(g().ctx.queue_mutex());
+        vkcheck(vkQueueSubmit(g().ctx.queue(), 1, &si, fence), "vkQueueSubmit");
+    }
     cbs.clear();
     g().serial++;
     g().bound_pipe = VK_NULL_HANDLE;
@@ -601,6 +615,15 @@ static void submit_now(VkSemaphore wait_sem, VkPipelineStageFlags wait_stage, Vk
 }
 
 void flush() { submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, false); }
+
+bool wait_last_frame(uint32_t ms) {
+    if (!G) return true;
+    const Frame& f = G->frames[(G->cur + kFrames - 1) % kFrames];   // reset by frame_begin when its turn comes again
+    if (!f.fence_pending) return true;
+    Tmr tw(&G->t_wait);   // counted with the other waits for the GPU in the perf line and overlay
+    psp_perfline::RtScope pf_fence(psp_perfline::RT_FENCE);
+    return vkWaitForFences(G->dev, 1, &f.fence, VK_TRUE, ms * 1000000ull) == VK_SUCCESS;
+}
 void finish() { mirror_run(); submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, VK_NULL_HANDLE, true); g().completed_serial = g().serial - 1; }
 
 // ------------------------------------------------------------------------------------------------------------------
@@ -679,12 +702,12 @@ static void barrier(VkCommandBuffer cb, Img& im, VkImageLayout nl) {
         VkImageLayout& first = up ? e.u_first : e.t_first;
         VkImageLayout& now = up ? e.u_now : e.t_now;
         if (!in) { in = true; first = now = nl; return; }
-        if (now == nl) return;
+        if (now == nl && nl != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;   // two writes in a row still need the barrier
         emit_barrier(cb, im, now, nl);
         now = nl;
         return;
     }
-    if (im.cell->layout == nl) return;
+    if (im.cell->layout == nl && nl != VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL) return;   // two writes in a row still need the barrier
     emit_barrier(cb, im, im.cell->layout, nl);
     im.cell->layout = nl;
 }
@@ -708,6 +731,19 @@ static void normal_use(const Img& im) {
     if (im.cell->take <= g().take_done || g().take) return;
     if (g().take_shown && im.cell->view == g().take_shown) return;   // (it shows what that take drew, take_view)
     take_catch_up(im.cell->take);
+}
+
+pspvk::Context& core_context() { return g().ctx; }
+uint64_t core_new_gen() { return g().next_gen++; }
+void core_image_barrier(Img& im, VkImageLayout nl, uint32_t src_family, uint32_t dst_family) {
+    g_end_reason = "share"; end_pass();
+    VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
+    b.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT; b.dstAccessMask = VK_ACCESS_MEMORY_READ_BIT | VK_ACCESS_MEMORY_WRITE_BIT;
+    b.oldLayout = im.cell->layout; b.newLayout = nl;
+    b.srcQueueFamilyIndex = src_family; b.dstQueueFamilyIndex = dst_family;
+    b.image = im.image; b.subresourceRange = {im.aspect, 0, (uint32_t)im.levels, 0, 1};
+    vkCmdPipelineBarrier(main_cb(), VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+    im.cell->layout = nl; mark_used(im);
 }
 
 static bool create_img(Img& im, VkFormat fmt, int w, int h, int levels, VkImageUsageFlags usage, VkImageAspectFlags aspect, bool target = false) {
@@ -1828,35 +1864,43 @@ void set_instances(int n) { g_instances = uint32_t(n); }
 bool can_instance() { return G && G->ctx.has_clip_distance(); }
 // ---- noted draws (mirror_to, vkgl.h) ----
 struct MirrorDraw {
-    VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref;
+    VkPipeline pipe; float vp[4]; float dr[2]; float bc[4]; uint32_t st_cmask, st_ref, st_wmask;
     uint32_t ubo_off; VkDescriptorSet set0, set1;
     GLuint tex[kMaxSamplerBindings]; uint64_t tex_gen[kMaxSamplerBindings]; int ntex;   // to bring back to the sampled layout; 0 = not a GL texture
     GLuint vb_gl[kMaxAttribs]; VkBuffer vb[kMaxAttribs]; int nb;
     uint32_t first_seg, nseg;
+    VkBuffer eb = VK_NULL_HANDLE; GLuint eb_gl = 0; uint32_t first_ix = 0, nix = 0;   // an indexed draw: instead of the segments
 };
-struct Mirror {
-    bool on = false, clear = false, depth = true;
-    GLuint fbo = 0; GLenum src = 0, dst = 0; int times = 1;
+struct Mirror {   // one of two: the HDR highlight layer and the HUD layer note draws at the same time
+    bool on = false, clear = false, depth = true, solid = false;
+    GLuint fbo = 0, white = 0;   // white: the same draws once more, onto a target cleared to 1 (vkgl.h mirror_hud)
+    GLenum src = 0, dst = 0, asrc = 0, adst = 0; int times = 1;
+    uint64_t runs = 1;   // counts this mirror's replays
     std::vector<MirrorDraw> draws;
     std::vector<VkMultiDrawInfoEXT> segs;
 };
-static Mirror g_mirror;
-void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth) {
-    Mirror& m = g_mirror;
-    if (m.fbo != fbo) { mirror_run(); m.fbo = fbo; }
+static Mirror g_mirrors[2];
+static void run_one(Mirror& m);
+// The noted vertex ranges are released only when neither mirror has draws left to read them.
+static void mirror_done(Mirror& m) { m.runs++; if (g_mirrors[0].draws.empty() && g_mirrors[1].draws.empty()) g_mirror_epoch++; }
+void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid, GLuint white) {
+    Mirror& m = g_mirrors[slot];
+    if (m.fbo != fbo) { run_one(m); m.fbo = fbo; }
     if (clear) { m.draws.clear(); m.segs.clear(); m.clear = true; }
-    m.src = src; m.dst = dst; m.times = times; m.depth = depth; m.on = true;
+    m.white = white;
+    m.src = src; m.dst = dst; m.asrc = asrc; m.adst = adst; m.times = times; m.depth = depth; m.solid = solid; m.on = true;
 }
-void mirror_end() { g_mirror.on = false; }
-uint64_t mirror_epoch() { return g_mirror_epoch; }
+void mirror_end() { for (Mirror& m : g_mirrors) m.on = false; }
+uint64_t mirror_run_count() { return g_mirrors[0].runs; }
 void mirror_forget(GLuint fbo) {
-    Mirror& m = g_mirror;
-    if (m.fbo != fbo) return;
-    m.draws.clear(); m.segs.clear(); m.clear = false;
-    g_mirror_epoch++;
+    for (Mirror& m : g_mirrors) {
+        if (m.fbo != fbo) continue;
+        m.draws.clear(); m.segs.clear(); m.clear = false;
+        mirror_done(m);
+    }
 }
-void mirror_run() {
-    Mirror& m = g_mirror;
+void mirror_run() { for (Mirror& m : g_mirrors) run_one(m); }
+static void run_one(Mirror& m) {
     m.on = false;
     if (m.draws.empty() && !m.clear) return;
     const Target t = resolve(m.fbo);
@@ -1873,40 +1917,49 @@ void mirror_run() {
             }
             mark_used(x->img);
         }
-        ClearReq c{}; c.flags = 1;
-        begin_pass(m.fbo, t, m.clear ? &c : nullptr, true);
-        VkCommandBuffer cb = main_now();
-        const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
-        vkCmdSetScissor(cb, 0, 1, &sc);
-        vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, 0);
-        const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
-        for (const MirrorDraw& d : m.draws) {
-            if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
-            if (!p || std::memcmp(p->vp, d.vp, sizeof d.vp) != 0 || std::memcmp(p->dr, d.dr, sizeof d.dr) != 0) {
-                const VkViewport v{d.vp[0], d.vp[1], d.vp[2], d.vp[3], d.dr[0], d.dr[1]};
-                vkCmdSetViewport(cb, 0, 1, &v);
+        for (int k = 0; k < 2; k++) {
+            const GLuint fbo = k ? m.white : m.fbo;
+            if (!fbo) continue;
+            ClearReq c{}; c.flags = 1;
+            if (k) for (float& v : c.color) v = 1.f;
+            begin_pass(fbo, k ? resolve(fbo) : t, m.clear ? &c : nullptr, true);
+            VkCommandBuffer cb = main_now();
+            const VkRect2D sc{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}};
+            vkCmdSetScissor(cb, 0, 1, &sc);
+            const MirrorDraw* p = nullptr;   // the previous draw: only what changed is set again
+            for (const MirrorDraw& d : m.draws) {
+                if (!p || p->pipe != d.pipe) vkCmdBindPipeline(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, d.pipe);
+                if (!p || std::memcmp(p->vp, d.vp, sizeof d.vp) != 0 || std::memcmp(p->dr, d.dr, sizeof d.dr) != 0) {
+                    const VkViewport v{d.vp[0], d.vp[1], d.vp[2], d.vp[3], d.dr[0], d.dr[1]};
+                    vkCmdSetViewport(cb, 0, 1, &v);
+                }
+                if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
+                if (!p || p->st_wmask != d.st_wmask) vkCmdSetStencilWriteMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_wmask);
+                if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
+                if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
+                if (!p || p->ubo_off != d.ubo_off || p->set0 != d.set0) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &d.set0, 1, &d.ubo_off);
+                if (!p || p->set1 != d.set1) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &d.set1, 0, nullptr);
+                if (d.nb && (!p || p->nb < d.nb || std::memcmp(p->vb, d.vb, sizeof(VkBuffer) * d.nb) != 0)) {
+                    const VkDeviceSize zero[kMaxAttribs] = {};
+                    vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
+                }
+                for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
+                if (d.nix) {
+                    if (Buffer* bf = get_buf(d.eb_gl)) if (bf->buf == d.eb) note_read(*bf, d.first_ix * 4, (size_t)(d.first_ix + d.nix) * 4);
+                    vkCmdBindIndexBuffer(cb, d.eb, 0, VK_INDEX_TYPE_UINT32);
+                    vkCmdDrawIndexed(cb, d.nix, 1, d.first_ix, 0, 0);
+                } else if (g().multi_draw && d.nseg > 1) {
+                    for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
+                } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
+                p = &d;
             }
-            if (!p || std::memcmp(p->bc, d.bc, sizeof d.bc) != 0) vkCmdSetBlendConstants(cb, d.bc);
-            if (!p || p->st_cmask != d.st_cmask) vkCmdSetStencilCompareMask(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_cmask);
-            if (!p || p->st_ref != d.st_ref) vkCmdSetStencilReference(cb, VK_STENCIL_FACE_FRONT_AND_BACK, d.st_ref);
-            if (!p || p->ubo_off != d.ubo_off || p->set0 != d.set0) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 0, 1, &d.set0, 1, &d.ubo_off);
-            if (!p || p->set1 != d.set1) vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS, g().pipe_layout, 1, 1, &d.set1, 0, nullptr);
-            if (d.nb && (!p || p->nb < d.nb || std::memcmp(p->vb, d.vb, sizeof(VkBuffer) * d.nb) != 0)) {
-                const VkDeviceSize zero[kMaxAttribs] = {};
-                vkCmdBindVertexBuffers(cb, 0, d.nb, d.vb, zero);
-            }
-            for (int i = 0; i < d.nb; i++) if (Buffer* bf = get_buf(d.vb_gl[i])) if (bf->buf == d.vb[i] && bf->mirror_epoch == g_mirror_epoch) note_read(*bf, bf->note_lo, bf->note_hi);
-            if (g().multi_draw && d.nseg > 1) {
-                for (uint32_t i = 0; i < d.nseg; i += 256) g().cmd_draw_multi(cb, std::min(256u, d.nseg - i), &m.segs[d.first_seg + i], 1, 0, sizeof(VkMultiDrawInfoEXT));
-            } else for (uint32_t i = 0; i < d.nseg; i++) vkCmdDraw(cb, m.segs[d.first_seg + i].vertexCount, 1, m.segs[d.first_seg + i].firstVertex, 0);
-            p = &d;
+            g().draws += m.segs.size();
+            // begin_pass's state cache does not know what was set here
+            g_end_reason = "mirror"; end_pass();
         }
-        g().draws += m.segs.size();
-        // begin_pass's state cache does not know what was set here
-        g_end_reason = "mirror"; end_pass();
     }
     m.draws.clear(); m.segs.clear(); m.clear = false;
-    g_mirror_epoch++;
+    mirror_done(m);
 }
 
 void draw_arrays(GLenum mode, GLint first, GLsizei count) { draw_multi(mode, &first, &count, 1); }
@@ -2292,7 +2345,7 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
             const size_t stride = a->stride ? (size_t)a->stride : attr_bytes(a->size, a->type);
             const size_t r0 = a->offset + (size_t)lo * stride, r1 = a->offset + (size_t)(hi - 1) * stride + attr_bytes(a->size, a->type);   // end of the last vertex's attribute, not past it
             note_read(*bf, r0, r1);
-            if (g_mirror.on) {
+            if (g_mirrors[0].on || g_mirrors[1].on) {
                 const bool more = bf->mirror_epoch == g_mirror_epoch;
                 bf->note_lo = more ? std::min(bf->note_lo, r0) : r0; bf->note_hi = more ? std::max(bf->note_hi, r1) : r1;
                 bf->mirror_epoch = g_mirror_epoch;
@@ -2328,18 +2381,23 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
         for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) one(counts[i], firsts[i]);
     }
     g().draws += (uint64_t)ndraws;
-    if (g_mirror.on && !p->conv.uses_rt && !ix) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it)
-        const Target mt = resolve(g_mirror.fbo);
+    for (Mirror& m : g_mirrors) if (m.on && !p->conv.uses_rt && (&m == &g_mirrors[1] ? !g().take : !ix)) {   // note the draw for the highlight layer (indexed draws add no light: the caller sees to it) or the HUD layer
+        const Target mt = resolve(m.fbo);
         if (mt.color && mt.depth) {
             PipeKey mk = k;
             mk.rp = (uint64_t)(uintptr_t)get_rp(mt.color->fmt, VK_FORMAT_UNDEFINED, mt.depth->fmt);
             mk.ncolor = 1; mk.cmask = 15;
-            mk.flags = (uint8_t)((k.flags & ~(g_mirror.depth ? 2 : 3)) | 8 | 32);
-            // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
-            if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
-            if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
-            mk.sfail = mk.zfail = mk.zpass = VK_STENCIL_OP_KEEP;
-            mk.bsrc_rgb = mk.bsrc_a = (uint8_t)bfactor(g_mirror.src); mk.bdst_rgb = mk.bdst_a = (uint8_t)bfactor(g_mirror.dst);
+            // the HUD layer has a depth/stencil buffer of its own (the target's at the split): its draws replay with their
+            // tests and writes as issued. The highlight layer shares the target's and writes nothing.
+            const bool own = &m == &g_mirrors[1];
+            mk.flags = (uint8_t)((own ? k.flags : k.flags & ~(m.depth ? 2 : 3)) | 8 | 32);
+            if (!own) {
+                // the draw's own depth may be in the buffer by now: a strict test would reject it against itself
+                if (mk.depth_func == VK_COMPARE_OP_LESS) mk.depth_func = VK_COMPARE_OP_LESS_OR_EQUAL;
+                if (mk.depth_func == VK_COMPARE_OP_GREATER) mk.depth_func = VK_COMPARE_OP_GREATER_OR_EQUAL;
+                mk.sfail = mk.zfail = mk.zpass = VK_STENCIL_OP_KEEP;
+            }
+            mk.bsrc_rgb = (uint8_t)bfactor(m.src); mk.bsrc_a = (uint8_t)bfactor(m.asrc); mk.bdst_rgb = (uint8_t)bfactor(m.dst); mk.bdst_a = (uint8_t)bfactor(m.adst);
             mk.beq_rgb = mk.beq_a = VK_BLEND_OP_ADD;
             canonical_key(mk);
             auto it = g().pipelines.find(mk);
@@ -2349,8 +2407,18 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 d.pipe = it->second;
                 for (int i = 0; i < 4; i++) { d.vp[i] = (float)vp[i]; d.bc[i] = s.blend_color[i]; }
                 d.dr[0] = (float)std::clamp(s.depth_range[0], 0.0, 1.0); d.dr[1] = (float)std::clamp(s.depth_range[1], 0.0, 1.0);
-                d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF;
+                d.st_cmask = s.stencil_cmask & 0xFF; d.st_ref = (uint32_t)s.stencil_ref & 0xFF; d.st_wmask = &m == &g_mirrors[1] ? s.stencil_wmask & 0xFF : 0;
                 d.ubo_off = p->last_offset; d.set0 = p->last_set0; d.set1 = set1;
+                if (const pspvk::UniformMember* u = m.solid ? p->conv.find("u_alpha_override") : nullptr) {   // its own uniforms: alpha 1
+                    const size_t sz = (p->shadow.size() + g().ubo_align - 1) & ~size_t(g().ubo_align - 1);
+                    UboChunk* uc = ubo_room(f, sz);
+                    if (!uc) continue;
+                    std::memcpy((char*)uc->b.map + f.ubo_off, p->shadow.data(), p->shadow.size());
+                    const float one = 2.0f;   // 1 + the replacement alpha
+                    std::memcpy((char*)uc->b.map + f.ubo_off + u->offset, &one, 4);
+                    d.ubo_off = (uint32_t)f.ubo_off; d.set0 = uc->set0;
+                    f.ubo_off += sz;
+                }
                 d.ntex = (int)nsamp;
                 for (size_t b = 0; b < nsamp; b++) {
                     Tex* tx = get_tex(s.unit_tex[p->unit[b]]);
@@ -2358,11 +2426,12 @@ void draw_multi(GLenum mode, const GLint* firsts, const GLsizei* counts, GLsizei
                 }
                 d.nb = nb;
                 for (int i = 0; i < nb; i++) { d.vb[i] = vbufs[i]; d.vb_gl[i] = vbuf_gl[i] == ~0u ? 0 : vbuf_gl[i]; }
-                d.first_seg = (uint32_t)g_mirror.segs.size();
-                for (int n = 0; n < g_mirror.times; n++)
-                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) g_mirror.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
-                d.nseg = (uint32_t)g_mirror.segs.size() - d.first_seg;
-                g_mirror.draws.push_back(d);
+                d.first_seg = (uint32_t)m.segs.size();
+                if (ix) if (Buffer* eb = vao ? get_buf(vao->element) : nullptr) { d.eb = eb->buf; d.eb_gl = vao->element; d.first_ix = (uint32_t)ix->first; d.nix = ix->count; }
+                for (int n = 0; !ix && n < m.times; n++)
+                    for (GLsizei i = 0; i < ndraws; i++) if (counts[i] > 0) m.segs.push_back(VkMultiDrawInfoEXT{(uint32_t)firsts[i], (uint32_t)counts[i]});
+                d.nseg = (uint32_t)m.segs.size() - d.first_seg;
+                m.draws.push_back(d);
             }
         }
     }
@@ -2378,7 +2447,7 @@ void clear(GLbitfield mask) {
     Target t = resolve(s.draw_fbo, clr_depth);
     if (!t.color) return;
     if (s.color_mask != 15 && (mask & GL_COLOR_BUFFER_BIT) && !g().warned_mask) { g().warned_mask = true; std::fprintf(stderr, "[VKGL] glClear with a partial colour mask is cleared in full\n"); }
-    if ((mask & GL_DEPTH_BUFFER_BIT) && !g_mirror.draws.empty() && t.depth && resolve(g_mirror.fbo).depth == t.depth) mirror_run();   // they are tested against this depth
+    if (mask & GL_DEPTH_BUFFER_BIT) for (Mirror& m : g_mirrors) if (!m.draws.empty() && t.depth && resolve(m.fbo).depth == t.depth) run_one(m);   // they are tested against this depth
     // A scissored clear (the flash bars along the screen edge) covers only the rectangle: no load-op folding, a clear inside a pass.
     VkClearRect cr{{{0, 0}, {(uint32_t)t.w, (uint32_t)t.h}}, 0, 1};
     bool partial = false;
@@ -3281,6 +3350,7 @@ bool core_init(SDL_Window* w, int vsync, std::string* err) {
     std::fprintf(stderr, "[VKGL] multi-draw: %s\n", gl.multi_draw ? "VK_EXT_multi_draw" : "loop of vkCmdDraw");
     if (const char* e = ENV_HOT("PSPRECOMP_VK_AB")) { gl.ab_every = std::max(0, std::atoi(e)); if (const char* c = std::strchr(e, ',')) gl.ab_what = c + 1; }
     gl.no_present = ENV_HOT("PSPRECOMP_VK_NO_PRESENT") != nullptr;
+    { const char* e = ENV_HOT("PSPRECOMP_PRESENT_TIMED"); gl.timed_env = e && *e && std::strcmp(e, "0") != 0; }
     if (const char* e = ENV_HOT("PSPRECOMP_VK_SUBMIT_EVERY")) kSubmitEvery = std::atoi(e) > 0 ? std::atoi(e) : 1 << 30;
     gl.ubo_align = (uint32_t)std::max<VkDeviceSize>(256, gl.ctx.props().limits.minUniformBufferOffsetAlignment);
 
@@ -3488,7 +3558,8 @@ void core_shutdown() {
     hdr_display_stop();
     pipe_warm_stop();   // before anything it builds with goes away
     rec_drain();        // the helper may still record into this frame's command buffers
-    if (gl.dev) vkDeviceWaitIdle(gl.dev);
+    gl.presenter.reset();
+    gl.ctx.wait_idle();
 #ifdef PSPRECOMP_OPENXR
     for (int l = 0; l < psp_xr::LAYERS; l++) drop_xr_targets(l);
     if (gl.xr_pipe) vkDestroyPipeline(gl.dev, gl.xr_pipe, nullptr);
@@ -3496,6 +3567,7 @@ void core_shutdown() {
     psp_xr::end_session();   // (before the device it draws with)
 #endif
     core_keep_images(false);
+    for (auto& im : gl.present_img) destroy_img_now(im);
     for (auto& r : gl.rt) r.destroy();
     if (gl.set2_pool) vkDestroyDescriptorPool(gl.dev, gl.set2_pool, nullptr);
     if (gl.set2_layout) vkDestroyDescriptorSetLayout(gl.dev, gl.set2_layout, nullptr);
@@ -3605,6 +3677,10 @@ static void log_stats() {
                 std::fprintf(stderr, "[VKPASS]   %-34s %6.2f ms/frame  (%.1f x/frame, %.2f ms each)\n", v[i].first.c_str(), v[i].second.first / 600.0, (double)v[i].second.second / 600.0, v[i].second.first / (double)v[i].second.second);
             gl.pp_acc.clear();
         }
+        if (gl.presenter) {
+            uint64_t shown, late, replaced, full; gl.presenter->queue.counts(&shown, &late, &replaced, &full);
+            std::fprintf(stderr, "[VKGL] presenter: %llu shown, %llu skipped as late, %llu replaced by a newer one, %llu dropped on a full queue (totals)\n", (unsigned long long)shown, (unsigned long long)late, (unsigned long long)replaced, (unsigned long long)full);
+        }
         gl.gpu_ms_sum = 0; gl.gpu_ms_n = 0; gl.t_draw = gl.t_submit = gl.t_wait = gl.t_upload = 0; gl.n_submit = 0;
         last_draws = gl.draws; last_fb = gl.feedback_draws;
     }
@@ -3663,24 +3739,166 @@ bool core_device_info(DeviceInfo* out) {
 int core_hdr_encoding() { return G ? G->ctx.swapchain().hdr : 0; }
 const char* core_hdr_reason() { return G ? G->ctx.hdr_reason().c_str() : "The Vulkan renderer is not running."; }
 
-// A picture (bottom row first) into the window's image, ready to be shown.
-static void present_blit(VkCommandBuffer cb, Img& src, VkImage simg, VkExtent2D e) {
-    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
-    mark_used(src);
+void core_present_due(double due_ms, double wait_until, bool real) { if (G) { G->next_due = due_ms; G->next_wait_until = wait_until; G->next_real = real; } }
+void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost) {
+    if (!G || !G->presenter) return;
+    uint64_t full = 0;
+    G->presenter->queue.counts(shown, late, replaced, &full, real_lost);
+    *replaced += full;
+}
+static int screen_hz();
+// A refresh apart from what is presented next (60 Hz where the screen's is not known).
+void core_present_drop() { if (G && G->presenter) G->presenter->queue.drop(1000.0 / (screen_hz() > 0 ? screen_hz() : 60)); }
+void core_present_drop_generated() { if (G && G->presenter) G->presenter->queue.drop_generated(); }
+bool core_present_queued() { return G && G->queued; }
+bool core_present_drained() { return !G || !G->presenter || G->presenter->queue.drained(); }
+bool core_present_failed() { return G && G->present_failed; }
+bool core_minimized() {
+#ifdef __ANDROID__
+    return false;   // SDL sets the flag in the background too, where the surface is lost and rebuilt
+#else
+    return G && G->window && (SDL_GetWindowFlags(G->window) & SDL_WINDOW_MINIMIZED);
+#endif
+}
+void core_present_wait_drained(int timeout_ms) { if (G && G->presenter) G->presenter->queue.wait_drained(timeout_ms); }
+// The refresh rate of the window's screen, looked up once a second; 0: not known.
+static int screen_hz() {
+    static double at = -1e9;
+    static int hz = 0;
+    if (const double now = present_now_ms(); now - at > 1000) {
+        at = now;
+        SDL_DisplayMode dm{};
+        hz = SDL_GetCurrentDisplayMode(SDL_GetWindowDisplayIndex(G->window), &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
+    }
+    return hz;
+}
+// present_keep holds the swapchain in MAILBOX with vertical sync on, where a present does not block: not without a refresh
+// rate to hold the frame rate at instead.
+static bool keep_timed_swapchain() { return G->present_keep && (!G->vsync || screen_hz() > 0); }
+// What FIFO's blocking did for a frame shown directly: vertical sync on, the game is not drawn faster than the screen.
+static void hold_to_screen() {
+    Globals& gl = *G;
+    if (!gl.present_keep || !gl.vsync || gl.timed || gl.timed_env || gl.ctx.swapchain().mode != VK_PRESENT_MODE_MAILBOX_KHR || screen_hz() <= 0) return;
+    static double next = 0;
+    const double now = present_now_ms(), at = present_hold(&next, now, 1000.0 / screen_hz());
+    if (at > now) std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(at - now));
+}
+static void present_stop() {
+    Globals& gl = *G;
+    gl.presenter.reset();
+    for (auto& im : gl.present_img) { defer_destroy(im); im = Img{}; }
+}
+void core_present_keep(bool on) { if (G) G->present_keep = on; }
+void core_present_timed(bool on) {
+    if (!G) return;
+    G->timed = on;
+    if (on) G->present_failed = false;
+    if (!on && !G->timed_env && G->presenter) present_stop();
+}
+
+void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e) {
     VkImageMemoryBarrier b{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER};
-    b.image = simg; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+    b.image = dst; b.subresourceRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
     b.srcQueueFamilyIndex = b.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
     b.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED; b.newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
     VkImageBlit bl{};
     bl.srcSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
-    bl.srcOffsets[0] = {0, src.h, 0}; bl.srcOffsets[1] = {src.w, 0, 1};      // GL orientation -> window: flip y
+    bl.srcOffsets[0] = {0, sh, 0}; bl.srcOffsets[1] = {sw, 0, 1};      // GL orientation -> window: flip y
     bl.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
     bl.dstOffsets[1] = {(int32_t)e.width, (int32_t)e.height, 1};
-    vkCmdBlitImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, simg, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
+    vkCmdBlitImage(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &bl, VK_FILTER_NEAREST);
     b.oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL; b.newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
     b.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; b.dstAccessMask = 0;
     vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, 0, 0, nullptr, 0, nullptr, 1, &b);
+}
+
+// Timed presentation cannot go on: every later frame is shown directly, and the caller can ask (core_present_failed).
+static void present_fail() {
+    G->timed = G->timed_env = false; G->present_failed = true;
+    present_stop();
+}
+
+// The timed half of core_swap: copy fb0 into a queue image and hand it to the presenter thread. false: present this
+// frame directly (timed presentation off, or the swapchain needs a rebuild, which the direct path does).
+static bool swap_timed(int dw, int dh) {
+    Globals& gl = *G;
+    if (!gl.timed && !gl.timed_env) return false;
+    Context& c = gl.ctx;
+    if (gl.presenter && gl.presenter->queue.dead()) { present_fail(); return false; }
+    if (!gl.presenter) {
+        auto p = std::make_unique<Presenter>();
+        if (!p->start(c)) { std::fprintf(stderr, "[VKGL] presenter thread failed to start: timed presentation off\n"); present_fail(); return false; }
+        gl.presenter = std::move(p);
+    }
+    Presenter& p = *gl.presenter;
+    const VkExtent2D e = c.swapchain().extent;
+    const bool resized = !c.swapchain().handle || (dw > 0 && dh > 0 && ((uint32_t)dw != e.width || (uint32_t)dh != e.height));
+    const bool stale = gl.next_real ? p.stale.exchange(false) : p.stale.load();
+    if (stale || resized) {
+        if (!gl.next_real) return false;   // core_swap leaves it out; the queued real frame stays for now
+        // the swapchain is about to be replaced: the thread must be off it. An out of date one shows nothing any more.
+        if (stale) p.queue.discard(); else p.queue.drop();
+        p.stale = false;   // draining into a resized window marks it again; the direct path rebuilds it now
+        return false;
+    }
+    double grid_next = 0, period = 0;
+    psp_display_grid(&grid_next, &period);
+    PresentItem it;
+    it.due_ms = gl.next_due > 0 ? gl.next_due : present_grid_due(present_now_ms(), gl.last_due, grid_next, period);
+    it.late_ms = period > 0 ? period : 1e9;   // no display grid: nothing is late
+    gl.next_due = 0; gl.last_due = it.due_ms;
+    const int slot_wait = gl.next_wait_until > 0 ? std::clamp(int(gl.next_wait_until - present_now_ms()), 10, 100) : 100;   // at least 10: a full queue must not cost the real frame
+    gl.next_wait_until = 0;
+    it.real = gl.next_real;
+    gl.next_real = true;
+    it.slot = p.queue.acquire_slot(slot_wait, it.real);
+    // Images of a queue that was deeper (4x at 240, a halved rate) go again: at 4K each is 32 MiB, 63 with HDR.
+    for (int i = 0; i < PresentQueue::kSlots; i++)
+        if (gl.present_img[i].valid() && p.queue.idle(i, 5000)) { defer_destroy(gl.present_img[i]); gl.present_img[i] = Img{}; }
+    Img& src = gl.fb0_color;
+    if (it.slot >= 0) {
+        Img& dst = gl.present_img[it.slot];
+        if (!dst.valid() || dst.w != src.w || dst.h != src.h || dst.fmt != src.fmt) {
+            defer_destroy(dst); dst = Img{};
+            // test aid PSPRECOMP_TEST_QUEUE_IMAGE_FAIL=N: the first N of these creations fail
+            static int fail_left = std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL") ? std::atoi(std::getenv("PSPRECOMP_TEST_QUEUE_IMAGE_FAIL")) : 0;
+            if ((fail_left > 0 && fail_left--) || !create_img(dst, src.fmt, src.w, src.h, 1, kTexUsage, VK_IMAGE_ASPECT_COLOR_BIT)) {   // no memory: show this and every later frame directly
+                std::fprintf(stderr, "[VKGL] no present queue image (%dx%d): timed presentation off\n", src.w, src.h);
+                present_fail();
+                return false;
+            }
+        }
+        VkCommandBuffer cb = main_cb();
+        barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL);   // also waits for the presenter's last read of it
+        mark_used(src);
+        VkImageCopy cp{};
+        cp.srcSubresource = cp.dstSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+        cp.extent = {(uint32_t)src.w, (uint32_t)src.h, 1};
+        vkCmdCopyImage(cb, src.image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, dst.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &cp);
+        barrier(cb, dst, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+        it.image = (uint64_t)dst.image; it.w = dst.w; it.h = dst.h;
+        it.hdr_peak = std::max(psp_hdr_peak(), psp_hdr_paper()); it.hdr_paper = psp_hdr_paper();
+    }
+    // Before push: the presenter's blit must come after the copy. A generated frame takes no frame in flight: it is shown
+    // between two of the game's, and its commands finish under the next real present's fence.
+    Frame& f = fr();
+    submit_now(VK_NULL_HANDLE, 0, VK_NULL_HANDLE, it.real ? f.fence : VK_NULL_HANDLE, false);
+    if (it.real) {
+        f.end_serial = gl.serial - 1;
+        f.fence_pending = true;
+    }
+    if (it.slot >= 0) p.queue.push(it);
+    gl.queued = true;
+    return true;
+}
+
+// A picture (bottom row first) into the window's image, ready to be shown.
+static void present_blit(VkCommandBuffer cb, Img& src, VkImage simg, VkExtent2D e) {
+    barrier(cb, src, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL);
+    mark_used(src);
+    blit_to_swapchain(cb, src.image, src.w, src.h, simg, e);
 }
 static VkSemaphore render_sem(uint32_t idx) {
     Globals& gl = *G; Context& c = gl.ctx;
@@ -3892,7 +4110,7 @@ bool core_swap_ready() {
     if (psp_xr::active()) return true;   // (the headset sets the pace, the window only mirrors)
 #endif
     const VkSwapchainKHR sc = gl.ctx.swapchain().handle;
-    if (gl.no_present || g_acquired >= 0 || !sc || g_hdr_dirty || g_vsync_dirty || window_hidden(gl)) return true;
+    if (gl.no_present || gl.timed || gl.timed_env || gl.presenter || g_acquired >= 0 || !sc || g_hdr_dirty || g_vsync_dirty || window_hidden(gl)) return true;   // (timed: the presenter thread owns the swapchain)
     uint32_t idx = 0;
     const VkResult r = vkAcquireNextImageKHR(gl.dev, sc, 0, fr().acquire_sem, VK_NULL_HANDLE, &idx);
     if (r == VK_NOT_READY || r == VK_TIMEOUT) return false;
@@ -3902,6 +4120,7 @@ bool core_swap_ready() {
 
 void core_swap() {
     Globals& gl = *G;
+    gl.queued = false;
     if (gl.take) take_break("swap");
     { static unsigned n = 0; if (++n % 900 == 0) pipe_cache_flush(); }   // new pipelines recorded since: keep the list and the driver's cache on disk (a crash must not lose a whole run's worth)
     Context& c = gl.ctx;
@@ -3912,6 +4131,13 @@ void core_swap() {
     // Window resized: new swapchain and default framebuffer (the content of the old one is dropped, like a GL resize).
     int dw = 0, dh = 0;
     SDL_Vulkan_GetDrawableSize(gl.window, &dw, &dh);
+    // Minimised: nothing can be shown. Windows still reports the full drawable size then, over a surface of none, and every
+    // present rebuilt the swapchain.
+    const bool hidden = core_minimized();
+    static bool was_hidden = false;
+    if (hidden != was_hidden) std::fprintf(stderr, "[VKGL] window %s\n", hidden ? "minimised: nothing is presented" : "restored");
+    was_hidden = hidden;
+    if (hidden) { core_present_drop(); dw = dh = 0; }
     Frame& f = fr();
 #ifdef PSPRECOMP_OPENXR
     if (psp_xr::active()) {
@@ -3951,14 +4177,29 @@ void core_swap() {
     if ((g_hdr_dirty || g_vsync_dirty) && !unseen && dw > 0 && dh > 0) {   // HDR or vertical sync switched in the settings: new swapchain (format / present mode), new default framebuffer
         g_hdr_dirty = false; g_vsync_dirty = false;
         g_acquired = -1;
-        vkDeviceWaitIdle(gl.dev);
+        core_present_drop();
+        c.wait_idle();
         std::string herr;
         if (c.create_swapchain(dw, dh, gl.vsync, &herr)) create_fb0(dw, dh);
         else std::fprintf(stderr, "[VKGL] swapchain switch (HDR / vertical sync) failed: %s\n", herr.c_str());
         vkDestroySemaphore(gl.dev, f.acquire_sem, nullptr);
         VkSemaphoreCreateInfo hsi{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO}; vkCreateSemaphore(gl.dev, &hsi, nullptr, &f.acquire_sem);
     }
-    if (unseen) {
+    // Timed presentation (or present_keep) switched on or off and the present mode differs (MAILBOX / FIFO): only the swapchain, the picture stays.
+    if (!gl.no_present && g_acquired < 0 && c.retime_needed(gl.timed || gl.timed_env || keep_timed_swapchain(), gl.vsync) && dw > 0 && dh > 0 && (uint32_t)dw == c.swapchain().extent.width && (uint32_t)dh == c.swapchain().extent.height) {
+        core_present_drop();
+        c.wait_idle();
+        std::string terr;
+        if (!c.create_swapchain(dw, dh, gl.vsync, &terr)) std::fprintf(stderr, "[VKGL] swapchain switch (timed presentation) failed: %s\n", terr.c_str());
+    }
+    if (unseen || (hidden && g_acquired < 0)) {
+        gl.next_due = 0; gl.next_wait_until = 0;
+        if (const bool real = gl.next_real; (gl.next_real = true, !real)) return;   // a generated frame: nothing of the game's to run
+        if (hidden) {   // no present holds the loop back: at most 250 frames a second (Unlocked), above every frame cap
+            static double at = 0;
+            if (const double left = 4 - (present_now_ms() - at); left > 0) SDL_Delay(static_cast<Uint32>(left + 0.5));
+            at = present_now_ms();
+        }
         // A window nobody sees, or measurement mode: run the frame and show nothing.
         VkCommandBuffer cbn = main_cb();
         (void)cbn;
@@ -3970,6 +4211,19 @@ void core_swap() {
         frame_begin(gl.cur);
         return;
     }
+    const bool real = gl.next_real;
+    if (g_acquired < 0 && swap_timed(dw, dh)) {   // (an image core_swap_ready took is presented directly first)
+        if (!real) return;
+        log_stats();
+        gl.cur = (gl.cur + 1) % kFrames;
+        frame_begin(gl.cur);
+        return;
+    }
+    gl.next_due = 0; gl.next_wait_until = 0; gl.next_real = true;
+    hold_to_screen();
+    // A generated frame the queue cannot take (window resized, swapchain stale) is left out: shown directly it would be
+    // unpaced and rebuild the swapchain in the middle of the game's frame. The real present does that.
+    if (!real) { gl.queued = true; return; }   // (queued: nothing to do after a direct present either)
     c.set_hdr_metadata(std::max(psp_hdr_peak(), psp_hdr_paper()), psp_hdr_paper());   // the paper white can be set above the peak
     uint32_t idx = 0;
     static double acq_ms = 0, pres_ms = 0, wait_ms = 0; static int swaps = 0; static double swap_t0 = 0;   // pacing diagnostics (PSPRECOMP_VK_SWAP_LOG=1)
@@ -4004,7 +4258,7 @@ void core_swap() {
     }
     if (r == VK_ERROR_OUT_OF_DATE_KHR || (dw > 0 && dh > 0 && ((uint32_t)dw != c.swapchain().extent.width || (uint32_t)dh != c.swapchain().extent.height))) {
         // acquire semaphore may be signalled if r == SUBOPTIMAL; recreate everything and skip this present
-        vkDeviceWaitIdle(gl.dev);
+        c.wait_idle();
         std::string err;
         if (dw > 0 && dh > 0) {
             c.create_swapchain(dw, dh, gl.vsync, &err);
@@ -4042,6 +4296,7 @@ void core_swap() {
     const double t_pr0 = swap_log ? nowms() : 0;
     VkResult pr;
     { psp_perfline::RtScope pf_qp(psp_perfline::RT_QPRESENT);
+    std::lock_guard<std::mutex> lk(c.queue_mutex());
     pr = vkQueuePresentKHR(c.queue(), &pi); }
     psp_perfline::count_present();
     if (swap_log) {
@@ -4060,7 +4315,7 @@ void core_swap() {
             acq_ms = pres_ms = wait_ms = 0; swaps = 0;
         }
     }
-    if (pr == VK_ERROR_SURFACE_LOST_KHR) { vkDeviceWaitIdle(gl.dev); c.destroy_swapchain(); }   // rebuilt on the next swap
+    if (pr == VK_ERROR_SURFACE_LOST_KHR) { c.wait_idle(); c.destroy_swapchain(); }   // rebuilt on the next swap
     else if (pr != VK_SUCCESS && pr != VK_SUBOPTIMAL_KHR && pr != VK_ERROR_OUT_OF_DATE_KHR) std::fprintf(stderr, "[VKGL] present failed (%d)\n", (int)pr);
     log_stats();
     gl.cur = (gl.cur + 1) % kFrames;

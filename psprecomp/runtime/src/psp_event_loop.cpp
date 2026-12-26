@@ -1,3 +1,4 @@
+#include "psp_fg.h"
 #include "psp_local_seats.h"
 #include "psp_rumble.h"
 #include "psp_env_hot.h"
@@ -1658,6 +1659,7 @@ static std::chrono::steady_clock::time_point idle_until() {
     auto t = now + milliseconds(4);
     const auto input = psp_next_input_time() - microseconds(800);   // read the controllers just before the game's frame does
     if (input > now && input < t) t = input;
+    if (psp_fg_stats().active) t = std::min(t, now + milliseconds(1));   // generated frames are queued from the loop (psp_fg_poll)
     return std::min(t, psp_replay_next());
 }
 
@@ -1755,6 +1757,7 @@ void psp_event_loop(uint8_t* rdram) {
         }
 
         // 4. Idle until there is something to do.
+        psp_fg_poll();
         render_queue_wait_for_work(idle_until());
     }
 

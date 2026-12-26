@@ -5,6 +5,7 @@
 #include <memory>
 #include <vector>
 #include <cstdint>
+struct GeState;   // psp_ge.h
 struct GeGrass;   // psp_grass.h
 
 /// Computed GL viewport rectangle (FBO pixels, GL bottom-left origin) and
@@ -126,8 +127,9 @@ void ge_draw_request_no_raster(int mode);
 /// Frame interpolation tag, set by the game thread before a frame's lists are enqueued. gen: gameplay frame shown;
 /// phase: how far past it, in gameplay frames (-1 off); record: this is the gameplay frame itself; seq numbers frames.
 /// 3D matrices are blended between the last two gameplay frames (PSPRECOMP_INTERP=1, default), projected ahead (=2), or
-/// off (=0). Unmatched draws and cuts stay as issued. take: record the list instead (Frame replay, below).
-struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false, take = false; };
+/// t_ms: the clock value `phase` was computed from (ms; 0 = no clock).
+/// take: record the list instead (Frame replay, below).
+struct GeInterpTag { uint32_t gen = 0, seq = 0; float phase = -1.0f; bool record = false, take = false; double t_ms = 0; };
 void ge_interp_set_frame(const GeInterpTag& tag);
 void ge_draw_note_rollback();   // rollback netcode: a re-simulation just ran; the next few presents are checked (a frame that lost most of its 3D draws is not shown, the previous one stays)
 /// A marker of the game's in the world at pos (null: none), facing the camera, drawn over the scene in place of the 2D pieces with the textures `replaces` names. seq: GeInterpTag::seq of the list it belongs to.
@@ -140,6 +142,33 @@ bool ge_draw_lock_ring();                                     // PSPRECOMP_LOCK_
 void ge_draw_enable_lock_ring(bool on);
 GeInterpTag ge_interp_current_tag();                // render queue: the tag a list gets at enqueue
 void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of the list about to be processed
+// ---- The scene without HUD, and the HUD layer (frame generation; Vulkan renderer only) ----
+/// The game thread, before a list is enqueued: the HUD begins at this address of it (0 = none). The first call for a list counts.
+void ge_draw_set_hud_mark(uint32_t list_addr);
+uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
+/// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
+void ge_draw_want_scene(bool on);
+void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread: the list reached the mark
+/// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
+/// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
+/// before. The images belong to the presented buffer: they are overwritten when the game draws that buffer again.
+struct GeSceneFrame { unsigned scene_tex = 0, hud_tex = 0; int w = 0, h = 0; double t_ms = 0; bool cut = false; unsigned white_tex = 0; int full_w = 0, full_h = 0; };   // full: w x h at the chosen render scale
+bool ge_draw_scene_frame(GeSceneFrame* out);         // the last presented frame; false = no usable split
+// What psp_fg.cpp presents with (render thread). The picture's size in the window for the target `fbo`; a scene over the
+// whole of dst_fbo (w x h) with a HUD layer over it (0 = none); and that picture presented in the target's place, with
+// everything drawn over the game's picture drawn fresh and highlights from glow_fbo's layer. real: it stands for a game
+// frame (dumps, screenshots, recording, the frame counters).
+void ge_draw_picture_size(unsigned fbo, int* w, int* h);
+// Sprites (and *mesh: triangle vertices) of the game layer really drawn over the last presented picture, and *serial: the
+// publish they were composed from (all 0 = no layer drawn since the reset, or an image layer).
+void ge_draw_game_layer_drawn_reset();
+int ge_draw_game_layer_drawn(int* mesh, uint64_t* serial);
+void ge_draw_composite(unsigned dst_fbo, int w, int h, unsigned scene_tex, unsigned hud_tex, unsigned white_tex = 0);
+// tex (sw x sh) scaled into dst_fbo (w x h) with a blit; read_fbo is the caller's, for tex.
+void ge_draw_copy_texture(unsigned tex, int sw, int sh, unsigned read_fbo, unsigned dst_fbo, int w, int h);
+void ge_draw_state_clobbered();   // the GL state was changed behind the draw code's caches
+void ge_draw_present_image(unsigned fbo, unsigned img_fbo, unsigned img_tex, int w, int h, unsigned glow_fbo, bool real);
+void ge_draw_write_tga(unsigned fbo, int w, int h, const char* path);   // test aid
 
 /// Frame replay: a gameplay frame's list is processed once, with its own matrices, into a recording the graphics card draws again for every
 /// frame shown until the next one, each time with all matrices blended between the gameplay frame before (t = 0) and this one (t = 1). The

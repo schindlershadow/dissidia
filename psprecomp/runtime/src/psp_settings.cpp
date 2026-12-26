@@ -44,6 +44,11 @@
 #include "psp_report.h"
 #include "psp_crashreport.h"
 #include "psp_texpacks.h"
+#include "psp_fg.h"
+#include "psp_fg_logic.h"
+#include "psp_perfline.h"
+#include "psp_fg_install.h"
+#include "../fg_helper/lossless_find.h"
 #include "psp_file_dialog.h"
 #include "psp_dynres.h"
 #include "psp_quality.h"
@@ -93,9 +98,12 @@ std::string mods_dir_path() {
     return (sl == std::string::npos ? std::string(".") : sp.substr(0, sl)) + "/mods";
 }
 std::map<std::string, std::string> g_saved;   // what settings.ini holds (keys the user changed in the menu)
+int g_fg_choice = -1;                         // frame_gen_choice()'s answer; -1: look again
+int g_fg_engine_choice = -1;                  // the same for frame_gen_engine_choice()
 
 void read_file() {
     g_saved.clear();
+    g_fg_choice = g_fg_engine_choice = -1;
     std::ifstream f(settings_path());
     std::string line;
     while (std::getline(f, line)) {
@@ -135,6 +143,7 @@ void set_vr_foveation(int v) { psp_vr::set_foveation(v); save("vr_foveation", st
 void set_vr_menus_3d(bool on) { psp_vr::set_menus_3d(on); save("vr_menus_3d", on ? "1" : "0"); }
 void unsave(const char* key) { g_saved.erase(key); }   // dropped at the next save()
 void write_file(const char* key, const std::string& value) {
+    g_fg_choice = g_fg_engine_choice = -1;
     const std::string path = settings_path();
     std::ofstream f(path, std::ios::trunc);
     if (!f) {   // e.g. a file that `adb push` made read-only for the app (owner shell, mode 644): replace it with one the app owns
@@ -277,6 +286,49 @@ void texpack_install_choose();
 bool texpack_download_wanted();
 void texpack_download_start();
 void texpack_install_tick();
+void frame_gen_pick(int i);
+void frame_gen_engine_pick(int i);
+FgQuality frame_gen_quality();
+void frame_gen_quality_pick(int i);
+void lossless_look();
+bool lsfg_chosen();
+std::string frame_gen_result();
+bool frame_gen_restart_helps();
+int frame_gen_target();
+int frame_gen_hz();
+constexpr const char* kLsfgHelp = "LSFG uses your own copy of Lossless Scaling (3.3 or newer, from Steam), run by LSFG4-VK (GPL-3.0). Nothing from it is copied or changed.";
+constexpr const char* k_fg_keys[] = {"off", "fill", "2", "3", "4"};   // saved as frame_gen / PSPRECOMP_FRAME_GEN, in FgMode order
+std::atomic<bool> g_fg_busy{false};         // the worker checks or downloads the files; cleared on the main thread
+std::atomic<bool> g_fg_downloading{false};
+std::atomic<bool> g_fg_done{false};
+std::atomic<int> g_fg_pct{0};
+// The workers are detached and may still write when the game quits: what they write is never destroyed.
+std::string& g_fg_failure = *new std::string;   // the worker's answer, read once g_fg_done is set ("" = the files are there)
+std::string g_fg_status;                    // shown under the row after a failed download
+bool g_fg_ready = false;                    // this run has checked the files
+bool g_fg_started = false;                  // the once-per-run fetch of a mode picked in an earlier run
+bool g_fg_restart = false;                  // a pick on OpenGL waits for the restart
+bool g_fg_undo = false;                     // a pick in this visit of the menu changed the saved renderer ...
+std::string g_fg_renderer_before;           // ... from this ("" = none saved)
+FgMode g_fg_mode_told = FgMode::Off;        // what psp_fg was told last
+FgEngine g_fg_engine_told = FgEngine::Mako;
+FgQuality g_fg_quality_told = FgQuality::Balanced;
+std::string g_fg_result_shown;              // frame_gen_result() as the rows were built
+Lossless g_ls;                              // the last look for Lossless.dll
+Lossless& g_ls_new = *new Lossless;         // the worker's (read once g_ls_done is set)
+bool g_ls_known = false;                    // g_ls holds a look
+std::atomic<bool> g_ls_busy{false}, g_ls_done{false};
+int g_fg_target_told = 0;
+bool g_fg_unlocked_told = false;
+int g_fg_display = -1, g_fg_hz = 0;         // the window's display and its refresh rate (Unlocked)
+int frame_gen_choice() {   // asked every tick: looked up again only after settings.ini was read or written
+    if (g_fg_choice >= 0) return g_fg_choice;
+    auto it = g_saved.find("frame_gen");
+    const char* e = it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN");
+    g_fg_choice = 0;
+    for (int i = 1; e && i < 5; i++) if (!std::strcmp(e, k_fg_keys[i])) g_fg_choice = i;
+    return g_fg_choice;
+}
 
 // FSR 1 sharpening levels as RCAS attenuation in hundredths of a stop (level 0 = RCAS off; 4 = AMD's 0.2 default region)
 constexpr int k_fsr_levels[5] = {-1, 150, 100, 50, 20};
@@ -312,6 +364,7 @@ enum Row { ROW_QUALITY, ROW_DISPLAY, ROW_RES, ROW_SCALE, ROW_SCALE_MENU, ROW_DYN
            ROW_TEXPACK_DOWNLOAD,                                    // Graphics page: download the game's own pack (PspTexPackHook::download)
            ROW_VR_ON, ROW_VR_COMFORT, ROW_VR_VIEW, ROW_VR_RATE, ROW_VR_FOVEA, ROW_VR_MENUS, ROW_VR_HUD_SIZE, ROW_VR_HUD_DIST, ROW_VR_HUD_AROUND, ROW_VR_WIN_W, ROW_VR_WIN_H,                                             // Display > VR: the headset's view (psp_vr.h)
            ROW_ASTC_GPU,                                            // Graphics > Advanced: ASTC pack files as GPU blocks
+           ROW_FRAME_GEN, ROW_FRAME_GEN_ENGINE, ROW_FRAME_GEN_QUALITY, ROW_FRAME_GEN_STATUS,                     // Display page: frame generation, and why its download failed
            ROW_CLOUD_CONFLICTS,                 // Cloud page: saves waiting for a choice (opens Saves)
            ROW_EXT0, ROW_EXT_END = ROW_EXT0 + 219,   // Saves page: the rows psp_saves::Page builds (headers included)
            ROW_KEYMAP0, ROW_KEYMAP_END = ROW_KEYMAP0 + 31,   // Keyboard Controls sub-menu: one row per action (ROW_KEYMAP0 + index in padmap::kActions): press Cross, then the key
@@ -385,7 +438,7 @@ std::atomic<float> g_pending_rs{0};      // render scale waiting for the game to
 // two render scales: "render_scale" (while a battle runs) and "menu_render_scale" (everything else), both default 2x.
 // The game module says which is live (psp_settings_set_in_game); the switch happens while the game thread is parked at
 // the vblank wait.
-float g_rs_game = 2, g_rs_menu = 2;       // the chosen values
+std::atomic<float> g_rs_game{2}, g_rs_menu{2};   // the chosen values; atomic: the frame generation on the render thread reads them
 std::atomic<bool> g_in_game{false};
 bool g_rs_split = true;                // false with PSPRECOMP_RENDER_SCALE=auto (one engine-chosen scale)
 float g_rs_requested = 0;                 // the scale last asked for by a context switch (so a GPU-clamped value is not asked for again every tick)
@@ -870,6 +923,7 @@ struct ModEntry { std::string dir, name, where, status, key, desc; bool on = tru
 std::vector<ModEntry> g_mods;
 std::vector<size_t> uninstallable();   // below: the mod folders the Uninstall row offers
 bool g_restart_pending = false;        // something was changed that only applies at the next start
+bool restart_wanted() { return g_restart_pending || g_fg_restart; }
 std::string read_text_file(const std::string& p) { std::ifstream f(p, std::ios::binary); std::stringstream ss; ss << f.rdbuf(); return ss.str(); }
 size_t json_key_value(const std::string& js, const char* key, size_t from = 0) {   // index of the value after "key":, or npos
     const std::string k = std::string("\"") + key + "\"";
@@ -1501,9 +1555,77 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
             m.value = buf;
             m.can_dec = i > 0;
             m.can_inc = i + 1 < g_fps.count;
-            m.help = "Frame rate (multiples of 30)\nFrames per second in battles; the PSP ran 30. Pick a rate your device can hold, or the game slows down and stutters. Menus stay at 30. Unlocked has no limit: turn Vertical Sync on to cap it at the screen's refresh rate.";
+            m.help = "Frame rate (multiples of 30)\nFrames per second in battles; the PSP ran 30. A fight keeps its normal speed while the device draws at least 30."
+#ifdef PSPRECOMP_HAVE_FG
+                     " Frame Generation can fill up to this number."
+#endif
+                     " Menus have their own cap. Unlocked has no limit: turn Vertical Sync on to cap it at the screen's refresh rate.";
             break;
         }
+        case ROW_FRAME_GEN: {
+            const int target = frame_gen_target();
+            const std::string fill = target < 1000 ? "Fill to " + std::to_string(target) + " fps" : "Fill Missing Frames";
+            const std::string names[] = {"Off", fill, "2x", "3x", "4x"};
+            const int hz = fg_screen_limited(psp_vsync_wanted() != 0, psp_perfline::present_mode) ? frame_gen_hz() : 0;
+            std::string why;
+            const bool avail = psp_fg_available(&why);
+            const int i = avail ? frame_gen_choice() : 0;
+            const bool lsfg = lsfg_chosen(), other = avail && psp_fg_other_generator(), helps = frame_gen_restart_helps();
+            m.label = lsfg ? "Frame Generation (LSFG)" : "Frame Generation (MAKO FG)";
+            if (i && !lsfg && g_fg_downloading) m.value = "Downloading " + std::to_string(g_fg_pct.load()) + " %";
+            else m.value = names[i];
+            m.disabled = !avail;
+            m.can_dec = avail && i > 0;
+            m.can_inc = avail && i < 4;
+            if (other) why = helps ? "A lsfg-vk or MAKO layer is active on the game: restart the game first."
+                                   : "Another frame generation layer (lsfg-vk or MAKO) is active: turn it off to use this.";
+            else if (lsfg && g_ls_known && !g_ls.ok) why = g_ls.why + ".";
+            else if (avail) why.clear();
+            m.help = m.label + "\n" + (hz > 0 && hz < target && target < 1000 ? "The screen shows at most " + std::to_string(hz) + " fps. " : std::string()) +
+                     (why.empty() ? std::string() : why + " ") +
+                     fill + ": the game draws what it can; only the missing frames up to that number are generated. Set it with Battle Frame Cap, the row above (Unlocked: the screen's refresh rate). "
+                     "2x to 4x draw fewer real frames and generate the rest. Battles only, never the HUD or menus; adds about one frame of input delay. While it generates, the picture is drawn at most 2560x1440. " +
+                     (lsfg ? std::string(kLsfgHelp) : std::string("The first time, a small download is made from the author's page. MAKO FG by Eugenio Segala, CC BY-NC 4.0 (creativecommons.org/licenses/by-nc/4.0), unchanged, for non-commercial use."));
+            // the chip says it: "(next start)" in the value cut off the row's name
+            if (i && (!renderer_vulkan_at_start() || (other && helps))) m.help += " Takes effect the next time the game starts.";
+            break;
+        }
+        case ROW_FRAME_GEN_ENGINE: {
+            const bool lsfg = lsfg_chosen(), avail = psp_fg_available(nullptr);
+            m.label = "Frame Generation Engine";
+            m.value = lsfg ? "LSFG (Lossless Scaling)" : "MAKO FG";
+            m.disabled = !avail;
+            m.can_dec = avail && lsfg;
+            m.can_inc = avail && !lsfg;
+            m.help = "Frame Generation Engine\n" + std::string(kLsfgHelp);
+            break;
+        }
+        case ROW_FRAME_GEN_QUALITY: {
+            const int q = int(frame_gen_quality());
+            const bool avail = psp_fg_available(nullptr);
+            m.label = "Frame Gen Mode";
+            m.value = q == 0 ? "Quality" : q == 2 ? "Performance" : "Balanced";
+            m.disabled = !avail;
+            m.can_dec = avail && q > 0;
+            m.can_inc = avail && q < 2;
+            m.help = "Frame Gen Mode\n" + std::string(lsfg_chosen() ?
+                "Quality follows motion in finer detail and costs more graphics time. Performance costs less and leaves more ghost images around fast movement; with a small picture it saves little." :
+#ifdef _WIN32
+                "Performance uses MAKO FG's narrower motion search and costs less graphics time on large pictures. Quality is the same as Balanced here.") +
+#else
+                "Quality searches for motion in every frame and costs more graphics time. Performance searches less often; no saving from it has been measured.") +
+#endif
+                " Saved.";
+            break;
+        }
+        case ROW_FRAME_GEN_STATUS:
+            m.label = "Result";
+            m.value = frame_gen_result();
+            m.help = "Frame Generation\n" + m.value;
+            std::replace(m.help.begin() + 17, m.help.end(), '\n', ' ');   // the toast's two lines, wrapped by the panel here
+            if (m.value == psp_fg_refusal() || m.value.rfind("Not installed:", 0) == 0)
+                m.value = m.value.substr(0, m.value.find(':'));   // too long for the row: the reason is in the description
+            break;
         case ROW_RENDERER: {
             std::string why;
             const bool avail = renderer_vulkan_available(&why);
@@ -2801,7 +2923,7 @@ psp_sddialog::SetKind row_kind(Row r) {
     case ROW_PRO_STATUS: case ROW_PRO_RELAY: return K::Info;
     case ROW_PRO_MAC: return K::Action;
     case ROW_NET_SERVER: case ROW_NET_ROOM: case ROW_NET_PEERS: case ROW_CLOUD_FOLDER: case ROW_CLOUD_URL: case ROW_CLOUD_USER: case ROW_CLOUD_PASS: case ROW_ACH_USER: case ROW_ACH_PASS: return K::Text;
-    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_ACH_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: return K::Info;
+    case ROW_NET_STATUS: case ROW_NET_UPNP_STATUS: case ROW_DISCORD_STATUS: case ROW_ACH_STATUS: case ROW_CLOUD_STATUS: case ROW_MODS_NONE: case ROW_MODS_FP: case ROW_MOD_INSTALL_STATUS: case ROW_TEXPACK_INSTALL_STATUS: case ROW_FRAME_GEN_STATUS: return K::Info;
     default: return is_section(r) ? K::Header : K::Choice;
     }
 }
@@ -2940,6 +3062,7 @@ void note_next_start() {
     if (g_sel < 0 || g_sel >= int(g_rows.size())) return;
     const Row r = g_rows[size_t(g_sel)];
     if (is_mod_row(r)) return;   // mod_set_enabled notes it
+    if (r == ROW_FRAME_GEN || r == ROW_FRAME_GEN_ENGINE || r == ROW_FRAME_GEN_QUALITY) return;   // frame_gen_pick notes it, and can take it back
     if (row_kind(r) == psp_sddialog::SetKind::Text) return;
     const std::vector<psp_sddialog::SetRow> rows = make_set_rows();
     if (g_sel < int(rows.size()) && rows[size_t(g_sel)].badge == "Next start") g_restart_pending = true;
@@ -3006,6 +3129,165 @@ void apply_fps(int i) {
     if (!g_fps.set || i < 0 || i >= g_fps.count) return;
     g_fps.set(g_fps.rates[i]);
     save(fps_key(false), std::to_string(g_fps.rates[i]));
+}
+
+// ---- frame generation (psp_fg.h) -----------------------------------------------------------------------------------------------------
+FgEngine frame_gen_engine_choice() {
+    if (g_fg_engine_choice < 0) {
+        auto it = g_saved.find("frame_gen_engine");
+        const char* e = it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_ENGINE");
+        g_fg_engine_choice = e && !std::strcmp(e, "lsfg");
+    }
+    return g_fg_engine_choice ? FgEngine::Lsfg : FgEngine::Mako;
+}
+bool lsfg_chosen() { return frame_gen_engine_choice() == FgEngine::Lsfg; }
+FgQuality frame_gen_quality() {
+    auto it = g_saved.find("frame_gen_quality");
+    return fg_quality_from(it != g_saved.end() ? it->second.c_str() : std::getenv("PSPRECOMP_FRAME_GEN_QUALITY"));
+}
+void frame_gen_quality_pick(int i) {
+    if (psp_fg_available(nullptr)) save("frame_gen_quality", kFgQualityKeys[i]);
+}
+// Looks for Lossless Scaling on a worker thread (it reads and hashes the dll: a slow disk must not hold up the menu). At the
+// start and whenever the menu opens or the row is used, so that a dll that went away is seen.
+void lossless_look() {
+#ifdef PSPRECOMP_HAVE_FG
+    if (g_ls_busy.exchange(true)) return;
+    std::thread([] { g_ls_new = psp_find_lossless(); g_ls_done = true; }).detach();
+#endif
+}
+void frame_gen_undo_renderer() {   // the renderer the player had before a pick on the row switched it
+    g_fg_restart = false;
+    if (!g_fg_undo) return;
+    g_fg_undo = false;
+    if (g_fg_renderer_before.empty()) { unsave("renderer"); write_file("renderer", ""); }
+    else save("renderer", g_fg_renderer_before);
+}
+void frame_gen_rebuild() {
+    if (page_id() == PAGE_DISPLAY) { g_sel_page[page_id()] = g_sel; build_rows(); }
+}
+// The files are checked (that hashes them) and, when missing, downloaded on a worker thread. One at a time.
+// lsfg-vk and MAKO's layer are disabled at a start with a mode on: one that is loaded although both already are, stays.
+bool frame_gen_restart_helps() { return !std::getenv("DISABLE_LSFGVK") || !std::getenv("DISABLE_MAKO"); }
+// The Result row under Frame Generation ("" = no row).
+std::string frame_gen_result() {
+    if (!g_fg_status.empty()) return g_fg_status;
+    if (frame_gen_choice() && psp_fg_other_generator() && !frame_gen_restart_helps())
+        return "Other layer active: turn it off";
+    if (lsfg_chosen() && g_ls_known && !g_ls.ok) return g_ls.why;
+    return psp_fg_refusal();
+}
+void frame_gen_fetch() {
+    if (lsfg_chosen() || g_fg_ready || !psp_fg_available(nullptr) || g_fg_busy.exchange(true)) return;
+    g_fg_pct = 0;
+    std::thread([] {
+        std::string err;
+        bool ok = psp_fg_installed();
+        if (!ok) {
+            g_fg_downloading = true;
+            ok = psp_fg_install(&g_fg_pct, &err);
+            std::fprintf(stderr, "[SETTINGS] frame generation download: %s\n", ok ? "installed" : err.c_str());
+        }
+        g_fg_failure = ok ? std::string() : "Not installed: " + err + ". Choose a mode to try again.";
+        g_fg_done = true;
+    }).detach();
+}
+void frame_gen_pick(int i) {
+    if (!psp_fg_available(nullptr)) return;
+    save("frame_gen", k_fg_keys[i]);
+    g_fg_status.clear();
+    const bool vk = renderer_vulkan_at_start();
+    g_fg_restart = i && (!vk || (psp_fg_other_generator() && frame_gen_restart_helps()));
+    if (i) {
+        if (psp_fg_retry()) g_fg_ready = false;   // damaged files: check and download them again
+        lossless_look();
+        const auto it = g_saved.find("renderer");
+        const std::string before = it == g_saved.end() ? std::string() : it->second;
+        if (before == "gl" || (!vk && before != "vulkan")) {
+            g_fg_undo = true;
+            g_fg_renderer_before = before;
+            save("renderer", "vulkan");
+        }
+        frame_gen_fetch();
+    } else frame_gen_undo_renderer();   // back to Off in the same visit
+    frame_gen_rebuild();   // the status row goes
+}
+void frame_gen_engine_pick(int i) {
+    if (!psp_fg_available(nullptr)) return;
+    save("frame_gen_engine", i ? "lsfg" : "mako");
+    g_fg_status.clear();
+    lossless_look();
+    if (frame_gen_choice()) frame_gen_fetch();   // MAKO FG's files, when it is the one now
+    frame_gen_rebuild();
+}
+// The refresh rate of the display the window is on (0 = no window, or not told). Asked again only when the window changes display.
+int frame_gen_hz() {
+    if (!win()) return 0;
+    if (const int display = SDL_GetWindowDisplayIndex(win()); display != g_fg_display) {
+        SDL_DisplayMode dm{};
+        g_fg_hz = SDL_GetCurrentDisplayMode(display, &dm) == 0 ? fg_screen_hz(dm.refresh_rate) : 0;
+        g_fg_display = display;
+    }
+    return g_fg_hz;
+}
+// What Fill fills up to: the Battle Frame Cap, or for Unlocked the refresh rate (>= 1000 = not known).
+int frame_gen_target() {
+    const int fps = g_fps.get ? g_fps.get() : 1000;
+    if (fps < 1000) return fps;
+    const int hz = frame_gen_hz();
+    return hz > 0 ? hz : fps;
+}
+void frame_gen_tick() {
+    if (!g_fg_started) {   // with frame generation off, nothing is started
+        g_fg_started = true;
+        if (frame_gen_choice()) { if (lsfg_chosen()) lossless_look(); else frame_gen_fetch(); }   // fetch: files not there yet
+    }
+    if (g_ls_done.exchange(false)) {
+        g_ls = g_ls_new;
+        g_ls_known = true;
+        g_ls_busy = false;
+        if (g_ls.ok) psp_fg_dll_found();
+        if (lsfg_chosen() && frame_gen_choice() && !g_ls.ok) {
+            static std::string logged;   // once per reason: the log has to say why LSFG is off
+            if (logged != g_ls.why) std::fprintf(stderr, "[FG] LSFG is off: %s\n", (logged = g_ls.why).c_str());
+            if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_ls.why).c_str(), 5000);
+        }
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
+    if (g_fg_done.exchange(false)) {
+        g_fg_ready = g_fg_failure.empty();
+        if (!g_fg_ready && !lsfg_chosen()) {   // (with LSFG picked meanwhile, a failed download matters to nobody)
+            g_fg_status = g_fg_failure;
+            save("frame_gen", "off");
+            frame_gen_undo_renderer();
+            if (!g_open.load()) ge_draw_toast_deferred(("Frame Generation: " + g_fg_status).c_str(), 5000);
+        }
+        g_fg_downloading = false;
+        g_fg_busy = false;
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
+    // Only what was checked, in a run that really is Vulkan, on a GPU that can.
+    FgMode mode = FgMode::Off;
+    const FgEngine engine = frame_gen_engine_choice();
+    if ((engine == FgEngine::Lsfg ? g_ls_known && g_ls.ok : g_fg_ready) && frame_gen_choice() && renderer_vulkan_at_start() &&
+        psp_fg_available(nullptr) && !psp_fg_other_generator() && psp_vr::mode() == psp_vr::Mode::Off)   // (two eyes: the headset paces its own pictures)
+        mode = FgMode(frame_gen_choice());
+    if (engine != g_fg_engine_told) psp_fg_set_engine(g_fg_engine_told = engine);
+    if (const FgQuality q = frame_gen_quality(); q != g_fg_quality_told) psp_fg_set_quality(g_fg_quality_told = q);
+    if (const std::string r = frame_gen_result(); r != g_fg_result_shown) {
+        g_fg_result_shown = r;
+        frame_gen_rebuild();
+        g_dirty = true;
+    }
+    const bool applied = mode != g_fg_mode_told;
+    if (applied) psp_fg_set_mode(g_fg_mode_told = mode);
+    if (mode == FgMode::Off || !g_fps.get) return;
+    if (applied) g_fg_display = -1;   // ask the display again
+    const int fps = frame_gen_target();
+    const bool unlocked = g_fps.get() >= 1000;
+    if (fps != g_fg_target_told || unlocked != g_fg_unlocked_told) psp_fg_set_target(g_fg_target_told = fps, g_fg_unlocked_told = unlocked);
 }
 
 // Voice language: the saved choice, else the launch environment; changes apply at the next start.
@@ -3354,7 +3636,18 @@ void change(int d) {   // left / right on the selected row
         if (i >= 0 && i < g_fps.count) apply_fps(i);
         break;
     }
-    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", d > 0 ? "vulkan" : "gl"); break;   // left: OpenGL, right: Vulkan
+    case ROW_FRAME_GEN: {
+        const int i = frame_gen_choice() + d;
+        if (i >= 0 && i <= 4) frame_gen_pick(i);
+        break;
+    }
+    case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(d > 0); break;
+    case ROW_FRAME_GEN_QUALITY: {
+        const int i = int(frame_gen_quality()) + d;
+        if (i >= 0 && i <= 2) frame_gen_quality_pick(i);
+        break;
+    }
+    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", d > 0 ? "vulkan" : "gl"); g_fg_undo = g_fg_restart = false; } break;   // left: OpenGL, right: Vulkan
     case ROW_VR_ON: save("vr_headset", d > 0 ? "1" : "0"); break;
     case ROW_VR_COMFORT: set_vr_comfort(vr_comfort_step() + d); break;
     case ROW_VR_HUD_SIZE: psp_vr::set_hud_size(psp_vr::hud_size() + d * 10); save("vr_hud_size", std::to_string(psp_vr::hud_size())); break;
@@ -3778,6 +4071,12 @@ void build_rows() {
         add(ROW_SEC_WINDOW); add(ROW_DISPLAY); if (!is_fixed_size()) add(ROW_RES); add(ROW_WIDE); if (g_pending_wide >= 0 ? g_pending_wide != 0 : ge_draw_widescreen()) { add(ROW_WIDE_HUD); if (ge_draw_wide_hud()) add(ROW_WIDE_HUD_AMT); } add(ROW_FOV); if (ge_draw_has_lock_ring() && !psp_vr::headset()) add(ROW_LOCK_RING); if (window_is_tall()) add(ROW_TALL); add(ROW_UPSCALE);
         add(ROW_SEC_PERF);
         if (g_fps.get && g_fps.count > 1) add(ROW_FPS);
+#ifdef PSPRECOMP_HAVE_FG
+        add(ROW_FRAME_GEN);
+        if (lsfg_chosen() || (g_ls_known && !g_ls.dll.empty())) add(ROW_FRAME_GEN_ENGINE);
+        add(ROW_FRAME_GEN_QUALITY);
+        if (!frame_gen_result().empty()) add(ROW_FRAME_GEN_STATUS);
+#endif
         if (g_fps.menu_get && g_fps.count > 1) add(ROW_FPS_MENUS);
         add(ROW_VSYNC);
         add(ROW_FPSCOUNT);
@@ -4152,6 +4451,11 @@ void reset_all_debug() {   // Debug > Reset All: every setting of the Debug page
 }
 void reset_all_settings() {   // System > Reset to Default Settings: settings.ini back to a fresh one (texture pack choice kept; saves and mods are other files)
     reset_all_debug();
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN");   // the saved mode exported at the start: a restart inherits the environment
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_ENGINE");
+    psp_plat::unsetenv_("PSPRECOMP_FRAME_GEN_QUALITY");
+    g_fg_undo = g_fg_restart = false;
+    g_fg_status.clear();
     for (auto it = g_saved.begin(); it != g_saved.end();) {
         if (it->first.rfind("texture_pack", 0) == 0 || it->first.rfind("mod", 0) == 0) ++it; else it = g_saved.erase(it);
     }
@@ -4338,7 +4642,7 @@ void dialog_choose(int i) {
     }
     if (restart_supported() && i == 0) { restart_now(); return; }   // only returns when it failed
     (void)b;
-    g_restart_pending = false;   // asked once
+    g_restart_pending = g_fg_restart = false;   // asked once
     set_open(false);
 }
 // The Saves page's dialogs share the restart question's dialog slot (the restart question wins).
@@ -4539,13 +4843,15 @@ void set_open(bool open) {
         g_rows_next = 0;
         g_dir_held = 0;
         g_press_row = g_hover_row = g_hover_cat = -1; g_hover_back = false;
+        if (!g_fg_busy) g_fg_undo = false;   // a new visit (a download still running may yet fail and take its switch back)
+        lossless_look();
         g_open = true;
         g_closed_at = 0;
         std::fprintf(stderr, "[SETTINGS] menu open (game paused)\n");
     } else {
         if (!g_open.load() || g_closing) return;
         if (g_dlg_open) { dialog_choose(g_dlg_kind == 5 ? 1 : int(dialog_buttons().size()) - 1); return; }   // Back / Esc on the question = Later (the crash question: Not now; the cloud offer: Not now, not Never)
-        if (g_restart_pending && !g_should_exit.load() && !g_edit.active) {   // changes that need a restart: ask before closing
+        if (restart_wanted() && !g_should_exit.load() && !g_edit.active) {   // changes that need a restart: ask before closing
             g_dlg_open = true; g_dlg_sel = 0; g_dlg_hover = -1;
             return;
         }
@@ -4856,7 +5162,10 @@ void confirm_row() {
     case ROW_FPS:
         apply_fps((fps_index() + 1) % g_fps.count);
         break;
-    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); break;
+    case ROW_FRAME_GEN: frame_gen_pick((frame_gen_choice() + 1) % 5); break;
+    case ROW_FRAME_GEN_ENGINE: frame_gen_engine_pick(!lsfg_chosen()); break;
+    case ROW_FRAME_GEN_QUALITY: frame_gen_quality_pick((int(frame_gen_quality()) + 1) % 3); break;
+    case ROW_RENDERER: if (renderer_vulkan_available(nullptr)) { save("renderer", renderer_vulkan_choice() ? "gl" : "vulkan"); g_fg_undo = g_fg_restart = false; } break;
     case ROW_VR_ON: save("vr_headset", vr_on_saved() ? "0" : "1"); break;
     case ROW_VR_COMFORT: set_vr_comfort((vr_comfort_step() + 1) % 3); break;
     case ROW_VR_HUD_SIZE: change(psp_vr::hud_size() >= 120 ? -5 : 1); return;
@@ -5248,6 +5557,7 @@ void pointer_release(float ux, float uy) {
 }
 
 }  // namespace
+float psp_settings_render_scale() { return g_rs_game; }
 bool psp_settings_report_contact() { return g_rep_contact; }   // the "Include my names" switch (psp_netplay.cpp, automatic desync report)
 
 void psp_settings_set_frame_rate_hook(const PspFrameRateHook& hook) { g_fps = hook; }
@@ -5300,6 +5610,19 @@ void psp_settings_load_early() {
         if (const char* e = std::getenv("PSPRECOMP_XR_RATE")) psp_vr::set_rate(std::atoi(e));
     };
     vr_env();
+#ifdef PSPRECOMP_HAVE_FG
+    // With frame generation on, lsfg-vk and MAKO's layer must not load into the game (never two generators), so this is set
+    // before the Vulkan instance exists. The mark tells our setting, inherited by "Restart now", from the player's own.
+    for (const char* var : {"DISABLE_LSFGVK", "DISABLE_MAKO"}) {
+        const std::string mark = std::string("PSPRECOMP_FG_SET_") + var;
+        if (frame_gen_choice()) {
+            if (!std::getenv(var)) { psp_plat::setenv_(var, "1"); psp_plat::setenv_(mark.c_str(), "1"); }
+        } else if (std::getenv(mark.c_str())) {
+            psp_plat::unsetenv_(var);
+            psp_plat::unsetenv_(mark.c_str());
+        }
+    }
+#endif
     { const char* q = std::getenv("PSPRECOMP_QUALITY"); auto it = g_saved.find("quality"); g_quality = psp_quality_parse(it != g_saved.end() ? it->second.c_str() : q); g_psp_battery_saver = g_quality == PSP_Q_BATTERY; }
     for (size_t i = 0; i < std::size(k_quality_rows); ++i) { const char* v = std::getenv(k_quality_rows[i].env); g_quality_env[i] = v && v[0]; }
     for (int m = 0; m < 2; ++m) if (const char* v = std::getenv(m ? "PSPRECOMP_MENU_FPS" : "PSPRECOMP_FPS")) g_fps_env[m] = std::atoi(v);
@@ -5377,6 +5700,9 @@ void psp_settings_load_early() {
     if (const int f = fps_wanted(false)) put("PSPRECOMP_FPS", std::to_string(f));
     if ((it = g_saved.find("voice")) != g_saved.end() && (it->second == "jp" || it->second == "en"))
         put("PSPRECOMP_VOICE", it->second);
+    if ((it = g_saved.find("frame_gen")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN", it->second);
+    if ((it = g_saved.find("frame_gen_engine")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN_ENGINE", it->second);
+    if ((it = g_saved.find("frame_gen_quality")) != g_saved.end()) put("PSPRECOMP_FRAME_GEN_QUALITY", it->second);
     if ((it = g_saved.find("hd_textures")) != g_saved.end() && (it->second == "0" || it->second == "1"))
         put("PSPRECOMP_TEX_REPLACE", it->second);
     if ((it = g_saved.find("texture_pack")) != g_saved.end()) put("PSPRECOMP_TEXPACK_ID", it->second);   // psp_texpacks.h
@@ -5696,6 +6022,7 @@ int psp_settings_due_ms() { return int(std::clamp<int64_t>(g_draw_at - now_ms(),
 void psp_settings_tick() {
     if (static int hz = -1; hz < 0 || (g_quality == PSP_Q_AUTO && psp_vr::headset_wanted() && hz != quality_hz())) { hz = quality_hz(); quality_apply(); }   // Automatic needs the graphics device, which is up now; in a headset it goes by the refresh rate
     apply_default_frame_rate();
+    frame_gen_tick();
     hdr_display_tick();
     if (g_cap.active && (now_ms() - g_cap.t0 > k_cap_ms || !g_open.load())) cap_end("Timed out, nothing changed");
     if (g_cap.active) g_dirty = true;   // the countdown
@@ -5820,7 +6147,8 @@ void psp_settings_tick() {
     }
     const bool dyn = g_dynres && g_in_game.load() && renderer_vulkan_at_start();
     const int cap = g_fps.get ? g_fps.get() : psp_vr::headset() ? 1000 : 30;
-    const int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
+    int goal = psp_vr::headset() ? psp_dynres_goal(cap, 1, psp_vr::shown_rate(), 0) : psp_dynres_goal(cap, psp_vsync_wanted(), psp_present_refresh_hz(), psp_present_cap_fps());
+    if (goal > 0) goal = psp_fg_real_cap(goal);   // Frame Generation 2x / 3x / 4x: only the real frames have to reach their share
     ge_draw_dynamic_scale(!dyn ? 0.f : g_open.load() ? -1.f : float(goal));
     if (!g_open.load()) {
         if (g_closed_at && now_ms() - g_closed_at > 20000) {   // (opened again sooner, it need not paint its artwork and panels again)

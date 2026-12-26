@@ -172,6 +172,26 @@ static void psp_memlog_start() {
     }).detach();
 }
 #endif
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#include <windows.h>
+// Windows 11 ignores a process's 1 ms timer request (SDL's) while its windows are minimised or covered, so the frame waits
+// sleep in 15.6 ms steps. This opts out. Looked up at run time: a Windows without the call still starts.
+static void psp_keep_timer_resolution() {
+    PROCESS_POWER_THROTTLING_STATE state{};
+    state.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+    state.ControlMask = 0x4;   // PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION, with StateMask 0: do not ignore it
+    using Set = BOOL(WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD);
+    const auto set = reinterpret_cast<Set>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetProcessInformation")));
+    if (set && !set(GetCurrentProcess(), ProcessPowerThrottling, &state, sizeof state))
+        std::fprintf(stderr, "[RT] timer resolution opt-out refused (%lu): a covered window may run slow\n", GetLastError());
+}
+#endif
 #ifdef __ANDROID__
 #include <android/log.h>
 #include <unistd.h>
@@ -199,6 +219,9 @@ int main(int argc, char* argv[]) {
     psp_try_exec_v3(argv);
 #endif
     psp_startup_mark("main() entered");
+#ifdef _WIN32
+    psp_keep_timer_resolution();
+#endif
 #if defined(__GLIBC__)
     psp_malloc_threshold_init();
     psp_memlog_start();

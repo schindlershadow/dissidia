@@ -81,6 +81,37 @@ IN_REPO = [
 ]
 
 
+# Frame generation's helper programs (sdk/bin/psprecomp-fg-*), listed with --fg-helpers <platform> under a heading of their own:
+# they are separate programs that the game starts, and none of this is linked into the game.
+_LSFG = [
+    ("LSFG4-VK (AreChen, github.com/AreChen/LSFG4-VK)", "GPL-3.0-only",
+     "psprecomp-fg-lsfg, which as a whole is under the GPL version 3. Its complete corresponding source is the folders "
+     "psprecomp/runtime/fg_helper, psprecomp/runtime/third_party/lsfg4-vk and psprecomp/runtime/third_party/bloodframe-mako/volk, "
+     "and the file psprecomp/runtime/include/psp_fg_protocol.h (psprecomp/runtime/CMakeLists.txt "
+     "adds them to the build), of https://github.com/schindlershadow/dissidia at the commit in release.json "
+     "(components.game.commit). Nothing of "
+     "Lossless Scaling is part of a release: it reads your own copy", "runtime/third_party/lsfg4-vk/LICENSE"),
+    ("DXBC translator (from DXVK; in LSFG4-VK)", "zlib", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/dxbc/LICENSE.md"),
+    ("PicoSHA2 (okdshin; in LSFG4-VK)", "MIT", "part of psprecomp-fg-lsfg", "runtime/third_party/lsfg4-vk/third_party/picosha2/LICENSE"),
+]
+_VOLK = "runtime/third_party/bloodframe-mako/volk/LICENSE.md"
+_MAKO = ("MAKO FG by Eugenio Segala (https://huggingface.co/eugeniosegala/MAKO-FG, CC BY-NC 4.0, "
+         "https://creativecommons.org/licenses/by-nc/4.0/, unchanged, for non-commercial use)")
+FG_HELPERS = {
+    "windows": _LSFG + [
+        ("Bloodframe MAKO runtime", "MIT", "psprecomp-fg-mako. The model it runs, " + _MAKO + ", is not part of a release: "
+         "the game downloads it from its author when you turn frame generation on", "runtime/third_party/bloodframe-mako/LICENSE.md"),
+        ("volk (Arseny Kapoulkine)", "MIT", "the Vulkan loader of both helper programs", _VOLK),
+    ],
+    "linux": _LSFG + [("volk (Arseny Kapoulkine)", "MIT", "the Vulkan loader of psprecomp-fg-lsfg", _VOLK)],
+}
+FG_NOTES = {
+    "windows": "",
+    "linux": "The MAKO FG engine is not part of a release: when you turn frame generation on, the game downloads the author's own "
+             "host program (mako-fg-host V1.34) and its model from the author and runs that program. " + _MAKO + ".",
+}
+
+
 def header_licence(path):
     """The first comment block of a source file (its licence; an include guard before it is skipped), comment markers removed."""
     out, started = [], False
@@ -131,7 +162,9 @@ def main():
     ap.add_argument("--versions", required=True)
     ap.add_argument("-o", "--output", required=True)
     ap.add_argument("--source-cache", help="folder with the pinned source tarballs: append their licence texts")
+    ap.add_argument("--fg-helpers", choices=sorted(FG_HELPERS), help="the release of this platform ships frame generation helper programs")
     a = ap.parse_args()
+    helpers = FG_HELPERS.get(a.fg_helpers, [])
     v = json.load(open(a.versions))
     out = ["THIRD-PARTY NOTICES", "", "This release bundles the components below. Their license texts are in this folder (licenses/) and in",
            "toolchain/licenses/. The program itself (psprecomp) is under the license in psprecomp-LICENSE.txt. The game's own files are",
@@ -157,11 +190,18 @@ def main():
     out += ["", "COMPILED INTO THE GAME FROM THIS REPOSITORY", ""]
     for name, lic, use, _ in IN_REPO:
         out += [name, "  license: %s" % lic, "  use:     %s" % use, ""]
+    if helpers:
+        out += ["", "SEPARATE PROGRAMS SHIPPED BESIDE THE GAME (not linked into it)", "",
+                "These run as processes of their own, which the game starts and talks to through pipes or sockets.", ""]
+        for name, lic, use, _ in helpers:
+            out += [name, "  license: %s" % lic, "  use:     %s" % use, ""]
+        if FG_NOTES[a.fg_helpers]:
+            out += [FG_NOTES[a.fg_helpers], ""]
     out += ["The game's HD texture pack (our own AI upscales, github.com/schindlershadow/dissidia-hd-textures) is not part of a release:",
             "the setup downloads it.", ""]
     bar = "=" * 100
     out += ["", "FULL LICENSE TEXTS", ""]
-    for name, lic, _, rel in IN_REPO:
+    for name, lic, _, rel in IN_REPO + helpers:
         text = repo_text(rel) if rel else None
         if text:
             out += [bar, "%s (%s) - %s" % (name, lic, rel), bar, "", text, ""]

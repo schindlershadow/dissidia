@@ -1,0 +1,59 @@
+# psprecomp-fg-lsfg and psprecomp-fg-mako (main.cpp): separate programs, so that neither LSFG4-VK (GPL-3.0-only) nor the MAKO
+# runtime is ever linked into the game. Added by runtime/CMakeLists.txt where frame generation is built.
+set(third ${CMAKE_CURRENT_SOURCE_DIR}/../third_party)
+set(vk_includes ${PSP_VKGL_INCLUDES})
+if(PSPRECOMP_BUNDLED_DEPS)
+    get_target_property(vk_includes PkgConfig::GLSLANG INTERFACE_INCLUDE_DIRECTORIES)   # the Vulkan headers are beside glslang
+endif()
+
+# Vulkan is opened at run time: a release has no libvulkan to link (and these programs need none at build time).
+add_library(volk STATIC ${third}/bloodframe-mako/volk/volk.c)
+if(WIN32)
+    target_compile_definitions(volk PUBLIC VK_USE_PLATFORM_WIN32_KHR)
+    set(channel channel_win.cpp)
+else()
+    set(channel channel_posix.cpp)
+endif()
+target_include_directories(volk SYSTEM PUBLIC ${third}/bloodframe-mako/volk ${vk_includes})
+target_compile_definitions(volk PUBLIC VK_NO_PROTOTYPES)
+target_link_libraries(volk PUBLIC ${CMAKE_DL_LIBS})
+
+function(psp_fg_helper name)
+    add_executable(${name} main.cpp ${channel} ${ARGN})
+    target_compile_features(${name} PRIVATE cxx_std_20)
+    target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+    target_compile_options(${name} PRIVATE -Wall -Wextra -Wno-missing-field-initializers)
+    target_link_libraries(${name} PRIVATE volk)
+    if(WIN32)
+        target_link_libraries(${name} PRIVATE shell32)
+    endif()
+    if(PSPRECOMP_BUNDLED_DEPS)
+        target_link_options(${name} PRIVATE -s)   # no debug info in a release
+    endif()
+    # release/build_release.py puts them into sdk/bin. MAKO's is Windows only: on Linux the game runs the author's own host.
+    if(WIN32 OR NOT "${name}" STREQUAL "psprecomp-fg-mako")
+        install(TARGETS ${name} RUNTIME DESTINATION bin COMPONENT fg)
+    endif()
+endfunction()
+
+file(GLOB translator CONFIGURE_DEPENDS ${third}/lsfg4-vk/third_party/dxbc/src/*/*.cpp)
+add_library(lsfg4 STATIC ${third}/lsfg4-vk/src/session.cpp ${translator})
+target_compile_features(lsfg4 PUBLIC cxx_std_20)
+target_include_directories(lsfg4 PUBLIC ${third}/lsfg4-vk/include PRIVATE ${third}/lsfg4-vk/src ${third}/lsfg4-vk/third_party/picosha2)
+foreach(dir dxbc spirv util dxvk)
+    target_include_directories(lsfg4 SYSTEM PRIVATE ${third}/lsfg4-vk/third_party/dxbc/include/${dir})
+endforeach()
+target_compile_options(lsfg4 PRIVATE -w -include volk.h)   # third party; volk's function pointers instead of libvulkan
+target_link_libraries(lsfg4 PUBLIC volk)
+psp_fg_helper(psprecomp-fg-lsfg engine_lsfg.cpp)
+target_link_libraries(psprecomp-fg-lsfg PRIVATE lsfg4)
+
+# The MAKO runtime's own shaders are compiled here.
+find_program(BLOODFRAME_GLSLANG NAMES glslangValidator glslang NO_CMAKE_FIND_ROOT_PATH)
+if(BLOODFRAME_GLSLANG)
+    add_subdirectory(${third}/bloodframe-mako/mako bloodframe-mako)
+    psp_fg_helper(psprecomp-fg-mako engine_mako.cpp)
+    target_link_libraries(psprecomp-fg-mako PRIVATE bloodframe-mako)
+else()
+    message(STATUS "psprecomp: psprecomp-fg-mako left out (needs glslangValidator)")
+endif()

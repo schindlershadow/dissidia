@@ -177,6 +177,8 @@ struct GeListResult {
 /// Render thread: while true, the lists run for their state only (matrices, vertex / index pointers, transfers, sync) and draw nothing:
 /// the lists a rollback's re-simulated frames submit (psp_render_queue.cpp GePendingList::resim).
 extern bool g_ge_skip_draws;
+/// Render thread: the list address (masked) where the HUD begins in the list being processed (ge_draw_set_hud_mark), 0 = none.
+extern uint32_t g_ge_hud_mark;
 GeListResult ge_process_display_list(
     uint8_t* rdram,
     uint32_t list_addr,

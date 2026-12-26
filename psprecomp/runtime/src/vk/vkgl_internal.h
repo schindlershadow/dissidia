@@ -1,12 +1,15 @@
-// Internal state of the GL-on-Vulkan layer. Single-threaded: everything runs on the render (GL) thread like GL did.
+// Internal state of the GL-on-Vulkan layer. Everything runs on the render (GL) thread like GL did, except the presenter thread (vkgl_present.cpp).
 #pragma once
 #include "psp_vk_context.h"
 #include "psp_vk_glsl.h"
 #include "../../third_party/vk_mem_alloc.h"
 #include "psp_gl.h"
+#include "vkgl_present_queue.h"
 #include <SDL.h>
 #include <cstdint>
+#include <atomic>
 #include <memory>
+#include <thread>
 #include <unordered_map>
 #include <vector>
 
@@ -30,6 +33,7 @@ struct ImgCell {
 struct Img {
     VkImage image = VK_NULL_HANDLE;
     VmaAllocation alloc = nullptr;
+    VkDeviceMemory own = VK_NULL_HANDLE;     // memory of its own instead of `alloc` (images shared with another program)
     VkImageView view = VK_NULL_HANDLE;
     VkImageView att_view = VK_NULL_HANDLE;   // single-level view for framebuffer attachments (== view when levels == 1)
     VkFormat fmt = VK_FORMAT_UNDEFINED;
@@ -227,6 +231,37 @@ const char* rt_unavailable_reason();
 void core_swap();
 bool core_swap_ready();
 void core_set_vsync(int v);
+void core_present_timed(bool on);
+void core_present_due(double due_ms, double wait_until, bool real);
+void core_present_counts(uint64_t* shown, uint64_t* late, uint64_t* replaced, uint64_t* real_lost);
+void core_present_drop();
+void core_present_drop_generated();
+bool core_present_queued();
+bool core_present_drained();
+bool core_present_failed();
+bool core_minimized();
+void core_present_wait_drained(int timeout_ms);
+void core_present_keep(bool on);
+void blit_to_swapchain(VkCommandBuffer cb, VkImage src, int sw, int sh, VkImage dst, VkExtent2D e);   // src in TRANSFER_SRC, leaves dst ready to present
+
+// The presenter thread (vkgl_present.cpp).
+class Presenter {
+public:
+    ~Presenter();                      // ends the thread
+    bool start(pspvk::Context& ctx);
+    PresentQueue queue;
+    std::atomic<bool> stale{false};    // the swapchain needs a rebuild (render thread)
+private:
+    void run();
+    bool show(const PresentItem& it, bool* shown);
+    pspvk::Context* ctx_ = nullptr;
+    std::thread thread_;
+    VkCommandPool pool_ = VK_NULL_HANDLE;
+    VkCommandBuffer cb_[PresentQueue::kSlots] = {};
+    VkFence fence_[PresentQueue::kSlots] = {};
+    VkSemaphore acquire_[PresentQueue::kSlots] = {};
+    std::vector<VkSemaphore> present_;   // one per swapchain image
+};
 void core_drawable(int* w, int* h);
 void core_drawable_query(SDL_Window* window, int* w, int* h);   // current window size; resizes the default framebuffer
 
@@ -255,9 +290,9 @@ void draw_arrays(GLenum mode, GLint first, GLsizei count);
 struct IndexRange { size_t first; uint32_t count; };   // 32-bit indices in the vertex array's element buffer
 void draw_multi(GLenum mode, const GLint* first, const GLsizei* count, GLsizei n, const IndexRange* ix = nullptr);   // state prepared once, n draws. ix: one indexed draw, first / count = the vertices it uses
 void clear(GLbitfield mask);
-void mirror_begin(GLuint fbo, GLenum src, GLenum dst, bool clear, int times, bool depth);   // see vkgl.h
+void mirror_begin(int slot, GLuint fbo, GLenum src, GLenum dst, GLenum asrc, GLenum adst, bool clear, int times, bool depth, bool solid = false, GLuint white = 0);   // see vkgl.h
 void mirror_end();
-uint64_t mirror_epoch();
+uint64_t mirror_run_count();
 void mirror_run();
 void mirror_forget(GLuint fbo);
 void blit(int sx0, int sy0, int sx1, int sy1, int dx0, int dy0, int dx1, int dy1, GLbitfield mask, GLenum filter);
@@ -266,5 +301,10 @@ void finish();
 void flush();
 bool fbo_complete(GLuint id);
 void set_draw_buffers(GLsizei n);
+// for vkgl_share.cpp
+pspvk::Context& core_context();
+uint64_t core_new_gen();
+/// Layout change and / or queue family ownership transfer, recorded in order (ends the render pass). Always emitted.
+void core_image_barrier(Img& im, VkImageLayout layout, uint32_t src_family, uint32_t dst_family);
 
 }  // namespace vkgl

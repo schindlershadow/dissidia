@@ -22,7 +22,7 @@ inline void psp_gl_swap(SDL_Window* w) {
 #endif
     psp_present_before_swap(w);   // vertical sync changed in the settings, display refresh hint (psp_present_sync.cpp)
 #if defined(PSPRECOMP_HAVE_VKGL)
-    if (vkgl::active()) { vkgl::swap(); psp_present_after_swap(); return; }
+    if (vkgl::active()) { vkgl::swap(); if (!vkgl::present_queued()) psp_present_after_swap(); return; }
 #endif
     SDL_GL_SwapWindow(w);
     psp_present_after_swap();

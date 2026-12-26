@@ -87,7 +87,7 @@ const EnvOpt k_env_opts[] = {
     {"UI_STEP", EC_TIMING, 'k', "", "Menu and HUD animations that count frames run in real time at any rate. Off: they speed up above 30 fps."},
     {"ACTION_START_STEP", EC_TIMING, 'k', "", "Make the first update of an action advance by the 30 fps amount, so moves start the same at any frame rate."},
     {"VCLOCK", EC_TIMING, 'e', "", "Virtual clock: time advances exactly one period per vertical blank, whatever the real time is. For repeatable tests."},
-    {"VBLANK_LATE", EC_TIMING, 'c', "0|0.25|1", "Above 60 Hz, how late (fraction of a frame) a vblank may be before an extra frame is waited for. 0 is off (default 0.5)."},
+    {"VBLANK_LATE", EC_TIMING, 'c', "0|0.25|1", "How late (fraction of a frame) a vblank may be before an extra one is waited for. 0 is off. Unset: 1 in a clock-paced fight that generates frames or misses its target, else 0.5. Nothing at 60 Hz or less unless frames are generated."},
     {"PRESENT_STALE_MS", EC_TIMING, 'c', "50|100|250", "If nothing is presented for this many milliseconds, the last picture is shown again (default 100)."},
     {"ASYNC_PRESENT", EC_TIMING, 'e', "", "Prototype: the game thread carries on while the render thread presents the previous frame."},
     {"ADPF", EC_TIMING, 'k', "", "Android: tell the system how long a frame should take so it raises the GPU clock before a frame is late. Off: don't."},

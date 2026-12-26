@@ -135,7 +135,7 @@ bool RtShadow::init(Context& ctx, std::string* err) {
 void RtShadow::destroy() {
     if (!ctx_) return;
     VkDevice d = ctx_->device();
-    vkDeviceWaitIdle(d);
+    ctx_->wait_idle();
     free_scene();
     free_buffer(&pts_); free_buffer(&out_);
     if (pool_) vkDestroyDescriptorPool(d, pool_, nullptr);
@@ -151,7 +151,7 @@ bool RtShadow::build_scene(const float* xyz, uint32_t tri_count, std::string* er
     if (!ctx_ || !tri_count) { *err = "not initialised / empty scene"; return false; }
     const double t0 = now_ms();
     VkDevice d = ctx_->device();
-    vkDeviceWaitIdle(d);
+    ctx_->wait_idle();
     free_scene();
     const VkDeviceSize vbytes = (VkDeviceSize)tri_count * 9 * sizeof(float);
     if (!make_buffer(&verts_, vbytes, VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR, true, err)) return false;
@@ -329,7 +329,7 @@ bool RtAccel::init(Context& ctx) {
 
 void RtAccel::destroy() {
     if (!ctx_) return;
-    vkDeviceWaitIdle(ctx_->device());
+    ctx_->wait_idle();
     free_all();
     ctx_ = nullptr;
 }
@@ -344,7 +344,7 @@ static VkBuildAccelerationStructureFlagsKHR rt_dyn_flags() {
 bool RtAccel::allocate(uint32_t cap, uint32_t cap2, uint32_t cap3, std::string* err) {
     VkDevice d = ctx_->device();
     if (ENV_HOT("PSPRECOMP_RT_DEBUG")) std::fprintf(stderr, "[RT] allocate: create=%p sizes=%p build=%p addr=%p destroy=%p dev=%p\n", (void*)p_create, (void*)p_sizes, (void*)p_build, (void*)p_addr, (void*)p_destroy, (void*)d);
-    vkDeviceWaitIdle(d);   // the previous structures may still be read by frames in flight
+    ctx_->wait_idle();   // the previous structures may still be read by frames in flight
     free_all();
     auto blas_geom = [](uint32_t c) {
         VkAccelerationStructureGeometryKHR g{VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR};

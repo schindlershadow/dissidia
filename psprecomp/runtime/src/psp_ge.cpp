@@ -30,6 +30,7 @@ uint32_t g_ge_state_gen = 1;
 uint32_t g_ge_xf_gen = 1;
 static bool g_ge_trace = false;
 bool g_ge_skip_draws = false;
+uint32_t g_ge_hud_mark = 0;
 bool g_ge_no_callbacks = false;   // PSPRECOMP_TAKE_CHECK: the same list a second time: its FINISH / SIGNAL handlers (guest code) have run already
 static int g_total_lists = 0;
 static int g_total_prims = 0;
@@ -595,6 +596,7 @@ GeListResult ge_process_display_list(
             return GeListResult{pc, false, prim_count};
         }
 
+        if (g_ge_hud_mark && (pc & 0x0FFFFFFFu) == g_ge_hud_mark) ge_draw_hud_split(rdram, g_ge_state);
         uint32_t word = psp_mem_read<uint32_t>(rdram, pc);
         uint8_t cmd = static_cast<uint8_t>(word >> 24);
         uint32_t data = word & 0x00FFFFFF;

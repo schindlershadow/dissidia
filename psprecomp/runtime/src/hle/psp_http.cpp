@@ -623,6 +623,9 @@ Response perform(const Request& r0) {
         else { res.error = "unsupported relative redirect"; res.status = 0; return res; }
         const Url nu = parse_url(next);
         if (!nu.valid) return res;
+        if (u.scheme == "https" && nu.scheme == "http") {          // never leave TLS
+            res.error = "refused an https to http redirect"; res.status = 0; res.body.clear(); return res;
+        }
         if (nu.host != u.host) {                                   // never send credentials to another host
             Headers kept;
             for (auto& h : rq.headers) if (lower(h.first) != "authorization") kept.push_back(h);

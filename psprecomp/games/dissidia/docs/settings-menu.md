@@ -224,6 +224,66 @@ it calls `release()`. `PSPRECOMP_MENUGPU_VERIFY=1` (test, slow) reports a canvas
 - `PspDebugToggle` has `def` (the value Reset All sets) and `group`: rows with the same group name are listed on a submenu row of the Debug page (Cross opens, Back returns; the row shows "N of M on"). The Dissidia tag team rows use group "Tag Team". Generic code only: `g_dbg_groups`, `PAGE_DBGGRP`, `ROW_GRP0..`.
 - Debug > **Reset All** (last row, asks Reset / Keep, Keep pre-selected): Performance Overlay off, FX Shaders on, GPU Sync off, Vertex Upload Sub, Glow Softening / Passes on, Effect Light sliders 2.5 / 1.5, chord window 70 ms, every game toggle to its `def`, and every developer option back to its default (those apply at the next start). Saved.
 
+## Frame Generation row
+
+**Display > Frame Generation (MAKO FG)** or **(LSFG)**, directly under Battle Frame Cap, only in builds with `PSPRECOMP_HAVE_FG` (Linux and Windows
+x86_64 with the Vulkan backend): Off, Fill to N fps, 2x, 3x, 4x; saved as `frame_gen` = `off` | `fill` | `2` | `3` | `4`, `PSPRECOMP_FRAME_GEN` takes the same
+values, default off, anything else is off.
+
+**Fill to N fps** (`fill`): the game draws as many frames as it can and only the missing ones up to N are generated. N is the Battle Frame Cap, the row
+above, and follows it at once; with Unlocked it is the refresh rate of the window's display (the value `psp_fg_set_target` gets). Where the screen limits what is seen (vertical sync on, or a MAILBOX swapchain such as under gamescope)
+with a lower refresh rate than N, the description says what is shown. Without a number to give (no window to ask) the value is `Fill Missing Frames`.
+
+**Frame Generation Engine**, under it: `MAKO FG` / `LSFG (Lossless Scaling)`, saved as `frame_gen_engine` = `mako` | `lsfg`
+(`PSPRECOMP_FRAME_GEN_ENGINE`), default `mako`. Listed only when the player's Lossless Scaling is found or LSFG is already chosen. With LSFG nothing
+is downloaded.
+
+**Frame Gen Mode**, under those: `Quality` / `Balanced` / `Performance`, saved as `frame_gen_quality` = `quality` | `balanced` |
+`performance` (`PSPRECOMP_FRAME_GEN_QUALITY`), default `balanced`, anything else is balanced. Greyed where the Frame Generation row is.
+A change applies in the running game, without a restart. What it does per engine: [frame-rate.md](frame-rate.md#frame-gen-mode).
+
+`Lossless.dll` is looked for on a worker thread at the start, at each menu visit and at a pick; while it is missing or unusable the
+reason is shown on the Result row, written to the log (`[FG] LSFG is off: ...`) and real frames are presented.
+
+- Picking a mode without the files downloads them (`psp_fg_install.h`) on a worker thread; the row shows `Downloading N %`. One at a time,
+  not cancellable (like the texture pack download); Off or leaving the menu meanwhile is fine.
+- `psp_fg_set_mode` gets the mode picked last only once this run has checked the files, runs on Vulkan and the GPU can; else Off.
+  `psp_fg_set_target` gets the Battle Frame Cap, or for Unlocked the refresh rate of the window's display. Both only on a change.
+- A failure saves `off` and shows `Not installed` on a Result row below, with the reason in plain words in its description and in a
+  toast when the menu is closed. What the modes do, when it falls back and what was measured: [frame-rate.md](frame-rate.md#frame-generation).
+- A mode picked in an earlier run whose files are missing (the game was closed mid-download) is fetched again at the start.
+- On OpenGL a pick also saves `renderer=vulkan` and asks for the restart; back to Off in the same visit undoes both. A GPU whose Vulkan
+  driver cannot share images and timeline semaphores greys the row with the reason (known once Vulkan runs, so on OpenGL only after that
+  restart). A download that fails on OpenGL takes the `renderer` switch back.
+- With a mode on at the start, the game sets `DISABLE_LSFGVK=1` and `DISABLE_MAKO=1` before the Vulkan instance exists. Programs started from the
+  game inherit both, so lsfg-vk and MAKO are off for them too.
+- If a lsfg-vk or MAKO layer is loaded when a mode is picked, nothing is generated and the restart question comes. A layer that is loaded although
+  the start disabled both is not asked about again: the Result row says to turn it off. Never two generators at once.
+- If the generator does not start for a picture size (LSFG: a side over 4096; MAKO: more than 3840x2160 pixels; or any other failure to open),
+  "Could not start at WxH: reason" is said once on screen and on the Result row. Turning the mode off and on, or a successful size, asks again.
+- Generation must be better than Off (`FgBackoff`, `psp_fg_logic.h`). Fill, 2x, 3x and 4x all generate at once. While they show at least
+  0.95 x the target (cap or refresh rate), Off cannot be better: nothing is measured and nothing steps back (but for the real-frame floor below). Below that, the rate without
+  generation is needed: for Fill it is the last quarter to half second before it switches on; with none (2x/3x/4x, or a Fill that was on
+  from the fight's start) a measuring pause comes about 6 s into the fight, and again after every 2 min of generation below the target.
+  The pause is 2 s of frames as with Off (no cap): 1 s to settle, 1 s measured. For Fill, quarter seconds that ran at 99 % of the target or more do not
+  count in that second (nothing was missing: a light moment), and a pause during which Fill goes idle in a light moment is dropped. A pause
+  lasts 5 s of such frames at most (menu and burst time does not count); then what it has decides. Every 3 s of generating frames are judged: shown under
+  min(1.15 x that rate, 0.95 x the target) and it steps back: as with Off (the host stays up) for 30 s, doubled on every failure up to
+  5 min; 15 s that hold start at 30 s again. A step back ends early, with the new rate as the baseline, when the rate seen meanwhile is
+  under 0.9 x the old one and what generation showed would beat it (a heavier scene). It also steps back, whatever is shown, when the real rate is under 0.9 x min(that rate, 30): the PSP draws 30,
+  and below it a game may run slower, not only less smoothly (Dissidia's 30 Hz logic does). With no rate known yet, real frames under 27 ask
+  for the pause too. For this floor only, long frames count once
+  they are more than one in five of the 3 s (saturated, every other generating frame is one). With "Unlocked" and vsync off the game may draw
+  more than the refresh rate, so 2x/3x/4x have no "cannot be better" level: they are measured about 6 s in and every 2 min.
+  Nothing from the first 5 s of a fight, or the second after a cut or after generation, counts (a camera cut during a pause or step back
+  is not seen and counts). A long frame (100 ms or more) leaves only its own
+  interval out. The pause menu, the settings menu, a fight's end or a gap over 1 s start the 3 s anew;
+  a camera cut, an EX Burst or a summon cut-in leaves its frames out without a restart; Fill's idle time neither counts nor
+  resets the 2 minutes. A new fight, mode, engine,
+  target, refresh rate, vsync or size starts afresh, and so does the player picking a mode. Frames the presenter lost or showed late, and
+  generated pictures given up, do not count as shown (the host is never waited for: a picture counts where it is collected). Both engines; `[FG] N real fps
+  without generation`, `[FG] stepping back` and `[FG] trying again` in the log, no toast.
+
 ## Game-module saved values, Tag Team debug rows are test overrides (22 Nov)
 - `psp_settings_saved_value(key)` / `psp_settings_save_value(key, value)` (psp_settings.h): a game module reads / writes a settings.ini key of its own (what the file held at the last read or save; writing rewrites the file). Dissidia uses
   `tagteam_lobby=mode,size,fill,strength,stage,rules,judgement,exb,assist` for the battle lobby's last choice.
