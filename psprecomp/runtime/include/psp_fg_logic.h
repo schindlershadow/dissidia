@@ -248,7 +248,19 @@ struct FgGate {
     int frames = 0;
     double retry_at = 0;             // staying: when replay is tried once more (0: not)
     bool retried = false;
-    void question() { stay = retried = false; pause(); good = 0; load = -1; back_at = retry_at = 0; }   // a new fight or mode pick
+    FgJudged judged;                 // what the generator last ran a fight with
+    double settled = 0;              // a new fight that started with the generator: no judging before this
+    void question() { stay = retried = false; pause(); good = 0; load = -1; back_at = retry_at = settled = 0; }
+    // A new fight. True: the generator was running and the question is the same, so the fight starts with it. The way back
+    // stays as it was; kFight keeps the load's hitches out of it (and out of the back-off: settling()).
+    bool next_fight(double now, const FgJudged& is) {
+        if (!open || judged != is) return false;
+        settled = now + FgBackoff::kFight;
+        good = at = back_at = 0;
+        if (stay && load >= 0) { retried = false; retry_at = settled + kRetry; }
+        return true;
+    }
+    bool settling(double now) const { return now < settled; }   // a new fight or mode pick
     void pause() { at = 0; }
     // replay is showing: the GPU's busy share over the last window
     void replaying(double now, double gpu_ms) {
@@ -276,6 +288,7 @@ struct FgGate {
     // the generator is running, a drawn real frame. True: back to replay (*cost: the GPU time a frame, 0: the one more try).
     bool drawn(double now, double gpu_ms, double want, double* cost) {
         if (want != target) { target = want; good = 0; at = 0; }
+        if (settling(now)) { at = 0; return false; }
         if (stay) {
             if (retry_at <= 0 || now < retry_at) return false;
             retried = true;

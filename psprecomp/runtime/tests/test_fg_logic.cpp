@@ -38,6 +38,32 @@ static void test_gate() {
         g.question();   // a new fight or mode pick asks again
         CHECK(!g.stay && gate_drawn(g, now, gpu, 10000, 3));
     }
+    {   // a new fight with the same values and the generator running starts with it; the load's frames decide nothing
+        const FgJudged was{120, 0, 1280, 720, 11};
+        FgGate g;
+        CHECK(!g.next_fight(now, was));                // replay was showing: it shows the new fight's start too
+        gate_replay(g, now, gpu, 1500, 0.97);
+        g.take_over(now, gpu, true);
+        g.judged = was;
+        CHECK(!g.next_fight(now, FgJudged{120, 0, 1920, 1080, 11}) && !g.next_fight(now, FgJudged{90, 0, 1280, 720, 11}));
+        CHECK(!gate_drawn(g, now, gpu, 2500, 3));
+        CHECK(g.next_fight(now, was) && g.open);
+        CHECK(g.settling(now + 4900) && !g.settling(now + 5100));
+        CHECK(!gate_drawn(g, now, gpu, 7500, 3));      // cheap load frames: not for 5 s, then the 3 s as ever
+        CHECK(gate_drawn(g, now, gpu, 2000, 3));
+    }
+    {   // and one that stays for the processor's sake has its one more try again, 30 s after the settle time
+        FgGate g;
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(gate_drawn(g, now, gpu, 31000, 3));      // the first fight's try
+        g.close(now, true);
+        gate_replay(g, now, gpu, 1500, 0.4);
+        g.take_over(now, gpu, true);
+        CHECK(g.next_fight(now, g.judged) && g.stay);
+        CHECK(!gate_drawn(g, now, gpu, 34000, 3));
+        CHECK(gate_drawn(g, now, gpu, 2000, 3));
+    }
     {   // only one such try a fight, also when the next stretch comes much later
         FgGate g;
         gate_replay(g, now, gpu, 1500, 0.4);

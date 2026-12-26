@@ -154,6 +154,10 @@ Battles can show extra frames made between the real ones. **Settings > Display >
   - While the generator can take over or runs, replay's own comparison against drawing (GRAPHICS.md "Frame replay") is off: the choice
     is replay or the generator, and the back-off's "Off" rate is replay's. Where it cannot (split screen, stepped back, off for the
     session, its program or Lossless Scaling missing, a size it refused) the comparison works as with Off, and it starts afresh each time.
+  - A new fight starts where the last one ended, if the generator was running and the mode, window size, Internal Resolution and
+    target are the same: it starts with the generator, without the 5.5 s of replay first. The way back is as before (GPU time, or the
+    one more try after 30 s, again in each fight); nothing is judged in the first 5 s. The first fight, and one after a change of
+    those values, starts with replay.
   - Each change is a `[FG] gate:` line with its reason and number. Where there is no replay (OpenGL, `PSPRECOMP_REPLAY=0`, the debug
     camera) the modes work as before.
   - `PSPRECOMP_FG_TEST_GATE`: `=1` the generator takes over at once and stays, without the back-off (picture-counting tests); `=2` the same with the back-off (rate tests); `=<ms>` it changes that often, without the back-off.

@@ -711,7 +711,16 @@ bool present(GLuint fbo) {
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
     judge(limit, hz, pw, ph);
-    if (const unsigned f = g_fights; f != S.fights) { S.fights = f; S.backoff.new_fight(); std::fprintf(stderr, "[FG] new fight\n"); gate_to(false, "new fight"); S.gate.question(); }
+    if (const unsigned f = g_fights; f != S.fights) {
+        S.fights = f;
+        const double base = S.backoff.base;
+        S.backoff.new_fight();
+        std::fprintf(stderr, "[FG] new fight\n");
+        // with the generator running and nothing else changed it goes on; else the fight starts with replay
+        if (g_gate && S.gate.next_fight(now, S.judged)) S.backoff.base = base;   // no pause to learn the rate without generation again
+        else { gate_to(false, "new fight"); S.gate.question(); }
+    }
+    if (g_gate) S.gate.judged = S.judged;
     if (usable && cur.cut) S.backoff.cut();
     bool retry = false;
     const bool stepped_back = S.backoff.off(now, &retry);
@@ -726,7 +735,7 @@ bool present(GLuint fbo) {
     g_real_only = S.backoff.until > 0 || S.backoff.again;
     ge_draw_want_scene(!(real_only && !S.timed));   // once the queue is empty: no split either, as with Off
     double stuck_pause = 0;
-    if (backoff_allowed() && S.backoff.cannot(usable || !nx || g_real_only || !g_capping, now, dt, &stuck_pause)) {   // else the cap stays for nothing
+    if (backoff_allowed() && !S.gate.settling(now) && S.backoff.cannot(usable || !nx || g_real_only || !g_capping, now, dt, &stuck_pause)) {   // else the cap stays for nothing
         std::fprintf(stderr, "[FG] stepping back: the frames cannot be generated from; trying again in %.0f s\n", stuck_pause / 1000);
         g_real_only = true;
         return direct("generation does not help here");
@@ -855,7 +864,7 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (!S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
+        if (!S.gate.settling(now) && !S.backoff.catching_up(S.pace.behind(), dt) && backoff_allowed() && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || (S.backoff.again && !(g_gate && S.gate.stay && S.backoff.base > 0));   // (a skipped pause lifts no cap)
@@ -900,9 +909,12 @@ void engine_file_poll() {
             at = present_now_ms();
             std::ifstream f(file);
             std::string want, mode;
-            if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row
-                if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
+            static std::string last;
+            if (f >> want) {   // "off" and "2x": the mode, as the Frame Generation row; "newfight": once each time it is written anew
+                if (want == "newfight") { if (last != want) g_fights++; }
+                else if (want == "off" || want == "2x") g_mode = want == "off" ? FgMode::Off : FgMode::X2;
                 else g_engine = want == "lsfg" ? FgEngine::Lsfg : FgEngine::Mako;
+                last = want;
             }
             if (f >> mode) g_quality = fg_quality_from(mode.c_str());
         }
