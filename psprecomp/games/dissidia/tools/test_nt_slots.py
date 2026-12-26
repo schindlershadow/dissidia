@@ -169,6 +169,10 @@ if importlib.util.find_spec('scipy'):
     t_, u_, m_ = np.arange(9).reshape(3, 3), np.zeros((3, 3, 2)), np.array([1, 0, 0]); u_[0] = [[0, .3], [1, .3], [0, .9]]   # (the cloth faces away from the leg)
     B._dye(k_, t_, u_, m_, [{'hip': 1.0}] * 3 + [{'l_tibia': 1.0}] * 6, np.array([1] * 3 + [0] * 6), [{'parts': [1], 'dye': True}], lambda *a: None)
     assert m_.tolist() == [1, 1, 0] and np.allclose(u_[1, 1] - u_[1, 0], [.1, 0]) and np.allclose(u_[1, 2] - u_[1, 0], [0, .1]) and not u_[2].any(), u_
+    # cloth that ends on the skin: what is straight under it, not what lies beside its edge
+    k2 = np.array([[0, .3, 0], [1, .3, 0], [0, .9, 0], [.1, .4, -.03], [.2, .4, -.03], [.1, .5, -.03], [.1, .27, -.03], [.2, .27, -.03], [.1, .29, -.03]]); m_ = np.array([1, 0, 0])
+    B._dye(k2, t_, np.zeros((3, 3, 2)), m_, [{'hip': 1.0}] * 9, np.array([1] * 3 + [0] * 6), [{'parts': [1], 'dye': .05}], lambda *a: None)
+    assert m_.tolist() == [1, 1, 0], m_
     c2, hip_ = np.array([[0.5, 0, .02]]), r_[2]
     B._skirt(c2, [{'l_tibia': 1.0}], np.array([1]), [{'parts': [1], 'bones': 'cuffs', 'out': .1}], (r_, rt_, rw_), lambda *a: None)
     d0, d1 = (np.linalg.norm((x - hip_)[[0, 2]]) for x in (c_[0], c2[0])); assert abs(d1 - d0 - .1) < 1e-6 and c2[0, 1] == 0, c2
