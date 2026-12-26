@@ -1,8 +1,13 @@
 // Far-distance stand-ins: memory for more than a couple of fighters, models of more than 16 parts, two files with equal rows.
 #include <cstdio>
 #include <cstring>
+#include <chrono>
 #include <fstream>
+#include <thread>
 #include <vector>
+#ifndef _WIN32
+#include <sys/stat.h>
+#endif
 #include "hle/psp_hle.h"
 #include "psp_ge.h"
 #include "psp_ge_vertex.h"
@@ -48,12 +53,25 @@ int main() {
     std::vector<std::string> files;
     for (int i = 0; i < 12; i++) files.push_back(file(i, i == 5 ? 18 : 0, 30, uint8_t(i + 1)));   // same format and count, other vertices
     for (const auto& p : files) psp_model_lod_add(p);
+#ifndef _WIN32
+    const char* const slow = "test_model_lod_slow.lod";   // opening it blocks until somebody writes: a disk that takes its time
+    std::remove(slow); CHECK(mkfifo(slow, 0600) == 0);
+    psp_model_lod_add(slow);
+#endif
     psp_model_lod_preload();
     psp_model_lod_set_enabled(true);
     g_st.vertex_type = 0x123; g_st.index_addr = 0;
     g_st.proj_matrix[5] = 1.f; g_st.proj_matrix[15] = 100.f;   // far away
     uint32_t frame = 10;
     bool skip = true;
+    g_st.vertex_addr = 0x08900000u; std::memset(ram.data() + psp_off(g_st.vertex_addr), 1, 64);
+#ifndef _WIN32
+    CHECK(!psp_model_lod_draw(ram.data(), frame, 3, 30, emit, nullptr, &skip) && emitted == 0);   // does not wait for the files (a hang here: it does)
+    { std::ofstream open(slow); }   // (nothing written: the reader may be gone already)
+    std::remove(slow);
+#endif
+    for (int i = 0; i < 5000 && !psp_model_lod_draw(ram.data(), frame, 3, 30, emit, nullptr, &skip); i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    frame++;
     for (int i = 0; i < 12; i++, frame++) {
         g_st.vertex_addr = 0x08900000u + uint32_t(i) * 0x100u;
         std::memset(ram.data() + psp_off(g_st.vertex_addr), i + 1, 64);

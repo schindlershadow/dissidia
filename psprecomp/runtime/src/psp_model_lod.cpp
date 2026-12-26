@@ -6,6 +6,7 @@
 #include "psp_ge_vertex.h"
 #include "hle/psp_hle.h"
 
+#include <atomic>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -54,6 +55,7 @@ std::vector<Model> g_models;
 size_t g_loaded = 0;                               // files whose rows are in g_rows
 size_t g_read = 0;                                 // files read so far (g_read_mu)
 std::mutex g_read_mu;                              // reading the files, adding one
+std::atomic<int> g_preloads{0};                    // psp_model_lod_preload threads still reading
 std::unordered_map<uint32_t, uint64_t> g_va_row;   // vertex address -> (model << 32 | row)
 std::unordered_multimap<uint64_t, uint64_t> g_rows;   // (vertex type << 32 | count) -> (model << 32 | row), every loaded file
 std::unordered_map<uint32_t, Inst> g_inst;         // vertex address of the instance's first row -> instance
@@ -224,7 +226,10 @@ void psp_model_lod_add(const std::string& path) {
     Model m; m.path = path; g_models.push_back(std::move(m));
     std::fprintf(stderr, "[MODEL_LOD] stand-in registered: %s\n", path.c_str());
 }
-void psp_model_lod_preload() { std::thread([] { std::lock_guard<std::mutex> lk(g_read_mu); read_new(); }).detach(); }
+void psp_model_lod_preload() {
+    g_preloads++;
+    std::thread([] { { std::lock_guard<std::mutex> lk(g_read_mu); read_new(); } g_preloads--; }).detach();
+}
 bool psp_model_lod_any() { return !g_models.empty(); }
 void psp_model_lod_set_enabled(bool on) { g_enabled = on; }
 void psp_model_lod_set_rays(bool on) { g_rays = on; }
@@ -236,7 +241,10 @@ bool psp_model_lod_rays() {
 bool psp_model_lod_draw(uint8_t* rdram, uint32_t frame, int prim_type, int count, PspModelLodEmit emit, PspModelLodEmit rays, bool* rays_done) {
     *rays_done = false;
     if (g_in_emit || g_models.empty() || g_mode == 0) return false;
-    if (g_loaded < g_models.size()) { std::lock_guard<std::mutex> lk(g_read_mu); read_new(); }   // (waits for psp_model_lod_preload)
+    if (g_loaded < g_models.size()) {
+        if (g_preloads.load()) return false;   // still reading: the full model until then (a wait was 11 s with 228 files not in the disk cache)
+        std::lock_guard<std::mutex> lk(g_read_mu); read_new();
+    }
     for (size_t mi = g_loaded; mi < g_models.size(); mi++) {
         Model& m = g_models[mi];
         if (!m.usable) { std::fprintf(stderr, "[MODEL_LOD] %s: not a usable stand-in file (ignored)\n", m.path.c_str()); continue; }
