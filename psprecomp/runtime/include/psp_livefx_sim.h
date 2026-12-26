@@ -10,6 +10,12 @@
 namespace livefx {
 using Place = std::array<float, 12>;   // 4x3, column-major: where a draw stands in the world
 
+// Marks stay for the whole fight, until newer ones need the room: pieces per level (a slam has up to 70).
+constexpr double k_stay = 1e9;
+constexpr int k_marks_room[4] = {0, 160, 320, 640};
+/// was, is: the fight's age in 1/60 s, a picture ago and now. A rollback takes it back by some frames only.
+inline bool new_fight(float was, float is) { return is < was - 60; }
+
 // The broken floor or wall of a slam, as the game draws it: pieces that pop in, stand still and are gone after half a second to two. A piece that stood
 // still for k_still seconds, or that the game begins to fade, is ours: the game's draw of it is left out, we draw the same picture in its place and go on
 // after the game has stopped. A hit the rollback takes back is gone within k_back, so nothing of it is kept.

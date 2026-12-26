@@ -876,6 +876,8 @@ a saved value it follows Quality.
   full or the stage changes); so do
   their triangle numbers; a frame only says which parts are drawn, neighbours joined (about 1.5 calls per batch), so a stage of 2,900 draws takes about 500 batches. The
   reflection mask uses the same numbers. Additive blending and `MX 2` still copy the vertices.
+- Layers of the same triangles on top of each other (the two water pictures of Order's Sanctuary) must be cut the same way, or one hides the other in dark triangles: `round_corners` starts every triangle at its
+  first point, whatever corner the layer lists first.
 - `PSPRECOMP_STAGE_MESH_LOG=1` logs each job: draws, triangles before and after, time. `MX 0|1|2` on the debug socket: own shapes, new ones,
   new ones with every moved point painted green.
 - Cost on the Deck over all 18 stages (720p window, 3x, frozen first view): Low +0.6 ms on average, +1.4 at most (Phantom Train); High +1.05 on average, +2.5 at most
@@ -972,7 +974,7 @@ independent of Raised Surfaces: both are parts of one program per pair of levels
 - `<texture id> crystal <0..1> [1]` in the rules of the relief (`games/dissidia/runtime/relief_materials.cpp`), next to another rule for the same
   texture if it has one. The 1 is for a picture that holds several parts: no far side (it would show a neighbour), and a faint one keeps its painted shade.
 - Crystal World: the pink stones fully (0.8, 0.9), the blue slabs faintly (0.35); the amber ones have no rule and stay as they are, to the pixel.
-  Lunar Subterrane: the walls of crystals, faintly.
+  Lunar Subterrane: none, its walls of crystals stay solid (a player's wish).
 - It never writes depth. A stone that the game fades in front of the camera goes back to its painted look on the way.
 - Shapes stay sharp: a crystal line does not make a texture solid for the round corners.
 
@@ -1001,7 +1003,7 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
   +0.3 ms on the Crystal Tower, +0.15 ms on the Crystal World (the card lowers its clock at the 240 fps limit: multiply the time by the clock).
 - Works with and without the screen effects. With them, `fx_track` finds the end of the scene: rings are drawn before them (so reflections bend with the rings), dust, splashes
   and air after them. Without them `live_track` (`psp_ge_draw.cpp`) finds it and draws both there.
-- `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept.
+- `PSPRECOMP_LIVE_FLIP=<s>` turns the drawing off and on every s seconds and logs the GPU time of each; `PSPRECOMP_LIVE_LOG=1` logs each piece that is kept, and once a second how many there are.
 
 **Marks.** The cracks and plates of the game's own slam effects stay on the floor or wall, and dust rolls away from the hit.
 
@@ -1011,11 +1013,15 @@ Three effects that each work without the others, 0-3 = Off / Low / Medium / High
 - When all pieces of a hit vanish within 0.35 s, the rollback took it back: they go, and their dust too. A hit replayed at a slightly other place is the same mark.
 - High also copies the depth of the picture, for soft edges of the dust and to drop a plate where its floor is gone.
 
-| Level | Pieces at most (a slam has about 50) | Stay after the game's own | Dust puffs | Cost |
-|---|---|---|---|---|
-| Low | 64 | 3 s, then a 2 s fade | 14 | 0.06 ms |
-| Medium | 128 | 6 s | 28 | 0.08 ms |
-| High | 256 | 10 s | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
+They stay for the whole fight, until newer ones need the room: then the oldest hit fades. A pause or the settings menu does not remove them; another stage or a new fight does (its age goes back).
+
+| Level | Pieces at most (a slam has 40 to 70) | Dust puffs | Cost |
+|---|---|---|---|
+| Low | 160 | 14 | 0.06 ms |
+| Medium | 320 | 28 | 0.08 ms |
+| High | 640 | 48 | 0.20 ms, 0.12-0.15 of it the depth copy |
+
+The costs were measured at earlier limits (64, 128 and 256 pieces); each piece is one draw call.
 
 **Water.** Rings where a fighter runs, lands or is slammed down, with foam and round drops on a hit. Medium and High add slow rings around a fighter who stands, and spray.
 

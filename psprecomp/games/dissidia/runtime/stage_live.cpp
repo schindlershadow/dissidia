@@ -2,6 +2,7 @@
 #include "psp_livefx.h"
 #include <iterator>
 
+float dissidia_battle_age();   // framerate.cpp: ticks since this fight began
 namespace {
 // The plates and crack sheets of the stages' own slam effects (G00xx_<MAP>_UPHEAVAL_*, docs/effects.md). Not here: rocks, smoke, streaks, splinters.
 const uint64_t k_mark_tex[] = {
@@ -36,8 +37,7 @@ const A k_dreams[] = {{A::Light, 80, {.55f, .80f, 1}, {1, .82f, .62f}, .85f, 1, 
                       {A::Glow, 380, {.55f, .75f, 1}, {.95f, .85f, .75f}, .75f, 1, {.045f, .110f}, {.02f, .18f, .02f}, .7f, 0, .2f, 1.5f}};
 const A k_sanctuary[] = {{A::Dust, 920, {.88f, .94f, .98f}, {1, 1, 1}, .54f, .2f, {.018f, .047f}, {.22f, .10f, .12f}, .5f, 0, 0, 1, 0, {0, 2.2f}},            // Order's Sanctuary: spray close over the water, pale motes that rise
                          {A::Glow, 290, {.72f, .92f, 1}, {.95f, 1, .95f}, .53f, 1, {.036f, .090f}, {.03f, .30f, .02f}, .5f, 0, .2f, 1.3f}};
-const A k_fortress[] = {{A::Cloud, 70, {.86f, .90f, .96f}, {1, 1, 1}, .32f, 0, {.450f, 1.000f}, {-1, .1f, 9}, .3f},                                               // Sky Fortress Bahamut: the air of the flight, one direction
-                        {A::Spark, 520, {1, .58f, .20f}, {1, .84f, .48f}, 1.0f, 1, {.034f, .060f}, {-.8f, .2f, 8}, .4f, 0, .5f, 2.2f}};
+const A k_fortress[] = {{A::Cloud, 70, {.86f, .90f, .96f}, {1, 1, 1}, .32f, 0, {.450f, 1.000f}, {-1, .1f, 9}, .3f}};                                              // Sky Fortress Bahamut: clouds only, one direction (sparks there look like lines)
 const A k_cradle[] = {{A::Glint, 410, {1, .25f, .72f}, {1, .88f, .98f}, .96f, 1, {.090f, .216f}, {.02f, .16f, .02f}, .3f, 0, .35f, 1.7f},                        // Orphan's Cradle: small crystals, magenta and white
                       {A::Paper, 220, {.92f, .22f, .62f}, {1, .92f, .98f}, .85f, .3f, {.034f, .072f}, {.03f, .22f, .02f}, .35f}};
 const A k_top_floor[] = {{A::Glint, 720, {.70f, .85f, 1}, {1, 1, 1}, .96f, 1, {.063f, .180f}, {.05f, -.32f, .03f}, .4f, 0, .7f, 2.1f},                          // Pandaemonium - Top Floor: cold glitter that sinks
@@ -52,7 +52,7 @@ const A k_madness[] = {{A::Glow, 920, {1, .28f, .04f}, {1, .72f, .25f}, 1.0f, 1,
 
 // By the stage's id (psp_stage_id). Water fighters can stand on: only Order's Sanctuary, its whole floor. The others have it far outside or as a backdrop (docs/effects.md).
 LiveStage stage() {
-    LiveStage s; if (psp_stage_id() == 12) { s.water = true; s.water_y = 0.0f; }
+    LiveStage s; s.age = dissidia_battle_age(); if (psp_stage_id() == 12) { s.water = true; s.water_y = 0.0f; }
     const auto air = [&](const auto& list) { s.air = list; s.n_air = int(std::size(list)); };
     switch (psp_stage_id()) {
         case 0: air(k_shrine); break; case 1: air(k_pandaemonium); break; case 3: air(k_darkness); break; case 4: air(k_moon); break; case 5: air(k_rift); break;

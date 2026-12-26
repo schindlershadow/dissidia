@@ -465,9 +465,9 @@ const StageFx k_stage_fx[] = {   // cost: the badge, docs/GRAPHICS.md
     {ROW_TREES, "trees", "PSPRECOMP_TREES", psp_trees_level, psp_trees_set_level, "Trees",
      "Trees (PSPRECOMP_TREES)\nFuller crowns that sway in the same wind as the grass, on the Crystal Tower. Higher levels have more leaves. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_CRYSTALS, "crystals", "PSPRECOMP_CRYSTALS", psp_crystals_level, psp_crystals_set_level, "Crystals",
-     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World and the crystal walls of Lunar Subterrane. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Crystals (PSPRECOMP_CRYSTALS)\nYou can see into the pink and blue stones of the Crystal World. Higher levels show more layers inside. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_MARKS, "marks", "PSPRECOMP_MARKS", psp_marks_level, psp_marks_set_level, "Hit Marks",
-     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for a while, and dust rolls away. Higher levels keep more of them, longer. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
+     "Hit marks (PSPRECOMP_MARKS)\nThe cracks of a hard hit stay on the floor or wall for the whole fight, and dust rolls away. Higher levels have room for more of them. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_WATER, "water", "PSPRECOMP_WATER", psp_water_level, psp_water_set_level, "Water",
      "Water (PSPRECOMP_WATER)\nRings, wakes and splashes where fighters run, land or fall on the water of Order's Sanctuary. Looks only: nothing in a fight changes. Saved.", [](int v) { return v > 0 ? 1 : 0; }},
     {ROW_AIR, "air", "PSPRECOMP_AIR", psp_air_level, psp_air_set_level, "Air",
@@ -1523,7 +1523,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_DYNRES: {
             const bool vk = renderer_vulkan_at_start(), on = vk && g_dynres;
             m.label = "Dynamic Resolution";
-            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off";
+            m.value = !vk ? "Needs Vulkan" : on ? "On" : "Off"; m.toggle = vk;
             m.can_dec = on; m.can_inc = vk && !on;
             m.help = "Dynamic resolution\nKeeps a battle at your Battle Frame Cap: when the graphics chip falls behind, the internal resolution drops in small steps (down to 1x), and it returns to Render Scale (In Game) when there is room. It cannot help when the processor is the slow part. With the cap on Unlocked it holds the screen's refresh rate, and does nothing while Vertical Sync is off. Needs Vulkan and extra graphics memory. Saved.";
             if (psp_vr::headset()) m.help = "Dynamic resolution\nLowers the resolution of the world in small steps (a fifth at most) when the graphics chip cannot keep up with the refresh rate, and raises it again when it can. The HUD stays sharp. It does not help when the processor is the slow part.";
@@ -1746,7 +1746,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_REVERB: {
             const bool on = psp_audio_reverb();
             m.label = "Reverb";
-            m.value = on ? "On" : "Off";
+            m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
             m.help = "Reverb\nThe echo of closed places, such as Pandaemonium or the Phantom Train. Open places have none. Saved.";
             break;
@@ -2089,7 +2089,7 @@ std::vector<psp_sddialog::MenuRow> make_rows() {
         case ROW_ACH_ON: {
             const bool on = psp_ach::enabled();
             m.label = "RetroAchievements";
-            m.value = on ? "On" : "Off";
+            m.value = on ? "On" : "Off"; m.toggle = true;
             m.can_dec = on; m.can_inc = !on;
             m.help = "RetroAchievements\nEarn this game's achievements from retroachievements.org with your account there. Casual mode only: the site's rule for games like this one. "
                      "Achievements pause in Tag Team, Free-for-all and Training, in online fights with rollback, after a cheat and with code mods. Nothing is sent before you log in. Saved.";
