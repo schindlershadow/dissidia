@@ -16,11 +16,11 @@ static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
 float dissidia_frame_ticks() { return 2.0f; }              // framerate.cpp (30 fps logic) is not linked into this host test
 float dissidia_own_clock_scale() { return 1.0f; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
-FuncPtr ovl_extra_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_extra_lookup(uint32_t) { return nullptr; }
 static int g_fx_calls = 0;
 void orig_fxdir(uint8_t*, recomp_context* ctx) { g_fx_calls++; ctx->r[4] = ctx->r[5] = 0; }   // clobbers a0/a1 like real code
-FuncPtr ovl_battle_lookup(uint32_t a) { return a == 0x08AD20BCu ? orig_fxdir : nullptr; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08AD20BCu ? orig_fxdir : nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}

@@ -8,7 +8,7 @@
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}
@@ -84,7 +84,7 @@ static int g_spawn_id = -1;
 void fake_magi_spawn(uint8_t*, recomp_context* ctx) {      // FUN_08AD0978(id, owner, ...): returns an emitter
     g_spawn_calls++; g_spawn_id = ctx->r[4]; ctx->r[2] = 0x09500000; ctx->r[4] = ctx->r[5] = 0;
 }
-FuncPtr ovl_battle_lookup(uint32_t a) {
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) {
     if (a == 0x08AD0978u) return g_have_spawn ? fake_magi_spawn : nullptr;
     if (a == 0x08B382B8u) return g_have_overlay ? fake_start_action : nullptr;
     if (a == 0x08B308D8u) return g_have_add ? fake_chain_add : nullptr;

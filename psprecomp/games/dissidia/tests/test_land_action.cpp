@@ -14,7 +14,7 @@ float dissidia_own_clock_scale() { return 1.0f; }
 
 static std::vector<uint8_t> g_ram(0x08000000u);
 std::string dissidia_mods_dir() { return "/nonexistent"; }
-FuncPtr ovl_menu_lookup(uint32_t) { return nullptr; }
+FuncPtr dissidia_ovl_menu_lookup(uint32_t) { return nullptr; }
 thread_local uint32_t g_func_ring[32];
 thread_local uint32_t g_func_ring_pos;
 void psp_dump_func_ring(const char*) {}
@@ -77,7 +77,7 @@ FuncPtr psp_dispatch_probe_lookup(uint32_t a) {
     if (a == 0x0884A294u) return g_have_select ? orig_select : nullptr;
     return orig_other;
 }
-FuncPtr ovl_battle_lookup(uint32_t a) { return a == 0x08B382B8u && g_have_overlay ? fake_start_action : nullptr; }
+FuncPtr dissidia_ovl_battle_lookup(uint32_t a) { return a == 0x08B382B8u && g_have_overlay ? fake_start_action : nullptr; }
 
 void set_motion(uint32_t actor, int script, int motion, uint32_t row) {   // as FUN_0882F0D4: script id + p_se row
     W16(row, static_cast<uint16_t>(script)); W16(row + 2, static_cast<uint16_t>(motion));

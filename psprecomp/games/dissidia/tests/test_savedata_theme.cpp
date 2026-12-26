@@ -11,6 +11,7 @@
 #include <string>
 #include <sys/stat.h>
 
+bool psp_texpack_read_replacement_now(uint64_t, std::vector<uint8_t>&, int&, int&) { return false; }   // no texture pack
 std::string dissidia_mods_dir() { return std::getenv("MODS") ? std::getenv("MODS") : ""; }
 std::string psp_path_to_host(const char* p) {
     std::string s = p;

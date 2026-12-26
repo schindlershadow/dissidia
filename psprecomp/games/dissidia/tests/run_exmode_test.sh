@@ -6,5 +6,5 @@ here=$(cd "$(dirname "$0")" && pwd)
 gen=${PSPRECOMP_OUTPUT_DIR:-$here/../../../work/output}
 out=${TMPDIR:-/tmp}/test_exmode
 g++ -std=c++17 -O1 -Wall -Wextra -Wno-unused-parameter -I"$here/../../../runtime/include" -I"$gen/include" -I"$here/../runtime" \
-    -o "$out" "$here/test_exmode.cpp"
+    -o "$out" "$here/test_exmode.cpp" "$here/roster_stubs.cpp"
 "$out"

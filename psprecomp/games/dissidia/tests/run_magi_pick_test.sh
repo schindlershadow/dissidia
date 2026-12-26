@@ -8,5 +8,5 @@ gen=${PSPRECOMP_OUTPUT_DIR:-$here/../../../work/output}
 src=${ROSTER_CPP:-$here/../runtime/roster.cpp}
 out=${TMPDIR:-/tmp}/test_magi_pick
 g++ -std=c++17 -O1 -Wall -Wextra -Wno-unused-parameter -I"$here/../../../runtime/include" -I"$gen/include" -I"$here/../runtime" \
-    -DROSTER_CPP="\"$src\"" -o "$out" "$here/test_magi_pick.cpp"
+    -DROSTER_CPP="\"$src\"" -o "$out" "$here/test_magi_pick.cpp" "$here/roster_stubs.cpp"
 "$out"
