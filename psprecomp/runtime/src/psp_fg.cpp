@@ -134,6 +134,7 @@ struct State {
     FgGate gate;
     FgNeed gate_need;
     double replay_wait = 0;   // back to replay: until then nothing is generated while it starts
+    bool unasked = false;     // replay shows, so nothing asks for the scene split: the drawn path has to again
     double replay_ms = 0, replay_at = 0;
     int switches = 0;
     const char* why = nullptr;   // why real frames are being presented (logged on a change)
@@ -1018,7 +1019,7 @@ bool psp_fg_present(GLuint fbo) {
     }
     if (!vkgl::active()) return false;
     sync_picks();
-    if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
+    if (!S.on || S.unasked) { S.on = true; S.unasked = false; ge_draw_want_scene(!S.off); }
     // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
     // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a
     // frame here until the host is given up.
@@ -1057,6 +1058,7 @@ void psp_fg_replayed(GLuint fbo) {
     S.prev = GeSceneFrame{};   // what was drawn last is from before this stretch: nothing is blended with it later
     S.fed = false;
     ge_draw_want_scene(false, true);   // a replayed picture needs no scene without HUD
+    S.unasked = true;
     const double dt = now - S.replay_at;
     S.replay_at = S.last = now;
     if (fg_frame_time(dt, &S.replay_ms)) S.gate_need.reset();
