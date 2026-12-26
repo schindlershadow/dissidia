@@ -34,7 +34,7 @@
 //
 // All blocks come from one bump allocator, so none overlap; psp_kmem_log_layout() prints them ([MEM] lines).
 #include "psp_memory.h"
-#include "guest_copy.h"
+#include "guest_plain.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -129,6 +129,15 @@ uint32_t track(uint32_t a, uint32_t n) { if (a && n && !(a >= 0x08800000u && a +
 uint32_t alloc_ge_or(uint32_t size, const char* name, uint32_t (*fallback)(uint32_t, const char*)) {
     const uint32_t a = layout_fixed() ? psp_kmem_bump_alloc_xhi(size, name, true) : 0u; return a ? a : fallback(size, name); }
 uint32_t g_pool_block = 0, g_pool_size = 0;
+// The pieces of the pool in which a block was ever handed out, over all battles (a freed block's words stay). The rest was never written: it is zero,
+// and reading it would only make the host commit its pages. With the fixed layout the pool has about 300 MB, a battle uses a few tens.
+constexpr uint32_t kPoolPiece = 0x10000u;
+std::vector<uint8_t> g_pool_touched;
+void pool_touch(uint32_t a, uint32_t n) {
+    if (g_pool_touched.empty()) { g_pool_touched.assign(g_pool_size / kPoolPiece + 1u, 0); g_pool_touched[0] = 1; }   // (the heap object is at the start)
+    const uint32_t o = a - g_pool_block, from = o > 0x100u ? o - 0x100u : 0u;   // the block's own header is in front of it
+    for (uint32_t p = from / kPoolPiece; p <= (o + n + 0x100u) / kPoolPiece && p < g_pool_touched.size(); p++) g_pool_touched[p] = 1;
+}
 uint32_t g_tt_pool_extra = 0;   // tag team: extra pool bytes (dissidia_model_pool_request_extra)
 // High RAM (psp_kmem_bump_alloc_hi, guest 0x0C800000+): the tag team's model pool, OBJDATA heap and texture overflow
 // heap live there instead of regions 1/2.
@@ -776,6 +785,7 @@ void heap_alloc_hook(uint8_t* rdram, recomp_context* ctx) {
         std::fprintf(stderr, "\n");
     }
     g_orig_heap_alloc(rdram, ctx);
+    if (g_pool_block && heap == g_pool_block && ctx->r[2] != 0) pool_touch(static_cast<uint32_t>(ctx->r[2]), size);
     { if (ctx->r[2] != 0) dissidia_rb_heap_block(static_cast<uint32_t>(ctx->r[2]), size); }   // rollback.cpp: its pages are scanned every pass
     if (smallheap_log() && heap == smallheap_log()) std::fprintf(stderr, "[SMALLHEAP] alloc %u -> %08X ra %08X step '%s' frame %llu used 0x%X\n", size, static_cast<uint32_t>(ctx->r[2]), hc_ra, g_tt_step, static_cast<unsigned long long>(g_hc_frame), hw(rdram, heap + 8u));
     if (heap == battle_heap() && ctx->r[2] != 0 && bh_trace()) g_bh[static_cast<uint32_t>(ctx->r[2])] = BhInfo{size, hc_ra, g_tt_step, g_hc_frame};
@@ -1214,6 +1224,16 @@ bool dissidia_model_pool_stats(const uint8_t* rdram, uint32_t* used, uint32_t* b
 }
 uint32_t dissidia_model_pool_free(const uint8_t* rdram) { uint32_t u, n; bool h; if (!dissidia_model_pool_stats(rdram, &u, &n, &h)) return 0; return g_pool_size > u ? g_pool_size - u : 0u; }   // tagteam.cpp: room left in the model pool (extras' assists)
 uint32_t dissidia_model_pool_size() { return g_pool_size; }
+// tagteam.cpp: the pool's range and its parts that can hold anything but zeros (see g_pool_touched), in address order; false: no pool of ours
+bool dissidia_model_pool_used(uint32_t* lo, uint32_t* hi, std::vector<std::pair<uint32_t, uint32_t>>& out) {
+    if (!g_pool_block || g_pool_touched.empty()) return false;
+    *lo = g_pool_block; *hi = g_pool_block + rd256(g_pool_size); out.clear();   // (all of its block: a size from a switch may be odd)
+    for (uint32_t p = 0; p < g_pool_touched.size(); p++) if (g_pool_touched[p]) {
+        const uint32_t a = *lo + p * kPoolPiece, b = std::min(*hi, a + kPoolPiece); if (a >= b) break;
+        if (!out.empty() && out.back().second == a) out.back().second = b; else out.push_back({a, b});
+    }
+    return true;
+}
 uint32_t dissidia_model_pool_block() { return g_pool_block; }
 // tagteam.cpp (pool_own_sweep): starts a new generation and lists the tracked blocks of the earlier ones that are still in the pool's chain with the
 // header size they were made with ({ptr, align, kind, char, header size}); blocks no longer in the chain that way are forgotten.
@@ -1267,8 +1287,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
 }
 constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 
-// The game's memcpy copies one byte per loop pass. The loading of a fighter puts its whole model through it (50 MB for four HD ones): 0.2 to 0.5 s of
-// a tag team frame. Same memory, line marks and registers as the loop leaves. First on the address: roster.cpp's hooks wrap this one.
+// The game's memcpy (native: native_fns.cpp), with the rest of the model builder's vertex loop. First on the address after it: roster.cpp's hooks wrap this one.
 static FuncPtr g_orig_guest_memcpy = nullptr;
 // Called from the model builder's vertex loop (FUN_089B54E4 at 089B6000: r17 of r19 vertices done, the next index at r16 + 16, r23 the place after this one;
 // stride at sp + 36, vertices at sp + 48), millions of times for an HD model: the rest of the loop's vertices too, and it ends.
@@ -1286,13 +1305,10 @@ static void vertex_loop_rest(uint8_t* rdram, recomp_context* ctx, uint32_t n) {
     ctx->r[17] = ctx->r[19]; ctx->r[16] += static_cast<int32_t>(left * 2u); ctx->r[23] = static_cast<int32_t>(to + out);
 }
 static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
-    const uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
-    if (!guest_copy_plain(dst, src, n)) { g_orig_guest_memcpy(rdram, ctx); return; }
-    std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n);
-    psp_wmark_range(psp_off(dst), n);
-    ctx->r[2] = static_cast<int32_t>(dst); ctx->r[7] = static_cast<int32_t>(dst + n); ctx->r[5] = static_cast<int32_t>(src + n);
-    ctx->r[4] = ctx->r[6] = -1; ctx->r[8] = 0;
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
+    const uint32_t n = static_cast<uint32_t>(ctx->r[6]);
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
+    g_orig_guest_memcpy(rdram, ctx);
+    if (ra == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
 }
 // FUN_089B49F4(parent, type, n): the n-th chunk of a type, walked from the first one each time. A model builder asks for each vertex array of a part by
 // number (an HD model: 56000 chunks for four fighters, twice): the walk goes on from what it already saw, for as long as one builder call runs.

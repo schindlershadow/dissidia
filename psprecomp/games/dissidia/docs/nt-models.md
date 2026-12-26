@@ -564,7 +564,8 @@ The first frames of a 3v3 fight are the first draw of the new fighters (26 Dec, 
 - RP6: t = 0.01 s about 290 -> 140-180 ms, t = 0.11 s about 280 -> 205-250 ms. Deck: t = 0.01 s 203-225 -> 158-166 ms.
 - What is prepared at start instead (`runtime/src/vk/vkgl_core.cpp`): the ray tracing driver is warmed (`RtAccel::warm_driver`), the scene buffers get
   the largest size seen so far (`rt_sizes_<id>.txt` in the shader cache, phones and the Deck), and a thread keeps 96 MB of GPU memory spare
-  (`PSPRECOMP_VK_NOSPARE=1` turns that off). A big model's vertices are unpacked by several threads (`psp_par_for`; 65 -> 35 ms on the RP6).
+  (`PSPRECOMP_VK_NOSPARE=1` turns that off). A big model's vertices are unpacked by several threads (`psp_par_for`; 65 -> 35 ms on the RP6,
+  but the frame there is not shorter for it: 217 ms before, 230 ms after, 6 fights each).
 - The partner's model file is read ahead of the fight (`psp_io_readahead`): from the Deck's SD card its 28 MB took 198 ms in the frame.
 - Left on the RP6 at t = 0.11 s: no single cause. Of 209 ms the render thread works about 120 and waits about 90 in many small pieces, none over 5 ms.
   Smaller GPU memory blocks (64 instead of 256 MB) did not help.
