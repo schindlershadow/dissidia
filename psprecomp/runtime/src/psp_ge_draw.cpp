@@ -10950,10 +10950,12 @@ static void present_blit(GLuint fbo, const char* why = "flip", const PresentImag
         if (vr_ti < 0) glBlitFramebuffer(0, 0, rs_px(spw, srs), tgt_py(h272_of_fbo(fbo), srs), pr.x0, pr.y0, pr.x1, pr.y1, GL_COLOR_BUFFER_BIT, GL_LINEAR);
         else {   // the game's 2D goes to the headset as it is; the panel holds only our own messages
 #if defined(PSPRECOMP_HAVE_VKGL)
-            static unsigned long long hud_of = 0; const bool same = g_front_take && g_front_take == hud_of; hud_of = g_front_take;
-            if (same) vkgl::keep_xr_hud();   // the same recording again
+            static unsigned long long hud_of = 0; static bool had = false; const bool same = g_front_take && g_front_take == hud_of; hud_of = g_front_take;
+            const bool kept = same ? had : !hud && g_vr_hud_kept == g_targets[vr_ti].vr_frame;   // the same recording again (it may have none: the lines before a fight)
+            had = same ? had : hud || kept;
+            if (same) { if (kept) vkgl::keep_xr_hud(); }
             else if (hud) { vkgl::set_xr_hud(hud->color, hud->parts); g_vr_hud_gen = g_targets[vr_ti].vr_scene ? hud->gen : 0; }
-            else if (g_vr_hud_kept == g_targets[vr_ti].vr_frame) vkgl::keep_xr_hud();
+            else if (kept) vkgl::keep_xr_hud();
 #endif
             const GLboolean sc = glIsEnabled(GL_SCISSOR_TEST);
             if (sc) glDisable(GL_SCISSOR_TEST);

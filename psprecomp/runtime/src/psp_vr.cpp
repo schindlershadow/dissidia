@@ -319,7 +319,7 @@ void leave() { if (!g_moving) { g_moving = true; g_move_t = clock_now(); } }
 bool dark() { return g_moving && since(g_move_t) >= kOut; }
 void arrive() { g_place_ok = true; g_moving = false; g_moved_t = clock_now(); g_cut = true; }
 
-// The view turns by itself only while the player's fighter is not in a move, and a moment after it, or the turn would fall into the next blow of a
+// View 2 turns by itself only while the player's fighter is not in a move, and a moment after it, or the turn would fall into the next blow of a
 // combo. A turn that has only begun to darken is called off.
 bool may_turn(const Duel& d) {
     static clk::time_point last{};
@@ -360,7 +360,7 @@ bool rest_seat(const double inv[16], const Duel& d, double dt) {
     if (g_comfort != Comfort::Full || !d.known()) { if (g_ok1) { g_place_ok = g_moving = false; g_cut = true; } return g_ok1 = false; }
     const double away = std::hypot(inv[12] - d.me[0], inv[14] - d.me[2]);
     const double off = std::fabs(std::remainder(g_cam_yaw - g_yaw1, 360.0 * kRad));
-    if (const bool may = may_turn(d); g_ok1 && may && !g_moving && since(g_moved_t) > kStepPause && off > kStepAngle * kRad) leave();
+    if (g_ok1 && !g_moving && since(g_moved_t) > kStepPause && off > kStepAngle * kRad) leave();
     const bool step = !g_ok1 || dark();
     if (step) { g_yaw1 = g_cam_yaw; arrive(); }
     static double dist, high, side;   // side: the game keeps the fighter a little off the middle, so that he does not hide his target
@@ -502,32 +502,11 @@ void dim_flash(uint8_t c[4]) {
     const int white = std::min({c[0], c[1], c[2]});
     if (g_comfort != Comfort::Off && white > kGrey) for (int i = 0; i < 3; i++) c[i] = uint8_t(c[i] * kGrey / white);
 }
-float stick_turn() { return (mode() == Mode::Arena || g_ok1) && g_stage_ok && scene_drawn() && !burst() ? g_stick_turn.load() : 0.f; }
-// Where the opponent was in the last pictures, against straight ahead: what the player's thumb answers to is what they saw a moment ago.
-static struct Seen { clk::time_point t{}; float turn = 0; } g_seen[128]; static int g_nseen = 0;   // (g_duel_mu)
-static void note_turn(double yaw) {   // once per picture
-    std::lock_guard<std::mutex> lk(g_duel_mu);
-    if (g_duel.target && g_duel.known()) g_seen[g_nseen++ % 128] = {clock_now(), float(std::remainder(g_duel.bearing - yaw, 360.0 * kRad))};
-}
-bool attack_turn(float held, float* radians) {
-    if (!g_headset || !(mode() == Mode::Arena || g_ok1) || !g_stage_ok || !scene_drawn() || burst()) return false;
-    std::lock_guard<std::mutex> lk(g_duel_mu);
-    if (!g_duel.target || !g_duel.known()) return false;
-    // The view may have turned since the stick was pushed, or the fighters passed each other. A stick held longer than kLate answers to the newer picture.
-    constexpr double kSee = 0.2, kLate = 0.45;
-    const double ago = std::min(double(held) + kSee, kLate);
-    const Seen* best = nullptr;
-    for (const Seen& s : g_seen) if (s.t != clk::time_point{} && since(s.t) < 1.0 && (!best || std::fabs(since(s.t) - ago) < std::fabs(since(best->t) - ago))) best = &s;
-    if (!best) return false;
-    *radians = best->turn;
-    return true;
-}
+static bool in_stage() { return g_stage_ok && scene_drawn() && !burst(); }
+bool arena() { return g_headset && mode() == Mode::Arena && in_stage(); }
+float stick_turn() { return (mode() == Mode::Arena || g_ok1) && in_stage() ? g_stick_turn.load() : 0.f; }
 static int up_down(float x, float y) { const float k = std::sqrt(x * x + y * y); return k < 1.f || std::fabs(y) < 0.383f * k ? 0 : y < 0.f ? 1 : -1; }   // (0.383: the game's eight even sectors)
-void attack_stick(float a, float rx, float ry, float* x, float* y) {
-    float ax = rx * std::cos(a) - ry * std::sin(a), ay = rx * std::sin(a) + ry * std::cos(a);
-    if (!up_down(ax, ay) && up_down(rx, ry)) { ax = rx; ay = ry; }   // the opponent is off to the side: up and down as the player sees them
-    if (up_down(ax, ay) != up_down(*x, *y)) { *x = ax; *y = ay; }
-}
+void attack_stick(float rx, float ry, float* x, float* y) { if (up_down(rx, ry) != up_down(*x, *y)) { *x = rx; *y = ry; } }
 float fade() {
     if (burst() || g_shown.window) return 1.f;
     if (g_moving) return float(std::clamp(1.0 - since(g_move_t) / kOut, 0.0, 1.0));
@@ -965,7 +944,6 @@ void set_camera(const float view43[12]) {
         const bool rests = rest_seat(inv, duel, dt);
         stand(rests ? g_seat1 : inv + 12, rests ? g_yaw1 : g_cam_yaw); focus(rests ? g_seat1 : inv + 12, rests ? g_yaw1 : g_cam_yaw);
         g_stick_turn = rests ? float(std::remainder(g_cam_yaw - g_yaw1, 360.0 * kRad)) : 0.f;
-        if (rests) note_turn(g_yaw1);
         if (!rests) g_place_ok = g_moving = false;
         if (say) std::fprintf(stderr, "[VRP] view 1 %s: game's camera %.2f,%.2f,%.2f heading %.0f, seat %.2f,%.2f,%.2f heading %.0f, fighter %.1f,%.1f,%.1f, edges %.2f\n", rests ? "rests" : "follows", inv[12], inv[13], inv[14], g_cam_yaw / kRad, g_seat1[0], g_seat1[1], g_seat1[2], g_yaw1 / kRad, duel.me[0], duel.me[1], duel.me[2], g_edges);
         return;
@@ -1013,7 +991,7 @@ void set_camera(const float view43[12]) {
     double seen[16], at[3]; mul(g_stage, v, seen);
     for (int i = 0; i < 3; i++) at[i] = -(seen[i * 4] * seen[12] + seen[i * 4 + 1] * seen[13] + seen[i * 4 + 2] * seen[14]);
     note_motion(at, g_yaw, dt); focus(at, g_yaw);
-    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad)); note_turn(g_yaw);
+    g_stick_turn = float(std::remainder(g_cam_yaw - g_yaw, 360.0 * kRad));
 }
 
 void edge_mesh(float s, std::vector<MarkVertex>& out) {

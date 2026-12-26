@@ -135,13 +135,6 @@ int main() {
     test_clock(100); set_camera(still);
     assert(ahead(0, 1, -30, 28.5, 26.5) && std::fabs(stick_turn()) < 0.2 && fade() < 1.f);
     const auto watch = [&](const float* foe, int ms) { for (int i = 0; i < ms / 20; i++) { set_duel(me, foe, 2); test_clock(20); set_camera(still); } };   // (the game says where he is in every picture)
-    {   // what the stick means is what the player saw as they pushed it, also when the view has just turned
-        const float south[3] = {0, 0, 20}; float t = 0;
-        watch(north, 800); watch(south, 300); assert(std::fabs(stick_turn()) > 2.5f);      // he is behind them now, and the view has turned round
-        assert(attack_turn(1, &t) && std::fabs(t) < 0.3f);                                                 // held since before: still 'towards him'
-        watch(south, 500); assert(attack_turn(1, &t) && std::fabs(t) < 0.3f);          // held for long: as it is now
-        watch(north, 1000);
-    }
     {   // the fighter is in a move: the view waits with its turn, also with one that has just begun, and for the next blow of a combo
         const float south[3] = {0, 0, 20}; const float was = stick_turn();
         const auto go = [&](bool busy, int ms) { for (int i = 0; i < ms / 20; i++) { set_duel(me, south, 2, busy); set_camera(still); test_clock(20); } };
@@ -152,14 +145,11 @@ int main() {
         go(true, 100); recenter(); go(true, 200); assert(fade() < 1.f);                 // the camera button works at once
         watch(north, 1700);
     }
-    { float t = 0; assert(attack_turn(9, &t) && std::fabs(t + 10 * std::acos(-1.f) / 180) < 0.02f); }   // the view faces him, 10 degrees to the left: 'up' means towards him
-    {   // what an attack button sees of the stick (y down): towards the opponent is up, wherever he stands in the picture
-        const float right = -std::acos(-1.f) / 2; float x, y;
-        x = 0, y = 100; attack_stick(0, 0, -100, &x, &y); assert(y == -100);                          // straight ahead, and the walking direction says otherwise
-        x = 3, y = -90; attack_stick(0.1f, 0, -100, &x, &y); assert(x == 3 && y == -90);              // both agree: nothing changes
-        x = 100, y = 0; attack_stick(right, 100, 0, &x, &y); assert(y < -99);                         // he is on the right, the stick too
-        x = 100, y = 0; attack_stick(right, 0, -100, &x, &y); assert(y == -100);                      // he is on the right, the stick up
-        const float close[3] = {0.2f, 0, -9.9f}; float was = 0, is = 9; attack_turn(9, &was); set_duel(me, close, 2); set_camera(still); attack_turn(9, &is); assert(was == is); set_duel(me, north, 2);   // he passes through: the direction holds
+    {   // what an attack button sees of the stick (y down): up and down as the player sees them, whatever the turn for walking made of them
+        float x = 0, y = 100; attack_stick(0, -100, &x, &y); assert(x == 0 && y == -100);
+        x = 3, y = -90; attack_stick(0, -100, &x, &y); assert(x == 3 && y == -90);                    // both agree: nothing changes
+        x = 0, y = -100; attack_stick(100, 0, &x, &y); assert(x == 100 && y == 0);                    // to the side: neither of the two
+        assert(arena());
     }
     const float aside[3] = {3, 0, -30}; set_duel(me, aside, 2); set_camera(still);  // a small move of the same target turns nothing
     assert(ahead(0, 1, -30, 28.5, 26.5));
@@ -170,9 +160,9 @@ int main() {
     {   // a summon holds the fight: the game's camera stands still and says nothing for seconds, and the others stand far apart. The view stays at the player's fighter
         const float a1[3] = {60, 0, 40}, a2[3] = {-20, 12, 60};
         const auto held = [&](int ms) { for (int i = 0; i < ms / 20; i++) { test_clock(20); note_fighter(me); note_fighter(a1); note_fighter(a2); set_camera(still); } };
-        const double was = sees(0, 1, -10), far_ = o[3]; float t = 0;
-        held(1400); assert(std::fabs(sees(0, 1, -10) - was) < 0.02 && std::fabs(o[3] - far_) < 0.2 && attack_turn(9, &t));
-        end_duel(); held(700); assert(!attack_turn(9, &t));                         // it says there is no player's fighter: not held any longer
+        const double was = sees(0, 1, -10), far_ = o[3];
+        held(1400); assert(std::fabs(sees(0, 1, -10) - was) < 0.02 && std::fabs(o[3] - far_) < 0.2);
+        end_duel(); held(700); assert(std::fabs(sees(0, 1, -10) - was) > 0.02 || std::fabs(o[3] - far_) > 0.2);   // it says there is no player's fighter: not held any longer
         set_duel(me, north, 2); set_camera(still);
     }
     set_duel(me, nullptr, 0); set_camera(still);                                   // no lock: the same heading

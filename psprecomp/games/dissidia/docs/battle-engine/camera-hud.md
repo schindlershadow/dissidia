@@ -220,7 +220,7 @@ status panel atlas `C3761F427B671E53`.
 
 ## Lock-on crosshair and attack direction (VR, 23 Dec 2026) [C]
 * `FUN_08B41BDC(crosshair, actor)` (battle overlay, every tick) works out where the crosshair goes: `+0` and `+1` bytes both set = shown, `+0x2C..+0x34` the lock point in the world (a bone of the target, EX core or assist), `+0x3C` the target (0: none). The VR ring stands there (`vr_hud.cpp` `lock_hook`). Sheet layout 0x222 is the game's own picture of it.
-* `FUN_08849B50(ctx, actor, target, class)` works out the direction bits of a move request (`ctx+0x78`). Attacks only use 0x200000 (towards) and 0x400000 (away). For a human these come from the pad's virtual UP / DOWN (`FUN_08B32AC4` / `FUN_08B32B6C`), so they are relative to the game's camera, not to the opponent: whoever turns the view must hand the game an UP that still means "towards" (`input.cpp` `turn_own_stick`, `psp_vr::attack_turn`).
+* `FUN_08849B50(ctx, actor, target, class)` works out the direction bits of a move request (`ctx+0x78`). Attacks only use 0x200000 (towards) and 0x400000 (away). For a human these come from the pad's virtual UP / DOWN (`FUN_08B32AC4` / `FUN_08B32B6C`), so they are relative to the game's camera, not to the opponent: whoever turns the view must hand the game an UP that still means "towards" (`input.cpp` `turn_own_stick`, `psp_vr::attack_stick`).
 
 ## Floating Bravery numbers (VR, 24 Dec 2026) [C]
 * `FUN_08858CB8(list = *0x089D4DC8 + 400, victim, amount, kind)` asks for one number; kind bit 0 = critical, bit 1 = HP regained. It names the fighter, so it is right with any number of fighters. Callers: `FUN_08AE6D2C` (a Bravery hit), `FUN_08AE19CC` (Bravery lost to the stage pool), `FUN_08AEFDE0`, `FUN_08B33938` and the heal `FUN_08842D18` (HP regained).

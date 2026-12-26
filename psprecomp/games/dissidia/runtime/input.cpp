@@ -112,23 +112,19 @@ void dissidia_net_pack(uint8_t* rdram, recomp_context* ctx) {
 }
 
 // This player's own stick (centre 0, x right, y down) turned by the angle their view stands away from the game's camera.
-// Which attack comes out (towards / away from the opponent / neither) hangs on the pad's up and down alone (FUN_08849B50), as the game's
-// camera looks at the opponent. A headset's view 2 stands elsewhere, so as an attack button goes down, up and down are taken from the
-// opponent's direction. Done before the stick is sent, like the turn: every machine of an online fight gets the same pad.
+// Which attack comes out (towards / away from the opponent / neither) hangs on the pad's up and down alone (FUN_08849B50): into the picture is towards him.
+// A headset's view 2 stands elsewhere, so for an attack up and down are the player's own, unturned, wherever the fighters stand.
+// Done before the stick is sent, like the turn: every machine of an online fight gets the same pad.
 void turn_own_stick(float& x, float& y) {
     const float cx = x, cy = y, c = std::cos(dissidia_camera_turn()), s = std::sin(dissidia_camera_turn());
     x = cx * c - cy * s; y = cx * s + cy * c;
-    static uint32_t was = 0; static std::chrono::steady_clock::time_point pressed{}; static float turn = 0.f; static bool known = false;
+    static uint32_t was = 0; static std::chrono::steady_clock::time_point pressed{};
     uint32_t now = 0, analog = 0; psp_ctrl_last_sample(&now, &analog);
     const auto t = std::chrono::steady_clock::now();
-    static float dx = 0.f, dy = 0.f; static std::chrono::steady_clock::time_point pushed{};   // where the stick points, and since when
-    if (const float m = std::sqrt(cx * cx + cy * cy); m < 30.f) dx = dy = 0.f;   // (of 127)
-    else if (dx * cx + dy * cy < 0.7f * m) { dx = cx / m; dy = cy / m; pushed = t; }
-    const bool moving = psp_vr::in_move();
-    if (now & ~was & 0xA000u) { pressed = t; known = psp_vr::attack_turn(dx || dy ? std::chrono::duration<float>(t - pushed).count() : 0.f, &turn); }   // Circle, Square: the direction as the player saw it when they pushed the stick
-    else if (moving && pushed == t) known = psp_vr::attack_turn(0.f, &turn);   // some moves take a direction on the way: as the player saw it when they pushed it
+    if (now & ~was & 0xA000u) pressed = t;   // Circle, Square
     was = now;
-    if (known && (moving || t - pressed < std::chrono::milliseconds(700))) psp_vr::attack_stick(turn, cx, cy, &x, &y);   // the game takes a press during a move at that move's end
+    // the game takes a press during a move at that move's end, and some moves take a direction on the way
+    if (psp_vr::arena() && (psp_vr::in_move() || t - pressed < std::chrono::milliseconds(700))) psp_vr::attack_stick(cx, cy, &x, &y);
 }
 
 void dissidia_stick_process(uint8_t* rdram, recomp_context* ctx) {
