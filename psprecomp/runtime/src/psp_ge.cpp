@@ -26,7 +26,7 @@ uint32_t g_ge_skin_prim_seq = 1;
 
 // -- Module state --
 static GeState g_ge_state;
-uint64_t g_ge_state_gen = 1;
+uint32_t g_ge_state_gen = 1;
 uint32_t g_ge_xf_gen = 1;
 static bool g_ge_trace = false;
 bool g_ge_skip_draws = false;

@@ -13,7 +13,7 @@ static int failures = 0;
 #define CHECK(c) do { if (!(c)) { std::printf("FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); failures++; } } while (0)
 
 static GeState g_st;
-uint64_t g_ge_state_gen = 0;
+uint32_t g_ge_state_gen = 0;
 const GeState& ge_get_state() { return g_st; }
 GeState& ge_get_state_mut() { return g_st; }
 static int xhi = 0, host = 0;

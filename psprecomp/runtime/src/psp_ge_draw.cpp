@@ -2307,6 +2307,15 @@ static void vcache_layout(bool weights) {
         glEnableVertexAttribArray(5);
     }
 }
+static void gpu_vcache_drop_all() {   // (another stage; what is still drawn is made again)
+    for (auto& kv : g_vcache) {
+        GLuint vaos[2] = {kv.second.vao, kv.second.vao_plain};
+        glDeleteVertexArrays(2, vaos);
+        glDeleteBuffers(1, &kv.second.vbo);
+    }
+    g_vcache.clear();
+    glc::vao = ~0u;                                       // a deleted array may be the cached binding: bind afresh next time
+}
 static const GpuVBuf& gpu_vcache_get(uint64_t id, const GeGpuVertex* v, size_t n) {
     static std::vector<uint64_t> dropped;
     ge_decode_cache_take_dropped(dropped);

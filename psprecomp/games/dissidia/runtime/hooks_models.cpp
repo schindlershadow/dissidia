@@ -34,7 +34,7 @@
 //
 // All blocks come from one bump allocator, so none overlap; psp_kmem_log_layout() prints them ([MEM] lines).
 #include "psp_memory.h"
-#include "guest_copy.h"
+#include "guest_plain.h"
 #include "psp_env_hot.h"
 #include "psp_game_module.h"
 #include "hle/psp_hle.h"
@@ -1287,8 +1287,7 @@ void dissidia_models_mem_summary(const uint8_t* rdram, const char* tag) {
 }
 constexpr uint32_t dissidia_model_budget_retail() { return kRetailStaging; }
 
-// The game's memcpy copies one byte per loop pass. The loading of a fighter puts its whole model through it (50 MB for four HD ones): 0.2 to 0.5 s of
-// a tag team frame. Same memory, line marks and registers as the loop leaves. First on the address: roster.cpp's hooks wrap this one.
+// The game's memcpy (native: native_fns.cpp), with the rest of the model builder's vertex loop. First on the address after it: roster.cpp's hooks wrap this one.
 static FuncPtr g_orig_guest_memcpy = nullptr;
 // Called from the model builder's vertex loop (FUN_089B54E4 at 089B6000: r17 of r19 vertices done, the next index at r16 + 16, r23 the place after this one;
 // stride at sp + 36, vertices at sp + 48), millions of times for an HD model: the rest of the loop's vertices too, and it ends.
@@ -1306,13 +1305,10 @@ static void vertex_loop_rest(uint8_t* rdram, recomp_context* ctx, uint32_t n) {
     ctx->r[17] = ctx->r[19]; ctx->r[16] += static_cast<int32_t>(left * 2u); ctx->r[23] = static_cast<int32_t>(to + out);
 }
 static void guest_memcpy_hook(uint8_t* rdram, recomp_context* ctx) {
-    const uint32_t dst = static_cast<uint32_t>(ctx->r[4]), src = static_cast<uint32_t>(ctx->r[5]), n = static_cast<uint32_t>(ctx->r[6]);
-    if (!guest_copy_plain(dst, src, n)) { g_orig_guest_memcpy(rdram, ctx); return; }
-    std::memmove(rdram + psp_off(dst), rdram + psp_off(src), n);
-    psp_wmark_range(psp_off(dst), n);
-    ctx->r[2] = static_cast<int32_t>(dst); ctx->r[7] = static_cast<int32_t>(dst + n); ctx->r[5] = static_cast<int32_t>(src + n);
-    ctx->r[4] = ctx->r[6] = -1; ctx->r[8] = 0;
-    if (static_cast<uint32_t>(ctx->r[31]) == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
+    const uint32_t n = static_cast<uint32_t>(ctx->r[6]);
+    const uint32_t ra = static_cast<uint32_t>(ctx->r[31]);
+    g_orig_guest_memcpy(rdram, ctx);
+    if (ra == 0x089B602Cu) vertex_loop_rest(rdram, ctx, n);
 }
 // FUN_089B49F4(parent, type, n): the n-th chunk of a type, walked from the first one each time. A model builder asks for each vertex array of a part by
 // number (an HD model: 56000 chunks for four fighters, twice): the walk goes on from what it already saw, for as long as one builder call runs.
