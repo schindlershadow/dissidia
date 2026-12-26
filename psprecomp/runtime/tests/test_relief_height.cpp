@@ -122,6 +122,15 @@ int main() {
         int worst = 0; for (int y = 10; y < 14; y++) worst = std::max(worst, std::abs(ha[size_t(y * n + n - 1)] - hb[size_t(y * n)]));
         CHECK(worst < 30); CHECK(ha[size_t(15 * n + 24)] < 20 && ha[size_t(15 * n + 3)] > 230);
     }
+    for (const int f : {1, 2, 3, 4, 16}) {   // a smaller picture: the mean of each f x f pixels, a remainder at the right and below left out
+        const int n = 41, m = 30; std::vector<uint8_t> a(size_t(n * m * 4)); for (size_t i = 0; i < a.size(); i++) a[i] = uint8_t(i * i * 31 + i / 7);
+        const auto s = psp_relief_shrink(a.data(), n, m, f); const int sw = n / f, sh = m / f; CHECK(s.size() == size_t(sw * sh * 4)); bool same = true;
+        for (int y = 0; y < sh; y++) for (int x = 0; x < sw; x++) for (int c = 0; c < 4; c++) {
+            int sum = 0; for (int j = 0; j < f; j++) for (int i = 0; i < f; i++) sum += a[size_t(((y * f + j) * n + x * f + i) * 4 + c)];
+            same &= s[size_t((y * sw + x) * 4 + c)] == uint8_t(sum / (f * f));
+        }
+        CHECK(same);
+    }
     {   // which height maps leave the graphics memory: the longest unused ones above the limit, never one of the stage just left
         std::vector<std::pair<uint64_t, uint32_t>> maps = {{1, 3}, {2, 1}, {3, 2}, {4, 3}, {5, 1}};
         auto d = psp_relief_drop(maps, 3, 3); std::sort(d.begin(), d.end()); CHECK((d == std::vector<uint64_t>{2, 5}));
