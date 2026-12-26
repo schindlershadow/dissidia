@@ -1691,6 +1691,14 @@ def _chain_weights(co, W, sw0, own, rig_bytes, gmo_pos, is_x, used_x, rest, heig
             bad = [q for q, r in enumerate(sr) if not _may_take(g, r)]
             if bad:
                 dist[np.ix_(rows, bad)] = np.inf
+        if cloth is not None and piece is not None:            # an NT cloth piece on one family only, the cape's or the turban's: the
+            sr = np.array(sr, dtype=object); near_r = sr[dist.argmin(1)]   # middle of Kain's traveller cape went onto the turban tail's
+            for q in np.unique(piece[0][idx[cloth[idx]]]):     # bone, _one_region sent it back to the chest, and it stood out as a box
+                rows = np.flatnonzero(cloth[idx] & (piece[0][idx] == q))
+                a, b = ((near_r[rows] == g).sum() for g in ('torso', 'torso hair'))
+                if a and b:
+                    dist[np.ix_(rows, np.flatnonzero(sr == ('torso hair' if a >= b else 'torso')))] = np.inf
+                    log('loose bones by chain: a cloth piece of %d vertices kept to %s bones (%d nearer the others)' % (len(rows), 'torso' if a >= b else 'torso hair', min(a, b)))
     j = dist.argmin(1)
     # a vertex nearer a body bone than any swinging one stays (Tifa's bangs: nearer her head than her back hair's chain)
     dcore = nearest([c[0] for c in core], [c[1] for c in core])[1].min(1) if core else np.full(len(idx), np.inf)
