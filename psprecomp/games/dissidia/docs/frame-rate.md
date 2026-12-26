@@ -105,7 +105,16 @@ Battles can show extra frames made between the real ones. **Settings > Display >
 - **Delay:** interpolation needs the next real frame, so real frames are held while it generates: for the host's time + 1 ms and
   the even steps after it (about 12 ms at 60 real fps with 2x and a 3 ms host; never more than about one real frame unless the host
   is slower than that). The host's time is the longest of the last 256 real frames but three, seen when the render thread looks.
-  Button-to-screen delay: table below. The render thread does not wait for a generated frame.
+  On a full GPU the game's own picture is done well after it was handed over, with Off too; the lead may be longer by that
+  (measured each batch, smoothed, at most 40 ms, forgotten with another mode, engine or target). The `[FG]` line's "added
+  delay" is counted against Off: from when the GPU finishes the real frame, not from when the game handed it over.
+  It is approximate: measured while the generator loads the GPU too, with the measured extra capped at 40 ms.
+  **The true cost against Off at the same target is much larger than the logged figure:** about +40 to +50 ms from button to
+  screen for 2x at 120, because 60 real frames replace 120 (the log says about 10). The log counts only how long a real frame
+  is held; it leaves out that the game runs fewer real frames, so a press waits longer to be read and each step to the screen
+  takes longer. Button-to-screen delay: table below. The render thread does not wait for a generated frame.
+  Where the first generated frame's time is more than 4 ms short of the host's, the schedule moves out 1 ms a real frame
+  instead of 0.1, and generation is not judged meanwhile (at most 3 s of it until the next judgement).
   A generated frame the host has not finished half a gap past its due time is left out (counted as dropped in the `[FG]` log line).
 - **Memory:** besides the host's own, two HUD layers per drawn target, two more (copies held for the generated frames,
   at the host's size) while generating, and up to 14 window-sized images waiting for their time
@@ -162,6 +171,27 @@ Windows helper's code and model built for Linux.
 - Not used from MAKO: its own lowering of the flow scale above 1440p (it would change Balanced) and its LSFG 3.1 Performance model
   (our LSFG engine runs LSFG 4).
 - Fast attacks smear the sword in every mode and engine.
+
+Steam Deck OLED, 25 Dec, commit 7ed86c56: 2x with target 90, the mode switched while the game ran, 2 runs of 2 rounds of 20 s
+per cell. Real / shown fps and lead (ms) are medians over the 5 s log lines in which pictures were generated, so they leave out
+the time generation was stepped back; step backs are counted over all the time.
+
+| Engine, Internal Resolution | Mode | Flow scale | Real / shown | Lead ms | Step backs |
+|---|---|---|---|---|---|
+| MAKO 2x | Performance | 0.6 | 59 / 90 | 18 | 0 |
+| MAKO 2x | Balanced | 0.8 | 60 / 90 | 18 | 0 |
+| MAKO 2x | Quality | 0.8 | 59 / 90 | 18 | 0 |
+| MAKO 3x | Performance | 0.6 | 54 / 74 | 24 | 0 |
+| MAKO 3x | Balanced | 0.8 | 54 / 70 | 29 | 2 |
+| MAKO 3x | Quality | 0.8 | 53 / 69 | 30 | 2 |
+| LSFG 2x | Performance | 0.5 | 60 / 89 | 20 | 0 |
+| LSFG 2x | Balanced | 0.5 | 60 / 89 | 20 | 1 |
+| LSFG 2x | Quality | 0.8 | 65 / 83 | 22 | 3 |
+| LSFG 3x | Performance | 0.37 | 51 / 62 | 28 | 2 |
+| LSFG 3x | Balanced | 0.5 | 50 / 60 | 30 | 3 |
+| LSFG 3x | Quality | 0.8 | 42 / 51 | 29 | 4 |
+
+On the Deck, Performance keeps generation on in heavy scenes, while LSFG with Quality does not hold.
 
 ### Button-to-screen delay
 
@@ -226,8 +256,15 @@ chosen on this run; with 0.001 to 0.003 of the picture instead of 0.0015 the dif
   `Lossless.dll` removed at start or in a battle (the reason shown; the battle ran on). On the panel at 165 and 60 Hz, MAKO FG 2x
   showed 60 presents a second from 30 real ones; no visible-window run of LSFG or of Fill.
 - **On a Steam Deck** (OLED, 90 Hz): generated frames keep the HUD of their real frame, a killed host is restarted within about a
-  second, and a 10 minute fight stays level. Under a load that leaves only about 30-40 real frames a second (Internal Resolution 4x
-  in a 3v3) Fill and 2x make no frames at all and only add 30-45 ms of delay: turn frame generation off there.
+  second, and a 10 minute fight stays level. Measured on 25 Dec (commit 7ed86c56, target 90, dynamic resolution off, 3 runs
+  each, a 3v3 retail fight):
+  - Internal Resolution 3x (the GPU alone makes about 40-55 real frames): generation runs, below the target. The first
+    generated frames that arrive in time take 1.6 to 3.8 s after generation starts (one run 8 s), and a generated frame is
+    due about 26 to 33 ms after the GPU has finished its real frame. It is stepped back where it does not pay: LSFG in 5 of 6
+    runs, MAKO in 2 of 6. Use Frame Gen Mode Performance there (table above).
+  - Load rising inside a fight (1x to 3x): the first generated frame is shown after 0.75 s to 2.8 s, no step back in 6 runs.
+  - A few short stalls of the generator inside one 3 s judging window can switch generation off for 30 to 60 s (seen with
+    LSFG, its host stopped for 0.4 s three times).
 - **MAKO Renderer (Decky plugin, 3.1.0)** can run on top of the game through its launcher (builds from before the Vulkan loader fix
   crash at start). It gets only the finished picture, so it blends the HUD along with the scene.
 
@@ -268,6 +305,10 @@ up to three output images and a timeline semaphore with it (`runtime/src/psp_fg_
 it was before the game's UI draw task (`FUN_088D15BC`), sends it, asks `psp_fg_pace.cpp` which frames to show and when, lays the newest
 HUD over each and queues them on the presenter thread. The HUD is kept as two layers (over black with coverage, and over white:
 `ge_draw_composite` takes the darker), so that a composed picture equals the game's own also where additive draws saturated.
+While generating, it first waits for the GPU to finish its own previous frame, so that the game is at most one frame ahead:
+a full GPU otherwise has two queued and the generator's work waits behind both (measured on a Steam Deck: no generated frame
+made it in time without this). This is a CPU wait for the game's own frame, never for a signal of the generator. Where the
+generator's GPU work shares the game's queue engine (LSFG), the frame may sit behind that work, and the wait includes it.
 It does not wait for the generated frames: it keeps the batch
 (`FgPending`) and queues each one as soon as a look at the timeline finds it finished, looking every few draws, when idle
 and at the next real frame (`psp_fg_poll`). One batch at a time, because the host shares one timeline. It still waits for
@@ -278,7 +319,8 @@ never above 2560 x 1440 pixels in total. Decisions that need no GPU are in `psp_
 ### How it fails
 
 Every failure leaves real frames on screen; the render thread never waits for a generated frame, and no more than 100 ms per real
-frame for the generator's answers.
+frame for the generator's answers. The GPU never waits for the generator. A generator that stalls the GPU itself can make the
+wait for the game's own previous frame take up to 200 ms a frame until the generator is given up.
 
 | Event | What happens |
 |---|---|

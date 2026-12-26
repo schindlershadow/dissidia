@@ -553,6 +553,54 @@ static bool vulkan_up(std::string* why) {
     return true;
 }
 
+// Frame generation holds the game one frame behind its GPU work: the wait must really see that work done.
+static void waits_for_the_last_frame() {
+    // no presenting: a swap to a window without a compositor (Xvfb) returns only when the frame is done
+    SDL_setenv("PSPRECOMP_VK_NO_PRESENT", "1", 1);
+    std::string why;
+    if (!vulkan_up(&why) || !vkgl::fg_supported(&why)) { std::printf("  SKIP waits_for_the_last_frame: %s\n", why.c_str()); g_skipped++; return; }
+    CHECK(vkgl::wait_last_frame(0));   // no frame handed over yet
+    // a frame the GPU needs far longer for than the CPU: a long loop over every pixel
+    const char* vs = "#version 330 core\nvoid main(){ gl_Position = vec4((gl_VertexID & 1) * 4 - 1, (gl_VertexID & 2) * 2 - 1, 0, 1); }\n";
+    const char* fs = "#version 330 core\nout vec4 c; void main(){ float a = gl_FragCoord.x; for (int i = 0; i < 1000; i++) a = sin(a) + 1.0001; c = vec4(a); }\n";
+    const GLuint prog = glCreateProgram();
+    for (const auto& [kind, src] : {std::pair<GLenum, const char*>{GL_VERTEX_SHADER, vs}, {GL_FRAGMENT_SHADER, fs}}) {
+        const GLuint s = glCreateShader(kind);
+        glShaderSource(s, 1, &src, nullptr);
+        glCompileShader(s);
+        glAttachShader(prog, s);
+    }
+    glLinkProgram(prog);
+    GLuint vao = 0, fbo = 0, tex = 0;
+    glGenVertexArrays(1, &vao);
+    glGenTextures(1, &tex);
+    glBindTexture(GL_TEXTURE_2D, tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 512, 512, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+    glGenFramebuffers(1, &fbo);
+    FgHandle timeline = -1;
+    vkgl::SharedImage img;
+    CHECK(vkgl::create_shared_image(64, 64, &img) && vkgl::create_timeline(&timeline));
+    int still_busy = 0;
+    for (uint64_t i = 1; i <= 3; i++) {
+        glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex, 0);
+        glViewport(0, 0, 512, 512);
+        glUseProgram(prog);
+        glBindVertexArray(vao);
+        glDrawArrays(GL_TRIANGLES, 0, 3);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        vkgl::release_to_host(img.tex, i);   // signalled by the work of this frame
+        vkgl::swap();
+        still_busy += !vkgl::wait_last_frame(0);
+        CHECK(vkgl::wait_last_frame(20000));
+        CHECK(vkgl::timeline_reached(i, 0));
+    }
+    CHECK(still_busy > 0);   // or the frame is too light to show that anything was waited for
+    vkgl::destroy_timeline();
+    close_any(timeline);
+    vkgl::destroy_shared_image(&img);
+}
+
 // No host at all: nothing ever signals, and nothing of ours may wait for it.
 static void unsignalled_timeline_never_blocks() {
     std::string why;
@@ -894,13 +942,13 @@ int main(int argc, char** argv) {
         {"cannot_outlive_the_game", cannot_outlive_the_game},
 #endif
 #ifdef TEST_FG_REAL
-        {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
+        {"waits_for_the_last_frame", waits_for_the_last_frame}, {"unsignalled_timeline_never_blocks", unsignalled_timeline_never_blocks}, {"real_host_midpoint", real_host_midpoint},
 #endif
     };
     const bool no_vulkan = argc > 1 && !std::strcmp(argv[1], "--no-vulkan");
     for (auto& t : tests) {
         if (argc > 1 && !no_vulkan && std::strcmp(argv[1], t.name)) continue;
-        if (no_vulkan && (!std::strcmp(t.name, "unsignalled_timeline_never_blocks") || !std::strcmp(t.name, "real_host_midpoint"))) continue;
+        if (no_vulkan && (!std::strcmp(t.name, "waits_for_the_last_frame") || !std::strcmp(t.name, "unsignalled_timeline_never_blocks") || !std::strcmp(t.name, "real_host_midpoint"))) continue;
         const int before = g_failed;
         std::printf("%s\n", t.name);
         std::fflush(stdout);

@@ -111,6 +111,9 @@ void close_handle(FgHandle h);
 void destroy_timeline();   // not while another thread is in timeline_reached
 /// CPU wait until the timeline is at `v`; false after `ms` milliseconds or on an error. Any thread.
 bool timeline_reached(uint64_t v, uint32_t ms);
+/// CPU wait until the GPU has finished the last real frame handed over (swap); false after `ms` milliseconds or on an
+/// error. True when there is none. It never waits for anything the host signals.
+bool wait_last_frame(uint32_t ms);
 /// The next write replaces the whole image: what it holds (the host's by now) is not taken over.
 void discard_contents(unsigned tex);
 /// The whole GL state (not the objects' contents), for work done in the middle of the game's drawing.

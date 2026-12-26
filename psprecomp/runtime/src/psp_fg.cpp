@@ -95,6 +95,7 @@ struct State {
     FgTimeline tl;
     FgPace pace;
     FgHostTime host_time;
+    FgWork work;               // the last batch's own GPU work, until seen done (see_backlog)
     FgNeed need;
     FgLosses losses;
     int start_fails = 0;   // in a row
@@ -103,7 +104,7 @@ struct State {
     FgFixed fixed_n;
     FgBackoff backoff;
     FgMode backoff_mode = FgMode::Off;   // the mode `backoff` has judged
-    std::array<double, 5> judged{};      // and the target, refresh rate, picture size and render scale
+    FgJudged judged;                     // and the question it was asked
     unsigned fights = 0;
     bool history = false;    // the last batch sent to the host was history only
     bool late = false;       // a late reply was logged
@@ -226,6 +227,7 @@ void stop_output(const char* why) {
     if (S.timed) { vkgl::present_drop(); count_presented(true); vkgl::present_timed(false); S.timed = false; }
     S.pace.reset();
     S.pend = FgPending{};
+    S.work = FgWork{};   // its value is of this host's timeline
     S.fed = false;
     S.draining = false;
     g_active = false;
@@ -512,6 +514,12 @@ void feed(const FgTimeline::Batch& b, const GeSceneFrame& f) {
     vkgl::release_to_host(S.im.src[b.src].tex, b.release);
 }
 
+// The GPU may be full: the game's own work for a real frame is then done long after its hand-over, with generation off too.
+// How long, for the lead. A look only, never a wait.
+void see_backlog() {
+    S.work.look(present_now_ms(), [](uint64_t v) { return vkgl::timeline_reached(v, 0); }, [](double ms) { S.host_time.backlog(ms); });
+}
+
 // Queues what the host has finished of the pending pictures. Never waits for it.
 void collect(double queue_until) {
     if (S.pend.empty()) return;
@@ -562,6 +570,7 @@ bool present(GLuint fbo) {
         fg_scene_size(cur.w, cur.h, pw, ph, &w, &h);
     }
     host_step(now, w, h);
+    see_backlog();
     if ((!allow && !cut_in) || menu) { S.need.reset(); S.backoff.restart_window(); }   // a pause, a menu or a fight's end
     if (!allow) return direct("not in a running fight");
     S.allowed++;
@@ -573,8 +582,9 @@ bool present(GLuint fbo) {
     if (hz > 0) target = std::min(target, hz);
     const bool nx = mode != FgMode::Fill;
     const double limit = fg_limit(target, nx, g_unlocked, hz);
-    // another target, refresh rate (or vsync) or size is another question; a new fight also has to settle first
-    if (const std::array<double, 5> judged{limit, hz, double(pw), double(ph), ge_draw_render_scale()}; judged != S.judged) {
+    // a new fight also has to settle first
+    if (const FgJudged judged{limit, hz, double(pw), double(ph), psp_settings_render_scale()}; judged != S.judged) {
+        if (judged.limit != S.judged.limit) S.host_time.backlog_reset();   // another target; the backlog is the GPU's, not the window's
         S.judged = judged;
         reset_backoff();
     }
@@ -651,7 +661,7 @@ bool present(GLuint fbo) {
     S.period = period;
 
     FgShow shows[kOut + 1];
-    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor()), gens = count - 1;
+    const int count = S.pace.push(now, period, fixed, shows, kOut + 1, S.host_time.lead(), S.host_time.floor(), S.host_time.extra()), gens = count - 1;
 
     FgTimeline::Batch b{};
     bool sent = false;
@@ -660,7 +670,7 @@ bool present(GLuint fbo) {
     const bool owed_reached = !S.tl.owed || vkgl::timeline_reached(S.tl.owed, 0);
     collect(queue_until);
     const FgSend plan = gens <= 0 ? FgSend::Nothing : fg_send(S.s->host.pending(), owed_reached, S.fed, S.history, have_prev);
-    const bool cold = fg_cold_batch(plan, gens, S.behind);
+    const bool cold = fg_cold_batch(plan, gens, S.behind, now - S.sent_at);
     if (plan != FgSend::Nothing) {
         float t[kOut];
         for (int k = 0; k < gens; k++) t[k] = shows[k].t;
@@ -698,6 +708,7 @@ bool present(GLuint fbo) {
         S.pend.b = b;
         S.pend.gens = gens;
         S.pend.arrived = now;
+        S.work = {b.release, now};
         for (int k = 0; k < gens; k++) {
             S.pend.due[k] = shows[k].due_ms;
             S.pend.slack[k] = (shows[k + 1].due_ms - shows[k].due_ms) / 2;
@@ -723,13 +734,14 @@ bool present(GLuint fbo) {
         S.seen_taken = S.taken; S.seen_skips = S.skips;
         S.wanted += fixed > 0 ? fixed - 1.0 : std::min(double(kOut), dt / period - 1);
         double pause = 0;
-        if (S.backoff.add(now, dt, n, limit, &pause))
+        if (!S.backoff.catching_up(S.pace.behind(), dt) && S.backoff.add(now, dt, n, limit, &pause))
             std::fprintf(stderr, "[FG] stepping back: %.0f fps shown (%.0f real) against %.0f without generation; trying again in %.0f s\n",
                          S.backoff.saw_shown, S.backoff.saw_real, S.backoff.saw_base, pause / 1000);
         g_real_only = S.backoff.until > 0 || S.backoff.again;
     }
     const double due = shows[gens].due_ms, t1 = present_now_ms();
-    S.delay += std::max(0.0, due - now);
+    // against Off, where the picture is not on screen before the GPU has drawn it either
+    S.delay += std::max(0.0, due - now - S.host_time.extra());
     S.curs++;
     // shortcut: highlights (HDR layer) step at the real rate, share a fp16 combined scene (encoding 4) if it shows
     // never before the last real frame: after a reset of the schedule `due` is now, and that one may be queued just ahead
@@ -808,7 +820,9 @@ void psp_fg_dll_found() { g_dll_found++; }
 
 void psp_fg_poll() {
 #ifdef PSPRECOMP_HAVE_FG
-    if (S.pend.empty() || !vkgl::active()) return;
+    if (!vkgl::active()) return;
+    see_backlog();   // also with no picture pending any more
+    if (S.pend.empty()) return;
     static bool busy = false;   // queueing draws too
     if (busy) return;
     // Only a look until a picture is there (or given up): this is asked between the game's draws.
@@ -875,8 +889,12 @@ bool psp_fg_present(GLuint fbo) {
         reset_backoff();
         S.host_time = FgHostTime{};
     }
-    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.backoff_mode = m; }
+    if (const FgMode m = g_mode; m != S.backoff_mode) { reset_backoff(); S.host_time.backlog_reset(); S.backoff_mode = m; }
     if (!S.on) { S.on = true; ge_draw_want_scene(!S.off); }
+    // While generating, the game stays at most one frame ahead of its GPU work: a full GPU otherwise has two queued, and the
+    // host's work waits behind both. Its own work only, never the host's. A GPU stuck behind a hung host costs 200 ms a
+    // frame here until the host is given up.
+    if (g_active) vkgl::wait_last_frame(200);
     return present(fbo);
 #else
     (void)fbo;
