@@ -5737,6 +5737,7 @@ struct CapTris {
     uint64_t sig = 0;
     const uint32_t* ix() const { return u ? u->tri.data() : own.data(); }
     size_t nt() const { return (u ? u->tri.size() : own.size()) / 3; }
+    void clear() { v.clear(); own.clear(); cols.clear(); u.reset(); sig = 0; }
     bool operator==(const CapTris& o) const { return v == o.v && cols == o.cols && nt() == o.nt() && std::equal(ix(), ix() + nt() * 3, o.ix()); }
     void add_to(PspRawVec<float>& out, size_t stride) const {   // as separate triangles
         const uint32_t* k = ix(); const size_t n = nt() * 3, o0 = out.size();
@@ -11399,6 +11400,7 @@ bool ge_draw_take_begin() {
 #if defined(PSPRECOMP_HAVE_VKGL)
     ge_draw_take_poll();
     if (!ge_draw_take_ok() || g_tk_rec) return false;
+    for (const size_t p : g_cap_part0) if (p) return false;   // a scene begun in an earlier list, its fighters already indexed parts
     flush_batch();
     const unsigned long long id = vkgl::take_begin();
     if (!id) return false;
