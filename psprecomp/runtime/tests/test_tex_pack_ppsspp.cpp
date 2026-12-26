@@ -68,6 +68,23 @@ int main() {
     }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/red.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
     { auto p = tiny_png(); std::ofstream f(dir + "/ui/blue.png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
+    // id packs: a .png wins over an .astc of the same id in its folder, whichever the folder lists first; an .astc alone is an .astc
+    const std::string xdir = dir + "/extra";
+    std::system(("mkdir -p " + xdir).c_str());
+    for (const std::string& pd : {dir, xdir})
+        for (int i = 0; i < 8; i++) {
+            char id[32]; std::snprintf(id, sizeof id, "/%016x", (pd == dir ? 0x100 : 0x200) + i);
+            auto p = tiny_png();
+            if (i % 2) { std::ofstream f(pd + id + ".astc", std::ios::binary); f << "no"; }
+            if (i != 7) { std::ofstream f(pd + id + ".png", std::ios::binary); f.write((const char*)p.data(), (std::streamsize)p.size()); }
+            if (!(i % 2) && i) { std::ofstream f(pd + id + ".astc", std::ios::binary); f << "no"; }
+        }
+    static std::vector<std::string> extras; extras = {xdir};
+    psp_texpack_set_extra_dirs_provider([] { return extras; });
+    for (int i = 0; i < 16; i++) {
+        std::vector<uint8_t> p; int pw = 0, ph = 0;
+        CHECK(psp_texpack_load_replacement(uint64_t((i < 8 ? 0x100 : 0x200) + i % 8), p, pw, ph) == (i % 8 != 7));
+    }
     CHECK(psp_texpack_ppsspp_active());
     std::vector<uint8_t> px; int w = 0, h = 0;
     CHECK(psp_texpack_ppsspp_lookup(t, px, w, h));          // found through the address-less key (ignoreAddress)
