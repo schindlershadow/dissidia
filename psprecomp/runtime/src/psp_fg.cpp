@@ -262,7 +262,7 @@ void gate_to(bool generate, const char* why) {
     S.gate_need.reset();
     S.replay_ms = 0;
     g_gate = generate;
-    ge_draw_want_scene(generate);
+    ge_draw_want_scene(generate, true);
     std::fprintf(stderr, "[FG] gate: %s (%s), switch %d\n", generate ? "generator" : "replay", why, ++S.switches);
 }
 
@@ -998,9 +998,11 @@ void psp_fg_replayed(bool presented) {
     if (presented && S.timed && !drain("frame replay shows the pictures", now + 100, [&](double due, double until) { vkgl::present_due(due, until, true); S.due = due; }))
         stop_output("frame replay shows the pictures");
     const FgMode mode = g_mode;
-    if (mode == FgMode::Off || split_screen() || S.off) { gate_to(false, "no mode"); return; }
+    // Off closes the host now: with replay showing, the drawn path that does it may not run again
+    if (mode == FgMode::Off) { gate_to(false, "mode off"); if (S.on) teardown(); ge_draw_want_scene(false); return; }
+    if (split_screen() || S.off) { gate_to(false, "no mode"); return; }
     if (g_gate) return;   // the pictures replay still had when the gate opened
-    ge_draw_want_scene(false);   // a replayed picture needs no scene without HUD
+    ge_draw_want_scene(false, true);   // a replayed picture needs no scene without HUD
     const double dt = now - S.replay_at;
     S.replay_at = S.last = now;
     if (fg_frame_time(dt, &S.replay_ms)) S.gate_need.reset();

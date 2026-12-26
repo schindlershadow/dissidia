@@ -175,6 +175,7 @@ void pictures_restore();
 void keep_images(bool on);
 double take_gpu_ms();
 double gpu_total_ms();   // GPU time of this program's submissions so far; 0 without timestamps
+void take_keep(bool on);   // on: the takes keep their memory while nothing records
 /// "Preparing graphics": warmup_shaders compiles the shaders of assets/shaders.pack (PSPRECOMP_SHADER_PACK=<file>)
 /// missing from the SPIR-V cache, with a progress screen. selftest draws known scenes to test the Vulkan driver; false
 /// (with *why) = it draws wrong, shut the layer down and fall back. Call both after init().

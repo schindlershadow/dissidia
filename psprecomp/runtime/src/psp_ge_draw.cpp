@@ -2754,10 +2754,18 @@ static void hud_free(int ti) {
     }
     L = HudLayer{};
 }
-void ge_draw_want_scene(bool on) {
-    if (g_scene_want.exchange(on) == on || on) return;
+void ge_draw_want_scene(bool on, bool keep) {
+    static bool held = false;   // layers kept for the next time the frame generator takes over from replay
+    const bool was = g_scene_want.exchange(on);
+    if (on) { held = false; return; }
+    if (!was && (keep || !held)) return;
     flush_batch();
-    for (int i = 0; i < GE_MAX_TARGETS; ++i) hud_free(i);
+    held = keep;
+    g_scene_out = GeSceneFrame{};
+    for (int i = 0; i < GE_MAX_TARGETS; ++i) {
+        if (keep) g_hud[i].split = false;
+        else hud_free(i);
+    }
 }
 bool ge_draw_scene_frame(GeSceneFrame* out) {
     if (!g_scene_out.scene_tex) return false;
@@ -11395,6 +11403,7 @@ void ge_draw_take_poll() {
     static const bool vr_on = [] { const char* e = std::getenv("PSPRECOMP_VR_REPLAY"); return !(e && e[0] == '0'); }();
     g_tk_ok.store(!off && (psp_vr::mode() == psp_vr::Mode::Off || (vr_on && psp_vr::headset() && ge_shader_eyes_instanced())) && vkgl::active() && g_fast_enabled && !g_debug_env && !g_ab && !g_verify && !g_nobatch && !g_cpu_xform && g_sync_mode == 0 && g_no_raster == 0 && ip_mode() == 1
                   && !(g_fx_on == 1 && g_fx_live.load(std::memory_order_relaxed) && !psp_fx_replays()) && psp_screenfx_replays() && !((hdr_old || psp_vr::headset()) && psp_hdr_highlights_live()) && !psp_debug_cam_active() && !psp_fg_needs_lists() && tk_now_ms() > g_tk_heavy_until.load(std::memory_order_relaxed) && vkgl::take_supported(), std::memory_order_relaxed);
+    if (vkgl::active()) vkgl::take_keep(psp_fg_mode() != FgMode::Off);
 #endif
 }
 bool ge_draw_take_begin() {

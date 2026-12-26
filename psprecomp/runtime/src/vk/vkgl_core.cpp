@@ -250,6 +250,7 @@ struct Globals : PassState {
     uint64_t take_shown = 0;                              // take_view()
     unsigned take_unseen = 0;                             // played by take_catch_up
     int take_idle = 0;                   // frames since the last one was retired
+    bool take_keep = false;              // a frame generation mode is picked: replay comes back, so nothing is given back
     int blend_state = 0;                 // the blend program: 0 not made yet, 1 ready, -1 not available
     VkDescriptorSetLayout blend_dsl = VK_NULL_HANDLE;
     VkPipelineLayout blend_pl = VK_NULL_HANDLE;
@@ -3080,7 +3081,7 @@ static void take_retire() {
     Globals& gl = g();
     if (gl.take) return;   // (only between two recordings)
     if (!gl.take_q.empty()) gl.take_idle = 0;
-    else if (gl.take_idle < kIdleFrames && ++gl.take_idle == kIdleFrames) for (Take* k : gl.take_free) take_free_memory(*k);   // nothing records any more: a menu after a fight
+    else if (!gl.take_keep && gl.take_idle < kIdleFrames && ++gl.take_idle == kIdleFrames) for (Take* k : gl.take_free) take_free_memory(*k);   // nothing records any more: a menu after a fight
     while (!gl.take_q.empty()) {
         Take* k = gl.take_q.front();
         if (!k->dead || !k->closed) break;
@@ -3814,6 +3815,7 @@ bool core_hdr_wanted() { return G && G->ctx.hdr_wanted(); }
 bool core_hdr_supported() { return G && G->ctx.hdr_supported(); }
 void core_set_profile(bool on) { if (G) G->want_prof.store(on); }
 double core_gpu_total_ms() { return G ? G->gpu_total : 0.0; }
+void core_take_keep(bool on) { if (G) G->take_keep = on; }
 double core_take_gpu_ms() {
     if (!G || !G->ts_period || !G->dr_gpu_n) return -1;
     const double ms = G->dr_gpu_sum / double(G->dr_gpu_n);

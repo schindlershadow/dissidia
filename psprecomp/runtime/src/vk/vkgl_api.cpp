@@ -490,6 +490,7 @@ void set_profile(bool on) { if (g_active) core_set_profile(on); }
 void keep_images(bool on) { if (g_active) core_keep_images(on); }
 double take_gpu_ms() { return g_active ? core_take_gpu_ms() : -1; }
 double gpu_total_ms() { return g_active ? core_gpu_total_ms() : 0; }
+void take_keep(bool on) { if (g_active) core_take_keep(on); }
 bool take_perf(PerfSample* out) { return g_active && core_take_perf(out); }
 
 bool init(SDL_Window* window, int vsync, std::string* err) {

@@ -147,7 +147,7 @@ void ge_interp_list_tag(const GeInterpTag& tag);    // render thread: the tag of
 void ge_draw_set_hud_mark(uint32_t list_addr);
 uint32_t ge_draw_take_hud_mark();                    // render queue: at enqueue
 /// Render thread. Off (default; PSPRECOMP_FG_SPLIT=1 starts on): no extra image and no extra GPU work.
-void ge_draw_want_scene(bool on);
+void ge_draw_want_scene(bool on, bool keep = false);   // keep (with on false): the layers stay allocated
 void ge_draw_hud_split(uint8_t* rdram, const GeState& state);   // render thread: the list reached the mark
 /// scene_tex: the picture before the HUD. hud_tex: the HUD drawn again on its own (premultiplied, alpha = coverage), so
 /// scene_tex * (1 - hud.a) + hud.rgb = the presented picture. w x h: both, in pixels. cut: the camera jumped since the split
