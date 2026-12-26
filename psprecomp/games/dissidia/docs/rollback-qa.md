@@ -2286,6 +2286,9 @@ The harness waits by the battle's own clock now (debug socket `G tt.clock`): on 
 another moment of the battle, or after the run.
 
 ### 25 Dec: open
-- **Out of step at frame 0 of the second online match of a session (seen once).** One word of a fighter (+0x480) was 28 on the host and 30 on the other copy: a counter that
-  already runs before lock-step frame 0. A resync repaired it. Cause of the different start not found.
+- **Out of step at frame 0 of the second online match of a session (seen once): fixed 25 Dec.** One word of fighter 1 (+0x480) was 28 on the host and 30 on the other copy. It was
+  the auto-repeat timer of a pad slot from the match before: a player who had come back from the bench as an extra had his own controller and pad slot, their memory went back to the
+  heap with the battle, and the pad hooks went on updating both addresses until the next lock-step start, for another number of frames on every copy. In match 2 that memory was
+  fighter 1. `dissidia_ttnet_drop_extra_pads` (tagteam_net.cpp) lets the extras' pads go when the battle ends and when the next one is set up. `PSPRECOMP_TTLOCK_STALEPAD_OLD=1`:
+  old, with a `[TTLOCK] STALE PAD` line. Check `sp_battle_reset`. The online mismatch itself was not staged again.
 - **Not covered by a check:** an online rollback across a `[FINSCRUB]`.

@@ -211,7 +211,7 @@ bool psp_atrac_is_streamed(int id);   // psp_hle_atrac.cpp: a streamed ATRAC tra
 bool dissidia_ttnet_running(); bool dissidia_ttnet_enabled(); uint32_t dissidia_ttnet_frame(); bool dissidia_ttnet_padtest();   // tagteam_net.cpp: the N-player lock-step
 bool noslow_local();   // tagteam.cpp lobby section: this machine's "No chase slow-down"
 uint8_t local_rule_flags();   // tagteam.cpp, after the lock-step interface: this machine's own battle rules as roster flags (the host's roster)
-void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from); void dissidia_ttnet_set_stream_pad(int stream, uint32_t slot, uint32_t ctrl);
+void dissidia_ttnet_set_driver(int stream, const uint8_t* mac, uint32_t from); void dissidia_ttnet_set_stream_pad(int stream, uint32_t slot, uint32_t ctrl); void dissidia_ttnet_drop_extra_pads();
 bool dissidia_ttnet_local_drives(int stream, uint32_t f);
 bool dissidia_ttnet_driver_mac(int stream, uint32_t f, bool first, uint8_t* mac);
 
@@ -2622,7 +2622,7 @@ void tp_log(const char* path, uint32_t a, float x, float y, float z) {
     std::fprintf(stderr, "[TELEPORT] t=%.2fs %08X (char %d) %s: (%.1f,%.1f,%.1f) -> (%.1f,%.1f,%.1f) dist %.1f\n", age / 60.0f, a, actor_char(a), path, fx, fy, fz, x, y, z, std::sqrt((x - fx) * (x - fx) + (z - fz) * (z - fz)));
 }
 void tp_vec(const char* path, uint32_t a, uint32_t vec) { tp_log(path, a, rdf(vec), rdf(vec + 4u), rdf(vec + 8u)); }
-void solo_bench_hp(const Extra& e);   // below
+void extra_from_bench(const Extra& e);   // below
 void start_extra(Extra& e) {
     if (g_stop < 6) { e.started = true; return; }
     apply_undo(e);
@@ -2649,7 +2649,7 @@ void start_extra(Extra& e) {
         if (ok(st, 0x40) && rd(st + 0x14u) == 0) wr(st + 0x14u, job_brv(e.actor, (b << 16) | b));   // (a job's initial-bravery bonus: Berserker x 2)
         if (ok(st, 0x40) && e.hp_carry > 0) { wr(st + 0xCu, static_cast<uint32_t>(e.hp_carry)); wr(st + 0x14u, e.brv_carry); if (g_log) std::fprintf(stderr, "[TAGTEAM] extra %08X (char %d) goes on with hp %d brv %08X\n", e.actor, e.charId, e.hp_carry, e.brv_carry); }   // a team mate who left the slot (slot_take)
     }
-    if (g_ffa_solo && e.callin) solo_bench_hp(e);
+    if (e.callin && e.hp_carry <= 0) extra_from_bench(e);
     for (const Blk& b : g_owned[e.actor]) if (b.addr != e.actor) g_leak_watch[e.actor].push_back(b);   // what the destructor of an extra leaves is freed with its actor block
     if (g_log && ENV_HOT("PSPRECOMP_TAGTEAM_RECFIND")) { static bool d = false; if (!d) { d = true;   // debug: other copies of the side records' ability block (+0x3C0, 0x40 bytes): the save data's per-character records
         for (uint32_t sd = 0; sd < 2; sd++) { const uint32_t G = REC_BASE + 4192u * sd; const uint32_t k = G + 0x3F0u;
@@ -7734,6 +7734,7 @@ void dtor_hook(uint8_t* rdram, recomp_context* ctx) {
         }
         if (!ENV_HOT("PSPRECOMP_TAGTEAM_NOLEFTOVER")) for (const auto& kv : g_own_load) g_leftover_load[kv.first] = kv.second;
         if (ENV_HOT("PSPRECOMP_TEST_LEFTOVER_SLOT")) { const int c = g_test_slot1; if (const uint32_t info = info_for_char(c)) { g_leftover_load[c] = {rdh(info), rdh(info + 4u)}; std::fprintf(stderr, "[UNLOAD] TEST_LEFTOVER_SLOT: slot 1's char %d counts as a leftover\n", c); } }   // test aid, see leftover_unload
+        dissidia_ttnet_drop_extra_pads();
         xas_reset(true); g_nextra = 0; g_bs = 0; voice_banks_release(); portrait_reset(true); g_extra_mod.clear(); g_extra_hdl.clear(); g_exb_frozen.clear(); g_exb_lasthit.clear(); g_hp_killer.clear(); g_hp_lethal.clear(); g_exb_fc.clear(); g_exb_fieldpin.clear(); g_exb_slot_lb = 0; g_exb_slot_addr = 0; g_exb_shown.clear(); g_xbroken.clear(); g_xbrv_last.clear(); g_sbrv_last.clear(); g_xbreak_t0.clear(); g_rebuild.clear(); g_rb_watch.clear(); g_down.clear(); reset_ko_state(); g_ko_mark.clear();
         g_late_q.clear(); g_late_load.clear(); g_banter_q.clear(); g_entrant = 0; g_cycs.clear();
         g_banner_until = 0; g_banner_text.clear(); tagteam_hud_set_banner(""); tagteam_hud_clear(); g_dissidia_entr_actor = 0; g_dissidia_vic_actor = 0;   // nothing of this battle's announcements reaches the next one
@@ -10256,6 +10257,7 @@ void tagin_notice(float age) {
 // Everything the tag code keeps per battle, back to empty. The teardown (dtor_hook) does most of this, but only when retail destroys one of OUR fighters; a battle
 // left another way (forfeit, ...) left e.g. the extras' flags (replaced / callin / pad / driver / camslot / undo), the down list and the KO marks for the next one.
 void reset_battle_state() {
+    dissidia_ttnet_drop_extra_pads();
     dissidia_tagteam_ffa_state_reset("battle state reset");
     g_gfx_claimed.clear(); g_intro_pend_A = 0;
     g_rebuild_count = 0;
@@ -10292,11 +10294,22 @@ bool bench_take(int side, int ch, BenchRec* out) {
     auto it = g_bench.find(side * 64 + ch); if (it == g_bench.end()) return false;
     *out = it->second; g_bench.erase(it); return true;
 }
-void solo_bench_hp(const Extra& e) {   // offline: a CPU that tagged out earlier comes back with the HP it left with, as in a slot
+// A fighter who tagged out earlier and is called in as an extra comes back with the HP, BRV and gauges he left with, as one who comes back into a slot does.
+// PSPRECOMP_TAGTEAM_BENCHEXTRA_OLD=1: old (online he came back healed, with empty gauges; offline only the HP was kept).
+void extra_from_bench(const Extra& e) {
+    static const bool old = ENV_HOT("PSPRECOMP_TAGTEAM_BENCHEXTRA_OLD") != nullptr;
+    if (old && !g_ffa_solo) return;
     BenchRec br; if (!bench_take(static_cast<int>(e.side & 1u), e.charId, &br)) return;
     const uint32_t st = rd(e.actor + 0x52Cu); const int mx = static_cast<int>(rd(e.actor + 0x10B0u)), dm = br.hp > 0 && mx > br.hp ? mx - br.hp : 0;
-    if (ok(st, 0x40) && dm) { wr(st + 0xCu, static_cast<uint32_t>(mx)); wr(st + 0x8u, static_cast<uint32_t>(dm)); wr(st + 0x20u, static_cast<uint32_t>(dm)); wr(st, (rd(st) & 0xFFFFu) | (static_cast<uint32_t>(dm) << 16)); }
-    std::fprintf(stderr, "[TAGMENU] t=%.1fs CPU %s comes back from the bench with hp %d of %d\n", dissidia_battle_age() / 60.f, char_label(e.charId, true).c_str(), br.hp, mx);
+    if (!ok(st, 0x40)) return;
+    if (dm) { wr(st + 0xCu, static_cast<uint32_t>(mx)); wr(st + 0x8u, static_cast<uint32_t>(dm)); wr(st + 0x20u, static_cast<uint32_t>(dm)); wr(st, (rd(st) & 0xFFFFu) | (static_cast<uint32_t>(dm) << 16)); }
+    if (!old) {
+        wr(st + 0x14u, static_cast<uint32_t>(br.brv));
+        if (br.ex >= 0.f) wrf(st + 0x18u, std::clamp(br.ex, 0.f, 10000.f));
+        if (br.ag >= 0.f) wrf(st + 0x1Cu, std::clamp(br.ag, 0.f, 10000.f));
+        if (g_log && br.ex >= 0.f) std::fprintf(stderr, "[TAGTEAM] t=%.1fs extra %08X: gauges from the bench: EX %.0f, assist %.0f\n", dissidia_battle_age() / 60.0f, e.actor, br.ex, br.ag);
+    }
+    std::fprintf(stderr, "[TAGMENU] t=%.1fs %s comes back from the bench as an extra with hp %d of %d\n", dissidia_battle_age() / 60.f, char_label(e.charId, true).c_str(), br.hp, mx);
 }
 // The next bench member of side sd (index into l, -1 = nobody): the next order entry not fielded. *st_out = the stage entry.
 int tagduel_next(int sd, uint32_t S, const TagEntry* l, int n, int* st_out) {

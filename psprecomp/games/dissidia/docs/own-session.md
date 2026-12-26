@@ -548,6 +548,9 @@ copy's local slot = its fighter's side, each drives its own fighter (step 1's wa
   BenchRec holds status +0x18 / +0x1C when he goes out (a menu tag-in's assist bar comes off his gauge); the rebuild writes them back when he
   stands, for menu tag-ins, Tag Duel swaps and KO call-ins (`PSPRECOMP_TAGTEAM_BENCHGAUGE_OLD=1` = HP / BRV only). `mp_tag_menu` asserts it
   (Lightning back at 71 s with EX 2000, assist 2000, the same on every copy): tmc7 PASS, tmc7o (opt-out) FAIL.
+- 25 Dec: the same for a fighter who comes back as an EXTRA (his team's extra fell before its slot fighter): online he came back healed, with empty gauges, and offline only
+  his HP was kept. `extra_from_bench` (tagteam.cpp, at the end of `start_extra`); `PSPRECOMP_TAGTEAM_BENCHEXTRA_OLD=1` = old. Check `mp_tag_extra_back`. This was the
+  "gauges back (none)" of `mp_tag_menu`: which of the two fell first differed by run.
   - APK of 73fc5ddc built: ~/dissidia/tt/dissidia_teams_73fc5ddc.apk. Not installed: the RP6 had no adb service on the network, the Deck was offline.
 - 16 Dec: a CPU seat can take a player's extra through the tag-in menu (it was refused "a CPU can't take your place yet"): the extra's stream
   stops (no driver), the player's camera lets go of it (as at its KO), and the rebuild hands the body to the AI (`apply_drive` 2, CPU_MODE, the
